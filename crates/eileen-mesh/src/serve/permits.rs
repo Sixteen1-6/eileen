@@ -5,7 +5,8 @@
 //!   request but this one, so no model can say yes for the person, also none that another agent's
 //!   words have turned.
 //! - **It is a state, not a stream.** Whoever asks the person looks at all that is open
-//!   ([`Permits::open`]) each time something may have changed ([`Permits::changed`]), so it can
+//!   ([`Permits::open`]) after each of the node's events
+//!   ([`Carry::events`](crate::backend::Carry::events)), also after some that it missed. So it can
 //!   miss nothing, and finds what was open before this computer's Eileen started again.
 //!
 //! # Prior art
@@ -13,16 +14,12 @@
 //! In Paseo (bc15df2) the agent that started another one answers what it wants by a tool. Happy
 //! (ec72c10f) syncs what is open as a state too, and its phone answers by the request's id.
 
-use std::future::pending;
-
 use eileen_contracts::ids::{AgentId, Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
-use eileen_contracts::mesh::{Agent, AgentEvent, PermitAgent, PermitAnswer, PermitBy, Want};
-use tokio::sync::broadcast::Receiver;
-use tokio::sync::broadcast::error::RecvError;
+use eileen_contracts::mesh::{Agent, PermitAgent, PermitAnswer, PermitBy, Want};
 
 use super::Node;
-use crate::backend::{Happened, MeshError, MeshEvent};
+use crate::backend::MeshError;
 use crate::node::MachineId;
 use crate::permit::digest;
 
@@ -52,12 +49,11 @@ pub struct Request {
 #[derive(Debug)]
 pub struct Permits {
     node: Node,
-    events: Receiver<MeshEvent>,
 }
 
 impl Permits {
-    pub(super) const fn new(node: Node, events: Receiver<MeshEvent>) -> Self {
-        Self { node, events }
+    pub(super) const fn new(node: Node) -> Self {
+        Self { node }
     }
 
     /// What is open now, of the agents that this computer started: by computer and agent, the
@@ -83,26 +79,13 @@ impl Permits {
         open
     }
 
-    /// Waits until something else may be open than at the last look, or a computer came or went.
-    /// Dropping the future loses nothing.
-    pub async fn changed(&mut self) {
-        loop {
-            match self.events.recv().await {
-                Ok(MeshEvent { what, .. }) if !is_other(&what) => {}
-                // So much happened that some of it was missed.
-                Ok(_) | Err(RecvError::Lagged(_)) => return,
-                // The node is held here, so it goes on telling.
-                Err(RecvError::Closed) => pending().await,
-            }
-        }
-    }
-
     /// Answers `request`, `by` whom, with what the agent is to hear beside it. It waits for a
     /// computer that is away as every request does, and may be asked again if that was too long.
     ///
     /// A yes is refused as [`NOT_SHOWN`](crate::agents::NOT_SHOWN) when the request holds something
     /// that this Eileen could not read. Say no then, so that the agent does not wait for nothing.
-    /// One that lasts counts only where the request offers that, and only by the person.
+    /// One that lasts counts only where the request offers that, and only by the person. Words over
+    /// [`MAX_LABEL_BYTES`](crate::agents::MAX_LABEL_BYTES) are refused, and the answer with them.
     pub async fn settle(
         &self,
         request: &Request,
@@ -120,16 +103,5 @@ impl Permits {
             words,
         };
         self.node.remote(&request.machine)?.permit(permit).await
-    }
-}
-
-/// Whether something else may be open after this, or a computer came or went.
-const fn is_other(happened: &Happened) -> bool {
-    match happened {
-        Happened::Up | Happened::Away | Happened::Lost { .. } | Happened::Gone { .. } => true,
-        Happened::News(news) => matches!(
-            news.entry.event,
-            AgentEvent::Wants(_) | AgentEvent::Permitted { .. } | AgentEvent::Ended { .. }
-        ),
     }
 }

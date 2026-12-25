@@ -1,7 +1,11 @@
 //! What the agents of another computer want a permission for and nobody has settled, for whoever
 //! asks the person. All of it is found here at any time, also after this computer's Eileen started
-//! again. The entry that settles a want can be lost, but not what follows from it: whatever the
-//! computer says of an agent names the oldest one that is open ([`Agent::wants`]).
+//! again.
+//!
+//! The entry that settles a want can be lost, when the computer keeps it no longer once the
+//! connection is back. Whatever the computer says of an agent names the oldest one that is open
+//! ([`Agent::wants`]), so all before that are settled. One after it stays here until that one is
+//! settled too, or until somebody answers it and hears that it is not open.
 
 #[cfg(test)]
 mod tests;
@@ -12,12 +16,12 @@ use eileen_contracts::ids::{AgentId, Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{Agent, AgentEntry, AgentEvent, Want};
 
-use crate::agents::listed;
+use crate::agents::{MAX_OPEN_WANTS, MAX_RUNNING, listed};
 use crate::node::MachineId;
 
-/// The most open wants kept of one computer. Nobody can settle one more here, so its time runs out
-/// there.
-pub(crate) const MAX_WANTS: usize = 128;
+/// The most open wants kept of one computer: all that its agents may have open, also those that
+/// other computers started. Nobody could settle one that was left out here.
+pub(crate) const MAX_WANTS: usize = MAX_RUNNING * MAX_OPEN_WANTS;
 
 /// Something an agent wants.
 #[derive(Debug, Clone, PartialEq, Eq)]
