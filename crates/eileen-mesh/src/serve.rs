@@ -40,6 +40,7 @@ mod dial;
 mod keep;
 mod link;
 mod listen;
+mod log;
 mod net;
 mod node;
 mod several;

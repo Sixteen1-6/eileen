@@ -188,11 +188,12 @@ answer.
   ends waits a second for it, and tries again what could not be stored. Computers that meet for the first
   time do not wait for their disks either: one whose id could not be stored gives the same one again.
 - **A fault in this program costs a connection and no computer.** A starter that panics when it is asked
-  what can start offers nothing. A task that keeps a computer and panics is begun again after 5 s. Whoever
-  connects is answered inside the task that runs the node, so a panic there is caught, and ends that
-  connection and nothing else.
+  what can start offers nothing. A task that keeps a computer and panics is begun again after 5 s, or every
+  10 s if it panics at once each time. Whoever connects is answered inside the task that runs the node, so a
+  panic there is caught, and ends that connection and nothing else.
 - **The log says who came and went, and why**, but for each computer only every 10 s. One that comes and
-  goes without end would else push everything else out of it.
+  goes without end would else push everything else out of it. The same holds for whatever else can happen
+  without end: a computer that says it is another one, connections that cannot be taken, and faults.
 - **Closing takes 18 s at the most.** The agents end within 12 s, the homes hear how and goodbye within 5,
   and who is paired is stored within 1.
 

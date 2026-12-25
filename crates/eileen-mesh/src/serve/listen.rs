@@ -13,6 +13,7 @@ use eileen_rt::task::panic_message;
 use tokio::time::{Instant, sleep_until};
 
 use super::Node;
+use super::log::Seldom;
 use super::net::{Listener, Wire};
 use super::several::Several;
 use crate::conn::{Accepted, accept};
@@ -33,6 +34,7 @@ const ACCEPT_AGAIN: Duration = Duration::from_secs(1);
 pub(super) async fn listen(node: &Node, mut listener: Box<dyn Listener>) -> Infallible {
     let mut strangers = Several::new();
     let mut from = Instant::now();
+    let (faults, failures) = (Seldom::default(), Seldom::default());
     loop {
         let accepts = async {
             sleep_until(from).await;
@@ -42,7 +44,9 @@ pub(super) async fn listen(node: &Node, mut listener: Box<dyn Listener>) -> Infa
             biased;
             Some(ended) = strangers.next() => {
                 if let Err(fault) = ended {
-                    tracing::error!("pii.message" = %fault, "a fault ended a connection");
+                    faults.log(|| {
+                        tracing::error!("pii.message" = %fault, "a fault ended a connection");
+                    });
                 }
                 continue;
             }
@@ -59,7 +63,9 @@ pub(super) async fn listen(node: &Node, mut listener: Box<dyn Listener>) -> Infa
             // Only that one connection failed.
             Err(error) if is_one_connections(&error) => {}
             Err(error) => {
-                tracing::warn!(%error, "no connection from another computer could be taken");
+                failures.log(|| {
+                    tracing::warn!(%error, "no connection from another computer could be taken");
+                });
                 from = Instant::now() + ACCEPT_AGAIN;
             }
         }
@@ -110,7 +116,10 @@ async fn answer(node: &Node, stream: Wire) {
         Ok(Accepted::Linked(conn)) => match node.met(conn.key(), conn.peer()) {
             Ok(()) => node.connected(*conn).await,
             Err(error) => {
-                tracing::warn!(%error, "a computer that connected was let go");
+                // Unless it was forgotten just now.
+                if let Some(contact) = node.contact(conn.key()) {
+                    contact.let_go(error);
+                }
                 conn.close().await;
             }
         },

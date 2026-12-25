@@ -73,7 +73,8 @@
 //!
 //! # Logs and tracing
 //!
-//! - [`serve`]: which computer came and went, by its id or key, and why. Never a frame or a label.
+//! - [`serve`]: which computer came, went or was let go, by its id or key, and why. Never a frame or
+//!   a label. What can happen without end is written every ten seconds at the most.
 //!
 //! # Do not change without a decision record
 //!

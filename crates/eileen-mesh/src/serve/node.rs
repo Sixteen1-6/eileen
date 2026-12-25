@@ -310,6 +310,13 @@ impl Node {
         Arc::clone(&self.book().roster)
     }
 
+    /// This node's side of the computer that `key` is pinned for, whichever of its keys that is.
+    pub(super) fn contact(&self, key: PublicKey) -> Option<Arc<Contact>> {
+        let book = self.book();
+        let key = book.roster.find(key).and_then(Paired::key)?;
+        book.known.get(&key).map(|known| Arc::clone(&known.contact))
+    }
+
     pub(super) fn host(&self) -> &Host {
         &self.0.host
     }
