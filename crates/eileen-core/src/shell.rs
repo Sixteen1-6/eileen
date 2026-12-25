@@ -28,10 +28,11 @@
 //! - A name such as `-` or `%1` where a command begins, and the reserved words of either shell.
 //!
 //! **What the runtime does with it.** The core cannot look at the disk, so [`Line::marks`] lists
-//! what has to be looked up there: every path the line names or may name, with the folder it is
-//! looked up in. The runtime places each and answers with `PathFact`s whose `arg` is the mark's
-//! name. Whoever judges the line reads it again, gets the same marks, and lets no mark without a
-//! fact pass.
+//! what has to be looked up there: every path the line names, with the folder it is looked up in,
+//! by the table of known commands (`known`), or every word that may be a path where the command is
+//! not known. The runtime places each and answers with `PathFact`s whose `arg` is the mark's name.
+//! [`Line::git_folders`] lists where it looks for a repository, for its `GitFact`s. Whoever judges
+//! the line reads it again, gets the same lists, and lets nothing pass that has no fact.
 //!
 //! What it cannot see, and nobody should read into it: a function, an alias or a program that the
 //! user made under a known name (their own shell's set-up counts as theirs), and what a program
@@ -47,6 +48,8 @@
 //! holds for all the shells at once and is checked against them, there is no parser to trust
 //! beside it, and a line's folders and paths come out of the same reading.
 
+mod git;
+pub(crate) mod known;
 mod marks;
 mod read;
 #[cfg(test)]
@@ -54,7 +57,10 @@ mod tests;
 
 use std::iter;
 
+pub(crate) use git::Git;
+pub use git::GitFolder;
 pub use marks::{Access, Mark};
+pub(crate) use marks::{leaves, program};
 pub use read::bash;
 
 /// The longest line read, in bytes.

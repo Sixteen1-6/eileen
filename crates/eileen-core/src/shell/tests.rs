@@ -378,13 +378,13 @@ fn every_path_a_line_names_or_may_name_is_marked() {
         ("x /dev/null > /dev/null 2>/dev/null", vec!["0 either [.]"]),
         (
             "cd s && x a",
-            vec!["0 either [.]", "0 either [s]", "1 either [.] in [s]", "1 either [a] in [s]"],
+            vec!["0 read [.]", "0 read [s]", "1 either [.] in [s]", "1 either [a] in [s]"],
         ),
         (
             "cd s; x a",
             vec![
-                "0 either [.]",
-                "0 either [s]",
+                "0 read [.]",
+                "0 read [s]",
                 "1 either [.] in [s]",
                 "1 either [a] in [s]",
                 "1 either [.]",
@@ -397,6 +397,59 @@ fn every_path_a_line_names_or_may_name_is_marked() {
     let names: Vec<_> =
         bash("a b; c d").unwrap().marks().into_iter().map(|mark| mark.name).collect();
     assert_eq!(names, ["command#0", "command#1", "command#2", "command#3"]);
+}
+
+#[test]
+fn the_words_of_a_known_command_that_name_its_files_are_marked() {
+    for (line, expected) in [
+        ("cat a - ~/b", "0 read [.], 0 read [a], 0 read ~[/b]"),
+        ("cat < a > b", "0 read [.], 0 read [a], 0 write [b]"),
+        ("/bin/cat a", "0 either [.], 0 either [a], 0 read [/bin/cat]"),
+        ("echo a ~ /b", "0 read [.]"),
+        ("head -n 5 -c3 a", "0 read [.], 0 read [a]"),
+        // Not every tool reads an option after a file as one.
+        ("head a -n 5", "0 read [.], 0 read [a], 0 read [-n], 0 read [5]"),
+        ("cat -- -n", "0 read [.], 0 read [-n]"),
+        ("grep a b c", "0 read [.], 0 read [b], 0 read [c]"),
+        ("grep -ie a b", "0 read [.], 0 read [b]"),
+        ("grep --regexp=a b", "0 read [.], 0 read [b]"),
+        ("rg --files a", "0 read [.], 0 read [a]"),
+        ("sed -n 5p a", "0 read [.], 0 read [a]"),
+        ("find a b -name c", "0 read [.], 0 read [a], 0 read [b]"),
+        ("mkdir -p a", "0 write [.], 0 write [a]"),
+        // Git keeps to its repository, but for a path that leaves it.
+        ("git diff a ../b", "0 read [.], 0 read [../b]"),
+        ("git add a /b ~/c", "0 write [.], 0 either [/b], 0 either ~[/c]"),
+        (
+            "cd s && git -C t log ../b > c",
+            "0 read [.], 0 read [s], 1 read [.] in [s][t], 1 read [../b] in [s][t], 1 write [c] in [s]",
+        ),
+        // Any word for the project's own program may be a file.
+        ("pytest a.py::b", "0 write [.], 0 either [a.py]"),
+        ("pytest a::../b", "0 write [.], 0 either [a::../b]"),
+        ("go test ./... -run a", "0 write [.], 0 either [./], 0 either [a]"),
+        ("cargo test ::a", "0 write [.], 0 either [.]"),
+    ] {
+        assert_eq!(marks(line).join(", "), expected, "{line:?}");
+    }
+}
+
+#[test]
+fn a_git_command_looks_for_its_repository_where_it_works() {
+    let folders = |line: &str| {
+        let shown = |git: &super::GitFolder| {
+            let folder: String = git.folder.iter().map(word).collect();
+            format!("{} {folder}", git.command)
+        };
+        bash(line).unwrap().git_folders().iter().map(shown).collect::<Vec<_>>()
+    };
+    assert_eq!(folders("git log"), ["0 "]);
+    assert_eq!(folders("ls | /usr/bin/GIT.exe log"), ["1 "]);
+    assert_eq!(folders("cd a && git -C b --no-pager -C ~/c -C d log"), ["1 ~[/c][d]"]);
+    assert_eq!(folders("cd a; git -C b log"), ["1 [a][b]", "1 [b]"]);
+    // What comes after an option that sets the repository says nothing.
+    assert_eq!(folders("git --git-dir=x -C a log; git log -C a"), ["0 ", "1 "]);
+    assert_eq!(folders("ls; echo git"), [""; 0]);
 }
 
 #[test]

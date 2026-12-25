@@ -1,6 +1,10 @@
 //! Where each command of a line runs, and the paths it names: what the runtime has to look up on
 //! the disk before anybody can judge the line.
 
+use std::iter;
+
+use super::git::Git;
+use super::known::{self, Usage};
 use super::{Command, Joined, Line, MAX_FOLDERS, Redirect, Target, Unclear, Word};
 
 /// A file to which writing, and from which reading, does nothing: no path to look up.
@@ -18,14 +22,14 @@ pub struct Mark {
     pub access: Access,
     /// The path, as the program gets it; `.` for the folder the command runs in.
     pub path: Word,
-    /// Where a relative path is looked up: these `cd` words, one after the other, from the folder
-    /// the line starts in, which is the hook payload's `cwd`. A word that is a full path itself
-    /// starts again from there.
+    /// Where a relative path is looked up: these words of `cd` and `git -C`, one after the other,
+    /// from the folder the line starts in, which is the hook payload's `cwd`. A word that is a full
+    /// path itself starts again from there.
     pub folder: Vec<Word>,
 }
 
 /// How a command uses a path.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Access {
     /// It reads it.
     Read,
@@ -43,16 +47,21 @@ impl Line {
     pub fn marks(&self) -> Vec<Mark> {
         let mut marks = Vec::new();
         for (index, command) in self.commands.iter().enumerate() {
-            let paths = command.paths();
+            let (uses, opens) = (command.uses(), command.opens());
+            let git = Git::of(command);
             for folder in &command.folders {
-                for (access, path) in &paths {
-                    marks.push(Mark {
-                        name: format!("command#{}", marks.len()),
-                        command: index,
-                        access: *access,
-                        path: path.clone(),
-                        folder: folder.clone(),
-                    });
+                let there = git.as_ref().map_or_else(|| folder.clone(), |git| git.folder(folder));
+                for (paths, folder) in [(&uses, &there), (&opens, folder)] {
+                    let paths = paths.iter().filter(|(_, path)| path.home || path.text != NOWHERE);
+                    for (access, path) in paths {
+                        marks.push(Mark {
+                            name: format!("command#{}", marks.len()),
+                            command: index,
+                            access: *access,
+                            path: path.clone(),
+                            folder: folder.clone(),
+                        });
+                    }
                 }
             }
         }
@@ -61,18 +70,29 @@ impl Line {
 }
 
 impl Command {
-    /// Its folder, then every path it names or may name.
-    fn paths(&self) -> Vec<(Access, Word)> {
+    /// The folder it works in, then every file its words name; when it is not known, every one
+    /// they may name.
+    fn uses(&self) -> Vec<(Access, Word)> {
         let here = Word { text: ".".to_owned(), home: false };
-        let mut paths = vec![(Access::Either, here)];
-        if self.program.home || self.program.text.contains(['/', '\\']) {
-            paths.push((Access::Read, self.program.clone()));
+        if let Some(Usage { does, paths }) = known::usage(self) {
+            return iter::once((does.access(), here)).chain(paths).collect();
         }
-        paths.extend(self.args.iter().flat_map(may_name).map(|path| (Access::Either, path)));
+        let named = iter::once(here).chain(self.args.iter().flat_map(may_name));
+        named.map(|path| (Access::Either, path)).collect()
+    }
+
+    /// What the shell itself opens for it: the program, when it is named by a path, and the files
+    /// its streams go to or come from.
+    fn opens(&self) -> Vec<(Access, Word)> {
+        let by_path = self.program.home || self.program.text.contains(['/', '\\']);
+        let program = by_path.then_some((Access::Read, &self.program));
         let files = self.redirects.iter().filter_map(Redirect::file);
-        paths.extend(files.map(|(access, file)| (access, file.clone())));
-        paths.retain(|(_, path)| path.home || path.text != NOWHERE);
-        paths
+        program.into_iter().chain(files).map(|(access, path)| (access, path.clone())).collect()
+    }
+
+    /// The program's own name, however it is written: `git` for `/usr/bin/git` and `GIT.EXE`.
+    pub(crate) fn name(&self) -> String {
+        program(&self.program)
     }
 }
 
@@ -91,7 +111,7 @@ impl Redirect {
 /// The paths that `word` may name when nobody knows what its command does with it: the word, unless
 /// it is an option; what follows its first `=` (`--out=x`, `of=x`), or the letter of a short option
 /// that holds a separator (`-f../x`); and any of them without an `@` in front (`-d @x`).
-fn may_name(word: &Word) -> Vec<Word> {
+pub(super) fn may_name(word: &Word) -> Vec<Word> {
     if word.home {
         return vec![word.clone()];
     }
@@ -115,6 +135,21 @@ fn may_name(word: &Word) -> Vec<Word> {
         .filter(|path| !path.is_empty())
         .map(|path| Word { text: path.to_owned(), home: false })
         .collect()
+}
+
+/// The name of the program that `word` names, in lower case, without its folder and without the
+/// ending that Windows lets one leave out.
+pub(crate) fn program(word: &Word) -> String {
+    let name = word.text.rsplit(['/', '\\']).next().unwrap_or_default().to_ascii_lowercase();
+    let ending = [".exe", ".cmd", ".bat", ".com"].iter().find_map(|end| name.strip_suffix(end));
+    ending.map_or_else(|| name.clone(), str::to_owned)
+}
+
+/// Whether a path, or a pattern of paths, may lead out of the folder it is looked up in.
+pub(crate) fn leaves(path: &str) -> bool {
+    let drive = matches!(path.as_bytes(), [letter, b':', ..] if letter.is_ascii_alphabetic());
+    let mut parts = path.split(['/', '{', '}', '(', ')', ',', '|']);
+    drive || parts.any(|part| part == "..") || path.starts_with(['/', '~']) || path.contains('\\')
 }
 
 /// Fills in the folders each command may run in, following every `cd`.
@@ -152,7 +187,7 @@ fn either(mut one: Vec<Vec<Word>>, other: Vec<Vec<Word>>) -> Result<Vec<Vec<Word
 }
 
 /// The folder that `cd target` makes of `folder`.
-fn moved(folder: &[Word], target: &Word) -> Vec<Word> {
+pub(super) fn moved(folder: &[Word], target: &Word) -> Vec<Word> {
     let full = target.home || target.text.starts_with('/');
     let from = if full { &[] } else { folder };
     from.iter().chain([target]).cloned().collect()
