@@ -188,6 +188,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
   reads what uv says. Eileen checks the list of packages before any of them is installed, and where
   one is not made for the newest Python, the next older one is tried. The steps were played with
   eight versions of uv, 0.6 to 0.14, and with real servers. The runner is still open.
+- 2026-12-25: a time on a Resolve timeline (acceptance 1, in part). `resolve::timecode` gives the
+  frame, the timecode and the seconds of a place, from any one of them, at every frame rate that
+  Resolve has, with drop-frame timecode or without. "Go to 15:30" ends on the frame that shows
+  15:30. `it::resolve` plays it against the made-up Resolve, from a page that has no playhead.
+  The tool handler that uses it is still open.
 - 2026-12-25: the 10-minute fuzz runs, with `cargo xtask fuzz`: `registry_reply` over 7,807,237
   inputs, `media_link` over 9,578,561, `npm_lock` over 2,647,908, `resolve_settings` over
   20,192,403, `resolve_reply` over 4,838,482, `tool_list` over 131,023 and `pypi_install` over
@@ -1050,6 +1055,59 @@ Every pull request also meets the rules section 6.1 sets for every package.
     ten minutes before an hour, but not with a leader, counts from that hour too. Eileen names the
     timecode where a time ended. A replayed recipe does not name the second place, but it shows the
     face and asks before it changes anything.
+    timecode where a time ended.
+- Where a time is on a timeline (`wp6/resolve-timecode`), after reading how eight programs count
+  timecode:
+  - **Read.** [davinci-resolve-mcp
+    11.12.0](https://www.npmjs.com/package/davinci-resolve-mcp/v/11.12.0) (`frame_math.py`,
+    `server.py`), [davinci-resolve-ai-bridge-mcp
+    1.15.1](https://www.npmjs.com/package/davinci-resolve-ai-bridge-mcp/v/1.15.1)
+    (`operations.py`), [resolve-mcp 0.1.0](https://www.npmjs.com/package/resolve-mcp/v/0.1.0)
+    (`resolve_bridge.py`; all three MIT) and [@motionharness/bridge-davinci
+    0.4.1](https://www.npmjs.com/package/@motionharness/bridge-davinci/v/0.4.1) (GPL-3.0). Of the
+    libraries for timecode, [OpenTimelineIO
+    0.18.1](https://pypi.org/project/OpenTimelineIO/0.18.1/) (`rationalTime.cpp`; Apache-2.0),
+    [timecode 1.5.1](https://pypi.org/project/timecode/1.5.1/), [vtc
+    0.1.14](https://crates.io/crates/vtc/0.1.14) and [video-timecode
+    0.6.1](https://crates.io/crates/video-timecode/0.6.1) (all three MIT). Ideas only; no code was
+    copied.
+  - **Taken.** Frames count from the timeline's own first one, whatever it is, so a timeline that
+    does not start at one hour comes out right too. A timecode before the timeline's first is a
+    time from its start: Resolve refuses such a one, and a user who says `00:15:30:00` means it.
+    Drop-frame timecode shows in the rate, in a `;` or in a setting.
+  - **Better here: "15:30" is where Resolve shows it.** At 23.976 and 29.97 a timecode's second is
+    a thousandth longer than a clock's, and davinci-resolve-mcp leaves it to the model to know
+    that. It takes no seconds for the playhead, so the model has to write the timecode, and those
+    that it does take elsewhere it turns into frames at the true rate, as a clock would. After
+    fifteen and a half minutes that is 22 frames off at 23.976. Here every time in seconds is the
+    timecode's.
+  - **Better here: every frame has its number.** resolve-mcp cuts 23.976 down to 23 frames in a
+    second and 29.97 to 29, so its timecodes are wrong there from the first second on.
+    @motionharness/bridge-davinci knows drop-frame timecode at 29.97 only. With it, timecode gives
+    27,900 frames for 930 s where 27,872 is right. vtc multiplies before it divides, and gives
+    half of an hour's frames a number that is one too high, the first of them after 30 s.
+    video-timecode does not count the first minute after each tenth, which moves a tenth of an
+    hour's frames by two. OpenTimelineIO is right, but ends at 60 frames a second. Here a test
+    counts through a whole day at 29.97 as a counter with four wheels does, and through more than
+    an hour at 59.94 and 119.88.
+  - **Better here: a number that is left out is no error.** At 29.97, 01:01:00;00 and ;01 name no
+    frame. davinci-resolve-mcp and davinci-resolve-ai-bridge-mcp refuse them, and OpenTimelineIO
+    ends two frames before the minute's first. But a user who says "go to one minute" means that
+    minute, so here it is its first frame.
+  - **Better here: the first frame says which kind it is.** The others go by the rate, the `;` or
+    the setting, and which of them holds depends on the version of Resolve. The setting can also be
+    the project's, which this timeline does not follow. From the first minute on the two kinds
+    count differently: the frame at 01:00:00:00 is 107,892 with drop-frame timecode at 29.97 and
+    108,000 without. So the setting counts only where that says nothing, as on a timeline that
+    starts at zero.
+  - **For the script**, from what davinci-resolve-mcp's users measured: after a change of page
+    `SetCurrentTimecode` said yes without moving the playhead. So the script reads the playhead
+    back, by its frame, up to 8 times, 0.1 s apart. If it has not moved by then, it is set once
+    more.
+  - **Limits.** How Resolve writes the frame at rates above 100 is to be measured. Until then a
+    timecode has as many digits there as the timeline's first one, and the same mark before the
+    frame. Timecodes end at 24 hours, and a timeline that runs past midnight is refused from there
+    on.
 
 ## Outcome
 

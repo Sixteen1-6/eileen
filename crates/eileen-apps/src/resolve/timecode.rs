@@ -3,7 +3,7 @@
 //!
 //! A timecode counts whole frames in a second, 24 of them at 23.976 and 30 at 29.97, so there its
 //! seconds are a thousandth longer than a clock's. Someone who edits reads a time off Resolve's
-//! window. So a second is always one of the timecode's here, in what Eileen takes and in what she
+//! window. So a second is always one of the timecode's here, in what an op takes and in what it
 //! gives: "go to 15:30" ends where the window shows 15:30. By a clock it would end 22 frames
 //! earlier at 23.976.
 //!
