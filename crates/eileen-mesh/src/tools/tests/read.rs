@@ -5,10 +5,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use tokio::time::sleep;
 
-use super::recap::{done, turn_ended, used};
+use super::recap::{done, recap, turn_ended, used};
 use super::*;
+use crate::agents::NO_AGENT;
 use crate::backend::{Carried, Carry};
-use crate::node::Body;
+use crate::node::{BUSY, Body};
 use crate::tools::list::{Rooms, shown};
 use crate::tools::read::{Reader, fit};
 use crate::tools::{Machines, spec};
@@ -26,6 +27,8 @@ struct Script {
     holds: Option<u64>,
     /// How long it takes to read a page.
     takes: Duration,
+    /// Which page cannot be read, and why. After it its computer is away.
+    fails: Option<(usize, MeshError)>,
     /// What was read.
     pages: Mutex<Vec<(u64, u16)>>,
 }
@@ -45,6 +48,7 @@ impl Script {
             writes: 0,
             holds: None,
             takes: Duration::ZERO,
+            fails: None,
             pages: Mutex::default(),
         }
     }
@@ -89,11 +93,20 @@ impl Carry for &Script {
 
     fn carry<'a>(&'a self, _: &'a MachineId, _: &'a str, with: Body) -> Pending<'a, Body> {
         let read: ReadAgent = serde_json::from_value(Value::Object(with)).unwrap();
-        self.pages.lock().unwrap().push((read.after, read.limit));
+        let count = {
+            let mut pages = self.pages.lock().unwrap();
+            pages.push((read.after, read.limit));
+            pages.len()
+        };
+        let fails = match &self.fails {
+            Some((page, error)) if count == *page => Some(error.clone()),
+            Some((page, _)) if count > *page => Some(MeshError::Away("it is off".to_owned())),
+            Some(_) | None => None,
+        };
         let Value::Object(page) = json!(self.page(&read)) else { panic!("a page is an object") };
         Box::pin(async {
             sleep(self.takes).await;
-            Ok(page)
+            fails.map_or(Ok(page), Err)
         })
     }
 
@@ -289,7 +302,7 @@ async fn what_explains_the_new_entries_is_looked_for_before_them() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_recap_knows_how_the_last_turn_went_or_there_is_none() {
+async fn how_the_last_turn_went_is_looked_for_first_and_not_guessed() {
     // Its pages are short, and each takes a second.
     let mut script = Script::new(&[1], 1_203);
     (script.holds, script.takes) = (Some(64), Duration::from_secs(1));
@@ -304,18 +317,20 @@ async fn a_recap_knows_how_the_last_turn_went_or_there_is_none() {
     let story = reader!(script).story(Some(10), within(5_500)).await.unwrap();
     assert_eq!(seqs(&story.entries), (1_012..=1_203).collect::<Vec<_>>());
 
-    // Tools that ended long after the turn. A recap of them alone would say that it went well.
+    // Tools that ended long after the turn, and say nothing of it.
     script.events.extend((1_000..=1_203).map(|seq| (seq, done("b", true))));
     script.events.insert(999, turn_ended(true, "Out of credit."));
     let story = reader!(script).story(Some(1_190), within(6_500)).await.unwrap();
     assert!(seqs(&story.before).contains(&999));
-    let error = reader!(script).story(Some(1_190), within(4_500)).await.unwrap_err();
-    assert!(matches!(error, MeshError::NoAnswer), "{error:?}");
+    let story = reader!(script).story(Some(1_190), within(4_500)).await.unwrap();
+    assert!(!seqs(&story.before).contains(&999));
+    let recap = recap(&story, spec::RECAP);
+    assert_eq!((recap.failed, recap.until, recap.older), (None, 1_203, 0));
 }
 
-#[tokio::test]
-async fn what_a_recap_covers_is_explained_however_late_it_was_read() {
-    // Its pages are short, so the last 64 entries are read at first, and then those before them.
+/// One whose pages are short. Its last 64 entries are read at first, then the start of a tool that
+/// failed among them, then those before, and last the start of a tool that failed among these.
+fn read_in_parts() -> Script {
     let mut script = Script::new(&[1], 1_203);
     script.holds = Some(64);
     script.events.extend([
@@ -324,11 +339,75 @@ async fn what_a_recap_covers_is_explained_however_late_it_was_read() {
         (1_100, used("late", "Bash", json!({"command": "cargo fmt"}))),
         (1_190, done("late", false)),
     ]);
+    script
+}
+
+#[tokio::test]
+async fn what_a_recap_covers_is_explained_however_late_it_was_read() {
+    let script = read_in_parts();
     let story = reader!(script).story(None, in_time()).await.unwrap();
     let from = story.entries[0].seq;
     assert!((301..400).contains(&from), "it covers the failure and not its start: {from}");
     assert_eq!(story.before.last().map(|entry| entry.seq), Some(from - 1), "none is there twice");
     assert!(seqs(&story.before).contains(&300));
+}
+
+/// Reads all that a recap is made of, or as many of the newest entries as an answer holds.
+async fn read(script: &Script, for_a_recap: bool) -> Result<(), MeshError> {
+    if for_a_recap {
+        reader!(*script).story(None, in_time()).await.map(drop)
+    } else {
+        reader!(*script).entries(None, None, in_time()).await.map(drop)
+    }
+}
+
+#[tokio::test]
+async fn an_agent_that_is_lost_while_it_is_read_is_not_shown_as_there() {
+    let refused = |code| MeshError::Refused(Refusal::new(code, "no"));
+    for for_a_recap in [true, false] {
+        let whole = read_in_parts();
+        read(&whole, for_a_recap).await.unwrap();
+        let pages = whole.pages().len();
+        for (error, lost) in [
+            (MeshError::Restarted, true),
+            (MeshError::NoMachine, true),
+            (refused(NO_AGENT), true),
+            (MeshError::Away("it is asleep".to_owned()), false),
+            (MeshError::NoAnswer, false),
+            (MeshError::Unreadable, false),
+            (refused(BUSY), false),
+        ] {
+            for page in 1..=pages {
+                let mut script = read_in_parts();
+                script.fails = Some((page, error.clone()));
+                // The newest entries take two pages. An answer can do without the others.
+                let is = if lost || page <= 2 { Err(error.clone()) } else { Ok(()) };
+                assert_eq!(read(&script, for_a_recap).await, is, "page {page} of {pages}");
+            }
+        }
+    }
+    // What ended a wait is told all the same.
+    let mut script = read_in_parts();
+    script.fails = Some((2, MeshError::Restarted));
+    let story = reader!(script).latest(1_203, in_time()).await.unwrap();
+    assert_eq!(seqs(&story.entries), (1_140..=1_203).collect::<Vec<_>>());
+}
+
+#[tokio::test]
+async fn an_agent_that_outruns_its_reader_is_not_said_to_have_gone_well() {
+    // Each page brings one entry, and it writes another one meanwhile. The one after the last page
+    // is an error.
+    let mut script = Script::new(&[1], 10);
+    (script.holds, script.writes) = (Some(1), 1);
+    script.events.insert(21, turn_ended(true, "Out of credit."));
+    let story = reader!(script).story(None, in_time()).await.unwrap();
+    let first = recap(&story, spec::RECAP);
+    assert_eq!((story.agent.last, first.until, first.failed), (21, 20, None));
+
+    (script.last, script.writes) = (AtomicU64::new(21), 0);
+    let story = reader!(script).story(Some(first.until), in_time()).await.unwrap();
+    let next = recap(&story, spec::RECAP);
+    assert_eq!((next.until, next.failed), (21, Some(true)));
 }
 
 #[tokio::test]

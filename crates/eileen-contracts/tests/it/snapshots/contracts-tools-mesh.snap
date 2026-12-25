@@ -398,8 +398,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "description": "Why it is gone, once it is."
         },
         "failed": {
-          "description": "Whether its last turn ended in an error, which `said` then tells.",
-          "type": "boolean"
+          "description": "Whether its last turn ended in an error, which `said` then tells. `None` when that is not\nknown, because what it did last could not be read.",
+          "type": [
+            "boolean",
+            "null"
+          ]
         },
         "more_tools": {
           "description": "How many more uses of tools there was no room for.",
@@ -475,7 +478,6 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       },
       "required": [
         "agent",
-        "failed",
         "tools",
         "more_tools",
         "until",
@@ -2579,8 +2581,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "description": "Why it is gone, once it is."
           },
           "failed": {
-            "description": "Whether its last turn ended in an error, which `said` then tells.",
-            "type": "boolean"
+            "description": "Whether its last turn ended in an error, which `said` then tells. `None` when that is not\nknown, because what it did last could not be read.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "more_tools": {
             "description": "How many more uses of tools there was no room for.",
@@ -2656,7 +2661,6 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         "required": [
           "agent",
-          "failed",
           "tools",
           "more_tools",
           "until",
@@ -3258,8 +3262,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "description": "Why it is gone, once it is."
               },
               "failed": {
-                "description": "Whether its last turn ended in an error, which `said` then tells.",
-                "type": "boolean"
+                "description": "Whether its last turn ended in an error, which `said` then tells. `None` when that is not\nknown, because what it did last could not be read.",
+                "type": [
+                  "boolean",
+                  "null"
+                ]
               },
               "more_tools": {
                 "description": "How many more uses of tools there was no room for.",
@@ -3335,7 +3342,6 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             },
             "required": [
               "agent",
-              "failed",
               "tools",
               "more_tools",
               "until",
