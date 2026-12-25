@@ -4,10 +4,13 @@ use eileen_contracts::ids::WallTime;
 use eileen_contracts::jobs::{Route, TurnSource};
 
 use super::super::{
-    Act, Answer, Connection, Guests, Level, MAX_AGENTS, MAX_CONNECTIONS, MAX_ENDED, NotAsked,
-    NotJoined, Now, Question, User,
+    Act, Answer, Call, Connection, Guests, Level, MAX_AGENTS, MAX_CONNECTIONS, MAX_ENDED, NotAsked,
+    NotJoined, Now, Question, Refusal, Request, Seen, User,
 };
-use super::{Bench, CODEX, DAY, GROK, MINUTE, QUESTION, SHIM, connecting, key, user};
+use super::{
+    ANSWER, Bench, CODEX, DAY, GROK, MINUTE, QUESTION, SHIM, Want, connecting, id, key, next_track,
+    refused, user,
+};
 
 /// A connection that is not [`SHIM`].
 const OTHER: Connection = Connection(2);
@@ -24,6 +27,15 @@ const fn by_a_program(agent: Route) -> Question {
 fn with_clock_ahead(bench: &Bench, us: i64) -> Now {
     let now = bench.at();
     Now { wall: WallTime(now.wall.0 + us), ..now }
+}
+
+/// Codex asks for the next track at such a time.
+fn call_with_clock_ahead(bench: &mut Bench, n: u64, us: i64) -> Vec<Act> {
+    let (now, mut out) = (with_clock_ahead(bench, us), Vec::new());
+    let Want { tool, op, args, .. } = next_track();
+    let call = Call { id: id(n), connection: SHIM, request: Request { tool, op, args } };
+    bench.guests.call(call, now, &mut out);
+    out
 }
 
 #[test]
@@ -145,21 +157,36 @@ fn connecting_an_agent_again_starts_it_over() {
     let mut bench = Bench::codex();
     bench.guests.raise(CODEX, user(), bench.at(), &mut Vec::new()).unwrap();
     bench.answer(&Question::Raise { agent: CODEX }, Answer::Yes);
+    bench.call(1, next_track());
     bench.ask_to_connect(CODEX, Some(user())).unwrap();
-    assert_eq!(bench.agent(CODEX).level, Level::SeeAndControl, "until the yes nothing changes");
-    let over = [Act::Close(SHIM), Act::MakeKey(CODEX)];
-    assert_eq!(bench.answer(&connecting(CODEX), Answer::Yes), over, "its connection ends");
+    assert_eq!(bench.call(2, next_track()), [Act::Run(id(2))], "until the yes nothing changes");
+    let over = [
+        refused(1, Refusal::Ended),
+        Act::Cancel(id(1)),
+        refused(2, Refusal::Ended),
+        Act::Cancel(id(2)),
+        Act::Close(SHIM),
+        Act::JobEnded(CODEX),
+        Act::MakeKey(CODEX),
+    ];
+    assert_eq!(bench.answer(&connecting(CODEX), Answer::Yes), over, "its calls and job end");
     assert_eq!(bench.agent(CODEX).level, Level::Actions, "it starts small again");
     assert_eq!(bench.joining(OTHER, 1), Err(NotJoined::Ended), "the old key has ended");
+    let late = bench.call(3, next_track());
+    assert_eq!(late, [refused(3, Refusal::Ended)], "as has its connection");
 }
 
 #[test]
 fn disconnecting_ends_an_agent_at_once() {
-    let mut bench = Bench::codex();
+    let mut bench = Bench::at_work();
     bench.guests.raise(CODEX, user(), bench.at(), &mut Vec::new()).unwrap();
     let ended = bench.disconnect(CODEX);
     let raising = Question::Raise { agent: CODEX };
-    assert_eq!(ended, [Act::Close(SHIM), Act::Withdraw(raising.clone())], "all");
+    assert_eq!(
+        ended,
+        [Act::Close(SHIM), Act::Withdraw(raising.clone()), Act::JobEnded(CODEX)],
+        "all"
+    );
     assert_eq!(bench.answer(&raising, Answer::Yes), [], "nothing of it is left to answer");
     assert!(bench.guests.table().agents.is_empty(), "it is forgotten");
     assert_eq!(bench.joining(OTHER, 1), Err(NotJoined::Ended), "but for its key");
@@ -168,10 +195,15 @@ fn disconnecting_ends_an_agent_at_once() {
 }
 
 #[test]
-fn a_question_about_another_agent_stays_when_one_goes() {
-    let mut bench = Bench::codex();
+fn what_is_kept_for_an_agent_goes_with_it_and_other_questions_stay() {
+    let mut bench = Bench::at_work();
+    bench.call(2, next_track());
+    bench.until_due(ANSWER);
+    bench.done(2);
     bench.ask_to_connect(GROK, Some(user())).unwrap();
-    assert_eq!(bench.disconnect(CODEX), [Act::Close(SHIM)], "one goes");
+    let ended = bench.disconnect(CODEX);
+    let all = [Act::Close(SHIM), Act::Forget(id(2)), Act::JobEnded(CODEX)];
+    assert_eq!(ended, all, "nobody can come for the result");
     let yes = bench.answer(&connecting(GROK), Answer::Yes);
     assert_eq!(yes, [Act::MakeKey(GROK)], "the question about another agent was still open");
 }
@@ -192,8 +224,10 @@ fn only_so_many_ended_keys_are_remembered() {
 #[test]
 fn the_last_key_made_is_the_one_that_counts() {
     let mut bench = Bench::codex();
+    bench.call(1, next_track());
     let replaced = bench.input(|guests, now, out| guests.keyed(CODEX, key(9), now, out));
-    assert_eq!(replaced, [Act::Close(SHIM)], "the earlier key and what came with it end");
+    let ended = [refused(1, Refusal::Ended), Act::Cancel(id(1)), Act::Close(SHIM)];
+    assert_eq!(replaced, ended, "the earlier key and what came with it end");
     assert_eq!(bench.joining(OTHER, 1), Err(NotJoined::Ended), "so it no longer joins");
     assert_eq!(bench.joining(OTHER, 9), Ok(CODEX), "the last one does");
     let nobody = bench.input(|guests, now, out| guests.keyed(GROK, key(7), now, out));
@@ -218,10 +252,28 @@ fn a_key_nobody_uses_lapses_after_a_day() {
 }
 
 #[test]
-fn a_key_that_was_brought_lapses_after_ninety_days() {
+fn an_agent_that_does_not_call_for_ninety_days_lapses() {
+    let mut bench = Bench::at_work();
+    assert_eq!(bench.until_due(10 * MINUTE), [Act::JobEnded(CODEX)], "its job ends long before");
+    bench.wait(DAY - 10 * MINUTE - 1);
+    bench.call(2, next_track());
+    bench.done(2);
+    bench.until_due(10 * MINUTE);
+    bench.wait(90 * DAY - 10 * MINUTE);
+    assert_eq!(bench.clone().joining(OTHER, 1), Ok(CODEX), "90 days after its last call");
+    bench.wait(1);
+    let late = bench.joining(OTHER, 1);
+    assert_eq!(late, Err(NotJoined::Ended), "91 after the call before that, which is written down");
+    let open = bench.call(3, next_track());
+    assert_eq!(open, [Act::JobOpened(CODEX), Act::Run(id(3))], "a connection stays while it is up");
+    assert_eq!(bench.joining(OTHER, 1), Ok(CODEX), "and a call by it is a call");
+}
+
+#[test]
+fn a_key_that_was_brought_lapses_when_its_agent_never_calls() {
     let mut bench = Bench::codex();
-    bench.wait(90 * DAY - 1);
-    assert_eq!(bench.clone().joining(OTHER, 1), Ok(CODEX), "until then it is good");
+    bench.wait(91 * DAY - 1);
+    assert_eq!(bench.clone().joining(OTHER, 1), Ok(CODEX), "as after a last call");
     bench.wait(1);
     assert_eq!(bench.joining(OTHER, 1), Err(NotJoined::Ended), "though a program joined with it");
 }
@@ -238,11 +290,29 @@ fn a_key_lapses_no_longer_than_the_clock_is_wrong() {
         assert_eq!(joined.is_ok(), good, "a new key, by a clock that is {ahead} us ahead");
         assert_eq!(bench.joining(OTHER, 1), Ok(CODEX), "and by the right one");
     }
-    let mut bench = Bench::codex();
+    let mut bench = Bench::at_work();
     let years = with_clock_ahead(&bench, 1_000 * DAY_US);
     let joined = bench.guests.joined(OTHER, &key(1), years, &mut Vec::new());
     assert_eq!(joined, Err(NotJoined::Ended), "nor one that was used, by a clock years ahead");
     assert_eq!(bench.joining(OTHER, 1), Ok(CODEX), "which is good again when the clock is right");
+}
+
+#[test]
+fn a_call_is_written_down_once_a_day_and_never_with_an_earlier_date() {
+    let mut bench = Bench::codex();
+    let connected = bench.at().wall;
+    call_with_clock_ahead(&mut bench, 1, -DAY_US);
+    assert_eq!(bench.agent(CODEX).seen, Seen::Called(connected), "the clock was set back since");
+    let table = bench.guests.table().clone();
+    bench.now += DAY - 1;
+    bench.call(2, next_track());
+    assert_eq!(bench.guests.table(), &table, "another call the same day changes nothing");
+    bench.now += 1;
+    bench.call(3, next_track());
+    let next = Seen::Called(bench.at().wall);
+    assert_eq!(bench.agent(CODEX).seen, next, "the next day's does");
+    call_with_clock_ahead(&mut bench, 4, -9 * DAY_US);
+    assert_eq!(bench.agent(CODEX).seen, next, "and one by a clock that is slow does not");
 }
 
 #[test]

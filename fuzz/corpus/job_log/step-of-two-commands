@@ -1,0 +1,14 @@
+﻿2026-12-23T16:26:12.6122222Z ##[group]Run git fetch --no-tags --depth=1 origin "$BASE"
+2026-12-23T16:26:13.6122222Z [36;1mgit fetch --no-tags --depth=1 origin "$BASE"[0m
+2026-12-23T16:26:14.6122222Z [36;1mcargo --locked xtask deps-age --base FETCH_HEAD[0m
+2026-12-23T16:26:15.6122222Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-23T16:26:16.6122222Z env:
+2026-12-23T16:26:17.6122222Z   CARGO_TERM_COLOR: always
+2026-12-23T16:26:18.6122222Z ##[endgroup]
+2026-12-23T16:26:19.6122222Z  Nextest run ID 1 with nextest profile: ci
+2026-12-23T16:26:20.6122222Z      Summary [   1.0s] 2 tests run: 2 passed (1 flaky), 0 skipped
+2026-12-23T16:26:21.6122222Z    FLAKY 2/3 [   0.006s] (2/2) demo sometimes
+2026-12-23T16:26:22.6122222Z ##[group]Fetch
+2026-12-23T16:26:23.6122222Z deps-age: `demo` 1.2.3 is 2 days old…
+2026-12-23T16:26:24.6122222Z ##[endgroup]
+2026-12-23T16:26:25.6122222Z ##[error]Process completed with exit code 1.
