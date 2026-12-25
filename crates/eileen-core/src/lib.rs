@@ -34,6 +34,7 @@
 //!   [`LocalTime`], the PC's offsets from UTC and when they change.
 //! - [`shell`], pure, not used yet: a worker's command line read as every shell reads it, with
 //!   its folders and paths (section 2.12), and the `shell_command` fuzz target (`fuzz_entry`).
+//! - [`tiers`], pure, not used yet: what a worker's tool call is, its tier and why (section 2.12).
 //!
 //! # Does not own
 //!
@@ -205,6 +206,7 @@ mod router;
 pub mod shell;
 mod spans;
 mod speech;
+pub mod tiers;
 pub mod turn;
 mod user_error;
 mod worker;
