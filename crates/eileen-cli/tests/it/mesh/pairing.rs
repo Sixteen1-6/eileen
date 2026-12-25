@@ -151,38 +151,38 @@ impl Default for Plays {
     }
 }
 
-/// A connection whose end is heard once `heard` is over.
+/// A connection whose end is heard once `waits` is over.
 struct LateEnd {
     wire: Wire,
-    heard: Option<Later<'static, ()>>,
+    waits: Option<Later<'static, ()>>,
 }
 
 impl LateEnd {
     fn of(wire: Wire, hears: &watch::Receiver<bool>) -> Wire {
         let mut hears = hears.clone();
-        let heard = Box::pin(async move {
-            if hears.wait_for(|hears| *hears).await.is_err() {
+        let waits = Box::pin(async move {
+            if hears.wait_for(|yes| *yes).await.is_err() {
                 pending::<()>().await;
             }
         });
-        Box::new(Self { wire, heard: Some(heard) })
+        Box::new(Self { wire, waits: Some(waits) })
     }
 }
 
 impl AsyncRead for LateEnd {
     fn poll_read(
         self: Pin<&mut Self>,
-        context: &mut Context<'_>,
+        cx: &mut Context<'_>,
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let this = self.get_mut();
         let before = buf.filled().len();
-        ready!(Pin::new(&mut this.wire).poll_read(context, buf))?;
+        ready!(Pin::new(&mut this.wire).poll_read(cx, buf))?;
         if buf.filled().len() == before
-            && let Some(heard) = &mut this.heard
+            && let Some(waits) = &mut this.waits
         {
-            ready!(heard.as_mut().poll(context));
-            this.heard = None;
+            ready!(waits.as_mut().poll(cx));
+            this.waits = None;
         }
         Poll::Ready(Ok(()))
     }
@@ -191,18 +191,18 @@ impl AsyncRead for LateEnd {
 impl AsyncWrite for LateEnd {
     fn poll_write(
         mut self: Pin<&mut Self>,
-        context: &mut Context<'_>,
+        cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<io::Result<usize>> {
-        Pin::new(&mut self.wire).poll_write(context, buf)
+        Pin::new(&mut self.wire).poll_write(cx, buf)
     }
 
-    fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.wire).poll_flush(context)
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.wire).poll_flush(cx)
     }
 
-    fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.wire).poll_shutdown(context)
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.wire).poll_shutdown(cx)
     }
 }
 
@@ -248,11 +248,12 @@ async fn both_while<A, B>(
     let (pairing, service) = Pairing::new(home, &clock, Box::new(Nobody)).unwrap();
     let dialer = Box::new(LateDialer(Tcp::default(), other_plays.hears_ends.subscribe()));
     let (joining, _service) = Pairing::new(other, &clock, dialer).unwrap();
-    let listener = LateListener(listen(at).unwrap(), at_home_plays.hears_ends.subscribe());
-    let (listener, place) = ((Box::new(listener) as Box<dyn Listener>, at), Some(at.to_string()));
-    let pair = pairing.shows_a_code(service, listener, &mut shows, at_home_plays.stop.notified());
-    let join = joining.asks_for_a_code(place, &mut asks, other_plays.stop.notified());
-    let all = async { tokio::join!(pair, at_home(pairs), join, at_the_other(joins)) };
+    let listener: Box<dyn Listener> =
+        Box::new(LateListener(listen(at).unwrap(), at_home_plays.hears_ends.subscribe()));
+    let [stops, stops_there] = [at_home_plays, other_plays].map(|plays| plays.stop.notified());
+    let pair = pairing.shows_a_code(service, (listener, at), &mut shows, stops);
+    let join = joining.asks_for_a_code(Some(at.to_string()), &mut asks, stops_there);
+    let all = Box::pin(async { tokio::join!(pair, at_home(pairs), join, at_the_other(joins)) });
     let (pair, a, join, b) = timeout(HANG, all).await.expect("a hang");
     ((pair, a), (join, b))
 }
