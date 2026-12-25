@@ -40,7 +40,10 @@ async fn an_agent_is_found_on_the_computer_that_has_it() {
     assert_eq!(tell("five").await, Duration::ZERO, "it is known now where the agent is");
 
     let lost = after.call("mesh_stop", json!({"agent": nobody()})).await.unwrap_err();
-    assert!(lost.contains("It may be on one that could not: \"Desk\"."), "{lost}");
+    // The list shows a silent one as up, so to wait until it is up would be no advice.
+    let next = "It may be on one that could not: \"Desk\". mesh_list shows why. Call again when it \
+                can be asked.";
+    assert!(lost.ends_with(next), "{lost}");
     after.net.set(0, Way::There);
     let lost = after.call("mesh_stop", json!({"agent": nobody()})).await.unwrap_err();
     assert!(lost.starts_with("No computer has the agent") && !lost.contains("Desk"), "{lost}");

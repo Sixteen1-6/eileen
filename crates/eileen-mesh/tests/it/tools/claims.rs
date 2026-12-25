@@ -75,6 +75,21 @@ async fn an_agent_is_not_held_to_a_computer_while_another_could_not_be_asked() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_agent_is_where_it_was_started_though_no_answer_came() {
+    let world = World::new(&["Desk", "Laptop"]);
+    world.net.set(0, Way::Mute);
+    let start = json!({"machine": "Desk", "route": "claude", "name": "player", "task": "one"});
+    world.call("mesh_start", start).await.unwrap_err();
+    world.net.set(0, Way::There);
+    world.net.set(1, Way::Silent);
+    let desk = listed(&world, json!({"machine": "Desk"})).await;
+    let asked = Instant::now();
+    let tell = json!({"agent": desk[0].0[0], "text": "two"});
+    world.call("mesh_tell", tell).await.unwrap();
+    assert_eq!(asked.elapsed(), Duration::ZERO, "Laptop is not asked whether it has it too");
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_list_of_one_computer_holds_no_agent_to_it() {
     let world = World::new(&["Desk", "Laptop"]);
     let agent = world.start("Desk", "one").await;
