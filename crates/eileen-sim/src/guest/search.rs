@@ -9,7 +9,7 @@ use eileen_contracts::jobs::Tier::{Consequential, Reversible};
 use eileen_contracts::jobs::{Route, TurnSource};
 use eileen_core::guest::{Answer, Connection, Given, Need, Now, Question, Told, Waits};
 
-use super::{Bench, Event, Fact, NS_PER_MS, Step, Want, id, key, own_name};
+use super::{Bench, Event, Fact, Fault, NS_PER_MS, Step, Want, id, key, own_name};
 use crate::invariants::{Limits, Violation};
 
 /// How much time one step of a search passes, ms. Every wait of a scene is a multiple of it.
@@ -415,10 +415,10 @@ impl fmt::Display for Counterexample {
 
 impl std::error::Error for Counterexample {}
 
-/// Takes a scene through every state it can reach, breadth first, and returns what it covered or a
-/// shortest run that broke invariant 18.
-pub fn explore(scene: &Scene) -> Result<Explored, Counterexample> {
-    let mut bench = Bench::new(waits(scene.limits), scene.limits, now(scene.limits));
+/// Takes a scene, with the machine altered by `fault`, through every state it can reach, breadth
+/// first, and returns what it covered or a shortest run that broke invariant 18.
+pub fn explore(scene: &Scene, fault: Fault) -> Result<Explored, Counterexample> {
+    let mut bench = Bench::new(waits(scene.limits), scene.limits, now(scene.limits), fault);
     let mut steps = Vec::new();
     for event in (scene.before)() {
         let step = Step::On(event);
