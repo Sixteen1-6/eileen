@@ -19,8 +19,8 @@
 //!   source of `from_app_vendor`) and the installer for approved MCP servers ([`install`]: from
 //!   the plan to the setting and the names of the server's tools, with a sentence for each way it
 //!   can fail); `models.toml` for the face model and `eileen-apps setup` and `doctor` ([`cli`]).
-//! - The `resolve_reply`, `resolve_settings`, `registry_reply`, `media_link`, `npm_lock` and
-//!   `tool_list` fuzz targets' entries (`fuzz_entry`).
+//! - The `resolve_reply`, `resolve_settings`, `registry_reply`, `media_link`, `npm_lock`,
+//!   `pypi_install` and `tool_list` fuzz targets' entries (`fuzz_entry`).
 //!
 //! # Does not own
 //!
