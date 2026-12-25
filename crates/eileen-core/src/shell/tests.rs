@@ -260,6 +260,9 @@ fn only_five_variables_may_be_set_and_only_to_a_plain_word() {
         "PATH=x a",
         "HOME=x a",
         "GIT_DIR=x git status",
+        "GIT_REF_STORAGE_FORMAT=x git status",
+        "GIT_OBJECT_STORAGE_FORMAT=x git status",
+        "GIT_REFERENCE_BACKEND=x git status",
         "a && EDITOR=x b",
         "x=1",
         "x+=1 a",
@@ -481,6 +484,7 @@ fn every_part_of_a_word_that_may_be_a_path_is_marked() {
         ("file:///x", "[file:///x][file][///x]"),
         ("--out://x", "[--out://x][--out][//x]"),
         ("C:/x", "[C:/x]"),
+        ("ab:/x", "[ab:/x][ab][/x]"),
         ("--out='C:\\x'", "[--out=C:\\x][C:\\x]"),
         ("-C:/x", "[-C:/x][-C][:/x][/x]"),
     ] {
@@ -505,6 +509,11 @@ fn a_line_past_a_limit_is_unclear() {
         (format!("a{}", " b".repeat(MAX_MARKS - 1)), format!("a{}", " b".repeat(MAX_MARKS))),
         (format!("a -{}", "b".repeat(MAX_MARKS - 1)), format!("a -{}", "b".repeat(MAX_MARKS))),
         (cds(MAX_FOLDERS - 1), cds(MAX_FOLDERS)),
+        // Each of the eight folders that the last command may run in counts, beside the `cd`s' 56.
+        (
+            format!("{}{}", cds(MAX_FOLDERS - 1), " b".repeat(24)),
+            format!("{}{}", cds(MAX_FOLDERS - 1), " b".repeat(25)),
+        ),
     ];
     for (most, more) in limits {
         assert!(bash(&most).is_ok(), "{most:.40}");
