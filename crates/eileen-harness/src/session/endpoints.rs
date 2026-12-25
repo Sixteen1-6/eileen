@@ -14,6 +14,9 @@
 //!   the session's [`SessionGrounds`], which the caller builds with
 //!   `session::session_grounds` from the same rules as the session's files,
 //!   so the registry places a path against the folder and environment the process starts with.
+//! - A worker's `open` runs on the blocking pool, since it can wait on a disk for a job whose
+//!   folder is outside Eileen's data folder. A start dropped meanwhile closes what it registers as
+//!   soon as it ends. A brain works in the data folder, so its `open` has nothing to wait for.
 //! - A refused `open` spawns nothing and closes nothing, since the `ws_` id may belong to a live
 //!   process whose endpoints the registry holds ([`EndpointError::AlreadyOpen`]).
 //! - After a successful `open`, `close` runs once that process has ended, on every path: a
@@ -30,11 +33,15 @@
 //!   every start of its own that fails, and the caller turns it into the core's events (section
 //!   3.3.8's readiness rule).
 
+use std::ops::Deref;
+use std::sync::Arc;
+
 use eileen_contracts::core_io::ShimRole;
 use eileen_contracts::harness::{
     BrainExit, HookEndpoint, SessionSpec, ShimEndpoint, WorkerCmd, WorkerEvent, WorkerRefusal,
 };
 use eileen_contracts::ids::WorkerSessionId;
+use eileen_rt::task::spawn_blocking;
 use eileen_trace::names;
 
 use super::shim_role;
@@ -54,7 +61,8 @@ pub struct SessionGrounds {
     /// The environment the process gets, without its two tokens, which the registry keeps
     /// already. Names as the host spells them.
     pub env: Vec<(String, String)>,
-    /// The job's repository or worktree and its scratch folder (`run\<session>\cwd`).
+    /// The job's repository or worktree and its scratch folder (`run\<session>\cwd`), or a general
+    /// job's own folder in the jobs folder.
     pub job_folders: Vec<String>,
     /// The job's temporary folders.
     pub job_temp: Vec<String>,
@@ -114,6 +122,9 @@ pub enum EndpointError {
     /// The OS's random generator failed, so no token was minted.
     #[error("the OS's random generator failed, so no token was minted")]
     Random,
+    /// `open` panicked, or the process was ending.
+    #[error("the session's endpoints were not opened to the end")]
+    Unfinished,
 }
 
 /// Why a session's last start ended without a process to drive.
@@ -203,14 +214,14 @@ pub struct BrainEnd {
 ///
 /// Gives the last process's exit code, or why the last start had no process to drive.
 pub async fn run_worker<E, D>(
-    endpoints: &E,
+    endpoints: &Arc<E>,
     spec: &SessionSpec,
     grounds: &SessionGrounds,
     mut new_driver: impl FnMut() -> D,
     mut run: impl AsyncFnMut(&mut D, WorkerSession) -> WorkerEnd,
 ) -> Result<Option<i32>, StartError>
 where
-    E: SessionEndpoints + ?Sized,
+    E: SessionEndpoints + ?Sized + 'static,
     D: WorkerDriver,
 {
     let session = spec.session;
@@ -220,9 +231,9 @@ where
     }
     let mut bypass = spec.bypass;
     loop {
-        let launch = SessionSpec { bypass, ..open(endpoints, spec, role, grounds)? };
         // Declared before the driver, so the driver is dropped first on every path.
-        let _opened = Opened { endpoints, session };
+        let (launch, _opened) = open_apart(endpoints, spec, role, grounds).await?;
+        let launch = SessionSpec { bypass, ..launch };
         let mut driver = new_driver();
         let started = driver.start(launch).await?;
         match run(&mut driver, started).await {
@@ -281,6 +292,27 @@ where
     }
 }
 
+/// [`open`] on the blocking pool, with what closes the endpoints once it is dropped. That is made
+/// there too, so it closes them even when nobody waits for this any more.
+async fn open_apart<E>(
+    endpoints: &Arc<E>,
+    spec: &SessionSpec,
+    role: ShimRole,
+    grounds: &SessionGrounds,
+) -> Result<(SessionSpec, Opened<Arc<E>>), StartError>
+where
+    E: SessionEndpoints + ?Sized + 'static,
+{
+    let session = spec.session;
+    let (endpoints, spec, grounds) = (Arc::clone(endpoints), spec.clone(), grounds.clone());
+    let opening = spawn_blocking("harness.open", move || {
+        let launch = open(&*endpoints, &spec, role, &grounds)?;
+        Ok((launch, Opened { endpoints, session }))
+    });
+    let unfinished = |_ended| Err(not_opened(session, EndpointError::Unfinished.into()));
+    opening.await.unwrap_or_else(unfinished)
+}
+
 /// Logs a start that ended before any spawn, and gives its error back.
 fn not_opened(session: WorkerSessionId, error: StartError) -> StartError {
     tracing::warn!(name: names::WORKER_FAULT, ws_id = %session, fault = %error);
@@ -288,12 +320,12 @@ fn not_opened(session: WorkerSessionId, error: StartError) -> StartError {
 }
 
 /// A session whose `open` succeeded: dropping it closes the session's endpoints.
-struct Opened<'a, E: SessionEndpoints + ?Sized> {
-    endpoints: &'a E,
+struct Opened<R: Deref<Target: SessionEndpoints>> {
+    endpoints: R,
     session: WorkerSessionId,
 }
 
-impl<E: SessionEndpoints + ?Sized> Drop for Opened<'_, E> {
+impl<R: Deref<Target: SessionEndpoints>> Drop for Opened<R> {
     fn drop(&mut self) {
         self.endpoints.close(self.session);
     }

@@ -732,8 +732,9 @@ fn register_tokens(
 
 /// Writes the session's run folder: the settings file, the MCP config, and the working folder
 /// when it is the session's scratch folder there (section 2.5: `run\<session>\cwd`). Any other
-/// working folder is the job's repository, which must already be a folder: a missing or
-/// mistyped one is refused before anything is written, never created empty in the user's tree.
+/// working folder is the job's repository, or its folder in the jobs folder, made before the
+/// session, which must already be a folder: a missing or mistyped one is refused before anything
+/// is written, never created empty in the user's tree.
 async fn write_files(files: &SessionFiles) -> Result<(), DriverError> {
     let failed = |what: &'static str| {
         move |error: io::Error| DriverError::Files { what, kind: error.kind() }
