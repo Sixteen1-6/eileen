@@ -12,15 +12,19 @@ use eileen_contracts::jobs::Tier;
 use eileen_contracts::record::BlobRef;
 use serde_json::json;
 
-use super::{Click, Control, MIN_SETTLE, Session, means_the_same, settles_in};
+use super::{Click, Control, MIN_SETTLE, means_the_same, settles_in};
 use crate::draw::{Frame, Item, Rect};
 use crate::layout::{Screen, Standing, layout};
 use crate::protocol::samples::every_input;
 use crate::protocol::{LineError, MAX_LINE_BYTES, decode_input, encode_state};
+use crate::text::FixedWidth;
 
 mod every_order;
 mod mic;
 mod panels;
+
+/// Every test's session, whose texts the stand-in for an engine measures.
+type Session = super::Session<FixedWidth>;
 
 /// A click on the "Muted" of [`muted`].
 const UNMUTE: HudInput = HudInput::Unmute { epoch: 1 };
@@ -104,6 +108,11 @@ fn confirm(id: u64, question: &str) -> HudState {
     with(HudPanel::Confirm { image: None, question: question.to_owned(), options, id })
 }
 
+fn error(id: u64, fix: &str) -> HudState {
+    let (sentence, fix_label) = ("Resolve is not running.".to_owned(), Some(fix.to_owned()));
+    with(HudPanel::Error { id, sentence, fix_label })
+}
+
 fn reply(text: &str) -> HudState {
     with(HudPanel::Markdown(Untrusted::new(text.to_owned())))
 }
@@ -140,7 +149,7 @@ fn first_run(ticked: bool) -> HudState {
 
 /// A session on [`DESKTOP`] that has shown `state` since the process started.
 fn showing(state: &HudState) -> Session {
-    let mut session = Session::new(DESKTOP, MIN_SETTLE);
+    let mut session = Session::new(DESKTOP, MIN_SETTLE, FixedWidth);
     show(&mut session, state, 0);
     session
 }
@@ -220,14 +229,14 @@ fn how_long_every_input_waits_and_whether_it_counts_while_out_of_date() {
 
 #[test]
 fn a_line_the_hud_cannot_read_leaves_the_last_state_marked_out_of_date() {
-    let mut session = Session::new(DESKTOP, MIN_SETTLE);
+    let mut session = Session::new(DESKTOP, MIN_SETTLE, FixedWidth);
     assert_eq!(session.state_line(b"  \n", at(0)), Err(LineError::Blank));
     assert_eq!(undrawn(&session), None, "nothing to draw before the core sends a state");
 
     let open = HudState { approvals: asking(&[email()]).approvals, ..muted() };
     show(&mut session, &open, 0);
     let good = frame(&session).clone();
-    assert_eq!(good, layout(&open, Standing::Latest, &DESKTOP, at(0)));
+    assert_eq!(good, layout(&open, Standing::Latest, &DESKTOP, at(0), &FixedWidth));
     assert!(words(&good).contains(&"Muted"));
 
     let refused = session.state_line(b"{\"v\":2}", at(100));
@@ -259,6 +268,7 @@ fn while_out_of_date_only_a_click_that_names_all_it_acts_on_counts() {
             HudInput::ApproveSkillLine { skill: skill(), line: 1 },
             false,
         ),
+        (error(1, "Open Resolve"), HudInput::Fix { error: 1 }, false),
         (took_over(1), HudInput::ContinueDesktopJobs, false),
     ] {
         for drawn in [false, true] {
@@ -289,7 +299,7 @@ fn a_click_sends_what_it_hits_with_its_physical_flag() {
         assert_eq!((line.input, line.physical), (HudInput::Deny(email()), physical));
     }
     assert_eq!(session.click(0, 0, true, up(3_000)), Click::Nothing, "no control there");
-    let mut silent = Session::new(DESKTOP, MIN_SETTLE);
+    let mut silent = Session::new(DESKTOP, MIN_SETTLE, FixedWidth);
     assert_eq!(silent.click(x, y, true, up(3_000)), Click::Nothing, "no state yet");
 }
 
@@ -385,7 +395,7 @@ fn a_clock_that_goes_back_makes_no_control_look_older() {
 
 #[test]
 fn a_frame_is_offered_until_it_is_drawn_and_again_only_when_it_changes() {
-    let mut session = Session::new(DESKTOP, MIN_SETTLE);
+    let mut session = Session::new(DESKTOP, MIN_SETTLE, FixedWidth);
     session.tick(at(0));
     session.move_to(DESKTOP, at(0));
     draws(&mut session, 0);
@@ -474,7 +484,7 @@ fn a_slower_double_click_setting_holds_clicks_longer_and_a_faster_one_no_shorter
         for (input, counts_at, before) in
             [(HudInput::Approve(email()), wait, None), (UNMUTE, listens, Some(HudInput::Mute))]
         {
-            let mut early = Session::new(DESKTOP, up(double_click));
+            let mut early = Session::new(DESKTOP, up(double_click), FixedWidth);
             show(&mut early, &open, 0);
             let place = find(&early, &input);
             let mut late = early.clone();
@@ -524,6 +534,7 @@ fn a_click_meant_for_what_a_control_said_before_does_not_count() {
         ),
         (first.clone(), confirm(1, "Which file?"), confirm(1, "Delete which file?")),
         (first, sheet(["face", "hand"]), sheet(["hand", "face"])),
+        (HudInput::Fix { error: 1 }, error(1, "Open Resolve"), error(1, "Close Resolve")),
         (HudInput::ContinueDesktopJobs, took_over(1), took_over(2)),
         (
             HudInput::RunHeardLine { turn: TurnId::from_parts(1, 1) },
@@ -590,7 +601,7 @@ fn an_input_too_long_for_one_line_is_refused_not_sent() {
 fn a_restarted_hud_draws_the_same_frame_once_the_core_resends() {
     let busy = HudState { first_run: first_run(true).first_run, ..asking(&[email()]) };
     let before = showing(&busy);
-    let mut after = Session::new(DESKTOP, MIN_SETTLE);
+    let mut after = Session::new(DESKTOP, MIN_SETTLE, FixedWidth);
     say(&mut after, &busy, 0);
     assert_eq!(undrawn(&after).as_ref(), Some(frame(&before)));
 }

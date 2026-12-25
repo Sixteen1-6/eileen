@@ -929,11 +929,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
   a second signal quitting at once. Eileen keeps the phases and the two signals; the deadline
   and the crash watch were already the driver's, so this part only joins the pieces, and the
   composition root gets what the runtime made instead of building beside it. Tests:
-  `cli::run::tests::the_first_ctrl_c_asks_the_run_to_stop_and_waits_for_it_to_end`,
+  `cli::process::tests::the_first_ctrl_c_asks_the_run_to_stop_and_waits_for_it_to_end`,
   `a_second_ctrl_c_drops_a_run_that_will_not_end`,
-  `a_component_that_fails_ends_the_run_with_its_name_and_no_press`,
-  `a_flag_whose_part_is_not_built_is_refused_not_ignored` and
-  `the_session_id_carries_the_wall_clock_and_the_random_bits`; in `eileen-cli`,
+  `a_component_that_fails_ends_the_run_with_its_name_and_no_press` and
+  `the_session_id_carries_the_wall_clock_and_the_random_bits`, and
+  `cli::run::tests::a_flag_whose_part_is_not_built_is_refused_not_ignored`; in `eileen-cli`,
   `it::commands::eileen_run_wires_the_core_and_the_same_components` (now
   `eileen_run_wires_the_core_and_brings_the_servers_their_parts`) and
   `it::process::eileen_run_says_why_it_cannot_start`. Not here, in the next
@@ -1621,6 +1621,63 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `StoreEvent::Loaded` yet (WP1); only `jobs` rows are read back today, so the other five
   tables' formats are read by the tests alone; the other files of section 2.15 get their number
   when they are first written.
+- `wp2/press-answer` (feature, after `wp2/shell-win-component` and the contracts amendment
+  `amend/press-answer`, #965): the core's mute answer names the press, and the Windows shell
+  trusts it, the lasting fix that entry asks for. `eileen-core` numbers every change of its mute
+  (`mute::MuteEpoch`, unique within one life of the core and kept in the snapshot's counters as
+  `mute_epoch`; a number stuck at its top never unmutes) and takes `UserInput::MutePress { press,
+  seen }` as a compare and set (`mute::press_leaves`): a press unmutes only the mute whose number
+  it names, and every other press mutes. Every HUD state carries `MuteMark { epoch, answers }`,
+  `answers` being the last press taken whether or not it changed the mute, so a press that moved
+  nothing still gets a snapshot. `eileen_platform::shell_component` turns a device's press (the
+  host's `ToggleMute`) into a `MutePress` numbered above the last `answers` it read, carrying the
+  mute and number the tray has shown for `REACTION`, or nothing. Gone from the shell: its own mute
+  numbering (a drawing now carries the core's mute and number), the rule that no press toggles
+  after a taken toggle until a snapshot changes the mute or the 30 s keep passes, and "a snapshot
+  that leaves the mute as it was answers nothing". A second quick press carries the same old
+  number, so the core mutes it. Kept: `REACTION`, a refused drawing forgets what was shown, a
+  waiting press offered again every `OFFER_AGAIN` (now as it was made: the core judges it), and
+  presses that wait together become one `SetMute(true)`. A snapshot whose number or answer goes
+  back is a core that started again, which may give an old number to another mute, so the user
+  knows its mute only once the tray has shown it for `REACTION` again (a tray that already shows
+  that very mute is not drawn again, so the restart costs one `REACTION`), and a press waiting
+  from the last life becomes `SetMute(true)`. Either half of that check catches a restart the
+  other misses: the number alone when no press was ever answered, the answer alone when the new
+  life's mute has the same number. The orders test keeps its every-order walk
+  to depth 6, with a model of the core's compare, and no longer assumes the core reads its queue
+  within a keep. `eileen-sim`'s invariant 9 counts the mute's changes from the core's
+  announcements (and takes the number from a snapshot a core resumes), and a `MutePress` that did
+  not see the mute the core holds may not turn capture on, and owes it off like any mute; the
+  exhaustive search, which makes no press, hashes its states without the number, so its reach is
+  unchanged. Not built here: the simulator's random inputs make no `MutePress` yet (adding one
+  changes every seed's inputs, so it waits for a run that regenerates the regression files), and
+  `ToggleMute` stays for the Linux shell (WP10), which moves in its own pull request. Not verified
+  on this Mac: the Windows hosts (`eileen-shell-win`) compile and run only on CI's Windows job;
+  their code is unchanged, since a host still reports a device's press as `ToggleMute` and the
+  component makes it a `MutePress`. Prior art: the Language Server Protocol's request ids
+  (`microsoft/vscode-languageserver-node`, `jsonrpc/src/common/connection.ts`, 8c3cad4a14,
+  `handleResponse`), Redux Toolkit's `requestId` and `condition`
+  (`packages/toolkit/src/createAsyncThunk.ts`, e688790c50), and Home Assistant's `Context`
+  (`homeassistant/core.py`, 825424ff94), which keeps the old context when a set changes nothing,
+  the blind spot `answers` closes. Done better: the safety rests on the core's compare in the step
+  that reads the press, not on the answer arriving or on when the core reads its queue. Tests:
+  `eileen-core` `mute::tests::{a_press_unmutes_only_the_mute_it_saw,
+  a_press_that_saw_no_mute_mutes, a_number_at_its_top_is_stuck_and_never_unmutes}`,
+  `tests::every_change_of_the_mute_is_numbered_and_kept_in_the_snapshot` and
+  `tests::mute::{a_press_unmutes_only_the_mute_whose_number_it_names,
+  a_press_that_saw_nothing_or_the_microphone_on_mutes,
+  a_press_that_changes_nothing_is_still_answered_by_a_snapshot}`; `eileen-platform`
+  `shell_component::tests::orders::{no_order_of_mutes_drawings_pauses_and_presses_lets_a_press_meant_to_mute_unmute,
+  a_press_answered_with_the_mute_as_it_was_leaves_the_next_press_free}` and
+  `shell_component::tests::presses::{a_press_is_numbered_above_every_press_the_core_answered,
+  a_core_that_starts_again_forgets_what_the_tray_showed,
+  a_core_that_starts_again_with_the_same_mute_costs_a_reaction_and_no_drawing,
+  a_press_that_waits_while_the_core_starts_again_names_no_mute_of_the_old_life}`; `eileen-sim`
+  `invariants::tests::audio::{invariant_9_holds_when_a_press_unmutes_the_very_mute_it_saw,
+  invariant_9_fails_when_a_press_that_saw_another_mute_turns_capture_on,
+  invariant_9_fails_when_a_stale_press_leaves_capture_on}` and
+  `world::mute_press::{a_press_unmutes_only_the_mute_it_saw_and_the_watch_agrees,
+  the_watch_takes_the_mute_number_from_the_snapshot_a_core_resumes}`.
 
 ## Surprises
 

@@ -115,6 +115,48 @@ fn a_changed_short_long_or_missing_file_is_refused() {
     assert!(matches!(read(None), Err(ModelError::Unreadable { .. })));
 }
 
+/// The recognizer's and the voice's files of BUILD.md section 4.2, with what each must be.
+const SPEECH: [(&str, ModelRole, u64, &str, &str); 8] = [
+    ("nemotron-encoder", ModelRole::Asr, 652_916_849, "7d932213491ad355", "52056fdc0709"),
+    ("nemotron-decoder", ModelRole::Asr, 7_257_753, "0be9702c2f427a2b", "52056fdc0709"),
+    ("nemotron-joiner", ModelRole::Asr, 1_735_862, "a35eac38a22ebceb", "52056fdc0709"),
+    ("nemotron-tokens", ModelRole::Asr, 8_952, "dc0b4584ab2e4ddb", "52056fdc0709"),
+    ("phonon-config", ModelRole::Tts, 4_634, "b5d0f88353638370", "a924866d9e6e"),
+    ("phonon-tokenizer", ModelRole::Tts, 277_967, "691a00068fa7b989", "a924866d9e6e"),
+    ("phonon-weights", ModelRole::Tts, 64_512_352, "a7d9aad2cd6dc664", "a924866d9e6e"),
+    ("phonon-voice", ModelRole::Tts, 256_136, "a879938aa9a2df0a", "6eb682034a8b"),
+];
+
+#[test]
+fn the_list_pins_the_recognizer_and_the_voice_of_the_plan() {
+    for (name, role, size, sha256, commit) in SPEECH {
+        let model = listed(name).unwrap();
+        assert_eq!((model.role, model.size), (role, size), "{name}");
+        assert!(model.sha256.starts_with(sha256), "{name}: {}", model.sha256);
+        assert!(model.url.contains(&format!("/{commit}")), "{name}: {}", model.url);
+        assert_eq!(model.languages, LanguageSupport::Listed(vec!["en".to_owned()]), "{name}");
+        assert_eq!(model.residency, Residency::Always, "{name}");
+    }
+    let voice = listed("phonon-voice").unwrap();
+    assert!(voice.file.ends_with("/hadley.safetensors"), "{}", voice.file);
+}
+
+/// Hugging Face answers a `/resolve/` address of a file it serves itself with a redirect that
+/// names no host, which setup refuses; such a file is fetched from its `/raw/` address, and a
+/// `/resolve/` one is sent on to a CDN that its entry names.
+#[test]
+fn a_hugging_face_file_comes_from_raw_or_from_a_named_cdn() {
+    for (name, model) in list().unwrap() {
+        let Some(path) = model.url.strip_prefix("https://huggingface.co/") else { continue };
+        if path.contains("/raw/") {
+            assert!(model.redirects.is_empty(), "{name}: {:?}", model.redirects);
+        } else {
+            assert!(path.contains("/resolve/"), "{name}: {}", model.url);
+            assert!(model.redirects.contains(&"us.aws.cdn.hf.co".to_owned()), "{name}");
+        }
+    }
+}
+
 #[test]
 fn a_large_models_file_is_checked_without_keeping_its_bytes() {
     let path = check(Some(b"abc")).unwrap();

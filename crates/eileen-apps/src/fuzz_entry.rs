@@ -11,6 +11,7 @@ use std::sync::OnceLock;
 
 use eileen_contracts::ids::{MonoTime, WallTime};
 use eileen_contracts::learn::PublisherKind;
+use eileen_contracts::tools::apps::ResolvePage;
 use serde_json::{Map, Value};
 
 use crate::install::lock::{
@@ -19,6 +20,13 @@ use crate::install::lock::{
 use crate::media::{
     MAX_TITLE_CHARS, MAX_URL_BYTES, MediaHistory, shows_expected, titles_match, url_at,
     youtube_video_id,
+};
+use crate::resolve::bridge::methods::clip::{
+    AddVersion, ApplyDrx, DeleteFusionComp, FusionComps, ImportFusionComp, LoadFusionComp,
+    LoadVersion, Versions,
+};
+use crate::resolve::bridge::methods::timeline::{
+    CurrentItem, ExportStill, GotoTc, Marker, MarkerAdd, Markers, OpenPage, TimelineInfo,
 };
 use crate::resolve::bridge::methods::{
     Hello, LoadProject, Method, ProjectsRecent, SetTimeline, Timelines,
@@ -59,7 +67,8 @@ static VENDORS: OnceLock<Result<AppVendors, VendorsError>> = OnceLock::new();
 /// What the Resolve bridge writes, line by line, while it always has a request to answer. A line
 /// ends that request when it names it, with the error or else the result that it holds, or when
 /// it is too long to be read. Any other line leaves the request be. Each method then reads the
-/// result, and takes a change for done only when the result shows it.
+/// result, and takes a change for done only when the result shows it, or is empty where Resolve
+/// has nothing to show.
 pub fn resolve_reply(data: &[u8]) -> Result<(), &'static str> {
     let mut bridge = Bridge::default();
     let nothing = bridge.started(MonoTime(0)).is_none();
@@ -117,19 +126,58 @@ fn short(message: &str) -> bool {
 
 /// Every method reads this result, as if it were its own.
 fn each_method_reads(result: &Value) -> Result<(), &'static str> {
-    let name = || "Holiday".to_owned();
-    // A list can stand for a map with its values in order, which no bridge of Eileen's writes.
-    let shown = result.is_array() || result.get("current").is_some_and(|now| now == "Holiday");
+    let own = || "eileen-j7".to_owned();
+    let text = |field: &str| result.get(field).and_then(Value::as_str);
+    let is_own = |field: &str| text(field) == Some("eileen-j7");
+    let has_own = |field: &str| {
+        let names = result.get(field).and_then(Value::as_array);
+        names.is_some_and(|names| names.iter().any(|name| name == "eileen-j7"))
+    };
+    let marker = Marker { frame: 120, name: own(), color: "Blue".to_owned() };
+    let still = ExportStill { file: own(), tc: Some("01:00:07;13".to_owned()) };
+    let grade = ApplyDrx { item: own(), version: own(), file: own(), all_layers: true };
+    let same_time = text("tc")
+        .is_some_and(|tc| tc.bytes().filter(u8::is_ascii_digit).eq(b"01000713".iter().copied()));
+    let same_marker = result.get("frame").and_then(Value::as_i64) == Some(120) && is_own("name");
+    let empty = result.as_object().is_some_and(Map::is_empty);
+    let new_and_current = is_own("current") && !has_own("before");
+    // Whether each takes the result for its own, and whether the result shows what it asked for.
     let changes = [
-        reads(&LoadProject { name: name() }, result)?,
-        reads(&SetTimeline { name: name() }, result)?,
+        (reads(&LoadProject { name: own() }, result)?, is_own("current")),
+        (reads(&SetTimeline { name: own() }, result)?, is_own("current")),
+        (reads(&OpenPage { page: ResolvePage::Color }, result)?, text("current") == Some("color")),
+        (reads(&still, result)?, same_time),
+        (reads(&MarkerAdd { marker }, result)?, same_marker && text("color") == Some("Blue")),
+        (
+            reads(&AddVersion { item: own(), name: own() }, result)?,
+            new_and_current && !is_own("previous"),
+        ),
+        (reads(&LoadVersion { item: own(), name: own() }, result)?, is_own("current")),
+        (
+            reads(&ImportFusionComp { item: own(), file: own(), name: own() }, result)?,
+            has_own("names") && !has_own("before"),
+        ),
+        (reads(&LoadFusionComp { item: own(), name: own() }, result)?, empty),
+        (reads(&DeleteFusionComp { item: own(), name: own() }, result)?, !has_own("names")),
+        (reads(&grade, result)?, new_and_current && has_own("labels")),
     ];
-    if changes.contains(&true) && !shown {
+    // A list can stand for a map with its values in order, which no bridge of Eileen's writes.
+    if !result.is_array() && changes.iter().any(|(taken, shown)| *taken && !shown) {
         return Err("a change was taken for done that the result does not show");
+    }
+    let timeline = TimelineInfo.read(Ok(result.clone()));
+    if timeline.is_ok_and(|timeline| !(1.0..=1_000.0).contains(&timeline.fps)) {
+        return Err("a timeline has a rate that nothing can count with");
     }
     reads(&Hello, result)?;
     reads(&ProjectsRecent, result)?;
     reads(&Timelines, result)?;
+    reads(&TimelineInfo, result)?;
+    reads(&GotoTc { tc: own() }, result)?;
+    reads(&CurrentItem, result)?;
+    reads(&Markers, result)?;
+    reads(&Versions { item: own() }, result)?;
+    reads(&FusionComps { item: own() }, result)?;
     Ok(())
 }
 
