@@ -24,7 +24,8 @@ struct Orders {
     news: Receiver<AgentNews>,
 }
 
-/// A connection, and what goes over it.
+/// A connection, and what goes over it. Only one to a computer runs at a time ([`super::keep`]),
+/// since an answer over another would be taken for an answer over this one.
 pub(super) struct Link<S> {
     conn: Conn<S>,
     /// If the other computer gives this one orders.
@@ -35,7 +36,8 @@ pub(super) struct Link<S> {
 
 impl<S: AsyncRead + AsyncWrite> Link<S> {
     /// `host` settles what the other computer asks, if that one is this one's home; `remote` is
-    /// that computer, if it takes this one's orders.
+    /// that computer, if it takes this one's orders. Tell it with [`Remote::away`] when this
+    /// connection is gone and no other took its place: until then requests wait for it.
     pub(super) fn new(conn: Conn<S>, host: Option<&Host>, remote: Option<Remote>) -> Self {
         // From before the first request is settled, so that no entry falls between the two.
         let orders = host.map(|host| Orders { host: host.clone(), news: host.news() });
@@ -58,20 +60,20 @@ impl<S: AsyncRead + AsyncWrite> Link<S> {
             if let Some(remote) = remote {
                 remote.make(conn);
             }
-            let room = conn.has_room();
+            let quick = conn.is_quick();
             let listen = async {
-                // What waits for room must hear when there is some.
-                if room { conn.next().await.map(Some) } else { conn.next_or_room().await }
+                // What waits for its turn must hear when it has come.
+                if quick { conn.next().await.map(Some) } else { conn.next_or_quick().await }
             };
             let heard = tokio::select! {
                 biased;
                 heard = listen => heard,
-                told = entry(orders.as_mut(), room) => match told {
+                told = entry(orders.as_mut(), quick) => match told {
                     Ok(told) if conn.tell(name::ENTRY, &told).is_ok() => continue,
                     Ok(_) => return End::Cut,
                     Err(end) => return end,
                 },
-                () = asked(remote.as_ref()), if room => continue,
+                () = asked(remote.as_ref()), if quick => continue,
             };
             match heard {
                 Ok(Some(Heard::Ask { id, name, with })) => {
@@ -136,10 +138,10 @@ fn fields(news: &AgentNews) -> Option<Body> {
     }
 }
 
-/// The next entry to tell, if there is `room` for it.
-async fn entry(orders: Option<&mut Orders>, room: bool) -> Result<Body, End> {
+/// The next entry to tell, if the connection is `quick` enough for one.
+async fn entry(orders: Option<&mut Orders>, quick: bool) -> Result<Body, End> {
     let Some(Orders { host, news }) = orders else { return pending().await };
-    if !room {
+    if !quick {
         // A home that does not read must not keep this computer from closing.
         host.closed().await;
         return Err(End::HostClosed);

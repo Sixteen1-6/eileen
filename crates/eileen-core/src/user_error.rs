@@ -3,7 +3,7 @@
 //! sentences and fixes as the core meets them.
 
 use eileen_contracts::bus::{FixAction, UserError, UserErrorKind};
-use eileen_contracts::harness::BrainExit;
+use eileen_contracts::harness::{AccountProblem, BrainExit};
 
 /// A `jobs_dispatch` of `ml_project`, the one kind v0.1 does not run (section 2.5): the
 /// sentence says ML projects on the user's Colab come in the next version and offers what runs
@@ -20,16 +20,36 @@ pub(crate) fn job_kind_unavailable() -> UserError {
     }
 }
 
+/// Where the vendor says why it holds an account and takes an appeal, as its CLI's own message
+/// for one names it.
+const HOLD_PAGE: &str = "https://claude.ai/restricted";
+
 /// The primary brain process ended by itself or could not start, for `reason`, and is started
 /// again (`brain/life.rs`); `None` when the core ordered the exit, which is no error. The fix is
 /// the check of the `claude` CLI, which says how to install, update and sign in to it. It reads no
-/// setting, so a setting that names no brain has none.
+/// setting and no account, so a setting that names no brain has none, and of the problems with an
+/// account only a hold has one: its page. Where a bill is paid or an account verified depends on
+/// the account.
 pub(crate) fn brain_stopped(reason: BrainExit) -> Option<UserError> {
-    let doctor = FixAction::Doctor { area: "claude".to_owned() };
+    let fix = match reason {
+        BrainExit::Ordered => return None,
+        BrainExit::CliNotFound
+        | BrainExit::CliTooOld
+        | BrainExit::SignedOut
+        | BrainExit::TimedOut
+        | BrainExit::Other => Some(FixAction::Doctor { area: "claude".to_owned() }),
+        BrainExit::Account(AccountProblem::OnHold) => {
+            Some(FixAction::OpenUri { uri: HOLD_PAGE.to_owned() })
+        }
+        BrainExit::Account(
+            AccountProblem::Unpaid | AccountProblem::Unverified | AccountProblem::SubscriptionOff,
+        )
+        | BrainExit::BadSetting => None,
+    };
     Some(UserError {
         kind: UserErrorKind::BrainStopped,
         sentence: brain_stopped_sentence(reason)?.to_owned(),
-        fix: (reason != BrainExit::BadSetting).then_some(doctor),
+        fix,
     })
 }
 
@@ -39,7 +59,7 @@ pub(crate) fn brain_stopped(reason: BrainExit) -> Option<UserError> {
 /// The CLI is looked for once, as Eileen starts, and an update can put it in another folder, so
 /// one that is missing or too old needs a new start of hers. So does a setting, which the harness
 /// reads as it starts. A new sign-in does not, since a failed one ends the process, and one
-/// started after the new sign-in finds it.
+/// started after the new sign-in finds it. Nor does an account that the vendor serves again.
 pub(crate) const fn brain_stopped_sentence(reason: BrainExit) -> Option<&'static str> {
     Some(match reason {
         BrainExit::Ordered => return None,
@@ -54,6 +74,25 @@ pub(crate) const fn brain_stopped_sentence(reason: BrainExit) -> Option<&'static
         BrainExit::SignedOut => {
             "Claude Code is not signed in, so I can't answer: sign in to it, then ask me again."
         }
+        BrainExit::Account(problem) => match problem {
+            AccountProblem::Unpaid => {
+                "Your Claude account has a bill to pay or no credit left, so I can't answer: \
+                 settle that, then ask me again."
+            }
+            AccountProblem::OnHold => {
+                "Your Claude account is on hold, so I can't answer: settle that with Anthropic, \
+                 or sign in to Claude Code with another account, then ask me again."
+            }
+            AccountProblem::Unverified => {
+                "Your Claude account has to be verified first, so I can't answer: do that on \
+                 Anthropic's website, then ask me again."
+            }
+            AccountProblem::SubscriptionOff => {
+                "Your organization does not let Claude Code use its plan, so I can't answer: ask \
+                 its administrator, or sign in to Claude Code with another account, then ask me \
+                 again."
+            }
+        },
         BrainExit::TimedOut => {
             "Claude Code took too long to respond, so I am restarting it: ask me again in a moment."
         }

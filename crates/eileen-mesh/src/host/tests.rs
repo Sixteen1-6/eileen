@@ -3,8 +3,8 @@ use std::task::{Context, Poll};
 use eileen_contracts::ids::{Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
-    AgentPage, AgentState, AnswerAgent, MAX_TEXT_BYTES, OneAgent, QuestionPart, ReadAgent,
-    TellAgent, name,
+    AgentPage, AgentState, AnswerAgent, InterruptAgent, MAX_TEXT_BYTES, OneAgent, QuestionPart,
+    ReadAgent, TellAgent, name,
 };
 use eileen_stdx::clock::ManualClock;
 use serde::Serialize;
@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
 
 use super::*;
-use crate::agents::ENDED;
+use crate::agents::{ENDED, NO_ROUTE};
 use crate::conn::MAX_UNSENT;
 
 /// Entries that are more than may wait unsent, and fewer than may wait for a connection.
@@ -165,6 +165,11 @@ pub(crate) fn tell(number: u128, input: u128, text: &str) -> Body {
     body(&TellAgent { agent: id(number), input, text: text.to_owned() })
 }
 
+pub(crate) fn interrupt(number: u128, input: u128) -> Body {
+    let input = AgentInputId::from_parts(1, input);
+    body(&InterruptAgent { agent: id(number), input })
+}
+
 pub(crate) fn one(number: u128) -> Body {
     body(&OneAgent { agent: id(number) })
 }
@@ -203,7 +208,7 @@ async fn an_agent_starts_is_told_and_stops() {
         [AgentEvent::Started { model: None, folder: None }, said("more")]
     );
 
-    host.ask(name::INTERRUPT, one(1)).unwrap();
+    host.ask(name::INTERRUPT, interrupt(1, 1)).unwrap();
     settle().await;
     assert!(matches!(events(&host, 1).last(), Some(AgentEvent::TurnEnded { .. })));
     // It ends at once, and each time for the reason it was given, not its own.
@@ -237,7 +242,7 @@ async fn an_interrupt_tells_that_its_question_is_withdrawn() {
     host.ask(name::START, start(1, "wonder")).unwrap();
     settle().await;
     let question = page(&host, 1).agent.question.unwrap();
-    host.ask(name::INTERRUPT, one(1)).unwrap();
+    host.ask(name::INTERRUPT, interrupt(1, 1)).unwrap();
     settle().await;
     let page = page(&host, 1);
     let mut told = Vec::new();
@@ -419,8 +424,30 @@ async fn what_can_start_is_looked_up_only_to_list_or_to_start() {
     host.ask(name::START, start(1, "work")).unwrap();
     settle().await;
     host.ask(name::TELL, tell(1, 1, "more")).unwrap();
-    host.ask(name::INTERRUPT, one(1)).unwrap();
+    host.ask(name::INTERRUPT, interrupt(1, 1)).unwrap();
     host.ask(name::STOP, one(1)).unwrap();
     settle().await;
     assert_eq!(events(&host, 1).last(), Some(&ended(AgentEnd::Stopped)));
+}
+
+/// Cannot say what it can start.
+struct Faulty;
+
+impl SessionStarter for Faulty {
+    fn offers(&self) -> Vec<RouteOffer> {
+        panic!("a starter that panics")
+    }
+
+    fn run(&self, start: StartAgent, session: Session) -> Running {
+        Player.run(start, session)
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_starter_that_panics_when_it_is_asked_what_can_start_offers_nothing() {
+    let host = Host::new(Box::new(Faulty), Arc::new(ManualClock::new(WallTime(5))));
+    let list = host.ask(name::LIST, Body::new()).unwrap();
+    assert_eq!((&list["routes"], &list["agents"]), (&json!([]), &json!([])));
+    let refusal = host.ask(name::START, start(1, "work")).unwrap_err();
+    assert_eq!(refusal.code, NO_ROUTE);
 }

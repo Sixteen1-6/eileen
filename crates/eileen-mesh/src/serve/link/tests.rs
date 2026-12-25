@@ -1,3 +1,5 @@
+mod faults;
+
 use std::collections::BTreeMap;
 use std::future::ready;
 use std::pin::pin;
@@ -12,7 +14,7 @@ use super::*;
 use crate::agents::SERVES;
 use crate::backend::{Happened, MeshEvent};
 use crate::conn::tests::slow;
-use crate::conn::{Accepted, accept, dial};
+use crate::conn::{Accepted, SILENT_AFTER, accept, dial};
 use crate::host::MAX_NEWS;
 use crate::host::tests::{BURST, body, ended, host, id, one, page, settle, start, tell};
 use crate::link::Fresh;
@@ -202,7 +204,7 @@ async fn a_home_hears_how_its_agents_ended_when_this_computer_closes() {
 async fn a_slow_home_still_hears_how_its_agents_ended_when_this_computer_closes() {
     let host = host();
     // What waits to be sent takes longer than a goodbye may.
-    let (mut home, here) = linked_over(slow(768 * 1024)).await;
+    let (mut home, here) = linked_over(slow(60 * 1024)).await;
     let serves = async {
         let (end, here) = talk(here, Some(&host), None).await;
         here.close().await;
@@ -210,7 +212,11 @@ async fn a_slow_home_still_hears_how_its_agents_ended_when_this_computer_closes(
     };
     let closes = async {
         settle().await;
-        host.ask(name::START, start(1, "burst")).unwrap();
+        host.ask(name::START, start(1, "work")).unwrap();
+        for input in 1..=3 {
+            // It says all of this back.
+            host.ask(name::TELL, tell(1, input, &"x".repeat(1 << 16))).unwrap();
+        }
         settle().await;
         host.close().await;
     };
@@ -233,7 +239,7 @@ async fn a_slow_home_still_hears_how_its_agents_ended_when_this_computer_closes(
 #[tokio::test(start_paused = true)]
 async fn a_home_too_slow_for_the_last_of_it_is_cut_off_and_hears_nothing_twice() {
     let host = host();
-    let (mut home, here) = linked_over(slow(100 * 1024)).await;
+    let (mut home, here) = linked_over(slow(20 * 1024)).await;
     let serves = async {
         let (end, here) = talk(here, Some(&host), None).await;
         here.close().await;
@@ -260,16 +266,38 @@ async fn a_home_too_slow_for_the_last_of_it_is_cut_off_and_hears_nothing_twice()
     };
     let (end, (), (heard_end, numbers)) = tokio::join!(serves, closes, hears);
     assert_eq!((end, heard_end), (End::HostClosed, End::Cut));
-    assert!((20..100).contains(&numbers.len()), "{}", numbers.len());
+    assert!((5..20).contains(&numbers.len()), "{}", numbers.len());
     assert!(numbers.iter().copied().eq(1..=numbers.len() as u64), "in order: {numbers:?}");
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_home_that_does_not_read_keeps_this_computer_from_closing_no_longer_than_that() {
+    let takes_orders = Remote::new(MachineId::from_random([2; 16]), broadcast::channel(16).0);
+    for remote in [None, Some(&takes_orders)] {
+        let host = host();
+        let (_home, here) = linked(256).await;
+        let closes = async {
+            settle().await;
+            host.ask(name::START, start(1, "burst")).unwrap();
+            settle().await;
+            host.close().await;
+            Instant::now()
+        };
+        let ((end, here), since) = tokio::join!(talk(here, Some(&host), remote), closes);
+        assert_eq!((end, since.elapsed()), (End::HostClosed, Duration::ZERO));
+        here.close().await;
+        assert_eq!(since.elapsed(), LAST_NEWS_DEADLINE);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_home_that_turns_out_to_be_gone_is_not_waited_for_any_more() {
     let host = host();
     let (_home, here) = linked(256).await;
+    let left = Duration::from_secs(2);
     let closes = async {
-        settle().await;
+        // Nothing was heard of it for almost as long as it takes to give it up.
+        sleep(SILENT_AFTER.saturating_sub(left)).await;
         host.ask(name::START, start(1, "burst")).unwrap();
         settle().await;
         host.close().await;
@@ -278,7 +306,7 @@ async fn a_home_that_does_not_read_keeps_this_computer_from_closing_no_longer_th
     let ((end, here), since) = tokio::join!(talk(here, Some(&host), None), closes);
     assert_eq!((end, since.elapsed()), (End::HostClosed, Duration::ZERO));
     here.close().await;
-    assert_eq!(since.elapsed(), LAST_NEWS_DEADLINE);
+    assert!(since.elapsed() <= left, "it was told goodbye: {:?}", since.elapsed());
 }
 
 #[tokio::test(start_paused = true)]
@@ -367,18 +395,20 @@ async fn what_the_home_asks_is_settled_before_it_is_told_more() {
     let (mut home, here) = linked(1 << 16).await;
     let asks = async {
         settle().await;
-        let asked = home.ask(name::STOP, &one(1)).unwrap();
+        let asked: Vec<_> = (0..16).map(|_| home.ask(name::STOP, &one(1)).unwrap()).collect();
         tokio::select! {
             biased;
             heard = home.next() => panic!("{heard:?}"),
-            // It has left by now.
+            // They have left by now.
             () = ready(()) => {}
         }
         for input in 0..50 {
             host.ask(name::TELL, tell(1, input, "x")).unwrap();
         }
-        let first = home.next().await.unwrap();
-        assert!(matches!(first, Heard::Answer { id, .. } if id == asked), "{first:?}");
+        for asked in asked {
+            let next = home.next().await.unwrap();
+            assert!(matches!(next, Heard::Answer { id, .. } if id == asked), "{next:?}");
+        }
         home.close().await;
     };
     assert_eq!(tokio::join!(talk(here, Some(&host), None), asks).0.0, End::Closed);

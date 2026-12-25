@@ -50,5 +50,5 @@ strip 1584,16 320x48 opacity 90%
   fill 1584,16 320x48 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"

@@ -8,7 +8,7 @@ strip 1584,976 320x48 opacity 90%
   fill 1584,976 320x48 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Hourglass #a0a0a8ff
-  hit 1592,984 32x32 "toggle_mute"
+  hit 1592,984 32x32 "mute"
   text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Loading speech"
 
 # Listening
@@ -17,7 +17,7 @@ strip 1584,976 320x48 opacity 90%
   fill 1584,976 320x48 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #f2f2f2ff
-  hit 1592,984 32x32 "toggle_mute"
+  hit 1592,984 32x32 "mute"
   text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
 
 # Hearing { level_pct: 62 }
@@ -26,7 +26,7 @@ strip 1584,976 320x48 opacity 90%
   fill 1584,976 320x48 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #3ddc84ff
-  hit 1592,984 32x32 "toggle_mute"
+  hit 1592,984 32x32 "mute"
   fill 1630,1012 266x4 r2 #3a3a44ff
   fill 1630,1012 164x4 r2 #3ddc84ff
   text 1630,984 266x22 14px bold #f2f2f2ff lines 1 "Hearing"
@@ -37,7 +37,7 @@ strip 1584,976 320x48 opacity 90%
   fill 1584,976 320x48 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 MicOff #ff5c5cff
-  hit 1592,984 32x32 "toggle_mute"
+  hit 1592,984 32x32 {"unmute":{"epoch":7}}
   text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Muted"
 
 # Dictating { target: "Notepad" }
@@ -46,7 +46,7 @@ strip 1584,976 320x48 opacity 90%
   fill 1584,976 320x48 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Keyboard #4ea1ffff
-  hit 1592,984 32x32 "toggle_mute"
+  hit 1592,984 32x32 "mute"
   text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Dictating into Notepad"
 
 # SpeechRestarting
@@ -55,5 +55,5 @@ strip 1584,976 320x48 opacity 90%
   fill 1584,976 320x48 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Hourglass #a0a0a8ff
-  hit 1592,984 32x32 "toggle_mute"
+  hit 1592,984 32x32 "mute"
   text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Speech restarting"

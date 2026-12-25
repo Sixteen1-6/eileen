@@ -46,12 +46,15 @@ pub(crate) mod tests;
 use std::collections::VecDeque;
 use std::fmt;
 use std::future::Future;
+use std::io;
 use std::net::SocketAddr;
+use std::task::Poll;
 use std::time::Duration;
 
+use eileen_supervisor::ipc::accept_uninherited;
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpStream;
+use tokio::net::{TcpSocket, TcpStream};
 use tokio::time::timeout;
 
 use self::pipe::Pipe;
@@ -76,7 +79,7 @@ pub const SILENT_AFTER: Duration = Duration::from_secs(30);
 /// all that waits to be sent. It and [`SIGN_EVERY`] together are the longest that anybody on the
 /// path can hold an order back.
 pub const HELD_AFTER: Duration = Duration::from_secs(60);
-/// How long a TCP connection may take to open.
+/// How long a TCP connection may take to open, and each further step of a node's dial.
 pub const OPEN_DEADLINE: Duration = Duration::from_secs(5);
 /// How long a goodbye may take to arrive.
 pub const CLOSE_DEADLINE: Duration = Duration::from_secs(1);
@@ -87,6 +90,11 @@ pub const MAX_UNSENT: usize = 1024 * 1024;
 /// What of [`MAX_UNSENT`] is kept for what a connection says by itself: that it is there, and
 /// that nobody serves a request. The other node may wait for [`MAX_OPEN`] of those answers.
 const SPARE: usize = MAX_OPEN * 1024;
+/// The most bytes that wait to be sent when a computer says one more thing by itself: an agent's
+/// entry, or an order. An order has [`crate::node::ASK_DEADLINE`] to get its answer, and both go out
+/// behind all that waits. Tried down to 20 KiB a second, with entries and pages of them that keep
+/// the connection busy: orders got their answers within 15 s, and within 8 s at 40 KiB.
+const QUICK: usize = 64 * 1024;
 
 /// Why a connection ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -131,11 +139,17 @@ pub enum End {
 
 /// Opens a TCP connection to another computer.
 pub async fn tcp(address: SocketAddr) -> Result<TcpStream, End> {
-    let opened = timeout(OPEN_DEADLINE, TcpStream::connect(address)).await;
-    let stream = opened.ok().and_then(Result::ok).ok_or(End::Unreachable)?;
-    // Messages are small and answered one by one, so none waits to be sent with the next.
-    stream.set_nodelay(true).map_err(|_| End::Unreachable)?;
-    Ok(stream)
+    let opens = async {
+        // An agent that this computer starts meanwhile would else hold the connection open too.
+        let socket = accept_uninherited(|_| {
+            Poll::Ready(if address.is_ipv4() { TcpSocket::new_v4() } else { TcpSocket::new_v6() })
+        });
+        let stream = socket.await?.connect(address).await?;
+        // Messages are small and answered one by one, so none waits to be sent with the next.
+        stream.set_nodelay(true)?;
+        Ok::<_, io::Error>(stream)
+    };
+    timeout(OPEN_DEADLINE, opens).await.ok().and_then(Result::ok).ok_or(End::Unreachable)
 }
 
 /// Links with the paired computer that `peer` is pinned for, and greets it.
@@ -482,10 +496,19 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
     /// Sends what waits until [`Conn::has_room`], and then gives `None`. Whatever is heard
     /// meanwhile comes first, as from [`Conn::next`].
     pub async fn next_or_room(&mut self) -> Result<Option<Heard>, End> {
+        self.next_or(Self::has_room).await
+    }
+
+    /// [`Conn::next_or_room`], for [`Conn::is_quick`].
+    pub(crate) async fn next_or_quick(&mut self) -> Result<Option<Heard>, End> {
+        self.next_or(Self::is_quick).await
+    }
+
+    async fn next_or(&mut self, enough: fn(&Self) -> bool) -> Result<Option<Heard>, End> {
         loop {
             match self.heard.pop_front() {
                 Some(heard) => return Ok(Some(heard)),
-                None if self.has_room() => return Ok(None),
+                None if enough(self) => return Ok(None),
                 None => self.turn().await?,
             }
         }
@@ -556,6 +579,12 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
     #[must_use]
     pub const fn has_room(&self) -> bool {
         self.room().is_ok() && self.pipe.unsent() < MAX_UNSENT - SPARE
+    }
+
+    /// Whether an entry or an order may be said now, and what is said after it still arrives soon
+    /// over a slow network. When it may not, wait for [`Conn::next_or_quick`].
+    pub(crate) const fn is_quick(&self) -> bool {
+        self.room().is_ok() && self.pipe.unsent() < QUICK
     }
 
     /// Whether there is room for one more message.

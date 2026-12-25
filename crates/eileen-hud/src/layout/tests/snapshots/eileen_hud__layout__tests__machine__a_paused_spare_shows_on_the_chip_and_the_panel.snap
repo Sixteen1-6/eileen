@@ -11,7 +11,7 @@ strip 1584,976 320x48 opacity 90%
   fill 1584,976 320x48 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #f2f2f2ff
-  hit 1592,984 32x32 "toggle_mute"
+  hit 1592,984 32x32 "mute"
   text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
 
 # the chip and the panel
@@ -23,7 +23,7 @@ strip 1104,1914 320x590 opacity 90%
   fill 1104,1914 320x590 r10 #18181ce6
   fill 1112,2464 32x32 r16 #3a3a44ff
   icon 1118,2470 20x20 Mic #f2f2f2ff
-  hit 1112,2464 32x32 "toggle_mute"
+  hit 1112,2464 32x32 "mute"
   text 1150,2464 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1112,1922 234x32 14px bold #f2f2f2ff lines 1 "This PC: standard"
   fill 1352,1922 64x32 r6 #3a3a44ff

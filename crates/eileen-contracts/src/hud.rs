@@ -349,6 +349,8 @@ pub enum HudPanel {
     },
     /// A user error.
     Error {
+        /// The error's id, which the Fix button sends back as `HudInput::Fix`.
+        id: u64,
         /// The sentence.
         sentence: String,
         /// The fix's button label.
@@ -489,8 +491,16 @@ pub struct MachineChip {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum HudInput {
-    /// Toggle mute.
-    ToggleMute,
+    /// Mute the microphone. It is what the user asked for, not a flip: a click made to mute can
+    /// reach the core after another mute, a spoken one say, and a flip would then open the
+    /// microphone.
+    Mute,
+    /// End the mute the user saw and let the microphone listen again. The core ignores it once
+    /// that mute has ended, so it never ends one that came after the user aimed.
+    Unmute {
+        /// The `MuteMark::epoch` of the mute the HUD showed.
+        epoch: u64,
+    },
     /// Approve a question.
     Approve(ApprovalId),
     /// Deny a question.

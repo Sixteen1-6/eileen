@@ -319,7 +319,7 @@ fn every_panel_control_goes_back_to_automatic_or_closes() {
         state.panel = Some(HudPanel::Machine(view));
         let frame = lay(&state, &PORTRAIT);
         let mut inputs: Vec<_> = frame.strip.hits().map(|(_, input)| input.clone()).collect();
-        assert_eq!(inputs.remove(0), HudInput::ToggleMute);
+        assert_eq!(inputs.remove(0), HudInput::Mute);
         assert_eq!(inputs.remove(0), HudInput::DismissPanel);
         assert_eq!(inputs, overrides);
     }
@@ -385,7 +385,7 @@ fn a_short_screen_cuts_the_panel_and_keeps_close() {
     state.panel = Some(HudPanel::Machine(owners_shape()));
     let frame = lay(&state, &tiny);
     let inputs: Vec<_> = frame.strip.hits().map(|(_, input)| input.clone()).collect();
-    assert_eq!(inputs, [HudInput::ToggleMute, HudInput::DismissPanel]);
+    assert_eq!(inputs, [HudInput::Mute, HudInput::DismissPanel]);
     assert!(texts(&frame).contains(&"18 more rows did not fit"), "{:?}", texts(&frame));
 
     let tinier = Screen { work_area: Rect { x: 0, y: 0, w: 1366, h: 120 }, dpi_pct: 100 };
@@ -410,8 +410,7 @@ fn an_override_keeps_its_whole_reason_above_its_button() {
     });
     let reason = reason.unwrap();
     assert_eq!(reason.rect.w, 304, "across the panel");
-    let fits = super::super::per_line(304, 12) * usize::from(reason.max_lines);
-    assert!(reason.content.chars().count() <= fits, "{} lines", reason.max_lines);
+    assert!(super::shows_whole(reason), "{} lines", reason.max_lines);
     let (back, _) =
         frame.strip.hits().find(|(_, input)| matches!(input, HudInput::SetSetting { .. })).unwrap();
     assert!(back.y >= reason.rect.y + i32::try_from(reason.rect.h).unwrap(), "below the reason");

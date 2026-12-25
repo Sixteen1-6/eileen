@@ -8,17 +8,17 @@
 //!   computer has been away for [`AWAY_DEADLINE`], and in [`CARRY_DEADLINE`] at the latest. What
 //!   was asked before this computer slept for longer than that is not made after it.
 //! - **Nothing is done twice.** A node remembers what it was asked only while it runs, so what one
-//!   run was asked to do is never asked of a later one. It ends as [`MeshError::Restarted`], also
-//!   when somebody asks the same again. The agents of the earlier run are gone
-//!   ([`Happened::Gone`]).
+//!   run was asked to do is never asked of a later one, unless it refused. It ends as
+//!   [`MeshError::Restarted`], also when somebody asks the same again. The agents of the earlier
+//!   run are gone ([`Happened::Gone`]).
 //! - **Following has no gaps.** Every entry of an agent is told once, in the order of its number.
 //!   What a cut or a slow connection swallowed is read from the last number that is here, and what
 //!   the computer no longer has is told as [`Happened::Lost`].
 //! - **It starts with a list.** Agents that are there when this computer first asks are followed
-//!   from now on, and any it finds later from their first entry.
-//! - An interrupt is made again like the rest, so in the rare case that the first was carried out
-//!   just before the cut, it ends one turn too many. The other way round an agent would go on with
-//!   what somebody wanted to end.
+//!   from now on, and any it finds later from their first entry. Nothing else is asked before, so a
+//!   request to a computer that never lists its agents ends as [`MeshError::Away`].
+//! - **An interrupt ends one turn.** It has an id, as a message has, so one that is made again ends
+//!   nothing that the agent was given after it.
 //!
 //! # Prior art
 //!
@@ -46,9 +46,10 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, broadcast, oneshot, watch};
 use tokio::time::{Instant, sleep_until};
 
-use self::state::State;
+pub(crate) use self::follow::{MAX_LEFT, MAX_READS};
+pub(crate) use self::state::{Answer, State};
 use crate::backend::{Happened, MeshError, MeshEvent};
-use crate::conn::Conn;
+use crate::conn::{Conn, ConnError};
 use crate::elapsed::Elapsed;
 use crate::node::{BUSY, Body, Heard, MachineId, Refusal, RunId};
 
@@ -59,6 +60,9 @@ pub const AWAY_DEADLINE: Duration = Duration::from_secs(60);
 pub const CARRY_DEADLINE: Duration = Duration::from_secs(120);
 /// The most requests that wait for one computer, those on their way among them.
 pub const MAX_CARRIED: usize = 256;
+
+/// Why a request ends that was never made, of a computer that does not say what agents it has.
+const UNLISTED: &str = "it did not list its agents";
 
 /// The computer is away.
 #[derive(Debug, Clone)]
@@ -132,7 +136,10 @@ impl Remote {
                         Some(true) => return Err(MeshError::NoAnswer),
                         Some(false) => {
                             let away = away.borrow().clone();
-                            return Err(away.map_or_else(busy, |away| MeshError::Away(away.why)));
+                            return Err(away.map_or_else(
+                                || self.not_made(),
+                                |away| MeshError::Away(away.why),
+                            ));
                         }
                         // Its answer has just come.
                         None => {}
@@ -142,7 +149,15 @@ impl Remote {
         }
     }
 
-    /// A connection to `run` of the computer is there.
+    /// Why a request was not made in all its time, although there is a connection.
+    fn not_made(&self) -> MeshError {
+        if self.state().waits_for_list() { MeshError::Away(UNLISTED.to_owned()) } else { busy() }
+    }
+
+    /// A connection to `run` of the computer is there, perhaps in the place of another. The task
+    /// that keeps the computer ([`crate::serve`]) runs one at a time, since an answer over another
+    /// would be taken for an answer over this one. Once none is left, however the last one went,
+    /// it must say so with [`Remote::away`]: until then requests wait for it.
     pub(crate) fn up(&self, run: &RunId) {
         let since = self.clock().now().saturating_sub(CARRY_DEADLINE);
         let happened = self.state().up(run, since);
@@ -157,9 +172,12 @@ impl Remote {
         self.0.away.send_replace(Some(Away { until, why: why.to_owned() }));
     }
 
-    /// Makes what is wanted, as far as `conn` has room.
+    /// Makes what is wanted, for as long as `conn` is quick. The rest waits here, where its time to
+    /// be answered does not run yet.
     pub(crate) fn make<S: AsyncRead + AsyncWrite>(&self, conn: &mut Conn<S>) {
-        self.state().make(|name, with| conn.ask(name, with));
+        self.state().make(|name, with| {
+            if conn.is_quick() { conn.ask(name, with) } else { Err(ConnError::Busy) }
+        });
     }
 
     /// Waits for a new request to make.

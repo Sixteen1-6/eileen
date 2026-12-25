@@ -9,14 +9,14 @@ overlay 894,36 1010x498 opacity 90%
   text 1616,40 280x18 12px #f2f2f2ff lines 1 "spare paused: Resolve, 6 GB"
   stroke 894,494 92x40 r4 w2 #000000ff
   stroke 896,496 88x36 r2 w2 #ffffffff
-  fill 894,464 49x24 r4 #000000ff
-  text 898,464 41x24 12px bold #ffffffff lines 1 "Save"
+  fill 894,464 37x24 r4 #000000ff
+  text 898,464 29x24 12px bold #ffffffff lines 1 "Save"
 strip 1584,68 320x956 opacity 90%
   fill 1584,68 320x956 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   stroke 1592,984 32x32 r16 w2 #4ea1ffff
   icon 1598,990 20x20 Mic #f2f2f2ff
-  hit 1592,984 32x32 "toggle_mute"
+  hit 1592,984 32x32 "mute"
   text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   fill 1592,904 3x74 r1 #ffb020ff
   fill 1601,946 64x32 r6 #4ea1ffff
@@ -96,14 +96,14 @@ overlay 0,0 1904x66 opacity 90%
   text 1616,40 280x18 12px #f2f2f2ff lines 1 "spare paused: Resolve, 6 GB"
   stroke 0,0 52x36 r4 w2 #000000ff
   stroke 2,2 48x32 r2 w2 #ffffffff
-  fill 0,42 49x24 r4 #000000ff
-  text 4,42 41x24 12px bold #ffffffff lines 1 "File"
+  fill 0,42 37x24 r4 #000000ff
+  text 4,42 29x24 12px bold #ffffffff lines 1 "File"
 strip 1584,68 320x956 opacity 90%
   fill 1584,68 320x956 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   stroke 1592,984 32x32 r16 w2 #4ea1ffff
   icon 1598,990 20x20 Mic #f2f2f2ff
-  hit 1592,984 32x32 "toggle_mute"
+  hit 1592,984 32x32 "mute"
   text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   fill 1592,904 3x74 r1 #ffb020ff
   fill 1601,946 64x32 r6 #4ea1ffff
@@ -183,14 +183,14 @@ overlay 16,36 1904x394 opacity 90%
   text 48,40 280x18 12px #f2f2f2ff lines 1 "spare paused: Resolve, 6 GB"
   stroke 1874,394 46x36 r4 w2 #000000ff
   stroke 1876,396 42x32 r2 w2 #ffffffff
-  fill 1835,364 85x24 r4 #000000ff
-  text 1839,364 77x24 12px bold #ffffffff lines 1 "Close tab"
+  fill 1847,364 73x24 r4 #000000ff
+  text 1851,364 65x24 12px bold #ffffffff lines 1 "Close tab"
 strip 16,68 320x956 opacity 90%
   fill 16,68 320x956 r10 #18181ce6
   fill 24,984 32x32 r16 #3a3a44ff
   stroke 24,984 32x32 r16 w2 #4ea1ffff
   icon 30,990 20x20 Mic #f2f2f2ff
-  hit 24,984 32x32 "toggle_mute"
+  hit 24,984 32x32 "mute"
   text 62,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   fill 24,904 3x74 r1 #ffb020ff
   fill 33,946 64x32 r6 #4ea1ffff
@@ -264,20 +264,20 @@ strip 16,68 320x956 opacity 90%
   text 24,586 304x16 12px #a0a0a8ff lines 1 "9 more rows did not fit"
 
 # a long label, capped
-overlay 16,464 1182x540 opacity 90%
+overlay 16,464 1190x540 opacity 90%
   fill 16,978 320x26 r10 #18181ce6
   icon 24,982 18x18 Machine #ffb020ff
   text 48,982 280x18 12px #f2f2f2ff lines 1 "spare paused: Resolve, 6 GB"
   stroke 894,494 92x40 r4 w2 #000000ff
   stroke 896,496 88x36 r2 w2 #ffffffff
-  fill 894,464 304x24 r4 #000000ff
-  text 898,464 296x24 12px bold #ffffffff lines 1 "Render queue item Render queue item Render queue item Render queue item Render queue item Render queue item Render queue item Render queue item Render queue item Render queue item "
+  fill 894,464 312x24 r4 #000000ff
+  text 898,464 304x24 12px bold #ffffffff lines 1 "Render queue item Render queue item Render queue item Render queue item Render queue item Render queue item Render queue item Render queue item Render queue item Render queue item "
 strip 16,16 320x956 opacity 90%
   fill 16,16 320x956 r10 #18181ce6
   fill 24,24 32x32 r16 #3a3a44ff
   stroke 24,24 32x32 r16 w2 #4ea1ffff
   icon 30,30 20x20 Mic #f2f2f2ff
-  hit 24,24 32x32 "toggle_mute"
+  hit 24,24 32x32 "mute"
   text 62,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   fill 24,62 3x74 r1 #ffb020ff
   fill 33,104 64x32 r6 #4ea1ffff

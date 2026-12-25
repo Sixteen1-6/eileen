@@ -437,11 +437,14 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "type": "object"
     },
     "DesktopWaitFor": {
-      "description": "`desktop_wait_for`: at most 30,000 ms. Tier 0.",
+      "description": "`desktop_wait_for`: until the first of its conditions holds, at most 30,000 ms. Tier 0.",
       "properties": {
-        "condition": {
-          "$ref": "#/$defs/WaitCondition",
-          "description": "What to wait for."
+        "conditions": {
+          "description": "What to wait for: 1 to 4 conditions. The first that holds ends the wait, so name what may\ngo wrong too, such as the window of an error. Those about elements name one window.",
+          "items": {
+            "$ref": "#/$defs/WaitCondition"
+          },
+          "type": "array"
         },
         "timeout_ms": {
           "description": "How long, ms.",
@@ -451,7 +454,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         }
       },
       "required": [
-        "condition",
+        "conditions",
         "timeout_ms"
       ],
       "type": "object"
@@ -496,6 +499,39 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       },
       "required": [
         "end"
+      ],
+      "type": "object"
+    },
+    "ElementQuery": {
+      "description": "An element of a window by `query`, by `selector`, or by both when both are given.",
+      "properties": {
+        "hwnd": {
+          "description": "The window.",
+          "format": "int64",
+          "type": "integer"
+        },
+        "query": {
+          "description": "Text that its name, automation id or control type holds.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-eileen-match": true
+        },
+        "selector": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Selector"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The element as a step recorded it."
+        }
+      },
+      "required": [
+        "hwnd"
       ],
       "type": "object"
     },
@@ -1249,11 +1285,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "type": "object"
     },
     "WaitCondition": {
-      "description": "What `desktop_wait_for` waits for.",
+      "description": "What `desktop_wait_for` waits for. One that holds already ends the wait at once.",
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "A window of this process opens.",
+          "description": "A window of this process is open.",
           "properties": {
             "window_open": {
               "properties": {
@@ -1266,7 +1302,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                   "type": [
                     "string",
                     "null"
-                  ]
+                  ],
+                  "x-eileen-match": true
                 }
               },
               "required": [
@@ -1282,7 +1319,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
-          "description": "A window closes.",
+          "description": "A window has closed.",
           "properties": {
             "window_closed": {
               "properties": {
@@ -1305,25 +1342,10 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
-          "description": "An element appears.",
+          "description": "An element is in a window.",
           "properties": {
             "element": {
-              "properties": {
-                "hwnd": {
-                  "description": "The window.",
-                  "format": "int64",
-                  "type": "integer"
-                },
-                "selector": {
-                  "$ref": "#/$defs/Selector",
-                  "description": "The element."
-                }
-              },
-              "required": [
-                "hwnd",
-                "selector"
-              ],
-              "type": "object"
+              "$ref": "#/$defs/ElementQuery"
             }
           },
           "required": [
@@ -1333,7 +1355,20 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
-          "description": "A window becomes the foreground window.",
+          "description": "An element is not in a window, or not any more.",
+          "properties": {
+            "element_gone": {
+              "$ref": "#/$defs/ElementQuery"
+            }
+          },
+          "required": [
+            "element_gone"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A window is the foreground window.",
           "properties": {
             "foreground": {
               "properties": {
@@ -1359,6 +1394,16 @@ source: crates/eileen-contracts/tests/it/schemas.rs
     "WaitForOutput": {
       "description": "What `desktop_wait_for` returns.",
       "properties": {
+        "condition": {
+          "description": "Which of the call's conditions it is, counted from 0.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "matched": {
           "anyOf": [
             {
@@ -1369,16 +1414,34 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             }
           ],
           "description": "The match, or `None` if the deadline passed."
+        },
+        "snapshot_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SnapshotId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last read of the window whose elements the call named, for `desktop_tree`. A matched\nelement's index is one of it. `None` when the call named none or no read of it succeeded."
+        },
+        "truncated": {
+          "description": "Whether the window holds more than that read took, so that an element nobody found can be\nthere.",
+          "type": "boolean"
         }
       },
+      "required": [
+        "truncated"
+      ],
       "type": "object"
     },
     "WaitMatch": {
-      "description": "The observation that satisfied a wait.",
+      "description": "What ended a wait.",
       "oneOf": [
         {
           "additionalProperties": false,
-          "description": "A window opened or took the foreground.",
+          "description": "A window is open or in the foreground.",
           "properties": {
             "window": {
               "$ref": "#/$defs/WindowInfo"
@@ -1391,7 +1454,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
-          "description": "A selector matched an element.",
+          "description": "An element is in the window.",
           "properties": {
             "element": {
               "$ref": "#/$defs/IndexedElement"
@@ -1404,7 +1467,35 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
-          "description": "The requested window closed, so there is no live window to return.",
+          "description": "An element is not in the window.",
+          "properties": {
+            "element_gone": {
+              "properties": {
+                "hwnd": {
+                  "description": "The window.",
+                  "format": "int64",
+                  "type": "integer"
+                },
+                "was_there": {
+                  "description": "Whether it was there earlier in the wait. If not, it may be yet to appear.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "hwnd",
+                "was_there"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "element_gone"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The window closed, so there is no live window to return.",
           "properties": {
             "window_closed": {
               "properties": {
@@ -2659,6 +2750,39 @@ source: crates/eileen-contracts/tests/it/schemas.rs
     },
     "desktop_wait_for": {
       "$defs": {
+        "ElementQuery": {
+          "description": "An element of a window by `query`, by `selector`, or by both when both are given.",
+          "properties": {
+            "hwnd": {
+              "description": "The window.",
+              "format": "int64",
+              "type": "integer"
+            },
+            "query": {
+              "description": "Text that its name, automation id or control type holds.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-eileen-match": true
+            },
+            "selector": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Selector"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The element as a step recorded it."
+            }
+          },
+          "required": [
+            "hwnd"
+          ],
+          "type": "object"
+        },
         "Selector": {
           "additionalProperties": false,
           "description": "How an element is found again: by its process, window and its own identity. Unknown fields\nare refused, so a misspelt field never widens the match.",
@@ -2742,11 +2866,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "object"
         },
         "WaitCondition": {
-          "description": "What `desktop_wait_for` waits for.",
+          "description": "What `desktop_wait_for` waits for. One that holds already ends the wait at once.",
           "oneOf": [
             {
               "additionalProperties": false,
-              "description": "A window of this process opens.",
+              "description": "A window of this process is open.",
               "properties": {
                 "window_open": {
                   "properties": {
@@ -2759,7 +2883,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                       "type": [
                         "string",
                         "null"
-                      ]
+                      ],
+                      "x-eileen-match": true
                     }
                   },
                   "required": [
@@ -2775,7 +2900,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             },
             {
               "additionalProperties": false,
-              "description": "A window closes.",
+              "description": "A window has closed.",
               "properties": {
                 "window_closed": {
                   "properties": {
@@ -2798,25 +2923,10 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             },
             {
               "additionalProperties": false,
-              "description": "An element appears.",
+              "description": "An element is in a window.",
               "properties": {
                 "element": {
-                  "properties": {
-                    "hwnd": {
-                      "description": "The window.",
-                      "format": "int64",
-                      "type": "integer"
-                    },
-                    "selector": {
-                      "$ref": "#/$defs/Selector",
-                      "description": "The element."
-                    }
-                  },
-                  "required": [
-                    "hwnd",
-                    "selector"
-                  ],
-                  "type": "object"
+                  "$ref": "#/$defs/ElementQuery"
                 }
               },
               "required": [
@@ -2826,7 +2936,20 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             },
             {
               "additionalProperties": false,
-              "description": "A window becomes the foreground window.",
+              "description": "An element is not in a window, or not any more.",
+              "properties": {
+                "element_gone": {
+                  "$ref": "#/$defs/ElementQuery"
+                }
+              },
+              "required": [
+                "element_gone"
+              ],
+              "type": "object"
+            },
+            {
+              "additionalProperties": false,
+              "description": "A window is the foreground window.",
               "properties": {
                 "foreground": {
                   "properties": {
@@ -2851,11 +2974,14 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`desktop_wait_for`: at most 30,000 ms. Tier 0.",
+      "description": "`desktop_wait_for`: until the first of its conditions holds, at most 30,000 ms. Tier 0.",
       "properties": {
-        "condition": {
-          "$ref": "#/$defs/WaitCondition",
-          "description": "What to wait for."
+        "conditions": {
+          "description": "What to wait for: 1 to 4 conditions. The first that holds ends the wait, so name what may\ngo wrong too, such as the window of an error. Those about elements name one window.",
+          "items": {
+            "$ref": "#/$defs/WaitCondition"
+          },
+          "type": "array"
         },
         "timeout_ms": {
           "description": "How long, ms.",
@@ -2865,7 +2991,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         }
       },
       "required": [
-        "condition",
+        "conditions",
         "timeout_ms"
       ],
       "title": "DesktopWaitFor",
@@ -5012,12 +5138,18 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             ],
             "type": "object"
           },
+          "SnapshotId": {
+            "description": "One read of a window, which element indexes belong to. Only the session it was given to can use\nit, until its job ends or it has read four more windows.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "WaitMatch": {
-            "description": "The observation that satisfied a wait.",
+            "description": "What ended a wait.",
             "oneOf": [
               {
                 "additionalProperties": false,
-                "description": "A window opened or took the foreground.",
+                "description": "A window is open or in the foreground.",
                 "properties": {
                   "window": {
                     "$ref": "#/$defs/WindowInfo"
@@ -5030,7 +5162,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               },
               {
                 "additionalProperties": false,
-                "description": "A selector matched an element.",
+                "description": "An element is in the window.",
                 "properties": {
                   "element": {
                     "$ref": "#/$defs/IndexedElement"
@@ -5043,7 +5175,35 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               },
               {
                 "additionalProperties": false,
-                "description": "The requested window closed, so there is no live window to return.",
+                "description": "An element is not in the window.",
+                "properties": {
+                  "element_gone": {
+                    "properties": {
+                      "hwnd": {
+                        "description": "The window.",
+                        "format": "int64",
+                        "type": "integer"
+                      },
+                      "was_there": {
+                        "description": "Whether it was there earlier in the wait. If not, it may be yet to appear.",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "hwnd",
+                      "was_there"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "element_gone"
+                ],
+                "type": "object"
+              },
+              {
+                "additionalProperties": false,
+                "description": "The window closed, so there is no live window to return.",
                 "properties": {
                   "window_closed": {
                     "properties": {
@@ -5190,6 +5350,16 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "description": "What `desktop_wait_for` returns.",
         "properties": {
+          "condition": {
+            "description": "Which of the call's conditions it is, counted from 0.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
           "matched": {
             "anyOf": [
               {
@@ -5200,8 +5370,26 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               }
             ],
             "description": "The match, or `None` if the deadline passed."
+          },
+          "snapshot_id": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/SnapshotId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last read of the window whose elements the call named, for `desktop_tree`. A matched\nelement's index is one of it. `None` when the call named none or no read of it succeeded."
+          },
+          "truncated": {
+            "description": "Whether the window holds more than that read took, so that an element nobody found can be\nthere.",
+            "type": "boolean"
           }
         },
+        "required": [
+          "truncated"
+        ],
         "title": "WaitForOutput",
         "type": "object"
       }

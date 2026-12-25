@@ -232,7 +232,7 @@ async fn start_and_bind(worker: &mut ClaudeWorker) -> u32 {
 }
 
 /// A worker on `name` with its job bound.
-async fn started(dir: &Path, name: &str) -> ClaudeWorker {
+pub(super) async fn started(dir: &Path, name: &str) -> ClaudeWorker {
     let mut worker = worker(dir, name);
     start_and_bind(&mut worker).await;
     worker
@@ -243,7 +243,7 @@ async fn next(worker: &mut ClaudeWorker) -> Option<WorkerEvent> {
 }
 
 /// Events up to and including the first that `last` matches.
-async fn events_until(
+pub(super) async fn events_until(
     worker: &mut ClaudeWorker,
     last: impl Fn(&WorkerEvent) -> bool,
 ) -> Vec<WorkerEvent> {
@@ -297,7 +297,7 @@ fn summaries(events: &[WorkerEvent]) -> Vec<String> {
 
 /// Cancels the session and checks it ends: any events already read come first, then one
 /// `Exited`, then nothing. Gives the exit code.
-async fn cancel(worker: &mut ClaudeWorker) -> Option<i32> {
+pub(super) async fn cancel(worker: &mut ClaudeWorker) -> Option<i32> {
     timeout(HANG, worker.send(WorkerCmd::Cancel)).await.unwrap().unwrap();
     let rest = rest(worker).await;
     let exits = rest.iter().filter(|e| matches!(e, WorkerEvent::Exited { .. })).count();

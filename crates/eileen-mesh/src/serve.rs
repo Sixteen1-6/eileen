@@ -3,14 +3,19 @@
 //! dials, listens and keeps the connections while it runs.
 //!
 //! - **One task keeps each paired computer**, whichever of the two dials. The computer that joined
-//!   dials, since it knows where its home is.
-//! - **The newest connection counts**, once it has greeted. A computer that returns with another
-//!   address is taken at once, however long the old connection seems to live.
+//!   dials, since it knows where its home is. A fault in this program ends that task, which begins
+//!   again a few seconds later.
+//! - **The newest connection counts**, once it has greeted, and no other one to that computer runs. A
+//!   computer that returns with another address is taken at once, however long the old connection
+//!   seems to live.
 //! - **A quiet connection is doubted.** The home is dialled again beside it, and the old connection
 //!   goes on until the new one has greeted.
 //! - **Strangers wait outside.** Whoever connects has a few seconds to prove who it is, in one of
 //!   [`MAX_STRANGERS`] places. Once those are taken the newcomer gets the oldest of whoever holds
-//!   the most, so nobody can keep a paired computer out by connecting over and over.
+//!   the most, so somebody elsewhere keeps no paired computer out, however fast they connect.
+//!   Somebody at its own address, behind the same router for one, or with an address for each
+//!   place, has to take all places while it proves itself. Where what is sent takes 50 ms that is
+//!   about 500 connections a second.
 //! - **Pairing takes a code and two yeses.** One computer shows a code ([`Node::invite`]), which is
 //!   typed on the other ([`Node::join`]). On both a person then compares the fingerprints and says
 //!   yes. The one that showed the code is the other's home from then on.
@@ -19,8 +24,9 @@
 //!   an agent that never stops writing can still be stopped.
 //! - A home that reads too slowly for what happens is cut off ([`End::Cut`]), since it would not
 //!   see the last entries missing. It dials again and reads on from the last it has.
-//! - A home hears how each agent ended before a computer that closes says goodbye, if it takes
-//!   that in within [`LAST_NEWS_DEADLINE`].
+//! - A home that has read all it missed hears how each agent ended before a computer that closes
+//!   says goodbye, if it takes that in within [`LAST_NEWS_DEADLINE`] and was not more than 1024
+//!   entries behind. Any other hears from the computer's next run that those agents are gone.
 //!
 //! # Prior art
 //!
