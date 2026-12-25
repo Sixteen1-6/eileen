@@ -2,7 +2,7 @@
 //! maker's own pure-Rust runtime `ptts` 0.8.2 on the CPU, with no native library.
 //!
 //! [`Phonon::open`] takes the data folder's `models`, checks the four files it reads under
-//! [`DIR`] against [`PINS`] (size and SHA-256, hashed as they stream), and loads the q8 GGUF weights, the config, the tokenizer and the default voice by
+//! `DIR` against [`PINS`] (size and SHA-256, hashed as they stream), and loads the q8 GGUF weights, the config, the tokenizer and the default voice by
 //! path. Nothing here uses the network: `ptts`'s `hub` feature is off, and a model is never named
 //! by a Hugging Face address. Text is normalized as English with `Rules::DEFAULT` (`Rules::ALL`
 //! reads dates such as 12/21/2026 worse). The model makes 24 kHz mono, the rate the `Synth`
@@ -58,8 +58,6 @@
 //!   cuts long clauses; [`Gather`] grows the pieces, and holding back a tail marks the last piece
 //!   without waiting for the end. The files are checked against pins before `ptts` sees them.
 
-#![cfg_attr(not(test), expect(dead_code, reason = "engines.rs loads it once the join lands"))]
-
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
@@ -78,6 +76,7 @@ use crate::models::{Model, ModelError};
 use crate::synth::{Clause, Stop, Synth, SynthError};
 
 /// The model's folder under the data folder's `models`.
+#[cfg(test)]
 pub(crate) const DIR: &str = "tts/phonon-31m-en";
 
 /// The rate the `Synth` contract speaks at.
@@ -147,6 +146,11 @@ languages = { listed = ["en"] }
 residency = "always"
 "#;
 
+/// The files the engine reads, by name, as [`PINS`] lists them.
+pub(crate) fn pins() -> Result<BTreeMap<String, Model>, ModelError> {
+    Ok(toml::from_str(PINS)?)
+}
+
 /// How the engine runs.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Options {
@@ -185,8 +189,7 @@ impl Phonon {
         options: Options,
         clock: &dyn Clock,
     ) -> Result<Self, OpenError> {
-        let pins: BTreeMap<String, Model> =
-            toml::from_str(PINS).map_err(|error| OpenError::Model(error.into()))?;
+        let pins = pins()?;
         let mut paths = BTreeMap::new();
         for (name, model) in &pins {
             paths.insert(name.as_str(), model.check_file(models)?);
