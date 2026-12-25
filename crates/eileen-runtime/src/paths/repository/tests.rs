@@ -306,11 +306,16 @@ fn a_repository_of_the_job_s_folders_that_reads_other_folders_gives_no_fact() {
                 let elsewhere = format!("[extensions]\n\t{how} = files://{there}\n");
                 computer.write(&format!("{git_dir}/config"), elsewhere)
             }
+            "config" | "config.worktree" => {
+                let elsewhere = "[core]\n\tworktree = ../../../main\n";
+                computer.write(&format!("{git_dir}/{how}"), elsewhere)
+            }
             _ => computer.link(&format!("{git_dir}/{how}"), &format!("~/main/.git/{how}")),
         };
     };
     for form in FORMS {
-        for how in ["alternates", "commondir", "objects", "refs", "refStorage", "objectStorage"] {
+        let settings = ["refStorage", "objectStorage", "config", "config.worktree"];
+        for how in ["alternates", "commondir", "objects", "refs"].into_iter().chain(settings) {
             for folder in ["~/job/nested", "~/temp/nested"] {
                 let mut computer = Computer::new(form);
                 computer.repository(&format!("{folder}/.git"));
@@ -323,11 +328,20 @@ fn a_repository_of_the_job_s_folders_that_reads_other_folders_gives_no_fact() {
             change(&mut computer, "~/other/.git", how);
             assert_eq!(computer.found("~/other"), "~/other/.git", "{how} in {form:?}");
         }
-        // How a repository keeps its own branches is all the same.
+        // How a repository keeps its own branches is all the same, and a submodule's settings say
+        // where its files are.
+        let config = "[extensions]\n\trefstorage = reftable\n\tobjectStorage = files\n\
+                      [core]\n\tworktree = ../../../sub\n";
+        let git_dir = "~/job/.git/modules/sub";
         let mut computer = Computer::new(form);
-        let config = "[extensions]\n\trefstorage = reftable\n\tobjectStorage = files\n";
-        computer.repository("~/job/nested/.git").write("~/job/nested/.git/config", config);
-        assert_eq!(computer.found("~/job/nested"), "~/job/nested/.git", "{form:?}");
+        computer.repository(git_dir).write(&format!("{git_dir}/config"), config);
+        computer.write("~/job/sub/.git", "gitdir: ../.git/modules/sub");
+        assert_eq!(computer.found("~/job/sub"), git_dir, "{form:?}");
+        // From another folder that leads to it, and from none, its files are elsewhere.
+        computer.write("~/job/other/.git", "gitdir: ../.git/modules/sub");
+        for folder in ["~/job/other", git_dir] {
+            assert_eq!(computer.found(folder), NONE, "{folder} in {form:?}");
+        }
         // The user's own repository may borrow objects.
         let mut computer = Computer::new(form);
         change(&mut computer, "~/job/.git", "alternates");

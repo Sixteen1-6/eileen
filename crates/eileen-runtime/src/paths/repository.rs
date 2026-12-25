@@ -15,9 +15,9 @@
 //! use another repository than the one found here gives none: a file that cannot be read, is too
 //! long or holds anything else; a link to nothing; a `HEAD` that is a link or that git may not take;
 //! an `objects` or a `refs` that nobody can look into, for which git goes on upward; a repository in
-//! the job's folders that keeps its objects, its refs or its common directory somewhere else; and a
-//! worker's environment that names a repository ([`NAMES_ONE`]). Not looked for is `core.worktree`,
-//! with which a repository of the user's has its files elsewhere.
+//! the job's folders that has its files, its objects, its refs or its common directory somewhere
+//! else; and a worker's environment that names a repository ([`NAMES_ONE`]). Of the job's own
+//! repository none of this is asked: how it is kept is the user's choice.
 //!
 //! **What it reads.** Where paths lead comes from the `PathProbe` (decision D86), which opens no
 //! share and no device. What stands in a file or a folder that the probe has settled comes from
@@ -226,11 +226,20 @@ impl Look<'_> {
             return Ok(true);
         }
         let info = self.child(&self.child(&found.common_dir, "objects"), "info");
-        let settings = self.settings(&found.common_dir, "config")?;
+        let shared = self.settings(&found.common_dir, "config")?;
+        let own = self.settings(&found.git_dir, "config.worktree")?;
+        // Those of a submodule name the folder that its `.git` file is in.
+        let is_here = |path: &[u8]| {
+            let path = str::from_utf8(path).map_err(|_| Unclear);
+            let root = path.and_then(|path| self.named(path, &found.git_dir));
+            root.is_ok_and(|root| found.work_tree.as_ref() == Some(&root))
+        };
+        let mut work_trees = shared.named(&["worktree"]).chain(own.named(&["worktree"]));
         Ok(!found.linked
             && in_the_jobs_folders(&found.common_dir)
             && self.entry(&info, "alternates")?.is_none()
-            && settings.named(&STORAGE).all(|(_, value)| holds_only(value, b"")))
+            && shared.named(&STORAGE).all(|(_, value)| holds_only(value, b""))
+            && work_trees.all(|(_, value)| is_here(value)))
     }
 
     /// Where the name `name` in `folder`, a final path, leads; none when nothing has it. A link to
