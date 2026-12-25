@@ -119,6 +119,24 @@ fn reads_the_key_names_hotkey_libraries_write() {
     }
 }
 
+/// `lwin` and `metaleft` are the code the Win modifier presses, written back as `win`, so a
+/// chord holding Win with one of them as its key names the Win key twice. It was read as such a
+/// chord, which wrote back as `shift+win+win` and did not read back (#1188).
+#[test]
+fn refuses_the_win_key_named_as_the_key_while_win_is_held() {
+    let cases = ["win+lwin", "Win + Shift + L Win", "super+MetaLeft", "win+ctrl+lwin"];
+    for text in cases {
+        assert_eq!(Chord::parse(text), Err(ChordError::RepeatedModifier), "{text:?}");
+    }
+    for text in ["shift+lwin", "ctrl+metaleft"] {
+        let read = chord(text);
+        assert_eq!(read.key(), VirtualKey(0x5B), "{text:?} presses the Win key");
+        assert_eq!(Chord::parse(&read.to_string()), Ok(read), "{text:?} reads back");
+    }
+    let right = chord("win+rwin");
+    assert_eq!(Chord::parse(&right.to_string()), Ok(right), "the right Win key is its own key");
+}
+
 #[test]
 fn holds_a_modifier_once_when_it_is_the_key() {
     let ctrl = chord("ctrl");
@@ -132,7 +150,7 @@ fn holds_a_modifier_once_when_it_is_the_key() {
 fn chord_text() -> impl Strategy<Value = String> {
     let word = prop::sample::select(vec![
         "ctrl", "alt", "shift", "win", "l", "r", "x", "esc", "delete", "decimal", "end", "f4",
-        "f13", "m", "y", "b", "enter", "rctrl", "rwin", "", " ",
+        "f13", "m", "y", "b", "enter", "rctrl", "rwin", "lwin", "", " ",
     ]);
     prop_oneof![
         prop::collection::vec(word, 0..6).prop_map(|words| words.join("+")),

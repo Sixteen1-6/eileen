@@ -4598,7 +4598,9 @@ For WP2, from reading the Linux shell's hotkey chords with the key chord grammar
     it, since both refuse a chord whose key is a modifier. Asked of WP2: write that chord in a
     spelling that reads back, or refuse a key that is a modifier the chord already holds, add
     `lwin` to that property's words, and add a `win+lwin` seed to `key_chord`'s corpus with the
-    fix.
+    fix. Answered by `amend/key-chord-round-trip` (#1188): the grammar refuses `win+lwin` and
+    `win+metaleft` as a second Win, `lwin` is among the property's words, the corpus has the
+    seed, and the shell's property now compares every chord's spelling.
 
 For the owner and WP2, from comparing the two path probes (`wp10/pathprobe-suite-both-oses`):
 

@@ -7,13 +7,15 @@
 //! A chord is written the way Eileen's settings write a hotkey (`ctrl+alt+m`): parts split on
 //! `+`, trimmed, in any case, with `_` and inner spaces ignored. The modifiers are `ctrl` (or
 //! `control`), `alt`, `shift` and `win` (or `super`, `logo` or `meta`), with the spellings
-//! hotkey libraries add in `MODIFIERS`, each at most once, then one
-//! key: a letter, a digit, `f1` to `f24`, or a name in [`NAMED`] such as `enter`, `delete` or
-//! `pagedown`. The key names of the web's `KeyboardEvent.code`, which hotkey libraries use, are
-//! read too (`KeyM`, `Digit1`, `ArrowUp`, `Numpad0`, `ControlLeft`). A chord of modifiers alone
-//! presses its last modifier as the key, so `alt` opens a menu bar and `win` the Start menu.
-//! Anything else is a [`ChordError`], which never repeats the text, because the text can come
-//! from a model.
+//! hotkey libraries add in `MODIFIERS`, each at most once, then one key: a letter, a digit, `f1`
+//! to `f24`, or a name in [`NAMED`] such as `enter`, `delete` or `pagedown`. `lwin` and
+//! `metaleft` name the key the Win modifier presses, so after `win` they are refused as a second
+//! Win.
+//! The key names of the web's `KeyboardEvent.code`, which hotkey libraries use, are read too
+//! (`KeyM`, `Digit1`, `ArrowUp`, `Numpad0`, `ControlLeft`). A chord of modifiers alone presses
+//! its last modifier as the key, so `alt` opens a menu bar and `win` the Start menu. Anything
+//! else is a [`ChordError`], which never repeats the text, because the text can come from a
+//! model.
 
 use std::fmt;
 
@@ -182,7 +184,7 @@ pub enum ChordError {
     /// A part names no key or modifier known here.
     #[error("the chord names a key Eileen does not know")]
     UnknownKey,
-    /// A modifier is named twice.
+    /// A modifier is named twice, or the Win key is the key of a chord that holds Win.
     #[error("the chord names a modifier twice")]
     RepeatedModifier,
     /// A modifier comes after the key.
@@ -244,6 +246,14 @@ impl Chord {
             }
         }
         match (key, last_modifier) {
+            // `lwin` is the code the Win modifier presses, so `win+lwin` names the Win key
+            // twice, and its spelling would read back as two Win modifiers.
+            (Some(code), _)
+                if generic_modifier(VirtualKey(code))
+                    .is_some_and(|own| modifiers.contains(own)) =>
+            {
+                Err(ChordError::RepeatedModifier)
+            }
             (Some(code), _) => Ok(Self { modifiers, key: VirtualKey(code) }),
             (None, Some((modifier, code))) => {
                 Ok(Self { modifiers: Modifiers(modifiers.0 & !modifier.0), key: VirtualKey(code) })
@@ -311,7 +321,9 @@ impl Chord {
 }
 
 impl fmt::Display for Chord {
-    /// The canonical spelling, which [`Chord::parse`] reads back to the same chord.
+    /// The canonical spelling. [`Chord::parse`] reads it back to the same chord for every chord
+    /// it returns; a chord built with [`Chord::new`] from a modifier and that modifier's own key
+    /// is spelled with the modifier twice, which it refuses.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         for (modifier, _, words) in MODIFIERS {
             if self.modifiers.contains(modifier) {

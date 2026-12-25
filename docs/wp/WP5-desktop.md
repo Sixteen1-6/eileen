@@ -222,6 +222,16 @@ Every pull request also meets the rules section 6.1 sets for every package.
   no settings check reads hotkeys with this grammar yet, and a shell that does not read them
   with it may register one under a spelling a worker's chord reaches. The grammar also reads the
   `KeyboardEvent.code` names hotkey libraries write (`KeyM`, `ArrowUp`), so this stays rare.
+- A chord that holds Win and names `lwin` or `metaleft` as its key is refused as a repeated
+  modifier (#1188). Those names have the code the Win modifier presses, so the chord was written
+  back `win+win` and did not read back; the grammar names each modifier once, and pressing the
+  Win key while it is held means nothing a worker needs. Writing it back another way would have
+  kept a spelling the grammar does not allow. `ctrl+lctrl` and `win+rwin` stay: their keys have
+  codes of their own and read back. The fuzz input is
+  `fuzz/regressions/key_chord/crash-af85fba407b88c4171c220c95baad5b5bb85cbdf`, the seed
+  `win-held-with-itself`, and the unit test
+  `eileen-platform::chord::tests::refuses_the_win_key_named_as_the_key_while_win_is_held`. This
+  answers point 36 of WP10's findings for other packages.
 - `Show` counts a call as another app using the microphone, the only call signal the desktop
   server has, and quiet hours do not keep a window back: they limit what Eileen says, which the
   core's speech rules decide.
