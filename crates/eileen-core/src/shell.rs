@@ -47,7 +47,9 @@
 //! does with the words it gets, one of the shell's own such as `alias`, `hash` or `set` to the
 //! commands after it too. Of the shells' options one changes the words of a line that is read:
 //! zsh's `extended_glob`, for which `HEAD^` is a pattern. The CLI turns it off before each line, so
-//! `HEAD^` and `HEAD~1`, which agents write all day, are read.
+//! `HEAD^` and `HEAD~1`, which agents write all day, are read. And the shell has to take the text
+//! for UTF-8, or byte by byte: in an encoding such as `zh_CN.eucCN` a Mac's bash takes the quote
+//! after a character for a part of it, so whoever starts the shell lets it have no such encoding.
 //!
 //! Prior art: Codex (openai/codex at 1c48bf80c587, `codex-rs/shell-command/src/bash.rs`) parses
 //! with tree-sitter's bash grammar and then allows only a few kinds of node, which is where the
