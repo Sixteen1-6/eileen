@@ -276,12 +276,14 @@ fn an_agent_that_is_being_ended_takes_no_more_words() {
         let mut agents = started();
         let question = agents.record(id(1), asked(1), NOW)[0].seq;
         let one = OneAgent { agent: id(1) };
+        assert!(!agents.did(name::STOP, &body(&one)));
         if asked_for {
             let stop = ask(&mut agents, name::STOP, &one).unwrap();
             assert_eq!(stop.order, Some(Order::Stop(id(1))));
         } else {
             agents.ends(id(1));
         }
+        assert!(agents.did(name::STOP, &body(&one)), "a host that closes says so");
         let answer = AnswerAgent { agent: id(1), question, answers: vec!["blue".to_owned()] };
         assert_eq!(refused(&mut agents, name::ANSWER, &answer), ENDED);
         for again in [
