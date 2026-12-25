@@ -790,6 +790,7 @@ fn the_denylist_matches_any_case_and_spares_the_pass_through_list() {
 }
 
 mod brain_env;
+mod bypass;
 mod grounds;
 mod off_switches;
 mod worker_path;
