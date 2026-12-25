@@ -75,7 +75,7 @@ One core process owns the microphone loop, the tray and hotkeys, the event bus, 
 | `eileen-config` | lib | neutral | TOML configuration, the settings model, versions, profiles, secrets through the platform trait |
 | `eileen-hud` | lib and bin | neutral layout | The HUD sidecar |
 | `eileen-hud-win` | lib | Windows | The HUD renderer: DirectWrite, the overlay, the strip, the thumbnail |
-| `eileen-hud-mac` | lib | macOS | The engine that lays out the HUD's texts with the system's font; the overlay and the strip to come |
+| `eileen-hud-mac` | lib | macOS | The HUD renderer: Core Text, Core Graphics and the system's symbols; the overlay and the strip to come |
 | `eileen-fleet` | lib | neutral | The opt-in test fleet runner and result upload |
 | `eileen-e2e` | lib and bin, dev | neutral, Windows fixtures | Benchmarks, soak, fleet ingest and clustering |
 | `eileen-shell-linux` | lib | Linux | The core process's platform implementations on Linux: machine facts, memory samples, toasts, session calls and power over D-Bus (WP10) |
