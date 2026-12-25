@@ -230,6 +230,24 @@ async fn what_explains_the_new_entries_is_looked_for_before_them() {
 }
 
 #[tokio::test]
+async fn what_a_recap_covers_is_explained_however_late_it_was_read() {
+    // Its pages are short, so the last 64 entries are read at first, and then those before them.
+    let mut script = Script::new(&[1], 1_203);
+    script.holds = Some(64);
+    script.events.extend([
+        (500, used("early", "Bash", json!({"command": "cargo test"}))),
+        (600, done("early", false)),
+        (1_100, used("late", "Bash", json!({"command": "cargo fmt"}))),
+        (1_190, done("late", false)),
+    ]);
+    let story = reader!(script).story(None, in_time()).await.unwrap();
+    let from = story.entries[0].seq;
+    assert!((501..600).contains(&from), "it covers the failure and not its start: {from}");
+    assert_eq!(story.before.last().map(|entry| entry.seq), Some(from - 1), "none is there twice");
+    assert!(seqs(&story.before).contains(&500));
+}
+
+#[tokio::test]
 async fn a_long_life_is_told_by_its_first_task_its_end_and_its_open_question() {
     let mut script = Script::new(&[1, 2_000], 5_000);
     script.asks(5);

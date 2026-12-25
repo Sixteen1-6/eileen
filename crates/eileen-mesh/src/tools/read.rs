@@ -76,14 +76,18 @@ impl Reader<'_> {
     pub(super) async fn story(self, after: Option<u64>, by: Instant) -> Result<Story, MeshError> {
         let mut story = ask(by, Box::pin(self.since(after))).await?;
         ask(by, Box::pin(self.explain(&mut story))).await?;
-        Ok(self.and_before(story, by, |_| false).await)
+        let mut story = self.and_before(story, by, |_| false).await;
+        // More may have failed among those.
+        drop(timeout_at(by, self.explain(&mut story)).await);
+        Ok(story)
     }
 
     /// Reads what came before the story's entries until that explains them.
     async fn explain(self, story: &mut Story) -> Result<(), MeshError> {
-        let first = story.before.first().map(|entry| entry.seq.saturating_sub(1));
-        let end = first.unwrap_or_else(|| story.starts_after());
+        let end = story.starts_after();
         let Story { entries, before, .. } = story;
+        before.retain(|entry| entry.seq <= end);
+        let end = before.first().map_or(end, |entry| entry.seq.saturating_sub(1));
         self.back(end, 0, before, |before| is_explained(entries, before)).await
     }
 
