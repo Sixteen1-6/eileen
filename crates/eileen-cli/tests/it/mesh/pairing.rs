@@ -201,7 +201,7 @@ async fn a_computer_that_gets_no_name_is_turned_away() {
         person.until("Code (press only Enter to stop):").await;
         person.joins(&typed.await.unwrap()).await;
     };
-    let ((pairs, shown), (joins, _)) = both(&desk, &laptop, at_home, at_the_other).await;
+    let ((pairs, shown), (joins, ())) = both(&desk, &laptop, at_home, at_the_other).await;
     assert!(shown.contains("It was turned away."), "{shown}");
     assert_eq!((pairs, joins), (Ok(()), Err(MeshError::NotPaired(End::Refused))));
     assert_eq!((paired(&desk), paired(&laptop)), (vec![], vec![]));

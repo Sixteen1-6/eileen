@@ -515,7 +515,11 @@ fn listed(folder: &Untrusted<String>) -> Untrusted<String> {
 }
 
 fn fits(text: &str, limit: usize) -> Result<(), Refusal> {
-    if text.len() <= limit { Ok(()) } else { Err(Refusal::new(TOO_LARGE, "a text is too long")) }
+    let long = text.len();
+    if long <= limit {
+        return Ok(());
+    }
+    Err(Refusal::new(TOO_LARGE, &format!("a text has {long} bytes, and {limit} is the most")))
 }
 
 fn remember<T>(latest: &mut VecDeque<T>, item: T) {
