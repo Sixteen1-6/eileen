@@ -222,6 +222,7 @@ impl Node {
             Ok(()) => *stored = roster,
             Err(error) => tracing::warn!(%error, "this computer's Mesh file could not be written"),
         }
+        drop(stored);
         kept
     }
 

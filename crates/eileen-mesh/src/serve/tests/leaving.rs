@@ -345,10 +345,10 @@ async fn a_disk_that_does_not_answer_holds_up_the_end_of_a_node_for_a_second() {
     let written = home.disk.takes_long();
     let forgets = timeout(Duration::ZERO, home.node.forget(key(2))).await;
     assert!(forgets.is_err(), "nobody waits for it any more");
-    let (closes, moment) = (spawn("test.closes", home.close()), Duration::from_millis(1));
+    let closes = spawn("test.closes", home.close());
     go_on().await;
-    for (passes, over) in [(SECOND - moment, false), (moment, true)] {
-        advance(passes).await;
+    for (millis, over) in [(999, false), (1, true)] {
+        advance(Duration::from_millis(millis)).await;
         go_on().await;
         assert_eq!(closes.is_finished(), over);
     }
