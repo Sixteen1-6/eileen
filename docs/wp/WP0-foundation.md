@@ -409,14 +409,14 @@ file at the commit the run is for; zizmor asks for it, and check 20 now accepts 
 (`xtask/src/sim.rs`); without `--minutes`, `sim` hands its arguments to `eileen-sim`. It builds the
 simulator optimized, with its assertions still in, and runs as many seeds at once as the guard gives
 compile jobs, each a process of its own. The next seed is always of the profile that has had a
-processor for the shortest time, until each has had its minutes. The handoffs to screen drivers
-count as a profile here too, so the seven of them take 53 minutes at 30 minutes each with four seeds
-at once. One seed of a profile in ten runs twice and has to give the same trace. A seed that still
-runs after 5 minutes hangs and has failed, and ten failures end a profile. The guard looks at memory
-every 10 s, and no seed starts while there is too little. The run ends with a report, also in
-`target/sim-report.md`: how many seeds of each profile passed and, where one failed, the seed that
-did so in the fewest steps, what it printed last and the command that replays it. What every failed
-seed printed stays in `target/sim-logs/` until the next run.
+processor for the shortest time, until each has had its minutes. The handoffs to screen drivers and
+the outside agents each count as a profile here too, so the eight of them take 60 minutes at 30
+minutes each with four seeds at once. One seed of a profile in ten runs twice and has to give the
+same trace. A seed that still runs after 5 minutes hangs and has failed, and ten failures end a
+profile. The guard looks at memory every 10 s, and no seed starts while there is too little. The run
+ends with a report, also in `target/sim-report.md`: how many seeds of each profile passed and, where
+one failed, the seed that did so in the fewest steps, what it printed last and the command that
+replays it. What every failed seed printed stays in `target/sim-logs/` until the next run.
 
 `simulator.yml` is called by other workflows, as `fuzz.yml` is, and like it has a token that can
 only read, uses no cache and shows xtask's report on the page of the run. It runs on Linux and on
