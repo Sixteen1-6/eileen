@@ -1,11 +1,13 @@
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use eileen_contracts::harness::WorktreeSpec;
 use eileen_contracts::ids::Personal;
 use eileen_supervisor::{ChildClass, ChildSpec, spawn};
 use tokio::io::AsyncReadExt;
+use tokio::sync::Barrier;
 
 use super::snapshot::{Manifest, RESTORE_ROOM, manifest, read_manifest, restorable};
 use super::{
@@ -571,6 +573,26 @@ fn names_that_could_be_options_or_leave_the_prefix_are_refused() {
     assert!(valid_base(&"a".repeat(40)));
     assert!(!valid_base("--orphan"));
     assert!(!valid_base("HEAD~1"));
+}
+
+/// A Mac starts children one at a time, so there each waits for its turn.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dozen_calls_at_the_same_moment_all_run() {
+    const CALLS: usize = 12;
+    let repo = Arc::new(Repo::new().await);
+    let together = Arc::new(Barrier::new(CALLS));
+    let mut calls = Vec::new();
+    for _ in 0..CALLS {
+        let (repo, together) = (Arc::clone(&repo), Arc::clone(&together));
+        calls.push(eileen_rt::task::spawn("git.test", async move {
+            together.wait().await;
+            repo.git.rev(&repo.path(), "HEAD").await
+        }));
+    }
+    let head = repo.user(&["rev-parse", "HEAD"]).await;
+    for call in calls {
+        assert_eq!(call.await.unwrap(), Ok(Some(head.clone())));
+    }
 }
 
 #[test]

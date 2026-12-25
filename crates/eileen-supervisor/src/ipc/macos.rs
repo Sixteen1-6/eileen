@@ -65,7 +65,7 @@ mod tcp;
 
 #[cfg(test)]
 pub(crate) use apart::{ASKED, AT_ONCE, GIVING_WAY, TURN, hold_turn};
-pub(crate) use apart::{accept, alone};
+pub(crate) use apart::{LINE_WITHIN, accept, alone, in_line};
 #[cfg(test)]
 pub(super) use callers::file_grants_only_user;
 pub(super) use callers::{Peer, write_user_only};

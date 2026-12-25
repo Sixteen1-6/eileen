@@ -45,7 +45,7 @@ use std::time::Duration;
 use eileen_contracts::harness::BrainExit;
 pub use eileen_contracts::harness::ResolvedModels;
 use eileen_supervisor::watch::with_deadline;
-use eileen_supervisor::{Child, ChildClass, ChildSpec, SupervisorError, spawn};
+use eileen_supervisor::{Child, ChildClass, ChildSpec, SupervisorError, spawn_in_turn};
 use eileen_trace::Redactor;
 use serde_json::{Value, json};
 use tokio::io::{
@@ -480,8 +480,9 @@ async fn start_probe(cfg: &HarnessConfig, argv: Vec<String>) -> Result<Started, 
             .envs(env.vars())
             .class(ChildClass::ClaudeSession)
     };
-    let mut child = spawn(&spec).map_err(|SupervisorError::Spawn { source, .. }| {
-        ModelError::Spawn { kind: source.kind() }
+    let started = spawn_in_turn(&spec).await;
+    let mut child = started.map_err(|SupervisorError::Spawn { source, .. }| ModelError::Spawn {
+        kind: source.kind(),
     })?;
     let _stderr = child.forward_stderr();
     if let (Some(stdin), Some(stdout)) = (child.take_stdin(), child.take_stdout()) {

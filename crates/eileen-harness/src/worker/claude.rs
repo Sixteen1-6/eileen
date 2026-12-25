@@ -48,7 +48,7 @@ use std::time::Duration;
 use eileen_contracts::harness::{SessionSpec, SessionToken, WorkerRefusal};
 use eileen_contracts::ids::WorkerSessionId;
 use eileen_supervisor::watch::with_deadline;
-use eileen_supervisor::{Child, ChildClass, ChildSpec, spawn};
+use eileen_supervisor::{Child, ChildClass, ChildSpec, SupervisorError, spawn_in_turn};
 use eileen_trace::Redactor;
 use eileen_trace::names;
 use eileen_trace::redact::LiteralGuard;
@@ -368,7 +368,7 @@ impl Session {
         let secrets = register_tokens(redactor, spec)?;
         write_files(&files).await?;
         let name = if is_brain(spec) { "claude.brain" } else { "claude.worker" };
-        let mut process = Process::spawn(name, &files, &cfg.claude_exe)?;
+        let mut process = Process::spawn(name, &files, &cfg.claude_exe).await?;
         let id = spec.session;
         if let Err(asked) = process.wait_ready(cfg.init_deadline).await {
             // Ended like any session, so its tokens stay registered to its last stderr line.
@@ -515,7 +515,13 @@ struct Process {
 }
 
 impl Process {
-    fn spawn(name: &'static str, files: &SessionFiles, exe: &Path) -> Result<Self, DriverError> {
+    /// Starts the CLI at `exe` with `files`, one after another where the system takes one at a
+    /// time: a fan-out or a Mesh node asks for many in the same moment.
+    async fn spawn(
+        name: &'static str,
+        files: &SessionFiles,
+        exe: &Path,
+    ) -> Result<Self, DriverError> {
         let spec = ChildSpec {
             env_clear: true,
             cwd: Some(files.cwd.clone()),
@@ -526,16 +532,14 @@ impl Process {
                 .envs(files.env.vars())
                 .class(ChildClass::ClaudeSession)
         };
-        Self::start(&spec)
+        Self::of(spawn_in_turn(&spec).await)
     }
 
-    /// Starts `spec` through the supervisor with its stdin and stdout piped, keeping the task
-    /// that forwards its stderr.
-    fn start(spec: &ChildSpec) -> Result<Self, DriverError> {
-        let mut child = spawn(spec).map_err(|error| match error {
-            eileen_supervisor::SupervisorError::Spawn { source, .. } => {
-                DriverError::Spawn { kind: source.kind() }
-            }
+    /// A child that the supervisor started with its stdin and stdout piped, keeping the task that
+    /// forwards its stderr.
+    fn of(started: Result<Child, SupervisorError>) -> Result<Self, DriverError> {
+        let mut child = started.map_err(|SupervisorError::Spawn { source, .. }| {
+            DriverError::Spawn { kind: source.kind() }
         })?;
         let pid = child.id().unwrap_or_default();
         let stderr = child.forward_stderr();

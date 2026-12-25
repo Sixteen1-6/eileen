@@ -1,7 +1,8 @@
 //! The limits of the turn a child starts in: one deadline for a wait, however often other starts
-//! take the turn first, and how many may be in it at once.
+//! take the turn first, how many may be in it at once, and the line of those that can wait for it.
 
-use std::sync::atomic::Ordering;
+use std::process::ExitStatus;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::sync_channel;
 use std::task::Waker;
 use std::time::Duration;
@@ -9,8 +10,9 @@ use std::time::Duration;
 use eileen_stdx::clock::{self, Clock as _};
 use tokio::time::timeout;
 
-use super::super::super::EXITS_WITHIN;
-use crate::ipc::macos::{ASKED, AT_ONCE, GIVING_WAY, TURN, alone, hold_turn};
+use super::super::super::{EXITS_WITHIN, current_thread};
+use crate::ipc::macos::{ASKED, AT_ONCE, GIVING_WAY, TURN, alone, hold_turn, in_line};
+use crate::{ChildSpec, spawn_in_turn};
 
 /// The time on the process's monotonic clock.
 fn mono() -> Duration {
@@ -110,4 +112,52 @@ fn starts_past_the_limit_fail_at_once_and_leave_the_pool_to_the_runtime() {
         assert!(next.is_ok(), "each goes in turn once the hanging start ends: {next:?}");
     }
     runtime.block_on(async { hangs.await.unwrap().unwrap().unwrap() });
+}
+
+/// More children than a computer runs agents, asked for while the turn is taken. One of them waits
+/// for it in a place of [`alone`], the others in none, and all of them start.
+#[test]
+fn any_number_of_children_may_be_asked_for_at_the_same_moment() {
+    const MANY: usize = 40;
+    static CAME: AtomicUsize = AtomicUsize::new(0);
+    let runtime = eileen_rt::runtime::build("test", Some(2), AT_ONCE + 1).unwrap();
+    let _entered = runtime.enter();
+    hold_turn(true);
+    let asked = ASKED.load(Ordering::Relaxed);
+    let (exited, exits) = sync_channel(MANY);
+    for _ in 0..MANY {
+        let exited = exited.clone();
+        let _one = eileen_rt::task::spawn("test.one", async move {
+            CAME.fetch_add(1, Ordering::Relaxed);
+            let exit = match spawn_in_turn(&ChildSpec::new("test.child", "/usr/bin/true")).await {
+                Ok(mut child) => child.wait().await.map_err(|error| error.to_string()),
+                Err(refused) => Err(refused.to_string()),
+            };
+            exited.send(exit).unwrap();
+        });
+    }
+    while CAME.load(Ordering::Relaxed) < MANY || ASKED.load(Ordering::Relaxed) == asked {
+        std::thread::yield_now();
+    }
+    assert_eq!(ASKED.load(Ordering::Relaxed), asked + 1, "one place is taken, not all");
+    hold_turn(false);
+    for _ in 0..MANY {
+        let exit = exits.recv_timeout(EXITS_WITHIN).unwrap();
+        assert!(exit.as_ref().is_ok_and(ExitStatus::success), "each starts: {exit:?}");
+    }
+}
+
+/// What a start that hangs holds up is told so in the end, and the line goes on after it.
+#[test]
+fn a_wait_in_the_line_ends_behind_a_start_that_hangs() {
+    current_thread().block_on(async {
+        let hangs = in_line(EXITS_WITHIN).await.unwrap();
+        let late = in_line(Duration::from_millis(20)).await.map(drop);
+        assert!(
+            matches!(&late, Err(error) if error.kind() == std::io::ErrorKind::TimedOut),
+            "it gives up: {late:?}"
+        );
+        drop(hangs);
+        in_line(EXITS_WITHIN).await.map(drop).unwrap();
+    });
 }

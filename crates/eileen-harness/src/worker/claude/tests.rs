@@ -15,7 +15,7 @@ use eileen_contracts::harness::{
 use eileen_contracts::ids::{JobId, Personal, SkillId, TraceCtx, Untrusted, WorkerSessionId};
 use eileen_contracts::jobs::JobKind;
 use eileen_contracts::learn::{SkillRef, SnapshotManifest};
-use eileen_supervisor::ChildSpec;
+use eileen_supervisor::{ChildSpec, spawn};
 use eileen_trace::Redactor;
 use eileen_trace::redact::LiteralGuard;
 use eileen_trace::test_support::capture;
@@ -512,7 +512,7 @@ fn quiet_process() -> Process {
     } else {
         ChildSpec::new("claude.test", "sleep").args(["60"])
     };
-    Process::start(&spec).unwrap()
+    Process::of(spawn(&spec)).unwrap()
 }
 
 /// [`quiet_process`] with its stderr held open until the sender goes, as while the CLI's last

@@ -56,7 +56,7 @@ use std::time::Duration;
 
 use eileen_contracts::harness::WorktreeSpec;
 use eileen_supervisor::watch::with_deadline;
-use eileen_supervisor::{Child, ChildClass, ChildSpec, SupervisorError, spawn};
+use eileen_supervisor::{Child, ChildClass, ChildSpec, SupervisorError, spawn_in_turn};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 
 /// Where every snapshot's ref lives.
@@ -370,7 +370,7 @@ impl Git {
         input: Option<&[u8]>,
         deadline: Duration,
     ) -> Result<Answer, GitError> {
-        let child = self.start(repo, args)?;
+        let child = self.start(repo, args).await?;
         finish(child, step, input, deadline, Read::Keep(MAX_OUTPUT_BYTES)).await
     }
 
@@ -383,13 +383,13 @@ impl Git {
         args: &[S],
         deadline: Duration,
     ) -> Result<Answer, GitError> {
-        let child = self.start(repo, args)?;
+        let child = self.start(repo, args).await?;
         finish(child, step, None, deadline, Read::Entries).await
     }
 
     /// Starts one git call in `repo`, with hooks, the file system monitor and submodule
     /// recursion off and Eileen's name on any commit.
-    fn start<S: AsRef<OsStr>>(&self, repo: &Path, args: &[S]) -> Result<Child, GitError> {
+    async fn start<S: AsRef<OsStr>>(&self, repo: &Path, args: &[S]) -> Result<Child, GitError> {
         let mut hooks = OsString::from("core.hooksPath=");
         hooks.push(&self.hooks_off);
         let mut command: Vec<OsString> = vec!["-C".into(), repo.into(), "-c".into(), hooks];
@@ -413,7 +413,8 @@ impl Git {
                 ])
                 .class(ChildClass::Tool)
         };
-        spawn(&spec).map_err(|SupervisorError::Spawn { source, .. }| GitError::Spawn {
+        let started = spawn_in_turn(&spec).await;
+        started.map_err(|SupervisorError::Spawn { source, .. }| GitError::Spawn {
             kind: source.kind(),
         })
     }

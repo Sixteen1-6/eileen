@@ -238,6 +238,11 @@ steps. The first is the sockets and the process at the other end:
   with a processor stuck in a system call (`handoffp`); libuv and tokio's own `Command::spawn`
   block the thread that asked. The tests hold the turn in place of such a start; no real one was
   brought about. `POSIX_SPAWN_CLOEXEC_DEFAULT` needs no turns, so it would close this too.
+- **Many starts at the same moment** (2026-12-25). The limit of four was meant for a start that
+  hangs, and refused ordinary ones too: of 32 agents that a Mesh node was asked for at once, 22
+  did not start. A caller that can wait without a thread now stands in a line first, for a minute
+  at most, and takes one of the four places when its turn comes (`spawn_in_turn`): Claude's
+  sessions, git and the model probes do. Go, Erlang and Swift's Subprocess have such a line too.
 - **Rules no test fails without**, each found by taking it out: the check of the caller's user ids,
   the second read of the pin in `Peer::open`, the size of a kernel record, the owner of the sockets'
   folder, the clock read before the peer, and the turn at the loopback listener's accept. A test of

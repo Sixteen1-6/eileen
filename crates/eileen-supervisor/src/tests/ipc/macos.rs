@@ -352,6 +352,9 @@ fn a_cache_folder_moved_by_its_variable_is_refused() {
 /// must ask for its turn, and wait: an `act` that does not ask ends.
 fn beside_an_accept<T: Send + 'static>(what: &str, act: impl FnOnce() -> T + Send + 'static) -> T {
     let (mut client, accepted) = UnixStream::pair().unwrap();
+    // `act` can be back a moment before the child's exec has closed the last of its copies, so the
+    // client waits for that. macOS takes a limit only while the other end is open.
+    client.set_read_timeout(Some(EXITS_WITHIN)).unwrap();
     let accepting = TURN.lock().unwrap();
     let asked = ASKED.load(Ordering::Relaxed);
     fcntl_setfd(&accepted, FdFlags::empty()).unwrap();
@@ -369,7 +372,6 @@ fn beside_an_accept<T: Send + 'static>(what: &str, act: impl FnOnce() -> T + Sen
     drop(accepting);
     let done = acts.join().unwrap();
     drop(accepted);
-    client.set_nonblocking(true).unwrap();
     let read = std::io::Read::read(&mut client, &mut [0; 1]);
     assert_eq!(read.unwrap(), 0, "{what} left no copy of the connection, so its client is told");
     done

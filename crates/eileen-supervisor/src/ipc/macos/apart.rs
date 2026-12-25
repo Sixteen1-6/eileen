@@ -23,6 +23,8 @@
 //!   and then fails, since what it could inherit or hand down cannot be ruled out. Its wait has one
 //!   deadline, however often other starts take the turn before it;
 //! - at most [`AT_ONCE`] calls are in [`alone`], waiting or starting, and one more fails at once;
+//! - those that can wait without a thread go on to [`alone`] one by one, however many come at the
+//!   same moment ([`in_line`]), and fail when their turn has not come within [`LINE_WITHIN`];
 //! - the thread that made the start is held, and only it.
 //!
 //! A wait for the turn and the start itself both block their thread, so on a tokio worker of a
@@ -56,6 +58,11 @@
 //! - libuv takes its loop's `cloexec_lock` for writing around a fork, and tokio's
 //!   `Command::spawn` calls std's (`src/process/mod.rs`, 1.53.3), both on the thread that asked:
 //!   a start that hangs holds the event loop, or the worker and every task queued on it.
+//! - None of these refuses a start because others are under way, and three have a line that costs
+//!   the caller no thread, as [`in_line`] is one: Go parks the goroutine; Erlang queues the start
+//!   for a program of its own that forks (`erts/emulator/sys/unix/erl_child_setup.c`, 297479a5),
+//!   so that an `exec` from a file server that is gone holds nobody up; Swift's Subprocess hands it
+//!   to one thread that works all of them off (`Sources/Subprocess/Thread.swift`, ce9539d9).
 //! - Chromium (`base/process/launch_mac.cc`, 8ea731f8) and libuv (`src/unix/process.c`,
 //!   a60e2b55) start a child with `POSIX_SPAWN_CLOEXEC_DEFAULT`, which gives it the descriptors
 //!   named for it and no other. That needs no turns, and is what to use once Rust's `Command`
@@ -73,6 +80,8 @@ use eileen_stdx::clock::{self, Clock as _};
 use eileen_stdx::num;
 use tokio::runtime::{Handle, RuntimeFlavor};
 
+use crate::watch::with_deadline;
+
 /// The longest [`alone`] waits for its turn in all, two thousand times what a start was seen to
 /// take.
 const TURN_WITHIN: Duration = Duration::from_secs(2);
@@ -88,6 +97,13 @@ pub(crate) const AT_ONCE: usize = 4;
 
 /// The calls in [`alone`] now.
 static IN_ALONE: AtomicUsize = AtomicUsize::new(0);
+
+/// The longest a child waits [`in_line`]: far above what a computer needs to start all that Eileen
+/// may ask of it at the same moment, and an end behind a start that hangs.
+pub(crate) const LINE_WITHIN: Duration = Duration::from_mins(1);
+
+/// Those that wait in [`in_line`], in the order in which they came.
+static LINE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// Whose turn it is. An accept holds the lock while it polls.
 pub(crate) static TURN: Mutex<Turn> =
@@ -147,6 +163,17 @@ fn wait_while(
 pub(crate) fn alone<T>(act: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
     let _counted = Counted::in_alone()?;
     off_the_workers(|| in_turn(act))
+}
+
+/// Waits, without a thread, until all calls that came before have let go of what this gives, for a
+/// caller that then goes on to [`alone`]. So of the [`AT_ONCE`] places there these take one, and
+/// leave the others to the calls that cannot wait. It is [`io::ErrorKind::TimedOut`] when the turn
+/// has not come `within` that time. Dropping the future gives the place in the line up.
+pub(crate) async fn in_line(within: Duration) -> io::Result<tokio::sync::MutexGuard<'static, ()>> {
+    with_deadline("child.line", within, LINE.lock()).await.map_err(|_late| {
+        let why = "the children that were to start before it have not finished starting";
+        io::Error::new(io::ErrorKind::TimedOut, why)
+    })
 }
 
 /// Runs `act` [`alone`], as the last thing that does until [`from_now_on`]: every later call fails,

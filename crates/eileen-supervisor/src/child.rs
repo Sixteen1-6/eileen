@@ -298,12 +298,11 @@ pub struct Child {
 /// On macOS children start one at a time, so none inherits what another start has half made. One
 /// that waits 2 s in all for its turn, since an earlier start hangs, is that error too
 /// ([`io::ErrorKind::TimedOut`]) and starts nothing, and so is one that finds four calls waiting
-/// or starting already ([`io::ErrorKind::ResourceBusy`]), at once. On a worker of a
-/// multi-thread tokio runtime the worker's other tasks move to a thread of the blocking pool
-/// while it waits and starts.
+/// or starting already ([`io::ErrorKind::ResourceBusy`]), at once. So whoever may start several at
+/// the same moment calls [`spawn_in_turn`]. On a worker of a multi-thread tokio runtime the
+/// worker's other tasks move to a thread of the blocking pool while it waits and starts.
 pub fn spawn(spec: &ChildSpec) -> Result<Child, SupervisorError> {
-    let error =
-        |source| SupervisorError::Spawn { program: spec.program.display().to_string(), source };
+    let error = |source| failed(spec, source);
     if spec.job_key.is_some() && spec.jobs.is_none() {
         let why = "a job key needs a registry to enter";
         return Err(error(io::Error::new(io::ErrorKind::InvalidInput, why)));
@@ -365,6 +364,35 @@ pub fn spawn(spec: &ChildSpec) -> Result<Child, SupervisorError> {
         child.stderr_forwarding = child.start_forwarding().map_err(error)?;
     }
     Ok(child)
+}
+
+/// [`spawn`], for a caller that can wait. On macOS, where children start one at a time, any number
+/// may be asked for at the same moment: they start one after another, in the order in which they
+/// were asked for, and hold no thread while they wait. One whose turn has not come after a minute,
+/// since an earlier start hangs, is [`io::ErrorKind::TimedOut`] and starts nothing. Elsewhere this
+/// is [`spawn`] alone.
+///
+/// Dropping the future before its turn starts nothing. On macOS it needs the runtime's time, too.
+#[cfg_attr(
+    not(target_os = "macos"),
+    expect(
+        clippy::unused_async,
+        reason = "nothing waits where children start side by side, or on a thread made for it"
+    )
+)]
+pub async fn spawn_in_turn(spec: &ChildSpec) -> Result<Child, SupervisorError> {
+    // Kept until the child has started.
+    #[cfg(target_os = "macos")]
+    let _next = {
+        use crate::ipc::macos::{LINE_WITHIN, in_line};
+        in_line(LINE_WITHIN).await.map_err(|source| failed(spec, source))?
+    };
+    spawn(spec)
+}
+
+/// The error of a start of `spec` that failed.
+fn failed(spec: &ChildSpec, source: io::Error) -> SupervisorError {
+    SupervisorError::Spawn { program: spec.program.display().to_string(), source }
 }
 
 /// Enters `inner`, just spawned and not yet reaped, in `spec`'s registry when it names one, as

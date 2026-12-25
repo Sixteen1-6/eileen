@@ -111,7 +111,7 @@ pub mod qos;
 mod tests;
 pub mod watch;
 
-pub use child::{Child, ChildClass, ChildSpec, MAX_STDERR_LINE, spawn};
+pub use child::{Child, ChildClass, ChildSpec, MAX_STDERR_LINE, spawn, spawn_in_turn};
 pub use detached::{Detached, spawn_detached};
 pub use in_place::run_in_place;
 
