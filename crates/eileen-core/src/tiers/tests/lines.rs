@@ -1,7 +1,7 @@
 //! The rule for shell lines, but for the table of known commands (`known.rs`).
 
 use super::{
-    CLEAN, Job, TAINTED, TAINTED_HOOKS, about, judge, line, lines, none_passes, placed, show,
+    BOTH, CLEAN, Job, TAINTED, TAINTED_HOOKS, about, judge, line, lines, none_passes, placed, show,
 };
 use crate::shell;
 use eileen_contracts::core_io::{GitFact, PathAccess};
@@ -306,6 +306,23 @@ fn hooks_are_asked_about_once_the_job_has_read_from_outside() {
     }
     for text in ["git log -p", "git show", "git branch", "git blame a", "git ls-files"] {
         assert_eq!(show(&line(TAINTED_HOOKS, text)), "0", "{text}");
+    }
+}
+
+/// With git-lfs they download, from the server that a file in the repository names.
+#[test]
+fn another_commits_files_are_the_web_once_the_job_could_pass_something_on() {
+    let private = Job { private: true, ..CLEAN };
+    let both = Job { hooks: false, ..BOTH };
+    for text in ["git switch x", "git checkout x", "git merge x", "git stash", "git stash pop"] {
+        for job in [private, TAINTED] {
+            assert_eq!(show(&line(job, text)), "1", "{text}");
+        }
+        assert_eq!(show(&line(both, text)), "2 WebAfterPrivate", "{text}");
+        assert_eq!(about(&line(both, text)), [text]);
+    }
+    for (text, tier) in [("git add a", "1"), ("git commit -m x", "1"), ("git diff", "0")] {
+        assert_eq!(show(&line(both, text)), tier, "{text}");
     }
 }
 

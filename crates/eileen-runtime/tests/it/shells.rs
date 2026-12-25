@@ -38,16 +38,23 @@ const ZSH_OPTIONS: &str = "rcquotes magicequalsubst equals kshglob braceccl glob
 const BASH_OPTIONS: &str = "extglob nullglob dotglob nocaseglob nocasematch cdable_vars xpg_echo \
      expand_aliases histexpand history posix";
 
-/// Ends each field and each record of what a shell writes down: no line that is read can hold one.
+/// Ends each field and each record of what a shell writes down, and stands for a line break in it:
+/// no line that is read can hold one.
 const FIELD: char = '\u{1f}';
 const RECORD: char = '\u{1e}';
+const BREAK: char = '\u{1d}';
 
 /// Runs the cases in the file `$1`, each a number, a folder or nothing, and a line. The functions
 /// write down the folder they run in and their words, and those whose name begins with an `a` end
-/// the other way than the rest. The loop is a function, so it is read before the options change.
+/// the other way than the rest. The commands of a pipeline write at the same time, so a record has
+/// to be written at once, and bash writes at every line break: hence no record holds one. The loop
+/// is a function, so it is read before the options change.
 const RUN: &str = r#"
 E=$(printf '\036')
-record() { printf '%s\037' "$PWD" "$@" "$E" >&7; }
+B=$(printf '\035')
+N='
+'
+record() { printf '%s\037' "$PWD" "${@//$N/$B}" "$E" >&7; }
 ends() { case "$1" in a*) [ "$FLIP" = 1 ] ;; *) [ "$FLIP" = 0 ] ;; esac; }
 command_not_found_handle() { record "$@"; ends "$1"; }
 command_not_found_handler() { record "$@"; ends "$1"; }
@@ -109,15 +116,15 @@ struct Shell {
 
 impl Shell {
     /// Whether a command of that name is a function here: in zsh any name can be one, in bash not
-    /// every one, and since 5.3 none with a `/` once `posix` is set. Two folders have none, since a
-    /// shell might move there (`autocd`), but only two: a name without a function costs a process,
-    /// which is what takes the time here.
+    /// every one, and since 5.3 none with a `/` once `posix` is set. `/` alone has none on purpose,
+    /// since a shell might move there (`autocd`): a name without a function costs a process, which
+    /// is what takes the time here.
     fn has(&self, name: &str) -> bool {
         let plain = |c: char| c.is_ascii_alphanumeric() || "_.,:@%+-/".contains(c);
         let digits = name.chars().all(|c| c.is_ascii_digit());
         let path = name.contains('/') && !self.options.is_empty() && self.version.as_str() >= "5.3";
-        let folder = matches!(name, "." | ".." | "/");
-        !folder && (self.zsh || name.chars().all(plain) && !digits && !path)
+        let left_out = matches!(name, "." | "/");
+        !left_out && (self.zsh || name.chars().all(plain) && !digits && !path)
     }
 
     /// Whether something writes down a command of that name: its function, or the one that the
@@ -256,7 +263,7 @@ impl Case<'_> {
     /// so that some are missing, and the files it reads. False when it is no fair case: it would
     /// leave its folder, or one name has to be a file and a folder.
     fn prepare(&self, random: &mut Random) -> bool {
-        fs::create_dir_all(&self.home).unwrap();
+        fs::create_dir_all(&self.start).unwrap();
         let mut files = Vec::new();
         for command in &self.line.commands {
             for folder in &command.folders {
@@ -429,7 +436,8 @@ async fn run(
     let mut ran: BTreeMap<_, Vec<Vec<String>>> = BTreeMap::new();
     let mut number = usize::MAX;
     for record in said.split_terminator(&format!("{RECORD}{FIELD}")) {
-        let mut fields: Vec<_> = record.split(FIELD).map(str::to_owned).collect();
+        let mut fields: Vec<_> =
+            record.split(FIELD).map(|field| field.replace(BREAK, "\n")).collect();
         assert_eq!(fields.pop().as_deref(), Some(""), "a whole record: {record:?}");
         if fields[0] == "CASE" {
             number = fields[1].parse().unwrap();
