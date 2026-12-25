@@ -10,8 +10,10 @@ use tokio::io::{AsyncReadExt as _, DuplexStream};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::{Instant, sleep, timeout};
 
-use super::world::{Computer, HOME, Wires, connected, id, key, paired, parts, reached_at};
-use super::{SECOND, told};
+use super::world::{
+    self, Computer, HOME, Wires, broken, connected, id, key, paired, parts, reached_at,
+};
+use super::{SECOND, list, told};
 use crate::backend::{Carry as _, Happened, Machine, Reach};
 use crate::conn::{Conn, End, dial};
 use crate::host::tests::settle;
@@ -116,6 +118,32 @@ async fn a_stranger_that_says_nothing_is_let_go() {
     let mut stranger = wires.open(HOME, [10, 0, 0, 99].into()).await.unwrap();
     assert_eq!(stranger.read(&mut [0]).await.unwrap(), 0);
     assert_eq!(began.elapsed(), HANDSHAKE_DEADLINE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_fault_while_somebody_is_answered_ends_only_that_connection() {
+    let wires = Wires::default();
+    let (mut home, node) = paired();
+    home.pair(key(3), "other", None).unwrap();
+    let (door, listener) = wires.listen(HOME);
+    let home = Computer::start(parts(home, &wires, 1), Some(listener));
+    let _node = Computer::start(parts(node, &wires, 2), None);
+    home.is_up().await;
+    let mut events = home.node.events();
+    let mut waits = wires.open(HOME, [10, 0, 0, 98].into()).await.unwrap();
+    settle().await;
+    door.send(Ok((broken(), [10, 0, 0, 99].into()))).await.unwrap();
+    settle().await;
+    assert_eq!(told(&mut events), [], "a computer that was there was left");
+    list(&home, 2).await.unwrap();
+    let heard = timeout(Duration::ZERO, waits.read(&mut [0])).await;
+    assert!(heard.is_err(), "whoever was being answered was let go: {heard:?}");
+    // Whoever comes next is answered too.
+    let mut other = world::roster(3);
+    other.pair(key(1), "desk", Some(HOME)).unwrap();
+    let _here = dialled(&wires, &other, 13).await;
+    settle().await;
+    assert_eq!(told(&mut events), [Happened::Up]);
 }
 
 #[tokio::test(start_paused = true)]

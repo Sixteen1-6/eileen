@@ -15,9 +15,9 @@ use crate::backend::Happened;
 
 /// The most agents followed on one computer. One keeps [`crate::agents::MAX_AGENTS`] today.
 pub(super) const MAX_FOLLOWED: usize = 1024;
-/// The most pages on their way at once. One takes up to 128 KiB, and answers to orders go out behind
-/// them. Eight at 40 KiB a second took so long that the connection was given up before they arrived;
-/// two arrive at 20 KiB a second too, and orders get their answers meanwhile.
+/// The most pages on their way at once. One takes up to 128 KiB, and answers to orders go out
+/// behind them. Eight at 40 KiB a second took so long that the connection was given up before they
+/// arrived; two arrive at 20 KiB a second too, and orders get their answers meanwhile.
 pub(crate) const MAX_READS: usize = 2;
 
 /// How many of the latest agents that are followed no more are remembered.

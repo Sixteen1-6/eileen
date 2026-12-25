@@ -12,7 +12,6 @@ use serde::Serialize;
 
 use super::*;
 use crate::agents::NO_AGENT;
-use crate::node::BUSY;
 
 const SEEDS: Range<u64> = 0..32;
 

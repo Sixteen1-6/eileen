@@ -151,7 +151,16 @@ impl World {
                 match entry.event {
                     AgentEvent::Wants(want) => drop(wants.insert(entry.seq, want)),
                     AgentEvent::Permitted { request, .. } => drop(wants.remove(&request)),
-                    _ => {}
+                    AgentEvent::Started { .. }
+                    | AgentEvent::Told { .. }
+                    | AgentEvent::Said { .. }
+                    | AgentEvent::ToolUsed { .. }
+                    | AgentEvent::ToolDone { .. }
+                    | AgentEvent::Asked { .. }
+                    | AgentEvent::Settled { .. }
+                    | AgentEvent::TurnEnded { .. }
+                    | AgentEvent::Ended { .. }
+                    | AgentEvent::Other => {}
                 }
             }
             open.extend(wants.into_iter().map(|(number, want)| (agent, number, want)));
