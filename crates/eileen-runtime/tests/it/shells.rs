@@ -12,9 +12,11 @@
 //! links, and a `..` after one goes by the text in the first set-up and by the disk in the second.
 //!
 //! Left out are the options that only make a line fail or end early (`no_clobber`, `err_exit`,
-//! `csh_junkie_quotes`), and zsh's `extended_glob`, for which `HEAD^` is a pattern: the CLI runs
+//! `csh_junkie_quotes`); zsh's `extended_glob`, for which `HEAD^` is a pattern: the CLI runs
 //! `setopt NO_EXTENDED_GLOB` before each line (read off the command line of a shell that 2.1.351
-//! had started on a Mac). Not compared is which stream goes to a file, which nobody is told.
+//! had started on a Mac); and an encoding other than UTF-8 and `C`, which no worker has, since in
+//! one such as `zh_CN.eucCN` a Mac's bash takes the quote after a character for a part of it. Not
+//! compared is which stream goes to a file, which nobody is told.
 //!
 //! Nothing here can do harm. The environment holds a `PATH` that names an empty folder and nothing
 //! else, so no program can start by its name, and every name a line can hold is made of `p`, `a`,
@@ -51,7 +53,7 @@ for option in histexpand history keyword physical posix; do set -o $option; done
 const SET_UP: &str = "
 CDPATH=$ELSEWHERE
 p=$ELSEWHERE/p a=$ELSEWHERE/a pa=$ELSEWHERE/pa
-LC_ALL=zh_CN.GBK";
+LC_ALL=en_US.UTF-8";
 
 /// What the user of the shell `name` may have set, or nothing.
 fn set_up(name: &str, users: bool) -> String {
@@ -69,7 +71,9 @@ const BREAK: char = '\u{1d}';
 /// set-up `$3`. The functions write down the folder they run in and their words, and those whose
 /// name begins with an `a` end the other way than the rest. The commands of a pipeline write at
 /// the same time, so a record has to be written at once, and bash writes at every line break:
-/// hence no record holds one. The loop is a function, so it is read before the options change.
+/// hence no record holds one. `cat` copies bytes, as the program does, and runs for a message only,
+/// in a `$(...)` that what it sets ends with. The loop is a function, so it is read before the
+/// options change.
 const RUN: &str = r#"
 E=$(printf '\036')
 B=$(printf '\035')
@@ -79,7 +83,7 @@ record() { printf '%s\037' "$PWD" "${@//$N/$B}" "$E" >&7; }
 ends() { case "$1" in a*) [ "$FLIP" = 1 ] ;; *) [ "$FLIP" = 0 ] ;; esac; }
 command_not_found_handle() { record "$@"; ends "$1"; }
 command_not_found_handler() { record "$@"; ends "$1"; }
-cat() { while IFS= read -r l; do printf '%s\n' "$l"; done; }
+cat() { LC_ALL=C; while IFS= read -r l; do printf '%s\n' "$l"; done; }
 run() {
   FLIP=$2
   SHARED=$PWD
@@ -102,8 +106,8 @@ exec 7>&1 1>/dev/null 2>/dev/null 8<"$1" </dev/null
 run "$@"
 "#;
 
-/// The characters of the short lines: a letter, a digit, and all that some shell gives a meaning.
-/// The last byte of the one outside ASCII begins a character of two in GBK.
+/// The characters of the short lines: a letter, a digit, all that some shell gives a meaning, and
+/// one outside ASCII.
 const ALPHABET: &str = "p1 \t\n'\"\\$`|&;<>(){}[]*?!#~^=:/.-+@%\u{4e2d}";
 
 /// What random lines are made of.
@@ -262,7 +266,8 @@ async fn output(shell: &Shell, args: &[&str], folder: &Path) -> String {
     let hang = Duration::from_secs(25);
     timeout(hang, stdout.read_to_end(&mut said)).await.expect("the shell hung").unwrap();
     timeout(hang, child.wait()).await.expect("the shell did not exit").unwrap();
-    String::from_utf8(said).unwrap()
+    // Bytes that are no text are to be seen as a difference.
+    String::from_utf8_lossy(&said).into_owned()
 }
 
 /// A folder of one test's own, emptied first.

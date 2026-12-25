@@ -164,12 +164,11 @@ impl PathProbe for Disk {
             if let Some(target) = self.links.get(&here) {
                 self.form.allow_listed(target)?;
                 let mut resolved: Vec<String> =
-                    target.split(separator).map(str::to_owned).collect();
-                let depth = resolved.len();
+                    bare(target).split(separator).map(str::to_owned).collect();
                 resolved.extend(parts.drain(at + 1..));
                 parts = resolved;
-                // A drive's targets all exist here; Linux's are walked, as its probe does.
-                at = if self.form == PathForm::Linux { 1 } else { depth };
+                // Walked from its start, as every probe does: there may be links in it, or nothing.
+                at = 1;
                 continue;
             }
             if !self.exists.contains(&here) {

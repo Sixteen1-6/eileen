@@ -71,6 +71,9 @@ fn a_write_into_the_jobs_own_folder_is_one_fact_the_core_passes() {
         ("new/folder/a.txt", "/home/u/job/new/folder/a.txt"),
         ("./src//main.rs", "/home/u/job/src/main.rs"),
         ("src/../b.txt", "/home/u/job/b.txt"),
+        // A dot or a blank at the end of a name is part of it.
+        ("notes./a.", "/home/u/job/notes./a."),
+        ("notes /a", "/home/u/job/notes /a"),
     ];
     for (text, canonical) in rows {
         let input = serde_json::json!({ "file_path": text, "content": "hi" });
@@ -124,7 +127,7 @@ fn a_path_anywhere_else_is_never_the_jobs() {
 
 #[test]
 fn a_path_linux_cannot_read_one_way_is_unknown_and_never_opened() {
-    let rows = ["", "a\0b", "/home/u/job/a\0b", "/dev/null", "/sys/x", "/proc/1/../x", "a.", "a "];
+    let rows = ["", "a\0b", "/home/u/job/a\0b", "/dev/null", "/sys/x", "/proc/1/../x", "a "];
     for text in rows {
         let disk = disk();
         let classes: Vec<_> = placed(&disk, text).into_iter().map(|name| name.0).collect();

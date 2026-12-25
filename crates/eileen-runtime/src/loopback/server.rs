@@ -52,9 +52,9 @@ use tokio::time::{Instant, timeout, timeout_at};
 
 use super::hooks::{self, HookRoute};
 use super::http::{self, Head, HttpError, Method, Status};
-#[cfg(test)]
-use crate::door::Until;
 use crate::door::{self, Call, Door};
+#[cfg(test)]
+use crate::door::{DENY_BUSY, Until};
 use crate::paths::place::Grounds;
 use crate::paths::repository::{GitFiles, OsFiles};
 use crate::sessions::{Role, Sessions, hook_caller};
@@ -94,7 +94,8 @@ pub struct Limits {
     /// The most `PreToolUse` requests waiting for the core at once.
     pub pending: usize,
     /// The most calls whose paths are being placed at once, each on a thread of the blocking
-    /// pool; a call past it is denied as busy.
+    /// pool; a call past it keeps its connection and waits for its turn, and is denied as busy
+    /// when none comes in time.
     pub placing: usize,
 }
 

@@ -13,12 +13,13 @@
 //!   ([`crate::paths::place::tool_facts`] over the session's [`Grounds`]). For a `Bash` call one for
 //!   every path that its line names, and a `GitFact` for every repository that its git commands use
 //!   (`paths::shell`). They are looked up on the blocking pool, for at most [`Limits::placing`]
-//!   calls at once, and a look-up that nobody waits for any more fails its next probe call or read.
-//!   No URL facts yet, so the core treats a call that needs them as it does one without them.
-//! - **No answer is a no.** A call is denied when [`Limits::pending`] others wait, when
-//!   [`Limits::placing`] others are looked up, when the input queue is full, when nothing was
-//!   decided in time and when the door is closed. A decision counts only for the call whose number
-//!   and session it names, and none can say `allow` ([`HookDecision`]).
+//!   calls at once while the next ones wait for their turn, and a look-up that nobody waits for any
+//!   more fails its next probe call or read. No URL facts yet, so the core treats a call that needs
+//!   them as it does one without them.
+//! - **No answer is a no.** A call is denied when [`Limits::pending`] others wait, when the input
+//!   queue is full, when no turn to be looked up or no decision came in time and when the door is
+//!   closed. A decision counts only for the call whose number and session it names, and none can
+//!   say `allow` ([`HookDecision`]).
 //! - **Nothing stays behind.** A call gives its place back once it has its answer, and also when
 //!   whoever asked stops waiting for one.
 //!
@@ -65,7 +66,8 @@ pub struct Limits {
     /// The most calls waiting for the core at once.
     pub pending: usize,
     /// The most calls whose paths are being placed at once, each on a thread of the blocking
-    /// pool; a call past it is denied as busy.
+    /// pool. A call past it waits for its turn, and is denied as busy when none comes in time. How
+    /// many can wait so is up to the bounds of the servers that ask.
     pub placing: usize,
 }
 
@@ -223,8 +225,9 @@ impl Door {
     }
 
     /// The facts of a worker's call, placed on the blocking pool, since every probe call can touch
-    /// the disk. At most [`Limits::placing`] run at once, and one the answer stopped waiting for
-    /// fails its next probe call or read, so none outlives its request by more than one.
+    /// the disk. At most [`Limits::placing`] run at once, the next waiting for the first that ends,
+    /// and one the answer stopped waiting for fails its next probe call or read, so none outlives
+    /// its request by more than one.
     async fn facts(
         &self,
         (session, grounds): (WorkerSessionId, Arc<Grounds>),
@@ -234,9 +237,8 @@ impl Door {
         if call.tool != SHELL && !takes_paths(&call.tool) {
             return Placing::Done(Facts::default());
         }
-        let Ok(permit) = Arc::clone(&self.placing).try_acquire_owned() else {
-            return Placing::Busy;
-        };
+        let place = Arc::clone(&self.placing).acquire_owned();
+        let Ok(Ok(permit)) = timeout_at(answer_by, place).await else { return Placing::Busy };
         let until = Until {
             probe: Arc::clone(&self.probe),
             files: Arc::clone(&self.files),
@@ -282,7 +284,7 @@ impl Unplaced {
 /// How placing a call's paths ended.
 enum Placing {
     Done(Facts),
-    /// [`Limits::placing`] placements were already running.
+    /// Other calls had every place, [`Limits::placing`] of them, until the answer's deadline.
     Busy,
     /// Placing had not ended by the answer's deadline.
     Late,
@@ -377,7 +379,8 @@ impl PathProbe for Until {
 }
 
 /// The reason when the core is too busy to decide.
-const DENY_BUSY: &str = "Eileen: too busy to check this call. Do not retry it or work around it.";
+pub(crate) const DENY_BUSY: &str =
+    "Eileen: too busy to check this call. Do not retry it or work around it.";
 /// The reason when no decision came in time.
 const DENY_LATE: &str =
     "Eileen: no decision in time for this call. Do not retry it or work around it.";

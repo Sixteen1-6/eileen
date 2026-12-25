@@ -2,6 +2,7 @@
 
 mod leaving;
 mod log;
+mod pairing;
 mod strangers;
 mod world;
 

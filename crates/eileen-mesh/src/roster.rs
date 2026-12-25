@@ -352,7 +352,7 @@ fn paired(peer: &Value) -> Result<Paired, RosterError> {
 }
 
 /// Whether `place` is a `host:port` to dial. The host may be a name or an address.
-fn is_place(place: &str) -> bool {
+pub(crate) fn is_place(place: &str) -> bool {
     let port = |port: &str| port.parse::<u16>().is_ok_and(|port| port > 0);
     let printable = |host: &str| !host.is_empty() && host.bytes().all(|b| b.is_ascii_graphic());
     place.len() <= MAX_REACH_BYTES

@@ -149,8 +149,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
   grows to hold them and takes no clicks, so the target stays clickable. The label is the target
   app's own text: it goes through `sanitize`, stays off the HUD's own boxes, and is left out when
   there is nothing in it to read. Only a target that touches the HUD's work area is outlined, so a
-  rectangle an app reports far off screen never stretches the overlay. Of acceptance 1's layout,
-  the Back button is left, and section 2.9's "Save a test" button too (Surprises).
+  rectangle an app reports far off screen never stretches the overlay.
 - The accessibility table and test (toward acceptance 9): `eileen_hud::access::reach` says, for
   every `HudInput`, which phrase of BUILD.md sections 2.4 to 2.16 or which hotkey of
   `HotkeysConfig` reaches it without a mouse. The match is exhaustive, so a new input does not
@@ -190,6 +189,14 @@ is still open. The platform-neutral parts that need no window are built ahead of
   other key or value is a gap, so a new control fails its test until it has one. Still to come from
   other packages: the core opening the panel, from the tray or a phrase, and turning `SetSetting`
   into a proposal (WP1 and WP7).
+- Back and "Save a test", the last of acceptance 1's layout: one row of the strip, after the open
+  panel and before what was heard. Back is on its left half and sends `HudInput::Back` with the call
+  of the `Show` it goes back from; "Save a test" is on its right half and sends `SaveScenario` with
+  the request's turn. Each shows only while `Indicators` offers it (`go_back`, `save_test`), and a
+  state line without the two fields offers neither. Neither button moves when the other comes or
+  goes, and the row neither moves nor crowds out a control but the heard line
+  (`back_and_save_neither_move_nor_crowd_out_a_control_but_the_heard_line`). Still to come from the
+  core: offering the two, and doing what a click asks.
 - The question the layout asks the engine that draws the text, how many lines a text takes
   (`eileen_hud::text::TextMeasure`), and every text that may wrap moved over to it (Decisions).
   The renderer has to answer it, and to draw a text as `eileen_hud::draw::Text` says.
@@ -206,14 +213,13 @@ is still open. The platform-neutral parts that need no window are built ahead of
   settles how `eileen-hud` reaches the trait.
 
 - BUILD.md section 3.3.6 lists the inputs the core ignores unless physical: approvals, mute
-  changes, heard lines, draft and line approvals, "start it anyway" and first-run consent. It
-  leaves out `ContinueDesktopJobs`, which lifts the pause after the user took over, and `Answer`
-  and `Fix`, which agree to something as an approval does. (The amendment that pins the `hud`
-  module adds `AcceptRoute` to the list.) The HUD sends the `physical` flag with every input either
-  way; whether the core should require it for those three is for the owner. The other way round, a
-  click that asks for mute can only stop the microphone, so the core could take it without the
-  flag, as it takes the Linux tray's mute item. The HUD's mic button would then mute on Linux too,
-  where no click counts as physical.
+  changes, heard lines, draft and line approvals, accepted route proposals, "start it anyway" and
+  first-run consent. It leaves out `ContinueDesktopJobs`, which lifts the pause after the user took
+  over, and `Answer` and `Fix`, which agree to something as an approval does. The HUD sends the
+  `physical` flag with every input either way; whether the core should require it for those three
+  is for the owner. The other way round, a click that asks for mute can only stop the microphone,
+  so the core could take it without the flag, as it takes the Linux tray's mute item. The HUD's
+  mic button would then mute on Linux too, where no click counts as physical.
 
 - `HudInput` has no way to answer a settings proposal's `ProposalId` by click, so the panel
   says "Say yes to apply it.", and a Claude session's question has no option to click, so it
@@ -262,15 +268,6 @@ is still open. The platform-neutral parts that need no window are built ahead of
   alone sets every fitted setting back (BUILD.md section 2.16), so a user who means one row of the
   machine panel has to name the setting. "Cancel <job>" names its job, and "start <job> anyway"
   could do the same; that is an `intent` amendment for WP7's grammar.
-
-- BUILD.md section 2.9 also lists "Save a test" among the strip's clickable parts, but `HudState`
-  does not say when there is a request to save, so the strip has no such button yet; "save that as
-  a test" reaches `SaveScenario` by voice.
-
-- The Back button after a `Show` (BUILD.md section 2.6, "Showing the user something") has no
-  field in `HudState` to say a window was brought forward, so the layout cannot know when to
-  draw it. `HudInput::Back` exists; an amendment that adds, for example, the shown window's
-  label to the state lets the strip draw Back with it.
 
 - A click can cross a state on its way to the core: the core sends at most ten states a second
   (BUILD.md section 2.9), so for a tenth of a second the HUD can show what the core has already
@@ -360,8 +357,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
     the screen readers of Windows, macOS and Linux. BUILD.md plans that for v0.2; the table's
     phrases are then the controls' names.
 - The mic button asks to mute (`HudInput::Mute`) or to end the mute it shows (`HudInput::Unmute`,
-  with that mute's number), and never flips the mic. BUILD.md section 3.3.6 gains the two in place
-  of `ToggleMute` with the amendment that pins the `hud` module.
+  with that mute's number), and never flips the mic.
   - **Read.** BUILD.md section 2.9's rule for the tray and the mute key, whose press names the mute
     it saw, and i3status-rust's sound block, which does it both ways: its
     [PulseAudio driver](https://github.com/greshake/i3status-rust/blob/63e07dc2d3e65999cd8899119dd2136957b739df/src/blocks/sound/pulseaudio.rs)
@@ -411,6 +407,33 @@ is still open. The platform-neutral parts that need no window are built ahead of
     drawn, not drawn yet or failed to draw, and clicks by hand and by a program: 46,656 orders) and
     of five mutes and clicks on the mic (32,768) against the same rules written over the whole
     history (`session::tests::every_order`).
+  - **Later.** When the last question is answered the strip shrinks, so the second click of a
+    double click would land on the app beneath it. `eileen-hud-win` should keep the strip's old
+    bounds for the double-click time after a click.
+- Back shows only while the window Eileen brought forward is still in front, and names the `Show`
+  that it goes back from; "Save a test" names the request that it saves. The state's `v` goes to 3
+  when the core first offers either.
+  - **Read.** Peekaboo's
+    [ForegroundModifierClickExecutor.swift](https://github.com/steipete/Peekaboo/blob/c28217dbb4e7b259deee1d75f9e9dbf36a564a84/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/ForegroundModifierClickExecutor.swift)
+    (MIT), i3's
+    [workspace.c](https://github.com/i3/i3/blob/8a97b0feaf1aefc1a3a9828c29df8d540344f741/src/workspace.c)
+    (BSD-3-Clause), Talon's community commands
+    ([windows_and_tabs_win.py](https://github.com/talonhub/community/blob/9ee6baaa4c9f7ecb5d2764be08e3d0177de159cd/core/windows_and_tabs/windows_and_tabs_win.py),
+    MIT) and Handy's
+    [history.rs](https://github.com/cjpais/handy/blob/cbde284ecdd9c157a9fea81ee7459b4967f9d840/src-tauri/src/managers/history.rs)
+    (MIT). Ideas only; no code was copied.
+  - **The same.** Peekaboo gives the front back to the window that had it only while the window it
+    raised still has it: someone who has moved on by then is left where they are. Handy's save
+    button names the dictation it saves.
+  - **Better here.** Sent twice, i3's "back and forth" and Talon's "focus last" end where they
+    began; Back goes one way, so asking twice, by voice and by click say, leaves the user where they
+    were before. It names the `Show` by its call, under which the journal keeps the window to go
+    back to, so a click aimed at one window never takes back the next
+    (`a_click_on_back_never_takes_back_a_later_show`). Handy flips an entry's saved mark, so a
+    double click saves it and lets it go again. Here the second click is held back, and a later one
+    on the same request names one that is saved already, which the core ignores. A click aimed at
+    one request does not save the next
+    (`save_a_test_names_the_request_aimed_at_and_a_double_click_saves_once`).
 - The settings panel offers a few values of each setting, one click each, and no button that goes
   a step up or down. The panel moves and changes size with the HUD, so a "Larger" button would
   leave the pointer behind with each click, and clicks in a row count as one
@@ -421,8 +444,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
   other (`a_click_on_an_opacity_moves_nothing_and_the_panel_says_when_it_will_show`). BUILD.md
   section 1's E14 gives the corner and "make it smaller" as examples of what to say; the phrases
   for a size in percent, the opacity and what Eileen hears are the accessibility table's own, for
-  WP7's grammar to take or the brain to understand. BUILD.md section 3.3.6 gains `CommonSettings`
-  with the amendment that pins the `hud` module.
+  WP7's grammar to take or the brain to understand.
   - **Read.** Codex's settings panel
     ([render.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/config_panel/render.rs),
     [toggle.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/config_panel/toggle.rs),
@@ -443,8 +465,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
     and on a lower one either every size on offer shows them or none can
     (`every_size_on_offer_shows_the_sizes_or_none_can`).
 - A question's options, a contact sheet's images and the voices are numbered, so nobody has to
-  count to say "the second one". What the user picks is a place in a list with an id. BUILD.md
-  section 3.3.6 gains the picker's id with the amendment that pins the `hud` module.
+  count to say "the second one". What the user picks is a place in a list with an id.
   - **Read.** Talon's community commands
     ([microphone_selection.py](https://github.com/talonhub/community/blob/9ee6baaa4c9f7ecb5d2764be08e3d0177de159cd/plugin/microphone_selection/microphone_selection.py),
     [homophones.py](https://github.com/talonhub/community/blob/9ee6baaa4c9f7ecb5d2764be08e3d0177de159cd/core/homophones/homophones.py),
@@ -464,8 +485,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
   (BUILD.md section 2.5): a server is added, and links to an app are allowed, after one more
   approval, while a link to an app's scripting interface is stored at once, so there the click is
   the approval. The panel gains the proposal's `kind` for it, and `HudInput::AcceptRoute` is one of
-  the inputs that count only from the user's own hand. BUILD.md section 3.3.6 gains both with the
-  same amendment.
+  the inputs that count only from the user's own hand.
   - **Read.** Goose's
     [ExtensionInstallModal.tsx](https://github.com/block/goose/blob/250d77def390b48065d22aa8841e1404361b69d8/ui/desktop/src/components/ExtensionInstallModal.tsx)
     (Apache-2.0), VS Code's
@@ -487,8 +507,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
     a package has none, because Eileen would refuse it after the click, and neither does a link such
     as `https://maker.example@evil.example`, which opens `evil.example`
     (`a_link_that_reads_as_another_site_cannot_be_accepted`).
-- Each error has an id, which its Fix button sends back. BUILD.md section 3.3.6 gains it with the
-  amendment that pins the `hud` module.
+- Each error has an id, which its Fix button sends back.
   - **Read.** Handy's
     [notices.rs](https://github.com/cjpais/handy/blob/cbde284ecdd9c157a9fea81ee7459b4967f9d840/src-tauri/src/notices.rs)
     and
@@ -580,8 +599,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
   that shrank with the tick would move "Show me something cool" down to where the box was, and a
   second click on the box would start the recording (`ticking_or_emptying_the_box_moves_nothing`).
 - The first run's consent box: the core holds the one tick, and a click on the box is an input of
-  its own, `HudInput::ConsentOwnVoice`, which BUILD.md section 3.3.6 gains with the amendment
-  that pins the `hud` module.
+  its own, `HudInput::ConsentOwnVoice`.
   - **Read.** Codex's
     [cloud_feedback_consent.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/bottom_pane/cloud_feedback_consent.rs)
     and
@@ -635,14 +653,15 @@ is still open. The platform-neutral parts that need no window are built ahead of
   - **Later.** The engine that answers is the surface that draws, so the question moves to
     `eileen_platform::HudSurface` with the amendment that gives that trait this crate's draw list.
 - On the strip, the rows that change most often come last: controls first (the mic, approvals,
-  the lease, queued jobs), then the heard words, which change as they stream, then the
-  thumbnail. Streaming words therefore never move a button under the pointer, and controls
-  keep the room when it is short.
-- An open panel takes the room it needs on the strip before the heard words and the
-  thumbnail, which show only in what it leaves: the panel is what the user asked to see, and
-  placing it after them would let streaming words move its buttons. A panel cut short counts
-  the rows left out (headings are not rows) and keeps its title and Close while they and that
-  line fit.
+  the lease, queued jobs, the open panel, Back and "Save a test"), then the heard words, which
+  change as they stream, then the thumbnail. Streaming words therefore never move a button under
+  the pointer, and controls keep the room when it is short. "Save a test" can come and go with
+  every request, so its row is the last of the controls but for the greyed line that a click runs.
+- An open panel takes the room it needs on the strip before the row of Back and "Save a test", the
+  heard words and the thumbnail, which show only in what it leaves: the panel is what the user
+  asked to see, or a question to answer, and placing it after them would let them move its
+  buttons. A panel cut short counts the rows left out (headings are not rows) and keeps its title
+  and Close while they and that line fit.
 - The machine chip gets its own overlay row rather than a place in the indicators row: its
   words ("spare paused: Resolve, 6 GB") need most of the column's width.
 - With `hud.show_transcript` off the heard line is not drawn at all, greyed lines included;

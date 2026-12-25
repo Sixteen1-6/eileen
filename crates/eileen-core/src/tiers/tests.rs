@@ -233,6 +233,8 @@ fn a_file_tool_is_what_its_path_is() {
         (".git/config", "0*", "2! GitInternals"),
         ("nested/.git/config", "0*", "2! GitInternals"),
         ("hooks/pre-commit", "0*", "2! GitInternals"),
+        // The claude CLI keeps working trees of its own there.
+        (".claude/worktrees/a/.git/config", "0*", "2! GitInternals"),
         ("~/.eileen/run/7/plugin/skills/x.md", "0", "3 Snapshot"),
         ("~/.cargo/registry/src/x.rs", "0*", "2 Toolchain"),
         ("~/.eileen/run/bus.json", "3* EileenData", "3 EileenData"),

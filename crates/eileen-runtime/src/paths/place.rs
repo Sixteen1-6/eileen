@@ -52,9 +52,8 @@
 //!   probe's `final_path` applies on its walk.
 //! - **No shares.** `//host/share/x` is `/host/share/x`. The allow-list is
 //!   [`PathForm::allow_listed`]'s: nothing in `/dev`, `/sys` or `/proc` but a process's folder.
-//! - **One reading.** A component ending in a dot or a space stays `Unknown`, at either
-//!   separator, though Linux reads it one way: a cost for rare names, and no exception to keep.
-//!   So is an argument that starts or ends with a blank, whole and unopened: the claude CLI trims
+//! - **One reading.** Linux reads every name one way, one that ends in a dot too. But an argument
+//!   that starts or ends with a blank is `Unknown`, whole and unopened: the claude CLI trims
 //!   a path before it expands `~` or tests for `/`, and can post the hook the text untrimmed, so
 //!   a tab before `/etc` is a name in the working folder here and `/etc` to the tool.
 //! - **Git directories.** A `HEAD` that is a link to a ref git has packed or not made yet counts
@@ -253,8 +252,8 @@ pub(super) fn place_one(
     all: &mut Vec<Placed>,
 ) {
     let at = ask.at;
-    let Some(qualified) = qualify(spelling, base, at.form).filter(|path| !read_two_ways(path))
-    else {
+    let qualified = qualify(spelling, base, at.form);
+    let Some(qualified) = qualified.filter(|path| !read_two_ways(path, at.form)) else {
         all.push(unknown(spelling));
         return;
     };
@@ -446,11 +445,14 @@ fn qualify(path: &str, base: &str, form: PathForm) -> Option<String> {
 }
 
 /// Whether `path` could name one file to `full_path` and another to the tool that opens it, so
-/// placing it could miss a link: a component ending in a dot or a space, which `full_path`
-/// drops and a tool opening the exact name keeps, or under `\\?\` or `\??\`, where Windows
-/// applies nothing, a slash, an empty component or a `.` or `..` component, which a tool
-/// normalises before it adds the prefix itself.
-pub(super) fn read_two_ways(path: &str) -> bool {
+/// placing it could miss a link. In Windows' form that is a component ending in a dot or a space,
+/// which `full_path` drops and a tool opening the exact name keeps, or under `\\?\` or `\??\`,
+/// where Windows applies nothing, a slash, an empty component or a `.` or `..` component, which a
+/// tool normalises before it adds the prefix itself. In Linux's it is nothing.
+pub(super) fn read_two_ways(path: &str, form: PathForm) -> bool {
+    if form == PathForm::Linux {
+        return false;
+    }
     let trailing = |part: &str| part != "." && part != ".." && part.ends_with(['.', ' ']);
     if path.split(['\\', '/']).any(trailing) {
         return true;
@@ -534,8 +536,8 @@ fn git_dir_above(found: &FinalPath, ask: Ask<'_>) -> Result<bool, Unclear> {
 type Finals = BTreeMap<String, Result<FinalPath, PlatformError>>;
 
 /// A probe that fails every call once it has made as many as it was given. A final path it was
-/// asked for before is answered as before and costs none, so the paths of one call are read
-/// against one state of the disk, and a folder that many of them share is looked at once.
+/// asked for before is answered as before and costs none, so a folder that many paths of one call
+/// share is looked at once, and leads to one place for all of them.
 pub(super) struct Counted<'a> {
     probe: &'a dyn PathProbe,
     left: AtomicUsize,

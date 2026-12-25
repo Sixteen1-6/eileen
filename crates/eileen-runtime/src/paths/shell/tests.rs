@@ -1,14 +1,14 @@
 //! The facts of whole lines over an in-memory disk, by the same rows in both forms of a path: where
-//! each path leads, where a line may start, how `cd`, `..` and `~` are followed, how Git Bash
-//! spells a path, which repositories the git commands use, and the bound on a line. Real folders
-//! are in `folders`.
+//! each path leads, where a line may start, how `cd`, `..` and `~` are followed, which repositories
+//! the git commands use, and the bound on a line. What Git Bash makes of a path is in `git_bash`,
+//! real folders are in `folders`, and what the core makes of a line by its facts in `judged`.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
 
 use eileen_contracts::core_io::{GitFact, PathFact};
 use eileen_core::shell::{MAX_MARKS, bash};
-use eileen_platform::{Deadline, FakePathProbe, PathForm, PathProbe, PlatformError, ShareKind};
+use eileen_platform::{Deadline, FakePathProbe, FinalPath, PathForm, PathProbe, PlatformError};
 
 use super::{Facts, MAX_CALLS, line_facts};
 use crate::paths::PathScope;
@@ -16,6 +16,8 @@ use crate::paths::place::Place;
 use crate::paths::tests::disk::{Disk, shown, spelled};
 
 mod folders;
+mod git_bash;
+mod judged;
 
 const DEADLINE: Deadline = Deadline::after(Duration::from_secs(1));
 
@@ -85,11 +87,13 @@ impl Computer {
         self
     }
 
+    fn place(&self) -> Place<'_> {
+        Place { form: self.disk.form, cwd: &self.cwd, env: &self.env, scope: &self.scope }
+    }
+
     /// The facts of `line` when the hook says that it starts in `cwd`, read through `probe`.
     fn facts(&self, line: &str, cwd: &str, probe: &dyn PathProbe) -> Facts {
-        let form = self.disk.form;
-        let at = Place { form, cwd: &self.cwd, env: &self.env, scope: &self.scope };
-        line_facts(line, cwd, at, (probe, &self.disk), DEADLINE)
+        line_facts(line, cwd, self.place(), (probe, &self.disk), DEADLINE)
     }
 
     fn paths_in(&self, cwd: &str, line: &str) -> Vec<String> {
@@ -98,6 +102,11 @@ impl Computer {
 
     fn paths(&self, line: &str) -> Vec<String> {
         self.paths_in(&self.cwd, line)
+    }
+
+    /// The last path of `line`, for one whose folders are of no interest.
+    fn last_path(&self, line: &str) -> String {
+        self.paths(line).pop().unwrap()
     }
 
     fn repositories(&self, line: &str) -> Vec<String> {
@@ -216,15 +225,13 @@ fn a_dot_dot_is_followed_only_where_a_shell_and_the_kernel_agree() {
     let unknown = |path: &str| vec![HERE.to_owned(), format!("Read Unknown {path}")];
     for form in FORMS {
         let computer = Computer::new(form);
-        // By name it is `~/job/a`, and in the folder that the link leads to another file. Some
-        // programs of Windows leave the dot at the end of a name away, and others do not.
-        for path in ["out/../a", "in/../a", "sub/../in/../a", "sub./../a"] {
+        // By name it is `~/job/a`, and in the folder that the link leads to another file.
+        for path in ["out/../a", "in/../a", "sub/../in/../a"] {
             assert_eq!(computer.paths(&format!("cat {path}")), unknown(path), "{form:?}");
         }
         // The link lies beside what it leads to, so both say `~/job`.
         let followed = [HERE, "Read JobFolder ~/job/a"];
         assert_eq!(computer.paths("cat twin/../a"), followed, "{form:?}");
-        assert_eq!(computer.paths("cat new/../a"), followed, "{form:?}");
         let there = "Read JobFolder ~/job/sub/deep";
         assert_eq!(
             computer.paths("cd ./in && cat ../b"),
@@ -233,8 +240,33 @@ fn a_dot_dot_is_followed_only_where_a_shell_and_the_kernel_agree() {
     }
     let linux = Computer::new(PathForm::Linux);
     assert_eq!(linux.paths("cat /../home/u/job/a"), [HERE, "Read JobFolder ~/job/a"]);
+    assert_eq!(linux.last_path("cd ./sub. && cat ../a"), "Read JobFolder ~/job/a");
     let windows = Computer::new(PathForm::Windows);
     assert_eq!(windows.paths("cat C:/../Users"), unknown("C:/../Users"));
+    // Some programs of Windows leave the dot at the end of a name away, and others do not.
+    assert_eq!(windows.last_path("cd ./sub. && cat ../a"), "Read Unknown ../a");
+}
+
+/// `mkdir -p` makes every name of its word that is not there yet, those before a `..` too.
+#[test]
+fn a_dot_dot_takes_away_no_name_that_its_own_path_would_make() {
+    for form in FORMS {
+        let computer = Computer::new(form);
+        for path in ["new/../a", "sub/new/../../a", "../new/../job/a", "../.ssh/new/../../job/a"] {
+            let expected = format!("Write Unknown {path}");
+            assert_eq!(computer.last_path(&format!("mkdir -p {path}")), expected, "{form:?}");
+        }
+        for line in [
+            // The folder is there by the time that the last command runs.
+            "mkdir ./new && cd ./new && cat ../a",
+            "cd ./new/x && cat ../../a",
+            // This name is there.
+            "cat sub/../a",
+        ] {
+            assert_eq!(computer.last_path(line), "Read JobFolder ~/job/a", "{line} in {form:?}");
+        }
+        assert_eq!(computer.last_path("cd ./new && cat x/../../a"), "Read Unknown x/../../a");
+    }
 }
 
 /// After a link a shell goes up by the text of its path, or, as some users set it, by the disk.
@@ -340,8 +372,8 @@ fn a_cd_to_a_bare_name_is_followed_as_it_is_meant() {
             assert_eq!(computer.repositories(&line), ["1.0 ~/job/.git job"], "{line} in {form:?}");
         }
     }
-    // The core takes this one for a drive. Outside Windows it is a bare name, so nobody can say what
-    // comes after it.
+    // The core takes this one for a drive. Outside Windows it is a bare name, so nobody can say
+    // what comes after it.
     let line = "cd C:/Users && cat a";
     let there = "Read Elsewhere C:/Users";
     let windows = Computer::new(PathForm::Windows);
@@ -349,143 +381,6 @@ fn a_cd_to_a_bare_name_is_followed_as_it_is_meant() {
     let linux = Computer::new(PathForm::Linux);
     let named = "Read JobFolder ~/job/C:/Users";
     assert_eq!(linux.paths(line), [HERE, named, "Read Unknown .", "Read Unknown a"]);
-}
-
-#[test]
-fn a_word_of_git_bash_is_read_as_git_bash_and_windows_both_read_it() {
-    let rows = [
-        ("/c/Users/u/.ssh/id", "Credential ~/.ssh/id"),
-        ("/C/Users/u/job/a", "JobFolder ~/job/a"),
-        ("C:/Users/u/.ssh/id", "Credential ~/.ssh/id"),
-        (r"'c:\Users\u\.ssh\id'", "Credential ~/.ssh/id"),
-        (r"'sub\deep\b'", "JobFolder ~/job/sub/deep/b"),
-        ("/c", "Elsewhere C:/"),
-        // Another computer's folder is never opened, and this one's drives are drives.
-        ("//server/share/x", "Elsewhere //server/share/x"),
-        ("'//localhost/C$/Users/u/.ssh/id'", "Credential ~/.ssh/id"),
-        ("//localhost/docs/x", "Unknown //localhost/docs/x"),
-        // Git's own mounts, and what Git Bash and Windows read as two paths.
-        ("/tmp/x", "Unknown /tmp/x"),
-        ("/usr/bin/x", "Unknown /usr/bin/x"),
-        ("/", "Unknown /"),
-        ("//server", "Unknown //server"),
-        ("'/c/Users/u/job/it,s'", "Unknown /c/Users/u/job/it,s"),
-        (r"'\Users\u\job\a'", r"Unknown \Users\u\job\a"),
-        (r"'\\server\share\x'", r"Unknown \\server\share\x"),
-        ("C:a", "Unknown C:a"),
-        ("'a?'", "Unknown a?"),
-        ("'a|b'", "Unknown a|b"),
-        ("sub./a", "Unknown ~/job/sub./a"),
-        ("'sub /a'", "Unknown ~/job/sub /a"),
-        // The code page may make a dot of the first, a backslash of the second, and a program that
-        // knows no code page something else of any.
-        ("'sub/\u{ff0e}git/config'", "Unknown sub/\u{ff0e}git/config"),
-        ("'sub\u{ff3c}a'", "Unknown sub\u{ff3c}a"),
-        ("'caf\u{e9}'", "Unknown caf\u{e9}"),
-    ];
-    let mut computer = Computer::new(PathForm::Windows);
-    let shares = &mut computer.disk.shares;
-    shares.insert(r"\\localhost\c$".to_owned(), ShareKind::AdminDrive('C'));
-    shares.insert(r"\\localhost\docs".to_owned(), ShareKind::OtherShare);
-    for (word, expected) in rows {
-        let expected = format!("Read {expected}").replace('\\', "/");
-        assert_eq!(computer.paths(&format!("cat {word}")), [HERE, &expected], "{word}");
-    }
-    let opened = computer.disk.opened();
-    let elsewhere: Vec<_> = opened.iter().filter(|path| !path.contains(r"C:\")).collect();
-    assert_eq!(elsewhere, Vec::<&String>::new(), "opened off the drive");
-
-    // With the rewriting off, a program of Windows' looks for `/c/x` on the drive it is on.
-    for name in ["MSYS_NO_PATHCONV", "MSYS2_ARG_CONV_EXCL"] {
-        let mut computer = Computer::new(PathForm::Windows);
-        computer.set(name, "1");
-        assert_eq!(computer.paths("cat /c/x"), [HERE, "Read Unknown /c/x"], "{name}");
-        assert_eq!(computer.paths("cat C:/Users/u/job/a"), [HERE, "Read JobFolder ~/job/a"]);
-    }
-}
-
-#[test]
-fn a_colon_in_a_word_of_git_bash_is_read_both_ways() {
-    // Where each of these leads for a program of Windows', and for one of Git Bash's.
-    let rows = [
-        (
-            "HEAD:sub/deep/b",
-            "JobFolder ~/job/HEAD/deep/b",
-            "JobFolder ~/job/HEAD\u{f03a}sub/deep/b",
-        ),
-        ("main:a", "JobFolder ~/job/main", "JobFolder ~/job/main\u{f03a}a"),
-        ("xy::z", "JobFolder ~/job/xy", "JobFolder ~/job/xy\u{f03a}\u{f03a}z"),
-        ("HEAD:.ci/a", "JobFolder ~/job/HEAD/a", "JobFolder ~/job/HEAD\u{f03a}.ci/a"),
-        (
-            "HEAD:/a/b::c",
-            "JobFolder ~/job/HEAD/a/b",
-            "JobFolder ~/job/HEAD\u{f03a}/a/b\u{f03a}\u{f03a}c",
-        ),
-        ("_x/y:z", "JobFolder ~/job/_x/y", "JobFolder ~/job/_x/y\u{f03a}z"),
-        (
-            "origin/x:sub/a:b",
-            "JobFolder ~/job/origin/x/a",
-            "JobFolder ~/job/origin/x\u{f03a}sub/a\u{f03a}b",
-        ),
-        (r"'sub:x\..\a'", "JobFolder ~/job/a", "JobFolder ~/job/a"),
-        (":a", "JobFolder ~/job", "JobFolder ~/job/\u{f03a}a"),
-        // A stream of a file is that file, wherever a link takes it.
-        ("out:x", "Elsewhere ~/other", "JobFolder ~/job/out\u{f03a}x"),
-        ("sub/keys:x/id", "Credential ~/.ssh/id", "JobFolder ~/job/sub/keys\u{f03a}x/id"),
-        ("my:keys/id", "JobFolder ~/job/my/id", "Credential ~/.ssh/id"),
-        (
-            ".git:x/config",
-            "GitInternals ~/job/.git/config git",
-            "JobFolder ~/job/.git\u{f03a}x/config",
-        ),
-        ("..:x/other/y", "Elsewhere ~/other/y", "JobFolder ~/job/..\u{f03a}x/other/y"),
-    ];
-    // Git Bash may hand these on as something else, or one of the two readings cannot be known.
-    let unknown = [
-        "'C:a'",
-        "'C:a:b'",
-        "'x/y:/z'",
-        "'x/y:.z'",
-        r"'x\y:/z'",
-        "'..:/z'",
-        "'_.:/z'",
-        "'_/c:y'",
-        "'+-x:y/z'",
-        "'/c/Users/u/job/x:y'",
-        r"'\Users\u\job\x:y'",
-        "~/x:y",
-        "'x:a=/c/y'",
-        "\"it's/x:y\"",
-        "'x:a?'",
-        "'sub.:x'",
-        "'HEAD:./a'",
-        "'caf\u{e9}:a'",
-    ];
-    let mut computer = Computer::new(PathForm::Windows);
-    let at = |path: &str| spelled(PathForm::Windows, path);
-    for name in ["sub/keys", "my\u{f03a}keys"] {
-        computer.disk.link(&at(&format!("~/job/{name}")), &at("~/.ssh"));
-    }
-    for (word, windows, git_bash) in rows {
-        let mut expected = vec![format!("Read {windows}"), format!("Read {git_bash}")];
-        expected.sort();
-        expected.dedup();
-        let mut found = computer.paths(&format!("cat {word}")).split_off(1);
-        found.sort();
-        assert_eq!(found, expected, "{word}");
-    }
-    let is_unknown = |fact: &String| fact.starts_with("Read Unknown ");
-    for word in unknown {
-        let found = computer.paths(&format!("cat a {word}"));
-        assert!(found[2..].iter().any(is_unknown), "{word}: {found:?}");
-    }
-    // An option after a file may be a file too, and Git Bash changes none that has no separator.
-    assert_eq!(computer.paths("cut a -d: -f1").iter().filter(|fact| is_unknown(fact)).count(), 0);
-    assert!(computer.paths("cut a -d: -fx/y:z").iter().any(is_unknown));
-    // A folder that is spelled so stays unknown.
-    for line in ["cd ./my:keys && cat a", "git -C my:keys log"] {
-        assert!(computer.paths(line).iter().any(is_unknown), "{line}");
-    }
 }
 
 #[test]
@@ -498,7 +393,8 @@ fn a_word_of_linux_is_the_path_itself() {
         ("'caf\u{e9}'", "JobFolder ~/job/caf\u{e9}"),
         ("'a|b'", "JobFolder ~/job/a|b"),
         ("/dev/fd/3", "Unknown /dev/fd/3"),
-        ("sub./a", "Unknown ~/job/sub./a"),
+        ("sub./a", "JobFolder ~/job/sub./a"),
+        ("'sub /a '", "JobFolder ~/job/sub /a "),
     ];
     let computer = Computer::new(PathForm::Linux);
     for (word, expected) in rows {
@@ -506,16 +402,6 @@ fn a_word_of_linux_is_the_path_itself() {
         assert_eq!(computer.paths(&format!("cat {word}")), [HERE, &expected], "{word}");
     }
     assert!(!computer.disk.opened().iter().any(|path| path.starts_with("/dev")), "a device opened");
-}
-
-#[test]
-fn a_short_name_of_windows_is_placed_by_the_long_one() {
-    let mut computer = Computer::new(PathForm::Windows);
-    let at = |path: &str| spelled(PathForm::Windows, path);
-    computer.disk.link(&at("~/SSH~1"), &at("~/.ssh")).link(&at("~/job/GIT~1"), &at("~/job/.git"));
-    assert_eq!(computer.paths("cat ../SSH~1/id"), [HERE, "Read Credential ~/.ssh/id"]);
-    let config = "Read GitInternals ~/job/.git/config git";
-    assert_eq!(computer.paths("cat GIT~1/config"), [HERE, config]);
 }
 
 #[test]
@@ -597,8 +483,23 @@ fn a_probe_that_fails_gives_no_facts_or_unknown() {
         let computer = Computer::new(form);
         let facts = |probe: &FakePathProbe| computer.facts("cat a", &computer.cwd, probe);
         let probe = FakePathProbe::new(form);
+        // Everything else exists on it, and that would make the folder Git Bash's own.
+        let library = FinalPath { existing: computer.cwd.clone(), missing: vec!["usr".to_owned()] };
+        probe.set_final_path(&spelled(form, "~/job/usr/bin/msys-2.0.dll"), Ok(library));
         probe.set_final_path(&spelled(form, "~/job/a"), Err(refused()));
         assert_eq!(paths_of(&facts(&probe), form)[1..], ["Read Unknown ~/job/a"], "one path");
+        // Nothing has the name, and of the one that Git Bash looks for next nobody can say. On this
+        // probe every folder is a git directory.
+        let nothing = |name: &str| FinalPath {
+            existing: computer.cwd.clone(),
+            missing: vec![name.to_owned()],
+        };
+        probe.set_final_path(&spelled(form, "~/job/a"), Ok(nothing("a")));
+        probe.set_final_path(&spelled(form, "~/job/a.exe"), Err(refused()));
+        probe.set_final_path(&spelled(form, "~/job/a.lnk"), Ok(nothing("a.lnk")));
+        let expected = ["Read GitInternals ~/job/a git", "Read Unknown ~/job/a.exe"];
+        let expected = if form == PathForm::Windows { &expected[..] } else { &expected[..1] };
+        assert_eq!(paths_of(&facts(&probe), form)[1..], *expected, "one that may stand for it");
         let probe = FakePathProbe::new(form);
         probe.set_final_path(&computer.cwd, Err(refused()));
         assert_eq!(paths_of(&facts(&probe), form), [""; 0], "where it starts");
@@ -618,9 +519,11 @@ fn a_line_with_the_most_marks_asks_once_for_each_folder() {
         let placed = facts.iter().filter(|fact| fact.starts_with("Read JobFolder")).count();
         assert_eq!(placed, MAX_MARKS, "{form:?}");
         let calls = computer.disk.calls.lock().unwrap().clone();
-        // None of these files is there, and one that is not takes two calls: its full path and
-        // where that leads. What is left is for the folders, once for the line.
-        assert!(calls.len() < 2 * MAX_MARKS + 40, "{} calls in {form:?}", calls.len());
+        // None of these files is there. One that is not takes two calls, its full path and where
+        // that leads, and in Windows' form three more for what may stand in its place. What is
+        // left is for the folders, once for the line.
+        let each = if form == PathForm::Windows { 5 } else { 2 };
+        assert!(calls.len() < each * MAX_MARKS + 40, "{} calls in {form:?}", calls.len());
         let mut finals: Vec<_> = calls.iter().filter(|(call, _)| *call == "final_path").collect();
         let asked = finals.len();
         finals.sort();

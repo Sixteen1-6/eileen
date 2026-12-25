@@ -21,7 +21,7 @@ fn worker(job_at: usize, session: usize) -> CallOrigin {
 }
 
 fn read(source: ObservedSource) -> Read {
-    Read { tree: Arc::new(ElementTree { nodes: Vec::new(), truncated: false }), source }
+    Read::new(Arc::new(ElementTree { nodes: Vec::new(), truncated: false }), source)
 }
 
 fn replay(job_at: usize) -> CallOrigin {

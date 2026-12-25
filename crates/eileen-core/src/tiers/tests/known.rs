@@ -29,6 +29,7 @@ fn looking_passes_in_silence() {
         "grep -rn --include='*.rs' foo src",
         "grep -A3 -B 2 -c foo a",
         "grep -5 foo a",
+        "grep foo a /dev/null",
         "grep -e foo -e bar a",
         "grep -eR a",
         "grep -- -x a",
@@ -49,7 +50,7 @@ fn looking_passes_in_silence() {
         "git status",
         "git status --porcelain=v2 -uno",
         "git diff --stat HEAD~3..HEAD -- src",
-        "git diff origin/main...HEAD -- src/a.rs ':!src/b.rs' ':(exclude)c/*'",
+        "git diff origin/main...HEAD -- src/a.rs ':!src/b.rs' ':^d' ':(exclude)c/*'",
         "git diff HEAD:src/a.rs src/a.rs",
         "git diff -U10 --cached",
         "git log --oneline -20",
@@ -186,7 +187,7 @@ fn every_known_command_has_its_files_looked_up() {
         };
         let is = |file: &str| line(CLEAN, &format!("{name}{first}{file}")).tier;
         assert!(is("").min(is(" ./a")) < Tier::Consequential, "{name}");
-        for file in [" /other/x", " ~", " a/../../x"] {
+        for file in [" /other/x", " ~", " a/../../x", " .."] {
             assert_eq!(is(file), Tier::Consequential, "{name}{first}{file}");
         }
         // The link `keys` leads to the user's own.

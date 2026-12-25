@@ -11,13 +11,23 @@
 //! that names a branch or a commit and, in the folder that its `commondir` names or in itself, an
 //! `objects` and a `refs`.
 //!
+//! **Whose it is.** The job's own, when the final paths of its git directory and of the common one
+//! are those that the job started with (`PathScope::git_dirs`) or lie below one of them. Below, in
+//! `modules`, git keeps the repositories of the submodules. A worker writes nothing there without a
+//! yes by hand, so what they start is as much the user's as what the job's repository starts.
+//!
 //! **No guess.** The user is asked about a git command that has no fact, so whatever could make git
 //! use another repository than the one found here gives none: a file that cannot be read, is too
-//! long or holds anything else; a link to nothing; a `HEAD` that is a link or that git may not take;
-//! an `objects` or a `refs` that nobody can look into, for which git goes on upward; a repository in
-//! the job's folders that has its files, its objects, its refs or its common directory somewhere
-//! else; and a worker's environment that names a repository ([`NAMES_ONE`]). Of the job's own
-//! repository none of this is asked: how it is kept is the user's choice.
+//! long or holds anything else; a link to nothing; a `HEAD` that is a link or that git may not
+//! take; an `objects` or a `refs` that nobody can look into, for which git goes on upward; a
+//! repository in the job's folders, or below its own, that has its files, its objects, its refs or
+//! its common directory somewhere else; and a worker's environment that names a repository
+//! ([`NAMES_ONE`]). How the repository is kept that the job started with is the user's choice, and
+//! nobody asks.
+//!
+//! **Limit.** A link below `objects` or `refs` is not seen. Whoever makes one writes below a
+//! `.git`, which takes a yes by hand, or in a bare repository, which git does not use of its own
+//! accord where `safe.bareRepository` is `explicit`, as in every worker's environment.
 //!
 //! **What it reads.** Where paths lead comes from the `PathProbe` (decision D86), which opens no
 //! share and no device. What stands in a file or a folder that the probe has settled comes from
@@ -25,12 +35,12 @@
 //!
 //! Prior art: git itself (git/git at dec13ab65fd1, `setup.c`: `setup_git_directory_gently_1`,
 //! `read_gitfile_gently`, `is_git_directory`, `get_common_dir_noenv`; and Git for Windows'
-//! `compat/mingw.c`, whose `mingw_getcwd` starts from the final path too) says what has to be found.
-//! gitoxide (GitoxideLabs/gitoxide at 4ef6b6f18fa2, `gix-discover`) goes on upward from a broken
-//! `.git`, where git stops; here such a line has no fact. Codex (openai/codex at f8cc658d4616,
-//! `codex-rs/git-utils/src/worktree.rs`) refuses a `.git` that is a link and takes a broken pointer
-//! for a boundary, which is where that idea is from; it asks whether to trust a folder, and nothing
-//! about hooks. Gemini CLI (google-gemini/gemini-cli at 65067659da4d,
+//! `compat/mingw.c`, whose `mingw_getcwd` starts from the final path too) says what has to be
+//! found. gitoxide (GitoxideLabs/gitoxide at 4ef6b6f18fa2, `gix-discover`) goes on upward from a
+//! broken `.git`, where git stops; here such a line has no fact. Codex (openai/codex at
+//! f8cc658d4616, `codex-rs/git-utils/src/worktree.rs`) refuses a `.git` that is a link and takes a
+//! broken pointer for a boundary, which is where that idea is from; it asks whether to trust a
+//! folder, and nothing about hooks. Gemini CLI (google-gemini/gemini-cli at 65067659da4d,
 //! `packages/core/src/sandbox/utils/commandSafety.ts`) follows `git -C` and asks only whether it
 //! leaves the workspace.
 
@@ -134,22 +144,25 @@ pub(super) fn used_in(folder: &str, look: Look<'_>) -> Option<GitFact> {
         return None;
     }
     let found = look.find(folder).ok()??;
-    let dirs = [&found.git_dir, &found.common_dir];
-    let job_repo = scope.problem(form).is_none()
-        && dirs.into_iter().all(|dir| {
-            let dir = Parsed::new(dir, form);
-            let mut own = scope.git_dirs.iter().map(|own| Parsed::new(own, form));
-            own.any(|own| dir.within(&own, Match::Strict) && own.within(&dir, Match::Strict))
-        });
-    if !job_repo && !look.keeps_to_itself(&found).ok()? {
+    let dirs = [&found.git_dir, &found.common_dir].map(|dir| Parsed::new(dir, form));
+    let own: Vec<_> = scope.git_dirs.iter().map(|own| Parsed::new(own, form)).collect();
+    let is_known = scope.problem(form).is_none();
+    // Whether the job started with both of its folders or, `below`, with one that holds them.
+    let is_own = |below: bool| {
+        let is_it = |dir: &Parsed, own: &Parsed| {
+            dir.within(own, Match::Strict) && (below || own.within(dir, Match::Strict))
+        };
+        is_known && dirs.iter().all(|dir| own.iter().any(|own| is_it(dir, own)))
+    };
+    if !is_own(false) && !look.keeps_to_itself(&found).ok()? {
         return None;
     }
     let starts = look.starts(&found);
     Some(GitFact {
         command: 0,
         folder: 0,
+        job_repo: is_own(true),
         git_dir: Personal::new(found.git_dir),
-        job_repo,
         has_hooks: starts.hooks,
         names_programs: starts.programs,
     })
@@ -213,16 +226,17 @@ impl Look<'_> {
         Ok(Some(Repository { git_dir: dir.to_owned(), common_dir, work_tree: None, linked }))
     }
 
-    /// Whether a repository in the job's folders has all that git reads there too. One that has it
-    /// elsewhere would show files that are not the job's under a name that is.
+    /// Whether a repository in the job's folders, or below its own, has all that git reads there
+    /// too. One that has it elsewhere would show files that are not the job's under a name that is.
     fn keeps_to_itself(self, found: &Repository) -> Result<bool, Unclear> {
         let (scope, form) = (self.ask.at.scope, self.ask.at.form);
-        let in_the_jobs_folders = |dir: &str| {
+        let is_the_jobs = |dir: &str| {
             let dir = Parsed::new(dir, form);
-            let mut folders = scope.job_folders.iter().chain(&scope.job_temp);
+            let folders = scope.job_folders.iter().chain(&scope.job_temp);
+            let mut folders = folders.chain(&scope.git_dirs);
             folders.any(|folder| dir.within(&Parsed::new(folder, form), Match::Strict))
         };
-        if !in_the_jobs_folders(&found.git_dir) {
+        if !is_the_jobs(&found.git_dir) {
             return Ok(true);
         }
         let info = self.child(&self.child(&found.common_dir, "objects"), "info");
@@ -236,7 +250,7 @@ impl Look<'_> {
         };
         let mut work_trees = shared.named(&["worktree"]).chain(own.named(&["worktree"]));
         Ok(!found.linked
-            && in_the_jobs_folders(&found.common_dir)
+            && is_the_jobs(&found.common_dir)
             && self.entry(&info, "alternates")?.is_none()
             && shared.named(&STORAGE).all(|(_, value)| holds_only(value, b""))
             && work_trees.all(|(_, value)| is_here(value)))

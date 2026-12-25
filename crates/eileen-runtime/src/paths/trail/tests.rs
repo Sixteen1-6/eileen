@@ -1,5 +1,5 @@
-//! Paths followed by name, in both forms: what a full path is, what stays of its names, where `..`
-//! may go, and the folder above a final path.
+//! Paths followed by name, in both forms: what a full path is, what stays of its names and how many
+//! it may have, where `..` may go, and the folder above a final path.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -7,7 +7,7 @@ use std::time::Duration;
 use eileen_platform::Deadline;
 
 use super::{Trail, above};
-use crate::paths::place::{Ask, Place, Unclear};
+use crate::paths::place::{Ask, MAX_DEPTH, Place, Unclear};
 use crate::paths::tests::disk::{Disk, shown, spelled};
 use crate::paths::{PathForm, PathScope};
 
@@ -68,6 +68,21 @@ fn a_full_path_is_read_name_by_name() {
 }
 
 #[test]
+fn a_path_has_at_most_as_many_names_as_are_walked() {
+    for form in FORMS {
+        let disk = disk(form);
+        // The home is two of them.
+        let deep = |names: usize| format!("~{}", "/d".repeat(names - 2));
+        let is_read =
+            |path: &str| asking(&disk, |ask| Trail::of(&spelled(form, path), ask).is_ok());
+        assert!(is_read(&deep(MAX_DEPTH)), "{form:?}");
+        assert!(!is_read(&deep(MAX_DEPTH + 1)), "{form:?}");
+        // One that a `..` takes away counts no more.
+        assert!(is_read(&format!("~/job{}", "/sub/..".repeat(MAX_DEPTH))), "{form:?}");
+    }
+}
+
+#[test]
 fn a_dot_dot_goes_only_where_both_readings_go() {
     for form in FORMS {
         let disk = disk(form);
@@ -85,10 +100,11 @@ fn a_dot_dot_goes_only_where_both_readings_go() {
             ("..", Ok("~")),
             ("sub/..", Ok("~/job")),
             ("sub/../../other", Ok("~/other")),
-            ("new/../a", Ok("~/job/a")),
             ("out/a", Ok("~/job/out/a")),
-            ("out/new/..", Ok("~/job/out")),
             ("out/..", Err(Unclear)),
+            // A name that nothing has yet, which a program may make on its way.
+            ("new/../a", Err(Unclear)),
+            ("out/new/..", Err(Unclear)),
             ("out/new/../..", Err(Unclear)),
         ] {
             let expected = expected.map(str::to_owned);

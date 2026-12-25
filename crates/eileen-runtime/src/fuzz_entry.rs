@@ -225,7 +225,7 @@ fn line_looked_up(data: &[u8], form: PathForm) -> Result<Facts, &'static str> {
     let line = String::from_utf8_lossy(part());
     let files = [".git", "HEAD", "commondir", "config"].map(|name| (name, part()));
     let none = files.iter().skip(1).filter(|(_, text)| text.is_empty()).map(|(name, _)| *name);
-    let more = [".lfsconfig", "alternates", "config.worktree", "hooks", "modules"];
+    let more = ["alternates", "config.worktree", "hooks", "modules", "msys-2.0.dll"];
     let missing = none.chain(more).collect();
     let (grounds, probe) = (grounds(form), Echo::new(form, missing));
     let git = GitTexts { probe: &probe, files, strayed: Mutex::new(false) };
@@ -234,7 +234,7 @@ fn line_looked_up(data: &[u8], form: PathForm) -> Result<Facts, &'static str> {
     if *git.strayed.lock().map_err(|_| "the lock of git's files was poisoned")? {
         return Err("a file was read that the probe has not settled");
     }
-    let line = shell::bash(&line).ok();
+    let line = shell::bash_as_meant(&line).ok().map(|(line, _)| line);
     let marks = line.as_ref().map(shell::Line::marks).unwrap_or_default();
     let marks: BTreeSet<_> = marks.iter().map(|mark| mark.name.as_str()).collect();
     if marks != facts.paths.iter().map(|fact| fact.arg.as_str()).collect() {
@@ -268,10 +268,15 @@ fn repository_found(
     if !hash && !names_a_ref {
         return Err("a repository with a `HEAD` that git may not take");
     }
-    let found = fact.git_dir.get();
-    let own = |dir: &String| match grounds.form {
-        PathForm::Windows => dir.eq_ignore_ascii_case(found),
-        PathForm::Linux => dir == found,
+    let same = |path: &String| match grounds.form {
+        PathForm::Windows => path.to_ascii_lowercase(),
+        PathForm::Linux => path.clone(),
+    };
+    let found = same(fact.git_dir.get());
+    // One of them, or below it.
+    let own = |dir: &String| {
+        let rest = found.strip_prefix(same(dir).as_str());
+        rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(separator(grounds.form)))
     };
     if fact.job_repo && !grounds.scope.git_dirs.iter().any(own) {
         return Err("another repository was taken for the job's");
@@ -287,7 +292,7 @@ fn repository_found(
     if sets(&["hookspath", "event", "path"]) && !fact.has_hooks {
         return Err("a setting that may name hooks was missed");
     }
-    if sets(&["external", "textconv", "driver", "program", "path"]) && !fact.names_programs {
+    if sets(&["external", "textconv", "program", "path"]) && !fact.names_programs {
         return Err("a setting that names a program was missed");
     }
     Ok(())
@@ -758,6 +763,7 @@ mod tests {
         }
         let rows = [
             ("line-cds", vec![JobFolder; 10], vec![JobFolder; 10]),
+            ("line-bare-cd", vec![JobFolder; 4], vec![JobFolder; 4]),
             (
                 "line-home",
                 vec![JobFolder, Elsewhere, JobTemp],

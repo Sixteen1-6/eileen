@@ -1,7 +1,8 @@
 //! The encrypted link between two of a person's computers, without IO (decision D96, BUILD.md
 //! section 6.13, stage S1).
 //!
-//! - [`MachineKeys`], [`Fingerprint`] and the one-use [`PairingCode`].
+//! - [`MachineKeys`], [`Fingerprint`], the one-use [`PairingCode`], and the [`Comparison`] that
+//!   tells two people whether somebody sits between their machines.
 //! - [`Hello`]: the few open bytes that choose the link's version, so it can be replaced.
 //! - [`Desk`]: the one pairing offer a machine has open, for a minute and one machine.
 //! - [`Line`]: one connection, from its first byte to its last: the Noise handshake, the proof
@@ -16,8 +17,10 @@
 //! Two machines meet once, over `Noise_XXpsk3` with the code as the pre-shared key. The code
 //! enters only with the third message, so neither end believes the other's key until an encrypted
 //! record from it arrives. Only then does the line name the machine ([`Event::Found`]), and only
-//! after each side's person approves does either learn a key to pin ([`Event::Paired`]). A pairing
-//! line carries nothing else.
+//! after each side's person approves does either learn a key to pin ([`Event::Paired`]). Whoever
+//! saw the code can prove it too, so each person first compares one value of both keys
+//! ([`Comparison`]) with what the other machine shows. The machine that shows the code sends its
+//! record second, once no other line can use the code. A pairing line carries nothing else.
 //!
 //! Every later connection is `Noise_KK` between pinned keys. The dialer does not say who it is:
 //! the listener tries its few pinned keys against the first message, so an onlooker learns no
@@ -53,8 +56,8 @@ use thiserror::Error;
 pub use desk::{CODE_LIFETIME, Desk, Offer};
 pub use hello::{Hello, MAGIC, MAX_BODY_BYTES, Purpose, VERSIONS};
 pub use keys::{
-    CODE_CHARS, FINGERPRINT_CHARS, Fingerprint, KEY_BYTES, MachineKeys, PairingCode, PublicKey,
-    TextError,
+    CODE_CHARS, Comparison, FINGERPRINT_CHARS, Fingerprint, KEY_BYTES, MachineKeys, PairingCode,
+    PublicKey, TextError,
 };
 pub use line::{
     APPROVAL_DEADLINE, Event, Fresh, HANDSHAKE_DEADLINE, Line, MAX_MESSAGE_BYTES, MAX_PEERS,
