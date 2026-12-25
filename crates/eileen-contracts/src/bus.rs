@@ -375,6 +375,9 @@ pub enum ApprovalSource {
         /// `None` when the speaker check is not enrolled.
         speaker_match: Option<bool>,
     },
+    /// The system's own check of the person: Touch ID or the Mac's password, Windows Hello,
+    /// polkit (decision D108).
+    PersonCheck,
     /// Declined when `approvals.deadline_min` passed.
     Deadline,
     /// The job was cancelled or failed while the question was open.

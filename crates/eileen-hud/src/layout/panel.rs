@@ -17,18 +17,25 @@ use std::fmt;
 use eileen_contracts::hud::{HudInput, HudJob, HudPanel};
 use eileen_contracts::record::BlobRef;
 
-use super::strip::{CONTROL, CONTROL_WIDTH, button};
-use super::words::{BODY, FINE, READ, Words};
+use super::strip::{CONTROL, CONTROL_WIDTH, button, plate};
+use super::words::{BODY, FINE, START_LINES, Shows, WHOLE_LINES, Words};
 use super::{
-    Column, Ctx, GAP, INNER, LINE, SMALL, SMALL_LINE, TEXT, blank, bold, offset, right, shown,
-    signed, span, text,
+    Column, Ctx, GAP, INNER, LINE, SMALL, SMALL_LINE, TEXT, bold, bold_centred, offset, right,
+    shown, signed, span, text,
 };
 use crate::draw::{Item, Rect, Rgba};
 
+/// The least height of an open panel: its title with Close, and the line that counts the rows that
+/// did not fit.
+pub(super) const LEAST: u32 = CONTROL + GAP + SMALL_LINE;
 /// The most lines a list row's detail takes.
 const DETAIL_LINES: u8 = 4;
 /// An image across the panel: 16 by 9 of its width.
 const IMAGE: u32 = INNER * 9 / 16;
+/// The least height of an image that a question is about.
+const LEAST_IMAGE: u32 = 96;
+/// Why a panel has no button for what it asks when each of its texts could show whole.
+const NO_ROOM: &str = "There is no room for all of it here";
 /// Images in a row of a contact sheet.
 const CELLS: u32 = 3;
 /// A contact sheet image's width: the panel's width in three, less the gaps between.
@@ -53,11 +60,14 @@ pub(super) enum Block {
     Heading(String),
     /// Body text or small text across the panel.
     Text { words: Words, tone: Tone },
+    /// Someone else's text beside Eileen's own label for it. The label has a column of its own,
+    /// `column` wide, so no line of the text can pass for a line with another label.
+    Field { label: String, column: u32, words: Words, tone: Tone },
     /// A row of a list: a bold head, a detail in small text across the panel below it, and an
     /// optional button under the detail.
     Entry { head: String, detail: Words, tone: Tone, button: Option<Button> },
-    /// An image across the panel.
-    Image(BlobRef),
+    /// An image across the panel, `height` high.
+    Image { blob: BlobRef, height: u32 },
     /// A button at the panel's left edge, or across the panel when its width is 0.
     Button(Button),
     /// Buttons across the panel, one under another, kept or cut together so a short work area
@@ -93,10 +103,13 @@ impl fmt::Debug for Block {
         match self {
             Self::Heading(content) => write!(f, "Heading(chars: {})", chars(content)),
             Self::Text { words, tone } => write!(f, "Text({words:?}, {tone:?})"),
+            Self::Field { label, words, tone, .. } => {
+                write!(f, "Field({label:?}, {words:?}, {tone:?})")
+            }
             Self::Entry { head, detail, tone, button } => {
                 write!(f, "Entry(chars: {}, {detail:?}, {tone:?}, {button:?})", chars(head))
             }
-            Self::Image(_) => write!(f, "Image"),
+            Self::Image { height, .. } => write!(f, "Image(height: {height})"),
             Self::Button(button) => write!(f, "Button({button:?})"),
             Self::Choices(buttons) => write!(f, "Choices({buttons:?})"),
             Self::Cells(cells) => {
@@ -111,7 +124,7 @@ impl fmt::Debug for Block {
 #[derive(PartialEq)]
 pub(super) struct Button {
     /// What it says.
-    label: String,
+    label: Label,
     /// What a click sends.
     input: HudInput,
     /// Its width in device-independent pixels, or 0 for a button across the panel; a button in
@@ -119,9 +132,47 @@ pub(super) struct Button {
     width: u32,
 }
 
+/// What a button says.
+#[derive(PartialEq)]
+enum Label {
+    /// Words of Eileen's own, on one line in the middle.
+    Own(String),
+    /// Someone else's, from the left on the lines they need.
+    Theirs(Words),
+}
+
 impl fmt::Debug for Button {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "chars: {}, {:?}", self.label.chars().count(), self.input)
+        match &self.label {
+            Label::Own(label) => write!(f, "chars: {}, {:?}", label.chars().count(), self.input),
+            Label::Theirs(label) => write!(f, "{label:?}, {:?}", self.input),
+        }
+    }
+}
+
+impl Button {
+    /// A button that says something of Eileen's own.
+    fn own(label: impl Into<String>, input: HudInput, width: u32) -> Self {
+        Self { label: Label::Own(label.into()), input, width }
+    }
+
+    /// Someone else's label for a button across the panel.
+    fn label(content: &str, ctx: Ctx<'_>) -> Words {
+        let width = ctx.inner().saturating_sub(ctx.px(GAP).saturating_mul(2));
+        Words::agreed(content, width, FINE.bold(), WHOLE_LINES, ctx)
+    }
+
+    /// The button across the panel with that label, for one that shows whole.
+    const fn theirs(label: Words, input: HudInput) -> Self {
+        Self { label: Label::Theirs(label), input, width: 0 }
+    }
+
+    /// Its height in device-independent pixels, with half a line above and below its label.
+    fn height(&self) -> u32 {
+        match &self.label {
+            Label::Own(_) => CONTROL,
+            Label::Theirs(label) => label.height().saturating_add(SMALL_LINE),
+        }
     }
 }
 
@@ -158,16 +209,16 @@ impl Block {
     fn height(&self) -> u32 {
         match self {
             Self::Heading(_) => SMALL_LINE,
-            Self::Text { words, .. } => words.height(),
+            Self::Text { words, .. } | Self::Field { words, .. } => words.height(),
             Self::Entry { detail, button, .. } => {
                 let control = if button.is_some() { GAP + CONTROL } else { 0 };
                 LINE + detail.height() + control
             }
-            Self::Image(_) => IMAGE,
-            Self::Button(_) => CONTROL,
+            Self::Image { height, .. } => *height,
+            Self::Button(button) => button.height(),
             Self::Choices(buttons) => {
-                let count = u32::try_from(buttons.len()).unwrap_or(u32::MAX);
-                count.saturating_mul(CONTROL + GAP).saturating_sub(GAP)
+                let add = |sum: u32, button: &Button| sum.saturating_add(button.height() + GAP);
+                buttons.iter().fold(0, add).saturating_sub(GAP)
             }
             Self::Cells(cells) => {
                 let rows = u32::try_from(cells.len().div_ceil(CELLS as usize)).unwrap_or(u32::MAX);
@@ -185,10 +236,10 @@ impl Panel {
         if self.height() <= room {
             return Some(self);
         }
-        let count_line = GAP + SMALL_LINE;
-        if CONTROL.saturating_add(count_line) > room {
+        if LEAST > room {
             return None;
         }
+        let count_line = LEAST - CONTROL;
         let mut used = CONTROL;
         let mut kept = 0;
         for block in &self.blocks {
@@ -222,8 +273,7 @@ impl Panel {
 }
 
 /// The panel to draw for `panel` in at most `room` device-independent pixels, or `None` when
-/// it does not fit. `jobs` names the job a diff belongs to. A confirm question too tall for
-/// `room` with its image is drawn without it, so the question and its answers stay.
+/// it does not fit. `jobs` names the job a diff belongs to.
 pub(super) fn build(panel: &HudPanel, jobs: &[HudJob], room: u32, ctx: Ctx<'_>) -> Option<Panel> {
     let panel = match panel {
         HudPanel::Machine(view) => machine::panel(view, ctx),
@@ -236,7 +286,7 @@ pub(super) fn build(panel: &HudPanel, jobs: &[HudJob], room: u32, ctx: Ctx<'_>) 
         HudPanel::Diff { job, stat, tests } => text::diff(job, stat, tests, jobs, ctx),
         HudPanel::Settings(settings) => text::settings(settings, ctx),
         HudPanel::Error { id, sentence, fix_label } => {
-            text::error(*id, sentence, fix_label.as_deref(), ctx)
+            text::error(*id, sentence, fix_label.as_deref(), room, ctx)
         }
         HudPanel::About { version, channel, credits } => {
             text::about(version, channel, credits, ctx)
@@ -245,12 +295,7 @@ pub(super) fn build(panel: &HudPanel, jobs: &[HudJob], room: u32, ctx: Ctx<'_>) 
             text::session_question(repo.as_ref(), question.get(), ctx)
         }
         HudPanel::Confirm { image, question, options, id } => {
-            let whole = pick::confirm(image.as_ref(), question, options, *id, ctx);
-            if image.is_some() && whole.height() > room {
-                pick::confirm(None, question, options, *id, ctx)
-            } else {
-                whole
-            }
+            pick::confirm(image.as_ref(), question, options, *id, room, ctx)
         }
         HudPanel::ContactSheet { items, id } => pick::contact_sheet(items, *id, ctx),
         HudPanel::DraftReview { skill, text, held_lines } => {
@@ -311,6 +356,15 @@ fn block(items: &mut Vec<Item>, block: &Block, rect: Rect, ctx: Ctx<'_>) {
             items.push(bold(rect, content.clone(), ctx.px(SMALL), theme.dim));
         }
         Block::Text { words, tone } => items.push(words.draw(rect, colour(*tone, ctx))),
+        Block::Field { label, column, words, tone } => {
+            let wide = ctx.px(*column);
+            let gap = ctx.px(GAP);
+            let line = ctx.px(SMALL_LINE).min(rect.h);
+            let label_box = Rect { w: wide.saturating_sub(gap), h: line, ..rect };
+            items.push(text(label_box, label.clone(), ctx.px(SMALL), theme.dim));
+            let beside = Rect { x: offset(rect.x, wide), ..rect };
+            items.push(words.draw(beside, colour(*tone, ctx)));
+        }
         Block::Entry { head, detail, tone, button: control } => {
             let bottom = offset(rect.y, rect.h);
             // The control sits on the row's bottom edge, so separately rounded parts never pass
@@ -318,10 +372,7 @@ fn block(items: &mut Vec<Item>, block: &Block, rect: Rect, ctx: Ctx<'_>) {
             let control_h = control.as_ref().map_or(0, |_| ctx.px(CONTROL).min(rect.h));
             let control_y = bottom.saturating_sub(signed(control_h));
             if let Some(control) = control {
-                let w = ctx.px(control.width).min(rect.w);
-                let at = Rect { x: rect.x, y: control_y, w, h: control_h };
-                let colours = (theme.track, theme.text);
-                button(items, at, &control.label, colours, control.input.clone(), ctx);
+                self::control(items, control, Rect { y: control_y, h: control_h, ..rect }, ctx);
             }
             let words_end = if control.is_some() {
                 control_y.saturating_sub(signed(ctx.px(GAP)))
@@ -335,21 +386,16 @@ fn block(items: &mut Vec<Item>, block: &Block, rect: Rect, ctx: Ctx<'_>) {
             let detail_box = Rect { y: detail_y, h: span(detail_y, words_end), ..rect };
             items.push(detail.draw(detail_box, theme.dim));
         }
-        Block::Image(blob) => items.push(Item::Image { rect, blob: blob.clone() }),
-        Block::Button(control) => {
-            let w = if control.width == 0 { rect.w } else { ctx.px(control.width).min(rect.w) };
-            let colours = (theme.track, theme.text);
-            button(items, Rect { w, ..rect }, &control.label, colours, control.input.clone(), ctx);
-        }
+        Block::Image { blob, .. } => items.push(Item::Image { rect, blob: blob.clone() }),
+        Block::Button(control) => self::control(items, control, rect, ctx),
         Block::Choices(controls) => {
             let mut column = Column { top: rect.y, dips: 0, ctx };
             for (control, place) in controls.iter().zip(0_u32..) {
                 if place > 0 {
                     column.next(GAP);
                 }
-                let at = Rect { x: rect.x, w: rect.w, ..column.next(CONTROL) };
-                let colours = (theme.track, theme.text);
-                button(items, at, &control.label, colours, control.input.clone(), ctx);
+                let at = Rect { x: rect.x, w: rect.w, ..column.next(control.height()) };
+                self::control(items, control, at, ctx);
             }
         }
         Block::Cells(cells) => {
@@ -380,6 +426,21 @@ fn block(items: &mut Vec<Item>, block: &Block, rect: Rect, ctx: Ctx<'_>) {
             }
         }
     }
+}
+
+/// A panel's button at the left of `row` and as high as that.
+fn control(items: &mut Vec<Item>, control: &Button, row: Rect, ctx: Ctx<'_>) {
+    let theme = ctx.theme;
+    let w = if control.width == 0 { row.w } else { ctx.px(control.width).min(row.w) };
+    let rect = Rect { w, ..row };
+    plate(items, rect, theme.track, ctx);
+    items.push(match &control.label {
+        Label::Own(label) => bold_centred(rect, label.clone(), ctx.px(SMALL), theme.text),
+        Label::Theirs(label) => {
+            label.draw(Rect { x: offset(rect.x, ctx.px(GAP)), ..rect }, theme.text)
+        }
+    });
+    items.push(Item::Hit { rect, input: control.input.clone() });
 }
 
 /// The colour of a tone in the current theme.

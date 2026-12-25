@@ -390,6 +390,45 @@ async fn a_host_that_closes_ends_its_agents_and_starts_no_more() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_host_that_closes_says_of_what_it_did_that_it_did_it() {
+    let host = host();
+    let blue = |question| AnswerAgent { agent: id(2), question, answers: vec!["blue".into()] };
+    // The first takes its time to end.
+    let did = [
+        (name::START, start(1, "hang")),
+        (name::START, start(2, "wonder")),
+        (name::TELL, tell(1, 1, "more")),
+        (name::INTERRUPT, interrupt(1, 1)),
+        (name::ANSWER, body(&blue(3))),
+        (name::STOP, one(2)),
+    ];
+    for (asked, with) in &did {
+        host.ask(asked, with.clone()).unwrap();
+        settle().await;
+    }
+    let read = body(&ReadAgent { agent: id(1), after: 0, limit: 1 });
+    let refused = [
+        (name::START, start(3, "work")),
+        (name::TELL, tell(1, 2, "more")),
+        (name::INTERRUPT, interrupt(1, 2)),
+        (name::ANSWER, body(&blue(4))),
+        (name::TELL, tell(3, 1, "more")),
+        (name::LIST, Body::new()),
+        (name::READ, read),
+    ];
+    let asks = async {
+        settle().await;
+        for (asked, with) in did {
+            host.ask(asked, with.clone()).unwrap_or_else(|no| panic!("{asked} {with:?}: {no}"));
+        }
+        for (asked, with) in refused {
+            assert_eq!(host.ask(asked, with).unwrap_err().code, BUSY, "{asked}");
+        }
+    };
+    tokio::join!(host.close(), asks);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_host_closes_in_time_whatever_an_agent_does() {
     let host = host();
     // In the book, with nothing that would ever say it is gone.

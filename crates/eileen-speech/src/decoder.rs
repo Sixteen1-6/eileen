@@ -17,7 +17,6 @@ use crate::listen::Heard;
 pub(crate) struct DecodeError(pub(crate) String);
 
 /// Whether a flush came to the end of its audio.
-#[cfg_attr(not(test), expect(dead_code, reason = "the first real decoder answers so"))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Flushed {
     /// [`Decoder::heard`] has every word.

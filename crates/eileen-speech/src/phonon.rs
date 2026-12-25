@@ -2,8 +2,9 @@
 //! maker's own pure-Rust runtime `ptts` 0.8.2 on the CPU, with no native library.
 //!
 //! [`Phonon::open`] takes the data folder's `models`, checks the four files it reads under
-//! [`DIR`] against [`PINS`] (size and SHA-256, hashed as they stream), and loads the q8 GGUF weights, the config, the tokenizer and the default voice by
-//! path. Nothing here uses the network: `ptts`'s `hub` feature is off, and a model is never named
+//! `DIR` against their `models.toml` rows (size and SHA-256, hashed as they stream), the same rows
+//! `eileen-speech setup` fetches them by, and loads the q8 GGUF weights, the config, the tokenizer
+//! and the default voice by path. Nothing here uses the network: `ptts`'s `hub` feature is off, and a model is never named
 //! by a Hugging Face address. Text is normalized as English with `Rules::DEFAULT` (`Rules::ALL`
 //! reads dates such as 12/21/2026 worse). The model makes 24 kHz mono, the rate the `Synth`
 //! contract and `eileen-audio`'s playback (`SYNTH_RATE`) take, so nothing is resampled; a model
@@ -56,9 +57,8 @@
 //!   stop event read between frames, one chunk per frame. Taken: the stop between frames.
 //! - Done better: both hand out one frame at a time, so a caller with a cap on pieces (32 here)
 //!   cuts long clauses; [`Gather`] grows the pieces, and holding back a tail marks the last piece
-//!   without waiting for the end. The files are checked against pins before `ptts` sees them.
-
-#![cfg_attr(not(test), expect(dead_code, reason = "engines.rs loads it once the join lands"))]
+//!   without waiting for the end. The files are checked against their `models.toml` rows before
+//!   `ptts` sees them, and no second copy of those rows is kept here to drift from them.
 
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
@@ -74,10 +74,11 @@ use ptts::preprocess::{Lang, Normalize, Rules};
 use ptts::synth::{DeviceKind, Quant, Session, SpeechOptions, SynthBuilder};
 
 use crate::lane::Beat;
-use crate::models::{Model, ModelError};
+use crate::models::{self, Model, ModelError};
 use crate::synth::{Clause, Stop, Synth, SynthError};
 
 /// The model's folder under the data folder's `models`.
+#[cfg(test)]
 pub(crate) const DIR: &str = "tts/phonon-31m-en";
 
 /// The rate the `Synth` contract speaks at.
@@ -98,54 +99,17 @@ const WARM_UP: &str = "Hello, I'm ready.";
 /// The voice a clause that names none speaks in.
 const DEFAULT_VOICE: &str = "default";
 
-/// Phonon's files, as `models.toml` lists them, at Hugging Face revision a924866d, and the default
-/// voice, Hadley, from the maker's voice catalogue (`gradium/phonon-voices`) at 6eb68203. To change
-/// the voice, change the `[phonon-voice]` entry alone. Each `file` is
-/// its path under the models folder, so the entries can move into `models.toml` as they are with
-/// decision D101, which is when `eileen-speech setup` starts fetching them.
-const PINS: &str = r#"
-[phonon-config]
-role = "tts"
-file = "tts/phonon-31m-en/config.json"
-url = "https://huggingface.co/gradium/phonon-31m-en/resolve/a924866d9e6e2ad91fc3c797d3ef28587f021026/config.json"
-size = 4634
-sha256 = "b5d0f88353638370d94035b7d73d7d6577c0554d78f8d7ecfd40490aae39ae85"
-license = "Apache-2.0"
-languages = { listed = ["en"] }
-residency = "always"
+/// The names of Phonon's files in `models.toml`: the weights, config and tokenizer at Hugging Face
+/// revision a924866d, and the default voice, Hadley, from the maker's voice catalogue
+/// (`gradium/phonon-voices`) at 6eb68203. Their rows there are the only pins: what
+/// `eileen-speech setup` fetches is what [`Phonon::open`] checks. To change the voice, change the
+/// `[phonon-voice]` row alone.
+const FILES: [&str; 4] = ["phonon-config", "phonon-tokenizer", "phonon-voice", "phonon-weights"];
 
-[phonon-tokenizer]
-role = "tts"
-file = "tts/phonon-31m-en/tokenizer.json"
-url = "https://huggingface.co/gradium/phonon-31m-en/resolve/a924866d9e6e2ad91fc3c797d3ef28587f021026/tokenizer.json"
-size = 277967
-sha256 = "691a00068fa7b989f2f3e5ae5daa2d1a5bb319f2d5360deafcfb19a8bb6e7936"
-license = "Apache-2.0"
-languages = { listed = ["en"] }
-residency = "always"
-
-[phonon-voice]
-role = "tts"
-file = "tts/phonon-31m-en/hadley.safetensors"
-url = "https://huggingface.co/gradium/phonon-voices/resolve/6eb682034a8b7ddf8b0cc14664975b93f1bcb403/voices/bXwrkHhURL1VFJdG.safetensors"
-redirects = ["us.aws.cdn.hf.co"]
-size = 256136
-sha256 = "a879938aa9a2df0a8220bdadef88137929f71e887bd91e7db205bd5fa11661d2"
-license = "Apache-2.0"
-languages = { listed = ["en"] }
-residency = "always"
-
-[phonon-weights]
-role = "tts"
-file = "tts/phonon-31m-en/model.q8.gguf"
-url = "https://huggingface.co/gradium/phonon-31m-en/resolve/a924866d9e6e2ad91fc3c797d3ef28587f021026/model.q8.gguf"
-redirects = ["us.aws.cdn.hf.co"]
-size = 64512352
-sha256 = "a7d9aad2cd6dc66473f24a08bc6d2939030ef4d751ef82349361fbef3272dbae"
-license = "Apache-2.0"
-languages = { listed = ["en"] }
-residency = "always"
-"#;
+/// The files the engine reads, by name, as `models.toml` lists them.
+pub(crate) fn pins() -> Result<BTreeMap<String, Model>, ModelError> {
+    FILES.into_iter().map(|name| Ok((name.to_owned(), models::listed(name)?))).collect()
+}
 
 /// How the engine runs.
 #[derive(Debug, Clone, Copy)]
@@ -185,8 +149,7 @@ impl Phonon {
         options: Options,
         clock: &dyn Clock,
     ) -> Result<Self, OpenError> {
-        let pins: BTreeMap<String, Model> =
-            toml::from_str(PINS).map_err(|error| OpenError::Model(error.into()))?;
+        let pins = pins()?;
         let mut paths = BTreeMap::new();
         for (name, model) in &pins {
             paths.insert(name.as_str(), model.check_file(models)?);

@@ -3,6 +3,7 @@
 //! copy plays the core: it serves the pipe, starts the process and speaks the frames.
 
 use std::env::{consts::EXE_SUFFIX, current_exe, temp_dir, var_os};
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::id;
@@ -51,13 +52,18 @@ impl Install {
 
     /// Runs the copy `name` as the core, through the test `entry`, and expects it to pass.
     async fn runs(&self, name: &str, entry: &str) {
+        self.runs_within(name, entry, HANG * 2).await;
+    }
+
+    /// [`Install::runs`], with `limit` as the guard against a hang.
+    async fn runs_within(&self, name: &str, entry: &str, limit: Duration) {
         let spec = ChildSpec::new("test.core", self.0.join(format!("{name}{EXE_SUFFIX}")))
             .args([entry, "--exact", "--nocapture"])
             .envs([(FOLDER, &self.0), ("XDG_RUNTIME_DIR", &self.0.join(RUN))]);
         let mut child = spawn(&spec).unwrap();
         let mut said = String::new();
         let mut stdout = child.take_stdout().unwrap();
-        timeout(HANG * 2, stdout.read_to_string(&mut said)).await.expect("a hang").unwrap();
+        timeout(limit, stdout.read_to_string(&mut said)).await.expect("a hang").unwrap();
         let status = timeout(HANG, child.wait()).await.expect("a hang").unwrap();
         assert!(status.success() && said.contains("1 passed"), "{status:?}: {said}");
     }
@@ -79,15 +85,26 @@ async fn the_speech_process_tells_a_server_that_is_not_the_core_nothing() {
     Install::new("other").runs("other", "core::as_another_program").await;
 }
 
-/// The pipe of this copy, and the `eileen-speech` beside it, told that this process is the core.
+/// The pipe of this copy, and the `eileen-speech` beside it, told that this process is the core,
+/// on the stub.
 fn start(folder: &Path) -> (PipeServer, Child) {
+    let said = folder.join("said.txt").into_os_string();
+    start_with(folder, vec!["--stub".into(), said], &[])
+}
+
+/// [`start`] with `args` after the pipe's and the variables `envs`.
+fn start_with(
+    folder: &Path,
+    args: Vec<OsString>,
+    envs: &[(&str, OsString)],
+) -> (PipeServer, Child) {
     let name = format!("eileen-speech-test-{}", id());
     let server = PipeServer::bind(&name).unwrap();
     let program = folder.join(format!("eileen-speech{EXE_SUFFIX}"));
-    let said = folder.join("said.txt").into_os_string();
     let spec = ChildSpec::new("eileen-speech", program)
-        .args(["--pipe".into(), name.into(), "--stub".into(), said])
-        .envs([("EILEEN_SPEECH_TOKEN", TOKEN.to_owned()), ("EILEEN_CORE_PID", id().to_string())]);
+        .args([OsString::from("--pipe"), name.into()].into_iter().chain(args))
+        .envs([("EILEEN_SPEECH_TOKEN", TOKEN.to_owned()), ("EILEEN_CORE_PID", id().to_string())])
+        .envs(envs.iter().cloned());
     (server, spawn(&ChildSpec { raw_stderr: true, ..spec }).unwrap())
 }
 
@@ -184,3 +201,6 @@ async fn as_another_program() {
         assert_eq!(heard.len(), 0, "bytes came");
     }
 }
+
+#[cfg(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))]
+mod owner_pc;

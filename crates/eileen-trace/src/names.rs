@@ -182,14 +182,15 @@ names! {
     /// A child missed its heartbeat.
     HEARTBEAT_MISSED = "heartbeat.missed", Event, "all", parents: [Any], outlives: false, fields: ["child", "silent_ms"];
     /// The harness killed a worker or brain session for what its CLI reported: `eileen` not
-    /// connected, an auto-memory folder, a version too old, or no sign-in, say (sections 2.5 and
-    /// 3.3.8, D77). The reason is the driver's own text.
+    /// connected, an auto-memory folder, a version too old, no sign-in, or an account that the
+    /// vendor does not serve, say (sections 2.5 and 3.3.8, D77). The reason is the driver's own
+    /// text.
     WORKER_REFUSED = "worker.refused", Event, "core", parents: [Any], outlives: false, fields: ["ws_id", "reason"];
     /// A fault in a worker or brain session: a start that failed other than by refusal, before
-    /// its process existed too, a write that failed, a brain turn gone silent, a call to the model
-    /// that the CLI gave up on, with its cause, a control reply that matched nothing or carried an
-    /// error, requests left unanswered, a kill whose exit was not seen. The fault is the driver's
-    /// own text, never the CLI's.
+    /// its process existed too, a write that failed, a turn gone silent, a call to the model that
+    /// the CLI gave up on, with its cause, a control reply that matched nothing or carried an error,
+    /// requests left unanswered, a kill whose exit was not seen. The fault is the driver's own text,
+    /// never the CLI's.
     WORKER_FAULT = "worker.fault", Event, "core", parents: [Any], outlives: false, fields: ["ws_id", "fault"];
     /// The CLI started a session without one of its plugins or MCP servers. The name and the
     /// type are the CLI's, kept only when each is a plain identifier; its message is not logged.

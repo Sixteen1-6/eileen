@@ -200,7 +200,7 @@ impl Host {
         let starts = matches!(asked, name::LIST | name::START);
         let offers = if starts { self.0.starter.offers() } else { Vec::new() };
         let mut book = self.book();
-        if book.closed {
+        if book.closed && !book.agents.did(asked, &with) {
             return Err(Refusal::new(BUSY, "Eileen is closing on this computer"));
         }
         let settled = book.agents.ask(asked, with, &offers, self.0.clock.wall())?;
@@ -231,9 +231,10 @@ impl Host {
     /// the connections, so that the homes hear of it: each [`crate::serve::talk`] that was given
     /// this host ends by itself, at most [`crate::serve::LAST_NEWS_DEADLINE`] later.
     ///
-    /// From here on every request is refused, a list and a page too. So a home that is connected
-    /// and has read all it missed hears how each agent ended. One that is still reading, or that
-    /// connects later, does not: once Eileen has started again here, it is told that they are gone.
+    /// From here on every request is refused, a list and a page too, except one that was settled
+    /// before: refused, it would be taken for not done. So a home that is connected and has read all
+    /// it missed hears how each agent ended. One that is still reading, or that connects later, does
+    /// not: once Eileen has started again here, it is told that they are gone.
     pub async fn close(&self) {
         let running: Vec<_> = {
             let mut book = self.book();

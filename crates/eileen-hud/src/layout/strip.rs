@@ -9,19 +9,19 @@
 
 use eileen_contracts::bus::{HudOnlyReason, VoiceApproval};
 use eileen_contracts::hud::{
-    HudApproval, HudInput, HudJob, HudLease, HudState, HudWatch, MicState,
+    HeardLine, HudApproval, HudInput, HudJob, HudLease, HudState, HudWatch, MicState,
 };
 use eileen_contracts::ids::{JobId, TurnId, WallTime};
 use eileen_contracts::jobs::{JobStatus, Tier};
 
 use super::first_run::{self, FirstRun};
 use super::panel::{self as hud_panel, Panel};
-use super::words::{BODY, Words};
+use super::words::{BODY, START_LINES, Shows, WHOLE_LINES, Words};
 use super::{
-    BUTTON, Ctx, GAP, LINE, PAD, SMALL, SMALL_LINE, Stack, Standing, TEXT, WIDTH, bold,
+    ASKING_OPACITY, BUTTON, Ctx, GAP, PAD, SMALL, SMALL_LINE, Stack, Standing, TEXT, WIDTH, bold,
     bold_centred, centred, offset, panel, portion, right, signed, span, text,
 };
-use crate::draw::{Align, Icon, Item, Keep, Rect, Rgba, Text, Weight};
+use crate::draw::{Icon, Item, Layer, Rect, Rgba};
 
 /// The most approvals the strip shows at once; the rest wait behind a count.
 pub(super) const MAX_APPROVALS: usize = 3;
@@ -41,12 +41,12 @@ const START_WIDTH: u32 = 104;
 const CONTROL_RADIUS: u32 = 6;
 /// The stripe that shows an approval's tier.
 const STRIPE: u32 = 3;
-/// An approval's row: two lines of summary, then its buttons.
-const APPROVAL: u32 = 2 * LINE + GAP + CONTROL;
 /// Continue's width.
 const CONTINUE_WIDTH: u32 = 80;
 /// The most lines the heard words take.
 const HEARD_LINES: u8 = 2;
+/// The most lines of heard words that a click runs.
+const RUN_LINES: u8 = 4;
 /// The live thumbnail's height: 16 by 9 across the strip's inner width.
 const THUMBNAIL: u32 = (WIDTH - 2 * PAD) * 9 / 16;
 /// The watch row: what the window is, then its thumbnail.
@@ -60,7 +60,7 @@ pub(super) enum Row<'a> {
     /// The first run's choices, its getting-ready bar or its reveal.
     FirstRun(FirstRun),
     /// An open approval.
-    Approval(&'a HudApproval),
+    Approval(Asked<'a>),
     /// How many approvals did not fit.
     More(usize),
     /// A job holds the foreground, or the user took it back.
@@ -75,13 +75,72 @@ pub(super) enum Row<'a> {
     Watch(&'a HudWatch),
 }
 
+/// An open approval, ready to draw.
+#[derive(Debug)]
+pub(super) struct Asked<'a> {
+    /// The approval.
+    approval: &'a HudApproval,
+    /// What it would do. "Allow" shows only when the user sees all of it.
+    summary: Words,
+}
+
+impl<'a> Asked<'a> {
+    fn new(approval: &'a HudApproval, ctx: Ctx<'_>) -> Self {
+        let width = ctx.inner().saturating_sub(indent(ctx));
+        let summary = Words::agreed(&approval.summary, width, BODY.bold(), WHOLE_LINES, ctx);
+        Self { approval, summary }
+    }
+
+    /// The approval with the start of its summary, which can be all of a short one.
+    fn start(&self) -> Self {
+        Self { approval: self.approval, summary: self.summary.clone().start(START_LINES) }
+    }
+
+    /// Whether the user sees all of its summary, so it has "Allow".
+    fn can_be_allowed(&self) -> bool {
+        self.summary.shows() == Shows::Whole
+    }
+
+    /// The row's height in device-independent pixels: the summary, then its buttons.
+    fn height(&self) -> u32 {
+        self.summary.height().saturating_add(GAP + CONTROL)
+    }
+}
+
+/// How far an approval's words and buttons are from the left edge of its row, which is where its
+/// tier's stripe is.
+fn indent(ctx: Ctx<'_>) -> u32 {
+    ctx.px(STRIPE).max(1).saturating_add(ctx.px(GAP))
+}
+
 /// What was heard, ready to draw.
 #[derive(Debug)]
 pub(super) struct Heard {
     /// The words, or the newest part of live words.
     words: Words,
-    /// Whether the words were not for Eileen: greyed, and a tap runs them as `turn`.
-    not_addressed: Option<TurnId>,
+    /// Whether the words were not for Eileen, which greys them.
+    greyed: bool,
+    /// The turn that runs the words as if they had been for Eileen, once they are final.
+    turn: Option<TurnId>,
+}
+
+impl Heard {
+    /// Live words keep their newest part, and final ones their start. All of a greyed line shows
+    /// when it has room, because a click on it runs what it says.
+    fn new(heard: &HeardLine, ctx: Ctx<'_>) -> Self {
+        let (said, width) = (heard.text.get(), ctx.inner());
+        let greyed = heard.addressed == Some(false);
+        let turn = (greyed && heard.is_final).then_some(heard.turn);
+        let words = if turn.is_some() {
+            let words = Words::agreed(said, width, BODY, RUN_LINES, ctx);
+            if words.shows() == Shows::Whole { words } else { words.start(HEARD_LINES) }
+        } else if heard.is_final {
+            Words::new(said, width, BODY, HEARD_LINES, ctx)
+        } else {
+            Words::newest(said, width, BODY, HEARD_LINES, ctx)
+        };
+        Self { words, greyed, turn }
+    }
 }
 
 /// The foreground lease, with the job's name looked up.
@@ -99,50 +158,47 @@ impl Row<'_> {
         match self {
             Self::Mic(..) => BUTTON,
             Self::Heard(heard) => {
-                let hint = if heard.not_addressed.is_some() { SMALL_LINE } else { 0 };
+                let hint = if heard.turn.is_some() { SMALL_LINE } else { 0 };
                 heard.words.height() + hint
             }
             Self::Lease(_) | Self::Queued(_) => CONTROL,
-            Self::Approval(_) => APPROVAL,
+            Self::Approval(asked) => asked.height(),
             Self::More(_) => SMALL_LINE,
             Self::Panel(panel) => panel.height(),
             Self::FirstRun(first_run) => first_run.height(),
             Self::Watch(_) => WATCH,
         }
     }
+
+    /// Whether the row waits for the user's answer, or is a panel that they opened to read.
+    pub(super) const fn asks(&self) -> bool {
+        matches!(
+            self,
+            Self::FirstRun(_)
+                | Self::Approval(_)
+                | Self::Panel(_)
+                | Self::Lease(Lease::TookOver { .. })
+        )
+    }
 }
 
-/// The rows that fit in `room` pixels: the mic always, then the first run's row while it shows, up
-/// to [`MAX_APPROVALS`] approvals and a count of the rest, the lease, one row per queued job, the
-/// open panel (cut to the room left), what was heard (unless the user turned the transcript off),
-/// and the watched window. Controls come first, so they keep the room when it is short, and words
-/// that change as they stream come after them; an open panel takes the room it needs before the
-/// heard words and the thumbnail, which show only in what it leaves. The caller leaves out of
-/// `room` what the overlay must keep, such as the indicators.
+/// The rows that fit in `room` pixels: the mic always, then the first run's row while it shows, the
+/// open [`approvals`], the lease, one row per queued job, the open panel (cut to the room left),
+/// what was heard (unless the user turned the transcript off), and the watched window. Controls
+/// come first, so they keep the room when it is short, and words that change as they stream come
+/// after them. An open panel takes the room it needs before the heard words and the thumbnail,
+/// which show only in what it leaves. The caller leaves out of `room` what the overlay must keep,
+/// such as the indicators.
 pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<'a>> {
-    let mut rows = vec![Row::Mic(state)];
-    let mut used = height(&rows, ctx);
-    let mut push = |rows: &mut Vec<Row<'a>>, row: Row<'a>| {
-        let more = ctx.px(GAP).saturating_add(ctx.px(row.height()));
-        let fits = used.saturating_add(more) <= room;
-        if fits {
-            used = used.saturating_add(more);
-            rows.push(row);
-        }
-        fits
-    };
+    let mic = vec![Row::Mic(state)];
+    let left = room.saturating_sub(height(&mic, ctx));
+    let mut strip = Filling { rows: mic, left };
     if let Some(first_run) = state.first_run.as_ref().and_then(|view| FirstRun::new(view, ctx)) {
-        push(&mut rows, Row::FirstRun(first_run));
+        strip.push(Row::FirstRun(first_run), 0, ctx);
     }
-    let mut hidden = state.approvals.len().saturating_sub(MAX_APPROVALS);
-    for approval in state.approvals.iter().take(MAX_APPROVALS) {
-        if !push(&mut rows, Row::Approval(approval)) {
-            hidden += 1;
-        }
-    }
-    if hidden > 0 {
-        push(&mut rows, Row::More(hidden));
-    }
+    let panel = state.panel.as_ref().map_or(0, |_| tall(hud_panel::LEAST, ctx));
+    let lease = state.lease.as_ref().map_or(0, |_| tall(CONTROL, ctx));
+    approvals(&mut strip, &state.approvals, lease.saturating_add(panel), ctx);
     if let Some(lease) = &state.lease {
         let name = |id: &JobId| {
             state.jobs.iter().find(|job| job.id == *id).map_or("A job", |job| job.name.as_str())
@@ -153,29 +209,78 @@ pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<
             }
             HudLease::TookOver { job } => Lease::TookOver { job: name(job) },
         };
-        push(&mut rows, Row::Lease(lease));
+        strip.push(Row::Lease(lease), 0, ctx);
     }
     for job in state.jobs.iter().filter(|job| job.status == JobStatus::Queued) {
-        push(&mut rows, Row::Queued(job));
+        strip.push(Row::Queued(job), panel, ctx);
     }
     if let Some(open) = &state.panel {
-        let left = room.saturating_sub(height(&rows, ctx)).saturating_sub(ctx.px(GAP));
-        if let Some(panel) = hud_panel::build(open, &state.jobs, ctx.dips(left), ctx) {
-            push(&mut rows, Row::Panel(panel));
+        let left = ctx.dips(strip.left.saturating_sub(ctx.px(GAP)));
+        if let Some(panel) = hud_panel::build(open, &state.jobs, left, ctx) {
+            strip.push(Row::Panel(panel), 0, ctx);
         }
     }
     if let Some(heard) = state.heard.as_ref().filter(|_| state.layout.show_transcript) {
-        // Live words keep their newest part; a final line keeps its start, so the user sees
-        // what a click on a greyed line would run.
-        let part = if heard.is_final { Words::new } else { Words::newest };
-        let words = part(heard.text.get(), ctx.inner(), BODY, HEARD_LINES, ctx);
-        let not_addressed = (heard.addressed == Some(false)).then_some(heard.turn);
-        push(&mut rows, Row::Heard(Heard { words, not_addressed }));
+        strip.push(Row::Heard(Heard::new(heard, ctx)), 0, ctx);
     }
     if let Some(watch) = &state.watch {
-        push(&mut rows, Row::Watch(watch));
+        strip.push(Row::Watch(watch), 0, ctx);
     }
-    rows
+    strip.rows
+}
+
+/// The strip's rows so far, and the pixels left for more of them.
+struct Filling<'a> {
+    rows: Vec<Row<'a>>,
+    left: u32,
+}
+
+impl<'a> Filling<'a> {
+    /// Adds `row` when that leaves `kept` pixels for the rows after it, and says whether it did.
+    fn push(&mut self, row: Row<'a>, kept: u32, ctx: Ctx<'_>) -> bool {
+        let left = self.left.checked_sub(tall(row.height(), ctx)).filter(|left| *left >= kept);
+        if let Some(left) = left {
+            self.left = left;
+            self.rows.push(row);
+        }
+        left.is_some()
+    }
+}
+
+/// The pixels that a row of `dips` device-independent pixels takes, with the gap before it.
+fn tall(dips: u32, ctx: Ctx<'_>) -> u32 {
+    ctx.px(GAP).saturating_add(ctx.px(dips))
+}
+
+/// Adds up to [`MAX_APPROVALS`] open approvals and a count of those that do not show. An approval
+/// shows its whole summary, with "Allow", where that leaves room for the start of each one after
+/// it and the `below` pixels that the lease and the open panel need, or else only its own start.
+/// While none can be allowed yet, those after it are counted instead of keeping that room, or three
+/// long questions would keep each other from being allowed.
+fn approvals<'a>(strip: &mut Filling<'a>, open: &'a [HudApproval], below: u32, ctx: Ctx<'_>) {
+    let asked: Vec<_> =
+        open.iter().take(MAX_APPROVALS).map(|approval| Asked::new(approval, ctx)).collect();
+    let mut starts: u32 = asked.iter().map(|asked| tall(asked.start().height(), ctx)).sum();
+    let (mut hidden, mut shown, mut allowed) = (open.len() - asked.len(), false, false);
+    for asked in asked {
+        let start = asked.start();
+        starts -= tall(start.height(), ctx);
+        // The line that counts those that do not show.
+        let count = |others: bool| if others || hidden > 0 { tall(SMALL_LINE, ctx) } else { 0 };
+        let after = if allowed { starts + count(false) } else { count(starts > 0) };
+        // One question at least comes before the lease and the panel.
+        let least = if shown { below } else { 0 };
+        if asked.can_be_allowed() && strip.push(Row::Approval(asked), after + below, ctx) {
+            (shown, allowed) = (true, true);
+        } else if strip.push(Row::Approval(start), count(starts > 0) + least, ctx) {
+            shown = true;
+        } else {
+            hidden += 1;
+        }
+    }
+    if hidden > 0 {
+        strip.push(Row::More(hidden), 0, ctx);
+    }
 }
 
 /// The strip's height for these rows, padding and gaps included.
@@ -187,7 +292,9 @@ pub(super) fn height(rows: &[Row<'_>], ctx: Ctx<'_>) -> u32 {
 }
 
 /// Draws the strip's background and its rows, the first against the corner's edge.
-pub(super) fn draw(items: &mut Vec<Item>, rows: &[Row<'_>], strip: Rect, up: bool, ctx: Ctx<'_>) {
+pub(super) fn draw(layer: &mut Layer, rows: &[Row<'_>], up: bool, ctx: Ctx<'_>) {
+    let (strip, items) = (layer.bounds, &mut layer.items);
+    let faint = layer.opacity_pct < ASKING_OPACITY;
     panel(items, strip, ctx);
     let pad = ctx.px(PAD);
     let top = offset(strip.y, pad);
@@ -201,9 +308,9 @@ pub(super) fn draw(items: &mut Vec<Item>, rows: &[Row<'_>], strip: Rect, up: boo
         match row {
             Row::Mic(state) => mic(items, state, rect, ctx),
             Row::FirstRun(first_run) => first_run::draw(items, first_run, rect, ctx),
-            Row::Heard(heard) => self::heard(items, heard, rect, ctx),
+            Row::Heard(heard) => self::heard(items, heard, faint, rect, ctx),
             Row::Lease(lease) => self::lease(items, lease, rect, ctx),
-            Row::Approval(approval) => self::approval(items, approval, rect, ctx),
+            Row::Approval(asked) => approval(items, asked, rect, ctx),
             Row::More(count) => {
                 let noun = if *count == 1 { "approval" } else { "approvals" };
                 let line = format!("{count} more {noun} waiting");
@@ -266,19 +373,22 @@ fn mic(items: &mut Vec<Item>, state: &HudState, row: Rect, ctx: Ctx<'_>) {
     items.push(bold(label_box, label, ctx.px(TEXT), theme.text));
 }
 
-/// What was heard. Words that were not for Eileen are greyed, with a hint, and a click anywhere
-/// on the row runs them as if they had been. The hint speaks as Eileen, like the rest of the HUD,
-/// because the assistant's name is a setting the state does not carry.
-fn heard(items: &mut Vec<Item>, heard: &Heard, row: Rect, ctx: Ctx<'_>) {
+/// What was heard. Words that were not for Eileen are greyed, and a hint says how to run them as
+/// if they had been: a click anywhere on the row when the user sees all of them and the strip is
+/// not `faint`, or else a phrase. The hint speaks as Eileen, like the rest of the HUD, because the
+/// assistant's name is a setting the state does not carry.
+fn heard(items: &mut Vec<Item>, heard: &Heard, faint: bool, row: Rect, ctx: Ctx<'_>) {
     let theme = ctx.theme;
-    let hint_h = if heard.not_addressed.is_some() { ctx.px(SMALL_LINE).min(row.h) } else { 0 };
+    let hint_h = if heard.turn.is_some() { ctx.px(SMALL_LINE).min(row.h) } else { 0 };
     let words = Rect { h: row.h - hint_h, ..row };
-    let colour = if heard.not_addressed.is_some() { theme.dim } else { theme.text };
-    items.push(heard.words.draw(words, colour));
-    if let Some(turn) = heard.not_addressed {
-        let hint = Rect { y: offset(row.y, words.h), h: hint_h, ..row };
-        let line = "Not for me? Click if it was".to_owned();
-        items.push(text(hint, line, ctx.px(SMALL), theme.accent));
+    items.push(heard.words.draw(words, if heard.greyed { theme.dim } else { theme.text }));
+    let Some(turn) = heard.turn else { return };
+    let clicks = !faint && heard.words.shows() == Shows::Whole;
+    let line =
+        if clicks { "Not for me? Click if it was" } else { "Not for me? Say \"that was for you\"" };
+    let hint = Rect { y: offset(row.y, words.h), h: hint_h, ..row };
+    items.push(text(hint, line.to_owned(), ctx.px(SMALL), theme.text));
+    if clicks {
         items.push(Item::Hit { rect: row, input: HudInput::RunHeardLine { turn } });
     }
 }
@@ -323,9 +433,11 @@ fn watch(items: &mut Vec<Item>, watch: &HudWatch, row: Rect, ctx: Ctx<'_>) {
 }
 
 /// An approval: its tier's stripe, its summary, Allow and Deny, how it can be answered by voice
-/// and when it declines by default.
-fn approval(items: &mut Vec<Item>, approval: &HudApproval, row: Rect, ctx: Ctx<'_>) {
+/// and when it declines by default. Without all of its summary there is no Allow, and the row says
+/// why. The place beside Deny then stays empty, so a click meant for Allow never denies.
+fn approval(items: &mut Vec<Item>, asked: &Asked<'_>, row: Rect, ctx: Ctx<'_>) {
     let theme = ctx.theme;
+    let Asked { approval, summary } = asked;
     let stripe = match approval.tier {
         Tier::Observe => theme.dim,
         Tier::Reversible => theme.accent,
@@ -340,7 +452,7 @@ fn approval(items: &mut Vec<Item>, approval: &HudApproval, row: Rect, ctx: Ctx<'
     });
 
     let gap = ctx.px(GAP);
-    let x = offset(row.x, stripe_w + gap);
+    let x = offset(row.x, indent(ctx));
     // The buttons sit on the row's bottom edge and the summary takes what is left above them,
     // so separately rounded parts never pass the row.
     let (w, h) = (ctx.px(CONTROL_WIDTH), ctx.px(CONTROL).min(row.h));
@@ -348,27 +460,12 @@ fn approval(items: &mut Vec<Item>, approval: &HudApproval, row: Rect, ctx: Ctx<'
     let summary_h = span(row.y, y.saturating_sub(signed(gap)));
     let allow = Rect { x, y, w, h };
     let deny = Rect { x: offset(right(&allow), gap), y, w, h };
-    button(
-        items,
-        allow,
-        "Allow",
-        (theme.accent, theme.on_accent),
-        HudInput::Approve(approval.id),
-        ctx,
-    );
+    if asked.can_be_allowed() {
+        let colours = (theme.accent, theme.on_accent);
+        button(items, allow, "Allow", colours, HudInput::Approve(approval.id), ctx);
+    }
     button(items, deny, "Deny", (theme.track, theme.text), HudInput::Deny(approval.id), ctx);
-
-    let summary = Rect { x, y: row.y, w: span(x, right(&row)), h: summary_h };
-    items.push(Item::Text(Text {
-        rect: summary,
-        content: approval.summary.clone(),
-        size: ctx.px(TEXT),
-        weight: Weight::Bold,
-        colour: theme.text,
-        max_lines: 2,
-        keep: Keep::First,
-        align: Align::Start,
-    }));
+    items.push(summary.draw(Rect { x, h: summary_h, ..row }, theme.text));
 
     let hint_x = offset(right(&deny), gap);
     let hint_w = span(hint_x, right(&row));
@@ -376,7 +473,13 @@ fn approval(items: &mut Vec<Item>, approval: &HudApproval, row: Rect, ctx: Ctx<'
     let first = Rect { x: hint_x, y, w: hint_w, h: line };
     let second_y = offset(y, line);
     let second = Rect { x: hint_x, y: second_y, w: hint_w, h: span(second_y, offset(y, h)) };
-    items.push(text(first, voice_hint(approval), ctx.px(SMALL), theme.dim));
+    let (hint, colour) = match summary.shows() {
+        Shows::Whole => (voice_hint(approval), theme.dim),
+        Shows::Cut => ("Too long to show".to_owned(), theme.warn),
+        Shows::Hidden => ("Hidden characters".to_owned(), theme.warn),
+        Shows::Blank => ("Says nothing".to_owned(), theme.warn),
+    };
+    items.push(text(first, hint, ctx.px(SMALL), colour));
     items.push(text(second, declines(approval.deadline, ctx.now), ctx.px(SMALL), theme.dim));
 }
 
@@ -432,7 +535,7 @@ fn queued(items: &mut Vec<Item>, job: &HudJob, row: Rect, ctx: Ctx<'_>) {
     );
 }
 
-/// A small button: its fill, a border in high contrast, its centred label and its hit area.
+/// A small button: its plate, its centred label and its hit area.
 pub(super) fn button(
     items: &mut Vec<Item>,
     rect: Rect,
@@ -441,11 +544,16 @@ pub(super) fn button(
     input: HudInput,
     ctx: Ctx<'_>,
 ) {
+    plate(items, rect, fill, ctx);
+    items.push(bold_centred(rect, label.to_owned(), ctx.px(SMALL), ink));
+    items.push(Item::Hit { rect, input });
+}
+
+/// What a small button is drawn on: its fill, and a border in high contrast.
+pub(super) fn plate(items: &mut Vec<Item>, rect: Rect, fill: Rgba, ctx: Ctx<'_>) {
     let radius = ctx.px(CONTROL_RADIUS);
     items.push(Item::Fill { rect, radius, colour: fill });
     if let Some(colour) = ctx.theme.border {
         items.push(Item::Stroke { rect, radius, width: ctx.line_width(), colour });
     }
-    items.push(bold_centred(rect, label.to_owned(), ctx.px(SMALL), ink));
-    items.push(Item::Hit { rect, input });
 }

@@ -54,7 +54,6 @@ pub(crate) fn session(
 /// # Errors
 ///
 /// As [`session`].
-#[cfg_attr(not(test), expect(dead_code, reason = "the recognizer opens its networks by path"))]
 pub(crate) fn open_file(
     model: &CheckedFile,
     threads: usize,

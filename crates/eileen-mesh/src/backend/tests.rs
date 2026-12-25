@@ -319,6 +319,55 @@ async fn a_question_somebody_else_answered_meanwhile_is_open_no_more() {
     assert!(left > 80, "{left} left: not for ever");
 }
 
+/// A computer with this agent, which did that. It gives two entries at a time, and says that there
+/// are more than it has.
+struct Story(Agent, Vec<AgentEntry>);
+
+impl Carry for Story {
+    fn machines(&self) -> Pending<'_, Vec<Machine>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn carry<'a>(&'a self, _: &'a MachineId, _: &'a str, with: Body) -> Pending<'a, Body> {
+        let read: ReadAgent = serde_json::from_value(with.into()).unwrap();
+        let next = self.1.iter().filter(|entry| entry.seq > read.after).take(2);
+        let agent = Agent { last: 99, ..self.0.clone() };
+        let page = AgentPage { agent, first_kept: 1, entries: next.cloned().collect() };
+        Box::pin(
+            async move { Ok(serde_json::to_value(page).unwrap().as_object().unwrap().clone()) },
+        )
+    }
+
+    fn events(&self) -> broadcast::Receiver<MeshEvent> {
+        channel::broadcast(NonZeroUsize::MIN).1
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_end_of_a_turn_is_found_on_whichever_page_it_is() {
+    let said = || AgentEvent::Said { text: Untrusted::new("x".to_owned()) };
+    let entry = |seq| {
+        let event = if seq == 7 { turn_ended() } else { said() };
+        AgentEntry { seq, at: WallTime(7), event }
+    };
+    let backend = Carried(Story(agent(AgentState::Working), (1..10).map(entry).collect()));
+    let second = Duration::from_secs(1);
+    for (since, sees, takes) in [(0, true, 0), (5, true, 0), (6, true, 0), (7, false, 12)] {
+        let began = Instant::now();
+        let (_, seen) = turn_over(&backend, &here(), id(1), since, second * 12).await.unwrap();
+        assert_eq!((seen, began.elapsed()), (sees, second * takes), "after entry {since}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_that_asks_something_is_still_in_its_turn() {
+    let asks = Agent { question: Some(3), ..agent(AgentState::Waiting) };
+    let backend = Carried(Story(asks, Vec::new()));
+    let (began, within) = (Instant::now(), Duration::from_secs(12));
+    let (last, seen) = turn_over(&backend, &here(), id(1), 2, within).await.unwrap();
+    assert_eq!((last.state, seen, began.elapsed()), (AgentState::Waiting, false, within));
+}
+
 /// A computer that answers for agent 1, whichever was asked for.
 struct Answers;
 
