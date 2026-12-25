@@ -1145,8 +1145,8 @@ async fn diag_316_music_bed_timeline() {
         last_delay = chunk.delay_ms;
         if changed || i % 100 == 0 || (1_650..1_800).contains(&i) && i % 5 == 0 {
             lines.push(format!(
-                "{:>5.2}s mic {:>6.1} out {:>6.1} delay {:?} erle {:?} div {:?} {:?}{}",
-                i as f64 / 100.0,
+                "{:>6}ms mic {:>6.1} out {:>6.1} delay {:?} erle {:?} div {:?} {:?}{}",
+                i * 10,
                 db(chunk.mic.max(1e-30)),
                 db(chunk.out.max(1e-30)),
                 chunk.delay_ms,
