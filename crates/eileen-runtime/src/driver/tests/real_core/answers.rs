@@ -223,7 +223,11 @@ fn a_fast_path_answer_is_timed_from_the_end_of_speech_to_its_first_sound() {
 #[test]
 fn a_brain_answer_waits_for_its_first_clause_and_only_that() {
     let captured = talk(core, async |mut talk| {
-        let turn = talk.asks_brain(1_000, "Eileen, how far away is the moon?").await;
+        let question = "Eileen, how far away is the moon?";
+        let turn = talk.asks_brain(1_000, question).await;
+        // The same end again, which the core drops.
+        talk.at(3_600).await;
+        talk.send(Input::Voice(ended(turn, question)));
         talk.at(4_500).await;
         talk.brain_says(turn, "It is far away. ");
         let speak = talk.speaks().await;
@@ -371,6 +375,54 @@ fn an_answer_cut_off_before_playback_s_first_report_is_timed_by_what_it_played()
     let [line] = &answered(&captured)[..] else { panic!("one line") };
     assert_eq!(line["voice_ms"], 180, "the sound began 20 ms before the stop");
     assert_eq!(line["first_sound_ms"], 900);
+}
+
+#[test]
+fn an_answer_paused_before_playback_s_first_report_is_timed_by_the_pause() {
+    let captured = talk(speaks_for_each_user_input, async |talk| {
+        let turn = talk.says(1_000, "").await;
+        talk.about(turn, super::super::toggle());
+        let (speak, clause) = (SpeakId::from_parts(1, 1), 0);
+        talk.at(3_060).await;
+        talk.send(Input::Playback(PlaybackEvent::Paused { speak, clause, samples_played: 480 }));
+        // It goes on 400 ms later, and its first 50 ms are out 30 ms after that.
+        talk.at(3_490).await;
+        talk.send(played(speak, REPORT));
+        talk.at(3_600).await;
+    });
+    let [line] = &answered(&captured)[..] else { panic!("one line") };
+    assert_eq!(line["voice_ms"], 40, "the sound began 20 ms before the pause");
+    assert_eq!(line["first_sound_ms"], 760);
+}
+
+#[test]
+fn no_part_ends_before_it_starts_so_the_parts_add_up() {
+    let captured = talk(speaks_for_each_user_input, async |talk| {
+        // The report counts 50 ms of sound 20 ms after the words went to the voice, as when a late
+        // device takes several buffers at once.
+        let turn = talk.says(1_000, "").await;
+        talk.about(turn, super::super::toggle());
+        talk.at(3_020).await;
+        talk.send(played(SpeakId::from_parts(1, 1), REPORT));
+        // The wall clock went back 234 ms since this ID was minted, so by it the last frame, at
+        // 6,834 ms, was captured after the end was heard.
+        let turn = turn_at(5_234);
+        talk.at(5_234).await;
+        talk.send(Input::Voice(started(turn, false)));
+        talk.at(6_800).await;
+        talk.send(Input::Voice(ended(turn, "")));
+        talk.about(turn, super::super::toggle());
+        talk.at(6_900).await;
+        talk.send(played(SpeakId::from_parts(1, 2), REPORT));
+        talk.at(7_000).await;
+    });
+    let line = |ms, first_sound, settle, voice| {
+        json!({
+            "turn_id": turn_at(ms).to_string(), "route": "brain", "first_sound_ms": first_sound,
+            "silence_ms": 320, "settle_ms": settle, "words_ms": 0, "voice_ms": voice,
+        })
+    };
+    assert_eq!(answered(&captured), [line(1_000, 720, 400, 0), line(5_234, 370, 0, 50)]);
 }
 
 #[test]

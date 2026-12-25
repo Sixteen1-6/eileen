@@ -13,13 +13,16 @@
 //!   250 ms in one that had fallen behind, past which the frame counts as replayed. The sound of
 //!   the last word can end up to a window before it.
 //! - *It ends* when the answer's first sample was handed to the output device: when the first
-//!   report of its playback came, less the audio that report counts. The report comes within
-//!   about 10 ms, and what the device then adds before the sample is heard is not in it.
+//!   report of its playback came, less the audio that report counts, but never before the words
+//!   went to the voice. Playback counts a whole buffer as it hands it over, so this is early, and
+//!   the number short, by up to the buffer that completed the report, or by more when a late
+//!   device takes several at once. What the device then adds before the sample is heard is not
+//!   in it.
 //!
 //! Its parts follow one another, so they add up to it but for the parts of a millisecond each
 //! drops: `silence_ms` until the turn ended, `settle_ms` until its final words were here,
 //! `words_ms` until the first words of the answer went to the voice (on the brain's route, its
-//! first whole clause), and `voice_ms` until they sounded.
+//! first whole clause), and `voice_ms` until they sounded, which has the error of the end.
 //!
 //! **Which turns have a line:**
 //!
@@ -27,7 +30,9 @@
 //!   sound, whatever is said for it later. Nor has an answer of under 50 ms, which playback does
 //!   not report and no word fits in.
 //! - Only the first answer of a turn counts.
-//! - What is said for a job and for no turn, its announcement at its end above all, is no answer.
+//! - What is said for a job and for no turn is no answer: its announcement at its end, and a deep
+//!   answer, the better answer of BUILD.md section 4.3, which has no line. When it takes the place
+//!   of a reply the brain had not begun, that turn is answered aloud and has none either.
 //! - An earcon is not one either, and is left out: playback reports none. The brain's own first
 //!   words are its answer, "let me look" among them.
 //! - A turn whose start was heard late (`replayed`) has a line without `first_sound_ms` and
@@ -107,10 +112,13 @@ impl Answers {
         {
             let (first, minted) = turn.minted;
             let frames = frame.saturating_sub(first).saturating_mul(FRAME_NS);
-            turn.ended = Some(Ended {
-                captured: minted.map(|minted| minted.saturating_add(frames)),
+            let at = input.mono.0;
+            // The core routes a turn's first end alone. No frame is captured after it was heard,
+            // but a wall clock set back since the ID was minted would say so.
+            turn.ended.get_or_insert(Ended {
+                captured: minted.map(|minted| minted.saturating_add(frames).min(at)),
                 silence: u64::from(*silence_ms) * NS_PER_MS,
-                at: input.mono.0,
+                at,
             });
         }
     }
@@ -156,8 +164,9 @@ impl Answers {
         };
         let Some(turn) = self.0.remove(&id) else { return };
         let (Some(ended), Some((_, asked))) = (turn.ended, turn.answer) else { return };
-        // The voice speaks at 24 kHz, which is 125,000 ns for each three samples.
-        let sound = at.saturating_sub(u64::from(samples) * 125_000 / 3);
+        // The voice speaks at 24 kHz, which is 125,000 ns for each three samples. The count holds
+        // the whole buffer just handed over, so it can reach back before the words were asked for.
+        let sound = at.saturating_sub(u64::from(samples) * 125_000 / 3).max(asked);
         let ms = |from: u64, to: u64| to.saturating_sub(from) / NS_PER_MS;
         tracing::info!(
             name: names::TURN_ANSWERED,
