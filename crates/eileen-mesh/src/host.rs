@@ -111,7 +111,8 @@ pub enum Told {
 /// Why an agent cannot ask for a permission. It then has none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
 pub enum CannotAsk {
-    /// The computer that started it does not answer such requests.
+    /// The computer that started it does not answer such requests, or the [`Want`] says of nothing
+    /// that it would be enough.
     #[error("nobody can give a permission on the computer that started this agent")]
     Nobody,
     /// Only the bypass mode allows this, which the Eileen of that computer does not know.
@@ -172,8 +173,8 @@ impl Session {
     }
 
     /// Reports what the agent did. The host itself records what the agent was told, which questions
-    /// and wants were answered and that it ended, so those are passed over here. So is a want, for
-    /// which there is [`Session::want`].
+    /// were answered and that it ended, so those are passed over here. So are a want and its end,
+    /// for which there are [`Session::want`] and [`Session::give_up`].
     pub fn report(&self, event: AgentEvent) {
         let hosts_own = matches!(
             event,
@@ -181,10 +182,7 @@ impl Session {
                 | AgentEvent::Ended { .. }
                 | AgentEvent::Settled { answered: true, .. }
                 | AgentEvent::Wants(_)
-                | AgentEvent::Permitted {
-                    how: PermitEnd::Allowed | PermitEnd::Denied | PermitEnd::Other,
-                    ..
-                }
+                | AgentEvent::Permitted { .. }
         );
         if !hosts_own {
             self.host.record(self.agent, event);
@@ -200,10 +198,20 @@ impl Session {
     }
 
     /// Asks for a permission, and gives the number its answer comes under ([`Told::Permit`]). It is
-    /// open until then, or until the session reports it as [`AgentEvent::Permitted`] itself: once
-    /// its time is over, or when nothing waits for it any more.
+    /// open until then, or until the session [gives it up](Session::give_up).
     pub fn want(&self, want: Want) -> Result<u64, CannotAsk> {
         self.host.want(self.agent, want)
+    }
+
+    /// Gives up the want of this number: its time is over ([`PermitEnd::Expired`]), or nothing waits
+    /// for it any more ([`PermitEnd::Withdrawn`]). Says whether that counted. If not, somebody
+    /// answered it just before, and that is what the person and the entries know. The answer is on
+    /// its way ([`Told::Permit`]), so take that one.
+    #[must_use = "the answer may have come first"]
+    pub fn give_up(&self, request: u64, how: PermitEnd) -> bool {
+        let sessions_own = matches!(how, PermitEnd::Expired | PermitEnd::Withdrawn);
+        let ends = AgentEvent::Permitted { request, how };
+        sessions_own && self.host.record(self.agent, ends).is_some()
     }
 }
 
@@ -517,6 +525,9 @@ impl Host {
         else {
             return Err(CannotAsk::Nobody);
         };
+        if want.needs.is_empty() {
+            return Err(CannotAsk::Nobody);
+        }
         if want.needs.contains(&WantNeed::Bypass) && !bypass {
             return Err(CannotAsk::NoBypass);
         }

@@ -403,8 +403,16 @@ async fn a_session_cannot_record_what_is_the_hosts_to_say() {
     let session = Session { host: host.clone(), agent: id(1), told, covered: false };
     let settled = AgentEvent::Settled { question: before, answered: true };
     let told = AgentEvent::Told { input: None, text: Untrusted::new("x".to_owned()) };
-    // Nobody would hear that it wants something.
+    // Nobody would hear that it wants something, nor the session that somebody was faster.
     let wants = AgentEvent::Wants(want(&[WantNeed::Yes]));
+    let desk = home(&host, &[can::PERMITS]);
+    host.ask_by(Some(&desk), name::START, start(2, "want")).unwrap();
+    settle().await;
+    let request = page(&host, 2).agent.wants.unwrap();
+    let (_, told_too) = channel::bounded("test", MAX_ORDERS);
+    let wanting = Session { host: host.clone(), agent: id(2), told: told_too, covered: false };
+    wanting.report(AgentEvent::Permitted { request, how: PermitEnd::Expired });
+    assert_eq!(page(&host, 2).agent.wants, Some(request));
     for event in [ended(AgentEnd::Stopped), settled, told, wants] {
         session.report(event);
     }
@@ -488,16 +496,51 @@ async fn a_session_is_told_why_it_cannot_ask() {
     let small = want(&[WantNeed::Yes]);
     let long = Want { needs: vec![WantNeed::Yes; 17], ..small.clone() };
     assert_eq!(session.want(long), Err(CannotAsk::TooLong));
+    assert_eq!(session.want(want(&[])), Err(CannotAsk::Nobody), "nobody's yes would be enough");
     let first = session.want(small.clone()).unwrap();
     for _ in 1..MAX_OPEN_WANTS {
         session.want(small.clone()).unwrap();
     }
     assert_eq!(session.want(small.clone()), Err(CannotAsk::TooMany));
-    // Its time is over, which is the session's to say.
-    session.report(AgentEvent::Permitted { request: first, how: PermitEnd::Expired });
+    assert!(session.give_up(first, PermitEnd::Expired));
     session.want(small.clone()).unwrap();
     host.ask(name::STOP, one(1)).unwrap();
     assert_eq!(session.want(small), Err(CannotAsk::Ended));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_session_gives_up_only_what_nobody_has_answered() {
+    let host = host();
+    let desk = home(&host, &[can::PERMITS]);
+    host.ask_by(Some(&desk), name::START, start(1, "work")).unwrap();
+    settle().await;
+    let (_, told) = channel::bounded("test", MAX_ORDERS);
+    let session = Session { host: host.clone(), agent: id(1), told, covered: false };
+    let call = want(&[WantNeed::Yes]);
+    let ends = |host: &Host| {
+        let events = events(host, 1).into_iter();
+        events.filter(|event| matches!(event, AgentEvent::Permitted { .. })).collect::<Vec<_>>()
+    };
+    for how in [PermitEnd::Expired, PermitEnd::Withdrawn] {
+        let request = session.want(call.clone()).unwrap();
+        for not_its_own in [PermitEnd::Allowed, PermitEnd::Denied, PermitEnd::Other] {
+            assert!(!session.give_up(request, not_its_own), "{not_its_own:?}");
+        }
+        assert_eq!(page(&host, 1).agent.wants, Some(request));
+        assert!(session.give_up(request, how));
+        assert!(!session.give_up(request, how), "once");
+        assert_eq!(ends(&host).last(), Some(&AgentEvent::Permitted { request, how }));
+    }
+
+    // The person was faster, and that is what everybody hears.
+    let before = ends(&host);
+    let request = session.want(call.clone()).unwrap();
+    let yes = permit(&call, PermitAnswer::AllowOnce, PermitBy::Person);
+    let yes = body(&PermitAgent { agent: id(1), request, ..yes });
+    host.ask_by(Some(&desk), name::PERMIT, yes).unwrap();
+    assert!(!session.give_up(request, PermitEnd::Expired));
+    let allowed = AgentEvent::Permitted { request, how: PermitEnd::Allowed };
+    assert_eq!(ends(&host), [before, vec![allowed]].concat());
 }
 
 #[tokio::test(start_paused = true)]
@@ -522,18 +565,25 @@ async fn a_host_that_closes_ends_its_agents_and_starts_no_more() {
 #[tokio::test(start_paused = true)]
 async fn a_host_that_closes_says_of_what_it_did_that_it_did_it() {
     let host = host();
+    let desk = home(&host, &[can::PERMITS]);
     let blue = |question| AnswerAgent { agent: id(2), question, answers: vec!["blue".into()] };
+    let yes = |request| {
+        let yes = permit(&want(&[WantNeed::Yes]), PermitAnswer::AllowOnce, PermitBy::Person);
+        body(&PermitAgent { agent: id(4), request, ..yes })
+    };
     // The first takes its time to end.
     let did = [
         (name::START, start(1, "hang")),
         (name::START, start(2, "wonder")),
+        (name::START, start(4, "want")),
         (name::TELL, tell(1, 1, "more")),
         (name::INTERRUPT, interrupt(1, 1)),
         (name::ANSWER, body(&blue(3))),
+        (name::PERMIT, yes(3)),
         (name::STOP, one(2)),
     ];
     for (asked, with) in &did {
-        host.ask(asked, with.clone()).unwrap();
+        host.ask_by(Some(&desk), asked, with.clone()).unwrap();
         settle().await;
     }
     let read = body(&ReadAgent { agent: id(1), after: 0, limit: 1 });
@@ -542,17 +592,19 @@ async fn a_host_that_closes_says_of_what_it_did_that_it_did_it() {
         (name::TELL, tell(1, 2, "more")),
         (name::INTERRUPT, interrupt(1, 2)),
         (name::ANSWER, body(&blue(4))),
+        (name::PERMIT, yes(4)),
         (name::TELL, tell(3, 1, "more")),
         (name::LIST, Body::new()),
         (name::READ, read),
     ];
     let asks = async {
         settle().await;
+        let ask = |asked, with| host.ask_by(Some(&desk), asked, with);
         for (asked, with) in did {
-            host.ask(asked, with.clone()).unwrap_or_else(|no| panic!("{asked} {with:?}: {no}"));
+            ask(asked, with.clone()).unwrap_or_else(|no| panic!("{asked} {with:?}: {no}"));
         }
         for (asked, with) in refused {
-            assert_eq!(host.ask(asked, with).unwrap_err().code, BUSY, "{asked}");
+            assert_eq!(ask(asked, with).unwrap_err().code, BUSY, "{asked}");
         }
     };
     tokio::join!(host.close(), asks);

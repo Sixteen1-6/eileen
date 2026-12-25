@@ -153,6 +153,18 @@ impl Contact {
         self.away("this computer has left it", Duration::ZERO, now);
     }
 
+    /// It is no longer paired as it was. Whoever listens hears that of one that was away too, since
+    /// what its agents want is not open here any more.
+    pub(super) fn forget(&self, now: WallTime) {
+        let there = matches!(*self.reach(), Reach::Up { .. });
+        self.leave(now);
+        if !there {
+            let reach = self.reach();
+            self.tell(Happened::Away);
+            drop(reach);
+        }
+    }
+
     /// Tells whoever listens. The state is held meanwhile, or somebody could hear last that a
     /// computer is there which was forgotten just before.
     fn tell(&self, what: Happened) {
@@ -364,6 +376,7 @@ mod tests {
         };
         told_of(&|contact| contact.up("0.1.0".to_owned(), WallTime(1)));
         told_of(&|contact| contact.leave(WallTime(2)));
-        assert_eq!(*looks.held.lock().unwrap(), [true, true]);
+        told_of(&|contact| contact.forget(WallTime(3)));
+        assert_eq!(*looks.held.lock().unwrap(), [true; 3]);
     }
 }

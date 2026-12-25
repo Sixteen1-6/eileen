@@ -89,14 +89,15 @@ impl Two {
         settle().await;
     }
 
-    /// What home knows of the first one once that is something else, by waiting for that `alone` or
-    /// for whatever changes.
-    async fn turns(&mut self, from: Shows, alone: bool) -> Shows {
+    /// Whether nothing rings at home for a while.
+    async fn is_quiet(&self) -> bool {
+        timeout(100 * SECOND, self.permits.turned()).await.is_err()
+    }
+
+    /// What home knows of the first one once that is something else.
+    async fn turns(&self, from: Shows) -> Shows {
         while self.knows(1) == from {
-            let permits = &mut self.permits;
-            let told =
-                async { if alone { permits.turned().await } else { permits.changed().await } };
-            timeout(100 * SECOND, told).await.expect("nobody was woken");
+            assert!(!self.is_quiet().await, "nobody was woken");
         }
         self.knows(1)
     }
@@ -425,21 +426,17 @@ async fn on_and_off_arrive_wherever_the_connection_is_lost() {
 
 #[tokio::test(start_paused = true)]
 async fn whoever_allows_by_it_is_woken_when_it_is_shown_and_when_it_is_not() {
-    for alone in [false, true] {
-        let mut two = two().await;
-        assert!(timeout(100 * SECOND, two.permits.turned()).await.is_err(), "nothing is on");
-        // That it came is one, and nothing follows.
-        two.permits.changed().await;
-        assert!(timeout(100 * SECOND, two.permits.changed()).await.is_err());
-        two.permits.mode(&id(2), vec![all(1, None)]);
-        assert_eq!(two.turns(Shows::NotYet, alone).await, Shows::Yes);
-        two.cut();
-        assert_eq!(two.turns(Shows::Yes, alone).await, Shows::NotYet);
-        two.wires.dark(HOME, false);
-        assert_eq!(two.turns(Shows::NotYet, alone).await, Shows::Yes);
-        two.modes.end(mode(1));
-        assert_eq!(two.turns(Shows::Yes, alone).await, Shows::No);
-    }
+    let two = two().await;
+    assert!(two.is_quiet().await, "nothing is on");
+    two.permits.mode(&id(2), vec![all(1, None)]);
+    assert_eq!(two.turns(Shows::NotYet).await, Shows::Yes);
+    assert!(two.is_quiet().await, "nothing else changed");
+    two.cut();
+    assert_eq!(two.turns(Shows::Yes).await, Shows::NotYet);
+    two.wires.dark(HOME, false);
+    assert_eq!(two.turns(Shows::NotYet).await, Shows::Yes);
+    two.modes.end(mode(1));
+    assert_eq!(two.turns(Shows::Yes).await, Shows::No);
 }
 
 /// The terminal has an answer on its way in a task of its own meanwhile.
