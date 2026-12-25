@@ -474,7 +474,8 @@ fn kept_input(input: Value) -> Value {
     };
     assert!(id_.get().len() < 1000);
     let input = input.get().clone();
-    assert!(input.to_string().len() <= MAX_TEXT_BYTES + 2, "with the quotes of a text");
+    let bytes = input.as_str().map_or_else(|| input.to_string().len(), str::len);
+    assert!(bytes <= MAX_TEXT_BYTES, "{bytes}");
     input
 }
 
@@ -499,11 +500,23 @@ fn a_tools_long_input_still_says_what_the_tool_was_used_on() {
         (&json!("/a.md"), 40)
     );
 
-    let numbers = json!(vec![1_000_000; 4000]);
-    let text = numbers.to_string();
-    let Value::String(kept) = kept_input(numbers) else { panic!("its text") };
+    // So many that cutting each is not enough.
+    let edit = json!({"old": "x".repeat(60), "new": "y".repeat(60)});
+    let kept = kept_input(json!({"edits": vec![edit.clone(); 120], "file_path": "/a.md"}));
+    assert_eq!(kept["file_path"], "/a.md");
+    let edits = kept["edits"].as_array().unwrap();
+    assert_eq!((edits.len(), &edits[31], &edits[32]), (33, &edit, &json!("…")), "and a mark");
+    let kept = kept_input(json!({"edits": vec![vec![edit; 9]; 120], "file_path": "/a.md"}));
+    assert_eq!((&kept["file_path"], &kept["edits"][4]), (&json!("/a.md"), &json!("…")));
+}
+
+#[test]
+fn a_tools_input_with_nothing_long_in_it_becomes_text_when_it_is_too_long() {
+    let many: Body = (0..4_000).map(|field| (field.to_string(), json!(1))).collect();
+    let text = json!(many).to_string();
+    let Value::String(kept) = kept_input(json!(many)) else { panic!("its text") };
     let (start, _) = kept.split_once(" [... ").expect("a mark that it is cut");
-    assert!(text.starts_with(start), "when no text in it is long: {start}");
+    assert!(text.starts_with(start), "{start}");
 }
 
 #[test]

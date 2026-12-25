@@ -18,9 +18,10 @@ const MAX_ID_BYTES: usize = 256;
 /// The deepest nesting of a tool's input. A reader takes 128 levels, those of the message around it
 /// among them, and a message past that ends the connection.
 const MAX_NESTING: usize = 32;
-/// How long each text in a tool's input may still be when the whole is too long: the longest that
-/// makes it fit.
-const TEXTS_IN_INPUT: [usize; 3] = [4096, 1024, 128];
+/// How long each text in a tool's input may still be when the whole is too long, and how many items
+/// each list may have: the most that makes it fit.
+const MOST_IN_INPUT: [(usize, usize); 5] =
+    [(4096, usize::MAX), (1024, usize::MAX), (128, usize::MAX), (128, 32), (128, 4)];
 
 #[derive(Debug, Default)]
 pub(super) struct Journal {
@@ -171,17 +172,17 @@ fn cut_id(id: &Untrusted<String>) -> Untrusted<String> {
     Untrusted::new(head(id.get(), MAX_ID_BYTES).to_owned())
 }
 
-/// A tool's input as it is. When it is too long, its long texts are cut, so that the short ones
-/// still say what the tool was used on. When that is not enough, or it is nested too deeply, it is
-/// its JSON text, cut like any other.
+/// A tool's input as it is. When it is too long, its long texts are cut, and then its long lists,
+/// so that the short ones still say what the tool was used on. When that is not enough, or it is
+/// nested too deeply, it is its JSON text, cut like any other.
 fn cut_value(input: Untrusted<Value>) -> Untrusted<Value> {
     let text = input.get().to_string();
     if fits_in(input.get(), MAX_NESTING) {
         if text.len() <= MAX_TEXT_BYTES {
             return input;
         }
-        for most in TEXTS_IN_INPUT {
-            let shorter = with_short_texts(input.get(), most);
+        for most in MOST_IN_INPUT {
+            let shorter = shortened(input.get(), most);
             if shorter.to_string().len() <= MAX_TEXT_BYTES {
                 return Untrusted::new(shorter);
             }
@@ -190,17 +191,21 @@ fn cut_value(input: Untrusted<Value>) -> Untrusted<Value> {
     Untrusted::new(Value::String(cut(&text, MAX_TEXT_BYTES).into_inner()))
 }
 
-/// `value` with the start of each text that is longer than `most`, and a mark that it is cut.
-fn with_short_texts(value: &Value, most: usize) -> Value {
+/// `value` with the start of each text of more than `bytes` and of each list of more than `items`,
+/// and a mark where it is cut.
+fn shortened(value: &Value, (bytes, items): (usize, usize)) -> Value {
+    let inside = |value: &Value| shortened(value, (bytes, items));
     match value {
-        Value::String(text) if text.len() > most => Value::String(format!("{}…", head(text, most))),
-        Value::Array(items) => {
-            Value::Array(items.iter().map(|item| with_short_texts(item, most)).collect())
+        Value::String(text) if text.len() > bytes => {
+            Value::String(format!("{}…", head(text, bytes)))
+        }
+        Value::Array(list) => {
+            let mark = (list.len() > items).then(|| Value::String("…".to_owned()));
+            Value::Array(list.iter().take(items).map(inside).chain(mark).collect())
         }
         Value::Object(fields) => {
-            let short =
-                |(name, field): (&String, &Value)| (name.clone(), with_short_texts(field, most));
-            Value::Object(fields.iter().map(short).collect())
+            let field = |(name, field): (&String, &Value)| (name.clone(), inside(field));
+            Value::Object(fields.iter().map(field).collect())
         }
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => value.clone(),
     }
