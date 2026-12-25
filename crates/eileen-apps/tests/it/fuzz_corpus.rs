@@ -1,13 +1,15 @@
-//! Replay the `registry_reply`, `media_link`, `npm_lock`, `tool_list`, `resolve_reply` and
-//! `resolve_settings` seeds and any minimised crashes on every OS (BUILD.md section 4.7), and read
-//! the recorded replies, lockfiles and settings the way `routes_lookup`, the installer (WP6
-//! acceptance 8) and the Resolve gate will.
+//! Replay the `registry_reply`, `media_link`, `npm_lock`, `pypi_install`, `tool_list`,
+//! `resolve_reply` and `resolve_settings` seeds and any minimised crashes on every OS (BUILD.md
+//! section 4.7), and read the recorded replies, lockfiles and settings the way `routes_lookup`, the
+//! installer (WP6 acceptance 8) and the Resolve gate will.
 
 use std::path::{Path, PathBuf};
 
 use eileen_apps::fuzz_entry;
+use eileen_apps::install::failure::InstallFailure;
 use eileen_apps::install::lock::{LockRefusal, NpmInstall, check_lock};
 use eileen_apps::install::platform::Platform;
+use eileen_apps::install::uv::check_list;
 use eileen_apps::resolve::settings::{Scripting, scripting};
 use eileen_apps::routes::{AppVendors, Lookup, Namespace, Search};
 use eileen_contracts::learn::PublisherKind;
@@ -71,6 +73,11 @@ fn npm_lock_corpus_replays() {
 }
 
 #[test]
+fn pypi_install_corpus_replays() {
+    replay("pypi_install", fuzz_entry::pypi_install);
+}
+
+#[test]
 fn tool_list_corpus_replays() {
     replay("tool_list", fuzz_entry::tool_list);
 }
@@ -83,6 +90,31 @@ fn resolve_reply_corpus_replays() {
 #[test]
 fn resolve_settings_corpus_replays() {
     replay("resolve_settings", fuzz_entry::resolve_settings);
+}
+
+/// The first line of each has what was approved.
+#[test]
+fn a_recorded_list_of_uvs_has_the_server_and_only_packages_with_checksums() {
+    let packages = |name: &str| {
+        let seed = String::from_utf8(seed("pypi_install", name)).unwrap();
+        let (approved, list) = seed.split_once('\n').unwrap();
+        let (identifier, version) = approved.split_once("==").unwrap();
+        check_list(list.as_bytes(), identifier, version).map(|install| install.packages)
+    };
+    for (name, count) in
+        [("list.txt", 3), ("list-one-package.txt", 1), ("list-odd-versions.txt", 2)]
+    {
+        assert_eq!(packages(name), Ok(count), "{name}");
+    }
+    for name in [
+        "list-another-version.txt",
+        "list-another-index.txt",
+        "list-from-an-address.txt",
+        "list-without-checksums.txt",
+        "list-with-origins.txt",
+    ] {
+        assert_eq!(packages(name), Err(InstallFailure::NoList), "{name}");
+    }
 }
 
 #[test]

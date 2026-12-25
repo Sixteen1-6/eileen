@@ -144,8 +144,8 @@ pub enum LockRefusal {
         "npm did not find every part of that server, so nothing was installed. Trying again later may help."
     )]
     LeftOut,
-    /// The package names no script to start, or several and none by its own name, or a path
-    /// that leaves its folder.
+    /// The package has nothing to start, or several scripts or programs of which none stands out,
+    /// or names one by a path that leaves its folder.
     #[error("That package does not say how to start it, so Eileen cannot run it.")]
     NoEntryPoint,
 }

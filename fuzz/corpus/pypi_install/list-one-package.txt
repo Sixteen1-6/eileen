@@ -1,0 +1,4 @@
+mcp-server-time==2026.12.18
+mcp-server-time==2026.12.18 \
+    --hash=sha256:d640d8985bcc3611d0e56e68adc066739254316e20b5976e2463c43f9e96d547 \
+    --hash=sha256:fe22c7e5670f0ff1a1ec6b424fa0781f5ea1267bfd33b34f273fa8f75e77fa45

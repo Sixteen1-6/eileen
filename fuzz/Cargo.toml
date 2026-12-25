@@ -334,6 +334,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "pypi_install"
+path = "fuzz_targets/pypi_install.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "tool_list"
 path = "fuzz_targets/tool_list.rs"
 test = false

@@ -2,14 +2,15 @@
 //! (what the Resolve bridge writes), `resolve_settings` (Resolve's settings file),
 //! `registry_reply` (MCP registry replies for `routes_lookup`), `media_link` (a link Eileen opens
 //! and the titles of its video), `npm_lock` (what npm writes while it installs an approved
-//! server: its lockfile, its record of the folder and its errors) and `tool_list` (what that server
-//! writes when it is asked for its tools).
+//! server: its lockfile, its record of the folder and its errors), `pypi_install` (what uv writes
+//! while it does) and `tool_list` (what that server writes when it is asked for its tools).
 //! Each returns `Err` naming the invariant an input broke, and its seed corpus replays in
 //! `it::fuzz_corpus`.
 
 mod lock;
 mod said;
 mod tools;
+mod uv;
 
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
@@ -305,6 +306,15 @@ pub fn registry_reply(data: &[u8]) -> Result<(), &'static str> {
 pub fn npm_lock(data: &[u8]) -> Result<(), &'static str> {
     said::holds(data)?;
     lock::holds(data)
+}
+
+/// The name and version of an approved server on `PyPI`, and on the next lines what uv answered,
+/// which is read as each of its answers. A Python and a program that Eileen chooses must be on
+/// uv's list, by a name that is no option, path or address. A list of packages must be installed as
+/// it was checked, and have the server and nothing but packages with checksums. Of the reasons in
+/// uv's own words, the last is the one that counts.
+pub fn pypi_install(data: &[u8]) -> Result<(), &'static str> {
+    uv::holds(data)
 }
 
 /// What a server writes when it is asked for its tools, in the older protocols and in the newest.
