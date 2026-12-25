@@ -22,6 +22,8 @@ mod ipc;
 mod jobs;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 
 /// The longest a test waits for a helper that writes a megabyte to stderr to exit, far above
 /// what one whose stderr is drained needs.
@@ -223,6 +225,9 @@ fn helper_entry() {
         | "run-session" | "run-judges" | "run-ends") => {
             jobs::macos::helper_entry(name, &dir);
         }
+        // The macOS session tests' helpers: one that says its session, one with a grandchild.
+        #[cfg(target_os = "macos")]
+        name @ ("mac-session" | "mac-parent") => macos::helper_entry(name, &dir),
         other => panic!("unknown helper {other}"),
     }
 }

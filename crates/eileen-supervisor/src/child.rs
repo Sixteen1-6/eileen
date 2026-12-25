@@ -34,9 +34,14 @@
 //! and direct writes, and the writeback an fsync or sync does from the session, wait while
 //! another class has requests queued (mq-deadline serves one that has waited 10 s, its
 //! `prio_aging_expire`, from Linux 5.16; BFQ keeps the idle class a very thin share); buffered
-//! writes left to the kernel's writeback threads go out at their priority. On other Unix
-//! systems the child leads its own process group, which is killed when the [`Child`] drops and
-//! on [`Child::start_kill`] while the child is unreaped. Once [`Child::wait`] or
+//! writes left to the kernel's writeback threads go out at their priority. On macOS the child
+//! leads a session of its own too, made by a `setsid` between fork and exec: it has no
+//! controlling terminal, so it cannot inject keys into the terminal of the run that started it
+//! (`TIOCSTI`, which a console key of that run would read), and a prompt on `/dev/tty` fails at
+//! once. A session's leader also leads its own process group. That group, like the one a child
+//! leads on other Unix systems, is killed when the [`Child`] drops and on [`Child::start_kill`]
+//! while the child is unreaped. Every fork of a child now runs that `setsid`, so the spawn takes
+//! fork and exec where std could use `posix_spawn` before. Once [`Child::wait`] or
 //! [`Child::try_wait`] has seen it exit, nothing signals its id or group again, since the id is
 //! free for reuse once the group is empty, and what is left of the group runs on. On macOS the
 //! child also enters its [`Jobs`] registry by the unique number the kernel gave it, which finds
@@ -420,9 +425,48 @@ fn wrap_platform(wrap: &mut CommandWrap, class: ChildClass) {
     crate::ffi::own_session_killed_with_parent(wrap.command_mut().as_std_mut(), lowered);
 }
 
-#[cfg(all(unix, not(target_os = "linux")))]
+/// On macOS the child leads a session of its own, and so its own process group, with no
+/// controlling terminal; [`OwnSession`] kills that group as `ProcessGroup` would.
+#[cfg(target_os = "macos")]
+fn wrap_platform(wrap: &mut CommandWrap, _class: ChildClass) {
+    wrap.wrap(OwnSession);
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
 fn wrap_platform(wrap: &mut CommandWrap, _class: ChildClass) {
     wrap.wrap(process_wrap::tokio::ProcessGroup::leader());
+}
+
+/// Starts the child in a session of its own with a `setsid` between fork and exec, in place of
+/// `ProcessGroup::leader`'s `setpgid`: std makes that call before the `setsid`, which then fails,
+/// since a group's leader cannot start a session. The child wrapper is `ProcessGroup`'s, which
+/// signals and reaps by the group whose id is the child's, as a session leader's group is.
+#[cfg(target_os = "macos")]
+#[derive(Debug, Clone, Copy)]
+struct OwnSession;
+
+#[cfg(target_os = "macos")]
+impl process_wrap::tokio::CommandWrapper for OwnSession {
+    fn pre_spawn(
+        &mut self,
+        command: &mut tokio::process::Command,
+        _core: &CommandWrap,
+    ) -> io::Result<()> {
+        crate::ffi::own_session(command.as_std_mut());
+        Ok(())
+    }
+
+    fn wrap_child(
+        &mut self,
+        child: Box<dyn ChildWrapper>,
+        core: &CommandWrap,
+    ) -> io::Result<Box<dyn ChildWrapper>> {
+        process_wrap::tokio::CommandWrapper::wrap_child(
+            &mut process_wrap::tokio::ProcessGroup::leader(),
+            child,
+            core,
+        )
+    }
 }
 
 /// Kills what runs below the child and the whole group while the child is unreaped (tokio then
