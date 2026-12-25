@@ -1127,6 +1127,11 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     `models.toml`, so `setup` fetches all of them, and `wp4/one-model-list` made the engines read
     those rows alone.) `Stop::hook` is not tied to `RunOptions::terminate`. The process returns
     from `main` after an engine's thread is left behind; returning does not wait for that thread, so the process exits
+    a turn on Smart Turn's vote. `setup` cannot fetch Nemotron and Phonon yet: their pins live in
+    `nemotron.rs` and `phonon.rs` until the `models.toml` rows pass section 4.2's byte-for-byte
+    comparison, so the missing-model message names a command that fetches only two of them.
+    `Stop::hook` is not tied to `RunOptions::terminate`. The process returns from `main` after an
+    engine's thread is left behind; returning does not wait for that thread, so the process exits
     while it is still in its model and the exit handlers run, which is what ruling 2 wanted to
     avoid. Its exit without exit handlers needs `process::exit`, which clippy forbids, so the
     ruling needs an amendment.

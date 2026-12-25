@@ -9,8 +9,8 @@ use eileen_contracts::core_io::{
     ShimRole, TimerId, ToolCallRequest, UserInput,
 };
 use eileen_contracts::harness::{
-    HookDecision, HookReply, HookRequest, PermissionDecision, SessionSpec, WorkerCmd, WorkerEvent,
-    WorkerRefusal,
+    AccountProblem, HookDecision, HookReply, HookRequest, PermissionDecision, SessionSpec,
+    WorkerCmd, WorkerEvent, WorkerRefusal,
 };
 use eileen_contracts::ids::{JobId, Personal, ToolName, TurnId, Untrusted, WorkerSessionId};
 use eileen_contracts::jobs::{CallOrigin, Cost, Job, JobKind, JobStatus, Route, TurnAuthority};
@@ -40,6 +40,7 @@ pub(super) fn dispatch_from(caller: Caller, origin: CallOrigin, args: Value) -> 
         paths: Vec::new(),
         urls: Vec::new(),
         traceparent: None,
+        tool_use_id: None,
     })
 }
 
@@ -214,6 +215,20 @@ fn a_refusal_fails_the_job_once_with_its_own_reason() {
             WorkerRefusal::CliTooOld,
             "the worker's program needs an update before Eileen can use it safely",
         ),
+        (
+            WorkerRefusal::Account(AccountProblem::Unpaid),
+            "your Claude account has a bill to pay or no credit left",
+        ),
+        (WorkerRefusal::Account(AccountProblem::OnHold), "your Claude account is on hold"),
+        (
+            WorkerRefusal::Account(AccountProblem::Unverified),
+            "your Claude account has to be verified first",
+        ),
+        (
+            WorkerRefusal::Account(AccountProblem::SubscriptionOff),
+            "your organization does not let Claude Code use its plan",
+        ),
+        (WorkerRefusal::TimedOut, "the worker took too long to start"),
     ] {
         let mut h = Harness::new();
         let turn = ask_brain(&mut h, "Eileen, create a file");

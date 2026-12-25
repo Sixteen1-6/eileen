@@ -12,7 +12,7 @@ strip 1584,952 320x72 opacity 90%
   fill 1630,1012 266x4 r2 #3a3a44ff
   fill 1630,1012 106x4 r2 #3ddc84ff
   text 1630,984 266x22 14px bold #f2f2f2ff lines 1 "Hearing"
-  text 1592,960 304x18 14px #f2f2f2ff lines 1 "open the file I was working on"
+  text 1592,960 304x18 14px #f2f2f2ff last lines 1 "open the file I was working on"
 
 # BottomRight answering, window open
 overlay 1584,894 320x52 opacity 90%
@@ -36,8 +36,8 @@ strip 1584,936 320x88 opacity 90%
   icon 1598,990 20x20 Mic #f2f2f2ff
   hit 1592,984 32x32 "mute"
   text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
-  text 1592,944 304x18 14px #a0a0a8ff lines 1 "want coffee?"
-  text 1592,962 304x16 12px #4ea1ffff lines 1 "Not for me? Click if it was"
+  text 1592,944 304x18 14px #b4b4bcff lines 1 "want coffee?"
+  text 1592,962 304x16 12px #f2f2f2ff lines 1 "Not for me? Click if it was"
   hit 1592,944 304x34 {"run_heard_line":{"turn":"turn_00000000070000000000000003"}}
 
 # TopLeft while hearing
@@ -50,7 +50,7 @@ strip 16,16 320x72 opacity 90%
   fill 62,52 266x4 r2 #3a3a44ff
   fill 62,52 106x4 r2 #3ddc84ff
   text 62,24 266x22 14px bold #f2f2f2ff lines 1 "Hearing"
-  text 24,62 304x18 14px #f2f2f2ff lines 1 "open the file I was working on"
+  text 24,62 304x18 14px #f2f2f2ff last lines 1 "open the file I was working on"
 
 # TopLeft answering, window open
 overlay 16,94 320x52 opacity 90%
@@ -74,6 +74,6 @@ strip 16,16 320x88 opacity 90%
   icon 30,30 20x20 Mic #f2f2f2ff
   hit 24,24 32x32 "mute"
   text 62,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
-  text 24,62 304x18 14px #a0a0a8ff lines 1 "want coffee?"
-  text 24,80 304x16 12px #4ea1ffff lines 1 "Not for me? Click if it was"
+  text 24,62 304x18 14px #b4b4bcff lines 1 "want coffee?"
+  text 24,80 304x16 12px #f2f2f2ff lines 1 "Not for me? Click if it was"
   hit 24,62 304x34 {"run_heard_line":{"turn":"turn_00000000070000000000000003"}}

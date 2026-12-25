@@ -54,9 +54,9 @@
 //! - A brain's `Exited` says why it is gone (`BrainExit`, section 3.3.8): the core's order, or the
 //!   error that ended it or kept it from starting, which is logged once every time.
 //!   `DriverError::brain_exit` and `ModelError::brain_exit` list every error, so a new one has to
-//!   choose its reason. A turn's `result` that reports a sign-in failure ends the brain, since the
-//!   CLI can stay up after one and nothing else would say why
-//!   (`eileen-stub-harness::it::brain` and `it::component_brain`).
+//!   choose its reason. A turn's `result` that reports a sign-in failure, or an account the vendor
+//!   does not serve, ends the brain, since the CLI can stay up after one and nothing else would say
+//!   why (`eileen-stub-harness::it::brain` and `it::component_brain`).
 //! - A worker binds only after `mcp_status` lists `eileen` as connected. Any init that lacks
 //!   that connection or reports an auto-memory folder (D77) ends the session before its first
 //!   message, with a `worker.refused` log. It spawns through `eileen_supervisor` in the Claude
@@ -250,10 +250,10 @@
 //!   They keep plain identifiers and numbers, never the CLI's message
 //!   (`stream::notices::tests::an_init_names_what_the_cli_did_not_load_without_its_messages`).
 //! - `worker.refused` (warn) when a Claude session is refused or killed for what its CLI reported
-//!   (`eileen` not connected, a memory folder, a version too old, no sign-in, say), with Eileen's
-//!   session id and the driver's reason. `worker.fault` (warn) covers every other
+//!   (`eileen` not connected, a memory folder, a version too old, no sign-in, an account on hold,
+//!   say), with Eileen's session id and the driver's reason. `worker.fault` (warn) covers every other
 //!   start failure, failed writes, a silent brain turn, a call to the model that the CLI gave up
-//!   on (with its cause, by a name the documentation lists), a control reply that matched nothing
+//!   on (with its cause, by a name the vendor lists), a control reply that matched nothing
 //!   or carried an error, requests left unanswered until the next turn, a kill whose exit was
 //!   not seen, a recycle's failed cancel, a start that ended before any spawn (a worker's or a
 //!   brain instance's, under its `ws_` id), and a brain command no slot could carry out. Neither
@@ -297,7 +297,7 @@ pub use brain::{
 pub use doing::Doing;
 use eileen_contracts::config::{ApprovalsConfig, McpConfig, RoutingConfig};
 use eileen_contracts::core_io::EffectFamily;
-use eileen_contracts::harness::BrainExit;
+use eileen_contracts::harness::{AccountProblem, BrainExit};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::ports::{Component, IdleComponent};
 use eileen_supervisor::ipc::Jobs;
@@ -489,6 +489,10 @@ pub enum DriverError {
     /// The CLI may stay up after one, so the brain is killed there (section 3.3.8).
     #[error("the CLI is not signed in, or its sign-in does not work")]
     SignedOut,
+    /// A turn showed that the vendor does not serve the account the CLI is signed in to, so the
+    /// session is killed there, as for a missing sign-in.
+    #[error("the vendor does not serve the account: {0:?}")]
+    Account(AccountProblem),
     /// A session token could not be registered with the redactor, so the session would log it
     /// in clear.
     #[error("a session token could not be registered with the redactor")]
@@ -521,8 +525,9 @@ pub enum DriverError {
     /// A write to the session's stdin did not finish within its deadline.
     #[error("a write to the session's stdin passed its deadline")]
     WriteDeadline,
-    /// A brain's turn gave nothing for as long as its silence may last (section 2.3).
-    #[error("the brain turn passed its silence deadline")]
+    /// A turn gave nothing for as long as its silence may last: a brain's (section 2.3), or the
+    /// first of a worker's job (section 3.3.8).
+    #[error("the turn passed its silence deadline")]
     SilenceDeadline,
 }
 
@@ -535,6 +540,7 @@ impl DriverError {
             }
             Self::CliTooOld => BrainExit::CliTooOld,
             Self::SignedOut => BrainExit::SignedOut,
+            Self::Account(problem) => BrainExit::Account(problem),
             Self::ReadyDeadline { .. } | Self::SilenceDeadline => BrainExit::TimedOut,
             Self::RouteUnavailable { .. } => BrainExit::BadSetting,
             Self::NotBrain

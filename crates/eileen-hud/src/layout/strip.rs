@@ -11,16 +11,17 @@ use eileen_contracts::bus::{HudOnlyReason, VoiceApproval};
 use eileen_contracts::hud::{
     HudApproval, HudInput, HudJob, HudLease, HudState, HudWatch, MicState,
 };
-use eileen_contracts::ids::{JobId, Personal, TurnId, WallTime};
+use eileen_contracts::ids::{JobId, TurnId, WallTime};
 use eileen_contracts::jobs::{JobStatus, Tier};
 
 use super::first_run::{self, FirstRun};
 use super::panel::{self as hud_panel, Panel};
+use super::words::{BODY, Words};
 use super::{
-    BUTTON, Ctx, GAP, INNER, LINE, PAD, SMALL, SMALL_LINE, Stack, Standing, TEXT, WIDTH, bold,
-    centred, lines_for, offset, panel, portion, right, signed, span, tail, text,
+    BUTTON, Ctx, GAP, LINE, PAD, SMALL, SMALL_LINE, Stack, Standing, TEXT, WIDTH, bold,
+    bold_centred, centred, offset, panel, portion, right, signed, span, text,
 };
-use crate::draw::{Align, Icon, Item, Rect, Rgba, Text, Weight};
+use crate::draw::{Align, Icon, Item, Keep, Rect, Rgba, Text, Weight};
 
 /// The most approvals the strip shows at once; the rest wait behind a count.
 pub(super) const MAX_APPROVALS: usize = 3;
@@ -77,11 +78,8 @@ pub(super) enum Row<'a> {
 /// What was heard, ready to draw.
 #[derive(Debug)]
 pub(super) struct Heard {
-    /// The words, or the newest part of live words after an ellipsis. Personal, so a `Debug`
-    /// print of a row leaves them out.
-    words: Personal<String>,
-    /// The lines the words take, by the layout's estimate.
-    lines: u8,
+    /// The words, or the newest part of live words.
+    words: Words,
     /// Whether the words were not for Eileen: greyed, and a tap runs them as `turn`.
     not_addressed: Option<TurnId>,
 }
@@ -102,7 +100,7 @@ impl Row<'_> {
             Self::Mic(..) => BUTTON,
             Self::Heard(heard) => {
                 let hint = if heard.not_addressed.is_some() { SMALL_LINE } else { 0 };
-                LINE * u32::from(heard.lines) + hint
+                heard.words.height() + hint
             }
             Self::Lease(_) | Self::Queued(_) => CONTROL,
             Self::Approval(_) => APPROVAL,
@@ -111,6 +109,17 @@ impl Row<'_> {
             Self::FirstRun(first_run) => first_run.height(),
             Self::Watch(_) => WATCH,
         }
+    }
+
+    /// Whether the row waits for the user's answer, or is a panel that they opened to read.
+    pub(super) const fn asks(&self) -> bool {
+        matches!(
+            self,
+            Self::FirstRun(_)
+                | Self::Approval(_)
+                | Self::Panel(_)
+                | Self::Lease(Lease::TookOver { .. })
+        )
     }
 }
 
@@ -133,7 +142,7 @@ pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<
         }
         fits
     };
-    if let Some(first_run) = state.first_run.as_ref().and_then(FirstRun::new) {
+    if let Some(first_run) = state.first_run.as_ref().and_then(|view| FirstRun::new(view, ctx)) {
         push(&mut rows, Row::FirstRun(first_run));
     }
     let mut hidden = state.approvals.len().saturating_sub(MAX_APPROVALS);
@@ -169,12 +178,10 @@ pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<
     if let Some(heard) = state.heard.as_ref().filter(|_| state.layout.show_transcript) {
         // Live words keep their newest part; a final line keeps its start, so the user sees
         // what a click on a greyed line would run.
-        let said = heard.text.get();
-        let words =
-            if heard.is_final { said.clone() } else { tail(said, INNER, TEXT, HEARD_LINES) };
-        let lines = lines_for(&words, INNER, TEXT, HEARD_LINES);
+        let part = if heard.is_final { Words::new } else { Words::newest };
+        let words = part(heard.text.get(), ctx.inner(), BODY, HEARD_LINES, ctx);
         let not_addressed = (heard.addressed == Some(false)).then_some(heard.turn);
-        push(&mut rows, Row::Heard(Heard { words: Personal::new(words), lines, not_addressed }));
+        push(&mut rows, Row::Heard(Heard { words, not_addressed }));
     }
     if let Some(watch) = &state.watch {
         push(&mut rows, Row::Watch(watch));
@@ -211,7 +218,7 @@ pub(super) fn draw(items: &mut Vec<Item>, rows: &[Row<'_>], strip: Rect, up: boo
             Row::More(count) => {
                 let noun = if *count == 1 { "approval" } else { "approvals" };
                 let line = format!("{count} more {noun} waiting");
-                items.push(text(rect, line, ctx.px(SMALL), ctx.theme.dim, 1));
+                items.push(text(rect, line, ctx.px(SMALL), ctx.theme.dim));
             }
             Row::Queued(job) => queued(items, job, rect, ctx),
             Row::Panel(panel) => hud_panel::draw(items, panel, rect, ctx),
@@ -278,11 +285,11 @@ fn heard(items: &mut Vec<Item>, heard: &Heard, row: Rect, ctx: Ctx<'_>) {
     let hint_h = if heard.not_addressed.is_some() { ctx.px(SMALL_LINE).min(row.h) } else { 0 };
     let words = Rect { h: row.h - hint_h, ..row };
     let colour = if heard.not_addressed.is_some() { theme.dim } else { theme.text };
-    items.push(text(words, heard.words.get().clone(), ctx.px(TEXT), colour, heard.lines));
+    items.push(heard.words.draw(words, colour));
     if let Some(turn) = heard.not_addressed {
         let hint = Rect { y: offset(row.y, words.h), h: hint_h, ..row };
         let line = "Not for me? Click if it was".to_owned();
-        items.push(text(hint, line, ctx.px(SMALL), theme.accent, 1));
+        items.push(text(hint, line, ctx.px(SMALL), theme.text));
         items.push(Item::Hit { rect: row, input: HudInput::RunHeardLine { turn } });
     }
 }
@@ -300,7 +307,7 @@ fn lease(items: &mut Vec<Item>, lease: &Lease<'_>, row: Rect, ctx: Ctx<'_>) {
             let head = format!("{job} has the screen: {seconds} s");
             items.push(bold(first, head, ctx.px(SMALL), theme.warn));
             let hint = "Move the mouse to stop".to_owned();
-            items.push(text(second, hint, ctx.px(SMALL), theme.dim, 1));
+            items.push(text(second, hint, ctx.px(SMALL), theme.dim));
         }
         Lease::TookOver { job } => {
             let w = ctx.px(CONTINUE_WIDTH).min(row.w);
@@ -309,7 +316,7 @@ fn lease(items: &mut Vec<Item>, lease: &Lease<'_>, row: Rect, ctx: Ctx<'_>) {
             let head = "You took over, I stopped".to_owned();
             items.push(bold(Rect { w: label_w, ..first }, head, ctx.px(SMALL), theme.text));
             let paused = format!("{job} is paused");
-            items.push(text(Rect { w: label_w, ..second }, paused, ctx.px(SMALL), theme.dim, 1));
+            items.push(text(Rect { w: label_w, ..second }, paused, ctx.px(SMALL), theme.dim));
             let colours = (theme.accent, theme.on_accent);
             button(items, resume, "Continue", colours, HudInput::ContinueDesktopJobs, ctx);
         }
@@ -320,7 +327,7 @@ fn lease(items: &mut Vec<Item>, lease: &Lease<'_>, row: Rect, ctx: Ctx<'_>) {
 fn watch(items: &mut Vec<Item>, watch: &HudWatch, row: Rect, ctx: Ctx<'_>) {
     let line = ctx.px(SMALL_LINE).min(row.h);
     let label = format!("Watching {}", watch.label);
-    items.push(text(Rect { h: line, ..row }, label, ctx.px(SMALL), ctx.theme.dim, 1));
+    items.push(text(Rect { h: line, ..row }, label, ctx.px(SMALL), ctx.theme.dim));
     let y = offset(row.y, (line + ctx.px(GAP)).min(row.h));
     let thumbnail = Rect { y, h: span(y, offset(row.y, row.h)), ..row };
     items.push(Item::Thumbnail { rect: thumbnail, hwnd: watch.hwnd });
@@ -370,6 +377,7 @@ fn approval(items: &mut Vec<Item>, approval: &HudApproval, row: Rect, ctx: Ctx<'
         weight: Weight::Bold,
         colour: theme.text,
         max_lines: 2,
+        keep: Keep::First,
         align: Align::Start,
     }));
 
@@ -379,8 +387,8 @@ fn approval(items: &mut Vec<Item>, approval: &HudApproval, row: Rect, ctx: Ctx<'
     let first = Rect { x: hint_x, y, w: hint_w, h: line };
     let second_y = offset(y, line);
     let second = Rect { x: hint_x, y: second_y, w: hint_w, h: span(second_y, offset(y, h)) };
-    items.push(text(first, voice_hint(approval), ctx.px(SMALL), theme.dim, 1));
-    items.push(text(second, declines(approval.deadline, ctx.now), ctx.px(SMALL), theme.dim, 1));
+    items.push(text(first, voice_hint(approval), ctx.px(SMALL), theme.dim));
+    items.push(text(second, declines(approval.deadline, ctx.now), ctx.px(SMALL), theme.dim));
 }
 
 /// How the approval can be answered by voice, or why only by click.
@@ -424,7 +432,7 @@ fn queued(items: &mut Vec<Item>, job: &HudJob, row: Rect, ctx: Ctx<'_>) {
     let start = Rect { x: right(&row).saturating_sub(signed(w)), w, ..row };
     let label = Rect { w: span(row.x, start.x.saturating_sub(signed(ctx.px(GAP)))), ..row };
     let line = format!("{} is waiting", job.name);
-    items.push(text(label, line, ctx.px(SMALL), theme.text, 1));
+    items.push(text(label, line, ctx.px(SMALL), theme.text));
     button(
         items,
         start,
@@ -449,14 +457,6 @@ pub(super) fn button(
     if let Some(colour) = ctx.theme.border {
         items.push(Item::Stroke { rect, radius, width: ctx.line_width(), colour });
     }
-    items.push(Item::Text(Text {
-        rect,
-        content: label.to_owned(),
-        size: ctx.px(SMALL),
-        weight: Weight::Bold,
-        colour: ink,
-        max_lines: 1,
-        align: Align::Centre,
-    }));
+    items.push(bold_centred(rect, label.to_owned(), ctx.px(SMALL), ink));
     items.push(Item::Hit { rect, input });
 }

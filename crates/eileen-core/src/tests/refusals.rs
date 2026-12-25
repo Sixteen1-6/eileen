@@ -185,6 +185,7 @@ fn jobs_control_from_an_ambient_turn_or_a_worker_is_refused() {
         paths: Vec::new(),
         urls: Vec::new(),
         traceparent: None,
+        tool_use_id: None,
     });
     assert_refused(&h.step(from_worker), CONVERSATION_ONLY, "a worker's shim");
     let origin = CallOrigin::Session;
@@ -196,6 +197,7 @@ fn jobs_control_from_an_ambient_turn_or_a_worker_is_refused() {
         paths: Vec::new(),
         urls: Vec::new(),
         traceparent: None,
+        tool_use_id: None,
     });
     assert_refused(&h.step(from_session), CONVERSATION_ONLY, "a session's origin");
     let stale =

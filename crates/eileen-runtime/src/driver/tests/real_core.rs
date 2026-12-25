@@ -172,6 +172,7 @@ fn answer(core: &mut Core, rng: &mut CoreRng, tool: &'static str) -> String {
         paths: Vec::new(),
         urls: Vec::new(),
         traceparent: None,
+        tool_use_id: None,
     };
     let mut effects = Vec::new();
     core.step(secs(1), rng, envelope(Input::ToolCall(request)), &mut effects);
