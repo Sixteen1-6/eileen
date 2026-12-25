@@ -16,7 +16,7 @@
 //!   for (`asks`), where somebody is at its terminal and the system can tell that it is them. Where
 //!   that is missing it does not offer to ask, so the other computers say no by themselves. Whoever
 //!   is asked can also allow everything for a while (section 2.20).
-//! - **What that let through stays on record** for 30 days in Mesh's folder ([`Record`]). Each start
+//! - **What that let through stays on record** for 30 days in Mesh's folder (`Record`). Each start
 //!   and each day removes what is older, also where nobody can be asked.
 //! - **It shows the bypass mode** that the computer it joined has turned on for the agents here, and
 //!   whoever sits here ends it with a line (`mode::node`). Where its output goes to no terminal,
