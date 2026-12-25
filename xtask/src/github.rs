@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use crate::cli::RunReport;
 use crate::deps_age::unix_seconds;
-use crate::repo::bounded_output;
+use crate::repo::bounded_answer;
 use crate::report::cut;
 
 /// The most that is written into an issue at once. GitHub takes 65,536 characters.
@@ -49,7 +49,7 @@ pub(crate) fn main(
     report: impl FnOnce(&mut dyn GitHub, u64) -> Vec<Told>,
     out: &mut dyn Write,
 ) -> io::Result<ExitCode> {
-    let help = gh(&["help", "api"]).unwrap_or_default();
+    let help = gh(&["help", "api"], &[]).unwrap_or_default();
     let mut github = Live {
         repo: options.repo.clone(),
         with_colors: String::from_utf8_lossy(&help).contains(WITH_COLORS),
@@ -170,29 +170,34 @@ struct Live {
 }
 
 impl Live {
-    /// Asks until there is an answer.
     fn ask(&self, path: &str, options: &[&str]) -> Result<Vec<u8>, String> {
-        let mut tried = 1;
-        loop {
-            match self.api(path, options) {
-                Err(_) if tried < TRIES => {
-                    std::thread::sleep(PAUSE);
-                    tried += 1;
-                }
-                answer => return answer,
-            }
-        }
+        until_answered(|| self.api(path, options, &[]), || std::thread::sleep(PAUSE))
     }
 
-    fn api(&self, path: &str, options: &[&str]) -> Result<Vec<u8>, String> {
+    fn api(&self, path: &str, options: &[&str], input: &[u8]) -> Result<Vec<u8>, String> {
         let whole = format!("repos/{}/{path}", self.repo);
-        gh(&[&["api", &whole], options].concat()).map_err(|problem| format!("{path}: {problem}"))
+        let args = [&["api", &whole], options].concat();
+        gh(&args, input).map_err(|problem| format!("{path}: {problem}"))
     }
 }
 
-/// Runs gh and returns what it printed.
-fn gh(args: &[&str]) -> Result<Vec<u8>, String> {
-    let output = bounded_output(Command::new("gh").args(args), ANSWER_MS)
+/// Asks until there is an answer, at most [`TRIES`] times and with a pause in between.
+fn until_answered(
+    mut ask: impl FnMut() -> Result<Vec<u8>, String>,
+    mut pause: impl FnMut(),
+) -> Result<Vec<u8>, String> {
+    for _ in 1..TRIES {
+        if let Ok(answer) = ask() {
+            return Ok(answer);
+        }
+        pause();
+    }
+    ask()
+}
+
+/// Runs gh with this on its standard input, and returns what it printed.
+fn gh(args: &[&str], input: &[u8]) -> Result<Vec<u8>, String> {
+    let output = bounded_answer(Command::new("gh").args(args), input, ANSWER_MS)
         .map_err(|error| format!("cannot run gh: {error}"))?;
     if output.status.success() {
         return Ok(output.stdout);
@@ -219,11 +224,8 @@ impl GitHub for Live {
             unsent.push((path.to_owned(), body.clone()));
             return Ok(());
         }
-        let file = crate::repo_root().join("target/issue.json");
-        std::fs::write(&file, body.to_string())
-            .map_err(|error| format!("cannot write {}: {error}", file.display()))?;
-        let file = file.to_string_lossy();
-        self.api(path, &["--method", "POST", "--silent", "--input", &file]).map(drop)
+        let options = ["--method", "POST", "--silent", "--input", "-"];
+        self.api(path, &options, body.to_string().as_bytes()).map(drop)
     }
 }
 
