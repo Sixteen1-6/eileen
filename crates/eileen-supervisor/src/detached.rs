@@ -42,7 +42,7 @@ pub fn spawn_detached(spec: &ChildSpec) -> Result<Detached, SupervisorError> {
         use windows::Win32::Foundation::ERROR_ACCESS_DENIED;
         use windows::Win32::System::Threading::{CREATE_BREAKAWAY_FROM_JOB, CREATE_NO_WINDOW};
 
-        let start = |flags: u32| {
+        let start = |flags: u32| -> io::Result<std::process::Child> {
             let mut command = base_command(spec);
             command
                 .stdin(Stdio::null())
