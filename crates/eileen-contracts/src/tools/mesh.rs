@@ -6,8 +6,9 @@
 //! A result is written for a model. The shim shows it no comment on a result's fields, so a value
 //! says by itself what it means ([`MeshState`]). A model has no clock, so an age is given in
 //! seconds, by this computer's clock less the other's. Each result names what to pass next, so
-//! nobody has to remember what a caller saw. Whatever an agent or its computer wrote is
-//! [`Untrusted`].
+//! nobody has to remember what a caller saw. The one exception is a permission that an agent waits
+//! for: a wait tells it once and then not for a while, since only the person can end it. Whatever
+//! an agent or its computer wrote is [`Untrusted`].
 //!
 //! The tools make the ids of [`crate::mesh`]'s requests, so the caller never sees one it could
 //! repeat. When the other computer did not answer a `mesh_start` or `mesh_tell` in time, the same
@@ -201,15 +202,16 @@ pub enum MeshState {
 
 /// What `mesh_wait` returns. With nothing in `ready`, `needs_permission` or `lost`, the time ran
 /// out.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct MeshWaitOutput {
     /// Those that need the caller: their turn is over, they ask something, or they are gone. Each
     /// recap covers what the agent did since it was last told something. Many at once share the
     /// room there is, so each is shorter.
     pub ready: Vec<MeshRecap>,
-    /// Those that have begun to wait for the person's permission. Only the person gives it, in
-    /// Eileen, so the caller tells them and waits on. Each is here once for what it wants, and from
-    /// then on among those that work.
+    /// Those that wait for the person's permission. Only the person gives it, in Eileen, so the
+    /// caller tells them and waits on. What an agent wants is told once, and again after a while if
+    /// it still waits; in between it is among those that work. Of several things one agent wants,
+    /// the oldest is told first.
     pub needs_permission: Vec<MeshNeed>,
     /// All others that can be reached: they work, or still wait for the person's permission.
     pub working: Vec<MeshAgent>,
@@ -224,7 +226,7 @@ pub struct MeshWaitOutput {
 pub struct MeshNeed {
     /// The agent.
     pub agent: MeshAgent,
-    /// What it wants to do. `None` when that could not be read in time.
+    /// What it wants to do. `None` when that could not be read, and it is told once it can be.
     pub wants: Option<MeshWant>,
 }
 
@@ -240,7 +242,8 @@ pub struct MeshWant {
     pub on: Option<Untrusted<String>>,
     /// Why that takes a permission.
     pub why: Option<Untrusted<String>>,
-    /// For how many more seconds it waits. Without an answer until then it goes on without.
+    /// For how many more seconds it waits, as far as the two computers' clocks agree. Without an
+    /// answer until then it goes on without.
     pub waits_another_s: u64,
 }
 

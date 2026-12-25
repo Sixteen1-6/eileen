@@ -15,14 +15,15 @@ use tokio::time::{Instant, sleep, sleep_until, timeout_at};
 
 use super::find::Machines;
 use super::fit::{halves, quoted, several, shares, written};
-use super::list::{Rooms, WHY_ROOM, shown};
-use super::needs::{Heard, WANT_ROOM, WANT_ROOM_AMONG_MANY, want};
+use super::list::{Rooms, WHY_ROOM, seconds_since, shown};
+use super::needs::{Heard, KNOWN_FOR, WANT_ROOM, WANT_ROOM_AMONG_MANY, want};
+use super::read::Wanted;
 use super::recap::Story;
 use super::together::{Asked, all, first};
 use super::trouble::{Trouble, in_short};
 use super::{Found, MeshTools, ask, spec};
 use crate::agents::NO_AGENT;
-use crate::backend::{MeshError, needs_or_wants, needs_somebody, wants_since};
+use crate::backend::{MeshError, needs_or_wants, needs_somebody, new_want};
 use crate::node::MachineId;
 
 /// How long finding the agents takes at most.
@@ -43,8 +44,24 @@ const NAME_ROOM: usize = 60;
 /// How many agents are shown with all that is usual. Of more, each is shown shorter.
 const FEW: usize = 4;
 
-/// The agents that end a wait, each as it was then, or none when it was lost.
-type Seen = BTreeMap<AgentId, Option<Agent>>;
+/// The agents that ended a wait.
+#[derive(Default)]
+struct Seen {
+    /// Each as it was then, or none when it was lost.
+    agents: BTreeMap<AgentId, Option<Agent>>,
+    /// Whether that was [`AT_ONCE`] ago.
+    stood: bool,
+}
+
+/// What a look at every agent gave.
+#[derive(Default)]
+struct Sorted {
+    out: MeshWaitOutput,
+    /// What agents want that its caller knows of then, each with the number of its entry.
+    told: Vec<(AgentId, u64)>,
+    /// The same of those that could not be read for now.
+    unread: Vec<(AgentId, u64)>,
+}
 
 impl MeshTools {
     /// Ends with the first agent that is ready or lost, or that newly waits for a permission, and
@@ -55,19 +72,28 @@ impl MeshTools {
         let ends = Instant::now() + Duration::from_secs(within.into());
         // As it is now: of two waits side by side, each tells its own caller.
         let heard = self.heard().clone();
+        // The same, with what ends no wait for a while because it could not be read.
+        let mut passed = heard.clone();
         loop {
             let by = Instant::now() + FIND;
             let machines = self.machines(by).await?;
             let found = self.find(&machines, &agents, by).await?;
-            let Some(seen) = self.wait_for(&found, &heard, ends).await else { continue };
-            let permissions = only_permissions(&seen);
+            let Some(mut seen) = self.wait_for(&found, &passed, ends).await else { continue };
+            let permissions = seen.only_want();
             if permissions {
-                sleep_until(ends.min(Instant::now() + AT_ONCE)).await;
+                let stood = Instant::now() + AT_ONCE;
+                sleep_until(ends.min(stood)).await;
+                seen.stood = stood <= ends;
             }
-            let told = self.sorted(&machines, &agents, &heard, found, &seen).await;
-            if tells(&told) || Instant::now() >= ends {
-                self.heard().add(&told);
-                return Ok(told);
+            let sorted = self.sorted(&machines, &agents, &heard, found, &seen).await;
+            if sorted.tells() || Instant::now() >= ends {
+                for (agent, want) in sorted.told {
+                    self.heard().add(agent, want, KNOWN_FOR);
+                }
+                return Ok(sorted.out);
+            }
+            for (agent, want) in sorted.unread {
+                passed.add(agent, want, AGAIN);
             }
             if !permissions {
                 // Whoever was ready was given more to do since.
@@ -81,40 +107,41 @@ impl MeshTools {
     }
 
     /// Waits for those that were found. Gives those that end the wait, or none once it is over at
-    /// `ends`, and nothing when it is time to look for the others again.
+    /// `ends`, and nothing when it is time to look again: for the others, or because what is `heard`
+    /// of an agent is news again.
     async fn wait_for(&self, found: &Found, heard: &Heard, ends: Instant) -> Option<Seen> {
         if !found.nowhere.is_empty() && found.unasked.is_empty() {
             // Every computer was asked, so these are lost.
-            return Some(Seen::new());
+            return Some(Seen::default());
         }
-        let now = Instant::now();
+        let away = (!found.nowhere.is_empty()).then(|| Instant::now() + AGAIN);
+        let again = found.on.iter().filter_map(|(agent, _)| heard.until(*agent)).chain(away);
         // The next look takes a while too, and is to be over before the wait is.
-        let looks_again = !found.nowhere.is_empty() && now + AGAIN + FIND < ends;
-        let until = if looks_again { now + AGAIN } else { ends };
+        let until = again.filter(|again| *again + FIND < ends).fold(ends, Ord::min);
         let mut waits: Vec<Asked<'_, _>> = Vec::new();
         for (agent, on) in &found.on {
             waits.push(Box::pin(self.wait_for_one(on, *agent, heard.of(*agent), until)));
         }
         match timeout_at(until, first(waits)).await {
-            Ok(seen) => Some(seen.into_iter().collect()),
-            Err(_) => (!looks_again).then(Seen::new),
+            Ok(seen) => Some(Seen { agents: seen.into_iter().collect(), stood: false }),
+            Err(_) => (until == ends).then(Seen::default),
         }
     }
 
-    /// Waits until an agent is ready, or wants a permission it did not by its entry `heard`, or is
-    /// lost, since its caller waits for nothing then. Whatever else goes wrong may pass, so it looks
-    /// again until it is given up at `until`.
+    /// Waits until an agent is ready, or wants something newer than what is `known` by its number,
+    /// or is lost, since its caller waits for nothing then. Whatever else goes wrong may pass, so it
+    /// looks again until it is given up at `until`.
     async fn wait_for_one(
         &self,
         on: &MachineId,
         agent: AgentId,
-        heard: u64,
+        known: u64,
         until: Instant,
     ) -> (AgentId, Option<Agent>) {
-        let tells = |one: &Agent| needs_somebody(one) || wants_since(one, heard);
+        let tells = |one: &Agent| needs_somebody(one) || new_want(one, known).is_some();
         loop {
             let within = until.saturating_duration_since(Instant::now());
-            match needs_or_wants(&*self.backend, on, agent, heard, within).await {
+            match needs_or_wants(&*self.backend, on, agent, known, within).await {
                 Ok(one) if tells(&one) => return (agent, Some(one)),
                 Err(error) if is_lost(&error) => return (agent, None),
                 Ok(_) | Err(_) => sleep(AGAIN).await,
@@ -130,19 +157,17 @@ impl MeshTools {
         heard: &Heard,
         found: Found,
         seen: &Seen,
-    ) -> MeshWaitOutput {
-        let many = agents.len() > FEW;
-        let rooms = if many { Rooms::MANY } else { Rooms::FEW };
+    ) -> Sorted {
+        let (rooms, room) = if agents.len() > FEW {
+            (Rooms::MANY, WANT_ROOM_AMONG_MANY)
+        } else {
+            (Rooms::FEW, WANT_ROOM)
+        };
         let on: BTreeMap<_, _> = found.on.iter().map(|(agent, on)| (*agent, on)).collect();
         let lists = self.lists_of(on.values().copied().collect(), Instant::now() + LOOK).await;
         let now = self.clock.wall();
-        let mut out = MeshWaitOutput {
-            ready: Vec::new(),
-            needs_permission: Vec::new(),
-            working: Vec::new(),
-            away: Vec::new(),
-            lost: Vec::new(),
-        };
+        let mut sorted = Sorted::default();
+        let out = &mut sorted.out;
         let (mut ready, mut needs) = (Vec::new(), Vec::new());
         for &agent in agents {
             let Some(&machine) = on.get(&agent) else {
@@ -153,48 +178,53 @@ impl MeshTools {
                 }
                 continue;
             };
-            match lists.get(machine) {
-                Some(Ok(list)) => match list.agents.iter().find(|one| one.id == agent) {
-                    Some(one) if needs_somebody(one) => ready.push((machine, one)),
-                    Some(one) if wants_since(one, heard.of(agent)) => needs.push((machine, one)),
-                    Some(one) => out.working.push(shown(machines, machine, one, now, rooms)),
-                    None => out.lost.push(agent),
+            match seen.latest(agent, lists.get(machine)) {
+                Err(error) => out.away.push(away(machines, machine, agent, error)),
+                Ok(None) => out.lost.push(agent),
+                Ok(Some(one)) if needs_somebody(one) => ready.push((machine, one)),
+                Ok(Some(one)) => match new_want(one, heard.of(agent)) {
+                    Some(want) => needs.push((machine, one, want)),
+                    None => out.working.push(shown(machines, machine, one, now, rooms)),
                 },
-                // What ended the wait still holds, as far as is known.
-                Some(Err(error)) if !is_lost(error) => match seen.get(&agent) {
-                    Some(Some(one)) if needs_somebody(one) => ready.push((machine, one)),
-                    Some(Some(one)) => needs.push((machine, one)),
-                    Some(None) => out.lost.push(agent),
-                    None => out.away.push(away(machines, machine, agent, error)),
-                },
-                Some(Err(_)) | None => out.lost.push(agent),
             }
         }
         let by = Instant::now() + RECAPS;
         // A computer reads out a few things at a time, and what the person is asked for comes first.
         let (wants, stories) = tokio::join!(self.wants(&needs, by), self.stories(&ready, by));
-        let most = if many { WANT_ROOM_AMONG_MANY } else { WANT_ROOM };
-        for ((machine, one), wanted) in needs.into_iter().zip(wants) {
-            let agent = shown(machines, machine, one, now, rooms);
-            match wanted {
-                Ok(Some(entry)) => {
-                    let wants = want(&entry, now, most);
-                    out.needs_permission.push(MeshNeed { agent, wants });
+        for ((machine, one, number), wanted) in needs.into_iter().zip(wants) {
+            let shown = |one| shown(machines, machine, one, now, rooms);
+            let (wants, known) = match wanted {
+                Ok(Wanted::Open(entry)) if seen.stands(one.id, &entry, now) => {
+                    (want(&entry, now, room), &mut sorted.told)
                 }
-                // It was answered since.
-                Ok(None) => out.working.push(agent),
-                Err(_) => out.needs_permission.push(MeshNeed { agent, wants: None }),
-            }
+                // A rule may answer it yet. If none does, the next look tells it.
+                Ok(Wanted::Open(_)) => {
+                    out.working.push(shown(one));
+                    continue;
+                }
+                Ok(Wanted::Over(one)) => {
+                    out.working.push(shown(&one));
+                    continue;
+                }
+                Err(error) if is_lost(&error) => {
+                    out.lost.push(one.id);
+                    continue;
+                }
+                Err(error) if error.may_pass() => (None, &mut sorted.unread),
+                // Nobody can ever read it, so this is all there is to tell.
+                Err(_) => (None, &mut sorted.told),
+            };
+            known.push((one.id, number));
+            out.needs_permission.push(MeshNeed { agent: shown(one), wants });
         }
-        let shows = |(machine, one): (&MachineId, &Agent), story: Result<Story, MeshError>| {
-            // It is ready all the same, so its caller hears of it.
-            let story = story.unwrap_or_else(|_| Story::unread(one.clone()));
+        let told = ready.into_iter().zip(stories).map(|((machine, _), story)| {
             (shown(machines, machine, &story.agent, now, rooms), story)
-        };
-        let told = ready.into_iter().zip(stories).map(|(agent, story)| shows(agent, story));
-        let left = halves(spec::WAIT).saturating_sub(written(&out));
+        });
+        let left = halves(spec::WAIT).saturating_sub(written(out));
         out.ready = recaps(told.collect(), now, left);
-        out
+        let wants = |recap: &MeshRecap| Some((recap.agent.agent, recap.wants.as_ref()?.entry));
+        sorted.told.extend(out.ready.iter().filter_map(wants));
+        sorted
     }
 
     /// The agents of each of `machines`.
@@ -211,44 +241,70 @@ impl MeshTools {
         all(asked).await.into_iter().collect()
     }
 
-    /// What each of `agents` did since it was last told something.
-    async fn stories(
-        &self,
-        agents: &[(&MachineId, &Agent)],
-        by: Instant,
-    ) -> Vec<Result<Story, MeshError>> {
+    /// What each of `agents` did since it was last told something. One that cannot be read is ready
+    /// all the same, so its caller hears of it.
+    async fn stories(&self, agents: &[(&MachineId, &Agent)], by: Instant) -> Vec<Story> {
         let mut asked: Vec<Asked<'_, _>> = Vec::new();
         for (machine, agent) in agents {
             asked.push(Box::pin(self.reader(machine, agent.id).latest(agent.last, by)));
         }
-        all(asked).await
+        let stories = all(asked).await.into_iter().zip(agents);
+        stories.map(|(it, (_, one))| it.unwrap_or_else(|_| Story::unread((*one).clone()))).collect()
     }
 
-    /// The entry in which each of `agents` says what it wants, while it still waits for that.
+    /// What each of `agents` wants, by the number that stands beside it.
     async fn wants(
         &self,
-        agents: &[(&MachineId, &Agent)],
+        agents: &[(&MachineId, &Agent, u64)],
         by: Instant,
-    ) -> Vec<Result<Option<AgentEntry>, MeshError>> {
+    ) -> Vec<Result<Wanted, MeshError>> {
         let mut asked: Vec<Asked<'_, _>> = Vec::new();
-        for (machine, agent) in agents {
-            let wanted = self.reader(machine, agent.id).wanted(agent.wants);
+        for (machine, agent, number) in agents {
+            let wanted = self.reader(machine, agent.id).wanted(*number);
             asked.push(Box::pin(ask(by, Box::pin(wanted))));
         }
         all(asked).await
     }
 }
 
-/// Whether agents ended a wait that do nothing but wait for a permission.
-fn only_permissions(seen: &Seen) -> bool {
-    let wants = |one: &Option<Agent>| one.as_ref().is_some_and(|one| !needs_somebody(one));
-    !seen.is_empty() && seen.values().all(wants)
+impl Seen {
+    /// Whether they do nothing but wait for a permission.
+    fn only_want(&self) -> bool {
+        let wants = |one: &Option<Agent>| one.as_ref().is_some_and(|one| !needs_somebody(one));
+        !self.agents.is_empty() && self.agents.values().all(wants)
+    }
+
+    /// The agent as its computer lists it now, or none when it is lost. If its computer did not
+    /// answer, what ended the wait still holds, as far as is known.
+    fn latest<'a>(
+        &'a self,
+        agent: AgentId,
+        list: Option<&'a Result<AgentList, MeshError>>,
+    ) -> Result<Option<&'a Agent>, &'a MeshError> {
+        match (list, self.agents.get(&agent)) {
+            (Some(Ok(list)), _) => Ok(list.agents.iter().find(|one| one.id == agent)),
+            (Some(Err(error)), None) if !is_lost(error) => Err(error),
+            (Some(Err(error)), Some(one)) if !is_lost(error) => Ok(one.as_ref()),
+            (Some(Err(_)) | None, _) => Ok(None),
+        }
+    }
+
+    /// Whether an agent has wanted for [`AT_ONCE`] what this entry says.
+    fn stands(&self, agent: AgentId, entry: &AgentEntry, now: WallTime) -> bool {
+        match self.agents.get(&agent) {
+            // Another one is newer than that.
+            Some(Some(one)) if self.stood => one.wants == Some(entry.seq),
+            // As far as the two computers' clocks agree.
+            Some(_) | None => seconds_since(entry.at, now) >= AT_ONCE.as_secs(),
+        }
+    }
 }
 
-/// Whether an answer says anything that its caller has to hear at once.
-const fn tells(told: &MeshWaitOutput) -> bool {
-    let MeshWaitOutput { ready, needs_permission, working: _, away: _, lost } = told;
-    !(ready.is_empty() && needs_permission.is_empty() && lost.is_empty())
+impl Sorted {
+    /// Whether its caller has to hear any of it at once.
+    const fn tells(&self) -> bool {
+        !(self.out.ready.is_empty() && self.out.lost.is_empty() && self.told.is_empty())
+    }
 }
 
 /// A recap of each, together within `most`: whole where they fit, and else those that have most to

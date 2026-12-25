@@ -4,8 +4,10 @@
 use std::future::pending;
 use std::slice::from_ref;
 
+use eileen_contracts::ids::MonoTime;
 use eileen_contracts::mesh::{PermitAnswer, PermitBy};
 use eileen_mesh::serve::Permits;
+use eileen_stdx::clock::Clock;
 
 use super::super::jobs::{Dials, node, two};
 use super::super::sim::Draw;
@@ -58,13 +60,27 @@ impl Home {
     }
 }
 
+/// A clock that runs with the time of the test.
+struct Runs(Instant);
+
+impl Clock for Runs {
+    fn mono(&self) -> MonoTime {
+        MonoTime(u64::try_from(self.0.elapsed().as_nanos()).unwrap())
+    }
+
+    fn wall(&self) -> WallTime {
+        WallTime(i64::try_from(self.0.elapsed().as_micros()).unwrap())
+    }
+}
+
 /// Does `work` at home while both computers are connected.
 async fn at_home<T>(work: impl AsyncFnOnce(&Home) -> T) -> T {
     let mut draw = Draw(1);
     let (one, other, network, listener) = two(&mut draw);
     network.lock().unwrap().mend();
     let dials = || Box::new(Dials(Arc::clone(&network)));
-    let clock = || Arc::new(ManualClock::new(WallTime(0)));
+    let clock = Arc::new(Runs(Instant::now()));
+    let clock = || Arc::<Runs>::clone(&clock);
     let host = || Host::new(Box::new(Player), clock());
     let (home, serves) = node(one, host(), dials(), Draw(draw.next()));
     let (_, works) = node(other, host(), dials(), Draw(draw.next()));

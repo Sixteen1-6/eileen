@@ -22,7 +22,7 @@ use eileen_contracts::mesh::{
     WantCovers, WantNeed, WantReason, WantText,
 };
 use eileen_contracts::tools::mesh::{
-    MeshAgent, MeshListOutput, MeshNeed, MeshReadOutput, MeshRecap, MeshState, MeshWaitOutput,
+    MeshAgent, MeshListOutput, MeshReadOutput, MeshRecap, MeshState, MeshWaitOutput, MeshWant,
 };
 use eileen_contracts::tools::{ObservesRule, TierRule, ToolSpec};
 use eileen_stdx::clock::ManualClock;

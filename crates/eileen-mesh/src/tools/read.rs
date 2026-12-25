@@ -23,6 +23,14 @@ const USUAL: u64 = 64;
 /// The most pages read in a row.
 const MOST_PAGES: usize = 12;
 
+/// What became of something an agent wanted.
+pub(super) enum Wanted {
+    /// It waits for it still, and says so in this entry.
+    Open(AgentEntry),
+    /// It does not any more. This is the agent as it is now.
+    Over(Agent),
+}
+
 /// One agent on one computer.
 #[derive(Clone, Copy)]
 pub(super) struct Reader<'a> {
@@ -186,13 +194,14 @@ impl Reader<'_> {
         Ok(page.entries.into_iter().find(|entry| entry.seq == number))
     }
 
-    /// The entry with this number, in which the agent wants something, or none when it does not wait
-    /// for that any more.
-    pub(super) async fn wanted(self, number: Option<u64>) -> Result<Option<AgentEntry>, MeshError> {
-        let Some(number) = number else { return Ok(None) };
+    /// The entry with this number, in which the agent says what it wants.
+    pub(super) async fn wanted(self, number: u64) -> Result<Wanted, MeshError> {
         let page = self.page(number.saturating_sub(1), 1).await?;
-        let waits = page.agent.wants == Some(number);
-        Ok(page.entries.into_iter().find(|entry| waits && entry.seq == number))
+        if page.agent.wants != Some(number) {
+            return Ok(Wanted::Over(page.agent));
+        }
+        let entry = page.entries.into_iter().find(|entry| entry.seq == number);
+        entry.map(Wanted::Open).ok_or(MeshError::Unreadable)
     }
 
     /// `page`, which begins after `from`, and all that comes after it. Of more than `window`

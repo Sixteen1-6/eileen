@@ -1,12 +1,14 @@
 //! What agents wait for the person's permission for, as the tools tell it. The person gives it in
 //! Eileen, on the computer in front of them. A caller can only tell them that an agent waits, so it
-//! hears of that at once, and once.
+//! hears of that at once, and then only now and then.
 
-use std::collections::BTreeMap;
+use std::collections::VecDeque;
+use std::time::Duration;
 
 use eileen_contracts::ids::{AgentId, Untrusted, WallTime};
 use eileen_contracts::mesh::{AgentEntry, AgentEvent};
-use eileen_contracts::tools::mesh::{MeshAgent, MeshWaitOutput, MeshWant};
+use eileen_contracts::tools::mesh::MeshWant;
+use tokio::time::Instant;
 
 use super::fit::{name, written};
 use super::list::seconds_since;
@@ -16,6 +18,9 @@ use super::recap::TOOL_ROOM;
 pub(super) const WANT_ROOM: usize = 1_200;
 /// The same among the most agents a wait takes, which all have to fit.
 pub(super) const WANT_ROOM_AMONG_MANY: usize = 240;
+/// How long a caller that was told what an agent wants counts as knowing it. The person may have
+/// passed it over, and of an answer nobody can say here whether anybody read it.
+pub(super) const KNOWN_FOR: Duration = Duration::from_mins(10);
 /// Of how many agents it is remembered what their callers know.
 const REMEMBERED: usize = 1024;
 
@@ -43,29 +48,47 @@ pub(super) fn want(entry: &AgentEntry, now: WallTime, most: usize) -> Option<Mes
     Some(shown)
 }
 
-/// The newest entry of each agent when a caller was last told that it waits for a permission. What
-/// it wanted by then ends no wait any more: its caller could do nothing but wait again, and would
-/// hear the same at once.
+/// What callers know of the permissions that agents wait for. The person has to give them, so a
+/// caller that hears of one can only tell them and wait again. If it ended the next wait too, that
+/// one would end at once, and so on until the person has answered.
 #[derive(Debug, Clone, Default)]
-pub(super) struct Heard(BTreeMap<AgentId, u64>);
+pub(super) struct Heard(VecDeque<Known>);
+
+/// What one agent wants, as its caller knows it.
+#[derive(Debug, Clone, Copy)]
+struct Known {
+    agent: AgentId,
+    /// The number of the entry that says it.
+    want: u64,
+    /// Then it is news again.
+    until: Instant,
+}
 
 impl Heard {
-    /// The last entry of an agent that its caller knows of.
+    /// The number of the newest want of an agent that is known, or 0.
     pub(super) fn of(&self, agent: AgentId) -> u64 {
-        self.0.get(&agent).copied().unwrap_or(0)
+        self.known(agent).map_or(0, |known| known.want)
     }
 
-    /// Remembers what a caller is told now.
-    pub(super) fn add(&mut self, told: &MeshWaitOutput) {
-        let recaps = told.ready.iter().filter(|recap| recap.wants.is_some());
-        let needs = told.needs_permission.iter().map(|need| &need.agent);
-        for MeshAgent { agent, last, .. } in recaps.map(|recap| &recap.agent).chain(needs) {
-            let heard = self.0.entry(*agent).or_default();
-            *heard = (*last).max(*heard);
-            if self.0.len() > REMEMBERED {
-                // The agent that was started first.
-                self.0.pop_first();
-            }
+    /// When that is news again.
+    pub(super) fn until(&self, agent: AgentId) -> Option<Instant> {
+        self.known(agent).map(|known| known.until)
+    }
+
+    fn known(&self, agent: AgentId) -> Option<&Known> {
+        let now = Instant::now();
+        self.0.iter().find(|known| known.agent == agent && known.until > now)
+    }
+
+    /// Takes an agent's want with this number for known, for so long.
+    pub(super) fn add(&mut self, agent: AgentId, want: u64, lasts: Duration) {
+        // Of two waits side by side, the one that ends last may have looked first.
+        let want = want.max(self.of(agent));
+        self.0.retain(|known| known.agent != agent);
+        self.0.push_back(Known { agent, want, until: Instant::now() + lasts });
+        if self.0.len() > REMEMBERED {
+            // The one that was told longest ago.
+            self.0.pop_front();
         }
     }
 }
