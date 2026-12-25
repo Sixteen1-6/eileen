@@ -18,6 +18,11 @@
 //! a brain session starts with, exits 0, so the CLI finds the user's sign-in with nothing but
 //! the list (`USERPROFILE` on Windows, `HOME` on Linux). It runs no model turn, and reads only
 //! the exit code, as `eileen doctor claude` does.
+//!
+//! `bypass` has the sessions that start under the user's bypass mode, which do run model turns.
+
+#[cfg(unix)]
+mod bypass;
 
 use std::path::PathBuf;
 use std::sync::Arc;

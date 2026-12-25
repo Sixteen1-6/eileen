@@ -185,7 +185,8 @@
 //!   (`cli::doctor::tests::the_supervised_runner_reads_a_real_child_to_its_exit`: exit code,
 //!   the 4 KB cap on standard output, standard error drained), the three fuzz targets with their
 //!   corpora replayed in `it::fuzz_corpus`, and `real_claude::` tests on the owner's PC
-//!   (`it::real_claude`: the worker's start against the signed-in CLI). The
+//!   (`it::real_claude`: the worker's start against the signed-in CLI, and a session under the
+//!   user's bypass mode, whose list of tools is to be checked with each new CLI). The
 //!   kill when a probe's deadline passes is dropping the supervised child, which
 //!   `eileen-supervisor`'s own tests cover (dropping a child kills its job), since testing it
 //!   here would need a real-time wait.
