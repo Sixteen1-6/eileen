@@ -9,7 +9,7 @@
 
 use super::super::pager::{PAGER, Pager};
 use super::{
-    Block, Button, CONTROL, Ctx, GAP, LEAST_IMAGE, Label, Panel, Tone, Words, height_of, pick,
+    Block, Button, CONTROL, Ctx, GAP, LEAST_IMAGE, Label, Panel, Words, height_of, no_room, pick,
 };
 use crate::pages::{Line, Paged};
 
@@ -30,8 +30,7 @@ impl Panel {
             return self;
         }
         let Some(page) = room.checked_sub(CONTROL + PAGER).filter(|page| *page >= PAGE) else {
-            let line = Block::line("There is no room to show this here.", Tone::Warn, ctx);
-            return Self::new(self.title, vec![line]);
+            return Self::new(self.title, vec![no_room(ctx)]);
         };
         let most = page - GAP;
         let blocks: Vec<_> =
