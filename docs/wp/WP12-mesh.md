@@ -379,19 +379,31 @@ IO. What building it settled:
   finger takes it each time. Words go to the agent only with a no, since the claude CLI has no place for them
   beside a yes. So a `yes` with more behind it is none, and the request is shown again.
 - **One request stands at a time**, in the order in which this computer first saw them, and a line says how
-  many more wait. What was typed before a request could be read for a second is no answer to it. So a `yes`
-  that was meant for the one before opens no check for the next one. Each line brings the time at which it was
-  typed, since a terminal stands still while somebody selects text in it, and then shows all at once. A line
-  that was only begun when the request came is thrown away once that is on the screen, or it would become a
-  part of the answer.
+  many more wait. What was typed before a request could be read for a second is no answer to it. Each line
+  brings the time at which the first of it came, since a terminal stands still while somebody selects text in
+  it, and then shows all at once. A line that was only begun when the request came is thrown away once that is
+  on the screen, or it would become a part of the answer. Ctrl+D hands over the first part of a line, so what
+  was begun so is no answer either.
+- **No yes is for the next request.** When one leaves by itself, the person may be about to answer it, and the
+  next one can look just like it. A second to read is not enough then: a `yes` that came 1.1 seconds later
+  opened the check for a request that nobody had read. So the first `yes`, `always` or `no` after that answers
+  nothing, however late it comes. A line says why, and what waits is shown again. The bell rings for every
+  request that is shown.
 - **Nothing an agent wrote passes for a line of Eileen's.** Those begin at the left edge. What comes from the
   other computer is set in, in rows that Eileen breaks, with what each part is before a bar and its text
   behind it. What draws nothing or moves the cursor is told by its name or its number, and so are blanks that
   nobody would see. Nothing is dropped and nothing is cut, and a property test reads each text back from its
   rows. These are as wide as the window when they are written. In one of fewer than 40 columns no request
-  stands, and a line asks for more room.
-- **The system's window has one sentence.** It holds the whole command and its folder's whole name, if a
-  person can read both as they are and they fit. Otherwise it says that the request stands in Eileen's window.
+  stands, and a line asks for more room. Where the beginning of a request has left the window by the time that
+  its end is there, the end says in how many rows all of it stands. Where letters in it are written from right
+  to left, a line says that this window may show parts of a row in another order.
+- **The system's window has one sentence.** It holds the whole command and its folder's whole path, if a person
+  can read both as they are and they fit. Otherwise it names the agent and its computer, and says that the
+  request stands in Eileen's window. So it does with letters that are written from right to left: `cat A > B`
+  with two such names reads as `cat B > A` there.
+- **No two agents look alike.** Two on one computer can have one name. Whoever comes after the first is shown
+  with five characters of its id, as in `Claude on studio (fix-login #7QK2M)`, and so is the first one from its
+  next request on.
 - **Every request ends.** It is answered, its computer closes it, or its time is over. That time runs here
   too, since what a computer wants that is away stays open. An answer that does not get there is told, and the
   request is shown again after the others that wait. These wait for an answer that is on its way for three
@@ -399,19 +411,33 @@ IO. What building it settled:
 - **What nobody knows is not told as known.** An answer may have counted there although nothing came back. The
   person reads that at once and again when the request ends, and a yes of that kind is not counted as a no.
 - **What nobody here can allow is a no at once**, with the reason for the agent: what this release cannot
-  show, what Eileen blocks, and everything once nobody can type here any more. The person reads a line about
-  the first two, for each agent three times at most.
+  show, what Eileen blocks, whatever comes while the system cannot ask the person, and everything once nobody
+  can type here any more. The system is asked when a request comes, and one look does for all that came until
+  it says so. Only its plain "you cannot be asked", as before a locked screen, is a no. Any other error may be
+  over by the time that the person types `yes`, and so may a lock that comes while a request stands. That one
+  goes on standing, and its `yes` says what is in the way.
 - **After three noes in a row an agent's questions stop**, until the person types `ask again`. A request that
   ran out is a no too, and a yes sets the count back.
+- **No computer fills the terminal or takes the place of another one**, however much its agents want, and
+  however many agents it invents. Each computer has a share of its own: 32 requests that wait at once, eight
+  lines about what the person is not asked about, three of them for one agent, and eight requests that stood
+  and left with nobody typing. What is over the first two is told no or not told, and what is over the third
+  waits. One line says so for each. Any line that somebody types gives all of them a new share. As many agents
+  of one computer are known here as it can have, so none makes this one forget that another's was stopped. And
+  after eight lines in ten minutes about one that comes and goes, the person reads how it is once these are
+  over.
 - **Where nobody can be asked, the others hear that at the greeting**, and an agent is told no at once: when
   nobody is at the terminal, when `eileen mesh serve` was started in the background, where the system would
   stop it for reading the terminal, and on Windows and Linux, whose checks Eileen does not have yet. A locked
   screen or a sensor that was tried too often is no such reason, since that may be over by the time that an
-  agent asks. The person reads it at the start.
+  agent asks. The person reads it at the start, with what comes of an agent that asks before it is.
 - **One check is open on the whole computer.** `person-check.lock` is held from before its window opens until
   that has gone. While another program of Eileen's holds it, the request stands and a line says so.
 - **The terminal has a thread of its own**, so one that stands still holds up neither the node nor an answer
-  that is on its way. The end takes an open check back first, and waits for its window.
+  that is on its way. The end takes an open check back first, and waits for its window. A fault of that thread
+  ends `serve` with the reason, since nobody would be asked any more, and no agent would hear so.
+- **A sleep of this computer counts.** The time of a request runs on meanwhile, as it does at the other
+  computer. Before anything typed after the sleep counts, what ran out in it is over.
 
 `mesh::asks::tests::drawn` lets agents, their computer, the person and the system's window do anything in any
 order, and goes by what was shown, typed and sent.
