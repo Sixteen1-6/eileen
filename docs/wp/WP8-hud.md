@@ -86,13 +86,13 @@ is still open. The platform-neutral parts that need no window are built ahead of
   snapshots and checked to stay on its window and the work area at each corner, in both themes,
   at scales from 75 to 300 percent and DPI from 100 to 250 percent, on work areas down to 200
   pixels wide, where the whole column scales down to fit.
-- Approvals and jobs: the strip holds every control, so it grows from the mic row with up to
-  three approvals (tier stripe, summary, Deny, Allow when the user has seen all of the summary
+- Approvals and jobs: the strip holds every control, so it grows from the mic row with up to three
+  approvals (tier stripe, summary, Deny, Allow when the user has seen all of the summary
   (Decisions), the voice hint and the countdown to the default decline from the HUD's own clock,
-  which `layout` now takes) and a count of the rest,
-  then "Start anyway" for each queued job. The overlay stacks the jobs (ordinal, name, route,
-  status or paused, last line, progress, focus) after the indicators. Snapshots and the sweep
-  cover them; no two hit areas overlap.
+  which `layout` now takes) and a line that names what has no room, then "Start anyway" for each
+  queued job. The overlay stacks the jobs (ordinal, name, route, status or paused, last line,
+  progress, focus) after the indicators. Snapshots and the sweep cover them; no two hit areas
+  overlap.
 - Speech, the lease and the thumbnail: the strip adds the conversation ring around the mic,
   the lease countdown, or "You took over, I stopped" with Continue (`ContinueDesktopJobs`), what
   was heard (greyed when not addressed, with "Not for me? Click if it was" and a `RunHeardLine`
@@ -491,11 +491,11 @@ is still open. The platform-neutral parts that need no window are built ahead of
     Handy can only reset a setting, such as the microphone, to its default, and neither of Codex's
     files has a way to take a change back; here "undo that" brings back the value before, and so
     does a click. A size could take that click away: at 200 percent three open approvals can leave
-    the panel no room, and the sizes would be gone. So the strip keeps room for a page with them as
-    it does for Close, and when there is none at the size that is set, the HUD is drawn at the next
-    smaller one on offer that has it, or else a larger one, and says so ("Size: 200 percent, once
-    there is room"). On seven common screens the sizes then show at every size, whatever waits
-    beside them, and on a lower one either every size on offer shows them or none can
+    the panel no room, and the sizes would be gone. So a page of the panel comes before the other
+    questions (below), and when there is no room for one at the size that is set, the HUD is drawn
+    at the next smaller one on offer that has it, or else a larger one, and says so ("Size: 200
+    percent, once there is room"). On seven common screens the sizes then show at every size,
+    whatever waits beside them, and on a lower one either every size on offer shows them or none can
     (`every_size_on_offer_shows_the_sizes_or_none_can`).
 - A question's options, a contact sheet's images and the voices are numbered, so nobody has to
   count to say "the second one". What the user picks is a place in a list with an id.
@@ -609,36 +609,51 @@ is still open. The platform-neutral parts that need no window are built ahead of
     cannot be agreed to: those flags are written in the tag characters that can hide a message.
   - **Later.** Gemini CLI also warns of a link whose host has letters from outside ASCII, which can
     look like another host; the core could say so in a summary.
-- Long questions share the strip's room so that nothing which waits for the user is left out without
-  a word. One of up to 24 lines shows whole where that leaves room for the start of each one after
-  it, and the first of them even where it does not: the others are then counted ("2 more approvals
-  waiting"). The first with no room to show whole shows in pages, of eight lines or more beside
-  those starts, or of fewer in their place. Any other shows only its start, with Deny, and says that
-  it waits for its turn. Continue and an open panel's Close keep their places
-  (`long_questions_leave_nothing_out_without_a_word`, on six common screens), unless not even four
-  lines of a question fit beside them. So wherever a question's start fits, it can be read to its
-  end and allowed
-  (`a_question_shows_whole_wherever_it_fits_and_can_be_allowed_wherever_its_start_does`).
+- The strip gives its room to what waits for the user in one order, so that nothing of it is left
+  out without a word and a question that takes a while to read holds nothing else up. First comes
+  one question that can be read to its end and allowed, if only from page to page, then a line that
+  names what has no room ("2 more approvals waiting", "No room for 1 approval and a panel"), then
+  four lines of the question. Next comes what else can be answered beside it: Continue, the open
+  panel with its title and Close, a page of it with all of a question's answers, and every other
+  question of up to four lines. What is left makes reading easier: pages of eight lines, the first
+  question whole, the starts of the long ones after it, which wait for their turn, those whole, and
+  pages of up to 24 lines (`the_room_goes_to_what_waits_in_one_order`). So wherever a question's
+  start fits, it can be read to its end and allowed
+  (`a_question_shows_whole_wherever_it_fits_and_can_be_allowed_wherever_its_start_does`), and at
+  every size of the HUD on six common screens, all that waits shows or is named
+  (`what_waits_shows_or_is_named_at_every_size_of_the_hud`).
   - **Read.** Codex's
     [approval_overlay.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/bottom_pane/approval_overlay.rs)
     and Gemini CLI's
     [ToolConfirmationQueue.tsx](https://github.com/google-gemini/gemini-cli/blob/65067659da4db7a7f354379b7aa118b3cf2b749a/packages/cli/src/ui/components/ToolConfirmationQueue.tsx)
-    (both Apache-2.0). Ideas only; no code was copied.
-  - **The same.** Gemini CLI gives one question all the room there is and says how many wait
-    ("1 of 3"), so a long one can be read to its end.
-  - **Better here.** Both show one question at a time, Codex the newest of its queue first and
-    without a word about the rest. Here jobs ask side by side, and a question waits up to 30
-    minutes, so one that takes a while to read does not hold the others back: they can be allowed or
-    denied beside it while there is room
-    (`one_question_at_a_time_shows_in_pages_and_a_short_one_beside_it_can_be_denied_and_allowed`).
-    Sharing the room evenly would be worse than either: three questions of 24 lines on a laptop's
-    screen would all be cut, and nobody could allow any of them
+    (both Apache-2.0), and how VS Code stacks its notifications,
+    [notificationsToasts.ts](https://github.com/microsoft/vscode/blob/1.106.0/src/vs/workbench/browser/parts/notifications/notificationsToasts.ts)
+    (MIT). Ideas only; no code was copied.
+  - **The same.** Gemini CLI gives one question the room, four lines of it at least, and says how
+    many wait ("1 of 3"), so a long one can be read to its end. VS Code shows three notifications at
+    most, and lets the first alone take the whole height.
+  - **Better here.** Codex and Gemini CLI show one question at a time, Codex the newest of its queue
+    first and without a word about the rest. Here jobs ask side by side, and a question waits up to
+    30 minutes, so the others can be allowed or denied beside a long one while there is room
+    (`one_question_at_a_time_shows_in_pages_and_a_short_one_beside_it_can_be_denied_and_allowed`,
+    `a_question_in_pages_leaves_the_next_the_room_to_show_whole`). VS Code takes a notification that
+    has no room off the stack, and the ones that stay say nothing of it. Sharing the room evenly
+    would be worse than any of these: three questions of 24 lines on a laptop's screen would all be
+    cut, and nobody could allow any of them
     (`one_question_shows_whole_before_the_next_takes_more_than_its_start`). Only one is in pages at
     a time, because two would each have half the room and twice the pages.
-- The first run's row comes right after the mic, before approvals: it is the first thing the
-  user answers. It keeps its height when the box is ticked or emptied: in the bottom corners a row
-  that shrank with the tick would move "Show me something cool" down to where the box was, and a
-  second click on the box would start the recording (`ticking_or_emptying_the_box_moves_nothing`).
+  - The panel comes before the other questions, because these can take the first one's place once
+    that is answered, and because a reply on it can be what the user asked about the question
+    (`a_reply_shows_beside_any_question`, `a_question_takes_no_answer_off_the_open_panel`). A short
+    question comes before longer pages, because it takes a moment to answer, and then the rest has
+    its room.
+- The first run's row comes right after the mic, before approvals: it is the first thing the user
+  answers. Only where it would leave something that waits neither room nor a line that names it does
+  it give way until that is answered
+  (`the_first_run_s_choices_hide_nothing_that_waits_without_a_word`). It keeps its height when the
+  box is ticked or emptied: in the bottom corners a row that shrank with the tick would move "Show
+  me something cool" down to where the box was, and a second click on the box would start the
+  recording (`ticking_or_emptying_the_box_moves_nothing`).
 - The first run's consent box: the core holds the one tick, and a click on the box is an input of
   its own, `HudInput::ConsentOwnVoice`.
   - **Read.** Codex's

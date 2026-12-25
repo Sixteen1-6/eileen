@@ -323,7 +323,8 @@ fn a_panel_debug_leaves_its_text_out() {
     let machine = HudPanel::Machine(super::machine::owners_shape());
     let state = state(Corner::TopLeft);
     for open in [facts(), machine, session_question(), super::bypass::list()] {
-        let built = panel::build(&open, &state, 10_000, ctx(&FixedWidth));
+        let ctx = ctx(&FixedWidth);
+        let built = panel::build(&open, &state, ctx).fit(10_000, ctx);
         let debug = format!("{built:?}");
         for personal in ["Ana", "Sam", "eileen", "config format", "fix the build"] {
             assert!(!debug.contains(personal), "{debug}");

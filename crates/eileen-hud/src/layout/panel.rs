@@ -333,10 +333,46 @@ impl Panel {
     }
 }
 
-/// The least height that the strip keeps for `panel` while it is open, in device-independent
-/// pixels.
-pub(super) fn least(panel: &HudPanel) -> u32 {
-    if *panel == HudPanel::CommonSettings { pages::LEAST } else { LEAST }
+/// The heights that the open panel can have, in device-independent pixels.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Heights {
+    /// Its title and Close over a line that says there is no more room.
+    pub(super) title: u32,
+    /// All of it, or the least page of it.
+    pub(super) page: u32,
+    /// All of it, or a page with room for every answer of a question.
+    pub(super) answers: u32,
+    /// The room for a page even where it needs less now, because more of a reply may stream in, and
+    /// each new line would else take one from a question's page beside it.
+    pub(super) later: u32,
+}
+
+/// The open panel, until the strip knows how much room it gets.
+#[derive(Debug)]
+pub(super) struct Open {
+    panel: Panel,
+    /// Where a click agrees to what it says, the number of all that the engine answered about it.
+    answers: Option<u64>,
+    /// The heights that it can have.
+    pub(super) heights: Heights,
+}
+
+impl Open {
+    fn new(open: &HudPanel, panel: Panel, answers: Option<u64>) -> Self {
+        let all = panel.height();
+        let heights = Heights {
+            title: LEAST,
+            page: all.min(pages::LEAST),
+            answers: all.min(panel.least_with_answers()),
+            later: if matches!(open, HudPanel::Markdown(_)) { pages::LEAST } else { 0 },
+        };
+        Self { panel, answers, heights }
+    }
+
+    /// The panel in `room` device-independent pixels.
+    pub(super) fn fit(self, room: u32, ctx: Ctx<'_>) -> Panel {
+        self.panel.fit(room, self.answers, ctx)
+    }
 }
 
 /// Whether a click on the panel can agree to more than the control says that it lands on, such as
@@ -364,9 +400,9 @@ pub(crate) const fn asks(panel: &HudPanel) -> bool {
     }
 }
 
-/// The panel to draw for `open` in `room` device-independent pixels. The `state` names the job a
-/// diff belongs to, and has the settings' values and what the bypass mode is on for.
-pub(super) fn build(open: &HudPanel, state: &HudState, room: u32, ctx: Ctx<'_>) -> Panel {
+/// The panel to draw for `open`. The `state` names the job a diff belongs to, and has the settings'
+/// values and what the bypass mode is on for.
+pub(super) fn build(open: &HudPanel, state: &HudState, ctx: Ctx<'_>) -> Open {
     let answers = Answers::of(ctx.text);
     let ctx = Ctx { text: &answers, ..ctx };
     let panel = match open {
@@ -402,7 +438,7 @@ pub(super) fn build(open: &HudPanel, state: &HudState, room: u32, ctx: Ctx<'_>) 
             bypassed::panel(calls, *older, state.indicators.bypass.as_ref(), ctx)
         }
     };
-    panel.fit(room, asks(open).then(|| answers.number()), ctx)
+    Open::new(open, panel, asks(open).then(|| answers.number()))
 }
 
 /// Draws the panel in `row`. Each block's top and height come from the running total in

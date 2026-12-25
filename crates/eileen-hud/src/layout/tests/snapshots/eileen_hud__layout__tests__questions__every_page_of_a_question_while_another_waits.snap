@@ -84,7 +84,7 @@ strip 1030,32 320x372 opacity 90%
   text 1047,288 64x32 12px bold centre #f2f2f2ff lines 1 "Back"
   turn 1047,288 64x32 back of appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E01 to block 0 line 10
   text 1111,288 167x32 12px centre #b4b4bcff lines 1 "Page 3 of 3"
-  text 1047,102 295x180 14px bold #f2f2f2ff from 20 lines 7 "Step 1: copy take 1\nStep 2: copy take 2\nStep 3: copy take 3\nStep 4: copy take 4\nStep 5: copy take 5\nStep 6: copy take 6\nStep 7: copy take 7\nStep 8: copy take 8\nStep 9: copy take 9\nStep 10: copy take 10\nStep 11: copy take 11\nStep 12: copy take 12\nStep 13: copy take 13\nStep 14: copy take 14\nStep 15: copy take 15\nStep 16: copy take 16\nStep 17: copy take 17\nStep 18: copy take 18\nStep 19: copy take 19\nStep 20: copy take 20\nStep 21: copy take 21\nStep 22: copy take 22\nStep 23: copy take 23\nStep 24: copy take 24\nStep 25: copy take 25\nStep 26: copy take 26\nStep 27: copy take 27"
+  text 1047,102 295x126 14px bold #f2f2f2ff from 20 lines 7 "Step 1: copy take 1\nStep 2: copy take 2\nStep 3: copy take 3\nStep 4: copy take 4\nStep 5: copy take 5\nStep 6: copy take 6\nStep 7: copy take 7\nStep 8: copy take 8\nStep 9: copy take 9\nStep 10: copy take 10\nStep 11: copy take 11\nStep 12: copy take 12\nStep 13: copy take 13\nStep 14: copy take 14\nStep 15: copy take 15\nStep 16: copy take 16\nStep 17: copy take 17\nStep 18: copy take 18\nStep 19: copy take 19\nStep 20: copy take 20\nStep 21: copy take 21\nStep 22: copy take 22\nStep 23: copy take 23\nStep 24: copy take 24\nStep 25: copy take 25\nStep 26: copy take 26\nStep 27: copy take 27"
   text 1187,326 155x16 12px #b4b4bcff lines 1 "Runs code: click only"
   text 1187,342 155x16 12px #b4b4bcff lines 1 "Declines in 40 s"
   fill 1038,40 3x56 r1 #4ea1ffff
