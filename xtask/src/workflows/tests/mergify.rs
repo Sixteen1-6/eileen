@@ -4,7 +4,7 @@
 //! `pr-meta` run would fail there and hold every queued pull request. Each rule is a function
 //! over the files' text, shown failing on a fixture and holding on the real file.
 
-use super::{indent_of, job, steps};
+use super::{CI, indent_of, job, steps};
 
 const PR_META: &str = include_str!("../../../../.github/workflows/pr-meta.yml");
 const MERGIFY: &str = include_str!("../../../../.mergify.yml");
@@ -118,6 +118,17 @@ fn pr_meta_passes_merge_queue_drafts_at_once() {
     let building = PR_META.replacen("run: echo", "run: cargo xtask pr-meta; echo", 1);
     assert!(passes_queue_drafts(&building, prefix()).is_err());
     passes_queue_drafts(PR_META, prefix()).unwrap_or_else(|problem| panic!("{problem}"));
+}
+
+/// Nothing reaches `main` but through that draft, so there every lane runs, the macOS lane too.
+#[test]
+fn ci_knows_a_merge_queue_draft_as_pr_meta_does() {
+    let known = |workflow: &str, name| {
+        let mut lines = job(workflow, name).into_iter().map(str::trim);
+        lines.find(|line| line.starts_with("QUEUE_DRAFT: ")).unwrap_or_default().to_owned()
+    };
+    let flag = known(PR_META, "pr-meta");
+    assert!(!flag.is_empty() && known(CI, "plan") == flag, "{flag}");
 }
 
 #[test]

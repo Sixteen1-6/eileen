@@ -50,7 +50,7 @@ A small fix inside a settled design needs no survey.
 ## Sending a change
 
 1. Branch from `main` as `wp<n>/<topic>` (or `amend/<topic>` for an amendment). Open a draft pull
-   request from the first push; CI runs on drafts.
+   request from the first push; CI runs on drafts, on Linux and Windows.
 2. Lead with evidence. The pull request template opens with `## Evidence`: the failing test or
    scenario that now passes, numbers before and after, or a replay. For a feature, fix or
    refactor, list at least one test or scenario on a `tests:` or `scenarios:` line, and every one
@@ -62,8 +62,16 @@ A small fix inside a settled design needs no survey.
    trailing period.
 5. Run `cargo xtask pre-push` before you push, and `cargo xtask pr-meta --body-file <file>` on the
    description. Keep logic changes under about 500 lines and one topic per pull request.
-6. A pull request merges only when `all-green` and `pr-meta` pass on a branch that is up to date
+6. Mark the pull request ready when it is. CI then runs what it left out on the draft.
+7. A pull request merges only when `all-green` and `pr-meta` pass on a branch that is up to date
    with `main`. Merges are squashed, and history on `main` is linear.
+
+**A draft waits for macOS.** GitHub runs at most five macOS jobs at once for this account, so a
+draft that changes code is tested on Linux and Windows only. Its checks end with `draft-green`, and
+nothing merges on that. Once the pull request is ready, CI runs what has not passed on its commit
+yet and ends with `all-green`. To test a draft on macOS before that, such as one that changes a
+`-mac` crate, give it the label `macos` (`gh pr edit <number> --add-label macos`). It counts from the
+next push on, or when you run the last checks again (`gh run rerun <run id>`).
 
 Documents no package owns, [docs/BUILD.md](docs/BUILD.md), [docs/DECISIONS.md](docs/DECISIONS.md)
 and [docs/OWNER-DIRECTION.md](docs/OWNER-DIRECTION.md), change only through an `amendment` pull
