@@ -82,11 +82,13 @@
 #![cfg(target_os = "linux")]
 #![forbid(unsafe_code)]
 
+mod audio_threads;
 mod endpoints;
 mod rtkit;
 mod streams;
 mod thread;
 
+pub use audio_threads::{AudioThreads, Raised};
 pub use eileen_dbus_linux::DbusError;
 pub use endpoints::{LinuxAudioEndpoints, LinuxAudioSettings, REVERT_WAIT};
 pub use rtkit::{Changed, Promoted, Promotion, RealtimeKit, RealtimePolicy, RtLimits};
