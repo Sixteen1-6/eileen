@@ -448,6 +448,43 @@ IO. What building it settled:
 `mesh::asks::tests::drawn` lets agents, their computer, the person and the system's window do anything in any
 order, and goes by what was shown, typed and sent.
 
+## The bypass mode at home, as built
+
+In the same terminal the person can have everything allowed for a while (BUILD.md section 2.20, decision D109):
+for all agents on their other computers, for those on one computer, or for one agent. `mesh::asks` decides this
+as well. `allow` reads what is typed, `bypass` turns the mode on and off, `marks` keeps for whom it is on, and
+`record` writes down what it let through. What building it settled:
+
+- **Only the system's check turns it on, passed with the finger.** A typed `allow everything` brings up a
+  question that says for whom, for how long, and what can follow from it. The check opens a second later, when
+  that can have been read. No request stands beside this question, and after a no it stays away for a minute.
+- **The time is read first, from the end of the line**, and what stands before it is a name, whatever words
+  are in it. A name that fits nobody who is there allows nothing, and the person reads which names there are.
+  Of agents that share one the person picks by number, from a list that says where each runs and how long ago
+  it was started.
+- **Each computer and each agent has a mark of its own**, so the mode can end for one of them and go on for the
+  rest. Allowing the same for longer takes the place of the mark that was there.
+- **It covers what a yes would allow, and what Eileen blocks otherwise.** Whatever wipes a home folder or a disk
+  still takes the finger, each time. What this release cannot show is still told no.
+- **It covers nothing before the other computer shows it.** What an agent there wants waits for that, since a
+  moment later nobody has to be asked. After three seconds a line says where the mode has not begun. A computer
+  that never shows it is told of with the way out, and the person is asked as before.
+- **Nothing goes through that is not on record.** The row is on the disk before the yes goes out. Where that
+  fails the mode is over everywhere, and a line says why.
+- **Off is off at once**, for all, without a check and also when it was typed too early to answer a request. The
+  other computers hear of it before anything is written here. What waits is judged again. What runs goes on.
+- **It is seen for as long as it is on**: in the window's title with the time that is left, and in a line when
+  it begins, every five minutes, and when it ends. The last one says why it ended, how many calls it let
+  through and in which file they stand.
+- **The clock is looked at, not waited for.** No timer rings while a computer sleeps. So the time is read before
+  anything is let through, and each second.
+- **The record is a file for each day** in Mesh's folder, kept for 30 days, which only this user can read. Its
+  rows say when the mode began and for whom, what it let through with the whole call, and when and why it ended.
+  Each is one line of JSON, in which whatever nobody would see is written as its number.
+
+The same drawn test plays the mode as well, with computers that show it late, no more or never, with a disk that
+takes no more rows and with a sleep. `serve::tests::nodes` runs it between two whole nodes.
+
 ## The command, as built
 
 `eileen mesh serve` is a node; `pair`, `join`, `list`, `forget` and `mcp` are what a person or their Claude
@@ -587,6 +624,9 @@ What the plan left open:
 - What a person reads of a request marks no letter that looks like another one, as a Cyrillic a does, and the
   order of letters that are written from right to left is the terminal's. A window that is made narrower
   afterwards breaks the rows that stand in it itself.
+- The record of the bypass mode holds each call word for word, so a secret that stands in a command stands there
+  too. It says that Eileen let a call through, and not that it ran. A time of the mode without a row for its end
+  ended with the program. Nothing shows the record yet but a program that shows text.
 - An `eileen mesh serve` that is sent to the background after it began (Ctrl+Z, then `bg`) is stopped by the
   system, as every program is that reads its terminal there. Until it is brought back, this computer is away
   for the others.
