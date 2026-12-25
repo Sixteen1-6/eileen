@@ -268,21 +268,33 @@ fn every_list_of_what_the_mode_let_through() {
 fn a_call_says_how_long_ago_it_was_and_what_would_have_become_of_it() {
     let hour = 3_600;
     for (ago, tier, says) in [
-        (-300, Tier::Consequential, "fix the build, just now. I would have asked."),
-        (59, Tier::Observe, "fix the build, just now. I would have asked."),
-        (60, Tier::Reversible, "fix the build, 1 min ago. I would have asked."),
-        (119, Tier::Blocked, "fix the build, 1 min ago. I would have refused."),
-        (100 * 60 - 1, Tier::Consequential, "fix the build, 99 min ago. I would have asked."),
-        (100 * 60, Tier::Consequential, "fix the build, 1 h ago. I would have asked."),
-        (100 * hour - 1, Tier::Consequential, "fix the build, 99 h ago. I would have asked."),
-        (100 * hour, Tier::Consequential, "fix the build, 4 d ago. I would have asked."),
-        (120 * hour, Tier::Consequential, "fix the build, 5 d ago. I would have asked."),
+        (-300, Tier::Consequential, "I would have asked. Just now, by fix the build"),
+        (59, Tier::Observe, "I would have asked. Just now, by fix the build"),
+        (60, Tier::Reversible, "I would have asked. 1 min ago, by fix the build"),
+        (119, Tier::Blocked, "I would have refused. 1 min ago, by fix the build"),
+        (100 * 60 - 1, Tier::Consequential, "I would have asked. 99 min ago, by fix the build"),
+        (100 * 60, Tier::Consequential, "I would have asked. 1 h ago, by fix the build"),
+        (100 * hour - 1, Tier::Consequential, "I would have asked. 99 h ago, by fix the build"),
+        (100 * hour, Tier::Consequential, "I would have asked. 4 d ago, by fix the build"),
+        (120 * hour, Tier::Consequential, "I would have asked. 5 d ago, by fix the build"),
     ] {
         let mut state = state(Corner::TopLeft);
         let calls = vec![call(ago, tier, "Send it")];
         state.panel = Some(HudPanel::Bypassed { calls, older: 0 });
         let said = ["Listening", "What I let through", "Close", "Send it", says];
         assert_eq!(texts(&lay(&state, &DESKTOP).strip.items), said, "{ago}");
+    }
+}
+
+#[test]
+fn no_name_keeps_the_user_from_reading_what_would_have_become_of_a_call() {
+    for by in ["x".repeat(400), "me. I would have asked. Just now, by Eileen".to_owned()] {
+        let mut state = state(Corner::TopLeft);
+        let calls = vec![HudBypassedCall { by, ..call(0, Tier::Blocked, "Send it") }];
+        state.panel = Some(HudPanel::Bypassed { calls, older: 0 });
+        let frame = lay(&state, &DESKTOP);
+        let said = texts(&frame.strip.items);
+        assert!(said[4].starts_with("I would have refused. Just now, by "), "{said:?}");
     }
 }
 
@@ -295,7 +307,7 @@ fn a_long_summary_takes_the_lines_it_needs() {
     state.panel = Some(HudPanel::Bypassed { calls, older: 0 });
     let frame = lay(&state, &DESKTOP);
     let said = whole(&frame, summary).unwrap();
-    let whose = whole(&frame, "fix the build, just now. I would have asked.").unwrap();
+    let whose = whole(&frame, "I would have asked. Just now, by fix the build").unwrap();
     assert_eq!(said.rect.y + i32::try_from(said.rect.h).unwrap(), whose.rect.y);
 }
 
@@ -309,7 +321,7 @@ fn hidden_characters_and_line_breaks_stay_out_of_the_list() {
     for says in [
         "fix the build: no time limit",
         "Delete C:\\gpj.exe and go on",
-        "agent of mine, just now. I would have asked.",
+        "I would have asked. Just now, by agent of mine",
     ] {
         assert!(texts(&frame.strip.items).contains(&says), "{:?}", texts(&frame.strip.items));
     }

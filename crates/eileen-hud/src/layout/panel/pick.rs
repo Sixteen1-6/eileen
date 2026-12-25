@@ -16,7 +16,7 @@ use eileen_contracts::record::BlobRef;
 
 use super::{
     BODY, Block, Button, CELLS, Cell, Ctx, FINE, IMAGE, Label, NUMBER, ON_PAGES, Panel,
-    READ_ON_PAGES, START_LINES, Shows, Tone, WHOLE_LINES, Words, shown,
+    START_LINES, Shows, Tone, WHOLE_LINES, Words, shown,
 };
 
 /// The most images on a contact sheet (BUILD.md section 2.7: up to nine thumbnails).
@@ -37,8 +37,7 @@ const PICK_HINT: &str = "Click one, or say \"the second one\".";
 /// The row `number` of a list to pick from as text, for one that has no button.
 fn listed(label: &str, number: u32, tone: Tone, ctx: Ctx<'_>) -> Block {
     let beside = ctx.inner().saturating_sub(ctx.px(NUMBER));
-    let words = Words::new(&shown(label, READ_ON_PAGES), beside, FINE, ON_PAGES, ctx);
-    Block::numbered(number, words, tone)
+    Block::numbered(number, Words::quoted(label, beside, FINE, ON_PAGES, ctx), tone)
 }
 
 /// A question with its options as numbered buttons, under its image when it has one, so nobody has

@@ -1,6 +1,7 @@
 //! What the bypass mode let through (BUILD.md section 2.20): while it is on, each thing that it is on
 //! for with its own time, then the calls that would have asked or been refused, the newest first.
-//! The list stays when the mode ends, so the user can look at what was done while they were away.
+//! The list stays when the mode ends, so the user can look at what was done while they were away,
+//! and a page of it stays at the same calls when new ones come in at its top.
 
 use eileen_contracts::hud::{HudBypass, HudBypassedCall};
 use eileen_contracts::ids::WallTime;
@@ -8,9 +9,7 @@ use eileen_contracts::jobs::Tier;
 
 use super::super::Standing;
 use super::super::bypass::{longest_first, time};
-use super::{
-    Block, Ctx, FINE, ON_PAGES, Panel, READ_ON_PAGES, START_LINES, Tone, Words, indent, shown,
-};
+use super::{Block, Ctx, FINE, ON_PAGES, Panel, START_LINES, Tone, Words, indent};
 
 /// The list's title and blocks. While the display is out of date it does not say what is allowed
 /// now, because nobody knows: the bar says that much.
@@ -28,8 +27,9 @@ pub(super) fn panel(
         blocks.extend(covers.into_iter().map(|cover| {
             let left = cover.seconds_left.map(|seconds| format!("{} left", time(seconds)));
             let left = left.unwrap_or_else(|| "no time limit".to_owned());
-            let line = format!("{}: {left}", shown(&cover.what, READ_ON_PAGES));
-            Block::line(&line, Tone::Plain, ctx)
+            let line = format!("{}: {left}", cover.what);
+            let words = Words::quoted(&line, ctx.inner(), FINE, ON_PAGES, ctx);
+            Block::Text { words, tone: Tone::Plain }
         }));
         blocks.push(Block::heading("Let through", ctx));
     }
@@ -42,18 +42,22 @@ pub(super) fn panel(
         let line = format!("{older} older {calls} not listed.");
         blocks.push(Block::line(&line, Tone::Dim, ctx));
     }
-    Panel::new("What I let through", blocks)
+    // The line that counts them stands for one of the older calls.
+    let unlisted = usize::try_from(older.saturating_sub(1)).ok();
+    Panel { unlisted, ..Panel::new("What I let through", blocks) }
 }
 
-/// One call: what it did, whose it was, when, and what Eileen would have done without the mode.
+/// One call: what it did, what Eileen would have done without the mode, when, and whose it was.
+/// Her own words come before the name, which is someone else's and may be long.
 fn call(call: &HudBypassedCall, ctx: Ctx<'_>) -> Block {
     let otherwise = match call.tier {
         Tier::Blocked => "refused",
         Tier::Observe | Tier::Reversible | Tier::Consequential => "asked",
     };
-    let whose = format!("{}, {}. I would have {otherwise}.", call.by, ago(call.at, ctx.now));
+    let ago = ago(call.at, ctx.now);
+    let whose = format!("I would have {otherwise}. {ago}, by {}", call.by);
     let beside = ctx.inner().saturating_sub(indent(ctx));
-    let words = |said: &str, most| Words::new(&shown(said, READ_ON_PAGES), beside, FINE, most, ctx);
+    let words = |said: &str, most| Words::quoted(said, beside, FINE, most, ctx);
     let (said, whose) = (words(&call.summary, ON_PAGES), words(&whose, START_LINES));
     Block::Call { tier: call.tier, said, whose: Some(whose) }
 }
@@ -63,7 +67,7 @@ fn call(call: &HudBypassedCall, ctx: Ctx<'_>) -> Block {
 fn ago(at: WallTime, now: WallTime) -> String {
     let minutes = now.0.saturating_sub(at.0).max(0) / 60_000_000;
     match (minutes, minutes / 60) {
-        (0, _) => "just now".to_owned(),
+        (0, _) => "Just now".to_owned(),
         (minutes, _) if minutes < 100 => format!("{minutes} min ago"),
         (_, hours) if hours < 100 => format!("{hours} h ago"),
         (_, hours) => format!("{} d ago", hours / 24),

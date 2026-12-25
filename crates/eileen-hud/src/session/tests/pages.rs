@@ -98,9 +98,8 @@ fn back_works_at_once_and_the_page_that_it_shows_counts_as_a_new_one() {
 #[test]
 fn only_the_user_s_own_click_reads_on_where_a_click_can_agree() {
     let text = steps();
-    let fix = |sentence: String| {
-        with(HudPanel::Error { id: 1, sentence, fix_label: Some("Open Resolve".to_owned()) })
-    };
+    let fix = Some("Open Resolve".to_owned());
+    let error = |sentence: String, fix_label| with(HudPanel::Error { id: 1, sentence, fix_label });
     let mut offer = server("com.example");
     let Some(HudPanel::RouteProposal(route)) = &mut offer.panel else { panic!("another panel") };
     route.note = Untrusted::new(text.clone());
@@ -110,7 +109,8 @@ fn only_the_user_s_own_click_reads_on_where_a_click_can_agree() {
         (with(HudPanel::SessionQuestion { id: 1, repo: None, question }), false),
         (draft(&text, &[]), true),
         (confirm(1, &text), true),
-        (fix(text), true),
+        (error(text.clone(), None), false),
+        (error(text, fix), true),
         (offer, true),
     ] {
         let mut session = showing(&state);

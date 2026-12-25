@@ -5,8 +5,11 @@ use std::cell::RefCell;
 
 use eileen_contracts::hud::{Corner, HudInput, HudIntent, HudPanel, HudState};
 use eileen_contracts::ids::{SkillId, Untrusted};
+use eileen_contracts::jobs::Tier;
 
-use super::{DESKTOP, LAPTOP, NOW, access, all_in_place, crowded, ctx, first_run, greyed, state};
+use super::{
+    DESKTOP, LAPTOP, NOW, access, all_in_place, bypass, crowded, ctx, first_run, greyed, state,
+};
 use crate::draw::{Frame, Item, Keep, Rect, Rgba, Text, Weight};
 use crate::layout::words::{BODY, FINE, READ, READ_ON_PAGES, Shows, Words};
 use crate::layout::{SCALE_RANGE, Screen, Standing, layout, right};
@@ -166,6 +169,39 @@ fn a_text_that_is_not_read_to_its_end_does_not_fit() {
     assert_eq!((drawn(&words), words.shows()), ((cut, 56, Keep::First), Shows::Cut));
     let fits = |most: u32| Words::new(&all, 304, BODY, most, ctx).shows() == Shows::Whole;
     assert_eq!((fits(56), fits(55)), (true, false), "nor does one that needs a line more");
+}
+
+#[test]
+fn someone_else_s_words_show_that_they_were_not_read_to_their_end() {
+    let (all, more) = ("x".repeat(READ_ON_PAGES), "x".repeat(READ_ON_PAGES + 1));
+    let question = |question: &str| HudPanel::SessionQuestion {
+        id: 1,
+        repo: None,
+        question: Untrusted::new(question.to_owned()),
+    };
+    let calls = |did: &str| HudPanel::Bypassed {
+        calls: vec![bypass::call(0, Tier::Consequential, did)],
+        older: 0,
+    };
+    // Answers that are listed, because one says nothing.
+    let answers = |answer: &str| HudPanel::Confirm {
+        image: None,
+        question: "Which one?".to_owned(),
+        options: vec![answer.to_owned(), String::new()],
+        id: 1,
+    };
+    let screen = Screen { work_area: Rect { h: 40_000, ..DESKTOP.work_area }, ..DESKTOP };
+    let panels: [&dyn Fn(&str) -> HudPanel; 3] = [&question, &calls, &answers];
+    for panel in panels {
+        let ends = |said: &str| {
+            let state = HudState { panel: Some(panel(said)), ..state(Corner::TopRight) };
+            let frame =
+                layout(&state, Standing::Latest, &screen, NOW, &FixedWidth, Pages::default());
+            let content = texts(&frame).map(|text| text.content.clone());
+            content.max_by_key(String::len).unwrap().trim_start_matches('x').to_owned()
+        };
+        assert_eq!([ends(&all), ends(&more)], ["", "\u{2026}"]);
+    }
 }
 
 #[test]

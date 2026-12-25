@@ -10,8 +10,9 @@ use eileen_contracts::ids::{Personal, Untrusted};
 use eileen_contracts::jobs::JobStatus;
 
 use super::super::panel;
+use super::whole::whole;
 use super::{DESKTOP, all_in_place, ctx, frames, job, lay, read, state, within};
-use crate::draw::{Frame, Item, Rect};
+use crate::draw::{Frame, Item, Rect, Weight};
 use crate::layout::Screen;
 use crate::text::FixedWidth;
 
@@ -300,6 +301,21 @@ fn errors_and_questions_say_how_to_answer_by_voice() {
     assert!(texts(&frame).contains(&"Answer by voice."));
     state.panel = Some(settings());
     assert!(texts(&lay(&state, &DESKTOP)).contains(&"Say yes to apply it."));
+}
+
+#[test]
+fn a_heading_with_more_lines_than_one_has_is_a_text_and_loses_nothing() {
+    // Four lines of 42 characters, and one more.
+    for (title, is_heading) in [("x".repeat(168), true), ("x".repeat(169), false)] {
+        for source in [format!("{title}\n---\nand more"), format!("# {title}\nand more")] {
+            let mut state = state(Corner::TopLeft);
+            state.panel = Some(HudPanel::Markdown(Untrusted::new(source.clone())));
+            let frame = lay(&state, &DESKTOP);
+            let shows = whole(&frame, &title).unwrap();
+            let expected = if is_heading { Weight::Bold } else { Weight::Regular };
+            assert_eq!(shows.weight, expected, "{source}");
+        }
+    }
 }
 
 #[test]
