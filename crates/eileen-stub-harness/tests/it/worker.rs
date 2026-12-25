@@ -60,22 +60,24 @@ pub(super) const USER_PATH: &str =
     if cfg!(windows) { r"C:\eileen-test\bin" } else { "/eileen-test/bin" };
 
 /// Variables the user's environment holds that the worker denylist removes (section 2.12).
-pub(super) const DENIED: [(&str, &str); 6] = [
+pub(super) const DENIED: [(&str, &str); 7] = [
     ("ANTHROPIC_API_KEY", "not-a-real-key"),
     ("CLAUDE_CONFIG_DIR", "/nowhere/claude-config"),
     ("GH_TOKEN", "not-a-real-token"),
     ("AWS_PROFILE", "not-a-real-profile"),
     ("STRIPE_API_KEY", "not-a-real-key"),
     ("SERVICE_SECRET", "not-a-real-secret"),
+    ("GIT_DIR", "/nowhere/.git"),
 ];
 
 /// The variables Eileen sets in a worker's session, whatever the user's environment held
 /// (`eileen_harness::session`).
-const SESSION_VARS: [&str; 14] = [
+const SESSION_VARS: [&str; 15] = [
     "ENABLE_CLAUDEAI_MCP_SERVERS",
     "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
     "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING",
+    "CLAUDE_CODE_DISABLE_IN_PROCESS_SHELL_READS",
     "CLAUDE_CODE_DISABLE_WORKFLOWS",
     "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
     "MAX_MCP_OUTPUT_TOKENS",

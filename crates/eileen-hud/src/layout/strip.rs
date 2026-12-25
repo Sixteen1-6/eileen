@@ -1,17 +1,17 @@
 //! The strip's rows: the controls the user can click (the mic, the first run's choices, the open
 //! approvals with Allow and Deny, Continue after the user took over, "start it anyway" for each
-//! queued job, the open panel and a greyed heard line), a count of approvals that did not fit, the
-//! lease's countdown, what was heard, and the live thumbnail of a window a job works in (a DWM
-//! thumbnail, which BUILD.md section 2.9 places in the strip). The rows that change most often come
-//! last, so streaming words never move a button under the pointer. The strip sends what a click
-//! hits with the click's `physical` flag; the core ignores an approval, a mute change, "start it
-//! anyway" or first-run consent that was not physical.
+//! queued job, the open panel, Back and "Save a test", and a greyed heard line), a count of
+//! approvals that did not fit, the lease's countdown, what was heard, and the live thumbnail of a
+//! window a job works in (a DWM thumbnail, which BUILD.md section 2.9 places in the strip). The
+//! rows that change most often come last, so streaming words never move a button under the pointer.
+//! The strip sends what a click hits with the click's `physical` flag; the core ignores an
+//! approval, a mute change, "start it anyway" or first-run consent that was not physical.
 
 use eileen_contracts::bus::{HudOnlyReason, VoiceApproval};
 use eileen_contracts::hud::{
     HeardLine, HudApproval, HudInput, HudJob, HudLease, HudState, HudWatch, MicState,
 };
-use eileen_contracts::ids::{JobId, TurnId, WallTime};
+use eileen_contracts::ids::{CallId, JobId, TurnId, WallTime};
 use eileen_contracts::jobs::{JobStatus, Tier};
 
 use super::first_run::{self, FirstRun};
@@ -69,6 +69,9 @@ pub(super) enum Row<'a> {
     Queued(&'a HudJob),
     /// The open panel.
     Panel(Panel),
+    /// Back, from the `Show` whose window is still in front, and "Save a test", for the request
+    /// it saves.
+    Actions { back: Option<CallId>, save: Option<TurnId> },
     /// What was heard.
     Heard(Heard),
     /// The window a job works in.
@@ -161,7 +164,7 @@ impl Row<'_> {
                 let hint = if heard.turn.is_some() { SMALL_LINE } else { 0 };
                 heard.words.height() + hint
             }
-            Self::Lease(_) | Self::Queued(_) => CONTROL,
+            Self::Lease(_) | Self::Queued(_) | Self::Actions { .. } => CONTROL,
             Self::Approval(asked) => asked.height(),
             Self::More(_) => SMALL_LINE,
             Self::Panel(panel) => panel.height(),
@@ -184,11 +187,13 @@ impl Row<'_> {
 
 /// The rows that fit in `room` pixels: the mic always, then the first run's row while it shows, the
 /// open [`approvals`], the lease, one row per queued job, the open panel (cut to the room left),
-/// what was heard (unless the user turned the transcript off), and the watched window. Controls
-/// come first, so they keep the room when it is short, and words that change as they stream come
-/// after them. An open panel takes the room it needs before the heard words and the thumbnail,
-/// which show only in what it leaves. The caller leaves out of `room` what the overlay must keep,
-/// such as the indicators.
+/// Back and "Save a test" when the indicators offer them, what was heard (unless the user turned
+/// the transcript off), and the watched window. Controls come first, so they keep the room when it
+/// is short, and words that change as they stream come after them. Back and "Save a test" come
+/// last of the controls, but for the greyed line that a click runs: they come and go without a
+/// question asked, so they neither move an answer nor take its room. An open panel takes the room
+/// it needs before the heard words and the thumbnail, which show only in what it leaves. The caller
+/// leaves out of `room` what the overlay must keep, such as the indicators.
 pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<'a>> {
     let mic = vec![Row::Mic(state)];
     let left = room.saturating_sub(height(&mic, ctx));
@@ -219,6 +224,10 @@ pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<
         if let Some(panel) = hud_panel::build(open, &state.jobs, state.layout, left, ctx) {
             strip.push(Row::Panel(panel), 0, ctx);
         }
+    }
+    let (back, save) = (state.indicators.go_back, state.indicators.save_test);
+    if back.is_some() || save.is_some() {
+        strip.push(Row::Actions { back, save }, 0, ctx);
     }
     if let Some(heard) = state.heard.as_ref().filter(|_| state.layout.show_transcript) {
         strip.push(Row::Heard(Heard::new(heard, ctx)), 0, ctx);
@@ -323,6 +332,7 @@ pub(super) fn draw(layer: &mut Layer, rows: &[Row<'_>], up: bool, ctx: Ctx<'_>) 
             }
             Row::Queued(job) => queued(items, job, rect, ctx),
             Row::Panel(panel) => hud_panel::draw(items, panel, rect, ctx),
+            Row::Actions { back, save } => actions(items, *back, *save, rect, ctx),
             Row::Watch(watch) => self::watch(items, watch, rect, ctx),
         }
     }
@@ -376,6 +386,27 @@ fn mic(items: &mut Vec<Item>, state: &HudState, row: Rect, ctx: Ctx<'_>) {
         items.push(Item::Fill { rect: filled, radius: meter / 2, colour: theme.live });
     }
     items.push(bold(label_box, label, ctx.px(TEXT), theme.text));
+}
+
+/// Back on the left half of the row and "Save a test" on the right, each only when offered, so
+/// neither moves when the other comes or goes.
+fn actions(
+    items: &mut Vec<Item>,
+    back: Option<CallId>,
+    save: Option<TurnId>,
+    row: Rect,
+    ctx: Ctx<'_>,
+) {
+    let colours = (ctx.theme.track, ctx.theme.text);
+    let half = row.w.saturating_sub(ctx.px(GAP)) / 2;
+    if let Some(show) = back {
+        button(items, Rect { w: half, ..row }, "Back", colours, HudInput::Back { show }, ctx);
+    }
+    if let Some(turn) = save {
+        let x = offset(row.x, half + ctx.px(GAP));
+        let at = Rect { x, w: span(x, right(&row)), ..row };
+        button(items, at, "Save a test", colours, HudInput::SaveScenario { turn }, ctx);
+    }
 }
 
 /// What was heard. Words that were not for Eileen are greyed, and a hint says how to run them as

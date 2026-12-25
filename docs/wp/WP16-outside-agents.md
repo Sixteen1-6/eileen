@@ -8,8 +8,8 @@ connects uses Eileen's desktop and app tools, under Eileen's own controls (decis
 
 Codex, Claude Code, an editor or a script calls the tools through `eileen-shim`, once the user has
 connected it, with the tiers, consents, input lock and stop that hold for Eileen's own workers.
-**No agent can connect yet.** Slice S1 comes first; what is here so far are the pure rules, which
-touch no file of the slice.
+**No agent can connect yet.** Slice S1 comes first; what is here so far are the pure rules and
+their proof in the simulator, which touch no file of the slice.
 
 ## Branch, dependencies and files
 
@@ -39,8 +39,13 @@ and an outside agent in one step, and the agent itself is told; (6) at most 20 m
   what becomes of a call (`job`), who counts as the user (`user`) and what their stop does (`stop`).
   Pure, with time and every fact passed in. The rules were removed or bent one at a time, 305 edits
   in all, and a unit test notices each.
-- [ ] Item 1, in `eileen_sim::guest`: invariant 18 in every state of a few scenes, and on every pull
-  request seed. It is written.
+- [x] Item 1 but for its last clause, in `eileen_sim::guest`: invariant 18 in every state of thirteen
+  scenes (321,391 states) and on every pull request seed (200,000 turns each, which are decades of
+  use). Each of 31 broken cores is found by a scene, in one to seven steps, and by most of the seeds.
+  That no URL is vouched for because an agent opened it waits for `url_vouched` (WP1) and the ledger
+  (WP7), which hold what it is about. What the bypass mode changes, which the invariant allows for,
+  is still to come (see the last section). One seed runs again with
+  `cargo xtask sim --profile guests --seed <n>`, and `--minutes <n>` runs random ones.
 - [x] One stop reaches a screen driver (WP15) and an outside agent in one step, of item 5
   (`eileen-core::it::one_stop`). A desktop job joins them, in the simulator, once `Core::step` holds
   all three.
@@ -136,7 +141,17 @@ The rules themselves are section 2.19's. These are the reasons for what it left 
   find fault with.
 - A third reader went for the moment in which the core finds out about a call. There the agent lost
   what was kept for it, or the user was asked twice, and the check had made the same choices as the
-  rules.
+  rules. Each of those old behaviours was put back by itself afterwards, and the simulator now finds
+  every one.
+- The search found what no reader had, in four steps: a yes to connecting an agent anew lifted a
+  stop that came after the question. Reading section 2.19 against the code once more found the last
+  one: after a yes to one program, another could ask again for an agent the user had stopped.
+- The search also showed that the timer mattered: with two waits ending in one step, the order in
+  which they were looked at decided what the agent was told. The rule on the end came from there.
+- A state holds ages and not instants, or no two states would ever be the same. `earlier_by` moves
+  the machine back in time in place of moving the clock on.
+- One seed does not reach all there is, however long it runs, since its agents have habits. The test
+  asks that of the pull request seeds together, and that most of them find each broken core.
 
 ## Left to the parts to come
 

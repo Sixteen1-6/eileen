@@ -12,6 +12,7 @@
 //! `pagedown`. The key names of the web's `KeyboardEvent.code`, which hotkey libraries use, are
 //! read too (`KeyM`, `Digit1`, `ArrowUp`, `Numpad0`, `ControlLeft`). A chord of modifiers alone
 //! presses its last modifier as the key, so `alt` opens a menu bar and `win` the Start menu.
+//! `win` presses the left Windows key, so `win+lwin` names one modifier twice.
 //! Anything else is a [`ChordError`], which never repeats the text, because the text can come
 //! from a model.
 
@@ -243,8 +244,11 @@ impl Chord {
                 key = Some(key_code(&word).ok_or(ChordError::UnknownKey)?);
             }
         }
-        match (key, last_modifier) {
-            (Some(code), _) => Ok(Self { modifiers, key: VirtualKey(code) }),
+        match (key.map(VirtualKey), last_modifier) {
+            (Some(key), _) if generic_modifier(key).is_some_and(|own| modifiers.contains(own)) => {
+                Err(ChordError::RepeatedModifier)
+            }
+            (Some(key), _) => Ok(Self { modifiers, key }),
             (None, Some((modifier, code))) => {
                 Ok(Self { modifiers: Modifiers(modifiers.0 & !modifier.0), key: VirtualKey(code) })
             }
