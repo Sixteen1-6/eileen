@@ -16,7 +16,9 @@
 //!   never opens a hook, nor a hook token the dispatcher.
 //! - **Let through.** Beside a session's tokens stand the ids of the calls that its guard let run:
 //!   at most [`LET_THROUGH`] of them, the oldest given up first. [`Sessions::let_through`] tells
-//!   the harness of each once, so that it notices a call that the guard was never asked about.
+//!   the harness of each once, so that it notices a call that the guard was never asked about. A
+//!   call that never starts, since the person interrupts or Codex's own rules refuse it, leaves its
+//!   id behind. Such ids push out no call that is about to start, because the oldest go first.
 //! - **Callers.** [`hook_caller`] and [`other_caller`] decide over the facts
 //!   `eileen_supervisor::ipc` reports about the calling process, and decide nothing else:
 //!   a hook only from a process inside that session's own job, every other endpoint only from
@@ -39,7 +41,9 @@ use crate::paths::place::Grounds;
 /// How many random bytes make one token.
 pub const TOKEN_BYTES: usize = 32;
 
-/// How many calls that its guard let through a session's record holds.
+/// How many calls that its guard let through a session's record holds: twice as many as can wait at
+/// the guard at once, over all of the session's connections. Codex starts a call as soon as its
+/// hook has the answer, so the harness asks about it long before that many others follow.
 pub const LET_THROUGH: usize = 256;
 
 /// The longest id that a call can be let through under, in bytes. The vendors' are about 30.

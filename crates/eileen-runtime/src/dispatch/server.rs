@@ -18,8 +18,8 @@
 //!   waits on a queue. A call counts against [`Limits::calls`] until its reply is written, so a
 //!   reply always has room and the core's effects never wait for a shim.
 //! - **The guard.** The dispatcher answers one tool itself: `guard`, with which the hook of a Codex
-//!   asks before each of its calls. The [door](crate::door) decides, and where it wants a person's
-//!   yes, the core is asked for one (`guard.rs`).
+//!   asks before each of its calls. The [door] decides, and where it wants a person's yes, the core
+//!   is asked for one (`guard.rs`).
 //! - **Budgets.** A reply with more text than its tool declares never reaches the shim: the
 //!   model gets an error that names the tool, and the log a warning.
 //! - **End of a connection.** It closes when the shim leaves, breaks the protocol or stops

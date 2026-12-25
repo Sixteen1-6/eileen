@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use eileen_contracts::core_io::{Content, Input, ShimRole, ToolCallRequest};
-use eileen_contracts::harness::{HookDecision, HookReply, HookRequest};
+use eileen_contracts::harness::{HookDecision, HookReply, HookRequest, SessionToken};
 use eileen_contracts::ids::{CallId, ToolName, Untrusted};
 use eileen_contracts::jobs::Toolset;
 use eileen_contracts::tools::worker::{ApproveReply, PendingAsk};
@@ -22,7 +22,7 @@ use crate::dispatch::catalogue::{APPROVE_WITHIN, guard_tool};
 use crate::loopback::hooks::pre_tool_use_reply;
 use crate::paths::PathForm;
 use crate::paths::place::Grounds;
-use crate::sessions::CALL_ID_BYTES;
+use crate::sessions::{CALL_ID_BYTES, LET_THROUGH};
 
 /// The folder that every session of these tests works in.
 const FOLDER: &str = r"C:\job";
@@ -81,13 +81,17 @@ fn reason(id: u64, line: &ResultLine) -> String {
 }
 
 impl Rig {
-    /// Session `n`, a worker in [`FOLDER`] with a job, and its shim, admitted.
-    async fn worker(&self, n: u128) -> Shim {
+    /// Session `n`, a worker in [`FOLDER`] with a job: the token of its shims.
+    fn at_work(&self, n: u128) -> SessionToken {
         let (role, cwd) = (ShimRole::Worker(ws(n)), FOLDER.to_owned());
         let grounds = Grounds { form: PathForm::Windows, cwd, ..Grounds::default() };
-        let token = self.sessions.open(ws(n), role, grounds).unwrap().1.token;
         self.doing.set(ws(n), job(n));
-        self.shim(n, &token, role).await
+        self.sessions.open(ws(n), role, grounds).unwrap().1.token
+    }
+
+    /// The same session's shim, admitted.
+    async fn worker(&self, n: u128) -> Shim {
+        self.shim(n, &self.at_work(n), ShimRole::Worker(ws(n))).await
     }
 
     /// The next call that the door asks the core about.
@@ -129,7 +133,7 @@ fn told(asked: &HookRequest) -> (&str, &Value, &str) {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_call_that_the_core_lets_pass_runs_and_is_noted_first() {
+async fn a_call_that_the_core_lets_pass_runs_and_is_noted_once() {
     let mut rig = rig(Options::default());
     let mut shim = rig.worker(1).await;
     shim.write(&asks(7, command("call_1", "ls"))).await;
@@ -177,6 +181,12 @@ fn the_shim_waits_longer_than_the_guard_may_take() {
     let Limits { decide_within, approve_within, .. } = Limits::default();
     let shim = Duration::from_millis(spec.timeout_ms.into()) + bridge::Limits::default().grace;
     assert!(decide_within + approve_within < shim);
+}
+
+#[test]
+fn a_session_s_record_holds_twice_as_many_calls_as_can_wait_at_once() {
+    let Limits { calls, per_session, .. } = Limits::default();
+    assert!(LET_THROUGH >= 2 * calls.get() * per_session);
 }
 
 #[tokio::test(start_paused = true)]
@@ -446,6 +456,32 @@ async fn a_session_that_closes_takes_its_waiting_calls_along() {
     rig.decides(&at_the_door, HookDecision::None);
     assert!(again.is_quiet().await, "the session that has its id now was not answered");
     assert!(!rig.let_through("call_1") && !rig.let_through("call_2"), "nor is it noted there");
+}
+
+/// A session's shim may start again while the dispatcher still holds the last one's connection.
+#[tokio::test(start_paused = true)]
+async fn each_connection_of_a_session_is_answered_and_its_record_is_one() {
+    let mut rig = rig(Options::default());
+    let (token, role) = (rig.at_work(1), ShimRole::Worker(ws(1)));
+    let mut first = rig.shim(1, &token, role).await;
+    first.write(&asks(1, command("call_1", "ls"))).await;
+    let asked = rig.asked().await;
+    rig.decides(&asked, HookDecision::None);
+    assert_eq!(first.result().await, runs(1));
+    first.write(&asks(2, command("call_2", "ls"))).await;
+    let left_behind = rig.asked().await;
+
+    let mut second = rig.shim(1, &token, role).await;
+    second.write(&asks(1, command("call_3", "ls"))).await;
+    let asked = rig.asked().await;
+    rig.decides(&asked, HookDecision::None);
+    assert_eq!(second.result().await, runs(1));
+    drop(first);
+    sleep(SETTLE).await;
+    rig.decides(&left_behind, HookDecision::None);
+    assert!(second.is_quiet().await, "what the first one asked ended with it");
+    assert!(rig.let_through("call_1") && rig.let_through("call_3"), "one record for both");
+    assert!(!rig.let_through("call_2"), "nobody heard that it may run");
 }
 
 #[tokio::test(start_paused = true)]
