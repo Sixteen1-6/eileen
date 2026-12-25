@@ -221,19 +221,18 @@ fn a_session_that_is_not_known_to_be_back_is_ended_and_never_said_to_be() {
 #[test]
 fn a_cli_that_does_not_answer_for_its_mode_in_time_is_ended() {
     runtime().block_on(async {
-        let redactor = Redactor::new();
+        let has = Duration::from_secs(30);
+        let due = |cli: &ClaudeSession| cli.session.as_ref().unwrap().requests.mode_by();
         for on in [false, true] {
             let mut cli = in_bypass();
+            let before = Instant::now();
             cli.set_bypass(on).await.unwrap();
-            later(Duration::from_secs(15)).await;
-            // A second request does not put off the first one's end.
+            let by = due(&cli).unwrap();
+            assert!((before + has..=Instant::now() + has).contains(&by), "no more and no less");
+            later(has / 2).await;
             cli.set_bypass(on).await.unwrap();
-            // A paused clock goes on by itself to whichever ends first, this wait or the session.
-            time::pause();
-            let told = timeout(Duration::from_secs(10), cli.next(&redactor, None)).await;
-            time::resume();
-            assert!(told.is_err() && cli.running(), "it has more time");
-            later(Duration::from_secs(5)).await;
+            assert_eq!(due(&cli), Some(by), "a second request does not put that off");
+            later(has / 2 + Duration::from_secs(1)).await;
             let silent = DriverError::ControlDeadline { request: "set_permission_mode" };
             assert_ended(&mut cli, silent, "no answer").await;
         }
