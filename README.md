@@ -99,7 +99,7 @@ A survey dated 2026-10-11 found that the halves of Eileen already exist. A close
 
 ## Status
 
-**Eileen does not hold a live conversation yet.** `eileen run` starts the core, and the pieces of the first live conversation (slice S1: the real microphone and speakers, a mute key, one command that needs no model, one interruption, one brain answer and one Claude job) are being joined. The parts of the desktop, the apps and the overlay that need no live run are built beside it; what touches a real desktop waits until it passes on the owner's PC.
+**Eileen does not hold a live conversation yet.** `eileen run` starts the core, and the pieces of the first live conversation (slice S1: the real microphone and speakers, a mute key, one command that needs no model, one interruption, one brain answer and one Claude job) are being joined. The parts of the desktop, the apps and the overlay that need no live run are built beside it, and so is Eileen's own, small control of real windows (decision D112). What moves the mouse, types or takes a picture of the screen waits until it passes on the owner's PC.
 
 [docs/CONTEXT.md](docs/CONTEXT.md) says what works today, what was decided lately and what comes next, and is kept current. Each work package records its details in [docs/wp/](docs/wp/), which is more current than the status column in [docs/ROADMAP.md](docs/ROADMAP.md).
 

@@ -21,7 +21,7 @@ One sentence: talk to it with no wake word, it knows what is on the Windows desk
 | M5: Phone channels | channels | moved to v0.2 as the first outward connector | | deferred |
 | M6: Integration demo and the test fleet | integration | WP9 (fleet, benchmarks, demo); scenario sharing already ships with slice S1 (WP2) | M1 to M4 | not started |
 
-The build order is not the milestone order. The thin slice comes first and is live: as soon as its four named pull requests (the runtime's live wiring, the Claude brain and worker, and the audio and speech slice) have merged, which the plan schedules inside the first feature wave, with the real microphone and speakers, a mute key and a console view, one fast-path command, one interruption, one brain answer and one Claude job. No desktop or app work starts until it passes on the owner's PC. BUILD.md section 6.1 has the waves and the rules that keep parallel builds from overloading the owner's PC.
+The build order is not the milestone order. The thin slice comes first and is live: as soon as its four named pull requests (the runtime's live wiring, the Claude brain and worker, and the audio and speech slice) have merged, which the plan schedules inside the first feature wave, with the real microphone and speakers, a mute key and a console view, one fast-path command, one interruption, one brain answer and one Claude job. Desktop and app work that needs the owner's PC, the mouse, the keyboard or a picture of the screen starts once it passes there; the rest is built beside it (decision D112). BUILD.md section 6.1 has the waves and the rules that keep parallel builds from overloading the owner's PC.
 
 ### What changed in October, and why
 

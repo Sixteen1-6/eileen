@@ -155,8 +155,9 @@ less the device's own latency, safety offset and stream latency as well, read at
 `cargo xtask lint-repo` holds the frameworks where #873 put them: under check 10, a `#[link]`
 (however spaced, inner or outer, under any depth of `cfg_attr`) passes only in the `ffi` module
 of a `-mac` crate directly under `crates/`, and only for CoreAudio, AudioToolbox or AVFoundation
-as frameworks, for LocalAuthentication in `eileen-shell-mac` alone (since #1165), or for `objc`,
-its keys in any order and spacing; anything else is reported
+as frameworks, for LocalAuthentication in `eileen-shell-mac` alone (since #1165), for
+ApplicationServices, AppKit, CoreFoundation and CoreGraphics in `eileen-desktop-mac` alone
+(decision D112), or for `objc`, its keys in any order and spacing; anything else is reported
 (`lint_repo::code::tests::a_native_link_outside_a_mac_crates_ffi_module_or_list_fails`), and
 `eileen-audio-mac`'s four links pass (`the_mac_audio_crates_own_links_pass`). A build script
 that prints `rustc-link-lib`, `rustc-link-arg` or `rustc-flags`, and a `.cargo/config` whose
