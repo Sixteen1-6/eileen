@@ -1,7 +1,10 @@
-use std::future::{Future, pending, ready};
-use std::sync::Mutex;
+use std::future::{Future, pending, poll_fn, ready};
+use std::pin::{Pin, pin};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::task::{Context, Waker};
+use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
+use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, Waker};
+use std::time::Duration;
 
 use eileen_contracts::core_io::ShimRole;
 use eileen_contracts::harness::{
@@ -99,6 +102,29 @@ fn spec() -> SessionSpec {
     spec
 }
 
+/// How long a test waits for what is to come.
+const HANG: Duration = Duration::from_secs(20);
+
+/// Polls `task`, which does not end, until `endpoints` has recorded what `until` looks for.
+async fn drive_until<T: std::fmt::Debug>(
+    mut task: Pin<&mut impl Future<Output = T>>,
+    endpoints: &Registry,
+    until: impl Fn(&[Action]) -> bool,
+) {
+    let seen = poll_fn(|cx| {
+        if let Poll::Ready(ended) = task.as_mut().poll(cx) {
+            panic!("it ended: {ended:?}");
+        }
+        if until(&endpoints.actions.lock().unwrap()) {
+            return Poll::Ready(());
+        }
+        // An `open` records on a thread of its own, which wakes nobody.
+        cx.waker().wake_by_ref();
+        Poll::Pending
+    });
+    tokio::time::timeout(HANG, seen).await.expect("it never came");
+}
+
 /// Checks that a future can move to another task, as the harness component's tasks need.
 fn needs_send(_: &impl Send) {}
 
@@ -172,7 +198,7 @@ fn grounds() -> SessionGrounds {
 
 #[tokio::test]
 async fn recycle_closes_before_reopening_the_same_worker_with_fresh_tokens() {
-    let endpoints = Registry::default();
+    let endpoints = Arc::new(Registry::default());
     let spec = spec();
     let id = spec.session;
     let exit = run_worker(
@@ -219,7 +245,7 @@ async fn a_fresh_process_starts_under_the_bypass_mode_only_while_that_was_never_
         (true, [true, false], [true, true, false]),
         (false, [true, true], [false, false, false]),
     ] {
-        let endpoints = Registry::default();
+        let endpoints = Arc::new(Registry::default());
         let spec = SessionSpec { bypass: spec_says, ..spec() };
         let mut recycled = covered.into_iter();
         let exit = run_worker(
@@ -241,8 +267,11 @@ async fn a_fresh_process_starts_under_the_bypass_mode_only_while_that_was_never_
 
 #[tokio::test]
 async fn a_refused_reopen_after_a_recycle_closes_only_the_old_process() {
-    let endpoints =
-        Registry { refuse: Some(EndpointError::Random), refuse_after: 1, ..Registry::default() };
+    let endpoints = Arc::new(Registry {
+        refuse: Some(EndpointError::Random),
+        refuse_after: 1,
+        ..Registry::default()
+    });
     let spec = spec();
     let id = spec.session;
     let exit = run_worker(
@@ -267,9 +296,9 @@ async fn a_refused_reopen_after_a_recycle_closes_only_the_old_process() {
     );
 }
 
-#[test]
-fn dropping_the_worker_future_ends_the_driver_before_close() {
-    let endpoints = Registry::default();
+#[tokio::test]
+async fn dropping_the_worker_future_ends_the_driver_before_close() {
+    let endpoints = Arc::new(Registry::default());
     let spec = spec();
     let id = spec.session;
     let grounds = grounds();
@@ -281,10 +310,7 @@ fn dropping_the_worker_future_ends_the_driver_before_close() {
         async |_, _| pending().await,
     ));
     needs_send(&task);
-    assert!(
-        task.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending(),
-        "live worker"
-    );
+    drive_until(task.as_mut(), &endpoints, |seen| seen.contains(&Action::Spawn)).await;
     drop(task);
     assert_eq!(
         endpoints.history(),
@@ -294,14 +320,14 @@ fn dropping_the_worker_future_ends_the_driver_before_close() {
 
 #[tokio::test]
 async fn a_failed_worker_start_closes_the_registration() {
-    let endpoints = Registry::default();
+    let endpoints = Arc::new(Registry::default());
     let spec = spec();
     let id = spec.session;
     let exit = run_worker(
         &endpoints,
         &spec,
         &grounds(),
-        || ClaudeWorker::new(HarnessConfig::default(), std::sync::Arc::default()),
+        || ClaudeWorker::new(HarnessConfig::default(), Arc::default()),
         async |_, _| panic!("there is no executable"),
     )
     .await;
@@ -328,6 +354,7 @@ fn a_start_error_the_user_can_be_told_is_refused_before_its_exit_and_others_only
     for other in [
         StartError::SpecKind,
         StartError::Endpoints(EndpointError::Random),
+        StartError::Unfinished,
         StartError::Driver(DriverError::NoExecutable),
         StartError::Driver(DriverError::MemoryPathReported),
         StartError::Driver(DriverError::ControlRefused { request: "initialize" }),
@@ -338,10 +365,10 @@ fn a_start_error_the_user_can_be_told_is_refused_before_its_exit_and_others_only
 
 #[tokio::test]
 async fn an_exit_before_readiness_keeps_its_code_and_closes_the_registration() {
-    let endpoints = Registry {
+    let endpoints = Arc::new(Registry {
         start_error: Some(DriverError::EndedBeforeReady { code: Some(29) }),
         ..Registry::default()
-    };
+    });
     let spec = spec();
     let id = spec.session;
     let exit = run_worker(
@@ -362,7 +389,8 @@ async fn an_exit_before_readiness_keeps_its_code_and_closes_the_registration() {
 
 #[tokio::test]
 async fn a_duplicate_open_neither_spawns_nor_closes_the_live_session() {
-    let endpoints = Registry { refuse: Some(EndpointError::AlreadyOpen), ..Registry::default() };
+    let refuse = Some(EndpointError::AlreadyOpen);
+    let endpoints = Arc::new(Registry { refuse, ..Registry::default() });
     let mut spec = spec();
     spec.kind = JobKind::Librarian;
     spec.env = EnvPolicy::ConstructedAllowlist;
@@ -380,8 +408,8 @@ async fn a_duplicate_open_neither_spawns_nor_closes_the_live_session() {
 
 #[tokio::test]
 async fn a_worker_and_a_brain_cannot_open_each_others_role() {
-    let endpoints = Registry::default();
-    let exit = run_brain(&endpoints, &spec(), &grounds(), async |_| {
+    let endpoints = Arc::new(Registry::default());
+    let exit = run_brain(&*endpoints, &spec(), &grounds(), async |_| {
         panic!("a worker spec cannot start the brain")
     })
     .await;
@@ -468,4 +496,94 @@ fn dropping_the_brain_future_ends_its_process_before_close() {
         endpoints.history(),
         [Action::Open(id, ShimRole::Brain), Action::Spawn, Action::Drop, Action::Close(id)]
     );
+}
+
+/// A registry whose `open` waits, as one that reads a disk may, until the test lets it go.
+struct Slow {
+    registry: Registry,
+    go: Mutex<Receiver<()>>,
+}
+
+impl Slow {
+    fn new() -> (Arc<Self>, SyncSender<()>) {
+        let (let_go, go) = sync_channel(1);
+        (Arc::new(Self { registry: Registry::default(), go: Mutex::new(go) }), let_go)
+    }
+}
+
+impl SessionEndpoints for Slow {
+    fn open(
+        &self,
+        session: WorkerSessionId,
+        role: ShimRole,
+        grounds: &SessionGrounds,
+    ) -> Result<(HookEndpoint, ShimEndpoint), EndpointError> {
+        let opened = self.registry.open(session, role, grounds);
+        self.go.lock().unwrap().recv_timeout(HANG).map_err(|_| EndpointError::Random)?;
+        opened
+    }
+
+    fn close(&self, session: WorkerSessionId) {
+        self.registry.close(session);
+    }
+}
+
+/// On one runtime thread, so an `open` that held it would keep the test from letting it go.
+#[tokio::test]
+async fn an_open_that_waits_for_a_disk_holds_no_runtime_thread() {
+    let (endpoints, let_go) = Slow::new();
+    let (spec, grounds) = (spec(), grounds());
+    let worker = async |_: &mut Worker<'_>, _| WorkerEnd::Exited { code: Some(0) };
+    let new = || Worker(&endpoints.registry);
+    let mut task = Box::pin(run_worker(&endpoints, &spec, &grounds, new, worker));
+    let opening = |seen: &[Action]| matches!(seen, [Action::Open(..)]);
+    drive_until(task.as_mut(), &endpoints.registry, opening).await;
+    let_go.send(()).unwrap();
+    assert_eq!(task.await, Ok(Some(0)));
+}
+
+#[tokio::test]
+async fn a_start_dropped_while_it_opens_closes_what_was_opened() {
+    let (endpoints, let_go) = Slow::new();
+    let (spec, grounds) = (spec(), grounds());
+    let worker = async |_: &mut Worker<'_>, _| panic!("a dropped start drives nothing");
+    let new = || Worker(&endpoints.registry);
+    let mut task = Box::pin(run_worker(&endpoints, &spec, &grounds, new, worker));
+    let opening = |seen: &[Action]| matches!(seen, [Action::Open(..)]);
+    drive_until(task.as_mut(), &endpoints.registry, opening).await;
+    drop(task);
+    assert_eq!(endpoints.registry.actions.lock().unwrap().len(), 1, "nothing to close yet");
+    let_go.send(()).unwrap();
+    let id = spec.session;
+    let both = [Action::Open(id, ShimRole::Worker(id)), Action::Close(id)];
+    let closed = |seen: &[Action]| *seen == both;
+    let nobody = pin!(pending::<()>());
+    drive_until(nobody, &endpoints.registry, closed).await;
+}
+
+/// A registry whose `open` panics, so its task on the blocking pool gives no answer.
+struct Broken;
+
+impl SessionEndpoints for Broken {
+    fn open(
+        &self,
+        _: WorkerSessionId,
+        _: ShimRole,
+        _: &SessionGrounds,
+    ) -> Result<(HookEndpoint, ShimEndpoint), EndpointError> {
+        panic!("a registry that breaks")
+    }
+
+    fn close(&self, _: WorkerSessionId) {
+        panic!("nothing was opened");
+    }
+}
+
+#[tokio::test]
+async fn an_open_that_panics_spawns_nothing_and_ends_the_start() {
+    let (spec, grounds) = (spec(), grounds());
+    let worker = async |_: &mut Worker<'_>, _| panic!("a start with no endpoints drives nothing");
+    let new = || panic!("no driver is made");
+    let ended = run_worker(&Arc::new(Broken), &spec, &grounds, new, worker).await;
+    assert_eq!(ended, Err(StartError::Unfinished));
 }

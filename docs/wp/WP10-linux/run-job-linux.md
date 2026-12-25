@@ -60,5 +60,6 @@ its checks pass; not an owner decision, and open to the owner's word.
 - Not yet verified: any of it with the real claude CLI. The test plays how the CLI reads those
   flags, the hook and the MCP file, and leaves out its other flags, settings and hooks, and the
   `server/discover` that it opens the shim with, so a green run does not show that the real CLI
-  takes what Eileen gives it. Nor the folder `~/.eileen/jobs` (BUILD.md 2.15), which no job gets
-  yet, nor a worker's narration, which the core drops until WP1 builds it.
+  takes what Eileen gives it. Nor the folder `~/.eileen/jobs` (BUILD.md 2.15), which a run with a
+  data folder of its own, as this test's is, does not use ([jobs-folder.md](jobs-folder.md)), nor a
+  worker's narration, which the core drops until WP1 builds it.
