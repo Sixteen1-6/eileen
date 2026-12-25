@@ -183,8 +183,14 @@ impl Record {
     pub(super) fn write(&self, row: &Row<'_>, at: WallTime) -> io::Result<()> {
         let line = row.line(at)?;
         let mut file = ends_a_line(&self.file(at))?;
+        let is_first = file.metadata()?.len() == 0;
         file.write_all(line.as_bytes())?;
-        file.sync_data()
+        file.sync_data()?;
+        // The folder has the name of a new file. Windows opens no folder for this.
+        if is_first && !cfg!(windows) {
+            File::open(&self.folder)?.sync_all()?;
+        }
+        Ok(())
     }
 
     /// Removes the files that are too old. One that cannot be removed goes at the next time.
