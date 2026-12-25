@@ -16,8 +16,8 @@
 //!   ([`recent`]); face picking, crops and tracking ([`faces`]).
 //! - `routes_lookup` ([`routes`]: the registry query page by page, the reply parser, which entries
 //!   are about the app, the day's cache, verified namespaces and `app-vendors.toml`, the only
-//!   source of `from_app_vendor`) and the installer for approved MCP servers ([`install`]: the
-//!   plan, the check of npm's lockfile, the one Eileen writes from it, and their refusals);
+//!   source of `from_app_vendor`) and the installer for approved MCP servers ([`install`]: from
+//!   the plan through npm's lockfile to the setting, with a sentence for each way it can fail);
 //!   `models.toml` for the face model and `eileen-apps setup` and `doctor` ([`cli`]).
 //! - The `resolve_reply`, `resolve_settings`, `registry_reply`, `media_link` and `npm_lock` fuzz
 //!   targets' entries (`fuzz_entry`).

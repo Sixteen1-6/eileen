@@ -188,7 +188,7 @@ fn install_on(
 }
 
 #[test]
-fn recorded_lockfiles_start_with_node_from_their_folder() {
+fn recorded_lockfiles_name_the_script_that_starts_the_server() {
     let cases = [
         (
             install(
@@ -210,9 +210,13 @@ fn recorded_lockfiles_start_with_node_from_their_folder() {
     ];
     for (install, script) in cases {
         let install = install.unwrap();
-        assert_eq!(install.command, "node");
+        // Each server's own `package.json` names the script as npm's lockfile does, which stands
+        // in for it here.
+        let lock: serde_json::Value = serde_json::from_str(&install.lockfile).unwrap();
+        let own = install.own.strip_prefix("/eileen/mcp/files").unwrap().to_str().unwrap();
+        let manifest = lock["packages"][own.replace('\\', "/")].to_string();
         let script = Path::new("/eileen/mcp/files/node_modules").join(script);
-        assert_eq!(install.args.iter().map(Path::new).collect::<Vec<_>>(), [script]);
+        assert_eq!(install.script(manifest.as_bytes()), Some(script));
         assert_eq!(install.skipped, Vec::new());
     }
     let scripted = install("install-script.json", "esbuild", "0.24.0").unwrap();

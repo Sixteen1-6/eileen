@@ -86,7 +86,10 @@ pub fn run(
         let rng = Process::rng()?;
         let (setup, wired, view) = process.enter(|root| {
             let mut wired = wire(args, root)?;
-            let shown = args.console.then(|| view::start(&mut wired.components, io::stdout()));
+            let shown = args.console.then(|| {
+                let keys = view::terminal_keys(root.clock);
+                view::start(&mut wired.components, io::stdout(), keys)
+            });
             let setup = Setup {
                 data_dir: root.data_dir.to_path_buf(),
                 session: root.session,
@@ -158,7 +161,7 @@ impl From<RunError> for CliError {
 
 pub(crate) mod servers;
 pub(crate) mod speech;
-mod view;
+pub(crate) mod view;
 
 #[cfg(test)]
 mod tests;

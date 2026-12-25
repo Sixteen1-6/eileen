@@ -55,6 +55,7 @@ jobs:
     name: fuzz
     if: inputs.fuzz_targets || github.event.label.name == 'fuzz-10m'
     permissions:
+      actions: read # the corpus that the nights on `main` have grown
       contents: read
     uses: $/.github/workflows/fuzz.yml
     with:
