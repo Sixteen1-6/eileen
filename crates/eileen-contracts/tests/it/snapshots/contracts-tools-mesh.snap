@@ -245,6 +245,30 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ],
       "type": "object"
     },
+    "MeshNeed": {
+      "description": "An agent that waits for the person's permission.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/MeshAgent",
+          "description": "The agent."
+        },
+        "wants": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MeshWant"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it wants to do. `None` when that could not be read, and it is told once it can be."
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "type": "object"
+    },
     "MeshOne": {
       "description": "`mesh_interrupt` (ends the turn, not the agent) and `mesh_stop` (ends the agent). Tier 1.",
       "properties": {
@@ -439,6 +463,17 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
+        },
+        "wants": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MeshWant"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What it waits for the person's permission for."
         }
       },
       "required": [
@@ -618,7 +653,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "`mesh_wait`: waits until one of the agents needs somebody. Tier 0.",
       "properties": {
         "agents": {
-          "description": "The agents' ids, 1 to 16. Leave out those you are done with, or it ends at once. One that\nneeds a permission does not end it: only the person gives that, in Eileen.",
+          "description": "The agents' ids, 1 to 16. Leave out those you are done with, or it ends at once. One that\nwaits for the person's permission ends it once, so that you can tell them.",
           "items": {
             "$ref": "#/$defs/AgentId"
           },
@@ -640,7 +675,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "type": "object"
     },
     "MeshWaitOutput": {
-      "description": "What `mesh_wait` returns. With nothing in `ready` or `lost`, the time ran out.",
+      "description": "What `mesh_wait` returns. With nothing in `ready`, `needs_permission` or `lost`, the time ran\nout.",
       "properties": {
         "away": {
           "description": "Those whose computer cannot be reached. They may well still work.",
@@ -656,6 +691,13 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           },
           "type": "array"
         },
+        "needs_permission": {
+          "description": "Those that wait for the person's permission. Only the person gives it, in Eileen, so the\ncaller tells them and waits on. What an agent wants is told once, and again after a while if\nit still waits; in between it is among those that work. Of several things one agent wants,\nthe oldest is told first.",
+          "items": {
+            "$ref": "#/$defs/MeshNeed"
+          },
+          "type": "array"
+        },
         "ready": {
           "description": "Those that need the caller: their turn is over, they ask something, or they are gone. Each\nrecap covers what the agent did since it was last told something. Many at once share the\nroom there is, so each is shorter.",
           "items": {
@@ -664,7 +706,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "array"
         },
         "working": {
-          "description": "All others that can be reached: they work, or wait for the person's permission.",
+          "description": "All others that can be reached: they work, or still wait for the person's permission.",
           "items": {
             "$ref": "#/$defs/MeshAgent"
           },
@@ -673,9 +715,54 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       },
       "required": [
         "ready",
+        "needs_permission",
         "working",
         "away",
         "lost"
+      ],
+      "type": "object"
+    },
+    "MeshWant": {
+      "description": "What an agent wants to do and may not without the person's permission, in short. The person\nreads the whole of it in Eileen before they answer.",
+      "properties": {
+        "entry": {
+          "description": "The number of the entry that says it whole, for `mesh_read`.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "on": {
+          "description": "What it wants to use it on: a command, a file, a page.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-eileen-text": "untrusted"
+        },
+        "tool": {
+          "description": "The tool it wants to use, as its AI names it.",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        },
+        "waits_another_s": {
+          "description": "For how many more seconds it waits, as far as the two computers' clocks agree. Without an\nanswer until then it goes on without.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "why": {
+          "description": "Why that takes a permission.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-eileen-text": "untrusted"
+        }
+      },
+      "required": [
+        "entry",
+        "tool",
+        "waits_another_s"
       ],
       "type": "object"
     }
@@ -952,7 +1039,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "`mesh_wait`: waits until one of the agents needs somebody. Tier 0.",
       "properties": {
         "agents": {
-          "description": "The agents' ids, 1 to 16. Leave out those you are done with, or it ends at once. One that\nneeds a permission does not end it: only the person gives that, in Eileen.",
+          "description": "The agents' ids, 1 to 16. Leave out those you are done with, or it ends at once. One that\nwaits for the person's permission ends it once, so that you can tell them.",
           "items": {
             "$ref": "#/$defs/AgentId"
           },
@@ -2395,6 +2482,50 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             ],
             "type": "object"
           },
+          "MeshWant": {
+            "description": "What an agent wants to do and may not without the person's permission, in short. The person\nreads the whole of it in Eileen before they answer.",
+            "properties": {
+              "entry": {
+                "description": "The number of the entry that says it whole, for `mesh_read`.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "on": {
+                "description": "What it wants to use it on: a command, a file, a page.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              },
+              "tool": {
+                "description": "The tool it wants to use, as its AI names it.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              },
+              "waits_another_s": {
+                "description": "For how many more seconds it waits, as far as the two computers' clocks agree. Without an\nanswer until then it goes on without.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "why": {
+                "description": "Why that takes a permission.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              }
+            },
+            "required": [
+              "entry",
+              "tool",
+              "waits_another_s"
+            ],
+            "type": "object"
+          },
           "QuestionPart": {
             "description": "One part of a question.",
             "properties": {
@@ -2515,6 +2646,17 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "wants": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/MeshWant"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What it waits for the person's permission for."
           }
         },
         "required": [
@@ -3054,6 +3196,30 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             ],
             "type": "object"
           },
+          "MeshNeed": {
+            "description": "An agent that waits for the person's permission.",
+            "properties": {
+              "agent": {
+                "$ref": "#/$defs/MeshAgent",
+                "description": "The agent."
+              },
+              "wants": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/MeshWant"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "What it wants to do. `None` when that could not be read, and it is told once it can be."
+              }
+            },
+            "required": [
+              "agent"
+            ],
+            "type": "object"
+          },
           "MeshQuestion": {
             "description": "An agent's open question.",
             "properties": {
@@ -3161,6 +3327,17 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "format": "uint64",
                 "minimum": 0,
                 "type": "integer"
+              },
+              "wants": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/MeshWant"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "What it waits for the person's permission for."
               }
             },
             "required": [
@@ -3248,6 +3425,50 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             ],
             "type": "object"
           },
+          "MeshWant": {
+            "description": "What an agent wants to do and may not without the person's permission, in short. The person\nreads the whole of it in Eileen before they answer.",
+            "properties": {
+              "entry": {
+                "description": "The number of the entry that says it whole, for `mesh_read`.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "on": {
+                "description": "What it wants to use it on: a command, a file, a page.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              },
+              "tool": {
+                "description": "The tool it wants to use, as its AI names it.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              },
+              "waits_another_s": {
+                "description": "For how many more seconds it waits, as far as the two computers' clocks agree. Without an\nanswer until then it goes on without.",
+                "format": "uint64",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "why": {
+                "description": "Why that takes a permission.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              }
+            },
+            "required": [
+              "entry",
+              "tool",
+              "waits_another_s"
+            ],
+            "type": "object"
+          },
           "QuestionPart": {
             "description": "One part of a question.",
             "properties": {
@@ -3285,7 +3506,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "description": "What `mesh_wait` returns. With nothing in `ready` or `lost`, the time ran out.",
+        "description": "What `mesh_wait` returns. With nothing in `ready`, `needs_permission` or `lost`, the time ran\nout.",
         "properties": {
           "away": {
             "description": "Those whose computer cannot be reached. They may well still work.",
@@ -3301,6 +3522,13 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             },
             "type": "array"
           },
+          "needs_permission": {
+            "description": "Those that wait for the person's permission. Only the person gives it, in Eileen, so the\ncaller tells them and waits on. What an agent wants is told once, and again after a while if\nit still waits; in between it is among those that work. Of several things one agent wants,\nthe oldest is told first.",
+            "items": {
+              "$ref": "#/$defs/MeshNeed"
+            },
+            "type": "array"
+          },
           "ready": {
             "description": "Those that need the caller: their turn is over, they ask something, or they are gone. Each\nrecap covers what the agent did since it was last told something. Many at once share the\nroom there is, so each is shorter.",
             "items": {
@@ -3309,7 +3537,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "type": "array"
           },
           "working": {
-            "description": "All others that can be reached: they work, or wait for the person's permission.",
+            "description": "All others that can be reached: they work, or still wait for the person's permission.",
             "items": {
               "$ref": "#/$defs/MeshAgent"
             },
@@ -3318,6 +3546,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         "required": [
           "ready",
+          "needs_permission",
           "working",
           "away",
           "lost"

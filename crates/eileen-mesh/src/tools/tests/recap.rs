@@ -1,5 +1,6 @@
 //! What a recap makes of an agent's entries.
 
+use super::needs::wants;
 use super::*;
 use crate::tools::fit::written;
 use crate::tools::list::{Rooms, shown};
@@ -38,6 +39,8 @@ fn story(after: u64, events: Vec<AgentEvent>) -> Story {
     let last = entries.last().map_or(after, |entry| entry.seq);
     let asked = entries.iter().rfind(|entry| matches!(entry.event, AgentEvent::Asked { .. }));
     let asked = asked.cloned();
+    let wanted = entries.iter().rfind(|entry| matches!(entry.event, AgentEvent::Wants(_)));
+    let wanted = wanted.cloned();
     let agent = Agent {
         id: AgentId::from_parts(1, 1),
         route: Route::CLAUDE,
@@ -46,18 +49,18 @@ fn story(after: u64, events: Vec<AgentEvent>) -> Story {
         state: AgentState::Idle,
         since: None,
         question: asked.as_ref().map(|asked| asked.seq),
-        wants: None,
+        wants: wanted.as_ref().map(|wanted| wanted.seq),
         home: None,
         last,
     };
-    Story { agent, after, task: None, asked, entries, before: Vec::new() }
+    Story { agent, after, task: None, asked, wanted, entries, before: Vec::new() }
 }
 
 pub(super) fn recap(story: &Story, tokens: u16) -> MeshRecap {
     let (machines, machine) = (Machines(Vec::new()), MachineId::from_random([0; 16]));
     let agent = shown(&machines, &machine, &story.agent, WallTime(0), Rooms::FEW);
     let most = usize::from(tokens) * 2;
-    let recap = story.recap(agent, most);
+    let recap = story.recap(agent, WallTime(0), most);
     assert!(written(&recap) <= most, "{recap:?}");
     recap
 }
@@ -361,4 +364,18 @@ fn a_story_begins_again_with_the_last_message() {
     // The message came before what could be read, so all before that is not covered.
     let since = story(4, vec![said("did two")]).since_it_was_told();
     assert_eq!((since.after, since.entries.len()), (0, 1));
+}
+
+#[test]
+fn what_the_agent_wants_takes_a_quarter_of_its_recap_at_most() {
+    let long = "word ".repeat(9_000);
+    let wants = wants(&long, "It writes outside.").event;
+    let story = story(0, vec![told(&long), wants, said(&long)]);
+    // One of sixteen that are ready at once has 500.
+    for tokens in [spec::RECAP, 500] {
+        let recap = recap(&story, tokens);
+        let (all, room) = (usize::from(tokens) * 2, written(&recap.wants));
+        assert!(room <= all / 4 && room > all / 8, "{room} of {all}");
+        assert!(written(&recap.said) > room, "what it reports has more: {recap:?}");
+    }
 }
