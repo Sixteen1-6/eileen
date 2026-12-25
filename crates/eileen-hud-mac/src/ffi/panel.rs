@@ -45,7 +45,9 @@ impl Panel {
     /// A window that shows nothing yet, or `None` when there can be none. Only on the first thread
     /// of a process that is an app (`App::start`).
     pub(crate) fn new(part: Part) -> Option<Self> {
-        let window = without_frame()?;
+        /// `NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel`.
+        const STYLE: usize = 1 << 7;
+        let window = without_frame(c"NSPanel", STYLE)?;
         let panel = window.as_ptr();
         for (set, value) in part.looks() {
             // SAFETY: an `NSPanel`, each of whose setters here takes a `BOOL`.
@@ -151,23 +153,21 @@ impl Part {
     }
 }
 
-/// A new panel with neither frame nor title, which does not show yet, or `None` when there can be
-/// none.
-fn without_frame() -> Option<Held> {
-    /// `NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel`.
-    const STYLE: usize = 1 << 7;
+/// A new window of this class and of a style that has neither frame nor title, which does not show
+/// yet, or `None` when there can be none.
+pub(super) fn without_frame(kind: &CStr, style: usize) -> Option<Held> {
     /// `NSBackingStoreBuffered`.
     const BUFFERED: usize = 2;
     const NOTHING: Area = Area { x: 0.0, y: 0.0, w: 1.0, h: 1.0 };
     // SAFETY: every class has `alloc`; what it gives goes to an `init` at once, which takes over
     // its reference.
-    let new = unsafe { GIVES(class(c"NSPanel")?, method(c"alloc")) };
+    let new = unsafe { GIVES(class(kind)?, method(c"alloc")) };
     let init = method(c"initWithContentRect:styleMask:backing:defer:");
-    // SAFETY: a new panel, with a store of the header's, made at once.
-    let panel = Held::new(unsafe { MAKES_A_WINDOW(new, init, NOTHING, STYLE, BUFFERED, 0) })?;
-    // SAFETY: an `NSPanel`, whose one reference is the one that this holds.
-    unsafe { TAKES_BOOL(panel.as_ptr(), method(c"setReleasedWhenClosed:"), 0) };
-    Some(panel)
+    // SAFETY: a new window, with a store of the header's, made at once.
+    let window = Held::new(unsafe { MAKES_A_WINDOW(new, init, NOTHING, style, BUFFERED, 0) })?;
+    // SAFETY: an `NSWindow`, whose one reference is the one that this holds.
+    unsafe { TAKES_BOOL(window.as_ptr(), method(c"setReleasedWhenClosed:"), 0) };
+    Some(window)
 }
 
 /// Gives the window's view a layer whose contents are the HUD's to set, and the view never draws.
