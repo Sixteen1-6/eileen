@@ -69,7 +69,8 @@ explain any required restart and never replay a refused action automatically.
 | Automation | Before sending Apple events, name the target and operation. Call [AEDeterminePermissionToAutomateTarget][ae] with prompting off first. Ask for that target only after the user agrees. Explain why in `NSAppleEventsUsageDescription`. | Stop scripting that app. Other apps' grants and ordinary launches still work. Do not retry the refused operation through simulated clicks. |
 
 The `Automation` trait uses Accessibility. The Automation permission in Settings concerns
-Apple events. A system grant never supplies Eileen's approval for an action.
+Apple events. A system grant never supplies Eileen's approval for an action. The person's own finger or
+password, asked for by Eileen for one question, does (`PersonCheck` in section 4).
 
 For the general pasteboard, `.default` and `.ask` can prompt on a programmatic read.
 In either case, attempt the snapshot only after the user explicitly chooses paste
@@ -96,6 +97,7 @@ implementation as the apps sidecar. App scripting and media stay in the apps sid
 | `MachineIdentity` | `eileen-shell-mac` | Read the [platform UUID][uuid] (`IOPlatformUUID`) through IOKit. Return `None` when there is no usable ID. Only the neutral [machine hash](../crates/eileen-platform/src/machine.rs) combines it with the salt and random install ID. Never persist or log the raw UUID. |
 | `MachineProbe` | `eileen-shell-mac` | [sysctlbyname][cpu] for CPU classes, memory and OS build, Mach tick deltas for load, IOKit for power, Metal for the GPU, `statfs` for the data volume and Core Graphics for displays. Watch power and display changes. |
 | `SecretStore` | `eileen-shell-mac` | Security framework [Keychain Services][keychain] for Eileen's own named items. Distinguish a missing item from a denied read. Vendor sign-ins stay with the user. |
+| `PersonCheck` | `eileen-shell-mac` | LocalAuthentication: an [LAContext][la] with the policy `deviceOwnerAuthentication`, which takes a finger, an Apple Watch or the account's password. A new context for each question, kept until its reply, because a used one lets the next question pass unasked. `invalidate` closes the window. Ask `canEvaluatePolicy` first, and never inside a reply. |
 | `PathProbe` | `eileen-shell-mac` | Darwin `openat`, `fstatat` and `readlinkat` for a component walk without following unchecked links. Use Foundation for file URLs and [Launch Services][ls] for handlers. Refuse ambiguous aliases, mounts or hard links. |
 | `AppHost` | `eileen-apps-mac` | [NSWorkspace][workspace] and `NSRunningApplication` for running apps. Prefer the app's API or MCP server, then its documented Apple events for supported operations. Keep the Resolve process check here. |
 | `Grounding` | `eileen-desktop-mac` | AppKit screens, NSWorkspace focus and the [Accessibility API][ax] (`AXUIElement`, `AXObserver`) for windows, hit tests, selection, focus and changes. Check for other microphone users through Core Audio. |
@@ -161,6 +163,7 @@ keep the old binding and offer another. Retain only dictation key presses and re
 and the physical match needed for a protected action. Never store typed keys or positions.
 The menu can mute and can never approve. Require evidence of a real device for unmute,
 approval hotkeys and protected HUD clicks. Until that check works, refuse those inputs.
+`PersonCheck` needs no such evidence: the system itself takes the finger or the password.
 Keep the desktop input lock and block Eileen's own hotkeys and windows as in
 [BUILD.md section 2.6](BUILD.md#26-computer-use-eileens-own-desktop-server).
 
@@ -421,6 +424,7 @@ traits, contracts, guidance and workflows go through their owners by amendment.
 [uuid]: https://developer.apple.com/documentation/iokit/kioplatformuuidkey
 [cpu]: https://developer.apple.com/documentation/kernel/1387446-sysctlbyname/determining_system_capabilities
 [keychain]: https://developer.apple.com/documentation/security/keychain-services
+[la]: https://developer.apple.com/documentation/localauthentication/lacontext
 [ls]: https://developer.apple.com/documentation/coreservices/launch_services
 [workspace]: https://developer.apple.com/documentation/AppKit/NSWorkspace
 [ax]: https://developer.apple.com/documentation/applicationservices/axuielement_h

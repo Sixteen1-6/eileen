@@ -462,7 +462,7 @@ Architecture decision log for Eileen. One entry per decision, in the order they 
 ## D43. Approvals come only from the user, and the worker route is proven against the real CLI
 
 - Date: 2026-10-20
-- Status: accepted (owner answer of 2026-10-20); amended by D51
+- Status: accepted (owner answer of 2026-10-20); amended by D51 and D108
 - Amends: D14 (approval sources) and D30 (how a worker's tier-2 call reaches the user)
 - Decision: An approval is built only from the user's own input: a physical click on the HUD (synthetic input is ignored), the tray, the approval hotkey, or speech inside the voice window. For tier 2 by voice the user says the action word ("yes, push") or the assistant's name; voice approval is off while other audio plays, while another app uses the microphone, and during fleet and nightly runs. Other media pause while the question is open. An unanswered request waits on the HUD until the job's deadline. Grants cover the exact call that was shown, and an approval is bound to its target. The summary is built by Eileen's code, never by a worker. How a worker's tier-2 call reaches Eileen (the `PermissionRequest` hook held open, `--permission-prompt-tool`, or deny then steer) is decided by WP3's contract test against the real CLI before the harness merges, and re-checked by the weekly and nightly contract tests.
 - Why: The `ask` path through the permission-prompt tool was never tested and the flag no longer appears in `claude --help` on 2.1.304; the earlier rule let any "yes" the microphone heard approve, including a video Eileen had opened itself.
@@ -540,7 +540,7 @@ Architecture decision log for Eileen. One entry per decision, in the order they 
 ## D51. Approvals and the conversation window, revised
 
 - Date: 2026-10-20
-- Status: accepted (architect, after the first verification round; the owner's standing rule applies); amended by D62, D76 and D81
+- Status: accepted (architect, after the first verification round; the owner's standing rule applies); amended by D62, D76, D81 and D108
 - Amends: D42 (who passes inside the conversation window, and what is never suspended), D43 (the forms of a tier-2 voice approval and its order), D47 (the tray is not an approval source)
 - Decision: A tier-2 approval by voice needs the action word, and also a speaker match once the speaker check is adopted and the user enrolled; a bare "yes" or "Eileen, yes" answers only clarifying questions, confirm steps and tier-1 asks. The approve, deny and unmute hotkeys count only when Raw Input saw the chord come from a keyboard, and the desktop server refuses to press any of Eileen's hotkeys. The tray offers no approval. When an approval is asked, the core pauses media first, waits for the pause to be confirmed, then decides the voice mode and speaks; the voice window opens after the question has drained plus an echo tail. Inside the conversation window only commands and replies pass without the local addressee score; media-control and stop words are never suspended while other audio plays. Every resolution records its `ApprovalSource`.
 - Why: `RegisterHotKey` fires on injected keystrokes, so a worker could press "approve"; "Eileen, yes" from any voice was weaker than the action word the other documents promised; a question could be heard as its own answer; the window answered side talk such as "want coffee?"; and the suspension blocked "pause" while a video played.
@@ -1045,7 +1045,7 @@ Architecture decision log for Eileen. One entry per decision, in the order they 
 ## D96. Mesh is Eileen's own Rust node and link; the OpenHarness import is not merged
 
 - Date: 2026-12-13
-- Status: accepted (the owner approved it explicitly on 2026-12-13, replacing part of the owner direction of 2026-12-12; the owner confirmed the 20-character pairing code and QR pairing on 2026-12-13)
+- Status: accepted (the owner approved it explicitly on 2026-12-13, replacing part of the owner direction of 2026-12-12; the owner confirmed the 20-character pairing code and QR pairing on 2026-12-13); amended by D108
 - Supersedes: D91 ("Source and updates", "Kept", "Left out", "Removed from what is kept" and "How Eileen drives it") and D92 (the encryption "as upstream wrote it" and the relay built from upstream's `backend/`). D91's name, tool list, `eileen mesh mcp` and order stay, and so does D92's rule that no company's server and no third party's TURN service is used.
 - Amends: D11 and D37 (the phone is also reached by Eileen's own client over Mesh's link, beside the Telegram and ntfy connector)
 - Decision:
@@ -1317,3 +1317,29 @@ Architecture decision log for Eileen. One entry per decision, in the order they 
   - A turn whose end arrives before the take's stamp is judged without that call, and a stamp later than the 16-frame guard misses speech in between. Each OS's latency is measured before `TAKE_GUARD` is set from it and the late mark goes.
   - Recorded inputs and simulator regressions name both frames.
 - Source: BUILD.md sections 2.8, 3.3.3 and 3.3.7; D81 and D98; the review of `wp1/call-by-frame`; Home Assistant's [`audio_input.py`](https://github.com/home-assistant/core/blob/825424ff94/homeassistant/components/assist_pipeline/audio_input.py) (stream position), LiveKit Agents' [`audio_recognition.py`](https://github.com/livekit/agents/blob/9592e041/livekit-agents/livekit/agents/voice/audio_recognition.py) (wall-time start) and Pipecat's [`function_call_user_mute_strategy.py`](https://github.com/pipecat-ai/pipecat/blob/bf3cf086/src/pipecat/turns/user_mute/function_call_user_mute_strategy.py) (mutes by arrival).
+
+## D108. The system's own check of the person can answer an approval
+
+- Date: 2026-12-24
+- Status: accepted (the owner's "I should approve it with Touch ID" of 2026-12-24, spelling tidied, to the question whether the yes to an agent on another computer should be Touch ID or a button in a window; the details are Claude's)
+- Amends: D43 and D51 (which forms of the user's input answer an approval) and D96 (how a request from another computer is answered)
+- Decision:
+  - **One more form.** Beside the click, the hotkey and the action word, the system's own check of the person answers an approval: Touch ID or the Mac's password, Windows Hello, polkit. It answers whatever a click could, and records `ApprovalSource::PersonCheck`.
+  - **One check, one question.** A check passed for one question is the yes to that question only. An earlier one never counts, nor does the finger that has just unlocked the screen.
+  - **Asked by whoever holds the question.** The core, or the Mesh node at home, asks for the check itself, in a sentence that Eileen's code built, and hears the answer from the system alone. The whole request stands in Eileen's own window or terminal at the same time. One check is open at a time, and for two minutes at most; the request itself waits as long as any other.
+  - **Agents on another computer.** Their requests are answered by this check and by nothing else, on the person's own computer. If that computer cannot ask, the agent hears a no at once and is not kept waiting.
+- Why: A request from another computer reaches the person before the Mac has a HUD, hotkeys or a voice approval, and none of them says who is there. The system's check does. Its window belongs to the system, and it takes a finger or the account's password.
+  - Declined: a button in a window of Eileen's. A program that moves the mouse can press it, and an agent that controls the screen is one.
+  - Declined: a word typed in the terminal. A program that can write to the terminal can type it.
+  - Declined: the check for every approval on the person's own computer. A physical click is quicker there and stays.
+  - Declined: one check that opens a few minutes of yes, as `sudo` does. A yes that lasts is a choice of its own, never a side effect of answering one question.
+- Consequences:
+  - `eileen-platform` gains the trait `PersonCheck` with a fake. The Mac's implementation comes first, with WP12's requests. Windows and Linux follow, and until then a request that has only this answer is refused there.
+  - It shows that somebody who can unlock this account said yes. It does not show that they read the words, and a program running as the user can put up a window that looks alike. The answer to that one never reaches Eileen.
+  - **macOS**: a context that passed once lets the next question pass unasked, so each question takes a new one, kept until its reply. An empty text ends the program. Asking whether the check is available from inside a reply can hang.
+  - **Windows**: ask whether Windows Hello is available before asking for it, or the request can hang. Its window does not come to the front by itself.
+  - **Linux**: polkit shows the text of an installed policy file and never Eileen's words, and a rule on the machine can say yes without asking anybody, so Eileen checks that the action asks before it relies on it.
+  - The desktop server sends no input while a check is open, and never any to a window in which the system asks for the person's finger or password.
+  - Not decided here: whether the check also confirms a Safety setting, which needs a physical click on the HUD today.
+  - To measure with the Mac's implementation: how much of a long sentence the window shows, and whether a program can type into its password field. If one can, Eileen asks for the finger alone where the Mac has a sensor in reach.
+- Source: [OWNER-DIRECTION.md](OWNER-DIRECTION.md#2026-12-24), entry of 2026-12-24; read in code on 2026-12-24: robius-authentication ([`sys/apple.rs`](https://github.com/project-robius/robius/blob/f5dec09145dfee714387d0c9e92cd872a9d292dc/crates/authentication/src/sys/apple.rs), [`sys/windows/mod.rs`](https://github.com/project-robius/robius/blob/f5dec09145dfee714387d0c9e92cd872a9d292dc/crates/authentication/src/sys/windows/mod.rs), [`sys/linux/mod.rs`](https://github.com/project-robius/robius/blob/f5dec09145dfee714387d0c9e92cd872a9d292dc/crates/authentication/src/sys/linux/mod.rs)), Bitwarden ([`biometric/src`](https://github.com/bitwarden/clients/tree/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/desktop_native/biometric/src)) and Secretive ([`AuthenticationHandler.swift`](https://github.com/maxgoedjen/secretive/blob/4a5439939ac42916ed1470f2c5a236a11737004a/Sources/Packages/Sources/SecretAgentKit/AuthenticationHandler.swift): one window at a time, Cancel named Deny, a taken back question closes its window); Apple's [LAContext](https://developer.apple.com/documentation/localauthentication/lacontext); BUILD.md sections 2.5, 3.4 and 6.13.
