@@ -362,6 +362,7 @@ fn a_sure_turn_can_not_be_ignored() {
         "(\n---ignore---\n)",
         "```\n---ignore---\n```",
         "...\n---\n---ign",
+        "\u{1f44d}\n",
     ] {
         for split in [false, true] {
             assert_eq!(say(alone, split), sorry, "{alone:?} {split}");
@@ -369,7 +370,6 @@ fn a_sure_turn_can_not_be_ignored() {
     }
     for split in [false, true] {
         assert_eq!(say("---ignore---\nThey feed rivers.", split), "They feed rivers.");
-        assert_eq!(say("\u{1f44d}\n", split), "\u{1f44d}", "no marker: the HUD can show it");
     }
 
     // The brain's own job is an answer: nothing failed, and she says what she started.
@@ -379,7 +379,7 @@ fn a_sure_turn_can_not_be_ignored() {
     h.step(delta(turn, "---ignore---"));
     let effects = h.step(done(turn));
     let (_, clauses) = spoken(&effects).remove(0);
-    assert_eq!(clauses, ["Starting the hello file."], "{effects:?}");
+    assert_eq!(clauses, ["Started the hello file."], "{effects:?}");
 }
 
 #[test]
@@ -483,7 +483,7 @@ fn a_reply_shown_as_a_line_is_taken_back_by_a_late_marker() {
 }
 
 /// An answer shown while she was muted can still be read through room talk. Under a question that
-/// is surely for her, it would pass for the answer to that.
+/// is surely for her, or that the brain took as such, it would pass for the answer to that.
 #[test]
 fn only_a_question_surely_for_eileen_takes_an_older_line_away() {
     let older = "Rivers carry water.";
@@ -495,8 +495,10 @@ fn only_a_question_surely_for_eileen_takes_an_older_line_away() {
         h.step(done(turn));
         h.step(Input::User(UserInput::SetMute(false)));
         assert_eq!(h.hud_line(), Some(older));
-        ask_brain(&mut h, question);
+        let turn = ask_brain(&mut h, question);
         assert_eq!(h.hud_line(), line, "{question}");
+        h.step(dispatch(turn));
+        assert_eq!(h.hud_line(), None, "{question}: the brain acted on it");
     }
 }
 

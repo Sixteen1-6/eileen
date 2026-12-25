@@ -62,6 +62,22 @@ fn a_reply_shown_only_on_the_panel_is_an_answer() {
     assert_eq!(panel(&h).as_deref(), Some("# Rivers"));
 }
 
+/// The panel does not change then, so nobody could tell that the second question was answered.
+#[test]
+fn a_reply_that_the_panel_shows_already_is_said_to_be_there() {
+    for (part, told) in
+        [("# Rivers\n", vec!["The answer is still on the HUD."]), ("# Rivers\n- Nile\n", vec![])]
+    {
+        let mut h = Harness::new();
+        let turn = ask_brain(&mut h, "Eileen, show me the rivers");
+        h.step(delta(turn, "---hud---\n# Rivers\n"));
+        assert!(said(&h.step(done(turn))).is_empty(), "it was seen to come");
+        let turn = ask_brain(&mut h, "Eileen, show me the rivers");
+        assert!(said(&h.step(delta(turn, &format!("---hud---\n{part}")))).is_empty());
+        assert_eq!(said(&h.step(done(turn))), told, "{part:?}");
+    }
+}
+
 #[test]
 fn a_stopped_reply_adds_nothing_more_to_the_panel() {
     let mut h = Harness::new();
@@ -110,6 +126,24 @@ fn a_deep_answer_that_lands_before_the_screen_part_keeps_the_panel() {
     h.step(delta(turn, "\n---hud---\n| a |\n"));
     h.step(done(turn));
     assert_eq!(panel(&h).as_deref(), Some("Deep result about the sky."), "and keeps the panel");
+}
+
+/// The user asked for it last, and she would have to say that she has no answer.
+#[test]
+fn a_reply_with_nothing_but_a_screen_part_takes_the_panel_from_an_older_deep_answer() {
+    let mut h = Harness::new();
+    let (_, deep) = start(&mut h, "deep_answer", "the sky");
+    h.step(Input::Worker(deep, worker_ready()));
+    let turn = ask_brain(&mut h, "Eileen, show me the rivers");
+    let summary = Untrusted::new("Deep result about the sky.".to_owned());
+    h.step(Input::Worker(
+        deep,
+        WorkerEvent::TurnDone { cost: Cost::default(), is_error: false, summary },
+    ));
+    h.step(delta(turn, "---hud---\n| Nile |\n"));
+    assert_eq!(panel(&h).as_deref(), Some("Deep result about the sky."), "more may come");
+    assert!(said(&h.step(done(turn))).is_empty(), "no apology for an answer on screen");
+    assert_eq!(panel(&h).as_deref(), Some("| Nile |"));
 }
 
 #[test]

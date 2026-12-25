@@ -201,7 +201,10 @@ impl Core {
         self.spans.close_speak(speak, heard_chars, interrupted);
         self.timers.cancel(cx, TimerKind::Stop);
         let owner = self.owner_of(speak);
+        // While a question waits for this report, the line is what says that it was taken.
+        let asked = matches!(self.after_stop, Some(AfterStop::Brain(_)));
         if self.current.take().is_some_and(|current| current.show_rest)
+            && !asked
             && let Some(rest) = self.turns.rest()
         {
             // A mute or a call cut playback short. More of the reply may have reached the HUD

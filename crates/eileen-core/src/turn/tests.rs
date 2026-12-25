@@ -236,6 +236,15 @@ fn a_stop_at_the_last_sample_leaves_only_the_next_clause_for_go_on() {
 }
 
 #[test]
+fn marks_that_the_voice_is_silent_on_leave_nothing_for_go_on() {
+    let mut turns = speaking(&["Rivers run on ..."]);
+    turns.stop(true, &mut Vec::new());
+    turns.device_stopped(speak(1), 0, 900, &mut Vec::new());
+    assert_eq!(turns.take_heard().as_deref(), Some("Rivers run on ."));
+    assert_eq!(turns.take_rest(), None);
+}
+
+#[test]
 fn a_stale_drain_cannot_count_a_clause_the_device_stopped_before() {
     let mut turns = speaking(&["Rivers run."]);
     let mut out = Vec::new();

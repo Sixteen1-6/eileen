@@ -1,20 +1,29 @@
 //! What the core answers a tool call of the brain's with: the one sentence of most results, and what
-//! it did, in the words Eileen says if the brain says nothing itself.
+//! it did, for Eileen to tell if the brain says nothing itself.
 
 use eileen_contracts::core_io::{Content, ToolResult};
-use eileen_contracts::ids::Untrusted;
+use eileen_contracts::ids::{JobId, Untrusted};
 
 /// A request of the brain's that was done.
 pub(crate) struct Done {
     pub(crate) result: ToolResult,
-    /// What Eileen says about it if the brain says nothing; `None` for what the user is not told.
-    pub(crate) said: Option<String>,
+    /// `None` for what the user is not told.
+    pub(crate) did: Option<Did>,
+}
+
+/// What the brain did in a turn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Did {
+    /// It started this job, which can have ended by the time that Eileen tells of it.
+    Started(JobId),
+    /// It changed a job, as this sentence says.
+    Changed(String),
 }
 
 impl Done {
-    /// Its result is the sentence itself.
-    pub(crate) fn saying(said: String) -> Self {
-        Self { result: text_result(said.clone(), false, None), said: Some(said) }
+    /// It changed a job, and its result is the sentence that says so.
+    pub(crate) fn changed(said: String) -> Self {
+        Self { result: text_result(said.clone(), false, None), did: Some(Did::Changed(said)) }
     }
 }
 

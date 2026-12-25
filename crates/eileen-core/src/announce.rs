@@ -187,6 +187,11 @@ pub(crate) fn better_answer(text: &str) -> Option<String> {
     (!brief.is_empty()).then(|| format!("Better answer: {brief}"))
 }
 
+/// What Eileen says, or shows beside the panel, when a lookup found nothing.
+pub(crate) fn nothing_found(name: &str) -> String {
+    format!("I couldn't find an answer for {name}.")
+}
+
 /// What Eileen says when every worker of a fan-out has ended and at least one completed.
 pub(crate) fn gathered(name: &str, finished: usize, total: usize) -> String {
     let agents = if total == 1 { "agent" } else { "agents" };

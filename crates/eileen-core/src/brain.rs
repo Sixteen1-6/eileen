@@ -9,7 +9,8 @@
 //!
 //! No turn for Eileen ends in silence. One that ends with nothing said or shown is told what the
 //! brain did for it, such as the job it started, and otherwise why it failed or that there is no
-//! answer.
+//! answer. A reply without a letter or a digit says nothing (`clauses`), and neither does one for
+//! the screen that is there already.
 //!
 //! The core keeps the authority it sent each turn with: a job starts only from the turn in
 //! flight and with that authority, never with what a tool call claims (section 2.3). If a new
@@ -30,6 +31,7 @@ use eileen_contracts::jobs::{Depth, TurnAuthority};
 use crate::clauses::Cutter;
 use crate::route::Routed;
 use crate::speech::{AfterStop, Owner};
+use crate::tool_answer::Did;
 use crate::{Core, Cx, TimerKind, turn_ctx, user_error};
 
 mod life;
@@ -39,10 +41,12 @@ use self::unsure::Addressee;
 
 /// What Eileen says when a brain turn ends before she said anything, and no reason is known.
 const NO_ANSWER: &str = "Sorry, I could not get an answer to that.";
+/// What she says when the whole answer is on the HUD's panel from before.
+const STILL_THERE: &str = "The answer is still on the HUD.";
 /// The least time between two changes a streaming reply makes to the HUD's panel, ns.
 const PANEL_EVERY_NS: u64 = 100_000_000;
-/// The most things the brain did in a turn that Eileen keeps to say. More would be long to listen
-/// to, and a job she says nothing about here is still announced when it ends.
+/// The most things the brain did in a turn that Eileen keeps to tell. More would be long to listen
+/// to, and a job started after them is still announced when it ends.
 const DID_MAX: usize = 8;
 
 /// The brain as the core sees it.
@@ -84,20 +88,27 @@ pub(crate) struct Live {
     /// The job just announced when the user spoke, even if the brain answers later.
     announced: Option<JobId>,
     cutter: Cutter,
-    /// What the brain did in the turn, each in the sentence Eileen says if it says nothing itself.
-    did: Vec<String>,
+    /// What the brain did in the turn, which Eileen tells if it says nothing itself.
+    did: Vec<Did>,
     /// The reply's utterance, once it started.
     speak: Option<SpeakId>,
     /// The reply was stopped: nothing more of it is spoken or shown.
     silenced: bool,
     /// The reply goes to the HUD's line from here to its end.
     on_hud: bool,
-    /// The reply's screen part is on the HUD's panel.
-    on_panel: bool,
-    /// When the reply last changed the panel.
+    /// When the reply last put its screen part on the HUD's panel, once it did.
     panel_at: Option<MonoTime>,
+    /// That changed the panel, so the user can see that an answer came.
+    panel_changed: bool,
     /// The HUD's count of deep answers when the turn started: one shown since keeps the panel.
     answers_at_start: u64,
+}
+
+impl Live {
+    /// Whether any of the reply was said or shown.
+    const fn begun(&self) -> bool {
+        self.speak.is_some() || self.on_hud || self.panel_at.is_some()
+    }
 }
 
 impl Brain {
@@ -145,10 +156,11 @@ impl Brain {
         self.live.as_ref().and_then(|live| live.announced)
     }
 
-    /// The core did what the brain asked for in the turn in flight, and `said` tells the user so.
-    pub(crate) fn did(&mut self, said: Option<String>) {
+    /// The core did what the brain asked for in the turn in flight. The same thing twice, such as
+    /// telling one worker more, is told once.
+    pub(crate) fn did(&mut self, did: Option<Did>) {
         if let Some(live) = self.live.as_mut().filter(|live| live.did.len() < DID_MAX) {
-            live.did.extend(said);
+            live.did.extend(did.filter(|did| !live.did.contains(did)));
         }
     }
 }
@@ -182,10 +194,8 @@ impl Core {
         depth: Option<Depth>,
     ) {
         let Routed { turn, text, authority, during_call, by, mut unsure } = routed;
-        let unanswered = self
-            .interrupt_reply(cx)
-            .filter(|old| old.speak.is_none() && !old.on_hud && !old.on_panel)
-            .filter(|old| match old.addressee {
+        let unanswered =
+            self.interrupt_reply(cx).filter(|old| !old.begun()).filter(|old| match old.addressee {
                 Addressee::Unsure { .. } => true,
                 Addressee::Sure { acted } | Addressee::Taken { acted } => !acted,
                 Addressee::NotEileen => false,
@@ -246,8 +256,8 @@ impl Core {
             speak: None,
             silenced: false,
             on_hud: false,
-            on_panel: false,
             panel_at: None,
+            panel_changed: false,
             answers_at_start: self.hud.answers(),
         };
         if self.turns.waiting_for_stop() {
@@ -408,22 +418,26 @@ impl Core {
         self.spans.close_brain(turn);
     }
 
-    /// What Eileen says for the turn in flight as it ends, when nothing of it was said or shown:
-    /// what the brain did for it, or else why it `failed`, or that she has no answer. A model can
-    /// end a turn with no text, most often after a tool's result, and the user would hear nothing.
-    /// What was done comes before why the turn failed, since that asks the user to ask again, which
-    /// would do it twice; the next question tells the reason. A turn that nobody knows was for
-    /// Eileen gets only a reason: its words are greyed instead.
+    /// What Eileen says for the turn in flight as it ends, when nothing of it was said or came on
+    /// the screen: what the brain did for it, or else that the answer was there already, why it
+    /// `failed`, or that she has none. A model can end a turn with no text, most often after a
+    /// tool's result, and the user would hear nothing. What was done comes before why the turn
+    /// failed, since that asks the user to ask again, which would do it twice; the next question
+    /// tells the reason. A turn that nobody knows was for Eileen gets only a reason: its words are
+    /// greyed instead.
     fn unanswered(&self, failed: Option<&'static str>) -> Vec<String> {
         let Some(live) = self.brain.live.as_ref() else { return Vec::new() };
-        if live.speak.is_some() || live.on_hud || live.on_panel {
+        if live.speak.is_some() || live.on_hud || live.panel_changed {
             return Vec::new();
         }
-        if !live.did.is_empty() {
-            return live.did.clone();
+        let done = self.what_was_done(&live.did);
+        if !done.is_empty() {
+            return done;
         }
+        let there = live.panel_at.is_some().then_some(STILL_THERE);
         let sure = !matches!(live.addressee, Addressee::Unsure { .. });
-        failed.or_else(|| sure.then_some(NO_ANSWER)).map(str::to_owned).into_iter().collect()
+        let why = there.or(failed).or_else(|| sure.then_some(NO_ANSWER));
+        why.map(str::to_owned).into_iter().collect()
     }
 
     /// Shows the reply's screen part, the Markdown after its `---hud---` line, on the HUD's
@@ -432,16 +446,18 @@ impl Core {
     /// time, and all of it at the end (`all`); a line held back that way is shown by the panel
     /// timer once that time has passed, so a reply that stalls (a tool call mid-reply) still
     /// shows it. Its first lines replace any panel shown before the turn started and any notice
-    /// still to be spoken about one. A deep answer shown since the turn started, or a panel
-    /// closed or taken after the reply's first lines, stays so, and a stopped reply, like its
+    /// still to be spoken about one. A deep answer shown since the turn started stays, unless the
+    /// screen part turns out to be the whole reply: the user asked for that one last. A panel
+    /// closed or taken after the reply's first lines stays so, and a stopped reply, like its
     /// speech, shows no more.
     pub(crate) fn show_screen(&mut self, cx: &mut Cx<'_>, all: bool) {
         let now = cx.now;
         let Some(live) = self.brain.live.as_mut().filter(|live| !live.silenced) else { return };
-        let taken = if live.on_panel {
-            !self.hud.shows_reply_of(live.turn)
+        let first = live.panel_at.is_none();
+        let taken = if first {
+            self.hud.answers() != live.answers_at_start && (live.begun() || !all)
         } else {
-            self.hud.answers() != live.answers_at_start
+            !self.hud.shows_reply_of(live.turn)
         };
         if taken {
             return;
@@ -456,10 +472,8 @@ impl Core {
             return;
         }
         let Some(text) = live.cutter.screen(all) else { return };
-        let first = !live.on_panel;
-        live.on_panel = true;
         live.panel_at = Some(now);
-        self.hud.show_reply_part(live.turn, text);
+        live.panel_changed |= self.hud.show_reply_part(live.turn, text);
         if first {
             self.announcements.panel_notice(None);
         }

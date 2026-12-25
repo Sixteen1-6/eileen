@@ -132,7 +132,7 @@ impl Hud {
         self.hint = Some(if found {
             format!("Also looked up {name}.")
         } else {
-            format!("I couldn't find an answer for {name}.")
+            crate::announce::nothing_found(&name)
         });
     }
 
@@ -152,10 +152,11 @@ impl Hud {
         self.set_answer(text);
     }
 
-    /// Shows the screen part of `turn`'s reply on the panel. The lookup hint stays beside it.
-    pub(crate) fn show_reply_part(&mut self, turn: TurnId, text: &str) {
+    /// Shows the screen part of `turn`'s reply on the panel, and tells whether the panel changed.
+    /// The lookup hint stays beside it.
+    pub(crate) fn show_reply_part(&mut self, turn: TurnId, text: &str) -> bool {
         self.answer_by = Some(turn);
-        self.set_answer(text);
+        self.set_answer(text)
     }
 
     /// How many deep answers the panel has shown: a reply that started before the latest leaves
@@ -169,12 +170,14 @@ impl Hud {
         self.answer_by == Some(turn)
     }
 
-    fn set_answer(&mut self, text: &str) {
+    fn set_answer(&mut self, text: &str) -> bool {
         let panel = Some(Untrusted::new(escaped_within(text, ANSWER_MAX_BYTES)));
-        if self.answer != panel {
+        let changed = self.answer != panel;
+        if changed {
             self.answer = panel;
             self.sent = None;
         }
+        changed
     }
 
     /// Keep the reply's owner and all its clauses when a job ends mid-answer.

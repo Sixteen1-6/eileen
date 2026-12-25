@@ -118,12 +118,12 @@ impl Core {
                 self.brain_acts(cx);
                 let said = self.cancel_named(cx, id, by);
                 let said = said.map_or_else(|| format!("Cancelled {name}."), str::to_owned);
-                Ok(Done::saying(said))
+                Ok(Done::changed(said))
             }
             JobAction::Focus => {
                 self.brain_acts(cx);
                 self.focus(cx, id);
-                Ok(Done::saying(format!("Following {name} now.")))
+                Ok(Done::changed(format!("Following {name} now.")))
             }
             JobAction::Steer { text } => self.steer(cx, id, &text),
             JobAction::Reroute { route, model, depth } => {
@@ -211,7 +211,7 @@ impl Core {
             [one] => format!("Told {name}; {one} is still catching up."),
             many => format!("Told {name}; {} are still catching up.", spoken_list(many)),
         };
-        Ok(Done::saying(said))
+        Ok(Done::changed(said))
     }
 
     /// Reroutes the job `id`: the old worker's session ends, then a new job starts with its
@@ -272,7 +272,7 @@ impl Core {
         let job = started.ok_or_else(|| {
             text_result(format!("I couldn't move {}, so it has stopped.", old.name), true, None)
         })?;
-        Ok(Done::saying(format!("Moved {} to the {} model.", job.name, job.model)))
+        Ok(Done::changed(format!("Moved {} to the {} model.", job.name, job.model)))
     }
 
     /// A "cancel" on the fast path, with the words naming the job or none, recorded as `by`,

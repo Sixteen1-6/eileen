@@ -20,6 +20,8 @@ use eileen_contracts::core_io::{AudioCmd, Earcon};
 use eileen_contracts::ids::{MonoTime, SpeakId, TurnId};
 use eileen_contracts::speech::SpeechCmd;
 
+use crate::clauses::says_something;
+
 /// How far barge-in ducks playback at the first speech window, dB (section 2.8).
 pub const DUCK_DB: i8 = -20;
 
@@ -161,7 +163,7 @@ impl Utterance {
     fn split_silent(&self) -> (String, String) {
         let (silent, heard): (Vec<&Clause>, Vec<&Clause>) =
             self.clauses.iter().partition(|c| c.samples == Some(0));
-        let words = silent.iter().filter(|c| c.text.contains(char::is_alphanumeric));
+        let words = silent.iter().filter(|c| says_something(&c.text));
         (join(heard.iter().map(|c| &c.text)), join(words.map(|c| &c.text)))
     }
 
@@ -746,7 +748,7 @@ impl Turns {
         });
         if interrupted {
             self.heard = Some(heard).filter(|heard| !heard.is_empty());
-            self.rest = Some(rest).filter(|rest| !rest.is_empty());
+            self.rest = Some(rest).filter(|rest| says_something(rest));
         } else {
             self.heard = None;
             self.rest = None;

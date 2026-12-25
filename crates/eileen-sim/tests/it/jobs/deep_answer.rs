@@ -544,7 +544,7 @@ fn a_hint_does_not_split_an_unspoken_reply() {
 #[test]
 fn an_empty_result_keeps_the_previous_answer() {
     let mut world = answered(world());
-    for empty in ["", " \n\t "] {
+    for empty in ["", " \n\t ", "...", "```\n```"] {
         let session = dispatch(&mut world, lookup()).expect("another lookup");
         let from = world.effects().len();
         step(&mut world, result(session, empty));

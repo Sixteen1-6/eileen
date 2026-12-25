@@ -143,7 +143,8 @@ fn a_call_request_waiting_for_a_stop_report_keeps_its_cue_across_release() {
     assert!(message.contains("[heard] Eileen, tell me about lakes"), "{message}");
     assert!(message.contains("they heard: \"Rivers carry wa\""), "{message}");
     assert_eq!(h.core.brain.live_words(), None, "the call's words are not kept once sent");
-    assert_eq!(h.hud_line(), Some("water to the sea."), "the unheard part of the old reply");
+    assert_eq!(h.hud_line(), Some("Thinking..."), "the old reply is no answer to this one");
+    assert_eq!(h.core.turns().rest(), Some("water to the sea."), "its rest waits for \"go on\"");
     assert_silent(&h.step(delta(sent, "Lakes hold still water. ")));
     assert_eq!(h.hud_line(), Some("Lakes hold still water."), "the new reply stays on screen");
 }
@@ -456,13 +457,13 @@ fn a_full_line_and_a_call_notice_leave_the_answer_panel_room_in_one_hud_line() {
     h.step(Input::Worker(deep, worker_ready()));
     h.step(Input::Worker(other, worker_ready()));
     h.step(microphone(true));
-    let summary = Untrusted::new(controls(MAX_LINE_BYTES));
+    let summary = Untrusted::new(format!("a{}", controls(MAX_LINE_BYTES)));
     h.step(Input::Worker(
         deep,
         WorkerEvent::TurnDone { cost: Cost::default(), is_error: false, summary },
     ));
     let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
-    let sentence = format!("{}. ", controls(60));
+    let sentence = format!("a{}. ", controls(60));
     for _ in 0..=LINE_MAX_BYTES / sentence.len() {
         h.step(delta(turn, &sentence));
     }

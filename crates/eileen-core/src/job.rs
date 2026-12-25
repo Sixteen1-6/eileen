@@ -32,10 +32,11 @@ use eileen_contracts::jobs::{
 use eileen_contracts::tools::brain::{DispatchedJob, JobsDispatch, JobsDispatchOutput};
 
 use crate::announce::{self, Announcement, Outcome};
+use crate::clauses::says_something;
 use crate::lifecycle::{self, Naming, Registry, Step};
 use crate::router::{Ask, Routed};
 use crate::speech::Owner;
-use crate::tool_answer::{Done, refusal, text_result};
+use crate::tool_answer::{Did, Done, refusal, text_result};
 use crate::worker_policy::{Worker, session_spec};
 use crate::{Core, Cx, job_ctx, user_error};
 
@@ -216,17 +217,39 @@ impl NewWorker {
     }
 }
 
+/// What starts with `job`, as Eileen says it: the job, or a fan-out's workers and what they are on.
+fn what_starts(job: &Job) -> String {
+    if job.spec.fanout <= 1 {
+        return job.name.clone();
+    }
+    let count = lifecycle::ORDINALS.get(usize::from(job.spec.fanout).saturating_sub(1));
+    let count = count.copied().unwrap_or("several");
+    format!("{count} {} workers on {}", job.route.display_name(), job.name)
+}
+
+/// What Eileen says of a job the brain started without a word about it, by what became of the job
+/// since. A deep answer that found something took the reply's place, so one that is completed here
+/// found nothing. How any other job ended is announced after this.
+fn started_since(job: &Job) -> String {
+    match job.status {
+        JobStatus::Cancelled => format!("Cancelled {}.", job.name),
+        JobStatus::Completed if job.spec.kind == JobKind::DeepAnswer => {
+            announce::nothing_found(&job.name)
+        }
+        JobStatus::Queued
+        | JobStatus::Running
+        | JobStatus::Blocked
+        | JobStatus::AwaitingApproval
+        | JobStatus::Completed
+        | JobStatus::Failed
+        | JobStatus::Interrupted => format!("Started {}.", what_starts(job)),
+    }
+}
+
 /// The result of a dispatch that accepted `jobs`, the first being the one job or the fan-out's
 /// parent: a sentence, and the structured output with the ack the brain says.
 fn started(jobs: &[Job]) -> Option<Done> {
     let first = jobs.first()?;
-    let ack = if first.spec.fanout > 1 {
-        let count = lifecycle::ORDINALS.get(usize::from(first.spec.fanout).saturating_sub(1));
-        let count = count.copied().unwrap_or("several");
-        format!("Starting {count} {} workers on {}.", first.route.display_name(), first.name)
-    } else {
-        format!("Starting {}.", first.name)
-    };
     let output = JobsDispatchOutput {
         jobs: jobs
             .iter()
@@ -237,11 +260,11 @@ fn started(jobs: &[Job]) -> Option<Done> {
                 queued: false,
             })
             .collect(),
-        ack: ack.clone(),
+        ack: format!("Starting {}.", what_starts(first)),
     };
     let text = format!("Started {} ({}).", first.name, first.id);
     let result = text_result(text, false, serde_json::to_value(output).ok());
-    Some(Done { result, said: (!first.spec.anticipated).then_some(ack) })
+    Some(Done { result, did: (!first.spec.anticipated).then_some(Did::Started(first.id)) })
 }
 
 /// A new job's row, `queued` and not yet the focus.
@@ -298,8 +321,8 @@ impl Core {
             tool => Err(text_result(format!("{tool} is not available yet."), true, None)),
         };
         let result = match outcome {
-            Ok(Done { result, said }) => {
-                self.brain.did(said);
+            Ok(Done { result, did }) => {
+                self.brain.did(did);
                 result
             }
             Err(result) => result,
@@ -307,6 +330,24 @@ impl Core {
         let reply_ctx = TraceCtx { turn, job: None, call: Some(call) };
         let caller: Caller = request.caller;
         cx.push(reply_ctx, Effect::ToolReply { caller, call, result });
+    }
+
+    /// What Eileen says of all that the brain `did` in a turn. A job it started that was cancelled
+    /// since goes without saying, unless that is all there is to say.
+    pub(crate) fn what_was_done(&self, did: &[Did]) -> Vec<String> {
+        let (mut told, mut cancelled) = (Vec::new(), Vec::new());
+        for did in did {
+            match did {
+                Did::Changed(said) => told.push(said.clone()),
+                Did::Started(id) => {
+                    let Some(job) = self.jobs.registry.get(*id) else { continue };
+                    let gone = job.status == JobStatus::Cancelled;
+                    let list = if gone { &mut cancelled } else { &mut told };
+                    list.push(started_since(job));
+                }
+            }
+        }
+        if told.is_empty() { cancelled } else { told }
     }
 
     /// The brain turn in flight that `request` comes from, when the brain's own shim sent it
@@ -593,7 +634,7 @@ impl Core {
                 announce::completed(&job.name, job.route.display_name(), summary),
             );
         }
-        let found = !summary.trim().is_empty();
+        let found = says_something(summary);
         if job.spec.anticipated || !found {
             self.hud.lookup_hint(&job.name, found);
             return Delivery::Silent;
