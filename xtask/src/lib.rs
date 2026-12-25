@@ -10,7 +10,7 @@
 //! - `lint-repo` (checks 1, 2, 4, 6, 10, 12, 14, 16, 17, 20, 21 and 29 with
 //!   `xtask/tidy/*.toml`) and `pr-meta` (checks 7, 8, 30, 31 and the fix half of 19), with the
 //!   path classes of section 4.6; `fuzz`, which runs cargo-fuzz and says how to replay what it
-//!   finds; and `failures`, which says from a job's log which tests failed and why.
+//!   finds; and `nightly-report`, the issues on what failed at night, whose logs `failures` reads.
 //! - `check`, `test`, `clippy`, `build`, `insta`, `ci`, `pre-push`, `sim`, `setup`, `slots`,
 //!   `desktop-lock`, `fetch-native` (`native`), `lock`, `deps-age` and `tidy denylist-add`.
 //!
@@ -25,8 +25,7 @@
 //! - `pr-meta` reads only commits, never the working tree, and only `tests:` and `scenarios:`
 //!   lines as ids (test `hyphenated_prose_is_not_an_id`); its path classes equal the `plan`
 //!   job's filters (test `ci_filters_match_the_classifier`).
-//! - The desktop group's filter equals `.config/nextest.toml`'s (test
-//!   `cargo_run::tests::the_desktop_filter_is_nextests`).
+//! - The desktop group's filter is nextest's (`cargo_run::tests::the_desktop_filter_is_nextests`).
 //! - `ci.yml`'s cache-saving jobs keep only the pinned toolchain and date their artifacts before
 //!   `main` saves, and only `main` prunes superseded caches (tests in `workflows::tests`).
 //! - Every `ci.yml` job that runs Rust tests runs on after a failure and keeps the pending
@@ -41,6 +40,7 @@
 //!   (tests in `workflows::tests::public_docs`, each rule also shown failing on a fixture).
 //! - A fuzz run refuses a stub, whose clean run would prove nothing (test
 //!   `fuzz::tests::a_run_names_only_known_targets_that_read_their_input`).
+//! - A failed run of CI on `main` is told of once (test `a_failure_on_main_is_told_of_once`).
 //! - Every failure names its check or step, where it is, the fix and the command to rerun.
 //!
 //! # Boundaries
@@ -91,6 +91,7 @@ pub mod fuzz_entry;
 mod guard;
 mod lint_repo;
 mod machine;
+mod nightly;
 mod pr_meta;
 mod repo;
 mod report;
@@ -164,6 +165,7 @@ where
         Ok(cli::Command::Lock) => machine::lock(out),
         Ok(cli::Command::Fuzz(command)) => fuzz::main(&repo_root(), &command, out),
         Ok(cli::Command::Failures { log }) => failures::main(&log, out),
+        Ok(cli::Command::NightlyReport(options)) => nightly::main(&options, out),
         Ok(cli::Command::DepsAge { base }) => deps_age::main(&repo_root(), &base, out),
         Ok(cli::Command::TidyDenylistAdd) => {
             tidy::denylist_add(&repo_root(), &mut io::stdin().lock(), tidy::interactive(), out)
