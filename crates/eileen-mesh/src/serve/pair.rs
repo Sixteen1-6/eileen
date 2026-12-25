@@ -13,8 +13,11 @@
 //! - **The last yes cannot be taken back.** From then on the other computer may count this one as
 //!   paired. So the rest is done also when nobody waits for it any more, for as long as this
 //!   program runs ([`Node::settled`]). What it needs here is made sure of before: a computer that
-//!   cannot be paired is told no. One of the two can still end up paired alone
-//!   ([`crate::conn::Agreed`] says when), and pairing again puts it right.
+//!   cannot be paired is told no.
+//! - **One of the two can still end up paired alone**, if the connection breaks at that moment
+//!   ([`crate::conn::Agreed`] says which). If they were not paired before, they cannot talk then.
+//!   If they were, and wanted to change their roles, neither can give the other orders any more.
+//!   Pairing again puts either right.
 //!
 //! # Prior art
 //!
@@ -205,6 +208,9 @@ impl Guest {
     /// [`APPROVAL_DEADLINE`](crate::link::APPROVAL_DEADLINE), as after a sleep, does not count.
     /// Dropping this turns the other computer away, but only until both have said yes. From then on
     /// it is finished without this ([`Node::settled`]).
+    ///
+    /// [`End::Silent`], and [`End::Cut`] after this person's yes, do not say what became of it at
+    /// the other computer. It may count this one as paired ([`crate::conn::Agreed`]).
     pub async fn settle(
         self,
         answer: impl Future<Output = Option<String>> + Send,
@@ -292,8 +298,9 @@ impl Node {
     /// is asked within half a minute, or not at all. What [`Guest::settle`] says of the rest holds
     /// here too.
     ///
-    /// Mostly the code is wrong if this ends with [`End::TurnedAway`], and no longer shown there
-    /// if it ends with [`End::Cut`].
+    /// If this ends with [`End::TurnedAway`], the code is wrong, or another computer has just used
+    /// it, or it was taken back just now. [`End::Cut`] before `ask` is called mostly means that no
+    /// code is shown there any more.
     pub async fn join<A>(
         &self,
         place: &str,

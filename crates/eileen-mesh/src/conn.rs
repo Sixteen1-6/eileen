@@ -116,7 +116,7 @@ pub enum End {
     #[error("the other computer could not be reached")]
     Unreachable,
     /// It answered, then hung up before the link was up. It does not know this computer's key, or
-    /// the code did not match; it does not say which.
+    /// the code did not match, or was used up just then; it does not say which.
     #[error("the other computer did not accept this one")]
     TurnedAway,
     /// The link refused it.
@@ -412,9 +412,16 @@ fn parted(event: &Event) -> End {
 /// it any more.
 ///
 /// If the connection breaks at this very moment, one of the two can still end up paired alone. No
-/// exchange of messages rules that out. After a cut it is the one whose person said yes last, whose
-/// yes may not have arrived. After a silence it is the other one, whose goodbye may not have. The
-/// two cannot talk then, and pairing again puts it right.
+/// exchange of messages rules that out.
+///
+/// - Mostly it is the one whose person said yes first. It heard the last yes and hung up, and the
+///   other one did not learn that in time.
+/// - It is the one whose person said yes last if the first hung up without pairing: because it gave
+///   up while that yes was on its way, or because nothing came after that yes, not even a goodbye.
+///
+/// Two that were not paired before cannot talk then. Two that were, and wanted to change their
+/// roles, each count the other as their home, or each as the one that takes their orders, and
+/// neither can give the other any. Pairing again puts either right.
 #[derive(Debug)]
 #[must_use]
 pub struct Agreed<S> {

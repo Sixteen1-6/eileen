@@ -217,10 +217,16 @@ One computer shows a code (`eileen_mesh::serve::Node::invite`), and it is typed 
   only on the connection that used up the code, so both always settle on the same one.
 - **The last yes has to arrive.** Each person has 120 s, and the computer whose person said yes first waits
   10 s longer. The one whose person says yes last is paired only when the other one has hung up, as that
-  one does when it hears the yes.
-- **One of the two can still end up paired alone**, if the connection breaks at that moment. After a cut it
-  is the one whose person said yes last, and after a silence it is the other one. No exchange of messages
-  rules that out. The two cannot talk then. Pairing again puts it right, and they talk at once.
+  one does when it hears the yes. Only a clean end within 10 s says so, and time asleep counts. A connection
+  that was reset may have lost the yes, and one that ended later may have been given up.
+- **One of the two can still end up paired alone**, if the connection breaks at that moment. No exchange of
+  messages rules that out. Mostly it is the one whose person said yes first: it heard the last yes and hung
+  up, and the other one did not learn that in time. It is the other one if the first hung up without
+  pairing, because it gave up while that yes was on its way, or because nothing came after that yes, not
+  even a goodbye.
+- **Pairing again puts that right**, and the two talk at once. Until then two that were not paired before
+  cannot talk. Two that were, and wanted to change their roles, each count the other as their home, or each
+  as the one that takes their orders, and neither can give the other any.
 - **The last yes cannot be taken back**, since the other computer may have heard it. So the rest is done
   even if the person closes the question then, for as long as the program runs: one that is told to stop waits
   for it (`Node::settled`). Before that yes is sent, the computer makes sure that it can pair: it keeps a
