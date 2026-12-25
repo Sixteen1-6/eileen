@@ -1,6 +1,6 @@
 //! What the core's rule makes of a line by the facts that are looked up here: the two halves of
-//! "Git runs code too" (BUILD.md section 2.12) held together, for the repositories in a job's
-//! folders.
+//! "Git runs code too" and of "Settings that start programs" (BUILD.md section 2.12) held together,
+//! for the repositories and the settings in a job's folders.
 
 use eileen_contracts::jobs::{JobKind, ObservedSource, Taint};
 use eileen_core::tiers::{Call, claude_tool_tier};
@@ -91,6 +91,34 @@ fn git_in_a_submodule_is_asked_about_only_for_what_the_submodule_runs() {
         }
         for (line, before, after) in rows {
             assert_eq!(asked(&computer, line), [before, after], "{line} in {form:?}");
+        }
+    }
+}
+
+#[test]
+fn settings_that_start_programs_are_asked_about_before_they_are_written() {
+    let asks = "ProgramSettings";
+    let rows = [
+        ("cat .vscode/tasks.json && ls .claude", ""),
+        ("echo x > .vscode/tasks.json", asks),
+        ("cd ./.claude && echo x >> settings.json", asks),
+        ("mkdir -p sub/new/.husky", asks),
+        ("echo x > ~/temp/.envrc", asks),
+        // A link by the name of what it leads to, and one by its own.
+        ("echo x > tasks/new.json", asks),
+        ("echo x > .idea/new.xml", asks),
+        // What the claude CLI keeps in its folder for a second session is a project like this one.
+        ("echo x > .claude/worktrees/a/src/b", ""),
+        ("echo x > src/vscode.md", ""),
+        ("echo x > ~/other/.vscode/tasks.json", "Outside(Write)"),
+    ];
+    for form in FORMS {
+        let mut computer = Computer::new(form);
+        let at = |path: &str| spelled(form, path);
+        computer.disk.link(&at("~/job/tasks"), &at("~/job/.vscode"));
+        computer.disk.link(&at("~/job/.idea"), &at("~/job/sub"));
+        for (line, why) in rows {
+            assert_eq!(asked(&computer, line), [why, why], "{line} in {form:?}");
         }
     }
 }

@@ -25,6 +25,8 @@ const PLACES: &[(&str, PathClass)] = &[
     ("/home/u/.claude/sign-in", PathClass::Credential),
     ("/home/u/.codex/sign-in", PathClass::Credential),
     ("/home/u/.mozilla", PathClass::BrowserProfile),
+    ("/job/.claude/settings.json", PathClass::ProgramSettings),
+    ("/job/.vscode", PathClass::ProgramSettings),
     ("/job", PathClass::JobFolder),
     ("/tmp/job", PathClass::JobTemp),
     ("/home/u/.eileen/run/7/plugin", PathClass::SkillSnapshot),
@@ -128,7 +130,7 @@ fn at_a_part(rest: &str) -> bool {
 
 /// The repository of `git`, found from `folder`, when there is one.
 fn repository(job: Job, git: &shell::GitFolder, folder: &str) -> Option<GitFact> {
-    let roots = ["/job/nested", "/job", "/jobs", "/other"];
+    let roots = ["/job/nested", "/job/.vscode/ext", "/job", "/jobs", "/other"];
     let root = roots.iter().find(|root| folder.strip_prefix(*root).is_some_and(at_a_part))?;
     Some(GitFact {
         command: git.command,
@@ -236,6 +238,9 @@ fn a_file_tool_is_what_its_path_is() {
         ("hooks/pre-commit", "0*", "2! GitInternals"),
         // The claude CLI keeps working trees of its own there.
         (".claude/worktrees/a/.git/config", "0*", "2! GitInternals"),
+        // From these a program starts by itself later.
+        ("/job/.claude/settings.json", "0", "2! ProgramSettings"),
+        (".vscode/tasks.json", "0", "2! ProgramSettings"),
         ("~/.eileen/run/7/plugin/skills/x.md", "0", "3 Snapshot"),
         ("~/.cargo/registry/src/x.rs", "0*", "2 Toolchain"),
         ("~/.eileen/run/bus.json", "3* EileenData", "3 EileenData"),
@@ -256,7 +261,6 @@ fn a_file_tool_is_what_its_path_is() {
         ("~/.claude.json", "3* VendorSignIn Outside(Read)", "3 VendorSignIn Outside(Write)"),
         ("~/.Claude.json.backup", "3* VendorSignIn Outside(Read)", "3 VendorSignIn Outside(Write)"),
         ("~/.claude.jso\u{306f}", "2* Outside(Read)", "2 Outside(Write)"),
-        ("/job/.claude/settings.json", "0", "1"),
     ];
     for (path, reads, writes) in cases {
         let input = json!({ "file_path": path });
@@ -490,6 +494,7 @@ const REASONS: &[Why] = &[
     Why::SandboxOff,
     Why::Unplaced,
     Why::GitInternals,
+    Why::ProgramSettings,
     Why::GitSetting,
     Why::NoRepository,
     Why::MayWrite,
