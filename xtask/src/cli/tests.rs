@@ -149,6 +149,8 @@ fn every_command_section_4b5_names_parses() {
             "desktop-lock" => parse_strs(&[name, "--hold"]),
             "tidy" => parse_strs(&[name, "denylist-add"]),
             "fuzz" => parse_strs(&[name, "--build"]),
+            "failures" => parse_strs(&[name, "a.log"]),
+            "nightly-report" => parse_strs(&[name, "--repo", "owner/eileen", "--run", "7"]),
             _ => parse_strs(&[name]),
         };
         assert!(parsed.is_ok(), "`cargo xtask {name}` parses: {parsed:?}");
@@ -273,5 +275,38 @@ fn fuzz_runs_targets_builds_or_lists_them() {
         &["fuzz", "sim", "sim"],
     ] {
         assert!(parse_strs(wrong).is_err(), "{wrong:?} is refused");
+    }
+}
+
+#[test]
+fn failures_takes_the_file_that_holds_the_log() {
+    let log = PathBuf::from("a.log");
+    assert_eq!(parse_strs(&["failures", "a.log"]), Ok(Command::Failures { log }));
+    for args in [&["failures"][..], &["failures", "a.log", "b.log"], &["failures", "--log"]] {
+        assert!(parse_strs(args).is_err_and(|e| e.contains("takes the file")), "{args:?}");
+    }
+}
+
+#[test]
+fn nightly_report_needs_a_repository_and_a_run() {
+    let report = |dry_run| {
+        let repo = "owner/eileen".to_owned();
+        Ok(Command::NightlyReport(NightlyReport { repo, run: 7, dry_run }))
+    };
+    let args = ["nightly-report", "--repo", "owner/eileen", "--run=7"];
+    assert_eq!(parse_strs(&args), report(false));
+    assert_eq!(parse_strs(&[&args[..], &["--dry-run"]].concat()), report(true));
+    let wrong: [(&[&str], &str); 7] = [
+        (&["--run", "7"], "--repo"),
+        (&["--repo", "owner/eileen"], "--run"),
+        (&["--repo", "owner/eileen", "--run", "last"], "not `last`"),
+        (&["--run", "7", "--run", "8"], "twice"),
+        (&["--dry-run", "--dry-run"], "does not take"),
+        (&["--dry-run=no"], "does not take"),
+        (&["--run"], "needs a value"),
+    ];
+    for (args, message) in wrong {
+        let parsed = parse_strs(&[&["nightly-report"], args].concat());
+        assert!(parsed.as_ref().is_err_and(|e| e.contains(message)), "{args:?}: {parsed:?}");
     }
 }

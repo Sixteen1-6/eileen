@@ -3,7 +3,9 @@
 
 use std::collections::BTreeMap;
 
+use eileen_apps::render::{RenderQuery, RenderWatch};
 use eileen_apps::resolve::bridge::methods::clip::{AddVersion, ApplyDrx, LoadVersion};
+use eileen_apps::resolve::bridge::methods::render::{IsRendering, RenderStart, RenderStatus};
 use eileen_apps::resolve::bridge::methods::timeline::CurrentItem;
 use eileen_apps::resolve::bridge::methods::{
     self, LoadProject, Method, ProjectsRecent, SetTimeline, Timelines,
@@ -14,6 +16,7 @@ use eileen_apps::resolve::settings::Scripting;
 use eileen_apps::resolve::{
     Asked, Call, HELLO_NS, Hello, Process, ResolveGate, STARTING, Silence, Step,
 };
+use eileen_contracts::connectors::AppEvent;
 use eileen_contracts::ids::MonoTime;
 use serde_json::{Value, json};
 
@@ -37,6 +40,11 @@ struct Resolve {
     /// Its clips, by their ids.
     clips: BTreeMap<&'static str, Clip>,
     under_playhead: &'static str,
+    /// The files in the folder of its render presets.
+    files: Vec<String>,
+    /// Its render jobs, each with its file and its percent. The first that is not done goes on
+    /// with every look.
+    renders: BTreeMap<&'static str, (String, u8)>,
 }
 
 /// A clip, with the label of the node of each of its colour versions.
@@ -76,6 +84,17 @@ impl Clip {
 }
 
 impl Resolve {
+    fn renders(&self) -> Value {
+        let at = self.renders.iter().find(|(_, (_, pct))| *pct < 100);
+        json!({ "rendering": at.is_some(), "render_job": at.map(|(id, _)| id) })
+    }
+
+    fn render(&self, id: &str, at: &Value) -> Result<Value, &'static str> {
+        let (file, pct) = self.renders.get(id).ok_or("no_job")?;
+        let took_ms = (*pct == 100).then_some(1_225);
+        Ok(json!({ "render_job": id, "file": file, "pct": pct, "took_ms": took_ms, "at": at }))
+    }
+
     fn answer(&mut self, request: &[&str]) -> Result<Value, &'static str> {
         let timelines = self.projects.get(self.project.as_str()).cloned().unwrap_or_default();
         Ok(match *request {
@@ -98,6 +117,22 @@ impl Resolve {
             ["current_item"] => {
                 let id = self.under_playhead;
                 json!({ "id": id, "name": "A001.mov", "start_frame": 86_400, "end_frame": 86_640 })
+            }
+            ["render_start", _, name, overwrite] => {
+                let file = format!("/Users/ana/Movies/{name}.mov");
+                if self.files.contains(&file) && overwrite != "true" {
+                    return Err("exists");
+                }
+                self.renders.insert("r1", (file, 0));
+                self.render("r1", &self.renders())?
+            }
+            ["is_rendering"] => self.renders(),
+            ["render_status", id] => {
+                let at = self.renders();
+                if let Some((_, pct)) = self.renders.values_mut().find(|(_, pct)| *pct < 100) {
+                    *pct = (*pct + 40).min(100);
+                }
+                self.render(id, &at)?
             }
             [_, clip, ..] => self.clips.get_mut(clip).ok_or("no_item")?.answer(request)?,
             _ => return Err("unknown_method"),
@@ -137,6 +172,8 @@ impl Sidecar {
                 clips: [("c1", Clip::new("Version 1", "Skin")), ("c2", Clip::new("warm", ""))]
                     .into(),
                 under_playhead: "c1",
+                files: vec!["/Users/ana/Movies/party.mov".to_owned()],
+                renders: BTreeMap::new(),
             },
             runs: false,
             works_on: None,
@@ -347,4 +384,58 @@ fn an_edit_is_undone_on_its_own_clip_and_the_users_grade_stays() {
     let own = [("eileen-j7", "eileen-j7"), ("eileen-j8", "eileen-j8")];
     assert_eq!(labels, [("Version 1", "Skin"), own[0], own[1]]);
     assert_eq!((&*clips["c1"].current, &*clips["c2"].current), ("eileen-j8", "warm"));
+}
+
+/// Follows the renders of a sidecar until there is an end.
+fn follow(sidecar: &mut Sidecar, watch: &mut RenderWatch) -> Vec<AppEvent> {
+    let mut events = Vec::new();
+    while !matches!(events.last(), Some(AppEvent::RenderDone { .. })) {
+        match watch.ask(MonoTime(sidecar.now)) {
+            Some(RenderQuery::Status { render_job }) => {
+                let look = RenderStatus { render_job: render_job.clone() };
+                let render = sidecar.ask(&look).unwrap();
+                let now = MonoTime(sidecar.now);
+                events.extend(watch.on_status(now, &render_job, render.as_ref()));
+            }
+            Some(RenderQuery::IsRendering) => {
+                let at = sidecar.ask(&IsRendering).unwrap();
+                events.extend(watch.on_is_rendering(MonoTime(sidecar.now), at.as_ref()));
+            }
+            None => sidecar.wait(),
+        }
+    }
+    events
+}
+
+/// One render is asked for, and then the user starts one in Resolve's own window.
+#[test]
+fn each_render_is_followed_to_its_end() {
+    let mut sidecar = Sidecar::new();
+    sidecar.resolve.opened = Some(0);
+    let start = |overwrite| {
+        let (preset, file_name) = ("YouTube".to_owned(), "party".to_owned());
+        RenderStart { preset, file_name, overwrite }
+    };
+    let exists = Failure::Refused { code: Code::Exists, message: String::new() };
+    assert!(!exists.may_have_run(), "so it can be asked for again");
+    assert_eq!(sidecar.ask(&start(false)), Ok(Err(exists)));
+    let render = sidecar.ask(&start(true)).unwrap().unwrap();
+    let mut watch = RenderWatch::new();
+    watch.bridge_up(MonoTime(sidecar.now));
+    assert_eq!(watch.started_by_eileen(MonoTime(sidecar.now), &render.job), None);
+
+    let progress = |job: &str, pct| AppEvent::RenderProgress { render_job: job.to_owned(), pct };
+    let goes_on = |job| [40, 80, 100].map(|pct| progress(job, pct));
+    let done = |job: &str| [AppEvent::RenderDone { render_job: job.to_owned(), ok: true }];
+    assert_eq!(follow(&mut sidecar, &mut watch), [&goes_on("r1")[..], &done("r1")].concat());
+
+    sidecar.resolve.renders.insert("r2", ("/Users/ana/Movies/other.mov".to_owned(), 0));
+    let found = [AppEvent::RenderStarted { render_job: "r2".to_owned() }];
+    let all = [&found[..], &goes_on("r2"), &done("r2")].concat();
+    assert_eq!(follow(&mut sidecar, &mut watch), all);
+    let looks = |line: &&str| !line.starts_with("render_start\t");
+    let looks: Vec<_> = sidecar.asked().into_iter().filter(looks).collect();
+    let of = |job| [job; 4];
+    let all = [&of("render_status\tr1")[..], &["is_rendering"], &of("render_status\tr2")];
+    assert_eq!(looks, all.concat(), "no look was made in vain");
 }

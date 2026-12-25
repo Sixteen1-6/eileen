@@ -184,6 +184,18 @@ Every pull request also meets the rules section 6.1 sets for every package.
   and gives the window and the cursor back. A property test checks that no event goes within 3 s of
   the user's own input, without their leave, or for longer than the job said. Reading the hands, the
   questions to the user and the input itself need the backend and the core.
+- `eileen_desktop::selection` gives `desktop_selection` its answer: the marked text, or the text on
+  the clipboard when nothing is marked and the call allows it. It says when the selection may hold
+  more than the answer, keeps the line breaks of Word and Outlook, gives nothing of a password
+  field, a private window or copied data that asks to be left alone, and covers secrets before the
+  cut. A property test checks that the clipboard is opened only when it is allowed and needed.
+  Reading both needs the backend.
+- `eileen_desktop::hangs` says when an app that did not answer UI Automation is asked again, and
+  when the process needs a restart. An app that hangs is left alone for 5 s, then twice as long
+  after each further hang, up to five minutes, unless a call that was given up on comes back with an
+  answer. A restart takes three apps whose calls never came back, or 32 such calls, and does not
+  come within three minutes of the start. Abandoning the worker, saying that its call came back, and
+  the heartbeat need the backend and the server.
 
 ## Surprises
 
@@ -629,6 +641,81 @@ Every pull request also meets the rules section 6.1 sets for every package.
     keys send no release, so they never count as held. At a pause, let go of every key and button
     that Eileen itself pressed. Bring a window back only while no menu is open, and only if its
     handle still belongs to the same process.
+- The selection and the clipboard (`wp5/selection`), after reading how five projects read them:
+  - **Read.** selection-hook
+    ([the marks of objects](https://github.com/0xfullex/selection-hook/blob/d8ac605db1b0a87f816f6fdfd880e054033737e5/src/windows/core/engine.cc#L33-L75),
+    [no document range](https://github.com/0xfullex/selection-hook/blob/d8ac605db1b0a87f816f6fdfd880e054033737e5/src/windows/core/engine.cc#L351-L418),
+    [the parents](https://github.com/0xfullex/selection-hook/blob/d8ac605db1b0a87f816f6fdfd880e054033737e5/src/windows/core/engine.cc#L482-L520),
+    [one open for all reads](https://github.com/0xfullex/selection-hook/blob/d8ac605db1b0a87f816f6fdfd880e054033737e5/src/windows/core/engine.cc#L842-L870),
+    MIT), Handy
+    ([the marks on its own text](https://github.com/cjpais/Handy/blob/cbde284ecdd9c157a9fea81ee7459b4967f9d840/src-tauri/src/paste_tx/windows.rs#L369-L377),
+    [when it restores](https://github.com/cjpais/Handy/blob/cbde284ecdd9c157a9fea81ee7459b4967f9d840/src-tauri/src/paste_tx/mod.rs#L1-L33),
+    MIT), Maccy
+    ([the marks on macOS](https://github.com/p0deje/Maccy/blob/4f63376667ef8f104f3e211d615551b1983df0ef/Maccy/Extensions/NSPasteboard.PasteboardType+Types.swift#L9-L13),
+    MIT), Ditto
+    ([what it leaves alone](https://github.com/sabrogden/Ditto/blob/a80fd3536bc407cac8cce43b5682022282ace983/src/Clip.cpp#L363-L415),
+    GPL) and NVDA
+    ([the marks in Word's text](https://github.com/nvaccess/nvda/blob/546abb2e154f94c2fdba4d543a3896417cfe0646/source/NVDAObjects/UIA/wordDocument.py#L588-L597),
+    GPL). Ideas only; no code was copied.
+  - **Taken.** From selection-hook, that a text loses the marks of its pictures, with the line that
+    held only a picture. From Handy, that a program marks what it puts on the clipboard itself, so
+    no list of our own clipboard states is needed. From Maccy, the marks of macOS. KDE has one too.
+    From NVDA, that HTML mails in Outlook break their lines with a vertical tab, which `sanitize`
+    would drop with the words on both sides run together, and that Word ends a cell with U+0007.
+  - **Better here.** All of them hand over a part of what is selected without a word: a long text
+    is cut, a picture or a table is gone. The answer says when the selection may hold more
+    (`SelectionOutput.partial`), because a model that rewrites what it got, and puts that in the
+    place of the selection, would delete the rest.
+  - **What counts as private.** The plan names three formats. `CanUploadToCloudClipboard` with a 0
+    counts too, since the text would leave this computer for a model, and so do the marks of macOS
+    and KDE. A permission that cannot be read is not given. The amendment adds these.
+  - **No numbers are compared.** Nobody can change the clipboard while it is open, so a read in one
+    open is one state. The clipboard's number does go up during such a read when Excel or Word
+    hands over what it had only promised, so a comparison would refuse their text.
+  - **What stays open.** The user may copy something else between "what I just copied" and the
+    read. The core would have to note the clipboard's number with the words.
+  - For the backend: ask only for `GetSelection`. The range of a whole document froze Chromium for
+    about 30 s, and holds everything, not what is marked. When the element with the focus has no
+    selection, ask its parents, ten at most: in Chromium a part of a page can have the focus while
+    the document has the selection. Join several ranges with line breaks. When a long text is cut,
+    keep 4,000 characters after `sanitize`, or nobody sees that it was cut. Mark the text of a paste
+    with the three formats of Windows, and put the user's own data back with the marks it had. The
+    server asks `Grounding::selection` for the marked text only, and reads the clipboard itself, so
+    that the rules here hold on every system.
+- Apps that hang (`wp5/hangs`), after reading what four projects do when something never answers:
+  - **Read.** cua
+    ([one walk for each process](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/recording.rs#L161-L170),
+    [its busy answer](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/recording.rs#L252-L332),
+    MIT), Windows-MCP
+    ([the limits it gives UI Automation](https://github.com/CursorTouch/Windows-MCP/blob/0490ca950105391a52e158a189b4563be161d3d2/src/windows_mcp/uia/core.py#L103-L132),
+    MIT), NVDA
+    ([when it gives up early](https://github.com/nvaccess/nvda/blob/546abb2e154f94c2fdba4d543a3896417cfe0646/source/watchdog.py#L206-L232),
+    GPL) and Envoy
+    ([how long it leaves a host alone](https://github.com/envoyproxy/envoy/blob/f6c9fad8b60b6609043c2e2dc367e36cf53b5fe3/source/common/upstream/outlier_detection_impl.cc#L542-L584),
+    Apache-2.0). Ideas only; no code was copied.
+  - **Taken.** From cua, that a call which never came back holds back the next one to the same
+    process and no other, and that its late return is the sign that the process is there again.
+    From Envoy, that each failure in a row makes the pause longer, and that many hosts failing at
+    once means something else than one of them failing.
+  - **Better here.** The plan restarts the process after three abandoned threads in ten minutes.
+    One frozen app and a model that asks it again would do that within 15 s, and again after every
+    restart, until the supervisor gives up on desktop control after the fifth. A restart does not
+    make an app answer. So a slow app, whose calls do come back, never causes one, and one that is
+    frozen would have to lose 32 calls first. Three apps at once point at our own process, or at
+    something that a restart does not mend, such as a network drive that is gone. So a restart that
+    did not help is not repeated for three minutes, and this rule cannot use up the five. The ten
+    minutes no longer count, because a thread that is lost stays lost. The amendment changes the
+    rule. cua leaves a process alone until the walk returns; here a call that never returns does not
+    lock the app out, because it may be ours that is stuck.
+  - **Whose window it is.** On Windows a window answers in the thread that made it. Explorer has one
+    for each folder window, so a folder on a dead network drive does not hold back the others. For a
+    restart the process counts.
+  - For the backend: run the calls one at a time and ask `admit` when a call's turn comes. When a
+    worker is abandoned, the calls behind it go to the next one, and their time starts when they do.
+    Give UI Automation itself a limit below the deadline (`IUIAutomation2`, 2 s to connect and 4 s
+    for an answer), so that most hangs cost no worker. Ask `IsHungAppWindow` before each call. NVDA
+    looks after half a second whether the window in front is still the same and has a focus, and
+    gives up then. That is worth trying, because 5 s are long for someone who speaks.
 
 ## Outcome
 

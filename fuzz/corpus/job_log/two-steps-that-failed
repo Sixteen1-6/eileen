@@ -1,0 +1,20 @@
+##[group]Run 
+[36;1m[0m
+[36;1mcargo test --doc --workspace[0m
+[36;1mcargo doc[0m
+shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+env:
+  CARGO_TERM_COLOR: always
+##[endgroup]
+running 1 test
+test crates/demo/src/lib.rs - f (line 10) ... FAILED
+
+error: doctest failed, to rerun pass `-p demo --doc`
+##[error]Process completed with exit code 101.
+##[group]Run actions/upload-artifact@v7
+with:
+  name: junit
+##[endgroup]
+##[error]No files were found with the provided path: junit.xml. No artifacts will be uploaded.
+Post job cleanup.
+Cleaning up orphan processes

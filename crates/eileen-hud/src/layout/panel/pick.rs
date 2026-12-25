@@ -9,49 +9,91 @@ use eileen_contracts::hud::{ContactItem, HudInput};
 use eileen_contracts::ids::SkillId;
 use eileen_contracts::record::BlobRef;
 
-use super::{Block, Button, Cell, Ctx, FINE, Panel, READ, Tone, Words, shown};
+use super::{
+    BODY, Block, Button, Cell, Ctx, FINE, GAP, IMAGE, LEAST_IMAGE, NO_ROOM, Panel, START_LINES,
+    Shows, Tone, WHOLE_LINES, Words, shown,
+};
 
 /// The most images on a contact sheet (BUILD.md section 2.7: up to nine thumbnails).
 const MAX_CONTACTS: usize = 9;
 /// The most lines of a drafted skill the panel shows.
 const MAX_DRAFT_LINES: usize = 200;
-/// The most rows one line of a draft takes. A longer line cannot be shown whole, so nothing that
-/// includes it can be approved from the panel.
-const MAX_LINE_ROWS: u8 = 12;
-/// The most characters of one draft line read for the panel: with its number, more than a
-/// [`Words`] reads, so a line that was not read to its end never counts as shown whole.
-const LINE_CHARS: usize = READ;
+/// The width of the column that holds the number of a draft's line or of an answer.
+const NUMBER: u32 = 32;
 /// The most characters of a label or a registry field read for the panel.
 const FIELD_CHARS: usize = 500;
 /// "Approve line <n>"'s width.
 const APPROVE_WIDTH: u32 = 128;
 
 /// A question with its options as buttons, under its image when it has one. A click sends
-/// `Answer` with the question's id and the option's place, from 0, so at most 256 options
-/// show. The options are one block: a short work area shows all of them or none.
+/// `Answer` with the question's id and the option's place, from 0. The buttons show only when
+/// `room` holds everything the user chooses between and they see all of it: the image, the question
+/// and every option, at most the 256 that an answer can name. Without them a line says why, the
+/// options are listed beside their numbers, and the user answers by voice.
 pub(super) fn confirm(
     image: Option<&BlobRef>,
     question: &str,
     options: &[String],
     id: u64,
+    room: u32,
     ctx: Ctx<'_>,
 ) -> Panel {
-    let mut blocks = Vec::new();
-    if let Some(image) = image {
-        blocks.push(Block::Image(image.clone()));
-    }
-    blocks.push(Block::body(question, 4, ctx));
-    let choices = options.iter().zip(0..=u8::MAX).map(|(label, option)| {
-        let input = HudInput::Answer { id, option };
-        Button { label: label.clone(), input, width: 0 }
+    let asked = Words::agreed(question, ctx.inner(), BODY, WHOLE_LINES, ctx);
+    let text = |words: Words| Block::Text { words, tone: Tone::Plain };
+    let named = options.iter().zip(0..=u8::MAX);
+    let label = |(option, place): (&String, u8)| (place, Button::label(option, ctx));
+    let labels: Vec<_> = named.clone().map(label).collect();
+    let unseen = asked.shows().why_not("The question").or_else(|| {
+        let mut labels = labels.iter();
+        labels.find_map(|(at, label)| label.shows().why_not(&format!("Answer {}", number(*at))))
     });
-    blocks.push(Block::Choices(choices.collect()));
-    Panel { title: "Question".to_owned(), blocks }
+    let panel = |blocks: Vec<Block>| Panel { title: "Question".to_owned(), blocks };
+    if unseen.is_none() && labels.len() == options.len() {
+        let answer = |(option, label)| Button::theirs(label, HudInput::Answer { id, option });
+        let answers = labels.into_iter().map(answer).collect();
+        let mut whole = panel(vec![text(asked.clone()), Block::Choices(answers)]);
+        match image.map(|image| picture(image, &whole, room)) {
+            None if whole.height() <= room => return whole,
+            Some(Some(picture)) => {
+                whole.blocks.insert(0, picture);
+                return whole;
+            }
+            None | Some(None) => {}
+        }
+    }
+    let why = unseen.unwrap_or_else(|| NO_ROOM.to_owned());
+    let why = Block::line(&format!("{why}, so answer by voice."), Tone::Warn, 3, ctx);
+    let mut blocks = vec![text(asked.start(START_LINES)), why];
+    let beside = ctx.inner().saturating_sub(ctx.px(NUMBER));
+    blocks.extend(named.map(|(option, place)| {
+        let words = Words::new(&shown(option, FIELD_CHARS), beside, FINE, 2, ctx);
+        Block::Field { label: number(place).to_string(), column: NUMBER, words, tone: Tone::Plain }
+    }));
+    let mut listed = panel(blocks);
+    if let Some(image) = image {
+        let gone = || Block::line("The picture does not fit here.", Tone::Warn, 1, ctx);
+        let top = picture(image, &listed, room).unwrap_or_else(gone);
+        listed.blocks.insert(0, top);
+    }
+    listed
+}
+
+/// The number of a row to pick from, counted from 1.
+fn number(option: u8) -> u32 {
+    u32::from(option) + 1
+}
+
+/// A question's image over the rest of its panel, as high as `room` allows, or `None` when that is
+/// too low to see what it shows.
+fn picture(image: &BlobRef, rest: &Panel, room: u32) -> Option<Block> {
+    let height = room.saturating_sub(rest.height().saturating_add(GAP)).min(IMAGE);
+    (height >= LEAST_IMAGE).then(|| Block::Image { blob: image.clone(), height })
 }
 
 /// Up to nine images in rows of three, each numbered with its label. A click on one sends
 /// `Answer` with the sheet's id and the image's place, from 0. The images are one block, so a
-/// short work area shows all of them or none.
+/// short work area shows all of them or none. The user picks by the image, so its label is a
+/// caption on one line, cut when it is longer.
 pub(super) fn contact_sheet(items: &[ContactItem], id: u64, ctx: Ctx<'_>) -> Panel {
     let cells = items
         .iter()
@@ -59,7 +101,7 @@ pub(super) fn contact_sheet(items: &[ContactItem], id: u64, ctx: Ctx<'_>) -> Pan
         .zip(0..=u8::MAX)
         .map(|(item, option)| Cell {
             image: item.image.clone(),
-            label: format!("{}. {}", u16::from(option) + 1, shown(&item.label, FIELD_CHARS)),
+            label: format!("{}. {}", number(option), shown(&item.label, FIELD_CHARS)),
             input: HudInput::Answer { id, option },
         })
         .collect();
@@ -68,12 +110,13 @@ pub(super) fn contact_sheet(items: &[ContactItem], id: u64, ctx: Ctx<'_>) -> Pan
     Panel { title: "Which one?".to_owned(), blocks }
 }
 
-/// A drafted skill held for review, one block per line with its number, counted from 1 over
+/// A drafted skill held for review, one block per line beside its number, counted from 1 over
 /// `str::lines` as `ApproveSkillLine` counts. A draft held line by line shows each held line in
 /// the warning colour with "Approve line <n>" under it. A draft held whole shows "Approve the
 /// draft" after its last line, so the button shows only when every line does: never past 200
-/// lines, never when one line is longer than [`MAX_LINE_ROWS`] rows, and never when the work
-/// area cuts the panel. An empty `held` means the draft is held whole.
+/// lines, never when one line is longer than [`WHOLE_LINES`] rows, and never when the work
+/// area cuts the panel. Neither shows for a text with hidden characters, or with nothing in it,
+/// though a draft may have empty lines. An empty `held` means the draft is held whole.
 pub(super) fn draft_review(skill: &SkillId, draft: &str, held: &[u32], ctx: Ctx<'_>) -> Panel {
     let whole = held.is_empty();
     let wanted = if whole {
@@ -82,7 +125,8 @@ pub(super) fn draft_review(skill: &SkillId, draft: &str, held: &[u32], ctx: Ctx<
         "Some lines wait for your approval."
     };
     let mut blocks = vec![Block::line(wanted, Tone::Dim, 2, ctx)];
-    let mut too_long = None;
+    let beside = ctx.inner().saturating_sub(ctx.px(NUMBER));
+    let (mut unseen, mut says) = (None, false);
     let mut lines = draft.lines().zip(1_u32..);
     for (line, number) in lines.by_ref().take(MAX_DRAFT_LINES) {
         let is_held = held.contains(&number);
@@ -91,39 +135,39 @@ pub(super) fn draft_review(skill: &SkillId, draft: &str, held: &[u32], ctx: Ctx<
             (false, true) => Tone::Plain,
             (false, false) => Tone::Dim,
         };
-        let content = format!("{number}  {}", shown(line, LINE_CHARS));
-        let words = Words::new(&content, ctx.inner(), FINE, MAX_LINE_ROWS, ctx);
-        let fits = words.fits();
-        blocks.push(Block::Text { words, tone });
-        if !fits {
-            too_long.get_or_insert(number);
-        }
+        let words = Words::agreed(line, beside, FINE, WHOLE_LINES, ctx);
+        let shows = words.shows();
+        let why = shows.why_not(&format!("Line {number}"));
+        blocks.push(Block::Field { label: number.to_string(), column: NUMBER, words, tone });
         if is_held {
-            blocks.push(if fits {
-                let input = HudInput::ApproveSkillLine { skill: skill.clone(), line: number };
-                let label = format!("Approve line {number}");
-                Block::Button(Button { label, input, width: APPROVE_WIDTH })
-            } else {
-                let why = format!(
-                    "Line {number} is too long to show whole, so it cannot be approved here."
-                );
-                Block::line(&why, Tone::Warn, 2, ctx)
+            blocks.push(match why {
+                None => {
+                    let input = HudInput::ApproveSkillLine { skill: skill.clone(), line: number };
+                    let label = format!("Approve line {number}");
+                    Block::Button(Button::own(label, input, APPROVE_WIDTH))
+                }
+                Some(why) => {
+                    let why = format!("{why}, so it cannot be approved here.");
+                    Block::line(&why, Tone::Warn, 3, ctx)
+                }
             });
+        } else if shows != Shows::Blank {
+            says = true;
+            unseen = unseen.or(why);
         }
     }
     if lines.next().is_some() {
         blocks.push(Block::line("The rest was cut.", Tone::Dim, 1, ctx));
     } else if whole {
-        blocks.push(match too_long {
+        let nothing = (!says).then(|| "The draft says nothing".to_owned());
+        blocks.push(match unseen.or(nothing) {
             None => {
                 let input = HudInput::ApproveDraft { skill: skill.clone() };
-                Block::Button(Button { label: "Approve the draft".to_owned(), input, width: 0 })
+                Block::Button(Button::own("Approve the draft", input, 0))
             }
-            Some(number) => {
-                let why = format!(
-                    "Line {number} is too long to show whole, so the draft cannot be approved here."
-                );
-                Block::line(&why, Tone::Warn, 2, ctx)
+            Some(why) => {
+                let why = format!("{why}, so the draft cannot be approved here.");
+                Block::line(&why, Tone::Warn, 3, ctx)
             }
         });
     }

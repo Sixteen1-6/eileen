@@ -2,11 +2,12 @@
 //! told. The devices here are the tests' own: nothing in this file opens a real one, and the one
 //! test that makes this system's never starts them.
 
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use eileen_audio::{
-    AudioError, AudioSink, AudioSource, AudioStream, CaptureCallback, RenderCallback, SharedSink,
-    SharedSource, StreamFormat, StreamHealth,
+    AudioError, AudioSink, AudioSource, AudioStream, CaptureCallback, Refusal, RenderCallback,
+    SharedSink, SharedSource, StreamFormat, StreamHealth,
 };
 use eileen_contracts::ids::WallTime;
 use eileen_runtime::cli::RunArgs;
@@ -14,14 +15,25 @@ use eileen_stdx::clock::{Clock, ManualClock};
 use eileen_trace::names;
 use eileen_trace::test_support::capture;
 
-use super::{Devices, FIRST_BUFFER, MADE, Sound, devices, is_test, lock, shared};
+use super::{ASKS, Asks, Devices, FIRST_BUFFER, MADE, Sound, asks, devices, is_test, lock, shared};
 
 /// A clock the test moves, as the run's.
 fn clock() -> Arc<ManualClock> {
     Arc::new(ManualClock::new(WallTime(0)))
 }
 
-/// [`super::of`] on `at`.
+/// [`super::of`] on `at`, for a run started in the `foreground` or not.
+fn of_in(
+    at: &Arc<ManualClock>,
+    args: &RunArgs,
+    foreground: bool,
+    devices: impl FnOnce() -> Devices,
+) -> Sound {
+    let at: Arc<dyn Clock> = Arc::<ManualClock>::clone(at);
+    super::of(args, Sound::default(), true, foreground, &at, devices)
+}
+
+/// [`super::of`] on `at`, for a run not started in the foreground.
 fn of_at(
     at: &Arc<ManualClock>,
     args: &RunArgs,
@@ -30,7 +42,7 @@ fn of_at(
     devices: impl FnOnce() -> Devices,
 ) -> Sound {
     let at: Arc<dyn Clock> = Arc::<ManualClock>::clone(at);
-    super::of(args, named, speech, &at, devices)
+    super::of(args, named, speech, false, &at, devices)
 }
 
 /// [`super::of`] on a clock that stands still.
@@ -67,6 +79,11 @@ impl Fake {
     fn does(&self, stalled: bool, devices: u32) {
         lock(&self.0).health = StreamHealth { stalled, devices, ..StreamHealth::default() };
     }
+
+    /// The system keeps it from Eileen for `refusal`, so it is not open and gives nothing.
+    fn refuses(&self, refusal: Refusal) {
+        lock(&self.0).health = StreamHealth { refused: Some(refusal), ..StreamHealth::default() };
+    }
 }
 
 const FORMAT: StreamFormat = StreamFormat { sample_rate_hz: 16_000, channels: 1 };
@@ -101,6 +118,42 @@ impl AudioStream for Fake {
     }
 }
 
+/// A system that asks the person for the microphone, as macOS does: what it says of it now, and
+/// how often it asked. Nothing real is asked.
+#[derive(Debug, Clone)]
+struct Asker {
+    access: Option<Refusal>,
+    asked: Arc<AtomicU32>,
+}
+
+impl Asker {
+    fn says(access: Option<Refusal>) -> Self {
+        Self { access, asked: Arc::default() }
+    }
+
+    fn asked(&self) -> u32 {
+        self.asked.load(Ordering::SeqCst)
+    }
+}
+
+impl Asks for Asker {
+    fn access(&self) -> Option<Refusal> {
+        self.access
+    }
+
+    fn ask(&self) {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+/// A machine whose system asks, saying `access` of its microphone.
+fn asking(access: Option<Refusal>) -> (Fake, Asker, Devices) {
+    let (microphone, _, mut devices) = machine();
+    let asker = Asker::says(access);
+    devices.asking = Some(Box::new(asker.clone()));
+    (microphone, asker, devices)
+}
+
 /// A microphone and speakers, and the machine that has them.
 fn machine() -> (Fake, Fake, Devices) {
     let (microphone, speakers) = (Fake::default(), Fake::default());
@@ -108,7 +161,7 @@ fn machine() -> (Fake, Fake, Devices) {
         capture: Some(shared(microphone.clone())),
         playback: Some(shared(speakers.clone())),
     };
-    (microphone, speakers, Devices { sound, privacy: "Settings > Microphone" })
+    (microphone, speakers, Devices { sound, privacy: "Settings > Microphone", asking: None })
 }
 
 fn listen(source: &SharedSource) -> Box<dyn AudioStream> {
@@ -159,11 +212,123 @@ fn a_normal_run_opens_the_default_devices_when_its_streams_start_and_not_before(
 
 #[test]
 fn this_system_s_devices_are_made_and_none_opened() {
-    let Devices { sound, privacy } = devices();
+    let Devices { sound, privacy, asking } = devices();
     // Asking for a format could reach the device on some systems, and a start would open it.
     let made = (sound.capture.is_some(), sound.playback.is_some());
     assert_eq!(made, MADE, "what this system's own `devices` says it makes");
     assert!(!made.0 || !privacy.is_empty(), "a microphone comes with where to allow it");
+    // Only made: neither read nor asked, which could bring up the system's dialog.
+    assert_eq!(asking.is_some(), ASKS, "whether this system asks the person for the microphone");
+}
+
+/// Every case of the one rule: a person who starts a run at a terminal, not muted, is turning
+/// listening on, so a system that never asked them asks now (docs/MACOS.md section 3).
+#[test]
+fn the_microphone_is_asked_for_only_in_the_foreground_unmuted_and_never_asked_before() {
+    let access = [None, Some(Refusal::NotAsked), Some(Refusal::Denied), Some(Refusal::Restricted)];
+    for foreground in [false, true] {
+        for muted in [false, true] {
+            for state in access {
+                let expected = foreground && !muted && state == Some(Refusal::NotAsked);
+                assert_eq!(
+                    asks(foreground, muted, state),
+                    expected,
+                    "{foreground} {muted} {state:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_run_started_at_a_terminal_asks_once_before_the_microphone_opens_and_says_why() {
+    let (microphone, asker, devices) = asking(Some(Refusal::NotAsked));
+    let at = clock();
+    let (sound, log) = capture(|| of_in(&at, &RunArgs::default(), true, || devices));
+    assert_eq!(asker.asked(), 1, "asked once");
+    assert_eq!(microphone.opened(), (0, false), "asked before the microphone opens");
+    let said = log.events_named(names::SOUND_DEVICE);
+    let asking: Vec<_> =
+        said.iter().filter(|event| event.fields.get("state") == Some(&"asking".into())).collect();
+    assert_eq!(asking.len(), 1, "one line: {said:?}");
+    let words = asking[0].fields["message"].to_string();
+    assert!(words.contains("asking") && words.contains("so she can hear you"), "{words}");
+    assert!(!words.contains('\n'), "one line: {words}");
+
+    // While the person reads the question, the words say to answer it, not to go elsewhere; a
+    // yes opens the microphone with no restart.
+    let source = sound.capture.expect("a microphone");
+    let ((), log) = capture(|| {
+        let mut hears = listen(&source);
+        microphone.refuses(Refusal::NotAsked);
+        hears.health();
+        microphone.does(false, 1);
+        hears.health();
+    });
+    assert_eq!(asker.asked(), 1, "never again");
+    let said = log.events_named(names::SOUND_DEVICE);
+    let states: Vec<_> = said.iter().filter_map(|event| event.fields["state"].as_str()).collect();
+    assert_eq!(states, ["refused", "works"], "{said:?}");
+    let words = said[0].fields["message"].to_string();
+    assert!(words.contains("Answer its question") && words.contains("with no restart"), "{words}");
+    assert!(!words.contains("Start the run"), "{words}");
+}
+
+#[test]
+fn a_microphone_refused_at_the_question_is_told_as_refused() {
+    let (microphone, asker, devices) = asking(Some(Refusal::NotAsked));
+    let sound = of_in(&clock(), &RunArgs::default(), true, || devices);
+    let mut hears = listen(&sound.capture.expect("a microphone"));
+    let ((), log) = capture(|| {
+        microphone.refuses(Refusal::Denied);
+        hears.health();
+    });
+    assert_eq!(asker.asked(), 1);
+    let said = log.events_named(names::SOUND_DEVICE);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0].fields["state"].as_str(), Some("refused"));
+    assert!(said[0].fields["message"].to_string().contains("does not let her"), "{said:?}");
+}
+
+#[test]
+fn a_background_or_muted_run_or_a_microphone_already_decided_is_never_asked() {
+    let muted = RunArgs { muted: true, ..RunArgs::default() };
+    for (case, args, foreground, access) in [
+        ("background", RunArgs::default(), false, Some(Refusal::NotAsked)),
+        ("muted", muted, true, Some(Refusal::NotAsked)),
+        ("allowed", RunArgs::default(), true, None),
+        ("denied", RunArgs::default(), true, Some(Refusal::Denied)),
+        ("restricted", RunArgs::default(), true, Some(Refusal::Restricted)),
+    ] {
+        let (_, asker, devices) = asking(access);
+        let (sound, log) = capture(|| of_in(&clock(), &args, foreground, || devices));
+        assert!(sound.capture.is_some(), "{case}");
+        assert_eq!(asker.asked(), 0, "{case}");
+        let said = log.events_named(names::SOUND_DEVICE);
+        assert_eq!(said.len(), 1, "{case}: the headphones line alone: {said:?}");
+    }
+    // A test run wants no microphone, so its system is not asked either.
+    for (flag, args) in tests().into_iter().filter(|(_, args)| args.audio_sink.is_none()) {
+        let (_, asker, devices) = asking(Some(Refusal::NotAsked));
+        let _sound = of_in(&clock(), &args, true, || devices);
+        assert_eq!(asker.asked(), 0, "{flag}");
+    }
+}
+
+/// A run that did not ask, started in the background or muted, says how to be asked.
+#[test]
+fn a_microphone_never_asked_for_in_a_run_that_did_not_ask_says_how_to_be_asked() {
+    let (microphone, asker, devices) = asking(Some(Refusal::NotAsked));
+    let sound = of_in(&clock(), &RunArgs::default(), false, || devices);
+    let mut hears = listen(&sound.capture.expect("a microphone"));
+    let ((), log) = capture(|| {
+        microphone.refuses(Refusal::NotAsked);
+        hears.health();
+    });
+    assert_eq!(asker.asked(), 0);
+    let said = log.events_named(names::SOUND_DEVICE);
+    let words = said[0].fields["message"].to_string();
+    assert!(words.contains("never been asked") && words.contains("without --muted"), "{words}");
 }
 
 /// Eileen asks the audio server itself, so no portal or privacy switch is known to refuse her, and
@@ -189,6 +354,95 @@ fn a_person_on_linux_is_sent_to_the_sound_settings_and_to_no_privacy_switch() {
     assert!(words[0].contains("or allow it in the desktop's sound settings."), "{words:?}");
     assert!(words[1].contains("look in the desktop's sound settings."), "{words:?}");
     assert!(words.iter().all(|said| !said.contains("privacy")), "{words:?}");
+}
+
+/// Eileen is held responsible for nothing on a Mac: macOS asks the app a run was started from, so
+/// that is the switch a person is sent to. The words are this system's; the microphone is not.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn a_person_on_a_mac_is_sent_to_the_microphone_switch_of_the_app_that_started_the_run() {
+    let (microphone, _, mut machine) = machine();
+    machine.privacy = devices().privacy;
+    let sound = of(&RunArgs::default(), Sound::default(), true, || machine);
+    let mut hears = listen(&sound.capture.expect("a microphone"));
+    let ((), log) = capture(|| {
+        microphone.refuses(Refusal::Denied);
+        hears.health();
+    });
+    let said = log.events_named(names::SOUND_DEVICE);
+    let words: Vec<_> = said.iter().map(|event| event.fields["message"].to_string()).collect();
+    assert_eq!(words.len(), 1, "{words:?}");
+    let pane = "System Settings > Privacy & Security > Microphone";
+    assert!(words[0].contains(pane) && words[0].contains("terminal"), "{words:?}");
+}
+
+#[test]
+fn a_refused_microphone_is_told_at_once_with_why_and_where_to_allow_it_and_never_as_missing() {
+    let (microphone, _, devices) = machine();
+    let at = clock();
+    let sound = of_at(&at, &RunArgs::default(), Sound::default(), true, || devices);
+    let source = sound.capture.expect("a microphone");
+    let ((), log) = capture(|| {
+        let mut hears = listen(&source);
+        // Each refusal at its first look, before the first buffer's allowance, and only once.
+        for refusal in [Refusal::NotAsked, Refusal::NotAsked, Refusal::Denied, Refusal::Restricted]
+        {
+            microphone.refuses(refusal);
+            hears.health();
+        }
+        // Still refused long after: a refusal, not a missing microphone.
+        at.advance(FIRST_BUFFER);
+        lock(&microphone.0).health.stalled = true;
+        hears.health();
+        // A mute and an unmute with it still refused is no news.
+        hears.stop();
+        let mut hears = listen(&source);
+        hears.health();
+        // Allowed: it opens, and works.
+        microphone.does(false, 1);
+        hears.health();
+    });
+    let said = log.events_named(names::SOUND_DEVICE);
+    assert_eq!(said.len(), log.events.len(), "{:?}", log.events);
+    let states: Vec<_> = said.iter().filter_map(|event| event.fields["state"].as_str()).collect();
+    assert_eq!(states, ["refused", "refused", "refused", "works"], "{said:?}");
+    assert!(said.iter().all(|event| event.level == "WARN"), "the terminal shows each");
+    let words: Vec<_> = said.iter().map(|event| event.fields["message"].to_string()).collect();
+    // Never asked, in a run that did not ask: the system lists no switch to turn on yet, so the
+    // words promise none, and say what does work: a run that asks.
+    assert!(words[0].contains("never been asked") && words[0].contains("Start the run in a"));
+    assert!(!words[0].contains("starts within seconds"), "{words:?}");
+    assert!(words[1].contains("does not let her") && words[1].contains("in Settings > Microphone"));
+    assert!(words[1].contains("and she starts within seconds, with no restart"), "{words:?}");
+    assert!(words[2].contains("a rule on this computer"), "{words:?}");
+    assert!(words[2].contains("If they allow it, she starts within seconds"), "{words:?}");
+    assert!(words[3].contains("Eileen hears now"), "{words:?}");
+}
+
+/// A microphone allowed after a long refusal gets the first buffer's whole allowance from then:
+/// the device thread opens it again, which can take seconds, and it is not missing meanwhile.
+#[test]
+fn a_microphone_allowed_after_a_long_refusal_is_not_told_as_missing_while_it_opens() {
+    let (microphone, _, devices) = machine();
+    let at = clock();
+    let sound = of_at(&at, &RunArgs::default(), Sound::default(), true, || devices);
+    let ((), log) = capture(|| {
+        let mut hears = listen(&sound.capture.expect("a microphone"));
+        microphone.refuses(Refusal::Denied);
+        hears.health();
+        at.advance(FIRST_BUFFER);
+        hears.health();
+        // Allowed, and opening: no buffer yet, and stalled since the stream started.
+        microphone.does(true, 0);
+        hears.health();
+        at.advance(FIRST_BUFFER / 2);
+        hears.health();
+        microphone.does(false, 1);
+        hears.health();
+    });
+    let said = log.events_named(names::SOUND_DEVICE);
+    let states: Vec<_> = said.iter().filter_map(|event| event.fields["state"].as_str()).collect();
+    assert_eq!(states, ["refused", "works"], "{said:?}");
 }
 
 #[test]
@@ -403,4 +657,70 @@ fn a_microphone_lost_before_a_mute_is_not_told_again_as_missing_after_the_unmute
     assert_eq!(states, ["stopped", "works"], "once each: {said:?}");
     let back = said.last().map(|event| event.fields["message"].to_string()).unwrap_or_default();
     assert!(back.contains("again"), "it had worked before: {back}");
+}
+
+/// A normal run's own devices on this Mac, under `cargo xtask desktop-lock --hold`. The speakers
+/// play exact silence, and the microphone's samples are counted in memory and kept nowhere.
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod owner_pc {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::thread;
+    use std::time::Duration;
+
+    use eileen_audio::StreamHealth;
+    use eileen_runtime::cli::RunArgs;
+    use eileen_stdx::clock::{Clock, SystemClock};
+    use eileen_trace::names;
+    use eileen_trace::test_support::capture;
+
+    use super::super::{Sound, devices, lock, of};
+
+    /// Run: `cargo xtask test --owner -p eileen-cli owner_pc::a_normal_run_on_a_mac`. Two seconds
+    /// of silence; nobody has to be there. A microphone this Mac keeps from the terminal it runs
+    /// in is told as refused and never opened, and the test says so.
+    #[test]
+    fn a_normal_run_on_a_mac_opens_its_default_devices_or_says_why_not() {
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+        let (samples_in, samples_out) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0)));
+        let (counted_in, counted_out) = (Arc::clone(&samples_in), Arc::clone(&samples_out));
+        let (health, log) = capture(|| {
+            let sound = of(&RunArgs::default(), Sound::default(), true, false, &clock, devices);
+            let (Some(source), Some(sink)) = (sound.capture, sound.playback) else {
+                panic!("a Mac has both")
+            };
+            let mut hears = lock(&source)
+                .start(Box::new(move |buffer, _| {
+                    counted_in.fetch_add(u64::try_from(buffer.len()).unwrap(), Ordering::Relaxed);
+                }))
+                .unwrap();
+            let mut speaks = lock(&sink)
+                .start(Box::new(move |out, _| {
+                    out.fill(0.0);
+                    counted_out.fetch_add(u64::try_from(out.len()).unwrap(), Ordering::Relaxed);
+                }))
+                .unwrap();
+            for _ in 0..200 {
+                thread::park_timeout(Duration::from_millis(10));
+            }
+            let health = (hears.health(), speaks.health());
+            hears.stop();
+            speaks.stop();
+            health
+        });
+        let (microphone, speakers): (StreamHealth, StreamHealth) = health;
+        assert!(samples_out.load(Ordering::Relaxed) > 0 && speakers.devices == 1, "{speakers:?}");
+        let told: Vec<_> = log
+            .events_named(names::SOUND_DEVICE)
+            .iter()
+            .filter_map(|event| event.fields.get("state").and_then(|state| state.as_str()))
+            .map(str::to_owned)
+            .collect();
+        if microphone.refused.is_some() {
+            assert_eq!(samples_in.load(Ordering::Relaxed), 0, "a refused microphone stays closed");
+            assert!(told.iter().any(|state| state == "refused"), "{told:?}");
+        } else {
+            assert!(samples_in.load(Ordering::Relaxed) > 0, "{microphone:?}");
+        }
+    }
 }

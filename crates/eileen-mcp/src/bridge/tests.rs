@@ -12,7 +12,8 @@ use eileen_contracts::tools::{
 };
 use serde_json::{Value, json};
 
-use super::{Bridge, LATE, LOST, Limits, NOT_MADE, Out};
+use super::{Bridge, LATE, LOST, Limits, NOT_MADE, NOT_RUNNING, Out};
+use crate::handshake::USER_SESSION;
 
 const LIMITS: Limits = Limits {
     list_within: Duration::from_secs(10),
@@ -154,6 +155,24 @@ fn the_handshake_needs_no_pipe() {
 }
 
 #[test]
+fn only_a_session_the_user_started_is_told_when_to_look_for_the_tools() {
+    let start = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"});
+    let mut rig = Rig::new();
+    rig.client(at(0), &start);
+    assert_eq!(rig.client_got()[0]["result"].get("instructions"), None, "Eileen's prompt does");
+
+    rig.bridge = Bridge::new(LIMITS).instructed(USER_SESSION);
+    rig.client(at(0), &start);
+    assert_eq!(rig.client_got()[0]["result"]["instructions"], USER_SESSION);
+    assert!(USER_SESSION.len() < 512, "short enough to be in every session");
+    // All that Codex shows its model until it looks for the tools.
+    let first = USER_SESSION.lines().next().unwrap();
+    assert!(first.chars().count() <= 250 && first.contains("mesh_list"), "{first}");
+    let second = USER_SESSION.lines().nth(1).unwrap();
+    assert!(second.contains("eileen mesh serve"), "what to do when there are none: {second}");
+}
+
+#[test]
 fn a_tool_is_shown_with_its_schema_and_whether_it_only_reads() {
     let mut rig = Rig::new();
     let tools = vec![tool("jobs_status", true), tool("jobs_dispatch", false)];
@@ -209,6 +228,64 @@ fn a_new_pipe_says_the_list_changed_only_when_it_did() {
         rig.list(at(2), 3);
         assert_eq!(listed(&rig.client_got(), 3), names);
     }
+}
+
+/// A session the user starts while Eileen is off is not held up, and is told in plain words.
+#[test]
+fn with_no_eileen_running_a_list_waits_for_nothing_and_a_call_is_told_so() {
+    let mut rig = Rig::new();
+    rig.list(at(0), 1);
+    rig.call(at(0), "a", "jobs_status");
+    assert!(rig.out.is_empty(), "held until the shim knows");
+    rig.bridge.absent(at(1), &mut rig.out);
+    assert_eq!(listed(&rig.client_got(), 1), Vec::<&str>::new(), "the list that waited");
+    rig.list(at(1), 2);
+    assert_eq!(listed(&rig.client_got(), 2), Vec::<&str>::new(), "and the next one");
+    assert_eq!(rig.bridge.deadline(), Some(at(5)), "the call waits: Eileen may be starting");
+    rig.bridge.expire(at(5), &mut rig.out);
+    assert_eq!(rig.client_got(), [refused("a", NOT_RUNNING)]);
+
+    rig.bridge.welcomed(at(6), welcome(&["jobs_status"]), &mut rig.out);
+    let changed = json!({"jsonrpc": "2.0", "method": "notifications/tools/list_changed"});
+    assert_eq!(rig.client_got(), [changed], "and the tools come once Eileen does");
+}
+
+#[test]
+fn a_later_word_on_the_pipe_takes_back_that_no_eileen_is_running() {
+    let mut rig = Rig::new();
+    rig.bridge.absent(at(0), &mut rig.out);
+    rig.bridge.lost(&mut rig.out);
+    rig.list(at(0), 1);
+    rig.call(at(0), "a", "jobs_status");
+    assert!(rig.out.is_empty(), "something is there, so both wait again");
+    rig.bridge.expire(at(5), &mut rig.out);
+    assert_eq!(rig.client_got(), [refused("a", NOT_MADE)]);
+
+    let mut rig = Rig::new();
+    rig.bridge.absent(at(0), &mut rig.out);
+    rig.bridge.welcomed(at(0), welcome(&["jobs_status"]), &mut rig.out);
+    for id in ["a", "b", "c"] {
+        rig.call(at(0), id, "jobs_status");
+    }
+    assert_eq!(rig.dispatcher_got().len(), 2, "sent, as on any pipe");
+    rig.bridge.expire(at(5), &mut rig.out);
+    assert_eq!(rig.client_got(), [refused("c", NOT_MADE)], "Eileen is running, and busy");
+}
+
+#[test]
+fn an_eileen_that_ends_answers_its_calls_and_the_next_one_gets_those_held() {
+    let mut rig = Rig::up(&["jobs_status"]);
+    rig.call(at(0), "a", "jobs_status");
+    let _sent = rig.dispatcher_got();
+    rig.bridge.absent(at(0), &mut rig.out);
+    assert_eq!(rig.client_got(), [refused("a", LOST)], "it may have run");
+    rig.call(at(1), "b", "jobs_status");
+    rig.bridge.absent(at(2), &mut rig.out);
+    assert!(rig.out.is_empty(), "held through the tries that find nobody");
+    rig.bridge.welcomed(at(3), welcome(&["jobs_status"]), &mut rig.out);
+    let calls = rig.dispatcher_got();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].args, Untrusted::new(json!({"of": "b"})));
 }
 
 #[test]

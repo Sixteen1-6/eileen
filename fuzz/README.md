@@ -27,7 +27,8 @@ crates, `linux_mountinfo`, `linux_proc_status`, `linux_tzif`, `linux_uevent`,
 `desktop_entry`, `thumbnail_text` and `recent_xbel` (`eileen-apps-linux`) and
 `audioserver_packet` (`eileen-audioserver-linux`), and the two of the
 Linux caller checks, `linux_proc_stat` and `linux_sock_diag` (`eileen-supervisor`, Linux only).
-WP4's `download_head` (`eileen-speech`) is real from the start too.
+WP4's `download_head` (`eileen-speech`), WP2's `session_file` (`eileen-contracts`) and WP0's
+`job_log` (`xtask`) are real from the start too.
 
 ## Running
 

@@ -170,9 +170,10 @@ fn a_run_started_muted_opens_the_real_microphone_only_once_it_is_unmuted() {
                     playback: Some(Arc::new(Mutex::new(machine.clone()))),
                 },
                 privacy: "",
+                asking: None,
             };
             let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
-            let sound = sound::of(args, Sound::default(), true, &clock, devices);
+            let sound = sound::of(args, Sound::default(), true, false, &clock, devices);
             let platform = wiring::platform(Path::new("data")).unwrap();
             let mut components =
                 wiring::components(&platform, eileen_harness::unwired(), Speech::default(), sound);
