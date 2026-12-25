@@ -237,9 +237,9 @@ impl Hud {
                 let kept = self.answer.clone().filter(|_| !same && !told);
                 kept.map(|text| Under { name, text, told })
             }
-            Some(PanelOf::Reply { turn: by, whole: all }) => {
+            Some(PanelOf::Reply { whole: all, .. }) => {
                 whole |= same && all;
-                self.under.take().filter(|under| same || by == turn || !(all || under.told))
+                self.under.take().filter(|under| same || !(all || under.told))
             }
             None => None,
         };
