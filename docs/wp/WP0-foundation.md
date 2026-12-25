@@ -1394,6 +1394,22 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
     which is a setting in Mergify's dashboard and needs every lane to run on pushes to the queue's
     [branches](https://docs.mergify.com/merge-queue/batches/ci).
 
+- `lint-repo` joins the pull request lane with a baseline (`wp0/lint-repo-in-ci`, 2026-12-25).
+  Section 4.6 lists it for every push, but no workflow ran it, and `main` held 21 problems, so new
+  ones came in unseen. Waiting for a clean tree had not worked since phase A. `hygiene` now runs it
+  (and `all-green` waits for `hygiene`), and `xtask/tidy/baseline.toml` lists the 21: each entry is
+  the check's number, the file and the problem's text with its digits masked, so a line move or a
+  module that grows stays the same entry. A new problem fails; so does an entry whose problem is
+  gone, until it is removed, so the list only shrinks. `cargo xtask pre-push` now blocks on it too,
+  as the phase A note above planned. Read in code that day:
+
+  | Project | What it does | What is taken, and what is better here |
+  |---|---|---|
+  | rust-lang/rust tidy ([`ui_tests.rs`](https://github.com/rust-lang/rust/blob/97295bf56883f5f56efdd9bedc613510ef349a2b/src/tools/tidy/src/ui_tests.rs), [`deps.rs`](https://github.com/rust-lang/rust/blob/97295bf56883f5f56efdd9bedc613510ef349a2b/src/tools/tidy/src/deps.rs)) | `issues.txt` lists test files allowed an old name; an entry whose file is gone is an error until removed, and `deps.rs` does the same for an unused license exception | Taken: one checked-in list and the error on a stale entry. Better: tidy keys by file alone, so a second problem in a listed file passes; here the key holds the check and the problem, counted |
+  | ruff ([`checkers/noqa.rs`](https://github.com/astral-sh/ruff/blob/c43b2afd786a3169a2dae50238f41932bfa81474/crates/ruff_linter/src/checkers/noqa.rs)) | `# noqa` comments excuse a finding on their line, and RUF100 reports one that excuses nothing | Taken: an excuse that matches nothing is itself reported. Declined: comments in the code, since several checks find problems in Markdown and TOML, and a list in one place shows the whole debt |
+
+  Declined: a `--bless` option that writes the file. Adding a problem to the list should be a
+  deliberate edit a reviewer sees, and removing one is a one-line deletion the report names.
 - Of `main`'s runs that wait, only the newest stays (`amend/main-runs`, 2026-12-25). Each merge
   started a whole run on `main`, in most cases of a commit that the merge queue had tested minutes
   before (of 197 merges since December 23, 33 went in before the queue's own test of them had
