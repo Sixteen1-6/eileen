@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 use std::path::MAIN_SEPARATOR_STR;
 use std::time::Duration;
@@ -508,10 +507,14 @@ async fn an_agent_has_each_tool_of_a_coding_job_once_and_the_rule_knows_them_all
     let mut node = Node::new().await;
     node.start(start());
     let (_, spec) = node.started().await;
+    let job = ["Bash", "Edit", "Glob", "Grep", "PowerShell", "Read", "WebFetch", "WebSearch"];
+    let job = job.into_iter().filter(|tool| cfg!(windows) || *tool != "PowerShell");
+    let job: Vec<_> = job.chain(["Write"]).collect();
     for tools in [&spec.builtin_tools, &spec.allowed_tools] {
-        let once: BTreeSet<&str> = tools.iter().map(String::as_str).collect();
-        assert_eq!(once.len(), tools.len(), "{tools:?}");
-        assert!(TOOLS.iter().all(|tool| once.contains(tool)), "{tools:?}");
+        let names = tools.iter().map(String::as_str);
+        let mut builtin: Vec<_> = names.filter(|tool| !tool.starts_with("mcp__")).collect();
+        builtin.sort_unstable();
+        assert_eq!(builtin, job, "each once");
     }
     for tool in &spec.builtin_tools {
         let verdict = claude_tool_tier(&tiers::Call {

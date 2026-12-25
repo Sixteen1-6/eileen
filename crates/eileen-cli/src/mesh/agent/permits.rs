@@ -1,5 +1,5 @@
 //! What an agent for another computer may do, and what its person is asked for (BUILD.md sections
-//! 2.5, 2.12 and 6.13, stage S2). It is the part of [`Agent`](super::Agent) that knows of
+//! 2.5, 2.12, 2.20 and 6.13, stage S2). It is the part of [`Agent`](super::Agent) that knows of
 //! permissions, and has no IO either.
 //!
 //! - **One rule judges every call**, [`claude_tool_tier`], and a call that it finds harmless runs.

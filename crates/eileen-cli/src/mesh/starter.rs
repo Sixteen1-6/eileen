@@ -283,11 +283,7 @@ impl Starter {
         });
         // One that is only among the first of these is refused by the CLI itself.
         for tools in [&mut spec.builtin_tools, &mut spec.allowed_tools] {
-            for tool in TOOLS {
-                if !tools.iter().any(|has| has == tool) {
-                    tools.push((*tool).to_owned());
-                }
-            }
+            tools.extend(TOOLS.iter().map(|tool| (*tool).to_owned()));
         }
         // Put together of its parts, so that Windows shows one kind of separator. The harness
         // starts nothing in a folder whose path is not text.
