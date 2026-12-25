@@ -1007,17 +1007,30 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     `worker::claude::tests::a_user_line_has_the_shape_the_contract_test_wrote` and the three
     snapshots of the settings.
 
-- `amend/gone-flag` (`type: amendment`): a session that was still starting could outlive the
-  component that started it. Found while a Mesh node, which can drop its component, was reviewed.
-  - Every session runs on a task of its own. When the component's task is dropped or aborted, and not
-    told to end, nobody aborts those tasks, and the sender of their cancel flags goes with it. A ready
-    session took a flag without a sender for a cancel. One that was still starting took it for an
-    ordinary shutdown, waited to be aborted, and its CLI ran on until the start's own deadline.
-  - Now it is a cancel there too, for a worker and for the brain.
-  - Tests:
-    `eileen-stub-harness::it::component::a_component_whose_task_is_aborted_leaves_no_session_that_is_still_starting`
-    and
-    `it::component_brain::a_component_whose_task_is_aborted_leaves_no_brain_that_is_still_starting`.
+- `amend/gone-flag` (`type: amendment`): a session could outlive the component that started it.
+  Found while a Mesh node, which can drop its component, was reviewed.
+  - **What was wrong.** Every session runs on a task of its own, and tokio lets the task of a
+    dropped handle run on. A component that is told to end aborts them all first. One whose own task
+    was aborted or panicked left them running. The CLI of a session that was still starting then ran
+    until the start's own deadline. A ready one ended by itself, but not while it had an event for
+    the core's queue and the queue took none, and that wait has no deadline.
+  - **Now** the component holds each task in an `AbortOnDropHandle`, whose drop aborts it, so its
+    sessions end with it however it goes. A shutdown still aborts them all and then waits for them.
+    It goes through one list for both, and the channels to the sessions stay open until they have
+    ended.
+  - **Read**, on 2026-12-24: tokio-util's type of that name (`tokio-rs/tokio` at 1aa0232a:
+    `tokio-util/src/task/abort_on_drop.rs`), Codex, which holds the task of a turn in it
+    (`openai/codex` at e5704dc1: `codex-rs/core/src/state/active_turn.rs`), and Zed, where a tokio
+    task ends with the task that waits for it (`zed-industries/zed` at 51241d45:
+    `crates/gpui_tokio/src/gpui_tokio.rs`).
+  - **Taken**: the type and its name. It is five lines here, because no crate uses `tokio-util` yet.
+    tokio's own `JoinSet` would end its tasks too, but it starts them itself, so `clippy.toml` bans
+    it.
+  - Tests, each with the component's own task aborted:
+    `eileen-stub-harness::it::component::a_component_whose_task_is_aborted_leaves_no_session_that_is_still_starting`,
+    `it::component::a_component_whose_task_is_aborted_leaves_nothing_that_waits_for_the_cores_queue`,
+    `it::component_brain::a_component_whose_task_is_aborted_leaves_no_brain_that_is_still_starting` and
+    `it::component_brain::a_component_whose_task_is_aborted_leaves_no_brain_that_waits_for_the_cores_queue`.
 
 ## Surprises
 

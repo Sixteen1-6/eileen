@@ -56,10 +56,9 @@ use eileen_contracts::jobs::{Cost, JobKind, Toolset, TurnAuthority};
 use eileen_contracts::ports::InputSink;
 use eileen_trace::{Redactor, names};
 use tokio::sync::watch;
-use tokio::task::JoinHandle;
 
 use super::model_ids::ModelIds;
-use super::{MAX_SESSIONS, RETRY_EVERY};
+use super::{AbortOnDropHandle, MAX_SESSIONS, RETRY_EVERY};
 use crate::brain::Heard;
 use crate::doing::Entry;
 use crate::session::endpoints::{BrainEnd, SessionEndpoints, StartError, run_brain};
@@ -79,7 +78,7 @@ const BOUNDARY: &str = "__SYSTEM_PROMPT_DYNAMIC_BOUNDARY__";
 pub(super) struct Brains {
     shared: Shared,
     slots: BTreeMap<BrainSlot, Slot>,
-    ending: Vec<JoinHandle<()>>,
+    ending: Vec<AbortOnDropHandle>,
     /// The last instance number given out.
     last: u32,
 }
@@ -115,19 +114,21 @@ impl Question {
 /// The question the core wants a process to answer now, if any.
 type Wanted = Option<Arc<Question>>;
 
-/// One occupied slot: the question for its process, whether the core has stopped it, the slot it
-/// reports, and its task.
+/// One occupied slot: its process's task, whether the core has stopped the process, the slot it
+/// reports, and the question for it. They go in this order when the slot is dropped: the task is
+/// aborted first, and its questions go last, since a task in the middle of a poll sees them close,
+/// and by then [`shut_down`] tells it why.
 struct Slot {
-    wanted: watch::Sender<Wanted>,
+    task: AbortOnDropHandle,
     stop: watch::Sender<bool>,
     which: watch::Sender<BrainSlot>,
-    task: JoinHandle<()>,
+    wanted: watch::Sender<Wanted>,
 }
 
 impl Slot {
     /// Whether its process has ended, or is ending and takes no more questions.
     fn ended(&self) -> bool {
-        self.wanted.is_closed() || self.task.is_finished()
+        self.wanted.is_closed() || self.task.0.is_finished()
     }
 }
 
@@ -163,7 +164,7 @@ impl Brains {
                 self.ending.push(slot.task);
             }
         }
-        self.ending.retain(|task| !task.is_finished());
+        self.ending.retain(|task| !task.0.is_finished());
         match command {
             BrainCmd::Turn { slot, turn, message, authority } => {
                 let question = Question { turn, message: Mutex::new(message), authority, ctx };
@@ -218,27 +219,13 @@ impl Brains {
             which: reported,
         };
         let task = eileen_rt::task::spawn("harness.brain", run(self.shared.clone(), process));
-        self.slots.insert(slot, Slot { wanted, stop, which, task });
+        let task = AbortOnDropHandle(task);
+        self.slots.insert(slot, Slot { task, stop, which, wanted });
     }
 
-    /// The tasks to await at shutdown, aborted already, before their slots are dropped.
-    pub(super) fn abort(self) -> Vec<JoinHandle<()>> {
-        let Self { slots, ending, .. } = self;
-        let mut tasks = Vec::with_capacity(slots.len().saturating_add(ending.len()));
-        let mut held = Vec::with_capacity(slots.len());
-        for (_, Slot { wanted, stop, which, task }) in slots {
-            task.abort();
-            tasks.push(task);
-            // Its questions go last: a task in the middle of a poll sees them close, and by then
-            // `shut_down` tells it why.
-            held.push((stop, which, wanted));
-        }
-        for task in ending {
-            task.abort();
-            tasks.push(task);
-        }
-        drop(held);
-        tasks
+    /// The tasks of its processes, those still ending among them, and of its refusals.
+    pub(super) fn tasks(&mut self) -> impl Iterator<Item = &mut AbortOnDropHandle> {
+        self.slots.values_mut().map(|slot| &mut slot.task).chain(&mut self.ending)
     }
 
     /// Has the slot's process answer `question` and nothing else from now on; false when no process
@@ -285,7 +272,8 @@ impl Brains {
         }
         let out = self.shared.out.clone();
         let deliver = async move { out.deliver(event, ctx).await };
-        self.ending.push(eileen_rt::task::spawn("harness.brain_refusal", deliver));
+        let task = eileen_rt::task::spawn("harness.brain_refusal", deliver);
+        self.ending.push(AbortOnDropHandle(task));
     }
 }
 
@@ -347,9 +335,9 @@ async fn run(shared: Shared, process: Process) {
     shared.out.deliver(exited, TraceCtx::default()).await;
 }
 
-/// Whether the component is stopping: the slot has gone with no stop ordered. A slot the core
-/// stops or replaces sets the flag before it goes, and one whose process ended goes only once
-/// it takes no more questions, so [`run`] asks this before it closes them.
+/// Whether the component has gone: its slot went with no stop ordered. A slot the core stops or
+/// replaces sets the flag before it goes, and one whose process ended goes only once it takes no
+/// more questions, so [`run`] asks this before it closes them.
 fn shut_down(stop: &watch::Receiver<bool>) -> bool {
     stop.has_changed().is_err() && !*stop.borrow()
 }
@@ -439,7 +427,7 @@ async fn drive(brain: &mut AnyBrain, driving: Driving<'_>) -> Result<BrainEnd, D
             changed = wanted.changed(), if !stopping => if changed.is_ok() {
                 answering.want(wanted.borrow_and_update().clone());
             } else {
-                // The component is stopping.
+                // The component has gone.
                 stopping = true;
                 answering.doing.idle();
                 brain.stop().await;
@@ -592,12 +580,11 @@ impl Answering<'_> {
     }
 }
 
-/// Resolves once the slot is stopped while its process is not yet ready. A flag whose sender has
-/// gone is as good as set, as in `super::cancelled_while_starting`.
+/// Resolves once the slot is stopped while its process is not yet ready.
 async fn stopped_while_starting(stop: &mut watch::Receiver<bool>, ready: &AtomicBool) {
-    let _set_or_gone = stop_set(stop).await;
-    // A ready process's loop sees the same flag and stops it.
-    if ready.load(Ordering::Acquire) {
+    // A ready process's loop sees the same flag and stops it. The flag's sender goes only when
+    // the slot is dropped, after its task's abort.
+    if !stop_set(stop).await || ready.load(Ordering::Acquire) {
         std::future::pending::<()>().await;
     }
 }

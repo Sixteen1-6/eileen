@@ -28,7 +28,9 @@
 //!   runtime keeps draining inputs.
 //! - At shutdown, or once the effect source closes, every task is aborted first, which drops
 //!   each driver (killing the process's Job Object) and closes its endpoints, then the
-//!   component waits up to [`STOP_DEADLINE`] for all of them to finish.
+//!   component waits up to [`STOP_DEADLINE`] for all of them to finish. A component that goes
+//!   without a shutdown, its own task aborted or panicked, aborts every task too, and waits for
+//!   none.
 //! - With no brain in the config, brain effects are logged as `effect.unserved` once, then
 //!   dropped.
 
@@ -79,22 +81,42 @@ pub(crate) struct HarnessComponent {
     ids: Arc<ModelIds>,
 }
 
-/// One running session: where its commands go, its cancel flag, and its task.
+/// A task that ends with whoever holds it, since tokio lets the task of a dropped [`JoinHandle`]
+/// run on, with nobody left to end it. It is tokio-util's type of that name in five lines.
+struct AbortOnDropHandle(JoinHandle<()>);
+
+impl Drop for AbortOnDropHandle {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// One running session: its task, where its commands go, and its cancel flag. The task comes
+/// first, so a session that is dropped is aborted before it could see its channels close.
 struct Session {
+    task: AbortOnDropHandle,
     commands: mpsc::Sender<WorkerCmd>,
     cancel: watch::Sender<bool>,
-    task: JoinHandle<()>,
 }
 
 /// The component loop's tasks: the sessions, and the refusals still on their way to the core.
 #[derive(Default)]
 struct Tasks {
     sessions: BTreeMap<WorkerSessionId, Session>,
-    refusals: Vec<JoinHandle<()>>,
+    refusals: Vec<AbortOnDropHandle>,
     /// The brain's slots, when the config names a brain.
     brains: Option<Brains>,
     /// Whether an effect the harness does not carry out was logged.
     unserved: bool,
+}
+
+impl Tasks {
+    /// Every task the component has started and not yet seen end.
+    fn all(&mut self) -> impl Iterator<Item = &mut JoinHandle<()>> {
+        let sessions = self.sessions.values_mut().map(|session| &mut session.task);
+        let brains = self.brains.iter_mut().flat_map(Brains::tasks);
+        sessions.chain(&mut self.refusals).chain(brains).map(|task| &mut task.0)
+    }
 }
 
 impl HarnessComponent {
@@ -134,29 +156,19 @@ impl HarnessComponent {
             let Some(effect) = effect else {
                 break;
             };
-            tasks.sessions.retain(|_, session| !session.task.is_finished());
-            tasks.refusals.retain(|task| !task.is_finished());
+            tasks.sessions.retain(|_, session| !session.task.0.is_finished());
+            tasks.refusals.retain(|task| !task.0.is_finished());
             self.route(effect, &mut tasks, &inputs);
         }
-        // Aborted before their senders go, so no session sees its channels close first.
-        for session in tasks.sessions.values() {
-            session.task.abort();
+        // All of them before any is waited for. Their senders stay until every task has ended, so
+        // no session sees its channels close.
+        for task in tasks.all() {
+            task.abort();
         }
-        for refusal in &tasks.refusals {
-            refusal.abort();
-        }
-        let Tasks { sessions, refusals, brains, .. } = tasks;
-        let brains = brains.map(Brains::abort).unwrap_or_default();
-        let handles: Vec<JoinHandle<()>> = sessions
-            .into_values()
-            .map(|session| session.task)
-            .chain(refusals)
-            .chain(brains)
-            .collect();
         // An aborted task ends at its next await; its error says only that it was aborted.
         let _stopped = tokio::time::timeout(STOP_DEADLINE, async {
-            for handle in handles {
-                let _ended = handle.await;
+            for task in tasks.all() {
+                let _ended = task.await;
             }
         })
         .await;
@@ -238,7 +250,8 @@ impl HarnessComponent {
                 return;
             }
             let exit = async move { out.deliver(WorkerEvent::Exited { code: None }).await };
-            tasks.refusals.push(eileen_rt::task::spawn("harness.refusal", exit));
+            let task = eileen_rt::task::spawn("harness.refusal", exit);
+            tasks.refusals.push(AbortOnDropHandle(task));
             return;
         }
         let (commands, receiver) = mpsc::channel(MAX_COMMANDS);
@@ -258,7 +271,8 @@ impl HarnessComponent {
                 out,
             ),
         );
-        tasks.sessions.insert(ws, Session { commands, cancel, task });
+        let task = AbortOnDropHandle(task);
+        tasks.sessions.insert(ws, Session { task, commands, cancel });
     }
 }
 
@@ -350,14 +364,11 @@ async fn drive(
     }
 }
 
-/// Resolves once the session is cancelled while none of its processes is past `Ready`. A flag whose
-/// sender has gone is as good as set: the component's own task was dropped before it could abort
-/// this one, and nobody is left to cancel the session.
+/// Resolves once the session is cancelled while none of its processes is past `Ready`.
 async fn cancelled_while_starting(cancel: &mut watch::Receiver<bool>, ready: &AtomicBool) {
-    let _set_or_gone = cancel_set(cancel).await;
     // A ready process's loop sees the same flag first and ends the session, so this need not
-    // look again.
-    if ready.load(Ordering::Acquire) {
+    // look again. The flag's sender goes only with the component, which aborts this task.
+    if !cancel_set(cancel).await || ready.load(Ordering::Acquire) {
         std::future::pending::<()>().await;
     }
 }
@@ -397,7 +408,7 @@ async fn drive_process<D: WorkerDriver>(
             // Once cancelled, only the exit is awaited: a queued recycle must not restart the
             // session, and other commands have no process to reach.
             command = commands.recv(), if !cancelled => match command {
-                // The component is stopping; dropping the driver kills the process.
+                // The component has gone; dropping the driver kills the process.
                 None => return WorkerEnd::Exited { code: None },
                 Some(WorkerCmd::Recycle) => return WorkerEnd::Recycle,
                 Some(WorkerCmd::Start(_)) => fault(out.ws, "a start for a session that still runs"),
@@ -454,7 +465,7 @@ struct Outbox {
 
 impl Outbox {
     /// Sends `event`, offering it again every [`RETRY_EVERY`] while the queue is full. The wait
-    /// is on this process's runtime, not another process, and shutdown aborts it.
+    /// is on this process's runtime, not another process, and the component's end aborts it.
     async fn deliver(&self, event: WorkerEvent) {
         loop {
             let body = Input::Worker(self.ws, event.clone());

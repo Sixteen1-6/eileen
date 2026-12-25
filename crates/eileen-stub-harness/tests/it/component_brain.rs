@@ -4,9 +4,10 @@
 //! the stub's script in the instance's scratch folder, since a brain's allowlist leaves out the
 //! script variable.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -30,7 +31,7 @@ use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
-use super::component::{Effects, Inputs, Shutdown};
+use super::component::{Effects, Inputs, Shutdown, last_inputs};
 use super::models::hanging_probe;
 use super::worker::{HANG, Scratch, USER_PATH, config, faults, spec, with_logs};
 
@@ -101,6 +102,8 @@ impl SessionEndpoints for Endpoints {
 struct Harness {
     effects: mpsc::Sender<Envelope<Effect>>,
     inputs: mpsc::Receiver<Envelope<Input>>,
+    /// Set while the core has no room for an input.
+    full: Arc<AtomicBool>,
     stop: watch::Sender<bool>,
     run: JoinHandle<Result<(), ComponentError>>,
     endpoints: Arc<Endpoints>,
@@ -172,17 +175,18 @@ impl Harness {
         let registry: Arc<dyn SessionEndpoints> = Arc::<Endpoints>::clone(&endpoints);
         let harness = component(&cfg, registry, Arc::new(Redactor::new()));
         let (effects, effect_rx) = mpsc::channel(64);
-        let (input_tx, inputs) = mpsc::channel(64);
+        let (offered, inputs) = mpsc::channel(64);
+        let full = Arc::new(AtomicBool::new(false));
         let (stop, stop_rx) = watch::channel(false);
         let ctx = ComponentCtx {
-            inputs: Box::new(Inputs(input_tx)),
+            inputs: Box::new(Inputs { offered, full: Arc::clone(&full) }),
             effects: Box::new(Effects(effect_rx)),
             data_dir: dir.join("data"),
             session: SessionId::from_parts(1_700_000_000_000, 1),
             shutdown: Box::new(Shutdown(stop_rx)),
         };
         let run = eileen_rt::task::spawn("test.harness", harness.start(ctx));
-        Self { effects, inputs, stop, run, endpoints, jobs, doing }
+        Self { effects, inputs, full, stop, run, endpoints, jobs, doing }
     }
 
     async fn send(&self, command: BrainCmd, ctx: TraceCtx) {
@@ -510,6 +514,24 @@ async fn a_component_whose_task_is_aborted_leaves_no_brain_that_is_still_startin
         }
     };
     timeout(HANG, closed).await.expect("its process went on without the component");
+}
+
+#[tokio::test]
+async fn a_component_whose_task_is_aborted_leaves_no_brain_that_waits_for_the_cores_queue() {
+    let dir = Scratch::new();
+    let mut harness = Harness::new(&dir, None);
+    harness.full.store(true, Ordering::Relaxed);
+    // No process has that slot, which a task of its own tells the core.
+    harness.turn(BrainSlot::Spare, TURN_ONE, "What time is it?").await;
+    let mut offered = BTreeSet::new();
+    while offered.len() < 2 {
+        offered.insert(harness.next_short().await);
+    }
+    assert!(offered.iter().eq(["done 0 error=true", "ready Primary 1"]), "{offered:?}");
+    harness.run.abort();
+    last_inputs(&mut harness.inputs).await;
+    assert_eq!(harness.endpoints.calls(), ["open 1", "close 1"], "its endpoints are closed");
+    assert!(harness.jobs.is_empty(), "its process is gone");
 }
 
 #[tokio::test]
