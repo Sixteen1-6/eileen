@@ -33,6 +33,7 @@
 "UrlFact.arg" = "the name of the argument the URL came from"
 "UrlFact.host" = "the host the runtime parsed from the wrapped URL, compared by the URL rule"
 "ToolCallRequest.traceparent" = "a W3C traceparent value, parsed and checked before use"
+"ToolCallRequest.tool_use_id" = "the vendor's id for a tool use, only ever compared"
 "JobSpec.slots{key}" = "slot names, validated against the skill's SlotSpecs by the dispatcher"
 
 # Tool results: media types, encodings and Eileen's own verification kinds.
