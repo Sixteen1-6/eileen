@@ -11,7 +11,7 @@ use crate::backend::{Machine, MeshError, Reach};
 use crate::node::MachineId;
 
 /// The most room for why a computer cannot be reached.
-const WHY_ROOM: usize = 200;
+pub(super) const WHY_ROOM: usize = 200;
 /// The most room for the version of a program.
 const VERSION_ROOM: usize = 40;
 /// The most routes that are listed of a computer.
@@ -30,8 +30,12 @@ impl Rooms {
     /// For an agent that is the whole answer. The longest folder fits whole, a Windows one too,
     /// where JSON writes the character between two folders as two.
     pub(super) const ONE: Self = Self { name: 200, folder: 2_100 };
+    /// For a few agents.
+    pub(super) const FEW: Self = Self { name: 200, folder: 800 };
     /// For a list, which holds as many as have room.
     const LISTED: Self = Self { name: 200, folder: 300 };
+    /// For the most agents a wait takes, which all have to fit.
+    pub(super) const MANY: Self = Self { name: 60, folder: 120 };
 }
 
 /// An agent as the tools show it.
@@ -79,7 +83,7 @@ const fn state(agent: &Agent) -> MeshState {
 }
 
 /// How long ago something was, in seconds; 0 when the other computer's clock is ahead.
-fn seconds_since(at: WallTime, now: WallTime) -> u64 {
+pub(super) fn seconds_since(at: WallTime, now: WallTime) -> u64 {
     u64::try_from(now.0.saturating_sub(at.0) / 1_000_000).unwrap_or(0)
 }
 
