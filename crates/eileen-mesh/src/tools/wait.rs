@@ -16,7 +16,7 @@ use super::fit::{halves, name, shares, written};
 use super::list::{Rooms, WHY_ROOM, shown};
 use super::recap::Story;
 use super::together::{Asked, all, first};
-use super::trouble::Trouble;
+use super::trouble::{Trouble, listed};
 use super::{Found, MeshTools, ask, spec};
 use crate::agents::NO_AGENT;
 use crate::backend::{MeshError, needs_somebody};
@@ -200,10 +200,10 @@ fn recaps(told: Vec<(MeshAgent, Story)>, most: usize) -> Vec<MeshRecap> {
         .collect()
 }
 
-/// Whether nothing brings the agent back that was asked for.
+/// Whether nothing brings the agent back that was asked for. It ends with the Eileen that ran it.
 fn is_lost(error: &MeshError) -> bool {
     match error {
-        MeshError::NoMachine => true,
+        MeshError::NoMachine | MeshError::Restarted => true,
         MeshError::Refused(refusal) => refusal.code == NO_AGENT,
         MeshError::Away(_) | MeshError::NoAnswer | MeshError::Unreadable => false,
     }
@@ -234,6 +234,6 @@ fn away(machines: &Machines, machine: &MachineId, agent: AgentId, error: &MeshEr
 
 /// An agent that no computer that could be asked has.
 fn maybe_away(agent: AgentId, unasked: &[String]) -> MeshAway {
-    let why = format!("it may be on one that cannot be asked now: {}", unasked.join(", "));
+    let why = format!("it may be on one that cannot be asked now: {}", listed(unasked));
     MeshAway { agent, machine: None, why: Untrusted::new(name(&why, WHY_ROOM)) }
 }

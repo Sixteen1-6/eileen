@@ -66,6 +66,7 @@ fn busy_state() -> HudState {
         lease: None,
         watch: None,
         panel: Some(HudPanel::Error {
+            id: 3,
             sentence: "The speech models are missing.".to_owned(),
             fix_label: Some("Download them".to_owned()),
         }),

@@ -1,0 +1,13 @@
+up 0
+ok 0 {"routes":[{"route":"claude","version":null}],"agents":[{"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":18446744073709551615}]}
+entry {"agent":"agent_00000000010000000000000001","entry":{"seq":18446744073709551615,"at":0,"event":{"kind":"said","text":"x"}}}
+entry {"agent":"agent_00000000010000000000000002","entry":{"seq":0,"at":0,"event":{"kind":"said","text":"x"}}}
+entry {"agent":"agent_00000000010000000000000002","entry":{"seq":18446744073709551615,"at":0,"event":{"kind":"said","text":"x"}}}
+ok 0 {"agent":{"id":"agent_00000000010000000000000002","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":18446744073709551615},"first_kept":1,"entries":[{"seq":18446744073709551614,"at":0,"event":{"kind":"said","text":"x"}}]}
+ok 0 {"agent":{"id":"agent_00000000010000000000000002","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":0},"first_kept":1,"entries":[{"seq":18446744073709551615,"at":0,"event":{"kind":"said","text":"x"}}]}
+entry {"agent":"agent_00000000010000000000000002","entry":{"seq":1,"at":0,"event":{"kind":"said","text":"x"}}}
+entry {"agent":"agent_00000000010000000000000003","entry":{"seq":1,"at":0,"event":{"kind":"said","text":"x"}}}
+agent.read {"agent":"agent_00000000010000000000000001","after":18446744073709551615,"limit":0}
+ok 9 {}
+up 999
+no 0 

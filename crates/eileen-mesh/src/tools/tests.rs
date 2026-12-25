@@ -1,6 +1,7 @@
 //! The tools over a backend that answers anything, and what they are made of.
 
 mod again;
+mod find;
 mod fit;
 mod list;
 mod read;
@@ -15,13 +16,14 @@ use eileen_contracts::ids::{AgentId, AgentInputId, Untrusted, WallTime};
 use eileen_contracts::jobs::{ObservedSource, Route, Tier};
 use eileen_contracts::mesh::{
     Agent, AgentEnd, AgentEntry, AgentEvent, AgentList, AgentPage, AgentState, AnswerAgent,
-    QuestionPart, ReadAgent, RouteOffer, StartAgent, TellAgent,
+    InterruptAgent, QuestionPart, ReadAgent, RouteOffer, StartAgent, TellAgent,
 };
 use eileen_contracts::tools::mesh::{
     MeshAgent, MeshListOutput, MeshReadOutput, MeshRecap, MeshWaitOutput,
 };
 use eileen_contracts::tools::{ObservesRule, TierRule, ToolSpec};
 use eileen_stdx::clock::ManualClock;
+use eileen_stdx::ids::SeqIds;
 use eileen_stdx::rng::CoreRng;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -184,11 +186,12 @@ impl Maker {
     }
 
     fn error(&mut self) -> MeshError {
-        let codes = ["busy", "no_agent", "waiting", "not_open", "no_route", "conflict", "else"];
+        let codes = ["busy", "no_agent", "waiting", "not_open", "no_route", "bad_request", "else"];
         let refusal = Refusal { code: self.one(&codes).to_owned(), text: self.text() };
         let away = MeshError::Away(self.text());
-        let no_answer = MeshError::NoAnswer;
-        self.one(&[away, no_answer, MeshError::Unreadable, MeshError::Refused(refusal)])
+        let short = [MeshError::NoMachine, MeshError::Restarted, MeshError::Unreadable];
+        let short = self.one(&short);
+        self.one(&[away, MeshError::NoAnswer, short, MeshError::Refused(refusal)])
     }
 }
 
@@ -285,8 +288,8 @@ impl MeshBackend for Anything {
         self.answer(move |make| make.page(&read))
     }
 
-    fn interrupt<'a>(&'a self, _: &'a MachineId, agent: AgentId) -> Pending<'a, Agent> {
-        self.answer(move |make| make.agent(agent))
+    fn interrupt<'a>(&'a self, _: &'a MachineId, interrupt: InterruptAgent) -> Pending<'a, Agent> {
+        self.answer(move |make| make.agent(interrupt.agent))
     }
 
     fn stop<'a>(&'a self, _: &'a MachineId, agent: AgentId) -> Pending<'a, Agent> {
@@ -303,13 +306,12 @@ fn a_tool_says_whether_it_changes_anything_and_whether_an_agent_wrote_what_it_gi
     for ToolSpec { name, ops, timeout_ms, .. } in specs().unwrap() {
         let [op] = ops.as_slice() else { panic!("{name:?} does one thing") };
         let looks = ["mesh_list", "mesh_wait", "mesh_recap", "mesh_read"].contains(&name.as_str());
-        let (tier, observes) = if looks {
-            (Tier::Observe, ObservesRule::Fixed(ObservedSource::Web))
-        } else {
-            (Tier::Reversible, ObservesRule::None)
-        };
+        let tier = if looks { Tier::Observe } else { Tier::Reversible };
         assert_eq!((op.read_only, op.tier), (looks, TierRule::Fixed(tier)), "{name:?}");
-        assert_eq!(op.observes, observes, "{name:?}");
+        let again = looks || ["mesh_interrupt", "mesh_stop"].contains(&name.as_str());
+        assert_eq!(op.idempotent, again, "whether a recipe may make {name:?} again");
+        // The answer of each holds the name and the folder that an agent goes by.
+        assert_eq!(op.observes, ObservesRule::Fixed(ObservedSource::Web), "{name:?}");
         let waits = name.as_str() == "mesh_wait";
         assert_eq!(timeout_ms > 60_000, waits, "many clients give up on {name:?} then");
     }
@@ -361,7 +363,7 @@ async fn whatever_a_computer_sends_an_answer_fits_and_comes_in_time() {
         let backend = Arc::new(Anything::new(seed));
         let clock = Arc::new(ManualClock::new(WallTime(1 << 49)));
         let over = Arc::<Anything>::clone(&backend);
-        let tools = MeshTools::new(over, clock, CoreRng::from_seed(seed));
+        let tools = MeshTools::new(over, clock, Arc::new(SeqIds::new(1)));
         for ToolSpec { name, budget, timeout_ms, .. } in &specs {
             let args = {
                 let make = &mut *backend.make.lock().unwrap();

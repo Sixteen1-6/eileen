@@ -167,6 +167,17 @@ Every pull request also meets the rules section 6.1 sets for every package.
   test runs it on windows that answer fast and slowly: it leaves a window three quarters of the time
   to itself and finds what is there when the time is up. Reading the window and the handler need the
   backend.
+- `eileen_desktop::intent` says where input is about to land and names it (`Click "Send"`, `Type 42
+  characters into "Subject"`) for the HUD to show, and runs the wait in which the user can stop it.
+  A window the user cannot see shows nothing and does not wait, and what is typed never shows.
+  Speech that begins during the wait holds the action until the core has said whether it was meant
+  for Eileen. After a cancel it gives the elements that "no, the other one" can mean. Sending the
+  event, the core's messages and the action itself need the backend.
+- `eileen_desktop::guard` says right before each input event whether it may still be sent: the
+  window is the one the call names and stands where it stood, takes input at all, has nothing of
+  another window over the point, is in front when the event goes by the input queue, and what the
+  event would reach needs no more than was allowed. A property test compares it with those rules.
+  Reading the desktop needs the backend.
 
 ## Surprises
 
@@ -504,6 +515,76 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `tree::MAX_READ` elements for `ElementGone`, because a read cut short does not show that
     something is gone. A Chromium window shows only its frame until its page has been asked for, so
     mark such a read `truncated`.
+- What the user sees before input (`wp5/intent`), after reading how six projects show what they do:
+  - **Read.** cua
+    ([when an action waits for its cursor](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cursor-overlay/src/render_state.rs#L443-L449),
+    MIT), terminator
+    ([a frame before an action](https://github.com/mediar-ai/terminator/blob/73a381c0c1c33eda55f2c0ecb1d918bf5ec7561a/crates/terminator/src/element.rs#L1351-L1400),
+    MIT), Microsoft's UFO
+    ([an outline for a second](https://github.com/microsoft/UFO/blob/eae3c0a8d168c47cb10df0652e293e092eda1078/config/ufo/system.yaml#L18-L22),
+    off by default, MIT), Peekaboo
+    ([an effect after a click](https://github.com/steipete/Peekaboo/blob/c28217dbb4e7b259deee1d75f9e9dbf36a564a84/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/UIAutomationService%2BOperations.swift#L343-L360),
+    MIT), Windows-MCP
+    ([a ripple at a click](https://github.com/CursorTouch/Windows-MCP/blob/0490ca950105391a52e158a189b4563be161d3d2/src/windows_mcp/desktop/control_overlay.py#L686-L693),
+    MIT) and browser-use
+    ([a box after an action](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl/highlight.py#L1-L10),
+    MIT). Ideas only; no code was copied.
+  - **Taken.** From terminator, a frame with words on it before the action. From cua, that an
+    action waits for what shows only while the user can see it.
+  - **Better here.** Three of them show an action once it has happened. terminator draws its frame,
+    with the element's type on it, and acts at once. cua waits until its cursor has arrived, but the
+    cursor does not say what comes. Here the label names the action and its target before it
+    happens, the action waits, and the user can stop it.
+  - **A word begun in time counts.** Section 2.6 lets a stop word cancel during the wait of 400 ms.
+    But a word is recognized only after it was said, and the core takes up to 600 ms to decide
+    whether speech was meant for Eileen (section 2.8), so most stop words would come too late. So
+    speech that begins during the wait holds the action, for a second after the wait at most. When
+    the core has not judged every turn by then, the action does not happen. The amendment adds this.
+  - **Which windows the user can see.** One wholly behind the window in front counts as unseen, so
+    a job in the background neither waits nor draws over the user's work. Only the window in front
+    counts as hiding another: a see-through overlay over the whole screen would otherwise end every
+    wait. A target partly behind it is named with its app.
+  - **"No, the other one"** is first an element of the same type and name, such as the "Delete" of
+    the next row, then one beside it. The saved order was that of the tree.
+  - **What stays open.** Every action waits, also the second one on the same field. A click on a
+    point says only which app it lands in, until the backend gives the element at the point.
+  - For the backend: a message with which the core holds an action and lets it go, by turn. Hold
+    from the start when someone is speaking already. When the window has to come to the front
+    first, ask for the intent after that. Send the event again while the action is held, so that
+    the outline stays. Keep the outline off the screenshots a model reads, as Windows-MCP
+    (`WDA_EXCLUDEFROMCAPTURE`) and browser-use do.
+- The checks right before input (`wp5/guard`), after reading how three projects check a click:
+  - **Read.** NVIDIA's NOCA
+    ([its checks before a click](https://github.com/NVIDIA/NOCA/blob/0807956d52a0da2664259973ceb5d1e9122dd00f/controllers/computer_controller/services/visual_preflight.py#L34-L46),
+    [the window at a point](https://github.com/NVIDIA/NOCA/blob/0807956d52a0da2664259973ceb5d1e9122dd00f/controllers/computer_controller/platforms/windows/native.py#L978-L1005),
+    Apache-2.0), Playwright
+    ([what a click would hit](https://github.com/microsoft/playwright/blob/2f0ecd695e14ee0ea228030fe382326150d27805/packages/injected/src/injectedScript.ts#L1044-L1110),
+    [and again when it arrives](https://github.com/microsoft/playwright/blob/2f0ecd695e14ee0ea228030fe382326150d27805/packages/injected/src/injectedScript.ts#L1160-L1215),
+    Apache-2.0) and Wine
+    ([on the owner of a menu](https://github.com/wine-mirror/wine/blob/4b6832c74120862389b8a273a68a00efd1fbc288/dlls/win32u/menu.c#L3383-L3387),
+    LGPL, for the facts of Windows only). No code was copied.
+  - **Taken.** From NOCA, that a window has to stand where it stood when the click was chosen. From
+    Playwright, checking again at the event itself and naming what is in the way.
+  - **Better here.** NOCA wants the very window under the point, so an open menu, a drop-down list
+    or a dialog of the app counts as in the way. Here a window that belongs to the named one is
+    its own, through all its owners: a list in a dialog belongs to the dialog too. Neither project
+    looks at who owns the window, so a click could press a yes in the program that asks for it.
+  - **A click on a window that nobody looked at** is a guess, and is refused. The server keeps, for
+    each caller, the frame that a window had in the last screenshot or outline it read.
+  - **A dialog that a click opened** is in front, not the window that the call names. The mouse may
+    go on in it, because the point says where the input lands. Keys may not: text meant for a
+    document would press the buttons of the question that popped up.
+  - **More than was allowed.** The tier is judged again with what has the focus, or is under the
+    point, right before the event. A call that was let through as safe typing is not sent into a
+    password field, or into a chat, where Enter sends.
+  - **The core's own stop** of an outside agent (section 2.19) is the one event that reaches the
+    Claude app or a private window. It goes through UI Automation and never reaches Eileen.
+  - **What stays open.** Between the check and the event the desktop can still change, for a
+    millisecond or so.
+  - For the backend: test that `WindowFromPoint` passes through the outline of the visible intent,
+    which lies right over the point. `SendInput` says nothing when Windows drops the input for an
+    app that runs as administrator, so read back what it did. A window that hangs is replaced by one
+    of another process, which is refused as closed or in the way.
 
 ## Outcome
 

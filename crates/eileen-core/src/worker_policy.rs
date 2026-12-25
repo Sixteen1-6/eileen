@@ -25,8 +25,8 @@
 
 use eileen_contracts::core_io::{PathClass, PathFact};
 use eileen_contracts::harness::{
-    EnvPolicy, HookDecision, HookEndpoint, HookReply, PermissionDecision, SessionSpec,
-    SessionToken, ShimEndpoint, WorkerRefusal,
+    AccountProblem, EnvPolicy, HookDecision, HookEndpoint, HookReply, PermissionDecision,
+    SessionSpec, SessionToken, ShimEndpoint, WorkerRefusal,
 };
 use eileen_contracts::ids::{TraceCtx, WorkerSessionId};
 use eileen_contracts::jobs::{JobKind, Route, Toolset};
@@ -135,7 +135,7 @@ pub fn permission_answer(request: u64) -> HookReply {
     HookReply::PermissionRequest { request, decision }
 }
 
-/// Why the harness refused a worker, in a person's words.
+/// Why the harness killed a worker's session that cannot go on, in a person's words.
 #[must_use]
 pub const fn refusal(reason: WorkerRefusal) -> &'static str {
     match reason {
@@ -147,6 +147,16 @@ pub const fn refusal(reason: WorkerRefusal) -> &'static str {
         WorkerRefusal::CliTooOld => {
             "the worker's program needs an update before Eileen can use it safely"
         }
+        // v0.1's workers are all Claude's.
+        WorkerRefusal::Account(problem) => match problem {
+            AccountProblem::Unpaid => "your Claude account has a bill to pay or no credit left",
+            AccountProblem::OnHold => "your Claude account is on hold",
+            AccountProblem::Unverified => "your Claude account has to be verified first",
+            AccountProblem::SubscriptionOff => {
+                "your organization does not let Claude Code use its plan"
+            }
+        },
+        WorkerRefusal::TimedOut => "the worker took too long to start",
     }
 }
 

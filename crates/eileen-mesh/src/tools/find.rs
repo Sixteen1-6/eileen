@@ -22,15 +22,14 @@ impl Machines {
         one.id.as_ref().ok_or_else(|| Trouble::NeverReached(one.label.clone()))
     }
 
-    /// The computer that is called `asked` or has it as its id. A name need not be typed exactly:
-    /// its case is passed over when that leaves one computer.
+    /// The computer that is called `asked`, or else the one that has it as its id. A name need not
+    /// be typed exactly: its case is passed over when that leaves one computer. It comes first
+    /// because the person gives it: a computer draws its id itself, and could take another's name.
     pub(super) fn called(&self, asked: &str) -> Result<&Machine, Trouble> {
         let asked = asked.trim();
-        let fits: [&dyn Fn(&Machine) -> bool; 3] = [
-            &|one| one.id.as_ref().is_some_and(|id| id.as_str() == asked),
-            &|one| one.label == asked,
-            &|one| same_name(&one.label, asked),
-        ];
+        let is_id = |one: &Machine| one.id.as_ref().is_some_and(|id| id.as_str() == asked);
+        let fits: [&dyn Fn(&Machine) -> bool; 3] =
+            [&|one| one.label == asked, &|one| same_name(&one.label, asked), &is_id];
         for fits in fits {
             let mut found = self.0.iter().filter(|one| fits(one));
             match (found.next(), found.next()) {
@@ -87,9 +86,10 @@ impl Known {
         self.on.get(&agent).cloned()
     }
 
-    pub(super) fn learn(&mut self, agent: AgentId, machine: &MachineId) {
-        if self.on.contains_key(&agent) {
-            return;
+    /// Remembers where an agent was found, and gives the computer it is held to: the first.
+    pub(super) fn learn(&mut self, agent: AgentId, machine: &MachineId) -> MachineId {
+        if let Some(first) = self.on.get(&agent) {
+            return first.clone();
         }
         if self.order.len() >= REMEMBERED
             && let Some(oldest) = self.order.pop_front()
@@ -98,5 +98,6 @@ impl Known {
         }
         self.on.insert(agent, machine.clone());
         self.order.push_back(agent);
+        machine.clone()
     }
 }

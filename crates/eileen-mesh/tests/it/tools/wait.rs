@@ -7,13 +7,13 @@ use super::*;
 #[tokio::test(start_paused = true)]
 async fn the_first_agent_that_is_ready_ends_a_wait() {
     let world = World::new(&["Desk", "Laptop"]);
-    let slow = world.start("Desk", "work 30").await;
-    let fast = world.start("Laptop", "work 20").await;
+    let slow = world.start("Desk", "take 30").await;
+    let fast = world.start("Laptop", "take 20").await;
     let long = world.start("Laptop", "work").await;
     let (waited, took) = world.wait(&[&long, &slow, &fast], 45).await;
     assert_eq!(took, SECOND * 20);
     assert_eq!(ids(&waited, "ready"), from_ref(&fast));
-    assert_eq!(waited["ready"][0]["said"], "worked 20");
+    assert_eq!(waited["ready"][0]["said"], "took 20");
     assert_eq!(ids(&waited, "working"), [long.clone(), slow.clone()], "as they were named");
     let (_, took) = world.wait(&[&slow, &fast], 45).await;
     assert_eq!(took, Duration::ZERO, "one is still ready");
@@ -39,7 +39,7 @@ async fn a_wait_tells_apart_who_is_away_and_who_is_lost() {
     let world = World::new(&["Desk", "Laptop"]);
     let works = world.start("Desk", "work").await;
     let away = world.start("Laptop", "work").await;
-    let nobody = json!("agent_00000000000000000000000001");
+    let nobody = nobody();
     world.net.set(1, Way::Away);
     let (waited, took) = world.wait(&[&works, &away, &nobody], 45).await;
     assert_eq!(took, SECOND * 45, "the one nobody knows may be on the computer that is away");
@@ -60,11 +60,9 @@ async fn a_wait_tells_apart_who_is_away_and_who_is_lost() {
 #[tokio::test(start_paused = true)]
 async fn an_agent_is_found_again_once_its_computer_is_back() {
     let world = World::new(&["Desk", "Laptop"]);
-    let agent = world.start("Laptop", "work 60").await;
+    let agent = world.start("Laptop", "take 60").await;
     // The Eileen that started it, and another one, which has to look for it.
-    let others = tools(&world.net, &world.clock);
-    let clock = Arc::clone(&world.clock);
-    let after = World { net: world.net.clone(), clock, tools: others };
+    let after = world.another();
     world.net.set(1, Way::Away);
     let back = async {
         sleep(SECOND * 25).await;
@@ -81,7 +79,7 @@ async fn an_agent_is_found_again_once_its_computer_is_back() {
 async fn a_silent_computer_costs_the_others_nothing() {
     let world = World::new(&["Desk", "Laptop"]);
     let silent = world.start("Desk", "work").await;
-    let fast = world.start("Laptop", "work 20").await;
+    let fast = world.start("Laptop", "take 20").await;
     world.net.set(0, Way::Silent);
     let (waited, took) = world.wait(&[&silent, &fast], 45).await;
     assert_eq!(took, SECOND * 25, "one look more of 5 s at each");
@@ -95,7 +93,7 @@ async fn a_silent_computer_holds_up_the_search_for_an_agent_for_four_seconds() {
     let agent = world.start("Laptop", "one").await;
     world.net.set(0, Way::Silent);
     // Another Eileen, which has to look for it.
-    let after = World { tools: tools(&world.net, &world.clock), ..world };
+    let after = world.another();
     let (waited, took) = after.wait(&[&agent], 0).await;
     assert_eq!((took, ids(&waited, "ready")), (SECOND * 4, vec![agent]));
 }

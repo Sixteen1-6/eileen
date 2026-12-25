@@ -6,31 +6,31 @@
 //! endpoint names are personal and appear only here, never on the chip.
 
 use eileen_contracts::hud::{HudInput, MachineView};
-use eileen_contracts::ids::{Personal, WallTime};
+use eileen_contracts::ids::Personal;
 use eileen_contracts::machine::{
     BenchKind, BenchResult, FitChoice, FitPause, FitSource, FitValue, MachineBench, MachineClass,
     PauseCause, Precision, StagedFeature, StagedState,
 };
 
-use super::{Block, Button, Panel, Tone};
+use super::{Block, Button, Ctx, Panel, Tone};
 
 /// "Back to automatic"'s width.
 const BACK_WIDTH: u32 = 128;
 
 /// The machine panel's title and blocks.
-pub(super) fn panel(view: &MachineView, now: WallTime) -> Panel {
-    let mut blocks = vec![Block::body(view.summary.clone(), 3)];
+pub(super) fn panel(view: &MachineView, ctx: Ctx<'_>) -> Panel {
+    let mut blocks = vec![Block::body(&view.summary, 3, ctx)];
     if !view.paused.is_empty() {
         blocks.push(Block::Heading("Paused now".to_owned()));
-        blocks.extend(view.paused.iter().map(|pause| paused(pause, now)));
+        blocks.extend(view.paused.iter().map(|pause| paused(pause, ctx)));
     }
     if !view.choices.is_empty() {
         blocks.push(Block::Heading("The plan".to_owned()));
-        blocks.extend(view.choices.iter().map(choice));
+        blocks.extend(view.choices.iter().map(|row| choice(row, ctx)));
     }
     if !view.staged.is_empty() {
         blocks.push(Block::Heading("Optional features".to_owned()));
-        blocks.extend(view.staged.iter().map(staged));
+        blocks.extend(view.staged.iter().map(|feature| staged(feature, ctx)));
     }
     let lines = [
         ("Facts", view.facts.iter().map(String::as_str).collect::<Vec<_>>()),
@@ -39,14 +39,13 @@ pub(super) fn panel(view: &MachineView, now: WallTime) -> Panel {
     for (heading, lines) in lines {
         if !lines.is_empty() {
             blocks.push(Block::Heading(heading.to_owned()));
-            blocks
-                .extend(lines.into_iter().map(|line| Block::line(line.to_owned(), Tone::Plain, 2)));
+            blocks.extend(lines.into_iter().map(|line| Block::line(line, Tone::Plain, 2, ctx)));
         }
     }
     if !view.benches.is_empty() {
         blocks.push(Block::Heading("Last measurements".to_owned()));
-        blocks
-            .extend(view.benches.iter().map(|bench| Block::line(measured(bench), Tone::Plain, 2)));
+        let line = |bench| Block::line(&measured(bench), Tone::Plain, 2, ctx);
+        blocks.extend(view.benches.iter().map(line));
     }
     Panel { title: format!("This PC: {}", class(view.class)), blocks }
 }
@@ -61,7 +60,7 @@ const fn class(class: MachineClass) -> &'static str {
 }
 
 /// An item the live re-check let go: its key, why, and for how long.
-fn paused(pause: &FitPause, now: WallTime) -> Block {
+fn paused(pause: &FitPause, ctx: Ctx<'_>) -> Block {
     let cause = match &pause.cause {
         PauseCause::MemoryLow { largest: Some((name, mb)) } => {
             format!("Memory is low; {} uses {}", name.get(), size(*mb))
@@ -70,19 +69,15 @@ fn paused(pause: &FitPause, now: WallTime) -> Block {
         PauseCause::Paging { kb_s } => format!("The PC is paging at {kb_s} KB/s"),
         PauseCause::BatterySaver => "Battery saver is on".to_owned(),
     };
-    let minutes = now.0.saturating_sub(pause.since.0).max(0) / 60_000_000;
+    let minutes = ctx.now.0.saturating_sub(pause.since.0).max(0) / 60_000_000;
     let since = if minutes == 0 { "just now".to_owned() } else { format!("for {minutes} min") };
-    Block::entry(
-        format!("{} paused", pause.key),
-        format!("{cause}. Paused {since}."),
-        Tone::Warn,
-        None,
-    )
+    let detail = format!("{cause}. Paused {since}.");
+    Block::entry(format!("{} paused", pause.key), &detail, Tone::Warn, None, ctx)
 }
 
 /// A row of the plan: its key and value, who chose it and why, and "Back to automatic" when
 /// the user chose it.
-fn choice(choice: &FitChoice) -> Block {
+fn choice(choice: &FitChoice, ctx: Ctx<'_>) -> Block {
     let head = format!("{}: {}", choice.key, value(&choice.value));
     let (source, button) = match choice.source {
         FitSource::Auto => ("Automatic", None),
@@ -99,7 +94,7 @@ fn choice(choice: &FitChoice) -> Block {
     };
     let (budget, tone) =
         if choice.fits { ("", Tone::Plain) } else { (", over the budget", Tone::Warn) };
-    Block::entry(head, format!("{source}{budget}. {}", choice.sentence), tone, button)
+    Block::entry(head, &format!("{source}{budget}. {}", choice.sentence), tone, button, ctx)
 }
 
 /// A value in words.
@@ -139,12 +134,12 @@ fn size(mb: u32) -> String {
 
 /// A staged feature: its name, then its sentence, which gives its state and reason. One in use
 /// is plain and the others are dim.
-fn staged(feature: &StagedFeature) -> Block {
+fn staged(feature: &StagedFeature, ctx: Ctx<'_>) -> Block {
     let tone = match feature.state {
         StagedState::On => Tone::Plain,
         StagedState::Off | StagedState::OnDemand | StagedState::Shadow => Tone::Dim,
     };
-    Block::entry(feature.feature.clone(), feature.sentence.clone(), tone, None)
+    Block::entry(feature.feature.clone(), &feature.sentence, tone, None, ctx)
 }
 
 /// A benchmark in one line: what ran, what it measured (the tail only for a recognizer, whose

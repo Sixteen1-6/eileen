@@ -1,7 +1,7 @@
-//! Replay the `registry_reply`, `media_link`, `npm_lock` and `resolve_settings` seeds and any
-//! minimised crashes on every OS (BUILD.md section 4.7), and read the recorded replies, lockfiles
-//! and settings the way `routes_lookup`, the installer (WP6 acceptance 8) and the Resolve gate
-//! will.
+//! Replay the `registry_reply`, `media_link`, `npm_lock`, `resolve_reply` and `resolve_settings`
+//! seeds and any minimised crashes on every OS (BUILD.md section 4.7), and read the recorded
+//! replies, lockfiles and settings the way `routes_lookup`, the installer (WP6 acceptance 8) and
+//! the Resolve gate will.
 
 use std::path::{Path, PathBuf};
 
@@ -67,6 +67,11 @@ fn media_link_corpus_replays() {
 #[test]
 fn npm_lock_corpus_replays() {
     replay("npm_lock", fuzz_entry::npm_lock);
+}
+
+#[test]
+fn resolve_reply_corpus_replays() {
+    replay("resolve_reply", fuzz_entry::resolve_reply);
 }
 
 #[test]

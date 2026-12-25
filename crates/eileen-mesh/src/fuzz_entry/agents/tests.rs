@@ -1,0 +1,242 @@
+//! What two computers might say about agents, drawn from a seed. Most of it fits what was asked, so
+//! that it gets far, and some of it is a lie. A failure names its seed.
+
+use std::ops::Range;
+use std::path::Path;
+
+use eileen_contracts::ids::{AgentInputId, Untrusted};
+use eileen_contracts::mesh::{
+    Agent, AgentState, AnswerAgent, InterruptAgent, QuestionPart, ReadAgent, StartAgent, TellAgent,
+};
+use serde::Serialize;
+
+use super::*;
+use crate::agents::NO_AGENT;
+use crate::node::BUSY;
+
+const SEEDS: Range<u64> = 0..32;
+
+#[derive(Default)]
+struct Draw {
+    state: u64,
+    /// How many agents were started.
+    started: u64,
+    /// Whether many are at once, so that all places are taken.
+    crowds: bool,
+    /// The other computer's run, and the newest entry of each of its agents.
+    run: u64,
+    last: BTreeMap<AgentId, u64>,
+    /// Tells every answer from the others.
+    answers: u64,
+}
+
+fn line(word: &str, with: &impl Serialize) -> String {
+    format!("{word} {}", serde_json::to_string(with).unwrap())
+}
+
+impl Draw {
+    /// `SplitMix64`, so that a seed means the same on every OS.
+    fn below(&mut self, limit: u64) -> u64 {
+        self.state = self.state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+        (z ^ (z >> 31)) % limit
+    }
+
+    fn one_in(&mut self, limit: u64) -> bool {
+        self.below(limit) == 0
+    }
+
+    /// `number`, or now and then any other.
+    fn or_odd(&mut self, number: u64) -> u64 {
+        match self.below(40) {
+            0 => u64::MAX - self.below(2),
+            1 => self.below(u64::MAX),
+            2..=5 => self.below(30),
+            _ => number,
+        }
+    }
+
+    fn text(&mut self) -> Untrusted<String> {
+        let length = if self.one_in(50) { MAX_TEXT_BYTES + 9 } else { 1 };
+        Untrusted::new("x".repeat(length))
+    }
+
+    /// One of the last few agents that were started, or of all of them, or one that never was.
+    fn agent(&mut self) -> AgentId {
+        let far = if self.one_in(6) { self.started } else { self.started.min(4) };
+        let back = self.below(far + 1);
+        AgentId::from_parts(1, u128::from(self.started - back))
+    }
+
+    fn event(&mut self) -> AgentEvent {
+        let text = self.text();
+        match self.below(12) {
+            0 => AgentEvent::Ended { reason: AgentEnd::Exited },
+            1 => AgentEvent::Started { model: None, folder: Some(text) },
+            2 => AgentEvent::TurnEnded { failed: false, summary: text },
+            3 => AgentEvent::Asked { parts: vec![QuestionPart { text, choices: Vec::new() }] },
+            4 => AgentEvent::Settled { question: self.below(6), answered: false },
+            5 => {
+                let input = Untrusted::new(json!({ "in": text.get() }));
+                AgentEvent::ToolUsed { id: text.clone(), tool: text, input }
+            }
+            _ => AgentEvent::Said { text },
+        }
+    }
+
+    fn request(&mut self) -> String {
+        let agent = self.agent();
+        let input = AgentInputId::from_parts(1, u128::from(self.below(3)));
+        match self.below(12) {
+            0..=2 => {
+                // Most of a crowd end at once, since only so many may run.
+                let (many, stay) = if self.crowds && self.one_in(3) { (60, 12) } else { (1, 2) };
+                let started = (0..many).map(|_| {
+                    self.started += 1;
+                    let agent = AgentId::from_parts(1, u128::from(self.started));
+                    let started = line(name::START, &start(agent));
+                    let stopped = line(name::STOP, &OneAgent { agent });
+                    if self.one_in(stay) { started } else { format!("{started}\n{stopped}") }
+                });
+                started.collect::<Vec<_>>().join("\n")
+            }
+            3 => line(name::START, &start(agent)),
+            4 | 5 => line(name::TELL, &TellAgent { agent, input, text: "more".to_owned() }),
+            6 => {
+                let (question, answers) = (self.below(6), vec!["yes".to_owned()]);
+                line(name::ANSWER, &AnswerAgent { agent, question, answers })
+            }
+            7 => line(name::READ, &ReadAgent { agent, after: self.or_odd(0), limit: 3 }),
+            8 | 9 => line(name::INTERRUPT, &InterruptAgent { agent, input }),
+            10 => line(name::STOP, &OneAgent { agent }),
+            _ => format!("{} {{}}", name::LIST),
+        }
+    }
+
+    /// An entry of `agent`'s, the one with this number or another.
+    fn entry(&mut self, seq: u64) -> AgentEntry {
+        AgentEntry { seq: self.or_odd(seq), at: WallTime(0), event: self.event() }
+    }
+
+    fn seen(&mut self, id: AgentId) -> Agent {
+        let last = self.last.get(&id).copied().unwrap_or_default();
+        Agent {
+            id,
+            route: Route::CLAUDE,
+            label: Untrusted::new(String::new()),
+            folder: Untrusted::new(String::new()),
+            state: if self.one_in(6) { AgentState::Ended } else { AgentState::Working },
+            since: None,
+            question: None,
+            last: self.or_odd(last),
+        }
+    }
+
+    /// The other computer's answer to `asked`, or to something else.
+    fn answer(&mut self, asked: &Open) -> String {
+        let (name, with): (String, Body) = serde_json::from_str(&asked.key).unwrap();
+        if self.one_in(8) {
+            return "{}".to_owned();
+        }
+        if let Some(ReadAgent { agent, after, .. }) = read(&with) {
+            let agent = if self.one_in(8) { self.agent() } else { agent };
+            let last = self.last.get(&agent).copied().unwrap_or_default();
+            let many = if self.one_in(30) { 300 } else { last.saturating_sub(after).min(4) };
+            let entries = (1..=many).map(|more| self.entry(after.saturating_add(more))).collect();
+            let page = AgentPage { agent: self.seen(agent), first_kept: 1, entries };
+            return serde_json::to_string(&page).unwrap();
+        }
+        if name == name::LIST {
+            let ids: Vec<_> = (0..self.below(8)).map(|_| self.agent()).collect();
+            let agents = ids.into_iter().map(|id| self.seen(id)).collect();
+            return serde_json::to_string(&AgentList { routes: Vec::new(), agents }).unwrap();
+        }
+        self.answers += 1;
+        json!({ "answer": self.answers }).to_string()
+    }
+
+    fn line(&mut self, home: &Home) -> String {
+        let at = self.below(3);
+        let asked = usize::try_from(at).ok().and_then(|at| home.open.values().nth(at));
+        match (self.below(20), asked) {
+            (0..=2, _) => self.request(),
+            (3, _) => line("did", &json!({ "agent": self.agent(), "event": self.event() })),
+            (4..=8, _) => {
+                let agent = self.agent();
+                let last = self.last.entry(agent).or_default();
+                *last += 1;
+                let last = *last;
+                line("entry", &AgentNews { agent, entry: self.entry(last) })
+            }
+            (9..=14, Some(asked)) => format!("ok {at} {}", self.answer(asked)),
+            (15, _) => format!("no {at} {}", if self.one_in(2) { NO_AGENT } else { BUSY }),
+            (16, _) => format!("late {at}"),
+            (17, _) if self.one_in(3) || home.run.is_none() => {
+                if self.one_in(3) {
+                    self.run += 1;
+                    self.last.clear();
+                }
+                format!("up {}", self.run)
+            }
+            (18, _) => format!("ends {at}"),
+            (19, _) => format!("leaves {at}"),
+            _ => String::new(),
+        }
+    }
+}
+
+fn start(agent: AgentId) -> StartAgent {
+    StartAgent {
+        agent,
+        route: Route::CLAUDE,
+        label: "fixer".to_owned(),
+        folder: "~/work".to_owned(),
+        model: None,
+        task: "fix it".to_owned(),
+    }
+}
+
+/// How often each thing happened, in the order of [`Seen`].
+fn add(all: &mut [u32; 8], seen: &Seen) {
+    let Seen { news, lost, gone, answered, refused, restarted, given_up, turned_away } = *seen;
+    let seen = [news, lost, gone, answered, refused, restarted, given_up, turned_away];
+    all.iter_mut().zip(seen).for_each(|(all, more)| *all += more);
+}
+
+#[test]
+fn whatever_two_computers_say_about_agents_every_rule_holds() {
+    let (mut all, mut most) = ([0; 8], 0);
+    for seed in SEEDS {
+        let mut draw = Draw { state: seed, crowds: seed % 4 == 0, ..Draw::default() };
+        let mut both = Both::default();
+        let mut lines = 0;
+        while lines < MAX_LINES {
+            for line in draw.line(&both.home).lines().take(MAX_LINES - lines) {
+                let held = both.takes(line.as_bytes());
+                held.unwrap_or_else(|broken| panic!("seed {seed}, line {lines}: {broken}: {line}"));
+                lines += 1;
+            }
+        }
+        add(&mut all, &both.home.seen);
+        most = most.max(both.book.last.len());
+    }
+    assert!(all.iter().all(|times| *times > 100), "{all:?}");
+    assert!(most > MAX_AGENTS, "a book that was full made room: {most}");
+}
+
+#[test]
+fn the_seeds_of_the_target_get_far() {
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/mesh_agents");
+    let mut all = [0; 8];
+    for seed in std::fs::read_dir(corpus).unwrap() {
+        let mut both = Both::default();
+        for line in std::fs::read(seed.unwrap().path()).unwrap().split(|byte| *byte == b'\n') {
+            both.takes(line).unwrap();
+        }
+        add(&mut all, &both.home.seen);
+    }
+    // None is long enough for somebody to be turned away.
+    assert!(all[..7].iter().all(|times| *times > 0), "{all:?}");
+}

@@ -3,11 +3,6 @@
 
 use super::*;
 
-/// An id that no agent has.
-fn nobody() -> Value {
-    json!("agent_00000000000000000000000001")
-}
-
 #[tokio::test(start_paused = true)]
 async fn a_wait_with_nothing_to_tell_takes_all_its_time() {
     let world = World::new(&["Desk"]);
@@ -28,7 +23,7 @@ async fn a_wait_with_nothing_to_tell_takes_all_its_time() {
 #[tokio::test(start_paused = true)]
 async fn an_agent_is_heard_of_once_its_computer_can_be_read_again() {
     let world = World::new(&["Desk"]);
-    let agent = world.start("Desk", "work 5").await;
+    let agent = world.start("Desk", "take 5").await;
     world.net.set(0, Way::Garbled);
     let back = async {
         sleep(SECOND * 15).await;
@@ -59,7 +54,7 @@ async fn a_ready_agent_is_told_at_once_beside_one_that_cannot_be_read() {
 #[tokio::test(start_paused = true)]
 async fn what_ended_a_wait_is_told_when_the_look_after_it_fails() {
     let world = World::new(&["Desk"]);
-    let agent = world.start("Desk", "work 5").await;
+    let agent = world.start("Desk", "take 5").await;
     // Each answer takes longer than that look, and longer than the recaps have.
     world.net.set(0, Way::Late(6));
     let (waited, took) = world.wait(&[&agent], 120).await;
@@ -71,7 +66,7 @@ async fn what_ended_a_wait_is_told_when_the_look_after_it_fails() {
     world.net.set(0, Way::There);
     world.net.only(0, name::LIST, Way::Silent);
     let (waited, took) = world.wait(&[&agent], 120).await;
-    assert_eq!((took, &waited["ready"][0]["said"]), (SECOND * 5, &json!("worked 5")));
+    assert_eq!((took, &waited["ready"][0]["said"]), (SECOND * 5, &json!("took 5")));
 
     world.net.set(0, Way::Restarted);
     let (waited, took) = world.wait(&[&agent], 120).await;
@@ -87,12 +82,12 @@ async fn an_agent_that_was_given_more_to_do_does_not_end_a_wait() {
     // After 2 s it is seen to be ready, after 3 s it is told more, and after 4 s it is looked at.
     let more = async {
         sleep(SECOND).await;
-        let tell = json!({"agent": agent, "text": "work 20"});
+        let tell = json!({"agent": agent, "text": "take 20"});
         world.call("mesh_tell", tell).await.unwrap();
     };
     let agents = [&agent];
     let ((waited, took), ()) = tokio::join!(world.wait(&agents, 120), more);
-    assert_eq!(waited["ready"][0]["said"], "worked 20");
+    assert_eq!(waited["ready"][0]["said"], "took 20");
     assert_eq!(took, SECOND * 29, "its turn, the look at it, the look at all and its recap");
 }
 

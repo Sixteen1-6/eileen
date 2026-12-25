@@ -1,0 +1,13 @@
+up 1
+ok 0 {"routes":[{"route":"claude","version":null}],"agents":[{"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":4}]}
+agent.start {"agent":"agent_00000000010000000000000002","route":"claude","label":"fixer","folder":"~/work","model":null,"task":"fix it"}
+up 1
+ok 0 {"routes":[{"route":"claude","version":null}],"agents":[{"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":9},{"id":"agent_00000000010000000000000002","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":2}]}
+ok 1 {"agent":{"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":9},"first_kept":1,"entries":[{"seq":5,"at":0,"event":{"kind":"said","text":"x"}},{"seq":6,"at":0,"event":{"kind":"said","text":"x"}}]}
+late 1
+ok 2 {"agent":{"id":"agent_00000000010000000000000002","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":2},"first_kept":1,"entries":[{"seq":1,"at":0,"event":{"kind":"said","text":"x"}},{"seq":2,"at":0,"event":{"kind":"said","text":"x"}}]}
+ok 0 {"id":"agent_00000000010000000000000002","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":2}
+ok 0 {"agent":{"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":9},"first_kept":1,"entries":[{"seq":7,"at":0,"event":{"kind":"said","text":"x"}},{"seq":8,"at":0,"event":{"kind":"said","text":"x"}},{"seq":9,"at":0,"event":{"kind":"said","text":"x"}}]}
+entry {"agent":"agent_00000000010000000000000001","entry":{"seq":10,"at":0,"event":{"kind":"said","text":"x"}}}
+entry {"agent":"agent_00000000010000000000000001","entry":{"seq":12,"at":0,"event":{"kind":"said","text":"x"}}}
+ok 0 {"agent":{"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":12},"first_kept":12,"entries":[{"seq":12,"at":0,"event":{"kind":"said","text":"x"}}]}

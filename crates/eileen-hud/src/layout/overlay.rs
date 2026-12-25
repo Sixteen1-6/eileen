@@ -4,11 +4,12 @@
 use eileen_contracts::hud::{HudJob, Indicators, MachineChip};
 use eileen_contracts::jobs::JobStatus;
 
+use super::words::{BODY, Words};
 use super::{
-    Ctx, GAP, INNER, LINE, PAD, SMALL, SMALL_LINE, Stack, TEXT, bold, lines_for, offset, panel,
+    Ctx, GAP, LINE, PAD, SMALL, SMALL_LINE, Stack, TEXT, bold, bold_centred, offset, panel,
     portion, right, signed, span, text,
 };
-use crate::draw::{Align, Icon, Item, Rect, Text, Weight};
+use crate::draw::{Icon, Item, Rect};
 use crate::protocol::{MAX_JOBS, MAX_SUGGESTIONS};
 
 // Sizes in device-independent pixels at 100 percent.
@@ -99,7 +100,7 @@ pub(super) fn indicators(
         let colour = if pct >= 90 { theme.warn } else { theme.dim };
         items.push(Item::Icon { rect: Rect { x, y, w: icon, h: icon }, icon: Icon::Gauge, colour });
         let figure = Rect { x: offset(x, icon + gap / 2), y, w: usage_width, h: icon };
-        items.push(text(figure, format!("{pct}%"), ctx.px(SMALL), theme.text, 1));
+        items.push(text(figure, format!("{pct}%"), ctx.px(SMALL), theme.text));
     }
 }
 
@@ -123,16 +124,15 @@ pub(super) fn machine_chip(
     let line_x = offset(x, icon + ctx.px(GAP));
     let end = right(&row).saturating_sub(signed(ctx.px(PAD)));
     let line = Rect { x: line_x, y, w: span(line_x, end), h: icon };
-    items.push(text(line, chip.line.get().clone(), ctx.px(SMALL), theme.text, 1));
+    items.push(text(line, chip.line.get().clone(), ctx.px(SMALL), theme.text));
 }
 
 /// What Eileen is saying, in up to three lines.
 pub(super) fn speaking(items: &mut Vec<Item>, stack: &mut Stack, words: &str, ctx: Ctx<'_>) {
-    let lines = lines_for(words, INNER, TEXT, SPEAKING_LINES);
-    let Some(rect) = stack.take(ctx.px(2 * PAD + LINE * u32::from(lines))) else { return };
+    let words = Words::new(words, ctx.inner(), BODY, SPEAKING_LINES, ctx);
+    let Some(rect) = stack.take(ctx.px(2 * PAD + words.height())) else { return };
     panel(items, rect, ctx);
-    let inner = inset(rect, ctx.px(PAD));
-    items.push(text(inner, words.to_owned(), ctx.px(TEXT), ctx.theme.text, lines));
+    items.push(words.draw(inset(rect, ctx.px(PAD)), ctx.theme.text));
 }
 
 /// The job holding the mouse and keyboard.
@@ -140,7 +140,7 @@ pub(super) fn input_lock(items: &mut Vec<Item>, stack: &mut Stack, holder: &str,
     let Some(rect) = stack.take(ctx.px(2 * PAD + SMALL_LINE)) else { return };
     panel(items, rect, ctx);
     let line = format!("{holder} is using the mouse and keyboard");
-    items.push(text(inset(rect, ctx.px(PAD)), line, ctx.px(SMALL), ctx.theme.warn, 1));
+    items.push(text(inset(rect, ctx.px(PAD)), line, ctx.px(SMALL), ctx.theme.warn));
 }
 
 /// Up to three things the user could say here, under "Try saying".
@@ -166,7 +166,7 @@ pub(super) fn suggestions(
     for (content, colour) in lines {
         // The last line ends at the box's padding, so separately rounded lines never pass it.
         let h = line.min(span(y, bottom));
-        items.push(text(Rect { y, h, ..inner }, content, ctx.px(SMALL), colour, 1));
+        items.push(text(Rect { y, h, ..inner }, content, ctx.px(SMALL), colour));
         y = offset(y, h);
     }
 }
@@ -205,15 +205,7 @@ pub(super) fn jobs(items: &mut Vec<Item>, stack: &mut Stack, jobs: &[HudJob], ct
             Some(ordinal) => {
                 let badge = Rect { x: left, y: top, w: line, h: line };
                 items.push(Item::Fill { rect: badge, radius: line / 2, colour: theme.track });
-                items.push(Item::Text(Text {
-                    rect: badge,
-                    content: ordinal.to_string(),
-                    size: ctx.px(SMALL),
-                    weight: Weight::Bold,
-                    colour: theme.text,
-                    max_lines: 1,
-                    align: Align::Centre,
-                }));
+                items.push(bold_centred(badge, ordinal.to_string(), ctx.px(SMALL), theme.text));
                 offset(right(&badge), ctx.px(GAP))
             }
         };
@@ -234,7 +226,7 @@ pub(super) fn jobs(items: &mut Vec<Item>, stack: &mut Stack, jobs: &[HudJob], ct
         let second_end = bottom.saturating_sub(signed(ctx.px(JOB_PAD))).min(bar_y);
         let second =
             Rect { x: name_x, y: second_y, w: span(name_x, end), h: span(second_y, second_end) };
-        items.push(text(second, detail, ctx.px(SMALL), colour, 1));
+        items.push(text(second, detail, ctx.px(SMALL), colour));
 
         if let Some(pct) = job.pct {
             let track = Rect { x: left, y: bar_y, w: span(left, end), h: bar_h };
