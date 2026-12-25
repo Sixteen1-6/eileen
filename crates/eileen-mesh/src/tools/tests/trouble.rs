@@ -56,13 +56,15 @@ fn a_model_reads_what_was_done_and_what_to_do_next() {
         ),
         (
             start(false, refused(BUSY)),
-            "\"Desk\" refused, in its words: \"so it is\". Try again a little later.".to_owned(),
+            "The request to \"Desk\" was refused, in these words: \"so it is\". Try again a little \
+             later."
+                .to_owned(),
         ),
         (
             start(true, refused(BUSY)),
             format!(
-                "\"Desk\" refused, in its words: \"so it is\". The call before may have started \
-                 the agent. {KEPT}"
+                "The request to \"Desk\" was refused, in these words: \"so it is\". The call \
+                 before may have started the agent. {KEPT}"
             ),
         ),
         (
@@ -73,7 +75,7 @@ fn a_model_reads_what_was_done_and_what_to_do_next() {
         ),
         (
             start(false, refused("of a later release")),
-            "\"Desk\" refused, in its words: \"so it is\".".to_owned(),
+            "The request to \"Desk\" was refused, in these words: \"so it is\".".to_owned(),
         ),
     ] {
         assert_eq!(words, expected);
@@ -98,7 +100,7 @@ fn a_refusal_says_what_helps_by_its_code() {
         (NOT_SUPPORTED, start, "may need an update"),
     ] {
         let words = said(&refused(code), of);
-        let refused = "\"Desk\" refused, in its words: \"so it is\". ";
+        let refused = "The request to \"Desk\" was refused, in these words: \"so it is\". ";
         assert!(words.starts_with(refused) && words.contains(next), "{code}: {words}");
     }
 }

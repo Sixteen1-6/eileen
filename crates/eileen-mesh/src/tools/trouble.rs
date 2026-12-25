@@ -175,7 +175,9 @@ fn came_of(machine: &str, of: Of, error: &MeshError) -> String {
             } else {
                 advice(code, of).to_owned()
             };
-            let refused = format!("{machine} refused, in its words: {}.", said(text));
+            // This Eileen refuses one too, while too many wait for that computer.
+            let refused =
+                format!("The request to {machine} was refused, in these words: {}.", said(text));
             if next.is_empty() { refused } else { format!("{refused} {next}") }
         }
         MeshError::Unreadable => {
@@ -215,7 +217,7 @@ fn lost(agent: AgentId, unasked: &[String]) -> String {
     let unasked = listed(unasked);
     format!(
         "No computer that could be asked has the agent {agent}. It may be on one that could not: \
-         {unasked}. Call again once mesh_list shows it up."
+         {unasked}. mesh_list shows why. Call again when it can be asked."
     )
 }
 
