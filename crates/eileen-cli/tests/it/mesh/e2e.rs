@@ -210,7 +210,9 @@ async fn a_persons_claude_runs_an_agent_on_their_other_computer() {
     let shown = desk.until("`eileen mesh mcp`.").await;
     assert!(shown.contains(&format!("This computer is reached at {at} by laptop.")), "{shown}");
     let mut laptop = Eileen::laptop(&place.0, at);
-    desk.until("laptop is connected.").await;
+    let shown = desk.until("laptop is connected.").await;
+    // No person is at this terminal, whatever its input is.
+    assert!(shown.starts_with("An agent there that needs your yes is told no, since "), "{shown}");
     let shown = laptop.until("desk is connected.").await;
     assert!(shown.contains("Agents started from desk run here"), "{shown}");
     assert!(shown.contains(&format!("This computer looks for desk at {at}.")), "{shown}");

@@ -84,6 +84,12 @@ Read in their code on 2026-12-23.
 | `snow` 0.10.3 | `builder.rs`, `handshakestate.rs`, `resolvers/default.rs` | the handshakes and the ciphers | the caller's randomness, served once; the all-zero check, which `snow` leaves to its caller |
 | Paseo (`packages/server/src/server/agent`, [bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2/packages/server/src/server/agent)) | `tool-policy.ts`, the Claude provider | a question is held until somebody answers it or its turn ends | whoever starts an agent there picks what it may do unasked. Here a start names no permissions: one rule in the core's code says it for this computer's workers and for the agents of another |
 | Codex (`codex-rs`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf8/codex-rs), read on 2026-12-24) | `app-server/src/request_processors/thread_processor.rs`, `config/src/config_requirements.rs`, `config/src/constraint.rs` | the computer that runs the agent has the last word: a start whose approval policy or sandbox its own list does not have is refused | a start names a folder and nothing else to refuse. There, a start that may write also marks its folder as trusted for good in Codex's own settings, so the driver of stage S3 has to ask Codex not to |
+| Codex (`codex-rs/hooks`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf80c58773e3fd012667fa450b66cd5092c0/codex-rs/hooks), read on 2026-12-24) | `engine/mcp_runner.rs`, `engine/discovery.rs`, `events/pre_tool_use.rs`, `config_rules.rs` | a hook that calls a tool, stops the call when it fails, and can belong to one session with no file written (decision D110) | an empty answer, or one that is not JSON, lets the call run there, so Eileen's `guard` gives neither; a hook that lost its trust is passed over there without a word, so the driver asks for the session's own list before the first turn, and ends a session in which a call starts that the guard never let through; and a trial on each computer shows that the hook holds |
+| Codex (`codex-rs/config/src/loader`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf80c58773e3fd012667fa450b66cd5092c0/codex-rs/config/src/loader), read on 2026-12-25) | `mod.rs` | a repository's own settings count only where the user trusts it, and a session's own word on that comes before the user's file | here they count nowhere: a session calls its folders untrusted for itself alone, under the name that Codex looks up first, and Eileen hands over the `AGENTS.md` that Codex then leaves out |
+| Happy (`packages/happy-cli/src/codex`, [ec72c10](https://github.com/slopus/happy/tree/ec72c10f565fe8bfbb703b9dd8f93fa2b55c1a33/packages/happy-cli/src/codex), read on 2026-12-24) | `codexAppServerClient.ts` | Codex's app server on standard input and output; one turn ends before the next begins, so a late interrupt cannot hit the new one | there only what Codex asks about is stopped, here every call is judged first; a request that nobody knows gets an empty answer there, and here an error, which Codex takes as a no |
+| Paseo (`packages/server/src/server/agent/providers`, [bc15df2](https://github.com/getpaseo/paseo/tree/bc15df20e4a9a95697404548427af2f5954cad1c/packages/server/src/server/agent/providers), read on 2026-12-24) | `codex-app-server-agent.ts`, `codex/app-server-startup.ts` | one app server starts at a time, since they share a database; what still runs after an interrupt is ended | it reads the user's Codex settings to join their instructions with its own, because `developerInstructions` takes their place; here `additionalContext` adds words and reads nothing |
+| vibe-kanban (`crates/executors`, [09576b3e65](https://github.com/BloopAI/vibe-kanban/tree/09576b3e6589abe3ee11d090fc1abd506bc39272/crates/executors), read on 2026-12-24) | `executors/codex/client.rs` | nothing; it shows that a `decline` brings the model no words, so the reasons go after it as a new turn | the hook's denial brings its reason with it; and there Codex's own crates are linked at one release, here the few messages in use are written by hand and compared with the schema a Codex prints |
+| The ACP adapter for Codex ([17f3656](https://github.com/agentclientprotocol/codex-acp/tree/17f365649b0fdda2a473268d67d3b62ad8539430), read on 2026-12-24) | `CodexApprovalHandler.ts`, `CodexElicitationHandler.ts`, `CodexHookTrust.ts`, `mock-responses-server.ts` | a lowest version that a CI job proves; a real Codex in tests, on a model that the test plays, which becomes Eileen's trial | it trusts a hook by writing the user's settings, here the session alone says so; it finds the call behind a question about an MCP tool by the server, here by the server, the tool and the input |
 | Paseo (`packages/server/src/server/access`, bc15df2, read on 2026-12-24) | `index.ts`, `pairing-offer.ts` | an invitation is good for one computer and can be taken back | it is good for a minute, not for a day, and whoever has it still needs two people's yes, where Paseo lets them in |
 | KDE Connect (`core/backends`, [45e8557](https://github.com/KDE/kdeconnect-kde/tree/45e8557/core/backends), read on 2026-12-24) | `pairinghandler.cpp`, `pairinghandler.h` | both screens show one value made of both keys, whichever way round (`verificationKey()`, `pairinghandler.cpp:188-209`), and both people say yes | the value has 125 bits, too many to search for keys that make both screens agree. There it has 32, the first 8 hex digits of a hash of the keys and the time. The side whose yes is last waits to hear that it arrived. There it counts as paired once the answer is handed to the socket. The other side waits 10 s longer than an answer may take. There both give up after the same 30 s, so an answer in the last second pairs only one |
 | magic-wormhole ([fbe1a35](https://github.com/magic-wormhole/magic-wormhole/tree/fbe1a35), read on 2026-12-24) | `src/wormhole/_dilation/connector.py`, `connection.py` | all ways to the other side are tried at once; one side picks the connection, and the other learns which one it is by what is sent on it | the pick needs no message of its own, since the code can be used up on one connection only |
@@ -206,10 +212,17 @@ the plan left open:
   no more than two pages are on their way at once, those that people read among them, and an entry or a
   request is sent only while less than 16 KiB wait besides answers. Nor does a page ask for more entries
   than lately came in 5 s, or for more than one after a page that was late: whole, that one would be late
-  each time. All this was tried on a simulated connection with agents that wrote two megabytes each. At
-  20 KiB a second everything arrived and every order had its answer within 14 s, also while twelve people
-  read at once; at 40 KiB within 7 s. At 6 KiB everything arrived too, and no order went without an answer.
-  With eight pages and a megabyte, as it was first built, much never arrived and orders ended without one.
+  each time.
+- **How slow it may be** was tried with agents that wrote two megabytes each, over a simulated connection
+  and by a simulated clock, so what else the computer did meanwhile does not count. At 20 KiB a second
+  everything arrived, every order had its answer within 14 s, also while twelve people read at once, and an
+  agent's question was heard within 13 s while the home read what it missed. It does not pass what other
+  agents wrote just before it, though: behind three that wrote at once it took close to ten minutes. At
+  40 KiB orders took 7 s at most. Down to 2 KiB the entries went on arriving and no order went without an
+  answer, though some took up to 89 s. At 1 KiB orders end without one: a long text of an agent takes
+  nearly as long as an answer may. With eight pages and a megabyte, as it was first built, that happened at
+  40 KiB already when twelve agents had written while the home was away, and a quarter of an hour later it
+  had less than a fifth of their entries.
 - **The other computer may be broken or hostile.** Whatever it says, no entry is told twice or out of
   order, none is told that it did not give for that agent, nobody gets the answer to another's request, and
   what is kept has a limit. The `mesh_agents` fuzz target holds the home to this, and the book of agents
@@ -427,19 +440,31 @@ IO. What building it settled:
   finger takes it each time. Words go to the agent only with a no, since the claude CLI has no place for them
   beside a yes. So a `yes` with more behind it is none, and the request is shown again.
 - **One request stands at a time**, in the order in which this computer first saw them, and a line says how
-  many more wait. What was typed before a request could be read for a second is no answer to it. So a `yes`
-  that was meant for the one before opens no check for the next one. Each line brings the time at which it was
-  typed, since a terminal stands still while somebody selects text in it, and then shows all at once. A line
-  that was only begun when the request came is thrown away once that is on the screen, or it would become a
-  part of the answer.
+  many more wait. What was typed before a request could be read for a second is no answer to it. Each line
+  brings the time at which the first of it came, since a terminal stands still while somebody selects text in
+  it, and then shows all at once. A line that was only begun when the request came is thrown away once that is
+  on the screen, or it would become a part of the answer. Ctrl+D hands over the first part of a line, so what
+  was begun so is no answer either.
+- **No yes is for the next request.** When one leaves by itself, the person may be about to answer it, and the
+  next one can look just like it. A second to read is not enough then: a `yes` that came 1.1 seconds later
+  opened the check for a request that nobody had read. So the first `yes`, `always` or `no` after that answers
+  nothing, however late it comes. A line says why, and what waits is shown again. The bell rings for every
+  request that is shown.
 - **Nothing an agent wrote passes for a line of Eileen's.** Those begin at the left edge. What comes from the
   other computer is set in, in rows that Eileen breaks, with what each part is before a bar and its text
   behind it. What draws nothing or moves the cursor is told by its name or its number, and so are blanks that
   nobody would see. Nothing is dropped and nothing is cut, and a property test reads each text back from its
   rows. These are as wide as the window when they are written. In one of fewer than 40 columns no request
-  stands, and a line asks for more room.
-- **The system's window has one sentence.** It holds the whole command and its folder's whole name, if a
-  person can read both as they are and they fit. Otherwise it says that the request stands in Eileen's window.
+  stands, and a line asks for more room. Where the beginning of a request has left the window by the time that
+  its end is there, the end says in how many rows all of it stands. Where letters in it are written from right
+  to left, a line says that this window may show parts of a row in another order.
+- **The system's window has one sentence.** It holds the whole command and its folder's whole path, if a person
+  can read both as they are and they fit. Otherwise it names the agent and its computer, and says that the
+  request stands in Eileen's window. So it does with letters that are written from right to left: `cat A > B`
+  with two such names reads as `cat B > A` there.
+- **No two agents look alike.** Two on one computer can have one name. Whoever comes after the first is shown
+  with five characters of its id, as in `Claude on studio (fix-login #7QK2M)`, and so is the first one from its
+  next request on.
 - **Every request ends.** It is answered, its computer closes it, or its time is over. That time runs here
   too, since what a computer wants that is away stays open. An answer that does not get there is told, and the
   request is shown again after the others that wait. These wait for an answer that is on its way for three
@@ -447,19 +472,33 @@ IO. What building it settled:
 - **What nobody knows is not told as known.** An answer may have counted there although nothing came back. The
   person reads that at once and again when the request ends, and a yes of that kind is not counted as a no.
 - **What nobody here can allow is a no at once**, with the reason for the agent: what this release cannot
-  show, what Eileen blocks, and everything once nobody can type here any more. The person reads a line about
-  the first two, for each agent three times at most.
+  show, what Eileen blocks, whatever comes while the system cannot ask the person, and everything once nobody
+  can type here any more. The system is asked when a request comes, and one look does for all that came until
+  it says so. Only its plain "you cannot be asked", as before a locked screen, is a no. Any other error may be
+  over by the time that the person types `yes`, and so may a lock that comes while a request stands. That one
+  goes on standing, and its `yes` says what is in the way.
 - **After three noes in a row an agent's questions stop**, until the person types `ask again`. A request that
   ran out is a no too, and a yes sets the count back.
+- **No computer fills the terminal or takes the place of another one**, however much its agents want, and
+  however many agents it invents. Each computer has a share of its own: 32 requests that wait at once, eight
+  lines about what the person is not asked about, three of them for one agent, and eight requests that stood
+  and left with nobody typing. What is over the first two is told no or not told, and what is over the third
+  waits. One line says so for each. Any line that somebody types gives all of them a new share. As many agents
+  of one computer are known here as it can have, so none makes this one forget that another's was stopped. And
+  after eight lines in ten minutes about one that comes and goes, the person reads how it is once these are
+  over.
 - **Where nobody can be asked, the others hear that at the greeting**, and an agent is told no at once: when
   nobody is at the terminal, when `eileen mesh serve` was started in the background, where the system would
   stop it for reading the terminal, and on Windows and Linux, whose checks Eileen does not have yet. A locked
   screen or a sensor that was tried too often is no such reason, since that may be over by the time that an
-  agent asks. The person reads it at the start.
+  agent asks. The person reads it at the start, with what comes of an agent that asks before it is.
 - **One check is open on the whole computer.** `person-check.lock` is held from before its window opens until
   that has gone. While another program of Eileen's holds it, the request stands and a line says so.
 - **The terminal has a thread of its own**, so one that stands still holds up neither the node nor an answer
-  that is on its way. The end takes an open check back first, and waits for its window.
+  that is on its way. The end takes an open check back first, and waits for its window. A fault of that thread
+  ends `serve` with the reason, since nobody would be asked any more, and no agent would hear so.
+- **A sleep of this computer counts.** The time of a request runs on meanwhile, as it does at the other
+  computer. Before anything typed after the sleep counts, what ran out in it is over.
 
 `mesh::asks::tests::drawn` lets agents, their computer, the person and the system's window do anything in any
 order, and goes by what was shown, typed and sent.
@@ -473,11 +512,16 @@ as well. `allow` reads what is typed, `bypass` turns the mode on and off, `marks
 
 - **Only the system's check turns it on, passed with the finger.** A typed `allow everything` brings up a
   question that says for whom, for how long, and what can follow from it. The check opens a second later, when
-  that can have been read. No request stands beside this question, and after a no it stays away for a minute.
+  that can have been read. As with a request a line comes just before it, so no window opens for a terminal
+  that has gone. No request stands beside this question, and after a no it stays away for a minute.
+- **No answer to that question is one to a request.** Where its check came to nothing it has left by itself.
+  So the first `yes` or `no` after it answers nothing, just as after a request that did, and the same goes
+  where the request left that had stood until the question came up.
 - **The time is read first, from the end of the line**, and what stands before it is a name, whatever words
   are in it. A name that fits nobody who is there allows nothing, and the person reads which names there are.
   Of agents that share one the person picks by number, from a list that says where each runs and how long ago
-  it was started.
+  it was started. Or they type the piece of the id that they read with its name (`#7QK2M`). Where another
+  computer made one that fits as well, that is a list too.
 - **Each computer and each agent has a mark of its own**, so the mode can end for one of them and go on for the
   rest. Allowing the same for longer takes the place of the mark that was there.
 - **It covers what a yes would allow, and what Eileen blocks otherwise.** Whatever wipes a home folder or a disk
@@ -639,11 +683,16 @@ What the plan left open:
   first, so nobody takes old words for them. It covers what can be read in its time, as a rule no more than
   1,000 entries, and counts the others in `older`. How the last turn went can lie before what it covers, and
   so can the start of a tool that failed only now. For those it looks as far back once more. When the first
-  is not found in time, `mesh_recap` gives an error. When only the second is not, the recap leaves out that
-  the tool failed.
-- **Known limit: a recap that could not be read in time says that nothing failed.** Its `until` is 0, and
-  what a model reads of `mesh_wait` says to call `mesh_recap` then. The contract's `failed` has no word for
-  "not known".
+  is not found in time, or the agent wrote on faster than it was read, `failed` is null: a recap never says
+  that a turn went well because it could not look. When only the second is not found, the recap leaves out
+  that the tool failed.
+- **An error is what an agent said only until another turn begins.** From then on a recap shows what the
+  agent wrote itself. Otherwise a turn that ends without a word would be shown with the error of the one
+  before it.
+- **An agent that is lost while it is read is not shown as one that is there.** When its Eileen starts again
+  or the pairing ends between two pages, `mesh_recap` and `mesh_read` say so, and leave out what they had
+  read. Anything else that goes wrong between two pages only makes their answer shorter. A wait tells what
+  it had read all the same: the agent was ready, which is what ended the wait.
 - **Known limit: an answer that nobody heard ends a call.** A cancelled call may be answered before it is
   made again. It is over then, and the same call after that is a new one: a start that is cancelled,
   carried out and repeated later makes two agents. Closing this takes a word of the cancellation from

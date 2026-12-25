@@ -44,8 +44,8 @@ pub(super) enum Answer {
     No(Option<String>),
     /// Eileen's own yes, by this time that the person allowed everything.
     Mode(BypassId),
-    /// Eileen's own no, with the reason for the agent.
-    Rule(&'static str),
+    /// Eileen's own no.
+    Rule(Rule),
 }
 
 impl Answer {
@@ -106,6 +106,10 @@ pub(super) enum Rule {
     Stopped,
     /// Nobody can type here any more.
     Nobody,
+    /// The system cannot ask the person now, for this reason.
+    NoCheck(&'static str),
+    /// So many requests of its computer wait already that the person would not get to it.
+    Crowd,
 }
 
 /// What it takes for the call of `want` to run, if this Eileen knows all of that. A request that
@@ -123,22 +127,29 @@ pub(super) fn takes(want: &Want) -> Option<Takes> {
 }
 
 impl Rule {
-    pub(super) const fn for_the_agent(self) -> &'static str {
+    pub(super) fn for_the_agent(self) -> String {
+        const GO_ON: &str = "Go on without this, and say in your result what you could not do.";
         match self {
-            Self::Unknown => {
-                "The person's Eileen is older than yours and cannot show them all of this, so \
-                 they were not asked."
-            }
-            Self::Blocked => {
+            Self::Unknown => "The person's Eileen is older than yours and cannot show them all of \
+                              this, so they were not asked."
+                .to_owned(),
+            Self::Blocked => format!(
                 "Eileen blocks this unless the person there allows everything for a while, which \
-                 is theirs to decide. Go on without this, and say in your result what you could \
-                 not do."
-            }
-            Self::Stopped => {
+                 is theirs to decide. {GO_ON}"
+            ),
+            Self::Stopped => format!(
                 "Your last three requests heard no or no answer, so the person is not asked any \
-                 more. Go on without this, and say in your result what you could not do."
-            }
-            Self::Nobody => "Nobody is at the terminal there who could be asked.",
+                 more. {GO_ON}"
+            ),
+            Self::Nobody => "Nobody is at the terminal there who could be asked.".to_owned(),
+            Self::NoCheck(why) => format!(
+                "The person's computer cannot check now that it is them ({why}), so they were not \
+                 asked. {GO_ON}"
+            ),
+            Self::Crowd => format!(
+                "So many requests from this computer wait for the person already that they were \
+                 not asked. {GO_ON}"
+            ),
         }
     }
 }

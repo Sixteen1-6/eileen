@@ -1,0 +1,178 @@
+//! Everything is allowed on the other computer: what the terminal shows of it, and what ends it.
+
+use eileen_contracts::mesh::{BypassCovers, BypassEnds};
+use eileen_mesh::roster::Roster;
+
+use super::*;
+
+/// What a terminal is sent for its window to have this title.
+fn titled(title: &str) -> String {
+    format!("\u{1b}]0;{title}\u{7}")
+}
+
+/// Another side of the same terminal, as where this computer runs the agents of another home too.
+#[derive(Default)]
+struct Other {
+    /// What is on there, and what tells of it.
+    there: Arc<(Mutex<Vec<On>>, Notify)>,
+    shown: Vec<On>,
+}
+
+impl Side<Screen> for Other {
+    fn news(&mut self) -> Later<'_, ()> {
+        Box::pin(self.there.1.notified())
+    }
+
+    fn shows(&mut self, _talk: &mut Talk<Screen>) {
+        self.shown.clone_from(&self.there.0.lock().unwrap());
+    }
+
+    fn on(&mut self) -> Vec<On> {
+        self.shown.clone()
+    }
+
+    fn off(&mut self, _talk: &mut Talk<Screen>) -> bool {
+        self.there.0.lock().unwrap().clear();
+        !self.shown.is_empty()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_title_says_what_is_on_and_one_off_ends_it_on_every_side() {
+    let other = Other::default();
+    let there = Arc::clone(&other.there);
+    let mut table = Table::in_a_window(vec![Box::new(other)]);
+    for (is_on_here, is_on_there, title, line) in [
+        (true, false, "5 minutes left: everything allowed on studio", "off"),
+        (false, true, "until you turn it off: everything allowed for desk", "off"),
+        (true, true, "until you turn it off: everything allowed for desk and 1 more", "off"),
+        (false, false, "", "off"),
+        // This is about the agents that ask here.
+        (true, false, "5 minutes left: everything allowed on studio", "ask again"),
+    ] {
+        if is_on_there {
+            let what = "everything allowed for desk".to_owned();
+            there.0.lock().unwrap().push(On { what, left: None });
+            there.1.notify_one();
+        }
+        if is_on_here {
+            table.allows_everything().await;
+        }
+        if !title.is_empty() {
+            table.until(&titled(title)).await;
+        }
+        table.types(line).await;
+        table.types("Hello?").await;
+        let read = table.until(NOTHING_WAITS).await;
+        let ends_here = read.contains("Everything is no longer allowed on studio.");
+        let is_any = is_on_here || is_on_there;
+        assert_eq!((ends_here, read.contains(IS_OFF)), (is_on_here, !is_any), "{title}: {read}");
+        assert_eq!(read.contains(&titled("")), is_any, "{title}: {read}");
+        assert_eq!(table.agents.allowed(), []);
+        assert!(there.0.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_mode_lets_a_call_through_once_its_computer_shows_it_and_that_is_on_record() {
+    let mut table = Table::in_a_window(Vec::new());
+    table.allows_everything().await;
+    let id = BypassId::from_parts(1, 1);
+    let ends = BypassEnds::After { seconds: 5 * 60 };
+    assert_eq!(table.agents.allowed(), [Bypass { id, covers: BypassCovers::All, ends }]);
+    let title = titled("5 minutes left: everything allowed on studio");
+    table.until(&title).await;
+
+    table.wants(run(1));
+    for _ in 0..100 {
+        yield_now().await;
+    }
+    assert_eq!(table.agents.told(), [], "nothing shows it there yet");
+    // No event says that this changed, and the next look at the clock is a second away.
+    let before = Instant::now();
+    table.agents.says(Shows::Yes);
+    assert_eq!(table.told().await, [Answer::Mode(id)]);
+    assert_eq!(Instant::now(), before);
+
+    let screen = table.person.screen.clone();
+    let (agents, asked) = table.ends().await;
+    assert_eq!(agents.allowed(), [], "it ends there too");
+    assert_eq!(agents.folder.rows(), ["began", "allowed 1", "ended stopped"]);
+    let [(_, CheckBy::Finger, _)] = asked.check.asked()[..] else { panic!("one finger for all") };
+    let shown = screen.shown();
+    assert!(shown.rfind(&titled("")) > shown.rfind(&title), "the old title is not back: {shown:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_mode_ends_with_its_time_although_nothing_else_happens() {
+    let mut table = Table::in_a_window(Vec::new());
+    table.agents.says(Shows::Yes);
+    let before = Instant::now();
+    table.allows_everything().await;
+    for left in ["4 minutes", "1 minute", "less than a minute"] {
+        table.until(&titled(&format!("{left} left: everything allowed on studio"))).await;
+    }
+    table.until("no longer allowed on studio: the time is over.").await;
+    let took = before.elapsed().checked_sub(Duration::from_mins(5)).unwrap();
+    assert!(took < Duration::from_secs(10), "{took:?}");
+    assert_eq!(table.agents.allowed(), []);
+    assert_eq!(table.agents.folder.rows(), ["began", "ended time"]);
+    table.wants(run(1));
+    table.until("asks for your yes.").await;
+}
+
+/// The reader's thread takes the line while this terminal stands still, and then all is due at once.
+#[tokio::test(start_paused = true)]
+async fn off_comes_before_a_yes_that_would_go_again() {
+    let mut table = Table::new(Vec::new());
+    table.agents.says(Shows::Yes);
+    table.allows_everything().await;
+    table.agents.ways.lock().unwrap().push_back(MeshError::NoAnswer);
+    table.wants(run(1));
+    let told = table.told().await;
+    // The news that it did not get there.
+    for _ in 0..100 {
+        yield_now().await;
+    }
+    table.sends(Typed::now("off")).await;
+    advance(SOON).await;
+    table.until("Everything is no longer allowed on studio").await;
+    table.until("asks for your yes.").await;
+    assert_eq!(table.agents.told(), told, "it goes again after `off`");
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_cannot_be_put_on_record_is_not_allowed() {
+    let mut table = Table::new(Vec::new());
+    std::fs::remove_dir(&table.agents.folder.0).unwrap();
+    table.types("allow everything").await;
+    table.until("nothing changed.").await;
+    // Nor is what comes after the record is lost.
+    std::fs::create_dir_all(&table.agents.folder.0).unwrap();
+    table.agents.says(Shows::Yes);
+    table.allows_everything().await;
+    std::fs::remove_dir_all(&table.agents.folder.0).unwrap();
+    table.wants(run(1));
+    table.until("asks for your yes.").await;
+    assert_eq!((table.agents.told(), table.agents.allowed()), (Vec::new(), Vec::new()));
+}
+
+#[test]
+fn everything_can_be_allowed_on_those_computers_alone_that_take_orders_from_here() {
+    let mut roster = Roster::new([1; 16], [1; 32]).unwrap();
+    for (number, label, reach, was_there) in [
+        (2, "gives orders", Some("desk:46370"), true),
+        (3, "takes orders", None, true),
+        (4, "was never there", None, false),
+    ] {
+        let other = Roster::new([number; 16], [number; 32]).unwrap();
+        let key = other.keys().public();
+        roster.pair(key, label, reach).unwrap();
+        if was_there {
+            roster.met(key, other.machine()).unwrap();
+        }
+    }
+    let there = take_orders(roster.paired().iter());
+    let labels: Vec<_> = there.iter().map(|one| one.label.as_str()).collect();
+    assert_eq!(labels, ["takes orders"]);
+}

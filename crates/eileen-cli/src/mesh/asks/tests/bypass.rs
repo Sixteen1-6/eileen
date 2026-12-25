@@ -41,7 +41,7 @@ pub(super) fn paired() -> Home {
 }
 
 /// The person types this line and passes the check for what it asks.
-fn allows(home: &mut Home, line: &str) -> Vec<String> {
+pub(super) fn allows(home: &mut Home, line: &str) -> Vec<String> {
     home.types(line);
     home.later(READ);
     home.checked(Ok(CheckAnswer::Allowed))
@@ -54,7 +54,7 @@ fn on() -> Home {
     home
 }
 
-fn needs<const COUNT: usize>(mut request: Request, needs: [WantNeed; COUNT]) -> Request {
+pub(super) fn needs<const COUNT: usize>(mut request: Request, needs: [WantNeed; COUNT]) -> Request {
     request.want.needs = needs.to_vec();
     request
 }
@@ -70,9 +70,10 @@ fn only_the_finger_for_the_question_that_was_read_allows_everything() {
     let asks = "Allow everything on studio, for 1 hour?";
     assert_eq!(home.types("allow everything on studio"), all([asks]));
     assert_eq!(home.later(READ.checked_sub(MOMENT).unwrap()), all([]), "it is being read");
-    let opens = home.later(MOMENT);
-    assert_eq!(opens.len(), 1);
-    assert!(opens[0].starts_with("Finger: let your agents on studio do everything without asking"));
+    let did = home.later(MOMENT);
+    let [line, opens] = did.as_slice() else { panic!("{did:?}") };
+    assert_eq!(line, OPENS);
+    assert!(opens.starts_with("Finger: let your agents on studio do everything without asking"));
     // A typed yes is none here either.
     for line in ["yes", "yes, go on", "allow everything", "allow everything on laptop"] {
         assert_eq!(home.types(line), all([IS_OPEN]), "{line}");
@@ -150,12 +151,12 @@ fn no_request_stands_beside_the_question() {
     let asks = "Allow everything for Claude on studio (agent-2), for 1 hour?";
     assert_eq!(home.types("allow everything for agent-2"), all([asks]));
     assert_eq!(home.types_at_once("yes"), all([IS_OPEN]), "it is no yes to the request");
-    assert_eq!(home.wants(on_laptop(run_of(3, 3))), all(["rings"]), "it waits for its turn");
-    assert_eq!(home.types("no"), all(["takes back", UNCHANGED, "asks 1"]));
+    assert_eq!(home.wants(on_laptop(run_of(3, 3))), all([]), "it waits for its turn");
+    assert_eq!(home.types("no"), all(["takes back", UNCHANGED, "rings", "asks 1"]));
     assert_eq!(home.types("yes"), all([&closing(Yes::Once)]), "that window is still there");
     home.checked(Ok(CheckAnswer::Closed));
     // While the system asks for a request, that comes first.
-    assert_eq!(home.types("yes").len(), 2);
+    assert!(home.yes_opens());
     home.later(MINUTE);
     assert_eq!(home.types("allow everything"), all([IS_OPEN]));
     home.checked(Ok(CheckAnswer::Closed));
@@ -164,10 +165,10 @@ fn no_request_stands_beside_the_question() {
     assert_eq!(home.types("no"), all(["takes back", "no to 1"]));
     assert_eq!(home.types("allow everything for agent-2"), all([asks]));
     assert_eq!(home.later(MINUTE), all([]));
-    assert_eq!(home.checked(Ok(CheckAnswer::Allowed)).len(), 1, "it opens now");
+    assert_eq!(home.checked(Ok(CheckAnswer::Allowed))[0], OPENS, "it opens now");
     // What waited is let through, and what it is not for is asked for.
     let begins = home.checked(Ok(CheckAnswer::Allowed));
-    assert_eq!(begins[3..], all(["record: 2 by 1", "2 runs by 1", "asks 3"]));
+    assert_eq!(begins[3..], all(["record: 2 by 1", "2 runs by 1", "rings", "asks 3"]));
 }
 
 #[test]
@@ -191,7 +192,8 @@ fn it_stands_in_for_a_yes_and_opens_what_eileen_blocks_and_a_wipe_takes_the_fing
         let mut wipes = run(5);
         wipes.want.needs = wants;
         assert_eq!(home.wants(wipes), all(["rings", "asks 5"]));
-        assert!(home.types("yes")[0].starts_with("Finger: let Claude on studio run “run 5”"));
+        let did = home.types("yes");
+        assert!(did[1].starts_with("Finger: let Claude on studio run “run 5”"), "{did:?}");
         assert_eq!(home.checked(Ok(CheckAnswer::Allowed)), answers);
         assert_eq!(home.went(5, Ok(())), all([&format!("{WHO} was told yes.")]));
     }
@@ -327,6 +329,14 @@ fn a_computer_that_shows_it_no_more_ends_it_there_and_says_why() {
                 there any more. It let nothing through.";
     let ends = "record: 1 ended, AgentEnded, 0";
     assert_eq!(home.later(LOOKS), all(["studio hears:", ends, says]));
+    // Two that end at once say so each.
+    let mut home = paired();
+    allows(&mut home, "allow everything");
+    home.did.shows.extend([(1, Shows::No), (2, Shows::TooOld)]);
+    let did = home.later(LOOKS);
+    assert_eq!(did[2..4], all(["record: 1 ended, There, 0", "record: 2 ended, TooOld, 0"]));
+    assert!(did[4].starts_with("Everything is no longer allowed on studio: "), "{did:?}");
+    assert!(did[5].starts_with("It cannot begin on laptop, "), "{did:?}");
 }
 
 #[test]
@@ -588,15 +598,18 @@ fn a_number_picks_one_of_the_agents_that_share_a_name() {
     home.did.there.agents.push(second);
     home.did.there.now = WallTime(180_000_000);
     let lists = "2 agents are called agent-2. Type the number of the one that you mean. 1: Claude on \
-                 studio (agent-2), started 2 minutes ago 2: Claude on studio (agent-2), started 3 \
-                 minutes ago";
-    let asks = "Allow everything for Claude on studio (agent-2), for 30 minutes?";
-    for (number, agent) in [(1, AgentId::from_parts(60_000, 4)), (2, run_of(2, 1).agent)] {
+                 studio (agent-2 #00004), started 2 minutes ago 2: Claude on studio (agent-2 \
+                 #00002), started 3 minutes ago";
+    for (number, piece, agent) in
+        [(1, "00004", AgentId::from_parts(60_000, 4)), (2, "00002", run_of(2, 1).agent)]
+    {
         assert_eq!(home.types("allow everything for agent-2 for 30 minutes"), all([lists]));
         for wrong in ["0", "3"] {
             assert_eq!(home.types(wrong), all(["Type a number from 1 to 2."]));
         }
-        assert_eq!(home.types(&number.to_string()), all([asks]));
+        let asks =
+            format!("Allow everything for Claude on studio (agent-2 #{piece}), for 30 minutes?");
+        assert_eq!(home.types(&number.to_string()), all([&asks]));
         home.later(READ);
         home.checked(Ok(CheckAnswer::Allowed));
         let mut request = run_of(2, 1);
@@ -686,6 +699,32 @@ fn no_more_than_a_computer_can_be_told_of() {
     let did = allows(&mut home, "allow everything on studio for 3 hours");
     assert_eq!(did.iter().filter(|line| line.contains("Replaced")).count(), MAX_BYPASSES);
     assert_eq!(home.types(&one_more).len(), 1, "it is allowed already");
+}
+
+#[test]
+fn a_terminal_that_is_gone_opens_no_window_for_everything() {
+    let nobody = |home: &mut Home| {
+        assert!(!home.asks.mode.is_asked() && home.asks.check.is_none());
+        let rule = format!("rule for 5: {}", Rule::Nobody.for_the_agent());
+        assert_eq!(home.wants(run(5)), all([&rule]), "it does not ring for nobody");
+    };
+    // It goes before the question, before its window, or just before something else is told.
+    let mut home = paired();
+    home.did.torn = true;
+    home.types("allow everything");
+    nobody(&mut home);
+    let mut home = paired();
+    home.types("allow everything");
+    home.did.torn = true;
+    assert_eq!(home.later(READ), all([OPENS]));
+    nobody(&mut home);
+    let mut home = paired();
+    home.types("allow everything");
+    home.did.torn = true;
+    home.did.now += READ;
+    let did = home.wants(needs(run(1), [WantNeed::Other]));
+    assert!(did.iter().all(|line| !line.starts_with("Finger: ")), "{did:?}");
+    nobody(&mut home);
 }
 
 #[test]

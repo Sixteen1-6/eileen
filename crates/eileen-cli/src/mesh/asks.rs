@@ -3,16 +3,19 @@
 //! of the person"). [`Asks`] has no IO and is told the time; `terminal` does what it says.
 //!
 //! - **Only the system's check is a yes.** `yes` opens it for the request that stands, and only
-//!   [`CheckAnswer::Allowed`] of that check allows. A request that stops standing takes its check
-//!   back, and whatever still comes of that one counts for nothing. Everything can be allowed for a
-//!   while (`bypass`), and that begins with such a check too.
+//!   `CheckAnswer::Allowed` of that check allows (`check`). Everything can be allowed for a while
+//!   (`bypass`), and that begins with such a check too.
 //! - **A yes is for one call.** `always` is for the same call again too, until the agent ends. It is
 //!   offered only where the request says that it can be given, the system's window says so as well,
 //!   and what takes the finger takes it each time.
 //! - **Only what was read is answered.** One request stands at a time, in the order in which this
 //!   computer first saw them, since the others' clocks differ. A line typed before it could be read
-//!   counts for nothing, nor does one that was only begun by then: a `yes` meant for the one before
-//!   must not open the next one's check. In a window too narrow for its rows no request stands.
+//!   counts for nothing, nor does one that was only begun by then. In a window too narrow for its
+//!   rows no request stands.
+//! - **No yes is for the next one.** When a request leaves by itself, the person may be about to
+//!   answer it. So the first `yes` or `no` after that answers nothing, whenever it comes, and what
+//!   waits now is shown again. The same goes for the question of the bypass mode. The bell rings for
+//!   each request that is shown.
 //! - **Every request ends.** It is answered, its computer closes it, or its time is over, which
 //!   counts here too, since one of a computer that is away stays open. It has one answer on its way
 //!   at most. If that does not get there the whole of it is shown again, after the others that wait.
@@ -21,9 +24,11 @@
 //! - **What nobody knows is not told as known.** An answer whose computer said nothing may have got
 //!   there. Then the person hears that, also at the end of the request, and no yes of that kind
 //!   counts as a no.
-//! - **What nobody here can allow is a no at once** ([`Rule`]), with the reason for the agent.
+//! - **What nobody here can allow is a no at once** ([`Rule`]), with the reason for the agent. So
+//!   is whatever comes while the system cannot ask the person, as before a locked screen.
 //! - **No agent wears the person down.** After three noes in a row its questions stop until the
-//!   person types `ask again`.
+//!   person types `ask again` (`noes`). And no computer fills the window or takes the place of
+//!   another one, however much it wants while nobody types (`share`).
 //!
 //! `tests::drawn` holds this against whatever happens, in any order. `words` shows that nothing an
 //! agent wrote passes for a line of Eileen's
@@ -50,9 +55,12 @@
 mod allow;
 mod answer;
 mod bypass;
+mod check;
 mod marks;
 mod noes;
+mod out;
 mod record;
+mod share;
 mod soon;
 pub(super) mod terminal;
 mod visible;
@@ -62,31 +70,27 @@ mod words;
 mod tests;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::io;
 use std::mem;
 use std::time::Duration;
 
 use eileen_contracts::ids::{AgentId, BypassId};
-use eileen_contracts::mesh::{Bypass, WantNeed};
 use eileen_mesh::agents::{MAX_LABEL_BYTES, NO_MODE, NOT_SHOWN};
 use eileen_mesh::backend::MeshError;
 use eileen_mesh::node::MachineId;
-use eileen_mesh::serve::{Request, Shows};
-use eileen_platform::{CheckAnswer, CheckBy, CheckWords};
+use eileen_mesh::serve::Request;
+use eileen_platform::PlatformError;
 
-use self::allow::There;
 use self::answer::{Answer, Rule, Said, Verdict, Yes, is_over, may_have_got_there, takes};
 use self::bypass::Mode;
+use self::check::Check;
 use self::marks::Cover;
 use self::noes::Noes;
-use self::record::{End, Row};
+use self::out::Out;
+use self::record::End;
+use self::share::Share;
 use self::soon::{Decision, Takes, decide};
 pub(super) use self::visible::{is_seen, name};
-use self::words::{
-    LEAST_COLUMNS, MOST_COLUMNS, Reply, answers, behind, came_to_nothing, own, request, sentence,
-    unasked, who, why,
-};
-use crate::wiring::person::Unasked;
+use self::words::{LEAST_COLUMNS, MOST_COLUMNS, Reply, Window, answers, behind, own, request, why};
 
 /// How long a request has to be there before a typed line is an answer to it.
 const READ: Duration = Duration::from_secs(1);
@@ -109,54 +113,36 @@ struct Key {
 
 type AgentKey = (MachineId, AgentId);
 
+/// What the person could answer until it left by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Gone {
+    Request,
+    /// The question of the bypass mode.
+    Mode,
+}
+
+impl Gone {
+    /// What the person reads whose answer may have been meant for it.
+    const fn line(self) -> &'static str {
+        match self {
+            Self::Request => FOR_GONE,
+            Self::Mode => FOR_MODE,
+        }
+    }
+}
+
 impl Key {
     fn of(request: &Request) -> Self {
         Self { agent: (request.machine.clone(), request.agent), number: request.number }
     }
 }
 
-/// Does what [`Asks`] says.
-trait Out {
-    /// The time now. It is later than the one that an event came with where the terminal stood still
-    /// since.
-    fn now(&mut self) -> Duration;
-    /// How many columns the terminal has, if it says so.
-    fn columns(&self) -> Option<usize>;
-    /// Shows some lines, and says whether anybody can read them.
-    fn show(&mut self, lines: &str) -> bool;
-    /// Shows what the person is to answer, and says since when they can read it, or `None` when
-    /// nobody can. A line that was only begun by then is thrown away.
-    fn pose(&mut self, lines: &str) -> Option<Duration>;
-    /// Rings the terminal's bell.
-    fn ring(&mut self);
-    /// Opens the system's check. None is open, and [`Asks::checked`] hears how it ended.
-    fn check(&mut self, words: CheckWords, by: CheckBy);
-    /// Takes that check back. It ends as any other does, once its window has gone.
-    fn take_back(&mut self);
-    /// Sends an answer. [`Asks::settled`] hears how that went.
-    fn send(&mut self, request: &Request, answer: Answer);
-
-    /// Whoever everything can be allowed for.
-    fn there(&self) -> There;
-    /// A new id for one time that it is.
-    fn id(&mut self) -> BypassId;
-    /// Whether that can be put on record.
-    fn can_record(&mut self) -> io::Result<()>;
-    /// Puts this on record, and waits until it is there.
-    fn records(&mut self, row: &Row<'_>) -> io::Result<()>;
-    /// The file in which that stands now.
-    fn record_file(&self) -> String;
-    /// Tells this computer for whom everything is allowed there from now on, all of it.
-    fn allows(&mut self, machine: &MachineId, all: Vec<Bypass>);
-    /// Whether that computer shows it to whoever sits there.
-    fn shown(&self, machine: &MachineId, id: BypassId) -> Shows;
-}
-
 /// How far a request is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Stage {
-    /// Nobody is asked, since it just came or the bypass mode covers it. Then it waits until its
-    /// computer shows that, or for its turn to go through.
+    /// Nobody is asked yet. It just came, and the system has not said whether it can ask the person.
+    /// Or the bypass mode covers it, and it waits until its computer shows that, or for its turn to
+    /// go through.
     New,
     /// The person is to be asked, and its turn has not come.
     Waits,
@@ -177,6 +163,8 @@ enum Stage {
 struct Ask {
     key: Key,
     request: Request,
+    /// What the person calls its agent.
+    who: String,
     /// What it takes to run; `None` where this Eileen does not know that.
     takes: Option<Takes>,
     /// The rule against it that the person was told of last.
@@ -193,8 +181,9 @@ struct Ask {
 }
 
 impl Ask {
-    fn who(&self) -> String {
-        who(&self.request)
+    /// Whether nothing answers it yet.
+    const fn is_open(&self) -> bool {
+        matches!(self.stage, Stage::New | Stage::Waits | Stage::Stands { .. })
     }
 
     const fn stands(&self) -> bool {
@@ -207,23 +196,6 @@ impl Ask {
     }
 }
 
-/// The system's check that is open.
-#[derive(Debug)]
-struct Check {
-    of: CheckOf,
-    /// Whether it was taken back, and only its window has to go.
-    back: bool,
-}
-
-/// What its window says that a yes is for.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum CheckOf {
-    /// So much of one request.
-    Request(Key, Yes),
-    /// The bypass mode.
-    Mode,
-}
-
 /// What agents elsewhere want, and how far each of it is.
 #[derive(Debug, Default)]
 struct Asks {
@@ -233,7 +205,13 @@ struct Asks {
     over: BTreeSet<Key>,
     check: Option<Check>,
     noes: BTreeMap<AgentKey, Noes>,
+    shares: BTreeMap<MachineId, Share>,
     mode: Mode,
+    /// What left by itself last while the person could answer it, until they type an answer. That one
+    /// may have been meant for it.
+    gone: Option<Gone>,
+    /// Whether the system was asked if it can ask the person, and has not said so yet.
+    looks: bool,
     /// Whether the person was told that the window is too narrow for the next request.
     narrow: bool,
     /// Whether nobody can be asked any more.
@@ -259,18 +237,50 @@ impl Asks {
             if known.contains(&key) || self.over.contains(&key) {
                 continue;
             }
+            let (who, takes) = (self.meets(&request, now), takes(&request.want));
             let until = now + Duration::from_secs(request.want.waits_s.into());
-            let takes = takes(&request.want);
             let (told, stage, closed, unsure, on_record) = (None, Stage::New, false, None, None);
-            let ask = Ask { key, request, takes, told, until, stage, closed, unsure, on_record };
-            self.open.push_back(ask);
+            self.open.push_back(Ask {
+                key,
+                request,
+                who,
+                takes,
+                told,
+                until,
+                stage,
+                closed,
+                unsure,
+                on_record,
+            });
         }
         self.goes_on(now, out);
     }
 
-    /// The person typed `line`, which they had done `at` that time. One that ends the bypass mode
+    /// The system says whether it can ask the person now. What just came waits to hear that, since
+    /// an agent that nobody can be asked for is to go on without.
+    fn can_ask(&mut self, says: &Result<(), PlatformError>, now: Duration, out: &mut impl Out) {
+        self.looks = false;
+        for at in 0..self.open.len() {
+            let ask = self.open.get(at).filter(|ask| ask.stage == Stage::New);
+            let Some(verdict) = ask.map(|ask| self.verdict(ask, now, out)) else { continue };
+            match (verdict, says) {
+                (Verdict::No(rule), _) => self.refuses(at, rule, now, out),
+                (Verdict::Ask, Err(PlatformError::Refused { reason, .. })) => {
+                    self.refuses(at, Rule::NoCheck(reason), now, out);
+                }
+                // Any other error may be over by the time that the person says yes.
+                (Verdict::Ask, Ok(()) | Err(_)) => self.puts(at, Stage::Waits),
+                // The mode covers it by now.
+                (Verdict::Later | Verdict::Run(_), _) => {}
+            }
+        }
+        self.goes_on(now, out);
+    }
+
+    /// The person typed `line`, which they had begun `at` that time. One that ends the bypass mode
     /// goes to [`Self::off`].
     fn typed(&mut self, line: &str, at: Duration, now: Duration, out: &mut impl Out) {
+        self.shares.clear();
         self.minds(now, out);
         if self.is_of_mode(line, now, out) {
             self.goes_on(now, out);
@@ -282,9 +292,16 @@ impl Asks {
             }
             Stage::New | Stage::Waits | Stage::Sent(..) | Stage::Held(_) => None,
         });
-        let says = match (Reply::of(line), stands) {
+        let reply = Reply::of(line);
+        let answers_it = matches!(reply, Reply::Yes(_) | Reply::YesAndMore | Reply::No(_));
+        let gone = self.gone.take_if(|_| answers_it);
+        let says = match (reply, stands) {
             (_, Some((_, since, _))) if at < since + READ => Some(EARLY.to_owned()),
             (Reply::AskAgain(name), _) => Some(self.lets_ask_again(name)),
+            (_, Some((key, ..))) if let Some(gone) = gone => {
+                self.shows_again(&key);
+                Some(gone.line().to_owned())
+            }
             (Reply::Yes(yes), Some((key, _, most))) if yes <= most => {
                 self.opens_check(key, yes, out)
             }
@@ -324,67 +341,14 @@ impl Asks {
     /// What the person reads who types while no request stands.
     fn answers_nothing(&mut self) -> Option<String> {
         if let Some(sent) = self.open.iter().find(|ask| ask.is_answered()) {
-            return Some(format!("Your answer is on its way to {}.", sent.who()));
+            return Some(format!("Your answer is on its way to {}.", sent.who));
         }
-        // One that waits for a wider window is shown now, or they are told of that window again.
-        let waits = self.open.iter().any(|ask| ask.stage == Stage::Waits);
-        let is_narrow = mem::take(&mut self.narrow) && waits;
-        (!is_narrow).then(|| NOTHING_WAITS.to_owned())
-    }
-
-    /// The system's check has `ended`, and its window has gone.
-    fn checked(&mut self, ended: Result<CheckAnswer, Unasked>, now: Duration, out: &mut impl Out) {
-        // What the check is for may be over since.
-        self.minds(now, out);
-        match self.check.take() {
-            Some(Check { of: CheckOf::Mode, back: false }) => self.mode_is_checked(ended, now, out),
-            Some(Check { of: CheckOf::Request(key, yes), back: false }) => {
-                self.request_is_checked(&key, yes, ended, now, out);
-            }
-            Some(Check { back: true, .. }) | None => {}
-        }
-        self.goes_on(now, out);
-    }
-
-    /// The check of the request that stands has `ended`.
-    fn request_is_checked(
-        &mut self,
-        key: &Key,
-        yes: Yes,
-        ended: Result<CheckAnswer, Unasked>,
-        now: Duration,
-        out: &mut impl Out,
-    ) {
-        match ended {
-            Ok(CheckAnswer::Allowed) => {
-                self.noes.remove(&key.agent);
-                if self.has_what_else_it_needs(key, now, out) {
-                    self.sends(key, Answer::Yes(yes), now, out);
-                }
-            }
-            Ok(CheckAnswer::Denied) => self.sends(key, Answer::No(None), now, out),
-            ended => {
-                let ask = self.open.iter().find(|ask| ask.key == *key);
-                if let (Some(why), Some(ask)) = (came_to_nothing(ended), ask) {
-                    let line = still_waits(&why, ask, yes);
-                    self.say(&line, out);
-                }
-            }
-        }
-    }
-
-    /// Whether the person's yes is all that the request of `key` needs yet. One that the bypass mode
-    /// has to let through as well is put on record here.
-    fn has_what_else_it_needs(&mut self, key: &Key, now: Duration, out: &mut impl Out) -> bool {
-        let Some(at) = self.open.iter().position(|ask| ask.key == *key) else { return false };
-        let Some(ask) = self.open.get(at) else { return false };
-        if !ask.request.want.needs.contains(&WantNeed::Bypass) {
-            return true;
-        }
-        match self.mode.covers(ask, now, out) {
-            Cover::Yes(id) => self.is_on_record(at, id, now, out),
-            Cover::NotYet | Cover::No => false,
-        }
+        // What waited for a wider window or for somebody to type is shown now, or they are told of
+        // that window again.
+        self.narrow = false;
+        let waits =
+            |ask: &Ask| ask.stage == Stage::Waits || (self.looks && ask.stage == Stage::New);
+        (!self.open.iter().any(waits)).then(|| NOTHING_WAITS.to_owned())
     }
 
     /// The answer to the request of `key` got there, or did not.
@@ -405,10 +369,10 @@ impl Asks {
             Ok(()) => {
                 self.over.insert(ask.key.clone());
                 if let Some(said) = said {
-                    self.say(&format!("{} was told {said}.", ask.who()), out);
+                    self.say(&format!("{} was told {said}.", ask.who), out);
                 }
                 if said == Some(Said::No) {
-                    self.counts_no(&ask.request, now, out);
+                    self.counts_no(&ask, now, out);
                 }
             }
             Err(MeshError::Refused(why)) if why.code == NOT_SHOWN && !answer.is_no() => {
@@ -417,7 +381,7 @@ impl Asks {
                     let line = format!(
                         "Your yes does not count: {} runs on a newer Eileen, and this one cannot \
                          show you all of what it wants. So it is told no. Update Eileen here.",
-                        ask.who()
+                        ask.who
                     );
                     self.say(&line, out);
                     ask.told = Some(Rule::Unknown);
@@ -441,7 +405,7 @@ impl Asks {
                     ask.unsure = ask.unsure.max(said);
                 }
                 if is_late || is_over(&error) {
-                    let who = ask.who();
+                    let who = &ask.who;
                     let late =
                         |said| format!("Your {said} came too late: {who} no longer waits for it.");
                     self.over.insert(ask.key.clone());
@@ -460,7 +424,7 @@ impl Asks {
 
     /// Puts `ask` behind the others that wait, since what the person `said` did not get there.
     fn asks_again(&mut self, ask: Ask, said: Said, error: &MeshError, out: &mut impl Out) {
-        let who = ask.who();
+        let who = &ask.who;
         let failed = if may_have_got_there(error) {
             format!("Your {said} may not have got through to {who}.")
         } else {
@@ -515,12 +479,10 @@ impl Asks {
         self.ends_all(End::Stopped, now, out);
     }
 
-    /// Takes the open check back.
-    fn take_back(&mut self, out: &mut impl Out) {
-        if let Some(check) = self.check.as_mut().filter(|check| !check.back) {
-            check.back = true;
-            out.take_back();
-        }
+    /// Nobody can answer anything here any more.
+    fn stops_asking(&mut self, out: &mut impl Out) {
+        self.take_back(out);
+        self.mode.leaves();
     }
 
     /// Shows the next request once none stands, and says how many wait behind one that does.
@@ -529,15 +491,17 @@ impl Asks {
         self.minds(now, out);
         let waiting = self.open.iter().filter(|ask| ask.stage == Stage::Waits).count();
         let stands = self.open.iter_mut().find_map(|ask| match &mut ask.stage {
-            Stage::Stands { behind, .. } => Some((behind, &ask.request)),
+            Stage::Stands { behind, .. } => Some((behind, &ask.who)),
             Stage::New | Stage::Waits | Stage::Sent(..) | Stage::Held(_) => None,
         });
         if self.mode.is_asked() {
             self.checks_mode(now, out);
-        } else if let Some((told, request)) = stands {
-            if waiting > *told {
+        } else if let Some((told, who)) = stands {
+            // Not at each one more, or these lines would push the request off the screen.
+            if waiting >= told.saturating_mul(2).max(1) {
                 *told = waiting;
-                let line = behind(&who(request), waiting);
+                let line = behind(who, waiting);
+                out.ring();
                 self.say(&line, out);
             }
         } else if !self.open.iter().any(|ask| matches!(ask.stage, Stage::Sent(_, Some(_)))) {
@@ -547,26 +511,58 @@ impl Asks {
         self.minds(now, out);
     }
 
-    /// Ends what is over of the bypass mode, and then answers whatever nobody is to be asked about.
+    /// Shows the first of the requests that are `waiting`, where the window has room for its rows.
+    fn shows_next(&mut self, waiting: usize, now: Duration, out: &mut impl Out) {
+        let is_next = |ask: &Ask| ask.stage == Stage::Waits && !self.rests(&ask.request.machine);
+        let Some(at) = self.open.iter().position(is_next) else { return };
+        if out.columns().is_some_and(|columns| columns < LEAST_COLUMNS) {
+            // Once, since whatever happens comes by here.
+            if !mem::replace(&mut self.narrow, true) {
+                out.ring();
+                self.say(TOO_NARROW, out);
+            }
+            return;
+        }
+        self.narrow = false;
+        let Some(ask) = self.open.get_mut(at) else { return };
+        let (left, behind) = (ask.until.saturating_sub(now), waiting.saturating_sub(1));
+        let window = Window { width: width(out), height: out.rows() };
+        out.ring();
+        if let Some(since) = out.pose(&request(&ask.who, &ask.request, left, behind, window)) {
+            ask.stage = Stage::Stands { since, behind };
+        } else {
+            self.nobody = true;
+        }
+    }
+
+    /// Ends what is over of the bypass mode. Then answers whatever nobody is to be asked about, and
+    /// has the system looked at for the rest of what just came.
     fn minds(&mut self, now: Duration, out: &mut impl Out) {
         self.watches(now, out);
         if self.nobody {
             self.stops_asking(out);
         }
-        let (mut at, mut rings) = (0, false);
+        let mut at = 0;
         while let Some(ask) = self.open.get(at) {
-            let verdict = match ask.stage {
-                Stage::New | Stage::Waits | Stage::Stands { .. } => self.verdict(ask, now, out),
-                Stage::Sent(..) | Stage::Held(_) => {
-                    at += 1;
-                    continue;
-                }
-            };
-            if ask.stands() && verdict != Verdict::Ask {
+            if !ask.is_open() {
+                at += 1;
+                continue;
+            }
+            let (verdict, is_new) = (self.verdict(ask, now, out), ask.stage == Stage::New);
+            let stands = ask.stands();
+            if verdict != Verdict::Ask && (stands || self.mode.hides(&ask.key)) {
+                // It leaves by itself too.
+                self.gone = Some(Gone::Request);
+            }
+            if verdict != Verdict::Ask && stands {
                 self.take_back(out);
             }
             match verdict {
-                Verdict::Ask => rings |= self.is_to_be_asked(at),
+                Verdict::Ask => {
+                    if is_new && !mem::replace(&mut self.looks, true) {
+                        out.can_ask();
+                    }
+                }
                 Verdict::Later => self.puts(at, Stage::New),
                 Verdict::Run(id) if self.is_on_record(at, id, now, out) => {
                     self.answers(at, Answer::Mode(id), None, out);
@@ -580,32 +576,9 @@ impl Asks {
             }
             at += 1;
         }
-        if rings {
-            out.ring();
-        }
     }
 
-    /// Shows the first of the requests that are `waiting`, where the window has room for its rows.
-    fn shows_next(&mut self, waiting: usize, now: Duration, out: &mut impl Out) {
-        let next = self.open.iter_mut().find(|ask| ask.stage == Stage::Waits);
-        let Some(ask) = next else { return };
-        if out.columns().is_some_and(|columns| columns < LEAST_COLUMNS) {
-            // Once, since whatever happens comes by here.
-            if !mem::replace(&mut self.narrow, true) {
-                self.say(TOO_NARROW, out);
-            }
-            return;
-        }
-        self.narrow = false;
-        let (left, behind) = (ask.until.saturating_sub(now), waiting.saturating_sub(1));
-        if let Some(since) = out.pose(&request(&ask.request, left, behind, width(out))) {
-            ask.stage = Stage::Stands { since, behind };
-        } else {
-            self.nobody = true;
-        }
-    }
-
-    /// What becomes of the request of `ask`, which has no answer yet.
+    /// What becomes of `ask`, which nothing answers yet.
     fn verdict(&self, ask: &Ask, now: Duration, out: &impl Out) -> Verdict {
         let Some(takes) = ask.takes else { return Verdict::No(Rule::Unknown) };
         let (without, with) = (decide(takes, false), decide(takes, true));
@@ -616,29 +589,18 @@ impl Asks {
             Cover::NotYet if with != without => return Verdict::Later,
             Cover::NotYet | Cover::No => without,
         };
-        let is_stopped = self.noes.get(&ask.key.agent).is_some_and(Noes::stop);
-        match decided {
-            Decision::Refuse => Verdict::No(Rule::Blocked),
-            Decision::Ask(_) if self.nobody => Verdict::No(Rule::Nobody),
-            Decision::Ask(_) if is_stopped => Verdict::No(Rule::Stopped),
-            // What would run by itself is not asked for, so whoever does wants to be told.
-            Decision::Ask(_) | Decision::Run => Verdict::Ask,
+        let is_stopped = || self.noes.get(&ask.key.agent).is_some_and(Noes::stop);
+        if decided == Decision::Refuse {
+            Verdict::No(Rule::Blocked)
+        } else if self.nobody {
+            Verdict::No(Rule::Nobody)
+        } else if !ask.stands() && is_stopped() {
+            Verdict::No(Rule::Stopped)
+        } else if ask.stage == Stage::New && self.is_crowded(&ask.request.machine) {
+            Verdict::No(Rule::Crowd)
+        } else {
+            Verdict::Ask
         }
-    }
-
-    /// Nobody can answer anything here any more.
-    fn stops_asking(&mut self, out: &mut impl Out) {
-        self.take_back(out);
-        self.mode.leaves();
-    }
-
-    /// The person is to be asked about the request at this place. Whether that is news to them.
-    fn is_to_be_asked(&mut self, at: usize) -> bool {
-        let is_new = self.open.get(at).is_some_and(|ask| ask.stage == Stage::New);
-        if is_new {
-            self.puts(at, Stage::Waits);
-        }
-        is_new
     }
 
     fn puts(&mut self, at: usize, stage: Stage) {
@@ -649,14 +611,12 @@ impl Asks {
 
     /// Says no to the request at this place by `rule`, and tells the person where that is news.
     fn refuses(&mut self, at: usize, rule: Rule, now: Duration, out: &mut impl Out) {
-        let Some(ask) = self.open.get_mut(at) else { return };
-        // That an agent is stopped, or that nobody is there, was told of once and for all.
-        let is_of_this_one = matches!(rule, Rule::Unknown | Rule::Blocked);
-        if is_of_this_one && ask.told.replace(rule) != Some(rule) {
-            let request = ask.request.clone();
-            self.tells_of(rule, &request, now, out);
+        let Some(mut ask) = self.open.remove(at) else { return };
+        if ask.told.replace(rule) != Some(rule) {
+            self.tells_of(rule, &ask, now, out);
         }
-        self.answers(at, Answer::Rule(rule.for_the_agent()), None, out);
+        self.open.insert(at, ask);
+        self.answers(at, Answer::Rule(rule), None, out);
     }
 
     /// Sends the person's answer to the request that stands.
@@ -676,22 +636,6 @@ impl Asks {
         }
     }
 
-    /// Opens the system's check for the request that stands, and gives the line about it.
-    fn opens_check(&mut self, key: Key, yes: Yes, out: &mut impl Out) -> Option<String> {
-        if let Some(check) = &self.check {
-            return Some(if check.back { closing(yes) } else { IS_OPEN.to_owned() });
-        }
-        let ask = self.open.iter().find(|ask| ask.key == key)?;
-        let words = match sentence(&ask.request, yes) {
-            Ok(words) => words,
-            Err(error) => return Some(still_waits(&unasked(&Unasked::System(error)), ask, yes)),
-        };
-        let finger = ask.request.want.needs.contains(&WantNeed::Finger);
-        out.check(words, if finger { CheckBy::Finger } else { CheckBy::Person });
-        self.check = Some(Check { of: CheckOf::Request(key, yes), back: false });
-        Some(OPENS.to_owned())
-    }
-
     /// The computer of `ask` closed it, or its agent ended.
     fn closes(&mut self, ask: Ask, now: Duration, out: &mut impl Out) {
         if ask.until <= now + NEAR {
@@ -703,22 +647,31 @@ impl Asks {
         }
         let line = ask.stands().then(|| no_longer(&ask));
         self.ends(&ask, line, false, now, out);
+        self.leaves(&ask, out);
     }
 
     /// The time of `ask` is over.
     fn runs_out(&mut self, ask: Ask, now: Duration, out: &mut impl Out) {
-        let who = ask.who();
+        let who = &ask.who;
+        // One that the mode was to let through is none of the person's. For the others that are new
+        // the system is asked.
+        let is_theirs =
+            ask.stage != Stage::New || (self.looks && self.verdict(&ask, now, out) == Verdict::Ask);
         let line = match ask.stage {
             Stage::Stands { .. } => {
                 self.take_back(out);
                 Some(format!("You did not answer {who} in time, which is a no."))
             }
-            Stage::Waits => Some(format!("A request of {who} ran out before its turn came.")),
-            // Nobody was asked.
-            Stage::New | Stage::Sent(..) | Stage::Held(_) => None,
+            Stage::New | Stage::Waits if ask.unsure.is_none() && is_theirs => {
+                let line = format!("A request of {who} ran out before its turn came.");
+                self.remarks(&ask.request, &line, out);
+                None
+            }
+            Stage::New | Stage::Waits | Stage::Sent(..) | Stage::Held(_) => None,
         };
-        let is_no = line.is_some();
-        self.ends(&ask, line, is_no, now, out);
+        // Of one that Eileen answered by itself the person knows nothing.
+        self.ends(&ask, line, ask.is_open() && is_theirs, now, out);
+        self.leaves(&ask, out);
         self.over.insert(ask.key);
     }
 
@@ -737,7 +690,7 @@ impl Asks {
             self.say(&line, out);
         }
         if ask.unsure.map_or(is_no, |said| said == Said::No) {
-            self.counts_no(&ask.request, now, out);
+            self.counts_no(ask, now, out);
         }
     }
 
@@ -749,12 +702,13 @@ impl Asks {
 
 const EARLY: &str = "That was typed before the request above could be read, so it does not count. \
                      Type it again.";
+const FOR_GONE: &str = "That may have been for the request that is gone. Here is the one that waits \
+                        now.";
+const FOR_MODE: &str = "That may have been for the question about allowing everything, which is gone. \
+                        Here is the request that waits now.";
 const NO_WORDS: &str = "The agent hears no words beside a yes, so that does not count. Type `yes` \
                         alone, or `no` and your words.";
 const CUT: &str = "Your words are longer than an agent takes, so it hears the first of them.";
-const OPENS: &str = "This computer now asks whether it is you. Until you answer it, you can still \
-                     type `no` here.";
-const IS_OPEN: &str = "This computer asks you already. Answer it, or type `no` here.";
 const NO_MORE: &str = "Your yes does not count, since not everything is allowed there any more.";
 const NOTHING_WAITS: &str = "Nothing waits for your answer.";
 const LEFT: &str = "Nobody can type here any more, so each agent that needs your yes is told no. \
@@ -769,16 +723,5 @@ fn width(out: &impl Out) -> usize {
 
 /// The agent of `ask` goes on without it, or has ended.
 fn no_longer(ask: &Ask) -> String {
-    format!("{} no longer waits for your answer.", ask.who())
-}
-
-/// The system's check of this yes came to nothing, for this reason.
-fn still_waits(why: &str, ask: &Ask, yes: Yes) -> String {
-    format!("{why} {} still waits: type `{}` to try again, or `no`.", ask.who(), yes.word())
-}
-
-/// The window of a check that was taken back has not gone yet, so this yes opens none.
-fn closing(yes: Yes) -> String {
-    let word = yes.word();
-    format!("The last question of this computer is still closing. Type `{word}` again in a moment.")
+    format!("{} no longer waits for your answer.", ask.who)
 }

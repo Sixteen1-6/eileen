@@ -21,6 +21,7 @@ use eileen_platform::{
     CheckAnswer, CheckBy, CheckQuestion, CheckWords, LONGEST_CHECK, PersonCheck, PlatformError,
 };
 use eileen_rt::task::spawn_blocking;
+use tokio::sync::Mutex;
 use tokio::time::timeout;
 
 /// Whoever asks the person holds it.
@@ -33,6 +34,8 @@ const SAYS: Duration = Duration::from_secs(5);
 pub struct Person {
     check: Arc<dyn PersonCheck>,
     lock: PathBuf,
+    /// Held while the system has not said yet whether it can ask.
+    looks: Arc<Mutex<()>>,
 }
 
 /// Why the person was not asked, or gave no answer.
@@ -74,7 +77,7 @@ impl Person {
     /// The one whom `check` asks while the file `lock` is held.
     #[must_use]
     pub fn new(check: Arc<dyn PersonCheck>, lock: PathBuf) -> Self {
-        Self { check, lock }
+        Self { check, lock, looks: Arc::default() }
     }
 
     /// Whether the system could ask the person now, as [`PersonCheck::can_ask`] says.
@@ -83,10 +86,17 @@ impl Person {
     ///
     /// Why it could not. Only [`PlatformError::Unavailable`] means that it has no such check.
     pub async fn can_ask(&self) -> Result<(), PlatformError> {
-        let check = Arc::clone(&self.check);
-        let says = timeout(SAYS, spawn_blocking("person.can_ask", move || check.can_ask())).await;
-        // A fault of this program is in its log.
         let nothing = || Err(PlatformError::DeadlineExceeded { call: "the check of the person" });
+        // A system that never says so must not take one of this program's few threads each time.
+        let Ok(looks) = Arc::clone(&self.looks).try_lock_owned() else { return nothing() };
+        let check = Arc::clone(&self.check);
+        let says = move || {
+            let says = check.can_ask();
+            drop(looks);
+            says
+        };
+        let says = timeout(SAYS, spawn_blocking("person.can_ask", says)).await;
+        // A fault of this program is in its log.
         says.ok().and_then(Result::ok).unwrap_or_else(nothing)
     }
 
@@ -161,10 +171,13 @@ pub(crate) mod tests {
     use std::fs::{remove_dir_all, write};
     use std::process::id;
     use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::mpsc::sync_channel;
+    use std::sync::mpsc::{Receiver, sync_channel};
 
     use eileen_platform::{FakePerson, FakePersonCheck};
+    use eileen_rt::task::spawn;
     use eileen_stdx::thread::spawn_named;
+    use tokio::task::yield_now;
+    use tokio::time::{Instant, advance};
 
     use super::*;
 
@@ -204,6 +217,14 @@ pub(crate) mod tests {
         }
     }
 
+    /// Every program of Eileen's has to find the same file, whatever its data folder is.
+    #[test]
+    fn the_lock_is_that_of_the_whole_computer() {
+        let asked = Asked::new();
+        let person = Person::of_this_computer(Arc::<FakePersonCheck>::clone(&asked.check)).unwrap();
+        assert_eq!(person.lock, machine_root().unwrap().join("person-check.lock"));
+    }
+
     #[test]
     fn one_program_at_a_time_asks_the_person() {
         let asked = Asked::new();
@@ -214,6 +235,9 @@ pub(crate) mod tests {
         drop(other.unlock());
         assert_eq!(asked.question().ask(), Ok(CheckAnswer::Allowed), "its turn has come");
         drop(hold(&asked.lock()).unwrap());
+        // The desktop server sends no input for as long as the window may be open.
+        let [(_, _, stays)] = asked.check.asked().try_into().unwrap();
+        assert_eq!(stays, LONGEST_CHECK);
     }
 
     #[test]
@@ -258,6 +282,45 @@ pub(crate) mod tests {
             asked.check.set_cannot_ask(why.clone());
             assert_eq!(asked.person().can_ask().await.err(), why);
         }
+    }
+
+    /// A system that says whether it can ask once the test lets it.
+    struct Hangs(std::sync::Mutex<Receiver<()>>);
+
+    impl PersonCheck for Hangs {
+        fn can_ask(&self) -> Result<(), PlatformError> {
+            self.0.lock().unwrap().recv().unwrap();
+            Ok(())
+        }
+
+        fn question(&self, words: CheckWords, by: CheckBy) -> Arc<dyn CheckQuestion> {
+            FakePersonCheck::default().question(words, by)
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_system_that_does_not_say_so_is_not_waited_for_and_takes_one_thread() {
+        let (lets, waits) = sync_channel(0);
+        let person = Person::new(Arc::new(Hangs(waits.into())), PathBuf::new());
+        let (looks, begins) = (person.clone(), Instant::now());
+        let looks = spawn("test.looks", async move { looks.can_ask().await });
+        // The clock stands still while a thread waits, so it goes on by hand.
+        while !looks.is_finished() {
+            assert!(begins.elapsed() <= SAYS, "it waits for longer");
+            advance(Duration::from_millis(100)).await;
+            yield_now().await;
+        }
+        let nothing = PlatformError::DeadlineExceeded { call: "the check of the person" };
+        assert_eq!(looks.await.unwrap(), Err(nothing.clone()));
+        assert!(begins.elapsed() >= SAYS, "it has time to say so");
+        for _ in 0..100 {
+            assert_eq!(person.can_ask().await, Err(nothing.clone()), "the first look goes on");
+        }
+        lets.send(()).unwrap();
+        drop(person.looks.lock().await);
+        let (says, sent) = (person.can_ask(), spawn_blocking("test.lets", move || lets.send(())));
+        assert_eq!(says.await, Ok(()), "and once that has ended another one begins");
+        sent.await.unwrap().unwrap();
     }
 
     #[cfg(unix)]

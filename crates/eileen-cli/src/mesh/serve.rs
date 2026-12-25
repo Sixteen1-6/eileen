@@ -17,10 +17,11 @@
 //!   that is missing it does not offer to ask, so the other computers say no by themselves, and it
 //!   does not read the terminal either: in the background it would be stopped for that. There they
 //!   can also allow everything for a while (section 2.20).
-//! - **What that let through stays on record** for 30 days in Mesh's folder ([`Record`]). Each start
+//! - **What that let through stays on record** for 30 days in Mesh's folder (`Record`). Each start
 //!   and each day removes what is older, also where nobody can be asked.
 //! - **A terminal that stands still holds up nothing.** It has a thread of its own
-//!   (`asks::terminal`), and the end does not wait for that one for long.
+//!   (`asks::terminal`), and the end does not wait for that one for long. A fault of that thread
+//!   ends the rest, since nobody would read or answer anything any more.
 
 mod news;
 
@@ -50,6 +51,7 @@ use eileen_stdx::clock::Clock;
 use eileen_stdx::ids::OsIds;
 use eileen_supervisor::ipc::refuses_what_other_runs_started;
 use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 
 use self::news::News;
@@ -204,7 +206,7 @@ impl Served {
         let mut news = News::new(&node, greeting(&paired(&node), &reached_at(at), opens, &told));
         let says = async move || news.next().await;
         let sides = asks.into_iter().collect();
-        let terminal = terminal::starts(talk, sides, node.events(), says, over);
+        let mut terminal = terminal::starts(talk, sides, node.events(), says, over);
 
         let (failed, parts) = (Shutdown::new(), Shutdown::new());
         let stop = async {
@@ -222,6 +224,7 @@ impl Served {
         let hub = hub.run(&data_dir, session, parts.clone());
         let (hub, service) = (pin!(hub), pin!(service.run(listener, stop)));
         let ends = in_order(hub, service, &failed, &parts);
+        let ends = with_terminal(ends, &mut terminal, &failed);
         let ended = tokio::select! {
             biased;
             ended = ends => ended,
@@ -230,7 +233,9 @@ impl Served {
         };
         drop(goes_on);
         // It may stand still for as long as somebody holds it.
-        drop(timeout(TERMINAL_ENDS, terminal).await);
+        if !terminal.is_finished() {
+            drop(timeout(TERMINAL_ENDS, terminal).await);
+        }
         ended.map_err(|error| CliError::Stopped(error.to_string()).into())
     }
 }
@@ -277,6 +282,29 @@ async fn forgets(record: Record, clock: Arc<dyn Clock>) -> Infallible {
     pending().await
 }
 
+/// Waits for the `ends` of the others, which a fault of the `terminal` brings about.
+async fn with_terminal(
+    ends: impl Future<Output = Result<(), HubError>>,
+    terminal: &mut JoinHandle<()>,
+    failed: &Shutdown,
+) -> Result<(), HubError> {
+    let mut ends = pin!(ends);
+    tokio::select! {
+        biased;
+        ended = &mut ends => ended,
+        broke = terminal => {
+            if broke.is_ok() {
+                // It was told to end as they were.
+                return ends.await;
+            }
+            failed.trigger();
+            // They end in order now, and whatever they say then came after this.
+            let (Ok(()) | Err(_)) = ends.await;
+            Err(HubError::Ended("terminal"))
+        }
+    }
+}
+
 /// What asks the person here for the agents elsewhere, if somebody can type and the system has a
 /// check of them, and what they read about it.
 async fn asker(
@@ -293,10 +321,12 @@ async fn asker(
     }
     let permits = if can_type { node.permits(true) } else { None };
     let Some(permits) = permits else { return nobody(NOBODY_TYPES) };
-    // It may be able to by the time that an agent wants something, so no agent is told no for this.
+    // It may be able to by the time that an agent wants something, and is looked at again then.
     let why_not = match can_ask {
         Ok(()) => return (Some((permits, person)), ASKED_HERE.to_owned()),
-        Err(PlatformError::Refused { reason, .. }) => reason.to_owned(),
+        Err(PlatformError::Refused { reason, .. }) => {
+            format!("{reason}. Until that has changed, such an agent is told no")
+        }
         Err(error) => error.to_string(),
     };
     let now = format!("Right now this computer cannot check that it is you: {why_not}.");
@@ -427,8 +457,9 @@ mod tests {
         let not_now = |why: &str| {
             format!("{ASKED_HERE}\nRight now this computer cannot check that it is you: {why}.")
         };
-        let (is_locked, does_not_say) =
-            (not_now("the screen is locked"), not_now(&hangs.to_string()));
+        let is_locked =
+            not_now("the screen is locked. Until that has changed, such an agent is told no");
+        let does_not_say = not_now(&hangs.to_string());
         for (can_type, has_person, cannot, is_asked, says) in [
             (true, true, None, true, ASKED_HERE),
             (false, true, None, false, NOBODY_TYPES),

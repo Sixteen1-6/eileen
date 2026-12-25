@@ -23,10 +23,11 @@ use eileen_mesh::serve::Shows;
 use eileen_platform::{CheckAnswer, CheckBy, CheckWords};
 
 use super::allow::{Target, There, Unclear, Wish, lasts, question, sentence, whom};
+use super::check::{CheckOf, IS_OPEN};
 use super::marks::{Cover, Mark, Marks, Showed};
 use super::record::{End, Row};
 use super::words::{LEAST_COLUMNS, Reply, came_to_nothing, time as in_words, unasked};
-use super::{Ask, Asks, Check, CheckOf, IS_OPEN, NEAR, Noes, Out, PATIENCE, READ, width};
+use super::{Ask, Asks, Gone, Key, NEAR, Noes, Out, PATIENCE, READ, width};
 use crate::mesh::mode::{On, SAYS_AGAIN};
 use crate::wiring::person::Unasked;
 
@@ -70,6 +71,8 @@ struct Asked {
     time: Option<Duration>,
     /// When that check opens, and with which words, unless it did.
     opens: Option<(Duration, CheckWords)>,
+    /// The request that stood until then, and stands again afterwards.
+    before: Option<Key>,
 }
 
 impl Mode {
@@ -106,6 +109,11 @@ impl Mode {
         self.asked = None;
     }
 
+    /// Whether its question took the place of the request of `key`.
+    pub(super) fn hides(&self, key: &Key) -> bool {
+        self.asked.as_ref().is_some_and(|asked| asked.before.as_ref() == Some(key))
+    }
+
     /// Whether it covers what `ask` is about.
     pub(super) fn covers(&self, ask: &Ask, now: Duration, out: &impl Out) -> Cover {
         self.marks.covers(&ask.request, now, |machine, id| out.shown(machine, id))
@@ -128,6 +136,7 @@ impl Asks {
     /// Ends all of it because the person says so, and its question too. Gives whether there was any
     /// of that. The next look judges again what waits.
     pub(super) fn off(&mut self, now: Duration, out: &mut impl Out) -> bool {
+        self.shares.clear();
         self.mode.which = None;
         let unchanged = self.mode.is_asked().then(|| self.leaves_it(now, out));
         if self.mode.is_on() {
@@ -232,15 +241,16 @@ impl Asks {
             Ok(words) => words,
             Err(error) => return Some(unasked(&Unasked::System(error))),
         };
-        if let Some(key) = self.open.iter().find(|ask| ask.stands()).map(|ask| ask.key.clone()) {
-            self.shows_again(&key);
+        let before = self.open.iter().find(|ask| ask.stands()).map(|ask| ask.key.clone());
+        if let Some(key) = &before {
+            self.shows_again(key);
         }
         let Some(since) = out.pose(&question(&all, time, width(out))) else {
             self.nobody = true;
             return None;
         };
         let opens = Some((since + READ, words));
-        self.mode.asked = Some(Asked { targets, time, opens });
+        self.mode.asked = Some(Asked { targets, time, opens, before });
         None
     }
 
@@ -253,8 +263,7 @@ impl Asks {
         let opens = self.mode.asked.as_mut().map(|asked| &mut asked.opens);
         let opens = opens.and_then(|opens| opens.take_if(|(opens, _)| *opens <= now));
         if let Some((_, words)) = opens {
-            out.check(words, CheckBy::Finger);
-            self.check = Some(Check { of: CheckOf::Mode, back: false });
+            self.opens(CheckOf::Mode, words, CheckBy::Finger, out);
         }
     }
 
@@ -271,6 +280,7 @@ impl Asks {
             return;
         }
         let says = if let Some(why) = came_to_nothing(ended) {
+            self.gone = Some(Gone::Mode);
             format!("{why} {TRY_AGAIN}")
         } else {
             self.leaves_it(now, out)

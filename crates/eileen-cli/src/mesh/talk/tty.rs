@@ -25,12 +25,14 @@ use rustix::io::retry_on_intr;
 #[cfg(unix)]
 use rustix::process::getpgrp;
 #[cfg(unix)]
-use rustix::termios::{QueueSelector, tcdrain, tcflush, tcgetpgrp, tcgetwinsize};
+use rustix::termios::{QueueSelector, Winsize, tcdrain, tcflush, tcgetpgrp, tcgetwinsize};
 
 /// A terminal where a person reads and types.
 pub(in crate::mesh) trait Tty: fmt::Debug + Send {
     /// How many columns it has, if it says so.
     fn columns(&self) -> Option<usize>;
+    /// How many rows it shows at once, if it says so.
+    fn rows(&self) -> Option<usize>;
     /// Waits until all that was written is on the screen, and throws away what was typed until then
     /// and nobody has read, also a line that Enter has not ended.
     fn settles(&self) -> io::Result<()>;
@@ -45,15 +47,26 @@ pub(super) struct Ends<Typed, Shown> {
 }
 
 #[cfg(unix)]
+impl<Typed, Shown: AsFd> Ends<Typed, Shown> {
+    /// How long a side of the window is. A terminal that does not know says 0.
+    fn side(&self, of: impl Fn(Winsize) -> u16) -> Option<usize> {
+        let size = tcgetwinsize(&self.shown).ok()?;
+        Some(of(size)).filter(|cells| *cells > 0).map(usize::from)
+    }
+}
+
+#[cfg(unix)]
 impl<Typed, Shown> Tty for Ends<Typed, Shown>
 where
     Typed: AsFd + fmt::Debug + Send,
     Shown: AsFd + fmt::Debug + Send,
 {
     fn columns(&self) -> Option<usize> {
-        let size = tcgetwinsize(&self.shown).ok()?;
-        // One that does not know says 0.
-        (size.ws_col > 0).then(|| size.ws_col.into())
+        self.side(|size| size.ws_col)
+    }
+
+    fn rows(&self) -> Option<usize> {
+        self.side(|size| size.ws_row)
     }
 
     fn settles(&self) -> io::Result<()> {
@@ -86,7 +99,7 @@ mod tests {
 
     use rustix::fs::{Mode, OFlags, open};
     use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-    use rustix::termios::{Winsize, tcsetwinsize};
+    use rustix::termios::tcsetwinsize;
 
     use super::super::are_terminals;
     use super::*;
@@ -128,13 +141,13 @@ mod tests {
     }
 
     #[test]
-    fn a_terminal_says_how_wide_it_is_if_it_knows() {
+    fn a_terminal_says_how_large_it_is_if_it_knows() {
         let (person, program) = terminal();
         let tty = ends(&program);
-        assert_eq!(tty.columns(), None);
+        assert_eq!((tty.columns(), tty.rows()), (None, None));
         let size = Winsize { ws_row: 24, ws_col: 50, ws_xpixel: 0, ws_ypixel: 0 };
         tcsetwinsize(&person, size).unwrap();
-        assert_eq!(tty.columns(), Some(50));
+        assert_eq!((tty.columns(), tty.rows()), (Some(50), Some(24)));
     }
 
     /// An end of a terminal that notes when it is used.
@@ -166,7 +179,7 @@ mod tests {
         let nothing = File::open("/dev/null").unwrap();
         let tty = ends(&nothing);
         assert!(tty.settles().is_err());
-        assert_eq!(tty.columns(), None);
+        assert_eq!((tty.columns(), tty.rows()), (None, None));
     }
 
     #[test]

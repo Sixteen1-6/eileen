@@ -14,6 +14,8 @@ pub(super) enum Step {
     Closes(usize),
     /// This computer looks at what is open.
     Look,
+    /// The system says whether it can ask the person, if it was asked.
+    Says(Says),
     /// The person typed this line, so many milliseconds before it is read.
     Types(&'static str, u64),
     /// The system's check ends, and its window has gone.
@@ -49,6 +51,15 @@ pub(super) enum Kind {
     BlockedWipe,
 }
 
+/// Whether the system can ask the person.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Says {
+    Yes,
+    No,
+    /// It did not say so in time.
+    Nothing,
+}
+
 /// What a person types to allow everything.
 pub(super) const WISHES: [&str; 5] = [
     "allow everything",
@@ -72,7 +83,8 @@ pub(super) enum Way {
     NoMode,
 }
 
-pub(super) fn step() -> impl Strategy<Value = Step> {
+/// Any step. Of about a hundred, so many are lines that the person `types`.
+pub(super) fn step(types: u32) -> impl Strategy<Value = Step> {
     let kind = prop_oneof![
         5 => Just(Kind::Plain),
         3 => Just(Kind::Same),
@@ -114,6 +126,7 @@ pub(super) fn step() -> impl Strategy<Value = Step> {
         1 => Just(Shows::No),
         1 => Just(Shows::TooOld),
     ];
+    let says = prop_oneof![6 => Just(Says::Yes), 1 => Just(Says::No), 1 => Just(Says::Nothing)];
     let time = prop_oneof![4 => 0_u64..1_500, 2 => 1_500_u64..40_000, 1 => 40_000_u64..900_000];
     prop_oneof![
         12 => (1_u8..4, kind, 1_u32..600).prop_map(|(agent, kind, waits_s)| {
@@ -121,7 +134,8 @@ pub(super) fn step() -> impl Strategy<Value = Step> {
         }),
         2 => (0_usize..8).prop_map(Step::Closes),
         12 => Just(Step::Look),
-        18 => (line, prop_oneof![6 => Just(0_u64), 1 => 1_u64..3_000])
+        12 => says.prop_map(Step::Says),
+        types => (line, prop_oneof![6 => Just(0_u64), 1 => 1_u64..3_000])
             .prop_map(|(line, ago)| Step::Types(line, ago)),
         10 => end.prop_map(Step::Ends),
         12 => (0_usize..4, way).prop_map(|(which, way)| Step::Arrives(which, way)),

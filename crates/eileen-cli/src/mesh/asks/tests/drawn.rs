@@ -2,452 +2,18 @@
 //! checks what must hold in every one. It goes by what was shown, typed, sent and put on record, not
 //! by how [`Asks`] keeps it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use eileen_contracts::mesh::BypassCovers;
 use proptest::prelude::*;
 
-use super::super::allow::lasts;
-use super::super::bypass::RESTS;
-use super::super::visible::columns;
-use super::bypass::{on_laptop, paired};
+use super::super::check::CheckOf;
 use super::*;
-use crate::mesh::mode::is_off;
 
 mod step;
+mod world;
 
-use self::step::{Kind, Step, WISHES, Way, step};
-
-/// The system's window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Window {
-    /// The request that it is for, and how much of it; `None` for the bypass mode.
-    of: Option<(u64, Yes)>,
-    back: bool,
-}
-
-/// One time that everything is allowed.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Allowed {
-    machine: MachineId,
-    covers: BypassCovers,
-    until: Option<Duration>,
-    /// What its computer says of it.
-    shows: Shows,
-}
-
-/// All but [`Asks`]: the other computer with its agents, the person, and the system.
-#[derive(Default)]
-struct World {
-    now: Duration,
-    stands_still: Duration,
-    /// How wide the window is, once it says so.
-    columns: Option<usize>,
-    /// Every request there was.
-    all: BTreeMap<u64, Request>,
-    /// Those that are open at the other computer.
-    open: Vec<Request>,
-    window: Option<Window>,
-    flight: Vec<(Request, Answer)>,
-
-    /// The request on the screen that was shown last, and since when it can be read.
-    read: Option<(u64, Duration)>,
-    shown: BTreeSet<u64>,
-    /// Those that may be shown once more: their answer failed or was no whole one, or for a while
-    /// nobody had to be asked about them.
-    again: BTreeSet<u64>,
-    /// Those with an answer that was lost, and what may count of it now.
-    lost: BTreeMap<u64, Said>,
-    /// What the person read of such answers. No line says which request of the agent it was.
-    told: Vec<(AgentId, Said)>,
-    /// Those whose yes came back since something in them was not shown.
-    unshown: BTreeSet<u64>,
-    /// The noes in a row that the person read of, for each agent.
-    noes: BTreeMap<AgentId, u32>,
-    nobody: bool,
-    torn: bool,
-
-    /// What is handled right now: a line with the time it was typed at, and the end of a check that
-    /// was not taken back.
-    typed: Option<(&'static str, Duration)>,
-    ended: Option<(Window, CheckAnswer)>,
-
-    /// The question of the bypass mode that stands, and since when it can be read.
-    asked: Option<(String, Duration)>,
-    /// The one whose check has ended, for whatever begins by it.
-    passed: Option<String>,
-    /// When the person said no to it last.
-    refused: Option<Duration>,
-    ids: u128,
-    known: Known,
-    disk: Disk,
-    slept: bool,
-}
-
-/// What the other computers know of the mode.
-#[derive(Default)]
-struct Known {
-    /// What began by a row, and what of it each of them was told last.
-    began: BTreeMap<BypassId, Allowed>,
-    on: BTreeSet<BypassId>,
-    /// Whether they do not show the next one at once.
-    late: bool,
-    /// Whether one of them said something that nobody has looked at yet.
-    news: bool,
-}
-
-/// What stands on record.
-#[derive(Default)]
-struct Disk {
-    full: bool,
-    /// The requests, each with what let it through.
-    recorded: BTreeSet<(u64, BypassId)>,
-}
-
-/// The number in `run 7`, up to `end`.
-fn number_in(text: &str, before: &str, end: char) -> Option<u64> {
-    let (_, rest) = text.split_once(before)?;
-    let (number, _) = rest.split_once(end)?;
-    Some(number.parse().unwrap())
-}
-
-impl World {
-    /// The line that the person typed for the request of this number, once they could read it.
-    fn typed_for(&self, number: u64) -> Option<&'static str> {
-        let ((line, at), (read, since)) = self.typed.zip(self.read)?;
-        (read == number && at >= since + READ).then_some(line)
-    }
-
-    fn agent_named_in(&self, line: &str) -> Option<AgentId> {
-        let of = self.all.values().find(|one| line.contains(&format!("({})", one.label.get())));
-        of.map(|request| request.agent)
-    }
-
-    /// Whether this time that everything is allowed is for the agent of this number's request.
-    fn is_for(&self, number: u64, id: BypassId) -> bool {
-        let (request, one) = (&self.all[&number], &self.known.began[&id]);
-        let is_agent = match one.covers {
-            BypassCovers::All => true,
-            BypassCovers::One { agent } => agent == request.agent,
-            BypassCovers::Other => false,
-        };
-        is_agent && one.machine == request.machine
-    }
-
-    /// The times that are for it, of which its computer says this.
-    fn covered(&self, number: u64, shows: Shows) -> impl Iterator<Item = BypassId> {
-        let says = move |id: BypassId| self.shown(&self.all[&number].machine, id) == shows;
-        let on = self.known.on.iter().copied();
-        on.filter(move |id| self.is_for(number, *id) && says(*id))
-    }
-
-    fn is_covered(&self, number: u64) -> bool {
-        self.covered(number, Shows::Yes).next().is_some()
-    }
-
-    /// Whether it is on record that this one lets this request through, and it still may.
-    fn is_let_through(&self, number: u64, by: BypassId) -> bool {
-        self.disk.recorded.contains(&(number, by))
-            && self.covered(number, Shows::Yes).any(|id| id == by)
-    }
-
-    /// Whether that computer takes this answer only while it shows the mode.
-    fn goes_by_the_mode(&self, number: u64, answer: &Answer) -> bool {
-        match answer {
-            Answer::Mode(_) => true,
-            Answer::Yes(_) => self.needs(number, WantNeed::Bypass),
-            Answer::No(_) | Answer::Rule(_) => false,
-        }
-    }
-
-    fn needs(&self, number: u64, need: WantNeed) -> bool {
-        self.all[&number].want.needs.contains(&need)
-    }
-
-    fn noes_of(&mut self, number: u64) -> &mut u32 {
-        self.noes.entry(self.all[&number].agent).or_default()
-    }
-
-    /// What was lost and the person has not read of: the agent, and what they said to it.
-    fn unheard(&self) -> Vec<(AgentId, Said)> {
-        let lost = self.lost.iter().map(|(number, said)| (self.all[number].agent, *said));
-        let mut unheard: Vec<_> = lost.collect();
-        for one in &self.told {
-            let at = unheard.iter().position(|other| other == one);
-            unheard.swap_remove(at.expect("no answer of that kind to this agent was lost"));
-        }
-        unheard
-    }
-
-    /// The person reads one of Eileen's lines.
-    fn reads(&mut self, line: &str) {
-        let is_no = [
-            " was told no.",
-            "Your no came too late",
-            "in time, which is a no",
-            " ran out",
-            "Your no may have got through.",
-        ];
-        if is_no.iter().any(|no| line.contains(no)) {
-            let agent = self.agent_named_in(line).unwrap();
-            *self.noes.entry(agent).or_default() += 1;
-        }
-        if line.ends_with(" may have got through.") {
-            let agent = self.agent_named_in(line).unwrap();
-            let is_said = |said: &Said| line.contains(&format!("Your {said} may"));
-            let said = self.lost.values().copied().find(is_said);
-            self.told.push((agent, said.expect("no answer of that kind was lost")));
-            // Each of them is one that was lost.
-            self.unheard();
-        }
-        if line.contains("too narrow") {
-            assert!(self.columns.unwrap() < LEAST_COLUMNS, "there is room enough");
-        }
-        if line.starts_with("You are asked again about") {
-            let again = |label: &str| line.contains(&format!("({label})"));
-            for request in self.all.values().filter(|request| again(request.label.get())) {
-                self.noes.remove(&request.agent);
-            }
-        }
-    }
-}
-
-impl World {
-    /// An agent wants something new.
-    fn wants(&mut self, agent: u8, kind: Kind, waits_s: u32) {
-        let number = u64::try_from(self.all.len()).unwrap() + 1;
-        let request = run_of(agent, number);
-        let mut request = if agent == 3 { on_laptop(request) } else { request };
-        request.want.waits_s = waits_s;
-        if kind == Kind::Same {
-            request.want.covers = WantCovers::SameCall;
-        }
-        request.want.needs = match kind {
-            Kind::Plain | Kind::Same => vec![WantNeed::Yes],
-            Kind::Finger => vec![WantNeed::Finger],
-            Kind::Unknown => vec![WantNeed::Yes, WantNeed::Other],
-            Kind::Blocked => vec![WantNeed::Bypass],
-            Kind::BlockedWipe => vec![WantNeed::Bypass, WantNeed::Finger],
-        };
-        self.all.insert(number, request.clone());
-        self.open.push(request);
-    }
-
-    /// Something is written, which stays true to the window's width.
-    fn writes(&mut self, lines: &str) -> bool {
-        self.now += mem::take(&mut self.stands_still);
-        let width = self.columns.unwrap_or(80).max(LEAST_COLUMNS);
-        assert!(lines.lines().all(|line| columns(line) <= width), "{width}: {lines}");
-        if self.torn {
-            // Nobody can read the question either.
-            self.asked = None;
-        }
-        !self.torn
-    }
-}
-
-impl Out for World {
-    fn now(&mut self) -> Duration {
-        self.now
-    }
-
-    fn columns(&self) -> Option<usize> {
-        self.columns
-    }
-
-    fn show(&mut self, lines: &str) -> bool {
-        let is_read = self.writes(lines);
-        if is_read {
-            self.reads(&lines.replace('\n', " "));
-        }
-        is_read
-    }
-
-    fn pose(&mut self, lines: &str) -> Option<Duration> {
-        if !self.writes(lines) {
-            return None;
-        }
-        assert!(self.columns.is_none_or(|columns| columns >= LEAST_COLUMNS), "it has no room");
-        assert_eq!(self.asked, None, "a question stands");
-        let Some(number) = number_in(lines, "command        | run ", '\n') else {
-            assert!(!self.nobody && !self.disk.full, "that cannot begin");
-            let (line, _) = self.typed.expect("nobody typed anything");
-            assert!(WISHES.contains(&line), "nobody asked for that: {line}");
-            let is_soon = |no: Duration| self.now < no + RESTS;
-            assert!(!self.refused.is_some_and(is_soon), "it was refused just now");
-            if let Some((number, _)) = self.read.take() {
-                self.again.insert(number);
-            }
-            self.asked = Some((lines.replace('\n', " "), self.now));
-            return Some(self.now);
-        };
-        assert!(!self.nobody, "request {number} is shown to nobody");
-        let again = self.again.remove(&number);
-        assert!(self.shown.insert(number) || again, "request {number} is shown twice");
-        assert!(*self.noes_of(number) < MAX_NOES, "the agent of {number} was stopped");
-        let is_wipe = self.needs(number, WantNeed::Finger);
-        assert!(!self.is_covered(number) || is_wipe, "nobody has to be asked about {number}");
-        // That can have ended since, while the terminal stood still.
-        let shows = |id: &BypassId| self.known.began[id].shows == Shows::Yes;
-        let was_covered = self.known.on.iter().any(|id| self.is_for(number, *id) && shows(id));
-        assert!(was_covered || !self.needs(number, WantNeed::Bypass), "no yes opens {number}");
-        assert!(!self.needs(number, WantNeed::Other), "nobody knows what {number} takes");
-        self.read = Some((number, self.now));
-        Some(self.now)
-    }
-
-    fn ring(&mut self) {
-        assert!(!self.nobody, "it rings for nobody");
-    }
-
-    fn check(&mut self, words: CheckWords, by: CheckBy) {
-        assert_eq!(self.window, None, "two windows are open");
-        let Some(number) = number_in(words.as_str(), "“run ", '”') else {
-            let (_, since) = self.asked.as_ref().expect("no question stands");
-            assert!(self.now >= *since + READ, "nobody has read it yet");
-            assert_eq!(by, CheckBy::Finger);
-            self.window = Some(Window { of: None, back: false });
-            return;
-        };
-        let often = words.as_str().ends_with(" as often as it wants until this agent ends");
-        let (word, yes) = if often { ("always", Yes::Always) } else { ("yes", Yes::Once) };
-        assert_eq!(self.typed_for(number), Some(word), "nobody asked for this check of {number}");
-        let want = &self.all[&number].want;
-        assert!(!often || want.covers == WantCovers::SameCall, "{number} is for this once");
-        assert_eq!(by == CheckBy::Finger, want.needs.contains(&WantNeed::Finger));
-        self.window = Some(Window { of: Some((number, yes)), back: false });
-    }
-
-    fn take_back(&mut self) {
-        if let Some(window) = &mut self.window {
-            assert!(!mem::replace(&mut window.back, true), "it was taken back before");
-        } else {
-            // It has just ended, and that does not count any more.
-            assert!(self.ended.take().is_some(), "no window is open");
-            self.passed = None;
-        }
-    }
-
-    fn send(&mut self, request: &Request, answer: Answer) {
-        let number = request.number;
-        assert_eq!(request, &self.all[&number], "it is answered as it was shown");
-        let answered = self.flight.iter().any(|(other, _)| other.number == number);
-        assert!(!answered, "request {number} has two answers on their way");
-        let ended = self.ended.and_then(|(window, answer)| {
-            let (number, yes) = window.of?;
-            Some((number, yes, answer))
-        });
-        match answer {
-            Answer::Yes(yes) => {
-                assert_eq!(ended, Some((number, yes, CheckAnswer::Allowed)), "a yes of nobody's");
-                let by_mode = self.known.on.iter().any(|id| self.is_let_through(number, *id));
-                let is_blocked = self.needs(number, WantNeed::Bypass);
-                assert!(!is_blocked || by_mode, "no yes opens {number}");
-            }
-            Answer::Mode(id) => {
-                let is_off = self.typed.is_some_and(|(line, _)| is_off(line));
-                assert!(!is_off, "{number} goes through after `off`");
-                assert!(self.is_let_through(number, id), "{number} is not let through by {id}");
-                assert!(!self.needs(number, WantNeed::Finger), "{number} takes the finger");
-                assert!(!self.needs(number, WantNeed::Other), "nobody knows what {number} takes");
-            }
-            Answer::No(_) => {
-                let denied = ended
-                    .is_some_and(|(of, _, answer)| of == number && answer == CheckAnswer::Denied);
-                let typed = self.typed_for(number).is_some_and(|line| line.starts_with("no"));
-                assert!(denied || typed, "a no of nobody's to {number}");
-            }
-            Answer::Rule(_) => {
-                let unknown = self.needs(number, WantNeed::Other) || self.unshown.contains(&number);
-                let nobody = self.nobody || self.torn;
-                let stopped = *self.noes_of(number) >= MAX_NOES;
-                // One that its computer may show in a moment is waited for.
-                let covers = |shows| self.covered(number, shows).next().is_some();
-                let blocked = self.needs(number, WantNeed::Bypass)
-                    && !covers(Shows::Yes)
-                    && !covers(Shows::NotYet);
-                assert!(unknown || nobody || stopped || blocked, "no rule is against {number}");
-            }
-        }
-        self.flight.push((request.clone(), answer));
-    }
-
-    fn there(&self) -> There {
-        paired().did.there
-    }
-
-    fn id(&mut self) -> BypassId {
-        self.ids += 1;
-        BypassId::from_parts(1, self.ids)
-    }
-
-    fn can_record(&mut self) -> io::Result<()> {
-        if self.disk.full { Err(ErrorKind::StorageFull.into()) } else { Ok(()) }
-    }
-
-    fn records(&mut self, row: &Row<'_>) -> io::Result<()> {
-        self.can_record()?;
-        match row {
-            Row::Began { bypass, target, time } => {
-                let question = self.passed.as_ref().expect("nobody has allowed that");
-                assert!(question.contains(&target.name), "{question}: {}", target.name);
-                assert!(question.contains(&lasts(*time)), "{question}: {time:?}");
-                let all = BypassCovers::All;
-                let one = Allowed {
-                    machine: target.machine.clone(),
-                    covers: target.agent.map_or(all, |agent| BypassCovers::One { agent }),
-                    until: time.map(|time| self.now + time),
-                    shows: if self.known.late { Shows::NotYet } else { Shows::Yes },
-                };
-                self.known.began.insert(*bypass, one);
-            }
-            Row::Allowed { bypass, request } => {
-                let number = request.number;
-                assert!(
-                    self.disk.recorded.insert((number, *bypass)),
-                    "{number} is on record twice"
-                );
-                assert!(self.is_let_through(number, *bypass), "{number} is let through by nothing");
-            }
-            Row::Ended { bypass, why, .. } => {
-                assert!(!self.known.on.contains(bypass), "its computer hears of the end first");
-                let ends = self.known.began[bypass].until;
-                let is_over = |by: Duration| ends.is_some_and(|ends| ends <= self.now + by);
-                match why {
-                    End::Time => assert!(is_over(NEAR), "its time is not over"),
-                    End::There | End::NotShown | End::TooOld => {
-                        assert!(!is_over(Duration::ZERO), "its time is over, and not only there");
-                    }
-                    End::TurnedOff | End::Replaced | End::NoRecord | End::Nobody => {}
-                    End::AgentEnded | End::Unpaired | End::Stopped => {
-                        panic!("nothing did: {why:?}")
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn record_file(&self) -> String {
-        "record".to_owned()
-    }
-
-    fn allows(&mut self, machine: &MachineId, all: Vec<Bypass>) {
-        self.known.on.retain(|id| self.known.began[id].machine != *machine);
-        for one in all {
-            assert!(self.known.began.contains_key(&one.id), "it began by no row");
-            assert_eq!(self.known.began[&one.id].covers, one.covers);
-            self.known.on.insert(one.id);
-        }
-    }
-
-    fn shown(&self, _machine: &MachineId, id: BypassId) -> Shows {
-        let one = self.known.began.get(&id).filter(|_| self.known.on.contains(&id));
-        // Whatever tells it has a clock of its own.
-        let one = one.filter(|one| one.until.is_none_or(|until| self.now < until));
-        one.map_or(Shows::No, |one| one.shows)
-    }
-}
+use self::step::{Says, Step, WISHES, Way, step};
+use self::world::{Doubt, Window, World};
 
 struct Run {
     asks: Asks,
@@ -470,6 +36,7 @@ impl Run {
                 }
             }
             Step::Look => self.looks(),
+            Step::Says(says) => self.says(says),
             // Beside that question it ends the mode or not, by who was stopped.
             Step::Types("ask again", _) if world.asked.is_some() => {}
             Step::Types(line, ago) if !world.nobody => {
@@ -480,11 +47,11 @@ impl Run {
             Step::Arrives(which, way) => self.arrives(which, way),
             Step::Wait(time) => {
                 let until = world.now + Duration::from_millis(time);
-                while let Some(due) = asks.due().filter(|due| *due <= until) {
-                    world.now = due.max(world.now);
-                    asks.tick(world.now, world);
+                while let Some(due) = self.asks.due().filter(|due| *due <= until) {
+                    self.world.now = due.max(self.world.now);
+                    self.is_due();
                 }
-                world.now = until.max(world.now);
+                self.world.now = until.max(self.world.now);
             }
             Step::Sleeps(time) => {
                 world.now += Duration::from_millis(time);
@@ -493,7 +60,7 @@ impl Run {
             Step::StandsStill(time) => world.stands_still = Duration::from_millis(time),
             Step::Resizes(columns) => world.columns = Some(columns),
             Step::Leaves => {
-                (world.nobody, world.asked) = (true, None);
+                (world.nobody, world.asked, world.hidden) = (true, None, None);
                 asks.leave(world.now, world);
             }
             Step::Tears => world.torn = true,
@@ -513,28 +80,78 @@ impl Run {
         }
     }
 
-    /// The person typed this `at` that time.
+    /// The system says whether it can ask the person, if it was asked.
+    fn says(&mut self, says: Says) {
+        let Self { asks, world } = self;
+        if mem::take(&mut world.looks) {
+            world.cannot = says == Says::No;
+            let (what, reason) = ("the check of the person", "the screen is locked");
+            let says = match says {
+                Says::Yes => Ok(()),
+                Says::No => Err(PlatformError::Refused { what, reason }),
+                Says::Nothing => Err(PlatformError::DeadlineExceeded { call: what }),
+            };
+            asks.can_ask(&says, world.now, world);
+            world.cannot = false;
+        }
+    }
+
+    /// The person typed this `at` that time. What it is for is known by what they could read.
     fn types(&mut self, line: &'static str, at: Duration) {
         let Self { asks, world } = self;
         world.typed = Some((line, at));
-        if line.starts_with("yes,")
-            && let Some((number, _)) = world.read
-            && world.typed_for(number).is_some()
-        {
-            world.again.insert(number);
-        }
-        if (line.starts_with("no") || is_off(line)) && world.asked.take().is_some() {
-            world.refused = Some(world.now);
+        world.quiet.clear();
+        world.left.clear();
+        let is_of_mode = world.asked.is_some() || WISHES.contains(&line);
+        if (line.starts_with("no") || is_off(line)) && world.asked.is_some() {
+            (world.refused, world.asked, world.hidden) = (Some(world.now), None, None);
         }
         if is_off(line) || asks.means_off(line) {
             asks.off(world.now, world);
             assert!(world.known.on.is_empty(), "it goes on after `off`");
             self.is_due();
             self.looks();
-        } else {
+        } else if is_of_mode {
             asks.typed(line, at, world.now, world);
+        } else {
+            self.answers(line, at);
         }
         self.world.typed = None;
+    }
+
+    /// The same of a line that is not about the bypass mode.
+    fn answers(&mut self, line: &'static str, at: Duration) {
+        let Self { asks, world } = self;
+        let is_answer = ["yes", "always", "no"].iter().any(|word| line.starts_with(word));
+        let is_read = world.stands.filter(|number| world.typed_for(*number).is_some());
+        let is_open = world.window.is_some_and(|window| !window.back);
+        // It may be for something that is gone, and so for none.
+        let doubt = if is_answer { mem::take(&mut world.gone) } else { Doubt::No };
+        if doubt == Doubt::Yes {
+            world.typed = None;
+        }
+        let is_shown_again = doubt == Doubt::Yes || line.starts_with("yes,");
+        if let Some(number) = is_read.filter(|_| is_shown_again && !is_open) {
+            world.again.insert(number);
+            world.stands = None;
+        }
+        let has_room = world.window.is_none() && !world.torn;
+        asks.typed(line, at, world.now, world);
+        world.typed = None;
+        // Where the mode has to let it through, that may be over by now.
+        let is_sure = |number: &u64| {
+            !is_shown_again && doubt == Doubt::No && !world.needs(*number, WantNeed::Bypass)
+        };
+        let Some(number) = is_read.filter(is_sure) else { return };
+        let is_always = line == "always" && world.all[&number].want.covers == WantCovers::SameCall;
+        if has_room && (line == "yes" || is_always) {
+            let of = world.window.and_then(|window| window.of).map(|(number, _)| number);
+            assert_eq!(of, Some(number), "{line} is lost");
+        }
+        if line.starts_with("no") {
+            let is_sent = world.flight.iter().any(|(request, _)| request.number == number);
+            assert!(is_sent, "a no to {number} is lost");
+        }
     }
 
     /// The system's window has gone with this answer.
@@ -544,21 +161,26 @@ impl Run {
         world.ended = (!window.back).then_some((window, answer));
         if window.of.is_none() && !window.back {
             let (question, _) = world.asked.take().expect("no question stands");
-            world.passed = (answer == CheckAnswer::Allowed).then_some(question);
-            if answer == CheckAnswer::Denied {
-                world.refused = Some(world.now);
+            world.hidden = None;
+            match answer {
+                CheckAnswer::Allowed => world.passed = Some(question),
+                CheckAnswer::Denied => world.refused = Some(world.now),
+                CheckAnswer::NotRecognized | CheckAnswer::Closed | CheckAnswer::Busy => {
+                    world.gone = Doubt::Yes;
+                }
             }
         }
-        asks.checked(Ok(answer), world.now, world);
-        world.passed = None;
-        if let Some((window, CheckAnswer::Allowed)) = world.ended.take()
-            && let Some((number, _)) = window.of
+        if let Some((number, _)) = window.of.filter(|_| !window.back)
+            && answer == CheckAnswer::Allowed
         {
-            *world.noes_of(number) = 0;
+            world.forgets_noes(number);
         }
+        asks.checked(Ok(answer), world.now, world);
+        (world.passed, world.ended) = (None, None);
     }
 
     fn looks(&mut self) {
+        self.world.sees();
         self.asks.look(self.world.open.clone(), self.world.now, &mut self.world);
         self.world.known.news = false;
     }
@@ -566,6 +188,7 @@ impl Run {
     /// Whatever is due comes before the next step, as it does in the terminal.
     fn is_due(&mut self) {
         if self.asks.due().is_some_and(|due| due <= self.world.now) {
+            self.world.is_late();
             self.asks.tick(self.world.now, &mut self.world);
         }
     }
@@ -607,15 +230,26 @@ impl Run {
         asks.settled(&Key::of(&request), went, world.now, world);
     }
 
+    /// Whoever sees that a request is not asked about any more could not have read it.
+    fn notices(&mut self) {
+        let Self { asks, world } = self;
+        // They left the screen for as long as it seems that the mode lets them through.
+        let news = asks.open.iter().filter(|ask| ask.stage == Stage::New);
+        let news: BTreeSet<_> = news.map(|ask| ask.key.number).collect();
+        if world.stands.or(world.hidden).is_some_and(|number| news.contains(&number)) {
+            world.may_lose_it();
+        }
+        world.again.extend(news);
+    }
+
     /// What holds between any two steps.
     fn check(&self) {
         let Self { asks, world } = self;
         let standing: Vec<_> = asks.open.iter().filter(|ask| ask.stands()).collect();
         assert!(standing.len() <= 1, "two requests stand");
         let standing = standing.first().map(|ask| ask.request.number);
-        if let Some(number) = standing {
-            assert_eq!(world.read.unwrap().0, number, "what stands is what was shown last");
-        }
+        assert_eq!(standing, world.stands, "what stands is what was shown last");
+        assert!(!world.rang, "it rings for something");
         let sent = asks.open.iter().filter(|ask| matches!(ask.stage, Stage::Sent(..)));
         let sent: BTreeSet<_> = sent.map(|ask| ask.request.number).collect();
         let flight: BTreeSet<_> = world.flight.iter().map(|(one, _)| one.number).collect();
@@ -637,23 +271,23 @@ impl Run {
         let is_on = !asks.on(world.now).is_empty();
         assert_eq!(is_on, !world.known.on.is_empty(), "the title says what the computers know");
         // Nothing waits for its turn but behind another one of the person's, whose answer went only
-        // just now if it was given, or for a wider window.
-        let waits = asks.open.iter().any(|ask| ask.stage == Stage::Waits);
+        // just now if it was given, for a wider window, or for somebody who is there.
+        let waits = |ask: &Ask| ask.stage == Stage::Waits && !world.rests(&ask.request.machine);
+        let waits = asks.open.iter().any(waits);
         let just_sent = asks.open.iter().any(|ask| match ask.stage {
             Stage::Sent(_, next) => next.is_some_and(|next| next <= world.now + PATIENCE),
             Stage::New | Stage::Waits | Stage::Stands { .. } | Stage::Held(_) => false,
         });
         let is_held = standing.is_some() || world.asked.is_some() || just_sent || asks.narrow;
         assert!(!waits || is_held, "nobody is asked");
-        // One that the person need not be asked about waits for its computer alone, or for its turn,
-        // which comes at once.
+        // What just came waits to hear from the system. One that the person need not be asked about
+        // waits for its computer alone, or for its turn, which comes at once.
         let is_next = asks.due().is_some_and(|due| due <= world.now);
-        for ask in asks.open.iter().filter(|ask| ask.stage == Stage::New) {
-            let number = ask.key.number;
-            let is_late = |id: &BypassId| world.known.began[id].shows == Shows::NotYet;
-            let waits = world.known.news || world.known.on.iter().any(is_late);
-            assert!(waits || is_next, "{number} waits for nothing");
-        }
+        let is_late = |id: &BypassId| world.known.began[id].shows == Shows::NotYet;
+        let is_waited_for =
+            world.looks || world.known.news || world.known.on.iter().any(is_late) || is_next;
+        let is_new = asks.open.iter().any(|ask| ask.stage == Stage::New);
+        assert!(!is_new || is_waited_for, "something waits for nothing");
         let rests = asks.open.iter().any(|ask| !matches!(ask.stage, Stage::Sent(_, None)));
         // The question waits for the end of its check, or of the one before.
         let opens = world.asked.is_some() && window.is_none();
@@ -671,6 +305,7 @@ impl Run {
             self.step(Step::Ends(CheckAnswer::Closed));
             self.step(Step::Arrives(0, Way::GetsThere));
             self.step(Step::Wait(600_000));
+            self.notices();
             self.check();
         }
     }
@@ -681,15 +316,15 @@ proptest! {
 
     #[test]
     fn whatever_happens_only_the_person_says_yes_and_every_request_ends(
-        steps in prop::collection::vec(step(), 0..160),
+        // Now and then somebody types next to nothing for a long time.
+        steps in prop_oneof![3 => Just(18), 1 => Just(1)]
+            .prop_flat_map(|types| prop::collection::vec(step(types), 0..200)),
     ) {
         let mut run = Run { asks: Asks::default(), world: World::default() };
         for step in steps {
             run.step(step);
+            run.notices();
             run.check();
-            // They left the screen for as long as it seemed that the mode lets them through.
-            let news = run.asks.open.iter().filter(|ask| ask.stage == Stage::New);
-            run.world.again.extend(news.map(|ask| ask.key.number));
         }
         run.rest();
         prop_assert!(run.asks.open.is_empty(), "left over: {:?}", run.asks.open);

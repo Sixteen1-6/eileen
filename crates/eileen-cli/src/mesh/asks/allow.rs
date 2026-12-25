@@ -7,9 +7,9 @@
 //!   words are in it.
 //! - **A name is somebody who is there now**, as this terminal shows it or as the person gave it.
 //!   One that fits nobody allows nothing, and the person reads which names there are.
-//! - **Of agents that share a name the person picks one**, by its number in a list that says where
-//!   each runs and when it was started. Computers that share one are meant together, and the question
-//!   says how many they are.
+//! - **Of agents that share a name the person picks one**, by the piece of its id that they read
+//!   with that name, or by its number in a list that says where each runs and when it was started.
+//!   Computers that share one are meant together, and the question says how many they are.
 //!
 //! # Prior art
 //!
@@ -27,6 +27,7 @@ use eileen_mesh::node::MachineId;
 use eileen_mesh::serve::{Request, Started};
 use eileen_platform::{CheckWords, PlatformError};
 
+use super::noes::{is_by_piece, piece};
 use super::visible::name;
 use super::words::{first_word, own, who_is};
 use crate::mesh::mode::left;
@@ -71,7 +72,8 @@ pub(super) enum Unclear {
 pub(super) struct Target {
     pub(super) machine: MachineId,
     pub(super) agent: Option<AgentId>,
-    /// `desk`, or `Claude on desk (fix-login)`.
+    /// `desk`, or `Claude on desk (fix-login)`, with a piece of the agent's id where another one is
+    /// called so.
     pub(super) name: String,
 }
 
@@ -204,13 +206,18 @@ impl There {
     }
 
     fn agents_called(&self, words: &str) -> Result<Vec<Target>, Unclear> {
-        let mut agents = those(&self.agents, called, words);
+        let these = |words: &str| {
+            let is_meant = |one: &&Started| is_by_piece(words, called(one), one.agent);
+            let by_piece: Vec<_> = self.agents.iter().filter(is_meant).collect();
+            if by_piece.is_empty() { those(&self.agents, called, words) } else { by_piece }
+        };
+        let mut agents = these(words);
         let mut parts = parted(words, " on ");
         while agents.is_empty()
             && let Some((agent, computer)) = parts.next()
         {
             let on = self.computers_called(computer);
-            agents = those(&self.agents, called, agent);
+            agents = these(agent);
             agents.retain(|agent| on.iter().any(|on| on.machine == agent.machine));
         }
         let called = name(bare(words));
@@ -222,7 +229,7 @@ impl There {
                 let says = format!("No agent here is called {called}. {known}. {FORMS}");
                 Err(Unclear::Nobody(says))
             }
-            [one] => Ok(vec![one_agent(one)]),
+            [one] => Ok(vec![self.agent(one)]),
             [..] => Err(self.several(&called, agents)),
         }
     }
@@ -237,13 +244,25 @@ impl There {
         let mut lines = vec![format!(
             "{count} agents are called {called}{these}. Type the number of the one that you mean."
         )];
-        let targets: Vec<_> = agents.into_iter().map(one_agent).collect();
+        let targets: Vec<_> = agents.into_iter().map(|one| self.agent(one)).collect();
         for (number, target) in (1..).zip(&targets) {
             let ago = target.agent.map(|agent| left(age(agent, self.now)));
             let ago = ago.unwrap_or_default();
             lines.push(format!("{number}: {}, started {ago} ago", target.name));
         }
         Unclear::Several(lines.join("\n"), targets)
+    }
+
+    /// This agent, by a name that no other one here has.
+    fn agent(&self, one: &Started) -> Target {
+        let who = |one: &Started, piece: Option<&str>| {
+            who_is(&one.route, &one.computer, one.label.get(), piece)
+        };
+        let called = who(one, None);
+        let is_another = |other: &Started| other.agent != one.agent && who(other, None) == called;
+        let piece = self.agents.iter().any(is_another).then(|| piece(one.agent));
+        let name = who(one, piece.as_deref());
+        Target { machine: one.machine.clone(), agent: Some(one.agent), name }
     }
 
     fn computers_called(&self, called: &str) -> Vec<&Computer> {
@@ -266,11 +285,6 @@ fn age(agent: AgentId, now: WallTime) -> Duration {
 fn on(computer: &Computer) -> Target {
     let machine = computer.machine.clone();
     Target { machine, agent: None, name: name(&computer.label) }
-}
-
-fn one_agent(one: &Started) -> Target {
-    let name = who_is(&one.route, &one.computer, one.label.get());
-    Target { machine: one.machine.clone(), agent: Some(one.agent), name }
 }
 
 /// Those of `all` that are called so. Its case is passed over where it fits nobody as it is typed.
@@ -348,9 +362,9 @@ pub(super) fn lasts(time: Option<Duration>) -> String {
 /// What the person reads before the system asks them, in rows of `width`.
 pub(super) fn question(targets: &[&Target], time: Option<Duration>, width: usize) -> String {
     let (whom, lasts) = (whom(targets), lasts(time));
+    // One line never means more than one agent, unless it means a whole computer.
     let who = match targets {
         [Target { agent: Some(_), .. }] => "It",
-        [Target { agent: Some(_), .. }, ..] => "Each of them",
         _ => "Every agent that you started there, and each that you start later,",
     };
     let lines = format!(
@@ -360,8 +374,7 @@ pub(super) fn question(targets: &[&Target], time: Option<Duration>, width: usize
          between a page that misleads it and your files, accounts and money.\n\
          To delete a home folder or a whole disk it still needs your finger each time, and it \
          cannot change this switch or its record.\n\
-         This computer now asks whether it is you. Type `no` to leave everything as it is. Once it \
-         is on, `off` ends it at any time."
+         Type `no` to leave everything as it is. Once it is on, `off` ends it at any time."
     );
     own(&lines, width)
 }
@@ -378,15 +391,14 @@ pub(super) fn sentence(
              stands between a misleading page and your files, accounts and money"
         ))
     };
-    let whole = match targets {
-        [Target { agent: Some(_), name, .. }] => says(name, "its"),
-        [Target { agent: Some(_), .. }, ..] => {
-            let whom = whom(targets);
-            says(whom.strip_prefix("for ").unwrap_or(&whom), "their")
+    // The second is for names that are too long for it.
+    match targets {
+        [Target { agent: Some(_), name, .. }] => {
+            says(name, "its").or_else(|_| says("the agent that Eileen's window names", "its"))
         }
-        _ => says(&format!("your agents {}", whom(targets)), "their"),
-    };
-    whole.or_else(|_| says("the agents that Eileen's window names", "their"))
+        _ => says(&format!("your agents {}", whom(targets)), "their")
+            .or_else(|_| says("the agents that Eileen's window names", "their")),
+    }
 }
 
 #[cfg(test)]
@@ -489,6 +501,10 @@ mod tests {
             ("allow everything for work on the docs for 2 days for 1 hour", docs, Some(60)),
             ("allow everything for Claude", "for Claude on desk", Some(60)),
             ("allow everything for desk", "for Claude on “Kim's laptop” (desk)", Some(60)),
+            // One of those that share a name, as the person read it.
+            ("allow everything for tests #00002", "for Claude on desk (tests #00002)", Some(60)),
+            ("allow everything for #00003 for 5 min", "for Claude on desk (tests #00003)", Some(5)),
+            ("allow everything for 00003 on desk", "for Claude on desk (tests #00003)", Some(60)),
         ] {
             let time = minutes.map(|minutes| minutes * MINUTE);
             assert_eq!(meant(line), Ok((who.to_owned(), time)), "{line}");
@@ -516,6 +532,11 @@ mod tests {
                 format!("No agent here is called “fix-login on tower”. {agents}. {FORMS}"),
             ),
             ("for 0 minutes", format!("No agent here is called “0 minutes”. {agents}. {FORMS}")),
+            // No time begins within a word.
+            (
+                "for tests-for 5 minutes",
+                format!("No agent here is called “tests-for 5 minutes”. {agents}. {FORMS}"),
+            ),
             (
                 "for 99999999 hours",
                 format!("No agent here is called “99999999 hours”. {agents}. {FORMS}"),
@@ -552,8 +573,8 @@ mod tests {
         let list = "\
 3 agents are called tests. Type the number of the one that you mean.
 1: Claude on “Kim's laptop” (tests), started 6 minutes ago
-2: Claude on desk (tests), started 7 minutes ago
-3: Claude on desk (tests), started 8 minutes ago";
+2: Claude on desk (tests #00003), started 7 minutes ago
+3: Claude on desk (tests #00002), started 8 minutes ago";
         assert_eq!(says, list);
         // Each number is the agent that stands behind it.
         let picked: Vec<_> = targets.iter().map(|one| one.agent.unwrap()).collect();
@@ -563,9 +584,15 @@ mod tests {
         let (says, targets) = several("allow everything for Tests on desk", &there);
         let list = "\
 2 agents are called “Tests on desk”. Type the number of the one that you mean.
-1: Claude on desk (tests), started 7 minutes ago
-2: Claude on desk (tests), started 8 minutes ago";
+1: Claude on desk (tests #00003), started 7 minutes ago
+2: Claude on desk (tests #00002), started 8 minutes ago";
         assert_eq!((says.as_str(), targets.len()), (list, 2));
+        // Another computer can make the piece of an id fit one that the person means.
+        let kims = there.computers[1].clone();
+        there.agents.push(agent(2, &kims, "docs"));
+        let (says, targets) = several("allow everything for #00002", &there);
+        assert!(says.contains("(docs)") && says.contains("(tests #00002)"), "{says}");
+        assert_eq!(targets.len(), 2);
 
         // A list can be read whole, so only the newest are in a long one. The clock was set back
         // since the last of them was started.
@@ -575,10 +602,10 @@ mod tests {
         let (says, targets) = several("allow everything for claude", &there);
         let begins = "\
 20 agents are called claude, and these are the newest. Type the number of the one that you mean.
-1: Claude on desk, started less than a minute ago
-2: Claude on desk, started less than a minute ago
-3: Claude on desk, started less than a minute ago
-4: Claude on desk, started 1 minute ago
+1: Claude on desk (#0000M), started less than a minute ago
+2: Claude on desk (#0000K), started less than a minute ago
+3: Claude on desk (#0000J), started less than a minute ago
+4: Claude on desk (#0000H), started 1 minute ago
 ";
         assert!(says.starts_with(begins), "{says}");
         assert_eq!((says.lines().count(), targets.len()), (1 + LISTED, LISTED));
@@ -609,8 +636,8 @@ then stands between a page that misleads it and your files, accounts and
 money.
 To delete a home folder or a whole disk it still needs your finger each
 time, and it cannot change this switch or its record.
-This computer now asks whether it is you. Type `no` to leave everything as
-it is. Once it is on, `off` ends it at any time.";
+Type `no` to leave everything as it is. Once it is on, `off` ends it at any
+time.";
         assert_eq!(question, read);
         let read = "let your agents on desk do everything without asking you, for 1 hour. Then \
                     only their own judgment stands between a misleading page and your files, \
@@ -629,25 +656,23 @@ judgment then stands";
                     your files, accounts and money";
         assert_eq!(sentence, read);
 
-        // Of agents that share a name only one is meant. The words fit more of them all the same.
-        let (_, both) = several("allow everything for tests on desk", &there());
-        let (question, sentence) = asks(&both, Some(5 * MINUTE));
-        let begins = "
-Allow everything for 2 agents called Claude on desk (tests), for 5 minutes?
-Each of them then does whatever it decides to";
-        assert!(question.starts_with(begins), "{question}");
-        let read = "let 2 agents called Claude on desk (tests) do everything without asking you, \
-                    for 5 minutes. Then only their own judgment stands between a misleading page \
-                    and your files, accounts and money";
-        assert_eq!(sentence, read);
-
         // A sentence that says it all would be too long for the system's window.
-        let computers = vec![computer(1, &"b".repeat(30)); 5];
-        let there = There { computers, ..There::default() };
-        let targets = Wish::of("allow everything").unwrap().whom(&there).unwrap();
-        let (_, sentence) = asks(&targets, None);
-        let begins = "let the agents that Eileen's window names do everything without asking you, ";
-        assert!(sentence.starts_with(begins), "{sentence}");
+        let desk = computer(1, &"b".repeat(30));
+        let agents = [1, 2].map(|number| agent(number, &desk, &"a".repeat(30)));
+        let there = There { computers: vec![desk; 5], agents: agents.to_vec(), now: minute(3) };
+        for (line, who, its) in [
+            ("allow everything", "agents", "their"),
+            ("allow everything for #00002", "agent", "its"),
+        ] {
+            let targets = Wish::of(line).unwrap().whom(&there).unwrap();
+            let (_, sentence) = asks(&targets, None);
+            let read = format!(
+                "let the {who} that Eileen's window names do everything without asking you, until \
+                 you turn it off. Then only {its} own judgment stands between a misleading page \
+                 and your files, accounts and money"
+            );
+            assert_eq!(sentence, read);
+        }
     }
 
     proptest! {
@@ -675,9 +700,7 @@ Each of them then does whatever it decides to";
                 }
             }
             let time = minutes.map(|minutes| minutes * MINUTE);
-            let all: Vec<_> = there.everybody().unwrap();
-            let agents: Vec<_> = there.agents.iter().map(one_agent).collect();
-            for targets in [&all, &agents] {
+            for targets in [there.everybody().unwrap(), vec![there.agent(&there.agents[0])]] {
                 let targets: Vec<_> = targets.iter().collect();
                 prop_assert!(sentence(&targets, time).is_ok());
                 for row in question(&targets, time, width).lines() {

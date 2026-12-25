@@ -12,8 +12,8 @@
 //!   a task of its own. How each ended comes back as [`Done`].
 //! - **No check outlives this program**, nor does the mode in which nobody is asked. The end takes
 //!   an open check back before anything else, and waits for its window. So does whoever drops this.
-//! - **Every time here counts a sleep of this computer** ([`Elapsed`]). A timer does not, so the
-//!   clock is looked at whenever something happens.
+//! - **Every time here counts a sleep of this computer** ([`Elapsed`]). A timer does not and rings
+//!   late, so what is due is done before anything else is heard.
 
 use std::future::{Future, pending, poll_fn, ready};
 use std::io::{self, Write};
@@ -30,7 +30,7 @@ use eileen_mesh::elapsed::Elapsed;
 use eileen_mesh::node::MachineId;
 use eileen_mesh::roster::Paired;
 use eileen_mesh::serve::{Later, Node, Permits, Request, Shows, Started};
-use eileen_platform::{CheckAnswer, CheckBy, CheckWords};
+use eileen_platform::{CheckAnswer, CheckBy, CheckWords, PlatformError};
 use eileen_rt::channel::{self, Receiver, Sender};
 use eileen_rt::task::{spawn, spawn_blocking};
 use eileen_stdx::clock::Clock;
@@ -281,13 +281,15 @@ fn permit_of(request: &Request, answer: Answer) -> (PermitAnswer, PermitBy, Opti
         Answer::Yes(Yes::Always) => (PermitAnswer::AllowSame, PermitBy::Person, None),
         Answer::Mode(_) => (PermitAnswer::AllowOnce, PermitBy::Bypass, None),
         Answer::No(words) => (PermitAnswer::Deny, PermitBy::Person, words),
-        Answer::Rule(why) => (PermitAnswer::Deny, PermitBy::Rule, Some(why.to_owned())),
+        Answer::Rule(rule) => (PermitAnswer::Deny, PermitBy::Rule, Some(rule.for_the_agent())),
     }
 }
 
 /// What came to its end.
 #[derive(Debug)]
 enum Done {
+    /// The look at whether the system can ask the person.
+    Looked(Result<(), PlatformError>),
     /// The system's check.
     Checked(Result<CheckAnswer, Unasked>),
     /// The way of an answer.
@@ -340,6 +342,7 @@ impl<W: Write, S: Source> Side<W> for Asking<S> {
         let now = self.catches_up(talk);
         let mut out = self.hands.at(talk);
         match self.ended.take() {
+            Some(Done::Looked(says)) => self.asks.can_ask(&says, now, &mut out),
             Some(Done::Checked(ended)) => self.asks.checked(ended, now, &mut out),
             Some(Done::Settled(key, went)) => self.asks.settled(&key, went, now, &mut out),
             Some(Done::Waited) => {}
@@ -433,6 +436,10 @@ impl<W: Write, S: Source> Out for AtTerminal<'_, W, S> {
         self.talk.columns()
     }
 
+    fn rows(&self) -> Option<usize> {
+        self.talk.rows()
+    }
+
     fn show(&mut self, lines: &str) -> bool {
         self.talk.say(lines).is_ok()
     }
@@ -444,6 +451,14 @@ impl<W: Write, S: Source> Out for AtTerminal<'_, W, S> {
 
     fn ring(&mut self) {
         self.talk.ring();
+    }
+
+    fn can_ask(&mut self) {
+        let (person, tells) = (self.has.person.clone(), self.has.tells.clone());
+        spawn("mesh.can_ask", async move {
+            let says = person.can_ask().await;
+            drop(tells.send(Done::Looked(says)).await);
+        });
     }
 
     fn check(&mut self, words: CheckWords, by: CheckBy) {

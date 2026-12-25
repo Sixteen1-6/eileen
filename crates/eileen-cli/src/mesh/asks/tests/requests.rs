@@ -20,8 +20,8 @@ fn one_request_stands_at_a_time_in_the_order_in_which_they_came() {
     assert_eq!(home.closes(3), all([]));
     assert_eq!(home.types("no"), all(["no to 2"]));
     assert_eq!(home.look(), all([]), "the next one comes once this answer got there");
-    assert_eq!(home.went(2, Ok(())), all([&format!("{WHO} was told no."), "asks 1"]));
-    assert_eq!(home.says_no(1), all([&format!("{WHO} was told no."), "asks 4"]));
+    assert_eq!(home.went(2, Ok(())), all([&format!("{WHO} was told no."), "rings", "asks 1"]));
+    assert_eq!(home.says_no(1), all([&format!("{WHO} was told no."), "rings", "asks 4"]));
     assert_eq!(home.says_no(4), all(["Claude on studio (agent-2) was told no."]));
     assert_eq!(home.types("no"), all(["Nothing waits for your answer."]));
 }
@@ -31,8 +31,8 @@ fn a_yes_is_the_systems_check_for_the_request_that_stands() {
     for yes in ["yes", "y", "YES", " Yes. "] {
         let mut home = Home::default();
         home.wants(run(1));
-        let opens = "Person: let Claude on studio run “run 1” in shop";
-        assert_eq!(home.types(yes), all([opens, OPENS]), "{yes:?}");
+        let opens = "Person: let Claude on studio run “run 1” in /home/kim/shop";
+        assert_eq!(home.types(yes), all([OPENS, opens]), "{yes:?}");
         assert_eq!(home.types("yes"), all([IS_OPEN]));
         assert_eq!(home.checked(Ok(CheckAnswer::Allowed)), all(["yes to 1"]));
         let on_its_way = format!("Your answer is on its way to {WHO}.");
@@ -43,7 +43,7 @@ fn a_yes_is_the_systems_check_for_the_request_that_stands() {
 
 #[test]
 fn a_yes_is_for_the_same_again_only_where_that_can_be_given_and_is_typed() {
-    let opens = "Person: let Claude on studio run “run 1” in shop";
+    let opens = "Person: let Claude on studio run “run 1” in /home/kim/shop";
     let often = format!("{opens}, as often as it wants until this agent ends");
     for (covers, needs, most) in [
         (WantCovers::SameCall, vec![WantNeed::Yes], Yes::Always),
@@ -61,14 +61,16 @@ fn a_yes_is_for_the_same_again_only_where_that_can_be_given_and_is_typed() {
         if most == Yes::Once {
             assert_eq!(home.types("always"), all([answers(Yes::Once)]), "{covers:?}, {needs:?}");
         } else {
-            assert_eq!(home.types("Always."), all([&often, OPENS]));
+            assert_eq!(home.types("Always."), all([OPENS, &often]));
             assert_eq!(home.types("yes"), all([IS_OPEN]), "what the window says is what counts");
             assert_eq!(home.checked(Ok(CheckAnswer::Allowed)), all(["always to 1"]));
             assert_eq!(home.went(1, Ok(())), all([&format!("{WHO} was told `always`.")]));
         }
         let mut home = Home::default();
         home.wants(request);
-        assert!(home.types("yes")[0].ends_with(": let Claude on studio run “run 1” in shop"));
+        assert!(
+            home.types("yes")[1].ends_with(": let Claude on studio run “run 1” in /home/kim/shop")
+        );
         assert_eq!(
             home.types("always").last().unwrap(),
             match most {
@@ -87,7 +89,7 @@ fn a_yes_with_words_is_none_and_the_question_comes_again() {
     home.wants(run(1));
     home.wants(run_of(2, 2));
     for line in ["yes, but only the tests", "y go on", "always, please"] {
-        assert_eq!(home.types(line), all([NO_WORDS, "asks 1"]), "{line:?}");
+        assert_eq!(home.types(line), all([NO_WORDS, "rings", "asks 1"]), "{line:?}");
         assert_eq!(home.types_at_once("yes"), all([EARLY]), "it has to be read again");
     }
     // While the system's window has the question, that stays where it is.
@@ -95,8 +97,8 @@ fn a_yes_with_words_is_none_and_the_question_comes_again() {
     assert_eq!(home.types("yes, but only the tests"), all([NO_WORDS]));
     assert_eq!(home.types("no, only the tests"), all(["takes back", "no to 1: only the tests"]));
     // A window that only has to close asks nothing any more.
-    assert_eq!(home.went(1, Ok(())), all([&format!("{WHO} was told no."), "asks 2"]));
-    assert_eq!(home.types("yes, but only the tests"), all([NO_WORDS, "asks 2"]));
+    assert_eq!(home.went(1, Ok(())), all([&format!("{WHO} was told no."), "rings", "asks 2"]));
+    assert_eq!(home.types("yes, but only the tests"), all([NO_WORDS, "rings", "asks 2"]));
 }
 
 #[test]
@@ -113,7 +115,7 @@ fn the_request_that_stands_comes_again_before_any_other() {
     home.types("ask again");
     let one_more = "One more request waits behind that of Claude on studio (agent-2).";
     assert_eq!(home.later(AGAIN), all(["rings", one_more]));
-    assert_eq!(home.types("yes, but only the tests"), all([NO_WORDS, "asks 5"]));
+    assert_eq!(home.types("yes, but only the tests"), all([NO_WORDS, "rings", "asks 5"]));
 }
 
 #[test]
@@ -215,11 +217,11 @@ fn a_no_takes_the_open_check_back_and_whatever_comes_of_it_counts_for_nothing() 
     home.wants(run(2));
     home.types("yes");
     assert_eq!(home.types("no"), all(["takes back", "no to 1"]));
-    assert_eq!(home.went(1, Ok(())), all([&format!("{WHO} was told no."), "asks 2"]));
+    assert_eq!(home.went(1, Ok(())), all([&format!("{WHO} was told no."), "rings", "asks 2"]));
     assert_eq!(home.types("yes"), all([&closing(Yes::Once)]), "its window is still there");
     assert_eq!(home.checked(Ok(CheckAnswer::Allowed)), all([]), "the yes was for the first one");
-    let opens = "Person: let Claude on studio run “run 2” in shop";
-    assert_eq!(home.types("yes"), all([opens, OPENS]));
+    let opens = "Person: let Claude on studio run “run 2” in /home/kim/shop";
+    assert_eq!(home.types("yes"), all([OPENS, opens]));
 }
 
 #[test]
@@ -229,7 +231,7 @@ fn a_request_that_its_computer_closes_leaves_the_terminal_and_takes_its_check_al
     home.wants(run(2));
     home.types("yes");
     let gone = format!("{WHO} no longer waits for your answer.");
-    assert_eq!(home.closes(1), all(["takes back", &gone, "asks 2"]));
+    assert_eq!(home.closes(1), all(["takes back", &gone, "rings", "asks 2"]));
     assert_eq!(home.checked(Ok(CheckAnswer::Allowed)), all([]));
     assert_eq!(home.closes(2), all([&gone]));
 }
@@ -273,7 +275,7 @@ fn a_request_that_takes_the_finger_is_checked_by_it() {
     let mut request = run(1);
     request.want.needs = vec![WantNeed::Yes, WantNeed::Finger];
     home.wants(request);
-    assert!(home.types("yes")[0].starts_with("Finger: let Claude on studio run “run 1”"));
+    assert!(home.types("yes")[1].starts_with("Finger: let Claude on studio run “run 1”"));
 }
 
 #[test]
@@ -324,7 +326,8 @@ fn three_noes_in_a_row_stop_an_agents_questions() {
         "another agent is still asked for"
     );
     assert_eq!(home.types("ask again"), all([&format!("You are asked again about {WHO}.")]));
-    home.says_no(5);
+    home.answers("no");
+    home.went(5, Ok(()));
     // Its count begins anew, and a yes sets it back.
     for number in 6..=7 {
         assert_eq!(home.wants(run(number)), all(["rings", &format!("asks {number}")]));
@@ -343,6 +346,27 @@ fn three_noes_in_a_row_stop_an_agents_questions() {
 }
 
 #[test]
+fn what_stands_when_the_third_no_gets_there_can_still_be_answered() {
+    let mut home = Home::default();
+    for number in 1..=2 {
+        home.wants(run(number));
+        home.says_no(number);
+    }
+    home.wants(run(3));
+    home.wants(run(4));
+    home.wants(run(5));
+    home.types("no");
+    assert_eq!(home.later(PATIENCE), all(["rings", "asks 4"]));
+    let did = home.went(3, Ok(()));
+    let rule = format!("rule for 5: {}", Rule::Stopped.for_the_agent());
+    assert!(did[1].starts_with("That was the third no in a row") && did[2..] == [rule], "{did:?}");
+    assert!(home.yes_opens());
+    home.checked(Ok(CheckAnswer::Allowed));
+    home.went(4, Ok(()));
+    assert_eq!(home.wants(run(6)), all(["rings", "asks 6"]), "that yes sets the count back");
+}
+
+#[test]
 fn the_person_says_which_agent_may_ask_again() {
     let mut home = Home::default();
     let none = "You are asked about every agent already.";
@@ -354,14 +378,18 @@ fn the_person_says_which_agent_may_ask_again() {
             request.label = text(label);
             home.wants(request);
             home.says_no(number);
+            home.later(SECOND);
         }
     }
-    let names = "Type `ask again` and one of these names: fix-login, “write docs”, fix-login.";
+    // The one that was stopped last comes first.
+    let names = "Type `ask again` and one of these names: fix-login #00003, “write docs”, \
+                 fix-login #00001.";
     assert_eq!(home.types("ask again"), all([names]));
     assert_eq!(home.types("Ask Again tests"), all([names]));
     let docs = "You are asked again about Claude on studio (“write docs”).";
     assert_eq!(home.types("ask again write docs"), all([docs]));
-    let both = format!("You are asked again about {WHO} and {WHO}.");
+    let third = "Claude on studio (fix-login #00003)";
+    let both = format!("You are asked again about {WHO} and {third}.");
     assert_eq!(home.types("ask again fix-login"), all([&both]));
     assert_eq!(home.types("ask again"), all([none]));
 }
@@ -378,19 +406,22 @@ fn a_request_whose_answer_does_not_get_there_is_shown_again_whole() {
     home.wants(run(1));
     home.types("yes");
     home.checked(Ok(CheckAnswer::Allowed));
-    assert_eq!(home.went(1, Err(away())), all([&failed("yes", "again"), why, "asks 1"]));
+    assert_eq!(home.went(1, Err(away())), all([&failed("yes", "again"), why, "rings", "asks 1"]));
     assert_eq!(home.types_at_once("yes"), all([EARLY]));
     // Another one comes first, whether it waits or stands by then.
     home.wants(run_of(2, 2));
     home.types("no");
     let behind = failed("no", "again after the others");
-    assert_eq!(home.went(1, Err(away())), all([&behind, why, "asks 2"]));
-    assert_eq!(home.says_no(2), all(["Claude on studio (agent-2) was told no.", "asks 1"]));
+    assert_eq!(home.went(1, Err(away())), all([&behind, why, "rings", "asks 2"]));
+    assert_eq!(
+        home.says_no(2),
+        all(["Claude on studio (agent-2) was told no.", "rings", "asks 1"])
+    );
     home.wants(run_of(2, 3));
     home.types("no");
     home.later(PATIENCE);
     let one_more = "One more request waits behind that of Claude on studio (agent-2).";
-    assert_eq!(home.went(1, Err(away())), all([&behind, why, one_more]));
+    assert_eq!(home.went(1, Err(away())), all([&behind, why, "rings", one_more]));
 }
 
 #[test]
@@ -401,7 +432,7 @@ fn an_answer_on_its_way_holds_the_others_up_for_a_moment_only() {
     assert_eq!(home.types("no"), all(["no to 1"]));
     let moment = Duration::from_nanos(1);
     assert_eq!(home.later(PATIENCE.checked_sub(moment).unwrap()), all([]));
-    assert_eq!(home.later(moment), all(["asks 2"]));
+    assert_eq!(home.later(moment), all(["rings", "asks 2"]));
     assert_eq!(home.types("no"), all(["no to 2"]), "the first one is still on its way");
     assert_eq!(home.went(1, Ok(())), all([&format!("{WHO} was told no.")]));
 }
@@ -421,7 +452,7 @@ fn an_answer_that_may_have_got_there_is_never_told_as_a_sure_one() {
             let mut home = Home::default();
             for number in 1..=3 {
                 home.wants(run(number));
-                home.types("yes");
+                home.answers("yes");
                 home.checked(Ok(said));
                 if end == "slow" {
                     home.later(30 * MINUTE);
@@ -521,9 +552,13 @@ fn a_window_that_is_too_narrow_shows_no_request() {
     home.did.columns = Some(LEAST_COLUMNS - 1);
     assert_eq!(home.wants(run(1)), all(["rings", TOO_NARROW]));
     assert_eq!(home.look(), all([]), "it is said once");
-    assert_eq!(home.types("yes"), all([TOO_NARROW]), "nothing stands that this could answer");
+    assert_eq!(
+        home.types("yes"),
+        all(["rings", TOO_NARROW]),
+        "nothing stands that this could answer"
+    );
     home.did.columns = Some(LEAST_COLUMNS);
-    assert_eq!(home.types(""), all(["asks 1"]));
+    assert_eq!(home.types(""), all(["rings", "asks 1"]));
     home.did.columns = Some(LEAST_COLUMNS - 1);
     assert_eq!(home.says_no(1), all([&format!("{WHO} was told no.")]));
     home.wants(run(2));
@@ -594,6 +629,16 @@ fn once_nobody_can_type_or_read_every_request_is_a_no() {
 }
 
 #[test]
+fn no_window_opens_for_a_terminal_that_is_gone() {
+    let mut home = Home::default();
+    home.wants(run(1));
+    home.did.torn = true;
+    let rule = format!("rule for 1: {}", Rule::Nobody.for_the_agent());
+    assert_eq!(home.types("yes"), all([OPENS, &rule]));
+    assert!(home.asks.check.is_none());
+}
+
+#[test]
 fn the_end_takes_an_open_check_back_once() {
     let mut home = Home::default();
     home.asks.take_back(&mut home.did);
@@ -603,18 +648,4 @@ fn the_end_takes_an_open_check_back_once() {
     home.asks.take_back(&mut home.did);
     home.asks.take_back(&mut home.did);
     assert_eq!(home.did(), all(["takes back"]));
-}
-
-#[test]
-fn the_noes_of_too_many_agents_are_not_kept() {
-    let mut home = Home::default();
-    for agent in 0..=MAX_COUNTED {
-        let mut request = run(1);
-        request.agent = AgentId::from_parts(2, agent.try_into().unwrap());
-        home.wants(request);
-        home.says_no(1);
-        assert!(home.asks.noes.len() <= MAX_COUNTED);
-    }
-    let first = (MachineId::from_random([7; 16]), AgentId::from_parts(2, 0));
-    assert!(!home.asks.noes.contains_key(&first), "the one that heard its last the longest ago");
 }

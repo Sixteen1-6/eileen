@@ -1,22 +1,31 @@
 //! What the tests of [`Asks`] play: the person's computer with what is open there. `requests` and
-//! `bypass` take one rule at a time, and `drawn` runs everything in any order.
+//! `bypass` take one rule at a time, `gone` what follows from a request that left by itself, `system`
+//! what the system says when one comes, and `many` agents that have one name or never stop. `drawn`
+//! runs everything in any order.
 
 mod bypass;
 mod drawn;
+mod gone;
+mod many;
 mod requests;
+mod system;
 
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 
 use eileen_contracts::ids::{Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
-use eileen_contracts::mesh::{BypassEnds, Want, WantCovers, WantText};
+use eileen_contracts::mesh::{Bypass, BypassEnds, Want, WantCovers, WantNeed, WantText};
 use eileen_mesh::agents::{ENDED, NO_AGENT, NOT_OPEN, NOT_YOURS};
 use eileen_mesh::node::Refusal;
-use eileen_platform::PlatformError;
+use eileen_mesh::serve::Shows;
+use eileen_platform::{CheckAnswer, CheckBy, CheckWords};
 
-use super::noes::{MAX_COUNTED, MAX_NOES};
+use super::allow::There;
+use super::check::{IS_OPEN, OPENS, closing};
+use super::record::Row;
 use super::*;
 use crate::mesh::mode::{is_off, title};
+use crate::wiring::person::Unasked;
 
 const SECOND: Duration = Duration::from_secs(1);
 const MINUTE: Duration = Duration::from_mins(1);
@@ -59,6 +68,12 @@ fn run(number: u64) -> Request {
     wanted(1, number, bash(&format!("run {number}")))
 }
 
+/// The same `request` of an agent on another computer.
+fn from_laptop(mut request: Request) -> Request {
+    (request.machine, request.computer) = (MachineId::from_random([8; 16]), "laptop".to_owned());
+    request
+}
+
 /// The same of another agent, whose name is its own.
 fn run_of(agent: u8, number: u64) -> Request {
     let mut request = wanted(agent, number, bash(&format!("run {number}")));
@@ -90,6 +105,12 @@ struct Did {
     stands_still: Duration,
     /// How wide it is, if it says so.
     columns: Option<usize>,
+    /// Whether the system was asked if it can ask the person, and has not said so.
+    looks: bool,
+    /// Why it cannot, if it says so.
+    cannot: Option<PlatformError>,
+    /// The whole of what was shown last for the person to answer.
+    posed: String,
     /// Whoever everything can be allowed for.
     there: There,
     /// How many ids were drawn.
@@ -116,6 +137,10 @@ impl Out for Did {
         self.columns
     }
 
+    fn rows(&self) -> Option<usize> {
+        None
+    }
+
     fn show(&mut self, lines: &str) -> bool {
         self.all.push(lines.replace('\n', " "));
         self.now += mem::take(&mut self.stands_still);
@@ -128,12 +153,17 @@ impl Out for Did {
         let asks = commands.next().map(|number| format!("asks {number}"));
         // The one of the bypass mode begins with an empty line too.
         self.all.push(asks.unwrap_or_else(|| lines.lines().nth(1).unwrap().to_owned()));
+        lines.clone_into(&mut self.posed);
         self.now += mem::take(&mut self.stands_still);
         (!self.torn).then_some(self.now)
     }
 
     fn ring(&mut self) {
         self.all.push("rings".to_owned());
+    }
+
+    fn can_ask(&mut self) {
+        assert!(!mem::replace(&mut self.looks, true), "one look is under way");
     }
 
     fn check(&mut self, words: CheckWords, by: CheckBy) {
@@ -152,7 +182,7 @@ impl Out for Did {
             Answer::No(None) => format!("no to {number}"),
             Answer::No(Some(words)) => format!("no to {number}: {words}"),
             Answer::Mode(id) => format!("{number} runs by {}", number_of(id)),
-            Answer::Rule(why) => format!("rule for {number}: {why}"),
+            Answer::Rule(rule) => format!("rule for {number}: {}", rule.for_the_agent()),
         });
     }
 
@@ -212,7 +242,12 @@ impl Out for Did {
 }
 
 impl Home {
+    /// What it did by now. If the system is asked whether it can ask the person, it says so at once.
     fn did(&mut self) -> Vec<String> {
+        if mem::take(&mut self.did.looks) {
+            let says = self.did.cannot.clone().map_or(Ok(()), Err);
+            self.asks.can_ask(&says, self.did.now, &mut self.did);
+        }
         mem::take(&mut self.did.all)
     }
 
@@ -237,6 +272,21 @@ impl Home {
     fn types(&mut self, line: &str) -> Vec<String> {
         self.later(READ);
         self.types_at_once(line)
+    }
+
+    /// The person answers what stands, a second time where the first one may have been meant for a
+    /// request that is gone.
+    fn answers(&mut self, line: &str) -> Vec<String> {
+        if self.asks.gone.is_some() {
+            assert_eq!(self.types(line).first().map(String::as_str), Some(FOR_GONE));
+        }
+        self.types(line)
+    }
+
+    /// Whether a `yes` opens the system's window for what stands.
+    fn yes_opens(&mut self) -> bool {
+        let did = self.types("yes");
+        matches!(did.as_slice(), [line, opened] if line == OPENS && opened.starts_with("Person: let "))
     }
 
     fn types_at_once(&mut self, line: &str) -> Vec<String> {
