@@ -299,7 +299,8 @@ impl State {
     /// was made before: that time it may have been done.
     ///
     /// Gives what whoever asked is told. One that is too busy may not have looked whether it did
-    /// this before, and who takes it for not done asks for it anew, under another id.
+    /// this before, and who takes it for not done asks for it anew, under another id. Any other no
+    /// would come to a new request too, so it is told as it is.
     fn refused(&mut self, number: u64, refusal: Refusal) -> MeshError {
         let Some(order) = self.orders.get(&number).filter(|order| !order.reads()) else {
             return refusal.into();

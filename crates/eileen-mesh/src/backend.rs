@@ -98,8 +98,8 @@ pub enum Happened {
         /// The last number that is gone.
         until: u64,
     },
-    /// Its computer no longer has this agent, whose end was not told: Eileen started again there.
-    /// Nothing more comes of it.
+    /// Its computer no longer has this agent, and how it ended was not told. In most cases Eileen
+    /// started again there. Nothing more comes of it.
     Gone {
         /// The agent.
         agent: AgentId,
@@ -124,8 +124,8 @@ pub enum MeshError {
     /// asked again: whoever wants it done all the same makes a new request, with a new id.
     #[error("that computer's Eileen started again; it may have done what it was asked")]
     Restarted,
-    /// It answered no, and did not do it. Or too many requests wait for it already, and it was not
-    /// asked ([`BUSY`]).
+    /// It answered no, and did nothing for this. Or too many requests wait for it already, so that
+    /// it was not asked ([`BUSY`]).
     #[error(transparent)]
     Refused(#[from] Refusal),
     /// Its answer is not one this Eileen can read.
