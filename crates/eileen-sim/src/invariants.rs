@@ -96,6 +96,7 @@ mod heard;
 mod jobs;
 mod questions;
 mod rows;
+mod service;
 mod speaker;
 mod speeds;
 

@@ -10,7 +10,8 @@
 //! No turn for Eileen ends in silence. For one that ends with nothing said or shown she says what
 //! the brain did for it, such as the job it started, and otherwise that the answer is on the HUD
 //! already, why the turn failed, or that there is no answer. A reply without a letter or a digit
-//! says nothing (`clauses`).
+//! says nothing (`clauses`). A question whose calls to the model fail ends within ten seconds, and
+//! an answer that they broke off says so (`service`).
 //!
 //! The core keeps the authority it sent each turn with: a job starts only from the turn in
 //! flight and with that authority, never with what a tool call claims (section 2.3). If a new
@@ -24,7 +25,7 @@
 use eileen_contracts::bus::{CancelSource, SpeakCause};
 use eileen_contracts::config::{Humor, Verbosity};
 use eileen_contracts::core_io::{AudioCmd, Earcon, Effect};
-use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
+use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot, ServiceProblem};
 use eileen_contracts::ids::{JobId, MonoTime, SpeakId, TurnId};
 use eileen_contracts::jobs::{Depth, TurnAuthority};
 
@@ -36,8 +37,10 @@ use crate::tool_answer::Did;
 use crate::{Core, Cx, TimerKind, turn_ctx, user_error};
 
 mod life;
+mod service;
 mod unsure;
 
+use self::service::Calls;
 use self::unsure::Addressee;
 
 /// What Eileen says when a brain turn ends before she said anything, and no reason is known.
@@ -58,6 +61,23 @@ pub(crate) struct Brain {
     live: Option<Live>,
     /// Whether the primary process runs, and its restarts.
     life: life::Life,
+    /// Why the model gave the last question no answer, until a call to it gets through.
+    failing: Option<ServiceProblem>,
+}
+
+/// Why a turn failed, in the words she says it with.
+#[derive(Debug)]
+struct Why {
+    /// When nothing of its answer was heard or seen.
+    none: String,
+    /// When part of it was; none when nothing more is said then.
+    part: Option<String>,
+}
+
+impl From<&str> for Why {
+    fn from(sentence: &str) -> Self {
+        Self { none: sentence.to_owned(), part: None }
+    }
 }
 
 /// The core keeps no words from a call, even for a job override or a replacement turn. A call
@@ -102,6 +122,8 @@ pub(crate) struct Live {
     panel_at: Option<MonoTime>,
     /// The HUD's count of deep answers when the turn started, which tells of one shown since.
     answers_at_start: u64,
+    /// Its calls to the model, once one got no answer.
+    calls: Calls,
 }
 
 impl Live {
@@ -269,6 +291,7 @@ impl Core {
             on_hud: false,
             panel_at: None,
             answers_at_start: self.hud.answers(),
+            calls: Calls::default(),
         };
         if self.turns.waiting_for_stop() {
             self.after_stop = Some(AfterStop::Brain(Box::new(next)));
@@ -318,6 +341,7 @@ impl Core {
     #[must_use = "an unsure turn may not go without a trace"]
     pub(crate) fn interrupt_brain(&mut self, cx: &mut Cx<'_>) -> Option<Live> {
         let old = self.brain.live.take()?;
+        self.timers.cancel(cx, TimerKind::Patience);
         let interrupt = BrainCmd::Interrupt { slot: BrainSlot::Primary };
         cx.push(turn_ctx(old.turn), Effect::Brain(interrupt));
         self.turns.thought(old.turn);
@@ -362,6 +386,7 @@ impl Core {
             }
             BrainEvent::TextDelta { instance, turn, text } => {
                 if self.accepts(instance, turn) {
+                    self.brain_served(cx);
                     let clauses = self.brain.live.as_mut().map(|live| live.cutter.push(text.get()));
                     if let Some(clauses) = self.for_eileen(cx, clauses.unwrap_or_default(), false) {
                         self.reply(cx, clauses, false);
@@ -371,7 +396,8 @@ impl Core {
             }
             BrainEvent::TurnDone { instance, turn, is_error, .. } => {
                 if self.accepts(instance, turn) {
-                    self.brain_done(cx, turn, is_error.then_some(NO_ANSWER));
+                    let why = is_error.then(|| self.why_failed(cx));
+                    self.brain_done(cx, turn, why);
                 }
             }
             BrainEvent::Exited { which, instance, reason, .. } => {
@@ -389,12 +415,15 @@ impl Core {
                     && self.accepts(instance, turn)
                 {
                     let why = user_error::brain_stopped_sentence(reason).unwrap_or(NO_ANSWER);
-                    self.brain_done(cx, turn, Some(why));
+                    self.brain_done(cx, turn, Some(why.into()));
                 }
             }
             BrainEvent::RateLimit(usage) => self.plan_usage = usage,
-            // The harness sends none yet (BUILD.md section 2.3, "When the model gives no answer").
-            BrainEvent::Service { .. } => {}
+            BrainEvent::Service { instance, turn, failed } => {
+                if self.accepts(instance, turn) {
+                    self.brain_service(cx, failed);
+                }
+            }
         }
     }
 
@@ -410,53 +439,58 @@ impl Core {
         true
     }
 
-    /// The turn ended: the last clause is spoken and the reply closed, unless the turn was not for
-    /// Eileen. With nothing said or shown, she says what the turn came to ([`Self::unanswered`]).
-    fn brain_done(&mut self, cx: &mut Cx<'_>, turn: TurnId, failed: Option<&'static str>) {
+    /// The turn ended: the last clause is spoken, then what is left to say about it
+    /// ([`Self::left_to_say`]), and the reply is closed, unless the turn was not for Eileen.
+    fn brain_done(&mut self, cx: &mut Cx<'_>, turn: TurnId, failed: Option<Why>) {
+        if failed.is_none() {
+            self.brain_served(cx);
+        }
         let rest = self.brain.live.as_mut().and_then(|live| live.cutter.finish());
         if let Some(clauses) = self.for_eileen(cx, rest.into_iter().collect(), true) {
             // The reply first, as on each delta: it is what finds a stopped reply.
-            self.reply(cx, clauses, true);
+            self.reply(cx, clauses, false);
             let cut_short = failed.is_some();
             let part = if cut_short { ScreenPart::CutShort } else { ScreenPart::Whole };
             self.show_screen(cx, part);
         }
         self.unsure_unanswered(cx);
         self.timers.cancel(cx, TimerKind::Panel);
-        let words = self.unanswered(failed);
+        self.timers.cancel(cx, TimerKind::Patience);
+        let words = self.left_to_say(failed);
         if words == [STILL_THERE] && !self.hud.keeps_a_deep_answer() {
             // A notice still waiting is about a deep answer in the same words, and says the same.
             self.announcements.panel_notice(None);
         }
-        if !words.is_empty() {
-            self.reply(cx, words, true);
-        }
+        self.reply(cx, words, true);
         self.brain.live = None;
         self.turns.thought(turn);
         self.spans.close_brain(turn);
     }
 
-    /// What Eileen says for the turn in flight as it ends, when nothing of it was said or came on
-    /// the screen, or a deep answer has taken the place of what did: what the brain did for it, or
-    /// else that the answer was there already, why it `failed`, or that she has none. A model can
-    /// end a turn with no text, most often after a tool's result, and the user would hear nothing.
-    /// What was done comes before why the turn failed, since that asks the user to ask again, which
-    /// would do it twice; the next question tells the reason. A turn that nobody knows was for
-    /// Eileen gets only a reason: its words are greyed instead.
-    fn unanswered(&self, failed: Option<&'static str>) -> Vec<String> {
+    /// What Eileen has yet to say for the turn in flight as it ends. When nothing of it was said or
+    /// came on the screen, or a deep answer has taken the place of what did: what the brain did for
+    /// it, or else that the answer was there already, why it `failed`, or that she has none. A
+    /// model can end a turn with no text, most often after a tool's result, and the user would hear
+    /// nothing. When something did: why no more of it comes, if that is known, unless the user
+    /// closed it. What was done comes before why the turn failed, since that asks the user to ask
+    /// again, which would do it twice; the next question tells the reason. A turn that nobody knows
+    /// was for Eileen gets only a reason: its words are greyed instead.
+    fn left_to_say(&self, failed: Option<Why>) -> Vec<String> {
         let Some(live) = self.brain.live.as_ref() else { return Vec::new() };
         let turn = live.turn;
-        let seen = self.hud.shows_reply_of(turn) || self.hud.closed_reply_of(turn);
-        if live.speak.is_some() || live.on_hud || (live.panel_at.is_some() && seen) {
-            return Vec::new();
+        let heard = live.speak.is_some() || live.on_hud;
+        let closed = self.hud.closed_reply_of(turn);
+        if heard || (live.panel_at.is_some() && (closed || self.hud.shows_reply_of(turn))) {
+            let missed = live.did.is_empty() && (heard || !closed);
+            return failed.filter(|_| missed).and_then(|why| why.part).into_iter().collect();
         }
         let done = self.what_was_done(&live.did);
         if !done.is_empty() {
             return done;
         }
         let there = self.hud.shows_all_of(turn).then_some(STILL_THERE);
-        let why = there.or(failed).or_else(|| (!live.unsure()).then_some(NO_ANSWER));
-        why.map(str::to_owned).into_iter().collect()
+        let why = there.map(str::to_owned).or_else(|| failed.map(|why| why.none));
+        why.or_else(|| (!live.unsure()).then(|| NO_ANSWER.to_owned())).into_iter().collect()
     }
 
     /// Shows the reply's screen part, the Markdown after its `---hud---` line, on the HUD's

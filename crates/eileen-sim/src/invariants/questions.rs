@@ -23,14 +23,19 @@
 //! - She tries to say the answer aloud whenever she may speak, before the HUD's line has any of it:
 //!   also when no speaker took what she said last, since one can be back with nothing to say so.
 //! - What no speaker takes of her words is on the HUD ([`super::speaker`]).
+//! - A question whose calls to the model get no answer ends within the plan's time
+//!   ([`super::service`]): with the turn, or by the core, which takes it back. While they are tried
+//!   again the HUD's line has something to say, and once it ended she names the cause. She need not
+//!   when she did something for the question, when its answer is all there, or when her reply was
+//!   stopped.
 //! - The core may be unsure whether it was for Eileen, and then tells the brain so ([`UNSURE`]). The
 //!   HUD may show the user's own words greyed in place of an answer, unless the brain wrote one. And
 //!   an older line stays there, which tells the answer if it has all its words.
-//! - It is taken back only for something else: a newer question, a command that does something, or
-//!   its own deep answer, when that came before its reply. An empty one is no answer, and nobody
-//!   waits for one that was anticipated. "Go on" does something when it plays what was left of a
-//!   reply that was stopped: aloud, or on the HUD's line if that did not have it already and no
-//!   answer to the question is coming there.
+//! - Otherwise it is taken back only for something else: a newer question, a command that does
+//!   something, or its own deep answer, when that came before its reply. An empty one is no answer,
+//!   and nobody waits for one that was anticipated. "Go on" does something when it plays what was
+//!   left of a reply that was stopped: aloud, or on the HUD's line if that did not have it already
+//!   and no answer to the question is coming there.
 //!
 //! The rules hold step by step, with no time limit on an answer: how long a brain may be silent is
 //! the harness's own deadline. A core that restarts lets its question go, with its brain. Only the
@@ -45,6 +50,7 @@ use eileen_contracts::ids::{Envelope, JobId, TraceCtx, TurnId};
 use eileen_contracts::jobs::{CallOrigin, Job, JobKind, JobStatus};
 use eileen_contracts::speech::SpeechCmd;
 
+use super::service::Outage;
 use super::speaker::{AFTER_A_CALL, Speaker};
 use super::speeds::deep_answer_asked_for;
 use super::{Violation, says_something};
@@ -56,6 +62,12 @@ const ASKED_WITHIN_MS: u64 = 100;
 
 /// The HUD's line while a question waits for an answer that can not be spoken. It answers nothing.
 const CUE: &str = "Thinking...";
+
+/// The end of the HUD's line while its calls to the model fail. It answers nothing either.
+const TRYING: &str = ", trying again";
+
+/// What she says of an answer that is all on the HUD.
+const ALL_THERE: &str = "still on the HUD";
 
 /// The process that refuses a question sent to an empty slot.
 const NOBODY: u32 = 0;
@@ -81,6 +93,7 @@ struct Routed {
 
 /// A question the brain was asked.
 #[derive(Debug)]
+#[expect(clippy::struct_excessive_bools, reason = "independent facts about one question")]
 struct Asked {
     turn: TurnId,
     /// The process it went to.
@@ -93,32 +106,56 @@ struct Asked {
     told: bool,
     /// Whether an answer to it is coming: some was said or shown, and nothing stopped it.
     coming: bool,
+    /// Whether she did something for it.
+    acted: bool,
+    /// Its calls to the model, while none gets an answer.
+    outage: Option<Outage>,
 }
 
 impl Asked {
+    /// Whether what process `instance` sends for `turn` is for this question.
+    fn is_for(&self, instance: u32, turn: TurnId) -> bool {
+        instance == self.instance && turn == self.turn
+    }
+
     /// Whether `event` is its end.
     fn ended_by(&self, event: &BrainEvent) -> bool {
         match event {
-            BrainEvent::TurnDone { instance, turn, .. } => {
-                *instance == self.instance && *turn == self.turn
-            }
+            BrainEvent::TurnDone { instance, turn, .. } => self.is_for(*instance, *turn),
             BrainEvent::Exited { instance, .. } => *instance == self.instance,
-            BrainEvent::Ready { .. } | BrainEvent::TextDelta { .. } | BrainEvent::RateLimit(_) => {
-                false
-            }
+            BrainEvent::Ready { .. }
+            | BrainEvent::TextDelta { .. }
+            | BrainEvent::RateLimit(_)
+            | BrainEvent::Service { .. } => false,
+        }
+    }
+
+    /// Whether `event` shows that a call to the model got through.
+    fn is_served_by(&self, event: &BrainEvent) -> bool {
+        if let BrainEvent::Service { instance, turn, failed: None }
+        | BrainEvent::TextDelta { instance, turn, .. }
+        | BrainEvent::TurnDone { instance, turn, is_error: false, .. } = event
+        {
+            self.is_for(*instance, *turn)
+        } else {
+            false
         }
     }
 
     /// Follows `event`, and tells whether it is part of the answer, its end included.
     fn answered_by(&mut self, event: &BrainEvent) -> bool {
         if let BrainEvent::TextDelta { instance, turn, text } = event
-            && *instance == self.instance
-            && *turn == self.turn
+            && self.is_for(*instance, *turn)
         {
             self.text.push_str(text.get());
             return true;
         }
         self.ended_by(event)
+    }
+
+    /// Whether the user stopped the answer.
+    const fn is_stopped(&self) -> bool {
+        self.told && !self.coming
     }
 
     /// The words that the brain wrote for her to say.
@@ -150,10 +187,17 @@ fn words<'t>(lines: impl Iterator<Item = &'t str>) -> String {
 #[expect(clippy::struct_excessive_bools, reason = "independent facts about one step")]
 #[derive(Debug, Default)]
 struct Step {
-    /// The question whose end the step's input brought.
+    /// The question whose end the step's input brought, and whether that was an error.
     ended: Option<Asked>,
-    /// The input is part of the answer, so text new on the HUD is for the question.
+    failed: bool,
+    /// The input is part of the answer, so text new on the HUD is for the question. Or the question
+    /// ends in this step though its brain goes on.
     answering: bool,
+    /// The input is the brain asking for something in the question's turn.
+    asks: bool,
+    /// Whether the user was told something for the question before this step, and what in it.
+    told_before: bool,
+    words: String,
     /// The input is a timer. A reply stopped on one was stopped by the user's words, which leave its
     /// question with the brain; a mute or a call that stops one sends it on to the HUD.
     timer: bool,
@@ -182,6 +226,25 @@ struct Step {
     deep_answer: Option<(JobId, TurnId)>,
 }
 
+impl Step {
+    /// Whether something in this step takes the place of `asked`.
+    fn replaces(&self, asked: &Asked) -> bool {
+        let landed = |(job, turn)| self.found == Some(job) && turn == asked.turn;
+        self.replaced
+            || self.deep_answer.is_some_and(landed)
+            || (self.goes_on && self.shown && !asked.coming)
+    }
+
+    /// Whether she says in this step that `asked` got no answer, or no more of one, for `cause`, or
+    /// has no need to.
+    fn tells(&self, asked: &Asked, cause: &str) -> bool {
+        asked.acted
+            || (self.told_before && asked.is_stopped())
+            || self.words.contains(cause)
+            || self.words.contains(ALL_THERE)
+    }
+}
+
 /// What invariant 19 keeps between steps.
 #[derive(Debug, Default)]
 pub(crate) struct QuestionWatch {
@@ -190,6 +253,8 @@ pub(crate) struct QuestionWatch {
     asked: Option<Asked>,
     /// She may say the answer to the newest question, and has said none of it.
     aloud: bool,
+    /// The last question ended since the model gave no answer, and no call got through since.
+    unserved: bool,
     /// Eileen's speech was stopped, and where is still to be reported.
     stopping: bool,
     speaker: Speaker,
@@ -206,6 +271,11 @@ fn line_of(hud: &HudState) -> Option<&str> {
     Some(line).filter(|line| !line.is_empty())
 }
 
+/// Whether `line` says no more than that an answer is waited for.
+fn is_waiting(line: &str) -> bool {
+    line == CUE || line.ends_with(TRYING)
+}
+
 /// Whether the line of `new` has an answer that `old` did not show. A job's notice that stood
 /// beside the line and has taken it is none.
 fn line_answers(new: &HudState, old: Option<&HudState>) -> bool {
@@ -216,7 +286,7 @@ fn line_answers(new: &HudState, old: Option<&HudState>) -> bool {
             notices.filter(|notice| notice.get() == line).count()
         };
         let known = old.is_some_and(|old| line_of(old) == Some(line) || beside(old) > beside(new));
-        line != CUE && says_something(line) && !known
+        !is_waiting(line) && says_something(line) && !known
     })
 }
 
@@ -261,15 +331,27 @@ impl QuestionWatch {
             self.aloud &= !on;
         }
         let Some(asked) = &mut self.asked else { return };
+        self.step.told_before = asked.told;
         if let Input::Brain(event) = input {
             self.step.answering = asked.answered_by(event);
+            if asked.is_served_by(event) {
+                asked.outage = None;
+                self.unserved = false;
+            } else if let BrainEvent::Service { instance, turn, failed: Some(failed) } = event
+                && asked.is_for(*instance, *turn)
+            {
+                let outage = Outage::after(asked.outage, *failed, now_ms, self.unserved);
+                asked.outage = Some(outage);
+            }
             if asked.ended_by(event) {
+                self.step.failed = matches!(event, BrainEvent::TurnDone { is_error: true, .. });
                 self.step.ended = self.asked.take();
             }
         } else if let Input::ToolCall(call) = input {
             // The text of a question that may not be for Eileen is kept back until it clearly is.
-            self.step.answering =
+            self.step.asks =
                 matches!(call.origin, CallOrigin::Brain { turn, .. } if turn == asked.turn);
+            self.step.answering = self.step.asks;
         }
     }
 
@@ -289,7 +371,7 @@ impl QuestionWatch {
             Effect::Speech(SpeechCmd::Speak { speak, clauses, .. }) => {
                 self.speaker.says(*speak, ctx, clauses);
                 if clauses.iter().any(|clause| says_something(clause)) {
-                    self.answered(ctx.turn);
+                    self.answered(ctx.turn, &clauses.join(" "));
                     self.step.replaced |= self.step.goes_on;
                 }
             }
@@ -308,10 +390,22 @@ impl QuestionWatch {
                     text: String::new(),
                     told: false,
                     coming: false,
+                    acted: false,
+                    outage: None,
                 });
             }
             Effect::Brain(BrainCmd::Interrupt { slot: BrainSlot::Primary }) => {
                 self.step.taken_back = self.asked.take();
+                // Text that is new on the HUD says why the core gave up on it, or is the rest of an
+                // older reply that "go on" plays.
+                let taken_back = self.step.taken_back.as_ref();
+                let waited = taken_back.is_some_and(|asked| asked.outage.is_some());
+                self.step.answering |= waited && !self.step.goes_on;
+            }
+            Effect::ToolReply { result, .. } if self.step.asks && !result.is_error => {
+                if let Some(asked) = &mut self.asked {
+                    asked.acted = true;
+                }
             }
             Effect::Persist(Record::JobUpsert(job)) => self.saved(job),
             Effect::Speech(_)
@@ -415,31 +509,44 @@ impl QuestionWatch {
         if line || panel_answers(state, old) {
             self.step.shown |= !had_the_line(state, old);
             if self.step.answering {
-                let answers = self.asked.as_ref().or(self.step.ended.as_ref());
-                let turn = answers.map(|asked| asked.turn);
+                let turn = self.questions().next().map(|asked| asked.turn);
                 self.step.unspoken = turn.filter(|_| line && self.aloud);
-                self.answered(turn);
+                self.answered(turn, state.speaking.as_deref().unwrap_or_default());
             }
         }
         let greyed = state.heard.as_ref().filter(|heard| heard.addressed == Some(false));
-        for asked in [&mut self.asked, &mut self.step.ended].into_iter().flatten() {
-            let its = greyed.is_some_and(|heard| heard.turn == asked.turn);
-            if its && asked.unsure && !asked.has_an_answer() {
+        let greyed = greyed.map(|heard| heard.turn);
+        let mut taken_back = None;
+        for asked in self.questions().filter(|asked| greyed == Some(asked.turn)) {
+            if asked.unsure && !asked.has_an_answer() {
                 (asked.told, asked.coming) = (true, false);
-                self.speaker.takes_back(asked.turn);
+                taken_back = greyed;
             }
+        }
+        if let Some(turn) = taken_back {
+            self.speaker.takes_back(turn);
         }
         self.hud = Some(state.clone());
     }
 
-    /// Some of the answer to `turn` was said or shown.
-    fn answered(&mut self, turn: Option<TurnId>) {
-        for asked in [&mut self.asked, &mut self.step.ended].into_iter().flatten() {
-            if turn == Some(asked.turn) {
-                (asked.told, asked.coming) = (true, true);
-                self.aloud = false;
-                self.speaker.answered(asked.turn);
-            }
+    /// The question the brain has, and the one that is over with this step.
+    fn questions(&mut self) -> impl Iterator<Item = &mut Asked> {
+        let Self { asked, step: Step { ended, taken_back, .. }, .. } = self;
+        [asked, ended, taken_back].into_iter().flatten()
+    }
+
+    /// Some of the answer to `turn` was said or shown: `words`, if they are on the HUD's line or
+    /// went to her voice.
+    fn answered(&mut self, turn: Option<TurnId>, words: &str) {
+        let mut told = None;
+        for asked in self.questions().filter(|asked| turn == Some(asked.turn)) {
+            (asked.told, asked.coming) = (true, true);
+            told = turn;
+        }
+        if let Some(turn) = told {
+            self.aloud = false;
+            self.speaker.answered(turn);
+            self.step.words.push_str(words);
         }
     }
 
@@ -454,7 +561,16 @@ impl QuestionWatch {
         let fail = |detail: String| Err(Violation::new(Self::N, Self::NAME, detail));
         let step = std::mem::take(&mut self.step);
         let line = self.hud.as_ref().and_then(line_of);
-        if let Some(ended) = step.ended {
+        // Taken back for no other question or command: the core gave up on it.
+        let given_up = step.taken_back.as_ref().filter(|asked| !step.replaces(asked));
+        if let Some(Asked { turn, outage, .. }) = given_up
+            && !outage.is_some_and(|outage| outage.is_over(now_ms))
+        {
+            return fail(format!(
+                "{turn} was taken back from the brain for nothing else at {now_ms} ms: {outage:?}"
+            ));
+        }
+        if let Some(ended) = step.ended.as_ref().or(given_up) {
             let turn = ended.turn;
             let there = ended.unsure && line.is_some_and(|line| ended.is_told_by(line));
             if !ended.told && !there {
@@ -470,6 +586,17 @@ impl QuestionWatch {
                 return fail(format!(
                     "no speaker took the answer to {turn}, and {more:?} did not follow on the line"
                 ));
+            }
+            let gave_up =
+                |outage: &Outage| given_up.is_some() || (step.failed && !outage.goes_on());
+            if let Some(outage) = ended.outage.filter(gave_up) {
+                self.unserved = true;
+                if !step.tells(ended, outage.cause()) {
+                    return fail(format!(
+                        "{turn} got no answer, and she says only {:?}",
+                        step.words
+                    ));
+                }
             }
         }
         if let Some(turn) = step.unspoken {
@@ -496,16 +623,6 @@ impl QuestionWatch {
         if step.cued && !gives_way && line.is_some_and(|line| line != CUE) {
             return fail(format!("a question is asked with {line:?} in place of the cue"));
         }
-        let replaced = |asked: &Asked| {
-            let landed = |(job, turn)| step.found == Some(job) && turn == asked.turn;
-            step.replaced
-                || step.deep_answer.is_some_and(landed)
-                || (step.goes_on && step.shown && !asked.coming)
-        };
-        if let Some(Asked { turn, .. }) = step.taken_back.as_ref().filter(|asked| !replaced(asked))
-        {
-            return fail(format!("{turn} was taken back from the brain for nothing else"));
-        }
         let asked = self.asked.as_ref().map(|asked| asked.turn.to_string());
         if !waiting.iter().eq(asked.iter()) {
             return fail(format!(
@@ -518,6 +635,16 @@ impl QuestionWatch {
         {
             let Asked { turn, instance, .. } = asked;
             return fail(format!("{turn} went to brain process {instance}, which never ends it"));
+        }
+        if let Some(asked @ Asked { turn, outage: Some(outage), .. }) = &self.asked {
+            if outage.lasts_too_long(now_ms) {
+                return fail(format!(
+                    "{turn} still waits for an answer at {now_ms} ms: {outage:?}"
+                ));
+            }
+            if outage.goes_on() && !asked.is_stopped() && line.is_none_or(|line| line == CUE) {
+                return fail(format!("nothing says that {turn} is tried again: {outage:?}"));
+            }
         }
         match self.routed {
             Some(Routed { turn, at_ms, .. }) if now_ms > at_ms.saturating_add(ASKED_WITHIN_MS) => {

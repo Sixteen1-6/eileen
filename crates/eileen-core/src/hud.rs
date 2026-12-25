@@ -501,8 +501,9 @@ impl Core {
         // says that a question was taken when neither an earcon nor her voice can.
         let quiet = !self.can_be_heard() || self.brain_during_call();
         let mut line = self.hud.line.clone().or_else(|| {
-            (quiet && self.turns.thinking().is_some() && self.brain.may_answer())
-                .then(|| "Thinking...".to_owned())
+            let thinking = quiet && self.turns.thinking().is_some() && self.brain.may_answer();
+            let trying_again = self.brain.trying_again();
+            trying_again.or_else(|| thinking.then_some("Thinking...")).map(str::to_owned)
         });
         let mut rows = Vec::new();
         if let Some(notice) = &self.hud.notice {

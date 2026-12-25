@@ -112,6 +112,11 @@ fn writes(turn: TurnId, words: &str) -> Input {
 }
 
 const fn ended(instance: u32, turn: TurnId) -> Input {
+    ends_with(instance, turn, false)
+}
+
+/// The turn ends, in an error or not.
+const fn ends_with(instance: u32, turn: TurnId, is_error: bool) -> Input {
     let cost = Cost {
         duration_ms: 0,
         api_ms: 0,
@@ -120,7 +125,7 @@ const fn ended(instance: u32, turn: TurnId) -> Input {
         tokens_out: 0,
         tokens_cache_read: 0,
     };
-    let done = BrainEvent::TurnDone { instance, turn, cost, context_tokens: 0, is_error: false };
+    let done = BrainEvent::TurnDone { instance, turn, cost, context_tokens: 0, is_error };
     Input::Brain(done)
 }
 
@@ -717,4 +722,5 @@ fn a_core_that_restarts_lets_its_question_go() {
     broken(history.step(&done(turn(1)), vec![]), "the user was told nothing");
 }
 
+mod service;
 mod speaker;

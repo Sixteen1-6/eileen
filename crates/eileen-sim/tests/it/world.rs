@@ -6,7 +6,8 @@ use eileen_contracts::bus::BusEvent;
 use eileen_contracts::connectors::{SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent, UserInput};
 use eileen_contracts::harness::{
-    BrainCmd, BrainSlot, HookDecision, HookReply, WorkerCmd, WorkerEvent, WorkerRefusal,
+    BrainCmd, BrainSlot, HookDecision, HookReply, ServiceProblem, WorkerCmd, WorkerEvent,
+    WorkerRefusal,
 };
 use eileen_contracts::hud::HudPanel;
 use eileen_contracts::ids::{Personal, TurnId, Untrusted};
@@ -17,7 +18,7 @@ use eileen_sim::faults::{
     SPEECH_SLOW_LOAD, WORKER_CRASH,
 };
 use eileen_sim::invariants::ChildEvent;
-use eileen_sim::parts::{LOAD_MS, Process, SLOW_LOAD_MS};
+use eileen_sim::parts::{LOAD_MS, Outage, Process, SLOW_LOAD_MS, Then};
 use eileen_sim::world::StepOutcome;
 use eileen_sim::{BrainReply, Profile, World};
 
@@ -309,6 +310,42 @@ fn a_lost_speaker_says_so_before_a_clause_is_ready() {
         );
         assert!(once, "answer {n}: {reports:?}");
     }
+}
+
+/// The CLI goes on for minutes, and nobody waits that long. It is not at fault, so it stays, and
+/// the question after the outage is answered without a new start.
+#[test]
+fn a_question_ends_soon_while_claude_cannot_be_reached_and_the_brain_stays() {
+    let mut world = ready("default");
+    let then = Then::Lasts;
+    let offline = Outage { problem: ServiceProblem::Unreachable, then, mid_answer: false };
+    let line = |world: &World| world.hud().and_then(|hud| hud.speaking.clone());
+    let why = "I can't reach Claude, so I can't answer: check your internet connection, \
+               then ask me again.";
+    // The CLI's fifth try is its last that comes in ten seconds, and its third that does in two.
+    for (n, last_try_ms) in [(1, 7_500), (2, 1_500)] {
+        let before = spoken(&world).len();
+        world.script_brain(BrainReply::text(&["Nobody hears this."]).failing(offline));
+        say(&mut world, n, "Eileen, tell me about rivers");
+        settle(&mut world, last_try_ms - 1);
+        assert_eq!(line(&world).as_deref(), Some("Can't reach Claude, trying again"));
+        assert_eq!(spoken(&world).len(), before, "question {n} still waits");
+        settle(&mut world, 1);
+        assert_eq!(spoken(&world)[before..].join(" "), why, "question {n}");
+        assert_eq!(line(&world), None, "it is over");
+        settle(&mut world, 10_000);
+    }
+    let before = spoken(&world).len();
+    world.script_brain(BrainReply::text(&["Rivers carry water."]));
+    say(&mut world, 3, "Eileen, tell me about rivers");
+    settle(&mut world, 1_000);
+    assert_eq!(spoken(&world)[before..], ["Rivers carry water."]);
+    let sent = |what: fn(&BrainCmd) -> bool| {
+        let cmds = world.effects().iter();
+        cmds.filter(|effect| matches!(&effect.body, Effect::Brain(cmd) if what(cmd))).count()
+    };
+    assert_eq!(sent(|cmd| matches!(cmd, BrainCmd::Interrupt { .. })), 2);
+    assert_eq!(sent(|cmd| matches!(cmd, BrainCmd::Start { .. } | BrainCmd::Stop { .. })), 0);
 }
 
 /// Each question starts the process again, and is told why it did not start this time.

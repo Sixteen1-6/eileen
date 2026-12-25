@@ -3,7 +3,7 @@
 //! sentences and fixes as the core meets them.
 
 use eileen_contracts::bus::{FixAction, UserError, UserErrorKind};
-use eileen_contracts::harness::{AccountProblem, BrainExit};
+use eileen_contracts::harness::{AccountProblem, BrainExit, ServiceProblem};
 use eileen_contracts::speech::VoiceLoss;
 
 /// A `jobs_dispatch` of `ml_project`, the one kind v0.1 does not run (section 2.5): the
@@ -131,4 +131,66 @@ pub(crate) fn voice_lost(why: VoiceLoss) -> UserError {
         }
     };
     UserError { kind: UserErrorKind::VoiceLost, sentence: sentence.to_owned(), fix: None }
+}
+
+/// Where the vendor shows how much of the plan is used and when it resets.
+const USAGE_PAGE: &str = "https://claude.ai/settings/usage";
+/// Where the vendor says that its servers have trouble.
+const STATUS_PAGE: &str = "https://status.claude.com";
+
+/// A question that the model gave no answer to, or only a part of one.
+pub(crate) struct NoAnswer {
+    /// For one with no answer.
+    pub(crate) error: UserError,
+    /// What she says when part of the answer was heard or seen.
+    pub(crate) broke_off: String,
+}
+
+/// The model gave no answer, or no more of one, for `problem`, though the brain runs (`brain`'s
+/// `service`). A limit is used up until `resets`, if that is known. Each sentence has the cause and
+/// what to do about it, since that question is not asked again by itself. Nothing opens a page for
+/// a computer that is offline, so that problem has no fix.
+pub(crate) fn no_answer(problem: ServiceProblem, resets: Option<&str>) -> NoAnswer {
+    let until = resets.map(|at| format!(" until {at}")).unwrap_or_default();
+    let then = if resets.is_some() { "then" } else { "when it resets" };
+    let (cause, todo, page) = match problem {
+        ServiceProblem::LimitReached { model_only: false, .. } => (
+            format!("Your Claude plan's limit is used up{until}"),
+            format!("ask me again {then}"),
+            Some(USAGE_PAGE),
+        ),
+        ServiceProblem::LimitReached { model_only: true, .. } => (
+            format!("Your Claude plan's limit for the model I use is used up{until}"),
+            format!("ask me again {then}, or start me with another model"),
+            Some(USAGE_PAGE),
+        ),
+        ServiceProblem::Unreachable => (
+            "I can't reach Claude".to_owned(),
+            "check your internet connection, then ask me again".to_owned(),
+            None,
+        ),
+        ServiceProblem::Busy => (
+            "Claude is having trouble right now".to_owned(),
+            "ask me again in a few minutes".to_owned(),
+            Some(STATUS_PAGE),
+        ),
+    };
+    let sentence = |so: &str| format!("{cause}, so {so}: {todo}.");
+    NoAnswer {
+        error: UserError {
+            kind: UserErrorKind::NoAnswer,
+            sentence: sentence("I can't answer"),
+            fix: page.map(|uri| FixAction::OpenUri { uri: uri.to_owned() }),
+        },
+        broke_off: sentence("that is all I have"),
+    }
+}
+
+/// What the HUD says while the CLI tries a failed call again.
+pub(crate) const fn trying_again(problem: ServiceProblem) -> &'static str {
+    match problem {
+        ServiceProblem::LimitReached { .. } => "Your Claude plan's limit is used up, trying again",
+        ServiceProblem::Unreachable => "Can't reach Claude, trying again",
+        ServiceProblem::Busy => "Claude is having trouble, trying again",
+    }
 }
