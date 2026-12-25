@@ -119,7 +119,7 @@ Read in their code on 2026-12-23.
 | vibe-kanban (`crates/executors`, [09576b3e65](https://github.com/BloopAI/vibe-kanban/tree/09576b3e65/crates/executors), read on 2026-12-24) | the executors | each vendor's CLI behind one trait | there a start hands back a process that somebody else has to end, and only the start shows that a CLI is missing; here one future is the whole agent, and a node offers only what is there |
 | Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2, read on 2026-12-24) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
 | Paradev (`packages`, [e593fe5](https://github.com/ParadevAI/Paradev/tree/e593fe57e33f9782ffc95aa4d2ba044650aae57f/packages), read on 2026-12-25) | `tools/src/operations/workspaces/create.ts`, `host-service/src/workers/tasks/checkpoints.ts`, `host-service/src/runtime/git/save-uncommitted-changes.ts` | a start on another computer names a worktree or the folder itself (decision D111); an undo puts back only what still is as the turn left it; the marks by which git overlooks a change are lifted before anything is kept | a removal that somebody asks for keeps what is new as well, where theirs only warns; the work comes home without a remote; and a folder without git can be undone too |
-| OpenHarness (`cli/src/lib`, [da149ec](https://github.com/autonomous-ai/openharness/tree/da149ec3aba3202cd813ea3146dcdcbac33d272f/cli/src/lib), read on 2026-12-25) | `projectFolder.ts`, `gitProject.ts`, `worktreeDeletion.ts` | making a folder reserves its name; the branch comes first, and only where there is none; one worktree at a time, with ten minutes for it | it looks twice before it removes, and something can change after the second look. Here the copy is moved aside first and looked at there |
+| OpenHarness (`cli/src/lib`, [da149ec](https://github.com/autonomous-ai/openharness/tree/da149ec3aba3202cd813ea3146dcdcbac33d272f/cli/src/lib), read on 2026-12-25) | `projectFolder.ts`, `gitProject.ts`, `worktreeDeletion.ts` | making a folder reserves its name; the branch comes first, and only where there is none; one worktree at a time, with ten minutes for it | it looks twice before it removes, and something can change after the second look. Here the copy's agents end first, it is looked at where it was moved to, and each file is compared again right before it goes |
 | worktrunk (`src/git`, [df715ed](https://github.com/max-sixty/worktrunk/tree/df715edf81dcbb4a0ba091bc919df9614bda360f/src/git), read on 2026-12-25) | `remove.rs`, `repository/working_tree.rs` | everything is kept before anything is forced, by a copy of the index, so the user's own stays as it is; a branch goes only while it still names the commit that was looked at | what git ignores is kept as well, which its backup leaves out |
 | workmux (`src`, [ed6f3ac](https://github.com/raine/workmux/tree/ed6f3ac961a3ffb132f547fbc3e72603a8322250/src), read on 2026-12-25) | `workflow/cleanup_tree.rs`, `remote/git.rs` | a folder that was moved aside is known again by its device and file number before it is deleted, and no link in it is followed | on Windows as well, where others' removals [went through a junction](https://github.com/openai/codex/issues/34702) and deleted files outside |
 | OpenCode (`packages/core/src`, [16cf4be](https://github.com/anomalyco/opencode/tree/16cf4bee32b7d609fbd7e6116464d10e2fff60dc/packages/core/src), read on 2026-12-25) | `snapshot.ts`, `git.ts` | a git store of its own that borrows the repository's objects, so nothing is written into the user's | its undo takes back all that changed meanwhile, whoever did it. Here only the agent's files go back, byte for byte, since git converts nothing in the store |
@@ -433,7 +433,14 @@ BUILD.md section 2.5, "Work folders", have the rules. None of it is built yet (2
 
 - **A hook has a second home.** One that stands in the settings (`hook.<name>.command`) ran at
   `worktree add`, at `update-ref` and at `git status` although `core.hooksPath` named an empty folder.
-  `hook.<name>.enabled=false` stops it.
+  `hook.<name>.enabled=false` stops it, through `GIT_CONFIG_COUNT` also for a hook called `a=b`, which `-c`
+  cannot name. An `includeIf` for worktrees or for a branch brought in a hook and a filter that only the new
+  copy had. After `worktree add --no-checkout` they could be read there, before any file came.
+- **A filter can be required.** `git lfs install` sets `filter.lfs.required=true`: with the driver emptied git
+  made no copy and left the branch behind; with `required=false` it made one. git-lfs 3.8.1 took the pointer
+  for unchanged at `add -A` and at a merge. With a stand-in for git-crypt, `git add -A` scrambled the files a
+  second time and stored that. Marked `skip-worktree` they stayed as they were, but in a sparse checkout git
+  lifts that mark from every file that is there, and only `assume-unchanged` held.
 - **Git deletes without a word.** `git worktree remove` without `--force` ended with 0 and took ignored
   files, new files that `status.showUntrackedFiles=no` or a `core.excludesFile` hid, changes to files that
   are marked assume-unchanged, and a whole repository inside an ignored folder.
@@ -441,29 +448,43 @@ BUILD.md section 2.5, "Work folders", have the rules. None of it is built yet (2
   picks by itself, files with LF or mixed line ends came back with other bytes. In a store whose
   `info/attributes` says `* -text -filter -ident -working-tree-encoding`, with an index that starts empty,
   every byte came back, and the person's `.git` stayed as it was.
+- **Borrowed objects go.** Forty days after a squash merge and a deleted branch, `git gc` took what the store of
+  a kept state had borrowed. A store that held only the five files which a turn had changed, before and after it,
+  took 28 KiB of a checkout of 2.4 MB and gave every byte back after `git gc --prune=now`.
+- **Who changed a file** two states do not say: the person's own edit during a turn, and all files of a
+  branch that they switched to, looked like the agent's.
 - **A copy that was moved aside** can still be read by git (`GIT_DIR`, `GIT_WORK_TREE`), and
   `git worktree remove <old path>` then forgets exactly that one. `prune` would forget every worktree whose
-  folder is away, such as one on a drive that is not plugged in.
+  folder is away, such as one on a drive that is not plugged in. A program that had a file open there went on
+  writing after the look. A submodule's commits lay in `.git/worktrees/<copy>/modules` and went with the copy.
+- **What comes back.** From one bundle came the branch, a commit that only the copy's own log had named, what
+  was staged and what lay on the disk on top of it, after the repository had forgotten all of it.
+- **Capitals.** On a disk that does not tell them apart, a new branch `eileen/fix` hid an older `eileen/Fix`
+  that git had packed.
 - **Home without a remote.** The checkout held a commit that nobody had pushed. A bundle made with
   `<branch> --not --remotes` could be fetched at home, one against the base alone could not.
 - **A commit where nobody sits.** Where the settings knew no name, `git commit` put the computer's name into
   the address. With `user.useConfigOnly=true` it fails instead.
 
-Not tried: an agent in such a copy, git-lfs itself, Windows, Linux and any other version of git.
+Not tried: an agent in such a copy, git-crypt itself, Windows, Linux and any other version of git.
 
 The order of the work, a pull request or two each:
 
 1. Git starts nothing of the repository's (`eileen_harness::git`).
 2. The check of a folder that a setting, a job or a start names.
 3. Work folders with their records, and new folders in the jobs folder.
-4. A folder by name on a node, one without git at first, and a second agent in it.
-5. The repository's git folder counts as the agent's own. Until then every git command there asks.
-6. Copies, then what comes along into one. From here on an agent can be sent into a project.
-7. Kept states, with what git says came of a turn.
-8. The look at what changed (`mesh_changes`), clearing (`mesh_folder`), and undo. The checkout itself can
-   be asked for once an undo exists.
-9. The coding jobs of `eileen run`.
-10. The work comes home without a remote.
+4. The repository's git folder counts as the agent's own (until then every git command there asks), and the
+   four settings for a worker's environment.
+5. Copies, then what comes along into one. A start can name a repository, and a second agent joins the first
+   by naming its copy. From here on an agent can be sent into a project.
+6. A repository's `CLAUDE.md` and `AGENTS.md` for Claude, read by Eileen.
+7. Kept states, with what git says came of a turn. From here on a folder without git can be named.
+8. Undo, and with it the checkout itself, which the home asks the person for.
+9. The look at what changed (`mesh_changes`), clearing and bringing back (`mesh_folder`), and the removal after
+   90 days, which a node does itself, since it has no core.
+10. The second yes for a repository's hooks, with the digest of them.
+11. The coding jobs of `eileen run`.
+12. The work comes home without a remote.
 
 The first real use is tried on a copy of a small test repository and not on anybody's work.
 
