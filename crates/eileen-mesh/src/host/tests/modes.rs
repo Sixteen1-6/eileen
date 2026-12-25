@@ -40,6 +40,19 @@ async fn an_agent_that_starts_while_it_is_on_knows_and_hears_when_it_is_over() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_session_that_does_not_look_hears_what_is_on_and_of_nothing_that_never_was() {
+    let (host, desk) = shows("heedless");
+    settle().await;
+    let heard = |number| events(&host, number)[2..].to_vec();
+    assert_eq!(heard(1), []);
+    say(&host, &desk, &[all(1, None)]);
+    host.ask_by(Some(&desk), name::START, start(2, "heedless")).unwrap();
+    settle().await;
+    let on = vec![hears(Covered::UntilOff)];
+    assert_eq!([heard(1), heard(2)], [on.clone(), on]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_session_hears_of_it_ahead_of_all_else_and_nothing_once_it_must_end() {
     let (host, desk) = shows("hang");
     let (tells, told) = channel::bounded("test", MAX_ORDERS);

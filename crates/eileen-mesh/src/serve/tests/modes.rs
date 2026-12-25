@@ -182,6 +182,19 @@ async fn one_for_an_agent_that_is_not_there_yet_waits_for_it() {
     assert_eq!(two.shown(), [mode(1), mode(2)]);
 }
 
+/// Whoever sits there must see that it is for more agents than it was.
+#[tokio::test(start_paused = true)]
+async fn one_that_is_for_other_agents_now_is_shown_anew() {
+    let mut two = two().await;
+    two.starts("work").await;
+    for (named, only) in [(one(1, 1), Some(agent(1))), (all(1, None), None)] {
+        two.on(&[named]).await;
+        timeout(SECOND, two.modes.changed()).await.expect("nobody was told");
+        let shown = two.modes.now().into_iter().map(|one| one.agent.map(|(agent, _)| agent));
+        assert_eq!((shown.collect::<Vec<_>>(), two.knows(1)), (vec![only], Shows::Yes));
+    }
+}
+
 /// What the mode allows is one call, and only the person's own yes can be for more.
 #[tokio::test(start_paused = true)]
 async fn the_same_build_asks_again_once_the_mode_is_off() {
@@ -230,7 +243,7 @@ async fn what_was_ended_there_over_a_cut_link_is_over_once_the_two_meet() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn what_home_turned_off_over_a_cut_link_is_off_before_anything_else_is_asked() {
+async fn what_home_turned_off_over_a_cut_link_is_off_once_the_two_meet() {
     let two = two().await;
     two.starts("want the mode").await;
     two.on(&[all(1, None)]).await;

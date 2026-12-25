@@ -16,6 +16,7 @@ use super::super::state::{Answer, State};
 use super::*;
 use crate::agents::NO_MODE;
 use crate::backend::MeshError;
+use crate::conn::ConnError;
 use crate::mode::tests::{all, mode, one};
 use crate::node::{BUSY, Heard, RunId};
 
@@ -105,6 +106,25 @@ fn what_is_not_shown_there_is_never_named_again() {
     assert!(modes.turned());
     modes.ended(mode(1));
     assert_eq!((known(&modes, START), modes.turned()), (now, false));
+
+    // One that ended while an answer was on its way has ended, whatever that says.
+    let mut modes = Modes::default();
+    modes.set(vec![all(1, None)], START);
+    say(&mut modes, START);
+    modes.ended(mode(1));
+    answers(&mut modes, &[all(1, None)]);
+    assert_eq!(known(&modes, START), [Shows::No]);
+}
+
+#[test]
+fn one_that_is_for_other_agents_now_is_asked_for_anew() {
+    let mut modes = shown(&[one(1, 1), all(2, None)]);
+    let both = [all(1, None), all(2, None)];
+    modes.set(both.to_vec(), START);
+    assert_eq!(known(&modes, START), [Shows::NotYet, Shows::Yes]);
+    assert_eq!(say(&mut modes, START).as_deref(), Some(&both[..]));
+    answers(&mut modes, &both);
+    assert_eq!(known(&modes, START), [Shows::Yes; 2]);
 }
 
 #[test]
@@ -144,17 +164,27 @@ fn the_newest_alone_is_said_and_one_at_a_time() {
 
 #[test]
 fn off_is_said_until_that_computer_has_answered() {
-    let mut modes = shown(&[all(1, None)]);
-    modes.lost(false);
-    modes.set(Vec::new(), START);
-    for _ in 0..2 {
-        assert_eq!(say(&mut modes, START), Some(vec![]));
+    // It shows one, or nobody knows whether it heard of that.
+    for answered in [true, false] {
+        let mut modes = Modes::default();
+        modes.set(vec![all(1, None)], START);
+        say(&mut modes, START);
+        if answered {
+            answers(&mut modes, &[all(1, None)]);
+        }
         modes.lost(false);
+        modes.set(Vec::new(), START);
+        for _ in 0..2 {
+            assert_eq!(say(&mut modes, START), Some(vec![]));
+            modes.lost(false);
+        }
+        assert_eq!(say(&mut modes, START), Some(vec![]));
+        modes.answered(None, START);
+        assert_eq!(say(&mut modes, START), Some(vec![]), "that answer was late");
+        answers(&mut modes, &[]);
+        modes.lost(false);
+        assert_eq!(say(&mut modes, START), None, "it has nothing any more");
     }
-    assert_eq!(say(&mut modes, START), Some(vec![]));
-    answers(&mut modes, &[]);
-    modes.lost(false);
-    assert_eq!(say(&mut modes, START), None, "it has nothing any more");
     // Nor is one asked for nothing, which may be too old for it.
     let mut modes = Modes::default();
     modes.lost(false);
@@ -266,8 +296,16 @@ impl Asks {
     }
 
     fn made(&mut self) -> Vec<(u64, String)> {
+        self.made_in(usize::MAX)
+    }
+
+    /// What goes out where there is room for only so many.
+    fn made_in(&mut self, room: usize) -> Vec<(u64, String)> {
         let mut made = Vec::new();
         self.state.make(|name, with| {
+            if made.len() >= room {
+                return Err(ConnError::Busy);
+            }
             self.id += 1;
             made.push((self.id, name.to_owned()));
             if let Some(now) = read::<ModeNow>(with.clone()) {
@@ -422,5 +460,23 @@ fn a_yes_that_went_out_goes_out_again_behind_the_mode() {
     asks.state.mode(Vec::new());
     // That computer may have taken it, and is told before all else that the mode is off.
     assert_eq!(names(&asks.link(1)), [name::MODE, name::LIST, name::PERMIT]);
+    assert!(!is_refused(&mut yes));
+}
+
+/// There was no room for it when that computer was back, and then the user turned the mode off.
+#[test]
+fn a_yes_that_went_out_does_not_overtake_that_the_mode_is_off() {
+    let mut asks = Asks::new();
+    asks.on(&[all(1, None)]);
+    let mut yes = asks.yes(1);
+    assert_eq!(names(&asks.made()), [name::PERMIT]);
+    asks.state.up(&RunId::from_random([1; 16]), START);
+    let made = asks.made_in(2);
+    assert_eq!(names(&made), [name::MODE, name::LIST]);
+    asks.state.mode(Vec::new());
+    assert_eq!(names(&asks.made()), [""; 0]);
+    asks.answer(made[0].0, shows(&[all(1, None)]));
+    assert_eq!(names(&asks.made()), [name::MODE, name::PERMIT]);
+    assert_eq!(asks.said, []);
     assert!(!is_refused(&mut yes));
 }

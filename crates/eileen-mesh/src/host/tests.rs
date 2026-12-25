@@ -43,9 +43,12 @@ impl SessionStarter for Player {
         }
         Box::pin(async move {
             session.report(AgentEvent::Started { model: None, folder: None });
-            let covered = session.covered();
-            if covered != Covered::No {
-                session.report(hears(covered));
+            // Most look at it as they start.
+            if start.task != "heedless" {
+                let covered = session.covered();
+                if covered != Covered::No {
+                    session.report(hears(covered));
+                }
             }
             match start.task.as_str() {
                 "panic" => panic!("a session that panics"),
