@@ -35,9 +35,11 @@ const fn room_of(letter: char) -> usize {
 }
 
 /// `text` if it takes at most `most`. Otherwise its start and its end, which between them say what
-/// a report is about and what it came to, with how much is left out where that was.
+/// a report is about and what it came to, with how much is left out where that was. Where saying
+/// that would take more room than it leaves the text, it is cut as a [`name`] is.
 pub(super) fn text(text: &str, most: usize) -> String {
-    cut(text, most, |left_out| format!(" [... {left_out} characters left out ...] "))
+    let mark = |left_out| format!(" [... {left_out} characters left out ...] ");
+    if room(&mark(text.len())) * 2 > most { name(text, most) } else { cut(text, most, mark) }
 }
 
 /// The same for a name, a path or a command, which only show that something is left out.
@@ -51,9 +53,7 @@ fn cut(text: &str, most: usize, mark: impl Fn(usize) -> String) -> String {
     }
     let all = text.chars().count();
     // No mark is longer than the one that says everything is left out.
-    let Some(rest) = most.checked_sub(room(&mark(all))) else {
-        return if most >= room("…") { "…".to_owned() } else { String::new() };
-    };
+    let Some(rest) = most.checked_sub(room(&mark(all))) else { return String::new() };
     let start = within(text.chars(), rest.div_ceil(2));
     let end = within(text.chars().rev(), rest.saturating_sub(start.room));
     let head = text.get(..start.bytes).unwrap_or_default();

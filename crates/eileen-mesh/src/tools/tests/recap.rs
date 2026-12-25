@@ -235,6 +235,28 @@ fn what_the_agent_asks_and_reports_gets_the_most_room() {
 }
 
 #[test]
+fn what_one_part_of_a_recap_does_not_want_another_one_gets() {
+    let edit = |file| {
+        used(&format!("{file}"), "Edit", json!({"file_path": format!("/home/me/src/{file}.rs")}))
+    };
+    let mut events: Vec<_> = (0..30).map(edit).collect();
+    events.push(turn_ended(false, "It is done."));
+    let quiet = recap(&story(0, events), spec::RECAP);
+    assert_eq!((quiet.tools.len(), quiet.more_tools), (30, 0));
+
+    // In the room that each of twelve agents has, when all of them ask.
+    let choice = "PostgreSQL, as the rest of the company does";
+    let text = "Which database is the service to use for its own state?";
+    let part = QuestionPart { text: words(text), choices: vec![words(choice); 4] };
+    let asks = AgentEvent::Asked { parts: vec![part; 4] };
+    let asks = recap(&story(0, vec![asks]), spec::WAIT / 12);
+    for part in asks.question.unwrap().parts {
+        assert!(part.text.get().starts_with("Which") && part.text.get().ends_with("state?"));
+        assert!(part.choices.iter().all(|one| one.get().starts_with("Postgre")), "{part:?}");
+    }
+}
+
+#[test]
 fn a_question_shows_as_many_of_its_parts_as_have_room() {
     let part = QuestionPart { text: words("Which?"), choices: vec![words("yes"); 20] };
     let event = AgentEvent::Asked { parts: vec![part; 20] };

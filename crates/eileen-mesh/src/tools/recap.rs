@@ -138,15 +138,25 @@ impl Story {
             until,
             older: newest.saturating_sub(self.after).saturating_sub(covered),
         };
+        let (task, uses) = (self.task.as_ref().or(gist.task), self.uses());
         let whole = most.saturating_sub(written(&recap) + COUNT_ROOM);
         let mut left = Room(whole);
-        // An open question comes first, since the agent does nothing before it is answered. The
-        // agent's report comes last and gets what the others left, the most of it in most cases.
-        recap.question = self.asked.as_ref().and_then(|asked| question(asked, whole / 2));
+        // Its caller wrote these, so that a part of them is enough.
+        let few = whole / 8;
+        let wants = |words: Option<&Untrusted<String>>| words.map_or(0, |words| room(words.get()));
+        let report = wants(said);
+        let tools = uses.iter().map(|used| written(used) + 1).sum::<usize>();
+        let others = wants(task).min(few) + wants(gist.told).min(few) + tools + report;
+        // An open question comes first, since the agent does nothing before it is answered, and the
+        // agent's report last. Both the question and the tools have a share, and beside it what
+        // those after them do not want.
+        let share = (whole / 2).max(whole.saturating_sub(others));
+        recap.question = self.asked.as_ref().and_then(|asked| question(asked, share));
         left.spend(written(&recap.question));
-        recap.task = left.text(self.task.as_ref().or(gist.task), whole / 8);
-        recap.told = left.text(gist.told, whole / 8);
-        (recap.tools, recap.more_tools) = left.tools(self.uses(), left.0 / 3);
+        recap.task = left.text(task, few);
+        recap.told = left.text(gist.told, few);
+        let share = (left.0 / 3).max(left.0.saturating_sub(report));
+        (recap.tools, recap.more_tools) = left.tools(uses, share);
         recap.said = left.text(said, left.0);
         recap
     }
