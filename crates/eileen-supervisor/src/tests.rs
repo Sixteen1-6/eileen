@@ -449,6 +449,8 @@ fn a_quiet_child_leaves_the_blocking_pool_free() {
 /// Windows slows down what works in the background, a voice ten times.
 #[test]
 fn a_sidecar_is_opted_out_of_being_slowed_down_before_it_starts() {
+    // As the core is, which starts them.
+    crate::qos::opt_out_of_ecoqos().unwrap();
     let dir = TempDir::new("opted-out");
     let others = cfg!(not(windows));
     current_thread().block_on(async {

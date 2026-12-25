@@ -1,11 +1,11 @@
-//! Scheduling quality of service (section 2.1 rule 6): no Eileen process runs under `EcoQoS`
-//! execution-speed throttling (with it one Kokoro run took 27.8 s instead of 2.4 s), and audio
-//! threads register with MMCSS.
+//! Scheduling quality of service (section 2.1 rule 6): what Eileen keeps running is opted out of
+//! `EcoQoS` execution-speed throttling (with it one Kokoro run took 27.8 s instead of 2.4 s), and
+//! audio threads register with MMCSS.
 //!
 //! [`spawn`](crate::spawn) opts a sidecar out before its first instruction, and
 //! [`spawn_detached`](crate::spawn_detached) the guard, so neither can forget it. A process that
 //! something else starts calls [`opt_out_of_ecoqos`] itself: the core, a Mesh node, the shim, and
-//! a command a person runs that speaks or listens.
+//! a command a person runs that speaks or listens. Agent sessions and tools are left to Windows.
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -143,6 +143,21 @@ mod tests {
         assert_eq!(is_opted_out(id()), Ok(cfg!(not(windows))), "Windows may slow it down");
         opt_out_of_ecoqos().unwrap();
         assert_eq!(is_opted_out(id()), Ok(true));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_refusal_is_logged_and_changes_nothing() {
+        use std::os::windows::io::AsHandle as _;
+
+        // Who has it may only ask about the process.
+        let asks = crate::ffi::peer::open_process(id()).unwrap();
+        let ((), captured) = eileen_trace::test_support::capture(|| {
+            super::opt_child_out("test.asks", asks.as_handle());
+        });
+        let refused = captured.events_named(eileen_trace::names::QOS_REFUSED);
+        assert_eq!(refused.len(), 1, "it is logged");
+        assert_eq!(is_opted_out(id()), Ok(false), "and it goes on as it was");
     }
 
     #[test]
