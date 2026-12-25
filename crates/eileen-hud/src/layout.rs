@@ -35,20 +35,12 @@ mod words;
 use eileen_contracts::desktop::sanitize;
 use eileen_contracts::hud::{Corner, HudPanel, HudState, Indicators};
 use eileen_contracts::ids::WallTime;
+pub use eileen_platform::hud::Screen;
 
 pub(crate) use self::first_run::CONSENT;
 pub(crate) use self::unseen::blank;
 use crate::draw::{Align, Frame, Item, Keep, Layer, Rect, Rgba, Text, Weight};
 use crate::text::TextMeasure;
-
-/// The monitor the HUD is drawn on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Screen {
-    /// The monitor's work area (the monitor without the taskbar), physical pixels.
-    pub work_area: Rect,
-    /// The monitor's DPI scale, percent: 100 at 96 DPI.
-    pub dpi_pct: u16,
-}
 
 /// The range `hud.scale` is held to, percent, so a typed value can neither shrink the HUD
 /// past reading nor grow it past the screen. At the least of it, small text is 9 pixels high on a
