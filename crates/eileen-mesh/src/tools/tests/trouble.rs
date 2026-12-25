@@ -33,7 +33,8 @@ fn away() -> MeshError {
 #[test]
 fn a_model_reads_what_was_done_and_what_to_do_next() {
     const KEPT: &str = "Eileen remembers this call for five minutes: make it again word for word, \
-                        and no second one starts. Later, look in mesh_list first.";
+                        and no second one starts. For a second one, give it another name. Later, \
+                        look in mesh_list first.";
     let start = |again, error| said(&error, Of::Start { again });
     for (words, expected) in [
         (
@@ -55,13 +56,15 @@ fn a_model_reads_what_was_done_and_what_to_do_next() {
         ),
         (
             start(false, refused(BUSY)),
-            "\"Desk\" refused, in its words: \"so it is\". Try again a little later.".to_owned(),
+            "The request to \"Desk\" was refused, in these words: \"so it is\". Try again a little \
+             later."
+                .to_owned(),
         ),
         (
             start(true, refused(BUSY)),
             format!(
-                "\"Desk\" refused, in its words: \"so it is\". The call before may have started \
-                 the agent. {KEPT}"
+                "The request to \"Desk\" was refused, in these words: \"so it is\". The call \
+                 before may have started the agent. {KEPT}"
             ),
         ),
         (
@@ -72,7 +75,7 @@ fn a_model_reads_what_was_done_and_what_to_do_next() {
         ),
         (
             start(false, refused("of a later release")),
-            "\"Desk\" refused, in its words: \"so it is\".".to_owned(),
+            "The request to \"Desk\" was refused, in these words: \"so it is\".".to_owned(),
         ),
     ] {
         assert_eq!(words, expected);
@@ -97,7 +100,7 @@ fn a_refusal_says_what_helps_by_its_code() {
         (NOT_SUPPORTED, start, "may need an update"),
     ] {
         let words = said(&refused(code), of);
-        let refused = "\"Desk\" refused, in its words: \"so it is\". ";
+        let refused = "The request to \"Desk\" was refused, in these words: \"so it is\". ";
         assert!(words.starts_with(refused) && words.contains(next), "{code}: {words}");
     }
 }
@@ -148,5 +151,78 @@ fn another_computer_cannot_fill_an_error_with_its_words() {
     for error in [MeshError::Refused(refusal), MeshError::Away(words)] {
         let words = said(&error, Of::Look);
         assert!((400..550).contains(&room(&words)), "{words}");
+    }
+}
+
+/// An error without what stands in its quotes: Eileen's own words. Each quotation has to be whole,
+/// with no quote and no half of an escape that would end it early.
+fn own_words(error: &str) -> String {
+    let (mut own, mut letters) = (String::new(), error.chars());
+    while let Some(letter) = letters.next() {
+        assert!(!letter.is_control(), "{letter:?} stands bare in {error:?}");
+        own.push(letter);
+        if letter != '"' {
+            continue;
+        }
+        loop {
+            match letters.next().unwrap_or_else(|| panic!("no end of the quotes in {error}")) {
+                '"' => break,
+                '\\' => match letters.next() {
+                    Some('"' | '\\' | 'n' | 'r' | 't' | '0') => {}
+                    Some('u') => {
+                        let code: String = letters.by_ref().take_while(|one| *one != '}').collect();
+                        let code = code.strip_prefix('{').map(|code| u32::from_str_radix(code, 16));
+                        assert!(matches!(code, Some(Ok(_))), "half an escape in {error}");
+                    }
+                    half => panic!("{half:?} after a backslash in {error}"),
+                },
+                quoted => assert!(!quoted.is_control(), "{quoted:?} stands bare in {error:?}"),
+            }
+        }
+        own.push('"');
+    }
+    own
+}
+
+/// Every error that quotes something, each with `text` in all of its quotes.
+fn quoting(text: &str) -> Vec<Trouble> {
+    let (text, some) = (|| text.to_owned(), || vec![text.to_owned(); 3]);
+    let agent = AgentId::from_parts(1, 1);
+    let mut errors = vec![
+        Trouble::TwoHaveIt { agent, on: (text(), text()) },
+        Trouble::EndedSince { agent, machine: text() },
+        Trouble::Unknown { given: some(), takes: &["task"] },
+        Trouble::Arguments(text()),
+        Trouble::NotAnAgent(text()),
+        Trouble::NoMachine { asked: text(), known: some() },
+        Trouble::Several { asked: text(), ids: some() },
+        Trouble::NeverReached(text()),
+        Trouble::NoRoutes(text()),
+        Trouble::NoAgent { agent, unasked: some() },
+    ];
+    let refused = |code: &str| MeshError::Refused(Refusal { code: code.to_owned(), text: text() });
+    for error in [refused(BUSY), refused(NO_AGENT), refused("else"), MeshError::Away(text())] {
+        for of in [Of::Look, Of::Tell { again: true }] {
+            errors.push(Trouble::Asked { machine: text(), of, error: error.clone() });
+        }
+    }
+    errors
+}
+
+#[test]
+fn no_text_gets_out_of_its_quotes_wherever_it_is_cut() {
+    let mut make = Maker(CoreRng::from_seed(3));
+    // The cut falls into each of the last two at every place there is.
+    let cut = (0..200).flat_map(|after| {
+        let end = "b".repeat(after);
+        [format!("{}\"{end}", "a".repeat(500)), format!("{}\u{1b}{end}", "\\".repeat(500))]
+    });
+    let texts: Vec<_> = (0..100).map(|_| make.text()).chain(cut).collect();
+    let harmless: Vec<_> = quoting("a").iter().map(|error| own_words(&error.to_string())).collect();
+    for text in texts {
+        for (error, own) in quoting(&text).iter().zip(&harmless) {
+            let error = error.to_string();
+            assert_eq!(own_words(&error), *own, "{text:?} makes it say {error}");
+        }
     }
 }

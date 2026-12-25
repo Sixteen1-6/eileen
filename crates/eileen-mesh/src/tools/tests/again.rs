@@ -62,11 +62,59 @@ async fn a_call_is_kept_for_five_minutes_from_when_it_was_last_lost() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_call_is_not_kept_longer_because_this_computer_slept() {
+    let calls = Calls::default();
+    drop(calls.open("a", 1));
+    // How long a sleep took is read from two clocks, one a moment after the other.
+    calls.sleep(290 * SECOND);
+    drop(calls.again(&"a").unwrap());
+    advance(200 * SECOND).await;
+    calls.sleep(110 * SECOND);
+    assert_eq!(taken_up(&calls, "a"), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_equal_call_is_the_same_one_while_the_first_still_waits() {
+    let calls = Calls::default();
+    let first = calls.open("a", 1);
+    advance(400 * SECOND).await;
+    let (again, meanwhile) = (calls.again(&"a").unwrap(), calls.open("a", 2));
+    assert_eq!([first.again, again.again, meanwhile.again], [false, true, true]);
+    assert_eq!([first.request, again.request, meanwhile.request], [1; 3]);
+    assert!(calls.again(&"b").is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_last_of_equal_calls_says_what_came_of_them() {
+    // Whoever made the second one hears no more of the first.
+    for (first_ends_first, second_is_lost) in
+        [(true, true), (true, false), (false, true), (false, false)]
+    {
+        let calls = Calls::default();
+        let (first, second) = (calls.open("a", 1), calls.again(&"a").unwrap());
+        let answer = |lost: bool| if lost { Err(MeshError::NoAnswer) } else { Ok(()) };
+        let first = || drop(first.answered(answer(!second_is_lost)));
+        let second = || drop(second.answered(answer(second_is_lost)));
+        if first_ends_first {
+            first();
+            second();
+        } else {
+            second();
+            first();
+        }
+        assert_eq!(taken_up(&calls, "a"), second_is_lost.then_some(1), "{first_ends_first}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn of_more_lost_calls_than_are_kept_the_oldest_is_forgotten() {
     let calls: Unanswered<u8, u8> = Unanswered::default();
-    for number in 0..65 {
+    let waits = calls.open(0, 0);
+    for number in 1..66 {
         drop(calls.open(number, number));
     }
-    let kept = [0, 1, 64].map(|number| calls.again(&number).map(|open| open.request));
-    assert_eq!(kept, [None, Some(1), Some(64)]);
+    let kept = [1, 2, 3, 65].map(|number| calls.again(&number).map(|open| open.request));
+    assert_eq!(kept, [None, None, Some(3), Some(65)]);
+    drop(waits);
+    assert!(calls.again(&0).is_some(), "one that waits is not forgotten");
 }

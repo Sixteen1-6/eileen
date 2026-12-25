@@ -15,7 +15,9 @@ use std::future::pending;
 use std::time::Duration;
 
 use eileen_contracts::ids::AgentId;
-use eileen_contracts::mesh::{Agent, AgentEntry, AgentEvent, AgentPage, MAX_ENTRIES, ReadAgent};
+use eileen_contracts::mesh::{
+    Agent, AgentEntry, AgentEvent, AgentPage, AgentState, MAX_ENTRIES, ReadAgent,
+};
 use tokio::sync::broadcast::Receiver;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::time::{Instant, timeout_at};
@@ -39,31 +41,38 @@ pub(super) async fn wait<B: MeshBackend + ?Sized>(
     within: Duration,
 ) -> Result<Agent, MeshError> {
     let over = |page: &AgentPage| needs_somebody(&page.agent);
-    until(backend, machine, alone(agent), within, over).await
+    until(backend, machine, alone(agent), within, over).await.map(|(agent, _)| agent)
 }
 
-/// Waits as [`MeshBackend::wait`] does, but only until a turn has ended since `agent` was as given
-/// here. One with messages waiting begins the next turn at once, and never stops working.
+/// Waits as [`MeshBackend::wait`] does, but until a turn of `agent` has ended after its entry
+/// `since`. Gives the agent as it is then, and whether that end was seen. One with messages waiting
+/// begins the next turn at once, and never stops working.
 pub(crate) async fn turn_over<B: MeshBackend + ?Sized>(
     backend: &B,
     machine: &MachineId,
-    agent: &Agent,
+    agent: AgentId,
+    since: u64,
     within: Duration,
-) -> Result<Agent, MeshError> {
-    let since = ReadAgent { agent: agent.id, after: agent.last, limit: MAX_ENTRIES };
+) -> Result<(Agent, bool), MeshError> {
+    let read = ReadAgent { agent, after: since, limit: MAX_ENTRIES };
     let ended = |entry: &AgentEntry| matches!(entry.event, AgentEvent::TurnEnded { .. });
-    let over = |page: &AgentPage| needs_somebody(&page.agent) || page.entries.iter().any(ended);
-    until(backend, machine, since, within, over).await
+    let over = |page: &AgentPage| {
+        // One that asks something is still in its turn, and the question goes with it.
+        let rests = matches!(page.agent.state, AgentState::Idle | AgentState::Ended);
+        rests || page.entries.iter().any(ended)
+    };
+    until(backend, machine, read, within, over).await
 }
 
-/// Reads an agent until what it gives is `over`.
+/// Reads an agent until what it gives is `over`. Gives the agent as it was last, and whether it was
+/// that.
 async fn until<B: MeshBackend + ?Sized>(
     backend: &B,
     machine: &MachineId,
-    read: ReadAgent,
+    mut read: ReadAgent,
     within: Duration,
     over: impl Fn(&AgentPage) -> bool,
-) -> Result<Agent, MeshError> {
+) -> Result<(Agent, bool), MeshError> {
     let ends = Instant::now() + within.min(LONGEST);
     // Before the first look, so that nothing happens unseen between the two.
     let mut events = backend.events();
@@ -73,9 +82,19 @@ async fn until<B: MeshBackend + ?Sized>(
         // The first one has its time even when the wait has none.
         let by = if seen.is_none() { ends.max(asked + LOOK) } else { ends };
         match timeout_at(by, backend.read(machine, read)).await {
-            Ok(Ok(page)) if over(&page) => return Ok(page.agent),
+            Ok(Ok(page)) if over(&page) => return Ok((page.agent, true)),
+            Ok(Ok(page)) => {
+                // A page holds only so much, and what is waited for may be on the next.
+                let last = page.entries.last().map_or(0, |entry| entry.seq);
+                let more = read.after < last && last < page.agent.last;
+                read.after = read.after.max(last);
+                seen = Some(Ok((page.agent, false)));
+                if more {
+                    continue;
+                }
+            }
             Ok(Err(error)) if !error.may_pass() => return Err(error),
-            Ok(now) => seen = Some(now.map(|page| page.agent)),
+            Ok(Err(error)) => seen = Some(Err(error)),
             // What was seen before says nothing of an agent whose computer has fallen silent.
             Err(_) if asked.elapsed() >= LOOK => return Err(MeshError::NoAnswer),
             Err(_) => {}
