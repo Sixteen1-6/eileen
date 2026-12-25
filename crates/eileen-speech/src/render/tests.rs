@@ -10,8 +10,9 @@ use clap::Parser as _;
 use eileen_contracts::ids::WallTime;
 use eileen_contracts::speech::LanguageSupport;
 use eileen_stdx::clock::ManualClock;
+use eileen_supervisor::qos::is_opted_out;
 
-use super::{Passing, RenderError, known, length, spoken, written};
+use super::{Passing, RenderError, known, length, run, spoken, written};
 use crate::cli::{RenderArgs, SpeechCli, SpeechCommand, VoiceCommand};
 use crate::lane::Beat;
 use crate::synth::{Clause, Stop, Synth, SynthError};
@@ -42,6 +43,15 @@ impl Synth for Scripted {
 
 fn beat() -> Beat {
     Beat::new(Arc::new(ManualClock::new(WallTime(0))))
+}
+
+/// Asks Windows about this process, which is a test's own under nextest. Refused by the voice's
+/// name, the command ends before it looks for a model.
+#[test]
+fn windows_may_not_slow_the_command_down() {
+    let args = parsed(&["--out", "never-made.wav", "--voice", "nobody"]).unwrap();
+    assert!(matches!(run(&args), Err(RenderError::NoVoice(_))));
+    assert_eq!(is_opted_out(std::process::id()), Ok(true));
 }
 
 /// A folder of this test's own, removed at its end.

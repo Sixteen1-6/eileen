@@ -12,6 +12,9 @@
 //! group of its own, which Ctrl+C does not reach, so the stop signals are heard here and end it.
 //! Without `--out` what it plays is a file only this user can read, removed when it is over.
 //!
+//! **Windows** may slow down a process that has no window, so this one opts itself out as it
+//! starts (BUILD.md section 2.1 rule 6). It keeps no log, so a refusal is said on stderr.
+//!
 //! **The watermark** of `voice.watermark_exports` is not built, and nothing reads the user's
 //! settings yet, so no file carries one. Whoever builds either has to mark what `--out` writes.
 //!
@@ -29,6 +32,7 @@ use std::time::Duration;
 use std::{env, process};
 
 use eileen_stdx::clock::{Clock, SystemClock};
+use eileen_supervisor::qos::opt_out_of_ecoqos;
 use eileen_supervisor::{ChildClass, ChildSpec, SupervisorError, spawn};
 use tokio::io::AsyncReadExt as _;
 
@@ -84,6 +88,10 @@ pub(crate) enum RenderError {
 
 /// Runs `eileen-speech voice render`.
 pub(crate) fn run(args: &RenderArgs) -> Result<(), RenderError> {
+    if let Err(error) = opt_out_of_ecoqos() {
+        // Said or not, it goes on: only slower.
+        drop(writeln!(io::stderr().lock(), "Windows may slow this down: {error}"));
+    }
     let player =
         if args.play { Some(Player::of_this_system().ok_or(RenderError::NoPlayer)?) } else { None };
     known(args.voice.as_deref())?;
