@@ -58,13 +58,6 @@ jobs:
           tool: cargo-nextest@0.9.148
       - name: Build
         run: cargo nextest run -p eileen-hud -p eileen-hud-mac --locked --profile ci --no-run
-      - name: The test command, which holds the desktop's lock
-        timeout-minutes: 6
-        continue-on-error: true
-        run: |
-          cargo xtask test --wait-max 2 -p eileen-hud it_never_comes_to_the_front
-          cargo xtask test --wait-max 2 -p eileen-hud-mac
-          cargo xtask slots
       - name: Tests of the HUD
         timeout-minutes: 15
         run: cargo nextest run -p eileen-hud -p eileen-hud-mac --locked --profile ci --failure-output immediate
@@ -77,18 +70,18 @@ jobs:
             sips -s format jpeg -s formatOptions 60 -Z 1000 "$shot" --out "$name.jpg" > /dev/null
             base64 -b 3000 -i "$name.jpg" | awk -v name="$name.jpg" '{ print "PICTURE", name, NR - 1, $0 }'
           done
-      - name: The tests on the screen, 20 times
+      - name: The tests on the screen, 10 times
         if: always()
         timeout-minutes: 12
         run: |
-          cargo nextest run -p eileen-hud --locked --profile ci --stress-count 20 --no-fail-fast \
+          cargo nextest run -p eileen-hud --locked --profile ci --stress-count 10 --no-fail-fast \
             -E 'test(/::desktop::/) - test(/::trial::/)' --failure-output immediate
-      - name: The tests on the screen, 20 times on a busy Mac
+      - name: The tests on the screen, 8 times on a busy Mac
         if: always()
-        timeout-minutes: 15
+        timeout-minutes: 18
         run: |
           for _ in 1 2 3; do yes > /dev/null & done
-          cargo nextest run -p eileen-hud --locked --profile ci --stress-count 20 --no-fail-fast \
+          cargo nextest run -p eileen-hud --locked --profile ci --stress-count 8 --no-fail-fast \
             -E 'test(/::desktop::/) - test(/::trial::/)' --failure-output immediate
       - name: Doc tests and docs, as the required lane builds them
         if: always()

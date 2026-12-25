@@ -12,8 +12,8 @@ use eileen_platform::hud::{
 use eileen_trace::names;
 
 use crate::ffi::{
-    App, Display, Event, Panel, Part, Picture, Pool, Source, Until, at_once, display,
-    displays_changed, double_click, waker, wide_app_keeps_awake,
+    App, Display, Event, Panel, Part, Picture, Pool, Source, Until, at_once, display, double_click,
+    waker, wide_app_keeps_awake,
 };
 use crate::paint::paint;
 use crate::text::CoreText;
@@ -89,17 +89,15 @@ impl MacHudSurface {
     /// What changed about the display, or about who has it, since the HUD was last told: one thing at
     /// a time, and the next when it asks again.
     fn change(&mut self) -> Option<HudEvent> {
-        let told = displays_changed();
         // With no display at all, as while a laptop's lid is closed, the last one is as good.
         let display = display().unwrap_or(self.display);
-        if told || display != self.display {
+        if display != self.display {
             if (display.scale - self.display.scale).abs() > f64::EPSILON {
                 self.text.rescale(display.scale);
             }
             self.display = display;
             self.app.follow();
-            // What the windows show is where the last display had it, or where the system moved it
-            // meanwhile, though the display is as it was again.
+            // What the windows show is where the last display had it.
             (self.overlay.shows, self.strip.shows) = (None, None);
             return Some(HudEvent::Screen(self.screen()));
         }

@@ -128,10 +128,11 @@ pub(crate) fn cargo_steps(tool: CargoTool, args: &[String], os: &str) -> Vec<Ste
         )],
         CargoTool::Build => vec![Step::cargo("build", with(&["build"], args))],
         CargoTool::Insta => {
-            // `cargo insta test` runs every test, the desktop group's included, so it holds
-            // `desktop.lock` throughout (section 6.1 rule 12).
-            let mut step =
-                Step::cargo("insta", with(&["insta", "test", "--unreferenced", "reject"], args));
+            // nextest runs the `desktop` group's tests one at a time and leaves out those for the
+            // owner's computer. `cargo test`, which insta would choose, does neither. The group's
+            // are in this run too, so it holds `desktop.lock` throughout (section 6.1 rule 12).
+            let insta = ["insta", "test", "--test-runner", "nextest", "--unreferenced", "reject"];
+            let mut step = Step::cargo("insta", with(&insta, args));
             step.desktop = has_desktop(os);
             vec![step]
         }
@@ -141,22 +142,22 @@ pub(crate) fn cargo_steps(tool: CargoTool, args: &[String], os: &str) -> Vec<Ste
                 base.extend(["--profile".to_owned(), "owner".to_owned()]);
             }
             base.extend(or_workspace(&["--workspace"]));
-            nextest_steps("nextest", base, args, os)
+            nextest_steps("nextest", base, owner || picks_tests(args), os)
         }
     }
 }
 
 /// `base` as one nextest step, or where the group has a desktop as two: everything but the group,
 /// then the group under `desktop.lock`. Either may be empty, since a crate can have tests of one
-/// kind alone. A run that picks its own tests stays one step and takes `desktop.lock` for all of
-/// it, since the split cannot know what it picks, and since nextest fails when that is nothing.
-fn nextest_steps(label: &str, base: Vec<String>, args: &[String], os: &str) -> Vec<Step> {
-    if !has_desktop(os) {
-        return vec![Step::cargo(label, base)];
-    }
-    if picks_tests(args) {
+/// kind alone.
+///
+/// A run in one piece is a step that holds `desktop.lock` for all of it: one that picks its own
+/// tests, since the split cannot know which, and nextest fails when they are none, and one with the
+/// owner's, which use the computer's own microphone and speakers.
+fn nextest_steps(label: &str, base: Vec<String>, in_one_piece: bool, os: &str) -> Vec<Step> {
+    if in_one_piece || !has_desktop(os) {
         let mut step = Step::cargo(label, base);
-        step.desktop = true;
+        step.desktop = has_desktop(os);
         return vec![step];
     }
     let half = |label: &str, filter: String, desktop: bool| {
@@ -169,15 +170,34 @@ fn nextest_steps(label: &str, base: Vec<String>, args: &[String], os: &str) -> V
     ]
 }
 
-/// Whether the arguments pick tests, with a filter or by name. A word that follows an option counts
-/// as the option's value, as the crate after `-p` is.
+/// Whether the arguments pick tests, with a filter or by name.
 fn picks_tests(args: &[String]) -> bool {
-    let mut after_option = false;
+    /// The options that take the next word as their value, of those that choose crates or say how
+    /// their tests run. The value of any other counts as a test's name, which only holds the lock
+    /// for longer. The other way round, a run that finds no test of a name would pass.
+    const TAKE_A_VALUE: [&str; 15] = [
+        "-p",
+        "--package",
+        "--exclude",
+        "--bin",
+        "--test",
+        "-F",
+        "--features",
+        "--target",
+        "--cargo-profile",
+        "-P",
+        "--profile",
+        "-j",
+        "--test-threads",
+        "--build-jobs",
+        "--retries",
+    ];
+    let mut value = false;
     args.iter().any(|arg| {
-        let option = arg.starts_with('-');
-        let name = !option && !after_option;
-        after_option = option && !arg.contains('=');
-        name || arg == "-E" || arg == "--" || arg.starts_with("--filterset")
+        let name = !value && !arg.starts_with('-');
+        value = TAKE_A_VALUE.contains(&arg.as_str());
+        // `-E`, `--filterset` and its older name, each with its value or before it.
+        name || arg == "--" || arg.starts_with("-E") || arg.starts_with("--filter")
     })
 }
 
@@ -245,7 +265,7 @@ pub(crate) fn ci_steps(
     let mut skipped = Vec::new();
     if installed("nextest") {
         let base = with(&["nextest", "run", "--workspace", "--locked", "--profile", "ci"], &[]);
-        steps.extend(nextest_steps("nextest", base, &[], os));
+        steps.extend(nextest_steps("nextest", base, false, os));
         if runtime_missing {
             skipped.push(LIBRARY_TESTS_SKIPPED.to_owned());
         }
@@ -377,7 +397,8 @@ pub(crate) fn pre_push(options: &PrePushOptions, out: &mut dyn Write) -> io::Res
     let tested = match changed_packages(&files) {
         None => {
             let selection = vec!["--workspace".to_owned()];
-            steps.extend(nextest_steps("nextest", with(&["nextest", "run"], &selection), &[], OS));
+            let args = with(&["nextest", "run"], &selection);
+            steps.extend(nextest_steps("nextest", args, false, OS));
             Some(selection)
         }
         Some(packages) if packages.is_empty() => {
@@ -390,7 +411,7 @@ pub(crate) fn pre_push(options: &PrePushOptions, out: &mut dyn Write) -> io::Res
                 selection.extend(["-p".to_owned(), package.clone()]);
             }
             let args = with(&["nextest", "run"], &selection);
-            steps.extend(nextest_steps("nextest", args, &selection, OS));
+            steps.extend(nextest_steps("nextest", args, false, OS));
             Some(selection)
         }
     };
@@ -522,24 +543,16 @@ mod tests {
             cargo_steps(CargoTool::Clippy, &["-p".to_owned(), "eileen-core".to_owned()], "linux");
         assert_eq!(args_of(&one[0]), ["clippy", "-p", "eileen-core"], "the arguments given");
         let insta = cargo_steps(CargoTool::Insta, &[], "linux");
-        assert_eq!(args_of(&insta[0]), ["insta", "test", "--unreferenced", "reject"], "insta");
+        let line = "insta test --test-runner nextest --unreferenced reject";
+        assert_eq!(args_of(&insta[0]).join(" "), line, "with the runner of `cargo xtask test`");
     }
 
     #[test]
     fn tests_on_windows_and_macos_run_the_desktop_group_apart_and_under_its_lock() {
         for os in ["windows", "macos"] {
-            let steps = cargo_steps(CargoTool::Test { owner: true }, &[], os);
+            let steps = cargo_steps(CargoTool::Test { owner: false }, &[], os);
             assert_eq!(steps.len(), 2, "{os}: the rest, then the desktop group");
             let rest = args_of(&steps[0]);
-            assert!(
-                rest.starts_with(&[
-                    "nextest".to_owned(),
-                    "run".to_owned(),
-                    "--profile".to_owned(),
-                    "owner".to_owned()
-                ]),
-                "{rest:?}"
-            );
             assert!(
                 rest.contains(&format!("not ({DESKTOP_FILTER})")),
                 "everything but the group: {rest:?}"
@@ -551,9 +564,16 @@ mod tests {
                 assert!(args.contains(&"--no-tests=pass".to_owned()), "either may be empty");
             }
             let insta = cargo_steps(CargoTool::Insta, &[], os);
-            assert!(insta[0].desktop, "{os}: so does insta, which runs every test");
+            assert!(insta[0].desktop, "{os}: so does insta, whose run has the group in it");
+            let owners = cargo_steps(CargoTool::Test { owner: true }, &[], os);
+            assert_eq!(owners.len(), 1, "{os}: the owner's tests use the computer's devices");
+            assert!(owners[0].desktop, "{os}: so the whole run takes the lock");
+            let line = "nextest run --profile owner --workspace";
+            assert_eq!(args_of(&owners[0]).join(" "), line, "{os}");
         }
-        for tool in [CargoTool::Test { owner: false }, CargoTool::Insta] {
+        for tool in
+            [CargoTool::Test { owner: false }, CargoTool::Test { owner: true }, CargoTool::Insta]
+        {
             let linux = cargo_steps(tool, &[], "linux");
             assert_eq!(linux.len(), 1, "one step on Linux");
             assert!(!linux[0].desktop, "without the lock");
@@ -570,8 +590,11 @@ mod tests {
             "the_strip",
             "-p eileen-hud the_strip",
             "--package=eileen-hud the_strip",
+            "-p eileen-hud --no-fail-fast the_strip",
             "-p eileen-hud -E test(the_strip)",
+            "-p eileen-hud -Etest(the_strip)",
             "-p eileen-hud --filterset=test(the_strip)",
+            "-p eileen-hud --filter-expr test(the_strip)",
             "-p eileen-hud -- --exact the_strip",
         ] {
             let steps = steps(line);
@@ -580,7 +603,11 @@ mod tests {
             let args = args_of(&steps[0]);
             assert!(!args.contains(&"--no-tests=pass".to_owned()), "a wrong name fails: {args:?}");
         }
-        for line in ["-p eileen-hud", "-p eileen-hud -p eileen-hud-mac --no-fail-fast"] {
+        for line in [
+            "-p eileen-hud",
+            "-p eileen-hud -p eileen-hud-mac --no-fail-fast",
+            "--workspace --exclude eileen-hud -j 2",
+        ] {
             assert_eq!(steps(line).len(), 2, "{line}");
         }
     }

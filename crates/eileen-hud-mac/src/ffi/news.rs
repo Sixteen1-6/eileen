@@ -4,7 +4,6 @@
 
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::app::wake;
 use super::front::Desktop;
@@ -23,23 +22,14 @@ unsafe extern "C" {
     static NSWindowDidChangeOcclusionStateNotification: Object;
 }
 
-/// Whether the system said that the displays changed, and nobody asked since.
-static DISPLAYS: AtomicBool = AtomicBool::new(false);
-
-/// Whether the displays changed since this was asked last.
-pub(crate) fn displays_changed() -> bool {
-    DISPLAYS.swap(false, Ordering::AcqRel)
-}
-
 /// Has the system tell this process of each until it ends, or `None` when it cannot. The app is the
 /// process's own.
 pub(super) fn listen(app: &Held, desktop: &Desktop) -> Option<()> {
     /// The one class, and the one object of it, that hear for the process.
     const NAME: &CStr = c"EileenHudNews";
-    let (moved, covered) = (c"displaysChanged:", c"desktopCovered:");
+    let changed = c"somethingChanged:";
     let methods = [
-        Method::of_one(moved, displays_did_change),
-        Method::of_one(covered, desktop_did_change),
+        Method::of_one(changed, something_did_change),
         Method::of_four(c"observeValueForKeyPath:ofObject:change:context:", app_did_change),
     ];
     // SAFETY: `NSObject` has this method, which gives the object that hears. It is never freed.
@@ -51,9 +41,9 @@ pub(super) fn listen(app: &Held, desktop: &Desktop) -> Option<()> {
     // SAFETY: as above.
     let shows = unsafe { NSWindowDidChangeOcclusionStateNotification };
     let hear = method(c"addObserver:selector:name:object:");
-    for (call, name, of) in [(moved, displays, null_mut()), (covered, shows, desktop.as_ptr())] {
+    for (name, of) in [(displays, null_mut()), (shows, desktop.as_ptr())] {
         // SAFETY: a centre, an object with that method, and the sender, or nil for any.
-        unsafe { HEARS(centre, hear, hears, method(call), name, of) };
+        unsafe { HEARS(centre, hear, hears, method(changed), name, of) };
     }
     let path = c"currentSystemPresentationOptions";
     // SAFETY: `NSString` has this method, which copies a C string.
@@ -65,12 +55,7 @@ pub(super) fn listen(app: &Held, desktop: &Desktop) -> Option<()> {
     Some(())
 }
 
-unsafe extern "C" fn displays_did_change(_this: Object, _method: Selector, _notification: Object) {
-    DISPLAYS.store(true, Ordering::Release);
-    wake();
-}
-
-unsafe extern "C" fn desktop_did_change(_this: Object, _method: Selector, _notification: Object) {
+unsafe extern "C" fn something_did_change(_this: Object, _method: Selector, _news: Object) {
     wake();
 }
 

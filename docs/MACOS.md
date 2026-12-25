@@ -344,11 +344,12 @@ operation, then repeat with another role's token and require refusal in every ca
 **On the owner's Mac.** Run the same trait conformance cases against fakes and each real
 backend. Record the OS build, app version and results in [WP13](wp/WP13-macos.md).
 Hold `desktop.lock` through `cargo xtask` for every desktop test, including the signed
-permission probes before A2. `cargo xtask test` takes the lock itself for the `desktop`
-test group. For a probe that it does not run, start `cargo xtask desktop-lock --hold`
-in a separate terminal and wait for it to confirm the lock before starting. Check
-that a second probe cannot start while the lock is held. Release it only after the
-test ends. Use only windows and devices the test created or the owner agreed to.
+permission probes before A2. `cargo xtask test` takes the lock itself, for the `desktop`
+test group and for a run with `--owner`. For a probe that it does not run, start
+`cargo xtask desktop-lock --hold` in a separate terminal and wait for it to confirm the
+lock before starting. Check that a second probe cannot start while the lock is held.
+Release it only after the test ends. Use only windows and devices the test created or the
+owner agreed to.
 
 1. For [slice S1](BUILD.md#64-wp2-runtime-binaries-shell-and-the-first-slice), run
    `eileen run --console` with real speakers and microphone. Ask the time on the fast
@@ -420,9 +421,10 @@ traits, contracts, guidance and workflows go through their owners by amendment.
   - What a click carries that a hand makes, with a mouse, on the trackpad with a press and with a
     tap, over Screen Sharing and from an iPad with Sidecar, against the marks of section 4.
   - That a live share in the apps the owner calls with leaves both windows out.
-  - When the HUD hides: for a film in full-screen mode, maybe for a call there, and not for an
-    editor; beside the camera housing, and with a menu bar that hides itself. With two displays it
-    comes back over slides on the first when the user clicks into an app on the second.
+  - When the HUD hides: for slides in Keynote, in PowerPoint and in a browser, for a film in
+    full-screen mode, maybe for a call there, and not for an editor; beside the camera housing, and
+    with a menu bar that hides itself. With two displays it comes back over slides on the first when
+    the user clicks into an app on the second.
 - **The check of the person.** It is built, and its window was never shown: the tests run the real
   framework without one, and nothing that nextest starts can show it. These are **to verify on the
   owner's Mac**, by hand and outside a test:

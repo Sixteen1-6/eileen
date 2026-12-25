@@ -169,29 +169,63 @@ async fn what_stays_without_a_pool() {
     panic!("the trial's notes");
 }
 
-/// A HUD that starts while an app in full-screen mode plays a film never shows up.
+/// Whether another program with the user's yes to controlling the computer can move the HUD's windows,
+/// as it can move most apps', and what it finds in them. An app's own window shows that the way works.
 #[tokio::test]
-async fn a_hud_that_starts_during_a_film() {
-    let app = OtherApp::open("Late").await;
-    app.set("full", true);
-    app.until("true true false").await;
-    app.set("film", true);
-    app.until("true true true").await;
+async fn another_program_moves_the_windows() {
+    let frameworks = ["-framework", "AppKit", "-framework", "ApplicationServices"];
+    let moves = compiled("moves", include_str!("trial_moves.m"), &frameworks).await;
+    let app = OtherApp::open("Movable").await;
     let mut hud = Hud::start();
-    hud.say(listening(Corner::TopLeft)).await;
-    sleep(Duration::from_secs(1)).await;
-    let (_looks, mut says) = lookout(&hud).await;
-    let mut late = Hud::start();
-    late.say(listening(Corner::BottomRight)).await;
-    println!("TRIAL a late HUD: {:?}", timeout(HANG, says.next_line()).await);
-    println!("TRIAL the first: {}, the late one: {}", shown(&hud).await, shown(&late).await);
-    app.set("film", false);
-    sleep(Duration::from_secs(3)).await;
-    println!("TRIAL after it: {}, the late one: {}", shown(&hud).await, shown(&late).await);
-    app.set("full", false);
-    app.until("true false false").await;
+    hud.say(speaking(Corner::TopLeft)).await;
+    let [_, _] = in_corner(&hud, Corner::TopLeft).await;
+    for name in ["Movable", "eileen-hud"] {
+        tried("moves", run(moves, &[name])).await;
+    }
+    let windows: [Window; 2] = hud.windows().await;
+    println!("TRIAL after it all: {windows:?}");
     app.quit().await;
-    late.end().await;
+    hud.end().await;
+    panic!("the trial's notes");
+}
+
+/// Where the windows are while the HUD's process is stopped and the display gets another size, and
+/// where they are once it goes on: when the display has its old size back by then, and when not.
+#[tokio::test]
+async fn the_display_changes_while_the_hud_is_stopped() {
+    let screen =
+        compiled("screen", include_str!("trial_screen.m"), &["-framework", "AppKit"]).await;
+    let mut hud = Hud::start();
+    hud.say(speaking(Corner::BottomRight)).await;
+    let [_, _] = in_corner(&hud, Corner::BottomRight).await;
+    let pid: &'static str = hud.child.id().unwrap().to_string().leak();
+    let is = async |when: &str| {
+        let windows: [Window; 2] = hud.windows().await;
+        let bounds = windows.map(|window| window.bounds);
+        println!("TRIAL {when}: {bounds:?}, free {:?}", work_area().await);
+    };
+    is("at first").await;
+    for goes_on_meanwhile in [false, true] {
+        tried("stop", run("/bin/kill", &["-STOP", pid])).await;
+        let mut other = spawn(&run(screen, &["mode", "6"])).unwrap();
+        sleep(Duration::from_secs(3)).await;
+        is("stopped, another size").await;
+        if goes_on_meanwhile {
+            tried("go on", run("/bin/kill", &["-CONT", pid])).await;
+            sleep(Duration::from_secs(1)).await;
+            is("goes on, another size").await;
+        }
+        let mut out = String::new();
+        other.take_stdout().unwrap().read_to_string(&mut out).await.unwrap();
+        println!("TRIAL {out} {:?}", other.wait().await);
+        sleep(Duration::from_secs(1)).await;
+        is("the old size").await;
+        if !goes_on_meanwhile {
+            tried("go on", run("/bin/kill", &["-CONT", pid])).await;
+            sleep(Duration::from_secs(1)).await;
+            is("goes on, the old size").await;
+        }
+    }
     hud.end().await;
     panic!("the trial's notes");
 }

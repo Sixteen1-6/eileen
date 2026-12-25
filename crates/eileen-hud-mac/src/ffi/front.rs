@@ -1,6 +1,6 @@
 //! What other apps do with the first display, as the system tells every program: whether the app in
-//! front hides the menu bar, whether one in full-screen mode has the display, and whether one keeps
-//! it awake.
+//! front hides the menu bar or has it hide by itself, whether one in full-screen mode has the
+//! display, and whether one keeps it awake.
 
 use std::ptr;
 
@@ -50,7 +50,8 @@ impl Desktop {
         const NOT_SHARED: isize = 0;
         let desktop = Self(without_frame(c"NSWindow", STYLE)?);
         let window = desktop.as_ptr();
-        for (set, value) in [(c"setIgnoresMouseEvents:", 1), (c"setCanHide:", 0)] {
+        let looks = [(c"setIgnoresMouseEvents:", 1), (c"setMovable:", 0), (c"setCanHide:", 0)];
+        for (set, value) in looks {
             // SAFETY: an `NSWindow`, each of whose setters here takes a `BOOL`.
             unsafe { TAKES_BOOL(window, method(set), value) };
         }
@@ -92,21 +93,29 @@ impl Desktop {
 }
 
 /// Whether the app in front hides the menu bar with these `NSApplicationPresentationOptions`, as a
-/// slide show or a game does. The bar that hides by itself all day, because the user set it so, does
-/// not count: an app that asks for that has to ask it of the Dock too, and the user's own setting for
-/// the Dock never shows here.
+/// slide show or a game does.
 pub(super) const fn hides_the_menu_bar(options: isize) -> bool {
     /// `NSApplicationPresentationHideMenuBar`.
     const HIDES: isize = 1 << 3;
+    options & HIDES != 0
+}
+
+/// Whether the app in front has a full-screen mode of its own with these options, as many terminals,
+/// editors and players do: a window over the whole display, and a menu bar that hides by itself.
+///
+/// The bar that hides by itself all day, because the user set it so, does not count: an app that
+/// asks for that has to ask it of the Dock too, and the user's own setting for the Dock never shows
+/// here.
+pub(super) const fn has_its_own_full_screen(options: isize) -> bool {
     /// `NSApplicationPresentationAutoHideMenuBar`.
     const HIDES_BY_ITSELF: isize = 1 << 2;
     /// `NSApplicationPresentationAutoHideDock` and `...HideDock`.
     const HIDES_THE_DOCK: isize = 1 | 1 << 1;
-    options & HIDES != 0 || options & HIDES_BY_ITSELF != 0 && options & HIDES_THE_DOCK != 0
+    options & HIDES_BY_ITSELF != 0 && options & HIDES_THE_DOCK != 0
 }
 
-/// Whether an app with a window from one side of the first display to the other keeps the display
-/// awake, as one does while it shows a film.
+/// Whether the app in front of all that have a window from one side of the first display to the other
+/// keeps the display awake, as one does while it shows a film.
 ///
 /// Who asks for it matters, because a display is also kept awake all day by a tool made for that,
 /// and by the system itself for as long as music plays on the display's own speakers.
@@ -120,11 +129,16 @@ pub(crate) fn wide_app_keeps_awake(display: Area) -> bool {
     let error = unsafe { IOPMCopyAssertionsByProcess(&raw mut by_process) };
     let by_process = Owned::new(by_process).filter(|_| error == 0);
     let (Some(windows), Some(by_process)) = (windows, by_process) else { return false };
-    let mut wide = windows.value().items().filter(|window| is_wide(*window, display) == Some(true));
-    wide.any(|window| {
-        let asks = window.get("kCGWindowOwnerPID").and_then(|pid| by_process.value().under(pid));
-        asks.into_iter().flat_map(Value::items).any(keeps_the_display_awake)
-    })
+    front_one_keeps_awake(windows.value(), by_process.value(), display)
+}
+
+/// The same, given the windows from the front to the back and what each process asks of the system's
+/// power management. What is behind the first wide window counts for nothing: the user does not see
+/// it, though the system lists it as on the screen.
+fn front_one_keeps_awake(windows: Value<'_>, by_process: Value<'_>, display: Area) -> bool {
+    let front = windows.items().find(|window| is_wide(*window, display) == Some(true));
+    let asks = front.and_then(|window| by_process.under(window.get("kCGWindowOwnerPID")?));
+    asks.into_iter().flat_map(Value::items).any(keeps_the_display_awake)
 }
 
 /// Whether an app's window, as the system lists it, goes over the whole width of the first display,
@@ -135,9 +149,10 @@ fn is_wide(window: Value<'_>, display: Area) -> Option<bool> {
     let (left, top, wide, high) = (side("X")?, side("Y")?, side("Width")?, side("Height")?);
     // Another display can be above or below, and as wide.
     let here = (0.0..display.h).contains(&(top + high / 2.0));
-    let level = window.get("kCGWindowLayer")?.number()?;
-    // `kCGNormalWindowLevel`.
-    Some(level.abs() < 0.5 && left <= 0.0 && left + wide >= display.w && here)
+    // From `kCGNormalWindowLevel` to the one under `kCGDockWindowLevel`. A player can have its window
+    // above those of other apps.
+    let apps = (0.0..20.0).contains(&window.get("kCGWindowLayer")?.number()?);
+    Some(apps && left <= 0.0 && left + wide >= display.w && here)
 }
 
 /// Whether what a process asks of the system's power management is that.
@@ -154,11 +169,23 @@ mod tests {
 
     use super::super::canvas::Area;
     use super::super::cf::{Owned, Ref, dictionary, string, utf16};
-    use super::{hides_the_menu_bar, is_wide, keeps_the_display_awake};
+    use super::{
+        front_one_keeps_awake, has_its_own_full_screen, hides_the_menu_bar, is_wide,
+        keeps_the_display_awake,
+    };
 
     unsafe extern "C" {
+        static kCFTypeArrayCallBacks: [usize; 5];
         fn CFNumberCreate(allocator: Ref, kind: isize, number: *const f64) -> Ref;
+        fn CFArrayCreate(
+            allocator: Ref,
+            objects: *const Ref,
+            count: isize,
+            callbacks: *const [usize; 5],
+        ) -> Ref;
     }
+
+    const DISPLAY: Area = Area { x: 0.0, y: 0.0, w: 1728.0, h: 1117.0 };
 
     fn text(text: &str) -> Owned {
         string(&utf16(text)).unwrap()
@@ -169,6 +196,13 @@ mod tests {
         Owned::new(unsafe { CFNumberCreate(ptr::null(), 13, &raw const number) }).unwrap()
     }
 
+    fn list<const N: usize>(objects: &[Owned; N]) -> Owned {
+        let (all, count) = (objects.each_ref().map(Owned::as_ptr), isize::try_from(N).unwrap());
+        let callbacks = &raw const kCFTypeArrayCallBacks;
+        // SAFETY: `count` objects, each of which the array keeps a reference to.
+        Owned::new(unsafe { CFArrayCreate(ptr::null(), all.as_ptr(), count, callbacks) }).unwrap()
+    }
+
     /// A dictionary of these names, as the system answers with.
     fn holds<const N: usize>(entries: [(&str, Owned); N]) -> Owned {
         let entries = entries.map(|(name, value)| (text(name), value));
@@ -176,21 +210,36 @@ mod tests {
         dictionary(all).unwrap()
     }
 
+    /// A window of this process, as the system lists it.
+    fn window(pid: f64, level: f64, [left, top, width, height]: [f64; 4]) -> Owned {
+        let place = [("X", left), ("Y", top), ("Width", width), ("Height", height)];
+        let place = holds(place.map(|(name, length)| (name, number(length))));
+        let (pid, level) = (number(pid), number(level));
+        holds([("kCGWindowOwnerPID", pid), ("kCGWindowLayer", level), ("kCGWindowBounds", place)])
+    }
+
     /// 0, 4 and 10 are what macOS 15.8, 26.7 and 27.0 gave for an app in full-screen mode, for a bar
-    /// that the user has set to hide by itself, with the Dock or without, and for slides.
+    /// that the user has set to hide by itself, with the Dock or without, and for slides. An app's own
+    /// full-screen mode gives 5.
     #[test]
-    fn a_bar_that_the_user_has_set_to_hide_does_not_count() {
-        for options in [0, 1, 2, 4] {
-            assert!(!hides_the_menu_bar(options), "{options}");
-        }
-        for options in [4 | 1, 4 | 2, 8, 8 | 2, 1024 | 8 | 2] {
-            assert!(hides_the_menu_bar(options), "{options}");
+    fn an_app_that_hides_the_bar_is_told_from_one_whose_bar_hides_by_itself() {
+        for (options, hides, its_own) in [
+            (0, false, false),
+            (1, false, false),
+            (2, false, false),
+            (4, false, false),
+            (4 | 1, false, true),
+            (4 | 2, false, true),
+            (8 | 2, true, false),
+            (1024 | 8 | 2, true, false),
+        ] {
+            let found = (hides_the_menu_bar(options), has_its_own_full_screen(options));
+            assert_eq!(found, (hides, its_own), "{options}");
         }
     }
 
     #[test]
     fn a_window_is_wide_from_one_side_of_the_display_to_the_other() {
-        const DISPLAY: Area = Area { x: 0.0, y: 0.0, w: 1728.0, h: 1117.0 };
         for (level, [left, top, width, height], wide) in [
             (0.0, [0.0, 0.0, 1728.0, 1117.0], true),
             // Below the camera of a laptop, and over both sides.
@@ -202,22 +251,46 @@ mod tests {
             (0.0, [1728.0, 0.0, 2560.0, 1440.0], false),
             (0.0, [-416.0, -1440.0, 2560.0, 1440.0], false),
             (0.0, [-416.0, 1117.0, 2560.0, 1440.0], false),
-            // The system's own, above and below every app's.
-            (25.0, [0.0, 0.0, 1728.0, 1117.0], false),
+            // A player that stays above the other apps.
+            (3.0, [0.0, 0.0, 1728.0, 1117.0], true),
+            // The system's own, above and below every app's: the Dock, the menu bar and the picture
+            // behind all windows.
+            (20.0, [0.0, 0.0, 1728.0, 1117.0], false),
+            (24.0, [0.0, 0.0, 1728.0, 1117.0], false),
             (-1.0, [0.0, 0.0, 1728.0, 1117.0], false),
         ] {
-            let place = [("X", left), ("Y", top), ("Width", width), ("Height", height)];
-            let place = holds(place.map(|(name, length)| (name, number(length))));
-            let window = holds([("kCGWindowLayer", number(level)), ("kCGWindowBounds", place)]);
-            assert_eq!(
-                is_wide(window.value(), DISPLAY),
-                Some(wide),
-                "{level} {left} {top} {width}"
-            );
+            let window = window(1.0, level, [left, top, width, height]);
+            let found = is_wide(window.value(), DISPLAY);
+            assert_eq!(found, Some(wide), "{level} {left} {top} {width}");
         }
         let nowhere = holds([("kCGWindowLayer", number(0.0)), ("kCGWindowBounds", text("wide"))]);
         assert_eq!(is_wide(nowhere.value(), DISPLAY), None);
         assert_eq!(is_wide(text("a window").value(), DISPLAY), None);
+    }
+
+    /// A film behind the window of the app that the user works in does not count, and neither does one
+    /// in a window that leaves something of the display free.
+    #[test]
+    fn a_film_counts_in_the_front_one_of_the_wide_windows() {
+        const ALL: [f64; 4] = [0.0, 0.0, 1728.0, 1117.0];
+        const PART: [f64; 4] = [200.0, 100.0, 800.0, 600.0];
+        for (front, back, counts) in [
+            ((1.0, ALL), (2.0, ALL), true),
+            ((2.0, ALL), (1.0, ALL), false),
+            ((2.0, PART), (1.0, ALL), true),
+            ((1.0, PART), (2.0, ALL), false),
+            ((1.0, PART), (2.0, PART), false),
+        ] {
+            let windows = [front, back].map(|(pid, place)| window(pid, 0.0, place));
+            let windows = list(&windows);
+            let film = holds([("AssertType", text("PreventUserIdleDisplaySleep"))]);
+            let (pid, asks) = (number(1.0), list(&[film]));
+            let by_process = dictionary([(pid.as_ptr(), asks.as_ptr())]).unwrap();
+            let found = front_one_keeps_awake(windows.value(), by_process.value(), DISPLAY);
+            assert_eq!(found, counts, "{front:?} {back:?}");
+        }
+        let nothing = list(&[]);
+        assert!(!front_one_keeps_awake(nothing.value(), nothing.value(), DISPLAY));
     }
 
     /// Both names of the one assertion about the display, and none of those about the system.

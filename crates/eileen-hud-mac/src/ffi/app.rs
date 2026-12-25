@@ -11,7 +11,7 @@ use eileen_platform::hud::HudWaker;
 
 use super::canvas::Area;
 use super::cf::{Owned, Ref};
-use super::front::{Desktop, hides_the_menu_bar};
+use super::front::{Desktop, has_its_own_full_screen, hides_the_menu_bar};
 use super::news::listen;
 use super::objc::{Held, Object, Pool, class, messages, method};
 
@@ -169,16 +169,21 @@ impl App {
         self.desktop.show();
     }
 
-    /// Whether an app in full-screen mode has the first display.
+    /// Whether an app has the first display in full-screen mode, the system's or one of its own.
     pub(crate) fn full_screen(&self) -> bool {
-        self.desktop.is_away()
+        self.desktop.is_away() || has_its_own_full_screen(self.options())
     }
 
     /// Whether the app in front hides the menu bar, as a slide show or a game does.
     pub(crate) fn hides_the_menu_bar(&self) -> bool {
+        hides_the_menu_bar(self.options())
+    }
+
+    /// What the app in front does with the menu bar and the Dock.
+    fn options(&self) -> isize {
         let options = method(c"currentSystemPresentationOptions");
         // SAFETY: the app, whose property is a set of flags.
-        hides_the_menu_bar(unsafe { GIVES_INTEGER(self.shared.as_ptr(), options) })
+        unsafe { GIVES_INTEGER(self.shared.as_ptr(), options) }
     }
 
     /// Waits for the next event until the time is up, which gives `None`.

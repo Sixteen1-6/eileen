@@ -64,7 +64,7 @@
 //! - Only the thread that made the windows may touch them. Another ends its wait with an event of
 //!   the HUD's own.
 //! - The system tells nobody when an app begins to keep the display awake, so the HUD looks every 2
-//!   seconds while its window of one point does not show, as behind an app in full-screen mode.
+//!   seconds while an app has it in full-screen mode, the system's or one of its own.
 //! - No loop of `AppKit`'s runs here, so each entry of the surface makes the pool that what the
 //!   frameworks leave behind goes into. Without one it stays until the process ends.
 //!

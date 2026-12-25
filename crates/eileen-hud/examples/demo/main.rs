@@ -6,7 +6,8 @@
 //! starts it. With the word `shared` after that, screenshots and screen shares show it too. The
 //! terminal gets the line that each click would send to the core. The story ends with a question:
 //! "Once more" starts it again, and "Enough", the panel's Close and a minute and a half without an
-//! answer end the demo, as Control-C in the terminal does at any time.
+//! answer end the demo, as Control-C in the terminal does at any time. For a program that starts it
+//! with a pipe to its input, it ends when that closes.
 
 use std::process::ExitCode;
 
@@ -33,7 +34,10 @@ mod shown {
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod shown {
     use std::error::Error;
+    use std::fs::File;
     use std::io::{self, BufRead as _, BufReader, Read, Write};
+    use std::os::fd::AsFd as _;
+    use std::os::unix::fs::FileTypeExt as _;
     use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 
     use eileen_contracts::hud::HudInputLine;
@@ -65,33 +69,53 @@ mod shown {
         let (from_story, to_hud) = io::pipe()?;
         let (from_hud, to_story) = io::pipe()?;
         let (click, clicks) = sync_channel(CLICKS);
+        if let Some(pipe) = pipe()? {
+            let end = click.clone();
+            spawn_named("demo-pipe", move || waits(pipe, &end))?;
+        }
         spawn_named("demo-clicks", move || reads(from_hud, &click))?;
         spawn_named("demo-story", move || plays(to_hud, &clicks))?;
         Ok(process::run(surface, from_story, to_story, clock::system())?)
     }
 
+    /// The demo's input, when it is a pipe from the program that started it.
+    fn pipe() -> io::Result<Option<File>> {
+        let input = File::from(io::stdin().as_fd().try_clone_to_owned()?);
+        let is_pipe = input.metadata()?.file_type().is_fifo();
+        Ok(is_pipe.then_some(input))
+    }
+
+    /// Waits until that program closes the pipe or is gone, and then has the story end.
+    fn waits(mut pipe: File, story: &SyncSender<Option<HudInputLine>>) {
+        let _closed = io::copy(&mut pipe, &mut io::sink());
+        let _told = story.send(None);
+    }
+
     /// Prints each click's line and hands the click to the story, while there are any.
-    fn reads(from_hud: impl Read, clicks: &SyncSender<HudInputLine>) {
+    fn reads(from_hud: impl Read, clicks: &SyncSender<Option<HudInputLine>>) {
         for line in BufReader::new(from_hud).lines().map_while(Result::ok) {
             let printed = writeln!(io::stdout(), "{line}");
-            let handed = decode_input(line.as_bytes()).map(|click| clicks.send(click));
+            let handed = decode_input(line.as_bytes()).map(|click| clicks.send(Some(click)));
             if printed.is_err() || !matches!(handed, Ok(Ok(()))) {
                 return;
             }
         }
     }
 
-    /// Plays the story. The HUD ends with it, since that closes its pipe.
-    fn plays(mut to_hud: impl Write, clicks: &Receiver<HudInputLine>) {
+    /// Plays the story until its end, or until there is a `None` among the clicks. The HUD ends with
+    /// it, since that closes its pipe.
+    fn plays(mut to_hud: impl Write, clicks: &Receiver<Option<HudInputLine>>) {
         let now = || clock::system().wall();
         let mut story = Story::new(now());
         while let Ok(line) = encode_state(&story.state)
             && to_hud.write_all(&line).is_ok()
         {
             let goes_on = match clicks.recv_timeout(story.lasts(now())) {
-                Ok(HudInputLine { input, physical, .. }) => story.takes(&input, physical, now()),
+                Ok(Some(HudInputLine { input, physical, .. })) => {
+                    story.takes(&input, physical, now())
+                }
                 Err(RecvTimeoutError::Timeout) => story.goes_on(now()),
-                Err(RecvTimeoutError::Disconnected) => false,
+                Ok(None) | Err(RecvTimeoutError::Disconnected) => false,
             };
             if !goes_on {
                 return;

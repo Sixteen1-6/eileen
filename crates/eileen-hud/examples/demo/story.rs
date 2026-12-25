@@ -28,7 +28,7 @@ type Step = (fn(&mut HudState, WallTime), i64);
 pub(crate) const STEPS: [Step; 12] = [
     (
         |hud, _| says(hud, "Hello. This is only a demo: a short story plays and nobody hears you."),
-        8,
+        12,
     ),
     (
         |hud, _| {
