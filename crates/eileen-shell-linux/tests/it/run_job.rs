@@ -14,8 +14,9 @@
 //!   `--permission-mode`), posts the `PreToolUse` hook that the session's settings name, with the
 //!   variables that the hook's `allowedEnvVars` lists, and only when the answer is `{}` uses the
 //!   tool: one of Eileen's own through the shim, and `Write` by writing the file.
-//! - **What the stand-in leaves out**: the CLI's other flags and settings, its other hooks, and
-//!   whether the real CLI reads what it is given as this does.
+//! - **What the stand-in leaves out**: the CLI's other flags, settings and hooks, and the
+//!   `server/discover` it opens the shim with. That the real CLI reads the rest as this does is
+//!   not shown here.
 //! - **The turn stays open for the tool.** After a `tool_use` the stub's script waits for a user's
 //!   line (`await_user`), which here is the tool's result: the helper writes that line to Eileen
 //!   and to the stub alike. So nothing waits for a length of time, and a tool that never answers

@@ -2,21 +2,24 @@
 
 ## Progress
 
-- `wp10/run-job-linux` (feature, tests only): slice S1's Claude job runs through the real
-  `eileen run` on Linux, `eileen-shell-linux::it::run_job::e2e`, one test. The speech process hears
-  "Eileen, create a file called hello dot txt containing hi.", the brain's session calls
-  `jobs_dispatch` through `eileen-shim`, a worker's session starts, its `Write` of `hello.txt`
-  passes the `PreToolUse` hook that Eileen's settings file names, the file holds `hi` in
-  `run/<session>/cwd` of the data folder, and Eileen says "Hello file is done. Claude says: Created
-  hello.txt containing hi.", whose sound is in the capture. The worker's second `Write`, of
-  `../b.txt`, is refused and makes no file. The job is accepted, started and completed once each on
-  the console, its processes are gone while Eileen still runs, and SIGINT leaves no process, no pipe
-  file and nothing on stderr. The claude CLI alone is played: `eileen-stub-harness` writes what the
-  models say, and this test binary, run again in the session's own process, uses the tools as the
-  CLI does. `tests/common/conversation.rs` links `eileen-shim` beside the other programs and lets a
-  test choose what is heard. It settles the Linux half of point 43 of
-  [WP10-linux.md](../WP10-linux.md)'s Findings for other packages, advances BUILD.md 6.12 acceptance
-  3, one Claude job, and closes none: no job by the real claude CLI has run on Linux.
+- `wp10/run-job-linux` (feature, tests only): slice S1's Claude job runs through the real `eileen
+  run` on Linux, `eileen-shell-linux::it::run_job::e2e`, one test. The speech process hears "Eileen,
+  create a file called hello dot txt containing hi.", the brain's session calls `jobs_dispatch`
+  through `eileen-shim`, a worker's session starts, its `Write` of `hello.txt` passes the
+  `PreToolUse` hook that Eileen's settings file names, the file holds `hi` in `run/<session>/cwd` of
+  the data folder, and Eileen says "Hello file is done. Claude says: Created hello.txt containing
+  hi.", whose sound is in the capture. The worker's second `Write`, of `../b.txt`, is refused and
+  makes no file. The job is accepted, started and completed once each on the console, its processes
+  are gone while Eileen still runs, and SIGINT leaves no process, no pipe file and nothing on
+  stderr. The claude CLI alone is played: `eileen-stub-harness` writes what the models say, and this
+  test binary, run again in the session's own process, uses the tools. Before it does, it expects
+  `--tools`, `--allowedTools`, `--disallowedTools` and `--permission-mode` to give the session that
+  tool; it posts the hook with only the variables that `allowedEnvVars` lists; and it starts one
+  shim for each session, which it asks to `initialize` and for its `tools/list` before any call.
+  `tests/common/conversation.rs` links `eileen-shim` beside the other programs and lets a test
+  choose what is heard. It settles the Linux half of point 43 of [WP10-linux.md](../WP10-linux.md)'s
+  Findings for other packages, advances BUILD.md 6.12 acceptance 3, one Claude job, and closes none:
+  no job by the real claude CLI has run on Linux.
 
 ## Surprises
 
@@ -44,13 +47,18 @@ its checks pass; not an owner decision, and open to the owner's word.
 
 ## Measured, and not yet verified
 
-- On this WSL2 machine (Ubuntu 24.04, 12 cores), debug builds, on 2026-12-25: the test passed 14
-  times of 14. The six on an otherwise idle machine took 10.1 to 10.2 s each, and the eight with 12
+- On this WSL2 machine (Ubuntu 24.04, 12 cores), debug builds, on 2026-12-25: the test passed 12
+  times of 12. The six on an otherwise idle machine took 10.1 to 10.2 s each, and the six with 12
   busy loops beside them 12.9 to 14.0 s. The recording's 3 s of quiet, the core's second of quiet
   before it announces, and the sound of the two lines are most of it.
 - Seen failing with each of these broken, and passing again after: the hook not posted for `Write`,
-  a `Write` made only after a refusal, the shim not called, a process left by the worker, a core
-  that passes any path, a core that passes `Write` for no job, and an announcement without sound.
-- Not yet verified: any of it with the real claude CLI, whose hook, use of a tool and result the
-  test only plays; the folder `~/.eileen/jobs` (BUILD.md 2.15), which no job
-  gets yet; and a worker's narration, which the core drops until WP1 builds it.
+  a `Write` made only after a refusal, no answer from the shim, a process left by the worker, a core
+  that passes any path, a core that passes `Write` for no job, and an announcement without sound
+  (the last before the stand-in read the session's flags). Since it does: a hook that allows no
+  variable, a worker with no built-in tool, a worker whose `--allowedTools` lacks `Write`, and a
+  brain whose `--allowedTools` is empty.
+- Not yet verified: any of it with the real claude CLI. The test plays how the CLI reads those
+  flags, the hook and the MCP file, and leaves out its other flags, settings and hooks, and the
+  `server/discover` that it opens the shim with, so a green run does not show that the real CLI
+  takes what Eileen gives it. Nor the folder `~/.eileen/jobs` (BUILD.md 2.15), which no job gets
+  yet, nor a worker's narration, which the core drops until WP1 builds it.
