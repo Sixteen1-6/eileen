@@ -223,6 +223,17 @@ is still open. The platform-neutral parts that need no window are built ahead of
 - The question the layout asks the engine that draws the text, how many lines a text takes
   (`eileen_hud::text::TextMeasure`), and every text that may wrap moved over to it (Decisions).
   The renderer has to answer it, and to draw a text as `eileen_hud::draw::Text` says.
+- The HUD process's loop (`eileen_hud::process`): it reads the core's state lines from one pipe,
+  draws each new frame on any `HudSurface`, waits for the next event or for the next step of a
+  countdown, and writes the clicks that count to another pipe, and which ways the pages of a long
+  text turn. While an app has the screen, it leaves only the bypass mode's bar there, or takes the
+  windows off it. A monitor that changed gets the frame again even when it stays the same, because
+  the system may have moved the windows. When something else moved one, all that shows counts as new
+  too, because a click finds its button by the place that the frame gave it. Windows that fail to
+  draw are hidden and tried again, and after five failures in a row, each a second or more after the
+  last, the process ends, so that the core starts another. A frame that the surface has no way to
+  draw ends nothing, since another process could not draw it either. It is tested on a surface that
+  a test plays. The binary runs it once a system has a surface.
 
 ## Surprises
 
@@ -238,9 +249,17 @@ is still open. The platform-neutral parts that need no window are built ahead of
   first-run consent. It leaves out `ContinueDesktopJobs`, which lifts the pause after the user took
   over, and `Answer` and `Fix`, which agree to something as an approval does. The HUD sends the
   `physical` flag with every input either way; whether the core should require it for those three
-  is for the owner. The other way round, a click that asks for mute can only stop the microphone,
-  so the core could take it without the flag, as it takes the Linux tray's mute item. The HUD's
-  mic button would then mute on Linux too, where no click counts as physical.
+  is for the owner. It listed the click that mutes too, which can only stop the microphone. Since
+  the amendment [2026-12-25-mac-hud.md](../revisions/2026-12-25-mac-hud.md) the core takes that one
+  without the flag, as it takes the Linux tray's mute item, so the HUD's mic button mutes on Linux
+  and on a Mac too, where no click counts as physical.
+
+- No surface draws a picture (`Item::Image`) yet, and one that a surface cannot draw hides the HUD
+  whole, because the picture of a question is part of what a click on it agrees to. Nothing sends
+  one yet either. Before the core sends the first, the layout has to ask the surface which pictures
+  it can show, as it asks how many lines a text takes, and say in the picture's place that it is
+  missing, without the click. A live thumbnail that cannot show leaves its box empty instead: no
+  click agrees to anything by it.
 
 - `HudInput` has no way to answer a settings proposal's `ProposalId` by click, so the panel
   says "Say yes to apply it.", and a Claude session's question has no option to click, so it
@@ -762,6 +781,37 @@ is still open. The platform-neutral parts that need no window are built ahead of
     refused whole, because a click here may only agree to what shows; gpui's answer tells only
     whether the scene was presented. The event's own time comes with a click, so a HUD that was busy
     judges it by what showed when it was made.
+
+- The HUD's process is one loop over that wait, and each of its two pipes has a thread of its own
+  with a short queue (`eileen_hud::process`).
+  - **Read.** Two bars that a program feeds with JSON on one pipe and that send each click back on
+    another: i3bar's [child.c](https://github.com/i3/i3/blob/4.24/i3bar/src/child.c) (BSD-3-Clause)
+    and swaybar's
+    [status_line.c](https://github.com/swaywm/sway/blob/1.11/swaybar/status_line.c) and
+    [i3bar.c](https://github.com/swaywm/sway/blob/1.11/swaybar/i3bar.c) (MIT). Ideas only; no code
+    was copied.
+  - **The same.** All that waits on the pipe is read before anything is drawn, and only the last
+    state is.
+  - **Better here.** Both bars hold a line of any length in memory; here what is over the protocol's
+    limit is skipped as it comes. When a program stops reading and its pipe is full, a click makes
+    i3bar wait for it and makes swaybar close both pipes. Here a click waits in a queue of 16, and
+    one that finds it full is lost and logged, while the HUD goes on
+    (`a_click_the_core_does_not_read_is_lost_and_the_hud_goes_on`). Which ways the pages turn is not
+    lost, because the core keeps the words that turn them for the HUD, and would go on doing so: it
+    hears the last of it once there is room
+    (`a_core_that_was_busy_hears_the_last_of_which_ways_the_pages_turn`). swaybar also gives its
+    program up at the first line that it cannot parse; here the HUD says that what it shows may be
+    old, and the next state puts it right
+    (`a_line_the_hud_cannot_read_shows_that_it_is_out_of_date`). A click is judged after every line
+    that came before it (`a_click_knows_what_the_core_said_before_it`), and one made while more
+    lines wait than the HUD reads at once counts only if it works at once
+    (`a_hud_that_is_behind_takes_only_the_clicks_that_work_at_once`). Something else can move a
+    window of the HUD's, and nothing that shows has settled then, as after Chromium moved a prompt
+    (`a_window_that_something_else_moved_is_drawn_again_and_all_on_it_is_new`). A HUD that starts,
+    as the core starts it again after a fault, asks first whether an app has the screen, so nothing
+    but the bypass mode's bar ever shows up on somebody's slides
+    (`a_hud_that_starts_while_an_app_has_the_screen_shows_once_it_has_gone`).
+
 - On the strip, the rows that change most often come last: controls first (the mic, approvals,
   the lease, queued jobs, the open panel, Back and "Save a test"), then the heard words, which
   change as they stream, then the thumbnail. Streaming words therefore never move a button under

@@ -1,7 +1,7 @@
 //! The HUD process's logic, without windows or pipes (BUILD.md section 2.9): it reads the core's
 //! state lines, keeps the frame to draw, and turns a click on the strip into an input line with
-//! the click's `physical` flag. `eileen-hud-win` gives it the screen, the clocks and each click, and
-//! draws the frames that [`Session::draw`] hands it; the binary moves lines between it and the pipe.
+//! the click's `physical` flag. [`crate::process`] gives it the screen, the clocks and each click,
+//! draws the frames that [`Session::draw`] hands it, and moves lines between it and the pipes.
 //!
 //! **What shows is the core's.** The frame comes only from the last state the core sent, so a
 //! restarted HUD draws nothing until the core sends its state again, then the same frame as before
@@ -22,7 +22,8 @@
 //!   line, but not onto a place where the last frame had another control.
 //! - Nothing the core has said since then changes what the click would do, whether or not that has
 //!   been drawn. After a line the HUD could not read, only an input that names all it acts on still
-//!   counts, as Allow names its question.
+//!   counts, as Allow names its question. While the HUD is behind with the core's lines, it cannot
+//!   know, and none counts.
 //!
 //! **In doubt, the mic is muted.** A click lets the mic listen again only on a "Muted" that has
 //! settled and has shown for [`UNMUTE_SETTLE`]. It names that mute, so one that came since then
@@ -58,7 +59,7 @@ use eileen_contracts::ids::{ApprovalId, TurnId, WallTime};
 use eileen_contracts::jobs::Tier;
 
 use crate::draw::{Frame, Rect};
-use crate::layout::{Screen, Standing, asks, layout, while_hidden};
+use crate::layout::{Screen, Standing, asks, changes_in, layout, while_hidden};
 use crate::pages::{Paged, Pages, Turn};
 use crate::protocol::{LineError, decode_state, encode_input};
 use crate::text::TextMeasure;
@@ -87,6 +88,8 @@ pub struct Session<T> {
     standing: Standing,
     /// The frame to show for it, if there is anything to show.
     frame: Option<Frame>,
+    /// The time that frame was laid out for.
+    laid_out: WallTime,
     /// Whether that frame is on screen.
     on_screen: bool,
     /// Whether the HUD hides, all but the bypass mode's bar.
@@ -119,8 +122,8 @@ struct Control {
     does: Does,
     /// Since when it has shown in this place with this meaning.
     since: Duration,
-    /// Whether a click still does what the user read there, by all the core has said since, and no
-    /// drawing has failed since.
+    /// Whether a click still does what the user read there, by all the core has said since, and the
+    /// HUD has read all of that and shown each frame since.
     still: bool,
 }
 
@@ -161,6 +164,7 @@ impl<T: TextMeasure> Session<T> {
             state: None,
             standing: Standing::Latest,
             frame: None,
+            laid_out: WallTime(0),
             on_screen: false,
             hidden: false,
             pages: Pages::default(),
@@ -225,9 +229,11 @@ impl<T: TextMeasure> Session<T> {
         accepted
     }
 
-    /// Moves the HUD to another monitor, or keeps it on one whose size or DPI changed.
+    /// Moves the HUD to another monitor, or keeps it on one whose size, DPI or place changed. The
+    /// frame is drawn again even when it stays the same, because the system may have moved the
+    /// windows with the monitor.
     pub fn move_to(&mut self, screen: Screen, now: WallTime) {
-        self.screen = screen;
+        (self.screen, self.on_screen) = (screen, false);
         self.tick(now);
     }
 
@@ -240,7 +246,25 @@ impl<T: TextMeasure> Session<T> {
             Some(layout(state, self.standing, &self.screen, now, &self.text, self.pages))
         };
         self.on_screen &= self.frame == frame;
-        self.frame = frame;
+        (self.frame, self.laid_out) = (frame, now);
+    }
+
+    /// How long after `now` the frame stays as it is while the core says nothing, or `None` when it
+    /// does until the core speaks, as the bypass mode's bar does while the rest hides.
+    pub fn changes_in(&self, now: WallTime) -> Option<Duration> {
+        let shown = self.state.as_ref().filter(|_| !self.hidden)?;
+        // A step of a countdown may have passed since the frame was laid out, while it was drawn.
+        let past = u64::try_from(now.0.saturating_sub(self.laid_out.0)).unwrap_or(0);
+        let stays = changes_in(shown, self.laid_out)?;
+        Some(stays.saturating_sub(Duration::from_micros(past)))
+    }
+
+    /// The HUD does not know everything the core has said by now, or what is on the screen. So
+    /// nothing that shows there is sure to mean what it did, and every control settles anew once it
+    /// is drawn again.
+    pub fn unsettle(&mut self) {
+        self.controls.iter_mut().for_each(|control| control.still = false);
+        self.on_screen = false;
     }
 
     /// The HUD hides, as for a full-screen app, or shows again, laid out at `now`: all of it but
@@ -276,7 +300,7 @@ impl<T: TextMeasure> Session<T> {
         let up = match draw(frame) {
             Ok(up) => up.max(self.drawn_at),
             Err(error) => {
-                self.controls.iter_mut().for_each(|control| control.still = false);
+                self.unsettle();
                 return Err(error);
             }
         };
@@ -535,4 +559,4 @@ const fn far_edges(rect: &Rect) -> (i32, i32) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

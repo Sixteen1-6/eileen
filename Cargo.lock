@@ -1265,10 +1265,13 @@ dependencies = [
  "clap",
  "eileen-contracts",
  "eileen-platform",
+ "eileen-stdx",
+ "eileen-trace",
  "insta",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]

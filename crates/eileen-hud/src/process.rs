@@ -1,0 +1,306 @@
+//! The HUD process's loop (BUILD.md sections 2.1 and 2.9): the core's state lines come in on one
+//! pipe, the two windows show them, and the clicks that count go out on another.
+//!
+//! The thread the windows live on does everything but the pipes. A read waits for as long as the
+//! core has nothing to say, and a write for as long as it is busy, so each pipe has a thread of its
+//! own and a short queue to it:
+//!
+//! - **State lines** are taken in order, up to [`STATES`] at once, before a frame is drawn or a
+//!   click is judged: a click has to know what the core said since (see [`crate::session`]). A HUD
+//!   that falls behind lets the queue fill, and then the pipe. There may then be more than it took,
+//!   so a click sends something only if that works at once, and turns no page.
+//! - **Clicks** wait for the core, and one that finds the queue full is lost. The core has then
+//!   read none of the last [`CLICKS`], and one that it took much later could surprise the user.
+//!   Which ways the pages turn goes out on the same queue, and is not lost: the core hears the last
+//!   of it once there is room.
+//!
+//! The process ends when the core closes its pipe, and also when the windows can no longer wait or
+//! have failed to draw [`TRIES`] times in a row, over some seconds. The core then starts another,
+//! which gets the whole state again. A frame that the surface has no way to draw ends nothing, since
+//! another process could not draw it either.
+
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::mem;
+use std::ops::ControlFlow;
+use std::rc::Rc;
+use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, TrySendError, sync_channel};
+use std::time::Duration;
+
+use eileen_platform::PlatformError;
+use eileen_platform::hud::{HudClick, HudEvent, HudSurface, Point, TextMeasure};
+use eileen_stdx::clock::Clock;
+use eileen_stdx::num::saturating_u64_from_usize;
+use eileen_stdx::thread::spawn_named;
+use eileen_trace::names;
+
+use crate::protocol::MAX_LINE_BYTES;
+use crate::session::{Click, Session};
+
+/// The most state lines that wait for the HUD. The core sends ten a second at most.
+pub const STATES: usize = 8;
+
+/// The most clicks that wait for the core.
+pub const CLICKS: usize = 16;
+
+/// The drawings that fail in a row before the process gives up on its windows. Those within a second
+/// of one that counted do not count, or a core that says much would leave the windows no time.
+pub const TRIES: u32 = 5;
+
+/// How long after a drawing that failed the next one comes, when nothing happens before, and as
+/// long after the core had no room for a line that it has to hear.
+const RETRY: Duration = Duration::from_secs(1);
+
+/// Why the HUD process ended, other than the core closing its pipe.
+#[derive(Debug, thiserror::Error)]
+pub enum RunError {
+    /// The windows can no longer be drawn or waited on.
+    #[error("the HUD's windows failed: {0}")]
+    Surface(#[from] PlatformError),
+    /// The thread of a pipe did not start.
+    #[error("a thread for the core's pipe did not start: {0}")]
+    Thread(io::Error),
+}
+
+/// Runs the HUD on `surface`, with state lines from `from_core` and the clicks that count to
+/// `to_core`, until the core closes its pipe.
+///
+/// # Errors
+///
+/// [`RunError`], after which the windows are of no more use.
+pub fn run<S: HudSurface>(
+    surface: S,
+    from_core: impl Read + Send + 'static,
+    to_core: impl Write + Send + 'static,
+    clock: &dyn Clock,
+) -> Result<(), RunError> {
+    let (state, states) = sync_channel(STATES);
+    let (to_write, clicks) = sync_channel(CLICKS);
+    let wake = surface.waker();
+    spawn_named("hud-from-core", move || read_states(from_core, state, &*wake))
+        .map_err(RunError::Thread)?;
+    spawn_named("hud-to-core", move || write_lines(to_core, &clicks)).map_err(RunError::Thread)?;
+    let mut hud = Hud::new(surface, states, to_write, clock);
+    while hud.turn()?.is_continue() {}
+    Ok(())
+}
+
+/// The HUD between two events.
+struct Hud<'a, S> {
+    surface: S,
+    session: Session<Rc<dyn TextMeasure>>,
+    states: Receiver<Vec<u8>>,
+    clicks: SyncSender<Vec<u8>>,
+    clock: &'a dyn Clock,
+    /// Which ways the pages turn, while the core had no room to hear it.
+    untold: Option<Vec<u8>>,
+    /// Whether the last line was one that the HUD could not read.
+    unread: bool,
+    /// Whether the windows may be on the screen.
+    up: bool,
+    /// What the last drawing answered, if it failed.
+    refused: Option<PlatformError>,
+    /// The drawings that failed since the last one that did not, as far as they count.
+    failed: u32,
+    /// When the last of those did.
+    failed_at: Option<Duration>,
+}
+
+/// The state lines that a look at the queue took.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Taken {
+    /// All that waited.
+    All,
+    /// As many as the queue holds, so more may have come.
+    Full,
+    /// The last ones: the core closed its pipe.
+    Last,
+}
+
+impl<'a, S: HudSurface> Hud<'a, S> {
+    fn new(
+        surface: S,
+        states: Receiver<Vec<u8>>,
+        clicks: SyncSender<Vec<u8>>,
+        clock: &'a dyn Clock,
+    ) -> Self {
+        let mut session = Session::new(surface.screen(), surface.double_click(), surface.text());
+        session.hide(surface.full_screen(), clock.wall());
+        Self {
+            surface,
+            session,
+            states,
+            clicks,
+            clock,
+            untold: None,
+            unread: false,
+            up: false,
+            refused: None,
+            failed: 0,
+            failed_at: None,
+        }
+    }
+
+    /// Takes what the core said, shows it, and waits for one event. It breaks once the core has
+    /// closed its pipe.
+    fn turn(&mut self) -> Result<ControlFlow<()>, PlatformError> {
+        let taken = self.take_states();
+        if taken == Taken::Last {
+            return Ok(ControlFlow::Break(()));
+        }
+        self.show()?;
+        self.tell_pages();
+        let wait = if taken == Taken::Full { Some(Duration::ZERO) } else { self.next_change() };
+        match self.surface.wait(wait)? {
+            HudEvent::Click(click) => self.click(click),
+            HudEvent::Screen(screen) => self.session.move_to(screen, self.clock.wall()),
+            HudEvent::Moved => self.session.unsettle(),
+            HudEvent::FullScreen(full) => self.session.hide(full, self.clock.wall()),
+            HudEvent::Nothing => {}
+        }
+        Ok(ControlFlow::Continue(()))
+    }
+
+    /// Hands the session every state line that waits, or else the time.
+    fn take_states(&mut self) -> Taken {
+        let (at, now) = (since_start(self.clock), self.clock.wall());
+        for nth in 0..STATES {
+            match self.states.try_recv() {
+                Ok(line) => {
+                    let read = self.session.state_line(&line, at, now);
+                    let unread = mem::replace(&mut self.unread, read.is_err());
+                    // The core sends up to ten a second, and the next can fail like the first.
+                    if let (Err(error), false) = (read, unread) {
+                        tracing::warn!(name: names::HUD_STATE_REFUSED, error = %error);
+                    }
+                }
+                Err(TryRecvError::Empty) => {
+                    if nth == 0 {
+                        self.session.tick(now);
+                    }
+                    return Taken::All;
+                }
+                Err(TryRecvError::Disconnected) => return Taken::Last,
+            }
+        }
+        Taken::Full
+    }
+
+    /// Draws the frame when it is not on the screen yet, or takes the windows off the screen when
+    /// there is none. They also go after a drawing that failed, because what they show may no longer
+    /// be true.
+    fn show(&mut self) -> Result<(), PlatformError> {
+        let Self { surface, session, clock, .. } = self;
+        let shows = session.shows();
+        let drawn = session.draw(|frame| surface.draw(frame).map(|()| since_start(*clock)));
+        let Err(error) = drawn else {
+            (self.refused, self.failed) = (None, 0);
+            let up = mem::replace(&mut self.up, shows);
+            return if up && !shows { self.surface.hide() } else { Ok(()) };
+        };
+        let now = since_start(self.clock);
+        // A frame that the surface has no way to draw says nothing about its windows.
+        if !matches!(error, PlatformError::Unavailable { .. })
+            && self.failed_at.is_none_or(|last| now >= last.saturating_add(RETRY))
+        {
+            (self.failed, self.failed_at) = (self.failed + 1, Some(now));
+        }
+        if self.failed == TRIES {
+            return Err(error);
+        }
+        if self.refused.as_ref() != Some(&error) {
+            tracing::warn!(name: names::HUD_UNDRAWN, error = %error);
+        }
+        (self.refused, self.up) = (Some(error), false);
+        self.surface.hide()
+    }
+
+    /// Tells the core which ways the pages turn when that has changed, or when it had no room to
+    /// hear it. Only the last of it counts, so an older one never follows.
+    fn tell_pages(&mut self) {
+        let untold = self.untold.take();
+        let Some(line) = self.session.pages_line().or(untold) else { return };
+        if let Err(TrySendError::Full(line)) = self.clicks.try_send(line) {
+            self.untold = Some(line);
+        }
+    }
+
+    /// How long the HUD may wait: until its frame changes by itself, or there is something to try
+    /// again.
+    fn next_change(&self) -> Option<Duration> {
+        let change = self.session.changes_in(self.clock.wall());
+        let again = self.refused.is_some() || self.untold.is_some();
+        change.into_iter().chain(again.then_some(RETRY)).min()
+    }
+
+    fn click(&mut self, click: HudClick) {
+        let at = since_start(self.clock).saturating_sub(click.age);
+        // Only what the core has said by now can tell whether the click still means the same.
+        if self.take_states() == Taken::Full {
+            self.session.unsettle();
+        }
+        let (Point { x, y }, now) = (click.at, self.clock.wall());
+        match self.session.click(x, y, click.physical, at, now) {
+            Click::Send(line) => {
+                if self.clicks.try_send(line).is_err() {
+                    tracing::warn!(name: names::HUD_CLICK_LOST, error = "the core reads none");
+                }
+            }
+            Click::Refused(error) => {
+                tracing::warn!(name: names::HUD_CLICK_LOST, error = %error);
+            }
+            // The next turn draws the page.
+            Click::Turned | Click::Nothing | Click::Held => {}
+        }
+    }
+}
+
+/// The HUD's clock: the time since the process started.
+fn since_start(clock: &dyn Clock) -> Duration {
+    Duration::from_nanos(clock.mono().0)
+}
+
+/// Hands on the core's lines until there are no more, and then has the HUD see that.
+fn read_states(from: impl Read, states: SyncSender<Vec<u8>>, wake: &dyn Fn()) {
+    if let Err(error) = read_lines(from, &states, wake) {
+        tracing::warn!(name: names::HUD_PIPE_BROKEN, error = %error);
+    }
+    // It sees the end of the lines only once it wakes.
+    drop(states);
+    wake();
+}
+
+/// Hands on each of the core's lines and wakes the HUD for it, until the core closes the pipe or
+/// the HUD is gone. A line that is too long is handed on as far as the protocol needs to see that
+/// it is, so the HUD holds no more of it.
+fn read_lines(from: impl Read, states: &SyncSender<Vec<u8>>, wake: &dyn Fn()) -> io::Result<()> {
+    let mut from = BufReader::new(from);
+    // The longest line with its ending. One that is cut here has no ending, so it is too long yet.
+    let most = saturating_u64_from_usize(MAX_LINE_BYTES).saturating_add(2);
+    loop {
+        let mut line = Vec::new();
+        if from.by_ref().take(most).read_until(b'\n', &mut line)? == 0 {
+            return Ok(());
+        }
+        let whole = line.ends_with(b"\n");
+        if states.send(line).is_err() {
+            return Ok(());
+        }
+        wake();
+        if !whole {
+            from.skip_until(b'\n')?;
+        }
+    }
+}
+
+/// Writes each click's line to the core as it comes, until the HUD is gone or the core is.
+fn write_lines(mut to: impl Write, clicks: &Receiver<Vec<u8>>) {
+    for line in clicks {
+        if let Err(error) = to.write_all(&line).and_then(|()| to.flush()) {
+            tracing::warn!(name: names::HUD_CLICK_LOST, error = %error);
+            return;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

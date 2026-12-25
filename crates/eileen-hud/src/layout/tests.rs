@@ -32,6 +32,7 @@ mod routes;
 mod settings;
 mod speech;
 mod strip_buttons;
+mod time;
 mod whole;
 mod words;
 
