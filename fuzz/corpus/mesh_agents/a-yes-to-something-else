@@ -1,0 +1,14 @@
+up 1
+ok 0 {"routes":[{"route":"claude","version":null}],"agents":[]}
+agent.start {"agent":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","model":null,"task":"fix it"}
+ok 0 {"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"wants":null,"home":null,"last":1}
+entry {"agent":"agent_00000000010000000000000001","entry":{"seq":3,"at":0,"event":{"kind":"wants","tool":"Bash","folder":"/home/dana/site","shows":[{"what":"command","text":"echo \"né\"\n\t\\ \u0001 "}],"needs":["bypass","finger"],"covers":"this_call","why":[],"waits_s":1800}}}
+ok 0 {"agent":{"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"waiting","since":null,"question":null,"wants":3,"home":null,"last":3},"first_kept":1,"entries":[{"seq":1,"at":0,"event":{"kind":"told","input":null,"text":"fix it"}},{"seq":2,"at":0,"event":{"kind":"started","model":null,"folder":null}},{"seq":3,"at":0,"event":{"kind":"wants","tool":"Bash","folder":"/home/dana/site","shows":[{"what":"command","text":"echo \"né\"\n\t\\ \u0001 "}],"needs":["bypass","finger"],"covers":"this_call","why":[],"waits_s":1800}}]}
+did {"agent":"agent_00000000010000000000000001","event":{"covers":"this_call","folder":"/home/dana/site","kind":"wants","needs":["bypass","finger"],"shows":[{"text":"echo \"né\"\n\t\\ \u0001 ","what":"command"}],"tool":"Bash","waits_s":1800,"why":[]}}
+agent.permit {"agent":"agent_00000000010000000000000001","request":3,"shown":"e634ea1470d298b17889d5635784c1f9e363d2693509f5a35a6f049071d17244","answer":"allow","by":"person","words":null}
+no 0 bad_request
+agent.permit {"agent":"agent_00000000010000000000000001","request":3,"shown":"07971339aee7d798e9ec8e5bf3dbaba68422905f00411adc5b19ce7d47dac953","answer":"allow","by":"bypass","words":null}
+no 0 not_shown
+agent.permit {"agent":"agent_00000000010000000000000001","request":3,"shown":"e634ea1470d298b17889d5635784c1f9e363d2693509f5a35a6f049071d17244","answer":"allow","by":"bypass","words":null}
+late 0
+ok 0 {"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"wants":null,"home":null,"last":4}
