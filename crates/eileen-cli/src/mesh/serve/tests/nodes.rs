@@ -167,6 +167,22 @@ async fn an_agent_on_another_computer_hears_what_the_person_here_answers() {
     studios.abort();
 }
 
+/// Its agents are another computer's, and that one asks its own person.
+#[tokio::test]
+async fn a_computer_that_gives_no_orders_asks_nobody() {
+    let (_desk, (studio, studios), socket) = desk_and_studio(Nobody);
+    let (mut person, asked) = (Reader::default(), Asked::new());
+    let (_keys, typed) = channel::bounded("test.typed", ROOM);
+    let talk = Talk::new(typed, person.screen.clone());
+    let shutdown = Shutdown::new();
+    let runs = Served { listener: None, ..served(studio.clone(), studios, socket) };
+    let runs = spawn("test.studio", runs.run(shutdown.clone(), talk, Some(asked.person())));
+    person.until("Agents started from desk run here").await;
+    assert!(studio.permits(false).is_some(), "it offers to ask somebody");
+    shutdown.trigger();
+    timeout(HANG, runs).await.unwrap().unwrap().unwrap();
+}
+
 /// A terminal that somebody stopped with Ctrl+S: it takes nothing until the test is over.
 struct Stopped(mpsc::Receiver<()>);
 
@@ -206,6 +222,27 @@ async fn a_terminal_that_stands_still_holds_up_neither_the_node_nor_its_end() {
     assert!(stops.elapsed() >= TERMINAL_ENDS, "a line on its way has time to get there");
     desk.await.unwrap().unwrap();
     studios.abort();
+}
+
+/// A terminal whose thread fails at the first line.
+struct Breaks;
+
+impl Write for Breaks {
+    fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+        panic!("a fault of the terminal's thread")
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn a_fault_of_the_terminals_thread_ends_the_rest_and_is_told() {
+    let ((desk, desks), _studio, socket) = desk_and_studio(Nobody);
+    let runs = served(desk, desks, socket).run(Shutdown::new(), Talk::nobody(Breaks), None);
+    let ended = timeout(HANG, runs).await.expect("it goes on without a terminal");
+    assert_eq!(ended.unwrap_err().to_string(), "Eileen stopped: the terminal component ended.");
 }
 
 /// The clock stands still while the terminal's thread runs, so a wait for that one never ends.
