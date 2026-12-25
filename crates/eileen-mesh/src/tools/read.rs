@@ -67,7 +67,7 @@ impl Reader<'_> {
         let near = ask(by, Box::pin(self.since(Some(last.saturating_sub(USUAL))))).await?;
         let story = self.and_before(Story { after: 0, ..near }, by, was_told).await;
         let mut story = story.since_it_was_told();
-        _ = timeout_at(by, self.explain(&mut story)).await;
+        drop(timeout_at(by, self.explain(&mut story)).await);
         Ok(story)
     }
 
@@ -116,7 +116,7 @@ impl Reader<'_> {
         enough: impl Fn(&[AgentEntry]) -> bool,
     ) -> Story {
         let (from, after) = (story.starts_after(), story.after);
-        _ = timeout_at(by, self.back(from, after, &mut story.entries, enough)).await;
+        drop(timeout_at(by, self.back(from, after, &mut story.entries, enough)).await);
         story
     }
 

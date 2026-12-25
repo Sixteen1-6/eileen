@@ -247,7 +247,9 @@ async fn a_long_life_is_told_by_its_first_task_its_end_and_its_open_question() {
 async fn the_question_that_is_open_is_shown_and_not_another_one() {
     // The first was answered, and the last waits for its turn.
     let mut script = Script::new(&[1], 40);
-    [10, 20, 30].map(|seq| script.asks(seq));
+    for seq in [10, 20, 30] {
+        script.asks(seq);
+    }
     script.question = Some(20);
     for after in [None, Some(5), Some(25)] {
         let story = reader!(script).story(after, in_time()).await.unwrap();
