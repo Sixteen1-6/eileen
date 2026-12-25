@@ -244,7 +244,7 @@ impl MeshTools {
         let MeshRead { agent, after, limit } = args;
         let (machines, machine) = self.on(agent, by).await?;
         let reader = self.reader(&machine, agent);
-        let page = ask(by, Box::pin(reader.entries(after, limit))).await;
+        let page = reader.entries(after, limit, by).await;
         let page = page.map_err(|error| machines.trouble(&machine, Of::Look, error))?;
         let now = self.clock.wall();
         let agent = shown(&machines, &machine, &page.agent, now, Rooms::FEW);

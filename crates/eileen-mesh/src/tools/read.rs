@@ -6,16 +6,16 @@ use eileen_contracts::tools::mesh::{MeshAgent, MeshEntry, MeshReadOutput};
 use serde_json::Value;
 use tokio::time::{Instant, timeout_at};
 
-use super::ask;
-use super::fit::{name, room, text, written};
+use super::fit::{halves, name, room, text, written};
 use super::list::seconds_since;
 use super::recap::{Story, TOOL_ROOM, is_explained, question, was_told};
+use super::{ask, spec};
 use crate::backend::{MeshBackend, MeshError};
 use crate::node::MachineId;
 
 /// How far back a recap looks, in entries.
 const WINDOW: u64 = 1024;
-/// How many of the newest entries are read at first, and when no number is given.
+/// How many of the newest entries are read at first.
 const USUAL: u64 = 64;
 /// The most pages read for one answer.
 const MOST_PAGES: usize = 12;
@@ -40,24 +40,36 @@ impl Reader<'_> {
         Ok(page)
     }
 
-    /// At most `limit` entries: the first after `after`, or its newest.
+    /// At most `limit` entries: the first after `after`, or its newest. Without a limit that is as
+    /// many as an answer holds, or as there is time to read until `by`.
     pub(super) async fn entries(
         self,
         after: Option<u64>,
         limit: Option<u16>,
+        by: Instant,
     ) -> Result<AgentPage, MeshError> {
         let limit = limit.map(|limit| limit.clamp(1, MAX_ENTRIES));
         if let Some(after) = after {
-            return self.page(after, limit.unwrap_or(MAX_ENTRIES)).await;
+            let page = self.page(after, limit.unwrap_or(MAX_ENTRIES));
+            return ask(by, Box::pin(page)).await;
         }
-        let look = self.page(u64::MAX, 1).await?;
-        let mut page = self.to_the_end(look, 0, limit.map_or(USUAL, u64::from)).await?;
+        let newest = self.newest(limit.map_or(USUAL, u64::from));
+        let mut page = ask(by, Box::pin(newest)).await?;
         if let Some(limit) = limit {
             // It may have gone on while it was read.
             let over = page.entries.len().saturating_sub(limit.into());
             page.entries.drain(..over);
+        } else {
+            let end = page.entries.first().map_or(0, |entry| entry.seq.saturating_sub(1));
+            drop(timeout_at(by, self.back(end, 0, &mut page.entries, fill_an_answer)).await);
         }
         Ok(page)
+    }
+
+    /// Its newest entries, about `many`.
+    async fn newest(self, many: u64) -> Result<AgentPage, MeshError> {
+        let look = self.page(u64::MAX, 1).await?;
+        self.to_the_end(look, 0, many).await
     }
 
     /// What a recap of all since it was last told something is made of, as far back as there is
@@ -197,6 +209,11 @@ impl Reader<'_> {
         }
         Ok(page)
     }
+}
+
+/// Whether an answer has no room for more than these.
+fn fill_an_answer(entries: &[AgentEntry]) -> bool {
+    entries.iter().map(|entry| written(&entry.event)).sum::<usize>() > halves(spec::ENTRIES)
 }
 
 fn first_task(entries: &[AgentEntry]) -> Option<Untrusted<String>> {

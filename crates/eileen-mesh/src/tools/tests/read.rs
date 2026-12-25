@@ -114,7 +114,6 @@ fn seqs(entries: &[AgentEntry]) -> Vec<u64> {
 async fn the_newest_entries_are_read_unless_others_are_asked_for() {
     let script = Script::new(&[1], 1_000);
     for (after, limit, gives, reads) in [
-        (None, None, 937..=1_000, 2),
         (None, Some(3), 998..=1_000, 2),
         (None, Some(0), 1_000..=1_000, 2),
         (None, Some(9_999), 745..=1_000, 2),
@@ -122,9 +121,25 @@ async fn the_newest_entries_are_read_unless_others_are_asked_for() {
         (Some(10), Some(2), 11..=12, 1),
         (Some(990), Some(9_999), 991..=1_000, 1),
     ] {
-        let page = reader!(script).entries(after, limit).await.unwrap();
+        let page = reader!(script).entries(after, limit, in_time()).await.unwrap();
         assert_eq!(seqs(&page.entries), gives.collect::<Vec<_>>(), "{after:?} {limit:?}");
         assert_eq!(script.pages().len(), reads);
+    }
+}
+
+#[tokio::test]
+async fn without_a_limit_an_answer_shows_as_many_of_the_newest_as_fit() {
+    for (letters, reads) in [(0, 6), (30, 4), (200, 3), (1_000, 2)] {
+        let mut script = Script::new(&[1], 900);
+        let said = |seq| {
+            let text = format!("{seq} {}", "a".repeat(letters));
+            (seq, AgentEvent::Said { text: Untrusted::new(text) })
+        };
+        script.events.extend((2..=900).map(said));
+        let page = reader!(script).entries(None, None, in_time()).await.unwrap();
+        assert_eq!(script.pages().len(), reads, "{letters}");
+        let all = (1..=900).map(|seq| script.entry(seq)).collect();
+        assert_eq!(shows(page.entries, 1, None, 900), shows(all, 1, None, 900), "{letters}");
     }
 }
 
@@ -133,14 +148,14 @@ async fn no_more_entries_are_read_than_were_asked_for() {
     // The agent goes on while it is read.
     let mut script = Script::new(&[1], 1_000);
     script.writes = 10;
-    let page = reader!(script).entries(None, Some(3)).await.unwrap();
+    let page = reader!(script).entries(None, Some(3), in_time()).await.unwrap();
     let newest = page.agent.last;
     assert_eq!(seqs(&page.entries), (newest - 2..=newest).collect::<Vec<_>>());
 
     // A computer that sends more than it was asked for.
     let mut script = Script::new(&[1], 1_000);
     script.holds = Some(9);
-    let page = reader!(script).entries(Some(10), Some(2)).await.unwrap();
+    let page = reader!(script).entries(Some(10), Some(2), in_time()).await.unwrap();
     assert_eq!(seqs(&page.entries), [11, 12]);
 }
 
@@ -188,6 +203,8 @@ async fn what_was_read_when_the_time_is_over_counts() {
     let latest = reader!(script).latest(903, in_time()).await.unwrap();
     assert_eq!(asked.elapsed(), Duration::from_secs(5));
     assert_eq!(seqs(&latest.entries), (520..=903).collect::<Vec<_>>(), "in three pages");
+    let newest = reader!(script).entries(None, None, in_time()).await.unwrap();
+    assert_eq!(seqs(&newest.entries), (776..=903).collect::<Vec<_>>(), "in three pages too");
     // The next ones take four pages, and a part of them would leave some out.
     script.holds = Some(64);
     let story = reader!(script).story(None, in_time()).await.unwrap();
