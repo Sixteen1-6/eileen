@@ -98,7 +98,7 @@
 //!   component runs each worker session the core starts on a task of its own and gives the
 //!   core one `Exited` for each session it starts or refuses: a cancel ends a session still
 //!   starting at once, a command that finds its session's queue full cancels the session
-//!   rather than being lost, and shutdown ends every session
+//!   rather than being lost, and every session ends with the component, shut down or not
 //!   (`eileen-stub-harness::it::component`).
 //! - A stream-json line longer than `stream::MAX_LINE_BYTES` is malformed before it is parsed,
 //!   an unknown `type` is `Unknown`, and a tool's input is redacted by the `Redactor` string by
