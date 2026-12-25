@@ -424,10 +424,9 @@ in an ellipsis, and a caption shows its last lines.
 
 `eileen-hud-mac` draws each layer of a frame into a picture of its window: the shapes with Core
 Graphics, the texts in the lines that they were measured in, and for icons the system's own symbols
-in the item's colour. The windows that show the pictures come next. Until then `eileen-hud`'s tests
-draw with it whatever the strip can click on, each thing the microphone does, every indicator, an
-outline with its label, and all of it at once, also in the colours for more contrast, at one and at
-two pixels a point (`every_sample_can_be_drawn`).
+in the item's colour. `eileen-hud`'s tests draw with it whatever the strip can click on, each thing
+the microphone does, every indicator, an outline with its label, and all of it at once, also in the
+colours for more contrast, at one and at two pixels a point (`every_sample_can_be_drawn`).
 
 - **Read.** The Core Graphics backend of piet 0.7.0
   ([lib.rs](https://github.com/linebender/piet/blob/v0.7.0/piet-coregraphics/src/lib.rs), Apache-2.0
@@ -450,6 +449,51 @@ two pixels a point (`every_sample_can_be_drawn`).
   - Core Graphics ends the process when it is asked for round corners larger than the rectangle.
     Here they are the largest that fit
     (`corners_are_round_and_never_more_than_the_rectangle_has_room_for`).
+
+### The HUD's windows (`claude/project-thread-4aet1j`)
+
+`MacHudSurface` makes the HUD's process an app without an icon in the Dock and shows a frame in two
+panels (`NSPanel`) that have neither a frame nor a shadow: the overlay, which lets every click
+through, and above it the strip, which takes them. Both stand on every space, above every app's
+windows, the Dock and the menu bar, and leave the keyboard and the front to the user's app. A panel
+holds a finished picture, and gets a new one only when its layer changed, so nothing is drawn while
+the HUD stands still. The clicks and the news of the display come next, and then the program, whose
+tests show the windows: they need the first thread of a process, which a test does not have.
+
+- **Read.** Handy 0.10.3, whose overlay shows while the user dictates
+  ([overlay.rs](https://github.com/cjpais/Handy/blob/v0.10.3/src-tauri/src/overlay.rs), MIT); the
+  popups of Zed's gpui 0.2.2
+  ([window.rs](https://docs.rs/crate/gpui/0.2.2/source/src/platform/mac/window.rs), Apache-2.0);
+  and what Electron says of keeping a window out of captures
+  ([browser-window.md](https://github.com/electron/electron/blob/main/docs/api/browser-window.md),
+  MIT). Ideas only; no code was copied.
+- **The same.** From Handy and gpui, panels of the kind that can be clicked while another app stays
+  in front (`nonactivatingPanel`), on every space and beside an app in full-screen mode.
+- **Better here.**
+  - Handy's overlay is one window, which takes every click on it. Here what only informs lets the
+    click through to the app below, and only the strip with the buttons keeps its own.
+  - gpui puts a popup above the menus that the user opens (`NSPopUpMenuWindowLevel`). Here both
+    panels are above the menu bar and below an open menu.
+  - Neither keeps its window out of screenshots and screen shares. Here `sharingType` is `none`.
+    Electron sets the same and warns that an app which captures with ScreenCaptureKit shows such a
+    window all the same. On GitHub's Macs none did (macOS 15.8, 26.7 and 27.0, on 2026-12-25):
+    `screencapture`, a screenshot by ScreenCaptureKit and a live stream by it left both panels out,
+    and showed them when they were shared. The apps that the owner calls with are still to be tried
+    ([MACOS.md](../MACOS.md#9-risks-to-verify-on-the-owners-mac)).
+  - The pictures of both panels change in one transaction, which is on its way to the screen before
+    the call returns. So a button does not stand beside the text of the state before it, and the HUD
+    knows from when on the user could see what a click agrees to. Apple says that of what the panels
+    show, and not of where they are and how strong they show.
+  - Handy and gpui show a panel of an app that the user opened. The HUD starts behind the user's
+    work, and a process that may come to the front does so when its first window shows: with the
+    policy `accessory`, which hides the icon in the Dock too, in 29 of 30 starts on GitHub's Macs,
+    ten each with macOS 15, 26 and 27. With `prohibited` it did in none of 30, and its panels show
+    and take clicks all the same. The library behind Handy's panel sets that policy for the moment in
+    which it makes one
+    ([builder.rs](https://github.com/ahkohd/tauri-nspanel/blob/v2.1/src/builder.rs), MIT or
+    Apache-2.0), and Firefox gave it to its helper processes
+    ([bug 1812567](https://bugzilla.mozilla.org/show_bug.cgi?id=1812567)). Here it stays for good, so
+    the HUD cannot come to the front later either.
 
 ## Surprises
 

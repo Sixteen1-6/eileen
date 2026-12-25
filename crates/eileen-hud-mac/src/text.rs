@@ -9,7 +9,7 @@ use std::rc::Rc;
 
 use eileen_platform::hud::{Align, Extent, Keep, Text, TextMeasure, Weight};
 
-use crate::ffi::{Font, Line, Paragraph};
+use crate::ffi::{Font, Line, Paragraph, Pool};
 
 /// The most texts of one frame that are kept for the next. A frame has far fewer.
 const KEPT: usize = 512;
@@ -82,6 +82,8 @@ impl fmt::Debug for CoreText {
 
 impl TextMeasure for CoreText {
     fn measure(&self, content: &str, width: u32, size: u32, weight: Weight) -> Option<Extent> {
+        // The layout asks between the surface's own entries.
+        let _pool = Pool::new();
         self.laid_out(content, width, size, weight).map(|text| text.extent)
     }
 }
