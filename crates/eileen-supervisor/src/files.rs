@@ -61,7 +61,8 @@ fn raised(limit: rustix::process::Rlimit) -> Option<rustix::process::Rlimit> {
     few.then_some(rustix::process::Rlimit { current: Some(most), ..limit })
 }
 
-#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+#[cfg(test)]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod tests {
     use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
 
