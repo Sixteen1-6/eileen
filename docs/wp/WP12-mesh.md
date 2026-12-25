@@ -454,8 +454,13 @@ What the plan left open:
   So an agent whose computer refuses, or sends what cannot be read, is looked at again every ten seconds,
   and what ended a wait is told even when the look after it fails. A lost agent ends a wait at once, since
   nothing brings it back.
-- **A permission does not end a wait.** Only the person can give it, in Eileen, so the caller would only
-  wait again.
+- **A permission ends a wait once.** Only the person can give it, in Eileen, so the caller has nothing to
+  decide. But the person may sit in front of their Claude, not of the window that asks them, and an agent
+  waits for half an hour at most. So a wait ends when an agent has needed one for two seconds, and says what
+  it wants, on what, why, and for how much longer it waits. What a rule or the bypass mode answers is over by
+  then, and nothing to tell the person. From then on the caller knows, and the same request ends no other
+  wait: the agent is among those that work, as one that needs a permission. Of two waits side by side, each
+  tells its own caller. One that begins later, in another session, sees the agent among those that work.
 - **A recap is computed, from the newest entry back.** However few entries a page brings, the last ones come
   first, so nobody takes old words for them. It covers what can be read in its time, as a rule no more than
   1,000 entries, and counts the others in `older`. How the last turn went can lie before what it covers, and

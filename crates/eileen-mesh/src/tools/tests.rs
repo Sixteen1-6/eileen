@@ -5,6 +5,7 @@ mod ends;
 mod find;
 mod fit;
 mod list;
+mod needs;
 mod read;
 mod recap;
 mod trouble;
@@ -21,7 +22,7 @@ use eileen_contracts::mesh::{
     WantCovers, WantNeed, WantReason, WantText,
 };
 use eileen_contracts::tools::mesh::{
-    MeshAgent, MeshListOutput, MeshReadOutput, MeshRecap, MeshWaitOutput,
+    MeshAgent, MeshListOutput, MeshNeed, MeshReadOutput, MeshRecap, MeshState, MeshWaitOutput,
 };
 use eileen_contracts::tools::{ObservesRule, TierRule, ToolSpec};
 use eileen_stdx::clock::ManualClock;
@@ -362,11 +363,13 @@ fn holds_together(tool: &str, args: &Value, passed: Duration, output: &Value) {
             assert!(read.entries.len() as u64 <= most, "{args}: {read:?}");
         }
         "mesh_wait" => {
-            let MeshWaitOutput { ready, working, away, lost } = reads_back(output);
-            let tells = !ready.is_empty() || !lost.is_empty();
+            let MeshWaitOutput { ready, needs_permission, working, away, lost } =
+                reads_back(output);
+            let tells = !(ready.is_empty() && needs_permission.is_empty() && lost.is_empty());
             assert!(tells || passed >= Duration::from_secs(20), "{passed:?} with nothing to tell");
             let ready = ready.iter().map(|one| one.agent.agent);
             let mut told: Vec<_> = ready.chain(working.iter().map(|one| one.agent)).collect();
+            told.extend(needs_permission.iter().map(|one| one.agent.agent));
             told.extend(away.iter().map(|one| one.agent).chain(lost));
             let mut asked: Vec<AgentId> = serde_json::from_value(args["agents"].clone()).unwrap();
             told.sort();

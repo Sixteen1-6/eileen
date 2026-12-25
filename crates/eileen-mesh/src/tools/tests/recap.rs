@@ -38,6 +38,8 @@ fn story(after: u64, events: Vec<AgentEvent>) -> Story {
     let last = entries.last().map_or(after, |entry| entry.seq);
     let asked = entries.iter().rfind(|entry| matches!(entry.event, AgentEvent::Asked { .. }));
     let asked = asked.cloned();
+    let wanted = entries.iter().rfind(|entry| matches!(entry.event, AgentEvent::Wants(_)));
+    let wanted = wanted.cloned();
     let agent = Agent {
         id: AgentId::from_parts(1, 1),
         route: Route::CLAUDE,
@@ -46,18 +48,18 @@ fn story(after: u64, events: Vec<AgentEvent>) -> Story {
         state: AgentState::Idle,
         since: None,
         question: asked.as_ref().map(|asked| asked.seq),
-        wants: None,
+        wants: wanted.as_ref().map(|wanted| wanted.seq),
         home: None,
         last,
     };
-    Story { agent, after, task: None, asked, entries, before: Vec::new() }
+    Story { agent, after, task: None, asked, wanted, entries, before: Vec::new() }
 }
 
 fn recap(story: &Story, tokens: u16) -> MeshRecap {
     let (machines, machine) = (Machines(Vec::new()), MachineId::from_random([0; 16]));
     let agent = shown(&machines, &machine, &story.agent, WallTime(0), Rooms::FEW);
     let most = usize::from(tokens) * 2;
-    let recap = story.recap(agent, most);
+    let recap = story.recap(agent, WallTime(0), most);
     assert!(written(&recap) <= most, "{recap:?}");
     recap
 }

@@ -35,7 +35,7 @@ use serde_json::Value;
 use thiserror::Error;
 use tokio::sync::broadcast;
 
-pub(crate) use self::wait::turn_over;
+pub(crate) use self::wait::{needs_or_wants, turn_over, wants_since};
 use crate::agents::within;
 use crate::node::{BUSY, Body, MachineId, Refusal};
 
@@ -160,7 +160,7 @@ pub struct Question {
 
 /// Whether an agent does nothing more until whoever gave it work acts: its turn is over, it asks
 /// something, or it is gone. One that waits for a permission is not among them. Only the person
-/// gives that, at the owner's core, so whoever waits for the agent can do nothing but go on waiting.
+/// gives that, at the owner's core, so whoever gave the agent work can do nothing for it.
 #[must_use]
 pub const fn needs_somebody(agent: &Agent) -> bool {
     match agent.state {

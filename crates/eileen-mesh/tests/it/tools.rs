@@ -4,6 +4,7 @@
 mod claims;
 mod ends;
 mod lost;
+mod needs;
 mod recap;
 mod restart;
 mod slow;
@@ -19,7 +20,8 @@ use eileen_contracts::core_io::Content;
 use eileen_contracts::ids::{AgentId, AgentInputId, Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
-    AgentEnd, AgentEvent, QuestionPart, ReadAgent, RouteOffer, StartAgent, name,
+    AgentEnd, AgentEvent, QuestionPart, ReadAgent, RouteOffer, StartAgent, Want, WantCovers,
+    WantNeed, WantReason, WantText, name,
 };
 use eileen_mesh::backend::{
     Carried, Carry, Happened, Machine, MeshBackend as _, MeshError, MeshEvent, Pending, Reach,
@@ -120,6 +122,17 @@ async fn turn(
                 Told::Message(..) | Told::Permit { .. } => panic!("told while it waits"),
             }
         }
+        // Works for so many seconds, and wants a permission for so many to run the rest then.
+        "want" => {
+            let (works, rest) = rest.split_once(' ').unwrap();
+            let (waits, command) = rest.split_once(' ').unwrap();
+            sleep(SECOND * works.parse().unwrap()).await;
+            session.want(wants(command, waits.parse().unwrap())).unwrap();
+            let Told::Permit { allowed, .. } = session.next().await? else {
+                panic!("told while it waits")
+            };
+            Some(allowed.map_or_else(|| "may not".to_owned(), |_| format!("did {command}")))
+        }
         "use" => {
             for (id, tool, input) in [
                 ("a", "Read", json!({"file_path": "notes.md"})),
@@ -163,6 +176,20 @@ async fn interrupted(session: &mut Session, waiting: &mut VecDeque<String>) -> O
             Told::Answer(..) | Told::Permit { .. } => {}
             Told::Interrupt => return Some(()),
         }
+    }
+}
+
+/// What an agent wants that is to run `command`, and waits for it for so many seconds.
+fn wants(command: &str, waits_s: u32) -> Want {
+    let text = |text: &str| Untrusted::new(text.to_owned());
+    Want {
+        tool: text("Bash"),
+        folder: text("/work"),
+        shows: vec![WantText { what: text("command"), text: text(command) }],
+        needs: vec![WantNeed::Yes],
+        covers: WantCovers::ThisCall,
+        why: vec![WantReason { rule: text("a build"), text: text("It builds."), about: None }],
+        waits_s,
     }
 }
 
