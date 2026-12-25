@@ -2106,7 +2106,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "description": "The tool."
         },
         "tool_use_id": {
-          "description": "The CLI's own id for the tool use, when it sent one. Nobody checked it: it tells the calls\nof one session apart and proves nothing.",
+          "description": "The CLI's own id for the tool use, when it sent one. Nobody checked it: it tells the calls\nof one tool in a session apart and proves nothing. A call of `approve` carries the id of the\nuse it asks about, not one of its own.",
           "type": [
             "string",
             "null"
