@@ -3,6 +3,7 @@
 //! `/job/keys` to `~/.ssh`, `/job/data` to `/other/data` and `/job/hooks` to its own `.git/hooks`.
 //! A path with a `%` in it cannot be placed.
 
+mod known;
 mod lines;
 
 use eileen_contracts::core_io::{GitFact, PathAccess, PathClass, PathFact};
@@ -100,7 +101,7 @@ fn at_a_part(rest: &str) -> bool {
 
 /// The repository found from `folder`, when there is one.
 fn repository(command: u16, folder: &str, hooks: bool) -> Option<GitFact> {
-    let roots = ["/job/nested", "/job", "/other"];
+    let roots = ["/job/nested", "/job", "/jobs", "/other"];
     let root = roots.iter().find(|root| folder.strip_prefix(*root).is_some_and(at_a_part))?;
     Some(GitFact {
         command,
@@ -185,6 +186,13 @@ fn lines(job: Job, cases: &[(&str, &str)]) {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// Expects each line to be asked, by hand or not, or refused: nothing that passes.
+fn none_passes(job: Job, texts: &[&str]) {
+    let passes = |text: &&&str| line(job, text).tier < Tier::Consequential;
+    let passing: Vec<_> = texts.iter().filter(passes).collect();
+    assert!(passing.is_empty(), "these pass: {passing:#?}");
+}
+
 #[test]
 fn a_file_tool_is_what_its_path_is() {
     let cases = [
@@ -214,6 +222,8 @@ fn a_file_tool_is_what_its_path_is() {
         ("~/.claude/.credentials.json", "3* VendorSignIn", "3 VendorSignIn VendorFolder"),
         ("~/.codex/auth.json", "3* VendorSignIn", "3 VendorSignIn VendorFolder"),
         ("~/.claude.json", "3* VendorSignIn Outside(Read)", "3 VendorSignIn Outside(Write)"),
+        ("~/.Claude.json.backup", "3* VendorSignIn Outside(Read)", "3 VendorSignIn Outside(Write)"),
+        ("~/.claude.jso\u{306f}", "2* Outside(Read)", "2 Outside(Write)"),
         ("/job/.claude/settings.json", "0", "1"),
     ];
     for (path, reads, writes) in cases {
@@ -292,8 +302,10 @@ fn a_path_without_a_fact_is_asked_by_hand() {
         placed("file_path", "/home/u/.ssh/x", PathAccess::Read),
     ];
     assert_eq!(show(&judge(CLEAN, "Read", &input, &two, &[])), "3* Credential");
+    // The tool says how its path is used, whatever the fact says.
     let read = [placed("file_path", "/other/x", PathAccess::Read)];
     assert_eq!(show(&judge(CLEAN, "Write", &input, &read, &[])), "2 Outside(Write)");
+    assert_eq!(show(&judge(CLEAN, "Edit", &input, &read, &[])), "2* Outside(Write)");
 }
 
 #[test]

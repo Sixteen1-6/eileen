@@ -3,8 +3,8 @@
 //! that does not fit its row is not known, and is asked.
 //!
 //! **What may stand here.** The options are an allowlist: one that is missing, or that is only the
-//! beginning of one (`--outp=x`, which git and the GNU tools take for `--output=x`), makes the
-//! command unknown, so what is left out needs no entry. Left out on purpose is whatever would
+//! beginning of one (`sort --outp=x` writes the file `x` all the same), makes the command unknown,
+//! so what is left out needs no entry. Left out on purpose is whatever would
 //!
 //! - start a program: `rg --pre`, `--hostname-bin` and `-z`, `find -exec`, `git grep -O`,
 //!   `sort --compress-program`, `git diff --ext-diff`, `git merge -s`, `cargo --config`;
@@ -474,9 +474,6 @@ const FIND_VALUES: &[&str] = &["-name -iname -path -ipath -wholename -iwholename
 
 /// What `command` does, when it is known.
 pub(crate) fn usage(command: &Command) -> Option<Usage> {
-    if command.program.home {
-        return None;
-    }
     let program = command.program.text.as_str();
     // On Windows these are batch files, so `cmd.exe` reads their words a second time.
     let batch = matches!(program, "npm" | "pnpm");
@@ -484,11 +481,8 @@ pub(crate) fn usage(command: &Command) -> Option<Usage> {
     if batch && !command.args.iter().all(|word| word.text.chars().all(plain)) {
         return None;
     }
-    let args = match Git::of(command) {
-        Some(git) if git.sets.is_some() => return None,
-        Some(git) => git.words,
-        None => &command.args,
-    };
+    // An option of git's own that sets something stays in front, and no name fits that.
+    let args = Git::of(command).map_or(command.args.as_slice(), |git| git.words);
     KNOWN.iter().find_map(|known| {
         let words = known.names.iter().find_map(|name| after(name, program, args))?;
         Some(Usage { does: known.does, paths: known.paths(words)? })
@@ -531,7 +525,7 @@ impl Known {
     }
 
     /// Reads the option `text`, after which there are `more` words or none, and adds its name to
-    /// `given`. Returns how many words are its value; none when it may not be there.
+    /// `given`. Returns how many words after it are its value; none when it may not be there.
     fn option(&self, text: &str, more: bool, given: &mut Vec<String>) -> Option<usize> {
         let (name, joined) = text.split_once('=').map_or((text, false), |(name, _)| (name, true));
         let words = if joined && (has(self.values, name) || has(self.joined, name)) {
@@ -541,14 +535,14 @@ impl Known {
         } else if !joined && has(self.flags, name) {
             0
         } else {
-            return self.cluster(text, more, given);
+            return self.cluster(text, given);
         };
         given.push(name.to_owned());
         Some(words)
     }
 
     /// Reads short options that stand together, of which the last may take a value: `-rn`, `-n5`.
-    fn cluster(&self, text: &str, more: bool, given: &mut Vec<String>) -> Option<usize> {
+    fn cluster(&self, text: &str, given: &mut Vec<String>) -> Option<usize> {
         let letters = text.strip_prefix('-').filter(|letters| !letters.starts_with('-'))?;
         if letters.chars().all(|c| c.is_ascii_digit()) {
             return has(self.flags, "-#").then_some(0);
@@ -561,7 +555,7 @@ impl Known {
             let flag = has(self.flags, &name);
             given.push(name);
             if value && last {
-                return more.then_some(1);
+                return Some(1);
             }
             if value || joined {
                 return Some(0);

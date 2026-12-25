@@ -16,7 +16,11 @@
 //!
 //! - *Whose `.claude`, `.codex` or `.grok` folder it is.* Every one outside the job's own folders
 //!   counts as the user's. One inside them is the project's own, like the rest of its files.
-//! - *Which vendor a moved sign-in file belongs to* (`CODEX_HOME`): it stays a [`Why::Credential`].
+//! - *Where each vendor keeps its sign-in.* Seen are the claude CLI's account file and its backups,
+//!   by their name, and whatever the runtime calls a credential in a vendor's folder. One that was
+//!   moved (`CODEX_HOME`) stays a [`Why::Credential`], and about Grok's nobody says anything yet.
+//! - *What lies below a folder.* `grep -r x ~` is judged by the folder it names: it is asked, like
+//!   any read outside the job's folders, and not refused for the credential stores below it.
 //! - *Whether a repository that is not the job's lies in the job's folders.* It does when a path of
 //!   the call shows it; otherwise it may be one around them, with files that are not the job's, so
 //!   the user is asked even before the job has read anything from outside.
@@ -58,6 +62,10 @@ const SUBAGENTS: &[&str] = &["Task", "Agent"];
 /// The AI vendors' own folders in the user's home. What stands there is loaded by the user's own
 /// sessions.
 const VENDORS: &[&str] = &[".claude", ".codex", ".grok"];
+
+/// The start of the names of the claude CLI's file with the account it is signed in with, which
+/// stands beside its folder, and of that file's backups.
+const ACCOUNT: &str = ".claude.json";
 
 /// One call of a worker's tool, with what the runtime found out about it.
 #[derive(Clone, Copy)]
@@ -367,8 +375,12 @@ impl Found {
     /// The path table of section 2.12.
     fn path(&mut self, fact: &PathFact, access: Access) {
         let path = fact.canonical.get();
-        let parts = || path.split(['/', '\\']);
-        let vendors = || parts().any(|part| is_one_of(VENDORS, part));
+        let mut parts = path.split(['/', '\\']);
+        let account = |part: &str| {
+            part.get(..ACCOUNT.len()).is_some_and(|start| start.eq_ignore_ascii_case(ACCOUNT))
+        };
+        let signs_in = parts.clone().any(account);
+        let vendors = parts.any(|part| VENDORS.iter().any(|name| name.eq_ignore_ascii_case(part)));
         let (reads, writes) = (access != Access::Write, access != Access::Read);
         // Where only writing is refused, a command that is not known may be about to write.
         let refused = |why| if access == Access::Either { Why::MayWrite } else { why };
@@ -378,7 +390,7 @@ impl Found {
             PathClass::SkillSnapshot => writes.then(|| refused(Why::Snapshot)),
             PathClass::Toolchain => writes.then_some(Why::Toolchain),
             PathClass::EileenData => Some(Why::EileenData),
-            PathClass::Credential if vendors() => Some(Why::VendorSignIn),
+            PathClass::Credential if vendors => Some(Why::VendorSignIn),
             PathClass::Credential => Some(Why::Credential),
             PathClass::BrowserProfile => Some(Why::BrowserProfile),
             PathClass::Elsewhere => Some(Why::Outside(access)),
@@ -392,11 +404,10 @@ impl Found {
         }
         if !is_own(fact.class) {
             self.private_read |= reads;
-            // The claude CLI keeps the account it is signed in with beside its folder.
-            if parts().any(|part| is_one_of(&[".claude.json"], part)) {
+            if signs_in {
                 self.because(Why::VendorSignIn, path);
             }
-            if writes && vendors() {
+            if writes && vendors {
                 self.because(refused(Why::VendorFolder), path);
             }
         }
@@ -404,11 +415,6 @@ impl Found {
             self.because(why, path);
         }
     }
-}
-
-/// Whether `part` is one of `names`, in any case.
-fn is_one_of(names: &[&str], part: &str) -> bool {
-    names.iter().any(|name| name.eq_ignore_ascii_case(part))
 }
 
 /// The fields of a built-in tool's input, each under the type it has to have.
