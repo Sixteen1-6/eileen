@@ -88,11 +88,15 @@ input as a regression.
 
 ## A first talk on a real desktop
 
-For Ubuntu 26.04. Install step 1's packages first: step 2 of [LINUX.md](../../LINUX.md) section 11,
-which sets up Rust and the clone, itself needs curl and git. Keep the clone out of any folder named
-`.claude`, where the harness refuses to start `claude` or its stub. The parts were each run under
-WSL2, but for `arecord`, `aplay`, the real speakers and the live microphone; nobody has yet run the
-whole. Setup downloads about 740 MB.
+For Ubuntu 26.04. The live talk, with a person at the microphone and the real `claude`, has its own
+steps in [LINUX.md](../../LINUX.md) section 7, "The attended run of S1-L", with the build, the
+models, the sound check and what to keep. Steps 1 to 4 here are for a talk from a recording with the
+scripted brain, which needs no Claude and tells a fault of the microphone or the CLI from one of the
+rest. Install step 1's packages first: step 2 of [LINUX.md](../../LINUX.md) section 11, which sets
+up Rust and the clone, itself needs curl and git. Keep the clone out of any folder named `.claude`,
+where the harness refuses to start `claude` or its stub. The parts were each run under WSL2, but for
+`arecord`, `aplay`, the real speakers and the live microphone; nobody has yet run the whole. Setup
+downloads about 740 MB.
 
 ```sh
 # 1. The packages; then Rust and the clone in ~/eileen, by LINUX.md section 11's step 2; then the
@@ -119,22 +123,14 @@ aplay asked.wav
 ~/eileen/target/debug/eileen run --no-hud --console --data-dir ~/eileen-test/data \
   --audio-source wav:asked.wav \
   --stub-harness ~/eileen/tests/harness-scripts/brain-two-turns.ndjson
-
-# 5. The live microphone, with headphones on: echo cancellation is not joined yet, so from
-#    speakers Eileen would hear herself. Accept GNOME's dialog for the mute shortcut.
-~/eileen/target/debug/eileen run --no-hud --console
 ```
 
 - Step 4 shows `mic    listening`, each question after `heard` and each answer after `says`: the
   time, then "It is half past three." Ctrl+C ends it.
-- In step 5, wait for `mic    listening`, then ask "Eileen, what time is it?". The time needs no
-  Claude; other questions need Claude Code installed and signed in.
 - If the library (step 2) or a listening model (step 3) is missing, the console says which one and
   what to run, since `wp10/speech-start-reason`; before it, only `speech starting again: it ended by
   itself`, again and again. `~/eileen/target/debug/eileen-speech setup --yes` says whether the
   models are there and fetches what is not.
-- For the record: the versions of Ubuntu, GNOME Shell and the kernel, the headset's kind, and what
-  the console showed; no user, host or serial number.
 
 ## Findings for other packages
 
@@ -154,8 +150,8 @@ aplay asked.wav
   `crates/eileen-speech/tests/it/core.rs` shows the child's output only in a failure, so the load
   time, memory and first sound above came from running the test's core side by hand.
 - **Echo cancellation and the loopback are joined to no device** (WP4, WP2). `eileen-audio`'s `aec`
-  is unused outside tests, `loopback()` has no caller and `AudioConfig` no field for it, and no pull
-  request is open for it, so until then a talk needs headphones on every OS.
+  is unused outside tests, `loopback()` has no caller and `AudioConfig` no field for it. The owner's
+  open #1288 joins them; until it merges a talk needs headphones on every OS.
 - **Lines that #1005, #1108, #888, #930, #982, #1028 and #1287 made false** (their owners). The
   crate doc of `crates/eileen-cli/src/wiring/sound.rs` says nothing listens to the microphone yet;
   that of `crates/eileen-runtime/src/cli/run/speech.rs` says only setup reads the data folder's
