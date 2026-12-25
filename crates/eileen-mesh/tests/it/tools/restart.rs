@@ -60,11 +60,12 @@ impl Node {
         let mut draw = Draw(self.run.into());
         let (fresh_near, fresh_far) = (draw.fresh(), draw.fresh());
         let about = |run| About { serves: SERVES, run: RunId::from_random([run; 16]), ..about() };
-        let dials = async {
+        // With both ends of a link in it, a future is too large for the stack.
+        let dials = Box::pin(async {
             let peer = node.keys().public();
             let mut conn = dial(near, home, peer, about(0), fresh_near).await.unwrap();
             talk(&mut conn, None, Some(remote)).await
-        };
+        });
         let listens = async {
             let linked = accept(far, node, about(self.run), || None, fresh_far).await.unwrap();
             let Accepted::Linked(mut conn) = linked else { panic!("it asked to link") };
