@@ -399,7 +399,7 @@ pub struct ConfigGrant {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct DesktopConfig {
-    /// A lease ends after this much idle time, seconds.
+    /// Seconds without mouse or keyboard input before a job may take the screen without asking.
     pub lease_idle_s: u16,
     /// How long the next click's target shows first, ms.
     pub visible_intent_ms: u16,
