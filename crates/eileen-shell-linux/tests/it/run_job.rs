@@ -313,14 +313,15 @@ mod e2e {
         fs::write(folder.file("worker.ndjson"), worker()).unwrap();
     }
 
-    /// Waits until `there` is so, within [`HANG`].
-    async fn until(what: &str, there: impl Fn() -> bool) {
+    /// Waits until `there` is so of the run in `folder`, within [`HANG`].
+    async fn until(what: &str, folder: &Folder, there: impl Fn() -> bool) {
         let wait = async {
             while !there() {
                 yield_now().await;
             }
         };
-        assert!(timeout(HANG, wait).await.is_ok(), "not {what} in {HANG:?}");
+        let came = timeout(HANG, wait).await.is_ok();
+        assert!(came, "not {what} in {HANG:?}, with {:?} running", running(folder));
     }
 
     /// The console's lines up to `last`, all within [`HANG`].
@@ -424,10 +425,10 @@ mod e2e {
 
         uses_were_judged(&folder);
         let of_the_run = [HELPER, "eileen", BRAIN, "eileen-speech"];
-        until("the worker's processes gone", || running(&folder) == of_the_run).await;
+        until("the worker's processes gone", &folder, || running(&folder) == of_the_run).await;
         // Twice the first answer, so that no short sound beside it passes for the announcement.
         let announced = || says_more_than(&STARTED.concat().repeat(2), &folder);
-        until("the announcement in the capture", announced).await;
+        until("the announcement in the capture", &folder, announced).await;
 
         let speech = run.speech().await;
         sockets.found(true, &speech);
@@ -437,7 +438,7 @@ mod e2e {
         for process in speech {
             process.is_gone();
         }
-        until("every process gone", || running(&folder).is_empty()).await;
+        until("every process gone", &folder, || running(&folder).is_empty()).await;
         folder.spoke();
         assert_eq!(fs::read_to_string(folder.file(WRONG)).unwrap(), "", "the CLI's stderr");
     }
