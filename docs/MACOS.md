@@ -297,7 +297,8 @@ holder's record and removes an abandoned one. These tests stay enabled.
 
 **Pull requests.** `ci.yml`'s `logic-macos` job runs on the [`macos-15` arm64 runner][ci],
 added by a separate amendment to WP0's [CI workflow](../.github/workflows/ci.yml). It uses
-the existing Rust path selection and `all-green` waits for it. Its first step fails unless
+the existing Rust path selection and `all-green` waits for it. A draft runs it only with the
+label `macos` ([BUILD.md](BUILD.md) section 4.6). Its first step fails unless
 the host is arm64 and writes the runner image and macOS build to the run's summary. It uses
 the pinned Rust toolchain and lockfile, saves the `macos` cache key on `main` and runs the
 following over the neutral crates and every `-mac` crate as it lands.
