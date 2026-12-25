@@ -2,12 +2,15 @@
 //! two sides agree.
 //!
 //! - **It counts only while something here shows it** to whoever sits at this computer. Without
-//!   that, nothing a home says of it is kept.
-//! - **What has ended here stays ended** for as long as its home names it, whether somebody here
-//!   ended it, its time or its agent did, or nothing shows it any more. Its home hears so once.
-//!   One that says something this release does not know is over from the start.
-//! - **Each home has its own.** What one says changes nothing of another's, and it is gone when
-//!   that home comes back as another run or was forgotten.
+//!   that, nothing a home says of it is kept. One that nobody here could read yet covers no agent,
+//!   and its home waits for the answer.
+//! - **What has ended here stays ended**: when somebody here ended it, its time or its agent did, or
+//!   nothing shows it any more, and when its home left it out or named it for other agents. Its home
+//!   hears once of what ended here. One that says something this release does not know is over from
+//!   the start.
+//! - **Each home has its own.** What one says changes nothing of another's, and it is over when
+//!   that home comes back as another run or was forgotten. It may be paired again and name them
+//!   still, so their ids stay taken, for every home: whoever shows them here goes by the id.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -15,7 +18,7 @@ use std::time::Duration;
 use eileen_contracts::ids::{AgentId, BypassId};
 use eileen_contracts::mesh::{Bypass, BypassCovers, MAX_BYPASSES};
 
-use crate::mode::{Covered, Mode};
+use crate::mode::{Covered, Mode, Taken};
 use crate::node::{BAD_REQUEST, MachineId, Refusal};
 
 /// One that a home names.
@@ -28,6 +31,9 @@ struct Named {
 /// It only ever goes down this list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Stage {
+    /// It is on, and nobody here could read so yet.
+    New,
+    /// It is on, and whoever sits here can read so. Only now it counts.
     Shown,
     /// It ended here, and its home has not heard so.
     Ended,
@@ -35,13 +41,21 @@ enum Stage {
     Told,
 }
 
+impl Named {
+    const fn is_on(&self) -> bool {
+        matches!(self.stage, Stage::New | Stage::Shown)
+    }
+}
+
 /// What this computer's homes said last.
 #[derive(Debug, Default)]
 pub(crate) struct Modes {
     /// Whether something here shows them; `None` before anything did.
     shows: Option<bool>,
-    /// At most [`MAX_BYPASSES`] of each home.
+    /// At most [`MAX_BYPASSES`] of each home, by its id. Only a computer that is paired is one.
     homes: BTreeMap<MachineId, Vec<Named>>,
+    /// All that a home ever named while something showed them.
+    taken: Taken,
     now: Duration,
 }
 
@@ -61,25 +75,37 @@ impl Modes {
         self.end(|_| true);
     }
 
+    /// Whoever sits here can read from now on that this one is on.
+    pub(crate) fn stands(&mut self, id: BypassId) {
+        for named in self.named().filter(|named| named.mode.id == id) {
+            if named.stage == Stage::New {
+                named.stage = Stage::Shown;
+            }
+        }
+    }
+
     /// Says what time it is, for whatever comes next. Gives whether that ended one.
     pub(crate) fn at(&mut self, now: Duration) -> bool {
         self.now = now;
         self.end(|mode| mode.is_over(now))
     }
 
-    /// Ends those that `which` picks. Gives whether one of them was shown.
+    /// Ends those that `which` picks. Gives whether one of them was on.
     pub(crate) fn end(&mut self, which: impl Fn(&Mode) -> bool) -> bool {
         let mut ended = false;
-        for named in self.homes.values_mut().flatten() {
-            if named.stage == Stage::Shown && which(&named.mode) {
-                (named.stage, ended) = (Stage::Ended, true);
-            }
+        for named in self.named().filter(|named| named.is_on() && which(&named.mode)) {
+            (named.stage, ended) = (Stage::Ended, true);
         }
         ended
     }
 
+    fn named(&mut self) -> impl Iterator<Item = &mut Named> {
+        self.homes.values_mut().flatten()
+    }
+
     /// `home` says for which of its agents the mode is on, in the place of all it said before. Gives
-    /// those that are shown from now on. `has` knows which agents it has here.
+    /// those that are shown now; its [answer](Modes::answer) may have to wait for others. `has`
+    /// knows which agents it has here.
     pub(super) fn say(
         &mut self,
         home: &MachineId,
@@ -93,18 +119,32 @@ impl Modes {
         if self.shows != Some(true) {
             return Ok(Vec::new());
         }
-        let before = self.homes.remove(home).unwrap_or_default();
-        let ended =
-            |id| before.iter().any(|named| named.mode.id == id && named.stage != Stage::Shown);
+        let its = self.homes.entry(home.clone()).or_default();
         let named = said.into_iter().map(|one| {
             let mode = Mode::begin(one, self.now);
             let gone = matches!(one.covers, BypassCovers::One { agent } if !has(agent));
-            let over = gone || ended(one.id) || mode.is_over(self.now);
+            let stage = match its.iter().find(|named| named.mode.id == one.id) {
+                // Nobody here was told of it for other agents than it was for.
+                Some(named) => {
+                    let same = named.is_on() && named.mode.covers == one.covers;
+                    same.then_some(named.stage)
+                }
+                None => self.taken.take(one.id).then_some(Stage::New),
+            };
+            let stage = stage.filter(|_| !gone && !mode.is_over(self.now));
             // The answer says that it is over.
-            Named { mode, stage: if over { Stage::Told } else { Stage::Shown } }
+            Named { mode, stage: stage.unwrap_or(Stage::Told) }
         });
-        self.homes.insert(home.clone(), named.collect());
+        *its = named.collect::<Vec<_>>();
         Ok(self.of(home).map(|mode| mode.say(self.now)).collect())
+    }
+
+    /// What `home` is answered: those that are shown. `None` while there is one that nobody here
+    /// could read yet.
+    pub(crate) fn answer(&self, home: &MachineId) -> Option<Vec<Bypass>> {
+        let is_new = |named: &Named| named.stage == Stage::New;
+        let waits = self.homes.get(home).is_some_and(|named| named.iter().any(is_new));
+        (!waits).then(|| self.of(home).map(|mode| mode.say(self.now)).collect())
     }
 
     /// Whether one of `home` covers `agent`, which it started here.
@@ -114,13 +154,15 @@ impl Modes {
         its.max().unwrap_or(Covered::No)
     }
 
-    /// Those that are shown, home by home.
+    /// Those that are on, home by home: what is to be shown here.
     pub(super) fn shown(&self) -> impl Iterator<Item = (&MachineId, Bypass)> {
-        let of = move |home| self.of(home).map(move |mode| (home, mode.say(self.now)));
-        self.homes.keys().flat_map(of)
+        self.homes.iter().flat_map(move |(home, named)| {
+            let on = named.iter().filter(|named| named.is_on());
+            on.map(move |named| (home, named.mode.say(self.now)))
+        })
     }
 
-    /// Those of `home` that are shown, in the order in which it named them.
+    /// Those of `home` that are shown and count, in the order in which it named them.
     fn of(&self, home: &MachineId) -> impl Iterator<Item = &Mode> {
         let named = self.homes.get(home).into_iter().flatten();
         named.filter(|named| named.stage == Stage::Shown).map(|named| &named.mode)
@@ -134,7 +176,7 @@ impl Modes {
         Some(named.mode.id)
     }
 
-    /// Keeps what these homes said, and forgets the rest.
+    /// Keeps what these homes said, and ends the rest, of which nobody hears.
     pub(crate) fn keep(&mut self, homes: impl Fn(&MachineId) -> bool) {
         self.homes.retain(|home, _| homes(home));
     }

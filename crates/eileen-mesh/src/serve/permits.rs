@@ -14,12 +14,15 @@
 //! In Paseo (bc15df2) the agent that started another one answers what it wants by a tool. Happy
 //! (ec72c10f) syncs what is open as a state too, and its phone answers by the request's id.
 
+use std::sync::{Mutex, PoisonError};
+
 use eileen_contracts::ids::{AgentId, BypassId, Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{Agent, Bypass, PermitAgent, PermitAnswer, PermitBy, Want};
 
 use super::Node;
 use crate::backend::MeshError;
+use crate::mode::Taken;
 use crate::node::MachineId;
 use crate::permit::digest;
 use crate::remote::Shows;
@@ -65,11 +68,13 @@ pub struct Request {
 #[derive(Debug)]
 pub struct Permits {
     node: Node,
+    /// The bypass modes that were on, for any computer.
+    taken: Mutex<Taken>,
 }
 
 impl Permits {
-    pub(super) const fn new(node: Node) -> Self {
-        Self { node }
+    pub(super) fn new(node: Node) -> Self {
+        Self { node, taken: Mutex::default() }
     }
 
     /// The agents that this computer started on others and that have not ended there, as far as
@@ -148,12 +153,17 @@ impl Permits {
     /// away, with the seconds that are left by then. One for a single agent waits here until that
     /// agent is known to be there.
     ///
-    /// Each time that the user turns the mode on takes an id of its own, and at most
-    /// [`MAX_BYPASSES`](eileen_contracts::mesh::MAX_BYPASSES) count for one computer.
+    /// Each time that the user turns the mode on for a computer takes a new id, and at most
+    /// [`MAX_BYPASSES`](eileen_contracts::mesh::MAX_BYPASSES) count for one. An id is on once, and
+    /// for the same agents all the time. So it is over once it was left out here, its time was over
+    /// or it is named for others than before, and so is every one of a computer that was forgotten
+    /// here, also once that is paired again.
     pub fn mode(&self, machine: &MachineId, modes: Vec<Bypass>) {
-        // One that was forgotten has no agents to allow anything.
+        // One that was forgotten hears nothing from here, and no yes goes there. Once it is paired
+        // again, that nothing is on is the first that it hears.
         if let Ok(remote) = self.node.remote(machine) {
-            remote.mode(modes);
+            let mut taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
+            remote.mode(modes, &mut taken);
         }
     }
 

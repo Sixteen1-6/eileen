@@ -369,10 +369,11 @@ impl Agents {
             return Err(Refusal::new(NOT_OPEN, "that request is not open"));
         };
         let allowed = permit::allows(want, &permit)?;
+        // First, since no mode covers an agent that is being ended, whether it is on or not.
+        record.takes_words()?;
         if allowed && permit.by == PermitBy::Bypass && covered == Covered::No {
             return Err(Refusal::new(NO_MODE, "the bypass mode is not on for that agent here"));
         }
-        record.takes_words()?;
         fits(permit.words.as_deref().unwrap_or_default(), MAX_LABEL_BYTES)?;
         remember(&mut record.answered, given);
         let how = if allowed { PermitEnd::Allowed } else { PermitEnd::Denied };
@@ -380,7 +381,23 @@ impl Agents {
         record.settle(Some(Order::Permit(permit)), news)
     }
 
-    /// The home `from` says for which of its agents the bypass mode is on. Nobody else has any.
+    /// Takes back a yes to `request`, which `agent` did not hear in time. Gives the entry that says
+    /// so. The one before it says that it was allowed.
+    pub(crate) fn take_back(
+        &mut self,
+        agent: AgentId,
+        request: u64,
+        now: WallTime,
+    ) -> Vec<AgentEntry> {
+        let record = self.records.get_mut(&agent);
+        let Some(record) = record.filter(|record| record.state != AgentState::Ended) else {
+            return Vec::new();
+        };
+        record.journal.add(AgentEvent::Permitted { request, how: PermitEnd::Denied }, now)
+    }
+
+    /// The home `from` says for which of its agents the bypass mode is on. Nobody else has any. The
+    /// answer has those that are shown now, and waits for the others ([`Modes::answer`]).
     fn mode(&mut self, from: Option<&MachineId>, said: ModeNow) -> Result<Settled, Refusal> {
         let its = |agent| self.records.get(&agent).filter(|record| record.home.as_ref() == from);
         let runs = |agent| its(agent).is_some_and(|record| record.state != AgentState::Ended);
@@ -391,7 +408,7 @@ impl Agents {
         settled(&ModeNow { bypass })
     }
 
-    /// The bypass modes that are shown here: whose each is, and its only agent.
+    /// The bypass modes that are to be shown here: whose each is, and its only agent.
     pub(crate) fn shown(&self) -> Vec<(MachineId, Bypass, Option<Labelled>)> {
         let only = |covers| match covers {
             BypassCovers::One { agent } => {

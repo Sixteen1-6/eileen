@@ -69,6 +69,7 @@ use crate::agents::{ENDED, NO_AGENT, NOT_OPEN, NOT_YOURS};
 use crate::backend::{Happened, MeshError, MeshEvent};
 use crate::conn::{Conn, ConnError};
 use crate::elapsed::Elapsed;
+use crate::mode::Taken;
 use crate::node::{BUSY, Body, Heard, MachineId, Refusal, RunId};
 
 /// How long requests wait for a computer that is away, from when it was lost. No job is lost to a
@@ -210,9 +211,10 @@ impl Remote {
         serde_json::from_value(Value::Object(answer?)).map_err(|_| MeshError::Unreadable)
     }
 
-    /// The bypass mode is on for these agents there, and for no others.
-    pub(crate) fn mode(&self, modes: Vec<Bypass>) {
-        self.state().mode(modes);
+    /// The bypass mode is on for these agents there, and for no others. `taken` has those that were
+    /// ever on here.
+    pub(crate) fn mode(&self, modes: Vec<Bypass>, taken: &mut Taken) {
+        self.state().mode(modes, taken);
         self.0.asked.notify_one();
     }
 

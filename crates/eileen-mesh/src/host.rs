@@ -14,7 +14,7 @@
 //!   agent waits for nothing ([`CannotAsk`]).
 //! - **A session knows whether the bypass mode covers its agent** ([`Session::covered`]), and hears
 //!   when that changes ([`Told::Mode`]). That is what this computer shows. Each yes still comes
-//!   from home.
+//!   from home, and one that a session hears only once the mode is over is a no.
 //!
 //! # Prior art
 //!
@@ -54,6 +54,8 @@ use crate::node::{BUSY, Body, MachineId, Peer, Refusal, RunId};
 
 /// How long a session may take to end once it was told to.
 pub const STOP_DEADLINE: Duration = Duration::from_secs(10);
+/// What an agent hears beside a no that was a yes by the bypass mode before.
+const MODE_OVER: &str = "The bypass mode ended before this could run.";
 /// How long [`Host::close`] waits for the sessions: their own deadline, and the time to drop them.
 pub const HOST_CLOSE_DEADLINE: Duration = Duration::from_secs(12);
 /// The most orders that wait for one session. One that leaves this many is stuck, and is ended.
@@ -95,7 +97,8 @@ pub enum Told {
         /// That number.
         request: u64,
         /// What the agent may do: make this one call, or the same one again until it ends. `None`
-        /// for a no.
+        /// for a no, and for a yes by the bypass mode that comes too late: the mode was over before
+        /// [`Session::next`] gave it.
         allowed: Option<WantCovers>,
         /// Who said so.
         by: PermitBy,
@@ -156,7 +159,8 @@ impl Session {
                 told = self.told.recv() => {
                     // What it was told before still waits here, and an agent that must end begins
                     // nothing.
-                    return if self.told.is_closed() { None } else { told };
+                    let told = told.filter(|_| !self.told.is_closed())?;
+                    return Some(self.host.still(self.agent, told));
                 }
                 () = changed => {}
             }
@@ -330,7 +334,7 @@ impl Host {
         done
     }
 
-    /// The bypass modes that are shown here: whose each is, and its only agent.
+    /// The bypass modes that are to be shown here: whose each is, and its only agent.
     pub(crate) fn shown(&self) -> Vec<(MachineId, Bypass, Option<Labelled>)> {
         self.book().agents.shown()
     }
@@ -338,6 +342,37 @@ impl Host {
     /// Ends once an agent has ended or the bypass mode changed, from this call on.
     pub(crate) fn changed(&self) -> Notified<'_> {
         self.0.changed.notified()
+    }
+
+    /// What an agent is told of `told`, which waited for its session meanwhile. A yes by the bypass
+    /// mode is none any more unless the mode covers the agent still.
+    fn still(&self, agent: AgentId, told: Told) -> Told {
+        let Told::Permit { request, allowed: Some(_), by: PermitBy::Bypass, .. } = told else {
+            return told;
+        };
+        let now = self.0.clock.wall();
+        let mut book = self.book();
+        if book.agents.covered(agent) != Covered::No {
+            return told;
+        }
+        let news = book.agents.take_back(agent, request, now);
+        book.tell(agent, news);
+        drop(book);
+        let (by, words) = (PermitBy::Bypass, Some(MODE_OVER.to_owned()));
+        Told::Permit { request, allowed: None, by, words }
+    }
+
+    /// Waits until whoever sits here can read all that `home` has on here. Gives what that is.
+    pub(crate) async fn mode_shown(&self, home: &MachineId) -> Vec<Bypass> {
+        loop {
+            // Made before the look, so that a change between the two is not missed.
+            let changed = self.changed();
+            let shown = self.book().agents.modes.answer(home);
+            if let Some(shown) = shown {
+                return shown;
+            }
+            changed.await;
+        }
     }
 
     /// Waits until one that `home` turned on has ended here of which it has not heard. It counts as
@@ -360,7 +395,8 @@ impl Host {
         self.ask_by(None, asked, with)
     }
 
-    /// Settles one request of the computer `from`, and does what it orders.
+    /// Settles one request of the computer `from`, and does what it orders. The answer to
+    /// `agent.mode` has what is shown now, and [`Host::mode_shown`] waits for the rest.
     pub(crate) fn ask_by(
         &self,
         from: Option<&MachineId>,

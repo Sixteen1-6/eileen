@@ -1,8 +1,9 @@
 //! The bypass mode between two whole nodes over the bad network of [`super::jobs`]. The user turns
-//! it on and off at home, somebody at the other computer ends it, and the agents there want one
-//! thing after the other that only the mode allows, until some of them end. Whatever gets lost on
-//! the way, once all is quiet both computers say the same, and so do the agents. A failure names
-//! its seed.
+//! it on and off at home, somebody at the other computer ends it, whose screen takes its time, and
+//! the agents there want one thing after the other that only the mode allows, until some of them
+//! end. They listen only now and then. No agent hears a yes that nothing on the screen covers, and
+//! whatever gets lost on the way, once all is quiet both computers say the same, and so do the
+//! agents. A failure names its seed.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -20,9 +21,9 @@ use eileen_mesh::agents::{NO_MODE, NOT_OPEN};
 use eileen_mesh::backend::{Carried, MeshBackend as _, MeshError};
 use eileen_mesh::host::{Covered, Host, Running, Session, SessionStarter, Told};
 use eileen_mesh::node::MachineId;
-use eileen_mesh::serve::{Modes, Permits, Shows};
+use eileen_mesh::serve::{Modes, Permits, Shown, Shows};
 use eileen_stdx::clock::ManualClock;
-use tokio::time::{Instant, sleep, timeout_at};
+use tokio::time::{Instant, sleep, sleep_until, timeout_at};
 
 use super::jobs::{Dials, SECOND, insist, node, two};
 use super::sim::Draw;
@@ -34,6 +35,9 @@ const BUSY: Duration = Duration::from_mins(15);
 const QUIET: Duration = Duration::from_secs(LONGEST_S + 100);
 /// The most seconds that the mode is on, where it has an end.
 const LONGEST_S: u64 = 200;
+/// The longest that an agent does not listen, and that a line takes to the screen.
+const LISTENS_MS: u64 = 25_000;
+const READS_MS: u64 = 8_000;
 
 fn agent(number: u128) -> AgentId {
     AgentId::from_parts(1, number)
@@ -42,25 +46,99 @@ fn agent(number: u128) -> AgentId {
 /// How often each thing happened, over all runs.
 #[derive(Debug, Default)]
 struct Seen {
+    /// Yeses that were taken there, and those that were not.
     allowed: Cell<u32>,
     refused: Cell<u32>,
+    /// Yeses that an agent heard, and those of them that were a no by then.
+    heard: Cell<u32>,
+    late: Cell<u32>,
     turned_off: Cell<u32>,
     ended: Cell<u32>,
     ran_out: Cell<u32>,
     left: Cell<u32>,
 }
 
+impl Seen {
+    fn is_enough(&self) {
+        let Self { allowed, refused, heard, late, turned_off, ended, ran_out, left } = self;
+        let [allowed, refused, heard, late, turned_off, ended, ran_out, left] =
+            [allowed, refused, heard, late, turned_off, ended, ran_out, left].map(Cell::get);
+        let people = turned_off > 80 && ended > 30 && ran_out > 30;
+        let yeses = allowed > 400 && refused > 50 && heard > 400 && late > 5;
+        assert!(people && yeses && left > 5, "{self:?}");
+    }
+}
+
 fn count(times: &Cell<u32>) {
     times.set(times.get() + 1);
 }
 
-/// Whether each agent that has not ended was told last that the mode covers it.
-type Heard = Arc<Mutex<BTreeMap<AgentId, bool>>>;
+/// What happens at the other computer.
+#[derive(Default)]
+struct There {
+    /// Whether each agent that has not ended was told last that the mode covers it.
+    heard: BTreeMap<AgentId, bool>,
+    /// What can be read on the screen, and for which agent alone.
+    read: BTreeMap<BypassId, Option<AgentId>>,
+    /// The lines that are not there yet, and when each will be.
+    lines: BTreeMap<BypassId, (Instant, Option<AgentId>)>,
+    gone: BTreeSet<BypassId>,
+    /// How many yeses the agents heard, and how many of them were a no by then.
+    yeses: u32,
+    late: u32,
+}
+
+impl There {
+    /// These are on now. Each that is new `comes` to the screen some time later.
+    fn shows(&mut self, now: Vec<Shown>, mut comes: impl FnMut() -> Instant) {
+        let now = now.into_iter().map(|one| (one.id, one.agent.map(|(agent, _)| agent)));
+        let now: BTreeMap<_, _> = now.collect();
+        self.gone.extend(self.read.extract_if(.., |id, _| !now.contains_key(id)).map(|one| one.0));
+        self.gone.extend(self.lines.extract_if(.., |id, _| !now.contains_key(id)).map(|one| one.0));
+        for (id, only) in now {
+            assert!(!self.gone.contains(&id), "one came back");
+            let line = self.lines.get(&id).map(|(_, only)| only);
+            if let Some(shown) = self.read.get(&id).or(line) {
+                assert_eq!(*shown, only, "it is for others than before");
+            } else {
+                self.lines.insert(id, (comes(), only));
+            }
+        }
+    }
+
+    /// The next line, and when it is there.
+    fn next(&self) -> Option<(Instant, BypassId)> {
+        self.lines.iter().map(|(id, (comes, _))| (*comes, *id)).min()
+    }
+
+    /// Whoever sits there can read this one.
+    fn stands(&mut self, id: BypassId) {
+        let (_, only) = self.lines.remove(&id).unwrap();
+        self.read.insert(id, only);
+    }
+
+    /// Whether it says on the screen that everything is allowed to this agent.
+    fn covers(&self, agent: AgentId) -> bool {
+        self.read.values().any(|only| only.is_none_or(|only| only == agent))
+    }
+
+    /// An agent hears an answer, perhaps long after somebody gave it.
+    fn answers(&mut self, agent: AgentId, allowed: Option<WantCovers>) {
+        self.yeses += 1;
+        if let Some(calls) = allowed {
+            // Never for more than one call, whatever it could be for.
+            assert_eq!(calls, WantCovers::ThisCall);
+            assert!(self.heard[&agent] && self.covers(agent), "a yes by a mode that is over");
+        } else {
+            self.late += 1;
+        }
+    }
+}
 
 /// Plays agents that want one thing after the other by the mode, and wait for each for a while.
 /// Every other one ends at some time.
 struct Asker {
-    heard: Heard,
+    there: Arc<Mutex<There>>,
     seed: u64,
 }
 
@@ -70,7 +148,7 @@ impl SessionStarter for Asker {
     }
 
     fn run(&self, start: StartAgent, mut session: Session) -> Running {
-        let heard = Arc::clone(&self.heard);
+        let there = Arc::clone(&self.there);
         // Each agent has another task, and so does something else.
         let mut draw = Draw(self.seed * 100 + u64::try_from(start.task.len()).unwrap());
         Box::pin(async move {
@@ -81,7 +159,7 @@ impl SessionStarter for Asker {
             // What it waits for, and until when it does that or something else.
             let (mut open, mut until) = (None, Instant::now());
             loop {
-                heard.lock().unwrap().insert(start.agent, covered);
+                there.lock().unwrap().heard.insert(start.agent, covered);
                 let rests = Duration::from_millis(draw.below(40_000));
                 match timeout_at(until, session.next()).await {
                     Ok(Some(Told::Mode(now))) => {
@@ -89,15 +167,14 @@ impl SessionStarter for Asker {
                         covered = !covered;
                     }
                     Ok(Some(Told::Permit { request, allowed, by, .. })) => {
-                        // Never for more than one call, whatever it could be for.
-                        let its = (open.take(), Some(WantCovers::ThisCall), PermitBy::Bypass);
-                        assert_eq!((Some(request), allowed, by), its);
+                        assert_eq!((Some(request), by), (open.take(), PermitBy::Bypass));
+                        there.lock().unwrap().answers(start.agent, allowed);
                         until = Instant::now() + rests;
                     }
                     Ok(None) => return AgentEnd::Exited,
                     Ok(told) => panic!("{told:?}"),
                     Err(_) if ends.is_some_and(|ends| ends <= Instant::now()) => {
-                        heard.lock().unwrap().remove(&start.agent);
+                        there.lock().unwrap().heard.remove(&start.agent);
                         return AgentEnd::Exited;
                     }
                     Err(_) => {
@@ -111,6 +188,10 @@ impl SessionStarter for Asker {
                             let waits_s = 5 + u32::try_from(draw.below(60)).unwrap();
                             open = Some(session.want(want(waits_s)).unwrap());
                             until = Instant::now() + waits_s * SECOND;
+                            if draw.below(2) == 0 {
+                                // Its program does something else first, and hears nothing.
+                                sleep(Duration::from_millis(draw.below(LISTENS_MS))).await;
+                            }
                         }
                     }
                 }
@@ -222,22 +303,30 @@ impl AtHome<'_> {
     }
 }
 
-/// What the other computer shows, and for which agent.
-type There = RefCell<BTreeMap<BypassId, Option<AgentId>>>;
-
-/// Watches what is shown at the other computer, and now and then ends one.
-async fn sits_there(mut modes: Modes, mut draw: Draw, quiet: &Cell<bool>, seen: &Seen, is: &There) {
-    let mut gone = BTreeSet::new();
+/// Shows what is on at the other computer, each a while after it is on, and now and then ends one.
+async fn sits_there(
+    mut modes: Modes,
+    mut draw: Draw,
+    quiet: &Cell<bool>,
+    seen: &Seen,
+    there: &Mutex<There>,
+) {
     loop {
         let bored = sleep(Duration::from_millis(draw.below(90_000)));
+        let next = there.lock().unwrap().next();
+        let line = async {
+            let Some((comes, id)) = next else { return pending().await };
+            sleep_until(comes).await;
+            id
+        };
         tokio::select! {
             () = modes.changed() => {
-                let now = modes.now().into_iter();
-                let now = now.map(|one| (one.id, one.agent.map(|(agent, _)| agent)));
-                let before = is.replace(now.collect());
-                let now = is.borrow();
-                gone.extend(before.into_keys().filter(|id| !now.contains_key(id)));
-                assert!(now.keys().all(|id| !gone.contains(id)), "one came back");
+                let comes = || Instant::now() + Duration::from_millis(draw.below(READS_MS));
+                there.lock().unwrap().shows(modes.now(), comes);
+            }
+            id = line => {
+                there.lock().unwrap().stands(id);
+                modes.stands(id);
             }
             () = bored, if !quiet.get() => {
                 let at = usize::try_from(draw.below(3)).unwrap();
@@ -258,24 +347,25 @@ async fn the_two_say_the_same_once_all_is_quiet_whatever_was_lost_on_the_way() {
         let (one, two, bad, listener) = two(&mut draw);
         let machine = two.machine().clone();
         let dials = || Box::new(Dials(Arc::clone(&bad)));
-        let heard = Heard::default();
+        let there = Arc::<Mutex<There>>::default();
         let host = || {
-            let asker = Asker { heard: Arc::clone(&heard), seed };
+            let asker = Asker { there: Arc::clone(&there), seed };
             Host::new(Box::new(asker), Arc::new(ManualClock::new(WallTime(5))))
         };
         let (home, serves) = node(one, host(), dials(), Draw(draw.next()));
-        let (there, works) = node(two, host(), dials(), Draw(draw.next()));
-        let (modes, permits) = (there.modes().unwrap(), home.permits(true).unwrap());
-        let (quiet, is) = (Cell::new(false), There::default());
+        let (other, works) = node(two, host(), dials(), Draw(draw.next()));
+        let (modes, permits) = (other.modes().unwrap(), home.permits(true).unwrap());
+        let quiet = Cell::new(false);
         let on = RefCell::default();
         let user = AtHome { permits, machine: machine.clone(), on, quiet: &quiet, seen: &seen };
         let home = Carried(home);
         let same = |when: &str| {
-            let covers = |agent| is.borrow().values().any(|one| one.is_none_or(|one| one == agent));
+            let there = there.lock().unwrap();
             let running = user.permits.agents().into_iter().map(|one| one.agent);
-            let agents: BTreeMap<_, _> = running.map(|agent| (agent, covers(agent))).collect();
+            let agents: BTreeMap<_, _> =
+                running.map(|agent| (agent, there.covers(agent))).collect();
             // Those that home knows of are those that run there.
-            assert_eq!(*heard.lock().unwrap(), agents, "seed {seed}, {when}: what the agents know");
+            assert_eq!(there.heard, agents, "seed {seed}, {when}: what the agents know");
             agents.len()
         };
         let runs = async {
@@ -306,28 +396,27 @@ async fn the_two_say_the_same_once_all_is_quiet_whatever_was_lost_on_the_way() {
 
             user.tidy();
             let here: Vec<_> = user.on.borrow().keys().copied().collect();
-            let there: Vec<_> = is.borrow().keys().copied().collect();
-            assert_eq!(here, there, "seed {seed}: on at home, and shown there");
+            let shown: Vec<_> = there.lock().unwrap().read.keys().copied().collect();
+            assert_eq!(here, shown, "seed {seed}: on at home, and shown there");
             let knows = |id| user.permits.shown(&machine, id);
             assert!(here.iter().all(|id| knows(*id) == Shows::Yes), "seed {seed}: home knows");
             let left = AGENTS - same("some are on") as u128;
             seen.left.set(seen.left.get() + u32::try_from(left).unwrap());
             user.permits.mode(&machine, Vec::new());
-            sleep(10 * SECOND).await;
-            assert!(is.borrow().is_empty(), "seed {seed}: off is off");
+            sleep(Duration::from_millis(LISTENS_MS)).await;
+            assert!(there.lock().unwrap().read.is_empty(), "seed {seed}: off is off");
             same("all are off");
         };
         tokio::select! {
             () = runs => {}
-            () = sits_there(modes, Draw(seed + 1000), &quiet, &seen, &is) => {}
+            () = sits_there(modes, Draw(seed + 1000), &quiet, &seen, &there) => {}
             ((), ()) = async {
                 tokio::join!(serves.run(Some(listener), pending()), works.run(None, pending()))
             } => panic!("a node ended"),
         }
+        let There { yeses, late, .. } = *there.lock().unwrap();
+        seen.heard.set(seen.heard.get() + yeses);
+        seen.late.set(seen.late.get() + late);
     }
-    let Seen { allowed, refused, turned_off, ended, ran_out, left } = &seen;
-    let [allowed, refused, turned_off, ended, ran_out, left] =
-        [allowed, refused, turned_off, ended, ran_out, left].map(Cell::get);
-    let people = turned_off > 80 && ended > 30 && ran_out > 30;
-    assert!(people && allowed > 400 && refused > 50 && left > 5, "{seen:?}");
+    seen.is_enough();
 }

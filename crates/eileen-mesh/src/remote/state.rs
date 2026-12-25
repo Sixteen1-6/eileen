@@ -23,6 +23,7 @@ use super::wants::{Wanted, Who};
 use crate::agents::{NO_AGENT, NO_MODE};
 use crate::backend::{Happened, MeshError};
 use crate::conn::ConnError;
+use crate::mode::Taken;
 use crate::node::{AskError, BAD_REQUEST, BUSY, Body, Heard, Refusal, RunId, TOO_LARGE};
 
 #[cfg(test)]
@@ -162,9 +163,10 @@ impl State {
         self.modes.lost(false);
     }
 
-    /// The bypass mode is on for these agents there, and for no others.
-    pub(crate) fn mode(&mut self, modes: Vec<Bypass>) {
-        self.modes.set(modes, self.now);
+    /// The bypass mode is on for these agents there, and for no others. `taken` has those that were
+    /// ever on here.
+    pub(crate) fn mode(&mut self, modes: Vec<Bypass>, taken: &mut Taken) {
+        self.modes.set(modes, taken, self.now);
     }
 
     /// Whether the computer shows this bypass mode.
@@ -221,7 +223,10 @@ impl State {
     /// What an earlier run may have done is not asked of this one, neither when it was on its way
     /// nor when somebody asks the same again.
     pub(crate) fn make(&mut self, mut ask: impl FnMut(&str, &Body) -> Result<u64, ConnError>) {
-        if let Some(now) = self.modes.next(self.now, |agent| self.follow.knows(agent)) {
+        // The answer to one waits until it can be read there, but no longer once a newer one came.
+        if self.open.values().filter(|open| matches!(open.what, Asked::Mode)).count() < 2
+            && let Some(now) = self.modes.next(self.now, |agent| self.follow.knows(agent))
+        {
             let Ok(id) = ask(name::MODE, &body(&now)) else { return };
             self.open.insert(id, Open { what: Asked::Mode, page: None });
             self.modes.says(&now);
@@ -371,7 +376,10 @@ impl State {
                 Vec::new()
             }
             (Asked::Mode, answer) => {
-                self.modes.answered(answer, self.now);
+                // If a newer one is on its way, that one's counts.
+                if !self.open.range(id..).any(|(_, open)| matches!(open.what, Asked::Mode)) {
+                    self.modes.answered(answer, self.now);
+                }
                 Vec::new()
             }
             (Asked::Page(agent), Some(Ok(page))) => self.follow.page(agent, read(page)),

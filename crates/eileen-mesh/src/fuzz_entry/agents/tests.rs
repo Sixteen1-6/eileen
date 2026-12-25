@@ -137,17 +137,24 @@ impl Draw {
             }
         }
         let line = line(name::MODE, &ModeNow { bypass: self.on.clone() });
-        if self.one_in(5) { format!("else {line}") } else { line }
+        let line = if self.one_in(5) { format!("else {line}") } else { line };
+        // Mostly somebody can read there what is on.
+        let reads = (0..self.below(4)).map(|_| format!("\nreads {}", self.below(5)));
+        let reads: String = reads.collect();
+        line + &reads
     }
 
     /// Something else happens with it, at either computer.
     fn around_the_mode(&mut self) -> String {
-        match self.below(10) {
+        match self.below(14) {
             0 | 1 => "shows".to_owned(),
             2 if self.one_in(20) => "hides".to_owned(),
             3 | 4 => format!("off {}", self.below(4)),
             5 | 6 => "hears".to_owned(),
             7 => format!("waits {}", self.below(40)),
+            8 | 9 => format!("reads {}", self.below(5)),
+            10 => if self.one_in(2) { "forgets" } else { "else forgets" }.to_owned(),
+            11 if self.one_in(3) => format!("anew\nup {}", self.run),
             _ => {
                 let number = self.turned_on - self.below(self.turned_on.min(4) + 1);
                 let bypass = BypassId::from_parts(1, u128::from(number));
@@ -277,7 +284,7 @@ impl Draw {
         }
     }
 
-    fn line(&mut self, Both { book, home }: &Both) -> String {
+    fn line(&mut self, Both { book, home, .. }: &Both) -> String {
         let at = self.below(3);
         let asked = usize::try_from(at).ok().and_then(|at| home.open.values().nth(at));
         match (self.below(24), asked) {
@@ -322,21 +329,21 @@ fn start(agent: AgentId) -> StartAgent {
 }
 
 /// How often each thing happened: what is counted in [`Seen`] in its order, but that somebody was
-/// turned away last, and before that what became of answers to what agents wanted.
-fn add(all: &mut [u32; 18], Both { book, home }: &Both) {
+/// turned away last, and before that what is counted in [`Settled`].
+fn add(all: &mut [u32; 22], Both { book, home, .. }: &Both) {
     let Seen { news, wants, settled, lost, gone, .. } = home.seen;
     let Seen { answered, refused, restarted, given_up, turned_away, .. } = home.seen;
-    let Seen { shown, early, kept_back, running, .. } = home.seen;
+    let Seen { shown, early, kept_back, overtaken, anew, running, .. } = home.seen;
     let seen = [news, wants, settled, lost, gone, answered, refused, restarted, given_up];
-    let seen = seen.into_iter().chain([shown, early, kept_back, running]);
-    let permits = [book.allowed, book.by_mode, book.no_mode, book.not_yours];
-    let seen = seen.chain(permits).chain([turned_away]);
+    let seen = seen.into_iter().chain([shown, early, kept_back, overtaken, anew, running]);
+    let Settled { allowed, by_mode, no_mode, not_yours, again, forgot } = book.seen;
+    let seen = seen.chain([allowed, by_mode, no_mode, not_yours, again, forgot, turned_away]);
     all.iter_mut().zip(seen).for_each(|(all, more)| *all += more);
 }
 
 #[test]
 fn whatever_two_computers_say_about_agents_every_rule_holds() {
-    let (mut all, mut most) = ([0; 18], 0);
+    let (mut all, mut most) = ([0; 22], 0);
     for seed in SEEDS {
         let mut draw = Draw { state: seed, crowds: seed % 4 == 0, ..Draw::default() };
         let mut both = Both::default();
@@ -358,7 +365,7 @@ fn whatever_two_computers_say_about_agents_every_rule_holds() {
 #[test]
 fn the_seeds_of_the_target_get_far() {
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/mesh_agents");
-    let mut all = [0; 18];
+    let mut all = [0; 22];
     for seed in std::fs::read_dir(corpus).unwrap() {
         let mut both = Both::default();
         for line in std::fs::read(seed.unwrap().path()).unwrap().split(|byte| *byte == b'\n') {
@@ -367,5 +374,5 @@ fn the_seeds_of_the_target_get_far() {
         add(&mut all, &both);
     }
     // None is long enough for somebody to be turned away.
-    assert!(all[..17].iter().all(|times| *times > 0), "{all:?}");
+    assert!(all[..21].iter().all(|times| *times > 0), "{all:?}");
 }

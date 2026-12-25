@@ -20,11 +20,21 @@ fn shows() -> Agents {
     agents
 }
 
+/// `from` has these on. Gives what it is answered once whoever sits here can read all of it.
 fn say(agents: &mut Agents, from: Option<&MachineId>, modes: &[Bypass]) -> Vec<Bypass> {
     says(agents, from, body(&ModeNow { bypass: modes.to_vec() }))
 }
 
 fn says(agents: &mut Agents, from: Option<&MachineId>, said: Body) -> Vec<Bypass> {
+    let now = names(agents, from, said);
+    for (_, on, _) in agents.shown() {
+        agents.modes.stands(on.id);
+    }
+    from.map_or(now, |home| agents.modes.answer(home).unwrap())
+}
+
+/// Gives what is shown as `from` says this.
+fn names(agents: &mut Agents, from: Option<&MachineId>, said: Body) -> Vec<Bypass> {
     let settled = agents.ask(from, name::MODE, said, &offers(), NOW).unwrap();
     assert_eq!((settled.order, settled.news), (None, Vec::new()), "that is nothing to do");
     serde_json::from_value::<ModeNow>(Value::Object(settled.answer)).unwrap().bypass
@@ -98,14 +108,58 @@ fn nothing_counts_where_nothing_shows_it() {
     assert!(!agents.modes.show() && !is_let(&mut agents), "nor does anything after it");
 }
 
+/// A screen takes its time, and takes nothing while somebody marks text on it.
+#[test]
+fn nothing_counts_before_it_can_be_read_here() {
+    let mut agents = shows();
+    say(&mut agents, Some(&other()), &[all(4, None)]);
+    let both = [all(1, None), all(2, 60)];
+    let names_both = |agents: &mut Agents| {
+        names(agents, Some(&home()), body(&ModeNow { bypass: both.to_vec() }))
+    };
+    assert_eq!(names_both(&mut agents), []);
+    assert_eq!(agents.shown().len(), 3, "it is to be shown");
+    assert_eq!((agents.modes.answer(&home()), is_let(&mut agents)), (None, false));
+    assert_eq!(agents.modes.answer(&other()), Some(vec![all(4, None)]), "that one's can be read");
+
+    agents.modes.stands(mode(2));
+    assert_eq!(agents.covered(id(1)), Covered::For(60 * SECOND));
+    assert_eq!(agents.modes.answer(&home()), None, "one of them cannot be read yet");
+    assert_eq!(names_both(&mut agents), both[1..], "named again it is as far as it was");
+    agents.modes.stands(mode(1));
+    assert_eq!((agents.modes.answer(&home()), is_let(&mut agents)), (Some(both.to_vec()), true));
+}
+
+#[test]
+fn one_that_is_over_before_it_can_be_read_never_counts() {
+    for who in ["person", "time", "agent", "home"] {
+        let mut agents = shows();
+        let ending = Bypass { ends: after(600), ..one(1, 1) };
+        let named = body(&ModeNow { bypass: vec![ending] });
+        assert_eq!(names(&mut agents, Some(&home()), named.clone()), []);
+        match who {
+            "person" => assert!(agents.modes.end(|on| on.id == mode(1))),
+            "time" => assert!(agents.modes.at(600 * SECOND)),
+            "agent" => drop(agents.record(id(1), GONE, NOW)),
+            _ => assert_eq!(say(&mut agents, Some(&home()), &[]), []),
+        }
+        // Its line comes to the screen after that.
+        agents.modes.stands(mode(1));
+        assert_eq!((agents.shown(), agents.covered(id(1))), (Vec::new(), Covered::No), "{who}");
+        assert_eq!(agents.modes.answer(&home()), Some(Vec::new()), "{who}");
+        let hears = (who != "home").then(|| mode(1));
+        assert_eq!(agents.modes.unheard(&home()), hears, "{who}");
+        assert_eq!(names(&mut agents, Some(&home()), named), [], "{who}");
+        assert_eq!((agents.shown(), agents.modes.unheard(&home())), (Vec::new(), None), "{who}");
+    }
+}
+
 #[test]
 fn what_has_ended_here_stays_ended_for_as_long_as_its_home_names_it() {
     for who in ["person", "time", "agent"] {
         let mut agents = shows();
         let ending = Bypass { ends: after(600), ..one(1, 1) };
-        // Another home names one with the same id, which only a stranger to it would.
-        let stays = if who == "person" { all(4, None) } else { all(1, 601) };
-        assert_eq!(say(&mut agents, Some(&other()), &[stays]), [stays]);
+        assert_eq!(say(&mut agents, Some(&other()), &[all(4, 601)]), [all(4, 601)]);
         assert_eq!(say(&mut agents, Some(&home()), &[ending, all(2, None)]).len(), 2);
         match who {
             "person" => assert!(agents.modes.end(|on| on.id == mode(1))),
@@ -118,6 +172,53 @@ fn what_has_ended_here_stays_ended_for_as_long_as_its_home_names_it() {
             assert_eq!(shown, [all(3, None)], "{who}");
         }
         assert_eq!(agents.modes.unheard(&home()), None, "{who}: each answer said so");
+    }
+}
+
+/// Its home names it again by mistake, or since the two are paired anew. Or another one does, and
+/// whoever shows them here would take the two for one.
+#[test]
+fn an_id_that_was_on_is_never_on_again() {
+    for (ended, forgotten) in [(false, false), (true, false), (false, true), (true, true)] {
+        let how = format!("ended here: {ended}, its home was forgotten: {forgotten}");
+        let mut agents = shows();
+        assert_eq!(say(&mut agents, Some(&home()), &[all(1, None)]), [all(1, None)]);
+        if ended {
+            assert!(agents.modes.end(|on| on.id == mode(1)));
+        }
+        if forgotten {
+            agents.modes.keep(|_| false);
+        } else {
+            assert_eq!(say(&mut agents, Some(&home()), &[]), []);
+        }
+        assert_eq!((agents.shown(), agents.modes.unheard(&home())), (Vec::new(), None), "{how}");
+        for fresh in [2, 3] {
+            assert_eq!(say(&mut agents, Some(&home()), &[all(1, None)]), [], "{how}");
+            assert_eq!((agents.shown(), is_let(&mut agents)), (Vec::new(), false), "{how}");
+            let both = [all(1, None), all(fresh, None)];
+            assert_eq!(say(&mut agents, Some(&home()), &both), both[1..], "{how}");
+        }
+        let both = [all(1, None), all(4, None)];
+        assert_eq!(say(&mut agents, Some(&other()), &both), both[1..], "{how}");
+        // Of two homes it is the first one's, and stays so.
+        assert_eq!(say(&mut agents, Some(&home()), &both[1..]), [], "{how}");
+        assert_eq!(agents.shown(), [(other(), both[1], None)], "{how}");
+    }
+}
+
+/// Nobody here would be told that it is for others now.
+#[test]
+fn one_that_is_for_other_agents_than_before_is_over() {
+    let mut agents = shows();
+    ask(&mut agents, name::START, &start(2)).unwrap();
+    for (was, is) in [(one(1, 1), all(1, None)), (all(2, None), one(2, 1)), (one(3, 1), one(3, 2))]
+    {
+        assert_eq!(say(&mut agents, Some(&home()), &[was]), [was]);
+        for named in [is, was, is] {
+            assert_eq!(say(&mut agents, Some(&home()), &[named]), []);
+            assert_eq!(agents.shown(), []);
+        }
+        assert_eq!(agents.modes.unheard(&home()), None, "each answer said so");
     }
 }
 
@@ -157,7 +258,7 @@ fn a_mode_covers_the_agents_of_the_home_that_says_it() {
     assert_eq!(say(&mut agents, Some(&home()), &[one(6, 1)]), [one(6, 1)]);
     assert_eq!(say(&mut agents, Some(&other()), &[]), []);
     assert_eq!((agents.covered(id(2)), is_let(&mut agents)), (Covered::No, true));
-    say(&mut agents, Some(&other()), &[all(2, None)]);
+    say(&mut agents, Some(&other()), &[all(7, None)]);
     agents.modes.keep(|homes| *homes != home());
     assert_eq!((agents.covered(id(2)), is_let(&mut agents)), (Covered::UntilOff, false));
     assert_eq!(agents.modes.unheard(&home()), None, "nothing is left of it");
@@ -243,4 +344,22 @@ fn a_yes_that_was_taken_is_taken_again_after_the_mode() {
     let again = ask(&mut agents, name::PERMIT, &yes).unwrap();
     assert_eq!((again.order, again.answer), (None, first.answer), "its answer was lost");
     assert!(!is_let(&mut agents));
+}
+
+#[test]
+fn a_yes_that_came_to_nothing_is_a_no_in_the_entries() {
+    let mut agents = shows();
+    say(&mut agents, Some(&home()), &[all(1, None)]);
+    let yes = wants(&mut agents, 1);
+    ask(&mut agents, name::PERMIT, &yes).unwrap();
+    let says = |how| AgentEvent::Permitted { request: yes.request, how };
+    let told = agents.take_back(id(1), yes.request, NOW);
+    let last = page(&mut agents, 1, yes.request, 9).entries;
+    assert_eq!(last[1..], told, "its home reads what it was told");
+    let last: Vec<_> = last.into_iter().map(|entry| entry.event).collect();
+    assert_eq!(last, [says(PermitEnd::Allowed), says(PermitEnd::Denied)]);
+    // Nothing comes after the last one of an agent.
+    agents.record(id(1), GONE, NOW);
+    assert_eq!(agents.take_back(id(1), yes.request, NOW), []);
+    assert_eq!(agents.take_back(id(2), yes.request, NOW), [], "there is no such agent");
 }

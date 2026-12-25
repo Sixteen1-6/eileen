@@ -198,9 +198,9 @@ impl Node {
     }
 
     /// What shows the person here where a home has turned on the bypass mode for its agents on this
-    /// computer (BUILD.md section 2.20), given once. Without it, or once it was dropped, that mode
-    /// allows nothing here. So take it before the [`Service`] runs, and only where somebody sees
-    /// what it shows.
+    /// computer (BUILD.md section 2.20), given once. Without it that mode allows nothing here, nor
+    /// before the person can read it ([`Modes::stands`]) or once this was dropped. So take it before
+    /// the [`Service`] runs, and only where somebody sees what it shows.
     #[must_use]
     pub fn modes(&self) -> Option<Modes> {
         Modes::new(self.clone())

@@ -6,8 +6,11 @@
 //! - `else agent.<name> {…}`: another computer than that home asks the book for it.
 //! - `did {"agent": …, "event": …}`: an agent of that book did something.
 //! - `shows`, `hides`: something there begins to show the bypass mode, or nothing does any more.
-//!   `off <at>`: somebody there ends the one in this place. `hears`: its homes hear what ended.
-//! - `up <run>`: the home has a new connection, to this run of the other computer.
+//!   `reads <at>`, `off <at>`: somebody there can read the one in this place, or ends it. `hears`:
+//!   its homes hear what ended.
+//! - `forgets`: that book's computer forgets the home, or with `else ` the other one.
+//! - `up <run>`: the home has a new connection, to this run of the other computer. `anew`: it has
+//!   forgotten that computer and is paired with it again.
 //! - `entry {…}`: the other computer tells an entry. `ok <at> {…}`, `no <at> <code>` and `late <at>`:
 //!   it answers the open request in this place, refuses it, or takes too long.
 //! - `over {…}`: the other computer says that a bypass mode has ended there.
@@ -16,13 +19,14 @@
 
 mod known;
 mod modes;
+mod seen;
 #[cfg(test)]
 mod tests;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use eileen_contracts::ids::{AgentId, WallTime};
+use eileen_contracts::ids::{AgentId, BypassId, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
     AgentEnd, AgentEntry, AgentEvent, AgentList, AgentNews, AgentPage, MAX_TEXT_BYTES, ModeEnded,
@@ -36,11 +40,13 @@ use tokio::sync::oneshot::{self, error::TryRecvError};
 
 use self::known::Known;
 use self::modes::{Here, There};
+use self::seen::{Seen, Settled};
 use crate::agents::{
     Agents, MAX_AGENTS, MAX_OPEN_WANTS, MAX_RUNNING, NO_MODE, NOT_YOURS, Order, is_within,
 };
 use crate::backend::{Happened, MeshError};
 use crate::link::MAX_MESSAGE_BYTES;
+use crate::mode::Taken;
 use crate::node::{AskError, BUSY, Body, Heard, MAX_OPEN, MachineId, Refusal, RunId};
 use crate::permit;
 use crate::remote::{Answer, CARRY_DEADLINE, MAX_CARRIED, MAX_READS, MAX_WANTS, State};
@@ -60,6 +66,8 @@ pub(super) fn holds(data: &[u8]) -> Result<(), Broken> {
 struct Both {
     book: Book,
     home: Home,
+    /// Every bypass mode that was named.
+    named: BTreeSet<BypassId>,
 }
 
 impl Both {
@@ -69,6 +77,12 @@ impl Both {
         let (word, with) = line.split_once(' ').unwrap_or((line, ""));
         if word.starts_with("agent.") {
             let with: Body = serde_json::from_str(with).unwrap_or_default();
+            if let Some(ModeNow { bypass }) = read(&with) {
+                self.named.extend(bypass.iter().map(|one| one.id));
+            }
+            if self.named.len() > MAX_LINES {
+                return Ok(());
+            }
             self.book.asked(from, word, &with)?;
             return if from == HOME { self.home.asked(word, with) } else { Ok(()) };
         }
@@ -77,7 +91,10 @@ impl Both {
                 let Ok(Did { agent, event }) = serde_json::from_str(with) else { return Ok(()) };
                 self.book.did(agent, event)
             }
-            "shows" | "hides" | "off" | "hears" => self.book.mode(word, with.parse().unwrap_or(0)),
+            "shows" | "hides" | "reads" | "off" | "hears" => {
+                self.book.mode(word, with.parse().unwrap_or(0))
+            }
+            "forgets" => self.book.forgets(from),
             "waits" => {
                 let time = Duration::from_secs(with.parse::<u32>().unwrap_or(0).into());
                 self.book.now += time;
@@ -120,12 +137,7 @@ struct Book {
     now: Duration,
     /// Where its homes have the bypass mode on.
     modes: There,
-    /// How many calls were allowed, how many of them by the mode, how many yeses by it were not
-    /// taken, and how many answers of another computer were not.
-    allowed: u32,
-    by_mode: u32,
-    no_mode: u32,
-    not_yours: u32,
+    seen: Settled,
 }
 
 impl Book {
@@ -147,11 +159,11 @@ impl Book {
                 first
             }
             (Err(first), Err(again)) if first == again => {
-                self.not_yours += u32::from(first.code == NOT_YOURS);
+                self.seen.not_yours += u32::from(first.code == NOT_YOURS);
                 if first.code != NO_MODE {
                     return Ok(());
                 }
-                self.no_mode += 1;
+                self.seen.no_mode += 1;
                 let covers = |permit: PermitAgent| self.modes.covers(from, permit.agent);
                 let wrong = read(with).is_none_or(covers);
                 return if wrong { Err("a yes by the mode was not taken") } else { Ok(()) };
@@ -229,8 +241,8 @@ impl Book {
         if by_mode && !self.modes.covers(from, permit.agent) {
             return Err("an agent heard a yes by a mode that is not on for it");
         }
-        self.allowed += 1;
-        self.by_mode += u32::from(by_mode);
+        self.seen.allowed += 1;
+        self.seen.by_mode += u32::from(by_mode);
         Ok(())
     }
 
@@ -342,29 +354,8 @@ struct Home {
     /// What was told that an agent wants, and not that it ended.
     wants: BTreeSet<(AgentId, u64)>,
     modes: Here,
+    taken: Taken,
     seen: Seen,
-}
-
-/// How often each thing happened.
-#[derive(Default)]
-struct Seen {
-    news: u32,
-    wants: u32,
-    settled: u32,
-    lost: u32,
-    gone: u32,
-    answered: u32,
-    refused: u32,
-    restarted: u32,
-    given_up: u32,
-    /// How often a mode was shown by the other computer, and how often one waited for its only
-    /// agent, line by line, and how many yeses by one that was not shown were kept back.
-    shown: u32,
-    early: u32,
-    kept_back: u32,
-    /// How many agents ran on the other computer, line by line.
-    running: u32,
-    turned_away: u32,
 }
 
 impl Home {
@@ -374,7 +365,7 @@ impl Home {
             // It is what the user has on, and no request that waits.
             if let Some(ModeNow { bypass }) = read(&with) {
                 self.modes.set(&bypass, self.now);
-                self.state.mode(bypass);
+                self.state.mode(bypass, &mut self.taken);
             }
             return self.goes_on(Vec::new());
         }
@@ -407,6 +398,10 @@ impl Home {
         let place = self.open.keys().nth(at).copied();
         let happened = match (word, place) {
             ("up", _) => self.links(u8::try_from(at).unwrap_or(u8::MAX)),
+            ("anew", _) => {
+                self.forgets();
+                Vec::new()
+            }
             ("ends", _) if at < self.callers.len() => {
                 let Caller { key, number, .. } = self.callers.remove(at);
                 let made = self.state.give_up(number).ok_or("a request ended unheard")?;
@@ -445,7 +440,7 @@ impl Home {
             ("no", Some(id)) => self.answers(id, Err(Refusal::new(rest, ""))),
             ("late", Some(id)) => {
                 self.open.remove(&id);
-                self.modes.answered(id, None, self.now);
+                self.seen.overtaken += u32::from(self.modes.answered(id, None, self.now));
                 self.state.heard(Heard::Expired(id))
             }
             _ => Vec::new(),
@@ -457,7 +452,7 @@ impl Home {
         self.open.clear();
         (self.id, self.list, self.connected) = (0, None, true);
         let other_run = self.run.replace(run).is_some_and(|before| before != run);
-        self.modes.up(other_run);
+        self.modes.up(other_run, self.now);
         if other_run {
             for became in self.became.values_mut() {
                 became.before |= became.made_now > became.refused_now;
@@ -489,7 +484,7 @@ impl Home {
                 self.known.is(&agent, order && self.listed);
             }
         }
-        self.modes.answered(id, Some(&answer), self.now);
+        self.seen.overtaken += u32::from(self.modes.answered(id, Some(&answer), self.now));
         if let Some(Open { key, .. }) = open {
             let became = self.became.entry(key).or_default();
             became.refused_now += u32::from(answer.is_err());
@@ -519,7 +514,7 @@ impl Home {
         let made = |caller: &Caller| {
             (caller.page && full)
                 || self.open.values().any(|open| open.key == caller.key)
-                || (self.modes.is_asked() && by_mode(&caller.key).is_some())
+                || (self.modes.waits() && by_mode(&caller.key).is_some())
         };
         if self.listed && self.open.len() < MAX_OPEN && !self.callers.iter().all(made) {
             return Err("somebody waits for a request that is not on its way");
@@ -687,7 +682,7 @@ impl Home {
         let given = self.became.get(key).filter(|became| became.answers.contains(&answer));
         let Some(became) = given else {
             let kept_back = answer.is_err_and(|refusal| refusal.code == NO_MODE);
-            let covers = |agent| self.modes.is_asked() || self.modes.covers(agent, self.now);
+            let covers = |agent| self.modes.waits() || self.modes.covers(agent, self.now);
             if !kept_back || by_mode(key).is_none_or(covers) {
                 return Err("somebody got the answer to another request");
             }
