@@ -475,8 +475,13 @@ as well. `allow` reads what is typed, `bypass` turns the mode on and off, `marks
   that never shows it is told of with the way out, and the person is asked as before.
 - **Nothing goes through that is not on record.** The row is on the disk before the yes goes out. Where that
   fails the mode is over everywhere, and a line says why.
-- **Off is off at once**, for all, without a check and also when it was typed too early to answer a request. The
-  other computers hear of it before anything is written here. What waits is judged again. What runs goes on.
+- **Off is off at once**, for all, without a check and also when it was typed too early to answer a request.
+  Calls go through one by one, so it is heard between them, however many wait for the disk. The other computers
+  hear of it before anything is written here. What waits is judged again. What runs goes on.
+- **One terminal has one title and one `off`.** A computer can give orders to some agents and run those of
+  another home, so the mode can be on there in both ways at once. Whatever has something to show in the
+  terminal is a `Side` of it (`asks::terminal`). The title tells of what is on with any of them, and `off` goes
+  to each.
 - **It is seen for as long as it is on**: in the window's title with the time that is left, and in a line when
   it begins, every five minutes, and when it ends. The last one says why it ended, how many calls it let
   through and in which file they stand.

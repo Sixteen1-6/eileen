@@ -209,6 +209,23 @@ impl Table {
         system: Person,
         at: impl FnOnce(Talk<Screen>) -> Talk<Screen>,
     ) -> Self {
+        Self::beside(Vec::new(), open, asked, system, at)
+    }
+
+    /// The same beside other sides, in a window with a title.
+    fn in_a_window(sides: Sides<Screen>) -> Self {
+        let (asked, xterm) = (Asked::new(), |name: &str| (name == "TERM").then(|| "xterm".into()));
+        let system = asked.person();
+        Self::beside(sides, Vec::new(), asked, system, |talk| talk.titled(xterm))
+    }
+
+    fn beside(
+        mut sides: Sides<Screen>,
+        open: Vec<Request>,
+        asked: Asked,
+        system: Person,
+        at: impl FnOnce(Talk<Screen>) -> Talk<Screen>,
+    ) -> Self {
         let agents = Arc::new(Agents::new(open));
         let (keys, typed) = channel::bounded("test.typed", ROOM);
         let (events, news) = channel::broadcast(ROOM);
@@ -223,9 +240,9 @@ impl Table {
             clock: Arc::new(ManualClock::new(NOW)),
             ids: Arc::new(SeqIds::new(1)),
         };
-        let terminal = Terminal::new(talk, Arc::clone(&agents), system, keeps);
+        sides.push(Box::new(Asking::new(Arc::clone(&agents), system, keeps)));
         let ends = async { drop(ended.await) };
-        let runs = spawn("test.terminal", terminal.runs(news, says, ends));
+        let runs = spawn("test.terminal", runs(talk, sides, news, says, ends));
         let keys = Some(keys);
         Self { person, keys, agents, events, asked, opens, _watching: watching, over, runs }
     }
@@ -515,10 +532,90 @@ async fn who_comes_and_goes_is_told_where_nobody_is_asked() {
     let mut person = Reader::default();
     let talk = Talk::nobody(person.screen.clone());
     // On the thread that it has.
-    let terminal = starts(talk, None, news, says, async { drop(ended.await) });
+    let terminal = starts(talk, Vec::new(), news, says, async { drop(ended.await) });
     assert_eq!(person.until("away.\n").await, "studio is away.\n");
     over.send(()).unwrap();
     timeout(HANG, terminal).await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn a_line_that_is_for_no_side_is_answered_too() {
+    let (keys, typed) = channel::bounded("test.typed", ROOM);
+    let (_events, news) = channel::broadcast(ROOM);
+    let (over, ended) = oneshot::channel::<()>();
+    let mut person = Reader::default();
+    let talk = Talk::new(typed, person.screen.clone());
+    let terminal = starts(talk, Vec::new(), news, says, async { drop(ended.await) });
+    // Whoever only presses Enter wants to know nothing.
+    for line in ["off", "", "Hello?"] {
+        keys.try_send(Typed::now(line)).unwrap();
+    }
+    assert_eq!(person.until("answer.\n").await, format!("{IS_OFF}\n{NOTHING_WAITS}\n"));
+    over.send(()).unwrap();
+    timeout(HANG, terminal).await.unwrap().unwrap();
+}
+
+/// Another side of the same terminal, as where this computer runs the agents of another home too.
+#[derive(Default)]
+struct Other {
+    /// What is on there, and what tells of it.
+    there: Arc<(Mutex<Vec<On>>, Notify)>,
+    shown: Vec<On>,
+}
+
+impl Side<Screen> for Other {
+    fn news(&mut self) -> Later<'_, ()> {
+        Box::pin(self.there.1.notified())
+    }
+
+    fn shows(&mut self, _talk: &mut Talk<Screen>) {
+        self.shown.clone_from(&self.there.0.lock().unwrap());
+    }
+
+    fn on(&mut self) -> Vec<On> {
+        self.shown.clone()
+    }
+
+    fn off(&mut self, _talk: &mut Talk<Screen>) -> bool {
+        self.there.0.lock().unwrap().clear();
+        !self.shown.is_empty()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_title_says_what_is_on_and_one_off_ends_it_on_every_side() {
+    let other = Other::default();
+    let there = Arc::clone(&other.there);
+    let mut table = Table::in_a_window(vec![Box::new(other)]);
+    for (is_on_here, is_on_there, title, line) in [
+        (true, false, "5 minutes left: everything allowed on studio", "off"),
+        (false, true, "until you turn it off: everything allowed for desk", "off"),
+        (true, true, "until you turn it off: everything allowed for desk and 1 more", "off"),
+        (false, false, "", "off"),
+        // This is about the agents that ask here.
+        (true, false, "5 minutes left: everything allowed on studio", "ask again"),
+    ] {
+        if is_on_there {
+            let what = "everything allowed for desk".to_owned();
+            there.0.lock().unwrap().push(On { what, left: None });
+            there.1.notify_one();
+        }
+        if is_on_here {
+            table.allows_everything().await;
+        }
+        if !title.is_empty() {
+            table.until(&titled(title)).await;
+        }
+        table.types(line).await;
+        table.types("Hello?").await;
+        let read = table.until(NOTHING_WAITS).await;
+        let ends_here = read.contains("Everything is no longer allowed on studio.");
+        let is_any = is_on_here || is_on_there;
+        assert_eq!((ends_here, read.contains(IS_OFF)), (is_on_here, !is_any), "{title}: {read}");
+        assert_eq!(read.contains(&titled("")), is_any, "{title}: {read}");
+        assert_eq!(table.agents.allowed(), []);
+        assert!(there.0.lock().unwrap().is_empty());
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -531,19 +628,19 @@ async fn once_the_input_ends_an_agent_hears_a_no_at_once() {
     table.ends().await;
 }
 
-/// How a title begins and ends in what a terminal is sent.
-const TITLE: (&str, &str) = ("\u{1b}]0;", "\u{7}");
+/// What a terminal is sent for its window to have this title.
+fn titled(title: &str) -> String {
+    format!("\u{1b}]0;{title}\u{7}")
+}
 
 #[tokio::test(start_paused = true)]
 async fn the_mode_lets_a_call_through_once_its_computer_shows_it_and_that_is_on_record() {
-    let (asked, xterm) = (Asked::new(), |name: &str| (name == "TERM").then(|| "xterm".into()));
-    let system = asked.person();
-    let mut table = Table::of(Vec::new(), asked, system, |talk| talk.titled(xterm));
+    let mut table = Table::in_a_window(Vec::new());
     table.allows_everything().await;
     let id = BypassId::from_parts(1, 1);
     let ends = BypassEnds::After { seconds: 5 * 60 };
     assert_eq!(table.agents.allowed(), [Bypass { id, covers: BypassCovers::All, ends }]);
-    let title = format!("{}5 minutes left: everything allowed on studio{}", TITLE.0, TITLE.1);
+    let title = titled("5 minutes left: everything allowed on studio");
     table.until(&title).await;
 
     table.wants(run(1));
@@ -563,16 +660,18 @@ async fn the_mode_lets_a_call_through_once_its_computer_shows_it_and_that_is_on_
     assert_eq!(agents.folder.rows(), ["began", "allowed 1", "ended stopped"]);
     let [(_, CheckBy::Finger, _)] = asked.check.asked()[..] else { panic!("one finger for all") };
     let shown = screen.shown();
-    let (_, last) = shown.rsplit_once(TITLE.0).unwrap();
-    assert!(last.starts_with(TITLE.1), "the old title is not back: {last:?}");
+    assert!(shown.rfind(&titled("")) > shown.rfind(&title), "the old title is not back: {shown:?}");
 }
 
 #[tokio::test(start_paused = true)]
 async fn the_mode_ends_with_its_time_although_nothing_else_happens() {
-    let mut table = Table::new(Vec::new());
+    let mut table = Table::in_a_window(Vec::new());
     table.agents.says(Shows::Yes);
     let before = Instant::now();
     table.allows_everything().await;
+    for left in ["4 minutes", "1 minute", "less than a minute"] {
+        table.until(&titled(&format!("{left} left: everything allowed on studio"))).await;
+    }
     table.until("no longer allowed on studio: the time is over.").await;
     let took = before.elapsed().checked_sub(Duration::from_mins(5)).unwrap();
     assert!(took < Duration::from_secs(10), "{took:?}");

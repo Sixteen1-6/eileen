@@ -7,7 +7,8 @@
 //! - **It lets nothing through that is not on record.** The row is on the disk before the yes goes
 //!   out. Where that fails, all of it is over.
 //! - **Off is off at once**, for all, before whatever else that line could mean and without a check.
-//!   What waits is judged again. What runs already goes on.
+//!   Calls go through one by one, and what is typed is heard in between, since each waits for the
+//!   disk and there can be hundreds of them. What waits is judged again. What runs already goes on.
 //! - **It is seen for as long as it is on**: in the window's title, in a line when it begins, every
 //!   five minutes and when it ends. Once nobody can read or type here it is over.
 //! - **A timer can ring late**, since none does while the computer sleeps. So the clock is looked at
@@ -26,7 +27,7 @@ use super::marks::{Cover, Mark, Marks, Showed};
 use super::record::{End, Row};
 use super::words::{LEAST_COLUMNS, Reply, came_to_nothing, time as in_words, unasked};
 use super::{Ask, Asks, Check, CheckOf, IS_OPEN, NEAR, Noes, Out, PATIENCE, READ, width};
-use crate::mesh::mode::{SAYS_AGAIN, is_off};
+use crate::mesh::mode::{On, SAYS_AGAIN};
 use crate::wiring::person::Unasked;
 
 /// How long the person is not asked again after a no.
@@ -38,7 +39,6 @@ pub(super) const ONLY_NO: &str = "Type `no` to leave everything as it is, or ans
 pub(super) const UNCHANGED: &str = "Nothing changed, so you are asked as before.";
 const NOTHING_CHANGED: &str = "So nothing changed.";
 pub(super) const TRY_AGAIN: &str = "Nothing changed. Type it again to be asked again.";
-pub(super) const IS_OFF: &str = "Nothing is allowed without you now.";
 pub(super) const ARE_GONE: &str = "Whoever that was for is not there any more, so nothing changed.";
 pub(super) const TOO_NARROW: &str = "This window is too narrow to show you what that allows. Make \
                                      it wider and type it again.";
@@ -59,6 +59,8 @@ pub(super) struct Mode {
     says: Duration,
     /// When the clock is looked at again.
     looks: Duration,
+    /// Whether a call went through since a typed line could be heard.
+    let_through: bool,
 }
 
 /// What everything is to be allowed for, if the person passes the system's check for it.
@@ -84,7 +86,19 @@ impl Mode {
     pub(super) fn due(&self, is_free: bool) -> Option<Duration> {
         let opens = self.asked.as_ref().and_then(|asked| asked.opens.as_ref());
         let opens = opens.filter(|_| is_free).map(|(opens, _)| *opens);
-        opens.into_iter().chain(self.is_on().then_some(self.looks)).min()
+        // Whatever waits for its turn goes through at once.
+        let looks = if self.let_through { Duration::ZERO } else { self.looks };
+        opens.into_iter().chain(self.is_on().then_some(looks)).min()
+    }
+
+    /// A typed line could be heard just now.
+    pub(super) const fn hears(&mut self) {
+        self.let_through = false;
+    }
+
+    /// Whether the next call has to wait until a typed line could be heard.
+    pub(super) const fn waits(&self) -> bool {
+        self.let_through
     }
 
     /// Nobody can answer its question any more.
@@ -99,23 +113,31 @@ impl Mode {
 }
 
 impl Asks {
-    /// Whether `line` ends all of it.
-    pub(super) fn is_off(&self, line: &str) -> bool {
-        let is_stopped = self.noes.values().any(Noes::stop);
-        // With nobody stopped it can only mean that the person wants to be asked about everything.
-        let asks_again = Reply::of(line) == Reply::AskAgain("") && self.mode.is_on() && !is_stopped;
-        is_off(line) || asks_again
+    /// What of it is on, for the window's title.
+    pub(super) fn on(&self, now: Duration) -> Vec<On> {
+        self.mode.marks.on(now)
     }
 
-    /// Ends all of it because the person says so, and leaves its question.
-    pub(super) fn turns_off(&mut self, now: Duration, out: &mut impl Out) {
+    /// Whether `line` is `ask again` and means [`Self::off`]: while it is on and no agent is stopped
+    /// the person can only mean everything.
+    pub(super) fn means_off(&self, line: &str) -> bool {
+        let is_stopped = self.noes.values().any(Noes::stop);
+        Reply::of(line) == Reply::AskAgain("") && self.mode.is_on() && !is_stopped
+    }
+
+    /// Ends all of it because the person says so, and its question too. Gives whether there was any
+    /// of that. The next look judges again what waits.
+    pub(super) fn off(&mut self, now: Duration, out: &mut impl Out) -> bool {
         self.mode.which = None;
         let unchanged = self.mode.is_asked().then(|| self.leaves_it(now, out));
         if self.mode.is_on() {
             self.ends_all(End::TurnedOff, now, out);
+        } else if let Some(unchanged) = unchanged {
+            self.say(&unchanged, out);
         } else {
-            self.say(&unchanged.unwrap_or_else(|| IS_OFF.to_owned()), out);
+            return false;
         }
+        true
     }
 
     /// Takes a line that is about the mode or answers its question, and says whether it was one.
@@ -339,7 +361,6 @@ impl Asks {
             self.say(&says, out);
         }
         self.mode.looks = now + LOOKS;
-        out.is_on(&self.mode.marks.on(now));
     }
 
     /// Says where it has not begun, since nobody who types here would know.
@@ -393,7 +414,6 @@ impl Asks {
             let says = no_longer(why, &these, &out.record_file());
             self.say(&says, out);
         }
-        out.is_on(&self.mode.marks.on(now));
     }
 
     /// Puts it on record that the request at this place goes through by the mark `id`. Where that
@@ -417,6 +437,7 @@ impl Asks {
         }
         ask.on_record = Some(id);
         self.mode.marks.counts(id);
+        self.mode.let_through = true;
         true
     }
 

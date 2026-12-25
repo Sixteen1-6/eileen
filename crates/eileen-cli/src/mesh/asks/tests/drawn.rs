@@ -81,7 +81,6 @@ struct World {
     ids: u128,
     known: Known,
     disk: Disk,
-    titled: usize,
     slept: bool,
 }
 
@@ -124,20 +123,22 @@ impl World {
         of.map(|request| request.agent)
     }
 
-    /// The times that everything is allowed for the agent of this number's request, of which its
-    /// computer says this.
-    fn covered(&self, number: u64, shows: Shows) -> impl Iterator<Item = BypassId> {
-        let request = &self.all[&number];
-        let covers = move |id: &BypassId| {
-            let one = &self.known.began[id];
-            let is_for = match one.covers {
-                BypassCovers::All => true,
-                BypassCovers::One { agent } => agent == request.agent,
-                BypassCovers::Other => false,
-            };
-            is_for && one.machine == request.machine && self.shown(&one.machine, *id) == shows
+    /// Whether this time that everything is allowed is for the agent of this number's request.
+    fn is_for(&self, number: u64, id: BypassId) -> bool {
+        let (request, one) = (&self.all[&number], &self.known.began[&id]);
+        let is_agent = match one.covers {
+            BypassCovers::All => true,
+            BypassCovers::One { agent } => agent == request.agent,
+            BypassCovers::Other => false,
         };
-        self.known.on.iter().copied().filter(covers)
+        is_agent && one.machine == request.machine
+    }
+
+    /// The times that are for it, of which its computer says this.
+    fn covered(&self, number: u64, shows: Shows) -> impl Iterator<Item = BypassId> {
+        let says = move |id: BypassId| self.shown(&self.all[&number].machine, id) == shows;
+        let on = self.known.on.iter().copied();
+        on.filter(move |id| self.is_for(number, *id) && says(*id))
     }
 
     fn is_covered(&self, number: u64) -> bool {
@@ -284,9 +285,12 @@ impl Out for World {
         let again = self.again.remove(&number);
         assert!(self.shown.insert(number) || again, "request {number} is shown twice");
         assert!(*self.noes_of(number) < MAX_NOES, "the agent of {number} was stopped");
-        let (is_covered, is_wipe) = (self.is_covered(number), self.needs(number, WantNeed::Finger));
-        assert!(!is_covered || is_wipe, "nobody has to be asked about {number}");
-        assert!(is_covered || !self.needs(number, WantNeed::Bypass), "no yes opens {number}");
+        let is_wipe = self.needs(number, WantNeed::Finger);
+        assert!(!self.is_covered(number) || is_wipe, "nobody has to be asked about {number}");
+        // That can have ended since, while the terminal stood still.
+        let shows = |id: &BypassId| self.known.began[id].shows == Shows::Yes;
+        let was_covered = self.known.on.iter().any(|id| self.is_for(number, *id) && shows(id));
+        assert!(was_covered || !self.needs(number, WantNeed::Bypass), "no yes opens {number}");
         assert!(!self.needs(number, WantNeed::Other), "nobody knows what {number} takes");
         self.read = Some((number, self.now));
         Some(self.now)
@@ -443,10 +447,6 @@ impl Out for World {
         let one = one.filter(|one| one.until.is_none_or(|until| self.now < until));
         one.map_or(Shows::No, |one| one.shows)
     }
-
-    fn is_on(&mut self, on: &[On]) {
-        self.titled = on.len();
-    }
 }
 
 struct Run {
@@ -526,9 +526,15 @@ impl Run {
         if (line.starts_with("no") || is_off(line)) && world.asked.take().is_some() {
             world.refused = Some(world.now);
         }
-        asks.typed(line, at, world.now, world);
-        world.typed = None;
-        assert!(!is_off(line) || world.known.on.is_empty(), "it goes on after `off`");
+        if is_off(line) || asks.means_off(line) {
+            asks.off(world.now, world);
+            assert!(world.known.on.is_empty(), "it goes on after `off`");
+            self.is_due();
+            self.looks();
+        } else {
+            asks.typed(line, at, world.now, world);
+        }
+        self.world.typed = None;
     }
 
     /// The system's window has gone with this answer.
@@ -628,8 +634,8 @@ impl Run {
             let number = window.of.map(|(number, _)| number);
             assert_eq!(standing, number, "a check is open for what stands");
         }
-        assert_eq!(asks.mode.is_on(), !world.known.on.is_empty(), "the computers know what is on");
-        assert_eq!(world.titled > 0, asks.mode.is_on(), "the title says so");
+        let is_on = !asks.on(world.now).is_empty();
+        assert_eq!(is_on, !world.known.on.is_empty(), "the title says what the computers know");
         // Nothing waits for its turn but behind another one of the person's, whose answer went only
         // just now if it was given, or for a wider window.
         let waits = asks.open.iter().any(|ask| ask.stage == Stage::Waits);
@@ -639,17 +645,19 @@ impl Run {
         });
         let is_held = standing.is_some() || world.asked.is_some() || just_sent || asks.narrow;
         assert!(!waits || is_held, "nobody is asked");
-        // One that the person need not be asked about waits for its computer alone.
+        // One that the person need not be asked about waits for its computer alone, or for its turn,
+        // which comes at once.
+        let is_next = asks.due().is_some_and(|due| due <= world.now);
         for ask in asks.open.iter().filter(|ask| ask.stage == Stage::New) {
             let number = ask.key.number;
             let is_late = |id: &BypassId| world.known.began[id].shows == Shows::NotYet;
             let waits = world.known.news || world.known.on.iter().any(is_late);
-            assert!(waits, "{number} waits for nothing");
+            assert!(waits || is_next, "{number} waits for nothing");
         }
         let rests = asks.open.iter().any(|ask| !matches!(ask.stage, Stage::Sent(_, None)));
         // The question waits for the end of its check, or of the one before.
         let opens = world.asked.is_some() && window.is_none();
-        let is_due = rests || opens || asks.mode.is_on();
+        let is_due = rests || opens || is_on;
         assert_eq!(asks.due().is_some(), is_due, "whatever waits has an end");
     }
 

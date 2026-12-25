@@ -16,7 +16,7 @@ use eileen_platform::PlatformError;
 
 use super::noes::{MAX_COUNTED, MAX_NOES};
 use super::*;
-use crate::mesh::mode::title;
+use crate::mesh::mode::{is_off, title};
 
 const SECOND: Duration = Duration::from_secs(1);
 const MINUTE: Duration = Duration::from_mins(1);
@@ -100,8 +100,6 @@ struct Did {
     told: BTreeMap<MachineId, Vec<BypassId>>,
     /// What it says of each. Without a word here it shows it at once.
     shows: BTreeMap<u128, Shows>,
-    /// What the title of the window says.
-    title: Option<String>,
 }
 
 /// The number of an id that [`Did`] drew.
@@ -211,10 +209,6 @@ impl Out for Did {
         }
         self.shows.get(&number_of(id)).copied().unwrap_or(Shows::Yes)
     }
-
-    fn is_on(&mut self, on: &[On]) {
-        self.title = title(on);
-    }
 }
 
 impl Home {
@@ -246,8 +240,20 @@ impl Home {
     }
 
     fn types_at_once(&mut self, line: &str) -> Vec<String> {
+        if is_off(line) || self.asks.means_off(line) {
+            self.asks.off(self.did.now, &mut self.did);
+            // As the terminal does.
+            let mut did = self.later(Duration::ZERO);
+            did.extend(self.look());
+            return did;
+        }
         self.asks.typed(line, self.did.now, self.did.now, &mut self.did);
         self.did()
+    }
+
+    /// What the title of the window says.
+    fn title(&self) -> Option<String> {
+        title(&self.asks.on(self.did.now))
     }
 
     fn checked(&mut self, ended: Result<CheckAnswer, Unasked>) -> Vec<String> {

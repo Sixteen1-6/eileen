@@ -6,7 +6,7 @@ use eileen_mesh::serve::Started;
 
 use super::super::allow::Computer;
 use super::super::bypass::{
-    ARE_GONE, IS_OFF, LOOKS, ONLY_NO, RESTS, TOO_MANY, TOO_NARROW, TRY_AGAIN, UNCHANGED,
+    ARE_GONE, LOOKS, ONLY_NO, RESTS, TOO_MANY, TOO_NARROW, TRY_AGAIN, UNCHANGED,
 };
 use super::*;
 
@@ -78,14 +78,14 @@ fn only_the_finger_for_the_question_that_was_read_allows_everything() {
         assert_eq!(home.types(line), all([IS_OPEN]), "{line}");
     }
     assert_eq!(home.types("hm"), all([ONLY_NO]));
-    assert_eq!(home.did.title, None);
+    assert_eq!(home.title(), None);
     let begins = ["record: 1 began for studio, Some(3600)", "studio hears: 1 for 3600", BEGINS];
     assert_eq!(home.checked(Ok(CheckAnswer::Allowed)), all(begins));
-    assert_eq!(home.did.title.as_deref(), Some("1 hour left: everything allowed on studio"));
+    assert_eq!(home.title().as_deref(), Some("1 hour left: everything allowed on studio"));
     // Nobody is asked, so nothing rings.
     assert_eq!(home.wants(run(5)), all(["record: 5 by 1", "5 runs by 1"]));
     assert_eq!(home.went(5, Ok(())), all([]));
-    assert_eq!(home.types("yes"), all(["Nothing waits for your answer."]));
+    assert_eq!(home.types("yes"), all([NOTHING_WAITS]));
 }
 
 #[test]
@@ -106,7 +106,7 @@ fn whatever_else_comes_of_the_question_changes_nothing() {
             assert_eq!(home.checked(ended.clone()), all([&says]));
         }
         assert_eq!(home.wants(run(1)), all(["rings", "asks 1"]));
-        assert_eq!(home.did.title, None);
+        assert_eq!(home.title(), None);
     }
 }
 
@@ -229,10 +229,10 @@ fn an_agent_that_was_stopped_works_on_under_it_and_is_stopped_again_after_it() {
     // Its three noes are what the person means then.
     let again = home.types("ask again");
     assert_eq!(again, all([&format!("You are asked again about {WHO}.")]));
-    assert!(home.did.title.is_some());
+    assert!(home.title().is_some());
     // With nobody stopped the same words are about everything.
     assert_eq!(home.types("ask again").first().unwrap(), "studio hears:");
-    assert_eq!(home.did.title, None);
+    assert_eq!(home.title(), None);
 }
 
 #[test]
@@ -242,7 +242,7 @@ fn nothing_goes_through_before_its_computer_shows_it() {
     home.wants(run(1));
     allows(&mut home, "allow everything on studio");
     // It is not asked for any more, and not let through yet.
-    assert_eq!(home.types("yes"), all(["Nothing waits for your answer."]));
+    assert_eq!(home.types("yes"), all([NOTHING_WAITS]));
     assert_eq!(home.wants(run(2)), all([]));
     // The mode changes nothing about a wipe.
     assert_eq!(home.wants(needs(run(3), [WantNeed::Finger])), all(["rings", "asks 3"]));
@@ -251,13 +251,35 @@ fn nothing_goes_through_before_its_computer_shows_it() {
     assert_eq!(home.later(PATIENCE), all([late]), "whoever waits for it hears that");
     assert_eq!(home.later(MINUTE), all([]), "once");
     home.did.shows.insert(1, Shows::Yes);
-    let runs = ["record: 1 by 1", "1 runs by 1", "record: 2 by 1", "2 runs by 1"];
-    assert_eq!(home.look(), all(runs));
+    assert_eq!(home.look(), all(["record: 1 by 1", "1 runs by 1"]));
+    assert_eq!(home.later(Duration::ZERO), all(["record: 2 by 1", "2 runs by 1"]));
     // Where a connection comes back quickly nobody has to know.
     let mut home = on();
     home.later(SECOND);
     home.did.shows.insert(1, Shows::NotYet);
     assert_eq!(home.later(MINUTE), all([]));
+}
+
+#[test]
+fn off_is_heard_between_the_calls_that_go_through() {
+    let waiting = || {
+        let mut home = on();
+        home.did.shows.insert(1, Shows::NotYet);
+        for number in 1..=3 {
+            home.wants(run(number));
+        }
+        home.did.shows.insert(1, Shows::Yes);
+        // Each row waits for the disk, and there can be hundreds of them.
+        assert_eq!(home.look(), all(["record: 1 by 1", "1 runs by 1"]));
+        home
+    };
+    let mut home = waiting();
+    let says = is_over(". What runs already goes on", "It let 1 call through, as “record” says");
+    let ends = ["studio hears:", "record: 1 ended, TurnedOff, 1", &says, "rings", "asks 2"];
+    assert_eq!(home.types_at_once("off"), all(ends));
+    // Without it they follow at once.
+    let runs = ["record: 2 by 1", "2 runs by 1", "record: 3 by 1", "3 runs by 1"];
+    assert_eq!(waiting().later(Duration::ZERO), all(runs));
 }
 
 #[test]
@@ -293,7 +315,7 @@ fn a_computer_that_shows_it_no_more_ends_it_there_and_says_why() {
         let ends = format!("record: 1 ended, {why:?}, 0");
         let hears = if is_paired { "studio hears:" } else { "nobody hears:" };
         assert_eq!(home.later(LOOKS), all([hears, &ends, &says]));
-        assert_eq!(home.did.title, None);
+        assert_eq!(home.title(), None);
         assert_eq!(home.wants(run(1)), all(["rings", "asks 1"]));
     }
     // An agent takes its own along.
@@ -321,12 +343,12 @@ fn each_computer_ends_by_itself_and_those_that_go_on_are_named() {
         ])
     );
     let title = "2 hours left: everything allowed on laptop and studio";
-    assert_eq!(home.did.title.as_deref(), Some(title));
+    assert_eq!(home.title().as_deref(), Some(title));
     home.did.shows.insert(1, Shows::No);
     let did = home.later(LOOKS);
     assert_eq!(did[..2], all(["studio hears:", "record: 1 ended, There, 0"]));
     let title = "2 hours left: everything allowed on laptop";
-    assert_eq!(home.did.title.as_deref(), Some(title));
+    assert_eq!(home.title().as_deref(), Some(title));
     assert_eq!(home.wants(on_laptop(run_of(3, 1))), all(["record: 1 by 2", "1 runs by 2"]));
     assert_eq!(home.wants(run(2)), all(["rings", "asks 2"]));
 }
@@ -351,8 +373,9 @@ fn off_ends_all_of_it_at_once_and_what_waits_is_judged_again() {
         let ends = "record: 1 ended, TurnedOff, 0";
         let expected = ["studio hears:", ends, &says, &told, &blocked, "rings", &behind];
         assert_eq!(did, all(expected), "{line}");
-        assert_eq!(home.did.title, None);
-        assert_eq!(home.types_at_once("off"), all([IS_OFF]));
+        assert_eq!(home.title(), None);
+        assert!(!home.asks.off(home.did.now, &mut home.did), "nothing is on any more");
+        assert_eq!(home.did(), all([]));
         assert_eq!(home.asks.due(), Some(home.did.now + 30 * MINUTE), "nothing is looked at");
     }
     // What ran is counted, and the file that has it is named.
@@ -424,7 +447,7 @@ fn its_time_is_counted_here_also_when_the_other_computer_still_shows_it() {
     home.later(49 * HOUR);
     assert_eq!(home.wants(run(1)).last().unwrap(), "1 runs by 1");
     let title = "until you turn it off: everything allowed on studio";
-    assert_eq!(home.did.title.as_deref(), Some(title));
+    assert_eq!(home.title().as_deref(), Some(title));
 }
 
 fn home_until_off() -> Home {
@@ -450,7 +473,7 @@ fn a_line_every_five_minutes_and_the_title_say_that_it_is_on() {
     assert_eq!(lines[0], still("55 minutes", "1 call"));
     assert_eq!(lines[10], still("5 minutes", "1 call"));
     assert_eq!(
-        home.did.title.as_deref(),
+        home.title().as_deref(),
         Some("less than a minute left: everything allowed on studio")
     );
     lines = home.later(MOMENT);
@@ -471,7 +494,7 @@ fn what_cannot_be_put_on_record_is_not_let_through() {
     home.later(READ);
     home.did.full = true;
     assert_eq!(home.checked(Ok(CheckAnswer::Allowed)), all([&says]));
-    assert_eq!(home.did.title, None);
+    assert_eq!(home.title(), None);
     // It fails at a call. The ones before it are asked for as well.
     let ended = is_over(", since nobody could read later what ran", "It let nothing through");
     let mut home = on();
@@ -583,9 +606,11 @@ fn a_number_picks_one_of_the_agents_that_share_a_name() {
         home.types("off");
     }
     // Whatever else is typed is no answer to that list, and then a number is none either.
-    home.types("allow everything for agent-2");
-    home.types("hm");
-    assert_eq!(home.types("1"), all(["Nothing waits for your answer."]));
+    for line in ["hm", "off"] {
+        home.types("allow everything for agent-2");
+        home.types(line);
+        assert_eq!(home.types("1"), all([NOTHING_WAITS]), "{line}");
+    }
     // Nor is a number alone to anything else.
     home.wants(run(1));
     assert_eq!(home.types("1"), all([answers(Yes::Once)]));
@@ -598,7 +623,7 @@ fn whoever_is_gone_by_then_is_not_allowed_anything() {
     home.later(READ);
     home.did.there.computers.remove(0);
     assert_eq!(home.checked(Ok(CheckAnswer::Allowed)), all([ARE_GONE]));
-    assert_eq!(home.did.title, None);
+    assert_eq!(home.title(), None);
 }
 
 #[test]
@@ -618,7 +643,7 @@ fn the_same_again_is_not_asked_for_and_more_of_it_takes_the_place_of_less() {
     let begins = ["record: 2 began for laptop, Some(1800)", "laptop hears: 2 for 1800"];
     assert_eq!(did[..2], all(begins));
     let title = "1 hour left: everything allowed on studio and 1 more";
-    assert_eq!(home.did.title.as_deref(), Some(title));
+    assert_eq!(home.title().as_deref(), Some(title));
     let both = "Everything is still allowed on studio, for 55 minutes more, and on laptop, for 25 \
                 minutes more. It let nothing through so far. Type `off` to end it.";
     assert_eq!(home.later(5 * MINUTE), all([both]));
@@ -688,7 +713,7 @@ fn once_nobody_can_type_or_read_or_it_ends_it_is_over() {
     let mut home = on();
     home.did.torn = true;
     home.later(5 * MINUTE);
-    assert_eq!(home.did.title, None, "nobody reads the line that says so");
+    assert_eq!(home.title(), None, "nobody reads the line that says so");
 
     // The question goes with whoever could answer it.
     let mut home = paired();
@@ -705,5 +730,5 @@ fn once_nobody_can_type_or_read_or_it_ends_it_is_over() {
     let says = is_over(", since `eileen mesh serve` ends here", "It let nothing through");
     let ends = "record: 1 ended, Stopped, 0";
     assert_eq!(home.did(), all(["takes back", "studio hears:", ends, &says]));
-    assert_eq!(home.did.title, None);
+    assert_eq!(home.title(), None);
 }

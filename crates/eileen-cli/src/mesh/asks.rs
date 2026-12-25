@@ -86,7 +86,6 @@ use self::words::{
     LEAST_COLUMNS, MOST_COLUMNS, Reply, answers, behind, came_to_nothing, own, request, sentence,
     unasked, who, why,
 };
-use super::mode::On;
 use crate::wiring::person::Unasked;
 
 /// How long a request has to be there before a typed line is an answer to it.
@@ -151,15 +150,13 @@ trait Out {
     fn allows(&mut self, machine: &MachineId, all: Vec<Bypass>);
     /// Whether that computer shows it to whoever sits there.
     fn shown(&self, machine: &MachineId, id: BypassId) -> Shows;
-    /// Has the window's title say that this is on, or what it said before if nothing is.
-    fn is_on(&mut self, on: &[On]);
 }
 
 /// How far a request is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Stage {
-    /// Nobody is asked, since it just came or the bypass mode covers it once its computer shows
-    /// that.
+    /// Nobody is asked, since it just came or the bypass mode covers it. Then it waits until its
+    /// computer shows that, or for its turn to go through.
     New,
     /// The person is to be asked, and its turn has not come.
     Waits,
@@ -271,14 +268,9 @@ impl Asks {
         self.goes_on(now, out);
     }
 
-    /// The person typed `line`, which they had done `at` that time.
+    /// The person typed `line`, which they had done `at` that time. One that ends the bypass mode
+    /// goes to [`Self::off`].
     fn typed(&mut self, line: &str, at: Duration, now: Duration, out: &mut impl Out) {
-        if self.is_off(line) {
-            // Before anything more goes through, also what was due by now.
-            self.turns_off(now, out);
-            self.tick(now, out);
-            return;
-        }
         self.minds(now, out);
         if self.is_of_mode(line, now, out) {
             self.goes_on(now, out);
@@ -337,7 +329,7 @@ impl Asks {
         // One that waits for a wider window is shown now, or they are told of that window again.
         let waits = self.open.iter().any(|ask| ask.stage == Stage::Waits);
         let is_narrow = mem::take(&mut self.narrow) && waits;
-        (!is_narrow).then(|| "Nothing waits for your answer.".to_owned())
+        (!is_narrow).then(|| NOTHING_WAITS.to_owned())
     }
 
     /// The system's check has `ended`, and its window has gone.
@@ -533,6 +525,7 @@ impl Asks {
 
     /// Shows the next request once none stands, and says how many wait behind one that does.
     fn goes_on(&mut self, now: Duration, out: &mut impl Out) {
+        self.mode.hears();
         self.minds(now, out);
         let waiting = self.open.iter().filter(|ask| ask.stage == Stage::Waits).count();
         let stands = self.open.iter_mut().find_map(|ask| match &mut ask.stage {
@@ -617,6 +610,7 @@ impl Asks {
         let Some(takes) = ask.takes else { return Verdict::No(Rule::Unknown) };
         let (without, with) = (decide(takes, false), decide(takes, true));
         let decided = match self.mode.covers(ask, now, out) {
+            Cover::Yes(_) if with == Decision::Run && self.mode.waits() => return Verdict::Later,
             Cover::Yes(id) if with == Decision::Run => return Verdict::Run(id),
             Cover::Yes(_) => with,
             Cover::NotYet if with != without => return Verdict::Later,
@@ -762,6 +756,7 @@ const OPENS: &str = "This computer now asks whether it is you. Until you answer 
                      type `no` here.";
 const IS_OPEN: &str = "This computer asks you already. Answer it, or type `no` here.";
 const NO_MORE: &str = "Your yes does not count, since not everything is allowed there any more.";
+const NOTHING_WAITS: &str = "Nothing waits for your answer.";
 const LEFT: &str = "Nobody can type here any more, so each agent that needs your yes is told no. \
                     Start `eileen mesh serve` again to be asked.";
 const TOO_NARROW: &str = "An agent needs your yes, and this window is too narrow to show you what \

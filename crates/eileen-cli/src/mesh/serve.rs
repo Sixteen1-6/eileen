@@ -49,7 +49,7 @@ use tokio::sync::oneshot;
 use tokio::time::{sleep, timeout};
 
 use super::asks::name;
-use super::asks::terminal::{self, Asker, Keeps, Record};
+use super::asks::terminal::{self, Keeps, Record};
 use super::door::{self, MAX_WAITING};
 use super::folder::{Folder, Held, draw};
 use super::hub::{Hub, HubError, OwnersCall};
@@ -177,14 +177,14 @@ impl Served {
         let (lines, opens) = (hub.lines(), door.is_some());
         // Before the service runs, which tells the other computers whether anybody is asked here.
         let gives_orders = listener.is_some();
-        let (ways, asks) = asker(&node, gives_orders && talk.hears(), person).await;
-        let asker = ways.map(|(permits, person)| {
+        let (ways, told) = asker(&node, gives_orders && talk.hears(), person).await;
+        let asks = ways.map(|(permits, person)| {
             let (record, clock) = (Record::new(&folder), Arc::clone(&clock));
             let keeps = Keeps { record, clock, ids: Arc::new(OsIds) };
-            Asker { node: node.clone(), permits, person, keeps }
+            terminal::asks(node.clone(), permits, person, keeps)
         });
         // Nobody can read it when it cannot be written.
-        drop(talk.say(&greeting(&paired(&node), &reached_at(at), opens, &asks)));
+        drop(talk.say(&greeting(&paired(&node), &reached_at(at), opens, &told)));
         let (goes_on, ended) = oneshot::channel::<()>();
         let over = {
             let shutdown = shutdown.clone();
@@ -199,7 +199,7 @@ impl Served {
         // From here on, so that whoever comes first is told too.
         let (events, comes) = (node.events(), node.clone());
         let says = move |event: &MeshEvent| who_comes(&comes, event);
-        let terminal = terminal::starts(talk, asker, events, says, over);
+        let terminal = terminal::starts(talk, asks.into_iter().collect(), events, says, over);
 
         let (failed, parts) = (Shutdown::new(), Shutdown::new());
         let stop = async {

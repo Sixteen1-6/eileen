@@ -88,7 +88,8 @@ pub(super) enum Verdict {
     Ask,
     /// The bypass mode lets it through.
     Run(BypassId),
-    /// The bypass mode changes what becomes of it, once its computer shows that.
+    /// The bypass mode changes what becomes of it, once its computer shows that. Or it goes through
+    /// by it once a typed line could be heard.
     Later,
     /// Nobody is asked, and it is told no.
     No(Rule),
