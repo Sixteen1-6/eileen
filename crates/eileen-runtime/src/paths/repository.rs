@@ -13,8 +13,10 @@
 //!
 //! **Whose it is.** The job's own, when the final paths of its git directory and of the common one
 //! are those that the job started with (`PathScope::git_dirs`) or lie below one of them. Below, in
-//! `modules`, git keeps the repositories of the submodules. A worker writes nothing there without a
-//! yes by hand, so what they start is as much the user's as what the job's repository starts.
+//! `modules`, git keeps the repositories of the submodules. A worker changes no setting and no hook
+//! there without a yes by hand, so what they start is as much the user's as what the job's
+//! repository starts. What git itself writes there for a worker, a branch `x/HEAD` say, holds
+//! nothing but hashes.
 //!
 //! **No guess.** The user is asked about a git command that has no fact, so whatever could make git
 //! use another repository than the one found here gives none: a file that cannot be read, is too
@@ -54,7 +56,7 @@ use eileen_supervisor::ipc::{NotRead, read_at_most};
 use super::place::{Ask, MAX_DEPTH, Unclear, joined};
 use super::trail::{Trail, above, drive};
 use super::{Match, Parsed, PathForm, separator};
-use settings::holds_only;
+use settings::{holds_only, is_as_written};
 
 mod settings;
 mod starts;
@@ -244,9 +246,9 @@ impl Look<'_> {
         let own = self.settings(&found.git_dir, "config.worktree")?;
         // Those of a submodule name the folder that its `.git` file is in.
         let is_here = |path: &[u8]| {
-            let path = str::from_utf8(path).map_err(|_| Unclear);
-            let root = path.and_then(|path| self.named(path, &found.git_dir));
-            root.is_ok_and(|root| found.work_tree.as_ref() == Some(&root))
+            let path = str::from_utf8(path).ok().filter(|path| is_as_written(path));
+            let root = path.and_then(|path| self.named(path, &found.git_dir).ok());
+            root.is_some() && root == found.work_tree
         };
         let mut work_trees = shared.named(&["worktree"]).chain(own.named(&["worktree"]));
         Ok(!found.linked

@@ -5,7 +5,7 @@
 //! `config.c`, git/git at dec13ab65fd1). So every such place is looked at, whatever stands around
 //! it: a comment after a `]`, or a line on which a long value goes on, can be taken for a setting,
 //! and no setting is missed. The section that a setting stands in is not known either, only its own
-//! name, and its value only as far as the line goes.
+//! name, and its value only as it is written and as far as the line goes ([`is_as_written`]).
 
 use std::iter;
 
@@ -67,6 +67,13 @@ fn trimmed(value: &[u8]) -> &[u8] {
     let first = value.iter().position(is_kept);
     let last = value.iter().rposition(is_kept);
     first.zip(last).and_then(|(first, last)| value.get(first..=last)).unwrap_or_default()
+}
+
+/// Whether git takes `value` as it is written (`parse_value` in its `config.c`). It joins a line that
+/// ends in a `\` with the next one, leaves out quotes and what follows a `#` or a `;`, and older ones
+/// make a blank of a tab.
+pub(super) fn is_as_written(value: &str) -> bool {
+    !value.contains(|c: char| c.is_ascii_control() || "\\\"#;".contains(c))
 }
 
 /// Whether `text` is made of nothing but letters, digits and the characters of `others`.

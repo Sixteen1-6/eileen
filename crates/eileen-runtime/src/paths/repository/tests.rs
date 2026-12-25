@@ -343,6 +343,22 @@ fn a_repository_of_the_job_s_folders_that_reads_other_folders_gives_no_fact() {
         for folder in ["~/job/other", git_dir] {
             assert_eq!(computer.found(folder), NONE, "{folder} in {form:?}");
         }
+        // Git reads none of these as it is written: `../../../..#/../sub` is the folder above the
+        // job's to it.
+        for (value, folder) in [
+            ("../../../..#/../sub", "..#"),
+            ("../../../..;/../sub", "..;"),
+            ("../../../\"a\"/../sub", "\"a\""),
+            ("../../../a\tb/../sub", "a\tb"),
+            (r"../../../sub/\", "sub"),
+        ] {
+            let mut computer = Computer::new(form);
+            computer.repository(git_dir).add(&format!("~/job/{folder}"));
+            computer.write("~/job/sub/.git", "gitdir: ../.git/modules/sub");
+            let value = format!("[core]\n\tworktree = {value}\n/../..\n");
+            computer.write(&format!("{git_dir}/config"), value);
+            assert_eq!(computer.found("~/job/sub"), NONE, "{folder} in {form:?}");
+        }
         // The user's own repository may borrow objects.
         let mut computer = Computer::new(form);
         change(&mut computer, "~/job/.git", "alternates");

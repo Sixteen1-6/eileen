@@ -23,10 +23,10 @@
 //!   program of Windows', but leaves alone a word with a bracket, a quote or `@@` in it and a few
 //!   more (`from_git_bash`), and every word where the environment says so. A `:` that is no
 //!   drive's, as in `HEAD:src/a`, is read two ways, and both have a fact (`around_a_colon`). A name
-//!   that nothing has may stand for the one with `.exe` after it (`in_its_place`). A word with a
-//!   character outside ASCII is `Unknown`: a program that takes its words in the computer's code
-//!   page may get another character for it, a dot for U+FF0E. `~` is what Git Bash takes for the
-//!   home.
+//!   that nothing has may stand for the one with `.exe` or `.lnk` after it, and at a link that is
+//!   found so this begins again (`all_places`). A word with a character outside ASCII is `Unknown`:
+//!   a program that takes its words in the computer's code page may get another character for it, a
+//!   dot for U+FF0E. `~` is what Git Bash takes for the home.
 //!
 //! **Bounds.** A line has at most `eileen_core::shell::MAX_MARKS` paths, and looking all of them up
 //! takes at most [`MAX_CALLS`] probe calls; what is left over then is `Unknown`. A path that
@@ -49,7 +49,6 @@
 //! `strfuncs.cc`, `uinfo.cc` and `msys2_path_conv.cc`).
 
 use std::collections::BTreeMap;
-use std::iter;
 
 use eileen_contracts::core_io::{GitFact, PathAccess, PathFact};
 use eileen_core::shell::{self, Access, Word};
@@ -62,6 +61,10 @@ use super::trail::{Trail, drive};
 
 /// The most probe calls that one line makes.
 const MAX_CALLS: usize = 4096;
+
+/// The most paths that one word is looked up as. Git Bash goes through ten links at most, one after
+/// the other.
+const MAX_PLACES: usize = 16;
 
 /// What is known of a line's paths and repositories.
 #[derive(Debug, Default)]
@@ -97,9 +100,7 @@ pub(crate) fn line_facts(
         let there = follow(&start, &mark.folder, ask);
         if let Ok(paths) = there.and_then(|there| all_of(&there, &mark.path, ask)) {
             for path in paths {
-                for path in iter::once(path.path(at.form)).chain(in_its_place(&path, ask)) {
-                    place_one(&path, "", ask, true, &mut names);
-                }
+                place_one(&path, "", ask, true, &mut names);
             }
         } else {
             let home = if mark.path.home { "~" } else { "" };
@@ -179,16 +180,34 @@ fn in_its_place(path: &Trail, ask: Ask<'_>) -> Vec<String> {
     [".exe", ".lnk"].into_iter().filter_map(with).collect()
 }
 
+/// `path` and every other one that the programs of Git Bash may open for it. Where a link leads
+/// they begin again, so each path that is found is looked up like the first.
+fn all_places(path: &Trail, ask: Ask<'_>) -> Result<Vec<String>, Unclear> {
+    let mut all = vec![path.path(ask.at.form)];
+    let mut found = in_its_place(path, ask);
+    while let Some(next) = found.pop() {
+        if all.contains(&next) {
+            continue;
+        }
+        if all.len() == MAX_PLACES {
+            return Err(Unclear);
+        }
+        found.extend(in_its_place(&Trail::of(&next, ask)?, ask));
+        all.push(next);
+    }
+    Ok(all)
+}
+
 /// Every path that `word`, one of a program's, may name in the folder `from`.
-fn all_of(from: &Trail, word: &Word, ask: Ask<'_>) -> Result<Vec<Trail>, Unclear> {
+fn all_of(from: &Trail, word: &Word, ask: Ask<'_>) -> Result<Vec<String>, Unclear> {
     let Some(readings) = around_a_colon(&word.text, ask.at.form) else {
-        return Ok(vec![step(from, word, ask)?]);
+        return all_places(&step(from, word, ask)?, ask);
     };
     let there = |rest: String| {
         let mut path = from.clone();
-        path.follow(&rest, ask).map(|()| path)
+        path.follow(&rest, ask).and_then(|()| all_places(&path, ask))
     };
-    readings.into_iter().map(there).collect()
+    readings.into_iter().map(there).collect::<Result<Vec<_>, _>>().map(|all| all.concat())
 }
 
 /// The two paths that a `:` leaves open in Windows' form, when it is no drive's. For a program of
