@@ -85,9 +85,15 @@ pub const MAX_UNSENT: usize = 1024 * 1024;
 const SPARE: usize = MAX_OPEN * 1024;
 /// The most bytes that wait to be sent when a computer says one more thing by itself: an agent's
 /// entry, or an order. An order has [`crate::node::ASK_DEADLINE`] to get its answer, and both go out
-/// behind all that waits. Tried down to 20 KiB a second, with entries and pages of them that keep
-/// the connection busy: orders got their answers within 15 s, and within 8 s at 40 KiB.
-const QUICK: usize = 64 * 1024;
+/// behind all that waits.
+///
+/// Answers are left out: some always wait while the other computer reads what it missed, and what
+/// happens now would be told only once it has read it all. How many it asks for at once is up to it.
+///
+/// Tried at 20 KiB a second, with entries and pages of them that keep the connection busy. Orders
+/// got their answers within 13 s, and within 15 s with 64 KiB here. An agent's question was heard
+/// within 12 s. Less than this gains nothing, since one long text is as much.
+const QUICK: u64 = 16 * 1024;
 
 /// Why a connection ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
@@ -444,8 +450,7 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
                     // One that has said goodbye reads no more, and what it said first still counts.
                     let out = if self.line.ended() { Vec::new() } else { out };
                     for refusal in out {
-                        self.send(&refusal)?;
-                        self.pipe.answers();
+                        self.reply(&refusal)?;
                     }
                 }
                 Event::Closed if self.heard.is_empty() => return Err(End::Closed),
@@ -488,6 +493,14 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
         self.line.send(message, self.pipe.out()).map_err(ended)
     }
 
+    /// Sends what settles a request of the other node's.
+    fn reply(&mut self, message: &[u8]) -> Result<(), End> {
+        let from = self.pipe.end();
+        self.send(message)?;
+        self.pipe.answers(from);
+        Ok(())
+    }
+
     /// Whether a request or an event is taken, now and after a wait in [`Conn::next`]. When it is
     /// not, wait for [`Conn::next_or_room`].
     #[must_use]
@@ -496,9 +509,9 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
     }
 
     /// Whether an entry or an order may be said now, and what is said after it still arrives soon
-    /// over a slow network. When it may not, wait for [`Conn::next_or_quick`].
-    pub(crate) const fn is_quick(&self) -> bool {
-        self.room().is_ok() && self.pipe.unsent() < QUICK
+    /// over a slow network ([`QUICK`]). When it may not, wait for [`Conn::next_or_quick`].
+    pub(crate) fn is_quick(&self) -> bool {
+        self.room().is_ok() && self.pipe.unasked() < QUICK
     }
 
     /// Whether there is room for one more message.
@@ -529,8 +542,7 @@ impl<S: AsyncRead + AsyncWrite> Conn<S> {
     /// read its answers is cut off once more than [`MAX_OPEN`] wait.
     pub fn answer(&mut self, id: u64, answer: Result<Body, Refusal>) -> Result<(), ConnError> {
         if let Some(message) = self.talk.answer(id, answer) {
-            self.send(&message).map_err(|_| ConnError::Ended)?;
-            self.pipe.answers();
+            self.reply(&message).map_err(|_| ConnError::Ended)?;
         }
         Ok(())
     }

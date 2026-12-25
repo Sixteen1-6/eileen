@@ -190,7 +190,7 @@ async fn busy(rate: u32, behind: u128, now: u128) -> Duration {
 #[tokio::test(start_paused = true)]
 async fn a_slow_connection_brings_everything_and_answers_each_order_in_time() {
     // None is made twice: that happens after `ASK_DEADLINE`.
-    for (rate, within) in [(20, 15), (40, 8)] {
+    for (rate, within) in [(20, 14), (40, 7)] {
         for (behind, now) in [(3, 0), (0, 3), (2, 2)] {
             let slowest = busy(rate * 1024, behind, now).await;
             assert!(
@@ -199,6 +199,61 @@ async fn a_slow_connection_brings_everything_and_answers_each_order_in_time() {
             );
         }
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_question_is_heard_in_time_while_the_home_reads_what_it_missed() {
+    let (events, mut told) = broadcast::channel(1024);
+    let (remote, host) = (Remote::new(MachineId::from_random([2; 16]), events), host());
+    during(linked(1 << 16).await, (&remote, &host), settle()).await;
+    for number in 1..=3 {
+        host.ask(name::START, start(number, "two megabytes")).unwrap();
+    }
+    settle().await;
+    let questions = async {
+        for number in 4..=16 {
+            sleep(20 * SECOND).await;
+            let asked = Instant::now();
+            host.ask(name::START, start(number, "wonder")).unwrap();
+            while !matches!(
+                told.recv().await.unwrap().what,
+                Happened::News(AgentNews { agent, entry })
+                    if agent == id(number) && matches!(entry.event, AgentEvent::Asked { .. })
+            ) {}
+            assert!(asked.elapsed() < 13 * SECOND, "agent {number}: {:?}", asked.elapsed());
+        }
+    };
+    during(linked_over(slow(20 * 1024)).await, (&remote, &host), questions).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_computer_that_is_being_read_gives_its_own_orders_in_time() {
+    // Each is the other's home. One wrote eight megabytes while the other was away.
+    let (events, mut told) = broadcast::channel(1024);
+    let (us, them) = (Remote::new(MachineId::from_random([1; 16]), events), remote());
+    let (ours, theirs) = (host(), host());
+    during(linked(1 << 16).await, (&us, &ours), settle()).await;
+    for number in 1..=4 {
+        ours.ask(name::START, start(number, "two megabytes")).unwrap();
+    }
+    settle().await;
+    let orders = async {
+        for number in 1..=8 {
+            let asked = Instant::now();
+            them.carry(name::START, start(number, "work")).await.unwrap();
+            assert!(asked.elapsed() < 13 * SECOND, "order {number}: {:?}", asked.elapsed());
+            sleep(10 * SECOND).await;
+        }
+    };
+    let (mut far, mut near) = linked_over(slow(20 * 1024)).await;
+    tokio::select! {
+        end = talk(&mut near, Some(&ours), Some(&them)) => panic!("{end}"),
+        end = talk(&mut far, Some(&theirs), Some(&us)) => panic!("{end}"),
+        () = orders => {}
+    }
+    let read = std::iter::from_fn(|| told.try_recv().ok());
+    let read = read.filter(|event| matches!(event.what, Happened::News(_))).count();
+    assert!((100..4 * 130).contains(&read), "it was read all the while: {read}");
 }
 
 #[tokio::test(start_paused = true)]
