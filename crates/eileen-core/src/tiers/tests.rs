@@ -4,14 +4,20 @@
 //! A path with a `%` in it cannot be placed.
 
 mod known;
+mod limits;
 mod lines;
+
+use std::collections::BTreeMap;
 
 use eileen_contracts::core_io::{GitFact, PathAccess, PathClass, PathFact};
 use eileen_contracts::ids::Personal;
 use eileen_contracts::jobs::{JobKind, ObservedSource, Taint, Tier};
 use serde_json::{Value, json};
 
-use super::{Call, MAX_ABOUT, Verdict, Why, claude_tool_tier, kind_tools};
+use super::{
+    Call, Decision, Here, MAX_ABOUT, Takes, Verdict, Why, Yes, claude_tool_tier, decide,
+    kind_tools, takes,
+};
 use crate::shell::{self, Access, Unclear, Word};
 
 const HOME: &str = "/home/u";
@@ -123,6 +129,18 @@ fn judge(
     let sources = job.tainted.then_some(ObservedSource::Web).into_iter().collect();
     let taint = Taint { sources, private_read: job.private };
     let free = ["ask_user"];
+    let variables = [("MINE", HOME), ("OUT", "/job/out")];
+    let variables = BTreeMap::from(variables.map(|(name, value)| (name.into(), value.into())));
+    let [data, work, program] =
+        ["/home/u/.eileen", "/home/u/.eileen/run", "/opt/eileen"].map(|path| [path.to_owned()]);
+    let here = Here {
+        home: HOME,
+        folder: "/job",
+        variables: &variables,
+        data: &data,
+        work: &work,
+        program: &program,
+    };
     claude_tool_tier(&Call {
         kind: job.kind,
         tool,
@@ -131,6 +149,7 @@ fn judge(
         repositories,
         free: &free,
         taint: &taint,
+        here: &here,
     })
 }
 
@@ -488,6 +507,35 @@ fn the_reason_to_refuse_longest_stands_first() {
     let all = "csrutil status; sudo x > ~/.claude.json; cat ~/.ssh/a keys/a ~/.eileen/x";
     let strictest = "3* EileenData VendorSignIn Credential SecuritySetting OtherRights";
     assert_eq!(show(&line(CLEAN, all)), format!("{strictest} Outside(Write)"));
+}
+
+#[test]
+fn what_a_call_takes_and_what_follows_is_one_table() {
+    let any = line(CLEAN, "rm x");
+    let by_hand = line(CLEAN, "ls && make");
+    let refused = line(CLEAN, "cat ~/.ssh/id_rsa");
+    let wipe = line(CLEAN, "rm -rf ~");
+    let refused_wipe = line(CLEAN, "sudo rm -rf ~");
+    let ours = file(CLEAN, "Write", &json!({ "file_path": "~/.eileen/config" }));
+    let ours_and_wipe = line(CLEAN, "rm -rf ~; cat ~/.eileen/config");
+    let ask = Decision::Ask;
+    for (verdict, needs, without, covered) in [
+        (line(CLEAN, "ls"), Takes::Nothing, Decision::Run, Decision::Run),
+        (line(CLEAN, "touch x > y"), Takes::Yes(Yes::Any), ask(Yes::Any), Decision::Run),
+        (any, Takes::Yes(Yes::Any), ask(Yes::Any), Decision::Run),
+        (by_hand, Takes::Yes(Yes::ByHand), ask(Yes::ByHand), Decision::Run),
+        (wipe, Takes::Yes(Yes::Finger), ask(Yes::Finger), ask(Yes::Finger)),
+        (refused, Takes::Mode { finger: false }, Decision::Refuse, Decision::Run),
+        (refused_wipe, Takes::Mode { finger: true }, Decision::Refuse, ask(Yes::Finger)),
+        (ours, Takes::Never, Decision::Refuse, Decision::Refuse),
+        (ours_and_wipe, Takes::Never, Decision::Refuse, Decision::Refuse),
+    ] {
+        assert_eq!(takes(&verdict), needs, "{verdict:?}");
+        assert_eq!((decide(needs, false), decide(needs, true)), (without, covered), "{needs:?}");
+    }
+    // What is easy to undo takes nothing either.
+    let change = file(CLEAN, "Write", &json!({ "file_path": "x", "content": "x" }));
+    assert_eq!((change.tier, takes(&change)), (Tier::Reversible, Takes::Nothing));
 }
 
 #[test]

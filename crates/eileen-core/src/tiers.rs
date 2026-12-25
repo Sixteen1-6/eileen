@@ -41,6 +41,8 @@
 //! Prior art: `docs/wp/WP1-core.md`, "The rule that says what a tool call is".
 
 mod command;
+mod limits;
+mod table;
 #[cfg(test)]
 mod tests;
 
@@ -52,6 +54,8 @@ use eileen_contracts::ids::{Personal, Untrusted};
 use eileen_contracts::jobs::{JobKind, Taint, Tier};
 use serde_json::Value;
 
+pub use self::limits::{Here, Wipe, Wiped};
+pub use self::table::{Decision, Takes, Yes, decide, takes};
 use crate::shell::{Access, Unclear, leaves};
 use crate::worker_policy::kind_tools;
 
@@ -92,6 +96,8 @@ pub struct Call<'a> {
     pub free: &'a [&'a str],
     /// What the job has read so far.
     pub taint: &'a Taint,
+    /// Where it runs, and what no agent may touch there.
+    pub here: &'a Here<'a>,
 }
 
 /// Shows no input, since it may hold personal data.
@@ -119,6 +125,11 @@ pub struct Verdict {
     /// own data and the vendors' sign-in files, credential stores and browser profiles, the rest of
     /// tier 3, what needs a yes by hand, and what any yes will do for.
     pub reasons: Vec<Reason>,
+    /// What it would wipe, as far as its text shows. The one that is sure stands for the others.
+    pub wipes: Option<Wipe>,
+    /// Whether it reaches the switch or the record of the bypass mode, which are Eileen's data
+    /// folder and program files. [`Why::EileenData`] has the words for it.
+    pub reaches_eileen: bool,
 }
 
 /// One reason for a verdict.
@@ -270,19 +281,26 @@ pub fn claude_tool_tier(call: &Call<'_>) -> Verdict {
             _ => found.because(Why::NotItsTool, call.tool),
         }
     }
-    for fact in call.paths {
-        let mark = marks.iter().find(|mark| mark.name == fact.arg);
-        let access = match (mark, fact.access) {
-            (Some(mark), _) => mark.access,
-            (None, _) if matches!(call.tool, "Edit" | "Write") => Access::Write,
-            (None, PathAccess::Write) => Access::Write,
-            (None, PathAccess::Read | PathAccess::Open) => Access::Read,
-        };
-        found.path(fact, access);
+    let access = |fact: &PathFact| match marks.iter().find(|mark| mark.name == fact.arg) {
+        Some(mark) => mark.access,
+        None if matches!(call.tool, "Edit" | "Write") => Access::Write,
+        None => match fact.access {
+            PathAccess::Write => Access::Write,
+            PathAccess::Read | PathAccess::Open => Access::Read,
+        },
+    };
+    let uses: Vec<_> = call.paths.iter().map(|fact| (fact, access(fact))).collect();
+    for (fact, access) in &uses {
+        found.path(fact, *access);
         // An edit answers with the lines around what it changed.
         found.private_read |= call.tool == "Edit" && !is_own(fact.class);
     }
-    found.verdict()
+    let mut verdict = found.verdict();
+    // What changes nothing, or something that is easy to undo, does neither.
+    if verdict.tier >= Tier::Consequential {
+        (verdict.wipes, verdict.reaches_eileen) = limits::look(call, &uses, verdict.by_hand);
+    }
+    verdict
 }
 
 /// Whether paths of `class` are the job's own.
@@ -345,7 +363,8 @@ impl Found {
             (tier.max(other), by_hand || hand)
         });
         let reasons = self.reasons.into_iter().collect();
-        Verdict { tier, by_hand, private_read: self.private_read, reasons }
+        let private_read = self.private_read;
+        Verdict { tier, by_hand, private_read, reasons, wipes: None, reaches_eileen: false }
     }
 
     /// Asks about every field of a built-in tool's input that is not known, or has another type.

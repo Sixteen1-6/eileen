@@ -3,6 +3,8 @@
 //! `Err` naming the invariant an input broke, and its seed corpus replays as a test
 //! (`tests/it/fuzz_corpus.rs`).
 
+use std::collections::BTreeMap;
+
 use eileen_contracts::jobs::{JobKind, Taint, Tier};
 use serde_json::Value;
 
@@ -10,15 +12,23 @@ use crate::shell::{
     Command, Joined, Line, MAX_BYTES, MAX_COMMANDS, MAX_FOLDERS, MAX_MARKS, MAX_WORDS, Mark,
     Redirect, Target, Word, bash,
 };
-use crate::tiers::{Call, claude_tool_tier};
+use crate::tiers::{Call, Decision, Here, Verdict, claude_tool_tier, decide, takes};
 
-/// A worker's shell command line. No line passes while the runtime has looked nothing up. One that
-/// is read keeps to the limits, names the files of its redirections among its marks, and is read as
-/// the same line again when each of its words is put in quotes.
+/// A worker's shell command line. No line passes while the runtime has looked nothing up, and one
+/// that wipes or that reaches Eileen's files does not run by itself in any mode. One that is read
+/// keeps to the limits, names the files of its redirections among its marks, and is read as the
+/// same line again when each of its words is put in quotes, also by the rough reader.
 pub fn shell_command(data: &[u8]) -> Result<(), &'static str> {
     let Ok(text) = std::str::from_utf8(data) else { return Ok(()) };
-    if tier(text) < Tier::Consequential {
-        return Err("a line passes without a fact");
+    let verdict = verdict("Bash", text);
+    for verdict in [&verdict, &self::verdict("PowerShell", text)] {
+        if verdict.tier < Tier::Consequential {
+            return Err("a line passes without a fact");
+        }
+        let limited = verdict.wipes.is_some() || verdict.reaches_eileen;
+        if limited && decide(takes(verdict), true) == Decision::Run {
+            return Err("a line runs past one of the two limits");
+        }
     }
     let Ok(line) = bash(text) else { return Ok(()) };
     limits(&line)?;
@@ -44,22 +54,36 @@ pub fn shell_command(data: &[u8]) -> Result<(), &'static str> {
     if quoted.len() <= MAX_BYTES && bash(&quoted) != Ok(line) {
         return Err("a line with its words in quotes is another line");
     }
+    let again = self::verdict("Bash", &quoted);
+    let limits = |verdict: &Verdict| (verdict.wipes.clone(), verdict.reaches_eileen);
+    if limits(&verdict) != limits(&again) {
+        return Err("a line with its words in quotes meets another limit");
+    }
     Ok(())
 }
 
-/// The tier of `text` when nobody has looked anything up for it.
-fn tier(text: &str) -> Tier {
-    let input = Value::from_iter([("command", text)]);
-    let call = Call {
+/// What `text` is as a line for `tool`, when nobody has looked anything up for it.
+fn verdict(tool: &str, text: &str) -> Verdict {
+    let folders = ["/home/u/.eileen", "/home/u/.eileen/run", "/opt/eileen"];
+    let [data, work, program] = folders.map(|path| [path.to_owned()]);
+    let here = Here {
+        home: "/home/u",
+        folder: "/job",
+        variables: &BTreeMap::from([("MINE".to_owned(), "/home/u".to_owned())]),
+        data: &data,
+        work: &work,
+        program: &program,
+    };
+    claude_tool_tier(&Call {
         kind: JobKind::Coding,
-        tool: "Bash",
-        input: &input,
+        tool,
+        input: &Value::from_iter([("command", text)]),
         paths: &[],
         repositories: &[],
         free: &[],
         taint: &Taint::default(),
-    };
-    claude_tool_tier(&call).tier
+        here: &here,
+    })
 }
 
 /// Whether `line` keeps to the limits of its module.
