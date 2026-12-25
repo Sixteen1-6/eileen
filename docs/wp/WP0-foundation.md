@@ -45,10 +45,11 @@ records when they exist.
 | 22 | `claude/project-thread-wpn092` | The fuzz targets build before a pull request merges, from 2026-12-24: `ci.yml`'s `fuzz-build` job, which `all-green` needs, runs `cargo xtask fuzz --build` on every pull request that changes code, so one that breaks a target, a stub too, cannot merge. It installs its tools through `.github/actions/cargo-fuzz`, which `fuzz.yml` uses too. Tests in `workflows::tests::fuzz` and `xtask::fuzz::tests` |
 | 23 | `claude/project-thread-wpn092` | Random simulator seeds, from 2026-12-24: `cargo xtask sim --minutes <n>` runs them, as many at once as the guard gives compile jobs, until each profile, and the handoffs to screen drivers, has had its minutes, and ends with a report of how many passed and, for a failure, the command that replays it. `simulator.yml` runs it on Linux and Windows for other workflows. `long.yml` calls it for the profiles a maintainer names and, for the `sim-30m` label, for every profile at 30 minutes each on the pull request's head, the run WP1's acceptance asks for. Tests in `xtask::sim::tests`, `guard::side_by_side::tests`, `workflows::tests::simulator` and `workflows::tests::long` |
 | 24 | `claude/project-thread-wpn092` | Reading a failed job, from 2026-12-24: `cargo xtask failures <log>` says in a few lines which tests failed and what each said, or what else went wrong, from the log of a job on GitHub or of a test run. The nightly lane's issues quote it, so all that comes from the log stands in code, which the fuzz target `job_log` checks. Tests in `xtask::failures::tests` and `report::tests` |
-| 25 | `claude/project-thread-wpn092` | The nightly lane, from 2026-12-24: `nightly.yml` runs on `main` each night every test once and then the same tests again and again, on Linux, Windows and macOS, the audio ring's loom models, random simulator seeds, every fuzz target and cargo-deny with every feature. Its last job, `cargo xtask nightly-report`, opens an issue for each part that failed, or adds to it, and one for what failed in CI on `main`, with what each test said. Tests in `xtask::nightly::tests` and `workflows::tests::nightly`. Still to come: what the top of `nightly.yml` lists, and the weekly lane |
+| 25 | `claude/project-thread-wpn092` | The nightly lane, from 2026-12-24: `nightly.yml` runs on `main` each night every test once and then the same tests again and again, on Linux, Windows and macOS, the audio ring's loom models, random simulator seeds, every fuzz target and cargo-deny with every feature. Its last job, `cargo xtask nightly-report`, opens an issue for each part that failed, or adds to it, and one for what failed in CI on `main`, with what each test said. Tests in `xtask::nightly::tests` and `workflows::tests::nightly`. Still to come: what the top of `nightly.yml` lists |
 | 26 | `amend/macos-when-ready` | The macOS lane waits until a pull request is ready, from 2026-12-24: GitHub runs five macOS jobs at once for the account, and drafts took them. On a draft without the label `macos`, `ci.yml` leaves `logic-macos` out and ends with `draft-green` in place of `all-green`; marking it ready runs what has not passed on its commit yet. Tests in `workflows::tests::lanes`, which run the step that decides with a stand-in for `gh`, and in `workflows::tests::mergify` |
 | 27 | `claude/project-thread-wpn092` | A fuzz corpus that grows, from 2026-12-25: every run of `fuzz.yml` starts from what the nights on `main` have found so far, and each night hands on what it has then, in the artifact `fuzz-corpus`, without the inputs that add nothing (`cargo xtask fuzz --prune`). Tests in `xtask::fuzz::prune::tests` and `workflows::tests::corpus`, which runs the steps that find, take up and replace it with a stand-in for `gh` |
 | 28 | `claude/project-thread-wpn092` | The merge queue's drafts without `pr-meta`, from 2026-12-25, in two steps, since Mergify reads `.mergify.yml` from `main` only: first the queue takes a skipped `pr-meta` on its draft, then the job leaves these drafts out. A pull request still enters the queue only with a `pr-meta` that passed. Test: `workflows::tests::mergify::a_skipped_pr_meta_counts_only_on_the_queues_draft` |
+| 29 | `claude/project-thread-wpn092` | The weekly lane, from 2026-12-25: `weekly.yml` runs `cargo xtask weekly-report` on Sundays, which opens an issue, or adds to it, when half of the week's runs of CI for pull requests took longer than 15 minutes, with the jobs that ended last. What it asks of GitHub it shares with `nightly-report` (`xtask/src/github.rs`). Tests in `xtask::weekly::tests` and `workflows::tests::nightly`, which holds both lanes to the same rules. Still to come: the mutation run and the soak |
 
 `wp0/ci-bootstrap` holds the workspace root with the pins of section 4.1, the configuration of
 section 4b, `ci.yml` (`plan`, `hygiene`, `logic-linux`, `windows-clippy`, `windows-test`,
@@ -478,6 +479,14 @@ skips the tests. A run of CI is new until the report links to it in a `flake` is
 so a night that is missed loses none and one that runs twice repeats none; what anyone else writes
 there does not count. A run that passes when somebody starts it again is not seen. No issue is
 closed for a night that passes. Both labels have to exist in the repository.
+
+`weekly.yml` is the weekly lane, on Sundays. Its one job so far is `cargo xtask weekly-report`
+(`xtask/src/weekly.rs`). When half of the last seven days' runs of CI for pull requests took longer
+than 15 minutes, an issue labelled `weekly` says so, and what the ten runs around the middle one
+waited for: the jobs that ended last, how long these ran and how long they had waited for a runner
+before. GitHub lists no more than a thousand runs for one question, fewer than a busy week has, so
+the report asks again from the oldest one it was given. This label has to exist too. `nightly-report`
+and `weekly-report` ask GitHub through the same few functions (`xtask/src/github.rs`).
 
 `wp12/remove-node-lane` takes out of WP0's workflow and xtask what an import of OpenHarness's
 code needed, since decision D96 leaves that import unmerged: the Node lane, `lint-repo`'s host
@@ -1285,6 +1294,22 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
     [libFuzzer's merge](https://docs.rs/crate/libfuzzer-sys/0.4.13/source/libfuzzer/FuzzerMerge.cpp).
     Better here: a pull request's run starts from the same corpus, and neither a target that fails
     nor a parser that fails for a week costs a single input.
+- Slow checks, 2026-12-25: the weekly lane tells of them in an issue, as section 4.6 has it. Each
+  check that is added takes a little more of everybody's time, and nobody sees it grow. A run counts
+  from its start to its end by GitHub's times, with what its jobs waited for a runner, since that is
+  what people wait for. The job that ended last says where time can be won: one that runs long needs
+  less work, and one that waited long needs a runner that is less in demand. A run that a newer push
+  cancelled does not count, and one that was started again counts from then. Of the 1,099 runs in the
+  week before, half took at most 9 minutes and one in ten more than 14, so there was nothing to tell
+  of.
+  - Read for this: Rust's bot tells after each merge which jobs took longer than for the commit
+    before. It takes that from GitHub's times by now, since
+    [the sum of the build's steps did not match them](https://rust.googlesource.com/rust/+/8ef88fb73dba23fa83305359fc77ffdbab22c37e).
+    Julia compares
+    [each job of a pull request](https://docs.julialang.org/en/v1.14-dev/devdocs/agents/skills/ci-timing/)
+    with the shortest and the longest of the last 7 days, and takes all in between for the machines'
+    variance. Better here: the whole run counts and not each job, the middle one of a week does, so
+    no single slow machine, and nobody has to ask for it.
 - Base crates, buildguard: `spawn_cargo` creates cargo suspended, puts it in a fresh
   kill-on-close Job Object, then resumes its threads (process-wrap's technique), so nothing it
   starts escapes the job; the guard's process holds the only handle. Its process tests run the
