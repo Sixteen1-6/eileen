@@ -4,8 +4,11 @@
 mod claims;
 mod ends;
 mod lost;
+mod recap;
 mod restart;
+mod slow;
 mod trouble;
+mod wait;
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,6 +26,7 @@ use eileen_mesh::backend::{
 };
 use eileen_mesh::host::{Host, Running, Session, SessionStarter, Told};
 use eileen_mesh::node::{BUSY, Body, MachineId, Refusal};
+use eileen_mesh::serve::NOT_ALLOWED;
 use eileen_mesh::tools::{MeshTools, specs};
 use eileen_rt::task::spawn;
 use eileen_stdx::clock::ManualClock;
@@ -54,11 +58,13 @@ impl SessionStarter for Player {
             session.report(AgentEvent::Started { model: None, folder });
             let (mut words, mut waiting) = (start.task, VecDeque::new());
             loop {
-                let Some(summary) = turn(&words, &mut session, &mut waiting).await else {
+                let failed = words.starts_with("fail");
+                let work = words.strip_prefix("fail ").unwrap_or(&words);
+                let Some(summary) = turn(work, &mut session, &mut waiting).await else {
                     return AgentEnd::Exited;
                 };
                 let summary = Untrusted::new(summary);
-                session.report(AgentEvent::TurnEnded { failed: false, summary });
+                session.report(AgentEvent::TurnEnded { failed, summary });
                 words = loop {
                     if let Some(words) = waiting.pop_front() {
                         break words;
@@ -83,16 +89,19 @@ async fn turn(
     let (what, rest) = words.split_once(' ').unwrap_or((words, ""));
     match what {
         // Works until it is interrupted, and takes so many seconds to end then.
-        "work" => loop {
-            match session.next().await? {
-                Told::Message(_, words) => waiting.push_back(words),
-                Told::Answer(..) => {}
-                Told::Interrupt => {
-                    sleep(SECOND * rest.parse().unwrap_or(0)).await;
-                    return Some("interrupted".to_owned());
-                }
+        "work" => {
+            interrupted(session, waiting).await?;
+            sleep(SECOND * rest.parse().unwrap_or(0)).await;
+            Some("interrupted".to_owned())
+        }
+        // Works for so many seconds, or until it is interrupted.
+        "take" => {
+            let turn = SECOND * rest.parse().unwrap();
+            match timeout(turn, interrupted(session, waiting)).await {
+                Ok(interrupted) => interrupted.map(|()| "interrupted".to_owned()),
+                Err(_) => Some(format!("took {rest}")),
             }
-        },
+        }
         // Works until it is told to end. Its turn is over then, and it takes so many seconds to go.
         "linger" => {
             while session.next().await.is_some() {}
@@ -111,8 +120,59 @@ async fn turn(
                 Told::Message(..) => panic!("told while it waits"),
             }
         }
-        _ => Some(format!("did {words}")),
+        "use" => {
+            for (id, tool, input) in [
+                ("a", "Read", json!({"file_path": "notes.md"})),
+                ("b", "Bash", json!({"command": "cargo test", "timeout": 5})),
+                ("c", "Read", json!({"file_path": "notes.md"})),
+            ] {
+                session.report(used(id, tool, input));
+                session.report(done(id, id != "b"));
+            }
+            Some("used them".to_owned())
+        }
+        // Uses a tool on so many files.
+        "edit" => {
+            for number in 1..=rest.parse::<u32>().unwrap() {
+                let (id, file) = (number.to_string(), format!("{number}.md"));
+                session.report(used(&id, "Edit", json!({"file_path": file})));
+                session.report(done(&id, true));
+            }
+            Some(format!("edited {rest} files"))
+        }
+        // Uses a tool that fails after so many seconds.
+        "break" => {
+            session.report(used("a", "Bash", json!({"command": "cargo test"})));
+            sleep(SECOND * rest.parse::<u32>().unwrap()).await;
+            session.report(done("a", false));
+            Some("broke it".to_owned())
+        }
+        "leave" => None,
+        _ => {
+            session.report(AgentEvent::Said { text: Untrusted::new(words.to_owned()) });
+            Some(format!("did {words}"))
+        }
     }
+}
+
+/// Works until it is interrupted. What it is told until then waits.
+async fn interrupted(session: &mut Session, waiting: &mut VecDeque<String>) -> Option<()> {
+    loop {
+        match session.next().await? {
+            Told::Message(_, words) => waiting.push_back(words),
+            Told::Answer(..) => {}
+            Told::Interrupt => return Some(()),
+        }
+    }
+}
+
+fn used(id: &str, tool: &str, input: Value) -> AgentEvent {
+    let [id, tool] = [id, tool].map(|text| Untrusted::new(text.to_owned()));
+    AgentEvent::ToolUsed { id, tool, input: Untrusted::new(input) }
+}
+
+fn done(id: &str, ok: bool) -> AgentEvent {
+    AgentEvent::ToolDone { id: Untrusted::new(id.to_owned()), ok }
 }
 
 /// How the requests of a computer fare.
@@ -128,6 +188,8 @@ enum Way {
     Bare,
     /// It was started again, and has none of the agents it had.
     Restarted,
+    /// It is started again before it answers.
+    Restarts,
     /// It takes nothing in and says nothing.
     Silent,
     /// It does what it is asked, and says nothing.
@@ -136,6 +198,8 @@ enum Way {
     Late(u64),
     /// What it says cannot be read.
     Garbled,
+    /// Its owner lets nobody but them run agents there.
+    Refuses,
 }
 
 struct Computer {
@@ -144,6 +208,8 @@ struct Computer {
     host: Host,
     restarted: Host,
     way: Mutex<Way>,
+    /// How the requests of this name fare, when that is another way.
+    only: Mutex<Option<(&'static str, Way)>>,
     /// The requests that were made of it.
     asked: Mutex<Vec<(String, Body)>>,
 }
@@ -173,9 +239,9 @@ impl Net {
             });
             // One that was paired and never linked since.
             let id = (!label.starts_with("new")).then_some(machine);
-            let way = Mutex::new(Way::There);
+            let (way, only) = (Mutex::new(Way::There), Mutex::default());
             let (label, asked) = ((*label).to_owned(), Mutex::default());
-            Computer { id, label, host, restarted, way, asked }
+            Computer { id, label, host, restarted, way, only, asked }
         };
         let computers = labels.iter().enumerate().map(computer).collect();
         Self { computers, events, hidden: Arc::default() }
@@ -189,6 +255,11 @@ impl Net {
     fn asked(&self, computer: usize, asks: &str) -> Vec<Body> {
         let asked = self.computers[computer].asked.lock().unwrap();
         asked.iter().filter(|(name, _)| name == asks).map(|(_, with)| with.clone()).collect()
+    }
+
+    /// The requests called `of` fare in another way than all others.
+    fn only(&self, computer: usize, of: &'static str, way: Way) {
+        *self.computers[computer].only.lock().unwrap() = Some((of, way));
     }
 
     fn set(&self, computer: usize, way: Way) {
@@ -224,16 +295,23 @@ impl Carry for Net {
             let one = self.computers.iter().find(|one| one.id.as_ref() == Some(machine));
             let one = one.ok_or(MeshError::NoMachine)?;
             one.asked.lock().unwrap().push((name.to_owned(), with.clone()));
-            let way = *one.way.lock().unwrap();
+            let only = one.only.lock().unwrap().filter(|(of, _)| *of == name);
+            let way = only.map_or_else(|| *one.way.lock().unwrap(), |(_, way)| way);
             match way {
                 Way::Away => return Err(MeshError::Away("asleep".to_owned())),
                 Way::Forgotten => return Err(MeshError::NoMachine),
                 Way::Busy => {
                     return Err(Refusal::new(BUSY, "too many requests are open").into());
                 }
+                Way::Refuses => return Err(Refusal::new(NOT_ALLOWED, "no agents here").into()),
                 Way::Silent => std::future::pending().await,
                 Way::Late(seconds) => sleep(SECOND * u32::try_from(seconds).unwrap()).await,
-                Way::There | Way::Bare | Way::Restarted | Way::Mute | Way::Garbled => {}
+                Way::There
+                | Way::Bare
+                | Way::Restarted
+                | Way::Restarts
+                | Way::Mute
+                | Way::Garbled => {}
             }
             let host = if way == Way::Restarted { &one.restarted } else { &one.host };
             let mut answer = host.ask(name, with)?;
@@ -243,10 +321,12 @@ impl Carry for Net {
             match way {
                 Way::Mute => std::future::pending().await,
                 Way::Garbled => Err(MeshError::Unreadable),
+                Way::Restarts => Err(MeshError::Restarted),
                 Way::There
                 | Way::Away
                 | Way::Forgotten
                 | Way::Busy
+                | Way::Refuses
                 | Way::Bare
                 | Way::Restarted
                 | Way::Silent
@@ -278,9 +358,9 @@ impl World {
     }
 
     /// The same computers with another Eileen, which started nothing.
-    fn another(self) -> Self {
-        let tools = tools(&self.net, &self.clock, &self.ids);
-        Self { tools, ..self }
+    fn another(&self) -> Self {
+        let (net, clock, ids) = (self.net.clone(), Arc::clone(&self.clock), Arc::clone(&self.ids));
+        Self { tools: tools(&net, &clock, &ids), net, clock, ids }
     }
 
     async fn call(&self, tool: &str, args: Value) -> Result<Value, String> {
@@ -298,6 +378,12 @@ impl World {
         let started = self.call("mesh_start", args).await.unwrap();
         assert_eq!(started["route"], "claude", "the first that its computer offers");
         started["agent"].clone()
+    }
+
+    async fn wait(&self, agents: &[&Value], within_s: u64) -> (Value, Duration) {
+        let asked = Instant::now();
+        let args = json!({"agents": agents, "within_s": within_s});
+        (self.call("mesh_wait", args).await.unwrap(), asked.elapsed())
     }
 
     /// The first computer's agent a second later, which is enough for a turn that does not work on.
@@ -368,6 +454,22 @@ fn tools(net: &Net, clock: &Arc<ManualClock>, ids: &Arc<SeqIds>) -> MeshTools {
     MeshTools::new(Arc::new(Carried(net.clone())), clock, ids)
 }
 
+/// An id that no agent has.
+fn nobody() -> Value {
+    json!("agent_00000000000000000000000001")
+}
+
+/// The ids in one part of what a wait gives.
+fn ids(waited: &Value, part: &str) -> Vec<Value> {
+    let part = waited[part].as_array().unwrap().iter();
+    part.map(|one| match &one["agent"] {
+        Value::Object(agent) => agent["agent"].clone(),
+        Value::String(_) => one["agent"].clone(),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) => one.clone(),
+    })
+    .collect()
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_model_starts_an_agent_gives_it_more_work_and_stops_it() {
     let world = World::new(&["Desk", "Laptop"]);
@@ -424,6 +526,40 @@ async fn every_id_is_the_next_of_those_the_tools_are_given() {
     assert_eq!(asked(name::START)["agent"], agent);
     assert_eq!((&asked(name::TELL)["agent"], &asked(name::TELL)["input"]), (&agent, &tell));
     assert_eq!(asked(name::INTERRUPT)["input"], interrupt);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_model_hears_what_an_agent_did_and_reads_it() {
+    let world = World::new(&["Desk"]);
+    let agent = &world.start("Desk", "use").await;
+    let (waited, _) = world.wait(&[agent], 45).await;
+    let recap = &waited["ready"][0];
+    assert_eq!((&recap["agent"]["agent"], &recap["agent"]["state"]), (agent, &json!("idle")));
+    assert_eq!((&recap["task"], &recap["said"]), (&json!("use"), &json!("used them")));
+    let tools = json!([
+        {"tool": "Read", "on": "notes.md", "times": 2, "failed": 0},
+        {"tool": "Bash", "on": "cargo test", "times": 1, "failed": 1},
+    ]);
+    assert_eq!((&recap["tools"], &recap["older"]), (&tools, &json!(0)));
+
+    world.call("mesh_tell", json!({"agent": agent, "text": "more"})).await.unwrap();
+    let (waited, _) = world.wait(&[agent], 45).await;
+    let second = &waited["ready"][0];
+    assert_eq!((&second["task"], &second["told"]), (&json!(null), &json!("more")));
+    assert_eq!((&second["said"], &second["tools"]), (&json!("did more"), &json!([])));
+
+    let new = json!({"agent": agent, "after": recap["until"]});
+    let recap = world.call("mesh_recap", new).await.unwrap();
+    assert_eq!((&recap["told"], &recap["until"]), (&second["told"], &second["until"]));
+    let whole = world.call("mesh_recap", json!({"agent": agent})).await.unwrap();
+    assert_eq!((&whole["task"], &whole["told"]), (&json!("use"), &json!("more")));
+
+    world.clock.advance(SECOND * 5);
+    let read = world.call("mesh_read", json!({"agent": agent, "limit": 2})).await.unwrap();
+    let entries = read["entries"].as_array().unwrap();
+    assert_eq!((entries.len(), &read["next"], &read["cut"]), (2, &json!(null), &json!(false)));
+    assert_eq!(entries[1]["event"]["summary"], "did more");
+    assert_eq!((&entries[1]["ago_s"], &read["agent"]["for_s"]), (&json!(5), &json!(5)));
 }
 
 #[tokio::test(start_paused = true)]

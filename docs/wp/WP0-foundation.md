@@ -1375,6 +1375,20 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   such a draft, since it would let the pull request merge from the moment it is ready until the next
   run starts. Hence the other name.
 
+- Of `main`'s runs that wait, only the newest stays (`amend/main-runs`, 2026-12-25). Each merge
+  started a whole run on `main`, in most cases of a commit that the merge queue had tested minutes
+  before (of 197 merges since December 23, 33 went in before the queue's own test of them had
+  passed, since a later one that held them had). In five hours of that night 35 of these runs took
+  301 minutes of the 1,500 that the account's five macOS machines had, and the macOS job of each
+  waited 16 minutes on average and 41 at most. GitHub keeps
+  [one waiting run for a group][ci-concurrency] and drops the older, so merges that come one after
+  another share a run. The price: fewer runs find fewer tests that fail only now and then. Of that
+  night's four failed runs on `main` two would not have run. The nightly lane, which repeats every
+  test for 25 minutes, looks for such tests. Declined: leaving the macOS lane out on `main`, since
+  only `main` saves the cache that every pull request starts from.
+
+[ci-concurrency]: https://docs.github.com/en/actions/concepts/workflows-and-actions/concurrency
+
 ## Measurements
 
 To record from the first CI runs and the owner's PC (acceptance 4 and 10): the Windows job times

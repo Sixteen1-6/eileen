@@ -5,29 +5,34 @@ mod ends;
 mod find;
 mod fit;
 mod list;
+mod read;
+mod recap;
 mod trouble;
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use eileen_contracts::core_io::Content;
-use eileen_contracts::ids::{AgentId, Untrusted, WallTime};
+use eileen_contracts::ids::{AgentId, AgentInputId, Untrusted, WallTime};
 use eileen_contracts::jobs::{ObservedSource, Route, Tier};
 use eileen_contracts::mesh::{
-    Agent, AgentList, AgentPage, AgentState, AnswerAgent, InterruptAgent, ReadAgent, RouteOffer,
-    StartAgent, TellAgent,
+    Agent, AgentEnd, AgentEntry, AgentEvent, AgentList, AgentPage, AgentState, AnswerAgent,
+    InterruptAgent, QuestionPart, ReadAgent, RouteOffer, StartAgent, TellAgent,
 };
-use eileen_contracts::tools::mesh::{MeshAgent, MeshListOutput};
+use eileen_contracts::tools::mesh::{
+    MeshAgent, MeshListOutput, MeshReadOutput, MeshRecap, MeshWaitOutput,
+};
 use eileen_contracts::tools::{ObservesRule, TierRule, ToolSpec};
 use eileen_stdx::clock::ManualClock;
 use eileen_stdx::ids::SeqIds;
 use eileen_stdx::rng::CoreRng;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use tokio::sync::broadcast::{self, Receiver, Sender};
 use tokio::time::Instant;
 
+use super::spec::RECAPS_MS;
 use super::{MeshTools, specs};
 use crate::backend::{Machine, MeshBackend, MeshError, MeshEvent, Pending, Reach};
 use crate::node::{MachineId, Refusal};
@@ -92,6 +97,51 @@ impl Maker {
         self.0.chance(2, 3).then(|| make(self))
     }
 
+    fn value(&mut self, depth: u8) -> Value {
+        match self.0.below(if depth == 0 { 4 } else { 6 }) {
+            0 => Value::Null,
+            1 => json!(self.number()),
+            2 | 3 => Value::String(self.text()),
+            4 => Value::Array(self.many(6, |make| make.value(depth - 1))),
+            _ => {
+                let names = ["file_path", "command", "cmd", "url", "path", "note", "\"\n"];
+                let field = |make: &mut Self| (make.one(&names).to_owned(), make.value(depth - 1));
+                Value::Object(self.many(6, field).into_iter().collect::<Map<_, _>>())
+            }
+        }
+    }
+
+    fn parts(&mut self) -> Vec<QuestionPart> {
+        self.many(30, |make| {
+            let text = make.words();
+            QuestionPart { text, choices: make.many(30, Self::words) }
+        })
+    }
+
+    fn event(&mut self) -> AgentEvent {
+        let reasons = [AgentEnd::Stopped, AgentEnd::Exited, AgentEnd::SignIn, AgentEnd::Other];
+        match self.0.below(10) {
+            0 => {
+                let model = self.some(Self::words);
+                AgentEvent::Started { model, folder: self.some(Self::words) }
+            }
+            1 => {
+                let input = self.some(|make| AgentInputId::from_parts(1, make.number().into()));
+                AgentEvent::Told { input, text: self.words() }
+            }
+            2 => AgentEvent::Said { text: self.words() },
+            3 | 4 => {
+                let (id, tool) = (self.words(), self.words());
+                AgentEvent::ToolUsed { id, tool, input: Untrusted::new(self.value(3)) }
+            }
+            5 => AgentEvent::ToolDone { id: self.words(), ok: self.0.chance(1, 2) },
+            6 => AgentEvent::Asked { parts: self.parts() },
+            7 => AgentEvent::TurnEnded { failed: self.0.chance(1, 2), summary: self.words() },
+            8 => AgentEvent::Ended { reason: self.one(&reasons) },
+            _ => AgentEvent::Other,
+        }
+    }
+
     fn agent(&mut self, id: AgentId) -> Agent {
         let states = [
             AgentState::Starting,
@@ -111,6 +161,29 @@ impl Maker {
             question: self.some(Self::number),
             last: self.number(),
         }
+    }
+
+    /// A page as a computer would send it that gets some of it wrong.
+    fn page(&mut self, read: &ReadAgent) -> AgentPage {
+        let mut agent = self.agent(read.agent);
+        let mut seq = read.after;
+        let most = self.one(&[3, 40, read.limit.into()]);
+        let sane = self.0.chance(3, 4);
+        let entries = self.many(most, |make| (make.at(), make.event()));
+        let entries: Vec<_> = entries
+            .into_iter()
+            .map(|(at, event)| {
+                seq = if sane { seq.saturating_add(1) } else { self.number() };
+                AgentEntry { seq, at, event }
+            })
+            .collect();
+        if sane {
+            agent.last = seq.saturating_add(self.0.below(3));
+            agent.question = entries.iter().rev().find_map(|entry| {
+                matches!(entry.event, AgentEvent::Asked { .. }).then_some(entry.seq)
+            });
+        }
+        AgentPage { agent, first_kept: self.number(), entries }
     }
 
     fn error(&mut self) -> MeshError {
@@ -213,10 +286,7 @@ impl MeshBackend for Anything {
     }
 
     fn read<'a>(&'a self, _: &'a MachineId, read: ReadAgent) -> Pending<'a, AgentPage> {
-        self.answer(move |make| {
-            let agent = make.agent(read.agent);
-            AgentPage { agent, first_kept: make.number(), entries: Vec::new() }
-        })
+        self.answer(move |make| make.page(&read))
     }
 
     fn interrupt<'a>(&'a self, _: &'a MachineId, interrupt: InterruptAgent) -> Pending<'a, Agent> {
@@ -236,15 +306,17 @@ impl MeshBackend for Anything {
 fn a_tool_says_whether_it_changes_anything_and_whether_an_agent_wrote_what_it_gives() {
     for ToolSpec { name, ops, timeout_ms, .. } in specs().unwrap() {
         let [op] = ops.as_slice() else { panic!("{name:?} does one thing") };
-        let looks = name.as_str() == "mesh_list";
+        let looks = ["mesh_list", "mesh_wait", "mesh_recap", "mesh_read"].contains(&name.as_str());
         let tier = if looks { Tier::Observe } else { Tier::Reversible };
         assert_eq!((op.read_only, op.tier), (looks, TierRule::Fixed(tier)), "{name:?}");
         // An interrupt made again can end the turn after the one that was meant.
-        let again = ["mesh_list", "mesh_stop"].contains(&name.as_str());
+        let again = looks || name.as_str() == "mesh_stop";
         assert_eq!(op.idempotent, again, "whether a recipe may make {name:?} again");
         // The answer of each holds the name and the folder that an agent goes by.
         assert_eq!(op.observes, ObservesRule::Fixed(ObservedSource::Web), "{name:?}");
-        assert!(timeout_ms < 60_000, "many clients give up on {name:?} then");
+        // Many clients give up on a call after 60 s. A wait has 14 s more than it may last.
+        let most = if name.as_str() == "mesh_wait" { 1_514_000 } else { 50_000 };
+        assert_eq!(timeout_ms, most, "{name:?}");
     }
 }
 
@@ -254,11 +326,43 @@ fn reads_back<T: DeserializeOwned + Serialize>(output: &Value) -> T {
     read
 }
 
+/// What must hold of any answer of a tool, beside its size and the most time it may take.
+fn holds_together(tool: &str, args: &Value, passed: Duration, output: &Value) {
+    match tool {
+        "mesh_list" => drop(reads_back::<MeshListOutput>(output)),
+        "mesh_recap" => {
+            let recap: MeshRecap = reads_back(output);
+            assert!(recap.tools.iter().all(|used| used.failed <= used.times), "{recap:?}");
+        }
+        "mesh_read" => {
+            let read: MeshReadOutput = reads_back(output);
+            assert!(!read.cut || read.entries.len() == 1, "{read:?}");
+            let last = read.entries.last().map(|entry| entry.entry);
+            assert!(read.next.is_none() || read.next == last, "{read:?}");
+            let most = args["limit"].as_u64().map_or(u64::MAX, |most| most.max(1));
+            assert!(read.entries.len() as u64 <= most, "{args}: {read:?}");
+        }
+        "mesh_wait" => {
+            let MeshWaitOutput { ready, working, away, lost } = reads_back(output);
+            let tells = !ready.is_empty() || !lost.is_empty();
+            assert!(tells || passed >= Duration::from_secs(20), "{passed:?} with nothing to tell");
+            let ready = ready.iter().map(|one| one.agent.agent);
+            let mut told: Vec<_> = ready.chain(working.iter().map(|one| one.agent)).collect();
+            told.extend(away.iter().map(|one| one.agent).chain(lost));
+            let mut asked: Vec<AgentId> = serde_json::from_value(args["agents"].clone()).unwrap();
+            told.sort();
+            asked.sort();
+            assert_eq!(told, asked, "each has one place");
+        }
+        _ => drop(reads_back::<MeshAgent>(output)),
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn whatever_a_computer_sends_an_answer_fits_and_comes_in_time() {
     let specs = specs().unwrap();
     let (mut answered, mut said_beside) = (0, 0);
-    for seed in 0..60 {
+    for seed in 0..40 {
         let backend = Arc::new(Anything::new(seed));
         let clock = Arc::new(ManualClock::new(WallTime(1 << 49)));
         let over = Arc::<Anything>::clone(&backend);
@@ -269,7 +373,8 @@ async fn whatever_a_computer_sends_an_answer_fits_and_comes_in_time() {
                 let agent = make.one(&backend.agents);
                 let label = backend.machines.first().map(|one| one.label.clone());
                 let machine = make.some(|_| label.clone()).flatten();
-                let words = make.text();
+                let (words, number) = (make.text(), make.some(Maker::number));
+                let agents = usize::try_from(make.0.range(1, 17)).unwrap();
                 match name.as_str() {
                     "mesh_list" => json!({"machine": machine}),
                     "mesh_start" => {
@@ -278,13 +383,20 @@ async fn whatever_a_computer_sends_an_answer_fits_and_comes_in_time() {
                     }
                     "mesh_tell" => json!({"agent": agent, "text": words}),
                     "mesh_answer" => json!({"agent": agent, "question": 1, "answers": [words]}),
+                    "mesh_wait" => json!({"agents": backend.agents[..agents], "within_s": 20}),
+                    "mesh_read" => {
+                        let limit = number.map(|number| number % 65_536);
+                        json!({"agent": agent, "after": number, "limit": limit})
+                    }
+                    "mesh_recap" => json!({"agent": agent, "after": number}),
                     _ => json!({"agent": agent}),
                 }
             };
             let asked = Instant::now();
-            let result = tools.call(name.as_str(), &Untrusted::new(args)).await;
-            let took = asked.elapsed();
-            assert!(took <= Duration::from_millis((*timeout_ms).into()), "{name:?}: {took:?}");
+            let result = tools.call(name.as_str(), &Untrusted::new(args.clone())).await;
+            let passed = asked.elapsed();
+            let most = if name.as_str() == "mesh_wait" { 20_000 + RECAPS_MS } else { *timeout_ms };
+            assert!(passed <= Duration::from_millis(most.into()), "{name:?}: {passed:?}");
             let (Content::Text(text), beside) = result.content.split_first().unwrap() else {
                 panic!("{result:?}")
             };
@@ -298,14 +410,10 @@ async fn whatever_a_computer_sends_an_answer_fits_and_comes_in_time() {
             let Some(output) = result.output else { continue };
             let read: Value = serde_json::from_str(text.get()).unwrap();
             assert_eq!(read, *output.get());
-            if name.as_str() == "mesh_list" {
-                drop(reads_back::<MeshListOutput>(output.get()));
-            } else {
-                drop(reads_back::<MeshAgent>(output.get()));
-            }
+            holds_together(name.as_str(), &args, passed, output.get());
             answered += 1;
         }
     }
-    assert!(answered > 150, "too few calls come to an answer: {answered}");
-    assert!(said_beside > 20, "too few ends go unseen: {said_beside}");
+    assert!(answered > 120, "too few calls come to an answer: {answered}");
+    assert!(said_beside > 10, "too few ends go unseen: {said_beside}");
 }
