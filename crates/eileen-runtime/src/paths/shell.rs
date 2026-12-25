@@ -1,0 +1,210 @@
+//! The facts of a worker's shell line (BUILD.md section 2.12, "Shell commands"): where every path
+//! that it names leads, and which repository each of its git commands uses (`super::repository`).
+//! `eileen_core::shell` reads the line and lists what has to be looked up, this module looks it up,
+//! and the core judges the line by the answer. The user is asked about whatever has no fact, and
+//! about a path of the class `Unknown`, so nothing here guesses.
+//!
+//! **Where the line starts.** In the folder that the hook names, which has to be the session's own;
+//! otherwise there are no facts. Two calls can be judged before either has run, so a folder that an
+//! earlier call went to is no place to look from. The harness sets
+//! `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1`, with which every line starts in the session's own.
+//!
+//! **Its folders.** The line's `cd`s and git's `-C` are followed one after the other (`Trail`), a
+//! `..` only where every reading of it agrees. With `CDPATH` set, `cd x` looks for `x` in other
+//! folders first, so then only `./x`, `../x` and a full path are followed. A path in a folder that
+//! cannot be followed is `Unknown`.
+//!
+//! **Its words** are taken as the shell hands them to a program:
+//!
+//! - In Linux's form a word is the path itself, and `~` is `HOME`.
+//! - In Windows' form the shell is Git Bash. A full path is a drive, spelled as Windows or as Git
+//!   Bash does (`/c/x` is `C:\x`), or a share (`//host/share/x`). Git Bash rewrites `/c/x` for a
+//!   program of Windows', though not in every word, so only letters, digits, blanks and `/._-+` may
+//!   stand in one, and nothing in the environment may turn it off. A word with a character outside
+//!   ASCII is `Unknown`: a program that takes its words in the computer's code page may get another
+//!   character for it, a dot for U+FF0E. `~` is what Git Bash takes for the home.
+//!
+//! **Bounds.** A line has at most `eileen_core::shell::MAX_MARKS` paths, and looking all of them up
+//! takes at most [`MAX_CALLS`] probe calls; what is left over then is `Unknown`. What the probe said
+//! of a path is kept for the line, so its paths are read against one state of the disk.
+//!
+//! **What it does not see.** Git Bash's own mounts (`/tmp`, `/usr`, `/`) are `Unknown` until Git's
+//! mount table is read. A link that only Git Bash's own programs follow (a system file, or a
+//! `.lnk` that may not be written) is a plain file to Windows and so to the probe. A path is judged
+//! by where it leads, so of a command that removes a link the facts say where the link leads; the
+//! core knows no such command and asks. `runs_code` and `opens_web` are never set: no rule for a
+//! line reads them.
+//!
+//! Prior art: Gemini CLI (google-gemini/gemini-cli at 65067659da4d, `resolveToRealPath` in
+//! `packages/core/src/utils/paths.ts`) takes `..` off by name before it follows links, which is one
+//! of its two readings, and asks only whether a path leaves the workspace. Codex (openai/codex at
+//! f8cc658d4616, `codex-rs/shell-command/src/parse_command.rs`) follows a line's `cd`s by name as
+//! well, to show what a command reads and not to judge it. How Git Bash reads a word is from its
+//! runtime (git-for-windows/msys2-runtime at a8ad84a61eae, `winsup/cygwin`: `mount.cc`, `path.cc`,
+//! `strfuncs.cc`, `uinfo.cc` and `msys2_path_conv.cc`).
+
+use std::collections::BTreeMap;
+
+use eileen_contracts::core_io::{GitFact, PathAccess, PathFact};
+use eileen_core::shell::{self, Access, Word};
+use eileen_platform::{Deadline, PathProbe};
+
+use super::PathForm;
+use super::place::{Ask, Counted, Place, Unclear, joined, place_one, unknown};
+use super::repository::{GitFiles, Look, used_in};
+use super::trail::{Trail, drive};
+
+/// The most probe calls that one line makes.
+const MAX_CALLS: usize = 4096;
+
+/// What is known of a line's paths and repositories.
+#[derive(Debug, Default)]
+pub(crate) struct Facts {
+    /// For each of the line's marks one for every name that it reaches, under the mark's name.
+    pub(crate) paths: Vec<PathFact>,
+    /// For each folder in which a git command of the line looks for a repository at most one.
+    pub(crate) git: Vec<GitFact>,
+}
+
+/// The facts of `line`, which the shell runs in the folder `cwd`: none when only a shell could read
+/// the line, or when `cwd` is not the session's own folder.
+pub(crate) fn line_facts(
+    line: &str,
+    cwd: &str,
+    at: Place<'_>,
+    (probe, files): (&dyn PathProbe, &dyn GitFiles),
+    deadline: Deadline,
+) -> Facts {
+    let mut facts = Facts::default();
+    let Ok(line) = shell::bash(line) else { return facts };
+    let counted = Counted::new(probe, MAX_CALLS);
+    let ask = Ask { at, probe: &counted, deadline };
+    let Ok(start) = start(cwd, ask) else { return facts };
+    for mark in line.marks() {
+        let access = match mark.access {
+            Access::Read => PathAccess::Read,
+            // The core reads from the mark that nobody can say which of the two it is.
+            Access::Write | Access::Either => PathAccess::Write,
+        };
+        let mut names = Vec::new();
+        let there = follow(&start, &mark.folder, ask);
+        match there.and_then(|there| step(&there, &mark.path, ask)) {
+            Ok(path) => place_one(&path.path(at.form), "", ask, true, &mut names),
+            Err(Unclear) => {
+                let home = if mark.path.home { "~" } else { "" };
+                names.push(unknown(&format!("{home}{}", mark.path.text)));
+            }
+        }
+        names.sort();
+        names.dedup();
+        facts.paths.extend(names.into_iter().map(|name| name.fact(&mark.name, access)));
+    }
+    let mut known = BTreeMap::new();
+    for there in line.git_folders() {
+        let folder = follow(&start, &there.folder, ask).and_then(|folder| folder.found(ask));
+        // A folder that is not there yet may bring a repository of its own.
+        let Some(folder) = folder.ok().filter(|folder| folder.missing.is_empty()) else { continue };
+        let fact = known
+            .entry(joined(&folder, at.form))
+            .or_insert_with_key(|folder| used_in(folder, Look { ask, files }));
+        let fact = fact.clone().map(|fact| GitFact { command: there.command, ..fact });
+        facts.git.extend(fact);
+    }
+    facts
+}
+
+/// The folder `cwd`, when it is there and is the session's own.
+fn start(cwd: &str, ask: Ask<'_>) -> Result<Trail, Unclear> {
+    let mut start = Trail::of(cwd, ask)?;
+    let found = start.found(ask)?;
+    let leads = joined(&found, ask.at.form);
+    if !found.missing.is_empty() || Trail::of(ask.at.cwd, ask)?.leads(ask)? != leads {
+        return Err(Unclear);
+    }
+    // The shell may know the folder by another of its names, and `cd ..` goes up from that one.
+    let written = start.path(ask.at.form);
+    let another = [Some(ask.at.cwd), ask.at.env.get("PWD").map(String::as_str)]
+        .into_iter()
+        .flatten()
+        .filter_map(|name| Trail::of(name, ask).ok())
+        .any(|name| {
+            name.path(ask.at.form) != written && name.leads(ask).is_ok_and(|to| to == leads)
+        });
+    if another {
+        start.fix();
+    }
+    Ok(start)
+}
+
+/// The folder that `words`, those of `cd` and `git -C`, lead to from `start`.
+fn follow(start: &Trail, words: &[Word], ask: Ask<'_>) -> Result<Trail, Unclear> {
+    let searches = ask.at.env.get("CDPATH").is_some_and(|folders| !folders.is_empty());
+    words.iter().try_fold(start.clone(), |from, word| {
+        let from_here = matches!(word.text.split('/').next(), Some("" | "." | ".."));
+        if searches && !word.home && !from_here {
+            return Err(Unclear);
+        }
+        step(&from, word, ask)
+    })
+}
+
+/// The path that `word` names in the folder `from`.
+fn step(from: &Trail, word: &Word, ask: Ask<'_>) -> Result<Trail, Unclear> {
+    let text = if word.home {
+        format!("{}{}", home(ask.at).ok_or(Unclear)?, word.text)
+    } else {
+        word.text.clone()
+    };
+    let full = match ask.at.form {
+        PathForm::Linux => text.starts_with('/'),
+        PathForm::Windows if !text.is_ascii() => return Err(Unclear),
+        PathForm::Windows => text.starts_with(['/', '\\']) || text.contains(':'),
+    };
+    if text.is_empty() || word.home && !full {
+        return Err(Unclear);
+    }
+    if full {
+        return match ask.at.form {
+            PathForm::Linux => Trail::of(&text, ask),
+            PathForm::Windows => Trail::of(&from_git_bash(&text, ask.at).ok_or(Unclear)?, ask),
+        };
+    }
+    let mut path = from.clone();
+    path.follow(&text, ask)?;
+    Ok(path)
+}
+
+/// The home that the shell puts in the place of `~`, spelled as in Git Bash in Windows' form.
+fn home(at: Place<'_>) -> Option<String> {
+    let set = |name: &str| at.env.get(name).map(String::as_str);
+    if at.form == PathForm::Linux {
+        return set("HOME").map(str::to_owned);
+    }
+    // Git Bash makes one up when there is none, and its programs do not agree on which.
+    let drive_and_path = || set("HOMEDRIVE").zip(set("HOMEPATH")).map(|(a, b)| format!("{a}{b}"));
+    let home = match (set("HOME"), drive_and_path(), set("USERPROFILE")) {
+        (Some(home), _, _) => home.to_owned(),
+        (None, Some(one), Some(other)) if !one.eq_ignore_ascii_case(other) => return None,
+        (None, one, other) => one.or_else(|| other.map(str::to_owned))?,
+    };
+    let Some(letter) = drive(&home) else { return (!home.contains(':')).then_some(home) };
+    Some(format!("/{letter}{}", home.get(2..)?.replace('\\', "/")))
+}
+
+/// A full path in a word of Git Bash's, as Windows writes it; none for one that nobody can say this
+/// of.
+fn from_git_bash(text: &str, at: Place<'_>) -> Option<String> {
+    if drive(text).is_some() || text.starts_with("//") {
+        return Some(text.to_owned());
+    }
+    let (letter, rest) = text.strip_prefix('/')?.split_at_checked(1)?;
+    let names_a_drive = letter.starts_with(|c: char| c.is_ascii_alphabetic())
+        && (rest.is_empty() || rest.starts_with('/'));
+    let plain = |c: char| c.is_ascii_alphanumeric() || " /._-+".contains(c);
+    let kept = ["MSYS_NO_PATHCONV", "MSYS2_ARG_CONV_EXCL"];
+    let rewritten = rest.chars().all(plain) && !kept.iter().any(|name| at.env.contains_key(*name));
+    (names_a_drive && rewritten).then(|| format!(r"{letter}:\{rest}"))
+}
+
+#[cfg(test)]
+mod tests;

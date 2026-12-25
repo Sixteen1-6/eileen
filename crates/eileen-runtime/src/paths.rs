@@ -66,8 +66,10 @@
 //!   holds the path is left out, so a job folder with such a name still works.
 //!
 //! [`place`] makes the two strings from a path argument as a tool call writes it, through
-//! `PathProbe`, and turns a built-in tool's call into its `PathFact`s. [`wide`] reads the
-//! run-wide lists (toolchains, credentials, browser profiles) once when a run starts. Both take
+//! `PathProbe`, and turns a built-in tool's call into its `PathFact`s. Three private modules do the
+//! same for a shell line: `shell` places the paths that the line names, `trail` follows its folders
+//! and every `..`, and `repository` finds the repository of each of its git commands. [`wide`] reads
+//! the run-wide lists (toolchains, credentials, browser profiles) once when a run starts. All take
 //! the same form. Not here yet: the `Notes` class, which waits for WP7's amendment of D77's
 //! shapes, `runs_code` and `opens_web`.
 
@@ -77,6 +79,9 @@ use eileen_contracts::core_io::PathClass;
 pub use eileen_platform::{PathForm, PathProbe};
 
 pub mod place;
+pub(crate) mod repository;
+pub(crate) mod shell;
+mod trail;
 pub mod wide;
 
 /// The folders of one session's job that the classes test, each a full path of the form the

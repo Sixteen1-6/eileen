@@ -1,0 +1,245 @@
+//! The facts of lines over real folders of the computer that the tests run on, with git's files
+//! written by hand, as git writes them. Where a path leads is asked of `std`: each OS has a probe
+//! of its own in a shell crate, which this crate does not know, and which that crate tests.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{MAIN_SEPARATOR_STR, PathBuf};
+
+use eileen_platform::{
+    Deadline, FileHandler, FinalPath, PathForm, PathProbe, PlatformError, ShareKind,
+};
+
+use super::{DEADLINE, line_facts, paths_of, repositories_of};
+use crate::paths::PathScope;
+use crate::paths::place::Place;
+use crate::paths::repository::OsFiles;
+
+/// The form in which this computer writes a path.
+const FORM: PathForm = if cfg!(windows) { PathForm::Windows } else { PathForm::Linux };
+
+struct Std;
+
+impl PathProbe for Std {
+    fn full_path(&self, path: &str) -> Result<String, PlatformError> {
+        Ok(path.replace('/', MAIN_SEPARATOR_STR))
+    }
+
+    fn final_path(&self, path: &str, _deadline: Deadline) -> Result<FinalPath, PlatformError> {
+        let (mut here, mut missing) = (PathBuf::from(path), Vec::new());
+        loop {
+            if let Ok(existing) = fs::canonicalize(&here) {
+                missing.reverse();
+                return Ok(FinalPath { existing: existing.to_str().unwrap().to_owned(), missing });
+            }
+            missing.push(here.file_name().unwrap().to_str().unwrap().to_owned());
+            here.pop();
+        }
+    }
+
+    fn link_names(&self, path: &str, _deadline: Deadline) -> Result<Vec<String>, PlatformError> {
+        Ok(vec![path.to_owned()])
+    }
+
+    fn short_path(
+        &self,
+        _path: &str,
+        _deadline: Deadline,
+    ) -> Result<Option<String>, PlatformError> {
+        Ok(None)
+    }
+
+    fn share(
+        &self,
+        _host: &str,
+        _share: &str,
+        _deadline: Deadline,
+    ) -> Result<ShareKind, PlatformError> {
+        Ok(ShareKind::NotThisMachine)
+    }
+
+    fn shortcut_target(
+        &self,
+        _path: &str,
+        _deadline: Deadline,
+    ) -> Result<Option<String>, PlatformError> {
+        Ok(None)
+    }
+
+    fn handler(
+        &self,
+        _extension: &str,
+        _deadline: Deadline,
+    ) -> Result<Option<FileHandler>, PlatformError> {
+        Ok(None)
+    }
+}
+
+/// A folder of one test's own, which goes with what is in it. A session works in its `job`.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Self {
+        let base = std::env::temp_dir().join(format!("eileen-lines-{}-{name}", std::process::id()));
+        drop(fs::remove_dir_all(&base));
+        fs::create_dir_all(base.join("job")).unwrap();
+        // The temporary folder may lie behind a link, or have a short name.
+        Self(fs::canonicalize(base).unwrap())
+    }
+
+    /// The full path of `rest`, as the CLI writes it.
+    fn at(&self, rest: &str) -> String {
+        let path = self.0.join(rest.replace('/', MAIN_SEPARATOR_STR));
+        let path = path.to_str().unwrap();
+        path.strip_prefix(r"\\?\").unwrap_or(path).to_owned()
+    }
+
+    fn write(&self, path: &str, text: &str) -> &Self {
+        let path = PathBuf::from(self.at(path));
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+        self
+    }
+
+    /// Writes a repository without a commit, as `git init` leaves it.
+    fn repository(&self, git_dir: &str) -> &Self {
+        for folder in ["objects/info", "refs/heads"] {
+            fs::create_dir_all(self.at(&format!("{git_dir}/{folder}"))).unwrap();
+        }
+        self.write(&format!("{git_dir}/HEAD"), "ref: refs/heads/main\n")
+            .write(&format!("{git_dir}/config"), "[core]\n\tbare = false\n")
+            .write(&format!("{git_dir}/hooks/pre-commit.sample"), "exit 1\n")
+    }
+
+    /// The facts of `line` in the job's folder, whose own repository has its files in `git_dirs`:
+    /// the paths and the repositories, each written from the scratch folder.
+    fn facts(&self, line: &str, git_dirs: &[&str]) -> (Vec<String>, Vec<String>) {
+        let scope = PathScope {
+            job_folders: vec![self.at("job")],
+            git_dirs: git_dirs.iter().map(|path| self.at(path)).collect(),
+            data_dirs: vec![self.at("data")],
+            ..PathScope::default()
+        };
+        let (cwd, env) = (self.at("job"), BTreeMap::new());
+        let at = Place { form: FORM, cwd: &cwd, env: &env, scope: &scope };
+        let facts = line_facts(line, &cwd, at, (&Std, &OsFiles), DEADLINE);
+        let root = self.at("job").replace('\\', "/");
+        let root = root.strip_suffix("job").unwrap();
+        let from_here = |facts: Vec<String>| {
+            facts.into_iter().map(|fact| fact.replace(root, "")).collect::<Vec<_>>()
+        };
+        (from_here(paths_of(&facts, FORM)), from_here(repositories_of(&facts, FORM)))
+    }
+
+    fn repositories(&self, line: &str, git_dirs: &[&str]) -> Vec<String> {
+        self.facts(line, git_dirs).1
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        drop(fs::remove_dir_all(&self.0));
+    }
+}
+
+#[test]
+fn the_paths_of_a_line_and_the_job_s_own_repository_are_found() {
+    let scratch = Scratch::new("own");
+    scratch.repository("job/.git").write("job/sub/a", "x").write("other/x", "x");
+    let (paths, repositories) =
+        scratch.facts("cd sub && cat ../sub/a ../../other/x new && git status", &["job/.git"]);
+    let expected = [
+        "Read JobFolder job",
+        "Read JobFolder job/sub",
+        "Read JobFolder job/sub",
+        "Read JobFolder job/sub/a",
+        "Read Elsewhere other/x",
+        "Read JobFolder job/sub/new",
+        "Read JobFolder job/sub",
+    ];
+    assert_eq!(paths, expected);
+    assert_eq!(repositories, ["2 job/.git job"]);
+    let (paths, _) = scratch.facts("echo x > .git/hooks/post-commit", &["job/.git"]);
+    let hook = "Write GitInternals job/.git/hooks/post-commit git";
+    assert_eq!(paths, ["Read JobFolder job", hook]);
+    assert_eq!(scratch.repositories("git status", &[]), ["0 job/.git"], "one it was not told of");
+}
+
+#[test]
+fn a_repository_above_the_job_s_folder_is_found_and_is_not_the_job_s() {
+    let scratch = Scratch::new("above");
+    scratch.repository(".git").write("job/sub/a", "x");
+    assert_eq!(scratch.repositories("git status", &[]), ["0 .git"]);
+    assert_eq!(scratch.repositories("cd sub && git status", &[]), ["1 .git"]);
+    // A folder of that name with nothing in it is no repository, so git goes on upward.
+    fs::create_dir_all(scratch.at("job/.git")).unwrap();
+    assert_eq!(scratch.repositories("git status", &[]), ["0 .git"]);
+    scratch.repository("job/sub/.git");
+    assert_eq!(scratch.repositories("git -C sub status", &[]), ["0 job/sub/.git"]);
+    assert_eq!(scratch.repositories("git -C .. status", &[".git"]), ["0 .git job"]);
+}
+
+#[test]
+fn the_git_files_of_a_worktree_and_of_a_submodule_are_followed() {
+    let scratch = Scratch::new("pointers");
+    let slashes = |path: &str| scratch.at(path).replace('\\', "/");
+    scratch.repository("main/.git").write("main/.git/hooks/post-commit", "x");
+    // As `git worktree add` writes them.
+    let worktree = "main/.git/worktrees/job";
+    scratch
+        .write("job/.git", &format!("gitdir: {}\n", slashes(worktree)))
+        .write(&format!("{worktree}/HEAD"), "ref: refs/heads/job\n")
+        .write(&format!("{worktree}/commondir"), "../..\n")
+        .write(&format!("{worktree}/gitdir"), &format!("{}\n", slashes("job/.git")));
+    let fact = |more: &str| vec![format!("0 {worktree}{more} hooks")];
+    assert_eq!(scratch.repositories("git status", &[]), fact(""));
+    assert_eq!(scratch.repositories("git status", &[worktree, "main/.git"]), fact(" job"));
+    assert_eq!(scratch.repositories("git status", &[worktree]), fact(""), "half of it");
+    // As `git submodule add` writes it, but for the name of the folder.
+    scratch.repository("job/modules/sub").write("job/sub/.git", "gitdir: ../modules/sub\n");
+    assert_eq!(scratch.repositories("git -C sub status", &[]), ["0 job/modules/sub"]);
+    // Git stops with an error where such a file leads nowhere, and so does the search.
+    scratch.write("job/sub/.git", "gitdir: ../gone\n");
+    assert_eq!(scratch.repositories("git -C sub status", &[]), [""; 0]);
+}
+
+#[test]
+fn hooks_are_found_in_their_folder_and_in_the_configuration() {
+    let with = |name: &str, path: &str, text: &str| {
+        let scratch = Scratch::new(name);
+        scratch.repository("job/.git").write(path, text);
+        scratch.repositories("git status", &["job/.git"])
+    };
+    let (none, some) = (["0 job/.git job"], ["0 job/.git job hooks"]);
+    assert_eq!(with("sample", "job/.git/hooks/post-commit.sample", "x"), none);
+    assert_eq!(with("hook", "job/.git/hooks/post-commit", "x"), some);
+    let config = "job/.git/config";
+    assert_eq!(with("plain", config, "[core]\n\teditor = vi\n"), none);
+    assert_eq!(with("path", config, "[core]\n\thooksPath = ../hooks\n"), some);
+    assert_eq!(with("include", config, "[include]\n\tpath = ../more\n"), some);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_is_followed_to_where_it_leads() {
+    use std::os::unix::fs::symlink;
+
+    let scratch = Scratch::new("links");
+    scratch.repository("job/.git").repository("other/.git").write("other/a", "x");
+    symlink(scratch.at("other"), scratch.at("job/out")).unwrap();
+    symlink("../../other/a", scratch.at("job/.git/a")).unwrap();
+    let (paths, repositories) = scratch.facts("cd out && cat a && git log", &["job/.git"]);
+    let there = "Read Elsewhere other";
+    assert_eq!(paths, ["Read JobFolder job", there, there, "Read Elsewhere other/a", there]);
+    assert_eq!(repositories, ["2 other/.git"]);
+    let (paths, _) = scratch.facts("cat .git/a out/../a", &["job/.git"]);
+    let expected = ["Read JobFolder job", "Read Elsewhere other/a git", "Read Unknown out/../a"];
+    assert_eq!(paths, expected);
+    // Hooks that lie where the worker may write are no samples that git laid out.
+    let hooks = scratch.at("job/.git/hooks");
+    fs::remove_dir_all(&hooks).unwrap();
+    assert_eq!(scratch.repositories("git log", &["job/.git"]), ["0 job/.git job"]);
+    fs::create_dir_all(scratch.at("job/hooks")).unwrap();
+    symlink("../hooks", hooks).unwrap();
+    assert_eq!(scratch.repositories("git log", &["job/.git"]), ["0 job/.git job hooks"]);
+}
