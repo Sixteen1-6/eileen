@@ -244,7 +244,7 @@ const fn refusal_error(refusal: WorkerRefusal) -> DriverError {
         WorkerRefusal::MemoryPathReported => DriverError::MemoryPathReported,
         WorkerRefusal::CliTooOld => DriverError::CliTooOld,
         WorkerRefusal::Account(problem) => DriverError::Account(problem),
-        WorkerRefusal::TimedOut => DriverError::SilenceDeadline,
+        WorkerRefusal::TimedOut => DriverError::TurnDeadline,
     }
 }
 

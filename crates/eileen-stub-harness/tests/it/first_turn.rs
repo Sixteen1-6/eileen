@@ -21,7 +21,7 @@ use super::worker::{
 const SILENT: &str = "driver-silent.ndjson";
 
 /// Longer than any deadline.
-const AGES: Duration = Duration::from_secs(24 * 60 * 60);
+const AGES: Duration = Duration::from_hours(24);
 
 /// `time` passes.
 async fn passes(time: Duration) {
@@ -59,7 +59,7 @@ fn a_worker_that_takes_its_job_and_writes_nothing_took_too_long_to_start() {
         rest(&mut worker).await
     });
     assert_refused(&events, WorkerRefusal::TimedOut);
-    assert_eq!(faults(&logs), [DriverError::SilenceDeadline.to_string()], "logged once");
+    assert_eq!(faults(&logs), [DriverError::TurnDeadline.to_string()], "logged once");
     assert!(refusals(&logs).is_empty(), "the CLI reported nothing to refuse it for");
 }
 
@@ -90,12 +90,15 @@ async fn a_first_turn_that_failed_with_no_init_leaves_the_next_its_deadline() {
     let (cause, text) = BUSY;
     fs::write(&path, failed_turn(&hold, false, cause, text)).unwrap();
     let mut worker = started(&dir, path.to_str().unwrap()).await;
+    passes(HANG / 2).await;
     events_until(&mut worker, |event| matches!(event, WorkerEvent::TurnDone { .. })).await;
     let text = "And say hello in it".to_owned();
     timeout(HANG, worker.send(WorkerCmd::Prompt { text })).await.unwrap().unwrap();
-    says_nothing_for(&mut worker, HANG / 2).await;
+    says_nothing_for(&mut worker, HANG / 4).await;
     assert_eq!(worker.send(WorkerCmd::Interrupt).await, NOT_BEGUN, "it has time left");
-    passes(HANG / 2).await;
+    // The job had half its time already: neither the failure nor the user's words start it again.
+    says_nothing_for(&mut worker, HANG / 2).await;
+    assert_eq!(worker.send(WorkerCmd::Interrupt).await, Err(DriverError::NoSession));
     assert_refused(&rest(&mut worker).await, WorkerRefusal::TimedOut);
 }
 

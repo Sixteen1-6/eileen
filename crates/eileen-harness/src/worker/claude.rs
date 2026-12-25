@@ -26,10 +26,9 @@
 //! - Control requests still open when the next turn's init arrives are abandoned, so a CLI that
 //!   drops a reply never fills `stream::control::MAX_OPEN_REQUESTS`, while a reply written
 //!   after its turn's `result` still settles its request.
-//! - `next` takes the time until which the session may be silent, past which it is killed: an
-//!   active brain turn's, or a worker's while its job has not begun. An idle session waits for its
-//!   next prompt, and a job that has begun may take as long as its work does, until the core
-//!   cancels it.
+//! - `next` takes the time past which the session is killed: when a brain's turn has been silent
+//!   for too long, or when a worker's job should have begun. An idle session waits for its next
+//!   prompt, and a job that has begun may take as long as its work does, until the core cancels it.
 //! - Dropping `next` is safe. A partly read line stays buffered, and a session being ended
 //!   stays in `ending`, with the deadline of the wait it is in, until its exit and its last
 //!   stderr lines are seen. A cancel kills it there too.
@@ -319,7 +318,7 @@ impl ClaudeSession {
                     biased;
                     () = tokio::time::sleep_until(until) => {
                         self.refusal = Some(WorkerRefusal::TimedOut);
-                        self.fail(DriverError::SilenceDeadline).await;
+                        self.fail(DriverError::TurnDeadline).await;
                         continue;
                     }
                     body = stdout.next() => body,

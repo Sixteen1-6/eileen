@@ -1045,14 +1045,17 @@ permission route, which section 6.5's amendment of that date records (see Goal).
 - `wp3/worker-deadline` (feature, the code behind `amend/account-reasons`): a job that Claude never
   begins is ended, and the user hears that the worker took too long to start.
   - **What was wrong.** A worker had a deadline until it was ready and none after it. When its CLI
-    took the job and wrote nothing, the job ran until the user cancelled it. And a worker that was
-    not ready in time failed its job with "the worker stopped before it finished".
+    took the job and wrote nothing, the job ran until the user cancelled it. A worker that was not
+    ready in time failed its job with "the worker stopped before it finished". And jobs that start
+    together take turns at the lookup of their model, so with a CLI that hangs each was told only
+    after the one before it.
   - **Now.** A job has the init deadline (120 s) from its line to its first init, which the CLI
     writes before it calls the model. Past it the session is killed and gives `Refused` with
     `TimedOut`, then `Exited`. So does a start that is not ready in time, and one whose model was
-    not looked up in time. Once a job has begun it may be silent while its tools work, and a session
-    may wait for its job for as long as it is kept. A failed `result` with no init does not end the
-    wait: the core still waits for a turn that the user added, and ends the session if there is none.
+    not looked up in time, with no more than the deadline spent on waiting for its turn. Once a job
+    has begun it may be silent while its tools work, and a session may wait for its job for as long
+    as it is kept. A failed `result` with no init does not end the wait: the core still waits for a
+    turn that the user added, and ends the session if there is none.
   - **Read**, on 2026-12-24: OpenClaw (`openclaw/openclaw` at 6fbc7b6a:
     `src/agents/cli-watchdog-defaults.ts`, and `execute-plugin-watchdog.ts` and `reliability.ts` in
     `src/agents/cli-runner`), Archon (`coleam00/Archon` at a578c9e7,
@@ -1061,19 +1064,20 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     `src/node/bridge/agents/claude.js`) and cli-agent-mcp (`shiharuharu/cli-agent-mcp` at b988ccbb,
     `src/cli_agent_mcp/shared/invokers/base.py`). goose (`block/goose` at 250d77de,
     `crates/goose/src/providers/claude_code.rs`) has no deadline there, and the vendor's own Python
-    SDK (`anthropics/claude-agent-sdk-python` at 6194733e, `_internal/query.py`) has one for
-    `initialize` alone.
+    SDK (`anthropics/claude-agent-sdk-python` at 6194733e, `_internal/query.py`) has some for its
+    control requests, `initialize` among them, and none for a turn.
   - **Taken**: a deadline of its own for the first sign of a turn, apart from any limit on silence
     later, as in Archon (60 s) and OpenResearch (120 s).
-  - **Better than.** In all of them any line of the CLI's ends that wait, a hook's or a notice
-    among them. Here only the init does, which says that this session took the job, with the tools
-    and the servers that it should have. OpenClaw's one limit runs through a whole job, so it has to
-    know of every tool and background task to tell work from silence.
+  - **Better than.** In all of them a hook's line or a notice ends that wait, and in cli-agent-mcp
+    the init does not. Here only the init does, which says that this session took the job, with the
+    tools and the servers that it should have. OpenClaw's one limit runs through a whole job, so it
+    has to know of every tool and background task to tell work from silence.
   - **Not recorded yet**: a real CLI that hangs there. The stand-in plays one.
   - **Left.** A job that never began has changed nothing, so a fresh session could try it before it
     fails, as cli-agent-mcp and OpenClaw do. And on Windows the clock runs on while the computer
     sleeps, so a long sleep right after a job was given ends that job with this reason, as it does
-    a question to the brain. OpenClaw gives that time back.
+    a question to the brain, also when the CLI wrote its init before and nobody read it. OpenClaw
+    gives that time back.
   - Tests:
     `eileen-stub-harness::it::first_turn::a_worker_that_takes_its_job_and_writes_nothing_took_too_long_to_start`,
     `it::first_turn::only_a_job_that_has_not_begun_has_a_deadline`,
@@ -1081,7 +1085,9 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     `it::first_turn::a_deadline_that_one_session_missed_is_not_the_next_ones`,
     `it::worker::a_failed_connection_or_a_missed_deadline_is_told_before_the_exit`,
     `it::component::a_start_that_fails_with_a_reason_is_refused_then_exits_and_its_endpoints_close`,
-    `it::component::a_model_lookup_that_never_ends_took_too_long_to_start` and
+    `it::component::a_model_lookup_that_never_ends_took_too_long_to_start`,
+    `eileen-harness::component::model_ids::tests::a_name_waits_no_longer_for_other_resolutions_than_for_one_of_its_own`
+    and
     `eileen-harness::session::endpoints::tests::a_start_error_the_user_can_be_told_is_refused_before_its_exit_and_others_only_exit`.
 
 - `amend/session-input` (`type: amendment`): two ways into a session that went past Eileen, found

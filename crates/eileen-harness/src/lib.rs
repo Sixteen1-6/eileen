@@ -73,12 +73,12 @@
 //! - `--model` carries only a full id: `session_files` refuses any other model text; the
 //!   component resolves a session's model name in that session's task, before its spawn, one
 //!   resolution at a time and only for that session's alias, while a name already resolved
-//!   never waits; a stop or a cancel ends the wait, and a model it cannot resolve ends the
-//!   session with an exit and no endpoints; the model list keeps only pairs one row names,
-//!   whose alias and full id pass their checks, and reads nothing else of the `initialize`
-//!   reply; the one-turn probe takes the id from its
-//!   first `system/init` and kills the process there; and `run/models.json` counts only for the
-//!   CLI version it was written under (`models::tests`, `component::model_ids::tests`,
+//!   never waits; a stop, a cancel or the init deadline ends the wait, and a model it cannot
+//!   resolve ends the session with an exit and no endpoints, after a refusal if the deadline had
+//!   passed; the model list keeps only pairs one row names, whose alias and full id pass their
+//!   checks, and reads nothing else of the `initialize` reply; the one-turn probe takes the id
+//!   from its first `system/init` and kills the process there; and `run/models.json` counts only
+//!   for the CLI version it was written under (`models::tests`, `component::model_ids::tests`,
 //!   `eileen-stub-harness::it::models`, `it::component`, `it::component_brain`).
 //! - A session's process enters the run's registry of jobs (`HarnessConfig::jobs`) under the
 //!   session's own key while it lives, so the hook server and the dispatcher take its calls
@@ -527,10 +527,10 @@ pub enum DriverError {
     /// A write to the session's stdin did not finish within its deadline.
     #[error("a write to the session's stdin passed its deadline")]
     WriteDeadline,
-    /// A turn gave nothing for as long as its silence may last: a brain's (section 2.3), or the
-    /// first of a worker's job (section 3.3.8).
-    #[error("the turn passed its silence deadline")]
-    SilenceDeadline,
+    /// A turn passed its deadline: a brain's was silent for as long as one may be (section 2.3), or
+    /// a worker's first gave no init in its time (section 3.3.8).
+    #[error("the turn passed its deadline")]
+    TurnDeadline,
 }
 
 impl DriverError {
@@ -543,7 +543,7 @@ impl DriverError {
             Self::CliTooOld => BrainExit::CliTooOld,
             Self::SignedOut => BrainExit::SignedOut,
             Self::Account(problem) => BrainExit::Account(problem),
-            Self::ReadyDeadline { .. } | Self::SilenceDeadline => BrainExit::TimedOut,
+            Self::ReadyDeadline { .. } | Self::TurnDeadline => BrainExit::TimedOut,
             Self::RouteUnavailable { .. } => BrainExit::BadSetting,
             Self::NotBrain
             | Self::TurnInProgress
