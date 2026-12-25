@@ -540,9 +540,9 @@ impl Query {
 
 /// A [`clean`] text in quotes on one line, cut after `longest` characters. A character takes at
 /// most one token of the budget, whatever it is.
-struct Quoted<'a> {
-    text: &'a str,
-    longest: usize,
+pub(crate) struct Quoted<'a> {
+    pub(crate) text: &'a str,
+    pub(crate) longest: usize,
 }
 
 impl fmt::Display for Quoted<'_> {

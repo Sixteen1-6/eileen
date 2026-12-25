@@ -147,11 +147,20 @@ impl Guard {
             Some(Refusal::UnknownApp)
         } else if process == CLAUDE {
             Some(Refusal::ClaudesWindow)
-        } else if window.is_private || self.private_apps.contains(&process) {
+        } else if self.is_private(window) {
             Some(Refusal::PrivateWindow)
         } else {
             None
         }
+    }
+
+    /// Whether the user keeps a window private, whatever else holds for it. One whose app cannot be
+    /// read may be one of the apps they named.
+    #[must_use]
+    pub fn is_private(&self, window: &WindowInfo) -> bool {
+        let process = process_key(&window.process);
+        let may_be_named = process.is_empty() && !self.private_apps.is_empty();
+        window.is_private || may_be_named || self.private_apps.contains(&process)
     }
 
     /// Whether the event may be sent.

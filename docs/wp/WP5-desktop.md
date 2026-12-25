@@ -133,8 +133,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   when it is written as a browser writes a loaded web page's address, so a focused bar, a search, a
   page of another scheme and a user name in front give nothing. The `address_bar` fuzz target and
   its seeds guard both. Taking the readings, the rest of acceptance 13, needs the backend.
-- `eileen_desktop::state` holds the `DesktopState` cache: filled from the platform's reads, kept
-  current by its changes, and served by `desktop_state` from memory. A field it cannot vouch for is
+- `eileen_desktop::state` holds the `DesktopState` cache: filled from the platform's reads and kept
+  current by its changes, for whoever follows the desktop between calls. A field it cannot vouch for is
   listed in `degraded` with its last value kept: every field until its first value, a field the
   backend reports lost, and one that newer facts contradict. One rule decides which: when two facts
   disagree, the older one lapses, and a read is as old as its beginning, so a slow one never undoes
@@ -211,6 +211,14 @@ Every pull request also meets the rules section 6.1 sets for every package.
   by the read and its index (`ElementRef`), or, in a replay only, by its selector (`named`).
   Reading a few elements again needs a port method, which the amendment proposes, and calling all
   this needs the server.
+- `eileen_desktop::server` answers calls over the platform's traits, and `eileen_desktop::specs`
+  lists the tools it has: `desktop_state` and `desktop_windows` so far. An answer is text for the
+  model, within the tool's budget, and the tool's result struct. Each call reads the desktop anew,
+  and what it tells was so at one moment. A private window shows its app and its place alone, and
+  what could not be read is named. A property test compares it with a user who turns to other
+  windows, pages and fields while it reads. Next come `desktop_tree` and `desktop_selection`, then
+  `desktop_wait_for`, the actions, and the sidecar's wire. Until then the binary says that it is not
+  built yet.
 
 ## Surprises
 
@@ -793,6 +801,58 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `look_again`. Put each field that the caller writes into on the `Read::typed` of its read, or
     its own text stops it. The port's `TextInsertion::insert` takes an `InsertTarget`, whose
     `ElementRef` only the server can look up, so it needs the element's handle beside it.
+- What the user is looking at (`wp5/server-state`), after reading how two projects tell a model:
+  - **Read.** cua
+    ([its list of the windows](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/os_backend/window.rs#L183-L254),
+    [on a Mac](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/list_windows.rs#L14-L63),
+    MIT) and Peekaboo
+    ([what it reads before a turn](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooCore/Sources/PeekabooAgentRuntime/Support/DesktopContextService.swift#L51-L133),
+    [and how it marks that](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooCore/Sources/PeekabooAgentRuntime/Agent/PeekabooAgentService%2BEnhancements.swift#L245-L271),
+    MIT). Ideas only; no code was copied.
+  - **Taken.** From cua, that a window's line has the number that the other tools take, and that
+    the program's own windows are left out. From Peekaboo, that one short answer says which window
+    is in front, and that text from the screen is marked as such on each line.
+  - **Better here.** Both write a title into the line as it is, so one that holds a quote or a line
+    break can pass for the program's own words. Here text from the screen, and a program's name
+    that is more than a word, stand in quotes with their quotes and line breaks escaped, and
+    without the characters that hide text. Peekaboo puts the name of the app in front and the title
+    of the window with the focus on one line, each from a question of its own, so a user who turns
+    to another app between the two gives it a line that was never true. When it cannot read the app
+    in front, its model reads that the desktop is. Here an answer was true at one moment, and names
+    what could not be read, and why when the system refused it. Neither knows a private window. Here
+    an answer has its app and its place, and nothing else of it.
+  - **Read at every call.** BUILD.md section 2.6 has the state served from a cache that the events
+    keep current. They never keep it true alone: an app that crashes closes its windows without one,
+    a browser sends none when the focus moves inside a page, and a window can be reported before it
+    is known to be private. So a call would have to ask again anyway, and to say for each answer and
+    each report which of them is right. One that only asks has a single rule. What is inside the
+    window in front counts when the same element has the focus before the marked text is read and
+    after it, and the windows, listed before and after, have the same one in front with the same
+    title. The title has to be the same too, because the fields of two notes can read the same. When
+    any of that has changed, the look is taken anew, and after the third one only the windows are
+    told. It costs about eight questions a call, which acceptance 2 measures with the backend. The
+    cache stays for whoever follows the desktop between calls: `Show`, and the changes that go to
+    the core. An amendment brings section 2.6 in line.
+  - For the backend: `windows` lists the windows on other desktops too, as `is_cloaked`, and marks
+    the one in front unless none of them is. A window of a browser is private until the backend
+    knows that it is not, and one that it once knew to be private stays so until it closes. The
+    server remembers neither. `process` names the app itself, not the `ApplicationFrameHost.exe`
+    that draws the frame of a packaged one, or nobody sees that the user keeps that app private. The
+    focused element, a menu's or a drop-down's too, names the window that the list has. Two lists,
+    one `app_id` for each window and two questions about the focus are part of every look, so all of
+    them have to be quick. The app in front has 500 ms for each question. One that takes longer is
+    not left alone for it as `hangs` has it, so a backend that gives up on a worker there has to say
+    so.
+  - For the sidecar: `Grounding::windows` has no deadline in the port. When it hangs, its caller has
+    an answer after 7.5 s and others are not held up, but the thread stays, so the sidecar limits
+    how many calls run at once. An amendment should give the port a deadline there.
+  - **Stays open.** A user who goes to another window or page and is back in the same field when the
+    next question comes: the marked text can be from where they were, from a private window too. The
+    port has to say whose it is, and until it does, the backend gives none unless the same app was
+    in front before and after it read. `Recording` while an app of the recorder category runs, which
+    `Show` needs. The host of the page in a browser window, which decides the tier of an action
+    there. The caret and what the user referred to last (`recent_references`), which only reports
+    tell.
 
 ## Outcome
 

@@ -122,9 +122,7 @@ pub fn selection(
     if focus.is_private {
         return Err(NoSelection::PrivateWindow);
     }
-    let marked = focus.selected.map(shown);
-    let marked = marked.and_then(|text| output(&text, SelectionSource::TextPattern));
-    if let Some(marked) = marked {
+    if let Some(marked) = focus.selected.and_then(marked) {
         return Ok(marked);
     }
     if !allow_clipboard {
@@ -137,6 +135,12 @@ pub fn selection(
     let copied = shown(&copied.text.ok_or(NoSelection::NoText)?);
     let copied = Shown { text: redactor.redact(&copied.text).into_owned(), ..copied };
     output(&copied, SelectionSource::ClipboardFallback).ok_or(NoSelection::NoText)
+}
+
+/// The text that a text pattern gives as marked, as a person sees it, or `None` when it shows
+/// nothing.
+pub(crate) fn marked(text: &str) -> Option<SelectionOutput> {
+    output(&shown(text), SelectionSource::TextPattern)
 }
 
 /// Whether a format asks programs to leave the data alone. A permission that could not be read
@@ -181,7 +185,7 @@ fn output(shown: &Shown, source: SelectionSource) -> Option<SelectionOutput> {
 }
 
 /// Whether a character shows: it is no space, and no joiner, filler or other invisible mark.
-const fn is_visible(c: char) -> bool {
+pub(crate) const fn is_visible(c: char) -> bool {
     !c.is_whitespace()
         && !matches!(
             c,
