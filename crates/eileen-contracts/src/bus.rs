@@ -433,8 +433,8 @@ pub enum UserErrorKind {
     /// The speech process has no voice, so replies are only shown. The sentence comes from the
     /// reason it gave.
     VoiceLost,
-    /// A question ended because the model gave no answer though the brain runs. The sentence and
-    /// the fix come from the `ServiceProblem`.
+    /// A question ended because the model gave no answer, or not all of it, though the brain runs.
+    /// The sentence and the fix come from the `ServiceProblem`.
     NoAnswer,
     /// An unexpected failure with no template: the sentence says what failed and offers
     /// "explain that" (section 2.13).

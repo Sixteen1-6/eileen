@@ -584,10 +584,15 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "integer",
             "null"
           ]
+        },
+        "starts_over": {
+          "description": "Whether some of the answer came and the next try gives all of it anew, so that what came\ncounts for nothing.",
+          "type": "boolean"
         }
       },
       "required": [
-        "problem"
+        "problem",
+        "starts_over"
       ],
       "type": "object"
     },

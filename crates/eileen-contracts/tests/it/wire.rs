@@ -158,8 +158,10 @@ fn a_failed_call_says_its_problem_and_when_it_is_tried_again() {
         (ServiceProblem::Unreachable, Some(500), json!("unreachable")),
         (ServiceProblem::Busy, Some(32_000), json!("busy")),
     ] {
-        let failed = Some(FailedCall { problem, retry_in_ms });
-        let form = json!({ "problem": form, "retry_in_ms": retry_in_ms });
+        let starts_over = retry_in_ms.is_some();
+        let failed = Some(FailedCall { problem, retry_in_ms, starts_over });
+        let form =
+            json!({ "problem": form, "retry_in_ms": retry_in_ms, "starts_over": starts_over });
         round_trip(&WorkerEvent::Service { failed }, &json!({ "service": { "failed": form } }));
         round_trip(
             &BrainEvent::Service { instance: 7, turn, failed },

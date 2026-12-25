@@ -1446,7 +1446,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "const": "no_answer",
-          "description": "A question ended because the model gave no answer though the brain runs. The sentence and\nthe fix come from the `ServiceProblem`.",
+          "description": "A question ended because the model gave no answer, or not all of it, though the brain runs.\nThe sentence and the fix come from the `ServiceProblem`.",
           "type": "string"
         },
         {
