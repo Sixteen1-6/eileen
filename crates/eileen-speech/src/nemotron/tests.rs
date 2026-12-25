@@ -9,9 +9,10 @@ use eileen_contracts::ids::WallTime;
 use eileen_contracts::speech::{AUDIO_FRAME_SAMPLES, LanguageSupport};
 use eileen_stdx::clock::ManualClock;
 
-use super::{CHUNK_WINDOWS, DIR, Declared, Element, Nemotron, SILENCE, fit, pin, ports};
+use super::{CHUNK_WINDOWS, DIR, Declared, Element, Nemotron, SILENCE, fit, ports};
 use crate::decoder::{Decoder, Flushed};
 use crate::listen::Heard;
+use crate::models::listed as pin;
 use crate::nemo_mel::{MelState, NemoMel};
 use crate::transducer::{
     CACHED, FRAMES, MELS, Network, SHIFT, Shape, Tokens, Transducer, TransducerError, WINDOW,

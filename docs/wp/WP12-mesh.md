@@ -88,6 +88,7 @@ Read in their code on 2026-12-23.
 | polkit (`src/polkit`, [d19a62d](https://github.com/polkit-org/polkit/tree/d19a62d5f94add1beb325fe29e5fba4fb5e9f126/src/polkit), read on 2026-12-24) | `polkitauthority.c` | the person is asked only for something they did themselves | there it is advice to the program that asks. Here the request waits in Eileen's own window, and only the person opens the check, so no agent chooses when |
 | Bitwarden (`desktop_native/biometric/src`, [6fdd01b](https://github.com/bitwarden/clients/tree/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/desktop_native/biometric/src), read on 2026-12-24) | `linux.rs`, `windows.rs`, `windows_focus.rs` | the check says only yes or no, and polkit shows none of the program's words | the whole request stands in Eileen's own window or terminal beside the system's |
 | Secretive (`SecretAgentKit`, [4a54399](https://github.com/maxgoedjen/secretive/blob/4a5439939ac42916ed1470f2c5a236a11737004a/Sources/Packages/Sources/SecretAgentKit/AuthenticationHandler.swift), read on 2026-12-24) | `AuthenticationHandler.swift` | one window at a time, the button that closes it says Deny, and a question that is over closes its window | none of its lasting yes: one check answers one question |
+| Zed (`crates/agent_servers`, [51241d4](https://github.com/zed-industries/zed/tree/51241d4/crates/agent_servers), read on 2026-12-24) | `acp.rs` | each message finds its session by its id | there all sessions share one queue without a maximum, and somebody has to ask for the end of one that nobody took; here each has a queue of its own with a maximum, and a session that nobody holds is always told to end |
 | Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2, read on 2026-12-24) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
 
 ## What nodes say to each other
@@ -152,6 +153,12 @@ requests' types go there, by amendment. The envelope stays here, since only this
   ways to ask for one in English, and not all of them. It is a net and not a proof.
 - **A permission is denied at once for now.** The CLI asks for one through `approve`. Nobody at the home
   can give it yet, so the agent is told to go on without it or to ask with `ask_user`.
+- **The drivers of `eileen run`, without its core.** A node has its own harness, loopback endpoint and
+  dispatcher, and `mesh::hub` stands where the core does for them. It joins each agent to its session by a
+  line with a queue of its own, so one that falls behind holds up no other. What no agent can take now is
+  refused at once, and the driver answers it.
+- **No CLI outlives its agent.** A line that is dropped cancels its session, whatever waits before the
+  cancel. A node whose run is dropped ends its drivers in order, as one that is told to end does.
 
 ## The backend trait, as built
 
