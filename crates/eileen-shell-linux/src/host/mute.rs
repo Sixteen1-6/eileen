@@ -156,9 +156,9 @@ mod tests {
     }
 
     /// The most a press asks: to unmute the core's mute `epoch`, as its press `press`.
-    fn unmute(press: u64, epoch: u64) -> Option<UserInput> {
+    fn unmute(press: u64, epoch: u64) -> UserInput {
         let seen = Some(MuteSeen { muted: true, epoch });
-        Some(UserInput::MutePress { press: PressId(press), seen })
+        UserInput::MutePress { press: PressId(press), seen }
     }
 
     /// The most any other event asks.
@@ -170,7 +170,7 @@ mod tests {
             BoundHotkey { id: ShortcutId::Hotkey(MUTE_HOTKEY), trigger: Untrusted::default() };
         let refused = DbusError::Refused { what: "GlobalShortcuts binding", reason: "cancelled" };
         let events = [
-            (press(MUTE_HOTKEY, 9_000), unmute(0, 5)),
+            (press(MUTE_HOTKEY, 9_000), Some(unmute(0, 5))),
             (UNSURE, MUTE),
             (choice(MUTE_ITEM), MUTE),
             (press(0, 9_000), None),
@@ -211,7 +211,7 @@ mod tests {
         unmuting.shown(Some(1), at(700));
         assert_eq!(unmuting.settle(&press(1, 699), at(701)), MUTE, "made before it was shown");
         let own = unmuting.settle(&press(1, 1_400), at(1_400));
-        assert_eq!(own, unmute(0, 1), "the user's own, shown");
+        assert_eq!(own, Some(unmute(0, 1)), "the user's own, shown");
         unmuting.shown(None, at(1_500));
         assert_eq!(unmuting.settle(&press(1, 9_000), at(9_000)), MUTE, "the microphone is on");
         unmuting.shown(Some(3), at(9_100));
@@ -222,17 +222,17 @@ mod tests {
     fn a_second_press_before_the_tray_shows_the_first_ones_unmute_mutes() {
         let mut unmuting = muted_since(0, 1);
         let first = unmuting.settle(&press(1, 2_000), at(2_000));
-        assert_eq!(first, unmute(0, 1), "the first unmutes");
+        assert_eq!(first, Some(unmute(0, 1)), "the first unmutes");
         assert_eq!(unmuting.settle(&press(1, 2_700), at(2_700)), MUTE, "whatever the core has");
         // The core went from muted to on and back, and the tray has shown neither: the press names
         // the mute it shows, which the core no longer has, so it mutes.
         let third = unmuting.settle(&press(1, 3_400), at(3_400));
-        assert_eq!(third, unmute(1, 1), "the old mute, not the new one");
+        assert_eq!(third, Some(unmute(1, 1)), "the old mute, not the new one");
         unmuting.shown(None, at(3_450));
         assert_eq!(unmuting.settle(&press(1, 4_100), at(4_100)), MUTE, "shown on");
         unmuting.shown(Some(5), at(4_150));
         let own = unmuting.settle(&press(1, 4_800), at(4_800));
-        assert_eq!(own, unmute(2, 5), "the user's own mute");
+        assert_eq!(own, Some(unmute(2, 5)), "the user's own mute");
     }
 
     #[test]
@@ -243,18 +243,22 @@ mod tests {
         let before = unmuting.settle(&press(1, 4_999), at(5_001));
         assert_eq!(before, MUTE, "made while the tray showed the old one");
         let after = unmuting.settle(&press(1, 5_700), at(5_700));
-        assert_eq!(after, unmute(0, 3), "again, so they mean it, and it names the new one");
+        assert_eq!(after, Some(unmute(0, 3)), "again, so they mean it, and it names the new one");
         let mut unmuting = muted_since(0, 1);
         unmuting.shown(Some(3), at(5_000));
         let soon = unmuting.settle(&press(1, 6_000), at(6_000));
         assert_eq!(soon, MUTE, "within a second of a mute no press asked for");
         // The user's own: unmuted and muted again before the tray drew either.
         let mut unmuting = muted_since(0, 1);
-        assert_eq!(unmuting.settle(&press(1, 2_000), at(2_000)), unmute(0, 1), "the user unmutes");
+        assert_eq!(
+            unmuting.settle(&press(1, 2_000), at(2_000)),
+            Some(unmute(0, 1)),
+            "the user unmutes"
+        );
         assert_eq!(unmuting.settle(&press(1, 2_700), at(2_700)), MUTE, "and mutes");
         unmuting.shown(Some(3), at(2_800));
         let own = unmuting.settle(&press(1, 3_400), at(3_400));
-        assert_eq!(own, unmute(1, 3), "their own mute leaves no doubt");
+        assert_eq!(own, Some(unmute(1, 3)), "their own mute leaves no doubt");
     }
 
     #[test]
@@ -268,11 +272,19 @@ mod tests {
             assert_eq!(mute, MUTE, "which takes no number");
             unmuting.settle(&press(1, ms + 2_000), at(ms + 2_000))
         };
-        assert_eq!(next(None, 0), unmute(0, 0), "the first");
-        assert_eq!(next(None, 10_000), unmute(1, 10_000), "above the one before, unanswered yet");
-        assert_eq!(next(Some(0), 20_000), unmute(2, 20_000), "an older answer takes none back");
-        assert_eq!(next(Some(7), 30_000), unmute(8, 30_000), "above one it never made");
-        assert_eq!(next(None, 40_000), unmute(9, 40_000), "and on from there");
+        assert_eq!(next(None, 0), Some(unmute(0, 0)), "the first");
+        assert_eq!(
+            next(None, 10_000),
+            Some(unmute(1, 10_000)),
+            "above the one before, unanswered yet"
+        );
+        assert_eq!(
+            next(Some(0), 20_000),
+            Some(unmute(2, 20_000)),
+            "an older answer takes none back"
+        );
+        assert_eq!(next(Some(7), 30_000), Some(unmute(8, 30_000)), "above one it never made");
+        assert_eq!(next(None, 40_000), Some(unmute(9, 40_000)), "and on from there");
     }
 
     #[test]
@@ -281,13 +293,13 @@ mod tests {
         let mut unmuting = muted_since(1_000, 1);
         assert_eq!(unmuting.settle(&press(1, 1_100), at(1_101)), MUTE, "the user meant the same");
         let again = unmuting.settle(&press(1, 1_800), at(1_800));
-        assert_eq!(again, unmute(0, 1), "again, so they mean it");
+        assert_eq!(again, Some(unmute(0, 1)), "again, so they mean it");
         // The tray's item, which any program can choose.
         assert_eq!(unmuting.settle(&choice(MUTE_ITEM), at(5_000)), MUTE, "a program mutes again");
         assert_eq!(unmuting.settle(&press(1, 6_000), at(6_000)), MUTE, "a second after at most");
         assert_eq!(unmuting.settle(&choice(MUTE_ITEM), at(7_000)), MUTE, "and again");
         let after = unmuting.settle(&press(1, 8_001), at(8_001));
-        assert_eq!(after, unmute(1, 1), "long enough after");
+        assert_eq!(after, Some(unmute(1, 1)), "long enough after");
         // Between the two the user pressed too, which the choice before it still leaves in doubt.
         let mut unmuting = Unmuting::default();
         assert_eq!(unmuting.settle(&press(1, 0), at(0)), MUTE, "the user mutes");
@@ -299,7 +311,11 @@ mod tests {
     #[test]
     fn a_spoken_mute_after_a_press_that_unmuted_leaves_the_users_own_in_doubt() {
         let mut unmuting = muted_since(0, 1);
-        assert_eq!(unmuting.settle(&press(1, 2_000), at(2_000)), unmute(0, 1), "the user unmutes");
+        assert_eq!(
+            unmuting.settle(&press(1, 2_000), at(2_000)),
+            Some(unmute(0, 1)),
+            "the user unmutes"
+        );
         unmuting.shown(None, at(2_010));
         // No press and no choice between: the user said it, or the core did it on its own.
         unmuting.shown(Some(3), at(5_000));
@@ -309,7 +325,7 @@ mod tests {
             "they may have meant it too"
         );
         let again = unmuting.settle(&press(1, 6_600), at(6_600));
-        assert_eq!(again, unmute(1, 3), "again, so they mean it");
+        assert_eq!(again, Some(unmute(1, 3)), "again, so they mean it");
     }
 
     #[test]
@@ -323,7 +339,7 @@ mod tests {
         assert_eq!(unmuting.settle(&press(1, 3_000), at(3_000)), MUTE, "no tray shows the mute");
         unmuting.shown(Some(1), at(7_000));
         let asked = unmuting.settle(&press(1, 7_001), at(7_001));
-        assert_eq!(asked, unmute(0, 1), "the press asked for it");
+        assert_eq!(asked, Some(unmute(0, 1)), "the press asked for it");
     }
 
     #[test]

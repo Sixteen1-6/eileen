@@ -417,9 +417,9 @@ fn a_press_after_a_mute_the_tray_has_not_drawn_leaves_the_real_core_muted() {
     assert_eq!(core.heard(4), [unmuting(), muting()].concat(), "the core muted anew");
     shell_took(MuteMark { epoch: 3, answers: None });
     presses(2);
-    let pressed = core.settle(1);
-    assert_eq!(core.audio.try_recv().ok(), None, "the core stays muted after {pressed:?}");
-    assert_eq!(pressed, [unmute(0, 1)], "the press names the mute the tray shows");
+    let second = core.settle(1);
+    assert_eq!(core.audio.try_recv().ok(), None, "the core stays muted after {second:?}");
+    assert_eq!(second, [unmute(0, 1)], "the press names the mute the tray shows");
     shell_took(MuteMark { epoch: 3, answers: Some(PressId(0)) });
     release.send(true).unwrap();
     // The thread draws the change before it takes the next toast.
