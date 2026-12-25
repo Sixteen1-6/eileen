@@ -163,16 +163,21 @@ async fn a_denial_reaches_the_model_in_the_core_s_words_and_is_not_noted() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_reason_longer_than_a_reply_may_be_becomes_an_error() {
+async fn a_reason_reaches_the_model_whole_or_becomes_an_error() {
     let mut rig = rig(Options::default());
     let mut shim = rig.worker(1).await;
-    shim.write(&asks(1, command("call_1", "ls"))).await;
-    let asked = rig.asked().await;
-    let reason = "x".repeat(2 * usize::from(ResultBudget::MAX.tokens()));
-    rig.decides(&asked, HookDecision::Deny { reason });
-    let reply = shim.result().await;
-    assert!(reply.is_error, "Codex runs nothing on that either");
-    assert!(ResultBudget::MAX.holds(&reply.content), "{reply:?}");
+    // Two characters count as a token, and the reply has a few besides its reason.
+    let most = 2 * usize::from(ResultBudget::MAX.tokens());
+    for (id, characters) in [(1, most - 200), (2, most)] {
+        shim.write(&asks(id, command("call_1", "ls"))).await;
+        let asked = rig.asked().await;
+        let reason = "x".repeat(characters);
+        rig.decides(&asked, HookDecision::Deny { reason: reason.clone() });
+        let reply = shim.result().await;
+        assert_eq!(reply == denied(id, &reason), id == 1, "{characters}");
+        assert_eq!(reply.is_error, id == 2, "Codex runs nothing on an error either");
+        assert!(ResultBudget::MAX.holds(&reply.content), "{characters}");
+    }
 }
 
 #[test]
@@ -215,13 +220,14 @@ async fn whatever_is_no_yes_to_that_very_input_is_a_no() {
     let mut shim = rig.worker(1).await;
     let allow = |input: Value| json!({ "behavior": "allow", "updatedInput": input }).to_string();
     let yes = allow(json!({ "command": "ls" }));
+    let ask = json!({ "behavior": "ask", "updatedInput": { "command": "ls" } }).to_string();
     let deny = ApproveReply::deny("The person said no: use the other branch.").text();
     let table = [
         ("a no", text(&deny), "The person said no: use the other branch."),
         ("a no without words", text(&ApproveReply::deny(" ").text()), "nobody said yes"),
         ("a yes to another command", text(&allow(json!({ "command": "ls -a" }))), "nobody said"),
         ("a yes to nothing", text(r#"{"behavior":"allow"}"#), "nobody said yes"),
-        ("another word", text(r#"{"behavior":"ask"}"#), "nobody said yes"),
+        ("another word for that input", text(&ask), "nobody said yes"),
         ("text", text("yes"), "nobody said yes"),
         ("no text", text(""), "nobody said yes"),
         ("nothing", Vec::new(), "nobody said yes"),
