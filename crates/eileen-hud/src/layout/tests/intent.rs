@@ -54,7 +54,7 @@ fn luminance([red, green, blue]: [f64; 3]) -> f64 {
 }
 
 /// The contrast between two colours, from 1 to 21 (WCAG 2.2, contrast ratio).
-fn contrast(a: [f64; 3], b: [f64; 3]) -> f64 {
+pub(super) fn contrast(a: [f64; 3], b: [f64; 3]) -> f64 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
@@ -140,7 +140,7 @@ fn one_line_of_the_outline_stands_out_from_any_background() {
 #[test]
 fn a_faint_hud_shows_the_outline_at_an_opacity_it_can_be_seen_at() {
     let layers = |opacity_pct: u8, target: Option<Rect>| {
-        let mut state = super::crowded(Corner::BottomRight);
+        let mut state = state(Corner::BottomRight);
         state.layout.opacity_pct = opacity_pct;
         state.intent = target.map(|rect| aim(rect, "Save"));
         let frame = lay(&state, &DESKTOP);
