@@ -2,8 +2,9 @@ use eileen_contracts::ids::{AgentId, Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
     AgentEntry, AgentEvent, AgentList, AgentNews, AgentPage, AgentState, PermitAnswer, PermitBy,
-    WantNeed, name,
+    ReadAgent, WantNeed, name,
 };
+use serde_json::json;
 use tokio::time::sleep;
 
 use super::state::SLEPT;
@@ -215,6 +216,28 @@ async fn what_was_asked_before_a_sleep_is_not_made_after_it() {
     };
     let (three, ()) = tokio::join!(carried(&remote, "three"), answers);
     assert_eq!(three, (Ok(Body::new()), SECOND));
+}
+
+#[tokio::test(start_paused = true)]
+async fn after_a_page_that_took_long_the_next_asks_for_less() {
+    let (remote, _events) = remote();
+    link(&remote);
+    let wanted = ReadAgent { agent: AgentId::from_parts(1, 1), after: 0, limit: 100 };
+    let page = json!({ "entries": [0, 0, 0, 0] }).as_object().unwrap().clone();
+    let mut limits = Vec::new();
+    for _ in 0..3 {
+        let connection = async {
+            remote.state().make(|_, with| {
+                limits.push(with["limit"].clone());
+                Ok(10)
+            });
+            sleep(10 * SECOND).await;
+            remote.heard(Heard::Answer { id: 10, answer: Ok(page.clone()) });
+        };
+        let (came, ()) = tokio::join!(remote.carry(name::READ, body(&wanted)), connection);
+        assert_eq!(came, Ok(page.clone()));
+    }
+    assert_eq!(limits, [100, 2, 2], "as many as come in five seconds");
 }
 
 #[tokio::test(start_paused = true)]

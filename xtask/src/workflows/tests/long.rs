@@ -1,11 +1,20 @@
 //! `long.yml`, which starts the long lanes by hand or for a label on a pull request, and what the
 //! workflows that run for long on somebody's commit may do (BUILD.md section 4.6).
 
-use super::{job, jobs, steps};
+use super::{indent_of, job, jobs, steps};
 
 const LONG: &str = include_str!("../../../../.github/workflows/long.yml");
 const FUZZ: &str = include_str!("../../../../.github/workflows/fuzz.yml");
 const SIMULATOR: &str = include_str!("../../../../.github/workflows/simulator.yml");
+
+/// What a job's token may do, without the reasons for it.
+pub(super) fn granted<'a>(job: &[&'a str]) -> Vec<&'a str> {
+    let granted = job.iter().skip_while(|line| **line != "    permissions:").skip(1);
+    granted
+        .take_while(|line| indent_of(line) > 4)
+        .map(|line| line.split(" #").next().unwrap_or_default().trim())
+        .collect()
+}
 
 #[test]
 fn long_runs_start_from_the_actions_tab_or_a_label() {
@@ -77,10 +86,14 @@ fn no_job_hides_a_failure_or_has_more_than_a_read_only_token() {
         assert!(!jobs(workflow).is_empty(), "{workflow}");
         for name in jobs(workflow) {
             let job = job(workflow, name);
-            let text = job.join("\n");
-            assert!(text.contains("    permissions:\n      contents: read\n"), "{name}: {text}");
-            assert_eq!(text.matches(": read").count(), 1, "{name}: {text}");
-            assert!(!text.contains(": write"), "{name}: {text}");
+            // The fuzz corpus is an artifact.
+            let wanted: &[&str] = match name {
+                "corpus" => &["actions: read"],
+                "fuzz" => &["actions: read", "contents: read"],
+                "plan" if workflow == FUZZ => &["actions: read", "contents: read"],
+                _ => &["contents: read"],
+            };
+            assert_eq!(granted(&job), wanted, "{name}");
             for step in steps(&job) {
                 if step.contains("actions/checkout@") {
                     assert!(step.contains("persist-credentials: false\n"), "{name}: {step}");

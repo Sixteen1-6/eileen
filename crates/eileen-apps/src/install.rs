@@ -7,16 +7,19 @@
 //! building a source distribution runs its own code. OCI images and remote-only entries are
 //! refused.
 //!
-//! An npm install takes two steps. The plan's command only works out the tree and writes it to
+//! An npm install runs npm twice. The plan's command only works out the tree and writes it to
 //! `package-lock.json` in the folder. [`lock`] checks that lockfile and writes the one `npm ci`
-//! then installs from, and gives its digest and the launch command. Which packages of the tree the
-//! server needs depends on the [`platform`] that the user's Node.js runs on, so Node.js is asked
-//! for that first. Running the commands comes later.
+//! then installs from. Which packages of the tree the server needs depends on the [`platform`] that
+//! the user's Node.js runs on, so Node.js is asked for that first. [`run`] takes the install
+//! through all of that, step by step, and [`failure`] says why one ended early.
 
+pub mod failure;
 pub mod lock;
 mod needed;
 pub mod platform;
 mod range;
+pub mod run;
+pub(crate) mod said;
 
 use eileen_contracts::learn::PackageType;
 use eileen_contracts::tools::worker::RegistryServer;
@@ -37,8 +40,10 @@ pub const PYPI_INDEX: &str = "https://pypi.org/simple";
 ///
 /// npm tries a download three times. It waits 1 s and then 10 s between them here, not its own
 /// 10 s and 60 s, which would hold the user up for minutes when a checksum is wrong.
-const NPM_SWITCHES: [&str; 11] = [
+const NPM_SWITCHES: [&str; 12] = [
     "--ignore-scripts",
+    // npm calls a file that it could not write a warning.
+    "--loglevel=warn",
     "--https-proxy=closed://only-npmjs.org",
     "--noproxy=registry.npmjs.org",
     "--fetch-retry-mintimeout=1000",
@@ -49,6 +54,45 @@ const NPM_SWITCHES: [&str; 11] = [
     "--no-audit",
     "--no-fund",
     "--no-update-notifier",
+];
+/// The program that npm gets for git, in the install's folder, where there is none.
+const NO_GIT: &str = "/no-git";
+/// The variables that an install's commands get from Eileen's own environment, where they are
+/// set, and no others: npm, uv and Node.js take settings from variables too, such as
+/// `npm_config_omit`, `UV_INDEX` and `NODE_OPTIONS`, which names files for Node.js to run first.
+/// On Windows the case of a name does not count, and `PATH` is often written `Path`.
+///
+/// They are what the MCP SDK for Python starts a server with, the other names of the folder for
+/// temporary files, and the certificates that a company or a virus scanner had the user add.
+pub const ENV: [&str; 28] = [
+    "APPDATA",
+    "COMSPEC",
+    "HOME",
+    "HOMEDRIVE",
+    "HOMEPATH",
+    "LOCALAPPDATA",
+    "LOGNAME",
+    "NODE_EXTRA_CA_CERTS",
+    "PATH",
+    "PATHEXT",
+    "PROCESSOR_ARCHITECTURE",
+    "PROGRAMDATA",
+    "PROGRAMFILES",
+    "PROGRAMFILES(X86)",
+    "PROGRAMW6432",
+    "SHELL",
+    "SSL_CERT_DIR",
+    "SSL_CERT_FILE",
+    "SYSTEMDRIVE",
+    "SYSTEMROOT",
+    "TEMP",
+    "TERM",
+    "TMP",
+    "TMPDIR",
+    "USER",
+    "USERNAME",
+    "USERPROFILE",
+    "WINDIR",
 ];
 /// The status of an entry that may be installed.
 const ACTIVE: &str = "active";
@@ -63,12 +107,16 @@ const MAX_VERSION: usize = 64;
 /// for `PyPI` it installs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstallPlan {
+    /// The entry's id in the MCP registry.
+    pub registry_id: String,
     /// The package registry.
     pub package_type: PackageType,
     /// The package.
     pub identifier: String,
     /// The exact version.
     pub version: String,
+    /// The folder to install it into.
+    pub folder: String,
     /// The program to start through the supervisor: `npm` or `uv`.
     pub program: &'static str,
     /// Its arguments.
@@ -103,9 +151,9 @@ pub enum InstallRefusal {
     BadFolder,
 }
 
-/// The plan for installing `server` into `folder`, `%LOCALAPPDATA%\eileen\mcp\<app>\`: its first
-/// npm package, else its first `PyPI` package. The folder must be empty, since npm adds the
-/// package to a `package.json` it finds there.
+/// The plan for installing `server` into `folder`, a new one for this install under
+/// `%LOCALAPPDATA%\eileen\mcp\<app>\`: its first npm package, else its first `PyPI` package. The
+/// folder must be empty, since npm adds the package to a `package.json` it finds there.
 pub fn plan_install(server: &RegistryServer, folder: &str) -> Result<InstallPlan, InstallRefusal> {
     let status = server.status.get();
     if status != ACTIVE {
@@ -129,7 +177,7 @@ pub fn plan_install(server: &RegistryServer, folder: &str) -> Result<InstallPlan
     };
     let identifier = package.identifier.get().clone();
     let version = package.version.get().clone();
-    let plan = match package_type {
+    let (program, args) = match package_type {
         PackageType::Npm => {
             if !npm_name_ok(&identifier) {
                 return Err(InstallRefusal::BadIdentifier);
@@ -139,7 +187,7 @@ pub fn plan_install(server: &RegistryServer, folder: &str) -> Result<InstallPlan
             }
             let mut args = npm_args(&["install", "--package-lock-only", "--save-exact"], folder);
             args.push(format!("{identifier}@{version}"));
-            InstallPlan { package_type, identifier, version, program: "npm", args }
+            ("npm", args)
         }
         PackageType::Pypi | PackageType::AppBundled => {
             if !pypi_name_ok(&identifier) {
@@ -162,16 +210,18 @@ pub fn plan_install(server: &RegistryServer, folder: &str) -> Result<InstallPlan
             .map(str::to_owned)
             .chain([format!("{identifier}=={version}")])
             .collect();
-            InstallPlan {
-                package_type: PackageType::Pypi,
-                identifier,
-                version,
-                program: "uv",
-                args,
-            }
+            ("uv", args)
         }
     };
-    Ok(plan)
+    Ok(InstallPlan {
+        registry_id: server.registry_id.clone(),
+        package_type,
+        identifier,
+        version,
+        folder: folder.to_owned(),
+        program,
+        args,
+    })
 }
 
 /// The arguments of an npm command that works in `folder` alone. It gets paths there that do not
@@ -183,7 +233,7 @@ fn npm_args(command: &[&str], folder: &str) -> Vec<String> {
         .chain(&NPM_SWITCHES)
         .map(|arg| (*arg).to_owned())
         .chain([
-            format!("--git={folder}/no-git"),
+            format!("--git={folder}{NO_GIT}"),
             format!("--script-shell={folder}/no-shell"),
             // npm refuses to read one file as both.
             format!("--userconfig={folder}/no-user-npmrc"),
@@ -294,7 +344,7 @@ mod tests {
     use eileen_contracts::learn::PackageType;
     use eileen_contracts::tools::worker::{RegistryPackage, RegistryServer};
 
-    use super::{InstallRefusal, pep440_ok, plan_install, semver_ok};
+    use super::{ENV, InstallRefusal, pep440_ok, plan_install, semver_ok};
 
     const FOLDER: &str = r"C:\Users\me\AppData\Local\eileen\mcp\resolve";
 
@@ -338,6 +388,7 @@ mod tests {
                 "--package-lock-only",
                 "--save-exact",
                 "--ignore-scripts",
+                "--loglevel=warn",
                 "--https-proxy=closed://only-npmjs.org",
                 "--noproxy=registry.npmjs.org",
                 "--fetch-retry-mintimeout=1000",
@@ -358,6 +409,24 @@ mod tests {
                 "@someone/resolve-mcp@1.2.0",
             ]
         );
+    }
+
+    /// Every name counts here: each is one more thing that decides what a command does.
+    #[test]
+    fn a_command_gets_only_what_it_needs_of_the_environment() {
+        assert_eq!(
+            ENV.join(" "),
+            "APPDATA COMSPEC HOME HOMEDRIVE HOMEPATH LOCALAPPDATA LOGNAME NODE_EXTRA_CA_CERTS PATH \
+             PATHEXT PROCESSOR_ARCHITECTURE PROGRAMDATA PROGRAMFILES PROGRAMFILES(X86) PROGRAMW6432 \
+             SHELL SSL_CERT_DIR SSL_CERT_FILE SYSTEMDRIVE SYSTEMROOT TEMP TERM TMP TMPDIR USER \
+             USERNAME USERPROFILE WINDIR"
+        );
+        for name in ENV.map(str::to_ascii_lowercase) {
+            let of_the_tools = ["npm_", "node_", "uv_", "pip_", "python", "git_"];
+            let is_a_setting = of_the_tools.iter().any(|start| name.starts_with(start));
+            assert!(!is_a_setting || name == "node_extra_ca_certs", "{name}");
+            assert!(!name.ends_with("_proxy"), "{name}");
+        }
     }
 
     #[test]
