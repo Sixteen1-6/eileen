@@ -150,7 +150,8 @@ impl App {
         // SAFETY: the app, whose property is a set of flags.
         let options =
             unsafe { GIVES_INTEGER(self.app, method(c"currentSystemPresentationOptions")) };
-        options & COVERS != 0
+        // TRIAL
+        options & COVERS != 0 && std::env::var("EILEEN_HUD_TRIAL").as_deref() != Ok("stays")
     }
 
     /// Waits for the next event until the time is up, which gives `None`.

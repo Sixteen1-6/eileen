@@ -177,6 +177,18 @@ fn bitmap(layers: &[(&Layer, Vec<Vec<[u8; 4]>>)]) -> Vec<u8> {
     file
 }
 
+/// Prints the picture as text, since the log is what comes back from GitHub.
+#[expect(clippy::disallowed_methods, reason = "a trial")]
+fn prints(file: &str, name: &str) {
+    let script =
+        "sips -s format png \"$0.bmp\" --out \"$0.png\" >&2 && base64 -b 3000 -i \"$0.png\"";
+    let out = std::process::Command::new("/bin/sh").args(["-c", script, file]).output().unwrap();
+    println!("TRIAL {name}: {}", String::from_utf8_lossy(&out.stderr).trim());
+    for (nth, line) in String::from_utf8_lossy(&out.stdout).lines().enumerate() {
+        println!("PICTURE {name}.png {nth} {line}");
+    }
+}
+
 #[test]
 fn pictures() {
     let folder =
@@ -222,7 +234,9 @@ fn pictures() {
                 }
             }
             if !layers.is_empty() {
-                std::fs::write(format!("{folder}/{name}-{scale}x.bmp"), bitmap(&layers)).unwrap();
+                let file = format!("{folder}/{name}-{scale}x");
+                std::fs::write(format!("{file}.bmp"), bitmap(&layers)).unwrap();
+                prints(&file, &format!("{name}-{scale}x"));
             }
         }
     }

@@ -84,7 +84,8 @@ impl Panel {
         }
         let trial = std::env::var("EILEEN_HUD_TRIAL").unwrap_or_default();
         for (set, value) in part.places() {
-            let value = if trial == "shared" && set == c"setSharingType:" { 1 } else { value };
+            let shared = trial == "shared" || trial == "stays";
+            let value = if shared && set == c"setSharingType:" { 1 } else { value };
             // SAFETY: an `NSPanel`, each of whose setters here takes a number of the header's.
             unsafe { TAKES_INTEGER(panel, method(set), value) };
         }
