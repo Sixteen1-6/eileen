@@ -33,6 +33,7 @@ mod intent;
 mod overlay;
 mod pager;
 mod panel;
+mod room;
 mod strip;
 mod unseen;
 mod words;
