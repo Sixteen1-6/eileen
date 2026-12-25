@@ -244,7 +244,10 @@ building it settled:
 - **What is open is a state, not a message.** A message can be lost, come twice, or reach a computer that
   has just started again. So the home keeps what its agents' entries say, and whatever the other computer
   says of an agent names the oldest thing that it waits for. A question that ended while the home was away
-  is gone here too with the next word about its agent. Whoever asks the person looks at all that is open.
+  is gone here too with the next word about its agent. Whoever asks the person looks at all that is open,
+  after each thing that happens. Known limit: one that ended behind an older one that is still open, in an
+  entry which the other computer no longer keeps, is shown until the older one ends too, or until somebody
+  answers it and hears that it is not open.
 - **A yes names what was shown.** It carries the BLAKE3 digest of the call as this Eileen read it, without
   the reasons, the time and what more a yes could be for. A release that leaves out a field which it does
   not know comes to another digest, and its yes is refused, so nobody says yes to a part of a command. A no
@@ -255,9 +258,15 @@ building it settled:
 - **Who may answer is settled at both ends.** The agent's computer takes an answer only from the computer
   that started the agent, and only to something the agent still waits for. The home sends none that came by
   way of a tool, so no model can answer for the person.
-- **A question ends once**: with its answer, its time, its turn or its agent. An agent has at most 16 open,
-  and the next is denied at once. So is one that nobody could answer: the home has not been heard since this
-  node started, or its Eileen knows no permissions.
+- **A question ends once**: with its answer, its time, its turn or its agent, and the first of these counts.
+  A session whose question runs out of time is told when somebody had answered it just before
+  (`Session::give_up`), and takes that answer.
+- **An agent has at most 16 questions open**, and the next is denied at once. So is one that nobody could
+  answer: the home has not been heard since this node started, its Eileen knows no permissions, or the
+  question says of nothing that it would be enough. The home has room for all that a whole computer can have
+  open, 512, or it would leave one out that nobody could settle.
+- **The bypass mode allows nothing yet.** A yes by it counts only where whoever sits at the agent's computer
+  can see that it is on, and nothing shows that so far.
 - **Nothing that is shown is cut.** A call of more than 16 KiB is denied, with words that say why.
 
 `tests/it/permits.rs` lets two whole nodes ask and answer over 30 drawn bad networks, about 600 questions in

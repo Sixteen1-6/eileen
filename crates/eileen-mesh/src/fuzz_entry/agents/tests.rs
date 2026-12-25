@@ -15,7 +15,7 @@ use super::*;
 use crate::agents::NO_AGENT;
 use crate::permit::tests::{permit, want};
 
-const SEEDS: Range<u64> = 0..32;
+const SEEDS: Range<u64> = 0..48;
 
 #[derive(Default)]
 struct Draw {
@@ -82,7 +82,7 @@ impl Draw {
 
     /// An answer to what an agent of `book` waits for, or now and then to anything.
     fn permit(&mut self, book: &Book) -> String {
-        let open = self.pick(4);
+        let open = self.pick(book.wants.len().clamp(1, 4) as u64);
         let ((agent, request), asked) = match book.wants.iter().nth(open) {
             Some((at, want)) if !self.one_in(8) => (*at, want.clone()),
             _ => ((self.agent(), self.below(9)), self.want()),
