@@ -31,7 +31,7 @@ use tokio::sync::{Notify, mpsc, watch};
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
-use super::component::{Effects, Inputs, Shutdown, last_inputs};
+use super::component::{Effects, Inputs, Shutdown, last_inputs, spawned};
 use super::models::hanging_probe;
 use super::worker::{HANG, Scratch, USER_PATH, config, faults, spec, with_logs};
 
@@ -505,15 +505,12 @@ async fn a_stop_while_the_brain_starts_ends_it_at_once_and_closes_its_endpoints(
 #[tokio::test]
 async fn a_component_whose_task_is_aborted_leaves_no_brain_that_is_still_starting() {
     let dir = Scratch::new();
-    let harness = Harness::playing(&dir, None, PENDING, LONG_START);
-    timeout(HANG, harness.endpoints.opened.notified()).await.expect("the brain never opened");
+    let mut harness = Harness::playing(&dir, None, PENDING, LONG_START);
+    spawned(&harness.jobs).await;
     harness.run.abort();
-    let closed = async {
-        while harness.endpoints.calls() != ["open 1", "close 1"] {
-            tokio::task::yield_now().await;
-        }
-    };
-    timeout(HANG, closed).await.expect("its process went on without the component");
+    assert_eq!(last_inputs(&mut harness.inputs).await, [], "it says no more than at a shutdown");
+    assert_eq!(harness.endpoints.calls(), ["open 1", "close 1"], "its endpoints are closed");
+    assert!(harness.jobs.is_empty(), "its process is gone");
 }
 
 #[tokio::test]

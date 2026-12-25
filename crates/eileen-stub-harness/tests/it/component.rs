@@ -107,6 +107,16 @@ impl InputSink for Inputs {
     }
 }
 
+/// Waits until a session's process runs, which is some time after its endpoints were opened.
+pub(super) async fn spawned(jobs: &Jobs) {
+    let runs = async {
+        while jobs.is_empty() {
+            tokio::task::yield_now().await;
+        }
+    };
+    timeout(HANG, runs).await.expect("no process started");
+}
+
 /// Waits until every task of the component has ended, since each one could still send an input, and
 /// gives what they sent meanwhile.
 pub(super) async fn last_inputs(inputs: &mut mpsc::Receiver<Envelope<Input>>) -> Vec<Input> {
@@ -227,16 +237,6 @@ impl Harness {
     /// Waits for the registry's next `open`.
     async fn opened(&self) {
         timeout(HANG, self.endpoints.opened.notified()).await.expect("the session never opened");
-    }
-
-    /// Waits until a session's process runs, which is some time after its endpoints were opened.
-    async fn spawned(&self) {
-        let runs = async {
-            while self.jobs.is_empty() {
-                tokio::task::yield_now().await;
-            }
-        };
-        timeout(HANG, runs).await.expect("no process started");
     }
 
     /// Stops the component and waits for it, checks that no input came after the last one the
@@ -472,7 +472,7 @@ async fn a_component_whose_task_is_aborted_leaves_no_session_that_is_still_start
     let mut harness =
         Harness::within(&dir, "driver-pending.ndjson", Endpoints::default(), LONG_START);
     harness.send(WorkerCmd::Start(core_spec())).await;
-    harness.spawned().await;
+    spawned(&harness.jobs).await;
     harness.run.abort();
     assert_eq!(last_inputs(&mut harness.inputs).await, [], "it says no more than at a shutdown");
     let both = [format!("open {}", ws()), format!("close {}", ws())];

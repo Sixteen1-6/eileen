@@ -160,10 +160,14 @@ impl HarnessComponent {
             tasks.refusals.retain(|task| !task.0.is_finished());
             self.route(effect, &mut tasks, &inputs);
         }
-        // All of them before any is waited for. Their senders stay until every task has ended, so
-        // no session sees its channels close.
+        // All of them before any is waited for. A session's senders stay until its task has ended,
+        // so it never sees its channels close. A brain's slot goes now, so a process that ends by
+        // itself meanwhile tells the core nothing.
         for task in tasks.all() {
             task.abort();
+        }
+        if let Some(brains) = &mut tasks.brains {
+            brains.let_go();
         }
         // An aborted task ends at its next await; its error says only that it was aborted.
         let _stopped = tokio::time::timeout(STOP_DEADLINE, async {

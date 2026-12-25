@@ -1063,7 +1063,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   - **Now** the component holds each task in an `AbortOnDropHandle`, whose drop aborts it, so its
     sessions end with it however it goes. A shutdown still aborts them all and then waits for them.
     It goes through one list for both, and the channels to the sessions stay open until they have
-    ended.
+    ended. The brain's slots go as soon as their tasks are aborted, as before, so that a process
+    which ends by itself in that moment still tells the core nothing.
   - **Read**, on 2026-12-24: tokio-util's type of that name (`tokio-rs/tokio` at 1aa0232a:
     `tokio-util/src/task/abort_on_drop.rs`), Codex, which holds the task of a turn in it
     (`openai/codex` at e5704dc1: `codex-rs/core/src/state/active_turn.rs`), and Zed, where a tokio
@@ -1077,6 +1078,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     `it::component::a_component_whose_task_is_aborted_leaves_nothing_that_waits_for_the_cores_queue`,
     `it::component_brain::a_component_whose_task_is_aborted_leaves_no_brain_that_is_still_starting` and
     `it::component_brain::a_component_whose_task_is_aborted_leaves_no_brain_that_waits_for_the_cores_queue`.
+    For the slots at a shutdown, `eileen-harness`'s
+    `component::brains::tests::as_the_component_stops_the_slots_go_and_their_tasks_are_still_waited_for`.
 
 ## Surprises
 

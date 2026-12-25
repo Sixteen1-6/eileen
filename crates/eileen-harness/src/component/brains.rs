@@ -228,6 +228,13 @@ impl Brains {
         self.slots.values_mut().map(|slot| &mut slot.task).chain(&mut self.ending)
     }
 
+    /// Lets go of the slots as the component stops, once their tasks are aborted, but keeps the
+    /// tasks. One in the middle of a poll then knows why it ends ([`shut_down`]).
+    pub(super) fn let_go(&mut self) {
+        let slots = std::mem::take(&mut self.slots);
+        self.ending.extend(slots.into_values().map(|slot| slot.task));
+    }
+
     /// Has the slot's process answer `question` and nothing else from now on; false when no process
     /// is there to hear it.
     fn want(&self, slot: BrainSlot, question: Wanted) -> bool {
