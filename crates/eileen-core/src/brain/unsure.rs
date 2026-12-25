@@ -65,7 +65,7 @@ const HELD_MAX_WORDS: usize = 30;
 pub(super) enum Addressee {
     /// Eileen: the gate was sure. Whether the brain asked for a job, or to change one.
     Sure { acted: bool },
-    /// The brain was asked and has not said yet: the reply's clauses so far that say something.
+    /// The brain was asked and has not said yet: the reply's clauses so far.
     Unsure { held: Vec<String> },
     /// Eileen: the brain was asked, and answered or acted. Whether it acted, as above.
     Taken { acted: bool },
@@ -113,8 +113,7 @@ impl Core {
             }
             Addressee::Sure { .. } | Addressee::Taken { .. } => Some(clauses),
             Addressee::Unsure { held } => {
-                // Punctuation alone, such as a code fence or "...", answers nothing.
-                held.extend(clauses.into_iter().filter(|c| c.contains(char::is_alphanumeric)));
+                held.extend(clauses);
                 let answer =
                     cutter.has_screen() || is_answer(held, cutter) || (done && !held.is_empty());
                 answer.then(|| self.brain_took(cx))
@@ -158,8 +157,9 @@ impl Core {
         }
     }
 
-    /// An unsure turn was for Eileen: its words may be known, and the clauses kept back are
-    /// returned to be spoken. Nothing for a turn already settled.
+    /// An unsure turn was for Eileen: its words may be known, an older line on the HUD goes as for
+    /// any question of hers, and the clauses kept back are returned to be spoken. Nothing for a
+    /// turn already settled.
     fn brain_took(&mut self, cx: &mut Cx<'_>) -> Vec<String> {
         let Some(live) = self.brain.live.as_mut() else { return Vec::new() };
         let Addressee::Unsure { held } = &mut live.addressee else { return Vec::new() };
@@ -170,6 +170,7 @@ impl Core {
             cx.emit(turn_ctx(turn), BusEvent::Heard { text: Personal::new(said) });
         }
         self.engaged(cx.now, turn, authority);
+        self.hud.clear();
         held
     }
 

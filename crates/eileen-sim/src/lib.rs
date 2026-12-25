@@ -1,7 +1,7 @@
 //! The deterministic simulator (BUILD.md section 4.7): a `World` of simulated parts around the
 //! real core, inputs drawn from an `arbitrary::Unstructured` buffer, and invariants checked
 //! after every step. Development only. WP0's `wp0/xtask` built this skeleton; WP1 owns it from
-//! phase A's merge and grows it to every part, every fault and all sixteen invariants.
+//! phase A's merge and grows it to every part, every fault and every invariant.
 //!
 //! # Owns
 //!
@@ -13,11 +13,11 @@
 //!   `Ready`, a heartbeat a second, and the hangs, crashes, slow loads and loads that never
 //!   finish a test or a fault injects), the playback device in 10 ms callbacks, a scripted
 //!   brain ([`BrainReply`]) with one process per slot, each with its own instance number, at
-//!   the profile's pace, that can stall and fail, and scripted worker sessions that can crash
-//!   or run slow; the PC ([`pc`]): available memory, commit headroom and paging read into
-//!   `Input::Memory` every 5 s, `MachineEvent::Load`'s CPU load, power and build slot, and a
-//!   heavy app that grows and closes; and [`SimResolver`], the scripted intent resolver beside
-//!   its own settings validator.
+//!   the profile's pace, that can stall, fail, say nothing, crash and not start, and scripted
+//!   worker sessions that can crash or run slow; the PC ([`pc`]): available memory, commit
+//!   headroom and paging read into `Input::Memory` every 5 s, `MachineEvent::Load`'s CPU load,
+//!   power and build slot, and a heavy app that grows and closes; and [`SimResolver`], the
+//!   scripted intent resolver beside its own settings validator.
 //! - The world's fault points ([`faults`]), switched per run through `eileen_stdx::buggify`,
 //!   each fire recorded with its step, and fired exactly from those records in a replay; one
 //!   restarts the core from its snapshot, with its children gone.
