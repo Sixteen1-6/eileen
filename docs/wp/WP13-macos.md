@@ -455,8 +455,8 @@ panels (`NSPanel`) that have neither a frame nor a shadow: the overlay, which le
 through, and above it the strip, which takes them. Both stand on every space, above every app's
 windows, the Dock and the menu bar, and leave the keyboard and the front to the user's app. A panel
 holds a finished picture, and gets a new one only when its layer changed, so nothing is drawn while
-the HUD stands still. The tests of the program show the windows, once there is one on a Mac: they
-need the first thread of a process, which a test does not have.
+the HUD stands still. The tests of the program (below) show the windows: they need the first thread
+of a process, which a test does not have.
 
 - **Read.** Handy 0.10.3, whose overlay shows while the user dictates
   ([overlay.rs](https://github.com/cjpais/Handy/blob/v0.10.3/src-tauri/src/overlay.rs), MIT); the
@@ -512,6 +512,38 @@ can yet tell a press of the user's hand from one that a program made.
     shows (`every_pixel_of_a_window_comes_back`), so a button never answers beside itself.
   - After every change to the displays the frame is drawn again, also when the display is as it was:
     the system may have moved the windows meanwhile, and a click would hit what is no longer there.
+
+### The HUD's program on a Mac (`claude/project-thread-4aet1j`)
+
+`eileen-hud` runs on a Mac. It reads the core's state lines from standard input, shows them in the
+two panels and writes the clicks that count to standard output, until the core closes its pipe. What
+goes wrong it says on standard error, which the supervisor takes into the core's log. The runtime
+does not start it yet.
+
+Its tests start it as the core would and look at it as any other program can: the window server's
+list says where each window is, how strong it shows and that nobody shares it; a script clicks; a
+screenshot is taken; and an app of the tests' own is in front of the HUD or behind it. GitHub's Macs
+have a screen and let a program do all that, so CI runs the tests on every pull request.
+
+- **Read.** Electron 38's tests
+  ([screen-helpers.ts](https://github.com/electron/electron/blob/v38.0.0/spec/lib/screen-helpers.ts),
+  [api-browser-window-spec.ts](https://github.com/electron/electron/blob/v38.0.0/spec/api-browser-window-spec.ts),
+  MIT) and those of Chromium 140's windows
+  ([native_widget_mac_unittest.mm](https://github.com/chromium/chromium/blob/140.0.7339.80/ui/views/widget/native_widget_mac_unittest.mm),
+  [ui_controls_mac.mm](https://github.com/chromium/chromium/blob/140.0.7339.80/ui/base/test/ui_controls_mac.mm),
+  BSD-3-Clause). Ideas only; no code was copied.
+- **The same.** As in Electron, a test on one of CI's Macs takes a picture of the real screen and
+  looks for a colour that nothing else there has.
+- **Better here.**
+  - Of its switch that keeps a window out of screenshots, Electron only tests that it reads back as
+    it was set. Here a screenshot has to show what is behind the HUD, and only that, in every pixel
+    of its place (`a_screenshot_shows_what_is_behind_it`).
+  - Electron and Chromium ask the program itself whether its window shows. Here the window server
+    says so, and what a program only believes to show fails the test.
+  - Chromium's tests put a click into the program's own queue, for the window that the program finds
+    under the pointer. Here a click takes the way that a mouse's takes, through the window server, so
+    a test sees that the overlay lets it through to the app behind and that the strip does not
+    (`a_click_goes_through_the_overlay_and_not_through_the_strip`).
 
 ## Surprises
 

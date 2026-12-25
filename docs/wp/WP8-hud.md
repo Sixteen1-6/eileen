@@ -206,7 +206,9 @@ is still open. The platform-neutral parts that need no window are built ahead of
   again even when it stays the same, because the system may have moved the windows. Windows that
   fail to draw are hidden and tried again, and after five times in a row the process ends, so that
   the core starts another.
-  It is tested on a surface that a test plays. The binary runs it once a system has a surface.
+  It is tested on a surface that a test plays. On a Mac the binary runs it in the windows of
+  `eileen-hud-mac` ([WP13-macos.md](WP13-macos.md), "The HUD's program on a Mac"); elsewhere it
+  says that it is not built yet.
 
 ## Surprises
 

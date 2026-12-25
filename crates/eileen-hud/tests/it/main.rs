@@ -1,4 +1,10 @@
-//! Integration tests of the HUD crate's protocol, without a window or a core.
+//! Integration tests of the HUD crate: its protocol, without a window or a core, and on a Mac the
+//! program with its windows.
 
 #[cfg(test)]
 mod fuzz_corpus;
+#[cfg(test)]
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod mac {
+    mod desktop;
+}

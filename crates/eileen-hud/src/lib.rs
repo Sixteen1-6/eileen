@@ -1,15 +1,14 @@
 //! Eileen's on-screen layer (BUILD.md sections 2.9 and 3.3.6): the platform-neutral layout from
-//! `HudState` to a draw list (the mic, the conversation ring, the heard line, jobs, approvals,
-//! panels, suggestions, the first run, the machine panel), the HUD protocol, and the `eileen-hud`
-//! process that drives `eileen-hud-win`. A lib and a binary. Built so far: the protocol's reader
-//! and writer ([`protocol`]), the accessibility table ([`access`]), the draw list ([`draw`]) and
-//! the layout's strip (mic and conversation ring, the first run, approvals, lease, queued jobs,
-//! every panel, Back and "Save a test", heard line, live thumbnail) and overlay (indicators,
-//! machine chip, the input lock, what Eileen says, jobs, suggestions, the intent outline)
-//! ([`layout`]). The process's logic ([`session`]) reads state lines, keeps the frame to draw and
-//! turns the clicks that count into input lines, and its loop ([`process`]) runs that on the core's
-//! two pipes and any [`HudSurface`](eileen_platform::hud::HudSurface). No system has a surface yet,
-//! so the binary says so and ends.
+//! `HudState` to a draw list, the HUD protocol, and the `eileen-hud` process that shows it in the
+//! windows of `eileen-hud-win` or `eileen-hud-mac`. A lib and a binary. Built so far: the
+//! protocol's reader and writer ([`protocol`]), the accessibility table ([`access`]), the draw list
+//! ([`draw`]) and the layout's strip (mic and conversation ring, the first run, approvals, lease,
+//! queued jobs, every panel, Back and "Save a test", heard line, live thumbnail) and overlay
+//! (indicators, machine chip, the input lock, what Eileen says, jobs, suggestions, the intent
+//! outline) ([`layout`]). The process's logic ([`session`]) reads state lines, keeps the frame to
+//! draw and turns the clicks that count into input lines, and its loop ([`process`]) runs that on
+//! the core's two pipes and any [`HudSurface`](eileen_platform::hud::HudSurface). The binary does
+//! so on a Mac; elsewhere it says that it is not built yet and ends.
 //!
 //! # Owns
 //!
@@ -23,8 +22,8 @@
 //! # Does not own
 //!
 //! - The frame's types and the trait of the windows that draw it (`eileen_platform::hud`), the
-//!   windows, Raw Input and DWM thumbnails (`eileen-hud-win`), what the HUD shows (`eileen-core`
-//!   assembles `HudState`), or the settings flow its controls feed.
+//!   windows and what makes a click the user's own (`eileen-hud-win`, `eileen-hud-mac`), what the
+//!   HUD shows (`eileen-core` assembles `HudState`), or the settings flow its controls feed.
 //!
 //! # Invariants
 //!
@@ -47,24 +46,27 @@
 //!
 //! - Started by `eileen-runtime` through the supervisor; fed over the HUD pipe.
 //! - May depend on `eileen-rt`, `eileen-contracts`, `eileen-platform`, `eileen-stdx` and
-//!   `eileen-trace`; `eileen-hud-win` under the Windows target table.
+//!   `eileen-trace`; `eileen-hud-win` under the Windows target table and `eileen-hud-mac` under the
+//!   macOS one.
 //! - Must not depend on `eileen-core` or `eileen-runtime` (it is fed over the pipe) or rmcp, nor
-//!   know vendor CLI flags (section 3.1); nor on any other `-win` or `-linux` crate, or on
-//!   `eileen-hud-win` outside the Windows target table (check 15).
+//!   know vendor CLI flags (section 3.1); nor on any other `-win`, `-mac` or `-linux` crate, or on
+//!   those two outside their target tables (check 15).
 //! - Wire types: `HudStateLine` and `HudInputLine` (`eileen-contracts::hud`).
 //!
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-hud`.
 //! - Layers: protocol unit tests and the `hud_line` corpus replay (`it::fuzz_corpus`) on every
-//!   OS, draw-list snapshots on Linux, on a Mac every sample drawn by its renderer, the
-//!   accessibility test, the `hud_line` fuzz target, and desktop tests of the overlay on the
-//!   owner's PC.
+//!   OS, draw-list snapshots on Linux, the accessibility test, the `hud_line` fuzz target, and on a
+//!   Mac every sample drawn by its renderer and the program looked at by others
+//!   (`it::mac::desktop`).
 //! - A bug here starts as a draw-list snapshot diff nobody meant.
 //!
 //! # Traps
 //!
 //! - The HUD hides in presentation and full-screen states; a test of it must set that state.
+//! - The `desktop` tests take the Mac's screen for some seconds: an app of their own covers it, and
+//!   they click on that and on the HUD.
 //!
 //! # Logs and tracing
 //!
