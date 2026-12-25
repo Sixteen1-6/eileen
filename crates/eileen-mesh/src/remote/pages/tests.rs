@@ -8,8 +8,8 @@ fn read(limit: u16) -> Body {
     json!({ "limit": limit }).as_object().unwrap().clone()
 }
 
-fn page(entries: usize) -> Result<Body, Refusal> {
-    Ok(json!({ "entries": vec![0; entries] }).as_object().unwrap().clone())
+fn page(entries: usize) -> Body {
+    json!({ "entries": vec![0; entries] }).as_object().unwrap().clone()
 }
 
 impl Limit {
@@ -37,7 +37,7 @@ fn a_page_asks_for_as_much_as_came_in_time() {
         (1, SECOND / 20, 100),
         (100, Duration::ZERO, 256),
     ] {
-        limit.learn(Some(&page(came)), took);
+        limit.learn(Some(&Ok(page(came))), took);
         assert_eq!(limit.most(), next, "after {came} in {took:?}");
     }
 }
@@ -54,7 +54,7 @@ fn after_a_late_page_the_next_asks_for_one_entry() {
 #[test]
 fn nobody_gets_more_than_they_want() {
     let mut limit = Limit::default();
-    limit.learn(Some(&page(10)), 10 * SECOND);
+    limit.learn(Some(&Ok(page(10))), 10 * SECOND);
     for (wanted, gets) in [(1, 1), (5, 5), (6, 5)] {
         let mut wants = read(wanted);
         limit.cut(&mut wants);
