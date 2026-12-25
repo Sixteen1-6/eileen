@@ -15,8 +15,8 @@ use serde_json::{Value, json};
 use tokio::time::{self, Instant, timeout};
 
 use super::{
-    ACCOUNT_EMAIL, HANG, control_error, control_reply, driving, eileen_at, init, quiet_process,
-    ready_against, ready_under, runtime, session_of, worker_with,
+    ACCOUNT_EMAIL, HANG, START, control_error, control_reply, driving, eileen_at, init,
+    quiet_process, ready_against, ready_under, runtime, session_of, worker_with,
 };
 use crate::stream::control::MAX_OPEN_REQUESTS;
 use crate::stream::{Init, Line, parse};
@@ -80,19 +80,26 @@ fn init_in(mode: Option<&str>) -> Init {
     Init { permission_mode: mode.map(str::to_owned), ..init("connected", None) }
 }
 
-#[test]
-fn a_session_under_the_mode_is_ready_only_once_the_cli_says_it_is_in_its_bypass() {
-    let before = [
+/// What a session that starts under the mode is asked before its job, in order.
+const ASKED: [&str; 3] = ["initialize", "mcp_status", "set_permission_mode bypassPermissions"];
+
+/// The CLI's answers to all of [`ASKED`] but the last.
+fn connected() -> [String; 2] {
+    [
         control_reply("eileen_ready_1", &json!({})),
         control_reply("eileen_ready_2", &eileen_at("connected")),
-    ];
-    let asked_for_it = ["initialize", "mcp_status", "set_permission_mode bypassPermissions"];
+    ]
+}
+
+#[test]
+fn a_session_under_the_mode_is_ready_only_once_the_cli_says_it_is_in_its_bypass() {
+    let before = connected();
     let answered = |answer: String| [before.as_slice(), &[answer]].concat();
     let says = |response: &Value| answered(control_reply("eileen_ready_3", response));
 
     let exchange = ready_under(true, &says(&json!({ "mode": BYPASS })));
     assert!(matches!(exchange.ready, Ok(())), "ready: {exchange:?}");
-    assert_eq!(exchange.asked, asked_for_it, "asked for last, when Eileen is connected");
+    assert_eq!(exchange.asked, ASKED, "asked for last, when Eileen is connected");
 
     // One that names another mode, or none as an old CLI does, may be anywhere.
     for response in [json!({ "mode": DONT_ASK }), json!({ "mode": "plan" }), json!({}), Value::Null]
@@ -100,7 +107,7 @@ fn a_session_under_the_mode_is_ready_only_once_the_cli_says_it_is_in_its_bypass(
         let exchange = ready_under(true, &says(&response));
         let Err(Asked::Failed(refused)) = exchange.ready else { panic!("{exchange:?}") };
         assert_eq!(refused, DriverError::PermissionMode, "{response}");
-        assert_eq!(exchange.asked, asked_for_it, "{response}: never asked again");
+        assert_eq!(exchange.asked, ASKED, "{response}: never asked again");
     }
     let refusal = format!("not for {ACCOUNT_EMAIL}");
     let exchange = ready_under(true, &answered(control_error("eileen_ready_3", &refusal)));
@@ -112,6 +119,16 @@ fn a_session_under_the_mode_is_ready_only_once_the_cli_says_it_is_in_its_bypass(
     let exchange = ready_against(&before);
     assert!(matches!(exchange.ready, Ok(())), "ready: {exchange:?}");
     assert_eq!(exchange.asked, ["initialize", "mcp_status"], "outside the mode it is not asked");
+}
+
+/// It would otherwise hold its start for ever.
+#[test]
+fn a_cli_that_says_nothing_to_the_bypass_misses_the_deadline_of_its_start() {
+    let exchange = ready_under(true, &connected());
+    let Err(Asked::Failed(missed)) = &exchange.ready else { panic!("{exchange:?}") };
+    assert_eq!(*missed, DriverError::ReadyDeadline { secs: START.as_secs() });
+    assert_eq!(exchange.asked, ASKED, "that was the only answer missing");
+    assert_eq!(exchange.waited, START, "the one deadline for all of them");
 }
 
 /// Like a session that is refused while it runs.
@@ -203,22 +220,24 @@ fn a_session_that_is_not_known_to_be_back_is_ended_and_never_said_to_be() {
     });
 }
 
+/// It has 30 s (section 3.3.8).
 #[test]
 fn a_cli_that_does_not_answer_for_its_mode_in_time_is_ended() {
     runtime().block_on(async {
         for on in [false, true] {
             let mut cli = in_bypass();
             cli.set_bypass(on).await.unwrap();
-            later(MODE_DEADLINE / 2).await;
+            later(Duration::from_secs(15)).await;
             // A second request does not put off the first one's end.
             cli.set_bypass(on).await.unwrap();
+            later(Duration::from_secs(10)).await;
             let still_waits = {
                 let redactor = Redactor::new();
                 let mut waiting = pin!(cli.next(&redactor, None));
                 waiting.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending()
             };
             assert!(still_waits, "it has more time");
-            later(MODE_DEADLINE / 2).await;
+            later(Duration::from_secs(5)).await;
             let silent = DriverError::ControlDeadline { request: "set_permission_mode" };
             assert_ended(&mut cli, silent, "no answer").await;
         }
@@ -246,31 +265,52 @@ fn the_first_of_two_deadlines_ends_the_session() {
 }
 
 #[test]
-fn an_answer_that_a_later_request_overtook_says_nothing() {
+fn the_last_request_that_the_cli_carried_out_says_where_the_session_is() {
     runtime().block_on(async {
-        for (asked, replies, says) in [
-            (vec![false, true], vec![names(1, DONT_ASK), names(2, BYPASS)], true),
+        // What a session in the bypass is asked, and each answer with what is told of it.
+        for (asked, answers) in [
+            (vec![false, true], vec![(names(1, DONT_ASK), None), (names(2, BYPASS), Some(true))]),
             (
                 vec![false, true, false],
-                vec![names(1, DONT_ASK), names(2, BYPASS), names(3, DONT_ASK)],
-                false,
+                vec![
+                    (names(1, DONT_ASK), None),
+                    (names(2, BYPASS), None),
+                    (names(3, DONT_ASK), Some(false)),
+                ],
             ),
-            // The CLI refused the first, and the second is still to be answered.
-            (vec![false, false], vec![refuses(1), names(2, DONT_ASK)], false),
-            // Neither did anything: the session was in it all along.
-            (vec![false, true], vec![refuses(1), refuses(2)], true),
+            // A refusal changes nothing, before one that is carried out, after it, or alone.
+            (vec![false, false], vec![(refuses(1), None), (names(2, DONT_ASK), Some(false))]),
+            (vec![false, true], vec![(names(1, DONT_ASK), None), (refuses(2), Some(false))]),
+            (vec![false, true], vec![(refuses(1), None), (refuses(2), Some(true))]),
+            // An answer to the first that comes after the second's says where the session was.
+            (vec![true, false], vec![(names(2, DONT_ASK), Some(false)), (names(1, BYPASS), None)]),
+            (vec![false, true], vec![(names(2, BYPASS), Some(true)), (names(1, DONT_ASK), None)]),
         ] {
             let mut cli = in_bypass();
             for on in &asked {
                 cli.set_bypass(*on).await.unwrap();
             }
-            let (last, before) = replies.split_last().unwrap();
-            for reply in before {
-                assert_eq!(told(&mut cli, reply).await, None, "{asked:?}: {reply}");
+            for (answer, says) in answers {
+                assert_eq!(told(&mut cli, &answer).await, says, "{asked:?}: {answer}");
             }
-            assert_eq!(told(&mut cli, last).await, Some(says), "{asked:?}: {last}");
             assert!(cli.running(), "{asked:?}: it goes on");
             cli.kill().await;
+        }
+    });
+}
+
+/// Nobody knows what its CLI lets through until it answers the later request.
+#[test]
+fn an_answer_that_names_neither_mode_ends_the_session_whatever_was_asked_since() {
+    runtime().block_on(async {
+        for on in [false, true] {
+            for answer in [names(1, "plan"), control_reply("eileen_1", &json!({}))] {
+                let mut cli = in_bypass();
+                cli.set_bypass(!on).await.unwrap();
+                cli.set_bypass(on).await.unwrap();
+                assert_eq!(told(&mut cli, &answer).await, None, "nothing is said of {answer}");
+                assert_ended(&mut cli, DriverError::PermissionMode, &answer).await;
+            }
         }
     });
 }

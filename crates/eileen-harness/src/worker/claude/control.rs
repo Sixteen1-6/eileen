@@ -14,8 +14,9 @@
 //!   to end it. So whoever hears `on: false` can rely on it, and hears of an end otherwise.
 //! - A CLI that names neither of the two modes ends the session whichever way it was to go: nobody
 //!   then knows what it lets through.
-//! - While a later request is still to be answered, an answer tells the caller nothing: the last
-//!   one's says where the session is.
+//! - Of several requests the last one that the CLI carried out counts, in whatever order its
+//!   answers come: a success settles the earlier ones with it ([`Requests::settle`]). While one is
+//!   still to be answered, the caller hears nothing.
 //! - Requests are written only where the caller sends a command. Written while `next` reads, one
 //!   could be torn in the middle, since a caller may drop that call at any time.
 
@@ -55,13 +56,19 @@ impl Modes {
         Self { may_bypass: bypass, known: mode, wanted: mode }
     }
 
-    /// Whether the session is in the CLI's bypass after an answer that says it is in `named`:
-    /// `None` when a later request is still to be answered (`more`), and an error when the
-    /// session cannot be left running.
-    fn answered(&mut self, named: Option<Mode>, more: bool) -> Result<Option<bool>, WorkerRefusal> {
+    /// Whether the session is in the CLI's bypass after `reply`, its answer to a request for a
+    /// mode: `None` while another of `requests` for one is still to be answered, and an error when
+    /// the session cannot be left running.
+    fn answered(
+        &mut self,
+        reply: &Reply,
+        requests: &Requests,
+    ) -> Result<Option<bool>, WorkerRefusal> {
+        // A request that was refused changed nothing.
+        let named = if reply.error.is_some() { Some(self.known) } else { reply.mode };
         let now = named.ok_or(WorkerRefusal::PermissionMode)?;
         self.known = now;
-        if more {
+        if requests.mode_by().is_some() {
             return Ok(None);
         }
         if now == Mode::Bypass && self.wanted == Mode::DontAsk {
@@ -128,10 +135,8 @@ impl ClaudeSession {
         if let Some(fault) = fault {
             tracing::warn!(name: names::WORKER_FAULT, ws_id = %session.id, fault);
         }
-        let Ok(Reply { ask: Ask::Mode { .. }, mode, error, .. }) = reply else { return None };
-        // A request that was refused changed nothing.
-        let named = if error.is_some() { Some(session.modes.known) } else { mode };
-        match session.modes.answered(named, session.requests.mode_by().is_some()) {
+        let Ok(reply @ Reply { ask: Ask::Mode { .. }, .. }) = reply else { return None };
+        match session.modes.answered(&reply, &session.requests) {
             Ok(on) => on.map(Output::Bypass),
             Err(refusal) => {
                 self.refuse_as(refusal).await;
@@ -190,3 +195,6 @@ pub(super) fn check_mode(session: &Session, init: &Init) -> Result<(), WorkerRef
     }
     Err(WorkerRefusal::PermissionMode)
 }
+
+#[cfg(test)]
+mod tests;

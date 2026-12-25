@@ -43,6 +43,9 @@ use self::failed_turn::{NAMELESS, call_failed, failed_result};
 /// driver has, never a measurement.
 pub(crate) const HANG: Duration = Duration::from_secs(30);
 
+/// How long a CLI has here to get ready.
+const START: Duration = Duration::from_secs(20);
+
 /// The output of a future that answers without waiting, as every refusal before a spawn does.
 pub(super) fn at_once<F: Future>(future: F) -> F::Output {
     let mut future = pin!(future);
@@ -434,7 +437,7 @@ fn ready_under(bypass: bool, replies: &[String]) -> Exchange {
                 cli_stdout.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
             }
             let started = Instant::now();
-            let ready = timeout(HANG, pipes.ready(bypass)).await;
+            let ready = timeout(HANG, pipes.wait_ready(START, bypass)).await;
             let ready = ready.expect("the driver hung on a reply");
             (ready, started.elapsed())
         })

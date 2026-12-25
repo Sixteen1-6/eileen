@@ -369,7 +369,7 @@ impl Session {
         let mut process = Process::spawn(name, &files, &cfg.claude_exe)?;
         let id = spec.session;
         let bypass = starts_in_bypass(spec);
-        if let Err(asked) = process.wait_ready(cfg.init_deadline, bypass).await {
+        if let Err(asked) = process.io.wait_ready(cfg.init_deadline, bypass).await {
             // Ended like any session, so its tokens stay registered to its last stderr line.
             let mut ending = Ending::new(id, process, secrets);
             return Err(match asked {
@@ -549,12 +549,6 @@ impl Process {
         };
         Ok(Self { child, io: Pipes::new(stdin, BufReader::new(stdout)), pid, stderr })
     }
-
-    /// Waits, within `deadline`, until the session is ready for its job (`Pipes::ready`).
-    async fn wait_ready(&mut self, deadline: Duration, bypass: bool) -> Result<(), Asked> {
-        let missed = Err(Asked::Failed(DriverError::ReadyDeadline { secs: deadline.as_secs() }));
-        with_deadline("claude.ready", deadline, self.io.ready(bypass)).await.unwrap_or(missed)
-    }
 }
 
 /// A session's stdin and stdout, kept apart from its process so the readiness exchange runs
@@ -572,6 +566,12 @@ struct Pipes<W, R> {
 impl<W: AsyncWrite + Unpin, R: AsyncBufRead + Unpin> Pipes<W, R> {
     const fn new(stdin: W, stdout: R) -> Self {
         Self { stdin, stdout: Lines::new(stdout), torn: false, asked: 0 }
+    }
+
+    /// Waits, within `deadline`, until the session is ready for its job ([`Self::ready`]).
+    async fn wait_ready(&mut self, deadline: Duration, bypass: bool) -> Result<(), Asked> {
+        let missed = Err(Asked::Failed(DriverError::ReadyDeadline { secs: deadline.as_secs() }));
+        with_deadline("claude.ready", deadline, self.ready(bypass)).await.unwrap_or(missed)
     }
 
     /// Waits until the session is ready for its job: `initialize` answered, `mcp_status`

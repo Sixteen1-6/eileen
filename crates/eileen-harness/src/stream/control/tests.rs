@@ -238,6 +238,33 @@ fn a_mode_can_be_asked_for_whatever_became_of_the_interrupts() {
 }
 
 #[test]
+fn only_the_success_of_a_mode_closes_what_was_asked_before_and_only_the_modes() {
+    let offered = init(&RECORDED_CAPABILITIES);
+    let first = Instant::now();
+    let last = first + Duration::from_secs(1);
+    let asked = || {
+        let mut requests = Requests::default();
+        requests.interrupt(&offered).unwrap();
+        requests.set_mode(Mode::DontAsk, first).unwrap();
+        requests.set_mode(Mode::Bypass, first).unwrap();
+        requests.interrupt(&offered).unwrap();
+        requests.set_mode(Mode::DontAsk, last).unwrap();
+        requests
+    };
+    let mut requests = asked();
+    settle(&mut requests, "eileen_3", None).unwrap();
+    assert_eq!(requests.mode_by(), Some(last), "the one after it is still to be answered");
+    assert_eq!(requests.open(), 3, "and so are the interrupts");
+    let late = settle(&mut requests, "eileen_2", None);
+    assert_eq!(late, Err(SettleError::NotOpen), "the one before it settles nothing any more");
+    for (answered, error) in [("eileen_3", Some("not that mode")), ("eileen_4", None)] {
+        let mut requests = asked();
+        settle(&mut requests, answered, error).unwrap();
+        assert_eq!((requests.open(), requests.mode_by()), (4, Some(first)), "{answered} alone");
+    }
+}
+
+#[test]
 fn replies_are_matched_by_request_id() {
     let mut requests = Requests::default();
     let offered = init(&RECORDED_CAPABILITIES);

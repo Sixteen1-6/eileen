@@ -30,8 +30,9 @@ pub const INTERRUPT_CAPABILITY: &str = "interrupt_receipt_v1";
 /// left unanswered never keep it from being told its mode. A session runs one turn at a
 /// time, so more than a few open interrupts means the CLI stopped answering; the driver's
 /// deadline closes each one ([`Requests::abandon`]), or the next turn's start closes them all
-/// ([`Requests::abandon_interrupts`]). A request for a mode stays open until its reply, for which
-/// it brings its own deadline ([`Requests::mode_by`]).
+/// ([`Requests::abandon_interrupts`]). A request for a mode stays open until its reply or the
+/// success of a later one ([`Requests::settle`]), and brings its own deadline
+/// ([`Requests::mode_by`]).
 pub const MAX_OPEN_REQUESTS: usize = 4;
 
 /// The subtype of the request that puts a session in another permission mode.
@@ -245,8 +246,8 @@ pub enum SendError {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum SettleError {
     /// The response names a request that is not open: one Eileen never sent, one already
-    /// answered, or one the driver abandoned at its deadline. It is a protocol fault, not an
-    /// ordinary line.
+    /// answered, one the driver abandoned at its deadline, or one for a mode that a later one's
+    /// success closed. It is a protocol fault, not an ordinary line.
     #[error("a control_response to a request that is not open")]
     NotOpen,
 }
@@ -324,6 +325,10 @@ impl Requests {
     /// Settles the open request a [`Message::Response`] answers, given that response's fields,
     /// and closes it. A response to a request that is not open matches nothing and leaves every
     /// open request open.
+    ///
+    /// A success of a request for a mode closes the earlier ones for a mode with it. The CLI takes
+    /// them in the order they were written, so an answer to an earlier one that comes after it
+    /// says where the session was and not where it is.
     pub fn settle(
         &mut self,
         request_id: &str,
@@ -333,6 +338,10 @@ impl Requests {
         let index =
             self.open.iter().position(|(id, _)| id == request_id).ok_or(SettleError::NotOpen)?;
         let (request_id, ask) = self.open.remove(index);
+        let for_a_mode = |ask: &Ask| matches!(ask, Ask::Mode { .. });
+        if error.is_none() && for_a_mode(&ask) {
+            self.open.extract_if(..index, |(_, earlier)| for_a_mode(earlier)).for_each(drop);
+        }
         Ok(Reply { request_id, ask, mode, error })
     }
 
