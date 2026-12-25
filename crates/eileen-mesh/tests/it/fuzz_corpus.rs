@@ -1,5 +1,6 @@
 //! Replay the Mesh corpora on every OS (BUILD.md section 4.7), the daemon's frames, the
-//! WebSocket under them, the encrypted link and the messages over it, together with their `fuzz/regressions/` folders when they exist.
+//! WebSocket under them, the encrypted link, the messages over it and what they say about agents,
+//! together with their `fuzz/regressions/` folders when they exist.
 
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
@@ -63,4 +64,9 @@ fn mesh_link_corpus_replays() -> Result<(), String> {
 #[test]
 fn mesh_node_corpus_replays() -> Result<(), String> {
     replay("mesh_node", fuzz_entry::mesh_node)
+}
+
+#[test]
+fn mesh_agents_corpus_replays() -> Result<(), String> {
+    replay("mesh_agents", fuzz_entry::mesh_agents)
 }
