@@ -1130,6 +1130,23 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     For the slots at a shutdown, `eileen-harness`'s
     `component::brains::tests::as_the_component_stops_the_slots_go_and_their_tasks_are_still_waited_for`.
 
+- `amend/worker-shell-env` (`type: amendment`): a worker's command runs in the folder it was judged
+  in. Found while the shell commands of agents on another computer were built.
+  - **What was wrong.** The runtime looks every path of a call up from the session's own folder. The
+    CLI lets a `cd` carry over: a foreground `Bash` command that ends well inside the working
+    folders leaves its folder to the commands after it
+    ([its tools reference](https://code.claude.com/docs/en/tools-reference), read on 2026-12-24). So
+    after `cd sub` a `cat x` opened `sub/x` while `x` was judged. Following the folder would not be
+    enough, since two calls can be judged at once before either has run.
+  - **Now** every worker gets `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1`, the CLI's own switch for
+    going back after each command. `cd sub && cat x` in one call works as before.
+  - `git status` and `git diff` run without asking and still wrote the repository's index as they
+    ended. `GIT_OPTIONAL_LOCKS=0` stops the first. The second asks for its lock without looking at
+    that (git v2.51.0, `builtin/diff.c`, `refresh_index_quietly`), and `diff.autoRefreshIndex=false`
+    stops it.
+  - Test: `session::env::tests::a_worker_s_command_runs_where_it_was_judged_and_git_writes_nothing_beside_it`.
+    Not tried with the real CLI.
+
 ## Surprises
 
 - CLI 2.1.316 writes nothing on stdout, not even `system/init`, until the first user line

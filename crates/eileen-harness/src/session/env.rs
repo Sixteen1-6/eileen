@@ -86,14 +86,25 @@ const DENIED_SUFFIXES: [&str; 3] = ["_API_KEY", "_TOKEN", "_SECRET"];
 const DENIED_NAMES: [&str; 2] = ["GH_TOKEN", "GITHUB_TOKEN"];
 
 /// Git configuration every worker gets, at command scope, which outranks the repository's: no
-/// fsmonitor hook runs, and git never adopts a bare repository it finds (section 2.12, "Git
-/// runs code too").
-const GIT_CONFIG: [(&str, &str); 5] = [
-    ("GIT_CONFIG_COUNT", "2"),
+/// fsmonitor hook runs, git never adopts a bare repository it finds, and `git diff` leaves the
+/// index as it was (section 2.12, "Git runs code too").
+const GIT_CONFIG: [(&str, &str); 7] = [
+    ("GIT_CONFIG_COUNT", "3"),
     ("GIT_CONFIG_KEY_0", "core.fsmonitor"),
     ("GIT_CONFIG_VALUE_0", "false"),
     ("GIT_CONFIG_KEY_1", "safe.bareRepository"),
     ("GIT_CONFIG_VALUE_1", "explicit"),
+    ("GIT_CONFIG_KEY_2", "diff.autoRefreshIndex"),
+    ("GIT_CONFIG_VALUE_2", "false"),
+];
+
+/// What else makes a worker's command do what Eileen judged and no more (section 2.12).
+const AS_JUDGED: [(&str, &str); 2] = [
+    // `git status` leaves the index as it was.
+    ("GIT_OPTIONAL_LOCKS", "0"),
+    // Else a `cd` carries over to later calls, also to one that was judged before it ran. The
+    // runtime looks every path up from the session's own folder.
+    ("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR", "1"),
 ];
 
 /// The separator between folders in `PATH`.
@@ -237,9 +248,9 @@ pub(super) fn grounds_env(
 
 /// A worker's environment for a job of `kind`, before the session's own variables: the user's
 /// without the denylist, `PATH` from the registry when the runtime read it, with the toolchain
-/// folders it lacks for a coding job ([`with_toolchains`]), and the git configuration. `eileen
-/// doctor claude` checks the CLI and the toolchains in this same environment, so the two cannot
-/// drift apart.
+/// folders it lacks for a coding job ([`with_toolchains`]), the git configuration and what keeps
+/// its commands to what was judged. `eileen doctor claude` checks the CLI and the toolchains in
+/// this same environment, so the two cannot drift apart.
 pub(crate) fn worker_env(kind: JobKind, host: &HostEnv) -> SessionEnv {
     let mut env = SessionEnv::new(host.names_ignore_case);
     for (name, value) in &host.vars {
@@ -266,7 +277,7 @@ pub(crate) fn worker_env(kind: JobKind, host: &HostEnv) -> SessionEnv {
             env.set("PATH", path);
         }
     }
-    for (name, value) in GIT_CONFIG {
+    for (name, value) in GIT_CONFIG.into_iter().chain(AS_JUDGED) {
         env.set(name, value.to_owned());
     }
     env
@@ -369,5 +380,30 @@ fn add_session_vars(env: &mut SessionEnv, spec: &SessionSpec, cfg: &HarnessConfi
     }
     if let Some(slot) = spec.build_slot {
         env.set("CARGO_BUILD_JOBS", slot.cargo_jobs.to_string());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_worker_s_command_runs_where_it_was_judged_and_git_writes_nothing_beside_it() {
+        let pinned = [
+            ("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR", "1"),
+            ("GIT_OPTIONAL_LOCKS", "0"),
+            ("GIT_CONFIG_COUNT", "3"),
+            ("GIT_CONFIG_KEY_2", "diff.autoRefreshIndex"),
+            ("GIT_CONFIG_VALUE_2", "false"),
+        ];
+        // What the user set for their own sessions and their own git does not count here.
+        let theirs = pinned.map(|(name, _)| (name.to_owned(), "their own".to_owned()));
+        let host = HostEnv { vars: theirs.into(), ..HostEnv::default() };
+        for kind in [JobKind::Coding, JobKind::Research] {
+            let env = worker_env(kind, &host);
+            for (name, value) in pinned {
+                assert_eq!(env.get(name), Some(value), "{name}");
+            }
+        }
     }
 }
