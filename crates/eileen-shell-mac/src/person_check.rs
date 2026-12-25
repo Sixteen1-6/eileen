@@ -34,6 +34,9 @@
 //! in the framework and is still to be tried (docs/MACOS.md section 9). A session without a screen,
 //! as over SSH, is known from the process's audit session.
 //!
+//! While another program's question is open, the framework cancels the look (read, not tried). The
+//! person can be asked after that one, so `can_ask` says yes, and `ask` that it is busy.
+//!
 //! # The finger alone
 //!
 //! `CheckBy::Finger` becomes the usual question only before a window, and only where the framework
@@ -263,8 +266,10 @@ impl PersonCheck for MacPersonCheck {
         let limit = desk.patience.calls;
         let late = PlatformError::DeadlineExceeded { call: "can_ask" };
         let place = desk.look.take(limit).ok_or(late)?;
-        within("can_ask", limit, place, move || {
-            desk.context(CheckBy::Person).map(drop).map_err(why)
+        within("can_ask", limit, place, move || match desk.context(CheckBy::Person) {
+            // Another program's question is open, and this one can be asked after it.
+            Ok(_) | Err(Fault::Check(code::SYSTEM_CANCEL)) => Ok(()),
+            Err(fault) => Err(why(fault)),
         })
     }
 
