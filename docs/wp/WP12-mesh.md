@@ -322,9 +322,11 @@ settled:
   else its input holds stands beside them as it is. The agent's own description of a command is marked as
   its words. The home knows these two by the names `command` and `the agent says`, so those stay. A call
   over 16 KiB is refused, and the agent is told to take smaller steps.
-- **Only a build may run again unasked.** A yes to a call that needs one for nothing but running the
-  project's own code holds for the same call, to the letter, until the agent ends. 64 such calls are
-  remembered. A yes to anything else is for once.
+- **Only a build may run again unasked, and only where the yes says so.** Of a call that needs a yes for
+  nothing but running the project's own code, the person can let the same one run again until the agent
+  ends. What the agent says about it may differ then, and nothing else: a model finds other words for the
+  same command each time. The answer decides, never the request, so a build that the bypass mode allowed
+  asks again once the mode is off. 64 such calls are remembered.
 - **What no yes allows goes home as well**, for 20 s, since the person may have switched the bypass mode on
   there (BUILD.md section 2.20). If not, the agent hears why it may not. Eileen's own files are refused at
   once.
@@ -335,10 +337,14 @@ settled:
   agent can ask with `ask_user` what to do instead, and the person's own words.
 - **An agent has the shell.** It gets the tools of a coding job that the core's own workers do not have yet,
   since those cannot wait for a person.
+- **On Windows every shell line waits for a yes where the CLI is older than 2.1.333**, or of a version that
+  nobody knows. Such a one answers some reading commands itself, by its own reading of the line, and does not
+  know the switch that turns this off (BUILD.md section 2.12). No such line runs again unasked either.
 
-The drawn test plays shell calls, permissions that fit no use, and yeses and noes in any order beside
-everything else. It checks that each hook and each call has one answer and that nothing runs without a yes
-to that very request. `crates/eileen-cli/tests/it/mesh/permits.rs` does one yes and one no between two nodes
+The drawn test plays shell calls, permissions that fit no use, and what the person and the bypass mode say
+to them, in any order beside everything else. It checks that each hook and each call has one answer, that
+nothing runs without a yes to that very request, and that only a lasting yes to a build holds for the next
+one. `crates/eileen-cli/tests/it/mesh/permits.rs` does one yes and one no between two nodes
 over TCP.
 
 ## Pairing, as built

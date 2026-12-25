@@ -51,7 +51,7 @@ use eileen_mesh::host::{CannotAsk, Told};
 use eileen_stdx::num::millis_u32;
 use serde_json::Value;
 
-pub(super) use self::permits::ANSWER_WITHIN_S;
+pub(super) use self::permits::{ANSWER_WITHIN_S, LEAVES_LINES};
 use self::permits::{Answer, Judged, Permits};
 use super::question::Question;
 
@@ -110,6 +110,21 @@ pub trait Out {
     /// To the home: a call that only a person can allow. Gives the number the answer comes under,
     /// or why nobody can be asked.
     fn want(&mut self, want: Want) -> Result<u64, CannotAsk>;
+}
+
+/// What an agent begins with.
+#[derive(Debug)]
+pub struct Begin {
+    /// Its session.
+    pub spec: SessionSpec,
+    /// The whole path of the folder it works in.
+    pub folder: String,
+    /// The job its session works on.
+    pub job: JobId,
+    /// What it is to do first.
+    pub task: String,
+    /// Whether its CLI may answer a shell line itself, as it reads the line and not as a shell does.
+    pub reads_lines: bool,
 }
 
 /// What an agent hears from its session.
@@ -212,15 +227,9 @@ pub struct Agent {
 }
 
 impl Agent {
-    /// Starts the session of `spec`, which gets `task` once it is ready. `folder` is the whole path
-    /// of the folder it works in.
-    pub fn begin(
-        spec: SessionSpec,
-        folder: String,
-        job: JobId,
-        task: String,
-        out: &mut impl Out,
-    ) -> Self {
+    /// Starts its session, which gets its task once it is ready.
+    pub fn begin(begin: Begin, out: &mut impl Out) -> Self {
+        let Begin { spec, folder, job, task, reads_lines } = begin;
         let task = JobBinding {
             job,
             kind: spec.kind,
@@ -243,7 +252,7 @@ impl Agent {
             open: BTreeMap::new(),
             closed: BTreeMap::new(),
             late: Vec::new(),
-            permits: Permits::new(spec.session),
+            permits: Permits::new(spec.session, reads_lines),
             trouble: None,
             ending: None,
             over: None,

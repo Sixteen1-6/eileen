@@ -130,15 +130,22 @@ struct Bench {
 
 impl Bench {
     fn new() -> Self {
+        Self::of(begin())
+    }
+
+    fn of(begin: Begin) -> Self {
         let mut out = Notes::default();
-        let (folder, task) = ("/there/cwd".to_owned(), "fix the test".to_owned());
-        let agent = Agent::begin(spec(), folder, job(), task, &mut out);
+        let agent = Agent::begin(begin, &mut out);
         Self { agent, out, now: Duration::ZERO }
     }
 
     /// An agent whose first turn is under way, and what it did until then forgotten.
     fn working() -> Self {
-        let mut bench = Self::new();
+        Self::working_on(begin())
+    }
+
+    fn working_on(begin: Begin) -> Self {
+        let mut bench = Self::of(begin);
         bench.did(WorkerEvent::Ready { pid: 1 });
         bench.did(init());
         bench.acts();
@@ -226,6 +233,11 @@ fn spec() -> SessionSpec {
         model: "mid",
         trace: TraceCtx { job: Some(job()), ..TraceCtx::default() },
     })
+}
+
+fn begin() -> Begin {
+    let (folder, task) = ("/there/cwd".to_owned(), "fix the test".to_owned());
+    Begin { spec: spec(), folder, job: job(), task, reads_lines: false }
 }
 
 fn init() -> WorkerEvent {

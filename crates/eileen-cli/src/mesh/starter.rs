@@ -32,13 +32,13 @@ use std::sync::Arc;
 
 use eileen_contracts::config::RoutingConfig;
 use eileen_contracts::core_io::{Effect, Rung};
-use eileen_contracts::harness::SessionSpec;
 use eileen_contracts::ids::{ConnectorId, JobId, SessionId, TraceCtx, Untrusted, WorkerSessionId};
 use eileen_contracts::jobs::{JobKind, Route, Tier};
 use eileen_contracts::mesh::{AgentEnd, AgentEvent, QuestionPart, RouteOffer, StartAgent, Want};
 use eileen_contracts::tools::{ObservesRule, ResultBudget, TierRule, ToolSpec};
 use eileen_core::worker_policy::{Worker, session_spec};
 use eileen_harness::HarnessConfig;
+use eileen_harness::locate::ClaudeVersion;
 use eileen_harness::models::is_full_id;
 use eileen_mcp::catalogue::{Op, Tool, specs};
 use eileen_mesh::host::{CannotAsk, Running, Session, SessionStarter};
@@ -49,7 +49,7 @@ use eileen_stdx::clock::Clock;
 use eileen_trace::names;
 use tokio::time::{Instant, sleep_until};
 
-use super::agent::{ANSWER_WITHIN_S, APPROVE, ASK_USER, Agent, Out};
+use super::agent::{ANSWER_WITHIN_S, APPROVE, ASK_USER, Agent, Begin, LEAVES_LINES, Out};
 use super::hub::{Hub, Lines, OwnersCall};
 use super::question::LONGEST_WAIT_S;
 use crate::wiring::endpoints::Registry;
@@ -223,6 +223,8 @@ pub struct Starter {
     models: BTreeSet<String>,
     /// The model of an agent whose home names none.
     model: String,
+    /// Whether the CLI may answer a shell line itself.
+    reads_lines: bool,
     /// Where the harness makes an agent's folder.
     data_dir: PathBuf,
     clock: Arc<dyn Clock>,
@@ -250,6 +252,7 @@ impl Starter {
             offers: offer.into_iter().collect(),
             models: config.models.keys().cloned().collect(),
             model: model.to_owned(),
+            reads_lines: reads_lines(cfg!(windows), config.claude_version),
             data_dir: config.data_dir.clone(),
             clock,
             random,
@@ -291,7 +294,8 @@ impl Starter {
         // Put together of its parts, so that Windows shows one kind of separator. The harness
         // starts nothing in a folder whose path is not text.
         let folder: PathBuf = self.data_dir.join(&spec.cwd).components().collect();
-        Ok(Begin { spec, folder: folder.to_string_lossy().into_owned(), job, task })
+        let folder = folder.to_string_lossy().into_owned();
+        Ok(Begin { spec, folder, job, task, reads_lines: self.reads_lines })
     }
 
     fn ids(&self) -> Result<(WorkerSessionId, JobId), Refused> {
@@ -327,12 +331,10 @@ impl fmt::Debug for Starter {
     }
 }
 
-struct Begin {
-    spec: SessionSpec,
-    /// The whole path of the folder it works in.
-    folder: String,
-    job: JobId,
-    task: String,
+/// Whether a claude CLI of this `version` may answer a shell line itself, by its own reading of it.
+/// Only the one for Windows does, until it knows how to leave each to a shell.
+fn reads_lines(windows: bool, version: Option<ClaudeVersion>) -> bool {
+    windows && version.is_none_or(|version| version < LEAVES_LINES)
 }
 
 /// Why an agent does not start, for whoever starts it.
@@ -351,14 +353,13 @@ enum Refused {
 
 /// Runs one agent, from the start of its session until that is gone or the node closes.
 async fn work(begin: Begin, lines: Lines, home: Session) -> AgentEnd {
-    let Begin { spec, folder, job, task } = begin;
-    let Some(mut line) = lines.open(spec.session, spec.trace).await else {
+    let Some(mut line) = lines.open(begin.spec.session, begin.spec.trace).await else {
         return AgentEnd::NodeClosed;
     };
     let start = Instant::now();
     let mut stopped = false;
     let mut says = Says { home, effects: Vec::new() };
-    let mut agent = Agent::begin(spec, folder, job, task, &mut says);
+    let mut agent = Agent::begin(begin, &mut says);
     loop {
         for effect in mem::take(&mut says.effects) {
             line.send(effect).await;

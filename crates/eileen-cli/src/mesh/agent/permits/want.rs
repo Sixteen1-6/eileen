@@ -14,6 +14,8 @@ use eileen_contracts::jobs::Tier;
 use eileen_contracts::mesh::{MAX_WANT_BYTES, Want, WantCovers, WantNeed, WantReason, WantText};
 use eileen_core::shell::Access;
 use eileen_core::tiers::{Reason, Verdict, Why};
+use eileen_harness::locate::ClaudeVersion;
+use eileen_mesh::permit::digest;
 use serde_json::Value;
 
 /// How long a person has to answer, in seconds.
@@ -22,6 +24,11 @@ use serde_json::Value;
 pub(in crate::mesh) const ANSWER_WITHIN_S: u32 = 30 * 60;
 /// How long the bypass mode has, which answers at once or not at all.
 pub(super) const MODE_WITHIN_S: u32 = 20;
+
+/// The first claude CLI that leaves every shell line to a shell when it is told to, with
+/// `CLAUDE_CODE_DISABLE_IN_PROCESS_SHELL_READS` (BUILD.md section 2.12).
+pub(in crate::mesh) const LEAVES_LINES: ClaudeVersion =
+    ClaudeVersion { major: 2, minor: 1, patch: 333 };
 
 /// The most reasons that a request names. The strongest come first.
 const MAX_WHY: usize = 8;
@@ -56,8 +63,15 @@ const INPUT: &str = "input";
 const REST: &str = "other settings";
 
 /// What the person is asked about the call of `tool` with `input` in `folder`, which the rule found
-/// to be `verdict`. `None` when it is too long for a person to read.
-pub(super) fn want(tool: &str, input: &Value, folder: &str, verdict: &Verdict) -> Option<Want> {
+/// to be `verdict`, and which the CLI may answer `itself`. `None` when it is too long for a person
+/// to read.
+pub(super) fn want(
+    tool: &str,
+    input: &Value,
+    folder: &str,
+    verdict: &Verdict,
+    itself: bool,
+) -> Option<Want> {
     // The contract's limit for all of it, so what waits here is small.
     if tool.len().saturating_add(input.to_string().len()) > MAX_WANT_BYTES {
         return None;
@@ -66,16 +80,25 @@ pub(super) fn want(tool: &str, input: &Value, folder: &str, verdict: &Verdict) -
     let needs = needs(verdict);
     let waits_s = if needs == [WantNeed::Bypass] { MODE_WITHIN_S } else { ANSWER_WITHIN_S };
     // The agent changes the project between two builds, and a yes to it is a yes to that.
-    let builds = !reasons.is_empty() && reasons.iter().all(|one| one.why == Why::RunsProject);
+    let builds =
+        !itself && !reasons.is_empty() && reasons.iter().all(|one| one.why == Why::RunsProject);
     Some(Want {
         tool: text(tool),
         folder: text(folder),
         shows: shows(tool, input),
         needs,
         covers: if builds { WantCovers::SameCall } else { WantCovers::ThisCall },
-        why: why(reasons),
+        why: why(reasons, itself),
         waits_s,
     })
+}
+
+/// What the call of `want` is known by when it comes again: all of it but what the agent says about
+/// it, which does nothing. A model finds other words each time.
+pub(super) fn known_by(want: &Want) -> Option<String> {
+    let mut want = want.clone();
+    want.shows.retain(|part| part.what.get() != AGENT_SAYS);
+    digest(&want)
 }
 
 /// What it takes to allow a call that the rule found to be `verdict`.
@@ -117,8 +140,8 @@ fn plain(field: &str, value: &Value) -> Option<String> {
     }
 }
 
-/// The first of `reasons`, for the person.
-fn why(reasons: &[Reason]) -> Vec<WantReason> {
+/// The first of `reasons`, for the person, and that the CLI may answer the call `itself`.
+fn why(reasons: &[Reason], itself: bool) -> Vec<WantReason> {
     let reason = |reason: &Reason| {
         let (rule, words) = rule(reason.why);
         let about = reason.about.get().get();
@@ -131,16 +154,23 @@ fn why(reasons: &[Reason]) -> Vec<WantReason> {
         let words = format!("There are more reasons like these ({more}).");
         why.push(WantReason { rule: text("more"), text: Untrusted::new(words), about: None });
     }
+    if itself {
+        let words = format!(
+            "The claude CLI on the agent's computer may be older than {LEAVES_LINES}, and then it \
+             may read this line in its own way. Update it there to be asked less."
+        );
+        why.push(WantReason { rule: text("old_cli"), text: Untrusted::new(words), about: None });
+    }
     why
 }
 
 /// The same for the agent, in one text.
-pub(super) fn because(reasons: &[Reason]) -> String {
+pub(super) fn because(reasons: &[Reason], itself: bool) -> String {
     let one = |WantReason { rule: _, text, about }| match about {
         Some(about) => format!("{}: {:?}.", text.get().trim_end_matches('.'), about.get()),
         None => text.into_inner(),
     };
-    why(reasons).into_iter().map(one).collect::<Vec<_>>().join(" ")
+    why(reasons, itself).into_iter().map(one).collect::<Vec<_>>().join(" ")
 }
 
 /// The name of a rule, and what it says of a call that it stopped.
@@ -192,6 +222,11 @@ const fn rule(why: Why) -> (&'static str, &'static str) {
         Why::Hooks => {
             ("hooks", "It runs the repository's hooks, which the agent may have written.")
         }
+        Why::NamedProgram => (
+            "named_program",
+            "It may run a program that the repository's settings name, and that the agent may have \
+             written.",
+        ),
         Why::OtherRepository => {
             ("other_repository", "It uses a repository that is not the agent's.")
         }

@@ -68,17 +68,21 @@ impl Bench {
         want.clone()
     }
 
-    fn permit(&mut self, request: u64, allowed: bool, by: PermitBy, words: Option<&str>) {
-        let words = words.map(str::to_owned);
-        self.told(Told::Permit { request, allowed, by, words });
+    fn permit(&mut self, request: u64, allowed: Option<WantCovers>, by: PermitBy) {
+        self.told(Told::Permit { request, allowed, by, words: None });
     }
 
     fn yes(&mut self, request: u64) {
-        self.permit(request, true, PermitBy::Person, None);
+        self.permit(request, Some(WantCovers::ThisCall), PermitBy::Person);
+    }
+
+    /// The person lets the same call run again too.
+    fn lasting_yes(&mut self, request: u64) {
+        self.permit(request, Some(WantCovers::SameCall), PermitBy::Person);
     }
 
     fn no(&mut self, request: u64) {
-        self.permit(request, false, PermitBy::Person, None);
+        self.permit(request, None, PermitBy::Person);
     }
 
     /// The answer to the CLI's call `number`, when that is all that happened.
@@ -266,29 +270,33 @@ fn a_yes_to_a_build_holds_for_the_same_one_until_the_agent_ends() {
     bench.no(1);
     bench.denial(1);
     bench.wants(2, "cargo test");
-    bench.yes(2);
+    bench.lasting_yes(2);
     assert!(bench.answer(2).is_ok());
     bench.did(done(false, "Done."));
     bench.message("more");
     bench.acts();
-    bench.runs(3, "cargo test");
-    assert_eq!(bench.acts(), [Act::Hook(3, true)], "in a later turn too");
+    let same = [
+        json!({ "command": "cargo test" }),
+        json!({ "command": "cargo test", "description": "Tests it" }),
+        json!({ "command": "cargo test", "description": "Tests it again" }),
+    ];
+    for (number, input) in (3..).zip(same) {
+        bench.uses(shell_use(number, input));
+        assert_eq!(bench.acts(), [Act::Hook(number, true)], "in a later turn too");
+    }
     let others = [
         json!({ "command": "cargo  test" }),
         json!({ "command": "cargo test " }),
         json!({ "command": "cargo test --all" }),
         json!({ "command": "cargo test", "timeout": 1 }),
-        json!({ "command": "cargo test", "description": "Tests it" }),
+        json!({ "command": "cargo test", "run_in_background": true }),
+        json!({ "command": "cargo test", "description": 1 }),
+        json!({ "command": "cargo test", "the agent says": "Tests it" }),
     ];
-    for (number, input) in (4..).zip(others) {
+    for (number, input) in (6..).zip(others) {
         bench.uses(shell_use(number, input.clone()));
         assert_eq!(bench.acts(), [Act::Asks(number)], "{input} is another call");
     }
-    let more = bench.wants(10, "cargo test && cargo fetch");
-    assert_eq!(more.covers, WantCovers::ThisCall, "that does more than to run the project");
-    bench.yes(3);
-    bench.acts();
-    bench.wants(11, "cargo test && cargo fetch");
     Bench::working().wants(1, "cargo test");
 
     // Only so many are remembered.
@@ -296,12 +304,75 @@ fn a_yes_to_a_build_holds_for_the_same_one_until_the_agent_ends() {
     let line = |number| format!("cargo test t{number}");
     for number in 1..=MAX_AGAIN as u64 + 1 {
         bench.wants(number, &line(number));
-        bench.yes(number);
+        bench.lasting_yes(number);
         bench.acts();
     }
     bench.runs(100, &line(MAX_AGAIN as u64));
     bench.runs(101, &line(MAX_AGAIN as u64 + 1));
     assert_eq!(bench.acts(), [Act::Hook(100, true), Act::Asks(101)]);
+}
+
+/// The mode's yes to a build must not outlive the mode.
+#[test]
+fn a_build_that_was_allowed_once_asks_again() {
+    for by in [PermitBy::Bypass, PermitBy::Person] {
+        let mut bench = Bench::working();
+        for number in 1..=3 {
+            let want = bench.wants(number, "cargo test");
+            assert_eq!(want.covers, WantCovers::SameCall, "a person may say more");
+            bench.permit(number, Some(WantCovers::ThisCall), by);
+            assert!(bench.answer(number).is_ok(), "{by:?}");
+        }
+    }
+}
+
+/// What it did when the person let it run again is not what it does now.
+#[test]
+fn a_build_that_does_more_by_now_asks_again() {
+    let mut bench = Bench::working();
+    let builds = |number, class| {
+        let input = json!({ "command": "cargo test > log.txt" });
+        let marks = shell::bash("cargo test > log.txt").unwrap().marks();
+        let paths = marks.iter().map(|mark| path(&mark.name, class)).collect();
+        use_of(number, "Bash", input, paths)
+    };
+    let asks = asks_for(1, "Bash", &json!({ "command": "cargo test > log.txt" }));
+    bench.uses(builds(1, PathClass::JobFolder));
+    bench.call(1, APPROVE, asks);
+    bench.lasting_yes(1);
+    bench.acts();
+    bench.uses(builds(2, PathClass::JobFolder));
+    bench.uses(builds(3, PathClass::Elsewhere));
+    assert_eq!(bench.acts(), [Act::Hook(2, true), Act::Asks(3)]);
+
+    let more = Bench::working().wants(1, "cargo test && cargo fetch");
+    assert_eq!(more.covers, WantCovers::ThisCall, "that does more than to run the project");
+}
+
+#[test]
+fn every_shell_line_asks_where_the_cli_may_read_it_in_its_own_way() {
+    let mut bench = Bench::working_on(Begin { reads_lines: true, ..begin() });
+    let want = bench.wants(1, "ls");
+    let why = "The claude CLI on the agent's computer may be older than 2.1.333, and then it may \
+               read this line in its own way. Update it there to be asked less.";
+    let reason = WantReason { rule: words("old_cli"), text: words(why), about: None };
+    assert_eq!((want.needs, want.waits_s), (vec![WantNeed::Yes], 1_800));
+    assert_eq!(want.why, std::slice::from_ref(&reason));
+    let refusal = format!("This needs a person's yes, and nobody can give one now. {why} {GO_ON}");
+    assert_eq!(bench.out.why, refusal);
+
+    // Even one that a person could let run again, and one that no yes allows.
+    let build = bench.wants(2, "cargo test");
+    assert_eq!((build.covers, build.why.len()), (WantCovers::ThisCall, 2));
+    assert_eq!(build.why.last(), Some(&reason));
+    assert_eq!(bench.wants(3, "sudo ls").needs, [WantNeed::Bypass]);
+
+    // Its own tools have no such line.
+    bench.hook(4, "Read");
+    assert_eq!(bench.acts(), [Act::Hook(4, true)]);
+    let mut bench = Bench::working();
+    bench.runs(1, "ls");
+    assert_eq!(bench.acts(), [Act::Hook(1, true)], "a later one leaves it to the shell");
 }
 
 #[test]
@@ -311,7 +382,7 @@ fn what_no_yes_allows_is_for_the_bypass_mode_alone() {
     let mut bench = Bench::working();
     let want = bench.wants(1, "sudo ls");
     assert_eq!((want.needs, want.waits_s), (vec![WantNeed::Bypass], 20));
-    bench.permit(1, true, PermitBy::Bypass, None);
+    bench.permit(1, Some(WantCovers::ThisCall), PermitBy::Bypass);
     assert_eq!(bench.answer(1), Ok(json!({ "command": "sudo ls" })));
 
     bench.wants(2, "sudo ls");
@@ -341,10 +412,11 @@ fn what_no_yes_allows_is_for_the_bypass_mode_alone() {
 
 #[test]
 fn a_no_tells_the_agent_what_to_do_instead() {
-    let denied = |by, words| {
+    let denied = |by, words: Option<&str>| {
         let mut bench = Bench::working();
         bench.wants(1, UNKNOWN);
-        bench.permit(1, false, by, words);
+        let words = words.map(str::to_owned);
+        bench.told(Told::Permit { request: 1, allowed: None, by, words });
         bench.denial(1)
     };
     let no = format!("The person said no to this, so it did not run. {GO_ON}");

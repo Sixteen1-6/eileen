@@ -8,7 +8,7 @@ use std::sync::Arc;
 use eileen_cli::mesh::folder::Held;
 use eileen_cli::mesh::pairing::{Nobody, listen};
 use eileen_contracts::jobs::Route;
-use eileen_contracts::mesh::{PermitBy, StartAgent};
+use eileen_contracts::mesh::{PermitAnswer, PermitBy, StartAgent};
 use eileen_contracts::ports::ShutdownSignal as _;
 use eileen_mesh::backend::{Carried, MeshBackend as _, Reach};
 use eileen_mesh::host::Host;
@@ -143,7 +143,8 @@ async fn a_call_waits_for_the_person_at_the_computer_that_started_the_agent() {
     assert_eq!((&*request.computer, &**request.label.get()), ("laptop", "writer"));
     let shown = request.want.shows.iter().map(|part| &**part.text.get());
     assert!(shown.eq(["git push", "Pushes the fix"]), "{request:?}");
-    home.permits.settle(&request, true, PermitBy::Person, None).await.unwrap();
+    let yes = PermitAnswer::AllowOnce;
+    home.permits.settle(&request, yes, PermitBy::Person, None).await.unwrap();
     let runs = json!({"behavior": "allow", "updatedInput": push});
     assert_eq!(shim.permission().await, runs);
 
@@ -151,7 +152,7 @@ async fn a_call_waits_for_the_person_at_the_computer_that_started_the_agent() {
     let request = home.reads(&node, &mut shim, &force, "toolu_02Push").await;
     let words = "Not over the work of somebody else.";
     let says = Some(words.to_owned());
-    home.permits.settle(&request, false, PermitBy::Person, says).await.unwrap();
+    home.permits.settle(&request, PermitAnswer::Deny, PermitBy::Person, says).await.unwrap();
     let denied = shim.permission().await;
     assert_eq!(denied["behavior"], "deny");
     let why = denied["message"].as_str().unwrap();

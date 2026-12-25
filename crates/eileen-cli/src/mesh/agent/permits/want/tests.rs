@@ -36,6 +36,7 @@ const RULES: &[Why] = &[
     Why::Outside(Access::Either),
     Why::Toolchain,
     Why::Hooks,
+    Why::NamedProgram,
     Why::OtherRepository,
     Why::RunsProject,
     Why::Network,
@@ -191,16 +192,16 @@ fn a_request_names_the_strongest_reasons_and_counts_the_rest() {
     let many = |count| -> Vec<_> {
         (0..count).map(|n| reason(Why::UnknownAmongOthers, &format!("tool{n}"))).collect()
     };
-    let all = why(&many(MAX_WHY));
+    let all = why(&many(MAX_WHY), false);
     assert_eq!((all.len(), &all[MAX_WHY - 1].about), (MAX_WHY, &Some(text("tool7"))));
-    let more = why(&many(MAX_WHY + 2));
+    let more = why(&many(MAX_WHY + 2), false);
     let rest = "There are more reasons like these (2).";
     let rest = WantReason { rule: text("more"), text: text(rest), about: None };
     assert_eq!((more.len(), &more[..MAX_WHY], &more[MAX_WHY]), (MAX_WHY + 1, &all[..], &rest));
-    assert!(more.len() <= MAX_WANT_ITEMS);
+    assert!(why(&many(MAX_WHY + 2), true).len() <= MAX_WANT_ITEMS);
 
     // The agent reads the same. What it is about is quoted, so that it is no sentence of Eileen's.
     let reasons = [reason(Why::PowerShell, ""), reason(Why::Network, "curl \"x\"\ny")];
     let read = "Eileen cannot read PowerShell. It uses the network: \"curl \\\"x\\\"\\ny\".";
-    assert_eq!(because(&reasons), read);
+    assert_eq!(because(&reasons, false), read);
 }

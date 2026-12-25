@@ -10,10 +10,13 @@
 //!   request go to the agent's home.
 //! - **What was shown is what runs**: the input that the rule judged, and never that of the CLI's
 //!   second call or one from another computer.
-//! - **A build may run again.** A yes to a call that only runs the project's own code holds for the
-//!   same call, to the letter, until the agent ends. Any other yes is for once.
+//! - **A yes says what it is for.** Most are for one call. A person may let one that only runs the
+//!   project's own code, such as a build, run again until the agent ends, and then only what the
+//!   agent says about it may differ. Nothing that the bypass mode allowed runs again after it.
 //! - **What no yes allows** goes to the home too, since the person may have switched on the bypass
 //!   mode there. If not, the agent hears why it may not. Nothing opens Eileen's own files.
+//! - **Every shell line needs a yes where the CLI may read it in its own way**: on Windows, with one
+//!   that is too old to leave every line to a shell (BUILD.md section 2.12).
 //! - **Every request closes**: with its answer, once its time is over, with its use, with the turn
 //!   and with the agent. Whatever closes it, the CLI's call gets one answer and never an error,
 //!   which would be a broken tool to the CLI and no denial.
@@ -37,10 +40,9 @@ use eileen_contracts::mesh::{AgentEvent, PermitBy, PermitEnd, Want, WantCovers, 
 use eileen_contracts::tools::worker::{Approve, ApproveReply, PendingAsk};
 use eileen_core::tiers::{self, Why, claude_tool_tier};
 use eileen_mesh::host::CannotAsk;
-use eileen_mesh::permit::digest;
 use serde_json::Value;
 
-pub(in crate::mesh) use self::want::ANSWER_WITHIN_S;
+pub(in crate::mesh) use self::want::{ANSWER_WITHIN_S, LEAVES_LINES};
 use super::{ASK_USER, Call, NO_TOOL, Out};
 
 /// The most calls that wait for a yes at once.
@@ -101,7 +103,8 @@ impl Ask {
 /// What the agent's home said of a request.
 #[derive(Debug)]
 pub(super) struct Answer {
-    pub(super) allowed: bool,
+    /// What a yes is for; `None` for a no.
+    pub(super) allowed: Option<WantCovers>,
     pub(super) by: PermitBy,
     /// Words for the agent. The CLI passes them on only with a no.
     pub(super) words: Option<String>,
@@ -120,20 +123,23 @@ pub(super) struct Open {
 #[derive(Debug)]
 pub(super) struct Permits {
     session: WorkerSessionId,
+    /// Whether the CLI may answer a shell line itself.
+    reads_lines: bool,
     /// What the agent has read.
     taint: Taint,
     /// What was held back, and what the CLI has not asked for yet.
     held: Vec<Ask>,
     /// By the number its answer comes under.
     pub(super) open: BTreeMap<u64, Open>,
-    /// The digests of the calls that may run again.
+    /// What the calls are [known by](want::known_by) that may run again.
     again: BTreeSet<String>,
 }
 
 impl Permits {
-    pub(super) fn new(session: WorkerSessionId) -> Self {
+    pub(super) fn new(session: WorkerSessionId, reads_lines: bool) -> Self {
         Self {
             session,
+            reads_lines,
             taint: Taint { sources: [ObservedSource::Web].into(), private_read: false },
             held: Vec::new(),
             open: BTreeMap::new(),
@@ -163,9 +169,11 @@ impl Permits {
             taint: &self.taint,
         });
         let private_read = verdict.private_read;
+        // FIXME(BUILD.md 6.13, S2): the rule is to say this itself, once a call tells it of the CLI.
+        let itself = self.reads_lines && tool == "Bash";
         let never = match verdict.tier {
-            Tier::Observe | Tier::Reversible => return Judged::Free { private_read },
-            Tier::Consequential => false,
+            Tier::Observe | Tier::Reversible if !itself => return Judged::Free { private_read },
+            Tier::Observe | Tier::Reversible | Tier::Consequential => false,
             Tier::Blocked => true,
         };
         // FIXME(BUILD.md 6.13, S2): of a line that nobody can judge as it stands, the rule is to
@@ -176,16 +184,19 @@ impl Permits {
             return Judged::Refused(NO_TOOL.to_owned());
         }
         let start = if never { NEVER } else { NEEDS_A_YES };
-        let refusal = format!("{start} {} {GO_ON}", want::because(&verdict.reasons));
+        let refusal = format!("{start} {} {GO_ON}", want::because(&verdict.reasons, itself));
         if is_for(Why::EileenData) {
             return Judged::Refused(refusal);
         }
-        let asks = want::want(tool, input, folder, &verdict)
+        let asks = want::want(tool, input, folder, &verdict, itself)
             .and_then(|want| Some((want, PendingAsk::from_guard_ask(hook)?)));
         let Some((want, pending)) = asks else {
             return Judged::Refused(if never { refusal } else { TOO_LONG.to_owned() });
         };
-        if again(&want).is_some_and(|again| self.again.contains(&again)) {
+        // The same line can do more than it did, as when a path of it leads elsewhere by now.
+        if want.covers == WantCovers::SameCall
+            && want::known_by(&want).is_some_and(|known| self.again.contains(&known))
+        {
             return Judged::Free { private_read };
         }
         Judged::Asks(Box::new(Ask { pending, want, private_read, refusal }))
@@ -269,17 +280,18 @@ impl Permits {
         // One that closed while its answer was on its way has had its own.
         let Some(Open { call, ask, until: _ }) = self.open.remove(&number) else { return };
         let Answer { allowed, by, words } = answer;
-        tracing::info!(ws_id = %self.session, number, allowed, ?by, "a permission was answered");
-        if !allowed {
+        tracing::info!(ws_id = %self.session, number, ?allowed, ?by, "a permission was answered");
+        let Some(allowed) = allowed else {
             return deny(call, refused(&ask, by, words.as_deref()), now, out);
-        }
+        };
         // FIXME(BUILD.md 6.13, S2): look the paths up again first, and refuse when one leads
         // elsewhere by now, since a link may have changed while the person read. Only the runtime
         // can look, and it does so for a hook alone. It needs a way to place the paths of a call
         // again when the core or a node asks for that.
         self.taint.private_read |= ask.private_read;
-        if let Some(again) = again(&ask.want).filter(|_| self.again.len() < MAX_AGAIN) {
-            self.again.insert(again);
+        // The answer says so, and never the request, which only says what may be answered.
+        if allowed == WantCovers::SameCall && self.again.len() < MAX_AGAIN {
+            self.again.extend(want::known_by(&ask.want));
         }
         call.answer(ApproveReply::allow(ask.pending).text(), false, now, out);
     }
@@ -345,11 +357,6 @@ fn refused(ask: &Ask, by: PermitBy, words: Option<&str>) -> String {
         said = format!("{said} {who} {words}");
     }
     said
-}
-
-/// What the call of `want` is known by when it runs again, if a yes to it is a yes to that.
-fn again(want: &Want) -> Option<String> {
-    (want.covers == WantCovers::SameCall).then(|| digest(want)).flatten()
 }
 
 /// The name of a tool for the log.

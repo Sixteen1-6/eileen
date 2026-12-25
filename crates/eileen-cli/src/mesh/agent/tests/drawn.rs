@@ -5,11 +5,11 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use eileen_contracts::ids::{AgentId, WallTime};
 use eileen_contracts::mesh::{
-    AgentEntry, AgentPage, AgentState, AnswerAgent, OneAgent, PermitAgent, PermitAnswer, PermitBy,
-    ReadAgent, RouteOffer, StartAgent, TellAgent, WantNeed, name,
+    AgentEntry, AgentPage, AgentState, AnswerAgent, InterruptAgent, PermitAgent, PermitAnswer,
+    PermitBy, ReadAgent, RouteOffer, StartAgent, TellAgent, WantCovers, WantNeed, name,
 };
 use eileen_mesh::agents::{Agents, Order};
-use eileen_mesh::node::MachineId;
+use eileen_mesh::node::{BAD_REQUEST, MachineId};
 use eileen_mesh::permit::digest;
 use proptest::prelude::*;
 use serde_json::to_value;
@@ -50,11 +50,11 @@ enum Step {
     /// The next hook or call arrives, which may overtake what the session wrote before it, or come
     /// long after its turn.
     Arrive,
-    /// The home sends a message, an answer to one of its open questions, a yes or a no to one of
-    /// the open requests, or an interrupt.
+    /// The home sends a message, an answer to one of its open questions, or an interrupt. To one of
+    /// the open requests the person says this, or the bypass mode does.
     Tell,
     Answer(usize),
-    Permit(usize, bool),
+    Permit(usize, PermitAnswer, PermitBy),
     Interrupt,
     /// The agent reads the next thing its home said.
     Hear,
@@ -79,8 +79,7 @@ fn step() -> impl Strategy<Value = Step> {
         2 => Just(Step::Fail),
         6 => Just(Step::Tell),
         5 => (0_usize..4).prop_map(Step::Answer),
-        6 => (0_usize..4, prop::bool::weighted(0.7))
-            .prop_map(|(which, yes)| Step::Permit(which, yes)),
+        6 => permit(),
         4 => Just(Step::Interrupt),
         2 => prop_oneof![1_u32..12, 40_000_u32..50_000].prop_map(Step::Wait),
         1 => prop_oneof![
@@ -90,6 +89,25 @@ fn step() -> impl Strategy<Value = Step> {
             1 => Just(Step::End),
         ],
     ]
+}
+
+fn permit() -> impl Strategy<Value = Step> {
+    let answer = prop_oneof![
+        3 => Just(PermitAnswer::Deny),
+        3 => Just(PermitAnswer::AllowOnce),
+        4 => Just(PermitAnswer::AllowSame),
+    ];
+    let by = prop_oneof![3 => Just(PermitBy::Person), 1 => Just(PermitBy::Bypass)];
+    (0_usize..4, answer, by).prop_map(|(which, answer, by)| Step::Permit(which, answer, by))
+}
+
+/// The input of the use `number` that runs `line`. The agent says something else of it each time.
+fn input(number: u64, line: &str) -> Value {
+    json!({ "command": line, "description": says(number) })
+}
+
+fn says(number: u64) -> String {
+    format!("Step {number}")
 }
 
 const AGENT: AgentId = AgentId::from_parts(1, 9);
@@ -120,6 +138,8 @@ struct World {
     deaf: bool,
     /// It never shows its first init.
     mute: bool,
+    /// Its CLI may read a shell line in its own way.
+    old: bool,
     /// The uses its turn waits for, and whether each is one of `ask_user`.
     uses: BTreeMap<u64, bool>,
     /// The turn that each use belongs to.
@@ -140,7 +160,7 @@ struct World {
     settled: BTreeSet<String>,
     /// The uses for which it asked its home for a permission.
     wanted: BTreeSet<u64>,
-    /// Whether it let a build run with a yes.
+    /// Whether it heard that a build may run again.
     built: bool,
     /// The uses whose question or request the agent withdrew since the last check.
     withdrawn: Vec<u64>,
@@ -154,9 +174,11 @@ struct World {
     /// The use that each question belongs to, and each answer.
     questions: BTreeMap<u64, u64>,
     answers: BTreeMap<String, u64>,
-    /// The requests that the home may answer, each with its use, and the uses it said yes to.
+    /// The requests that the home may answer, each with its use, the uses it said yes to, and those
+    /// of them that may run again.
     wants: BTreeMap<u64, (Want, u64)>,
     allowed: BTreeSet<u64>,
+    lasting: BTreeSet<u64>,
     /// Whether it knows the bypass mode.
     knows_mode: bool,
     /// What the home said and the agent has not read.
@@ -185,8 +207,7 @@ impl Out for World {
                 assert!(self.hooks.remove(&number), "hook {number} was answered before");
                 assert!(!passes || (self.seen && self.is_at_work()), "a tool passed unchecked");
                 if let Some(line) = self.ran.get(&number).filter(|_| passes) {
-                    let may = *line == FREE || (*line == BUILD && self.built);
-                    assert!(may, "nobody allowed {line:?}");
+                    assert!(self.is_free(line), "nobody allowed {line:?}");
                 }
                 if passes && self.uses.get(&number) == Some(&true) {
                     // Many of them ask in the same words.
@@ -201,10 +222,10 @@ impl Out for World {
                 assert!(self.hooks.remove(&number), "hook {number} was answered before");
                 assert!(self.seen && self.is_at_work(), "nobody would hear the answer");
                 let line = self.ran[&number];
-                assert!(line != FREE && (line != BUILD || !self.built), "{line:?} needs no yes");
+                assert!(!self.is_free(line), "{line:?} needs no yes");
                 // It asks for nothing that it gave up on meanwhile.
                 if self.uses.contains_key(&number) {
-                    let asks = asks_for(number, "Bash", &json!({ "command": line }));
+                    let asks = asks_for(number, "Bash", &input(number, line));
                     self.calls.insert(call_id(number), number);
                     self.flight.push_back(call(number, APPROVE, asks));
                 }
@@ -214,11 +235,10 @@ impl Out for World {
                 let number = self.calls.remove(&call).expect("it was looked up");
                 let allowed = permission(&text);
                 match &allowed {
-                    Ok(input) => {
+                    Ok(runs) => {
                         assert!(self.allowed.contains(&number), "nobody said yes to use {number}");
-                        let line = self.ran[&number];
-                        assert_eq!(*input, json!({ "command": line }), "that was not shown");
-                        self.built |= line == BUILD;
+                        assert_eq!(*runs, input(number, self.ran[&number]), "that was not shown");
+                        self.built |= self.lasting.contains(&number);
                     }
                     Err(why) if why.starts_with("This was withdrawn") => {
                         self.withdrawn.push(number);
@@ -269,7 +289,8 @@ impl Out for World {
         assert!(self.is_at_work(), "nobody waits for this answer");
         assert_eq!(self.used_in[&number], self.turns.len(), "this call is an earlier turn's");
         assert!(self.wanted.insert(number), "a use asks once");
-        assert_eq!(want.shows[0].text.get(), self.ran[&number], "what is shown is what may run");
+        let shown: Vec<_> = want.shows.iter().map(|part| part.text.get().as_str()).collect();
+        assert_eq!(shown, [self.ran[&number], &says(number)], "what is shown is what may run");
         if want.needs.contains(&WantNeed::Bypass) && !self.knows_mode {
             return Err(CannotAsk::NoBypass);
         }
@@ -283,6 +304,11 @@ impl World {
     /// Whether the agent has a turn under way that it was not told to end.
     fn is_at_work(&self) -> bool {
         self.ended < self.turns.len() && !self.told_to_stop
+    }
+
+    /// Whether `line` runs without a question.
+    fn is_free(&self, line: &str) -> bool {
+        (line == FREE && !self.old) || (line == BUILD && self.built)
     }
 
     /// Whether the session still waits for what the agent says about use `number`, as far as the
@@ -361,7 +387,7 @@ impl World {
             });
             let hook = if let Some(line) = line {
                 self.ran.insert(number, line);
-                shell_use(number, json!({ "command": line }))
+                shell_use(number, input(number, line))
             } else {
                 hook(number, tool, PathClass::JobFolder)
             };
@@ -413,15 +439,25 @@ impl World {
     fn order(&mut self, asked: &str, with: Value) -> bool {
         let Value::Object(with) = with else { panic!("a request is an object") };
         let offers = [RouteOffer { route: Route::CLAUDE, version: None }];
-        let settled = self.book.ask(Some(&home()), asked, with, &offers, WallTime(0));
-        let Ok(settled) = settled else { return false };
+        let settled = match self.book.ask(Some(&home()), asked, with, &offers, WallTime(0)) {
+            Ok(settled) => settled,
+            Err(refusal) => {
+                assert_ne!(refusal.code, BAD_REQUEST, "no home asks that of {asked}: {refusal}");
+                return false;
+            }
+        };
         self.see(&settled.news);
         let told = match settled.order {
             Some(Order::Tell(tell)) => Told::Message(tell.input, tell.text),
             Some(Order::Answer(answer)) => Told::Answer(answer.question, answer.answers),
             Some(Order::Interrupt(_)) => Told::Interrupt,
             Some(Order::Permit(PermitAgent { request, answer, by, words, .. })) => {
-                Told::Permit { request, allowed: answer == PermitAnswer::Allow, by, words }
+                let allowed = match answer {
+                    PermitAnswer::AllowOnce => Some(WantCovers::ThisCall),
+                    PermitAnswer::AllowSame => Some(WantCovers::SameCall),
+                    PermitAnswer::Deny | PermitAnswer::Other => None,
+                };
+                Told::Permit { request, allowed, by, words }
             }
             Some(Order::Start(_) | Order::Stop(_)) | None => return false,
         };
@@ -472,8 +508,7 @@ struct Run {
 }
 
 impl Run {
-    fn new(deaf: bool, mute: bool, knows_mode: bool) -> Self {
-        let mut world = World { deaf, mute, knows_mode, ..World::default() };
+    fn new(mut world: World) -> Self {
         let task = "the task".to_owned();
         let start = StartAgent {
             agent: AGENT,
@@ -485,7 +520,8 @@ impl Run {
         };
         world.order(name::START, to_value(start).unwrap());
         world.messages.push(task.clone());
-        let agent = Agent::begin(spec(), String::new(), job(), task, &mut world);
+        let begin = Begin { task, reads_lines: world.old, ..begin() };
+        let agent = Agent::begin(begin, &mut world);
         Self { agent, world, now: Duration::ZERO }
     }
 
@@ -536,9 +572,11 @@ impl Run {
                 assert!(self.world.order(name::ANSWER, answer), "it was open");
                 self.world.answers.insert(text, self.world.questions[&question]);
             }
-            Step::Permit(which, yes) => self.permit(which, yes),
+            Step::Permit(which, answer, by) => self.permit(which, answer, by),
             Step::Interrupt => {
-                self.world.order(name::INTERRUPT, to_value(OneAgent { agent: AGENT }).unwrap());
+                let input = AgentInputId::from_parts(1, self.world.new_number().into());
+                let interrupt = InterruptAgent { agent: AGENT, input };
+                self.world.order(name::INTERRUPT, to_value(interrupt).unwrap());
             }
             Step::Hear => {
                 if let Some(told) = self.world.orders.pop_front() {
@@ -555,23 +593,25 @@ impl Run {
         }
     }
 
-    /// The home answers one of the open requests.
-    fn permit(&mut self, which: usize, yes: bool) {
+    /// The home answers one of the open requests, with what it can say to that one.
+    fn permit(&mut self, which: usize, answer: PermitAnswer, by: PermitBy) {
         let Some((request, (want, number))) = self.world.wants.iter().cycle().nth(which) else {
             return;
         };
-        let (number, needs_mode) = (*number, want.needs.contains(&WantNeed::Bypass));
-        let permit = PermitAgent {
-            agent: AGENT,
-            request: *request,
-            shown: digest(want).unwrap(),
-            answer: if yes { PermitAnswer::Allow } else { PermitAnswer::Deny },
-            by: if needs_mode { PermitBy::Bypass } else { PermitBy::Person },
-            words: None,
-        };
+        let number = *number;
+        let by = if want.needs.contains(&WantNeed::Bypass) { PermitBy::Bypass } else { by };
+        let may_last = want.covers == WantCovers::SameCall && by == PermitBy::Person;
+        let lasts = answer == PermitAnswer::AllowSame;
+        let answer = if lasts && !may_last { PermitAnswer::AllowOnce } else { answer };
+        let shown = digest(want).unwrap();
+        let permit =
+            PermitAgent { agent: AGENT, request: *request, shown, answer, by, words: None };
         assert!(self.world.order(name::PERMIT, to_value(permit).unwrap()), "it was open");
-        if yes {
+        if answer != PermitAnswer::Deny {
             self.world.allowed.insert(number);
+        }
+        if answer == PermitAnswer::AllowSame {
+            self.world.lasting.insert(number);
         }
     }
 
@@ -700,8 +740,9 @@ proptest! {
         deaf in prop::bool::weighted(0.1),
         mute in prop::bool::weighted(0.05),
         knows_mode in prop::bool::ANY,
+        old in prop::bool::weighted(0.2),
     ) {
-        let mut run = Run::new(deaf, mute, knows_mode);
+        let mut run = Run::new(World { deaf, mute, old, knows_mode, ..World::default() });
         if begun {
             // It is at work on its task, so that more of the steps are about what comes then.
             for step in [Step::Go, Step::Read, Step::Go, Step::Go, Step::Read] {

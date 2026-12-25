@@ -5,7 +5,7 @@ use std::time::Duration;
 use eileen_contracts::config::{ApprovalsConfig, KindRouting};
 use eileen_contracts::core_io::{Content, Input, ShimRole, ToolCallRequest, ToolResult};
 use eileen_contracts::harness::{
-    HookDecision, HookReply, HookRequest, JobBinding, WorkerCmd, WorkerEvent,
+    HookDecision, HookReply, HookRequest, JobBinding, SessionSpec, WorkerCmd, WorkerEvent,
 };
 use eileen_contracts::ids::{AgentId, AgentInputId, WallTime};
 use eileen_contracts::jobs::{Cost, Taint, Toolset};
@@ -528,6 +528,32 @@ async fn an_agent_has_each_tool_of_a_coding_job_once_and_the_rule_knows_them_all
         });
         let refused = verdict.reasons.iter().any(|reason| reason.why == Why::NotItsTool);
         assert!(!refused, "{tool}: {verdict:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_an_old_cli_on_windows_may_read_a_shell_line_itself() {
+    let parts = Bench::new().await;
+    let version = |text| Some(ClaudeVersion::parse(text).unwrap());
+    let versions = [
+        (None, true),
+        (version("1.9.999"), true),
+        (version("2.0.400"), true),
+        (version("2.1.332"), true),
+        (version("2.1.333"), false),
+        (version("2.2.0"), false),
+        (version("3.0.0"), false),
+    ];
+    for (version, may) in versions {
+        assert_eq!(reads_lines(true, version), may, "{version:?}");
+        assert!(!reads_lines(false, version), "{version:?} on another system");
+        let config = HarnessConfig { claude_version: version, ..config() };
+        let clock = Arc::new(ManualClock::new(WallTime(0)));
+        let lines = parts.lines.clone();
+        let mut starter = Starter::new(lines, &config, "mid", clock, Arc::new(Halves));
+        assert_eq!(starter.reads_lines, may && cfg!(windows), "{version:?}");
+        starter.reads_lines = may;
+        assert_eq!(starter.begin(start()).unwrap().reads_lines, may, "its agents hear of it");
     }
 }
 
