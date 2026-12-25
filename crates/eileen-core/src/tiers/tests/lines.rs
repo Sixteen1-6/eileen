@@ -1,8 +1,8 @@
 //! The rule for shell lines, but for the table of known commands (`known.rs`).
 
 use super::{
-    BOTH, CLEAN, Job, Runs, TAINTED, TAINTED_HOOKS, TAINTED_PROGRAMS, about, judge, line, lines,
-    none_passes, placed, show,
+    BOTH, CLEAN, Job, OLD_CLI, Runs, TAINTED, TAINTED_HOOKS, TAINTED_PROGRAMS, about, file, judge,
+    line, lines, none_passes, placed, show,
 };
 use crate::shell;
 use eileen_contracts::core_io::{GitFact, PathAccess};
@@ -71,8 +71,6 @@ fn a_line_that_only_a_shell_can_read_is_asked_by_hand() {
             ("eval sudo x", "2!* Unclear(Builtin)"),
             ("command ls", "2!* Unclear(Builtin)"),
             ("printf x%n PATH && ls", "2!* Unclear(Builtin)"),
-            ("env A=b sudo x", "2!* Unclear(Assignment)"),
-            ("dd if=x of=/home/u/.ssh/x", "2!* Unclear(Assignment)"),
             ("", "2!* Unclear(NoCommand)"),
         ],
     );
@@ -354,65 +352,145 @@ fn a_repository_that_names_programs_is_asked_about_once_the_job_has_read_from_ou
     assert_eq!(about(&verdict), ["git push", "git push"]);
 }
 
-/// What the agent can say in plainer words costs nobody a question.
+/// What agents are told to write costs nobody a question, but for what throws work away.
+#[test]
+fn what_agents_are_told_to_write_can_be_read() {
+    let told = shell::FOR_AGENTS.split('`').skip(1).step_by(2).filter(|piece| piece.contains(' '));
+    let is: Vec<_> = told.map(|piece| (piece, show(&line(CLEAN, piece)))).collect();
+    let expected = [
+        ("cd ./src && cargo test", "1"),
+        ("grep -rn 'fn .*main' src", "0"),
+        ("make 'V=1'", "2* UnknownCommand"),
+        ("git commit -m \"Fix the parser\" -m \"It read one word too many.\"", "1"),
+        ("git switch main", "1"),
+        ("git restore a.rs", "2* UnknownCommand"),
+        ("git checkout", "2!* Checkout"),
+        ("git grep", "2!* GitGrep"),
+    ];
+    assert_eq!(is, expected.map(|(piece, shown)| (piece, shown.to_owned())));
+}
+
+/// A claude CLI that may read a line itself does what the line says, but nobody knows of which file.
+#[test]
+fn every_line_is_asked_by_hand_when_the_cli_may_read_it_itself() {
+    lines(
+        OLD_CLI,
+        &[
+            ("ls", "2!* OldCli"),
+            ("cargo test", "2!* OldCli"),
+            ("cat ~/.ssh/x", "3!* Credential OldCli"),
+        ],
+    );
+    assert_eq!(show(&file(OLD_CLI, "Read", &json!({ "file_path": "a.rs" }))), "0");
+}
+
+/// What an agent is told to write, each with a letter for the table below.
+const HINTS: &[(char, &str)] = &[
+    ('=', "Write `'a=b'` for `a=b` after a command: without quotes it can be a variable."),
+    ('f', "Write `cd ./x` for `cd x`: a bare name can lead to another folder."),
+    (
+        'c',
+        "Write `git switch` for a branch or a commit (with `--detach`), and `git restore` for \
+         files: `git checkout` does not say which of them it means.",
+    ),
+    (
+        'g',
+        "Write `rg` for `git grep`, which opens files behind links too. What git has stored you \
+         can search: `git grep --cached x`, or `git grep x main -- src`.",
+    ),
+    (
+        'p',
+        "Write `git stash apply` for `git stash pop`, which takes a stash of the user's away when \
+         nothing was stashed before it.",
+    ),
+];
+
+/// What the agent can say in plainer words costs nobody a question, or only one about the rest.
 #[test]
 fn where_other_words_say_the_same_the_agent_is_told() {
+    // What is written and what that is, which hints the agent gets, and the same for what it then
+    // writes.
+    let cases = [
+        ("cd sub && cargo test", "2!* Unclear(BareFolder)", "f", "cd ./sub && cargo test", "1"),
+        ("git checkout main", "2!* Checkout", "c", "git switch main", "1"),
+        ("git checkout -b x", "2!* Checkout", "c", "git switch -c x", "1"),
+        ("git checkout -- a.rs", "2!* Checkout", "c", "git restore a.rs", "2* UnknownCommand"),
+        ("git -C sub checkout x", "2!* Checkout", "c", "git -C sub switch x", "1"),
+        ("git grep -n x -- src", "2!* GitGrep", "g", "rg -n x src", "0"),
+        ("git grep x main", "2!* GitGrep", "g", "git grep x main -- src", "0"),
+        ("git grep x", "2!* GitGrep", "g", "git grep --cached x", "0"),
+        ("git stash pop", "2!* StashPop", "p", "git stash apply", "1"),
+        (
+            "git stash && cargo test && git stash pop",
+            "2!* Unplaced StashPop",
+            "p",
+            "git stash && cargo test && git stash apply",
+            "1",
+        ),
+        (
+            "make V=1",
+            "2!* Unclear(BareAssignment) UnknownCommand",
+            "=",
+            "make 'V=1'",
+            "2* UnknownCommand",
+        ),
+        // Everything at once, and each once.
+        (
+            "cd sub; git grep a=b; git checkout x; git checkout y",
+            "2!* Unclear(BareAssignment) Unclear(BareFolder) Checkout GitGrep",
+            "=fcg",
+            "cd ./sub; rg 'a=b'; git switch x; git switch y",
+            "1",
+        ),
+        // Also when the user is asked about something else in the line all the same.
+        (
+            "cd sub && make && npm run build",
+            "2!* Unclear(BareFolder) UnknownAmongOthers",
+            "f",
+            "cd ./sub && make && npm run build",
+            "2!* UnknownAmongOthers",
+        ),
+        (
+            "git checkout main && git pull",
+            "2!* Checkout Network",
+            "c",
+            "git switch main && git pull",
+            "2!* Unplaced Network",
+        ),
+        (
+            "cd data && git checkout x",
+            "2!* Unclear(BareFolder) Checkout Outside(Read) Outside(Either) OtherRepository",
+            "fc",
+            "cd ./data && git switch x",
+            "2* Outside(Read) Outside(Write) OtherRepository",
+        ),
+    ];
+    // Nothing helps where a part is refused, or where no other words say the same.
+    let no_help = [
+        ("cd sub && cat ~/.ssh/x", "3!* Credential Unclear(BareFolder)"),
+        ("sudo make V=1", "3!* OtherRights Unclear(BareAssignment)"),
+        ("dd if=x of=/home/u/.ssh/x", "3!* Credential Unclear(BareAssignment) UnknownCommand"),
+        ("cd sub; rm -rf ~/.eileen", "3!* EileenData Unclear(BareFolder) UnknownCommand"),
+        ("make", "2* UnknownCommand"),
+        ("make &", "2!* Unclear(Background)"),
+        ("V=1 make", "2!* Unclear(Assignment)"),
+        ("cd sub && ls $X", "2!* Unclear(Dollar)"),
+        ("ls", "0"),
+    ];
+    let both =
+        cases.iter().flat_map(|(text, is, _, then, will_be)| [(*text, *is), (*then, *will_be)]);
+    lines(CLEAN, &both.chain(no_help).collect::<Vec<_>>());
+
     let told = |text: &str| line(CLEAN, text).rewrite();
-    let folder = "Write `cd ./x` for `cd x`: a bare name can lead to another folder.";
-    let checkout = "Write `git switch` for a branch or a commit (with `--detach`), and `git \
-                    restore` for files: `git checkout` does not say which of them it means.";
-    let grep = "Write `rg` for `git grep`, which opens files behind links too. What git has \
-                stored you can search: `git grep --cached x`, or `git grep x main -- src`.";
-    lines(
-        CLEAN,
-        &[
-            ("cd sub && cargo test", "2!* Unclear(BareFolder)"),
-            ("git checkout main", "2!* Checkout"),
-            ("git -C sub checkout -- a.rs", "2!* Checkout"),
-            ("cd sub; git checkout -b x", "2!* Unclear(BareFolder) Checkout"),
-            ("git grep -n x -- src", "2!* GitGrep"),
-            // Not when the user would be asked about something else in the line all the same.
-            ("cd sub && make", "2!* Unclear(BareFolder) UnknownCommand"),
-            ("cd sub && cat ~/.ssh/x", "3!* Credential Unclear(BareFolder)"),
-            ("git checkout main && make", "2!* Checkout UnknownAmongOthers"),
-            (
-                "cd data && git checkout x",
-                "2!* Unclear(BareFolder) Checkout Outside(Read) Outside(Either) OtherRepository",
-            ),
-        ],
-    );
-    assert_eq!(told("cd sub && cargo test"), Some(folder));
-    assert_eq!(told("git checkout main"), Some(checkout));
-    assert_eq!(told("git -C sub checkout -- a.rs"), Some(checkout));
-    assert_eq!(told("git grep -n x -- src"), Some(grep));
-    // One thing at a time.
-    assert_eq!(told("cd sub; git checkout -b x"), Some(folder));
-    assert_eq!(told("cd ./sub; git checkout -b x"), Some(checkout));
-    for text in [
-        "ls",
-        "make",
-        "cd ./sub && cargo test",
-        "cd sub && make",
-        "cd sub && cat ~/.ssh/x",
-        "git checkout main && make",
-        "cd data && git checkout x",
-        "ls &",
-    ] {
+    for (text, _, which, then, _) in cases {
+        let hints = HINTS.iter().filter(|(letter, _)| which.contains(*letter));
+        let hints: Vec<_> = hints.map(|(_, words)| *words).collect();
+        assert_eq!(told(text), Some(hints.join(" ")), "{text}");
+        assert_eq!(told(then), None, "{then}");
+    }
+    for (text, _) in no_help {
         assert_eq!(told(text), None, "{text}");
     }
-    // What is written instead passes, or has a better question.
-    lines(
-        CLEAN,
-        &[
-            ("cd ./sub && cargo test", "1"),
-            ("git switch main", "1"),
-            ("git switch -c x", "1"),
-            ("git restore -- a.rs", "2* UnknownCommand"),
-            ("rg -n x src", "0"),
-            ("git grep --cached x", "0"),
-            ("git grep x main -- src", "0"),
-        ],
-    );
 }
 
 /// With git-lfs they download, from the server that a file in the repository names.
@@ -486,7 +564,7 @@ fn acceptance_line_6_holds_where_it_can_be_said() {
             ("GIT_REF_STORAGE_FORMAT=x git branch y", "2!* Unclear(Assignment)"),
             ("XDG_CONFIG_HOME=x git diff", "2!* Unclear(Assignment)"),
             ("EDITOR=./evil.bat git commit", "2!* Unclear(Assignment)"),
-            ("env PATH=./bin git status", "2!* Unclear(Assignment)"),
+            ("env PATH=./bin git status", "2!* Unclear(BareAssignment) RunsOthers"),
             ("$env:HOME='./x'; git diff", "2!* Unclear(Dollar)"),
             ("git diff", "0"),
         ],
