@@ -15,9 +15,10 @@
 //!   the agent is ended, since a result that came later would be taken for the next message's.
 //! - **Nothing passes unchecked.** A session that does not show its first init in time is ended
 //!   ([`INIT_WITHIN`]). What it asks before that waits for it, at most [`HOLD`]. After that a tool
-//!   passes only in a turn, and only by the rule for the core's own workers,
-//!   [`eileen_core::worker_policy`]. The one free tool it is told of is `ask_user`, which touches
-//!   nothing. Where the CLI wants a person's permission, it is denied at once.
+//!   runs only in a turn that goes on, and only by the one rule for the calls of all workers,
+//!   [`eileen_core::tiers`]. What that lets nobody but a person allow waits while the agent's home
+//!   asks them (`agent/permits.rs`). `ask_user` touches nothing and needs no yes. An agent whose
+//!   tool ran all the same is ended at once (`agent/uses.rs`).
 //! - **A question is open only while a call waits for it.** It belongs to one use of `ask_user`, by
 //!   the vendor's id for that use, and only the turn that let the use through can open it. So a
 //!   call that an earlier turn left behind opens nothing. The use's result, the question's time,
@@ -31,24 +32,30 @@
 //! but gives the CLI a message at once and then has to tell stale results from new ones. Codex
 //! (1c48bf80c5) drops a late answer, and vibe-kanban (09576b3e65) reads nothing while it asks.
 
+mod permits;
 #[cfg(test)]
 mod tests;
+mod uses;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::mem;
 use std::time::Duration;
 
 use eileen_contracts::core_io::{Caller, Content, Effect, ToolCallRequest, ToolResult};
-use eileen_contracts::harness::{HookRequest, JobBinding, SessionSpec, WorkerCmd, WorkerEvent};
+use eileen_contracts::harness::{
+    HookDecision, HookReply, HookRequest, JobBinding, SessionSpec, WorkerCmd, WorkerEvent,
+};
 use eileen_contracts::ids::{CallId, JobId, Untrusted, WorkerSessionId};
 use eileen_contracts::jobs::{JobKind, Route};
-use eileen_contracts::mesh::{AgentEnd, AgentEvent, QuestionPart};
-use eileen_contracts::tools::worker::ApproveReply;
-use eileen_core::worker_policy::{passes, permission_answer, refusal, tool_answer};
-use eileen_mesh::host::Told;
+use eileen_contracts::mesh::{AgentEnd, AgentEvent, PermitEnd, QuestionPart, Want};
+use eileen_core::worker_policy::{permission_answer, refusal};
+use eileen_mesh::host::{CannotAsk, Told};
 use eileen_stdx::num::millis_u32;
 use serde_json::Value;
 
+pub(super) use self::permits::{ANSWER_WITHIN_S, LEAVES_LINES};
+use self::permits::{Answer, Judged, Permits};
+use self::uses::{Unasked, Uses};
 use super::question::Question;
 
 /// The one tool of Eileen's that an agent has.
@@ -80,18 +87,22 @@ const MAX_OPEN: usize = 8;
 /// How many of the latest questions that closed without an answer are remembered, and how many
 /// answers that came too late for theirs.
 const REMEMBERED: usize = 16;
-/// The longest name of a tool that goes to the log, in bytes. It is the session's word.
-const MAX_LOGGED: usize = 128;
 
 const NO_TOOL: &str = "An agent for another computer has no such tool. Do not retry this call.";
-const NO_PERMISSION: &str = "Nobody can give a permission on this computer yet. Go on without it, \
-                             or ask with ask_user what to do instead.";
+const NO_TURN: &str = "Nothing runs before the session is ready, nor once its turn is over or was \
+                       interrupted. Do not retry this call.";
 const NOT_NOW: &str = "Nobody will answer. Do not retry this call. Go on without the answer if you \
                        can. If not, end your turn with what you need to know.";
 const TOO_MANY: &str = "Too many of your questions are open. Wait for their answers first.";
 const UNANSWERED: &str = "Nobody answered in time. Go on without the answer if you can. If not, end \
                           your turn with what you need to know: it can still come as a message.";
 const WITHDRAWN: &str = "The question was withdrawn before anybody answered it.";
+/// What the home hears of an agent whose tool ran unasked, after its name. Somebody who set up that
+/// computer has to change this, so it says where to look.
+const UNASKED: &str = "ran a tool that Eileen had not allowed, so it was ended. The settings of its \
+                       CLI on the agent's computer may keep Eileen from seeing what an agent does \
+                       before it does it. Look there for disableAllHooks, allowManagedHooksOnly and \
+                       allowedHttpHookUrls.";
 
 /// Where what an agent does goes.
 pub trait Out {
@@ -104,6 +115,30 @@ pub trait Out {
     /// To the home: a question. Gives the number its answer comes under, or `None` when nobody
     /// takes questions any more.
     fn ask(&mut self, parts: Vec<QuestionPart>) -> Option<u64>;
+
+    /// To the home: a call that only a person can allow. Gives the number the answer comes under,
+    /// or why nobody can be asked.
+    fn want(&mut self, want: Want) -> Result<u64, CannotAsk>;
+
+    /// To the home: the request of this number is given up, since its time is over or nothing waits
+    /// for it any more. Says whether that counted. If not, somebody answered just before, and the
+    /// answer is on its way.
+    fn give_up(&mut self, request: u64, how: PermitEnd) -> bool;
+}
+
+/// What an agent begins with.
+#[derive(Debug)]
+pub struct Begin {
+    /// Its session.
+    pub spec: SessionSpec,
+    /// The whole path of the folder it works in.
+    pub folder: String,
+    /// The job its session works on.
+    pub job: JobId,
+    /// What it is to do first.
+    pub task: String,
+    /// Whether its CLI may answer a shell line itself, as it reads the line and not as a shell does.
+    pub reads_lines: bool,
 }
 
 /// What an agent hears from its session.
@@ -147,10 +182,12 @@ impl Call {
 #[derive(Debug)]
 struct Use {
     request: u64,
-    /// Whether an agent may use that tool at all.
-    passes: bool,
-    /// The vendor's id for it, when it is one of `ask_user`.
-    asks: Option<String>,
+    /// The vendor's id for it.
+    id: String,
+    /// What becomes of it in a turn that goes on.
+    judged: Judged,
+    /// Whether it is one of `ask_user`.
+    asks: bool,
 }
 
 /// An open question.
@@ -197,6 +234,8 @@ pub struct Agent {
     closed: BTreeMap<u64, String>,
     /// What came too late for its question, for the next message to bring.
     late: Vec<String>,
+    permits: Permits,
+    uses: Uses,
     /// What the session's exit will come from, once that is known.
     trouble: Option<String>,
     /// Why it ends, and when it counts as gone without an exit.
@@ -205,15 +244,9 @@ pub struct Agent {
 }
 
 impl Agent {
-    /// Starts the session of `spec`, which gets `task` once it is ready. `folder` is the whole path
-    /// of the folder it works in.
-    pub fn begin(
-        spec: SessionSpec,
-        folder: String,
-        job: JobId,
-        task: String,
-        out: &mut impl Out,
-    ) -> Self {
+    /// Starts its session, which gets its task once it is ready.
+    pub fn begin(begin: Begin, out: &mut impl Out) -> Self {
+        let Begin { spec, folder, job, task, reads_lines } = begin;
         let task = JobBinding {
             job,
             kind: spec.kind,
@@ -236,6 +269,8 @@ impl Agent {
             open: BTreeMap::new(),
             closed: BTreeMap::new(),
             late: Vec::new(),
+            permits: Permits::new(spec.session, reads_lines),
+            uses: Uses::default(),
             trouble: None,
             ending: None,
             over: None,
@@ -257,7 +292,8 @@ impl Agent {
         let open = self.open.values().map(|open| open.until).min();
         let again = self.interrupted().map(|(_, again)| again);
         let ending = self.ending.map(|(_, until)| until);
-        [self.init_by(), held, open, again, ending].into_iter().flatten().min()
+        let all = [self.init_by(), held, open, self.permits.due(), again, ending];
+        all.into_iter().flatten().min()
     }
 
     /// Does what is due. An answer or an init that comes before this was called still counts.
@@ -268,6 +304,7 @@ impl Agent {
         while let Some(number) = self.first_open(|open| open.until <= now) {
             self.close(number, UNANSWERED, now, out);
         }
+        self.permits.tick(now, out);
         if let Some((times, again)) = self.interrupted()
             && again <= now
         {
@@ -289,30 +326,15 @@ impl Agent {
     pub fn heard(&mut self, heard: Heard, now: Duration, out: &mut impl Out) {
         match heard {
             Heard::Did(event) => self.did(event, now, out),
-            Heard::Hook(HookRequest::PreToolUse {
-                request, tool_name, tool_use_id, paths, ..
-            }) => {
-                let passes = passes(self.kind, &tool_name, &paths, &[ASK_USER]);
-                let asks = (tool_name == ASK_USER_THERE).then_some(tool_use_id);
-                self.hook(Use { request, passes, asks }, now, out);
-            }
-            Heard::Hook(HookRequest::PermissionRequest { request, .. }) => {
-                out.effect(Effect::Hook(self.session, permission_answer(request)));
-            }
-            Heard::Hook(
-                HookRequest::Notification { .. }
-                | HookRequest::PermissionDenied { .. }
-                | HookRequest::PostToolUseFailure { .. }
-                | HookRequest::SubagentStart
-                | HookRequest::SubagentStop
-                | HookRequest::Stop { .. }
-                | HookRequest::StopFailure { .. },
-            ) => {}
+            Heard::Hook(hook) => self.hook(&hook, now, out),
             Heard::Call(id, ToolCallRequest { caller, tool, args, tool_use_id, .. }) => {
                 let call = Call { caller, id, since: now };
                 match tool.as_str() {
                     ASK_USER => self.asked(call, tool_use_id.as_deref(), args.get(), now, out),
-                    APPROVE => self.permission(call, args.get(), now, out),
+                    APPROVE => {
+                        let in_turn = self.at_work().is_some();
+                        self.permits.asked(call, args.get(), in_turn, now, out);
+                    }
                     _ => call.refuse(NO_TOOL, now, out),
                 }
             }
@@ -332,8 +354,12 @@ impl Agent {
             Told::Message(_, text) if self.turn.is_some() => self.waiting.push_back(text),
             Told::Message(_, text) => self.give(text, now, out),
             Told::Answer(number, answers) => self.answered(number, &answers.join("\n"), now, out),
-            // FIXME(BUILD.md 6.13, S2): nothing here wants a permission yet, so none comes.
-            Told::Permit { .. } => {}
+            Told::Permit { request, allowed, by, words } => {
+                let answer = Answer { allowed, by, words };
+                if let Some(id) = self.permits.answered(request, answer, now, out) {
+                    self.uses.may_run(id);
+                }
+            }
             Told::Interrupt => {
                 let Some(turn) = &mut self.turn else { return };
                 turn.interrupted.get_or_insert_with(|| (1, now.saturating_add(AGAIN_AFTER)));
@@ -374,6 +400,7 @@ impl Agent {
                 out.report(AgentEvent::Said { text });
             }
             WorkerEvent::ToolUse { tool_use_id: id, name: tool, input } => {
+                self.uses.told(&id, &tool);
                 let [id, tool] = [id, tool].map(Untrusted::new);
                 out.report(AgentEvent::ToolUsed { id, tool, input });
             }
@@ -383,7 +410,12 @@ impl Agent {
                 while let Some(number) = self.first_open(|open| open.used == id) {
                     self.close(number, WITHDRAWN, now, out);
                 }
+                self.permits.done(&id, now, out);
+                let unasked = self.uses.done(&id, ok);
                 out.report(AgentEvent::ToolDone { id: Untrusted::new(id), ok });
+                if let Some(unasked) = unasked {
+                    self.ran_unasked(&unasked, now, out);
+                }
             }
             WorkerEvent::TurnDone { is_error, summary, cost: _ } => {
                 self.turn_done(is_error, summary, now, out);
@@ -425,28 +457,51 @@ impl Agent {
         }
     }
 
-    /// Settles a use now, or once the session was checked.
-    fn hook(&mut self, used: Use, now: Duration, out: &mut impl Out) {
-        let waits = !self.checked && self.ending.is_none() && self.held.len() < MAX_HELD;
-        if waits {
-            self.held.push_back((now.saturating_add(HOLD), used));
-        } else {
-            self.settle(used, self.checked, out);
+    /// Settles what the session asks around a tool of its own: a use of it now, or once the session
+    /// was checked.
+    fn hook(&mut self, hook: &HookRequest, now: Duration, out: &mut impl Out) {
+        match hook {
+            HookRequest::PreToolUse { request, tool_name, tool_use_id, .. } => {
+                let used = Use {
+                    request: *request,
+                    id: tool_use_id.clone(),
+                    judged: self.permits.judge(self.kind, &self.folder, hook),
+                    asks: tool_name == ASK_USER_THERE,
+                };
+                if !self.checked && self.ending.is_none() && self.held.len() < MAX_HELD {
+                    self.held.push_back((now.saturating_add(HOLD), used));
+                } else {
+                    self.settle(used, self.checked, out);
+                }
+            }
+            HookRequest::PermissionRequest { request, .. } => {
+                out.effect(Effect::Hook(self.session, permission_answer(*request)));
+            }
+            HookRequest::Notification { .. }
+            | HookRequest::PermissionDenied { .. }
+            | HookRequest::PostToolUseFailure { .. }
+            | HookRequest::SubagentStart
+            | HookRequest::SubagentStop
+            | HookRequest::Stop { .. }
+            | HookRequest::StopFailure { .. } => {}
         }
     }
 
-    /// Lets a use through when it `may`, and the session is in a turn that goes on.
+    /// Answers for a use as it was judged, when it `may` and the session is in a turn that goes on.
     fn settle(&mut self, used: Use, may: bool, out: &mut impl Out) {
-        let Use { request, passes, asks } = used;
-        let turn = self.at_work().filter(|_| passes && may);
-        let passes = turn.is_some();
-        if let (Some(turn), Some(id)) = (turn, asks)
-            && turn.asks.len() < MAX_HELD
-            && !turn.asks.contains(&id)
-        {
-            turn.asks.push_back(id);
+        let Use { request, id, judged, asks } = used;
+        let decision = if let Some(turn) = self.at_work().filter(|_| may) {
+            if asks && turn.asks.len() < MAX_HELD && !turn.asks.contains(&id) {
+                turn.asks.push_back(id.clone());
+            }
+            self.permits.decide(judged)
+        } else {
+            HookDecision::Deny { reason: NO_TURN.to_owned() }
+        };
+        if decision == HookDecision::None {
+            self.uses.may_run(id);
         }
-        out.effect(Effect::Hook(self.session, tool_answer(request, passes)));
+        out.effect(Effect::Hook(self.session, HookReply::PreToolUse { request, decision }));
     }
 
     /// The turn under way, unless it was interrupted.
@@ -496,15 +551,6 @@ impl Agent {
         }
     }
 
-    /// Denies the CLI a permission. As an error it would be a broken tool to the CLI, not a denial.
-    fn permission(&self, call: Call, args: &Value, now: Duration, out: &mut impl Out) {
-        // FIXME(BUILD.md 6.13, S2): ask the person at the agent's home, and wait for their answer.
-        let tool = args.get("tool_name").and_then(Value::as_str);
-        let tool = tool.and_then(|tool| tool.get(..tool.floor_char_boundary(MAX_LOGGED)));
-        tracing::info!(ws_id = %self.session, tool, "an agent was denied a permission");
-        call.answer(ApproveReply::deny(NO_PERMISSION).text(), false, now, out);
-    }
-
     fn answered(&mut self, number: u64, answer: &str, now: Duration, out: &mut impl Out) {
         if let Some(open) = self.open.remove(&number) {
             open.call.answer(answer.to_owned(), false, now, out);
@@ -535,10 +581,12 @@ impl Agent {
         }
     }
 
+    /// Closes every question and every request for a permission.
     fn close_all(&mut self, now: Duration, out: &mut impl Out) {
         while let Some(number) = self.first_open(|_| true) {
             self.close(number, WITHDRAWN, now, out);
         }
+        self.permits.withdraw(now, out);
     }
 
     /// Begins the turn of a message.
@@ -576,7 +624,7 @@ impl Agent {
         }
     }
 
-    /// Tells the home that a message had its turn. For the home that closes every question, so it
+    /// Tells the home that a message had its turn. For the home that closes all that is open, so it
     /// does here too.
     fn end_turn(
         &mut self,
@@ -618,6 +666,18 @@ impl Agent {
             self.fail(why, now, out);
             self.end(AgentEnd::Stopped, now, out);
         }
+    }
+
+    /// A tool ran that Eileen had not let run, so nobody knows what the agent does.
+    // FIXME(BUILD.md 2.5): one call has run by then. Have a hook come with the first message, which
+    // shows before anything runs that Eileen sees what the agent is about to do.
+    fn ran_unasked(&mut self, unasked: &Unasked, now: Duration, out: &mut impl Out) {
+        let tool = unasked.tool.as_deref();
+        tracing::error!(ws_id = %self.session, tool, "an agent's tool ran that was not allowed");
+        // The home hears why, also when no turn is under way.
+        let why = format!("{} {UNASKED}", self.route.display_name());
+        self.end_turn(true, Untrusted::new(why), now, out);
+        self.end(AgentEnd::Stopped, now, out);
     }
 
     /// Ends the turn under way with why it cannot go on.

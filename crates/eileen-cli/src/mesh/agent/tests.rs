@@ -3,14 +3,15 @@ use eileen_contracts::harness::{HookDecision, HookReply, PermissionDecision, Wor
 use eileen_contracts::ids::{AgentInputId, Personal, ToolName, TraceCtx};
 use eileen_contracts::jobs::{CallOrigin, Cost};
 use eileen_core::worker_policy::{Worker, session_spec};
-use eileen_trace::test_support::capture;
 use serde_json::json;
 
 use super::*;
 use crate::mesh::question::LONGEST_WAIT;
 
 mod drawn;
+mod permits;
 mod questions;
+mod uses;
 
 /// One thing an agent did, as a test reads it.
 #[derive(Debug, Clone, PartialEq)]
@@ -18,19 +19,31 @@ enum Act {
     Command(WorkerCmd),
     /// The answer to a hook, and whether the tool may run.
     Hook(u64, bool),
+    /// The answer to a hook: a person has to allow it.
+    Asks(u64),
     /// The answer to a call: its words, and whether they are an answer.
     Reply(CallId, String, bool),
     Report(AgentEvent),
     /// A question, and its number.
     Ask(String, u64),
+    /// A request for a permission, and its number.
+    Want(Want, u64),
+    /// The request of this number is given up.
+    GivesUp(u64, PermitEnd),
 }
 
-/// Writes down what an agent does, and numbers its questions.
+/// Writes down what an agent does, and numbers its questions and requests.
 #[derive(Debug, Default)]
 struct Notes {
     acts: Vec<Act>,
     asked: u64,
     nobody: bool,
+    /// Why nobody can be asked for a permission, if so.
+    cannot: Option<CannotAsk>,
+    /// Whether the home has answered its requests, and the agent has yet to hear so.
+    answered: bool,
+    /// Why the last use that did not run did not.
+    why: String,
     /// How long the last answered call took, in milliseconds.
     took: u32,
 }
@@ -39,6 +52,11 @@ impl Out for Notes {
     fn effect(&mut self, effect: Effect) {
         if let Effect::ToolReply { result, .. } = &effect {
             self.took = result.duration_ms;
+        }
+        if let Effect::Hook(_, HookReply::PreToolUse { decision, .. }) = &effect
+            && let HookDecision::Ask { reason } | HookDecision::Deny { reason } = decision
+        {
+            self.why.clone_from(reason);
         }
         self.acts.push(read(effect));
     }
@@ -55,6 +73,20 @@ impl Out for Notes {
         self.acts.push(Act::Ask(parts[0].text.get().clone(), self.asked));
         Some(self.asked)
     }
+
+    fn want(&mut self, want: Want) -> Result<u64, CannotAsk> {
+        if let Some(why) = self.cannot {
+            return Err(why);
+        }
+        self.asked += 1;
+        self.acts.push(Act::Want(want, self.asked));
+        Ok(self.asked)
+    }
+
+    fn give_up(&mut self, request: u64, how: PermitEnd) -> bool {
+        self.acts.push(Act::GivesUp(request, how));
+        !self.answered
+    }
 }
 
 fn read(effect: Effect) -> Act {
@@ -66,8 +98,11 @@ fn read(effect: Effect) -> Act {
         }
         Effect::Hook(ws, HookReply::PreToolUse { request, decision }) => {
             assert_eq!(ws, session());
-            assert!(!matches!(decision, HookDecision::Ask { .. }), "nobody asks here yet");
-            Act::Hook(request, decision == HookDecision::None)
+            match decision {
+                HookDecision::None => Act::Hook(request, true),
+                HookDecision::Ask { .. } => Act::Asks(request),
+                HookDecision::Deny { .. } => Act::Hook(request, false),
+            }
         }
         Effect::Hook(_, HookReply::PermissionRequest { request, decision }) => {
             assert!(matches!(decision, PermissionDecision::Deny { .. }));
@@ -105,15 +140,22 @@ struct Bench {
 
 impl Bench {
     fn new() -> Self {
+        Self::of(begin())
+    }
+
+    fn of(begin: Begin) -> Self {
         let mut out = Notes::default();
-        let (folder, task) = ("/there/cwd".to_owned(), "fix the test".to_owned());
-        let agent = Agent::begin(spec(), folder, job(), task, &mut out);
+        let agent = Agent::begin(begin, &mut out);
         Self { agent, out, now: Duration::ZERO }
     }
 
     /// An agent whose first turn is under way, and what it did until then forgotten.
     fn working() -> Self {
-        let mut bench = Self::new();
+        Self::working_on(begin())
+    }
+
+    fn working_on(begin: Begin) -> Self {
+        let mut bench = Self::of(begin);
         bench.did(WorkerEvent::Ready { pid: 1 });
         bench.did(init());
         bench.acts();
@@ -203,6 +245,11 @@ fn spec() -> SessionSpec {
     })
 }
 
+fn begin() -> Begin {
+    let (folder, task) = ("/there/cwd".to_owned(), "fix the test".to_owned());
+    Begin { spec: spec(), folder, job: job(), task, reads_lines: false }
+}
+
 fn init() -> WorkerEvent {
     WorkerEvent::Init {
         session_id: "s".to_owned(),
@@ -218,22 +265,42 @@ fn done(is_error: bool, summary: &str) -> WorkerEvent {
     WorkerEvent::TurnDone { cost: Cost::default(), is_error, summary: words(summary) }
 }
 
+/// The session tells that it uses `tool`, which hook `number` asks about.
+fn tool_use(number: u64, tool: &str, input: Value) -> WorkerEvent {
+    let (tool_use_id, name) = (used(number), tool.to_owned());
+    WorkerEvent::ToolUse { tool_use_id, name, input: Untrusted::new(input) }
+}
+
+/// The result of use `number`, without an error if it is `ok`.
+fn result(number: u64, ok: bool) -> WorkerEvent {
+    WorkerEvent::ToolResult { tool_use_id: used(number), ok, observed: None }
+}
+
+/// The session is about to use `tool` on a file that lies in a place of this `class`.
 fn hook(request: u64, tool: &str, class: PathClass) -> HookRequest {
-    let path = PathFact {
-        arg: "file_path".to_owned(),
+    use_of(request, tool, json!({ "file_path": "a.rs" }), vec![path("file_path", class)])
+}
+
+/// Where the argument `arg` of a call leads.
+fn path(arg: &str, class: PathClass) -> PathFact {
+    PathFact {
+        arg: arg.to_owned(),
         class,
-        access: PathAccess::Write,
+        access: PathAccess::Read,
         canonical: Personal::new("somewhere".to_owned()),
         runs_code: false,
         opens_web: false,
         git_component: false,
-    };
+    }
+}
+
+fn use_of(request: u64, tool: &str, input: Value, paths: Vec<PathFact>) -> HookRequest {
     HookRequest::PreToolUse {
         request,
         tool_name: tool.to_owned(),
-        tool_input: Untrusted::new(Value::Null),
+        tool_input: Untrusted::new(input),
         tool_use_id: used(request),
-        paths: vec![path],
+        paths,
         git: vec![],
         urls: vec![],
     }
@@ -307,21 +374,23 @@ fn an_agent_gets_its_task_once_its_session_is_ready_and_tells_what_it_does() {
     bench.did(init());
     assert_eq!(bench.acts(), [started()]);
 
-    let (id, input) = ("u1".to_owned(), Untrusted::new(json!({"file_path": "a.rs"})));
+    let (id, input) = (words(&used(1)), json!({"file_path": "a.rs"}));
     bench.did(WorkerEvent::Narration { line: words("Reading the test") });
-    bench.did(WorkerEvent::ToolUse {
-        tool_use_id: id.clone(),
-        name: "Read".to_owned(),
-        input: input.clone(),
-    });
-    bench.did(WorkerEvent::ToolResult { tool_use_id: id.clone(), ok: true, observed: None });
+    bench.did(tool_use(1, "Read", input.clone()));
+    bench.hook(1, "Read");
+    bench.did(result(1, true));
     bench.did(WorkerEvent::Text { delta: words("It was a typo.") });
     bench.did(WorkerEvent::Malformed { line_len: 9 });
     bench.did(done(false, "It was a typo."));
     let expected = [
         said("Reading the test"),
-        Act::Report(AgentEvent::ToolUsed { id: words(&id), tool: words("Read"), input }),
-        Act::Report(AgentEvent::ToolDone { id: words(&id), ok: true }),
+        Act::Report(AgentEvent::ToolUsed {
+            id: id.clone(),
+            tool: words("Read"),
+            input: Untrusted::new(input),
+        }),
+        Act::Hook(1, true),
+        Act::Report(AgentEvent::ToolDone { id, ok: true }),
         said("It was a typo."),
         turn_ended(false, "It was a typo."),
     ];
@@ -421,7 +490,7 @@ fn what_comes_before_the_first_init_waits_for_it() {
     assert_eq!(bench.acts(), []);
     assert_eq!(bench.agent.due(), Some(HOLD));
     bench.did(init());
-    let expected = [started(), Act::Hook(1, true), Act::Hook(2, false), Act::Hook(3, true)];
+    let expected = [started(), Act::Hook(1, true), Act::Asks(2), Act::Hook(3, true)];
     assert_eq!(bench.acts(), expected, "the home hears first that it started");
     bench.call(3, ASK_USER, json!({"question": "Which one?"}));
     assert_eq!(bench.acts(), [asked("Which one?", 1)]);
@@ -494,40 +563,21 @@ fn a_session_that_shows_no_init_in_time_is_ended() {
 }
 
 #[test]
-fn a_permission_is_denied_at_once_and_the_turn_goes_on() {
-    let args = json!({"tool_name": "Bash", "input": {"command": "ls"}, "tool_use_id": "use 1"});
-    let denied = |acts: &[Act], number| {
-        let [Act::Reply(call, text, true)] = acts else { panic!("{acts:?}") };
-        assert_eq!(*call, call_id(number));
-        let reply: Value = serde_json::from_str(text).unwrap();
-        assert_eq!(reply["behavior"], "deny");
-        assert!(reply["message"].as_str().unwrap().starts_with("Nobody can give"), "{reply}");
-    };
+fn a_tool_runs_only_in_a_turn_and_only_as_the_rule_has_it() {
     let mut bench = Bench::working();
-    let ((), logged) = capture(|| bench.call(1, APPROVE, args.clone()));
-    denied(&bench.acts(), 1);
-    let [line] = logged.events.as_slice() else { panic!("{logged:?}") };
-    assert_eq!(line.fields["tool"], "Bash");
-    assert!(!format!("{line:?}").contains("command"), "its input stays out of the log: {line:?}");
-    bench.call(2, APPROVE, Value::Null);
-    denied(&bench.acts(), 2);
-    bench.did(done(false, "I went on without it."));
-    assert_eq!(bench.acts(), [turn_ended(false, "I went on without it.")]);
-    bench.call(3, APPROVE, args);
-    denied(&bench.acts(), 3);
-}
-
-#[test]
-fn a_tool_passes_only_in_a_turn_and_as_a_worker_of_the_core_may_use_it() {
-    let mut bench = Bench::working();
-    let tools = ["Write", "Read", ASK_USER_THERE, "Bash", "Glob", "mcp__eileen__report"];
-    for (request, tool) in (1..).zip(tools) {
+    for (request, tool) in (1..).zip(["Write", "Read", ASK_USER_THERE]) {
         bench.hook(request, tool);
-        assert_eq!(bench.acts(), [Act::Hook(request, request <= 3)], "{tool}");
+        assert_eq!(bench.acts(), [Act::Hook(request, true)], "{tool}");
     }
-    let elsewhere = Heard::Hook(hook(7, "Write", PathClass::Elsewhere));
+    bench.hook(4, "Bash");
+    let elsewhere = Heard::Hook(hook(5, "Write", PathClass::Elsewhere));
     bench.agent.heard(elsewhere, bench.now, &mut bench.out);
-    assert_eq!(bench.acts(), [Act::Hook(7, false)]);
+    assert_eq!(bench.acts(), [Act::Asks(4), Act::Asks(5)]);
+    for (request, tool) in (6..).zip(["mcp__eileen__report", "mcp__eileen__approve"]) {
+        bench.hook(request, tool);
+        assert_eq!(bench.acts(), [Act::Hook(request, false)], "{tool} is not for an agent");
+        assert_eq!(bench.out.why, NO_TOOL);
+    }
     let permission = HookRequest::PermissionRequest {
         request: 8,
         tool_name: "Write".to_owned(),
