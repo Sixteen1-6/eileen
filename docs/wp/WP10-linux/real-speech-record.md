@@ -65,7 +65,9 @@ On a laptop on 2026-12-24, as WP10's maintainer reports: Ubuntu 26.04.1 LTS, GNO
 kernel 7.0.0-56-generic.
 
 - **The scripted conversation**, with `--stub-speech`, `--stub-harness` and a generated WAV: the
-  console showed its four lines, and both tones came from the laptop's speakers.
+  console showed its four lines, and both tones came from the laptop's speakers. With
+  the maintainer's own microphone recording in place of that WAV, only the first turn came; the
+  cause is not known.
 - **The shortcut's dialog.** GNOME asked about the mute shortcut on the first run, and not again
   after it was accepted.
 - **A normal run.** GNOME's microphone indicator was on. It went off at the hotkey's mute and came
@@ -86,13 +88,15 @@ input as a regression.
 
 ## A first talk on a real desktop
 
-On Ubuntu 26.04, with Rust set up as [LINUX.md](../../LINUX.md) section 11's steps 1 and 2 say, in a
-clone that is not under a folder named `.claude`, where the harness refuses to start `claude` or its
-stub. The parts were each run under WSL2, but for `arecord`, the real speakers and the live
-microphone; nobody has yet run the whole. Setup downloads about 740 MB.
+For Ubuntu 26.04. Install step 1's packages first: step 2 of [LINUX.md](../../LINUX.md) section 11,
+which sets up Rust and the clone, itself needs curl and git. Keep the clone out of any folder named
+`.claude`, where the harness refuses to start `claude` or its stub. The parts were each run under
+WSL2, but for `arecord`, `aplay`, the real speakers and the live microphone; nobody has yet run the
+whole. Setup downloads about 740 MB.
 
 ```sh
-# 1. The packages, the pinned ONNX Runtime and the programs. Setup runs /usr/bin/curl.
+# 1. The packages; then Rust and the clone in ~/eileen, by LINUX.md section 11's step 2; then the
+#    pinned ONNX Runtime and the programs. Step 3's setup runs /usr/bin/curl.
 sudo apt install -y build-essential curl git alsa-utils
 cd ~/eileen && git pull
 cargo xtask fetch-native
@@ -106,10 +110,12 @@ target/debug/eileen-speech setup --yes
 
 # 4. A recording and the scripted brain, in a data folder of their own, heard through the speakers.
 #    Record 15 s of quiet, "Eileen, what time is it?", 8 s of quiet,
-#    "Eileen, when is my next meeting?", then quiet to the end.
+#    "Eileen, when is my next meeting?", then quiet to the end. aplay plays it back: go on only
+#    once both questions are clear in it.
 mkdir -p ~/eileen-test/data && cd ~/eileen-test
 ln -sfn ~/.local/share/eileen/models data/models
 arecord -f S16_LE -r 16000 -c 1 -d 45 asked.wav
+aplay asked.wav
 ~/eileen/target/debug/eileen run --no-hud --console --data-dir ~/eileen-test/data \
   --audio-source wav:asked.wav \
   --stub-harness ~/eileen/tests/harness-scripts/brain-two-turns.ndjson
@@ -124,8 +130,8 @@ arecord -f S16_LE -r 16000 -c 1 -d 45 asked.wav
 - In step 5, wait for `mic    listening`, then ask "Eileen, what time is it?". The time needs no
   Claude; other questions need Claude Code installed and signed in.
 - If the console repeats `speech starting again: it ended by itself`, the library (step 2) or a
-  model (step 3) is missing. `target/debug/eileen-speech setup --yes` says
-  whether the models are there and fetches what is not.
+  model (step 3) is missing. `~/eileen/target/debug/eileen-speech setup --yes` says whether the
+  models are there and fetches what is not.
 - For the record: the versions of Ubuntu, GNOME Shell and the kernel, the headset's kind, and what
   the console showed; no user, host or serial number.
 
@@ -150,8 +156,10 @@ arecord -f S16_LE -r 16000 -c 1 -d 45 asked.wav
 - **Echo cancellation and the loopback are joined to no device** (WP4, WP2). `eileen-audio`'s `aec`
   is unused outside tests, `loopback()` has no caller and `AudioConfig` no field for it, and no pull
   request is open for it, so until then a talk needs headphones on every OS.
-- **Lines that #1005, #1108, #888 and #930 made false** (their owners). `docs/HANDOFF.md` calls
-  #930 a draft and #888 open; the crate doc of `crates/eileen-cli/src/wiring/sound.rs` says nothing
-  listens to the microphone yet; that of `crates/eileen-runtime/src/cli/run/speech.rs` says only
-  setup reads the data folder's variable; and `docs/progress/status.json`'s note on WP10's item 3
-  counts the sound devices and the speech models as left.
+- **Lines that #1005, #1108, #888, #930, #982 and #1028 made false** (their owners).
+  `docs/HANDOFF.md` calls #930 a draft and #888 open; the crate doc of
+  `crates/eileen-cli/src/wiring/sound.rs` says nothing listens to the microphone yet; that of
+  `crates/eileen-runtime/src/cli/run/speech.rs` says only setup reads the data folder's variable;
+  and in `docs/progress/status.json` the note on WP10's item 3 counts the sound devices and the
+  speech models as left, and the note on its item 4 says that `long.yml` does not exist and that no
+  workflow builds the fuzz targets.
