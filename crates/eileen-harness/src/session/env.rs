@@ -117,6 +117,19 @@ const MISLEADING: [&str; 21] = [
     "GIT_WORK_TREE",
 ];
 
+/// What says in which character set a program reads and writes.
+const LOCALE: [&str; 3] = ["LC_ALL", "LC_CTYPE", "LANG"];
+
+/// Whether a shell in the locale `value` splits a line where Eileen does, which reads it as UTF-8.
+/// It does in UTF-8, and in C, where every byte stands alone. In a set whose characters have two
+/// bytes, such as EUC or GBK, it can take the quote after a letter of UTF-8 for a part of that
+/// letter, so that what stood in quotes runs. Without a set after the dot nobody can tell.
+fn splits_alike(value: &str) -> bool {
+    let locale = value.split_once('@').map_or(value, |(locale, _variant)| locale);
+    let set = locale.split_once('.').map_or(locale, |(_language, set)| set);
+    ["", "C", "POSIX", "UTF-8", "UTF8"].iter().any(|known| set.eq_ignore_ascii_case(known))
+}
+
 /// Git configuration every worker gets, at command scope, which outranks the repository's: no
 /// fsmonitor hook runs, git never adopts a bare repository it finds, and `git diff` leaves the
 /// index as it was (section 2.12, "Git runs code too").
@@ -283,14 +296,16 @@ pub(super) fn grounds_env(
 }
 
 /// A worker's environment for a job of `kind`, before the session's own variables: the user's
-/// without the denylist, `PATH` from the registry when the runtime read it, with the toolchain
+/// without the denylist and a locale in which a shell reads a line otherwise than Eileen
+/// ([`splits_alike`]), `PATH` from the registry when the runtime read it, with the toolchain
 /// folders it lacks for a coding job ([`with_toolchains`]), the git configuration and what keeps
 /// its commands to what was judged. `eileen doctor claude` checks the CLI and the toolchains in
 /// this same environment, so the two cannot drift apart.
 pub(crate) fn worker_env(kind: JobKind, host: &HostEnv) -> SessionEnv {
     let mut env = SessionEnv::new(host.names_ignore_case);
     for (name, value) in &host.vars {
-        if !is_denylisted(name) {
+        let locale = LOCALE.iter().any(|one| name.eq_ignore_ascii_case(one));
+        if !is_denylisted(name) && (!locale || splits_alike(value)) {
             env.set(name, value.clone());
         }
     }
@@ -485,5 +500,29 @@ mod tests {
         }
         // On Windows the CLI would else answer `cat x` itself, not as the shell reads the line.
         assert_eq!(env.get("CLAUDE_CODE_DISABLE_IN_PROCESS_SHELL_READS"), Some("1"));
+    }
+
+    /// macOS' bash in the locale `zh_CN.eucCN` runs what stands in quotes in the line
+    /// `echo "\u{4e2d}" "; rm x; " "\u{4e2d}"`.
+    #[test]
+    fn a_worker_gets_no_locale_in_which_a_shell_splits_a_line_otherwise() {
+        let of = |name: &str, value: &str| {
+            let vars = vec![(name.to_owned(), value.to_owned())];
+            worker_env(JobKind::Coding, &HostEnv { vars, ..HostEnv::default() })
+        };
+        let alike =
+            ["", "C", "POSIX", "C.UTF-8", "en_US.UTF-8", "ja_JP.utf8", "ca_ES.UTF-8@valencia"];
+        let others =
+            ["zh_CN.eucCN", "zh_CN.GBK", "ja_JP.SJIS", "ko_KR", "de_DE@euro", "x.UTF-8.GBK"];
+        for name in ["LC_ALL", "LC_CTYPE", "LANG"] {
+            for value in alike {
+                assert_eq!(of(name, value).get(name), Some(value), "{name}={value}");
+            }
+            for value in others {
+                assert_eq!(of(name, value).get(name), None, "{name}={value}");
+            }
+        }
+        // It has the language of messages only.
+        assert_eq!(of("LC_MESSAGES", "zh_CN.GBK").get("LC_MESSAGES"), Some("zh_CN.GBK"));
     }
 }

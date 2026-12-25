@@ -1184,6 +1184,22 @@ permission route, which section 6.5's amendment of that date records (see Goal).
 
   [git-setup]: https://github.com/git/git/blob/dec13ab65fd1479d0d70a320aeac692fd289dcf2/setup.c
 
+- `amend/worker-locale` (`type: amendment`): no locale in which a shell splits a line otherwise.
+  - **What was wrong**, tried on macOS 27.2: `/bin/bash` in the locale `zh_CN.eucCN` (`ja_JP.eucJP`
+    and `ko_KR.eucKR` do the same) runs the second `echo` of `echo "中" "; echo RAN; " "中"`, which
+    stands in quotes. A character there has two bytes and `中` has three in UTF-8, so the third and
+    the quote after it count as one character. In `zh_CN.GBK` macOS' C library did the same until it
+    began to look at the second byte ([its `gbk.c`][gbk]): GitHub's macOS 15 still does, which is
+    how two tests of the shell parser found it. zsh does not. Eileen reads every line as UTF-8.
+  - **Now** a worker gets `LC_ALL`, `LC_CTYPE` and `LANG` only where they name UTF-8, `C` or
+    `POSIX`. In `C`, which holds where none of the three is set, every byte stands alone, so no
+    quote is lost. The price: a program that a worker runs then sorts and writes its messages as in
+    `C`.
+  - Not covered: a `.zshenv`, or the file that `BASH_ENV` names, that sets such a locale.
+  - Test: `session::env::tests::a_worker_gets_no_locale_in_which_a_shell_splits_a_line_otherwise`.
+
+  [gbk]: https://github.com/apple-oss-distributions/Libc/blob/71bbe350ab79eef58113991d817ccc6165061a64/locale/FreeBSD/gbk.c
+
 ## Surprises
 
 - CLI 2.1.316 writes nothing on stdout, not even `system/init`, until the first user line
