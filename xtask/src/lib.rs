@@ -9,8 +9,8 @@
 //!   log (`guard`, over `eileen-buildguard`).
 //! - `lint-repo` (checks 1, 2, 4, 6, 10, 12, 14, 16, 17, 20, 21 and 29 with
 //!   `xtask/tidy/*.toml`) and `pr-meta` (checks 7, 8, 30, 31 and the fix half of 19), with the
-//!   path classes of section 4.6; and `fuzz`, which runs cargo-fuzz and says how to replay what it
-//!   finds.
+//!   path classes of section 4.6; `fuzz`, which runs cargo-fuzz and says how to replay what it
+//!   finds; and `failures`, which says from a job's log which tests failed and why.
 //! - `check`, `test`, `clippy`, `build`, `insta`, `ci`, `pre-push`, `sim`, `setup`, `slots`,
 //!   `desktop-lock`, `fetch-native` (`native`), `lock`, `deps-age` and `tidy denylist-add`.
 //!
@@ -56,7 +56,8 @@
 //! - Layers: unit tests over in-memory trees and repositories for every check, the guard with
 //!   fake memory and a manual clock, and scratch git repositories (they need `git` on `PATH`).
 //!   On Unix, the workflow fixtures run the shell steps with Bash and `jq`.
-//! - `it::public_docs` runs rustdoc over a scratch crate with the workspace's lints (check 11).
+//! - `it::public_docs` runs rustdoc with the workspace's lints over a scratch crate (check 11), and
+//!   `it::fuzz_corpus` replays the seeds of the fuzz target `job_log`.
 //! - A bug here starts as a fixture test: a tree, description or memory reading misjudged.
 //!
 //! # Traps
@@ -83,7 +84,10 @@
 mod cargo_run;
 mod cli;
 mod deps_age;
+mod failures;
 mod fuzz;
+#[doc(hidden)]
+pub mod fuzz_entry;
 mod guard;
 mod lint_repo;
 mod machine;
@@ -159,6 +163,7 @@ where
         Ok(cli::Command::FetchNative(options)) => machine::fetch_native(options, out),
         Ok(cli::Command::Lock) => machine::lock(out),
         Ok(cli::Command::Fuzz(command)) => fuzz::main(&repo_root(), &command, out),
+        Ok(cli::Command::Failures { log }) => failures::main(&log, out),
         Ok(cli::Command::DepsAge { base }) => deps_age::main(&repo_root(), &base, out),
         Ok(cli::Command::TidyDenylistAdd) => {
             tidy::denylist_add(&repo_root(), &mut io::stdin().lock(), tidy::interactive(), out)

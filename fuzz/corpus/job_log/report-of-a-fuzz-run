@@ -1,0 +1,38 @@
+﻿2026-12-23T16:26:12.6122222Z ##[group]Run token=$(uuidgen)
+2026-12-23T16:26:13.6122222Z [36;1mtoken=$(uuidgen)[0m
+2026-12-23T16:26:14.6122222Z [36;1mecho "::add-mask::$token"[0m
+2026-12-23T16:26:15.6122222Z [36;1mecho "::stop-commands::$token"[0m
+2026-12-23T16:26:16.6122222Z [36;1mcargo xtask fuzz hud_line demo --minutes 10[0m
+2026-12-23T16:26:17.6122222Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-23T16:26:18.6122222Z env:
+2026-12-23T16:26:19.6122222Z   CARGO_TERM_COLOR: always
+2026-12-23T16:26:20.6122222Z ##[endgroup]
+2026-12-23T16:26:21.6122222Z ::stop-commands::***
+2026-12-23T16:26:22.6122222Z fuzz: under nightly-2026-10-01
+2026-12-23T16:26:23.6122222Z 
+2026-12-23T16:26:24.6122222Z The report, which is also in fuzz/target/fuzz-report.md:
+2026-12-23T16:26:25.6122222Z 
+2026-12-23T16:26:26.6122222Z Fuzzed 2 targets for 10 minutes each at `db4640902fd7`: 1 clean, 1 failed.
+2026-12-23T16:26:27.6122222Z 
+2026-12-23T16:26:28.6122222Z | Target | Result | Inputs run | Edges reached |
+2026-12-23T16:26:29.6122222Z |---|---|---|---|
+2026-12-23T16:26:30.6122222Z | `hud_line` | clean | 1,234,567 | 4,098 |
+2026-12-23T16:26:31.6122222Z | `demo` | **found a failing input** | 4,301 | 513 |
+2026-12-23T16:26:32.6122222Z 
+2026-12-23T16:26:33.6122222Z `demo` fails on `crash-000102030405060708090a0b0c0d0e0f10111213`:
+2026-12-23T16:26:34.6122222Z 
+2026-12-23T16:26:35.6122222Z ```text
+2026-12-23T16:26:36.6122222Z thread '<unnamed>' (4242) panicked at fuzz_targets/demo.rs:9:9:
+2026-12-23T16:26:37.6122222Z ::the length:: is over the frame's end
+2026-12-23T16:26:38.6122222Z ##[error]deadly signal
+2026-12-23T16:26:39.6122222Z ```
+2026-12-23T16:26:40.6122222Z 
+2026-12-23T16:26:41.6122222Z To replay it, with a last command that fails until the code is fixed:
+2026-12-23T16:26:42.6122222Z 
+2026-12-23T16:26:43.6122222Z ```sh
+2026-12-23T16:26:44.6122222Z mkdir -p fuzz/regressions/demo
+2026-12-23T16:26:45.6122222Z echo G1szMW3/ | base64 --decode > fuzz/regressions/demo/crash-000102030405060708090a0b0c0d0e0f10111213
+2026-12-23T16:26:46.6122222Z cargo xtask test -p eileen-demo fuzz_corpus
+2026-12-23T16:26:47.6122222Z ```
+2026-12-23T16:26:48.6122222Z ::***::
+2026-12-23T16:26:49.6122222Z ##[error]Process completed with exit code 1.
