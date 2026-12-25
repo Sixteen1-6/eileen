@@ -14,6 +14,15 @@ of a worker's shell line lead and which repository each of its git commands uses
   leads to. Git 2.54 does so where the repository belongs to another user (`safe.directory`), where
   it is a bare one and the environment says `safe.bareRepository=explicit`, as every worker's does,
   and below a folder of `GIT_CEILING_DIRECTORIES` or another disk's.
+- A line can bring this about itself: after `mkdir objects refs && echo 'ref: x' > HEAD` git takes
+  the folder for a bare repository. So a line that writes one of these names on the way to its
+  repository has no fact, and "Shell commands" has every word of a `git diff` looked up when it has
+  two or more, not only when one of them leads out of the folder. The second holds whatever git
+  makes of a repository, in a version that nobody has seen yet too.
+- Two things keep that from costing needless questions. For git a quoted pattern is no glob in a
+  path position, since it opens nothing by `git diff main -- '*.rs'`, where no path of Windows has a
+  `*` in it. And on Linux a name that nothing has is no short name of Windows': the `HEAD~1` of `git
+  diff HEAD~1 a` could have been the job's `.git` on a disk that has such names.
 - The repository of a submodule is the job's own too. Its git directory is
   `.git/modules/<name>` of the job's repository, where a worker changes no setting and no hook
   without a yes by hand, so `git -C sub status` is asked about no more often than `git status`.
@@ -23,6 +32,15 @@ of a worker's shell line lead and which repository each of its git commands uses
   the filters that they name. That a repository has a submodule does not count. An alias
   `credential-<name>` counts as a program, `true` as a merge driver does not, and a hook may be named
   by `hook.<name>.event` or by an include too.
+- `core.virtualFilesystem` and `core.useGvfsHelper` count as naming a program, and so do three hooks
+  of the same git, Microsoft's (microsoft/git at 4bb60960027d, read and not tried). It starts the
+  first at each read of the index, the second where an object is missing, and `pre-command` and
+  `post-command` around every command, those that only look too.
+- "Git runs code too" said that writes to a folder of hooks always ask. That was so of `.git/hooks`
+  and not of the one that `core.hooksPath` names, which can lie among the job's files. So that
+  folder is one of the `git_dirs` with which a job starts (section 3.3.8), and a write there is
+  asked about like one to `.git/hooks`. Nobody fills `git_dirs` yet; until then it is a folder like
+  others.
 - A `.lfsconfig` no longer counts as naming a program. A worker may write that file, but git-lfs takes
   nothing from it that names one (`config/git_fetcher.go`, git-lfs/git-lfs at 70ab27b7190e): eight
   `lfs.` settings, `remote.<name>.lfsurl`, `lfs.<address>.access` and the priority of an extension.
