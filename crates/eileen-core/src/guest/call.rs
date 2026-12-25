@@ -84,7 +84,7 @@ pub enum Reply {
     StillRunning,
     /// It has not run, and the same call again goes on waiting.
     NotYet(NotYet),
-    /// It has not run and will not, or was cut off.
+    /// It has not run and will not, or was stopped.
     Refused(Refusal),
 }
 
@@ -106,6 +106,8 @@ pub enum NotYet {
 pub enum Refusal {
     /// The key it came with has ended.
     Ended,
+    /// A stop closed the tools.
+    Stopped,
     /// The agent's level does not have it, and the one above does.
     Level,
     /// No agent gets it: no level has the tool, or its tier is refused to all.
@@ -122,7 +124,7 @@ pub enum Refusal {
     Full,
     /// It ran for [`super::Waits::run`] and was stopped.
     TookTooLong,
-    /// The agent's key ended while it ran and no call waited for it.
+    /// A stop, or the end of the agent's key, came while it ran and no call waited for it.
     CutOff,
 }
 
@@ -154,6 +156,7 @@ impl fmt::Display for Refusal {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::Ended => "this connection has ended; ask the user to connect this agent again",
+            Self::Stopped => "the user stopped this; do not try again until they say so",
             Self::Level => {
                 "the user has not given this agent that tool; they can, by telling Eileen"
             }

@@ -38,10 +38,10 @@
 //!   [`HUNG_KILL_MS`] of hanging, a load that never finishes within [`LOAD_KILL_MS`] of its
 //!   start, and a crashed or hung child is restarted only after it went down, between
 //!   [`BACKOFF_MIN_MS`] and [`BACKOFF_MAX_MS`] later, and at most [`RESTARTS_PER_WINDOW`] times
-//!   in any [`RESTART_WINDOW_MS`]. That killed children leave no descendants waits for the
-//!   simulated Job Objects. The primary brain, `the_primary_brain_restarts`: once its process
-//!   exits the core starts it again within [`BACKOFF_MAX_MS`], before any turn it sends it,
-//!   and never while one runs.
+//!   in any [`RESTART_WINDOW_MS`] of one core's life. That killed children leave no descendants
+//!   waits for the simulated Job Objects. The primary brain, `the_primary_brain_restarts`: once
+//!   its process exits the core starts it again within [`BACKOFF_MAX_MS`], before any turn it
+//!   sends it, and never while one runs.
 //! - 9, [`nothing_sounds_while_muted`]: capture stops within one 10 ms frame of a mute the user
 //!   asks for, and nothing is spoken, played or handed to the device while muted or while
 //!   another app uses the microphone; a `MutePress` that did not see the mute the core holds,
@@ -63,6 +63,11 @@
 //!   [`ENDED_AFTER_MS`]. It gets the task once, never after a stop and never while it is at work
 //!   on something else. No end is reported while it acts on the task or still may, two never share
 //!   a desktop, and once it is done its handoff ends.
+//! - 18, `guests_do_what_the_user_let_them`: an outside agent starts only what its level has and
+//!   the user allowed, with a call waiting for it and no stop holding its tools closed; every call
+//!   is answered once, in time and in truth, unless its client took it back; and one stop of the
+//!   user's own reaches each agent in its step. The world has no outside agents yet, so
+//!   [`crate::guest`] checks it, on a bench of its own.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
@@ -77,6 +82,7 @@ use serde_json::Value;
 mod audio;
 mod audio_watch;
 mod brain;
+mod guests;
 mod handoffs;
 mod jobs;
 mod rows;
@@ -90,6 +96,7 @@ pub use audio::{
 };
 pub(crate) use audio_watch::AudioWatch;
 pub(crate) use brain::BrainWatch;
+pub(crate) use guests::{GuestWatch, Limits};
 pub use handoffs::{ENDED_AFTER_MS, HandoffWatch, STOP_BOUND_MS, Truth};
 pub use jobs::{JOB_DEADLINE_MS, KILL_BOUND_MS};
 pub(crate) use jobs::{JobWatch, jobs_end_on_time};
@@ -310,6 +317,8 @@ pub fn children_restart_with_bounded_backoff(
             ChildEvent::Started => {
                 *down = None;
                 *loaded = record.at_ms;
+                // A restarted core starts its children, with the backoff from its first step.
+                restarts.clear();
             }
             ChildEvent::Hung if kill_by.is_none() => {
                 *kill_by = Some(record.at_ms.saturating_add(HUNG_KILL_MS));

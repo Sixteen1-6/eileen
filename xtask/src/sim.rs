@@ -32,9 +32,10 @@ use crate::report::{self, grouped, minutes, quoted};
 /// The simulator's package and its program.
 const SIMULATOR: &str = "eileen-sim";
 
-/// The simulator's profiles, one TOML file each, and what it runs by a name without a file.
+/// The simulator's profiles, one TOML file each, and what it runs by a name without a file: the
+/// outside agents and the handoffs to screen drivers.
 const PROFILES: &str = "crates/eileen-sim/profiles";
-const HANDOFFS: &str = "handoffs";
+const APART: [&str; 2] = ["guests", "handoffs"];
 
 /// Where a run keeps what its seeds print and its report, from the root.
 pub(crate) const LOGS: &str = "target/sim-logs";
@@ -123,10 +124,10 @@ fn guarded(work: Work, seeds: &mut Seeds<'_>, out: &mut dyn Write) -> io::Result
     guard::run_side_by_side(&work.line, work.options, work.first, seeds, work.limit, out)
 }
 
-/// What a seed can be of: the simulator's profiles and its handoffs, in name order.
+/// What a seed can be of: the simulator's profiles and what it runs apart, in name order.
 pub(crate) fn profiles(root: &Path) -> Result<Vec<String>, String> {
     let problem = |error: io::Error| format!("cannot list {PROFILES}: {error}");
-    let mut names = vec![HANDOFFS.to_owned()];
+    let mut names: Vec<String> = APART.map(str::to_owned).to_vec();
     for entry in std::fs::read_dir(root.join(PROFILES)).map_err(problem)? {
         let path = entry.map_err(problem)?.path();
         if path.extension() == Some(OsStr::new("toml")) {
@@ -322,8 +323,8 @@ impl Source for Seeds<'_> {
 }
 
 impl Failure {
-    /// Reads what a failing seed printed. It names a step, or for handoffs a turn, which its
-    /// `--steps` counts too.
+    /// Reads what a failing seed printed. It names a step, or for what runs apart a turn, which
+    /// its `--steps` counts too.
     fn read(run: &Running, end: &str, text: &str) -> Self {
         let broke = |line: &str| {
             let (_, place) = line.split_once(": FAIL at ")?;

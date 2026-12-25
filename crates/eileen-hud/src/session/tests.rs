@@ -8,7 +8,7 @@ use eileen_contracts::hud::{
     HudLease, HudPanel, HudState, Indicators, MicState, MuteMark, RoutePanel,
 };
 use eileen_contracts::ids::{
-    ApprovalId, JobId, Personal, RouteProposalId, TurnId, Untrusted, WallTime,
+    ApprovalId, CallId, JobId, Personal, RouteProposalId, TurnId, Untrusted, WallTime,
 };
 use eileen_contracts::jobs::Tier;
 use eileen_contracts::learn::RouteKind;
@@ -167,6 +167,17 @@ fn not_for_eileen(words: &str) -> HudState {
     HudState { heard: Some(heard), ..state() }
 }
 
+/// The strip offers Back from the window that `show` brought forward.
+fn shown(show: CallId) -> HudState {
+    HudState { indicators: Indicators { go_back: Some(show), ..Indicators::default() }, ..state() }
+}
+
+/// The strip offers to save the last request as a test.
+fn savable(turn: TurnId) -> HudState {
+    let indicators = Indicators { save_test: Some(turn), ..Indicators::default() };
+    HudState { indicators, ..state() }
+}
+
 fn first_run(ticked: bool) -> HudState {
     let choices = vec![FirstRunChoice::Tour, FirstRunChoice::Skip, FirstRunChoice::Surprise];
     let view =
@@ -282,6 +293,7 @@ fn a_line_the_hud_cannot_read_leaves_the_last_state_marked_out_of_date() {
 fn while_out_of_date_only_a_click_that_names_all_it_acts_on_counts() {
     let skill = || "open-report".parse().unwrap();
     let turn = TurnId::from_parts(1, 1);
+    let call = CallId::from_parts(1, 1);
     let words = "coffee before the meeting";
     for (shows, input, names_all) in [
         (asking(&[email()]), HudInput::Approve(email()), true),
@@ -298,6 +310,8 @@ fn while_out_of_date_only_a_click_that_names_all_it_acts_on_counts() {
         (error(1, "Open Resolve"), HudInput::Fix { error: 1 }, false),
         (server("com.example"), HudInput::AcceptRoute { proposal: route_id() }, false),
         (took_over(1), HudInput::ContinueDesktopJobs, false),
+        (savable(turn), HudInput::SaveScenario { turn }, true),
+        (shown(call), HudInput::Back { show: call }, true),
     ] {
         for drawn in [false, true] {
             let mut session = showing(&shows);
@@ -604,6 +618,88 @@ fn a_change_the_user_could_not_see_makes_a_control_new_all_the_same() {
     draws(&mut session, 1_000);
     assert_eq!(click(&mut session, button, 1_100), None);
     assert_eq!(click(&mut session, button, 1_700), Some(input));
+}
+
+#[test]
+fn a_double_click_on_a_setting_changes_one() {
+    let mut others = 0;
+    let corners = [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight];
+    for (corner, scale_pct) in corners.into_iter().flat_map(|c| [75, 100, 150, 200].map(|s| (c, s)))
+    {
+        let mut open = with(HudPanel::CommonSettings);
+        (open.layout.corner, open.layout.scale_pct) = (corner, scale_pct);
+        let shown = showing(&open);
+        for (_, input) in frame(&shown).strip.hits() {
+            let HudInput::SetSetting { key, value } = input else { continue };
+            let mut layout = json!(open.layout);
+            layout[key.strip_prefix("hud.").unwrap()] = value.get().clone();
+            let layout = serde_json::from_value(layout).unwrap();
+            let changed = HudState { layout, ..open.clone() };
+
+            let mut session = shown.clone();
+            let (x, y) = find(&session, input);
+            assert_eq!(click(&mut session, (x, y), 1_000), Some(input.clone()));
+            show(&mut session, &changed, 1_050);
+            // The panel moves and changes size with the HUD, so another choice can be there now.
+            let second = session.click(x, y, true, up(1_200));
+            assert!(matches!(second, Click::Held | Click::Nothing), "{input:?}, then {second:?}");
+            others += usize::from(second == Click::Held);
+        }
+    }
+    assert!(others > 0, "a control comes under the pointer after a click on another");
+}
+
+#[test]
+fn save_a_test_names_the_request_aimed_at_and_a_double_click_saves_once() {
+    let [first, second] = [1, 2].map(|turn| TurnId::from_parts(turn, 0));
+    let save = |turn| HudInput::SaveScenario { turn };
+    let mut session = showing(&savable(first));
+    let button = find(&session, &save(first));
+    assert_eq!(click(&mut session, button, 1_000), Some(save(first)));
+    assert_eq!(click(&mut session, button, 1_200), None, "the second click of a double click");
+
+    say(&mut session, &savable(second), 5_000);
+    assert_eq!(click(&mut session, button, 5_010), Some(save(first)), "the one still on screen");
+    draws(&mut session, 5_020);
+    assert_eq!(find(&session, &save(second)), button, "the button stays where it was");
+    assert_eq!(click(&mut session, button, 5_519), None, "aimed while it still meant the first");
+    assert_eq!(click(&mut session, button, 6_100), Some(save(second)));
+}
+
+#[test]
+fn a_click_on_back_never_takes_back_a_later_show() {
+    let [first, second] = [1, 2].map(|call| CallId::from_parts(call, 0));
+    let back = |show| HudInput::Back { show };
+    let mut session = showing(&shown(first));
+    let button = find(&session, &back(first));
+    // The user moves to another window, and then Eileen brings a second one forward.
+    say(&mut session, &state(), 5_000);
+    say(&mut session, &shown(second), 5_010);
+    assert_eq!(click(&mut session, button, 5_015), Some(back(first)), "the one still on screen");
+    draws(&mut session, 5_020);
+    assert_eq!(find(&session, &back(second)), button, "in the same place");
+    assert_eq!(click(&mut session, button, 5_519), None, "aimed at the first");
+    assert_eq!(click(&mut session, button, 6_100), Some(back(second)));
+}
+
+#[test]
+fn a_double_click_on_an_answer_does_not_go_back() {
+    let back = HudInput::Back { show: CallId::from_parts(1, 0) };
+    for answer in [HudInput::Approve(email()), HudInput::Deny(email())] {
+        // In a bottom corner Back comes down to where the question had its buttons.
+        let [asks, answered] = [asking(&[email()]), state()].map(|mut state| {
+            state.layout.corner = Corner::BottomRight;
+            state.indicators.go_back = Some(CallId::from_parts(1, 0));
+            state
+        });
+        let mut session = showing(&asks);
+        let place = find(&session, &answer);
+        assert_eq!(click(&mut session, place, 1_000), Some(answer));
+        show(&mut session, &answered, 1_050);
+        assert_eq!(click(&mut session, place, 1_200), None);
+        let later = click(&mut session, place, 1_800);
+        assert_eq!(later.as_ref(), Some(&back), "it is there now");
+    }
 }
 
 #[test]

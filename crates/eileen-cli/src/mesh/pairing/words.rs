@@ -4,6 +4,7 @@
 //!   So neither command shows a fingerprint, which would look like it.
 //! - **A question says what a screen without one means.** Whoever only answers in the place of the
 //!   computer that showed the code leaves that one's screen as it was.
+//! - **What a yes allows stands with each question**, not only before the code.
 //! - **Nothing says "nothing changed" when that is not known.** One of the two can end up paired
 //!   alone when their connection breaks in the last moment ([`eileen_mesh::conn::Agreed`]).
 
@@ -14,11 +15,22 @@ use eileen_mesh::link::{Comparison, LinkError};
 
 use super::super::USUAL;
 
-/// Asked on both computers.
-pub(super) const NAME: &str = "Name:";
+/// Asked on both computers, under the value that both show.
+pub(super) const SAME: &str = "Do both show the same? Type yes, or press only Enter if not:";
+/// Asked after a yes.
+pub(super) const NAME: &str = "Name for the other computer:";
 /// Asked where the code is typed.
 pub(super) const CODE: &str = "Code (press only Enter to stop):";
 pub(super) const PLACE: &str = "Where the other computer is, as it shows it (HOST:PORT):";
+
+/// After what is neither a yes nor a no.
+pub(super) const ONLY_YES: &str = "Only the whole word yes goes on.";
+/// After an empty name, or one more yes.
+pub(super) const NO_NAME: &str =
+    "It needs a name, such as laptop. Type no if you do not want to pair the two after all.";
+/// After what is no place.
+pub(super) const NO_PLACE: &str =
+    "It needs an address and a port, as the other computer shows them, such as 192.0.2.7:46370.";
 
 /// After a name.
 pub(super) const OTHER_TOO: &str =
@@ -52,9 +64,9 @@ pub(super) enum Stage {
     Before,
     /// The question stands.
     Asked,
-    /// They gave no name.
+    /// They said no.
     No,
-    /// They gave a name.
+    /// They said yes, and gave a name.
     Yes,
 }
 
@@ -73,18 +85,18 @@ impl Side {
         match self {
             Self::Home(_) => format!(
                 "A computer has the code. Look at your other computer: it is that one only if it \
-                 shows the same as here, in every group.\n\n    {comparison}\n\nIf it does, give \
-                 it a name. Your own Claude can then start agents there, and nobody there can \
-                 start any here. If it shows anything else, or nothing, somebody else has the \
-                 code: press only Enter to turn them away."
+                 shows the same as here, in every group.\n\n    {comparison}\n\nIf it does, type \
+                 yes. Your own Claude can then start agents there, and nobody there can start any \
+                 here. If it shows anything else, or nothing, somebody else has the code: press \
+                 only Enter to turn them away."
             ),
             Self::Other => format!(
                 "The code is right. Look at the computer that showed it: you reached that one \
                  only if it shows the same as here, in every group.\n\n    {comparison}\n\nIf it \
-                 does, give it a name. Whoever sits at it can then start agents here that run \
-                 programs and change files with your access, and may let them do so without \
-                 asking. If it shows anything else, or nothing, somebody else has the code: press \
-                 only Enter to stop."
+                 does, type yes. Whoever sits at it can then start agents here that run programs \
+                 and change files with your access, and may let them do so without asking. If it \
+                 shows anything else, or nothing, somebody else has the code: press only Enter to \
+                 stop."
             ),
         }
     }
@@ -131,12 +143,16 @@ impl Side {
         }
     }
 
+    /// When the connection broke after both people had said yes.
+    pub(super) fn broke(self) -> String {
+        self.unsure("The connection broke before the pairing was finished.")
+    }
+
     /// When this computer did not pair, and the other one may have.
-    pub(super) fn unsure(self) -> String {
+    fn unsure(self, why: &str) -> String {
         format!(
-            "The connection broke before the pairing was finished. Nothing changed on this \
-             computer, but the other one may count the two as paired. Pair them once more to put \
-             that right. {}",
+            "{why} Nothing changed on this computer, but the other one may count the two as \
+             paired. Pair them once more to put that right. {}",
             self.again()
         )
     }
@@ -147,14 +163,18 @@ impl Side {
         let neither = |why: &str| format!("{why} Nothing changed on either. {}", self.again());
         match (stage, end) {
             (_, End::Refused) => neither("The other computer said no."),
-            (Stage::Yes, End::Cut | End::Silent) => self.unsure(),
+            // The other computer goes away too when nobody answers it.
+            (Stage::Yes, End::Cut | End::Silent) => self.unsure(
+                "Nobody answered on the other computer, or the connection broke before the \
+                 pairing was finished.",
+            ),
             (Stage::Yes, End::Link(LinkError::Late)) => {
                 neither("Nobody answered on the other computer in time.")
             }
             (Stage::Asked, End::Link(LinkError::Late)) => {
-                neither("Two minutes went by without an answer here.")
+                neither("Two minutes went by before you were done here.")
             }
-            (Stage::Asked, End::Cut) => neither("The other computer left before you answered."),
+            (Stage::Asked, End::Cut) => neither("The other computer left before you were done."),
             (Stage::Before, End::Unreachable) => {
                 "The other computer could not be reached. `eileen mesh pair` has to run on it, and \
                  its firewall has to let this one through. If the address it shows does not work \
@@ -209,11 +229,11 @@ mod tests {
             ),
             (HOME, Stage::Asked, End::Refused, "The other computer said no."),
             (HOME, Stage::Yes, End::Refused, "The other computer said no."),
-            (HOME, Stage::Asked, End::Cut, "left before you answered"),
-            (HOME, Stage::Asked, late, "without an answer here"),
+            (HOME, Stage::Asked, End::Cut, "left before you were done"),
+            (HOME, Stage::Asked, late, "went by before you were done here"),
             (HOME, Stage::Yes, late, "Nobody answered on the other computer"),
             (HOME, Stage::Yes, End::Silent, "may count the two as paired"),
-            (Side::Other, Stage::Yes, End::Cut, "may count the two as paired"),
+            (Side::Other, Stage::Yes, End::Cut, "Nobody answered on the other computer, or the"),
             (HOME, Stage::Yes, End::Link(LinkError::Tampered), "does not check out"),
         ] {
             let said = side.ended(stage, end);
@@ -228,7 +248,7 @@ mod tests {
     fn both_say_where_to_go_on_from() {
         for (side, ours) in [(HOME, "`eileen mesh pair` here again"), (Side::Other, "join it here")]
         {
-            for said in [side.unsure(), side.ended(Stage::Asked, End::Refused)] {
+            for said in [side.broke(), side.ended(Stage::Asked, End::Refused)] {
                 assert!(said.contains(ours), "{said}");
             }
         }

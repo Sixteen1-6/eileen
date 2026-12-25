@@ -10,10 +10,14 @@
 //!   ([`Process`]).
 //! - **What a crashed node leaves.** On Windows and Linux its agents end with it. On macOS their
 //!   input closes, and Claude ends after the turn it is on.
-//! - **What a person sees** is who is paired, where this computer is reached, and who comes and
-//!   goes. The rest is in the logs.
+//! - **What a person sees** is who is paired, where this computer is reached and where it looks for
+//!   its home, and who comes and goes (`news`). The rest is in the logs.
+//! - **A terminal that stands still holds up nothing.** Whoever writes to one waits for as long as
+//!   somebody selects text in it or has stopped it with Ctrl+S. So a thread of its own writes, and
+//!   the end does not wait for that one for long.
 
-use std::convert::Infallible;
+mod news;
+
 use std::fmt;
 use std::future::{Future, pending};
 use std::io::{self, Write};
@@ -21,21 +25,26 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::pin::pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use eileen_contracts::ids::SessionId;
 use eileen_contracts::ports::ShutdownSignal as _;
-use eileen_mesh::backend::{Carried, Carry as _, Happened, MeshEvent};
+use eileen_mesh::backend::Carried;
 use eileen_mesh::host::Host;
 use eileen_mesh::roster::Paired;
 use eileen_mesh::serve::{Listener, Node, Parts, Service, Tcp};
 use eileen_mesh::tools::{self, MeshTools};
 use eileen_rt::channel::{self, Receiver};
+use eileen_rt::task::spawn_blocking;
 use eileen_runtime::cli::{CliError, Process, Root};
 use eileen_runtime::driver::Shutdown;
 use eileen_stdx::ids::OsIds;
 use eileen_supervisor::ipc::refuses_what_other_runs_started;
-use tokio::sync::broadcast::{self, error::RecvError};
+use tokio::runtime::Handle;
+use tokio::sync::oneshot;
+use tokio::time::timeout;
 
+use self::news::News;
 use super::door::{self, MAX_WAITING};
 use super::folder::{Folder, Held, draw};
 use super::hub::{Hub, HubError, OwnersCall};
@@ -44,6 +53,9 @@ use super::starter::{self, Door, owner_pipe};
 use super::{MeshError, RELEASE};
 use crate::wiring::core_config;
 use crate::wiring::routes::stub::Stub;
+
+/// How long the end waits for the terminal. One that stands still is left behind.
+const TERMINAL_ENDS: Duration = Duration::from_secs(2);
 
 /// `eileen mesh serve`.
 pub(super) fn serve(at: SocketAddr) -> Result<(), MeshError> {
@@ -97,7 +109,8 @@ impl Served {
         }
         let gives_orders = roster.paired().iter().any(|one| !one.home());
         // First, since a port is what most often is taken.
-        let listener = if gives_orders { Some(listen(at)?) } else { None };
+        let listener =
+            if gives_orders { Some(listen(at, MeshError::TheirPortTaken)?) } else { None };
         let opens = gives_orders && refuses_what_other_runs_started();
         let (calls, taken) = channel::bounded("mesh.calls", MAX_WAITING);
         let tools = tools::specs().map_err(|error| CliError::Wiring(error.to_string()))?;
@@ -125,13 +138,30 @@ impl Served {
     /// # Errors
     ///
     /// When a part of it ended by itself.
-    pub async fn run<W: Write>(self, shutdown: Shutdown, mut shown: W) -> Result<(), MeshError> {
+    pub async fn run<W: Write + Send + 'static>(
+        self,
+        shutdown: Shutdown,
+        shown: W,
+    ) -> Result<(), MeshError> {
         let Self { hub, data_dir, session, node, service, listener, door, at } = self;
         let (lines, opens) = (hub.lines(), door.is_some());
-        // Nobody can read it when it cannot be written.
-        drop(writeln!(shown, "{}", greeting(&paired(&node), &reached_at(at), opens)));
+        let (goes_on, ended) = oneshot::channel::<()>();
+        let over = {
+            let shutdown = shutdown.clone();
+            async move {
+                tokio::select! {
+                    () = shutdown.wait() => {}
+                    // However this ends.
+                    _ = ended => {}
+                }
+            }
+        };
         // From here on, so that whoever comes first is told too.
-        let events = node.events();
+        let news = News::new(&node, greeting(&paired(&node), &reached_at(at), opens));
+        let terminal = spawn_blocking("mesh.terminal", move || {
+            Handle::current().block_on(news.show(shown, over));
+        });
+
         let (failed, parts) = (Shutdown::new(), Shutdown::new());
         let stop = async {
             tokio::select! {
@@ -152,8 +182,10 @@ impl Served {
             biased;
             ended = ends => ended,
             never = answers => match never {},
-            never = tell(&node, events, &mut shown) => match never {},
         };
+        drop(goes_on);
+        // It may stand still for as long as somebody holds it.
+        drop(timeout(TERMINAL_ENDS, terminal).await);
         ended.map_err(|error| CliError::Stopped(error.to_string()).into())
     }
 }
@@ -190,6 +222,11 @@ fn paired(node: &Node) -> Vec<Paired> {
     node.paired().into_iter().map(|(paired, _)| paired).collect()
 }
 
+/// Where this computer looks for a home.
+fn places(home: &Paired) -> String {
+    home.reach().join(" or ")
+}
+
 /// What a person reads first.
 fn greeting(paired: &[Paired], place: &str, opens: bool) -> String {
     let called = |home: bool| {
@@ -200,6 +237,9 @@ fn greeting(paired: &[Paired], place: &str, opens: bool) -> String {
     let mut lines = vec!["Mesh runs until you press Ctrl+C or close this window.".to_owned()];
     if !homes.is_empty() {
         lines.push(format!("Agents started from {homes} run here, with your own access."));
+        for home in paired.iter().filter(|one| one.home()) {
+            lines.push(format!("This computer looks for {} at {}.", home.label(), places(home)));
+        }
     }
     if !others.is_empty() {
         lines.push(format!("This computer is reached at {place} by {others}."));
@@ -212,35 +252,18 @@ fn greeting(paired: &[Paired], place: &str, opens: bool) -> String {
     lines.join("\n")
 }
 
-/// Says who comes and who goes, for as long as it is polled.
-async fn tell<W: Write>(
-    node: &Node,
-    mut events: broadcast::Receiver<MeshEvent>,
-    shown: &mut W,
-) -> Infallible {
-    loop {
-        let (machine, how) = match events.recv().await {
-            Ok(event) => match event.what {
-                Happened::Up => (event.machine, "is connected"),
-                Happened::Away => (event.machine, "is away"),
-                Happened::News(_) | Happened::Lost { .. } | Happened::Gone { .. } => continue,
-            },
-            Err(RecvError::Lagged(_)) => continue,
-            Err(RecvError::Closed) => return pending().await,
-        };
-        let paired = paired(node);
-        if let Some(one) = paired.iter().find(|one| one.machine() == Some(&machine)) {
-            drop(writeln!(shown, "{} {how}.", one.label()));
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    mod nodes;
+
     use std::cell::RefCell;
 
+    use eileen_mesh::host::SessionStarter;
     use eileen_mesh::roster::Roster;
+    use eileen_mesh::serve::Network;
+    use eileen_stdx::clock::{Clock, SystemClock};
 
+    use super::super::pairing::Nobody;
     use super::*;
 
     #[tokio::test]
@@ -272,6 +295,24 @@ mod tests {
         assert!(ended.into_inner(), "no agent goes on without it");
     }
 
+    pub(super) fn node(
+        roster: Roster,
+        starter: impl SessionStarter + 'static,
+        network: impl Network + 'static,
+    ) -> (Node, Service) {
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+        let parts = Parts {
+            roster,
+            keep: Box::new(|_| Ok(())),
+            host: Host::new(Box::new(starter), Arc::clone(&clock)),
+            release: RELEASE.to_owned(),
+            random: Box::new(draw),
+            clock,
+            network: Box::new(network),
+        };
+        Node::new(parts).unwrap()
+    }
+
     #[test]
     fn a_person_reads_who_may_do_what() {
         let mut roster = Roster::new([0; 16], [200; 32]).unwrap();
@@ -282,7 +323,8 @@ mod tests {
         assert_eq!(
             joined,
             "Mesh runs until you press Ctrl+C or close this window.\n\
-             Agents started from desk run here, with your own access."
+             Agents started from desk run here, with your own access.\n\
+             This computer looks for desk at 192.0.2.7:46370."
         );
         roster.pair(key(2), "laptop", None).unwrap();
         roster.pair(key(3), "tower", None).unwrap();
