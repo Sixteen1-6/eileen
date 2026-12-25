@@ -4,6 +4,7 @@
 //! endpoint (`loopback::server::tests`).
 
 use std::num::NonZeroUsize;
+use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -105,6 +106,17 @@ fn call() -> Call {
     }
 }
 
+/// A call with one path to place. The path and the fake probe are Windows' on every OS, and grounds
+/// are the OS's own unless a form is named.
+fn read() -> Call {
+    Call {
+        grounds: Arc::new(Grounds { form: PathForm::Windows, ..Grounds::default() }),
+        tool: "Read".to_owned(),
+        input: Untrusted::new(json!({ "file_path": r"C:\job\a.txt" })),
+        ..call()
+    }
+}
+
 /// Whether the core has a question about a call that it has not read yet.
 fn asked(core: &mut Receiver<Envelope<Input>>) -> bool {
     core.try_recv()
@@ -138,6 +150,28 @@ async fn a_door_that_closes_denies_at_once_who_waits_and_who_comes_later() {
     assert!(!asked(&mut core), "the core did not hear of the later call");
 }
 
+/// The first call keeps the one place there is, so the second waits for its turn to be looked up.
+#[tokio::test(start_paused = true)]
+async fn a_door_that_closes_denies_who_waits_for_a_turn_and_who_is_looked_up() {
+    let probe = Arc::<Held>::default();
+    let (door, inputs, mut core) = door(Arc::<Held>::clone(&probe), 8, 8);
+    let by = Instant::now() + PATIENCE;
+    let gate = probe.gate.lock().await;
+    let mut first = pin!(door.decide(read(), by, &inputs));
+    tokio::select! {
+        decision = &mut first => panic!("{decision:?}"),
+        () = probe.asked.notified() => {}
+    }
+    let mut second = pin!(door.decide(read(), by, &inputs));
+    assert!(timeout(Duration::ZERO, &mut second).await.is_err(), "it waits for its turn");
+    door.close();
+    let second = timeout(Duration::ZERO, second).await;
+    assert!(matches!(second, Ok(HookDecision::Deny { .. })), "at once: {second:?}");
+    drop(gate);
+    assert!(matches!(first.await, HookDecision::Deny { .. }), "once it was looked up");
+    assert!(!asked(&mut core), "the core heard of neither");
+}
+
 /// The first call takes the queue's one place, so the second one's question has none.
 #[tokio::test(start_paused = true)]
 async fn a_call_is_denied_at_once_when_the_core_s_queue_is_full() {
@@ -154,16 +188,10 @@ async fn a_call_is_denied_at_once_when_the_core_s_queue_is_full() {
 async fn a_look_up_ends_with_the_question_that_was_open_when_the_asker_left() {
     let probe = Arc::<Held>::default();
     let (door, inputs, _core) = door(Arc::<Held>::clone(&probe), 8, 8);
-    let read = Call {
-        // The path and the fake probe are Windows' on every OS, and grounds are the OS's own.
-        grounds: Arc::new(Grounds { form: PathForm::Windows, ..Grounds::default() }),
-        tool: "Read".to_owned(),
-        input: Untrusted::new(json!({ "file_path": r"C:\job\a.txt" })),
-        ..call()
-    };
+    let by = Instant::now() + PATIENCE;
     let gate = probe.gate.lock().await;
     tokio::select! {
-        decision = door.decide(read, Instant::now() + PATIENCE, &inputs) => panic!("{decision:?}"),
+        decision = door.decide(read(), by, &inputs) => panic!("{decision:?}"),
         () = probe.asked.notified() => {}
     }
     drop(gate);

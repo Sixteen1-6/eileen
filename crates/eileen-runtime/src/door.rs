@@ -197,6 +197,7 @@ impl Door {
     /// Denies every call that waits and every later one, for the end of whoever hands in the
     /// answers.
     pub fn close(&self) {
+        self.placing.close();
         let mut waiting = self.waiting();
         waiting.closed = true;
         waiting.open.clear();
@@ -284,7 +285,8 @@ impl Unplaced {
 /// How placing a call's paths ended.
 enum Placing {
     Done(Facts),
-    /// Other calls had every place, [`Limits::placing`] of them, until the answer's deadline.
+    /// Other calls had every place, [`Limits::placing`] of them, until the answer's deadline or
+    /// the door's end.
     Busy,
     /// Placing had not ended by the answer's deadline.
     Late,
