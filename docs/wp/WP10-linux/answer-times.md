@@ -25,7 +25,11 @@
   the frames between them, 32 ms each, give the time.
 - **`Played` is not when samples were heard.** It says how many the device has been handed, once
   50 ms have been, so the first one comes up to 50 ms after the sound began. The number takes the
-  count off.
+  count off. But playback counts a whole buffer as it hands it over, so the count reaches back past
+  the first sample by up to the buffer that completed the report, or by more when a late device
+  takes several at once. The first form of the code took it as it was, and one run logged 1208 ms
+  with 1216 ms of silence in it. The sound is now never timed before the words went to the voice, so
+  the parts always add up to the whole, but for the parts of a millisecond each drops.
 - **Nothing sounds before an answer yet.** The core asks for an earcon on the brain's route, and the
   audio component only logs it; cached phrases are not built. So the line has no field for one.
 
@@ -35,7 +39,8 @@
   route and the job meet.
 - The time is taken from the turn's ID rather than from a new field of `EndOfTurn`, which would be a
   change of the wire. Its error is in the code's doc: short by the time a frame takes to reach the
-  speech process, and without the delay of the output device.
+  speech process and by up to the buffer that completed playback's first report (more when a late
+  device takes several at once), and without the delay of the output device.
 - A turn's first answer alone is timed. One stopped before its first sound has no line, whatever is
   said for the turn later, and a job's announcement is no answer.
 - A turn heard late has a line without `first_sound_ms` and `settle_ms`, rather than a wrong number.
@@ -48,22 +53,24 @@ once its checks pass; not an owner decision, and open to the owner's word.
 - How long a barge-in takes to silence her and a mute to stop capture (BUILD.md 4.3), which are no
   answers.
 - The output device's own delay, which no event carries.
+- A deep answer (BUILD.md 4.3, "Deep answer, end of speech to the better answer spoken"): it is said
+  for its job and no turn, so it has no line. When it takes the place of a reply the brain had not
+  begun, that turn is answered aloud and has none either. S1's live run asks for no deep answer.
 
 ## Measured, and not yet verified
 
-- Three runs of the real `eileen run`, debug builds, on WSL2 on 2026-12-25, with a recording for the
+- Five runs of the real `eileen run`, debug builds, on WSL2 on 2026-12-25, with a recording for the
   microphone, a capture file for the speakers, `--stub-speech` and `--stub-harness`. The recording's
   speech ends at 4,000 ms, the end of a window, and at 11,137 ms, 31 ms before the end of one. The
   recording and the capture start together, so the sound's place in the capture gives the same time:
 
   | Turn | Logged `first_sound_ms` | From the capture |
   |---|---|---|
-  | fast path | 1230, 1221, 1223 | 1230, 1220, 1230 |
-  | brain | 1247, 1244, 1244 | 1263, 1263, 1263 |
+  | fast path | 1222, 1219, 1231, 1219, 1222 | 1221, 1221, 1231, 1221, 1231 |
+  | brain | 1245, 1243, 1246, 1244, 1245 | 1264, 1264, 1264, 1264, 1264 |
 
-  The second is short by most of the rest of its window, as the code's doc says. A run before these,
-  which its time limit cut off, logged 1208 and 1257 against 1220 and 1263, so the first can be
-  12 ms short too. These are no latencies of Eileen's: the stub always waits out the silence cap
+  The first is within 9 ms. The second is short by 18 to 21 ms, most of the rest of its window, as
+  the code's doc says. These are no latencies of Eileen's: the stub always waits out the silence cap
   (1,216 ms), and it recognizes, thinks and speaks at once.
 - Not yet verified: a run with the real engines, the real `claude` or real devices, and any run on
   Windows or macOS.
