@@ -7,7 +7,7 @@
 //! # Owns
 //!
 //! - `MacHudSurface`: this process as an app with no icon in the Dock, the two panels, what is new
-//!   about the display, and the clicks on the strip.
+//!   about the display, when an app has it for itself, and the clicks on the strip.
 //! - The engine that says how many lines a text takes and draws those very lines, and the painting
 //!   of a layer. The feature `testing` gives both without a window, to the tests of `eileen-hud`.
 //! - The private `ffi` module: every call into the system's frameworks.
@@ -62,6 +62,8 @@
 //! - The system ends a process that starts `AppKit` in a session with no screen, as over SSH.
 //! - Only the thread that made the windows may touch them. Another ends its wait with an event of
 //!   the HUD's own.
+//! - The system tells nobody when an app starts or ends to keep the display awake, so the HUD looks
+//!   every 2 seconds, and only while an app in full-screen mode has the display.
 //!
 //! # Logs and tracing
 //!

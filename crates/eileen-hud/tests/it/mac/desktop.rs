@@ -1,6 +1,7 @@
-//! The program on a Mac's own screen, as other programs see it: where its windows are, that a
-//! screenshot leaves them out, and what a click on one sends. Each test shows the HUD for a moment
-//! on the display with the menu bar, so they run in the `desktop` group, one at a time.
+//! The program on a Mac's own screen, as other programs see it: where its windows are, when they
+//! make way for an app, that a screenshot leaves them out, and what a click on one sends. Each test
+//! shows the HUD for a moment on the display with the menu bar, so they run in the `desktop` group,
+//! one at a time.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -72,14 +73,16 @@ impl Hud {
         serde_json::from_str(&line.expect("the HUD ended")).unwrap()
     }
 
-    /// Its windows once it shows this many, the front one first.
+    /// Its windows once it shows this many, the front one first. The point that tells it of an app in
+    /// full-screen mode is not one that the user sees.
     async fn windows<const N: usize>(&self) -> [Window; N] {
         let list = "
             ObjC.import('Cocoa');
             function run([pid]) {
                 const list = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0);
                 const all = ObjC.deepUnwrap(ObjC.castRefToObject(list));
-                return JSON.stringify(all.filter(window => window.kCGWindowOwnerPID == pid));
+                const ours = all.filter(window => window.kCGWindowOwnerPID == pid);
+                return JSON.stringify(ours.filter(window => window.kCGWindowAlpha > 0.1));
             }";
         let pid = self.child.id().unwrap().to_string();
         let shown = async {
@@ -121,9 +124,10 @@ async fn ended(spec: ChildSpec) -> String {
     out.trim_end().to_owned()
 }
 
-/// An app of the test's own. Its window is green and as large as the first display, and it ends when
-/// its folder holds no file called `open`. It is started as a click in the Dock starts one, because
-/// macOS lets no other come to the front by itself.
+/// An app of the test's own, which does with the screen what the files in its folder say, and ends
+/// when there is none called `open`. Its window is green and as large as the first display. It is
+/// started as a click in the Dock starts one, because macOS lets no other come to the front by
+/// itself.
 struct OtherApp {
     folder: PathBuf,
     opened: Child,
@@ -152,8 +156,10 @@ impl OtherApp {
                 .initWithContentRectStyleMaskBackingDefer(frame, 15, 2, false);
             window.setReleasedWhenClosed(false);
             window.setBackgroundColor($.NSColor.greenColor);
+            window.setCollectionBehavior(1 << 7);
             window.makeKeyAndOrderFront(null);
-            let presses = '';
+            const isFull = () => (window.styleMask & 1 << 14) != 0;
+            let [film, slides, presses, moves] = [null, false, '', false];
             while (has('open')) {
                 const soon = $.NSDate.dateWithTimeIntervalSinceNow(0.05);
                 const event = app.nextEventMatchingMaskUntilDateInModeDequeue(
@@ -165,7 +171,24 @@ impl OtherApp {
                     }
                     app.sendEvent(event);
                 }
-                says('state', app.active && (window.occlusionState & 1 << 1) ? 'shows' : '');
+                if (has('slides') != slides) {
+                    slides = !slides;
+                    app.setPresentationOptions(slides ? 10 : 0);
+                }
+                if (has('full') != isFull() && !moves) {
+                    window.toggleFullScreen(null);
+                    moves = true;
+                }
+                if (has('full') == isFull()) moves = false;
+                if (has('film') != (film != null)) {
+                    const process = $.NSProcessInfo.processInfo;
+                    if (film) process.endActivity(film);
+                    film = has('film')
+                        ? process.beginActivityWithOptionsReason(2 ** 40 + 0xffffff, 'a film')
+                        : null;
+                }
+                const shows = (window.occlusionState & 1 << 1) != 0;
+                says('state', `${app.active && shows} ${isFull()} ${film != null}`);
             }
         }";
 
@@ -181,8 +204,20 @@ impl OtherApp {
         ended(ChildSpec::new("osacompile", "/usr/bin/osacompile").args(line)).await;
         let open = ChildSpec::new("open", "/usr/bin/open").args(["-n", "-W", &app]);
         let app = Self { folder, opened: spawn(&open.class(ChildClass::Tool)).unwrap() };
-        app.says("state", |now| now == "shows").await;
+        app.until("true false false").await;
         app
+    }
+
+    /// Has it begin or end one of `full`, `film` and `slides`.
+    fn set(&self, what: &str, on: bool) {
+        let file = self.folder.join(what);
+        if on { std::fs::write(file, "") } else { std::fs::remove_file(file) }.unwrap();
+    }
+
+    /// Waits until it says whether its window shows in front, is in full-screen mode, and plays a
+    /// film.
+    async fn until(&self, state: &str) {
+        self.says("state", |now| now == state).await;
     }
 
     /// Waits until what it says of this is what the test waits for.
@@ -215,7 +250,7 @@ impl OtherApp {
 
     /// Closes it, and waits until it has ended.
     async fn quit(mut self) {
-        std::fs::remove_file(self.folder.join("open")).unwrap();
+        self.set("open", false);
         let status = timeout(HANG, self.opened.wait()).await.expect("a hang").unwrap();
         assert!(status.success(), "{status:?}");
     }
@@ -320,6 +355,33 @@ async fn the_windows_are_where_the_state_has_them() {
     assert_eq!((strip.bounds.x, overlay.sharing), (16.0, 0));
     assert!(overlay.bounds.y >= strip.bounds.y + strip.bounds.height, "{overlay:?}");
     hud.say(listening(Corner::TopLeft)).await;
+    let [_] = hud.windows().await;
+    hud.end().await;
+}
+
+/// The HUD goes while an app shows slides or plays a film in full-screen mode, and comes back. It
+/// stays over an app that is only in full-screen mode, where many people work all day.
+#[tokio::test]
+async fn it_hides_while_an_app_has_the_screen_for_itself() {
+    let mut hud = Hud::start();
+    hud.say(listening(Corner::TopLeft)).await;
+    let [_] = hud.windows().await;
+    let app = OtherApp::open("Slides").await;
+    app.set("slides", true);
+    let [] = hud.windows().await;
+    app.set("slides", false);
+    let [_] = hud.windows().await;
+
+    app.set("full", true);
+    app.until("true true false").await;
+    let [_] = hud.windows().await;
+    app.set("film", true);
+    let [] = hud.windows().await;
+    app.set("film", false);
+    let [_] = hud.windows().await;
+    app.set("full", false);
+    app.until("true false false").await;
+    app.quit().await;
     let [_] = hud.windows().await;
     hud.end().await;
 }
