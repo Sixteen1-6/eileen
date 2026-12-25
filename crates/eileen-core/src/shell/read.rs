@@ -239,7 +239,12 @@ impl<'a> Reader<'a> {
         if self.ends_command() || matches!(self.peek(), Some('<' | '>' | '&')) {
             return Err(Unclear::Redirection);
         }
-        Ok(Redirect { stream, to: target(self.word()?.0) })
+        let (file, _) = self.word()?;
+        // There bash opens a connection to a host, and zsh a file.
+        if ["/dev/tcp/", "/dev/udp/"].iter().any(|net| file.text.starts_with(net)) {
+            return Err(Unclear::Redirection);
+        }
+        Ok(Redirect { stream, to: target(file) })
     }
 
     /// One word, and whether it is written without quotes.

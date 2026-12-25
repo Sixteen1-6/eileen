@@ -23,7 +23,8 @@
 //!   of a word or after `=` or `:`, which zsh expands to a program's path.
 //! - `'a''b'`, one word with a quote in it under zsh's `rc_quotes`.
 //! - `<1-9>`, a pattern in zsh, so a redirection has a blank before it; `&>>`, which bash 3.2 reads
-//!   as `&` and `>>`; and a redirection with no command, which runs `cat` or `more` in zsh.
+//!   as `&` and `>>`; one to `/dev/tcp/`, where bash opens a connection to a host; and one with no
+//!   command, which runs `cat` or `more` in zsh.
 //! - A name such as `-` or `%1` where a command begins, and the reserved words of either shell.
 //!
 //! **What the runtime does with it.** The core cannot look at the disk, so [`Line::marks`] lists

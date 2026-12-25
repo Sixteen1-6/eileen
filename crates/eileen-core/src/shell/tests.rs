@@ -125,6 +125,8 @@ fn a_redirection_names_its_stream_and_its_file() {
         ("a >", Unclear::Redirection),
         ("a > ; b", Unclear::Redirection),
         ("a > > x", Unclear::Redirection),
+        ("a > /dev/tcp/b/80", Unclear::Redirection),
+        ("a < '/dev/udp/b/80'", Unclear::Redirection),
         ("a > <x", Unclear::Redirection),
         ("> x", Unclear::Redirection),
         ("> x a", Unclear::Redirection),

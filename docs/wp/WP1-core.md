@@ -652,6 +652,40 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `tests::brain_life::an_exit_the_core_ordered_is_no_error_and_still_leaves_no_one_without_a_brain`,
   `tests::brain_life::a_brain_that_never_gets_ready_is_told_again_when_the_reason_changes` and
   `tests::brain_life::a_brain_down_since_the_bus_said_it_is_ready_is_always_told`.
+- The command line of a worker's `Bash` tool, read without running it (`amend/shell-parser`, the
+  first half of acceptance 6; the tier rule of section 2.12 follows on it): `eileen_core::shell`.
+  The tool hands the line to whatever shell the user has, so the reader knows only a small
+  language that zsh, bash 3.2 and bash 5 read alike. Everything else is `Unclear` with one of 25
+  reasons, which asks the user and never refuses. One reading gives the commands and their words,
+  the folders each may run in (every `cd` followed through `&&`, `||` and `;`), and the marks: the
+  paths the runtime has to place, each under a name that its `PathFact` answers to.
+  Read for it: Codex (openai/codex at `1c48bf80c587`, `codex-rs/shell-command/src/bash.rs`), which
+  parses with tree-sitter's bash grammar and allows a few kinds of node; Gemini CLI
+  (google-gemini/gemini-cli at `65067659da4d`,
+  `packages/core/src/sandbox/utils/commandSafety.ts`), which asks bash's grammar and lists bad
+  options; Zed (zed-industries/zed at `51241d4560e9`, `crates/shell_command_parser`), on
+  `brush-parser`; opencode (anomalyco/opencode at `bc69180b7006`, `packages/core/src/shell`), with
+  a scanner for each dialect. Taken: allow what is known and refuse to read the rest, and say that
+  not reading a line is a limit of the reader, not a verdict on it. Better here: the language is
+  what the shells have in common instead of one shell's grammar, and the shells themselves decide
+  what is in it; it depends on no parser; and the folders and the paths come out of the same
+  reading, so nothing has to look at the text a second time.
+  The proof is `eileen-runtime::it::shells`: every accepted line of up to three characters from an
+  alphabet of 36, and random ones from a fixed seed, run in each bash and zsh of the computer with
+  its own defaults and with every option that changes how a line is read; the words, the order,
+  the folders and the files written have to be the ones the reader said. On this Mac 16,296 lines
+  agreed in bash 3.2.57 and 18,958 in zsh 5.9; bash 5 runs it on Linux. What it, and the shells'
+  manuals, took out of the language: `~` after `=` or `:` (bash expands it, zsh does not); `=ls`
+  (zsh puts the program's path there); `'a''b'` (a quote in between under zsh's `rc_quotes`);
+  `<1-9>` (a pattern in zsh); `&>>` (`&` and `>>` in bash 3.2); a redirection without a command
+  (zsh runs `cat`); `/dev/tcp/` (bash opens a connection); a line break after a backslash in double
+  quotes (zsh's `csh_junkie_quotes`); and a commit message in a here document that holds a
+  parenthesis, a quote, `$` or a backslash, since bash 3.2 ends the `$(` at the first `)` and runs
+  what follows it.
+  Not covered: Git Bash on Windows, whose translation of paths is the runtime's to do; a function
+  or an alias the user made under a program's name; and who uses it, since nothing calls it yet.
+  Tests: `eileen-core::shell::tests::*`,
+  `eileen-core::it::fuzz_corpus::shell_command_corpus_replays`, `eileen-runtime::it::shells::*`.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
