@@ -90,17 +90,56 @@ impl Node {
     }
 }
 
-#[tokio::test(start_paused = true)]
-async fn nothing_is_carried_out_again_by_an_eileen_that_started_since() {
-    let rosters = paired();
+/// The computer as the person's side has it, and the tools over that.
+fn home((_, node): &(Roster, Roster)) -> (Remote, MeshTools) {
     let (events, _) = broadcast::channel(64);
-    let id = rosters.1.machine().clone();
+    let id = node.machine().clone();
     let remote = Remote::new(id.clone(), events.clone());
     let reach = Reach::Up { since: WallTime(0), release: Untrusted::new("0.1.0".to_owned()) };
     let machine = Machine { id: Some(id), label: "Desk".to_owned(), reach };
     let home = Carried(Home { machine, remote: remote.clone(), events });
     let clock = Arc::new(ManualClock::new(WallTime(0)));
-    let tools = MeshTools::new(Arc::new(home), clock, Arc::new(SeqIds::new(STAMP)));
+    (remote, MeshTools::new(Arc::new(home), clock, Arc::new(SeqIds::new(STAMP))))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_wait_goes_on_over_a_cut_link_until_the_eileen_there_starts_again() {
+    let rosters = paired();
+    let (remote, tools) = home(&rosters);
+    let first = Node::new(1);
+    let started = first.linked(&remote, &rosters, false, async {
+        let mut agents = Vec::new();
+        for task in ["take 30", "work"] {
+            let start = json!({"machine": "Desk", "route": "claude", "name": "a", "task": task});
+            agents.push(call(&tools, "mesh_start", start).await.unwrap()["agent"].clone());
+        }
+        agents
+    });
+    let agents = started.await;
+    let wait = async |agents: &[Value]| {
+        let asked = Instant::now();
+        let args = json!({"agents": agents, "within_s": 300});
+        (call(&tools, "mesh_wait", args).await.unwrap(), asked.elapsed())
+    };
+    let waits = async { (wait(&agents).await, wait(&agents[1..]).await) };
+    let links = async {
+        for _ in 0..2 {
+            sleep(SECOND * 10).await;
+            first.linked(&remote, &rosters, false, sleep(SECOND * 30)).await;
+        }
+        sleep(SECOND * 10).await;
+        Node::new(2).linked(&remote, &rosters, false, sleep(SECOND * 30)).await;
+    };
+    let (((ready, after), (lost, later)), ()) = tokio::join!(waits, links);
+    assert_eq!((after, ids(&ready, "ready")), (SECOND * 30, vec![agents[0].clone()]));
+    assert_eq!((&ready["ready"][0]["said"], &ready["lost"]), (&json!("took 30"), &json!([])));
+    assert_eq!((later, ids(&lost, "lost")), (SECOND * 60, vec![agents[1].clone()]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_is_carried_out_again_by_an_eileen_that_started_since() {
+    let rosters = paired();
+    let (remote, tools) = home(&rosters);
     let over = async |node: &Node, mute, tool: &str, args: &Value| {
         node.linked(&remote, &rosters, mute, call(&tools, tool, args.clone())).await
     };
