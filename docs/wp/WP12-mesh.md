@@ -303,11 +303,12 @@ What the plan left open:
   nothing brings it back.
 - **A permission does not end a wait.** Only the person can give it, in Eileen, so the caller would only
   wait again.
-- **A recap is computed, from the newest entry back.** It covers what can be read in its time, as a rule no
-  more than 1,000 entries, and counts the others in `older`. How the last turn went can lie before what it
-  covers, and so can the start of a tool that failed only now. For those it looks as far back once more.
-  When the first is not found in time, `mesh_recap` gives an error. When only the second is not, the recap
-  leaves out that the tool failed.
+- **A recap is computed, from the newest entry back.** However few entries a page brings, the last ones come
+  first, so nobody takes old words for them. It covers what can be read in its time, as a rule no more than
+  1,000 entries, and counts the others in `older`. How the last turn went can lie before what it covers, and
+  so can the start of a tool that failed only now. For those it looks as far back once more. When the first
+  is not found in time, `mesh_recap` gives an error. When only the second is not, the recap leaves out that
+  the tool failed.
 - **Known limit: a recap that could not be read in time says that nothing failed.** Its `until` is 0, and
   what a model reads of `mesh_wait` says to call `mesh_recap` then. The contract's `failed` has no word for
   "not known".
