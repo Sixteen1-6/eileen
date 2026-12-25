@@ -122,6 +122,7 @@ impl Stepped {
             paths: Vec::new(),
             urls: Vec::new(),
             traceparent: None,
+            tool_use_id: None,
         }));
         let started = effects.into_iter().find_map(|effect| {
             if let Effect::Worker(session, WorkerCmd::Start(spec)) = effect {

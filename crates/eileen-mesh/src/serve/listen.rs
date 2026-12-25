@@ -1,13 +1,19 @@
 //! Answering whoever connects to this computer.
 
 use std::convert::Infallible;
+use std::future::{Future, poll_fn};
 use std::io;
 use std::net::{IpAddr, Ipv6Addr};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::pin::pin;
+use std::task::Poll;
 use std::time::Duration;
 
+use eileen_rt::task::panic_message;
 use tokio::time::{Instant, sleep_until};
 
 use super::Node;
+use super::log::Seldom;
 use super::net::{Listener, Wire};
 use super::several::Several;
 use crate::conn::{Accepted, accept};
@@ -28,6 +34,7 @@ const ACCEPT_AGAIN: Duration = Duration::from_secs(1);
 pub(super) async fn listen(node: &Node, mut listener: Box<dyn Listener>) -> Infallible {
     let mut strangers = Several::new();
     let mut from = Instant::now();
+    let (faults, failures) = (Seldom::default(), Seldom::default());
     loop {
         let accepts = async {
             sleep_until(from).await;
@@ -35,7 +42,14 @@ pub(super) async fn listen(node: &Node, mut listener: Box<dyn Listener>) -> Infa
         };
         let accepted = tokio::select! {
             biased;
-            Some(()) = strangers.next() => continue,
+            Some(ended) = strangers.next() => {
+                if let Err(fault) = ended {
+                    faults.log(|| {
+                        tracing::error!("pii.message" = %fault, "a fault ended a connection");
+                    });
+                }
+                continue;
+            }
             accepted = accepts => accepted,
         };
         match accepted {
@@ -44,12 +58,14 @@ pub(super) async fn listen(node: &Node, mut listener: Box<dyn Listener>) -> Infa
                     let place = crowded(&strangers.names());
                     strangers.end(place);
                 }
-                strangers.push(origin(address), answer(node, stream));
+                strangers.push(origin(address), contained(answer(node, stream)));
             }
             // Only that one connection failed.
             Err(error) if is_one_connections(&error) => {}
             Err(error) => {
-                tracing::warn!(%error, "no connection from another computer could be taken");
+                failures.log(|| {
+                    tracing::warn!(%error, "no connection from another computer could be taken");
+                });
                 from = Instant::now() + ACCEPT_AGAIN;
             }
         }
@@ -80,6 +96,17 @@ fn is_one_connections(error: &io::Error) -> bool {
     no_address || [ConnectionAborted, ConnectionRefused, ConnectionReset].contains(&error.kind())
 }
 
+/// Runs `answers`, or gives what it said when it panicked. Whoever connects is answered in the task
+/// that runs the node, so a fault in this program must end that one connection and nothing else.
+async fn contained(answers: impl Future<Output = ()>) -> Result<(), String> {
+    let mut answers = pin!(answers);
+    poll_fn(|context| {
+        catch_unwind(AssertUnwindSafe(|| answers.as_mut().poll(context).map(Ok)))
+            .unwrap_or_else(|panic| Poll::Ready(Err(panic_message(&*panic))))
+    })
+    .await
+}
+
 async fn answer(node: &Node, stream: Wire) {
     let mut guests = None;
     let accepted = match node.fresh() {
@@ -94,10 +121,13 @@ async fn answer(node: &Node, stream: Wire) {
         Err(end) => Err(end),
     };
     match accepted {
-        Ok(Accepted::Linked(conn)) => match node.met(conn.key(), conn.peer()).await {
+        Ok(Accepted::Linked(conn)) => match node.met(conn.key(), conn.peer()) {
             Ok(()) => node.connected(*conn).await,
             Err(error) => {
-                tracing::warn!(%error, "a computer that connected was let go");
+                // Unless it was forgotten just now.
+                if let Some(contact) = node.contact(conn.key()) {
+                    contact.let_go(error);
+                }
                 conn.close().await;
             }
         },

@@ -73,7 +73,7 @@
 //!
 //! # Logs and tracing
 //!
-//! - [`serve`]: which computer came and went, by its id or key, and why. Never a frame or a label.
+//! - [`serve`]: which computer came, went or was let go, by id or key, and why. No frame, no label.
 //!
 //! # Do not change without a decision record
 //!

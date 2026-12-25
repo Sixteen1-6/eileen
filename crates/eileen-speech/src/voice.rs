@@ -8,24 +8,18 @@
 //! that hangs.
 //!
 //! **How it ends.** Dropping `Speaking` stops the clause that is being spoken and closes the
-//! queue, so the thread has nothing left to do; [`VoiceThread::join_by`] then waits for it. The
+//! queue, so the thread has nothing left to do; [`EngineThread::join_by`] then waits for it. The
 //! engine is dropped on its thread before that is over, so no model session outlives `main`.
-
-#![cfg_attr(not(test), expect(dead_code, reason = "the run starts it once an engine is there"))]
 
 use std::io;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
-use std::thread::JoinHandle;
 use std::time::Duration;
 
 use eileen_rt::channel::{Receiver, Sender, bounded};
 use eileen_stdx::clock::Clock;
-use eileen_stdx::thread::spawn_named;
-use tokio::sync::oneshot;
-use tokio::time::{Instant, timeout_at};
 
-use crate::lane::{Beat, Bell};
+use crate::lane::{self, Beat, Bell, EngineThread, LoadFailed, Loading};
 use crate::synth::{Say, Synth};
 
 /// The connection's task's end of the voice's thread.
@@ -41,21 +35,61 @@ pub(crate) struct Voice {
 
 impl Voice {
     /// Starts the thread on `synth`, which is loaded and warmed up. `clock` times its runs.
+    #[cfg(test)]
     pub(crate) fn start(
         synth: impl Synth,
         clock: Arc<dyn Clock>,
-    ) -> io::Result<(Self, VoiceThread)> {
+    ) -> io::Result<(Self, EngineThread)> {
+        let starting = Self::spawn(move || Ok(synth), clock)?;
+        starting.wait(Duration::MAX).map_err(|(why, _)| io::Error::other(why))
+    }
+
+    /// Starts the thread, which loads and warms up its engine with `load` there, where it will
+    /// run. `clock` times its runs.
+    pub(crate) fn spawn<S: Synth>(
+        load: impl FnOnce() -> Result<S, String> + Send + 'static,
+        clock: Arc<dyn Clock>,
+    ) -> io::Result<StartingVoice> {
         let (says, asked) = bounded("speech.voice", NonZeroUsize::MIN);
         let (bell, beat) = (Bell::default(), Beat::new(clock));
-        let voice =
-            Self { says, bell: bell.clone(), beat: beat.clone(), cost: synth.measured_cost() };
-        let (over, is_over) = oneshot::channel();
-        let thread = spawn_named("eileen-voice", move || {
-            // Dropped last, also when the engine panics.
-            let _over: oneshot::Sender<()> = over;
-            serve(synth, asked, &beat, &bell);
+        let (loaded, loading) = lane::loading();
+        let (rings, beats) = (bell.clone(), beat.clone());
+        let thread = EngineThread::spawn("eileen-voice", "the voice", move || match load() {
+            Ok(synth) => {
+                tracing::info!(languages = ?synth.languages(), "the voice is ready");
+                loaded.say(Ok(synth.measured_cost()));
+                serve(synth, asked, &beats, &rings);
+            }
+            Err(why) => loaded.say(Err(why)),
         })?;
-        Ok((voice, VoiceThread { is_over, thread }))
+        let voice = Self { says, bell, beat, cost: None };
+        Ok(StartingVoice { voice, thread, loading })
+    }
+}
+
+/// The voice's thread while its engine loads.
+pub(crate) struct StartingVoice {
+    voice: Voice,
+    thread: EngineThread,
+    loading: Loading<Option<Duration>>,
+}
+
+impl StartingVoice {
+    /// Waits for the engine, for at most `within`. On a failure the thread is handed back, so that
+    /// whoever ends the process can wait for it.
+    pub(crate) fn wait(
+        self,
+        within: Duration,
+    ) -> Result<(Voice, EngineThread), (LoadFailed, EngineThread)> {
+        let Self { mut voice, thread, loading } = self;
+        match loading.wait(within) {
+            Ok(cost) => {
+                voice.cost = cost;
+                Ok((voice, thread))
+            }
+            // Dropping the queue lets a thread that loaded late end at once.
+            Err(why) => Err((why, thread)),
+        }
     }
 }
 
@@ -84,32 +118,6 @@ struct Rings<'a>(&'a Bell);
 impl Drop for Rings<'_> {
     fn drop(&mut self) {
         self.0.ring();
-    }
-}
-
-/// The thread itself, for whoever ends the process.
-pub(crate) struct VoiceThread {
-    /// Closes as the thread ends.
-    is_over: oneshot::Receiver<()>,
-    thread: JoinHandle<()>,
-}
-
-impl VoiceThread {
-    /// Waits for the thread to end, until `by` at most; `Speaking` has to be dropped first. All
-    /// engines' threads are stopped before the first is waited for, and share one `by`, so
-    /// together they take no longer than one. False, and logged, when the thread is still in its
-    /// model: then the process has to leave without running exit handlers, which would take the
-    /// session from under it.
-    pub(crate) async fn join_by(self, by: Instant) -> bool {
-        // Nothing is ever sent, so it closes or the time is up.
-        if timeout_at(by, self.is_over).await.is_err() {
-            tracing::warn!("the voice's thread does not come out of its model; leaving without it");
-            return false;
-        }
-        if self.thread.join().is_err() {
-            tracing::error!("the voice's thread panicked");
-        }
-        true
     }
 }
 

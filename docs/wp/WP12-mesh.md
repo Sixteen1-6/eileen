@@ -92,10 +92,12 @@ Read in their code on 2026-12-23.
 | Paseo ([bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2), read on 2026-12-24) | `docs/timeline-sync.md`, `packages/client/src/daemon-client-core.ts` | a gap is read page by page until nothing newer is left; a request that comes to nothing says whether it may have been carried out | a request outlives its connection and is made again on the next, under the ids that make it safe |
 | Syncthing ([3875bc4](https://github.com/syncthing/syncthing/tree/3875bc4), read on 2026-12-24) | `lib/protocol/protocol.go` | nothing: a request ends with its connection there | the same as above |
 | rust-libp2p ([d1d9a59](https://github.com/libp2p/rust-libp2p/tree/d1d9a59), read on 2026-12-24) | `swarm/src/connection`, `protocols/request-response` | nothing: a request ends with its connection there too | the same as above |
-| Tailscale ([71dd0c8](https://github.com/tailscale/tailscale/tree/71dd0c8), read on 2026-12-24) | `derp/derphttp/mesh_client.go` | a new connection starts with all there is, then only news follows | a computer that returns tells only what is new, and nothing known is taken back |
+| Tailscale ([71dd0c84d](https://github.com/tailscale/tailscale/tree/71dd0c84df5ff1b85cbe07bf5bdcef1a51b48238), read on 2026-12-24) | `derp/derphttp/mesh_client.go` | a new connection starts with all there is, then only news follows | a computer that returns tells only what is new, and nothing known is taken back |
 | Syncthing (3875bc4, read on 2026-12-24) | `lib/connections` | all addresses of a computer are dialled side by side, each a little after the one before | the newest connection takes the place of the older. There it is refused until the old one has been silent for five minutes |
-| Tailscale (71dd0c8, read on 2026-12-24) | `control/controlhttp`, `derp/derphttp/mesh_client.go` | the first address on which the computer proves itself wins | a quiet connection is replaced before it is given up. There and in Syncthing its end comes first |
+| Tailscale (71dd0c84d, read on 2026-12-24) | `control/controlhttp`, `derp/derphttp/mesh_client.go` | the first address on which the computer proves itself wins | a quiet connection is replaced before it is given up. There and in Syncthing its end comes first |
 | rust-libp2p (d1d9a59, read on 2026-12-24) | `swarm/src/connection/pool/concurrent_dial.rs` | either a limit on how many addresses are dialled at once, or a short delay before each | both together |
+| Zed (`crates/agent_servers`, [51241d4](https://github.com/zed-industries/zed/tree/51241d4/crates/agent_servers), read on 2026-12-24) | `acp.rs` | each message finds its session by its id | there all sessions share one queue without a maximum, and somebody has to ask for the end of one that nobody took; here each has a queue of its own with a maximum, and a session that nobody holds is always told to end |
+| Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2, read on 2026-12-24) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
 
 ## What nodes say to each other
 
@@ -181,7 +183,9 @@ answer.
   is dialled beside after 9 s and goes on until the new one is up. With 12 s, as planned at first, an outage
   of one second cost 11.
 - **A computer is back within 10 s of the network**, also when the network goes once more during a dial. So
-  each step of a dial has 5 s: finding the addresses, opening a connection, the proof and the greeting.
+  each step of a dial has 5 s: finding the addresses, opening a connection, the proof and the greeting. Only
+  a home that is known by a name can take longer: while the network is gone the system may need a minute to
+  give up on a name, and no more than 8 are looked up at once.
 - **A stranger elsewhere keeps no computer out.** 128 connections may be unproven at once, for 10 s each,
   and a newcomer gets the oldest place of whoever holds the most. Somebody at the computer's own address,
   behind the same router for one, or with an address for each place, has to take all of them while it
@@ -189,12 +193,47 @@ answer.
   open file, of which a program that was started from a terminal on macOS often has 256, so there are no
   more. The plan's limit of 4 for each address would shut out computers behind one router.
 - **Forgetting counts at once**, also while the disk does not answer. It is stored even if nobody waits for
-  that any more, and in its turn, so a forgotten computer does not return with the next start.
+  that any more, and in its turn, so a forgotten computer does not return with the next start. A node that
+  ends waits a second for it, and tries again what could not be stored. Computers that meet for the first
+  time do not wait for their disks either: one whose id could not be stored gives the same one again.
 - **A fault in this program costs a connection and no computer.** A starter that panics when it is asked
-  what can start offers nothing. A task that keeps a computer and panics is begun again after 5 s.
+  what can start offers nothing. A task that keeps a computer and panics is begun again after 5 s, or every
+  10 s if it panics at once each time. Whoever connects is answered inside the task that runs the node, so a
+  panic there is caught, and ends that connection and nothing else.
 - **The log says who came and went, and why**, but for each computer only every 10 s. One that comes and
-  goes without end would else push everything else out of it.
-- **Closing takes 17 s at the most.** The agents end, the homes hear how, and then come the goodbyes.
+  goes without end would else push everything else out of it. The same holds for whatever else can happen
+  without end: a computer that says it is another one, connections that cannot be taken, and faults.
+- **Closing takes 18 s at the most.** The agents end within 12 s, the homes hear how and goodbye within 5,
+  and who is paired is stored within 1.
+
+## Claude on a node, as built
+
+`eileen-cli`'s `mesh::agent` decides for one agent, without IO. What the plan left open:
+
+- **One end for each message.** The home counts ends to know when an agent is idle, and the CLI promises
+  none: what it is given during a turn can join that turn. So a message goes to it only once the turn
+  before is over, and that turn's one result ends it, failed and interrupted turns too. A result does not
+  say whose it is. The harness lets nobody but Eileen begin a turn, so one that comes during a message's
+  turn counts as that message's.
+- **An interrupt is repeated.** The CLI may pass over one that comes before it began with a message. So
+  another follows every 10 s while the turn goes on, and after six the agent is ended.
+- **A session has a minute to begin.** One that has a message and has shown no init by then is ended, so
+  that it does not keep a place of the node's for nothing.
+- **A question belongs to one use of `ask_user`.** The vendor gives each use an id, the hook brings it
+  before the call does, and only the turn that let a use through can open its question. So a call that an
+  interrupted turn left behind asks nobody, and of two questions in the same words the right one closes.
+  An answer that crosses with the end of its question comes to the agent with its next message.
+- **Nobody is asked for a secret.** A question for a password, a PIN, a one-time code or a card number is
+  refused, and the agent is told to let the person do that step. `mesh::question` knows the common
+  ways to ask for one in English, and not all of them. It is a net and not a proof.
+- **A permission is denied at once for now.** The CLI asks for one through `approve`. Nobody at the home
+  can give it yet, so the agent is told to go on without it or to ask with `ask_user`.
+- **The drivers of `eileen run`, without its core.** A node has its own harness, loopback endpoint and
+  dispatcher, and `mesh::hub` stands where the core does for them. It joins each agent to its session by a
+  line with a queue of its own, so one that falls behind holds up no other. What no agent can take now is
+  refused at once, and the driver answers it.
+- **No CLI outlives its agent.** A line that is dropped cancels its session, whatever waits before the
+  cancel. A node whose run is dropped ends its drivers in order, as one that is told to end does.
 
 ## Pairing, as built
 

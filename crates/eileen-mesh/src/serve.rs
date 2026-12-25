@@ -4,7 +4,7 @@
 //!
 //! - **One task keeps each paired computer**, whichever of the two dials. The computer that joined
 //!   dials, since it knows where its home is. A fault in this program ends that task, which begins
-//!   again a few seconds later.
+//!   again a few seconds later. One that comes while somebody is answered ends that connection.
 //! - **The newest connection counts**, once it has greeted, and no other one to that computer runs. A
 //!   computer that returns with another address is taken at once, however long the old connection
 //!   seems to live.
@@ -32,7 +32,7 @@
 //! # Prior art
 //!
 //! Read on 2026-12-24: Syncthing `lib/connections` (3875bc4), Tailscale `control/controlhttp` and
-//! `derp/derphttp/mesh_client.go` (71dd0c8), and rust-libp2p `swarm/src/connection` (d1d9a59).
+//! `derp/derphttp/mesh_client.go` (71dd0c84d), and rust-libp2p `swarm/src/connection` (d1d9a59).
 //!
 //! - Taken: all places are dialled at once, each a little after the one before, and the first on
 //!   which the computer proves itself wins (all three).
@@ -44,6 +44,7 @@ mod dial;
 mod keep;
 mod link;
 mod listen;
+mod log;
 mod net;
 mod node;
 mod pair;
@@ -64,3 +65,5 @@ use crate::conn::End;
 pub const NOT_ALLOWED: &str = "not_allowed";
 /// How long a home has to take in what it was not told yet, once this computer's host has closed.
 pub const LAST_NEWS_DEADLINE: Duration = Duration::from_secs(5);
+/// How long a node that ends waits until it is stored who is paired.
+pub const LAST_STORE_DEADLINE: Duration = Duration::from_secs(1);

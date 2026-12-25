@@ -869,6 +869,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
     "SelectionOutput": {
       "description": "What `desktop_selection` returns.",
       "properties": {
+        "partial": {
+          "default": false,
+          "description": "Whether the selection may hold more than this text: what comes after it, or something that\nis no text, such as a picture or a table. To put a new text in its place would delete that.",
+          "type": "boolean"
+        },
         "selection": {
           "anyOf": [
             {
@@ -3804,6 +3809,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "description": "What `desktop_selection` returns.",
         "properties": {
+          "partial": {
+            "default": false,
+            "description": "Whether the selection may hold more than this text: what comes after it, or something that\nis no text, such as a picture or a table. To put a new text in its place would delete that.",
+            "type": "boolean"
+          },
           "selection": {
             "anyOf": [
               {

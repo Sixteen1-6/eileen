@@ -2,8 +2,9 @@
 //! server that owns a pipe's name from its first instance, and one connection with the process
 //! id of each end; and the caller checks' facts: the other end's process opened once
 //! ([`Peer`]), the owner of a loopback connection ([`tcp_client_pid`]), and token files only
-//! the user can open ([`write_user_only`]). The module reports facts and decides nothing: which
-//! caller a role or an endpoint accepts is the runtime's decision over those facts.
+//! the user can open ([`write_user_only`]), with a reader for them ([`read_at_most`]). The module
+//! reports facts and decides nothing: which caller a role or an endpoint accepts is the
+//! runtime's decision over those facts.
 //!
 //! The types exist on every OS, so the runtime, the speech process and the shim call them with
 //! no `cfg`. On Linux the pipes are stream Unix sockets in `$XDG_RUNTIME_DIR/eileen/` and the
@@ -225,6 +226,7 @@ pub(crate) mod linux;
 pub(crate) mod macos;
 #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod other;
+mod read;
 mod server;
 #[cfg(windows)]
 mod win;
@@ -242,6 +244,7 @@ pub(crate) use jobs::JobEntry;
 #[cfg(target_os = "linux")]
 pub(crate) use jobs::Leader;
 pub use jobs::{JobKey, Jobs, PeerFacts};
+pub use read::{NotRead, read_at_most};
 pub use server::ServerFacts;
 
 /// The longest pipe name [`PipeServer::bind`] and [`PipeConn::connect`] take, in bytes. Windows

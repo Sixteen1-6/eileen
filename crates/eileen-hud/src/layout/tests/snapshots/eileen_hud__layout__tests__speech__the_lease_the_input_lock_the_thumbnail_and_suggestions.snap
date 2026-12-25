@@ -18,7 +18,7 @@ strip 1584,938 320x86 opacity 90%
   hit 1592,984 32x32 "mute"
   text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,946 304x16 12px bold #ffb020ff lines 1 "fix the face has the screen: 3 s"
-  text 1592,962 304x16 12px #a0a0a8ff lines 1 "Move the mouse to stop"
+  text 1592,962 304x16 12px #b4b4bcff lines 1 "Move the mouse to stop"
 
 # the user took over
 overlay 1584,886 320x46 opacity 90%
@@ -34,7 +34,7 @@ strip 1584,938 320x86 opacity 90%
   hit 1592,984 32x32 "mute"
   text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,946 218x16 12px bold #f2f2f2ff lines 1 "You took over, I stopped"
-  text 1592,962 218x16 12px #a0a0a8ff lines 1 "fix the face is paused"
+  text 1592,962 218x16 12px #b4b4bcff lines 1 "fix the face is paused"
   fill 1816,946 80x32 r6 #4ea1ffff
   text 1816,946 80x32 12px bold centre #101014ff lines 1 "Continue"
   hit 1816,946 80x32 "continue_desktop_jobs"
@@ -47,7 +47,7 @@ overlay 1584,655 320x116 opacity 90%
   text 1616,731 280x18 14px bold #f2f2f2ff lines 1 "fix the face"
   text 1616,749 280x16 12px #f2f2f2ff lines 1 "Claude, working"
   fill 1584,655 320x64 r10 #18181ce6
-  text 1592,663 304x16 12px #a0a0a8ff lines 1 "Try saying"
+  text 1592,663 304x16 12px #b4b4bcff lines 1 "Try saying"
   text 1592,679 304x16 12px #f2f2f2ff lines 1 "\"make it brighter\""
   text 1592,695 304x16 12px #f2f2f2ff lines 1 "\"go to 3:20\""
 strip 1584,777 320x247 opacity 90%
@@ -56,7 +56,7 @@ strip 1584,777 320x247 opacity 90%
   icon 1598,990 20x20 Mic #f2f2f2ff
   hit 1592,984 32x32 "mute"
   text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
-  text 1592,785 304x16 12px #a0a0a8ff lines 1 "Watching DaVinci Resolve"
+  text 1592,785 304x16 12px #b4b4bcff lines 1 "Watching DaVinci Resolve"
   thumbnail 1592,807 304x171 hwnd 264748
 
 # the same at 150% on the laptop
@@ -67,7 +67,7 @@ overlay 4044,692 720x262 opacity 90%
   text 4117,864 629x41 32px bold #f2f2f2ff lines 1 "fix the face"
   text 4117,905 629x35 27px #f2f2f2ff lines 1 "Claude, working"
   fill 4044,692 720x144 r23 #18181ce6
-  text 4062,710 684x36 27px #a0a0a8ff lines 1 "Try saying"
+  text 4062,710 684x36 27px #b4b4bcff lines 1 "Try saying"
   text 4062,746 684x36 27px #f2f2f2ff lines 1 "\"make it brighter\""
   text 4062,782 684x36 27px #f2f2f2ff lines 1 "\"go to 3:20\""
 strip 4044,968 720x556 opacity 90%
@@ -76,5 +76,5 @@ strip 4044,968 720x556 opacity 90%
   icon 4075,1447 45x45 Mic #f2f2f2ff
   hit 4062,1434 72x72 "mute"
   text 4148,1434 598x72 32px bold #f2f2f2ff lines 1 "Listening"
-  text 4062,986 684x36 27px #a0a0a8ff lines 1 "Watching DaVinci Resolve"
+  text 4062,986 684x36 27px #b4b4bcff lines 1 "Watching DaVinci Resolve"
   thumbnail 4062,1036 684x384 hwnd 264748
