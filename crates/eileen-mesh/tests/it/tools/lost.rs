@@ -142,3 +142,50 @@ async fn an_interrupt_given_up_before_the_turn_was_over_is_the_same_one_too() {
     world.call("mesh_interrupt", one).await.unwrap();
     assert_eq!(world.heard_and_said(&agent).await, ["work 5", "work", "interrupted"]);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_start_is_the_same_call_however_its_computer_is_named_the_next_time() {
+    let world = World::new(&["Desk"]);
+    let id = MachineId::from_random([0; 16]);
+    for asked in ["Desk", " desk", id.as_str()] {
+        world.net.set(0, Way::Mute);
+        world.call("mesh_start", start("DESK")).await.unwrap_err();
+        world.net.set(0, Way::There);
+        world.call("mesh_start", start(asked)).await.unwrap();
+        let made = world.net.asked(0, name::START);
+        assert_eq!(made[made.len() - 2], made[made.len() - 1], "{asked}: with the id it had");
+    }
+    assert_eq!(world.count().await, [3]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_call_made_again_while_the_first_still_waits_is_the_same_one() {
+    // Nobody tells a tool that its caller gave up, so the first of the two runs on.
+    let world = World::new(&["Desk"]);
+    let twice = async |tool: &str, args: Value| {
+        world.net.set(0, Way::Late(20));
+        let again = async {
+            sleep(SECOND * 5).await;
+            world.call(tool, args.clone()).await
+        };
+        let (first, again) = tokio::join!(world.call(tool, args.clone()), again);
+        world.net.set(0, Way::There);
+        (first.unwrap(), again.unwrap())
+    };
+    let (first, again) = twice("mesh_start", start("Desk")).await;
+    assert_eq!(first["agent"], again["agent"]);
+    assert_eq!(world.count().await, [1], "one agent was wanted");
+    let agent = &first["agent"];
+    twice("mesh_tell", json!({"agent": agent, "text": "work"})).await;
+    twice("mesh_interrupt", json!({"agent": agent})).await;
+    let heard = world.heard_and_said(agent).await;
+    assert_eq!(heard, ["one", "did one", "work", "interrupted"]);
+    let made = world.net.asked(0, name::INTERRUPT);
+    assert_eq!(made[0], made[1], "with one id");
+
+    // Both were answered, so the same words are meant anew.
+    for agents in 2..=4 {
+        world.call("mesh_start", start("Desk")).await.unwrap();
+        assert_eq!(world.count().await, [agents], "one after the other");
+    }
+}

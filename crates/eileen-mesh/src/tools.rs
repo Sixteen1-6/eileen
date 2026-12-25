@@ -159,7 +159,8 @@ impl MeshTools {
         args::some("task", &args.task)?;
         let machines = self.machines(by).await?;
         let machine = machines.named(&args.machine)?.clone();
-        let asked = (machine.clone(), args);
+        // Its computer goes by its id alone: the next time it may be named otherwise.
+        let asked = (machine.clone(), MeshStart { machine: String::new(), ..args });
         let open = if let Some(open) = self.starts.again(&asked) {
             open
         } else {

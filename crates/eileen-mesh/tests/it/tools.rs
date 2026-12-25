@@ -440,14 +440,14 @@ async fn a_call_that_was_given_up_is_taken_up_by_the_next_one() {
     world.net.set(0, Way::Mute);
     let given_up = timeout(SECOND, world.call("mesh_start", start.clone())).await;
     assert!(given_up.is_err());
-    world.net.set(0, Way::There);
-    // Two at once: one takes it up, and the other is a start of its own.
+    // Two at once are one call, whoever makes them.
+    world.net.set(0, Way::Late(1));
     let again = tokio::join!(
         world.call("mesh_start", start.clone()),
         world.call("mesh_start", start.clone()),
     );
-    assert_ne!(again.0.unwrap()["agent"], again.1.unwrap()["agent"]);
-    assert_eq!(world.count().await, [2]);
+    assert_eq!(again.0.unwrap()["agent"], again.1.unwrap()["agent"]);
+    assert_eq!(world.count().await, [1]);
 
     // Five minutes later nobody remembers what the first was about.
     world.net.set(0, Way::Mute);
@@ -455,7 +455,7 @@ async fn a_call_that_was_given_up_is_taken_up_by_the_next_one() {
     world.net.set(0, Way::There);
     sleep(SECOND * 300).await;
     world.call("mesh_start", start).await.unwrap();
-    assert_eq!(world.count().await, [4]);
+    assert_eq!(world.count().await, [3]);
 }
 
 #[tokio::test(start_paused = true)]
