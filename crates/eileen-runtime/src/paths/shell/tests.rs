@@ -159,6 +159,8 @@ fn each_path_of_a_line_is_placed_where_it_leads() {
         ),
         ("cat out/.git/config", &[HERE, "Read Elsewhere ~/other/.git/config git"]),
         ("git -C ../other status", &["Read Elsewhere ~/other"]),
+        // A name that nothing can have.
+        ("cat ''", &[HERE, "Read Unknown "]),
     ];
     for form in FORMS {
         let computer = Computer::new(form);

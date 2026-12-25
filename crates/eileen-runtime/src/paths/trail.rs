@@ -5,9 +5,11 @@
 //! **A `..` has two readings.** A shell's `cd` and every program of Windows take it off the name
 //! before it, so after `cd link` a `cd ..` is back where the first one started. The kernel goes to
 //! the folder above the one that the link leads to, and with it `cat link/../x`, `git -C ..` and
-//! whatever else a program opens. A line does not say which of the two a word gets. So `..` is
+//! whatever else a program opens, and `cd` too where the user has set zsh's `chase_links` or
+//! `chase_dots` or bash's `physical`. A line does not say which of the two a word gets. So `..` is
 //! followed only where both are the same folder: where the path so far leads, one folder up, is
-//! where the path without its last name leads. Anywhere else the path is [`Unclear`].
+//! where the path without its last name leads. Anywhere else the path is [`Unclear`]. As the two
+//! agree after every name, it does not matter in which order a shell mixes them.
 
 use eileen_platform::FinalPath;
 
