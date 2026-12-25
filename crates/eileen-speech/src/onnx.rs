@@ -22,7 +22,7 @@ const COMMIT: &str = "git-commit-id=33ca962";
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum LoadError {
     #[error(transparent)]
-    Library(#[from] &'static library::LibraryError),
+    Library(#[from] &'static LibraryError),
     #[error(transparent)]
     Model(#[from] ort::Error),
 }
