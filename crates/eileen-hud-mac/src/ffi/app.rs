@@ -164,9 +164,23 @@ impl App {
         Ok(Self { shared, desktop, _activity: activity() })
     }
 
+    /// Waits until the system has told this process who has the display, which takes it some moments
+    /// after the start.
+    pub(crate) fn settle(&self) {
+        /// Several times what it took on GitHub's Macs.
+        const SETTLES: Duration = Duration::from_millis(500);
+        let until = Until::after(SETTLES);
+        while self.next(until).is_some() {}
+    }
+
     /// Follows the first display, after a change to any.
     pub(crate) fn follow(&self) {
         self.desktop.show();
+    }
+
+    /// Whether it still looks at this display, the first.
+    pub(crate) fn follows(&self, display: &Display) -> bool {
+        self.desktop.is_on(display.whole)
     }
 
     /// Whether an app has the first display in full-screen mode, the system's or one of its own.

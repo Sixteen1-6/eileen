@@ -66,6 +66,7 @@ impl MacHudSurface {
     pub fn new() -> Result<Self, PlatformError> {
         let _pool = Pool::new();
         let app = App::start()?;
+        app.settle();
         let display = display().ok_or(PlatformError::Unavailable { what: "a display" })?;
         Ok(Self {
             app,
@@ -86,9 +87,13 @@ impl MacHudSurface {
         self.strip.panel.share();
     }
 
-    /// What changed about the display, or about who has it, since the HUD was last told: one thing at
-    /// a time, and the next when it asks again.
+    /// What changed about the windows, the display or who has it since the HUD was last told: one thing
+    /// at a time, and the next when it asks again.
     fn change(&mut self) -> Option<HudEvent> {
+        if self.overlay.panel.has_moved() || self.strip.panel.has_moved() {
+            (self.overlay.shows, self.strip.shows) = (None, None);
+            return Some(HudEvent::Moved);
+        }
         // With no display at all, as while a laptop's lid is closed, the last one is as good.
         let display = display().unwrap_or(self.display);
         if display != self.display {
@@ -112,6 +117,9 @@ impl MacHudSurface {
     /// full-screen mode keeps the display awake, as for a film. Full-screen mode alone is where many
     /// people work all day.
     fn is_covered(&mut self) -> bool {
+        if !self.app.follows(&self.display) {
+            self.app.follow();
+        }
         if !self.app.full_screen() {
             self.film = None;
         } else if self.film.is_none_or(|(_, look)| look.is_over()) {

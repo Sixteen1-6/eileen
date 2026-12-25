@@ -74,22 +74,26 @@ impl Hud {
         serde_json::from_str(&line.expect("the HUD ended")).unwrap()
     }
 
-    /// Its windows once it shows this many, the front one first. The point that tells it of an app in
-    /// full-screen mode is not one that the user sees.
-    async fn windows<const N: usize>(&self) -> [Window; N] {
+    /// Its windows on the screen, the front one first.
+    async fn listed(&self) -> Vec<Window> {
         let list = "
             ObjC.import('Cocoa');
             function run([pid]) {
                 const list = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0);
                 const all = ObjC.deepUnwrap(ObjC.castRefToObject(list));
-                const ours = all.filter(window => window.kCGWindowOwnerPID == pid);
-                return JSON.stringify(ours.filter(window => window.kCGWindowAlpha > 0.1));
+                return JSON.stringify(all.filter(window => window.kCGWindowOwnerPID == pid));
             }";
         let pid = self.child.id().unwrap().to_string();
+        serde_json::from_str(&script(list, &[&pid]).await).unwrap()
+    }
+
+    /// Those that a user can see, once there are this many. The point that tells the HUD of an app in
+    /// full-screen mode is not one of them.
+    async fn windows<const N: usize>(&self) -> [Window; N] {
         let shown = async {
             loop {
-                let windows = script(list, &[&pid]).await;
-                let windows: Vec<Window> = serde_json::from_str(&windows).unwrap();
+                let mut windows = self.listed().await;
+                windows.retain(|window| window.alpha > 0.1);
                 if let Ok(windows) = windows.try_into() {
                     return windows;
                 }
@@ -474,6 +478,56 @@ async fn one_that_starts_meanwhile_waits_for_the_app() {
     app.quit().await;
 }
 
+/// A small program from this source in C, for what no script can do. A Mac on which these tests are
+/// built has the compiler.
+async fn built(folder: &Folder, source: &str) -> ChildSpec {
+    let (file, program) = (folder.path("program.c"), folder.path("program"));
+    std::fs::write(&file, source).unwrap();
+    let frameworks = ["-framework", "CoreFoundation", "-framework", "ApplicationServices"];
+    let line = [&frameworks[..], &["-o", &program, &file]].concat();
+    ended(ChildSpec::new("cc", "/usr/bin/cc").args(line)).await;
+    ChildSpec::new("program", program).class(ChildClass::Tool)
+}
+
+/// The windows go back to their place when something else moves them. A program that the user lets
+/// control the computer can do that to every app, though nobody can drag these. Only a terminal with
+/// that yes can, and GitHub's Mac has it.
+#[tokio::test]
+async fn it_goes_back_when_a_program_moves_it() {
+    const MOVES_ALL: &str = "
+        #include <ApplicationServices/ApplicationServices.h>
+        #include <stdio.h>
+        #include <stdlib.h>
+        int main(int count, char **args) {
+            if (!AXIsProcessTrusted()) return puts(\"It may not.\") == EOF;
+            AXUIElementRef app = AXUIElementCreateApplication(atoi(args[1]));
+            CFTypeRef windows = NULL;
+            if (AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, &windows)) return 1;
+            CGPoint beside = {-2000, 300};
+            AXValueRef place = AXValueCreate(kAXValueTypeCGPoint, &beside);
+            for (CFIndex at = 0; at < CFArrayGetCount(windows); at++) {
+                AXUIElementRef window = CFArrayGetValueAtIndex(windows, at);
+                if (AXUIElementSetAttributeValue(window, kAXPositionAttribute, place)) return 1;
+            }
+            return 0;
+        }";
+    let folder = Folder::new("moves");
+    let moves = built(&folder, MOVES_ALL).await;
+    let mut hud = Hud::start();
+    hud.say(speaking(Corner::TopLeft)).await;
+    let [_, _] = in_corner(&hud, Corner::TopLeft).await;
+    let places = async || {
+        let windows = hud.listed().await;
+        windows.iter().map(|window| format!("{:?}", window.bounds)).collect::<BTreeSet<_>>()
+    };
+    let before = places().await;
+    let says = ended(moves.args([hud.child.id().unwrap().to_string()])).await;
+    assert!(says.is_empty() || std::env::var_os("CI").is_none(), "GitHub's Mac lets it: {says}");
+    let back = async { while places().await != before {} };
+    timeout(HANG, back).await.expect("a window stays where it was moved");
+    hud.end().await;
+}
+
 /// The strip keeps to its corner when the display gets another size and when it gets the old one
 /// back. The size lasts as long as the program that sets it. On a user's Mac every app's windows
 /// would move, so only GitHub's does this.
@@ -498,17 +552,12 @@ async fn it_follows_the_display() {
         return;
     }
     let folder = Folder::new("size");
-    let (source, program) = (folder.path("size.c"), folder.path("size"));
-    std::fs::write(&source, ANOTHER_SIZE).unwrap();
-    let line =
-        ["-framework", "CoreFoundation", "-framework", "CoreGraphics", "-o", &program, &source];
-    ended(ChildSpec::new("cc", "/usr/bin/cc").args(line)).await;
-
+    let size = built(&folder, ANOTHER_SIZE).await;
     let mut hud = Hud::start();
     hud.say(listening(Corner::BottomRight)).await;
     let [_] = in_corner(&hud, Corner::BottomRight).await;
     let before = work_area().await.width;
-    let mut size = spawn(&ChildSpec::new("size", program).class(ChildClass::Tool)).unwrap();
+    let mut size = spawn(&size).unwrap();
     let another = async { while (work_area().await.width - before).abs() < 1.0 {} };
     timeout(HANG, another).await.expect("the display keeps its size");
     let [_] = in_corner(&hud, Corner::BottomRight).await;

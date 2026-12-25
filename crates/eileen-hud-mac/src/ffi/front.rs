@@ -12,6 +12,7 @@ use super::panel::without_frame;
 messages! {
     DOES: fn();
     GIVES_INTEGER: fn() -> isize;
+    GIVES_AREA: fn() -> Area;
     TAKES_AREA: fn(Area, u8);
     TAKES_BOOL: fn(u8);
     TAKES_INTEGER: fn(isize);
@@ -77,6 +78,14 @@ impl Desktop {
         unsafe { TAKES_AREA(self.as_ptr(), method(c"setFrame:display:"), CORNER, 0) };
         // SAFETY: an `NSWindow`, which this shows without bringing the app to the front.
         unsafe { DOES(self.as_ptr(), method(c"orderFrontRegardless")) };
+    }
+
+    /// Whether it stands on this display, the first. Something else can have moved it, as it can the
+    /// HUD's own.
+    pub(super) fn is_on(&self, display: Area) -> bool {
+        // SAFETY: an `NSWindow`, whose property is a rectangle.
+        let Area { x, y, .. } = unsafe { GIVES_AREA(self.as_ptr(), method(c"frame")) };
+        (0.0..display.w).contains(&x) && (0.0..display.h).contains(&y)
     }
 
     /// Whether an app in full-screen mode has the display.
