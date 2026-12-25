@@ -12,7 +12,8 @@
 //!   refused, named another mode or none, or did not answer within [`MODE_DEADLINE`]. Asking again
 //!   would leave it running in the bypass meanwhile, and telling the caller would leave the caller
 //!   to end it. So whoever hears `on: false` can rely on it, and hears of an end otherwise.
-//! - An answer that a later request overtakes tells the caller nothing, as the later one's will.
+//! - While a later request is still to be answered, an answer tells the caller nothing: the last
+//!   one's says where the session is.
 //! - Requests are written only where the caller sends a command. Written while `next` reads, one
 //!   could be torn in the middle, since a caller may drop that call at any time.
 
@@ -30,8 +31,8 @@ use crate::stream::Init;
 use crate::stream::control::{self, Ask, Mode, Reply, Requests, SET_MODE, SendError};
 
 /// How long the CLI has to answer a request for a permission mode: half of what the vendor's own
-/// SDK waits for it. The guard follows Eileen's mode from the moment that ends, so a CLI that is
-/// slow because the computer is busy lets nothing through meanwhile, and it is not worth a job.
+/// SDK waits for it. The guard goes by Eileen's mode from the moment that ends, so meanwhile only
+/// the CLI's own checks are missing, and a CLI slowed down by a busy computer is not worth a job.
 pub(super) const MODE_DEADLINE: Duration = Duration::from_secs(30);
 
 /// The permission mode of one session.
@@ -52,24 +53,20 @@ impl Modes {
         Self { may_bypass: bypass, known: mode, wanted: mode }
     }
 
-    /// Whether the session is in the CLI's bypass after an answer that says it is in `named`,
-    /// while the requests in `open` are still to be answered. `None` when one of those asks for
-    /// the other mode, and an error when the session cannot be left running.
-    fn answered(
-        &mut self,
-        named: Option<Mode>,
-        open: &Requests,
-    ) -> Result<Option<bool>, WorkerRefusal> {
-        let mode = named.ok_or(WorkerRefusal::PermissionMode)?;
-        self.known = mode;
-        if open.asks_for(mode.other()) {
+    /// Whether the session is in the CLI's bypass after an answer that says it is in `named`:
+    /// `None` when a later request is still to be answered (`more`), and an error when the
+    /// session cannot be left running.
+    fn answered(&mut self, named: Option<Mode>, more: bool) -> Result<Option<bool>, WorkerRefusal> {
+        let now = named.ok_or(WorkerRefusal::PermissionMode)?;
+        self.known = now;
+        if more {
             return Ok(None);
         }
-        if mode == Mode::Bypass && self.wanted == Mode::DontAsk {
+        if now == Mode::Bypass && self.wanted == Mode::DontAsk {
             return Err(WorkerRefusal::PermissionMode);
         }
-        self.wanted = mode;
-        Ok(Some(mode == Mode::Bypass))
+        self.wanted = now;
+        Ok(Some(now == Mode::Bypass))
     }
 }
 
@@ -114,13 +111,16 @@ impl ClaudeSession {
         let session = self.session.as_mut()?;
         let reply = session.requests.settle(request_id, mode, error);
         let fault = match &reply {
-            Ok(Reply { error: None, .. }) => None,
-            Ok(Reply { ask: Ask::Interrupt, .. }) => {
-                Some("an interrupt was answered with an error")
+            Ok(Reply { ask: Ask::Interrupt, error, .. }) => {
+                error.as_ref().map(|_| "an interrupt was answered with an error")
             }
-            Ok(Reply { ask: Ask::Mode { .. }, .. }) => {
+            Ok(Reply { ask: Ask::Mode { .. }, error: Some(_), .. }) => {
                 Some("a request for a permission mode was answered with an error")
             }
+            // The user's organization may forbid the bypass, say.
+            Ok(Reply { ask: Ask::Mode { mode: asked, .. }, mode, error: None, .. }) => (*mode
+                != Some(*asked))
+            .then_some("a request for a permission mode was not answered with that mode"),
             Err(_) => Some("a control reply to a request that is not open"),
         };
         if let Some(fault) = fault {
@@ -129,7 +129,7 @@ impl ClaudeSession {
         let Ok(Reply { ask: Ask::Mode { .. }, mode, error, .. }) = reply else { return None };
         // A request that was refused changed nothing.
         let named = if error.is_some() { Some(session.modes.known) } else { mode };
-        match session.modes.answered(named, &session.requests) {
+        match session.modes.answered(named, session.requests.mode_by().is_some()) {
             Ok(on) => on.map(Output::Bypass),
             Err(refusal) => {
                 self.refuse_as(refusal).await;
@@ -171,8 +171,8 @@ pub(super) fn mode_due(requests: &Requests) -> Option<(Instant, WorkerRefusal, D
 pub(super) fn check_mode(session: &Session, init: &Init) -> Result<(), WorkerRefusal> {
     let Modes { may_bypass, wanted, .. } = session.modes;
     let named = init.permission_mode.as_deref();
-    // The CLI wrote this before it took a request that is still open, whose answer will tell.
-    if named == Some(wanted.as_str()) || session.requests.asks_for(wanted) {
+    // The CLI may have written this before it took a request still open, whose answer will tell.
+    if named == Some(wanted.as_str()) || session.requests.mode_by().is_some() {
         return Ok(());
     }
     // Without the flag for it a CLI cannot be in its bypass, so one that names no mode may run.

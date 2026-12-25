@@ -256,32 +256,33 @@ fn a_permission_mode_is_entered_as_the_cli_enters_it_and_named_from_then_on() {
     };
     let named = r#""subtype":"init","permissionMode":"dontAsk""#;
     let init = INIT.replace(r#""subtype":"init""#, named);
-    let turns = [AWAIT, &init, AWAIT, &init, AWAIT, &init].join("\n");
+    let turn = [AWAIT, &init].join("\n");
     // Without the argument that allows it the bypass is refused, and so is a mode the CLI does
     // not have, whatever the session was started with.
     for (may_bypass, mode) in [(false, Some("bypassPermissions")), (false, None), (true, None)] {
-        let (lines, _) = played_as(may_bypass, &turns, vec![ask("r1", mode), Input::User]);
+        let (lines, _) = played_as(may_bypass, &turn, vec![ask("r1", mode), Input::User]);
         let reply = json(&lines[0]);
         assert_eq!(reply["response"]["subtype"], "error", "{may_bypass} {mode:?}");
         assert_eq!(reply["response"]["request_id"], "r1", "for that request");
         assert_eq!(json(&lines[1])["permissionMode"], "dontAsk", "the mode it was in");
         assert!(init.contains(&lines[1]), "in the script's own bytes: {}", lines[1]);
     }
-    let there_and_back = vec![
-        ask("r1", Some("bypassPermissions")),
-        Input::User,
-        Input::User,
-        ask("r2", Some("dontAsk")),
-        Input::User,
-    ];
-    let (lines, _) = played_as(true, &turns, there_and_back);
-    let read: Vec<Value> = lines.iter().map(|line| json(line)).collect();
-    let answered = |id: &str, mode: &str| serde_json::json!({ "subtype": "success", "request_id": id, "response": { "mode": mode } });
-    assert_eq!(read[0]["response"], answered("r1", "bypassPermissions"), "before the first line");
-    assert_eq!(read[1]["permissionMode"], "bypassPermissions", "the turn after it");
-    assert_eq!(read[1]["session_id"], "s1", "with the rest of the script's init");
-    assert_eq!(read[2]["response"], answered("r2", "dontAsk"), "and back");
-    assert_eq!(read[3]["permissionMode"], "dontAsk", "from its next init on");
+    for asked in [vec!["bypassPermissions"], vec!["bypassPermissions", "dontAsk"]] {
+        let mut inputs: Vec<Input> = asked.iter().map(|mode| ask(mode, Some(*mode))).collect();
+        inputs.push(Input::User);
+        let (lines, _) = played_as(true, &turn, inputs);
+        let read: Vec<Value> = lines.iter().map(|line| json(line)).collect();
+        assert_eq!(read.len(), asked.len() + 1, "an answer for each, then the init: {lines:?}");
+        for (reply, mode) in read.iter().zip(&asked) {
+            let named = serde_json::json!({ "mode": mode });
+            let answer =
+                serde_json::json!({ "subtype": "success", "request_id": mode, "response": named });
+            assert_eq!(reply["response"], answer, "{asked:?}: the mode it is in now");
+        }
+        let init = read.last().unwrap();
+        assert_eq!(init["permissionMode"], *asked.last().unwrap(), "{asked:?}: its next init");
+        assert_eq!(init["session_id"], "s1", "with the rest of the script's own");
+    }
 }
 
 #[test]

@@ -24,6 +24,8 @@
 //!   critical, runs that hook beside the prompt tool and takes whichever answers first
 //!   (<https://code.claude.com/docs/en/hooks#permissionrequest>), and the tripwire's answer is
 //!   always no. They turn the CLI's bundled skills off, some of which start agents of their own.
+//!   Its MCP config has Eileen's tools loaded up front, as the brain's does: with every built-in
+//!   tool it has the CLI's tool search, which would hide them until the agent looks for them.
 //!   Nothing else of it differs, and the guard stays in front.
 //! - The hook and shim tokens travel only in the environment: the settings file names them as
 //!   `$EILEEN_HOOK_TOKEN` through `allowedEnvVars`, and the MCP config as
@@ -558,8 +560,9 @@ fn mcp_config(
     eileen.insert("command".to_owned(), json!(shim));
     eileen.insert("args".to_owned(), json!(args));
     eileen.insert("env".to_owned(), Value::Object(shim_env));
-    if is_brain(spec) {
-        // Tool search must never hide the brain's tools behind a search step (section 3.3.8).
+    if is_brain(spec) || starts_in_bypass(spec) {
+        // Tool search must never hide Eileen's tools behind a search step (section 3.3.8). Any
+        // other session has none.
         eileen.insert("alwaysLoad".to_owned(), Value::Bool(true));
     }
     let mut servers = Map::new();

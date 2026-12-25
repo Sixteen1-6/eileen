@@ -1764,7 +1764,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
-          "description": "What came of a [`WorkerCmd::SetBypass`]: whether the session is in the CLI's own bypass\nnow, as the CLI confirmed it. `on: false` after a command to enter it says that the\nsession could not, and stays as it was.",
+          "description": "What came of a [`WorkerCmd::SetBypass`]: whether the session is in the CLI's own bypass\nnow, as the CLI confirmed it. `on: false` after a command to enter it says that the\nsession could not, and stays as it was. A command that another one follows before the CLI\nhas answered gives no event of its own.",
           "properties": {
             "bypass": {
               "properties": {

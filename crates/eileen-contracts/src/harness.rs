@@ -278,7 +278,8 @@ pub enum WorkerEvent {
     },
     /// What came of a [`WorkerCmd::SetBypass`]: whether the session is in the CLI's own bypass
     /// now, as the CLI confirmed it. `on: false` after a command to enter it says that the
-    /// session could not, and stays as it was.
+    /// session could not, and stays as it was. A command that another one follows before the CLI
+    /// has answered gives no event of its own.
     Bypass {
         /// Whether it is in it.
         on: bool,

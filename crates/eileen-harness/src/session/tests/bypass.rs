@@ -75,7 +75,9 @@ fn a_worker_under_the_mode_gets_every_tool_and_may_enter_the_bypass_behind_the_s
         assert_eq!(under.settings, settings, "{kind}: nor of the settings");
         let guard = &under.settings["hooks"]["PreToolUse"][0]["hooks"][0];
         assert_eq!(guard["onFailure"], "block", "{kind}: the guard fails closed: {guard}");
-        assert_eq!(under.mcp_config, outside.mcp_config, "{kind}: the same servers");
+        let mut servers = outside.mcp_config.clone();
+        servers["mcpServers"]["eileen"]["alwaysLoad"] = json!(true);
+        assert_eq!(under.mcp_config, servers, "{kind}: the same servers, and no tool put off");
         assert_eq!(environment(&under), environment(&outside), "{kind}: the same environment");
         assert_eq!(under.cwd, outside.cwd, "{kind}: the same folder");
     }
@@ -88,6 +90,7 @@ fn neither_the_brain_nor_the_librarian_ever_starts_under_the_mode() {
         let (told, never) = (files(&under(&spec)), files(&spec));
         assert_eq!(told.argv, never.argv, "{kind}: its arguments");
         assert_eq!(told.settings, never.settings, "{kind}: its settings");
+        assert_eq!(told.mcp_config, never.mcp_config, "{kind}: its servers");
         assert_eq!(environment(&told), environment(&never), "{kind}: its environment");
     }
     assert!(!starts_in_bypass(&coding_worker()), "a worker does when its spec says so");

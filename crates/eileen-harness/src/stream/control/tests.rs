@@ -191,7 +191,6 @@ fn a_request_for_a_mode_names_it_and_is_settled_by_what_the_cli_says() {
             "the CLI's shape"
         );
         assert_eq!(set_mode("eileen_1", mode), line, "as the readiness writes one");
-        assert!(requests.asks_for(mode) && !requests.asks_for(mode.other()), "{name} is asked for");
         assert_eq!(requests.mode_by(), Some(until), "with its own deadline");
         // The reply decides, whatever was asked for. A name Eileen has no use for is no mode.
         for (said, read) in [
@@ -215,7 +214,6 @@ fn a_request_for_a_mode_names_it_and_is_settled_by_what_the_cli_says() {
             let ask = Ask::Mode { mode, until };
             let reply = Reply { request_id: "eileen_1".to_owned(), ask, mode: read, error: None };
             assert_eq!(requests.settle(&request_id, named, None), Ok(reply), "{line}");
-            assert!(!requests.asks_for(mode), "answered");
             assert_eq!(requests.mode_by(), None, "nothing to wait for");
         }
     }
@@ -236,7 +234,7 @@ fn a_mode_can_be_asked_for_whatever_became_of_the_interrupts() {
     assert_eq!(requests.mode_by(), Some(first), "the first deadline of them all");
     assert_eq!(requests.abandon_interrupts(), 4, "a turn's start closes the interrupts alone");
     assert_eq!(requests.open(), 4, "a mode is the session's");
-    assert!(requests.asks_for(Mode::Bypass), "still to be answered");
+    assert_eq!(requests.mode_by(), Some(first), "and is still to be answered for");
 }
 
 #[test]

@@ -17,7 +17,7 @@ use super::{
     ACCOUNT_EMAIL, HANG, control_error, control_reply, driving, eileen_at, init, quiet_process,
     ready_against, ready_under, runtime, session_of, worker_with,
 };
-use crate::stream::control::{MAX_OPEN_REQUESTS, Mode};
+use crate::stream::control::MAX_OPEN_REQUESTS;
 use crate::stream::{Init, Line, parse};
 use crate::worker::claude::control::{MODE_DEADLINE, Modes};
 use crate::worker::claude::{Asked, ClaudeSession, Output};
@@ -115,22 +115,32 @@ fn a_session_under_the_mode_is_ready_only_once_the_cli_says_it_is_in_its_bypass(
 
 #[test]
 fn a_running_session_leaves_the_bypass_and_enters_it_again_as_the_cli_says() {
-    runtime().block_on(async {
-        let mut cli = in_bypass();
-        assert_eq!(cli.may_bypass(), Ok(true), "it was started so that it may");
-        cli.set_bypass(false).await.unwrap();
-        assert!(cli.session.as_ref().unwrap().requests.asks_for(Mode::DontAsk), "asked back");
-        assert_eq!(told(&mut cli, &names(1, DONT_ASK)).await, Some(false), "it is back");
-        cli.set_bypass(true).await.unwrap();
-        assert!(cli.session.as_ref().unwrap().requests.asks_for(Mode::Bypass), "asked in");
-        assert_eq!(told(&mut cli, &names(2, BYPASS)).await, Some(true), "it is in it again");
-        // What the CLI names counts, not what it was asked for: here its policy forbids it.
-        cli.set_bypass(true).await.unwrap();
-        assert_eq!(told(&mut cli, &names(3, DONT_ASK)).await, Some(false), "it is not in it");
-        assert_eq!(told(&mut cli, &names(3, BYPASS)).await, None, "no request is open");
-        assert!(cli.running(), "and goes on");
-        cli.kill().await;
+    let another = "a request for a permission mode was not answered with that mode";
+    let ((), captured) = capture(|| {
+        runtime().block_on(async {
+            let mut cli = in_bypass();
+            assert_eq!(cli.may_bypass(), Ok(true), "it was started so that it may");
+            cli.set_bypass(false).await.unwrap();
+            assert_eq!(told(&mut cli, &names(1, DONT_ASK)).await, Some(false), "it is back");
+            cli.set_bypass(true).await.unwrap();
+            assert_eq!(told(&mut cli, &names(2, BYPASS)).await, Some(true), "it is in it again");
+            cli.kill().await;
+        });
     });
+    assert!(!format!("{captured:?}").contains(another), "it was asked for the mode it took");
+
+    let ((), captured) = capture(|| {
+        runtime().block_on(async {
+            let mut cli = in_bypass();
+            // What the CLI names counts, not what it was asked for: a policy can forbid it.
+            cli.set_bypass(true).await.unwrap();
+            assert_eq!(told(&mut cli, &names(1, DONT_ASK)).await, Some(false), "not in it");
+            assert_eq!(told(&mut cli, &names(1, BYPASS)).await, None, "no request is open");
+            assert!(cli.running(), "and goes on");
+            cli.kill().await;
+        });
+    });
+    assert!(format!("{captured:?}").contains(another), "the log says why");
 }
 
 #[test]
@@ -179,12 +189,12 @@ fn a_cli_that_does_not_answer_for_its_mode_in_time_is_ended() {
             later(MODE_DEADLINE / 2).await;
             // A second request does not put off the first one's end.
             cli.set_bypass(on).await.unwrap();
-            {
+            let still_waits = {
                 let redactor = Redactor::new();
                 let mut waiting = pin!(cli.next(&redactor, None));
-                let mut cx = Context::from_waker(Waker::noop());
-                assert!(waiting.as_mut().poll(&mut cx).is_pending(), "it has more time");
-            }
+                waiting.as_mut().poll(&mut Context::from_waker(Waker::noop())).is_pending()
+            };
+            assert!(still_waits, "it has more time");
             later(MODE_DEADLINE / 2).await;
             let silent = DriverError::ControlDeadline { request: "set_permission_mode" };
             assert_ended(&mut cli, silent, "no answer").await;

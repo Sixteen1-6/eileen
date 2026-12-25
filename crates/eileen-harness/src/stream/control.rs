@@ -61,15 +61,6 @@ impl Mode {
     pub fn named(name: &str) -> Option<Self> {
         [Self::DontAsk, Self::Bypass].into_iter().find(|mode| mode.as_str() == name)
     }
-
-    /// The other of the two.
-    #[must_use]
-    pub const fn other(self) -> Self {
-        match self {
-            Self::DontAsk => Self::Bypass,
-            Self::Bypass => Self::DontAsk,
-        }
-    }
 }
 
 /// The longest `request_id` a control line may carry. The CLI's are UUIDs and Eileen's are
@@ -360,24 +351,15 @@ impl Requests {
         self.open.extract_if(.., |(_, ask)| *ask == Ask::Interrupt).count()
     }
 
-    /// When the first of the open requests for a mode has to have been answered.
+    /// When the first of the open requests for a mode has to have been answered, `None` while
+    /// none is open.
     #[must_use]
     pub fn mode_by(&self) -> Option<Instant> {
-        self.modes().map(|(_, until)| until).min()
-    }
-
-    /// Whether a request for `mode` is open.
-    #[must_use]
-    pub fn asks_for(&self, mode: Mode) -> bool {
-        self.modes().any(|(asked, _)| asked == mode)
-    }
-
-    /// The modes asked for and not yet answered, oldest first, each with its deadline.
-    fn modes(&self) -> impl Iterator<Item = (Mode, Instant)> + '_ {
-        self.open.iter().filter_map(|(_, ask)| match ask {
-            Ask::Mode { mode, until } => Some((*mode, *until)),
+        let deadlines = self.open.iter().filter_map(|(_, ask)| match ask {
+            Ask::Mode { until, .. } => Some(*until),
             Ask::Interrupt => None,
-        })
+        });
+        deadlines.min()
     }
 
     /// The number of requests open.

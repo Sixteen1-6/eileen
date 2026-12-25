@@ -28,10 +28,12 @@ async fn ready(dir: &Path, bypass: bool) -> ClaudeWorker {
     worker
 }
 
-/// The turn in progress goes on to its narration line.
-async fn turn(worker: &mut ClaudeWorker) {
+/// The turn in progress goes on to its narration line. The driver checks the init of every turn
+/// and passes on the one of the session's `first`.
+async fn turn(worker: &mut ClaudeWorker, first: bool) {
     let events = events_until(worker, |event| matches!(event, WorkerEvent::Narration { .. })).await;
-    assert!(matches!(events[..], [WorkerEvent::Init { .. }, _]), "its init first: {events:?}");
+    let inits = events.iter().filter(|event| matches!(event, WorkerEvent::Init { .. })).count();
+    assert_eq!((inits, events.len()), if first { (1, 2) } else { (0, 1) }, "{events:?}");
 }
 
 /// Tells the session of the mode, and gives what came of it.
@@ -48,11 +50,11 @@ fn a_session_under_the_mode_works_in_the_bypass_and_goes_back_when_the_mode_is_o
     let ((), logs) = with_logs(async {
         let mut worker = ready(&dir, true).await;
         bind(&mut worker).await;
-        turn(&mut worker).await;
+        turn(&mut worker, true).await;
         assert_eq!(told(&mut worker, false).await, (Ok(()), false), "back");
         let text = "And say hello in it".to_owned();
         timeout(HANG, worker.send(WorkerCmd::Prompt { text })).await.unwrap().unwrap();
-        turn(&mut worker).await;
+        turn(&mut worker, false).await;
         assert_eq!(told(&mut worker, true).await, (Ok(()), true), "and in again");
         cancel(&mut worker).await;
     });
@@ -66,7 +68,7 @@ async fn a_mode_that_is_over_before_the_job_comes_is_over_for_its_first_turn() {
     let mut worker = ready(&dir, true).await;
     assert_eq!(told(&mut worker, false).await, (Ok(()), false), "back before its job");
     bind(&mut worker).await;
-    turn(&mut worker).await;
+    turn(&mut worker, true).await;
     cancel(&mut worker).await;
 }
 
@@ -77,11 +79,11 @@ async fn a_session_that_started_outside_the_mode_never_enters_the_bypass() {
     let cannot = (Err(DriverError::BypassNotAllowed), false);
     assert_eq!(told(&mut worker, true).await, cannot, "before its job");
     bind(&mut worker).await;
-    turn(&mut worker).await;
+    turn(&mut worker, true).await;
     assert_eq!(told(&mut worker, true).await, cannot, "during it");
     assert_eq!(told(&mut worker, false).await, (Ok(()), false), "it was never in it");
     let text = "And say hello in it".to_owned();
     timeout(HANG, worker.send(WorkerCmd::Prompt { text })).await.unwrap().unwrap();
-    turn(&mut worker).await;
+    turn(&mut worker, false).await;
     cancel(&mut worker).await;
 }
