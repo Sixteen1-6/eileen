@@ -252,7 +252,6 @@ fn a_run_has_answers_for_the_screen_alone() {
     }
 }
 
-/// Each question starts the process again, and is told why it did not start this time.
 /// The only headset is gone in the middle of an answer. Nothing says where she stopped, so the core
 /// goes by what it heard last. Each later answer is tried aloud, for as long as it takes.
 #[test]
@@ -285,6 +284,7 @@ fn an_answer_that_no_speaker_takes_is_shown_and_the_next_one_is_tried_aloud() {
     assert_eq!((world.speaking().len(), line(&world)), (0, None), "it was heard");
 }
 
+/// Each question starts the process again, and is told why it did not start this time.
 #[test]
 fn a_question_that_waits_for_a_brain_that_cannot_start_is_told_why() {
     let mut world = world_with("default", Faults::every(&[BRAIN_NO_START]).unwrap());

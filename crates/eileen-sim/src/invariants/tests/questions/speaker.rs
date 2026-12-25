@@ -83,7 +83,7 @@ fn an_earcon_is_a_sign_only_while_a_speaker_plays_it() {
 }
 
 /// What she had not said when the speaker went has to be on the HUD's line once her speech is over,
-/// unless she says something else then or a question that waited for that is asked.
+/// unless she says something else then or the user has asked or told her something newer.
 #[test]
 fn what_no_speaker_took_of_her_words_is_shown() {
     let over = |shown: Vec<(TraceCtx, Effect)>| [vec![stopped_reply(1)], shown].concat();
@@ -96,17 +96,12 @@ fn what_no_speaker_took_of_her_words_is_shown() {
         (line("They feed lakes."), false),
         (vec![shows(None, Some("Rivers carry water."))], false),
         (vec![says_text(2, "It is noon.")], true),
-        ([takes(2), vec![sent(2)]].concat(), true),
     ] {
-        let cued = effects.iter().any(|(_, effect)| matches!(effect, Effect::Brain(_)));
         let mut history = History::asked();
         assert_eq!(history.step(&answers(turn(1)), vec![says(1)]), Ok(()), "she begins");
         assert_eq!(history.step(&plays(1), vec![]), Ok(()), "and is heard");
         assert_eq!(history.step(&LOST, vec![stops_reply(1)]), Ok(()), "where is not known yet");
-        let mut effects = over(effects);
-        if cued {
-            effects.push(shows(Some("Thinking..."), None));
-        }
+        let effects = over(effects);
         let found = history.step(&other(), effects.clone());
         if there {
             assert_eq!(found, Ok(()), "{effects:?}");
@@ -116,11 +111,23 @@ fn what_no_speaker_took_of_her_words_is_shown() {
     }
     // It is asked of what the speaker went under, and of nothing else.
     let stop = || vec![stops_reply(1), stopped_reply(1)];
+    let newer = |route: TurnRoute, reason: &str| {
+        let taken = vec![routed(2, route, reason), shows(Some("Thinking..."), None)];
+        let asks = (route == TurnRoute::Brain).then(|| sent(2));
+        let over = [stopped_reply(1)].into_iter().chain(asks).collect();
+        vec![(LOST, vec![stops_reply(1)]), (other(), taken), (other(), over)]
+    };
     for (steps, there) in [
         (vec![(plays(1), stop())], true),
         (vec![(plays(1), vec![stops_reply(1)]), (LOST, vec![stopped_reply(1)])], true),
         (vec![(LOST, stop())], false),
         (vec![(LOST, [stop(), line("rs carry water.")].concat()), (LOST, vec![])], true),
+        // What the user asks or tells her next takes its place, but not a command that does not.
+        (newer(TurnRoute::FastPath, "what_time"), true),
+        (newer(TurnRoute::Brain, "brain"), true),
+        (newer(TurnRoute::FastPath, "unmute"), false),
+        (newer(TurnRoute::FastPath, "go_on"), false),
+        (newer(TurnRoute::Brain, "no_answer"), false),
     ] {
         let mut history = History::asked();
         assert_eq!(history.step(&answers(turn(1)), vec![says(1)]), Ok(()), "she begins");

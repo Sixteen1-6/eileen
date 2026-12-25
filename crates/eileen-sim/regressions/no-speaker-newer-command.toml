@@ -1,0 +1,15 @@
+profile = "default"
+seed = "30000"
+found_at_commit = "189fd2f"
+inputs = [
+    '{"seq":1,"mono":2000000000,"at":1767225602000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech",{"ready":{"manifest":{"id":"pc.speech","version":"0.1.0","runs":{"sidecar":{"binary":"eileen-speech"}},"platforms":["windows","linux"],"tools":[],"events":[],"checks":[],"senses_room":false,"requires_opt_in":false}}}]}}',
+    '{"seq":2,"mono":6164000000,"at":1767225606164000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"cli":{"text":"play the next one"}}}}',
+    '{"seq":3,"mono":7114000000,"at":1767225607114000,"ctx":{"turn":null,"job":null,"call":null},"input":{"brain":{"text_delta":{"instance":1,"turn":"turn_01KDVDNG0M8GJZBWPKEF8DR1FF","text":"in two clauses. "}}}}',
+    '{"seq":4,"mono":7200000000,"at":1767225607200000,"ctx":{"turn":null,"job":null,"call":null},"input":{"voice":{"clause_ready":{"speak":"speak_01KDVDNGYA05PTAPQ87HKPCZK2","clause":0,"chars":15,"samples":24000}}}}',
+    '{"seq":5,"mono":7500000000,"at":1767225607500000,"ctx":{"turn":null,"job":null,"call":null},"input":{"playback":"stalled"}}',
+    '{"seq":6,"mono":7505000000,"at":1767225607505000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"cli":{"text":"Eileen, what time is it?"}}}}',
+    '{"seq":7,"mono":7550000000,"at":1767225607550000,"ctx":{"turn":null,"job":null,"call":null},"input":{"user":{"set_mute":true}}}',
+    '{"seq":8,"mono":7600000000,"at":1767225607600000,"ctx":{"turn":null,"job":null,"call":null},"input":{"timer":3}}',
+]
+faults = []
+invariant = "questions_to_the_brain_end"

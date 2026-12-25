@@ -798,10 +798,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   before, it played on. The generator loses it in one draw of eight, so that an eighth of a run's
   steps have no speaker. Invariant 19 has two rules for it (`invariants/speaker.rs`). An earcon is a
   sign only while a speaker plays it, and what she had not said when the speaker went is on the HUD's
-  line once her speech is over, unless she says something else then or a newer question is asked. The
-  core as it was broke the second one in nine of ten random runs. Invariant 3, now in a file of its
-  own (`invariants/heard.rs`), goes by the last report of a device that was lost, since nobody knows
-  how much of the samples after it was heard.
+  line once her speech is over, unless she says something else then or the user has asked or told her
+  something newer, which takes its place. The core as it was broke the second one in nine of ten
+  random runs. Invariant 3, now in a file of its own (`invariants/heard.rs`), goes by the last report
+  of a device that was lost, since nobody knows how much of the samples after it was heard.
   Read first: LiveKit Agents (a1e3c415), where a reply is text in place of sound only if the session
   has no audio output at all. An output that is swapped in the middle of a reply counts as heard what
   it reported last (`voice/io.py`, `set_next_in_chain`), and what it had not played is cut from the
@@ -820,8 +820,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-sim::invariants::tests::questions::speaker::*`,
   `eileen-sim::invariants::tests::audio::invariant_3_takes_what_a_lost_device_reported_last`,
   `eileen-sim::parts::tests::a_lost_device_takes_nothing_and_says_so_once_for_each_utterance`,
-  `eileen-sim::it::world::an_answer_that_no_speaker_takes_is_shown_and_the_next_one_is_tried_aloud`
-  and `regressions/no-speaker.toml`.
+  `eileen-sim::it::world::an_answer_that_no_speaker_takes_is_shown_and_the_next_one_is_tried_aloud`,
+  `regressions/no-speaker.toml` and `regressions/no-speaker-newer-command.toml`.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test

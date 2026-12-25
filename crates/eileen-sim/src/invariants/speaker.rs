@@ -45,6 +45,14 @@ impl Speaker {
         }
     }
 
+    /// The user asked or told her something newer, which takes the place of what she says: what is
+    /// left of it is given up, though its end is still to be reported.
+    pub(super) const fn gives_way(&mut self) {
+        if let Some(saying) = &mut self.saying {
+            saying.cut = false;
+        }
+    }
+
     /// `clauses` go to her voice, as a part of `speak`.
     pub(super) fn says(&mut self, speak: SpeakId, clauses: &[String]) {
         self.saying.take_if(|saying| saying.speak != speak);

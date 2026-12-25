@@ -20,7 +20,8 @@
 //!   for it still wants to hear so.
 //! - Words that no speaker took are not heard ([`super::speaker`]). What she had not said when the
 //!   speaker went is on the HUD's line once her speech is over, unless she says something else then
-//!   or a newer question is asked. That holds for whatever she says.
+//!   or the user has asked or told her something newer, which takes its place. That holds for
+//!   whatever she says.
 //! - The core may be unsure whether it was for Eileen, and then tells the brain so ([`UNSURE`]). The
 //!   HUD may show the user's own words greyed in place of an answer, unless the brain wrote one. And
 //!   an older line stays there, which tells the answer if it has all its words.
@@ -270,7 +271,6 @@ impl QuestionWatch {
                 let taken = self.routed.take_if(|routed| routed.turn == *turn);
                 self.step.cued = taken.is_some_and(|routed| routed.cued);
                 self.step.sent = true;
-                self.step.unsaid = None;
                 self.asked = Some(Asked {
                     turn: *turn,
                     instance: primary.unwrap_or(NOBODY),
@@ -316,15 +316,20 @@ impl QuestionWatch {
                 self.step.taken = turn;
                 self.step.unsure = reason == "addressee_unsure";
                 self.step.replaced = true;
+                self.speaker.gives_way();
             }
         } else if let BusEvent::TurnRouted { route: TurnRoute::FastPath, reason } = event {
             match reason.as_str() {
                 // These leave a question alone; the last two were refused.
                 "unmute" | "unmute_by_hand" | "cancel_by_user_only" => {}
                 "go_on" if !self.stopping => self.step.goes_on = true,
-                _ => {
+                reason => {
                     self.routed = None;
                     self.step.replaced = true;
+                    // "Go on" asks for what is left.
+                    if reason != "go_on" {
+                        self.speaker.gives_way();
+                    }
                 }
             }
         } else if let BusEvent::SpeakingStopped { speak, heard_chars, .. } = event {
