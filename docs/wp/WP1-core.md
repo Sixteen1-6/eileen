@@ -709,7 +709,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   does not guess: a path or a repository without a fact, a field no rule knows and a line only a
   shell can read are tier 2 by hand. The known commands are one table (`shell/known.rs`): what each
   does at most, the options it may have and what each takes, and which of its words are files. An
-  option that is not there, or is only the beginning of one, makes the command unknown.
+  option that is not there, or is only the beginning of one, makes the command unknown. Where the
+  agent can write the same so that nothing is in doubt, `Verdict::rewrite` holds the words that
+  tell it: `cd ./x` for `cd x`, `git switch` or `git restore` for `git checkout`.
   Read for it: Codex (openai/codex at `1c48bf80c587`,
   `codex-rs/shell-command/src/command_safety/is_dangerous_command.rs`), which looks for a few
   dangerous commands, behind `sudo` and `bash -c` too; Gemini CLI (google-gemini/gemini-cli at
@@ -723,6 +725,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
   where GNU's tools, the BSDs', `ugrep` and `bfs` mean the same by it, and what stands after the
   first file is looked up as a file too, because there they differ; a path is judged by where it
   leads and not by its text; and the reasons are data, so Eileen tells them in her own words.
+  Tried in throwaway repositories with git 2.54 and git-lfs 3.8: which commands run a hook, start a
+  program or ask a server, and which open a file through a link on the way to it (`git diff` of a
+  stored file with one in the folder, `git blame`, and `git commit` with a path). A review found
+  those three, `git stash pop` and `git checkout`; the branch's file in `docs/revisions` has all of
+  it.
   Not covered: what the facts cannot show yet stands in the module's documentation. Of acceptance 6
   the tools of Eileen's own, `url_vouched`, `observed_source` and the `Notes` rows are still to
   come, and `PowerShell` is all tier 2 by hand until it has a reader. Nothing calls the rule yet.
