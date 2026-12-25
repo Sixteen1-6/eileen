@@ -6,6 +6,7 @@ use eileen_contracts::tools::mesh::{MeshAgent, MeshListOutput, MeshMachine, Mesh
 
 use super::find::{Known, Machines};
 use super::fit::{name, shares, written};
+use super::trouble::in_short;
 use crate::backend::{Machine, MeshError, Reach};
 use crate::node::MachineId;
 
@@ -142,20 +143,21 @@ fn described(
     list: Listed,
     now: WallTime,
 ) -> (MeshMachine, Offered) {
+    let short = |why: &String| name(why, WHY_ROOM);
     let (up, since, why) = match (&one.reach, &list) {
-        (Reach::Up { .. }, Some(Err(MeshError::Away(why)))) => (false, None, Some(why.clone())),
+        (Reach::Up { .. }, Some(Err(MeshError::Away(why)))) => (false, None, Some(short(why))),
         (Reach::Up { since, .. }, Some(Err(error))) => {
-            (true, Some(*since), Some(error.to_string()))
+            (true, Some(*since), Some(in_short(error, WHY_ROOM)))
         }
         (Reach::Up { since, .. }, Some(Ok(_)) | None) => (true, Some(*since), None),
-        (Reach::Away { since, why }, _) => (false, *since, why.clone()),
+        (Reach::Away { since, why }, _) => (false, *since, why.as_ref().map(short)),
     };
     let mut machine = MeshMachine {
         machine: one.label.clone(),
         id: one.id.as_ref().map(|id| id.as_str().to_owned()),
         up,
         for_s: since.map(|since| seconds_since(since, now)),
-        why: why.map(|why| Untrusted::new(name(&why, WHY_ROOM))),
+        why: why.map(Untrusted::new),
         routes: Vec::new(),
         agents: Vec::new(),
         left_out: 0,

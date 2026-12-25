@@ -244,3 +244,13 @@ fn listed(names: &[String]) -> String {
 pub(super) fn said(words: &str) -> String {
     fit::quoted(words, WORDS_ROOM)
 }
+
+/// Why a computer did not say something, in at most `most`, for an answer that has little room for
+/// it. What that computer says of itself stands in quotes here too.
+pub(super) fn in_short(error: &MeshError, most: usize) -> String {
+    const REFUSED: &str = "the request was refused, in these words: ";
+    if let MeshError::Refused(Refusal { text, .. }) = error {
+        return REFUSED.to_owned() + &fit::quoted(text, most.saturating_sub(REFUSED.len()));
+    }
+    fit::name(&error.to_string(), most)
+}
