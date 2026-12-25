@@ -26,6 +26,7 @@ use eileen_platform::hud::{HudClick, HudEvent, HudSurface, TextMeasure};
 use eileen_stdx::clock::Clock;
 use eileen_stdx::num::saturating_u64_from_usize;
 use eileen_stdx::thread::spawn_named;
+use eileen_trace::names;
 
 use crate::protocol::MAX_LINE_BYTES;
 use crate::session::{Click, Session};
@@ -68,15 +69,8 @@ pub fn run<S: HudSurface>(
     let (state, states) = sync_channel(STATES);
     let (to_write, clicks) = sync_channel(CLICKS);
     let wake = surface.waker();
-    spawn_named("hud-from-core", move || {
-        if let Err(error) = read_lines(from_core, &state, &*wake) {
-            tracing::warn!(%error, "the core's state lines could not be read");
-        }
-        // The HUD sees the end of the lines only once it wakes.
-        drop(state);
-        wake();
-    })
-    .map_err(RunError::Thread)?;
+    spawn_named("hud-from-core", move || read_states(from_core, state, &*wake))
+        .map_err(RunError::Thread)?;
     spawn_named("hud-to-core", move || write_lines(to_core, &clicks)).map_err(RunError::Thread)?;
     let mut hud = Hud::new(surface, states, to_write, clock);
     while hud.turn()?.is_continue() {}
@@ -148,7 +142,7 @@ impl<'a, S: HudSurface> Hud<'a, S> {
             match self.states.try_recv() {
                 Ok(line) => {
                     if let Err(error) = self.session.state_line(&line, now) {
-                        tracing::warn!(%error, "the core sent a state the HUD cannot read");
+                        tracing::warn!(name: names::HUD_STATE_REFUSED, error = %error);
                     }
                 }
                 Err(TryRecvError::Empty) => {
@@ -180,7 +174,7 @@ impl<'a, S: HudSurface> Hud<'a, S> {
             return Err(error);
         }
         if self.refused.as_ref() != Some(&error) {
-            tracing::warn!(%error, "the HUD could not be drawn");
+            tracing::warn!(name: names::HUD_UNDRAWN, error = %error);
         }
         self.refused = Some(error);
         self.surface.hide()
@@ -200,10 +194,12 @@ impl<'a, S: HudSurface> Hud<'a, S> {
         match self.session.click(click.at.x, click.at.y, click.physical, at) {
             Click::Send(line) => {
                 if self.clicks.try_send(line).is_err() {
-                    tracing::warn!("a click was lost, because the core reads none");
+                    tracing::warn!(name: names::HUD_CLICK_LOST, error = "the core reads none");
                 }
             }
-            Click::Refused(error) => tracing::warn!(%error, "a click could not be sent"),
+            Click::Refused(error) => {
+                tracing::warn!(name: names::HUD_CLICK_LOST, error = %error);
+            }
             Click::Nothing | Click::Held => {}
         }
     }
@@ -212,6 +208,16 @@ impl<'a, S: HudSurface> Hud<'a, S> {
 /// The HUD's clock: the time since the process started.
 fn since_start(clock: &dyn Clock) -> Duration {
     Duration::from_nanos(clock.mono().0)
+}
+
+/// Hands on the core's lines until there are no more, and then has the HUD see that.
+fn read_states(from: impl Read, states: SyncSender<Vec<u8>>, wake: &dyn Fn()) {
+    if let Err(error) = read_lines(from, &states, wake) {
+        tracing::warn!(name: names::HUD_PIPE_BROKEN, error = %error);
+    }
+    // It sees the end of the lines only once it wakes.
+    drop(states);
+    wake();
 }
 
 /// Hands on each of the core's lines and wakes the HUD for it, until the core closes the pipe or
@@ -256,7 +262,7 @@ fn skip_line(from: &mut impl BufRead) -> io::Result<()> {
 fn write_lines(mut to: impl Write, clicks: &Receiver<Vec<u8>>) {
     for line in clicks {
         if let Err(error) = to.write_all(&line).and_then(|()| to.flush()) {
-            tracing::warn!(%error, "a click could not be written to the core");
+            tracing::warn!(name: names::HUD_CLICK_LOST, error = %error);
             return;
         }
     }

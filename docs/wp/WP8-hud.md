@@ -200,17 +200,22 @@ is still open. The platform-neutral parts that need no window are built ahead of
 - The question the layout asks the engine that draws the text, how many lines a text takes
   (`eileen_hud::text::TextMeasure`), and every text that may wrap moved over to it (Decisions).
   The renderer has to answer it, and to draw a text as `eileen_hud::draw::Text` says.
+- The HUD process's loop (`eileen_hud::process`): it reads the core's state lines from one pipe,
+  draws each new frame on any `HudSurface`, waits for the next event or for the next step of a
+  countdown, and writes the clicks that count to another pipe. A monitor that changed gets the frame
+  again even when it stays the same, because the system may have moved the windows. Windows that
+  fail to draw are hidden and tried again, and after five times in a row the process ends, so that
+  the core starts another.
+  It is tested on a surface that a test plays. The binary runs it once a system has a surface.
 
 ## Surprises
 
-- The renderer's interface is WP0's provisional `eileen_platform::HudSurface::draw(&DrawList)`
-  (BUILD.md section 3.4), whose `DrawList` holds only fills, one-line text at a point and images:
-  no layers for the overlay and the strip, no strokes, icons, text boxes or hit areas, and the
-  strip needs the hit areas to turn a physical click into a `HudInput`. The crate table also lets
-  `eileen-hud` depend on `eileen-hud-win` but not on `eileen-platform`, whose trait it drives.
-  The layout's draw list therefore lives in `eileen_hud::draw` for now. Before the HUD process is
-  built, an amendment gives `eileen_platform::DrawList` this shape (or moves it there) and
-  settles how `eileen-hud` reaches the trait.
+- WP0's provisional `HudSurface::draw(&DrawList)` could not carry the layout's frame. Its
+  `DrawList` held fills, one-line texts at a point and images: no layers for the overlay and the
+  strip, no strokes, icons, text boxes or hit areas. The crate table also let `eileen-hud` depend on
+  `eileen-hud-win` but not on `eileen-platform`, whose trait it drives. The amendment
+  [2026-12-25-mac-hud.md](../revisions/2026-12-25-mac-hud.md) replaced both (Decisions, "A surface
+  shows and waits").
 
 - BUILD.md section 3.3.6 lists the inputs the core ignores unless physical: approvals, mute
   changes, heard lines, draft and line approvals, accepted route proposals, "start it anyway" and
@@ -650,8 +655,57 @@ is still open. The platform-neutral parts that need no window are built ahead of
     drawn for another (`a_text_is_drawn_with_the_width_size_and_weight_it_was_measured_with`), and
     no answer can push anything out of its place
     (`whatever_the_engine_answers_everything_stays_in_place`).
-  - **Later.** The engine that answers is the surface that draws, so the question moves to
-    `eileen_platform::HudSurface` with the amendment that gives that trait this crate's draw list.
+  - **Since.** The engine that answers is the surface that draws, so the question is part of
+    `eileen_platform::hud`, where the frame's types and the surface's trait are too.
+
+- A surface shows and waits, and decides nothing. `eileen_platform::hud` holds the frame's types and
+  the trait `HudSurface`: how much room a text takes, the monitor, the user's double-click time,
+  draw, hide, one wait for the next event, and a waker for other threads. A click is a place, with
+  whether it passed the system's check and how long ago the button went down. What it means, and
+  whether it counts, is `eileen_hud::session`'s. WP0's trait handed out a `HudInput`, so each
+  system's crate would have had to find what was under the pointer and judge whether it had shown
+  for long enough.
+  - **Read.** GLFW's
+    [cocoa_window.m](https://github.com/glfw/glfw/blob/3.4/src/cocoa_window.m) and SDL's
+    [SDL_cocoaevents.m](https://github.com/libsdl-org/SDL/blob/release-3.2.0/src/video/cocoa/SDL_cocoaevents.m)
+    (both zlib), winit's
+    [pump_events.rs](https://github.com/rust-windowing/winit/blob/v0.30.12/src/platform/pump_events.rs)
+    (Apache-2.0) and gpui's `PlatformWindow` in
+    [platform.rs](https://github.com/zed-industries/gpui/blob/cdd4e3f8a47e338e8a0f0142f8072668e9612cc6/crates/gpui/src/platform.rs)
+    (Apache-2.0). Ideas only; no code was copied.
+  - **The same.** From GLFW and SDL, the program asks the window library to wait, with a time after
+    which it stops, and an empty event that any thread may post ends the wait. From gpui, the
+    layout's output is a plain list, a platform's window only draws it, and a stand-in window takes
+    its place in tests.
+  - **Better here.** gpui and winit call the program back, a callback for each kind of event, so
+    what happens in which order is the system's to say and a test has to play the system. Here there
+    is one wait and one answer, and the loop that uses it is ordinary code. winit warns that a
+    program which waits so must still draw when macOS asks it to: these windows show a finished
+    picture and never draw on demand. A frame with something in it that the surface cannot draw is
+    refused whole, because a click here may only agree to what shows; gpui's answer tells only
+    whether the scene was presented. The event's own time comes with a click, so a HUD that was busy
+    judges it by what showed when it was made.
+
+- The HUD's process is one loop over that wait, and each of its two pipes has a thread of its own
+  with a short queue (`eileen_hud::process`).
+  - **Read.** Two bars that a program feeds with JSON on one pipe and that send each click back on
+    another: i3bar's [child.c](https://github.com/i3/i3/blob/4.24/i3bar/src/child.c) (BSD-3-Clause)
+    and swaybar's
+    [status_line.c](https://github.com/swaywm/sway/blob/1.11/swaybar/status_line.c) and
+    [i3bar.c](https://github.com/swaywm/sway/blob/1.11/swaybar/i3bar.c) (MIT). Ideas only; no code
+    was copied.
+  - **The same.** All that waits on the pipe is read before anything is drawn, and only the last
+    state is.
+  - **Better here.** Both bars hold a line of any length in memory; here what is over the protocol's
+    limit is skipped as it comes. When a program stops reading and its pipe is full, a click makes
+    i3bar wait for it and makes swaybar close both pipes. Here a click waits in a queue of 16, and
+    one that finds it full is lost and logged, while the HUD goes on
+    (`a_click_the_core_does_not_read_is_lost_and_the_hud_goes_on`). swaybar also gives its program up
+    at the first line that it cannot parse; here the HUD says that what it shows may be old, and the
+    next state puts it right (`a_line_the_hud_cannot_read_shows_that_it_is_out_of_date`). A click is
+    judged after every line that came before it
+    (`a_click_knows_what_the_core_said_before_it`).
+
 - On the strip, the rows that change most often come last: controls first (the mic, approvals,
   the lease, queued jobs, the open panel, Back and "Save a test"), then the heard words, which
   change as they stream, then the thumbnail. Streaming words therefore never move a button under

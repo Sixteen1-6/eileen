@@ -4,6 +4,7 @@
 //! the same again at any time. A failure names its seed.
 
 mod pages;
+mod refused;
 
 use std::collections::{BTreeSet, VecDeque};
 use std::ops::Range;
@@ -586,39 +587,6 @@ fn what_an_earlier_run_was_asked_to_do_is_never_asked_of_a_later_one() {
         assert_eq!(wire.made(&mut state).len(), 1, "only the list");
         assert_eq!(again.try_recv().unwrap(), Err(MeshError::Restarted));
         again = order(&mut state, ORDER);
-    }
-}
-
-#[test]
-fn what_was_refused_may_be_asked_of_a_later_run() {
-    let (mut state, mut wire) = (State::default(), Wire::default());
-    wire.link(&mut state, Ok(listed([])));
-    let refused = |id| Heard::Answer { id, answer: Err(Refusal::new(BUSY, "too many agents")) };
-    let names = ["once", "late", "twice"];
-    // Whoever asked for these is gone. The first of them may have been done.
-    let gone = ["twice", "left"].map(|name| order(&mut state, name));
-    let left = wire.made(&mut state)[1].0;
-    drop(gone);
-    let answers = names.map(|name| order(&mut state, name));
-    let made = wire.made(&mut state);
-    state.heard(refused(left));
-    state.heard(refused(made[0].0));
-    // This one too, before its answer was late.
-    state.heard(Heard::Expired(made[1].0));
-    state.heard(refused(made[2].0));
-    let made = wire.made(&mut state);
-    state.heard(refused(made[0].0));
-    let [once, late, twice] = answers.map(|mut answer| answer.try_recv().unwrap());
-    assert!(matches!(once, Err(MeshError::Refused(_))), "{once:?}");
-    assert_eq!([late, twice], [const { Err(MeshError::NoAnswer) }; 2], "it may be busy to look");
-
-    state.up(&run(2), Duration::ZERO);
-    let mut answers = ["left", "once", "late", "twice"].map(|name| order(&mut state, name));
-    let made = wire.made(&mut state);
-    let made: Vec<_> = made.iter().map(|(_, name, _)| name.as_str()).collect();
-    assert_eq!(made, [name::LIST, "left", "once"]);
-    for answer in &mut answers[2..] {
-        assert_eq!(answer.try_recv().unwrap(), Err(MeshError::Restarted));
     }
 }
 

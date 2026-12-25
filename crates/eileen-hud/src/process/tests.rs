@@ -4,15 +4,17 @@ use std::rc::Rc;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::time::Duration;
 
-use eileen_contracts::hud::{HudInput, HudState};
+use eileen_contracts::hud::{Corner, HudInput, HudLayout, HudState};
 use eileen_platform::PlatformError;
 use eileen_platform::hud::{
     FakeHudSurface, HudClick, HudEvent, HudSurface, HudWaker, Point, Rect, Screen, TextMeasure,
 };
 use eileen_stdx::clock::ManualClock;
 use eileen_stdx::thread::spawn_named;
+use eileen_trace::names;
+use eileen_trace::test_support::{Captured, capture};
 
-use super::{CLICKS, Hud, RETRY, STATES, TRIES, read_lines, run, write_lines};
+use super::{CLICKS, Hud, RETRY, STATES, TRIES, read_lines, read_states, run, write_lines};
 use crate::draw::{Frame, Item};
 use crate::protocol::{LineError, MAX_LINE_BYTES, decode_input, decode_state, encode_state};
 use crate::session::tests::{asking, at, email, muted, state};
@@ -72,6 +74,12 @@ fn half(length: u32) -> i32 {
 fn says(frame: &Frame, words: &str) -> bool {
     let mut items = frame.overlay.items.iter().chain(&frame.strip.items);
     items.any(|item| matches!(item, Item::Text(text) if text.content == words))
+}
+
+/// The reasons in the log's events of this name, in order.
+fn reasons(log: &Captured, name: &str) -> Vec<String> {
+    let events = log.events_named(name);
+    events.iter().map(|event| event.fields["error"].as_str().unwrap().to_owned()).collect()
 }
 
 #[test]
@@ -175,10 +183,14 @@ fn a_line_the_hud_cannot_read_shows_that_it_is_out_of_date() {
     let (mut hud, core) = hud(&clock);
     core.says(&muted());
     turn(&mut hud, HudEvent::Nothing);
-    core.states.try_send(b"{\"v\":1}\n".to_vec()).unwrap();
-    turn(&mut hud, HudEvent::Nothing);
+    let cut = b"{\"v\":1,\"state\":{\"what_was_heard\"\n";
+    core.states.try_send(cut.to_vec()).unwrap();
+    let ((), log) = capture(|| turn(&mut hud, HudEvent::Nothing));
     assert_eq!(hud.surface.frames.len(), 2);
     assert!(!says(&hud.surface.frames[1], "Muted"), "that may no longer be true");
+    let reasons = reasons(&log, names::HUD_STATE_REFUSED);
+    assert_eq!(reasons, [decode_state(cut).unwrap_err().to_string()]);
+    assert!(!reasons[0].contains("heard"), "the log quotes no state: {reasons:?}");
 }
 
 #[test]
@@ -206,6 +218,24 @@ fn the_hud_follows_its_monitor() {
     turn(&mut hud, HudEvent::Nothing);
     let strip = hud.surface.frames[1].strip.bounds;
     assert!(strip.x < 0 && strip.w > hud.surface.frames[0].strip.bounds.w, "{strip:?}");
+}
+
+/// As when the taskbar grows at the other end of the monitor: the windows may have moved with it.
+#[test]
+fn a_monitor_that_changed_gets_the_same_frame_again_and_a_click_on_it_counts() {
+    let clock = ManualClock::new(at(0));
+    let (mut hud, core) = hud(&clock);
+    let corner = HudLayout { corner: Corner::TopLeft, ..muted().layout };
+    core.says(&HudState { layout: corner, ..muted() });
+    turn(&mut hud, HudEvent::Nothing);
+    clock.advance(SETTLED);
+    let area = Rect { h: SCREEN.work_area.h - 12, ..SCREEN.work_area };
+    turn(&mut hud, HudEvent::Screen(Screen { work_area: area, ..SCREEN }));
+    let unmute = click_on(&hud.surface.frames[0], &UNMUTE);
+    turn(&mut hud, unmute);
+    let [before, after] = &*hud.surface.frames else { panic!("not two drawings") };
+    assert_eq!(before, after);
+    assert_eq!(core.hears(), [(UNMUTE, true)], "it had settled");
 }
 
 /// A drawing that failed.
@@ -266,16 +296,33 @@ fn a_frame_the_windows_cannot_draw_ends_nothing() {
 }
 
 #[test]
+fn a_drawing_that_keeps_failing_is_logged_once_for_each_reason() {
+    let clock = ManualClock::new(at(0));
+    let (mut hud, core) = hud(&clock);
+    core.says(&state());
+    let picture = PlatformError::Unavailable { what: "a picture" };
+    hud.surface.refusals.extend([failed(), failed(), picture.clone(), failed()]);
+    let ((), log) = capture(|| (0..5).for_each(|_| turn(&mut hud, HudEvent::Nothing)));
+    assert!(hud.surface.shows);
+    let expected = [failed(), picture, failed()].map(|error| error.to_string());
+    assert_eq!(reasons(&log, names::HUD_UNDRAWN), expected);
+    hud.surface.refusals.push_back(failed());
+    core.says(&muted());
+    let ((), log) = capture(|| turn(&mut hud, HudEvent::Nothing));
+    let again = reasons(&log, names::HUD_UNDRAWN);
+    assert_eq!(again, [failed().to_string()], "it was drawn since the last time");
+}
+
+#[test]
 fn a_click_the_core_does_not_read_is_lost_and_the_hud_goes_on() {
     let clock = ManualClock::new(at(0));
     let (mut hud, core) = hud(&clock);
     core.says(&state());
     turn(&mut hud, HudEvent::Nothing);
     let mute = click_on(&hud.surface.frames[0], &HudInput::Mute);
-    for _ in 0..=CLICKS {
-        turn(&mut hud, mute);
-    }
+    let ((), log) = capture(|| (0..=CLICKS).for_each(|_| turn(&mut hud, mute)));
     assert_eq!(core.hears().len(), CLICKS);
+    assert_eq!(reasons(&log, names::HUD_CLICK_LOST), ["the core reads none"]);
     turn(&mut hud, mute);
     assert_eq!(core.hears().len(), 1, "it reads again");
 }
@@ -425,10 +472,16 @@ fn nobody_is_woken_for_a_hud_that_is_gone() {
     read_lines(&b"one\ntwo\n"[..], &states, &|| panic!("the first line ends it")).unwrap();
 }
 
-/// A pipe whose reader closed it.
-struct Closed;
+/// A pipe that its other end broke.
+struct Broken;
 
-impl io::Write for Closed {
+impl Read for Broken {
+    fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+        Err(io::ErrorKind::BrokenPipe.into())
+    }
+}
+
+impl io::Write for Broken {
     fn write(&mut self, _: &[u8]) -> io::Result<usize> {
         Err(io::ErrorKind::BrokenPipe.into())
     }
@@ -439,12 +492,24 @@ impl io::Write for Closed {
 }
 
 #[test]
+fn a_pipe_that_breaks_ends_the_states_and_is_logged() {
+    let (states, lines) = sync_channel(STATES);
+    let (woken, wakes) = sync_channel(STATES);
+    let from = b"one\n".chain(Broken);
+    let ((), log) = capture(|| read_states(from, states, &|| woken.try_send(()).unwrap()));
+    assert_eq!(lines.iter().collect::<Vec<_>>(), [b"one\n"]);
+    assert_eq!(wakes.try_iter().count(), 2, "for the line, and for the end");
+    assert_eq!(reasons(&log, names::HUD_PIPE_BROKEN), ["broken pipe"]);
+}
+
+#[test]
 fn a_pipe_that_the_core_closed_takes_no_more_clicks() {
     let (click, clicks) = sync_channel(2);
     click.try_send(b"one\n".to_vec()).unwrap();
     click.try_send(b"two\n".to_vec()).unwrap();
-    write_lines(Closed, &clicks);
+    let ((), log) = capture(|| write_lines(Broken, &clicks));
     assert_eq!(clicks.try_iter().count(), 1, "the writer ended with the first");
+    assert_eq!(reasons(&log, names::HUD_CLICK_LOST), ["broken pipe"]);
     drop(click);
     let mut written = Vec::new();
     write_lines(&mut written, &clicks);

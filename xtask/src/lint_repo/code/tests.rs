@@ -75,6 +75,9 @@ fn a_native_link_outside_a_mac_crates_ffi_module_or_list_fails() {
     let check = "#[link(name = \"LocalAuthentication\", kind = \"framework\")]\n";
     tree.set("crates/demo-mac/src/ffi/check.rs", check);
     tree.set("crates/eileen-shell-mac/src/ffi/check.rs", check);
+    let windows = "#[link(name = \"AppKit\", kind = \"framework\")]\n";
+    tree.set("crates/eileen-hud-mac/src/ffi/app.rs", windows);
+    tree.set("crates/eileen-shell-mac/src/ffi/menu.rs", windows);
     let found: Vec<String> =
         found(&tree, Check::Unsafe).into_iter().filter(|f| f.contains("link")).collect();
     assert_eq!(
@@ -100,6 +103,8 @@ fn a_native_link_outside_a_mac_crates_ffi_module_or_list_fails() {
             "crates/demo/src/b.rs:1 a `#[link]` outside a `-mac` crate's `ffi` module",
             "crates/demo/src/e.rs:1 a `#[link]` outside a `-mac` crate's `ffi` module",
             "crates/demo/src/e.rs:2 a `#[link]` outside a `-mac` crate's `ffi` module",
+            "crates/eileen-shell-mac/src/ffi/menu.rs:1 links `name = \"AppKit\", kind = \
+             \"framework\"`, not one of the libraries a `-mac` crate may link",
         ],
         "{found:?}"
     );

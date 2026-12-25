@@ -451,10 +451,14 @@ fn a_frame_is_offered_until_it_is_drawn_and_again_only_when_it_changes() {
     assert_eq!(undrawn(&session), None);
     session.tick(at(300));
     say(&mut session, &asking(&[email()]), 400);
-    session.move_to(DESKTOP, at(500));
     assert_eq!(undrawn(&session), None, "the same second");
     session.tick(at(1_000));
     assert!(undrawn(&session).is_some(), "a second later");
+    draws(&mut session, 1_000);
+
+    let same = session.frame.clone();
+    session.move_to(DESKTOP, at(1_000));
+    assert_eq!(undrawn(&session), same, "the windows may have moved with the monitor");
     draws(&mut session, 1_000);
 
     let laptop = Screen { work_area: Rect { x: 1920, y: 0, w: 2880, h: 1560 }, dpi_pct: 150 };

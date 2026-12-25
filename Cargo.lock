@@ -1259,16 +1259,13 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "eileen-contracts",
- "eileen-hud-mac",
  "eileen-platform",
  "eileen-stdx",
- "eileen-supervisor",
  "eileen-trace",
  "insta",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "tokio",
  "tracing",
 ]
 
@@ -1276,7 +1273,6 @@ dependencies = [
 name = "eileen-hud-mac"
 version = "0.0.0"
 dependencies = [
- "eileen-contracts",
  "eileen-platform",
 ]
 
@@ -1320,6 +1316,7 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "eileen-contracts",
+ "eileen-mcp",
  "eileen-rt",
  "eileen-stdx",
  "eileen-supervisor",

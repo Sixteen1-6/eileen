@@ -124,8 +124,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   SHA-512 checksum. From what it checked it writes a lockfile of its own, which `npm ci` then
   installs from, and gives its digest, the `node` command that starts the server and the packages
   whose install scripts will not run. Of 199 real servers it accepts 197, and the other two name no
-  script to start. Writing the files, running the commands and refusing a server that does not work
-  without its scripts are still open.
+  script to start.
 - 2026-12-24: reaching Resolve (acceptance 2, in part). Every `apps_resolve` call goes through
   `resolve::ResolveGate` before the bridge. With Resolve closed it ends at once. While one that
   runs has not answered, the gate asks it with `hello` again and again for up to a minute, and the
@@ -157,8 +156,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
   starts over. A property test plays all of that in a random order against a made-up Resolve that
   can be slow, fall silent or hang, and `it::resolve` follows one render that was asked for and one
   that the user started. Wiring the watch to the sidecar and the scenarios are still open.
-- 2026-12-24: the 10-minute fuzz runs, with `cargo xtask fuzz`: `registry_reply` over 7,807,237
-  inputs, `media_link` over 9,578,561, `npm_lock` over 7,820,281, `resolve_settings` over
+- 2026-12-25: every part that an npm server needs (acceptance 8, in part). npm goes on without an
+  optional package that it cannot have, and a server's own program is often one, so an install
+  could end well and leave a server that does not start. `install::platform` now has the question
+  which platform the user's Node.js runs on, and reads its answer. `install::lock` goes from the
+  server to each package that it needs there. One that npm lost refuses the server, and the
+  lockfile for `npm ci` calls none optional. Running the commands and refusing a server that does
+  not work without its scripts are still open.
+- 2026-12-25: the 10-minute fuzz runs, with `cargo xtask fuzz`: `registry_reply` over 7,807,237
+  inputs, `media_link` over 9,578,561, `npm_lock` over 6,605,866, `resolve_settings` over
   20,192,403 and `resolve_reply` over 4,838,482, no failure.
 
 ## Surprises
@@ -311,9 +317,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
     Ideas only; no code was copied.
   - **Taken.** From lockfile-lint, what to ask of a lockfile: the registry's host over https, the
     package's own name in the address and a full SHA-512 checksum. From arborist, that a package is
-    what its address says and not what its entry claims, and that npm does without an optional
-    package. From libnpmexec, which script `npx` starts: the only one, also under several names, or
-    else the one named after the package.
+    what its address says and not what its entry claims. From libnpmexec, which script `npx` starts:
+    the only one, also under several names, or else the one named after the package.
   - **Better here: the whole address.** lockfile-lint skips an entry without an address, does not
     compare names outside the public registries or for an alias, and takes an address it cannot
     read as right. Here all of it is compared with the one npmjs.org has for the name and version,
@@ -335,10 +340,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
     lockfile need not show. A dependency asked for by a URL replaces a package whose own entry is
     right. Behind them stands one rule: npm takes an entry for the package's whole manifest, so
     each field of one counts, and each version of npm adds some. So `npm ci` gets a new lockfile
-    with only the twelve fields Eileen knows and has checked: a package's name, version, address
-    and checksum, whether it is optional and for which node and npm then, its platforms, its
-    commands, and the packages in its own folder at their exact versions, which stand in for
-    whatever it asked for itself.
+    with only the six fields Eileen knows and has checked: a package's name, version, address and
+    checksum, its commands, and the packages in its own folder at their exact versions, which stand
+    in for whatever it asked for itself.
   - **The checksum is not enough.** npm takes whatever its cache holds under a checksum before it
     asks for the address. A made-up server whose dependency's shrinkwrap gave zod the checksum of
     another tarball got that one as its zod, from npm 10 and 11. With `--prefer-online` npm asks
@@ -356,15 +360,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
     third npm says its own two files disagree. The files on disk are the same for 213 servers with
     npm 10 and 103 with npm 11, and differ for the rest in three things. The commands of a bundled
     package get no link in `.bin`. The development tools in the shrinkwrap of two servers are left
-    out. And some small optional packages stay that npm drops: those only a package for another
-    platform needs, and one that is an optional peer.
+    out. And some small optional packages stayed that npm drops, which are left out since (see the
+    next decision).
   - **Untrusted, although npm writes it.** The lockfile repeats what the packages say of
     themselves, and npm 11 and older copy a package's own `npm-shrinkwrap.json` into it, so a
     publisher can put any address, checksum or name there. npm 12 no longer does. Eileen uses the
     npm the user has.
-  - **Left out** of the new lockfile are the packages npm does not download by themselves: those
-    bundled in another's tarball, which that one's checksum covers, and those npm marks as
-    extraneous, such as the development tools a server's own shrinkwrap lists.
+  - **Left out** of the new lockfile are the packages bundled in another's tarball, which that one's
+    checksum covers, and those that nothing asks for, such as the development tools a server's own
+    shrinkwrap lists.
   - **Install scripts refuse nothing here.** 14 of the 197 accepted servers hold a package that npm
     marks as having some and that is not optional. By reading those scripts, 11 of the 14 work
     without them, one of them short of a single tool: the package already holds what the script
@@ -388,11 +392,89 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **Limits.** On a computer that reaches the internet only through a proxy an npm install fails,
     since npm takes one proxy for all addresses. A small proxy of Eileen's own, which passes on
     only what goes to npmjs.org, would lift that, and could close the network for uv as well. npm 6
-    writes no lockfile the check can read. A server with several scripts, none of them named after
-    the package, is refused, as `npx` refuses it. Whether npmjs.org or the publisher's account was
-    broken into cannot be seen in a lockfile.
+    writes no lockfile the check can read, and the user hears that their npm is too old. A server
+    with several scripts, none of them named after the package, is refused, as `npx` refuses it.
+    Whether npmjs.org or the publisher's account was broken into cannot be seen in a lockfile.
   - **Fuzzed** by `npm_lock`, which section 4.7's table does not list yet. Its entry reads the
     written lockfile again without the check's own helpers.
+- Every part that an npm server needs (`wp6/npm-parts`), after trying how nine versions of npm go
+  on without an optional package, and reading how Yarn and pnpm decide which ones a computer gets:
+  - **The gap.** npm goes on without an optional package that it cannot have, whatever the reason,
+    and only its verbose log says so. But a server's own program is often one: there is a package
+    with it for each OS and processor, and the server names them all as optional. Of the 223 real
+    servers tried here 28 have optional packages, and 5 have their whole program in one, such as
+    Microsoft's for Azure and for Fabric. Without it three of these end as soon as they start.
+    Microsoft's two run `npm install` for it then themselves, with the user's npm settings, with
+    install scripts, and with nobody to check what comes.
+  - **Measured** on 2026-12-25 with npm 7.24.2, 8.19.4, 9.9.4, 10.9.9, 11.3.0, 11.6.2, 11.14.1,
+    11.21.3 and 12.2.3 and made-up servers. The optional package was gone, had no such version, or
+    npmjs.org answered with an error or not at all; or that was so for something it needs. All nine
+    end with code 0. npm 7 to 10 write no word of the optional package into the lockfile. 11.3 to
+    11.14.1 write an entry for the lost one that says only `"optional": true`. 11.21.3 and 12.2.3
+    leave out the lost one alone, so an optional package that needs it looks whole. `npm ci` is as
+    quiet about one whose file is gone or has the wrong checksum.
+  - **Read.** npm's installer in those nine versions (`@npmcli/arborist`, ISC), its
+    [npm-install-checks 9.0.0](https://www.npmjs.com/package/npm-install-checks/v/9.0.0)
+    (BSD-2-Clause) and its [semver 7.8.6](https://www.npmjs.com/package/semver/v/7.8.6) (ISC),
+    [Yarn's core 4.9.3](https://www.npmjs.com/package/@yarnpkg/core/v/4.9.3) (BSD-2-Clause), and
+    pnpm's [graph builder
+    1101.1.12](https://www.npmjs.com/package/@pnpm/deps.graph-builder/v/1101.1.12) and [platform
+    check 1100.2.8](https://www.npmjs.com/package/@pnpm/config.package-is-installable/v/1100.2.8)
+    (MIT). Ideas only; no code was copied.
+  - **Taken.** From Yarn, that only what a package says of its platforms decides whether it is left
+    out, and that one for this platform which cannot be had ends the install. From
+    npm-install-checks, how npm reads `os`, `cpu` and `libc`, and how it learns the C library from
+    Node.js without waiting for the network. From arborist, which package answers a request: the
+    first one of that name where Node.js looks, if its version is one that was asked for. From
+    pnpm, that a package's name can say what it is for.
+  - **Better here: a server gets all its parts, or is not installed.** npm and pnpm install it
+    without them and say nothing. Eileen starts at the server and goes on to each package that is
+    asked for, where Node.js will look for it: its dependencies, the peers that it must have, and
+    the optional ones for this platform. One that is not there got lost, and the user hears that it
+    may work later. The lockfile for `npm ci` calls none optional, so npm installs them all or
+    fails, and `NpmInstall::is_there` reads in npm's own record whether each is there.
+  - **Another version is not the one.** When npm loses an optional package, Node.js can still find
+    another version of it, which is there for some other package. So an optional package is held
+    against the versions that were asked for, and so is what only an optional one asks for. Without
+    any other package npm fails, so another version of one is npm's own choice and will do. That is
+    how it settles a peer on which two packages do not agree. `install::range` reads npm's ranges
+    for that, in about 100 lines without a new dependency. Held against npm's own semver, it says
+    the same for the 2,116 ranges that real packages use, except that it takes more versions from
+    before a release. In 580,000 pairs of made-up ranges and versions it refuses none that npm
+    takes.
+  - **The platform is that of the user's Node.js.** It is not always the computer's: Windows for
+    ARM runs a Node.js for x64 too, and that needs the packages for x64. npm, Yarn and pnpm run on
+    Node.js and know. Eileen asks it, in one short command. A package that says no platform is for
+    all of them, as it is for npm. Only of one that is not there does the name count: npm 7 to 10
+    write no word of an optional package that they did not get, and `@esbuild/aix-ppc64` is no loss
+    on Windows. The name has to say both an OS and a processor, as real ones do, since one word can
+    mean something else: `@azure/arm-resources` is for every computer.
+  - **`engines` refuse nothing.** npm also passes over an optional package whose `engines` leave
+    out the user's Node.js. The programs of Microsoft's two servers ask for Node.js 22 there, and
+    need none at all. So Eileen installs them, and the server works.
+  - **Better here: only what is needed.** npm 10 also installs what nothing on this computer asks
+    for, such as `@img/sharp-wasm32`, which `sharp` has for FreeBSD and for browsers.
+  - **Tried** on 2026-12-25 with the lockfiles that npm 10.9.9 and 11.21.3 wrote for the 223
+    servers. For Windows, a Mac, and Linux with either C library, 220 are accepted, and the other 3
+    name no script to start. Their packages make 75,863 requests, and each gets a version that it
+    asks for but one: the list that Salesforce's server brings of its own has an older `nock` than
+    one of its packages asks for. The 28 servers with optional packages were then installed from
+    npm's own lockfile and from Eileen's, with both versions. All 56 installs from Eileen's worked,
+    and every package was there. In 50 pairs the packages are the same. In four npm 10 has up to
+    three more, which nothing asks for. With Salesforce's server npm 10 fails on its own lockfile,
+    and npm 11 also installs its development tools.
+  - **Limits.** With npm 7 to 11.15 the list that a dependency brings of its own
+    (`npm-shrinkwrap.json`) can replace what the lockfile says of any other package, the server
+    among them: what it asks for, and which script starts it. Checksums and addresses hold all the
+    same, and a needed package that such a list marks as needed by nobody refuses the server. The
+    rest shows only in the packages' own files, which nothing reads yet. npm 10 and older write no
+    `libc` into a lockfile, and nor does 11.6, so with them a server on Linux gets the packages for
+    both C libraries, as it does from npm. A package that an optional one needs is installed with
+    it, also when it is for other platforms. A server is refused although it would work when an
+    optional package was withdrawn whose name does not say what it is for, or is there only in a
+    version that `acceptDependencies` allows, or when the list that the server brings of its own
+    leaves out a peer or has the optional packages of one platform only. Whether a server has a
+    program for this platform at all shows only when it starts.
 - Reaching Resolve (`wp6/resolve-gate`), after reading how six projects connect to it:
   - **Read.** [davinci-resolve-mcp 11.12.0](https://www.npmjs.com/package/davinci-resolve-mcp/v/11.12.0)
     (`resolve_acquire.py`, `resolve_runtime.py`, `project_switch.py`, and `api_truth.py`, its notes

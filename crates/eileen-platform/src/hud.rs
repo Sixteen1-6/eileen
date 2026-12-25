@@ -69,7 +69,8 @@ pub type HudWaker = Arc<dyn Fn() + Send + Sync>;
 pub enum HudEvent {
     /// The main button went down on the strip.
     Click(HudClick),
-    /// The monitor changed its size, its scale or its place, or the HUD is on another one.
+    /// The monitor changed its size, its scale or its place, or the HUD is on another one. What
+    /// shows is drawn again then, because the system may have moved the windows.
     Screen(Screen),
     /// Whether an app fills the screen or presents, which hides the HUD (BUILD.md section 2.9).
     FullScreen(bool),

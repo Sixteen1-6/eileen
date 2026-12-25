@@ -166,9 +166,11 @@ impl<T: TextMeasure> Session<T> {
         accepted
     }
 
-    /// Moves the HUD to another monitor, or keeps it on one whose size or DPI changed.
+    /// Moves the HUD to another monitor, or keeps it on one whose size, DPI or place changed. The
+    /// frame is drawn again even when it stays the same, because the system may have moved the
+    /// windows with the monitor.
     pub fn move_to(&mut self, screen: Screen, now: WallTime) {
-        self.screen = screen;
+        (self.screen, self.on_screen) = (screen, false);
         self.tick(now);
     }
 

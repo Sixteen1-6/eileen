@@ -7,22 +7,24 @@
 //! every panel, Back and "Save a test", heard line, live thumbnail) and overlay (indicators,
 //! machine chip, the input lock, what Eileen says, jobs, suggestions, the intent outline)
 //! ([`layout`]). The process's logic ([`session`]) reads state lines, keeps the frame to draw and
-//! turns the clicks that count into input lines; the binary that runs it on the pipe is not built
-//! and says so.
+//! turns the clicks that count into input lines, and its loop ([`process`]) runs that on the core's
+//! two pipes and any [`HudSurface`](eileen_platform::hud::HudSurface). No system has a surface yet,
+//! so the binary says so and ends.
 //!
 //! # Owns
 //!
-//! - The layout and its draw list, with insta snapshots of the draw lists at each corner, at
-//!   several scales and in high contrast, and the question it asks whatever draws the text: how
-//!   many lines a text takes ([`text`]).
+//! - The layout, with insta snapshots of the frames that it makes at each corner, at several
+//!   scales and in high contrast, and what it asks the engine that draws a text: how many lines
+//!   the text takes ([`text`]).
 //! - The HUD protocol's reader and writer with the `physical` flag on every input
-//!   ([`protocol`]), and the process's command line ([`cli`]).
+//!   ([`protocol`]), the process's loop ([`process`]) and its command line ([`cli`]).
 //! - The `hud_line` fuzz target's entry (`fuzz_entry`).
 //!
 //! # Does not own
 //!
-//! - The overlay window, Raw Input and DWM thumbnails (`eileen-hud-win`), what the HUD shows
-//!   (`eileen-core` assembles `HudState`), or the settings flow its controls feed.
+//! - The frame's types and the trait of the windows that draw it (`eileen_platform::hud`), the
+//!   windows, Raw Input and DWM thumbnails (`eileen-hud-win`), what the HUD shows (`eileen-core`
+//!   assembles `HudState`), or the settings flow its controls feed.
 //!
 //! # Invariants
 //!
@@ -44,8 +46,8 @@
 //! # Boundaries
 //!
 //! - Started by `eileen-runtime` through the supervisor; fed over the HUD pipe.
-//! - May depend on `eileen-rt`, `eileen-contracts`, `eileen-stdx` and `eileen-trace`;
-//!   `eileen-hud-win` under the Windows target table.
+//! - May depend on `eileen-rt`, `eileen-contracts`, `eileen-platform`, `eileen-stdx` and
+//!   `eileen-trace`; `eileen-hud-win` under the Windows target table.
 //! - Must not depend on `eileen-core` or `eileen-runtime` (it is fed over the pipe) or rmcp, nor
 //!   know vendor CLI flags (section 3.1); nor on any other `-win` or `-linux` crate, or on
 //!   `eileen-hud-win` outside the Windows target table (check 15).
@@ -65,7 +67,9 @@
 //!
 //! # Logs and tracing
 //!
-//! - None yet; WP8 declares its events in `eileen_trace::names`.
+//! - `hud.state_refused`, `hud.undrawn`, `hud.click_lost` and `hud.pipe_broken`
+//!   (`eileen_trace::names`): what kept the HUD from showing a state or handing on a click. None
+//!   of them holds what a state says.
 //!
 //! # Do not change without a decision record
 //!

@@ -59,7 +59,7 @@ One core process owns the microphone loop, the tray and hotkeys, the event bus, 
 | `eileen-guard` | bin | neutral, Windows module | Minidump server and core watchdog |
 | `eileen-harness` | lib | neutral | Claude stream-json driver, sessions and the warm pool, the brain backends and their benchmark, model aliases, worktrees; slots for Codex, DeepSeek, ACP and a local model |
 | `eileen-stub-harness` | bin, dev | neutral | A fake `claude -p` that plays recorded scripts with faults |
-| `eileen-mesh` | lib | neutral | The encrypted link between a person's computers, the node at each end with its connections, messages and agents, and the client of an OpenHarness daemon; the commands and the Mesh tools to come |
+| `eileen-mesh` | lib | neutral | The encrypted link between a person's computers, the node at each end with its connections, messages and agents, six of the nine Mesh tools, and the client of an OpenHarness daemon; the commands and the other three tools to come |
 | `eileen-audio` | lib | neutral logic, Windows, Linux and macOS devices | Capture, playback, loopback, echo cancellation, mute, barge-in accounting, WAV sources and sinks |
 | `eileen-audio-win` | lib | Windows | Audio endpoints, loopback and MMCSS |
 | `eileen-audio-mac` | lib | macOS | The default microphone and speakers through Core Audio, and the user's permission for the microphone |
@@ -75,6 +75,7 @@ One core process owns the microphone loop, the tray and hotkeys, the event bus, 
 | `eileen-config` | lib | neutral | TOML configuration, the settings model, versions, profiles, secrets through the platform trait |
 | `eileen-hud` | lib and bin | neutral layout | The HUD sidecar |
 | `eileen-hud-win` | lib | Windows | The HUD renderer: DirectWrite, the overlay, the strip, the thumbnail |
+| `eileen-hud-mac` | lib | macOS | The engine that lays out the HUD's texts with the system's font; the overlay and the strip to come |
 | `eileen-fleet` | lib | neutral | The opt-in test fleet runner and result upload |
 | `eileen-e2e` | lib and bin, dev | neutral, Windows fixtures | Benchmarks, soak, fleet ingest and clustering |
 | `eileen-shell-linux` | lib | Linux | The core process's platform implementations on Linux: machine facts, memory samples, toasts, session calls and power over D-Bus (WP10) |
