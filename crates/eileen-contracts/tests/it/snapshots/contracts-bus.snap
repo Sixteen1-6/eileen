@@ -46,6 +46,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "object"
         },
         {
+          "const": "person_check",
+          "description": "The system's own check of the person: Touch ID or the Mac's password, Windows Hello,\npolkit (decision D108).",
+          "type": "string"
+        },
+        {
           "const": "deadline",
           "description": "Declined when `approvals.deadline_min` passed.",
           "type": "string"

@@ -1,0 +1,12 @@
+up 1
+agent.start {"agent":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","model":null,"task":"fix it"}
+agent.interrupt {"agent":"agent_00000000010000000000000001","input":"input_00000000010000000000000001"}
+did {"agent":"agent_00000000010000000000000001","event":{"kind":"turn_ended","failed":true,"summary":""}}
+agent.tell {"agent":"agent_00000000010000000000000001","input":"input_00000000010000000000000001","text":"this instead"}
+agent.interrupt {"agent":"agent_00000000010000000000000001","input":"input_00000000010000000000000001"}
+agent.interrupt {"agent":"agent_00000000010000000000000001","input":"input_00000000010000000000000002"}
+ok 0 {"routes":[{"route":"claude","version":null}],"agents":[]}
+late 0
+ok 0 {"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":1}
+ok 0 {"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":1}
+no 0 no_agent
