@@ -535,7 +535,7 @@ fn queued(items: &mut Vec<Item>, job: &HudJob, row: Rect, ctx: Ctx<'_>) {
     );
 }
 
-/// A small button: its fill, a border in high contrast, its centred label and its hit area.
+/// A small button: its plate, its centred label and its hit area.
 pub(super) fn button(
     items: &mut Vec<Item>,
     rect: Rect,
@@ -544,11 +544,16 @@ pub(super) fn button(
     input: HudInput,
     ctx: Ctx<'_>,
 ) {
+    plate(items, rect, fill, ctx);
+    items.push(bold_centred(rect, label.to_owned(), ctx.px(SMALL), ink));
+    items.push(Item::Hit { rect, input });
+}
+
+/// What a small button is drawn on: its fill, and a border in high contrast.
+pub(super) fn plate(items: &mut Vec<Item>, rect: Rect, fill: Rgba, ctx: Ctx<'_>) {
     let radius = ctx.px(CONTROL_RADIUS);
     items.push(Item::Fill { rect, radius, colour: fill });
     if let Some(colour) = ctx.theme.border {
         items.push(Item::Stroke { rect, radius, width: ctx.line_width(), colour });
     }
-    items.push(bold_centred(rect, label.to_owned(), ctx.px(SMALL), ink));
-    items.push(Item::Hit { rect, input });
 }

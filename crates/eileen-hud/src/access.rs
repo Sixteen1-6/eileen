@@ -52,6 +52,7 @@ pub const fn reach(input: &HudInput) -> Option<Reach> {
         HudInput::ContinueDesktopJobs => Reach::Say("continue"),
         HudInput::SaveScenario => Reach::Say("save that as a test"),
         HudInput::Answer { .. } => Reach::Say("the second one"),
+        HudInput::AcceptRoute { .. } => Reach::Say("add that server"),
         HudInput::RunHeardLine { .. } => Reach::Say("that was for you"),
         // The only setting a HUD click sends is the machine panel's "Back to automatic", for one
         // row. The phrase alone sets every fitted setting back (BUILD.md section 2.16).

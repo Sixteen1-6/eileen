@@ -61,6 +61,16 @@ your okay is asked for here. Starting one is to ask nobody: pairing the two comp
 (BUILD.md section 6.13). On a computer you switch to OpenHarness, somebody else's program runs the
 agents, so do not count on the first column there.
 
+**When you allow everything for a while.** This is planned (decision
+[D109](DECISIONS.md#d109-for-a-while-the-user-can-allow-everything), BUILD.md section 2.20): a mode that
+only your finger or your computer's password turns on, that you always see, and that ends after an hour
+unless you say otherwise.
+While it is on, rows 1 to 4 hold back nothing in Eileen's own jobs: they may send, pay, delete and type
+a password unasked. Two things stay. No agent reaches the mode's own switch or its log, and wiping your
+home folder or a whole disk asks for your finger again. Both are rules, not walls: a program that an
+agent writes and runs has your rights. The mode changes nothing for a screen driver, which follows its
+maker's safeguards either way.
+
 ## What to know about Skydive
 
 What it sees, its safeguards and its own stop are from OpenAI's pages, read on 2026-12-24:
@@ -177,10 +187,11 @@ maker. Reading the screen, clicking and typing take a second yes.
   (`eileen-sim::it::handoff::every_state_of_a_handoff_keeps_invariant_17`). Not there yet:
   `crates/eileen-contracts/src/handoff.rs`, `scenarios/handoff`.
 - **An agent you started, all of it**: D105 and BUILD.md sections 2.19 and 6.17. The rules for who
-  is let in are written and tested, but nothing in Eileen uses them yet
+  is let in and what waits for your yes are written and tested, but nothing in Eileen uses them yet
   (`eileen-core::guest::tests::connect::only_a_yes_connects_an_agent`,
-  `eileen-core::guest::tests::connect::only_what_can_approve_answers_a_question`). Not there yet:
-  `scenarios/guest`.
+  `eileen-core::guest::tests::connect::only_what_can_approve_answers_a_question`,
+  `eileen-core::guest::tests::calls::a_consequential_action_is_asked_about_each_time`). Not there
+  yet: `scenarios/guest`.
 - **Another coding AI, every row**: D104 and BUILD.md section 2.12, and D103 and D106 for your notes.
   Only Claude can take a job (`eileen-harness::tests::only_the_claude_route_has_a_worker_driver`).
 - **2 and 5, asking first**: BUILD.md sections 2.5 and 2.12.
