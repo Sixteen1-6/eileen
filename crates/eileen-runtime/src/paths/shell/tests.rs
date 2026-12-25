@@ -432,8 +432,24 @@ fn a_colon_in_a_word_of_git_bash_is_read_both_ways() {
     ];
     // Git Bash may hand these on as something else, or one of the two readings cannot be known.
     let unknown = [
-        "C:a", "C:a:b", "x/y:/z", "x/y:.z", "x\\y:/z", "..:/z", "_.:/z", "_/c:y", "+-x:y/z",
-        "x:a=/c/y", "x:a?", "sub.:x", "HEAD:./a",
+        "'C:a'",
+        "'C:a:b'",
+        "'x/y:/z'",
+        "'x/y:.z'",
+        r"'x\y:/z'",
+        "'..:/z'",
+        "'_.:/z'",
+        "'_/c:y'",
+        "'+-x:y/z'",
+        "'/c/Users/u/job/x:y'",
+        r"'\Users\u\job\x:y'",
+        "~/x:y",
+        "'x:a=/c/y'",
+        "\"it's/x:y\"",
+        "'x:a?'",
+        "'sub.:x'",
+        "'HEAD:./a'",
+        "'caf\u{e9}:a'",
     ];
     let mut computer = Computer::new(PathForm::Windows);
     let at = |path: &str| spelled(PathForm::Windows, path);
@@ -450,7 +466,7 @@ fn a_colon_in_a_word_of_git_bash_is_read_both_ways() {
     }
     let is_unknown = |fact: &String| fact.starts_with("Read Unknown ");
     for word in unknown {
-        let found = computer.paths(&format!("cat a '{word}'"));
+        let found = computer.paths(&format!("cat a {word}"));
         assert!(found[2..].iter().any(is_unknown), "{word}: {found:?}");
     }
     // An option after a file may be a file too, and Git Bash changes none that has no separator.

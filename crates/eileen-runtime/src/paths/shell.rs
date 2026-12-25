@@ -153,7 +153,7 @@ fn follow(start: &Trail, words: &[Word], ask: Ask<'_>) -> Result<Trail, Unclear>
 
 /// Every path that `word`, one of a program's, may name in the folder `from`.
 fn all_of(from: &Trail, word: &Word, ask: Ask<'_>) -> Result<Vec<Trail>, Unclear> {
-    let Some(readings) = around_a_colon(word, ask.at.form) else {
+    let Some(readings) = around_a_colon(&word.text, ask.at.form) else {
         return Ok(vec![step(from, word, ask)?]);
     };
     let there = |rest: String| {
@@ -167,10 +167,9 @@ fn all_of(from: &Trail, word: &Word, ask: Ask<'_>) -> Result<Vec<Trail>, Unclear
 /// Windows' what follows it in a name is a stream of the file before it. For one of Git Bash's it is
 /// a character like any other, which stands on the disk as U+F03A. None for a word without one, and
 /// for one that Git Bash may change before a program of Windows' gets it.
-fn around_a_colon(word: &Word, form: PathForm) -> Option<[String; 2]> {
-    let text = word.text.as_str();
+fn around_a_colon(text: &str, form: PathForm) -> Option<[String; 2]> {
     let is_drive = text.find(':') == Some(1) && text.starts_with(|c: char| c.is_ascii_alphabetic());
-    let is_plain = form == PathForm::Windows && !word.home && text.is_ascii();
+    let is_plain = form == PathForm::Windows && text.is_ascii();
     if !is_plain || !text.contains(':') || is_drive || is_changed(text) {
         return None;
     }
@@ -179,18 +178,18 @@ fn around_a_colon(word: &Word, form: PathForm) -> Option<[String; 2]> {
 }
 
 /// Whether Git Bash may hand a program of Windows' another word than `text`, which has a `:` in it.
-/// It does so only with a separator in it, when it takes the word for a path, for an option or a
-/// setting with a path after it, or for a list of paths: `a/b:/c` becomes `a\b;C:\`.
+/// It does so only with a separator in it, when it takes the word for a full path, for an option or
+/// a setting with one after it, or for a list of them: `a/b:/c` becomes `a\b;C:\`.
 fn is_changed(text: &str) -> bool {
     let separators = ['/', '\\'];
-    // What stands before these is no part of the path.
+    // It steps over whatever else stands first.
     let path =
         text.trim_start_matches(|c: char| !c.is_ascii_alphanumeric() && !r"/\:-.".contains(c));
     let (before, after) = path.split_once(':').unwrap_or((path, ""));
     let is_list = after.starts_with(['/', '.'])
         && (before.contains(separators) || before.chars().all(|c| c == '.'));
     text.contains(separators)
-        && (is_list || path.starts_with(['/', '\\', '-']) || text.contains(['=', '\'', '"']))
+        && (is_list || path.starts_with(['/', '\\', '-']) || text.contains(['=', '\'']))
 }
 
 /// The path that `word` names in the folder `from`.

@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use eileen_platform::{Deadline, PathForm};
 
-use super::{Look, MAX_POINTER, NAMES_ONE, used_in};
+use super::{Look, MAX_POINTER, used_in};
 use crate::paths::PathScope;
 use crate::paths::place::{Ask, MAX_DEPTH, Place};
 use crate::paths::tests::disk::{Disk, shown, spelled};
@@ -380,8 +380,18 @@ fn a_repository_is_the_job_s_only_with_both_of_its_folders() {
 
 #[test]
 fn a_worker_s_environment_that_names_a_repository_gives_no_fact() {
+    let names = [
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_REFERENCE_BACKEND",
+        "GIT_REF_STORAGE_FORMAT",
+        "GIT_OBJECT_STORAGE_FORMAT",
+    ];
     for form in FORMS {
-        for name in NAMES_ONE {
+        for name in names {
             let mut computer = Computer::new(form);
             computer.env.insert(name.to_owned(), "x".to_owned());
             assert_eq!(computer.found("~/job"), NONE, "{name} in {form:?}");
