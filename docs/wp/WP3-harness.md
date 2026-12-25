@@ -1184,20 +1184,27 @@ permission route, which section 6.5's amendment of that date records (see Goal).
 
   [git-setup]: https://github.com/git/git/blob/dec13ab65fd1479d0d70a320aeac692fd289dcf2/setup.c
 
-- `amend/worker-locale` (`type: amendment`): no locale in which a shell splits a line otherwise.
+- `amend/worker-locale` (`type: amendment`): a worker's shell reads its line as UTF-8.
   - **What was wrong**, tried on macOS 27.2: `/bin/bash` in the locale `zh_CN.eucCN` (`ja_JP.eucJP`
     and `ko_KR.eucKR` do the same) runs the second `echo` of `echo "中" "; echo RAN; " "中"`, which
     stands in quotes. A character there has two bytes and `中` has three in UTF-8, so the third and
     the quote after it count as one character. In `zh_CN.GBK` macOS' C library did the same until it
     began to look at the second byte ([its `gbk.c`][gbk]): GitHub's macOS 15 still does, which is
     how two tests of the shell parser found it. zsh does not. Eileen reads every line as UTF-8.
-  - **Now** a worker gets `LC_ALL`, `LC_CTYPE` and `LANG` only where they name UTF-8, `C` or
-    `POSIX`. In `C`, which holds where none of the three is set, every byte stands alone, so no
-    quote is lost. The price: a program that a worker runs then sorts and writes its messages as in
-    `C`.
-  - Not covered: a `.zshenv`, or the file that `BASH_ENV` names, that sets such a locale.
-  - Test: `session::env::tests::a_worker_gets_no_locale_in_which_a_shell_splits_a_line_otherwise`.
+  - **Now** `LC_ALL`, `LC_CTYPE` and `LANG` reach a worker in UTF-8 and in the user's language:
+    `zh_CN.eucCN` is `zh_CN.UTF-8` for it. A name without a set gets one too, since it says nothing:
+    `zh_CN` is GB2312 in glibc and `en_IN` UTF-8 ([its `SUPPORTED`][glibc-locales]), and on macOS all
+    are UTF-8. `C`, `POSIX` and macOS' bare `UTF-8` stay: in `C`, which a shell also falls back to
+    where the computer lacks a locale, every byte stands alone, so no quote is lost. A value that is
+    no single name (a list with one for each category, or a path) is left out.
+  - The price: a program that a worker runs writes UTF-8 where the user's own would write their old
+    set, and takes text for ASCII where the computer has their language in that old set alone.
+  - Not covered: a `.zshenv`, or the file that `BASH_ENV` names, that sets such a locale; and a
+    `PATH_LOCALE` (macOS) or `LOCPATH` (glibc) whose folder keeps another set under a name with
+    UTF-8, which nobody has by accident.
+  - Test: `session::env::tests::a_worker_s_shell_reads_its_line_as_utf_8_and_keeps_the_user_s_language`.
 
+  [glibc-locales]: https://github.com/bminor/glibc/blob/a6eb8285d9bfb7ec0875b85ca356e833ff964d4f/localedata/SUPPORTED
   [gbk]: https://github.com/apple-oss-distributions/Libc/blob/71bbe350ab79eef58113991d817ccc6165061a64/locale/FreeBSD/gbk.c
 
 ## Surprises
