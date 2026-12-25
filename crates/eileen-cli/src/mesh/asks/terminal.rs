@@ -136,7 +136,7 @@ enum Done {
     Settled(Key, Result<(), MeshError>),
 }
 
-struct Terminal<W, S> {
+struct Terminal<W: Write, S> {
     asks: Asks,
     hands: Hands<W, S>,
     done: Receiver<Done>,
@@ -211,7 +211,7 @@ impl<W: Write, S: Source> Terminal<W, S> {
 }
 
 /// Does what [`Asks`] says.
-struct Hands<W, S> {
+struct Hands<W: Write, S> {
     talk: Talk<W>,
     start: Instant,
     source: Arc<S>,
@@ -221,7 +221,7 @@ struct Hands<W, S> {
     check: Option<(Arc<Question>, JoinHandle<()>)>,
 }
 
-impl<W, S> Hands<W, S> {
+impl<W: Write, S> Hands<W, S> {
     fn now(&self) -> Duration {
         self.start.elapsed()
     }
@@ -279,7 +279,7 @@ impl<W: Write, S: Source> Out for Hands<W, S> {
     }
 }
 
-impl<W, S> Drop for Hands<W, S> {
+impl<W: Write, S> Drop for Hands<W, S> {
     fn drop(&mut self) {
         if let Some((question, _)) = &self.check {
             question.take_back();

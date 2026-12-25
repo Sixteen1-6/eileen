@@ -63,7 +63,7 @@ use eileen_mesh::serve::Request;
 use eileen_platform::{CheckAnswer, CheckBy, CheckWords};
 
 use self::answer::{Answer, Rule, Said, Yes, is_over, may_have_got_there};
-pub(super) use self::visible::name;
+pub(super) use self::visible::{is_seen, name};
 use self::words::{
     LEAST_COLUMNS, MOST_COLUMNS, Reply, answers, behind, own, request, sentence, unasked, who, why,
 };
