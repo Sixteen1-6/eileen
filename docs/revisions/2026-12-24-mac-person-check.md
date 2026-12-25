@@ -6,7 +6,7 @@ the audio crate's, and section 3.1's `lint-repo` rule lets this one crate link i
 `PersonCheck::question` also takes a `CheckBy`: `Finger` for the questions that no password may
 answer, since an agent may have been given the account's. It falls back to the usual question only
 where the computer has no sensor or no finger is enrolled. It is refused while the sensor is locked
-or its keyboard is disconnected, because a program can bring either about, and under a closed lid,
+or its keyboard is disconnected, which can both be brought about on purpose, and under a closed lid,
 where the Mac does not tell such a keyboard from none. Section 2.20, whose two questions these are,
 says so too. [MACOS.md](../MACOS.md) section 4 says how the Mac asks, and section 9 what the first
 window has to show. Decision D108.
