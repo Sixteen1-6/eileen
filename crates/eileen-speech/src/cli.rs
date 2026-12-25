@@ -6,8 +6,8 @@
 //!
 //! The exit code is 0 when the command did its work, 1 when it failed, 2 for a command line that
 //! does not read, and 3 when `setup` waits for the user's yes. The speech process alone also ends
-//! with 4 when a listening model is missing and 5 when ONNX Runtime is
-//! (`eileen_contracts::speech`), so that the core can say which.
+//! with 4 when a listening model is missing and 5 when ONNX Runtime is not
+//! beside it (`eileen_contracts::speech`), so that the core can say which.
 
 use std::convert::Infallible;
 use std::fmt;

@@ -212,7 +212,8 @@ pub const HELLO_BODY_MAX: u32 = 256;
 /// gives 1.
 pub const EXIT_MODELS_MISSING: u8 = 4;
 
-/// The speech process's exit code when the ONNX Runtime library is not there to run the models on.
+/// The speech process's exit code when the ONNX Runtime library, which runs the models, is not
+/// beside its program.
 pub const EXIT_LIBRARY_MISSING: u8 = 5;
 
 /// The flags of an audio frame (decision D81), each one true of its frame. Only audio frames

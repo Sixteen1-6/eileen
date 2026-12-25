@@ -78,7 +78,8 @@ pub(crate) enum StartError {
         listed(.0)
     )]
     Missing(Vec<PathBuf>),
-    /// ONNX Runtime's library is not there, in the words of `onnx::LibraryError::Missing`.
+    /// ONNX Runtime's library is not beside this program, in the words of
+    /// `onnx::LibraryError::Missing`.
     #[cfg_attr(
         not(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64"))),
         expect(dead_code, reason = "a system without ONNX Runtime opens no library")
