@@ -1,0 +1,10 @@
+ Nextest run ID bc72 with nextest profile: nightly
+────────────
+ Stress test iteration 1 (00:00:00/00:00:01 elapsed so far, 00:00:01 remaining)
+        FAIL [   0.005s] [1] (1/2) demo always
+        PASS [   0.006s] [1] (2/2) demo never
+ Stress test [   1.020s] iteration 1: 2 tests run: 1 passed, 1 failed, 0 skipped
+────────────
+     Summary [   1.021s] 1 stress run iteration: 0 passed, 1 failed
+        FAIL [   0.005s] [1] (1/2) demo always
+error: test run failed

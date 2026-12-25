@@ -1,0 +1,6 @@
+##[group]Run actions/checkout@v6
+with:
+  repository: a/b
+##[endgroup]
+fatal: could not read from remote repository
+##[error]The process failed with exit code 128

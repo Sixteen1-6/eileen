@@ -38,6 +38,8 @@ commands:
   lock       cargo update --workspace, failing if any third-party version changed
   fuzz       fuzz the named targets side by side with cargo-fuzz (Linux and macOS); --build
              builds every target; --list and --touched name the ones to fuzz
+  failures   say which tests failed and why, or what else went wrong, in a few lines: from the
+             log of a job on GitHub or of a test run
   deps-age   fail on a crates.io version Cargo.lock gains that is under 14 days old or yanked,
              unless it is the fix a RustSec advisory against the version it replaces lists, or
              decision D93's way out of a yanked version (check 13)
@@ -75,12 +77,16 @@ cargo xtask sim --minutes <n> [--profile <name>]...
                a run takes every slot and runs as many seeds at once as it has compile jobs
   --profile    run only this profile, and any other named so (default: all of them)
 
+cargo xtask failures <log>
+  a job's log comes from `gh api repos/<owner>/<name>/actions/jobs/<id>/logs`, which from gh 2.97
+  on needs the option `--allow-escape-sequences`, since the log has colors
+
 cargo xtask deps-age [--base <rev>]
   --base       the commit whose Cargo.lock the working tree's is compared with (default origin/main)
 ";
 
-/// Every command BUILD.md section 4b.5 names, built or not. Check 4 of `lint-repo` reads this
-/// list: a guidance file may name any of them.
+/// Every command BUILD.md section 4b.5 names, built or not, and `failures`, which it does not name
+/// yet. Check 4 of `lint-repo` reads this list: a guidance file may name any of them.
 pub(crate) const COMMANDS: &[&str] = &[
     "setup",
     "slots",
@@ -108,6 +114,7 @@ pub(crate) const COMMANDS: &[&str] = &[
     "nightly-local",
     "fetch-native",
     "lock",
+    "failures",
     "deps-age",
     "symbolicate",
     "triage",
@@ -170,6 +177,11 @@ pub(crate) enum Command {
     Lock,
     /// cargo-fuzz over the fuzz workspace.
     Fuzz(FuzzCommand),
+    /// What went wrong according to a log.
+    Failures {
+        /// The file that holds it.
+        log: PathBuf,
+    },
     /// The cooling-off period of the crate versions the lock gains since `base`.
     DepsAge {
         /// The commit whose lock the working tree's is compared with.
@@ -386,6 +398,10 @@ where
         "fetch-native" => parse_fetch_native(&rest).map(Command::FetchNative),
         "lock" => no_options(&command, &rest).map(|()| Command::Lock),
         "fuzz" => parse_fuzz(rest).map(Command::Fuzz),
+        "failures" => match rest.as_slice() {
+            [log] if !log.starts_with('-') => Ok(Command::Failures { log: PathBuf::from(log) }),
+            _ => Err("failures takes the file that holds the log".to_owned()),
+        },
         "deps-age" => parse_base(&command, rest).map(|base| Command::DepsAge { base }),
         "tidy" => parse_tidy(&rest),
         other => match LATER.iter().find(|(name, _)| *name == other) {
