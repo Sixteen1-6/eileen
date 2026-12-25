@@ -14,6 +14,9 @@
 //! - **Following has no gaps.** Every entry of an agent is told once, in the order of its number.
 //!   What a cut or a slow connection swallowed is read from the last number that is here, and what
 //!   the computer no longer has is told as [`Happened::Lost`].
+//! - **Pages leave room for orders.** At most two are on their way at once, those that people read
+//!   among them. The rest wait, and orders go ahead of them. After a page that took long the next
+//!   ones ask for less, so a connection too slow for whole pages brings everything all the same.
 //! - **It starts with a list.** Agents that are there when this computer first asks are followed
 //!   from now on, and any it finds later from their first entry. Nothing else is asked before, so a
 //!   request to a computer that never lists its agents ends as [`MeshError::Away`].
@@ -34,6 +37,7 @@
 //!   it knew and is told it again.
 
 mod follow;
+mod pages;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -46,7 +50,8 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, broadcast, oneshot, watch};
 use tokio::time::{Instant, sleep_until};
 
-pub(crate) use self::follow::{MAX_LEFT, MAX_READS};
+pub(crate) use self::follow::MAX_LEFT;
+pub(crate) use self::pages::MAX_READS;
 pub(crate) use self::state::{Answer, State};
 use crate::backend::{Happened, MeshError, MeshEvent};
 use crate::conn::{Conn, ConnError};
@@ -195,7 +200,10 @@ impl Remote {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.0.state.lock().unwrap_or_else(PoisonError::into_inner)
+        let now = self.clock().now();
+        let mut state = self.0.state.lock().unwrap_or_else(PoisonError::into_inner);
+        state.at(now);
+        state
     }
 
     fn clock(&self) -> MutexGuard<'_, Elapsed> {

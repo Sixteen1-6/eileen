@@ -188,6 +188,11 @@ pub trait MeshBackend: Send + Sync {
     /// Answers an agent's open question.
     fn answer<'a>(&'a self, machine: &'a MachineId, answer: AnswerAgent) -> Pending<'a, Agent>;
     /// Reads what an agent did. With `after` at [`u64::MAX`] it gives the agent alone.
+    ///
+    /// A page may bring fewer entries than were asked for, over a slow connection down to one: read
+    /// on from its last while the agent's `last` is past it. Only a few pages come at once, so that
+    /// orders are answered meanwhile. Others wait for their turn, and end as [`BUSY`] if it does
+    /// not come in time.
     fn read<'a>(&'a self, machine: &'a MachineId, read: ReadAgent) -> Pending<'a, AgentPage>;
     /// Ends an agent's turn, not the agent, also when its first one is yet to begin. Asked again
     /// under its id, it ends nothing that the agent was given since.

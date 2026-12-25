@@ -3,6 +3,8 @@
 //! entries are dropped, and Eileen starts again over there. Whoever asks stops waiting, and asks
 //! the same again at any time. A failure names its seed.
 
+mod pages;
+
 use std::collections::{BTreeSet, VecDeque};
 use std::ops::Range;
 
@@ -15,7 +17,7 @@ use eileen_contracts::mesh::{
 use serde_json::json;
 use tokio::sync::oneshot::{Receiver, channel};
 
-use super::super::follow::{MAX_FOLLOWED, MAX_LEFT, MAX_READS};
+use super::super::follow::{MAX_FOLLOWED, MAX_LEFT};
 use super::*;
 use crate::node::NOT_SUPPORTED;
 

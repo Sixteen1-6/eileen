@@ -1,12 +1,13 @@
 //! What is asked of another computer and not answered yet, and how far its agents were told, across
 //! every connection to it.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
 use blake3::Hash;
 use eileen_contracts::ids::AgentId;
-use eileen_contracts::mesh::{AgentList, name};
+use eileen_contracts::mesh::{AgentList, ReadAgent, name};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -14,6 +15,7 @@ use tokio::sync::oneshot;
 
 use super::MAX_CARRIED;
 use super::follow::Follow;
+use super::pages::{Limit, MAX_READS};
 use crate::agents::NO_AGENT;
 use crate::backend::{Happened, MeshError};
 use crate::conn::ConnError;
@@ -51,6 +53,12 @@ impl Order {
         matches!(self.name.as_str(), name::LIST | name::READ)
     }
 
+    /// Whether it reads entries, which take their time to come. One for an agent alone does not.
+    fn is_page(&self) -> bool {
+        let after = self.with.get("after").and_then(Value::as_u64);
+        self.name == name::READ && after != Some(u64::MAX)
+    }
+
     /// Tells it from every other.
     fn hash(&self) -> Hash {
         // Quoted, so that no two read the same.
@@ -62,8 +70,17 @@ impl Order {
 #[derive(Debug, Clone, Copy)]
 enum Asked {
     List,
+    /// What is missing here of an agent.
     Page(AgentId),
     Order(u64),
+}
+
+/// A request on its way.
+#[derive(Debug)]
+struct Open {
+    what: Asked,
+    /// When it was made, if it is for a page.
+    page: Option<Duration>,
 }
 
 /// The list of agents, which each connection starts with.
@@ -82,8 +99,10 @@ pub(crate) struct State {
     orders: BTreeMap<u64, Order>,
     number: u64,
     /// By the ids of this connection.
-    open: BTreeMap<u64, Asked>,
+    open: BTreeMap<u64, Open>,
     list: Listing,
+    limit: Limit,
+    now: Duration,
     /// The computer's run that the last connection was to.
     run: Option<RunId>,
     /// The latest it was asked to do.
@@ -93,6 +112,11 @@ pub(crate) struct State {
 }
 
 impl State {
+    /// Says what time it is, for whatever comes next.
+    pub(crate) const fn at(&mut self, now: Duration) {
+        self.now = now;
+    }
+
     /// A new connection to `run` of the computer is there. What was on its way over the last one is
     /// to be made again, in its order and before anything newer.
     ///
@@ -150,39 +174,51 @@ impl State {
     }
 
     /// Makes what is wanted and not on its way, for as long as `ask` takes it: the list first, then
-    /// the pages that are missing, then what people asked.
+    /// the pages that are missing, then what people asked. Orders go ahead of a page that has to
+    /// wait for its place ([`MAX_READS`]).
     ///
     /// What an earlier run may have done is not asked of this one, neither when it was on its way
     /// nor when somebody asks the same again.
     pub(crate) fn make(&mut self, mut ask: impl FnMut(&str, &Body) -> Result<u64, ConnError>) {
         if self.list == Listing::Wanted {
             let Ok(id) = ask(name::LIST, &Body::new()) else { return };
-            self.open.insert(id, Asked::List);
+            self.open.insert(id, Open { what: Asked::List, page: None });
             self.list = Listing::Asked;
         }
-        while let Some(read) = self.follow.next(self.pages()) {
-            let Ok(id) = ask(name::READ, &body(&read)) else { return };
-            self.open.insert(id, Asked::Page(read.agent));
+        self.drop_unwanted();
+        while let Some(read) = self.next_page() {
+            let mut with = body(&read);
+            self.limit.cut(&mut with);
+            let Ok(id) = ask(name::READ, &with) else { return };
+            self.open.insert(id, Open { what: Asked::Page(read.agent), page: Some(self.now) });
             self.follow.reads(read);
         }
         if self.waits_for_list() {
             return;
         }
-        self.drop_unwanted();
-        while let Some((&number, order)) = self.orders.iter_mut().find(|(_, order)| !order.open) {
+        loop {
+            let place = self.pages() < MAX_READS;
+            let waits = |order: &Order| !order.open && (place || !order.is_page());
+            let next = self.orders.iter_mut().find(|(_, order)| waits(order));
+            let Some((&number, order)) = next else { return };
             let hash = order.hash();
             if self.asked_before.contains(&hash) {
                 self.settle(number, Err(MeshError::Restarted));
                 continue;
             }
-            match ask(&order.name, &order.with) {
+            let page = order.is_page().then_some(self.now);
+            let mut with = Cow::Borrowed(&order.with);
+            if page.is_some() {
+                self.limit.cut(with.to_mut());
+            }
+            match ask(&order.name, &with) {
                 Ok(id) => {
                     if order.made == 0 && !order.reads() {
                         self.asked.push_back(hash);
                         keep_latest(&mut self.asked);
                     }
                     (order.open, order.made) = (true, order.made.saturating_add(1));
-                    self.open.insert(id, Asked::Order(number));
+                    self.open.insert(id, Open { what: Asked::Order(number), page });
                 }
                 Err(ConnError::Ask(error @ (AskError::TooLarge(_) | AskError::Name))) => {
                     // It never can be made.
@@ -198,9 +234,17 @@ impl State {
         }
     }
 
-    /// How many pages are on their way, those of agents that are gone meanwhile among them.
+    /// How many pages are on their way, those that nobody waits for any more among them.
     fn pages(&self) -> usize {
-        self.open.values().filter(|asked| matches!(asked, Asked::Page(_))).count()
+        self.open.values().filter(|open| open.page.is_some()).count()
+    }
+
+    /// The next page that is missing here, if there is a place for it beside those of people.
+    fn next_page(&self) -> Option<ReadAgent> {
+        let wait = self.orders.values().any(|order| order.is_page() && !order.open);
+        let ours = self.open.values().filter(|open| matches!(open.what, Asked::Page(_))).count();
+        let full = self.pages() >= MAX_READS || (wait && ours + 1 >= MAX_READS);
+        if full { None } else { self.follow.next() }
     }
 
     /// Takes what the connection brought, and gives what is to be told of it.
@@ -214,37 +258,40 @@ impl State {
             }
             Heard::Event { .. } | Heard::Greeted(_) | Heard::Ask { .. } => return Vec::new(),
         };
-        match (self.open.remove(&id), answer) {
-            (Some(Asked::Order(number)), Some(answer)) => {
+        let Some(Open { what, page }) = self.open.remove(&id) else { return Vec::new() };
+        if let Some(asked) = page {
+            self.limit.learn(answer.as_ref(), self.now.saturating_sub(asked));
+        }
+        match (what, answer) {
+            (Asked::Order(number), Some(answer)) => {
                 let answer = answer.map_err(|refusal| self.refused(number, refusal));
                 self.settle(number, answer);
                 Vec::new()
             }
-            (Some(Asked::Order(number)), None) => {
+            (Asked::Order(number), None) => {
                 // On a connection that has gone silent that says nothing about the computer.
                 if let Some(order) = self.orders.get_mut(&number) {
                     order.open = false;
                 }
                 Vec::new()
             }
-            (Some(Asked::List), Some(answer)) => {
+            (Asked::List, Some(answer)) => {
                 self.list = Listing::Done;
                 let list = answer.ok().and_then(read::<AgentList>);
                 list.map_or_else(Vec::new, |list| self.follow.list(&list.agents))
             }
-            (Some(Asked::List), None) => {
+            (Asked::List, None) => {
                 self.list = Listing::Wanted;
                 Vec::new()
             }
-            (Some(Asked::Page(agent)), Some(Ok(page))) => self.follow.page(agent, read(page)),
-            (Some(Asked::Page(agent)), Some(Err(refusal))) => {
+            (Asked::Page(agent), Some(Ok(page))) => self.follow.page(agent, read(page)),
+            (Asked::Page(agent), Some(Err(refusal))) => {
                 self.follow.refused(agent, refusal.code == NO_AGENT).into_iter().collect()
             }
-            (Some(Asked::Page(agent)), None) => {
+            (Asked::Page(agent), None) => {
                 self.follow.missed(agent);
                 Vec::new()
             }
-            (None, Some(_) | None) => Vec::new(),
         }
     }
 
