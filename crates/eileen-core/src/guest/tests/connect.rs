@@ -4,8 +4,8 @@ use eileen_contracts::ids::WallTime;
 use eileen_contracts::jobs::{Route, TurnSource};
 
 use super::super::{
-    Act, Answer, Call, Connection, Guests, Level, MAX_AGENTS, MAX_CONNECTIONS, MAX_ENDED, Need,
-    NotAsked, NotJoined, Now, Question, Refusal, Request, Seen, User,
+    Act, Answer, Call, Connection, Given, Guests, Level, MAX_AGENTS, MAX_CONNECTIONS, MAX_ENDED,
+    Need, NotAsked, NotJoined, Now, Question, Refusal, Request, Seen, Stop, User,
 };
 use super::{
     ANSWER, Bench, CODEX, DAY, GROK, MINUTE, QUESTION, SHIM, Want, asked, connecting, id, key,
@@ -20,7 +20,7 @@ const DAY_US: i64 = 24 * 3_600_000_000;
 
 /// The question that a program asked.
 const fn by_a_program(agent: Route) -> Question {
-    Question::Connect { agent, program: true }
+    Question::Connect { agent, program: true, stopped: false }
 }
 
 /// The time on both clocks, with the time of day `us` later than it should be.
@@ -197,7 +197,7 @@ fn connecting_an_agent_again_forgets_the_noes_and_that_every_site_was_allowed() 
 fn disconnecting_ends_an_agent_at_once() {
     let mut bench = Bench::at_work();
     bench.guests.raise(CODEX, user(), bench.at(), &mut Vec::new()).unwrap();
-    let ended = bench.disconnect(CODEX);
+    let ended = bench.disconnect(CODEX, Some(user()));
     let raising = Question::Raise { agent: CODEX };
     assert_eq!(
         ended,
@@ -218,7 +218,7 @@ fn what_is_kept_for_an_agent_goes_with_it_and_other_questions_stay() {
     bench.until_due(ANSWER);
     bench.done(2);
     bench.ask_to_connect(GROK, Some(user())).unwrap();
-    let ended = bench.disconnect(CODEX);
+    let ended = bench.disconnect(CODEX, Some(user()));
     let all = [Act::Close(SHIM), Act::Forget(id(2)), Act::JobEnded(CODEX)];
     assert_eq!(ended, all, "nobody can come for the result");
     let yes = bench.answer(&connecting(GROK), Answer::Yes);
@@ -232,7 +232,7 @@ fn only_so_many_ended_keys_are_remembered() {
     for n in 1..=last {
         bench.connect(CODEX, n);
     }
-    bench.disconnect(CODEX);
+    bench.disconnect(CODEX, Some(user()));
     assert_eq!(bench.guests.table().ended.len(), MAX_ENDED, "a bounded list");
     assert_eq!(bench.joining(SHIM, last), Err(NotJoined::Ended), "the newest is on it");
     assert_eq!(bench.joining(SHIM, 1), Err(NotJoined::Unknown), "the oldest is not");
@@ -364,6 +364,44 @@ fn only_what_can_approve_answers_a_question() {
     assert_eq!(bench.guests, before, "they change nothing");
     let yes = bench.answer(&asked(2, Need::Yes), Answer::Yes);
     assert_eq!(yes, [Act::Run(id(2))], "and the questions stay open");
+}
+
+#[test]
+fn the_question_to_connect_an_agent_anew_says_that_the_user_stopped_it() {
+    let mut bench = Bench::at_work();
+    bench.input(|guests, now, out| guests.stop(Stop::agent(user(), CODEX), now, out));
+    let question = Question::Connect { agent: CODEX, program: true, stopped: true };
+    let asked = bench.ask_to_connect(CODEX, None);
+    assert_eq!(asked, Ok(vec![Act::Ask(question.clone())]), "whoever asks");
+    bench.answer(&question, Answer::Yes);
+    assert_eq!(bench.agent(CODEX).closed, None, "because a yes lets it go on");
+}
+
+#[test]
+fn a_program_cannot_have_a_stop_forgotten() {
+    let connected_anew_after = |stop: Option<Stop>, by: Option<User>| {
+        let mut bench = Bench::at_work();
+        if let Some(stop) = stop {
+            bench.input(|guests, now, out| guests.stop(stop, now, out));
+        }
+        bench.disconnect(CODEX, by);
+        assert!(bench.guests.table().agents.is_empty(), "either may end an agent");
+        bench.ask_to_connect(CODEX, None).map(|_| ())
+    };
+    for stop in [Stop::agent(user(), CODEX), Stop::everything(user(), Given::ByHand)] {
+        let hidden = connected_anew_after(Some(stop), None);
+        assert_eq!(hidden, Err(NotAsked::Barred), "the question would say nothing of {stop:?}");
+        let theirs = connected_anew_after(Some(stop), Some(user()));
+        assert_eq!(theirs, Ok(()), "but the user knows what they stopped");
+    }
+    assert_eq!(connected_anew_after(None, None), Ok(()), "with no stop there is nothing to hide");
+
+    let mut bench = Bench::at_work();
+    bench.input(|guests, now, out| guests.stop(Stop::agent(user(), CODEX), now, out));
+    bench.ask_to_connect(GROK, None).unwrap();
+    bench.disconnect(CODEX, None);
+    assert_eq!(bench.answer(&by_a_program(GROK), Answer::Yes), [Act::MakeKey(GROK)], "a yes to it");
+    assert_eq!(bench.ask_to_connect(CODEX, None), Err(NotAsked::Barred), "is not one of their own");
 }
 
 #[test]

@@ -45,7 +45,7 @@
 //! - Started by the claude CLI from the generated `--mcp-config`, and with `--role session --file
 //!   <path>` by the plugin's `.mcp.json` and in the place of `eileen mesh mcp`.
 //! - May depend on `eileen-mcp`, `eileen-rt`, `eileen-contracts`, `eileen-stdx`, `eileen-trace`
-//!   and, for its `ipc` module only, `eileen-supervisor`, which also starts it in tests.
+//!   and, for its `ipc` and `qos` modules only, `eileen-supervisor`, which also starts it in tests.
 //! - Must not depend on `eileen-core` or `eileen-runtime`, which it reaches only over the
 //!   dispatcher's pipe, or on rmcp except through `eileen-mcp`, nor know vendor CLI flags
 //!   (section 3.1); nor on a `-win` or `-linux` crate (check 15).
@@ -91,7 +91,8 @@ use eileen_mcp::dispatch::Lines;
 use eileen_mcp::handshake;
 use eileen_rt::channel::{Receiver, Sender, bounded};
 use eileen_rt::task::spawn_blocking;
-use eileen_trace::{Console, ProcessKind, TraceConfig};
+use eileen_supervisor::qos::opt_out_of_ecoqos;
+use eileen_trace::{Console, ProcessKind, TraceConfig, names};
 use tokio::runtime::Handle;
 use tokio::time::timeout;
 
@@ -128,6 +129,9 @@ fn serve(options: Options) -> io::Result<()> {
         ..TraceConfig::new(None)
     };
     let trace = eileen_trace::init(ProcessKind::Shim, &config).map_err(io::Error::other)?;
+    if let Err(error) = opt_out_of_ecoqos() {
+        tracing::warn!(name: names::QOS_REFUSED, error = %error);
+    }
     let redactor = trace.redactor();
     let bridge = Bridge::new(bridge::Limits::default());
     let (core, secret, bridge) = match options {

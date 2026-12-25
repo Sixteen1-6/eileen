@@ -14,6 +14,7 @@ use eileen_contracts::speech::{
     AUDIO_FRAME_SAMPLES, Frame, FrameBody, FrameReader, SpeechCmd, SpeechCommandFrame, VoiceEvent,
 };
 use eileen_supervisor::ipc::{PipeConn, PipeServer};
+use eileen_supervisor::qos::is_opted_out;
 use eileen_supervisor::{Child, ChildSpec, spawn};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::time::timeout;
@@ -155,6 +156,7 @@ async fn as_the_core() {
     let mut core = Core { pipe, reader: FrameReader::for_core(), unread: Vec::new() };
     let FrameBody::Hello(hello) = core.next().await else { panic!("not a hello") };
     assert_eq!(hello.token.expose(), TOKEN);
+    assert_eq!(is_opted_out(child.id().unwrap()), Ok(true), "Windows may not slow it down");
 
     // Someone speaks for 0.8 s and stops.
     for seq in 1..=75 {
