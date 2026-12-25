@@ -25,9 +25,11 @@ const GH: &str = "gh() {
 
 const NIGHTLY: &str = ".github/workflows/nightly.yml";
 
-/// An artifact as GitHub lists it: when it was made, by which run, and what that ran for.
+/// An artifact as GitHub lists it: when it was made, by which run, and what that ran for. That of
+/// run 7 has the id 70.
 fn artifact(created_at: &str, run: u32, branch: &str, repository: u32, expired: bool) -> Value {
     json!({
+        "id": run * 10,
         "created_at": created_at,
         "expired": expired,
         "workflow_run": {
@@ -47,8 +49,8 @@ fn run(scratch: &ScratchGit, mut step: BashStep) -> (Option<i32>, String) {
     (output.status.code(), String::from_utf8([output.stdout, output.stderr].concat()).unwrap())
 }
 
-/// The run that the action finds where GitHub lists these artifacts, two pages of them, and each
-/// run in `workflows` is of that workflow.
+/// What the action finds where GitHub lists these artifacts, two pages of them, and each run in
+/// `workflows` is of that workflow.
 fn found(pages: [&[Value]; 2], workflows: &[(u32, &str)], gh: &str) -> (Option<i32>, String) {
     let scratch = ScratchGit::new("corpus-found");
     for (at, artifacts) in pages.iter().enumerate() {
@@ -103,7 +105,7 @@ fn the_newest_corpus_that_a_night_on_main_has_kept_is_found() {
     ];
     // Neither page has to hold the newest, nor the newest the highest number.
     for pages in [[&nights[..], &others[..]], [&others, &nights]] {
-        assert_eq!(found(pages, &workflows, GH), (Some(0), "run=7\n".to_owned()));
+        assert_eq!(found(pages, &workflows, GH), (Some(0), "corpus=7/70\n".to_owned()));
     }
     assert_eq!(found([&others, &[]], &workflows, GH), (Some(0), String::new()), "none yet");
     // To go on without it would cost what the nights before have found.
@@ -137,8 +139,8 @@ fn only_the_nights_on_main_add_to_the_corpus() {
             job.contains("/fuzz.yml") && job.contains("keep:")
         };
         let keeps = jobs(&workflow).iter().any(keeps);
-        let (code, run) = found([&kept, &[]], &[(7, &path)], GH);
-        assert_eq!((code, run.is_empty()), (Some(0), !keeps), "{file}");
+        let (code, corpus) = found([&kept, &[]], &[(7, &path)], GH);
+        assert_eq!((code, corpus.is_empty()), (Some(0), !keeps), "{file}");
         if keeps {
             keepers.push(file);
         }
@@ -154,7 +156,7 @@ fn a_runner_starts_from_what_its_targets_have_there() {
     }
     let start = |gh: &str| {
         let mut step = bash_step_of(FUZZ, "fuzz", "Start from what main has found", gh);
-        step.env("CORPUS", "7").env("TARGETS", "hud_line sim");
+        step.env("CORPUS", "7/70").env("TARGETS", "hud_line sim");
         step
     };
     let (code, said) = run(&scratch, start(&GH.replace("mkdir -p", "false && mkdir -p")));
@@ -165,20 +167,22 @@ fn a_runner_starts_from_what_its_targets_have_there() {
     assert_eq!(files(&scratch, "fuzz/target/fuzz-corpus"), ["hud_line/a", "hud_line/b"]);
 }
 
-/// The corpus that run 20 keeps when run `now` has kept the newest and the runners began with that
-/// of run `began_with`. Run 20's have fuzzed `hud_line`, where they pruned one input and found
-/// another, and `sim`, which had none.
-fn kept(began_with: &str, now: &str) -> Vec<String> {
+/// The corpus that an attempt of run 20 keeps when `now` is the newest and the runners began with
+/// `began_with`. They have fuzzed `hud_line`, where they pruned one input and found another, and
+/// `sim`, which had none.
+fn kept(began_with: &str, now: &str, attempt: &str) -> Vec<String> {
     let scratch = ScratchGit::new("corpus-kept");
+    let newest = now.split('/').next().unwrap();
     for file in ["hud_line/pruned", "hud_line/old", "uia_text/not-fuzzed"] {
-        scratch.write(&format!("run{now}/{file}"), "");
+        scratch.write(&format!("run{newest}/{file}"), "");
     }
     for file in ["fuzz-corpus-1/hud_line/old", "fuzz-corpus-1/hud_line/new", "fuzz-corpus-2/sim/a"]
     {
         scratch.write(&format!("handed20/{file}"), "");
     }
     let mut step = bash_step_of(FUZZ, "corpus", "Put what this run has found in its place", GH);
-    step.env("BEGAN_WITH", began_with).env("NOW", now).env("GITHUB_RUN_ID", "20");
+    step.env("BEGAN_WITH", began_with).env("NOW", now);
+    step.env("GITHUB_RUN_ID", "20").env("GITHUB_RUN_ATTEMPT", attempt);
     assert_eq!(run(&scratch, step), (Some(0), String::new()));
     files(&scratch, "corpus")
 }
@@ -186,17 +190,22 @@ fn kept(began_with: &str, now: &str) -> Vec<String> {
 #[test]
 fn what_a_target_has_now_takes_the_place_of_what_it_had() {
     let replaced = ["hud_line/new", "hud_line/old", "sim/a", "uia_text/not-fuzzed"];
-    assert_eq!(kept("7", "7"), replaced);
-    assert_eq!(kept("20", "20"), replaced, "the run itself, started again");
-    assert_eq!(kept("", ""), ["hud_line/new", "hud_line/old", "sim/a"], "the first night");
+    assert_eq!(kept("7/70", "7/70", "1"), replaced);
+    assert_eq!(kept("", "", "1"), ["hud_line/new", "hud_line/old", "sim/a"], "the first night");
 }
 
 /// The next prune drops what adds nothing.
 #[test]
-fn a_run_takes_nothing_away_from_what_another_has_added_since() {
+fn a_run_takes_nothing_away_that_it_may_not_have_begun_with() {
     let both = ["hud_line/new", "hud_line/old", "hud_line/pruned", "sim/a", "uia_text/not-fuzzed"];
-    for (began_with, now) in [("7", "19"), ("7", "21"), ("", "19"), ("21", "21")] {
-        assert_eq!(kept(began_with, now), both, "began with {began_with}, now {now}");
+    for (began_with, now, attempt) in [
+        ("7/70", "19/190", "1"), // another has kept one since
+        ("", "19/190", "1"),
+        ("7/70", "7/71", "1"), // or the same, started again
+        ("7/70", "7/70", "2"), // this one is started again, and `7/70` may be its own by now
+        ("20/200", "20/200", "3"),
+    ] {
+        assert_eq!(kept(began_with, now, attempt), both, "{began_with}, {now}, {attempt}");
     }
 }
 
@@ -204,7 +213,9 @@ fn a_run_takes_nothing_away_from_what_another_has_added_since() {
 fn each_job_takes_up_what_the_one_before_leaves() {
     let action = steps(&ACTION.lines().collect::<Vec<_>>());
     position(&action, &["name: Find the newest corpus of main\nid: find\n"]);
-    assert!(ACTION.contains("\n    value: ${{ steps.find.outputs.run }}\n"), "{ACTION}");
+    let value = "\n  corpus:\n    description: Their ids as `<run>/<artifact>`, or nothing before the \
+                 first one\n    value: ${{ steps.find.outputs.corpus }}\n";
+    assert!(ACTION.contains(value), "{ACTION}");
 
     let plan = steps(&job(FUZZ, "plan"));
     let found = ["id: corpus\n", "uses: $/.github/actions/fuzz-corpus\n"];
@@ -222,12 +233,14 @@ fn each_job_takes_up_what_the_one_before_leaves() {
     // Also when a target has failed, which says nothing about what the others have found.
     let condition = "\nif: inputs.keep && !cancelled() && steps.fuzz.outcome != 'skipped'\n";
     let prune = "\ncargo --locked xtask fuzz --prune \"${targets[@]}\"\n";
-    let pruned = position(&fuzz, &[condition, "\ntimeout-minutes: 15", prune]);
+    let pruned = position(&fuzz, &[condition, "\ntimeout-minutes: 15 #", prune]);
+    position(&plan, &["id: plan\n", "\nPRUNE_MINUTES: ${{ inputs.keep && 15 || 0 }}\n"]);
     let handed = position(
         &fuzz,
         &[
             condition,
             "\nname: fuzz-corpus-${{ matrix.part }}\npath: fuzz/target/fuzz-corpus/\n",
+            "\nretention-days: 7 #",
             "\noverwrite: true",
         ],
     );
@@ -236,7 +249,7 @@ fn each_job_takes_up_what_the_one_before_leaves() {
     let corpus = steps(&job(FUZZ, "corpus"));
     let now = position(&corpus, &["id: now\nuses: $/.github/actions/fuzz-corpus\n"]);
     let began_with = "\nBEGAN_WITH: ${{ needs.plan.outputs.corpus }}\n";
-    let put = position(&corpus, &[began_with, "\nNOW: ${{ steps.now.outputs.run }}\n"]);
+    let put = position(&corpus, &[began_with, "\nNOW: ${{ steps.now.outputs.corpus }}\n"]);
     let kept = position(&corpus, &["\nname: fuzz-corpus\npath: corpus/\n", "\noverwrite: true"]);
     assert!(now < put && put < kept, "{corpus:#?}");
     assert!(try_position(&corpus, &["actions/checkout@"]).is_none(), "it runs none of the code");

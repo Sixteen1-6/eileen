@@ -1,11 +1,11 @@
 # Finds the corpus that fuzzing on `main` has grown, for the jobs of `fuzz.yml` that start from it
 # or add to it: the newest artifact `fuzz-corpus`, with a folder of inputs for each target.
 name: Find the fuzz corpus
-description: The run that kept the newest fuzz corpus of main
+description: The run and the artifact that hold the newest fuzz corpus of main
 outputs:
-  run:
-    description: Its id, or nothing before the first one
-    value: ${{ steps.find.outputs.run }}
+  corpus:
+    description: Their ids as `<run>/<artifact>`, or nothing before the first one
+    value: ${{ steps.find.outputs.corpus }}
 runs:
   using: composite
   steps:
@@ -18,16 +18,17 @@ runs:
       run: |
         # A pull request's run can keep an artifact by any name, and a fork can call its branch
         # `main` too.
-        runs="$(gh api --paginate "repos/$GH_REPO/actions/artifacts?name=fuzz-corpus&per_page=100" --jq '
+        kept="$(gh api --paginate "repos/$GH_REPO/actions/artifacts?name=fuzz-corpus&per_page=100" --jq '
           .artifacts[] | select(.expired | not) | select(.workflow_run
             | .head_branch == "main" and .head_repository_id == .repository_id)
-          | "\(.created_at) \(.workflow_run.id)"
+          | "\(.created_at) \(.workflow_run.id)/\(.id)"
         ' | sort -r | cut -d ' ' -f 2)"
-        for run in $runs; do
+        for corpus in $kept; do
+          run="${corpus%/*}"
           # Started by hand, `long.yml` runs for `main` as well, with the code of any commit.
           workflow="$(gh api "repos/$GH_REPO/actions/runs/$run" --jq .path)"
           if [ "$workflow" = .github/workflows/nightly.yml ]; then
-            echo "run=$run" >> "$GITHUB_OUTPUT"
+            echo "corpus=$corpus" >> "$GITHUB_OUTPUT"
             echo "Run $run kept the newest corpus of main"
             exit 0
           fi

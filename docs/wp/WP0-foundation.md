@@ -412,14 +412,15 @@ parser meets all that the nights have found. Only a night of `main` on itself ad
 runner prunes the inputs of its targets and hands them on, and the `corpus` job puts them in the
 place of what these targets had. The others keep what they have. `.github/actions/fuzz-corpus` finds
 the newest once in `plan`, so that all runners of a run start from the same, and once more in
-`corpus`. If another run has kept one in the meantime, or an old night is run again, `corpus` takes
-nothing away, and the prune of the next night drops what is then too much.
+`corpus`. If another run has kept one in the meantime, or somebody starts a night again, `corpus`
+takes nothing away, and the prune of the next night drops what is then too much.
 
 `cargo xtask fuzz --prune` is libFuzzer's merge (`xtask/src/fuzz/prune.rs`): from the smallest input
 to the largest, it keeps each one that reaches something new. libFuzzer leaves out an input that
 fails and still says the merge went well. While a parser is broken, that would lose what it fails
 on, which can be every input there is. So if one fails, all of them stay and the prune fails, and
-the nights stay red until the parser is repaired.
+the nights stay red until the parser is repaired. All of them stay as well if libFuzzer says that it
+has kept more than it has written, which it does when the disk is full.
 
 `cargo xtask sim --minutes <n> [--profile <name>]` runs random seeds of the simulator
 (`xtask/src/sim.rs`); without `--minutes`, `sim` hands its arguments to `eileen-sim`. It builds the
@@ -1257,9 +1258,12 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   repository of its own needs a token that can write and grows by a commit each night. What a target
   has now takes the place of what it had: a union of both would bring back what was pruned.
   - What the nights have found must not get lost, since nothing would show it. So nothing is taken
-    away for an input that fails, for a run that another one has overtaken or for an old night that
-    is run again, and only what a night on `main` kept counts: anybody's pull request can keep an
-    artifact by this name, and so can a commit that a maintainer lets `long.yml` fuzz.
+    away for an input that fails, for a merge that did not write all it kept, for a run that another
+    one has overtaken or for a night that is started again, and only what a night on `main` kept
+    counts: anybody's pull request can keep an artifact by this name, and so can a commit that a
+    maintainer lets `long.yml` fuzz. What remains is a parser that by mistake refuses most inputs
+    early: they reach nothing new then, and the prune drops them. Each night's corpus is kept for 90
+    days, so once the artifacts since are deleted, the nights go on from an earlier one.
   - Judged and not chosen: `cargo fuzz cmin`, which ends well when the merge fails;
     `-set_cover_merge=1`, with which Bitcoin Core got a corpus of 1.9 GB down to 1.6 (its pull
     request [28650](https://github.com/bitcoin/bitcoin/pull/28650)), too little to gain at this
@@ -1272,7 +1276,7 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
     [cargo-fuzz 0.13.2](https://docs.rs/crate/cargo-fuzz/0.13.2/source/src/project.rs) and
     [libFuzzer's merge](https://docs.rs/crate/libfuzzer-sys/0.4.13/source/libfuzzer/FuzzerMerge.cpp).
     Better here: a pull request's run starts from the same corpus, and neither a target that fails
-    nor a parser that is broken for a week costs a single input.
+    nor a parser that fails for a week costs a single input.
 - Base crates, buildguard: `spawn_cargo` creates cargo suspended, puts it in a fresh
   kill-on-close Job Object, then resumes its threads (process-wrap's technique), so nothing it
   starts escapes the job; the guard's process holds the only handle. Its process tests run the

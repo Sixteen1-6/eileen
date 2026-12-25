@@ -64,7 +64,7 @@ jobs:
       contents: read
     outputs:
       commit: ${{ steps.plan.outputs.commit }}
-      corpus: ${{ steps.corpus.outputs.run }}
+      corpus: ${{ steps.corpus.outputs.corpus }}
       parts: ${{ steps.plan.outputs.parts }}
       timeout: ${{ steps.plan.outputs.timeout }}
     steps:
@@ -85,6 +85,7 @@ jobs:
           TARGETS: ${{ inputs.targets }}
           BASE: ${{ inputs.base }}
           MINUTES: ${{ inputs.minutes }}
+          PRUNE_MINUTES: ${{ inputs.keep && 15 || 0 }}
         run: |
           case "$MINUTES" in
             [1-9] | [1-9][0-9] | [12][0-9][0-9] | 300) ;;
@@ -135,7 +136,7 @@ jobs:
             echo "parts=$parts"
             # xtask stops a target 45 minutes after its time is up, and the last ones may start
             # as late as that. The other 10 minutes are the job's setup.
-            echo "timeout=$((rounds * MINUTES + (rounds > 1 ? 100 : 55)))"
+            echo "timeout=$((rounds * MINUTES + (rounds > 1 ? 100 : 55) + PRUNE_MINUTES))"
           } >> "$GITHUB_OUTPUT"
           echo "$MINUTES minutes for each target of $parts at $commit"
 
@@ -171,7 +172,7 @@ jobs:
           CORPUS: ${{ needs.plan.outputs.corpus }}
           TARGETS: ${{ matrix.targets }}
         run: |
-          gh run download "$CORPUS" --name fuzz-corpus --dir "$RUNNER_TEMP/corpus"
+          gh run download "${CORPUS%/*}" --name fuzz-corpus --dir "$RUNNER_TEMP/corpus"
           mkdir -p fuzz/target/fuzz-corpus
           for target in $TARGETS; do
             if [ -d "$RUNNER_TEMP/corpus/$target" ]; then
@@ -223,7 +224,7 @@ jobs:
         with:
           name: fuzz-corpus-${{ matrix.part }}
           path: fuzz/target/fuzz-corpus/
-          retention-days: 1
+          retention-days: 7 # for when somebody starts the failed jobs again
           overwrite: true # when the job is run again
       - name: Keep the failing inputs, the logs and the report
         if: ${{ !success() }}
@@ -256,18 +257,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           BEGAN_WITH: ${{ needs.plan.outputs.corpus }}
-          NOW: ${{ steps.now.outputs.run }}
+          NOW: ${{ steps.now.outputs.corpus }}
         run: |
           mkdir corpus
           if [ -n "$NOW" ]; then
-            gh run download "$NOW" --name fuzz-corpus --dir corpus
+            gh run download "${NOW%/*}" --name fuzz-corpus --dir corpus
           fi
           gh run download "$GITHUB_RUN_ID" --pattern 'fuzz-corpus-*' --dir parts
           for part in parts/*/*/; do
             target="$(basename "$part")"
-            # A target's inputs grew from those it had when the run began. If another run has added
-            # to those since, or an old night is run again, all stay until the next prune.
-            if [ "$NOW" = "$BEGAN_WITH" ] && [ "${NOW:-0}" -le "$GITHUB_RUN_ID" ]; then
+            # A target's inputs grew from those it had when the run began. All stay until the next
+            # prune if another run has kept a corpus since, or if this one is started again, which
+            # can be days later.
+            if [ "$NOW" = "$BEGAN_WITH" ] && [ "$GITHUB_RUN_ATTEMPT" = 1 ]; then
               rm -rf "corpus/$target"
             fi
             mkdir -p "corpus/$target"

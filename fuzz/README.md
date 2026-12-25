@@ -69,7 +69,9 @@ minutes each. The run's page shows the same report.
 
 All of them start from what the nights on `main` have found, and each night adds to it: the
 artifact `fuzz-corpus` of the newest `nightly` run that has kept one, with a folder for each target.
-A target that gets another name starts anew. For your own runs to start from it too:
+A target that gets another name starts anew. Should a mistake on `main` spoil the corpus, delete
+the artifacts since then: the nights go on from the newest one left. For your own runs to start from
+it too:
 
 ```sh
 gh run list --workflow nightly.yml --branch main
