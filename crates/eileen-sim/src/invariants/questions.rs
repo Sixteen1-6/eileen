@@ -1,4 +1,4 @@
-//! Invariant 18, every question to the brain ends (BUILD.md section 4.7), over the running core's
+//! Invariant 19, every question to the brain ends (BUILD.md section 4.7), over the running core's
 //! effects and the brain events the world delivers to it. A question is a turn the core routes to
 //! the brain, and the user never waits for one in silence:
 //!
@@ -105,7 +105,7 @@ struct Step {
     deep_answer_to: Option<TurnId>,
 }
 
-/// What invariant 18 keeps between steps.
+/// What invariant 19 keeps between steps.
 #[derive(Debug, Default)]
 pub(crate) struct QuestionWatch {
     /// Routed to the brain and not sent yet, and since when.
@@ -134,7 +134,7 @@ fn shows_an_answer(new: &HudState, old: Option<&HudState>) -> bool {
 }
 
 impl QuestionWatch {
-    const N: u8 = 18;
+    const N: u8 = 19;
     /// Its name in [`super::CHECKED`].
     pub(crate) const NAME: &'static str = "questions_to_the_brain_end";
 
@@ -245,7 +245,7 @@ impl QuestionWatch {
         }
     }
 
-    /// Invariant 18 after the step at `now_ms`: `waiting` lists the turns whose `brain.turn` span
+    /// Invariant 19 after the step at `now_ms`: `waiting` lists the turns whose `brain.turn` span
     /// is open, and `due` holds what the simulated parts have still to send.
     pub(crate) fn check(
         &mut self,

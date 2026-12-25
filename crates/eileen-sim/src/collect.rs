@@ -6,7 +6,7 @@
 //! run and a child's close is ordered against its parent's exactly as the subscriber closed
 //! them. The check runs again only after a step that produced a record.
 //!
-//! The `brain.turn` spans still open say which question the core waits for, which invariant 18
+//! The `brain.turn` spans still open say which question the core waits for, which invariant 19
 //! compares with the one it asked ([`Collector::waiting`]).
 
 use std::collections::{BTreeMap, BTreeSet};

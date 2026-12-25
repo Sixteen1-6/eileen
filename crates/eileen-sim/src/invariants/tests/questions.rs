@@ -1,4 +1,4 @@
-//! Invariant 18 on hand-built steps: every way a question to the brain can end, be replaced or
+//! Invariant 19 on hand-built steps: every way a question to the brain can end, be replaced or
 //! wait that the user is told of, and the cores that leave the user waiting.
 
 use eileen_contracts::bus::{BusEvent, SpeakCause, TurnRoute};
@@ -185,7 +185,7 @@ fn job(kind: JobKind, n: u64, status: JobStatus) -> (TraceCtx, Effect) {
 #[track_caller]
 fn broken(result: Result<(), Violation>, says: &str) {
     let error = result.expect_err(says);
-    assert_eq!((error.number, error.name), (18, QuestionWatch::NAME), "{error}");
+    assert_eq!((error.number, error.name), (19, QuestionWatch::NAME), "{error}");
     assert!(error.detail.contains(says), "{error}");
 }
 

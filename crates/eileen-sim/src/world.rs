@@ -9,7 +9,7 @@
 //! every 5 s, the bus with one slow subscriber, the HUD's last state, the supervised
 //! children's lives (invariant 8), and the span collector ([`crate::collect`]), which keeps
 //! every span and log line the core produces on the simulator's thread for invariant 13, and
-//! knows by them which question the core waits for (invariant 18).
+//! knows by them which question the core waits for (invariant 19).
 //! What the parts answer is scheduled at virtual times, and [`World::advance`] delivers it,
 //! the timers and the memory readings, in time order, running the device's 10 ms callbacks as
 //! time passes. Invariants 2, 3 and 9 follow every input, effect and callback as it happens,
@@ -214,7 +214,7 @@ pub struct World {
     calls: CallWatch,
     /// Invariant 11 over the running core's inputs and effects.
     speeds: invariants::SpeedsWatch,
-    /// Invariant 18 over the running core's effects and the brain's events.
+    /// Invariant 19 over the running core's effects and the brain's events.
     questions: invariants::QuestionWatch,
     bus: Bus,
     inputs: Vec<InputRecord>,
@@ -899,7 +899,7 @@ impl World {
     /// Every invariant the world checks, in number order; the first broken one. This step's
     /// effects start at `first_effect`.
     fn check(&mut self, first_effect: usize) -> Option<Violation> {
-        // Invariants 4, 5, 11, 12 and 18 run every step, whatever comes before them, as their
+        // Invariants 4, 5, 11, 12 and 19 run every step, whatever comes before them, as their
         // watches follow the jobs, the answers, the IDs and the questions. Invariants 2, 3 and 9
         // followed each record as it came.
         let step = self.effects.get(first_effect..).unwrap_or_default();
@@ -1162,7 +1162,7 @@ mod tests {
     }
 
     #[test]
-    fn invariant_18_catches_a_question_that_nobody_ends() {
+    fn invariant_19_catches_a_question_that_nobody_ends() {
         let mut world = World::new(Profile::default_profile().unwrap(), 1);
         world.step(Input::User(UserInput::Typed { text: Personal::new("tell me".to_owned()) }));
         assert_eq!(world.check(0), None, "asked by the real core");
@@ -1175,6 +1175,6 @@ mod tests {
             body: Effect::Brain(BrainCmd::Interrupt { slot: BrainSlot::Primary }),
         });
         let violation = world.check(0).expect("the question is lost");
-        assert_eq!(violation.number, 18, "{violation}");
+        assert_eq!(violation.number, 19, "{violation}");
     }
 }

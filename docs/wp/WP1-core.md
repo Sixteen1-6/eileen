@@ -653,7 +653,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `tests::brain_life::a_brain_that_never_gets_ready_is_told_again_when_the_reason_changes` and
   `tests::brain_life::a_brain_down_since_the_bus_said_it_is_ready_is_always_told`.
 - Every question to the brain ends, and the user hears of it (`wp1/question-ends`). The simulator's
-  invariant 18, `questions_to_the_brain_end` (`invariants/questions.rs`), follows each turn the core
+  invariant 19, `questions_to_the_brain_end` (`invariants/questions.rs`), follows each turn the core
   routes to the brain. The step that routes it gives a sign that it was taken. It is asked within
   100 ms, the core's own wait for the device's stop report. Its end, a `TurnDone` for it or the
   `Exited` of its process, is on its way from the moment it is sent, and the core waits for it and
@@ -716,8 +716,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   sentence for it ("I can't find that job."). And "go on" after an unmute says what was left when
   she was muted and ends the reply there: what came on the HUD since is not said.
   Tests: `eileen-sim::invariants::tests::questions::*` (each rule kept, and broken by hand),
-  `eileen-sim::world::tests::invariant_18_catches_a_question_that_nobody_ends`,
-  `eileen-sim::parts::tests::an_empty_answer_ends_well_after_its_calls`,
+  `eileen-sim::world::tests::invariant_19_catches_a_question_that_nobody_ends`,
+  `eileen-sim::parts::tests::an_empty_answer_ends_well_after_its_calls_with_no_words`,
   `eileen-sim::parts::tests::a_turn_waits_for_a_starting_process_whose_exit_ends_it_if_it_cannot_start`,
   `eileen-sim::it::world::an_empty_answer_is_answered_with_an_apology_or_what_the_brain_did`,
   `eileen-sim::it::world::a_question_that_waits_for_a_brain_that_cannot_start_is_told_why`,

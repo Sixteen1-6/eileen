@@ -73,7 +73,8 @@ fn a_reply_that_the_panel_shows_already_is_said_to_be_there() {
         h.step(delta(turn, "---hud---\n# Rivers\n"));
         assert!(said(&h.step(done(turn))).is_empty(), "it was seen to come");
         let turn = ask_brain(&mut h, "Eileen, show me the rivers");
-        assert!(said(&h.step(delta(turn, &format!("---hud---\n{part}")))).is_empty());
+        let effects = h.step(delta(turn, &format!("---hud---\n{part}")));
+        assert!(said(&effects).is_empty(), "nothing before the turn ends: {effects:?}");
         assert_eq!(said(&h.step(done(turn))), told, "{part:?}");
     }
 }

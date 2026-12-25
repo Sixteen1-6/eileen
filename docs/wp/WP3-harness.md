@@ -874,7 +874,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   - **Left.** The mark on that turn's message, and a worker with no sign-in, are
     `wp3/worker-signed-out`'s. A question that the user goes on with before the process's first init
     was still apologised for, until `wp3/question-while-starting`. That a question sent to the brain
-    ends, whatever ends its process, is the simulator's invariant 18 since `wp1/question-ends`.
+    ends, whatever ends its process, is the simulator's invariant 19 since `wp1/question-ends`.
   - Tests: `eileen-stub-harness::it::brain::a_signed_out_cli_ends_the_brain_with_that_reason`,
     `it::brain::a_cli_that_is_not_there_is_the_reason_and_is_logged_once`,
     `it::brain::a_brain_not_ready_by_its_deadline_took_too_long`,

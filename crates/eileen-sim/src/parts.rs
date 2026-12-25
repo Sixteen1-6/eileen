@@ -918,9 +918,10 @@ impl Brain {
                 self.turn(now_ms, sent, message, pace, due);
             }
             BrainCmd::Interrupt { slot } => {
-                // A stuck process hears nothing: its whole answer still comes, late. A turn
-                // already answered has nothing left to end, and one that still waits for the
-                // process is never asked, so nothing comes of it, as in the harness.
+                // A turn already answered has nothing left to end. A process stuck in a stall
+                // hears no interrupt: its whole answer still comes, late. And a turn that waits
+                // for its process is dropped before it was asked, so nothing comes of it, not even
+                // an end, as in the harness.
                 if let Some(instance) = self.slots.get_mut(slot)
                     && let Some(Answering { turn, asked_at, ends_at }) = instance.live
                     && now_ms < ends_at
@@ -1560,10 +1561,12 @@ mod tests {
         for n in 2..=5_u64 {
             brain.command(n * 1_000, &turn(n.into()).1, empty, &mut due);
             for (_, input) in all(&mut due) {
-                match input {
-                    Input::Brain(BrainEvent::TextDelta { text, .. }) => texts.push(text),
-                    Input::Brain(BrainEvent::TurnDone { is_error: false, .. }) => {}
-                    other => panic!("an answer that ends well, not {other:?}"),
+                if let Input::Brain(BrainEvent::TextDelta { text, .. }) = input {
+                    texts.push(text);
+                } else {
+                    let ends_well =
+                        matches!(input, Input::Brain(BrainEvent::TurnDone { is_error: false, .. }));
+                    assert!(ends_well, "an answer that ends well, not {input:?}");
                 }
             }
         }
