@@ -13,6 +13,7 @@
 
 mod e2e;
 mod pairing;
+mod permits;
 
 use std::env::{consts::EXE_SUFFIX, current_exe, temp_dir, var, var_os};
 use std::fs;
@@ -295,8 +296,9 @@ impl Node {
         Shim { stdin, lines, _child: child }
     }
 
-    /// Whether a tool may run, by the hook that the session's settings have the CLI ask before.
-    async fn passes(&self, tool: &str, input: Value) -> bool {
+    /// What the CLI is told before it uses a tool, by the hook that the session's settings have it
+    /// ask: `ask`, `deny`, or `none` when nothing is in the way.
+    async fn decides(&self, tool: &str, input: &Value, used: &str) -> String {
         let mut hook = self.file(SETTINGS_FILE)["hooks"]["PreToolUse"][0]["hooks"][0].take();
         let headers = std::mem::take(hook["headers"].as_object_mut().unwrap());
         let line = |(name, value): (&String, &Value)| {
@@ -305,7 +307,7 @@ impl Node {
         let headers = headers.iter().map(line).collect::<Vec<_>>().concat();
         let body = json!({"session_id": "a3b57c79-73b3-485d-8511-c5ae9b1cdac5",
             "hook_event_name": "PreToolUse", "permission_mode": "dontAsk", "tool_name": tool,
-            "tool_input": input, "tool_use_id": USE});
+            "tool_input": input, "tool_use_id": used});
         let asks = format!("{}\t{headers}\t{body}", hook["url"].as_str().unwrap());
         let mut child = self.in_its_job(current_exe().unwrap(), |spec| {
             spec.args(["mesh::as_the_cli", "--exact", "--nocapture"]).envs([(HOOK, asks)])
@@ -316,9 +318,12 @@ impl Node {
         let answer = said.lines().find_map(|line| line.strip_prefix("answer "));
         let answer = answer.unwrap_or_else(|| panic!("no answer: {said}"));
         let answer: Value = serde_json::from_str(answer).unwrap();
-        let denied = answer["hookSpecificOutput"]["permissionDecision"] == "deny";
-        assert!(denied || answer == json!({}), "never an allow: {answer}");
-        !denied
+        if answer == json!({}) {
+            return "none".to_owned();
+        }
+        let decides = answer["hookSpecificOutput"]["permissionDecision"].as_str().unwrap();
+        assert!(["ask", "deny"].contains(&decides), "never an allow: {answer}");
+        decides.to_owned()
     }
 
     /// Closes it, which leaves no process of an agent.
@@ -354,6 +359,13 @@ impl Shim {
         let line = timeout(HANG, self.lines.next_line()).await.expect("a hang").unwrap();
         let mut answer: Value = serde_json::from_str(&line.expect("the shim ended")).unwrap();
         answer["result"].take()
+    }
+
+    /// What the CLI reads as the answer to its last request for a permission.
+    async fn permission(&mut self) -> Value {
+        let answer = self.result().await;
+        assert_eq!(answer["isError"], false, "an error would be a broken tool to it: {answer}");
+        serde_json::from_str(answer["content"][0]["text"].as_str().unwrap()).unwrap()
     }
 }
 
@@ -457,13 +469,17 @@ async fn an_agent_asks_its_home_through_its_own_shim_and_uses_no_tool_unchecked(
 
     let write = |folder: &Path| json!({"file_path": folder.join("a.txt"), "content": "hi"});
     let own = Path::new(did[1]["folder"].as_str().unwrap());
-    // Where a path really leads is not known on macOS yet, so nothing passes there.
+    // Where a path really leads is not known on macOS yet, so a person is asked about each there.
     let known = cfg!(any(windows, target_os = "linux"));
-    assert_eq!(node.passes("Write", write(own)).await, known, "in its own folder");
-    assert!(!node.passes("Write", write(&node.place)).await, "outside of it");
-    assert!(!node.passes("Bash", json!({"command": "cargo build"})).await);
+    let in_its_own = node.decides("Write", &write(own), "toolu_03MeshTest").await;
+    assert_eq!(in_its_own, if known { "none" } else { "ask" });
+    let outside = write(&node.place);
+    assert_eq!(node.decides("Write", &outside, "toolu_04MeshTest").await, "ask");
+    let build = json!({"command": "cargo build"});
+    assert_eq!(node.decides("Bash", &build, "toolu_05MeshTest").await, "ask");
+    assert_eq!(node.decides("Task", &json!({}), "toolu_06MeshTest").await, "deny");
     let question = json!({"question": "Which build?", "options": ["Debug", "Release"]});
-    assert!(node.passes("mcp__eileen__ask_user", question.clone()).await);
+    assert_eq!(node.decides("mcp__eileen__ask_user", &question, USE).await, "none");
 
     // An answer may take half a day, and the CLI ends no call before that.
     let env = node.env();
@@ -498,23 +514,23 @@ fn waits() -> String {
 }
 
 #[tokio::test]
-async fn a_permission_its_cli_asks_for_is_denied_at_once_and_the_agent_works_on() {
-    let name = "a_permission_its_cli_asks_for_is_denied_at_once_and_the_agent_works_on";
+async fn an_agent_that_can_ask_nobody_is_denied_at_once_and_works_on() {
+    let name = "an_agent_that_can_ask_nobody_is_denied_at_once_and_works_on";
     let Some(place) = place(name).await else { return };
     let node = Node::new(place, &waits());
     node.start(Some(MODEL), "Push the fix.");
     node.until("started", 1).await;
 
-    // What the CLI does once the guard answers `ask`. It would end here if it found no such tool.
+    // The test gives this node its orders itself, so no computer is the agent's home.
     let push = json!({"command": "git push"});
+    assert_eq!(node.decides("Bash", &push, USE).await, "ask");
     let asks = json!({"tool_name": "Bash", "input": push, "tool_use_id": USE});
     let mut shim = node.shim();
-    let answer = shim.calls("approve", &asks, USE).await;
-    assert_eq!(answer["isError"], false, "an error would be a broken tool to it: {answer}");
-    let reply = answer["content"][0]["text"].as_str().unwrap();
-    let reply: Value = serde_json::from_str(reply).unwrap();
+    shim.asks("tools/call", called("approve", &asks, USE)).await;
+    let reply = shim.permission().await;
     assert_eq!(reply["behavior"], "deny");
     let why = reply["message"].as_str().unwrap();
+    assert!(why.starts_with("This needs a person's yes, and nobody can give one now."), "{why}");
     assert!(why.contains("Go on without it, or ask with ask_user"), "{why}");
     drop(shim);
 

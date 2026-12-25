@@ -218,8 +218,8 @@ fn whatever_closes_a_request_its_call_has_one_answer_and_the_home_hears_of_it() 
         let Act::Reply(call, reply, true) = &acts[at] else { panic!("{what}: {acts:?}") };
         assert_eq!(*call, call_id(1), "{what}");
         assert!(permission(reply).unwrap_err().starts_with(words), "{what}: {reply}");
-        let closed = Act::Report(AgentEvent::Permitted { request: 1, how });
-        assert_eq!(acts[at + 1], closed, "{what}");
+        let told = Act::Report(AgentEvent::Permitted { request: 1, how });
+        assert_eq!(acts[at + 1], told, "{what}");
         bench.yes(1);
         bench.pass(ANSWER_WITHIN);
         let about_it =
@@ -318,11 +318,10 @@ fn what_no_yes_allows_is_for_the_bypass_mode_alone() {
     bench.pass(MODE_WITHIN.saturating_sub(TICK));
     assert_eq!(bench.acts(), []);
     bench.pass(TICK);
-    let expired = AgentEvent::Permitted { request: 2, how: PermitEnd::Expired };
-    let [Act::Reply(_, reply, true), closed] = bench.acts().try_into().unwrap() else {
-        panic!("the answer comes first")
-    };
-    assert_eq!((permission(&reply), closed), (Err(never.clone()), Act::Report(expired)));
+    let expired = Act::Report(AgentEvent::Permitted { request: 2, how: PermitEnd::Expired });
+    let acts = bench.acts();
+    let [Act::Reply(_, reply, true), told] = acts.as_slice() else { panic!("{acts:?}") };
+    assert_eq!((permission(reply), told), (Err(never.clone()), &expired));
 
     // A home without that mode, or without any permission, cannot be asked.
     for cannot in [CannotAsk::NoBypass, CannotAsk::Nobody, CannotAsk::TooLong] {
@@ -423,7 +422,7 @@ fn what_an_agent_read_outside_its_folder_counts_once_that_ran() {
         use_of(number, "WebFetch", input, vec![])
     };
     let mut bench = Bench::working();
-    let mut reads = |bench: &mut Bench, number| {
+    let reads = |bench: &mut Bench, number| {
         bench.uses(hook(number, "Read", PathClass::Elsewhere));
         bench.call(number, APPROVE, asks_for(number, "Read", &json!({ "file_path": "a.rs" })));
         bench.acts();

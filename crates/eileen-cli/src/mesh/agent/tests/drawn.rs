@@ -79,7 +79,8 @@ fn step() -> impl Strategy<Value = Step> {
         2 => Just(Step::Fail),
         6 => Just(Step::Tell),
         5 => (0_usize..4).prop_map(Step::Answer),
-        6 => (0_usize..4, prop::bool::weighted(0.7)).prop_map(|(which, yes)| Step::Permit(which, yes)),
+        6 => (0_usize..4, prop::bool::weighted(0.7))
+            .prop_map(|(which, yes)| Step::Permit(which, yes)),
         4 => Just(Step::Interrupt),
         2 => prop_oneof![1_u32..12, 40_000_u32..50_000].prop_map(Step::Wait),
         1 => prop_oneof![
@@ -217,7 +218,7 @@ impl Out for World {
                         self.built |= line == BUILD;
                     }
                     Err(why) if why.starts_with("This was withdrawn") => {
-                        self.withdrawn.push(number)
+                        self.withdrawn.push(number);
                     }
                     Err(_) => {}
                 }
