@@ -11,12 +11,19 @@
 //!   `git log --format=%G?`, for which git starts `gpg`;
 //! - write a file, or read one, that nothing here would look up: `sort -o` and `-T`, `sed -i`,
 //!   `find -delete` and `-fprint`, `git diff --output` and `--no-index`, `grep -f`;
-//! - walk out of the folder through a link: `rg -L`, `grep -R`, `find -L`, and `git commit` with a
-//!   path, which takes in the file that stands there, behind a link too;
+//! - walk out of the folder through a link: `rg -L`, `grep -R`, `find -L`, `git grep` in the files
+//!   of the folder, and `git commit` with a path, which takes in the file that stands there;
 //! - open an editor or never end: `git commit` without a message, `tail -f`;
-//! - throw work away: `git branch -D`, `git stash drop`, `git stash pop`, which takes one of the
-//!   user's when there was nothing to stash, and `git checkout`, whose words do not say whether it
-//!   goes to another branch or writes over a file.
+//! - throw work away: `git branch -D`, `git stash drop`, `git merge --abort`, which forgets how a
+//!   conflict was settled, `git stash pop`, which takes one of the user's when there was nothing to
+//!   stash, and `git checkout`, whose words do not say whether it goes to another branch or writes
+//!   over a file.
+//!
+//! **What git writes over all the same.** `git switch`, `git merge` and `git stash apply` refuse to
+//! write over a file that was changed or that git does not know, but not over one that it ignores
+//! here and the other commit has, such as `.env` (tried with git 2.54). With
+//! `--no-overwrite-ignore` `git switch` refuses that too, `git merge` only where it has nothing to
+//! merge.
 //!
 //! **One meaning everywhere.** An option is here only if every version of the tool takes a value
 //! for it, or every version takes none: GNU's, the BSDs' that a Mac has, and the `ugrep` and `bfs`
@@ -76,19 +83,18 @@ enum Operands {
     Pattern,
     /// `sed`: which lines to print, by their numbers, then files to read.
     Lines,
-    /// `printf`: a format that only prints, before any option, then text.
-    Format,
     /// `find`: folders to read, then tests that only look.
     Tests,
     /// git's: names in the repository and paths. Git looks at what it has stored, or follows no link
     /// on the way to a file, so only what may lead out of the folder is looked up.
     Git,
-    /// The same for a command that opens the files it names, through a link on the way as well.
-    GitFiles,
-    /// `git grep`: a pattern, unless an option gives it, then the same. Without a path it goes through
-    /// a link too, but only where one has taken the place of a folder that git still has in its
-    /// index, and no known command leaves one there (tried with git 2.54).
-    GitPattern,
+    /// `git diff`: the same, but it opens the files it names, through a link on the way as well.
+    GitDiff,
+    /// `git blame`: the same, and a path is a path however it begins.
+    GitBlame,
+    /// `git grep`: a pattern, unless an option gives it, then the same. Without a commit or
+    /// `--cached` it opens the files of the folder, through a link on the way as well.
+    GitGrep,
     /// Words for the project's own program, any of which may name a file.
     Own,
 }
@@ -165,8 +171,13 @@ const LOG_JOINED: &str = "--date --decorate --glob --exclude --branches --tags -
 /// Every known command. The first row that fits counts, so the harmless form of one stands first.
 const KNOWN: &[Known] = &[
     Known { names: &["cd"], ..LOOK },
-    Known { names: &["echo", "true", "false"], flags: &[ANY], operands: Operands::Text, ..LOOK },
-    Known { names: &["printf"], flags: &[ANY], operands: Operands::Format, ..LOOK },
+    // Of `printf` the reader lets only formats through that print their words.
+    Known {
+        names: &["echo", "true", "false", "printf"],
+        flags: &[ANY],
+        operands: Operands::Text,
+        ..LOOK
+    },
     Known { names: &["pwd"], flags: &["-L -P"], operands: Operands::None, ..LOOK },
     Known { names: &["sleep"], operands: Operands::Text, ..LOOK },
     Known {
@@ -276,7 +287,7 @@ const KNOWN: &[Known] = &[
         flags: &[DIFF],
         values: &[DIFF_VALUES],
         joined: &[DIFF_JOINED],
-        operands: Operands::GitFiles,
+        operands: Operands::GitDiff,
         ..GIT
     },
     Known {
@@ -293,11 +304,11 @@ const KNOWN: &[Known] = &[
                   --column --count --extended-regexp --files-with-matches --files-without-match \
                   --fixed-strings --full-name --function-context --heading --ignore-case \
                   --invert-match --line-number --name-only --no-color --null --only-matching \
-                  --perl-regexp --quiet --show-function --text --untracked --word-regexp",
+                  --perl-regexp --quiet --show-function --text --word-regexp",
         ],
         values: &["-A -B -C -e -m --max-count --max-depth"],
         joined: &["--after-context --before-context --color --context"],
-        operands: Operands::GitPattern,
+        operands: Operands::GitGrep,
         ..GIT
     },
     Known {
@@ -306,7 +317,7 @@ const KNOWN: &[Known] = &[
                   --show-name --show-number"],
         values: &["-L"],
         joined: &["-C -M --abbrev --date --since"],
-        operands: Operands::GitFiles,
+        operands: Operands::GitBlame,
         ..GIT
     },
     Known {
@@ -379,7 +390,8 @@ const KNOWN: &[Known] = &[
     Known {
         names: &["git switch"],
         does: Does::Swap,
-        flags: &["-d -q -t --detach --guess --no-guess --no-track --quiet --track"],
+        flags: &["-d -q -t --detach --guess --no-guess --no-overwrite-ignore --no-track --quiet \
+                  --track"],
         values: &["-c --create --orphan"],
         joined: &["--track"],
         ..GIT
@@ -404,9 +416,9 @@ const KNOWN: &[Known] = &[
     Known {
         names: &["git merge"],
         does: Does::Swap,
-        flags: &["-n -q -v --abort --allow-unrelated-histories --autostash --commit --ff \
-                  --ff-only --no-commit --no-edit --no-ff --no-stat --quiet --quit --signoff \
-                  --squash --stat --verbose"],
+        flags: &["-n -q -v --allow-unrelated-histories --autostash --commit --ff --ff-only \
+                  --no-commit --no-edit --no-ff --no-overwrite-ignore --no-stat --quiet --quit \
+                  --signoff --squash --stat --verbose"],
         values: &["-m"],
         ..GIT
     },
@@ -581,17 +593,10 @@ impl Known {
 
     /// The files that `words` name, from the first that is no option to the end.
     fn operands(&self, words: &[Word], given: &[String]) -> Option<Vec<(Access, Word)>> {
-        let files = |words: &[Word], access| {
-            let named = words.iter().filter(|word| word.text != "-");
-            named.map(|word| (access, word.clone())).collect::<Vec<_>>()
-        };
-        let leaving = |words: &[Word], access| {
-            let out = words.iter().filter(|word| word.home || leaves(&word.text));
-            out.map(|word| (access, word.clone())).collect()
-        };
+        let files = |words: &[Word], access| named(words, access, |word| word.text != "-");
         // The words after a pattern, which stands first unless an option gave it.
-        let pattern = |name: &String| has(&["-e --regexp --files --type-list"], name);
-        let after = words.get(usize::from(!given.iter().any(pattern))..).unwrap_or_default();
+        let is_given = given.iter().any(|name| has(&["-e --regexp --files --type-list"], name));
+        let after = words.get(usize::from(!is_given)..).unwrap_or_default();
         match self.operands {
             Operands::None => words.is_empty().then(Vec::new),
             Operands::Text => Some(Vec::new()),
@@ -602,15 +607,21 @@ impl Known {
                 let (script, rest) = words.split_first()?;
                 prints_lines(&script.text).then(|| files(rest, Access::Read))
             }
-            Operands::Format => {
-                let format = words.first()?.text.as_str();
-                (!format.starts_with('-') && only_prints(format)).then(Vec::new)
-            }
             Operands::Tests => tests(words).map(|folders| files(folders, Access::Read)),
-            Operands::Git if self.does != Does::Look => Some(leaving(words, Access::Either)),
-            Operands::Git => Some(leaving(words, Access::Read)),
-            Operands::GitFiles => opened(words),
-            Operands::GitPattern => opened(after),
+            Operands::Git if self.does != Does::Look => {
+                Some(named(words, Access::Either, leads_out))
+            }
+            Operands::Git => Some(named(words, Access::Read, leads_out)),
+            Operands::GitDiff => compared(words),
+            Operands::GitBlame => Some(named(words, Access::Read, has_folder)),
+            Operands::GitGrep => {
+                // Between the pattern and a `--` git takes every word for a commit, or ends.
+                let end = after.iter().position(|word| word.text == "--").unwrap_or_default();
+                let mut commits = after.iter().take(end);
+                let in_commits = end > 0 && !is_given && !commits.any(|c| c.text.starts_with('-'));
+                let is_stored = in_commits || given.iter().any(|name| name == "--cached");
+                is_stored.then(|| named(after, Access::Read, leads_out))
+            }
             Operands::Own => {
                 let named = any_of(words).into_iter();
                 Some(named.map(|(access, word)| (access, file_of(&word))).collect())
@@ -619,23 +630,34 @@ impl Known {
     }
 }
 
-/// The files that git may open for `words`: every word with a `/`, since `main:a/b` can be a path
-/// as well. None when one says by a `:` how git is to read it, `:(top)a/b`, unless it leaves a path
-/// out.
-fn opened(words: &[Word]) -> Option<Vec<(Access, Word)>> {
-    let mut paths = Vec::new();
-    for word in words {
-        if [":!", ":^", ":(exclude)"].iter().any(|leaves_out| word.text.starts_with(leaves_out)) {
-            continue;
-        }
-        if word.text.starts_with(':') {
-            return None;
-        }
-        if word.home || word.text.contains('/') || leaves(&word.text) {
-            paths.push((Access::Read, word.clone()));
-        }
+/// Those of `words` that are paths by `is_path`.
+fn named(words: &[Word], access: Access, is_path: fn(&Word) -> bool) -> Vec<(Access, Word)> {
+    words.iter().filter(|word| is_path(word)).map(|word| (access, word.clone())).collect()
+}
+
+fn leads_out(word: &Word) -> bool {
+    word.home || leaves(&word.text)
+}
+
+/// Whether a link may stand on the way to the file that `word` names. One in its last place is no
+/// harm: git shows only where it leads.
+fn has_folder(word: &Word) -> bool {
+    leads_out(word) || word.text.contains('/')
+}
+
+/// The files that `git diff` may open for `words`: each with a `/`, since `main:a/b` can be a path
+/// as well. As soon as one leads out of the folder, git may compare two files that need no
+/// repository (`git diff /tmp/a keys` opens `keys/a`), and then each word is one as it stands.
+/// None when a word says by a `:` how git is to read it, `:(top)a/b`, unless it leaves a path out.
+fn compared(words: &[Word]) -> Option<Vec<(Access, Word)>> {
+    let leaves_out =
+        |word: &Word| [":!", ":^", ":(exclude)"].iter().any(|out| word.text.starts_with(out));
+    if words.iter().any(|word| word.text.starts_with(':') && !leaves_out(word)) {
+        return None;
     }
-    Some(paths)
+    let are_files = words.iter().any(leads_out);
+    let opened = words.iter().filter(|word| are_files || has_folder(word) && !leaves_out(word));
+    Some(opened.map(|word| (Access::Read, word.clone())).collect())
 }
 
 /// The options by which git is told what to show of a commit or a branch.
@@ -657,26 +679,6 @@ fn prints_lines(script: &str) -> bool {
         let lines = print.strip_suffix('p');
         lines.is_some_and(|lines| lines.splitn(2, ',').all(line))
     })
-}
-
-/// Whether a `printf` format only prints its words. A number (`%d`, `%*s`) is worked out by zsh as
-/// a sum, which can hold a command, and `%n` sets a variable.
-fn only_prints(format: &str) -> bool {
-    let mut conversions = format.split('%').skip(1);
-    // An empty piece is a `%%`, and what follows it is text again.
-    while let Some(piece) = conversions.next() {
-        if piece.is_empty() {
-            if conversions.next().is_none() {
-                return false;
-            }
-            continue;
-        }
-        let kind = piece.trim_start_matches(|c: char| c.is_ascii_digit() || "-.".contains(c));
-        if !kind.starts_with(['s', 'b', 'c', 'q']) {
-            return false;
-        }
-    }
-    true
 }
 
 /// The folders before the tests of a `find` that only looks.

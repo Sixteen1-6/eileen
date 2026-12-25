@@ -14,16 +14,22 @@ pub(super) const KEYWORDS: &str = "case coproc declare do done elif else end esa
      float for foreach function if in integer local nocorrect noglob private readonly repeat select \
      then time typeset until while";
 
-/// The commands of a shell's own that can move it, or run in it what their words or a file say:
-/// nobody can tell where the commands after them run.
-pub(super) const MOVE: &str = ". builtin chdir command emulate eval exec mapfile popd pushd \
-     readarray source trap";
+/// The shells' own commands (bash's `compgen -b`, zsh's `builtins`) but for the words above, `:`,
+/// `[` and `-`, which are out already, and the seven that are read: `cd`, `echo`, `false`, `printf`,
+/// `pwd`, `test` and `true`. They can move the shell (`pushd`), run what a word of theirs holds in
+/// it (`eval`, `read 'a[$(x)]'`) or change what the commands after them mean (`set`, `hash`).
+pub(super) const BUILTINS: &str = ". alias autoload bg bind bindkey break builtin bye caller \
+     chdir command compadd comparguments compcall compctl compdescribe compfiles compgen \
+     compgroups complete compopt compquote compset comptags comptry compvalues continue dirs \
+     disable disown echotc echoti emulate enable eval exec exit fc fg functions getln getopts hash \
+     help history jobs kill let limit log logout mapfile popd print pushd pushln r read readarray \
+     rehash return sched set setopt shift shopt source suspend times trap ttyctl type ulimit \
+     umask unalias unfunction unhash unlimit unset unsetopt vared wait whence where which \
+     zcompile zformat zle zmodload zparseopts zregexparse zstyle";
 
-/// The commands of a shell's own that work out what stands in a word, as a sum or as a place in a
-/// list, and run what it holds: every shell runs `x` for `read 'a[$(x)]'`, and zsh for
-/// `printf %d 'path[$(x)]'` too.
-pub(super) const WORK_OUT: &str = "break bye compgen continue exit getln let logout print printf \
-     read return set shift test unset vared wait zformat zparseopts zregexparse zstyle";
+/// What `test` may ask about the one word after it. Every shell answers these alike, and none works
+/// the word out for them.
+const TESTS: &str = "-b -c -d -e -f -g -h -k -n -p -r -s -u -w -x -z -G -L -N -O -S";
 
 /// The variables that name no program, file or folder, so setting one for a command changes
 /// nothing the rule looks at (section 2.12, "Git runs code too").
@@ -160,12 +166,10 @@ impl<'a> Reader<'a> {
         }
         let nothing = if settings.is_empty() { Unclear::NoCommand } else { Unclear::Assignment };
         let program = program.ok_or(nothing)?;
-        let works_out = !program.home && is_one(WORK_OUT, &program.text);
-        let mut inside = args.iter().flat_map(|word| word.text.chars());
-        match inside.find(|c| works_out && matches!(c, '$' | '`')) {
-            Some(c) => Err(reason(c)),
-            None => Ok(Command { joined, settings, program, args, files, folders: Vec::new() }),
+        if works_out(&program, &args) {
+            return Err(Unclear::Builtin);
         }
+        Ok(Command { joined, settings, program, args, files, folders: Vec::new() })
     }
 
     /// Whether the command ends here: at the line's end or before an operator.
@@ -273,7 +277,11 @@ impl<'a> Reader<'a> {
         self.bump();
         let (inside, rest) = self.rest.split_once('\'').ok_or(Unclear::Unfinished)?;
         self.rest = rest;
-        if self.peek() == Some('\'') { Err(Unclear::QuotedTwice) } else { Ok(inside) }
+        if self.peek() == Some('\'') {
+            return Err(Unclear::QuotedTwice);
+        }
+        // zsh's `csh_junkie_quotes` takes the backslash away here.
+        if inside.contains("\\\n") { Err(Unclear::Backslash) } else { Ok(inside) }
     }
 
     /// A piece in double quotes, added to `text`.
@@ -313,7 +321,7 @@ impl<'a> Reader<'a> {
     /// bash 3.2 looks for the end of a `$(...)` by counting parentheses and quotes, without
     /// knowing about here documents, so a `)` in the text ends it early and what follows is no
     /// longer text: `$(...)` there runs. So the text may hold no parenthesis, quote, backquote,
-    /// `$` or backslash (`shells::bash_3_2_ends_a_message_early`).
+    /// `$` or backslash (`shells::left_out::what_is_left_out_can_be_something_else`).
     fn message(&mut self) -> Option<&'a str> {
         let text = self.rest.strip_prefix(MESSAGE_OPENS)?;
         // It ends at the first line that is `EOF`, which has to be the last one too.
@@ -374,6 +382,36 @@ fn sets_a_variable(start: &str) -> bool {
     })
 }
 
+/// Whether a command of the shell's own does more with `args` than print them (`printf`) or answer
+/// one question about a file or a text (`test`). zsh works a number out as a sum, which can hold a
+/// command or set a variable: `printf %d 'PATH=1'`, `test -t 'PATH=1'`.
+fn works_out(program: &Word, args: &[Word]) -> bool {
+    let first = args.first().map_or("", |word| word.text.as_str());
+    match program.text.as_str() {
+        "printf" => !only_prints(first),
+        "test" => args.len() != 2 || !is_one(TESTS, first),
+        _ => false,
+    }
+}
+
+/// Whether a `printf` with this format only prints its words: it is no option, and has no number to
+/// work out (`%d`, `%*s`) and no `%n`, which sets a variable. zsh takes `\u0025` for a `%` as well.
+fn only_prints(format: &str) -> bool {
+    if format.starts_with('-') || format.contains("\\u") || format.contains("\\U") {
+        return false;
+    }
+    let mut pieces = format.split('%').skip(1);
+    // An empty piece is a `%%`, and what follows it is text again.
+    while let Some(piece) = pieces.next() {
+        let kind = piece.trim_start_matches(|c: char| c.is_ascii_digit() || "-.".contains(c));
+        let is_word = kind.starts_with(['s', 'b', 'c', 'q']);
+        if !(is_word || piece.is_empty() && pieces.next().is_some()) {
+            return false;
+        }
+    }
+    true
+}
+
 /// Whether `name` is one of `names`, which have blanks between them.
 fn is_one(names: &str, name: &str) -> bool {
     names.split(' ').any(|one| one == name)
@@ -391,8 +429,8 @@ fn check_name(word: &Word) -> Result<(), Unclear> {
     if is_one(KEYWORDS, text) {
         return Err(Unclear::Keyword);
     }
-    if is_one(MOVE, text) {
-        return Err(Unclear::Folder);
+    if is_one(BUILTINS, text) {
+        return Err(Unclear::Builtin);
     }
     let first = text.chars().next().is_some_and(|c| c.is_alphanumeric() || "_./".contains(c));
     if first { Ok(()) } else { Err(Unclear::Name) }

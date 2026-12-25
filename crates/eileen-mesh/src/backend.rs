@@ -35,6 +35,7 @@ use serde_json::Value;
 use thiserror::Error;
 use tokio::sync::broadcast;
 
+pub(crate) use self::wait::turn_over;
 use crate::agents::within;
 use crate::node::{BUSY, Body, MachineId, Refusal};
 

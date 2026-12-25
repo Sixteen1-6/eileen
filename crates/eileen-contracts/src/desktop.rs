@@ -85,7 +85,8 @@ pub enum DesktopChange {
 pub struct Monitor {
     /// "screen two": its ordinal, left to right from 1.
     pub ordinal: u8,
-    /// Its device path, for example `\\.\DISPLAY1`.
+    /// Its device path, for example `\\?\DISPLAY#GSM5B09#...`. The short name `\\.\DISPLAY1` can go
+    /// to another monitor.
     pub device_path: String,
     /// Its name from the display's own data.
     pub friendly_name: String,

@@ -39,6 +39,7 @@ const PHRASES: &[&str] = &[
     "play the next one",
     "Eileen, what time is it?",
     "Eileen, tell me about rivers",
+    "Eileen, show me the rivers",
     "Eileen, create a file called hello dot txt",
     "mm-hm",
     "yeah",
@@ -122,6 +123,13 @@ impl Generator {
     #[must_use]
     pub const fn open_turn(&self) -> Option<TurnId> {
         self.turn
+    }
+
+    /// The open turn is over: what the user says next is a turn of its own.
+    pub const fn end_turn(&mut self) {
+        self.turn = None;
+        self.spoke = false;
+        self.over = None;
     }
 
     /// How long until the next barge-in window is due, ms, while the user speaks over Eileen:
@@ -236,9 +244,7 @@ impl Generator {
                 VoiceEvent::SpeechEnded { turn }
             }
             _ => {
-                self.turn = None;
-                self.spoke = false;
-                self.over = None;
+                self.end_turn();
                 VoiceEvent::EndOfTurn {
                     turn,
                     text: phrase(bytes)?,
@@ -328,7 +334,7 @@ mod tests {
     use eileen_contracts::speech::VoiceEvent;
     use eileen_stdx::rng::CoreRng;
 
-    use super::{Generator, InputKind, MAX_WINDOWS};
+    use super::{Generator, InputKind, MAX_WINDOWS, PHRASES};
     use crate::invariants::WINDOW_MS;
     use crate::profile::InputMix;
 
@@ -373,6 +379,15 @@ mod tests {
                     panic!("the generator does not draw {other:?}")
                 }
             }
+        }
+    }
+
+    /// The simulated brain and the resolver treat some words in their own way, which the random runs
+    /// check only when the user says them.
+    #[test]
+    fn the_user_says_the_words_that_the_parts_know() {
+        for known in ["show me", "tell me about", "file", "want coffee?", "play the next one"] {
+            assert!(PHRASES.iter().any(|phrase| phrase.contains(known)), "{known}");
         }
     }
 

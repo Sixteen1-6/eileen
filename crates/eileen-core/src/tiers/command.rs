@@ -119,8 +119,13 @@ fn one(command: &Command, alone: bool, call: &Call<'_>, found: &mut Found) {
         if let Some(sets) = git.sets.or_else(|| first.filter(|first| *first == "config")) {
             return found.because(Why::GitSetting, sets);
         }
-        if first == Some("checkout") {
-            return found.because(Why::Checkout, &written(command));
+        let has_better = match first {
+            Some("checkout") => Some(Why::Checkout),
+            Some("grep") => Some(Why::GitGrep),
+            _ => None,
+        };
+        if let Some(why) = has_better {
+            return found.because(why, &written(command));
         }
     }
     if runs_others(&name, &command.args) {
@@ -175,7 +180,7 @@ fn refused(word: &Word, args: &[Word], depth: u8) -> Option<(Why, String)> {
     if depth == 0 || !runs_others(&name, args) {
         return None;
     }
-    // A line of its own in one word: `bash -c 'sudo x'`, `eval 'sudo x'`.
+    // A line of its own in one word: `bash -c 'sudo x'`.
     let lines = args.iter().filter(|word| word.text.contains([' ', '\n', '\t']));
     let inside = lines
         .filter_map(|word| shell::bash_as_meant(&word.text).ok())

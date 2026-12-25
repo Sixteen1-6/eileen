@@ -873,8 +873,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     started after it finds the sign-in.
   - **Left.** The mark on that turn's message, and a worker with no sign-in, are
     `wp3/worker-signed-out`'s. A question that the user goes on with before the process's first init
-    was still apologised for, until `wp3/question-while-starting`. The simulator's brain ends only
-    with `Ordered` or `Other`, and no invariant says yet that a question sent to the brain must end.
+    was still apologised for, until `wp3/question-while-starting`. That a question sent to the brain
+    ends, whatever ends its process, is the simulator's invariant 19 since `wp1/question-ends`.
   - Tests: `eileen-stub-harness::it::brain::a_signed_out_cli_ends_the_brain_with_that_reason`,
     `it::brain::a_cli_that_is_not_there_is_the_reason_and_is_logged_once`,
     `it::brain::a_brain_not_ready_by_its_deadline_took_too_long`,
@@ -928,8 +928,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     many of Eileen's now go out. Such a turn ends the brain after its 30 s of silence, as it did
     before. So this is the first thing for that owner-run check to look at: if the CLI does it to
     Eileen, an interrupted turn needs a shorter limit of its own. A worker takes no interrupt before
-    its first init either. The simulator's brain still gives a `TurnDone` for a question taken back
-    before it was asked, which the component does not; the core drops it.
+    its first init either.
   - Tests:
     `eileen-stub-harness::it::component_brain::of_the_questions_asked_while_the_brain_starts_only_the_newest_reaches_it`,
     `it::component_brain::a_question_taken_back_while_the_brain_starts_is_never_asked`,
@@ -1183,6 +1182,33 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     Not tried with the real CLI.
 
   [git-setup]: https://github.com/git/git/blob/dec13ab65fd1479d0d70a320aeac692fd289dcf2/setup.c
+
+- `amend/worker-locale` (`type: amendment`): a worker's shell reads its line as UTF-8.
+  - **What was wrong**, tried on macOS 27.2: `/bin/bash` in the locale `zh_CN.eucCN` (`ja_JP.eucJP`
+    and `ko_KR.eucKR` do the same) runs the second `echo` of `echo "中" "; echo RAN; " "中"`, which
+    stands in quotes. A character there has two bytes and `中` has three in UTF-8, so the third and
+    the quote after it count as one character. In `zh_CN.GBK` macOS' C library did the same until it
+    began to look at the second byte ([its `gbk.c`][gbk]). GitHub's macOS 15 still does, which is
+    how two tests of the shell parser found it, and in 27.2 a backslash still counts as that byte:
+    `echo "中\"; echo RAN; #"` runs the second `echo`. zsh does not. Eileen reads every line as UTF-8.
+  - **Now** `LC_ALL`, `LC_CTYPE` and `LANG` reach a worker in UTF-8 and in the user's language:
+    `zh_CN.eucCN` is `zh_CN.UTF-8` for it. A name without a set gets one too, since it says nothing:
+    `zh_CN` is GB2312 in glibc and `en_IN` UTF-8 ([its `SUPPORTED`][glibc-locales]), and on macOS all
+    are UTF-8. glibc's `@euro` names a set too, and goes. `C`, `POSIX` and macOS' bare `UTF-8` stay:
+    in `C`, which a shell also falls back to where the computer lacks a locale, every byte stands
+    alone, so no quote is lost. A value that is no single name (a list with one for each category, or
+    a path) is left out.
+  - The price falls on whoever still uses an old set such as `de_DE.ISO8859-1`: a program that a
+    worker runs reads and writes UTF-8, so Python's `open()` fails on a file in that set. Where the
+    computer has their language in that old set alone, the program falls back to `C`, and some say
+    so (Perl warns, Python's `locale.setlocale` raises).
+  - Not covered: a `.zshenv`, or the file that `BASH_ENV` names, that sets such a locale; and a
+    `PATH_LOCALE` (macOS) whose folder keeps another set under a name with UTF-8, which nobody has
+    by accident. glibc refuses such a one.
+  - Test: `session::env::tests::a_worker_s_shell_reads_its_line_as_utf_8_and_keeps_the_user_s_language`.
+
+  [glibc-locales]: https://github.com/bminor/glibc/blob/a6eb8285d9bfb7ec0875b85ca356e833ff964d4f/localedata/SUPPORTED
+  [gbk]: https://github.com/apple-oss-distributions/Libc/blob/71bbe350ab79eef58113991d817ccc6165061a64/locale/FreeBSD/gbk.c
 
 ## Surprises
 

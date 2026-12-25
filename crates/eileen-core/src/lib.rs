@@ -64,6 +64,9 @@
 //!   where the user's own click runs them. A marker that comes after the answer began only stops
 //!   it: the window and the topic have moved. The words of an unsure turn that ended, failed or
 //!   was cut off by a command with nothing said show the same way.
+//! - Every question to the brain ends, and by then something was said or shown for it: the answer,
+//!   what the brain did, why there is none, or the words of an unsure turn greyed (invariant 19).
+//!   Text without a letter or a digit counts as nothing, since the voice is silent on it.
 //! - Barge-in ducks at the first window, pauses at the third consecutive one and resolves within
 //!   600 ms of the pause (invariant 2); the brain is told exactly the heard prefix (invariant 3).
 //! - Mute and calls silence speech and earcons (invariant 9). During a call only speech that
@@ -217,6 +220,7 @@ pub mod shell;
 mod spans;
 mod speech;
 pub mod tiers;
+mod tool_answer;
 pub mod turn;
 mod user_error;
 mod worker;
@@ -246,7 +250,7 @@ use crate::addressee::Window;
 use crate::announce::Queue;
 use crate::brain::Brain;
 use crate::call_frames::CallFrames;
-use crate::hud::Hud;
+use crate::hud::{Hud, ScreenPart};
 use crate::job::Jobs;
 use crate::life::SpeechLife;
 use crate::mute::MuteEpoch;
@@ -708,8 +712,9 @@ impl Core {
             UserInput::Cli { text } => self.typed(cx, text.get(), TurnSource::Cli),
             UserInput::CancelJob(id) => self.cancel(cx, id, CancelSource::Hud),
             UserInput::Hud { input: HudInput::DismissPanel, .. } => {
-                self.hud.dismiss_panel();
-                self.announcements.panel_notice(None);
+                if self.hud.dismiss_panel() {
+                    self.announcements.panel_notice(None);
+                }
             }
             // The user's own click on the greyed words: they run as if they had been addressed.
             UserInput::Hud { input: HudInput::RunHeardLine { turn }, physical: true } => {
@@ -740,7 +745,7 @@ impl Core {
             Some(TimerKind::Speech) => self.speech_timer(cx),
             Some(TimerKind::Brain) => self.brain_timer(cx),
             Some(TimerKind::Greyed) => self.hud.ungrey(),
-            Some(TimerKind::Panel) => self.show_screen(cx, false),
+            Some(TimerKind::Panel) => self.show_screen(cx, ScreenPart::Lines),
             Some(TimerKind::Announce | TimerKind::WorkerHooks) | None => {}
         }
     }

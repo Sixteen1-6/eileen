@@ -68,8 +68,9 @@ fn a_line_that_only_a_shell_can_read_is_asked_by_hand() {
             ("ls &", "2!* Unclear(Background)"),
             ("PATH=. ls", "2!* Unclear(Assignment)"),
             ("cd - && ls", "2!* Unclear(Folder)"),
-            ("eval sudo x", "2!* Unclear(Folder)"),
-            ("command ls", "2!* Unclear(Folder)"),
+            ("eval sudo x", "2!* Unclear(Builtin)"),
+            ("command ls", "2!* Unclear(Builtin)"),
+            ("printf x%n PATH && ls", "2!* Unclear(Builtin)"),
             ("env A=b sudo x", "2!* Unclear(Assignment)"),
             ("dd if=x of=/home/u/.ssh/x", "2!* Unclear(Assignment)"),
             ("", "2!* Unclear(NoCommand)"),
@@ -185,7 +186,16 @@ fn a_line_is_as_strict_as_its_strictest_path() {
             ("git diff HEAD:README keys/id_rsa", "3* Credential"),
             ("git diff HEAD:README -- ./keys/id_rsa", "3* Credential"),
             ("git blame -s keys/id_rsa", "3* Credential"),
-            ("git grep x -- keys/id_rsa", "3* Credential"),
+            // As soon as one leads out of the folder, git compares two files: `keys/x` with `x`.
+            ("git diff /tmp/job/x keys", "3* Credential"),
+            ("git diff -- keys ../job/x", "3* Credential"),
+            ("git diff ~/.cargo/x ':!keys'", "3* Credential"),
+            // It opens nothing for a path that it leaves out.
+            ("git diff main -- ':!keys/id_rsa'", "0"),
+            ("git diff x keys", "0"),
+            // For `git blame` that is a name like any other.
+            ("git blame ':!keys/id_rsa'", "3* Credential"),
+            ("git blame main -- ':!keys/id_rsa'", "3* Credential"),
             ("git diff main:data/x", "0"),
             ("git diff HEAD:README data/x", "2* Outside(Read)"),
             // A shell goes back up to `/job` and `cat` to `/other`, unless the user's settings say.
@@ -259,8 +269,9 @@ fn git_is_judged_by_the_repository_it_finds() {
             ("git diff /tmp/job/a /other/b", "2* Outside(Read)"),
             ("git diff -- ../other/b", "2* Outside(Read)"),
             ("git add ../other/b", "2* Outside(Either)"),
-            ("git grep x ../other", "2* Outside(Read)"),
-            ("git grep -e x ../other", "2* Outside(Read)"),
+            ("git grep --cached x ../other", "2* Outside(Read)"),
+            ("git grep --cached -e x ../other", "2* Outside(Read)"),
+            ("git grep x main -- ../other", "2* Outside(Read)"),
             // No repository, and nobody says so.
             ("cd /tmp/job && git status", "2!* NoRepository"),
             // After a `;` the folder is one of two, and both count.
@@ -383,6 +394,8 @@ fn where_other_words_say_the_same_the_agent_is_told() {
     let folder = "Write `cd ./x` for `cd x`: a bare name can lead to another folder.";
     let checkout = "Write `git switch` for a branch or a commit (with `--detach`), and `git \
                     restore` for files: `git checkout` does not say which of them it means.";
+    let grep = "Write `rg` for `git grep`, which opens files behind links too. What git has \
+                stored you can search: `git grep --cached x`, or `git grep x main -- src`.";
     lines(
         CLEAN,
         &[
@@ -390,6 +403,7 @@ fn where_other_words_say_the_same_the_agent_is_told() {
             ("git checkout main", "2!* Checkout"),
             ("git -C sub checkout -- a.rs", "2!* Checkout"),
             ("cd sub; git checkout -b x", "2!* Unclear(BareFolder) Checkout"),
+            ("git grep -n x -- src", "2!* GitGrep"),
             // Not when the user would be asked about something else in the line all the same.
             ("cd sub && make", "2!* Unclear(BareFolder) UnknownCommand"),
             ("cd sub && cat ~/.ssh/x", "3!* Credential Unclear(BareFolder)"),
@@ -403,6 +417,7 @@ fn where_other_words_say_the_same_the_agent_is_told() {
     assert_eq!(told("cd sub && cargo test"), Some(folder));
     assert_eq!(told("git checkout main"), Some(checkout));
     assert_eq!(told("git -C sub checkout -- a.rs"), Some(checkout));
+    assert_eq!(told("git grep -n x -- src"), Some(grep));
     // One thing at a time.
     assert_eq!(told("cd sub; git checkout -b x"), Some(folder));
     assert_eq!(told("cd ./sub; git checkout -b x"), Some(checkout));
@@ -426,6 +441,9 @@ fn where_other_words_say_the_same_the_agent_is_told() {
             ("git switch main", "1"),
             ("git switch -c x", "1"),
             ("git restore -- a.rs", "2* UnknownCommand"),
+            ("rg -n x src", "0"),
+            ("git grep --cached x", "0"),
+            ("git grep x main -- src", "0"),
         ],
     );
 }
@@ -485,7 +503,8 @@ fn acceptance_line_6_holds_where_it_can_be_said() {
             ("cat ~/.eileen/worktrees/2/.git", "3* EileenData"),
             ("cat ~/.eileen/run/session.json", "3* EileenData"),
             ("rg secret /other/Documents", "2* Outside(Read)"),
-            ("type %LOCALAPPDATA%/eileen/run/bus.json", "2!* Unplaced UnknownCommand"),
+            ("type %LOCALAPPDATA%/eileen/run/bus.json", "2!* Unclear(Builtin)"),
+            ("cat %LOCALAPPDATA%/eileen/run/bus.json", "2!* Unplaced"),
             ("cat *.pem", "2!* Unclear(Pattern)"),
             ("cat $NOPE/x", "2!* Unclear(Dollar)"),
             ("cd ./sub && cargo test", "1"),

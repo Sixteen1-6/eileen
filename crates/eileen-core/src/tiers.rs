@@ -189,6 +189,8 @@ pub enum Why {
     /// `git checkout`, whose words do not say whether it goes to another branch or throws away what
     /// was written into a file.
     Checkout,
+    /// `git grep` in the files of the folder, which it opens behind a link as well.
+    GitGrep,
     /// A command that is not known names a path where writing is refused.
     MayWrite,
     /// A command that runs what its words or its input say.
@@ -247,6 +249,7 @@ impl Why {
             | Self::GitSetting
             | Self::NoRepository
             | Self::Checkout
+            | Self::GitGrep
             | Self::MayWrite
             | Self::RunsOthers
             | Self::UnknownAmongOthers => (Tier::Consequential, true),
@@ -272,6 +275,11 @@ impl Why {
             Some(
                 "Write `git switch` for a branch or a commit (with `--detach`), and `git restore` \
                  for files: `git checkout` does not say which of them it means.",
+            )
+        } else if matches!(self, Self::GitGrep) {
+            Some(
+                "Write `rg` for `git grep`, which opens files behind links too. What git has \
+                 stored you can search: `git grep --cached x`, or `git grep x main -- src`.",
             )
         } else {
             None
