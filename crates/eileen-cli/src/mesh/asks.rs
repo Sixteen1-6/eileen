@@ -42,7 +42,11 @@
 //!   oldest comes first and the rest are counted, an answer that fails says so, a yes is for one
 //!   request that was read, and an agent that heard three noes is not asked about any more.
 
+#[cfg_attr(not(test), expect(dead_code, reason = "nothing types it yet"))]
+mod allow;
 mod answer;
+#[cfg_attr(not(test), expect(dead_code, reason = "nothing is allowed by it yet"))]
+mod record;
 pub(super) mod terminal;
 mod visible;
 mod words;

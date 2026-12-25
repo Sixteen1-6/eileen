@@ -18,6 +18,7 @@ use std::mem;
 use std::time::Duration;
 
 use eileen_contracts::ids::Untrusted;
+use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{Want, WantNeed};
 use eileen_mesh::backend::MeshError;
 use eileen_mesh::serve::Request;
@@ -80,7 +81,7 @@ impl<'a> Reply<'a> {
 }
 
 /// The first word of `text`, and what comes after it.
-fn first_word(text: &str) -> (&str, &str) {
+pub(super) fn first_word(text: &str) -> (&str, &str) {
     let text = text.trim();
     let (first, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
     (first, rest.trim_start())
@@ -88,8 +89,13 @@ fn first_word(text: &str) -> (&str, &str) {
 
 /// Who asks: `Claude on studio (fix-login)`.
 pub(super) fn who(request: &Request) -> String {
-    let (ai, computer) = (request.route.display_name(), name(&request.computer));
-    match said(&request.label) {
+    who_is(&request.route, &request.computer, said(&request.label))
+}
+
+/// The same of any agent.
+pub(super) fn who_is(route: &Route, computer: &str, label: &str) -> String {
+    let (ai, computer) = (route.display_name(), name(computer));
+    match label {
         "" => format!("{ai} on {computer}"),
         label => format!("{ai} on {computer} ({})", name(label)),
     }
@@ -266,7 +272,6 @@ fn command(want: &Want) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use eileen_contracts::jobs::Route;
     use eileen_contracts::mesh::{WantCovers, WantReason, WantText};
     use proptest::prelude::*;
 
