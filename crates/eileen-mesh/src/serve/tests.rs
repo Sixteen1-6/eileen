@@ -2,6 +2,7 @@
 
 mod leaving;
 mod log;
+mod modes;
 mod pairing;
 mod permits;
 mod strangers;
