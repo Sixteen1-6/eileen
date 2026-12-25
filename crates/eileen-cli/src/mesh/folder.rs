@@ -23,7 +23,7 @@ use eileen_mesh::roster::{MAX_FILE_BYTES, Roster, RosterError};
 use eileen_mesh::serve::Keep;
 use eileen_runtime::cli::data_dir;
 use eileen_runtime::sessions::{OsRandom, TOKEN_BYTES, TokenSource as _};
-use eileen_supervisor::ipc::{NotRead, read_at_most, write_user_only};
+use eileen_supervisor::ipc::{IpcError, NotRead, read_at_most, write_user_only};
 
 use super::{KEEP, MeshError, cannot};
 
@@ -141,8 +141,13 @@ impl Held {
     /// Stores the bytes of a roster, where only this user can read them.
     pub fn keep(&self) -> Keep {
         let path = self.folder.0.join(ROSTER);
-        Box::new(move |bytes| write_user_only(&path, bytes).map_err(io::Error::other))
+        Box::new(move |bytes| write_user_only(&path, bytes).map_err(what_the_system_said))
     }
+}
+
+/// The system's own error, by whose kind a person is told why.
+fn what_the_system_said(error: IpcError) -> io::Error {
+    if let IpcError::Os { source, .. } = error { source } else { io::Error::other(error) }
 }
 
 /// Fills `bytes` from the OS's generator.
@@ -232,13 +237,35 @@ mod tests {
         let data = Data::new();
         let held = data.folder().hold().unwrap();
         let path = held.folder().path().join(ROSTER);
+        assert!(path.ends_with("mesh/roster.json"), "as the error calls it");
+        let where_it_is = "The file is `mesh/roster.json` in Eileen's data folder. If you move it \
+                           away, this computer begins anew, and every pairing has to be made again.";
         let large = vec![b' '; MAX_FILE_BYTES + 1];
-        for bytes in [&b""[..], b"{\"format\":1", b"{\"format\":2}", &large] {
+        for (bytes, damaged) in [
+            (&b""[..], true),
+            (b"{\"format\":1", true),
+            (&large, true),
+            // Whoever updates Eileen can use it as it is.
+            (b"{\"format\":2}", false),
+        ] {
             fs::write(&path, bytes).unwrap();
-            assert!(matches!(held.roster(), Err(MeshError::Roster(_))));
-            assert!(matches!(data.folder().roster(), Err(MeshError::Roster(_))));
+            for why in [held.roster().unwrap_err(), data.folder().roster().unwrap_err()] {
+                assert!(matches!(why, MeshError::Roster(_)));
+                assert_eq!(why.to_string().ends_with(where_it_is), damaged, "{why}");
+            }
             assert_eq!(fs::read(&path).unwrap(), bytes, "it is as it was");
         }
+    }
+
+    #[test]
+    fn why_it_was_not_written_is_what_the_system_said() {
+        let data = Data::new();
+        let held = data.folder().hold().unwrap();
+        // No system puts a file in the place of a folder.
+        fs::create_dir(held.folder().path().join(ROSTER)).unwrap();
+        let why = held.keep()(b"{}").unwrap_err();
+        assert!(why.raw_os_error().is_some(), "{why:?}");
+        assert_ne!(why.kind(), io::ErrorKind::Other);
     }
 
     #[cfg(unix)]

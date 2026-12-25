@@ -138,8 +138,11 @@ const KEEP: &str = "write its Mesh file";
 const fn more(error: RosterError) -> &'static str {
     match error {
         RosterError::Full => " `eileen mesh forget` does that.",
+        RosterError::Damaged(_) => {
+            " The file is `mesh/roster.json` in Eileen's data folder. If you move it away, this \
+             computer begins anew, and every pairing has to be made again."
+        }
         RosterError::Later(_)
-        | RosterError::Damaged(_)
         | RosterError::Itself
         | RosterError::Unknown
         | RosterError::NoPlace
