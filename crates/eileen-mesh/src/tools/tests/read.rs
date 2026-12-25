@@ -267,18 +267,27 @@ async fn what_explains_the_new_entries_is_looked_for_before_them() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_recap_that_cannot_be_explained_in_time_is_none() {
+async fn a_recap_knows_how_the_last_turn_went_or_there_is_none() {
     // Its pages are short, and each takes a second.
     let mut script = Script::new(&[1], 1_203);
     (script.holds, script.takes) = (Some(64), Duration::from_secs(1));
     script.events.insert(950, used("a", "Bash", json!({"command": "cargo test"})));
     script.events.insert(1_190, done("a", false));
     let within = |millis| Instant::now() + Duration::from_millis(millis);
-    // Two pages for the newest entries, five back to the use that failed, and one for more.
+    // Two pages for the newest entries, five back to the use that failed, and one for more. It
+    // covers them all.
     let story = reader!(script).story(Some(10), within(8_500)).await.unwrap();
-    assert_eq!((story.entries[0].seq, seqs(&story.before).contains(&950)), (1_076, true));
-    // It would not say that a tool failed.
-    let error = reader!(script).story(Some(10), within(6_500)).await.unwrap_err();
+    assert_eq!(seqs(&story.entries), (756..=1_203).collect::<Vec<_>>());
+    // Without the time to find that use, all else is still told.
+    let story = reader!(script).story(Some(10), within(6_500)).await.unwrap();
+    assert_eq!(seqs(&story.entries), (1_076..=1_203).collect::<Vec<_>>());
+
+    // Tools that ended long after the turn. A recap of them alone would say that it went well.
+    script.events.extend((1_000..=1_203).map(|seq| (seq, done("b", true))));
+    script.events.insert(999, turn_ended(true, "Out of credit."));
+    let story = reader!(script).story(Some(1_190), within(6_500)).await.unwrap();
+    assert!(seqs(&story.before).contains(&999));
+    let error = reader!(script).story(Some(1_190), within(4_500)).await.unwrap_err();
     assert!(matches!(error, MeshError::NoAnswer), "{error:?}");
 }
 
@@ -288,16 +297,16 @@ async fn what_a_recap_covers_is_explained_however_late_it_was_read() {
     let mut script = Script::new(&[1], 1_203);
     script.holds = Some(64);
     script.events.extend([
-        (500, used("early", "Bash", json!({"command": "cargo test"}))),
+        (490, used("early", "Bash", json!({"command": "cargo test"}))),
         (600, done("early", false)),
         (1_100, used("late", "Bash", json!({"command": "cargo fmt"}))),
         (1_190, done("late", false)),
     ]);
     let story = reader!(script).story(None, in_time()).await.unwrap();
     let from = story.entries[0].seq;
-    assert!((501..600).contains(&from), "it covers the failure and not its start: {from}");
+    assert!((491..600).contains(&from), "it covers the failure and not its start: {from}");
     assert_eq!(story.before.last().map(|entry| entry.seq), Some(from - 1), "none is there twice");
-    assert!(seqs(&story.before).contains(&500));
+    assert!(seqs(&story.before).contains(&490));
 }
 
 #[tokio::test]

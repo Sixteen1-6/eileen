@@ -86,6 +86,15 @@ impl Story {
         self
     }
 
+    /// The same with what was read before its entries among them, as far as it was asked for.
+    pub(super) fn with_all_that_was_read(mut self) -> Self {
+        let not_asked_for = self.before.partition_point(|entry| entry.seq <= self.after);
+        let mut entries = self.before.split_off(not_asked_for);
+        entries.append(&mut self.entries);
+        self.entries = entries;
+        self
+    }
+
     /// The number its entries start after.
     pub(super) fn starts_after(&self) -> u64 {
         let first = self.entries.first().map(|entry| entry.seq.saturating_sub(1));
@@ -173,8 +182,12 @@ impl Story {
 /// Whether `entries` say, with those `before` them, which tools failed and how the last turn went.
 pub(super) fn is_explained(entries: &[AgentEntry], before: &[AgentEntry]) -> bool {
     let begun: BTreeSet<_> = before.iter().filter_map(begun).collect();
-    let turn = Gist::of(entries).failed.or_else(|| Gist::of(before).failed);
-    turn.is_some() && late_failures(entries).is_subset(&begun)
+    last_turn(entries, before).is_some() && late_failures(entries).is_subset(&begun)
+}
+
+/// Whether the last turn ended in an error, when `entries` or those `before` them say so.
+pub(super) fn last_turn(entries: &[AgentEntry], before: &[AgentEntry]) -> Option<bool> {
+    Gist::of(entries).failed.or_else(|| Gist::of(before).failed)
 }
 
 /// Whether the agent was given a message among these.
