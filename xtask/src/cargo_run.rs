@@ -386,17 +386,17 @@ pub(crate) fn pre_push(options: &PrePushOptions, out: &mut dyn Write) -> io::Res
     if let Some(selection) = tested {
         say_library_tests_skipped(&selection, out)?;
     }
-    // Phase A: CI does not run `lint-repo` yet and `main` still has findings in WP10's crates
-    // (docs/wp/WP0-foundation.md), so the hook reports them without blocking the push. It blocks
-    // once phase B adds `lint-repo` to CI.
+    // CI's `hygiene` job runs `lint-repo` against `xtask/tidy/baseline.toml`, so the hook stops
+    // the push on the same problems.
+    let code = finish(&ran, out)?;
     if crate::lint_repo::main(&crate::repo_root(), out)? != ExitCode::SUCCESS {
         writeln!(
             out,
-            "xtask: lint-repo found problems (above); the push goes on, since CI does not run \
-             lint-repo until WP0 phase B"
+            "xtask: FAILED: lint-repo (above); CI's hygiene job would fail the same way"
         )?;
+        return Ok(ExitCode::from(crate::EXIT_FINDINGS));
     }
-    finish(&ran, out)
+    Ok(code)
 }
 
 /// The commit `HEAD` names, when git can say.

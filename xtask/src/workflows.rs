@@ -20,6 +20,7 @@ mod tests {
     mod fuzz;
     #[cfg(unix)]
     mod lanes;
+    mod lint_repo;
     mod long;
     #[cfg(unix)]
     mod macos;
