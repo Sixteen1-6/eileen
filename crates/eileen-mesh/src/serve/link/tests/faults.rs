@@ -2,7 +2,7 @@
 
 use std::pin::pin;
 
-use eileen_contracts::mesh::AgentEntry;
+use eileen_contracts::mesh::{AgentEntry, MAX_ENTRIES};
 
 use super::*;
 use crate::agents::MAX_AGENTS;
@@ -228,6 +228,45 @@ async fn a_slow_connection_brings_everything_and_answers_each_order_in_time() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_connection_too_slow_for_whole_pages_brings_everything_all_the_same() {
+    // Two pages take 40 s, and an answer is late after 20 s.
+    let slowest = busy(6 * 1024, 2, 0).await;
+    assert!(slowest < 60 * SECOND, "{slowest:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn people_who_read_much_at_once_all_get_a_page_and_hold_up_no_order() {
+    let (remote, host) = (remote(), host());
+    host.ask(name::START, start(1, "work")).unwrap();
+    for number in 2..=13 {
+        host.ask(name::START, start(number, "two megabytes")).unwrap();
+    }
+    settle().await;
+    let reads: Vec<_> = (2..=13)
+        .map(|number| {
+            let read = ReadAgent { agent: id(number), after: 0, limit: MAX_ENTRIES };
+            let (remote, read) = (remote.clone(), body(&read));
+            let page = async move { remote.carry(name::READ, read).await };
+            eileen_rt::task::spawn("test.read", page)
+        })
+        .collect();
+    let orders = async {
+        for number in 1..=4 {
+            let asked = Instant::now();
+            remote.carry(name::TELL, tell(1, number, "and this")).await.unwrap();
+            assert!(asked.elapsed() < 14 * SECOND, "order {number}: {:?}", asked.elapsed());
+        }
+        for (read, number) in reads.into_iter().zip(2..) {
+            let page = read.await.unwrap().unwrap();
+            let page: AgentPage = serde_json::from_value(Value::Object(page)).unwrap();
+            assert_eq!(page.agent.id, id(number));
+            assert!(!page.entries.is_empty(), "agent {number}");
+        }
+    };
+    during(linked_over(slow(20 * 1024)).await, (&remote, &host), orders).await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_question_is_heard_in_time_while_the_home_reads_what_it_missed() {
     let (events, mut told) = broadcast::channel(1024);
     let (remote, host) = (Remote::new(MachineId::from_random([2; 16]), events), host());
@@ -271,10 +310,10 @@ async fn a_computer_that_is_being_read_gives_its_own_orders_in_time() {
             sleep(10 * SECOND).await;
         }
     };
-    let (mut far, mut near) = linked_over(slow(20 * 1024)).await;
+    let (far, near) = linked_over(slow(20 * 1024)).await;
     tokio::select! {
-        end = talk(&mut near, Some(&ours), Some(&them)) => panic!("{end}"),
-        end = talk(&mut far, Some(&theirs), Some(&us)) => panic!("{end}"),
+        (end, _) = talk(near, Some(&ours), Some(&them)) => panic!("{end}"),
+        (end, _) = talk(far, Some(&theirs), Some(&us)) => panic!("{end}"),
         () = orders => {}
     }
     let read = std::iter::from_fn(|| told.try_recv().ok());

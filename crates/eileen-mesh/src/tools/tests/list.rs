@@ -47,7 +47,7 @@ fn offering(routes: usize, computers: Vec<(Machine, Vec<Agent>)>) -> MeshListOut
     });
     let lists = machines.0.iter().zip(lists).collect();
     let most = usize::from(spec::LIST) * 2;
-    let list = list(&machines, lists, NOW, most);
+    let list = list(&machines, &Known::default(), lists, NOW, most);
     assert!(written(&list) <= most);
     list
 }
@@ -114,7 +114,7 @@ fn a_computer_that_offers_a_thousand_routes_still_shows_its_agents() {
 /// The entry of one computer that answered so.
 fn one(answer: Listed, most: usize) -> MeshMachine {
     let machines = Machines(vec![machine(1, "Desk")]);
-    let list = list(&machines, vec![(&machines.0[0], answer)], NOW, most);
+    let list = list(&machines, &Known::default(), vec![(&machines.0[0], answer)], NOW, most);
     assert!(written(&list) <= most, "{most}: {list:?}");
     let [desk] = list.machines.try_into().unwrap();
     desk
@@ -186,16 +186,44 @@ fn a_computer_that_went_away_while_it_was_asked_is_away() {
 }
 
 #[test]
-fn an_agent_stays_on_the_computer_it_was_first_found_on() {
+fn an_agent_stays_on_the_computer_it_was_first_known_on() {
     let [one, other] = [1, 2].map(|number| MachineId::from_random([number; 16]));
     let agent = |number| AgentId::from_parts(1, number);
     let mut known = Known::default();
-    known.learn(agent(0), &one);
-    known.learn(agent(0), &other);
-    assert_eq!(known.of(agent(0)), Some(one));
-    for number in 1..=1_024 {
-        known.learn(agent(number), &other);
+    for number in 0..=1_024 {
+        known.learn(agent(number), &one);
     }
     assert_eq!(known.of(agent(0)), None, "the oldest is forgotten");
-    assert_eq!(known.of(agent(1)), Some(other));
+    // Another one that says it has thousands takes none of them, and makes nobody forget them.
+    for number in 1..5_000 {
+        known.learn(agent(number), &other);
+    }
+    for number in [1, 1_024] {
+        assert_eq!(known.of(agent(number)), Some(one.clone()), "{number}");
+    }
+    assert_eq!(known.of(agent(4_999)), Some(other));
+}
+
+#[test]
+fn where_an_agent_is_is_learned_when_every_computer_says_what_it_has() {
+    let [one, other] = [1, 2].map(|number| machine(number, "Desk"));
+    let never_linked = Machine { id: None, ..machine(3, "Tablet") };
+    let has = |numbers: &[u128]| {
+        let agents = numbers.iter().map(|number| agent(*number, AgentState::Idle, None, 1));
+        Some(Ok(AgentList { routes: Vec::new(), agents: agents.collect() }))
+    };
+    let on = |lists: [Listed; 2]| {
+        let mut known = Known::default();
+        let machines = [&one, &other, &never_linked];
+        let lists: Vec<_> = machines.into_iter().zip(lists.into_iter().chain([None])).collect();
+        known.learn_from(&lists);
+        [1, 2, 3].map(|number| known.of(AgentId::from_parts(1, number)))
+    };
+    // The second has agent 2 as well, or says so.
+    let both = on([has(&[1, 2, 2]), has(&[2, 3])]);
+    assert_eq!(both, [one.id.clone(), None, other.id.clone()]);
+    for unasked in [None, Some(Err(MeshError::NoAnswer)), Some(Err(MeshError::Unreadable))] {
+        assert_eq!(on([has(&[1]), unasked.clone()]), [None, None, None], "{unasked:?}");
+        assert_eq!(on([unasked, has(&[1])]), [None, None, None]);
+    }
 }

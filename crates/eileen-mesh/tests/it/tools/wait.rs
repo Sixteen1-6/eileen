@@ -58,6 +58,28 @@ async fn a_wait_tells_apart_who_is_away_and_who_is_lost() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn the_computers_that_an_agent_may_be_on_are_named_in_whole_quotes() {
+    let long: Vec<_> = (90..95).map(|length| "\"".repeat(length)).collect();
+    let labels: Vec<_> = ["Desk"].into_iter().chain(long.iter().map(String::as_str)).collect();
+    let world = World::new(&labels);
+    for computer in 0..labels.len() {
+        world.net.set(computer, Way::Away);
+    }
+    let (waited, _) = world.wait(&[&nobody()], 0).await;
+    let why = waited["away"][0]["why"].as_str().unwrap();
+    let names = why.strip_prefix("it may be on one that cannot be asked now: ").unwrap();
+    let names: Vec<_> = names.split(", ").collect();
+    let [desk, first, "…", last] = names.as_slice() else { panic!("{why}") };
+    assert_eq!(*desk, "\"Desk\"");
+    for name in [first, last] {
+        // A quote in a name is written with a backslash, here as in JSON.
+        let name: String = serde_json::from_str(name).unwrap();
+        let [start, end] = [name.starts_with("\"\""), name.ends_with("\"\"")];
+        assert!(start && name.contains('…') && end, "{why}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn an_agent_is_found_again_once_its_computer_is_back() {
     let world = World::new(&["Desk", "Laptop"]);
     let agent = world.start("Laptop", "take 60").await;

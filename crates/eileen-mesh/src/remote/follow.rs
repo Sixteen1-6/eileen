@@ -15,11 +15,6 @@ use crate::backend::Happened;
 
 /// The most agents followed on one computer. One keeps [`crate::agents::MAX_AGENTS`] today.
 pub(super) const MAX_FOLLOWED: usize = 1024;
-/// The most pages on their way at once. One takes up to 128 KiB, and answers to orders go out
-/// behind them. Eight at 40 KiB a second took so long that the connection was given up before they
-/// arrived; two arrive at 20 KiB a second too, and orders get their answers meanwhile.
-pub(crate) const MAX_READS: usize = 2;
-
 /// How many of the latest agents that are followed no more are remembered.
 pub(crate) const MAX_LEFT: usize = 1024;
 
@@ -160,12 +155,8 @@ impl Follow {
         self.wants.settled(agent, request);
     }
 
-    /// The next page to read, if one is missing and there is room for it beside the `open` ones,
-    /// which are on their way for any agent. Call [`Follow::reads`] once it is on its way.
-    pub(super) fn next(&self, open: usize) -> Option<ReadAgent> {
-        if open >= MAX_READS {
-            return None;
-        }
+    /// The next page to read, if one is missing. Call [`Follow::reads`] once it is on its way.
+    pub(super) fn next(&self) -> Option<ReadAgent> {
         // Each in its turn, so that one that never stops does not keep the others waiting.
         let behind = |agent: &Followed| agent.reading.is_none() && agent.have < agent.last;
         let behind = self.agents.iter().filter(|(_, agent)| behind(agent));
