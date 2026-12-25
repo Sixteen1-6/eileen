@@ -11,6 +11,7 @@ use eileen_platform::hud::HudWaker;
 
 use super::canvas::Area;
 use super::cf::{Owned, Ref};
+use super::front::{Desktop, has_its_own_full_screen, hides_the_menu_bar};
 use super::news::listen;
 use super::objc::{Held, Object, Pool, class, messages, method};
 
@@ -78,6 +79,7 @@ static WOKEN: AtomicBool = AtomicBool::new(false);
 pub(crate) struct App {
     /// The `NSApplication`, the one of the process.
     shared: Held,
+    desktop: Desktop,
     /// Tells the system that what this does is for the user, so that it does not slow the process
     /// down while its windows are hidden.
     _activity: Option<Held>,
@@ -108,7 +110,7 @@ pub(crate) enum Event {
         age: Duration,
         source: Source,
     },
-    /// A waker was called, or the system told of a change to the displays.
+    /// A waker was called, or the system told of a change that the HUD is to look at.
     Woken,
     /// Something that is the system's own.
     Other,
@@ -157,8 +159,31 @@ impl App {
         let _set = unsafe { SETS_INTEGER(app, method(c"setActivationPolicy:"), PROHIBITED) };
         // SAFETY: the app, which has no loop of its own that would do this.
         unsafe { DOES(app, method(c"finishLaunching")) };
-        listen().ok_or(missing)?;
-        Ok(Self { shared, _activity: activity() })
+        let desktop = Desktop::new().ok_or_else(|| missing.clone())?;
+        listen(&shared, &desktop).ok_or(missing)?;
+        Ok(Self { shared, desktop, _activity: activity() })
+    }
+
+    /// Follows the first display, after a change to any.
+    pub(crate) fn follow(&self) {
+        self.desktop.show();
+    }
+
+    /// Whether an app has the first display in full-screen mode, the system's or one of its own.
+    pub(crate) fn full_screen(&self) -> bool {
+        self.desktop.is_away() || has_its_own_full_screen(self.options())
+    }
+
+    /// Whether the app in front hides the menu bar, as a slide show or a game does.
+    pub(crate) fn hides_the_menu_bar(&self) -> bool {
+        hides_the_menu_bar(self.options())
+    }
+
+    /// What the app in front does with the menu bar and the Dock.
+    fn options(&self) -> isize {
+        let options = method(c"currentSystemPresentationOptions");
+        // SAFETY: the app, whose property is a set of flags.
+        unsafe { GIVES_INTEGER(self.shared.as_ptr(), options) }
     }
 
     /// Waits for the next event until the time is up, which gives `None`.
