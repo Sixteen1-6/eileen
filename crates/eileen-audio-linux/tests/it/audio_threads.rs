@@ -93,8 +93,13 @@ fn telling(
 }
 
 /// The next `count` calls the fake reports.
+#[track_caller]
 fn next(fakes: &Fakes, calls: &mut mpsc::Receiver<Call>, count: usize) -> Vec<Call> {
-    (0..count).map(|_| fakes.next(calls).unwrap().unwrap()).collect()
+    let next = |at| match fakes.next(calls) {
+        Ok(Some(call)) => call,
+        Ok(None) | Err(_) => panic!("rtkit got {at} calls more, not {count}"),
+    };
+    (0..count).map(next).collect()
 }
 
 #[test]
@@ -120,14 +125,14 @@ fn a_runs_microphone_and_speakers_threads_are_registered_once_each_while_they_pl
 /// The thread of a request for real time at the priority Eileen asks for.
 #[track_caller]
 fn realtime(call: Call) -> u64 {
-    let Call::Realtime(thread, 10) = call else { panic!("{call:?}") };
+    let Call::Realtime(thread, 10) = call else { panic!("not for real time at 10: {call:?}") };
     thread
 }
 
 /// The thread of a call that puts one back.
 #[track_caller]
 fn reverted(call: Call) -> u64 {
-    let Call::HighPriority(thread, 0..) = call else { panic!("{call:?}") };
+    let Call::HighPriority(thread, 0..) = call else { panic!("not a revert: {call:?}") };
     thread
 }
 
