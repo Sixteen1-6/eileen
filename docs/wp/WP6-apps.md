@@ -196,7 +196,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   The tool handler that uses it is still open.
 - 2026-12-25: the 10-minute fuzz runs, with `cargo xtask fuzz`: `registry_reply` over 7,807,237
   inputs, `media_link` over 9,578,561, `npm_lock` over 2,647,908, `resolve_settings` over
-  20,192,403, `resolve_reply` over 4,838,482, `tool_list` over 131,023 and `pypi_install` over
+  20,192,403, `resolve_reply` over 4,931,230, `tool_list` over 131,023 and `pypi_install` over
   7,982,852, no failure. The run of `tool_list` before that one stopped at a line with a raw tab in
   a field's name, which JSON does not allow and `serde_json` passes where a name is read as bytes.
   Now each line is checked as a whole first, and the line is in `fuzz/regressions/tool_list/`.
@@ -1056,7 +1056,6 @@ Every pull request also meets the rules section 6.1 sets for every package.
     ten minutes before an hour, but not with a leader, counts from that hour too. Eileen names the
     timecode where a time ended. A replayed recipe does not name the second place, but it shows the
     face and asks before it changes anything.
-    timecode where a time ended.
 - Where a time is on a timeline (`wp6/resolve-timecode`), by the rule above and after reading how
   eight programs count timecode:
   - **Read.** [davinci-resolve-mcp
