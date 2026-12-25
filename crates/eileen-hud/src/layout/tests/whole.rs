@@ -12,7 +12,7 @@ use crate::layout::{NORMAL, SCALE_RANGE, Screen, Standing, blank, layout, right}
 use crate::text::{Extent, FixedWidth, TextMeasure};
 
 /// Whether a click on the strip sends an input that `wanted` picks.
-fn takes(frame: &Frame, wanted: impl Fn(&HudInput) -> bool) -> bool {
+pub(super) fn takes(frame: &Frame, wanted: impl Fn(&HudInput) -> bool) -> bool {
     frame.strip.hits().any(|(_, input)| wanted(input))
 }
 
@@ -28,7 +28,7 @@ fn runs(frame: &Frame) -> bool {
     takes(frame, |input| matches!(input, HudInput::RunHeardLine { .. }))
 }
 
-fn says(frame: &Frame, text: &str) -> bool {
+pub(super) fn says(frame: &Frame, text: &str) -> bool {
     texts(&frame.strip.items).contains(&text)
 }
 
@@ -48,9 +48,14 @@ pub(super) fn whole<'f>(frame: &'f Frame, content: &str) -> Option<&'f Text> {
     boxes.into_iter().find(|text| shows_whole(text) && high(text))
 }
 
+/// A desktop monitor `h` pixels high.
+pub(super) fn screen(h: u32) -> Screen {
+    Screen { work_area: Rect { x: 0, y: 0, w: 1366, h }, dpi_pct: 100 }
+}
+
 /// `state` on a monitor with room for it at every scale of the HUD's own and at several of the
 /// monitor's.
-fn at_every_scale(state: &HudState) -> impl Iterator<Item = (String, Frame)> {
+pub(super) fn at_every_scale(state: &HudState) -> impl Iterator<Item = (String, Frame)> {
     let work_area = Rect { x: 0, y: 0, w: 7680, h: 4320 };
     let scales = [100, 125, 150, 175].into_iter();
     scales
@@ -72,7 +77,7 @@ fn asked(summary: &str) -> HudState {
 }
 
 /// `text` in Unicode's tag characters, which draw nothing and which a model can read.
-fn tagged(text: &str) -> String {
+pub(super) fn tagged(text: &str) -> String {
     text.chars().filter_map(|c| char::from_u32(0xE_0000 + u32::from(c))).collect()
 }
 

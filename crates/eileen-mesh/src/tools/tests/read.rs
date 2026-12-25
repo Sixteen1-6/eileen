@@ -478,3 +478,35 @@ fn an_entry_that_is_too_long_by_itself_is_cut() {
         assert_eq!(shows(vec![entry(1), entry(2)], 1, None, 2).next, None, "the newest one");
     }
 }
+
+#[test]
+fn of_a_call_that_is_too_long_every_part_is_shown() {
+    // Only `mesh_read` cuts it, for a model that can permit nothing. A person reads all of it.
+    let words = |text: &str| Untrusted::new(text.to_owned());
+    let part = |what: &str, text: &str| WantText { what: words(what), text: words(text) };
+    let long = |letter: &str| format!("starts {} ends", letter.repeat(15_000));
+    let reason =
+        WantReason { rule: words("outside"), text: words("It is not its own."), about: None };
+    let want = Want {
+        tool: words("Edit"),
+        folder: words("/home/me/notes"),
+        shows: vec![part("file", "a.md"), part("old", &long("o")), part("new", &long("n"))],
+        needs: vec![WantNeed::Yes],
+        covers: WantCovers::ThisCall,
+        why: vec![reason],
+        waits_s: 1_800,
+    };
+    let entry = AgentEntry { seq: 1, at: WallTime(0), event: AgentEvent::Wants(want.clone()) };
+    let out = shows(vec![entry], 1, Some(0), 1);
+    assert!(out.cut);
+    let AgentEvent::Wants(shown) = &out.entries[0].event else { panic!("{out:?}") };
+    assert_eq!(shown.shows[0], want.shows[0], "what is short is whole");
+    for (part, whole) in shown.shows.iter().zip(&want.shows).skip(1) {
+        let text = part.text.get();
+        assert_eq!(part.what, whole.what);
+        assert!(text.starts_with("starts ") && text.ends_with(" ends"), "{text}");
+        assert!(text.contains(" characters left out "), "{text}");
+    }
+    let rest = |want: &Want| Want { shows: Vec::new(), why: Vec::new(), ..want.clone() };
+    assert_eq!((rest(shown), shown.why.len()), (rest(&want), 0));
+}

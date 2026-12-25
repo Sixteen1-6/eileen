@@ -29,7 +29,7 @@ use tokio::sync::oneshot::{self, error::TryRecvError};
 use crate::agents::{Agents, MAX_AGENTS, MAX_RUNNING, Order};
 use crate::backend::{Happened, MeshError};
 use crate::link::MAX_MESSAGE_BYTES;
-use crate::node::{AskError, Body, Heard, MAX_OPEN, Refusal, RunId};
+use crate::node::{AskError, BUSY, Body, Heard, MAX_OPEN, Refusal, RunId};
 use crate::remote::{Answer, CARRY_DEADLINE, MAX_CARRIED, MAX_LEFT, MAX_READS, State};
 
 /// Both computers forget the oldest of what they remember. The input ends before any of it is due.
@@ -165,6 +165,8 @@ struct Became {
     unsure: bool,
     /// Every answer there was.
     answers: Vec<Result<Body, Refusal>>,
+    /// How many of this run's were not refused when the last of them came. It may have done one.
+    not_refused: u32,
 }
 
 /// A request on its way.
@@ -301,6 +303,7 @@ impl Home {
         if let Some(Open { key, page: false }) = self.open.remove(&id) {
             let became = self.became.entry(key).or_default();
             became.refused_now += u32::from(answer.is_err());
+            became.not_refused = became.made_now.saturating_sub(became.refused_now);
             became.answers.push(answer.clone());
         }
         self.state.heard(Heard::Answer { id, answer })
@@ -408,8 +411,14 @@ impl Home {
         };
         self.seen.answered += u32::from(answer.is_ok());
         self.seen.refused += u32::from(answer.is_err());
-        let was_given = self.became.get(key).is_some_and(|became| became.answers.contains(&answer));
-        if was_given { Ok(()) } else { Err("somebody got the answer to another request") }
+        let given = self.became.get(key).filter(|became| became.answers.contains(&answer));
+        let Some(became) = given else { return Err("somebody got the answer to another request") };
+        // A computer that is closing refuses like this before it looks what it did.
+        let unlooked = answer.is_err_and(|refusal| refusal.code == BUSY);
+        if unlooked && became.not_refused > 0 {
+            return Err("somebody was told no of what may have been done");
+        }
+        Ok(())
     }
 
     /// Whether a request may end like this.

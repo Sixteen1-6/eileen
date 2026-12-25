@@ -15,6 +15,7 @@ async fn met() -> (Meets, Meets) {
         accept(far, &two, about(), offer, fresh(4)),
     );
     let (Ok(near), Ok(Accepted::Meeting(far))) = (near, far) else { panic!("they did not meet") };
+    assert_eq!(near.comparison(), far.comparison(), "what their people compare");
     (near, *far)
 }
 
@@ -42,6 +43,46 @@ async fn whoever_says_yes_last_pairs_only_if_the_other_computer_hears_it() {
     assert_eq!(last.key().await, Err(End::Silent));
     assert_eq!(said.elapsed(), HANDSHAKE_DEADLINE);
     assert!(matches!(near.await, Ok(Agreed { .. })), "it hears it when it wakes");
+}
+
+#[tokio::test]
+async fn a_last_yes_that_a_reset_answers_was_not_heard() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (one, two) = (roster(1), roster(2));
+    let dials = async {
+        let stream = tcp(address).await?;
+        // Dropping it resets the connection, as a computer does that knows it no more.
+        stream.set_zero_linger().unwrap();
+        dial_pairing(stream, one.keys(), code(), None, fresh(3)).await
+    };
+    let accepts = async {
+        let (stream, _) = listener.accept().await.unwrap();
+        accept(stream, &two, about(), offer, fresh(4)).await
+    };
+    let (Ok(mut near), Ok(Accepted::Meeting(far))) = tokio::join!(dials, accepts) else {
+        panic!("they did not meet")
+    };
+    near.line.approve(near.pipe.out()).unwrap();
+    near.pipe.flush().await.unwrap();
+    let last = far.approve().await.unwrap();
+    drop(near);
+    assert_eq!(last.key().await, Err(End::Cut));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_goodbye_after_a_sleep_does_not_say_that_the_last_yes_was_heard() {
+    let key = roster(1).keys().public();
+    for (slept, heard) in [(9 * SECOND, Ok(key)), (11 * SECOND, Err(End::Silent))] {
+        let (mut near, far) = met().await;
+        near.line.approve(near.pipe.out()).unwrap();
+        near.pipe.flush().await.unwrap();
+        let mut last = far.approve().await.unwrap();
+        last.pipe.sleep(slept);
+        // By then the other computer may have given up, and it hangs up in the same way.
+        let (_, said) = tokio::join!(near.pipe.leave(), last.key());
+        assert_eq!(said, heard, "{slept:?}");
+    }
 }
 
 #[tokio::test(start_paused = true)]

@@ -65,8 +65,9 @@ impl std::fmt::Debug for Fresh {
 /// What the bytes that arrived amount to.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
-    /// Pairing: this machine holds the code. Show its fingerprint and call [`Line::approve`], or
-    /// drop the line. Nothing may be pinned yet.
+    /// Pairing: this machine holds the code. Show the [`super::Comparison`] of its key and this
+    /// one's, and call [`Line::approve`] once this side's person saw the same at the other machine,
+    /// or drop the line. Nothing may be pinned yet.
     Found {
         /// The other machine's key.
         machine: PublicKey,

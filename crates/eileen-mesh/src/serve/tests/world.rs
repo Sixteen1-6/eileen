@@ -4,8 +4,10 @@ use std::collections::BTreeMap;
 use std::future::pending;
 use std::io;
 use std::net::IpAddr;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Mutex, MutexGuard, OnceLock};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use eileen_contracts::ids::WallTime;
@@ -15,7 +17,8 @@ use eileen_stdx::clock::ManualClock;
 use eileen_stdx::rng::CoreRng;
 use serde_json::{Value, json};
 use tokio::io::{
-    AsyncReadExt as _, AsyncWriteExt as _, DuplexStream, ReadHalf, WriteHalf, duplex, split,
+    AsyncRead, AsyncReadExt as _, AsyncWriteExt as _, DuplexStream, ReadBuf, ReadHalf, WriteHalf,
+    duplex, join, sink, split,
 };
 use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
@@ -193,6 +196,23 @@ impl Listener for Door {
             }
         })
     }
+}
+
+struct Broken;
+
+impl AsyncRead for Broken {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        _: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        panic!("a fault in this program")
+    }
+}
+
+/// A connection on which this program meets a fault as soon as it reads.
+pub(super) fn broken() -> Wire {
+    Box::new(join(Broken, sink()))
 }
 
 /// How one computer reaches the others.
