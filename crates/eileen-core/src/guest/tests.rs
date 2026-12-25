@@ -2,8 +2,8 @@ use eileen_contracts::ids::{CallId, MonoTime, ToolName, WallTime};
 use eileen_contracts::jobs::{Route, Tier, TurnSource};
 
 use super::{
-    Act, Agent, Answer, Call, Connection, Facts, Guests, KeyDigest, NotYet, Now, Question, Refusal,
-    Reply, Request, Standing, User, Waits,
+    Act, Agent, Answer, Call, Connection, Facts, Guests, KeyDigest, Need, NotYet, Now, Question,
+    Refusal, Reply, Request, Standing, User, Waits,
 };
 
 mod arrivals;
@@ -16,8 +16,8 @@ const MINUTE: u64 = 60 * SECOND;
 const HOUR: u64 = 60 * MINUTE;
 const DAY: u64 = 24 * HOUR;
 
-/// How long a call waits for its answer, a question for the user's, and a result for the next
-/// call.
+/// How long a call waits for its answer, a question for the user's, and a yes, a no or a result
+/// for the next call.
 const ANSWER: u64 = 45 * SECOND;
 const QUESTION: u64 = 30 * MINUTE;
 const KEEP: u64 = 5 * MINUTE;
@@ -215,6 +215,16 @@ const fn connecting(agent: Route) -> Question {
     Question::Connect { agent, program: false }
 }
 
+/// The question that Codex's `n`th call raised.
+fn asked(n: u64, need: Need) -> Question {
+    Question::Call { agent: CODEX, call: id(n), need }
+}
+
+/// The question about a site.
+fn site(n: u64, host: &str) -> Question {
+    asked(n, Need::Standing(Standing::Site(host.to_owned())))
+}
+
 /// What a call asks for, and what the core finds out about it.
 #[derive(Debug, Clone)]
 struct Want {
@@ -253,7 +263,7 @@ fn open(host: &str) -> Want {
     }
 }
 
-/// Renders over a file, which needs the user's yes each time.
+/// Renders over a file, which the user is asked about each time.
 fn render() -> Want {
     Want {
         tool: ToolName::new("apps_resolve").unwrap(),

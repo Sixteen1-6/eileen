@@ -571,8 +571,8 @@ async fn no_two_nodes_have_one_pipe_whether_they_have_a_door_or_not() {
         make(&root, &RoutingConfig::default(), pipe(name), door, None)
     };
     for door in [Some(door()), None] {
-        let Err(CliError::Wiring(why)) = another(2, "test", door) else { panic!("one for both") };
-        assert!(why.starts_with("the owner's dispatcher pipe"), "{why}");
+        let same = another(2, "test", door);
+        assert!(matches!(same, Err(CliError::AlreadyRuns)), "one for both");
     }
     let (calls, mut taken) = channel::bounded("test.calls", NonZeroUsize::MIN);
     let _open = another(2, "other", Some(Door { calls, ..door() })).expect("another name");
