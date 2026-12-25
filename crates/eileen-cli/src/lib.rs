@@ -69,12 +69,11 @@
 //!
 //! - `eileen_runtime::cli::run` starts tracing for the core process before it calls
 //!   [`wiring::wire`], so the wiring's own lines are written: `local_time.unread`,
-//!   `harness.unset` (no shim or no `claude` found, so sessions refuse to start, or no jobs folder
-//!   in the home), `speech.unserved` (this OS has no pipes for Eileen, so no speech),
-//!   `sound.unserved` and `sound.device` (the real devices, in a person's words), `paths.partial`
-//!   (run-wide folders it could not read, by variable name and count) and `test.route` (a test's
-//!   part in place of a real one; with `silent`, a test that hears nothing; with `error`, a script
-//!   not written).
+//!   `harness.unset` (no shim or `claude`, so sessions refuse to start, or no jobs folder),
+//!   `speech.unserved` (this OS has no pipes for Eileen, so no speech), `sound.unserved` and
+//!   `sound.device` (the real devices, in a person's words), `paths.partial` (run-wide folders it
+//!   could not read, by variable name and count) and `test.route` (a test's part in place of a
+//!   real one; with `silent`, a test that hears nothing; with `error`, a script not written).
 //!
 //! # Do not change without a decision record
 //!
