@@ -1921,7 +1921,12 @@ pub enum VoiceEvent {
     MicElsewhereAt { held: bool, frame: u64 },                     // from the audio component, not the speech process:
                                                                    // the answer to AudioCmd::MicElsewhere, from frame on
                                                                    // (D107, 2.8)
+    VoiceLost { why: VoiceLoss },                                  // no voice for the rest of this process's life
+                                                                   // (3.3.7): replies are only shown
 }
+/// Files of the voice's model are missing; it did not load; it failed too often, and the process ends for it once
+/// nothing is said, so that the next one loads it again.
+pub enum VoiceLoss { FilesMissing, NotLoaded, Stopped }
 /// The listening half of the first run's calibration (section 2.8), as stored in calibration.toml: the addressee
 /// score's level reference, the name matcher's extra aliases and whether the clip enrolled the speaker check reach
 /// the core only through this type.
@@ -2257,6 +2262,8 @@ pub enum UserErrorKind {                   // WP1 adds the other kinds with thei
     JobKindUnavailable,
     BrainStopped,                          // the brain's process ended by itself or could not start, and the core
                                            // starts it again; its BrainExit (3.3.3) gives the sentence and the fix
+    VoiceLost,                             // the speech process has no voice, so replies are only shown; its VoiceLoss
+                                           // (3.3.3) gives the sentence, which names what to run
     Unexpected,                            // no template, offers "explain that" (2.13)
 }
 pub enum FixAction { OpenUri { uri: String }, Doctor { area: String }, Setting { change: SettingChange }, Retry { job: JobId },
@@ -2393,6 +2400,8 @@ Named pipe `\\.\pipe\eileen-speech-<session>` (on Linux a Unix socket under `$XD
 ```
 
 `len` is validated against the kind's maximum before any allocation (fuzz target `speech_frame`). VAD, ASR and barge-in state are keyed by `source`. PCM goes straight to the audio driver; the core only sees `ClauseReady`, `Played` and `Paused`. The speech process sends no `BargeInWindow` for a replayed frame, since the core's energy fallback covered that time (section 2.8), and sets `SpeechStarted.replayed` (section 3.3.3) on a turn whose speech began in one.
+
+A speech process with no voice goes on listening and answers each clause with no samples, so its words are only shown. It says why with `VoiceLost`, at most once in its life: as the first event of its connection when files of the voice's model are missing or it did not load, or when a voice that worked is not asked any more. A run of the model that is only late can come back and is not told. The core puts a `UserError` of kind `VoiceLost` (section 3.3.4) on the bus each time.
 
 #### 3.3.8 Worker and brain drivers
 

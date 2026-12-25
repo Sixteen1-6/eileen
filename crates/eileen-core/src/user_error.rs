@@ -4,6 +4,7 @@
 
 use eileen_contracts::bus::{FixAction, UserError, UserErrorKind};
 use eileen_contracts::harness::{AccountProblem, BrainExit};
+use eileen_contracts::speech::VoiceLoss;
 
 /// A `jobs_dispatch` of `ml_project`, the one kind v0.1 does not run (section 2.5): the
 /// sentence says ML projects on the user's Colab come in the next version and offers what runs
@@ -106,4 +107,28 @@ pub(crate) const fn brain_stopped_sentence(reason: BrainExit) -> Option<&'static
              me again in a moment."
         }
     })
+}
+
+/// The speech process has no voice, for `why`. It says so once in its life, and so does this. No
+/// fix action starts a program, so the sentence names it: setup fetches the files that are missing
+/// and those that are not as listed, into the usual data folder unless the variable names another.
+/// The process looks for its voice only as it starts, and only one whose voice stopped ends for it.
+pub(crate) fn voice_lost(why: VoiceLoss) -> UserError {
+    let sentence = match why {
+        VoiceLoss::FilesMissing => {
+            "Files of my voice are missing, so I only show my answers: run `eileen-speech setup` \
+             (the program is beside eileen, and if you gave this run a data folder, set \
+             EILEEN_DATA_DIR to it for setup), then start me again."
+        }
+        VoiceLoss::NotLoaded => {
+            "My voice did not load, so I only show my answers: start me again, and if that does \
+             not help, run `eileen-speech setup`, which checks its files (the program is beside \
+             eileen, and if you gave this run a data folder, set EILEEN_DATA_DIR to it for setup)."
+        }
+        VoiceLoss::Stopped => {
+            "My voice stopped working, so I only show my answers for now: I load it again by \
+             myself once nobody has spoken for a moment."
+        }
+    };
+    UserError { kind: UserErrorKind::VoiceLost, sentence: sentence.to_owned(), fix: None }
 }

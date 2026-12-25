@@ -28,7 +28,9 @@
 //! too long is stopped, and until it comes back every clause is ready at once with no samples;
 //! then the voice is asked again, since a PC that slept or ran out of memory is no broken model.
 //! After [`FAILURES_MAX`] failures in a row it is not asked any more, and [`Speaking::fit`] ends
-//! the process at a quiet moment, so that the next one loads the voice again. Quiet is more than
+//! the process at a quiet moment, so that the next one loads the voice again. The core is told once
+//! that the process has no voice any more, as it is told at the start of one that found none
+//! ([`VoiceEvent::VoiceLost`]); a run that is only late can come back, so of it nothing is said. Quiet is more than
 //! no open turn and an empty outbox at that instant: an end that was said and has not left the
 //! process yet would go with it ([`Unfit::Failing`](crate::lane::Unfit::Failing)).
 
@@ -39,7 +41,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use eileen_contracts::ids::{SpeakId, TraceCtx};
-use eileen_contracts::speech::{PcmHeader, SpeechEventFrame, VoiceEvent};
+use eileen_contracts::speech::{PcmHeader, SpeechEventFrame, VoiceEvent, VoiceLoss};
 use eileen_rt::channel::Receiver;
 use eileen_stdx::num;
 use tokio::sync::mpsc::error::TryRecvError;
@@ -215,6 +217,8 @@ struct Health {
     late: bool,
     /// Why the voice is not asked any more.
     broken: Option<String>,
+    /// Why there is no voice from now on, until the core was told.
+    untold: Option<VoiceLoss>,
 }
 
 impl Health {
@@ -230,6 +234,7 @@ impl Health {
         if self.broken.is_none() {
             tracing::error!(why, "the voice does not work; replies are only shown from now on");
             self.broken = Some(why);
+            self.untold = Some(VoiceLoss::Stopped);
         }
     }
 }
@@ -259,15 +264,16 @@ pub(crate) struct Speaking {
 }
 
 impl Speaking {
-    /// Speaks with `voice`; without one every reply is only shown. A voice that breaks ends the
+    /// Speaks with `voice`; without one every reply is only shown, and the core is told why. A voice that breaks ends the
     /// process, from `repair_from` on: an hour after the last end for that reason, or after this
     /// process started when nobody knows of one, so a voice that breaks each time costs one start
     /// an hour.
-    pub(crate) fn new(voice: Option<Voice>, repair_from: Instant) -> Self {
+    pub(crate) fn new(voice: Result<Voice, VoiceLoss>, repair_from: Instant) -> Self {
         let now = Instant::now();
+        let untold = voice.as_ref().err().copied();
         Self {
-            voice,
-            health: Health::default(),
+            voice: voice.ok(),
+            health: Health { untold, ..Health::default() },
             repair_from,
             numbers: None,
             owed: VecDeque::new(),
@@ -404,6 +410,12 @@ impl Speaking {
     /// Does the next thing there is to do, if any can be done now.
     fn step(&mut self, to: &mut Replies<'_>) -> bool {
         self.hear_back();
+        // Before anything else that is owed: the core has the reason before the next clause that is
+        // ready without sound.
+        if let Some(why) = self.health.untold.take() {
+            answer(TraceCtx::default(), VoiceEvent::VoiceLost { why }, to);
+            return true;
+        }
         let line = match self.owed.front_mut() {
             None => return false,
             Some(&mut Owed::Done { ctx, speak }) => {
@@ -542,7 +554,7 @@ impl Speaking {
 
     /// How long until there is something to do that no bell rings for.
     fn wait(&self) -> Option<Duration> {
-        if self.no_room {
+        if self.no_room || self.health.untold.is_some() {
             return Some(Duration::ZERO);
         }
         let sound = self.spoken.as_ref().and_then(|spoken| match spoken.next() {

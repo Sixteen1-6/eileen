@@ -28,7 +28,7 @@
 
 - **A missing voice model is said nowhere but in the log** (WP4, WP1). `eileen-speech` starts
   without it and replies are only shown, so there is no exit code to read; the core would need
-  another signal.
+  another signal. Settled by [voice-missing-line.md](voice-missing-line.md).
 - **`eileen-speech setup` does not know a run's `--data-dir`** (WP2, WP4). Started by hand it fills
   the usual data folder, or the one `EILEEN_DATA_DIR` names, so a person whose run was given another
   folder has to name that one to it. The console says so in a fixed row, at every run, since the

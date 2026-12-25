@@ -593,6 +593,25 @@ pub enum VoiceEvent {
         /// The first frame captured after the change was stamped.
         frame: u64,
     },
+    /// Eileen has no voice for as long as this speech process lives, so replies are only shown:
+    /// sent once, at the start of the connection or when the voice stops working. Listening goes on.
+    VoiceLost {
+        /// Why.
+        why: VoiceLoss,
+    },
+}
+
+/// Why the speech process has no voice, as far as it matters to what the person can do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum VoiceLoss {
+    /// Files of its model are not in the data folder; `eileen-speech setup` fetches them.
+    FilesMissing,
+    /// Its files are there, and it did not load, or not in time.
+    NotLoaded,
+    /// It loaded and then failed too often. The process ends for it once nothing is said, and the
+    /// next one loads the voice again.
+    Stopped,
 }
 
 /// Why a turn ended.
@@ -791,6 +810,7 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<SpeechHelloFrame>();
     r.add::<LanguageSupport>();
     r.add::<VoiceEvent>();
+    r.add::<VoiceLoss>();
     r.add::<TurnEndReason>();
     r.add::<VoiceCalibration>();
     r.add::<SpeechCheckRequest>();

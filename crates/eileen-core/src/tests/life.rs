@@ -3,12 +3,12 @@
 //! killed process's exit, the turn open when speech went down, and replies on the HUD while
 //! speech is down or the microphone is muted, with the HUD line's limit.
 
-use eileen_contracts::bus::BusEvent;
+use eileen_contracts::bus::{BusEvent, UserError, UserErrorKind};
 use eileen_contracts::connectors::{SidecarCmd, SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{Effect, Input, PlaybackEvent, TimerId, UserInput};
 use eileen_contracts::hud::{HudStateLine, MAX_LINE_BYTES, MicState};
 use eileen_contracts::ids::{MonoTime, TurnId};
-use eileen_contracts::speech::{EXIT_LIBRARY_MISSING, EXIT_MODELS_MISSING, VoiceEvent};
+use eileen_contracts::speech::{EXIT_LIBRARY_MISSING, EXIT_MODELS_MISSING, VoiceEvent, VoiceLoss};
 
 use super::{
     Harness, ask_brain, brain_turn, delta, done, end_of_turn, events, ports, ready, speech, spoken,
@@ -153,6 +153,52 @@ fn a_speech_process_without_its_models_says_so_when_it_starts_again() {
             })
             .collect();
         assert_eq!(told, [why], "{code:?}");
+    }
+}
+
+/// The sentences of the errors about the voice in `effects`.
+fn voice_errors(effects: &[Effect]) -> Vec<&str> {
+    let of_the_voice = |event| match event {
+        &BusEvent::UserError(UserError {
+            kind: UserErrorKind::VoiceLost,
+            ref sentence,
+            fix: None,
+        }) => Some(sentence.as_str()),
+        _ => None,
+    };
+    events(effects).into_iter().filter_map(of_the_voice).collect()
+}
+
+/// The speech process says it once in its life, so the core does too. The next process says it
+/// again if it has no voice either; of one that has its voice there is nothing to say.
+#[test]
+fn a_speech_process_without_its_voice_is_told_once_and_after_a_restart_only_if_it_says_so() {
+    for (why, says) in [
+        (VoiceLoss::FilesMissing, "run `eileen-speech setup`"),
+        (VoiceLoss::NotLoaded, "run `eileen-speech setup`"),
+        (VoiceLoss::Stopped, "I load it again by myself"),
+    ] {
+        let lost = || Input::Voice(VoiceEvent::VoiceLost { why });
+        let (mut h, _) = up();
+        let effects = h.step(lost());
+        let told = voice_errors(&effects);
+        assert!(told.len() == 1 && told[0].contains(says), "{why:?}: {told:?}");
+        assert!(!told[0].contains(['/', '\\']), "no path: {told:?}");
+        assert_eq!(h.mic(), Some(&MicState::Listening), "{why:?}: she hears as before");
+        let effects = h.step(typed("what time is it"));
+        assert_eq!(voice_errors(&effects), [""; 0], "{why:?}: not at a reply");
+
+        for again in [false, true] {
+            let effects = h.step(exited());
+            let at = h.now_ms + 1_000 * (1 + u64::from(again));
+            let restart = timer_at(&effects, at).expect("restarted after a backoff step");
+            let mut effects = fire(&mut h, restart, at);
+            effects.extend(h.step(speech(ready())));
+            assert_eq!(voice_errors(&effects), [""; 0], "{why:?}: the next one may have a voice");
+            if again {
+                assert_eq!(voice_errors(&h.step(lost())).len(), 1, "{why:?}: it has none either");
+            }
+        }
     }
 }
 
