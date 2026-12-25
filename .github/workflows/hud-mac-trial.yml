@@ -36,7 +36,7 @@ jobs:
         with:
           tool: cargo-nextest@0.9.148
       - name: Tests of the HUD
-        timeout-minutes: 20
+        timeout-minutes: 25
         run: cargo nextest run -p eileen-hud -p eileen-hud-mac --locked --profile ci --failure-output immediate
       - name: The demo, with a picture every 2 seconds
         if: always()

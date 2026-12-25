@@ -99,6 +99,26 @@ impl Hud {
         timeout(HANG, shown).await.expect("other windows than these")
     }
 
+    /// The most windows that show at a time while it starts, as a script that looks again and again
+    /// sees it: from the moment on when the system lists the first one of its own, the point.
+    async fn most_as_it_starts(&self) -> u32 {
+        let looks = "
+            ObjC.import('Cocoa');
+            function run([pid]) {
+                let [most, looks] = [0, 0];
+                while (looks < 200) {
+                    const list = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0);
+                    const all = ObjC.deepUnwrap(ObjC.castRefToObject(list));
+                    const ours = all.filter(window => window.kCGWindowOwnerPID == pid);
+                    if (ours.length > 0) looks += 1;
+                    const shown = ours.filter(window => window.kCGWindowAlpha > 0.1).length;
+                    most = Math.max(most, shown);
+                }
+                return most;
+            }";
+        script(looks, &[&self.child.id().unwrap().to_string()]).await.parse().unwrap()
+    }
+
     /// Closes its pipe, as a core that ends does.
     async fn end(mut self) {
         drop(self.states);
@@ -375,8 +395,13 @@ async fn it_hides_while_an_app_has_the_screen_for_itself() {
     let app = OtherApp::open("Slides").await;
     app.set("slides", true);
     let [] = hud.windows().await;
+    let mut late = Hud::start();
+    late.say(listening(Corner::BottomRight)).await;
+    assert_eq!(late.most_as_it_starts().await, 0, "one that starts meanwhile never shows up");
     app.set("slides", false);
     let [_] = hud.windows().await;
+    let [_] = late.windows().await;
+    late.end().await;
 
     app.set("full", true);
     app.until("true true false").await;
