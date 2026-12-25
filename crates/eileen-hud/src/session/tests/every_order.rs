@@ -3,11 +3,14 @@
 
 use eileen_contracts::hud::{HudInput, HudState};
 
-use super::{DESKTOP, asking, at, confirm, delete, draws, email, find, muted_as, showing, up};
+use super::{
+    DESKTOP, Session, asking, at, confirm, delete, draws, email, find, muted_as, showing, up,
+};
 use crate::draw::Rect;
 use crate::layout::{Standing, layout};
 use crate::protocol::{encode_input, encode_state};
-use crate::session::{Click, MIN_SETTLE, Session, UNMUTE_SETTLE, holds};
+use crate::session::{Click, MIN_SETTLE, UNMUTE_SETTLE, holds};
+use crate::text::FixedWidth;
 
 /// The settle time of the sessions here, [`MIN_SETTLE`], in milliseconds.
 const SETTLE: u32 = 500;
@@ -106,7 +109,7 @@ impl World {
         let points = [HudInput::Approve(email()), HudInput::Mute, answer];
         let points = points.map(|input| find(&first, &input));
         let control = |state: &HudState, (x, y): (i32, i32)| -> (Rect, HudInput) {
-            let frame = layout(state, Standing::Latest, &DESKTOP, at(0));
+            let frame = layout(state, Standing::Latest, &DESKTOP, at(0), &FixedWidth);
             let (rect, input) = frame.strip.hits().find(|(rect, _)| holds(rect, x, y)).unwrap();
             (*rect, input.clone())
         };

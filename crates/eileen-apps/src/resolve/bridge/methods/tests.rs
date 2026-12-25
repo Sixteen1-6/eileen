@@ -7,11 +7,25 @@ use super::{
 use crate::resolve::bridge::{Failure, MAX_ARG_CHARS, MAX_MESSAGE_CHARS};
 
 /// What a request reads from a result.
-fn read<M: Method>(request: &M, result: Value) -> Result<M::Reply, Failure> {
+pub(super) fn read<M: Method>(request: &M, result: Value) -> Result<M::Reply, Failure> {
     request.read(Ok(result))
 }
 
-fn names(names: &[&str], current: Option<&str>) -> Names {
+/// A request's line, and how many seconds it has.
+type Sent = (String, u64);
+
+pub(super) fn sent<M: Method>(request: &M) -> Sent {
+    (line(request).unwrap(), M::TIME_NS / 1_000_000_000)
+}
+
+/// Checks that each request is the line and has the seconds beside it.
+pub(super) fn assert_sent(requests: &[(Sent, (&str, u64))]) {
+    for ((line, seconds), expected) in requests {
+        assert_eq!((line.as_str(), *seconds), *expected);
+    }
+}
+
+pub(super) fn names(names: &[&str], current: Option<&str>) -> Names {
     Names {
         names: names.iter().map(|name| (*name).to_owned()).collect(),
         current: current.map(str::to_owned),
@@ -28,19 +42,13 @@ fn switch(name: &str) -> SetTimeline {
 
 #[test]
 fn each_request_is_one_line_with_a_time_limit() {
-    fn sent<M: Method>(request: &M) -> (String, u64) {
-        (line(request).unwrap(), M::TIME_NS / 1_000_000_000)
-    }
-    let requests = [
+    assert_sent(&[
         (sent(&Hello), ("hello", 5)),
         (sent(&ProjectsRecent), ("projects_recent", 10)),
         (sent(&load("Jo\u{e3}o's 30th")), ("load_project\tJo\u{e3}o's 30th", 60)),
         (sent(&Timelines), ("timelines", 10)),
         (sent(&switch("Cut 1")), ("set_timeline\tCut 1", 10)),
-    ];
-    for ((line, seconds), expected) in &requests {
-        assert_eq!((line.as_str(), *seconds), *expected);
-    }
+    ]);
 }
 
 #[test]

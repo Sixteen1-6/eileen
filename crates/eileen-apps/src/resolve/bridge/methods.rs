@@ -1,10 +1,12 @@
 //! The methods of the Resolve bridge (BUILD.md section 2.7): what each takes, and what its
-//! result holds. Here are those that find the project and the timeline a request is about.
+//! result holds. Here are those that find the project and the timeline a request is about;
+//! [`timeline`] and [`clip`] have the others.
 //!
 //! The bridge passes on what Resolve says, in Resolve's own words and units, and works nothing
 //! out: that is done here, where it can be tested without Resolve. A method that changes
 //! something gives back what Resolve shows afterwards, since Resolve says yes to things it did
-//! not do, and [`Method::read`] checks that it is what was asked for.
+//! not do, and [`Method::read`] checks that it is what was asked for. Where Resolve shows
+//! nothing, as of the composition in use, the method says so.
 //!
 //! Every text in a result is the project's or Resolve's: untrusted (section 2.12).
 
@@ -51,6 +53,12 @@ pub enum BadArgument {
     /// could end the argument or the request.
     #[error("a name or path for Resolve is empty, too long or holds a control character")]
     Text,
+    /// It is not `HH:MM:SS:FF`, or `HH:MM:SS;FF` for drop frame.
+    #[error("the timecode is not one that Resolve reads")]
+    Timecode,
+    /// Eileen imports, deletes and grades only what is its own, named `eileen-...`.
+    #[error("only what is named {}... is Eileen's own", clip::OWN_PREFIX)]
+    NotOwn,
 }
 
 /// The name and the arguments of a request, as they stand on its line.
@@ -80,6 +88,9 @@ macro_rules! asks {
         }
     )+};
 }
+
+pub mod clip;
+pub mod timeline;
 
 asks! {
     /// Lists the projects that can be opened. The open one is current, saved or not.

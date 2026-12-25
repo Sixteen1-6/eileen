@@ -9,8 +9,8 @@ use eileen_contracts::desktop::{
     DesktopChange, DesktopDelta, DesktopState, PresentationState, Rect, WindowInfo,
 };
 use eileen_contracts::harness::{
-    BrainEvent, BrainExit, BrainSlot, HookDecision, HookReply, HookRequest, SessionToken,
-    WorkerEvent, WorkerRefusal,
+    AccountProblem, BrainEvent, BrainExit, BrainSlot, HookDecision, HookReply, HookRequest,
+    SessionToken, WorkerEvent, WorkerRefusal,
 };
 use eileen_contracts::hud::{HudInput, HudInputLine, MAX_LINE_BYTES, PROTOCOL_VERSION};
 use eileen_contracts::ids::{Envelope, MonoTime, Personal, TraceCtx, TurnId, Untrusted, WallTime};
@@ -57,10 +57,24 @@ fn worker_readiness_carries_the_pid_and_refusals_carry_only_a_reason() {
         (WorkerRefusal::EileenNotConnected, "eileen_not_connected"),
         (WorkerRefusal::MemoryPathReported, "memory_path_reported"),
         (WorkerRefusal::CliTooOld, "cli_too_old"),
+        (WorkerRefusal::TimedOut, "timed_out"),
     ] {
         round_trip(&WorkerEvent::Refused { reason }, &json!({ "refused": { "reason": name } }));
     }
+    for (problem, name) in ACCOUNT_PROBLEMS {
+        let reason = WorkerRefusal::Account(problem);
+        let account = json!({ "refused": { "reason": { "account": name } } });
+        round_trip(&WorkerEvent::Refused { reason }, &account);
+    }
 }
+
+/// Every problem with an account, in a worker's refusal and in a brain's exit alike.
+const ACCOUNT_PROBLEMS: [(AccountProblem, &str); 4] = [
+    (AccountProblem::Unpaid, "unpaid"),
+    (AccountProblem::OnHold, "on_hold"),
+    (AccountProblem::Unverified, "unverified"),
+    (AccountProblem::SubscriptionOff, "subscription_off"),
+];
 
 #[test]
 fn a_brain_s_exit_says_why_and_one_from_before_reasons_still_reads() {
@@ -70,7 +84,7 @@ fn a_brain_s_exit_says_why_and_one_from_before_reasons_still_reads() {
         code: Some(1),
         reason,
     };
-    for (reason, name) in [
+    let plain = [
         (BrainExit::Ordered, "ordered"),
         (BrainExit::CliNotFound, "cli_not_found"),
         (BrainExit::CliTooOld, "cli_too_old"),
@@ -78,11 +92,15 @@ fn a_brain_s_exit_says_why_and_one_from_before_reasons_still_reads() {
         (BrainExit::TimedOut, "timed_out"),
         (BrainExit::BadSetting, "bad_setting"),
         (BrainExit::Other, "other"),
-    ] {
+    ]
+    .map(|(reason, name)| (reason, json!(name)));
+    let account = ACCOUNT_PROBLEMS
+        .map(|(problem, name)| (BrainExit::Account(problem), json!({ "account": name })));
+    for (reason, form) in plain.into_iter().chain(account) {
         round_trip(
             &exited(reason),
             &json!({ "exited": {
-                "which": "primary", "instance": 7, "code": 1, "reason": name
+                "which": "primary", "instance": 7, "code": 1, "reason": form
             } }),
         );
     }
