@@ -29,6 +29,7 @@ pub fn shell_command(data: &[u8]) -> Result<(), &'static str> {
         if limited && decide(takes(verdict), true) == Decision::Run {
             return Err("a line runs past one of the two limits");
         }
+        sentences(verdict)?;
     }
     let Ok(line) = bash(text) else { return Ok(()) };
     limits(&line)?;
@@ -84,6 +85,25 @@ fn verdict(tool: &str, text: &str) -> Verdict {
         taint: &Taint::default(),
         here: &here,
     })
+}
+
+/// Whether each sentence about a call stays on one line, with no quotes but the two around what the
+/// worker wrote.
+fn sentences(verdict: &Verdict) -> Result<(), &'static str> {
+    let reasons = verdict.reasons.iter().map(|reason| (reason.why.words(), reason.sentence()));
+    let wipes = verdict.wipes.iter().map(|wipe| (wipe.words(), wipe.sentence()));
+    for (words, sentence) in reasons.chain(wipes) {
+        let sentence = sentence.into_inner();
+        let about = sentence.strip_prefix(words.trim_end_matches('.')).unwrap_or(&sentence);
+        let about = about.strip_prefix(": \"").and_then(|about| about.strip_suffix("\"."));
+        if about.unwrap_or_default().contains(|char: char| char == '"' || char.is_control()) {
+            return Err("what a worker wrote ends its quotes or its line");
+        }
+        if about.is_none() && sentence != words {
+            return Err("a sentence that is not Eileen's words and a piece of the call");
+        }
+    }
+    Ok(())
 }
 
 /// Whether `line` keeps to the limits of its module.

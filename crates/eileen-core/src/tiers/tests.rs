@@ -6,6 +6,7 @@
 mod known;
 mod limits;
 mod lines;
+mod words;
 
 use std::collections::BTreeMap;
 
