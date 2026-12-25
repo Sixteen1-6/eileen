@@ -34,13 +34,27 @@ repositories, and the section now says:
   own stashes.
 - `git checkout` is no known command any more. `git checkout a` goes to the branch `a` or throws
   away what was written into the file `a`, and its words do not say which. The agent is told to
-  write `git switch` or `git restore`, and nobody is asked. The same for `cd x`, which can lead to
-  another folder than `cd ./x` when the user has set `CDPATH`.
+  write `git switch`, which passes, or `git restore`, which is asked. The same for `cd x`, which can
+  lead to another folder than `cd ./x` when the user has set `CDPATH`.
 - A call with `run_in_background` is asked by hand. While it runs, later calls can change where its
   paths lead and what a build in it runs.
 - Reading what git keeps for itself, such as `.git/config`, sets `private_read`: an address in it
   may hold a token.
 - What nobody asks about stands there as known limits: programs that the user's own git settings
   name, a filter of a nested repository, and what a partial clone asks its own server.
+
+A second look, tried the same way, found four more:
+
+- `git grep x` opens the files of the folder, and a link can stand where git knows a folder: on a
+  Mac's disk `git switch` leaves it there when the branch has both `Docs/a` and a link `docs`. Only
+  what git has stored is searched without a question, with `--cached` or in a commit with a `--`
+  behind it. For the rest the agent is told to write `rg`.
+- `git diff /tmp/a keys` compares two files, one of them `keys/a`. As soon as one word leads out of
+  the folder, every word is looked up.
+- `git blame ':!keys/a'` takes that for a path, where `git diff` leaves the path out.
+- `git merge --abort` is asked: it forgets how a conflict was settled, and no copy is left.
+
+`git switch`, `git merge` and `git stash apply` write over a file that git ignores here and the other
+commit has. That is one of the known limits now.
 
 Acceptance 6 in section 6.3 has these cases, and writes `cd ./sub` for `cd sub`.
