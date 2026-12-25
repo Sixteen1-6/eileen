@@ -25,6 +25,8 @@ mod tests {
     #[cfg(unix)]
     mod macos;
     mod mergify;
+    #[cfg(unix)]
+    mod mutants;
     mod native;
     mod nightly;
     mod pending;

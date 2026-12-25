@@ -87,7 +87,7 @@ cargo xtask failures <log>
   on needs the option `--allow-escape-sequences`, since the log has colors
 
 cargo xtask nightly-report --repo <owner>/<name> --run <id> [--dry-run]
-cargo xtask weekly-report --repo <owner>/<name> --run <id> [--dry-run]
+cargo xtask weekly-report --repo <owner>/<name> --run <id> [--mutants <folder>] [--dry-run]
   --repo       the repository on GitHub, which `gh` has to be signed in to
   --run        the nightly or weekly run
   --dry-run    print what it would post
@@ -197,7 +197,7 @@ pub(crate) enum Command {
     },
     /// Issues on what failed at night.
     NightlyReport(RunReport),
-    /// An issue on how long pull requests waited in the week before a weekly run.
+    /// Issues on what a weekly run found.
     WeeklyReport(RunReport),
     /// The cooling-off period of the crate versions the lock gains since `base`.
     DepsAge {
@@ -376,6 +376,8 @@ pub(crate) struct RunReport {
     pub(crate) repo: String,
     /// The id of the run that is reported on.
     pub(crate) run: u64,
+    /// The folder with what the weekly mutation run has kept.
+    pub(crate) mutants: Option<PathBuf>,
     /// Print what it would post.
     pub(crate) dry_run: bool,
 }
@@ -652,13 +654,14 @@ fn parse_fuzz(rest: Vec<String>) -> Result<FuzzCommand, String> {
 }
 
 fn parse_run_report(command: &str, rest: Vec<String>) -> Result<RunReport, String> {
-    let (mut repo, mut run, mut dry_run) = (None, None, false);
+    let (mut repo, mut run, mut mutants, mut dry_run) = (None, None, None, false);
     let mut args = rest.into_iter();
     while let Some(arg) = args.next() {
         let (flag, inline) = split_flag(arg);
         let slot = match flag.as_str() {
             "--repo" => &mut repo,
             "--run" => &mut run,
+            "--mutants" if command == "weekly-report" => &mut mutants,
             "--dry-run" if inline.is_none() && !dry_run => {
                 dry_run = true;
                 continue;
@@ -673,7 +676,7 @@ fn parse_run_report(command: &str, rest: Vec<String>) -> Result<RunReport, Strin
     let repo = repo.ok_or_else(|| format!("{command} needs `--repo <owner>/<name>`"))?;
     let run = run.ok_or_else(|| format!("{command} needs `--run <id>`"))?;
     let run = run.parse().map_err(|_| format!("`--run` needs a run's id, not `{run}`"))?;
-    Ok(RunReport { repo, run, dry_run })
+    Ok(RunReport { repo, run, mutants: mutants.map(PathBuf::from), dry_run })
 }
 
 /// A command whose one option is `--base <rev>`, by default `origin/main`.
