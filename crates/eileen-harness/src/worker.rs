@@ -65,7 +65,7 @@ pub struct ClaudeWorker {
     /// The job has begun: its first init was passed on.
     gave_init: bool,
     /// One start result (at most two events) or one stdout line's blocks, drained before
-    /// the next line is read.
+    /// the next line is read, and at most one answer to a `SetBypass` that wrote nothing.
     pending: VecDeque<WorkerEvent>,
 }
 
@@ -145,7 +145,11 @@ impl WorkerDriver for ClaudeWorker {
                 if self.cli.may_bypass()? {
                     return self.cli.set_bypass(on).await;
                 }
-                self.pending.push_back(WorkerEvent::Bypass { on: false });
+                let stays = WorkerEvent::Bypass { on: false };
+                // Once, however often it is asked before the caller listens.
+                if self.pending.back() != Some(&stays) {
+                    self.pending.push_back(stays);
+                }
                 if on { Err(DriverError::BypassNotAllowed) } else { Ok(()) }
             }
             WorkerCmd::Cancel => {

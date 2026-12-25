@@ -384,8 +384,11 @@ fn tools_that_nobody_has_sorted_are_logged_once_by_their_number() {
 fn a_session_started_outside_the_mode_is_told_at_once_that_it_cannot_enter_the_bypass() {
     runtime().block_on(async {
         let mut worker = worker_with(session_of(quiet_process(), Vec::new()), Arc::default());
-        let enter = worker.send(WorkerCmd::SetBypass { on: true }).await;
-        assert_eq!(enter, Err(DriverError::BypassNotAllowed), "not started for it");
+        for _ in 0..2 {
+            let enter = worker.send(WorkerCmd::SetBypass { on: true }).await;
+            assert_eq!(enter, Err(DriverError::BypassNotAllowed), "not started for it");
+        }
+        assert_eq!(worker.pending.len(), 1, "one answer waits, however often it was asked");
         let open = |worker: &ClaudeWorker| {
             worker.cli.session.as_ref().map(|session| session.requests.open())
         };

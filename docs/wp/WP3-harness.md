@@ -1250,6 +1250,9 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     `deny` hold in `bypassPermissions`. `real_claude::bypass` has two tests, which the owner runs:
     the four calls of section 2.20 in the bypass and after the way back, and the list of tools. The
     guard that they put in front of the CLI refuses every other call, so the model does nothing else.
+    They change the mode between two turns. That a change holds in the middle of one, from the next
+    call on, is the word of the SDK's
+    [documentation](https://code.claude.com/docs/en/agent-sdk/permissions).
   - **Left.** No job of CI compares the CLI's tools with the two lists, because only a signed-in CLI
     names them, so a new one is noticed by the log and by the owner's run. The CLI tells of a mode
     that it changed by itself with `system/status`, which is not read: the next init shows it. As
