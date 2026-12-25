@@ -199,6 +199,11 @@ jobs:
             echo "::error::Remove the pending snapshot files listed above: move a .snap.new over its .snap, or write a .pending-snap's new value into its inline literal (AGENTS.md, Testing)."
             exit 1
           fi
+      - name: Repository checks (cargo xtask lint-repo)
+        # The fast checks of BUILD.md section 4b.3. The problems main had when this step joined are
+        # listed in xtask/tidy/baseline.toml: a new one fails, and so does a listed one that is
+        # fixed, until its entry is removed (xtask test `hygiene_runs_the_repository_checks`).
+        run: cargo --locked xtask lint-repo
 
   logic-linux:
     name: logic-linux
