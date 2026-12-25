@@ -43,7 +43,7 @@ use eileen_contracts::ids::{ApprovalId, TurnId, WallTime};
 use eileen_contracts::jobs::Tier;
 
 use crate::draw::{Frame, Rect};
-use crate::layout::{Screen, Standing, layout};
+use crate::layout::{Screen, Standing, changes_in, layout};
 use crate::protocol::{LineError, decode_state, encode_input};
 use crate::text::TextMeasure;
 
@@ -178,6 +178,13 @@ impl<T: TextMeasure> Session<T> {
         let frame = layout(state, self.standing, &self.screen, now, &self.text);
         self.on_screen &= self.frame.as_ref() == Some(&frame);
         self.frame = Some(frame);
+    }
+
+    /// How long after `now` the frame stays as it is while the core says nothing, or `None` when it
+    /// does until the core speaks. Hidden windows need no new one.
+    pub fn changes_in(&self, now: WallTime) -> Option<Duration> {
+        let shown = self.state.as_ref().filter(|_| !self.hidden);
+        shown.and_then(|state| changes_in(state, now))
     }
 
     /// The windows are hidden, as for a full-screen app, or show again. A control that comes back
@@ -377,4 +384,4 @@ const fn far_edges(rect: &Rect) -> (i32, i32) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

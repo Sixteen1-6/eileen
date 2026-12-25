@@ -40,11 +40,11 @@ const fn up(ms: u32) -> Duration {
 }
 
 /// The wall clock then.
-fn at(ms: u32) -> WallTime {
+pub(crate) fn at(ms: u32) -> WallTime {
     WallTime(1_765_000_000_000_000 + i64::from(ms) * 1_000)
 }
 
-fn state() -> HudState {
+pub(crate) fn state() -> HudState {
     HudState {
         v: 1,
         layout: HudLayout {
@@ -72,7 +72,7 @@ fn state() -> HudState {
     }
 }
 
-fn muted() -> HudState {
+pub(crate) fn muted() -> HudState {
     muted_as(1)
 }
 
@@ -81,7 +81,7 @@ fn muted_as(epoch: u64) -> HudState {
     HudState { mic: MicState::Muted, mute: MuteMark { epoch, answers: None }, ..state() }
 }
 
-fn email() -> ApprovalId {
+pub(crate) fn email() -> ApprovalId {
     "appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E07".parse().unwrap()
 }
 
@@ -90,7 +90,7 @@ fn delete() -> ApprovalId {
 }
 
 /// A state with these questions open.
-fn asking(ids: &[ApprovalId]) -> HudState {
+pub(crate) fn asking(ids: &[ApprovalId]) -> HudState {
     let question = |id: &ApprovalId| HudApproval {
         id: *id,
         summary: "Send the email to Sam".to_owned(),

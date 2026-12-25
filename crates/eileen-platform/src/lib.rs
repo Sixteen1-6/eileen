@@ -15,8 +15,9 @@
 //!   summaries in `memory-hours.jsonl` format (section 2.16).
 //! - [`machine`]: the OS id normalisation, the machine hash and [`machine::FileMachineIdentity`];
 //!   [`chord`], the grammar of a key chord, for shells that register Eileen's hotkeys and the
-//!   desktop server that refuses to press them; and [`shell_component`], the rules of the
-//!   shell component over any [`ShellHost`].
+//!   desktop server that refuses to press them; [`shell_component`], the rules of the shell
+//!   component over any [`ShellHost`]; and [`hud`], the HUD's windows ([`hud::HudSurface`]) with
+//!   the frame that they draw, which `eileen-hud` lays out.
 //!
 //! # Does not own
 //!
@@ -63,7 +64,8 @@
 //!
 //! - [`machine::machine_hash`] normalises its OS id itself: pass the raw value, and anything
 //!   unusable counts as no id at all.
-//! - [`HudSurface`] is the only trait that is not `Send + Sync`: it lives on the HUD's thread.
+//! - [`hud::HudSurface`] is the only trait of a system's service that is not `Send + Sync`: it
+//!   lives on the thread that made it.
 //! - [`MachineProbe::facts`] leaves the audio endpoints and the execution providers empty (their
 //!   own components report them), and its caller stamps `read_at` and `probe_ms`.
 //! - [`path_allow_listed`] reads a path's form only, so it is applied to
@@ -89,7 +91,7 @@ mod error;
 #[cfg(any(test, feature = "fake"))]
 mod fake_util;
 mod handles;
-mod hud;
+pub mod hud;
 mod identity;
 pub mod machine;
 mod machine_probe;
@@ -117,9 +119,6 @@ pub use desktop::{
 pub use desktop::{FakeAutomation, FakeCapture, FakeGrounding, FakeInput, FakeTextInsertion};
 pub use error::PlatformError;
 pub use handles::{Deadline, PowerRequest, RgbaImage, Subscription, ThreadTicket};
-#[cfg(any(test, feature = "fake"))]
-pub use hud::FakeHudSurface;
-pub use hud::{DrawItem, DrawList, HudSurface};
 #[cfg(any(test, feature = "fake"))]
 pub use identity::FakeMachineIdentity;
 pub use identity::MachineIdentity;

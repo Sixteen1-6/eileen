@@ -32,23 +32,17 @@ mod strip;
 mod unseen;
 mod words;
 
+use std::time::Duration;
+
 use eileen_contracts::desktop::sanitize;
 use eileen_contracts::hud::{Corner, HudPanel, HudState, Indicators};
 use eileen_contracts::ids::WallTime;
+pub use eileen_platform::hud::Screen;
 
 pub(crate) use self::first_run::CONSENT;
 pub(crate) use self::unseen::blank;
 use crate::draw::{Align, Frame, Item, Keep, Layer, Rect, Rgba, Text, Weight};
 use crate::text::TextMeasure;
-
-/// The monitor the HUD is drawn on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Screen {
-    /// The monitor's work area (the monitor without the taskbar), physical pixels.
-    pub work_area: Rect,
-    /// The monitor's DPI scale, percent: 100 at 96 DPI.
-    pub dpi_pct: u16,
-}
 
 /// The range `hud.scale` is held to, percent, so a typed value can neither shrink the HUD
 /// past reading nor grow it past the screen. At the least of it, small text is 9 pixels high on a
@@ -176,6 +170,20 @@ pub fn layout(
         overlay.opacity_pct = opacity_pct.max(intent::MIN_OPACITY);
     }
     Frame { overlay, strip }
+}
+
+/// How long the frame of `state` stays as it is while the core says nothing: until the next step of
+/// an approval's countdown, or of how long something has been paused. `None` when nothing in it
+/// goes on with the time.
+#[must_use]
+pub fn changes_in(state: &HudState, now: WallTime) -> Option<Duration> {
+    let declines =
+        state.approvals.iter().filter_map(|open| strip::declines_for(open.deadline, now));
+    let paused = match &state.panel {
+        Some(HudPanel::Machine(view)) => panel::paused_for(view, now),
+        _ => None,
+    };
+    declines.chain(paused).min()
 }
 
 /// What every part needs: the scale, the colours, whether the state still holds, the HUD's clock

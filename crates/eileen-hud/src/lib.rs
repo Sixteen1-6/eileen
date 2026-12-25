@@ -79,6 +79,7 @@ pub mod draw;
 #[doc(hidden)]
 pub mod fuzz_entry;
 pub mod layout;
+pub mod process;
 pub mod protocol;
 pub mod session;
 pub mod text;

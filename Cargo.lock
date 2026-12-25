@@ -1259,17 +1259,19 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "eileen-contracts",
+ "eileen-platform",
+ "eileen-stdx",
  "insta",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tracing",
 ]
 
 [[package]]
 name = "eileen-hud-win"
 version = "0.0.0"
 dependencies = [
- "eileen-contracts",
  "eileen-platform",
 ]
 

@@ -22,12 +22,19 @@ doc = false
 clap.workspace = true
 # The HUD protocol's line types (`hud`).
 eileen-contracts.workspace = true
+# The frame the layout makes, and the trait of the windows that draw it (`hud`).
+eileen-platform.workspace = true
+# The clocks, and the names of the threads that read and write the core's pipes.
+eileen-stdx.workspace = true
 serde.workspace = true
 # The protocol's lines are JSON.
 serde_json.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
+# The surface that the process's tests draw on.
+eileen-platform = { workspace = true, features = ["fake"] }
 # The layout's draw-list snapshots.
 insta.workspace = true
 
