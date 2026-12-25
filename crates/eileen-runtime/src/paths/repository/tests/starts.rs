@@ -66,6 +66,7 @@ fn programs_that_the_settings_name_are_seen() {
         "[gpg \"ssh\"]\n\tdefaultKeyCommand = x\n",
         "[core]\n\teditor = vi\n",
         "[gc]\n\trecentObjectsHook = x\n",
+        "[alias]\n\tcredential-store = !./x\n",
         "[remote \"origin\"]\n\tpromisor = true\n",
         "[remote \"origin\"]\n\tpartialclonefilter = blob:none\n",
         "[extensions]\n\tpartialClone = origin\n",
@@ -162,34 +163,42 @@ fn only_the_filter_that_git_lfs_installs_is_let_through() {
             let more = if text.contains("path") { " hooks programs" } else { " programs" };
             assert_eq!(with(form, "config", text), own(more), "{text:?} in {form:?}");
         }
-        // A file that a worker may write, and that says where git-lfs fetches from.
+    }
+}
+
+/// A worker may write this file, but git-lfs takes no program from it, only where to fetch from.
+#[test]
+fn a_lfsconfig_names_no_program() {
+    let text = "[lfs]\n\turl = https://example.com\n\tstandaloneTransferAgent = x\n\
+                [lfs \"extension.x\"]\n\tclean = x\n\tpriority = 0\n";
+    for form in FORMS {
         let mut computer = Computer::new(form);
-        computer.write("~/job/sub/.lfsconfig", "x").write("~/.lfsconfig", "x");
-        assert_eq!(computer.found("~/job/sub"), own(""), "not at the root in {form:?}");
-        computer.write("~/job/.lfsconfig", "x");
+        computer.write("~/job/.lfsconfig", text).write("~/job/sub/a", "x");
         for folder in ["~/job", "~/job/sub"] {
-            assert_eq!(computer.found(folder), own(" programs"), "{folder} in {form:?}");
+            assert_eq!(computer.found(folder), own(""), "{folder} in {form:?}");
         }
-        computer.worktree("~/job/tree").write("~/job/tree/.lfsconfig", "x");
-        let expected = "~/main/.git/worktrees/w programs";
-        assert_eq!(computer.found("~/job/tree"), expected, "a worktree in {form:?}");
+        // The same words in the repository's settings name some.
+        assert_eq!(with(form, "config", text), own(" programs"), "{form:?}");
     }
 }
 
 #[test]
-fn a_helper_by_its_name_and_ssh_with_a_key_are_let_through() {
+fn what_looks_for_no_code_in_the_folder_is_let_through() {
     let let_through = [
         "[credential]\n\thelper = store\n",
         "[credential]\n\thelper =\n\thelper = cache --timeout=300\n",
-        "[credential \"https://example.com\"]\r\n\thelper = manager-core\r\n",
+        "[credential \"https://example.com\"]\r\n\thelper =\r\tmanager-core\t \r\n",
         "[core]\n\tsshCommand = ssh\n",
         "[core]\n\tsshCommand = ssh -i ~/.ssh/id_work -F /dev/null\n",
-        "[core]\r\n\tsshcommand = ssh -o IdentitiesOnly=yes  -i C:/x/.ssh/id_work\r\n",
+        "[core]\r\n\tsshcommand = ssh -o IdentitiesOnly=yes \t-i C:/x/.ssh/id_work\r\n",
+        "[merge \"ours\"]\n\tdriver = true\n",
     ];
     let other = [
         "[credential]\n\thelper = !./x\n",
         "[credential]\n\thelper = /usr/bin/x\n",
         "[credential]\n\thelper = ../x\n",
+        "[credential]\n\thelper = store\x0c\n",
+        "[credential]\n\thelper = \x0cstore\n",
         "[credential \"https://example.com\"]\n\thelper = store\\\n;x\n",
         "[core]\n\taskPass = x\n",
         "[core]\n\tsshCommand = ./ssh\n",
@@ -201,10 +210,16 @@ fn a_helper_by_its_name_and_ssh_with_a_key_are_let_through() {
         "[core]\n\tsshCommand = ssh -o ProxyCommand=x\n",
         "[core]\n\tsshCommand = ssh -v\n",
         "[core]\n\tsshCommand = ssh -i x && x\n",
+        // To a shell this is one word, the name of a file.
+        "[core]\n\tsshCommand = ssh\r-i\r./x\n",
         "[core]\n\tsshCommand\n",
-        // Each of the two only for its own setting.
+        "[merge \"x\"]\n\tdriver = ./true\n",
+        "[merge \"x\"]\n\tdriver = true; x\n",
+        "[merge \"x\"]\n\tdriver = true\\\n; x\n",
+        // Each of the three only for its own setting.
         "[core]\n\taskPass = ssh\n",
         "[diff]\n\texternal = store\n",
+        "[diff]\n\texternal = true\n",
     ];
     for form in FORMS {
         for (rows, more) in [(&let_through[..], ""), (&other[..], " programs")] {

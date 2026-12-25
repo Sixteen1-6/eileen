@@ -7,6 +7,8 @@ use eileen_contracts::core_io::PathClass;
 use super::{Classified, Located, PathForm, PathScope, is_dotgit};
 
 pub(super) mod disk;
+#[cfg(unix)]
+pub(super) mod git;
 mod linux;
 
 const DATA: &str = r"C:\Users\u\AppData\Local\eileen";

@@ -20,20 +20,22 @@
 //! - In Linux's form a word is the path itself, and `~` is `HOME`.
 //! - In Windows' form the shell is Git Bash. A full path is a drive, spelled as Windows or as Git
 //!   Bash does (`/c/x` is `C:\x`), or a share (`//host/share/x`). Git Bash rewrites `/c/x` for a
-//!   program of Windows', though not in every word, so only letters, digits, blanks and `/._-+` may
-//!   stand in one, and nothing in the environment may turn it off. A `:` that is no drive's, as in
-//!   `HEAD:src/a`, is read two ways, and both have a fact (`around_a_colon`). A word with a
+//!   program of Windows', but leaves alone a word with a bracket, a quote or `@@` in it and a few
+//!   more (`from_git_bash`), and every word where the environment says so. A `:` that is no
+//!   drive's, as in `HEAD:src/a`, is read two ways, and both have a fact (`around_a_colon`). A name
+//!   that nothing has may stand for the one with `.exe` after it (`in_its_place`). A word with a
 //!   character outside ASCII is `Unknown`: a program that takes its words in the computer's code
 //!   page may get another character for it, a dot for U+FF0E. `~` is what Git Bash takes for the
 //!   home.
 //!
 //! **Bounds.** A line has at most `eileen_core::shell::MAX_MARKS` paths, and looking all of them up
-//! takes at most [`MAX_CALLS`] probe calls; what is left over then is `Unknown`. What the probe said
-//! of a path is kept for the line, so its paths are read against one state of the disk.
+//! takes at most [`MAX_CALLS`] probe calls; what is left over then is `Unknown`. A path that
+//! several of them share is asked for once.
 //!
 //! **What it does not see.** Git Bash's own mounts (`/tmp`, `/usr`, `/`) are `Unknown` until Git's
-//! mount table is read. A link that only Git Bash's own programs follow (a system file, or a
-//! `.lnk` that may not be written) is a plain file to Windows and so to the probe. A path is judged
+//! mount table is read, and those that the user added to it are not known. A link that only Git
+//! Bash's own programs follow (a system file, or a `.lnk` that may not be written) is a plain file
+//! to Windows and so to the probe. The disk may change while it is read. A path is judged
 //! by where it leads, so of a command that removes a link the facts say where the link leads; the
 //! core knows no such command and asks. What the user's own shell files do, such as an alias, is
 //! not seen either. `runs_code` and `opens_web` are never set: no rule for a line reads them.
@@ -47,10 +49,11 @@
 //! `strfuncs.cc`, `uinfo.cc` and `msys2_path_conv.cc`).
 
 use std::collections::BTreeMap;
+use std::iter;
 
 use eileen_contracts::core_io::{GitFact, PathAccess, PathFact};
 use eileen_core::shell::{self, Access, Word};
-use eileen_platform::{Deadline, PathProbe};
+use eileen_platform::{Deadline, FinalPath, PathProbe};
 
 use super::PathForm;
 use super::place::{Ask, Counted, Place, Unclear, joined, place_one, unknown};
@@ -94,7 +97,9 @@ pub(crate) fn line_facts(
         let there = follow(&start, &mark.folder, ask);
         if let Ok(paths) = there.and_then(|there| all_of(&there, &mark.path, ask)) {
             for path in paths {
-                place_one(&path.path(at.form), "", ask, true, &mut names);
+                for path in iter::once(path.path(at.form)).chain(in_its_place(&path, ask)) {
+                    place_one(&path, "", ask, true, &mut names);
+                }
             }
         } else {
             let home = if mark.path.home { "~" } else { "" };
@@ -148,8 +153,30 @@ fn follow(start: &Trail, words: &[Word], ask: Ask<'_>) -> Result<Trail, Unclear>
         if ask.at.form == PathForm::Linux && drive(&word.text).is_some() {
             return Err(Unclear);
         }
-        step(&from, word, ask)
+        let there = step(&from, word, ask)?;
+        if in_its_place(&there, ask).is_empty() { Ok(there) } else { Err(Unclear) }
     })
+}
+
+/// Where else `path` may lead for the programs of Git Bash: when nothing has one of its names, they
+/// look for a link that has it with `.lnk` after it, and for the last name also for `.exe`.
+fn in_its_place(path: &Trail, ask: Ask<'_>) -> Vec<String> {
+    let form = ask.at.form;
+    if form == PathForm::Linux {
+        return Vec::new();
+    }
+    let Ok(FinalPath { existing, missing }) = path.found(ask) else { return Vec::new() };
+    let Some((first, rest)) = missing.split_first() else { return Vec::new() };
+    let with = |ending: &str| {
+        let missing = vec![format!("{first}{ending}")];
+        let named = joined(&FinalPath { existing: existing.clone(), missing }, form);
+        let there = ask.probe.final_path(&named, ask.deadline);
+        let nothing =
+            there.is_ok_and(|there| !there.missing.is_empty() && joined(&there, form) == named);
+        let path = FinalPath { existing: named, missing: rest.to_vec() };
+        (!nothing).then(|| joined(&path, form))
+    };
+    [".exe", ".lnk"].into_iter().filter_map(with).collect()
 }
 
 /// Every path that `word`, one of a program's, may name in the folder `from`.
@@ -165,9 +192,9 @@ fn all_of(from: &Trail, word: &Word, ask: Ask<'_>) -> Result<Vec<Trail>, Unclear
 }
 
 /// The two paths that a `:` leaves open in Windows' form, when it is no drive's. For a program of
-/// Windows' what follows it in a name is a stream of the file before it. For one of Git Bash's it is
-/// a character like any other, which stands on the disk as U+F03A. None for a word without one, and
-/// for one that Git Bash may change before a program of Windows' gets it.
+/// Windows' what follows it in a name is a stream of the file before it. For one of Git Bash's it
+/// is a character like any other, which stands on the disk as U+F03A. None for a word without one,
+/// and for one that Git Bash may change before a program of Windows' gets it.
 fn around_a_colon(text: &str, form: PathForm) -> Option<[String; 2]> {
     let is_drive = text.find(':') == Some(1) && text.starts_with(|c: char| c.is_ascii_alphabetic());
     let is_plain = form == PathForm::Windows && text.is_ascii();
@@ -250,9 +277,11 @@ fn from_git_bash(text: &str, at: Place<'_>) -> Option<String> {
     let (letter, rest) = text.strip_prefix('/')?.split_at_checked(1)?;
     let names_a_drive = letter.starts_with(|c: char| c.is_ascii_alphabetic())
         && (rest.is_empty() || rest.starts_with('/'));
-    let plain = |c: char| c.is_ascii_alphanumeric() || " /._-+".contains(c);
-    let kept = ["MSYS_NO_PATHCONV", "MSYS2_ARG_CONV_EXCL"];
-    let rewritten = rest.chars().all(plain) && !kept.iter().any(|name| at.env.contains_key(*name));
+    // It leaves a word alone for one of these, and takes one with a `:` or a `;` for a list.
+    let odd = |c: char| !c.is_ascii() || c.is_ascii_control() || r#"\`'"*?[]:;<>|"#.contains(c);
+    let left_alone = rest.contains(odd) || rest.contains("@@") || rest.contains("/~");
+    let off = ["MSYS_NO_PATHCONV", "MSYS2_ARG_CONV_EXCL"];
+    let rewritten = !left_alone && !off.iter().any(|name| at.env.contains_key(*name));
     (names_a_drive && rewritten).then(|| format!(r"{letter}:\{rest}"))
 }
 

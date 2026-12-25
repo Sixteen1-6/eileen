@@ -194,13 +194,54 @@ fn the_git_files_of_a_worktree_and_of_a_submodule_are_followed() {
     let fact = |more: &str| vec![format!("0.0 {worktree}{more} hooks")];
     assert_eq!(scratch.repositories("git status", &[]), fact(""));
     assert_eq!(scratch.repositories("git status", &[worktree, "main/.git"]), fact(" job"));
-    assert_eq!(scratch.repositories("git status", &[worktree]), fact(""), "half of it");
+    assert_eq!(scratch.repositories("git status", &["main/.git"]), fact(" job"));
+    assert_eq!(scratch.repositories("git status", &[worktree]), [""; 0], "half of it");
     // As `git submodule add` writes it, but for the name of the folder.
     scratch.repository("job/modules/sub").write("job/sub/.git", "gitdir: ../modules/sub\n");
     assert_eq!(scratch.repositories("git -C sub status", &[]), ["0.0 job/modules/sub"]);
     // Git stops with an error where such a file leads nowhere, and so does the search.
     scratch.write("job/sub/.git", "gitdir: ../gone\n");
     assert_eq!(scratch.repositories("git -C sub status", &[]), [""; 0]);
+}
+
+/// Git's own submodules, in a repository that the job works in and in a worktree of one.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_submodule_that_git_made_is_the_job_s() {
+    use crate::paths::tests::git::{gits, said};
+
+    let add = "-c protocol.file.allow=always submodule --quiet add ../origin libs/sub";
+    for git in gits() {
+        let scratch = Scratch::new("made");
+        fs::create_dir_all(scratch.at("main")).unwrap();
+        fs::create_dir_all(scratch.at("origin")).unwrap();
+        let run = |folder: &str, words| {
+            let (git, folder) = (git.clone(), PathBuf::from(scratch.at(folder)));
+            async move { said(&git, words, &folder).await }
+        };
+        run("origin", "init --quiet").await;
+        run("origin", "commit --quiet --allow-empty -m x").await;
+        run("main", "init --quiet").await;
+        run("main", add).await;
+        run("main", "commit --quiet -m x").await;
+        run("main", "worktree add --quiet ../job").await;
+        run("job", "-c protocol.file.allow=always submodule --quiet update --init").await;
+        let worktree = "main/.git/worktrees/job";
+        let git_dir = format!("{worktree}/modules/libs/sub");
+        let found = run("job/libs/sub", "rev-parse --absolute-git-dir").await;
+        assert_eq!(found.trim_end(), scratch.at(&git_dir), "{}", git.display());
+        let line = "git status && git -C libs/sub status";
+        let expected = [format!("0.0 {worktree} job"), format!("1.0 {git_dir} job")];
+        assert_eq!(scratch.repositories(line, &[worktree, "main/.git"]), expected);
+
+        fs::remove_dir_all(scratch.at("job")).unwrap();
+        fs::rename(scratch.at("main"), scratch.at("job")).unwrap();
+        // Git writes where the two are from each other, so they move together.
+        let expected = ["0.0 job/.git job", "1.0 job/.git/modules/libs/sub job"];
+        assert_eq!(scratch.repositories(line, &["job/.git"]), expected);
+        let found = run("job/libs/sub", "rev-parse --absolute-git-dir").await;
+        assert_eq!(found.trim_end(), scratch.at("job/.git/modules/libs/sub"), "{}", git.display());
+    }
 }
 
 #[test]
@@ -220,7 +261,7 @@ fn what_git_starts_by_itself_is_found_in_its_folders_and_in_its_settings() {
     assert_eq!(with("include", config, "[include]\n\tpath = ../more\n"), both);
     let filter = "[filter \"nbstripout\"]\n\tclean = python3 -m nbstripout\n";
     assert_eq!(with("filter", config, filter), program);
-    assert_eq!(with("lfs", "job/.lfsconfig", "[lfs]\n\turl = https://example.com\n"), program);
+    assert_eq!(with("lfs", "job/.lfsconfig", "[lfs]\n\turl = https://example.com\n"), none);
     let scratch = Scratch::new("submodule");
     scratch.repository("job/.git").repository("job/.git/modules/libs/sub");
     assert_eq!(scratch.repositories("git status", &["job/.git"]), none);

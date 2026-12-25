@@ -14,8 +14,10 @@ use eileen_platform::{FakePathProbe, FinalPath, PathProbe as _};
 use eileen_supervisor::ipc::NotRead;
 use serde_json::{Value, json};
 
-use super::super::Until;
-use super::{Limits, Rig, Stuck, body_of, decision, grounds, rig_probing, rig_reading, ws};
+use super::super::{DENY_BUSY, Until};
+use super::{
+    Limits, Rig, Stuck, body_of, decision, fetch_body, grounds, rig_probing, rig_reading, ws,
+};
 use crate::paths::repository::GitFiles;
 
 /// The files of a repository without a hook, which notes what is read of it.
@@ -38,7 +40,7 @@ impl GitFiles for Files {
 }
 
 /// A probe on which every path exists, but for a `HEAD` and a `.git` on the drive and in each of
-/// `files`, so that none of them is a repository.
+/// `files`, so that none of them is a repository, and for Git Bash's library.
 fn probe(files: &[&str]) -> Arc<FakePathProbe> {
     let probe = FakePathProbe::default();
     let lacks = |folder: &str, name: &str| {
@@ -49,11 +51,12 @@ fn probe(files: &[&str]) -> Arc<FakePathProbe> {
     };
     for folder in ["C:", r"C:\job"].iter().chain(files) {
         lacks(folder, "HEAD");
+        // It would make the folder Git Bash's own.
+        lacks(folder, r"usr\bin\msys-2.0.dll");
     }
     for folder in ["C:"].iter().chain(files) {
         lacks(folder, ".git");
     }
-    lacks(r"C:\job", ".lfsconfig");
     for name in ["commondir", "modules"] {
         lacks(r"C:\job\.git", name);
     }
@@ -161,9 +164,36 @@ async fn a_shell_line_with_the_most_marks_takes_a_few_probe_calls_for_each() {
     let found = facts(&mut rig, &token, &line_body(&format!("cat {}", names.join(" ")))).await;
     assert_eq!(found.len(), MAX_MARKS);
     assert!(found.iter().all(|fact| fact.contains(" Read JobFolder ")), "{found:?}");
-    // Its full and its final path, its other names, and whether it is a git directory.
+    // Its full path twice and its final one, its other names, and whether it is a git directory.
     let calls = probe.calls().len();
-    assert!(calls <= 4 * MAX_MARKS + 8, "{calls} calls");
+    assert!(calls <= 5 * MAX_MARKS + 8, "{calls} calls");
+}
+
+#[tokio::test]
+async fn a_shell_line_waits_for_its_turn_to_be_looked_up() {
+    let (release, stuck) = Stuck::new();
+    let limits = Limits { placing: 1, ..Limits::default() };
+    let mut rig = rig_probing(limits, false, stuck);
+    let token = open(&rig);
+    let body = line_body("cat a").to_string();
+    let _first = rig.call(&token, &body).await;
+    let _second = rig.call(&token, &body).await;
+    // One with nothing to look up passes them both.
+    let _third = rig.call(&token, &fetch_body()).await;
+    assert_eq!(next_tool(&mut rig).await, "WebFetch");
+    rig.no_input();
+    drop(release);
+    for call in ["first", "second"] {
+        assert_eq!(next_tool(&mut rig).await, "Bash", "the {call} call");
+    }
+}
+
+/// The tool of the next call that reaches the core.
+async fn next_tool(rig: &mut Rig) -> String {
+    let Input::Hook(_, HookRequest::PreToolUse { tool_name, .. }) = rig.next_input().await else {
+        panic!("a PreToolUse for the core");
+    };
+    tool_name
 }
 
 #[tokio::test]
@@ -180,14 +210,16 @@ async fn a_shell_line_that_is_not_looked_up_in_time_is_denied_before_the_core() 
 }
 
 #[tokio::test]
-async fn a_shell_line_past_the_placing_limit_is_denied_unprobed() {
+async fn a_shell_line_that_gets_no_turn_in_time_is_denied_unprobed() {
     let (_release, stuck) = Stuck::new();
-    let limits = Limits { placing: 0, ..Limits::default() };
+    let limits = Limits { placing: 0, decide_within: Duration::ZERO, ..Limits::default() };
     let mut rig = rig_probing(limits, false, Arc::<Stuck>::clone(&stuck));
     let token = open(&rig);
     let body = line_body("cat a").to_string();
     let (code, reply) = rig.hook(ws(1), "pre-tool-use", &token, &body).await;
     assert_eq!((code, decision(&reply)), (200, Some("deny")));
+    let reason = reply.pointer("/hookSpecificOutput/permissionDecisionReason");
+    assert_eq!(reason, Some(&json!(DENY_BUSY)));
     assert!(!stuck.asked.load(Ordering::Relaxed), "nothing was probed");
     rig.no_input();
 }

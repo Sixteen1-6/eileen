@@ -1,6 +1,7 @@
 //! Which repository git finds in a folder and whose it is, over an in-memory disk in both forms of
 //! a path; and everything about which nobody can be sure, which gives no fact. What git starts in
-//! it by itself is in [`starts`], and repositories in real folders in `paths::shell::tests::folders`.
+//! it by itself is in [`starts`], and repositories in real folders in
+//! `paths::shell::tests::folders`.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -143,7 +144,7 @@ fn a_git_file_leads_to_the_repository_of_a_worktree_or_a_submodule() {
         assert_eq!(computer.found("~/job/tree"), worktree, "a full commondir in {form:?}");
         for end in ["\n", "\r\n", "", "\n\n"] {
             computer.write("~/job/sub/.git", format!("gitdir: ../.git/modules/sub{end}"));
-            assert_eq!(computer.found("~/job/sub"), "~/job/.git/modules/sub", "{end:?}");
+            assert_eq!(computer.found("~/job/sub"), "~/job/.git/modules/sub job", "{end:?}");
         }
     }
 }
@@ -336,7 +337,7 @@ fn a_repository_of_the_job_s_folders_that_reads_other_folders_gives_no_fact() {
         let mut computer = Computer::new(form);
         computer.repository(git_dir).write(&format!("{git_dir}/config"), config);
         computer.write("~/job/sub/.git", "gitdir: ../.git/modules/sub");
-        assert_eq!(computer.found("~/job/sub"), git_dir, "{form:?}");
+        assert_eq!(computer.found("~/job/sub"), format!("{git_dir} job"), "{form:?}");
         // From another folder that leads to it, and from none, its files are elsewhere.
         computer.write("~/job/other/.git", "gitdir: ../.git/modules/sub");
         for folder in ["~/job/other", git_dir] {
@@ -355,15 +356,18 @@ fn a_repository_is_the_job_s_only_with_both_of_its_folders() {
         let mut computer = Computer::new(form);
         computer.worktree("~/job/tree");
         let worktree = "~/main/.git/worktrees/w";
-        for (git_dirs, job) in [
-            (&[worktree, "~/main/.git"][..], true),
-            (&[worktree], false),
-            (&["~/main/.git"], false),
-            (&["~/main", "~/main/.git/worktrees/w/x"], false),
-            (&[], false),
+        let own = format!("{worktree} job");
+        for (git_dirs, expected) in [
+            (&[worktree, "~/main/.git"][..], own.as_str()),
+            // One that the job did not start with is another worktree of its own repository.
+            (&["~/main/.git"], &own),
+            // The job does not know where the other half of it is.
+            (&[worktree], NONE),
+            (&["~/main/.git/worktrees", "~/main/.git/objects"], NONE),
+            (&["~/main/.git/worktrees/w/x", "~/main/.git/worktrees/w2", "~/main/.gi"], worktree),
+            (&[], worktree),
         ] {
             computer.scope.git_dirs = git_dirs.iter().map(|path| computer.at(path)).collect();
-            let expected = if job { format!("{worktree} job") } else { worktree.to_owned() };
             assert_eq!(computer.found("~/job/tree"), expected, "{git_dirs:?} in {form:?}");
         }
         // With a folder in it that nobody can read, a scope says nothing for certain.
@@ -375,6 +379,108 @@ fn a_repository_is_the_job_s_only_with_both_of_its_folders() {
         computer.scope.git_dirs = vec![computer.at("~/job/.git").replace("job", "JOB")];
         let expected = if form == PathForm::Windows { JOB } else { "~/job/.git" };
         assert_eq!(computer.found("~/job"), expected, "{form:?}");
+    }
+}
+
+/// Makes `~/job/sub` a submodule whose repository is `git_dir`. Each names the other by its full
+/// path, which git takes as well as the paths from where they are that it writes itself.
+fn submodule(computer: &mut Computer, git_dir: &str) {
+    let full = |computer: &Computer, path: &str| computer.at(path).replace('\\', "/");
+    let (there, here) = (full(computer, git_dir), full(computer, "~/job/sub"));
+    computer
+        .repository(git_dir)
+        .write(&format!("{git_dir}/config"), format!("[core]\n\tworktree = {here}\n"))
+        .write("~/job/sub/.git", format!("gitdir: {there}\n"));
+}
+
+#[test]
+fn the_repository_of_a_submodule_is_the_job_s_and_has_what_it_names_itself() {
+    let program = "[diff]\n\texternal = x\n";
+    for form in FORMS {
+        let sub = "~/job/.git/modules/sub";
+        let deep = "~/job/.git/modules/libs/sub/modules/deep";
+        for git_dir in [sub, deep] {
+            let mut computer = Computer::new(form);
+            submodule(&mut computer, git_dir);
+            computer.add("~/job/sub/a");
+            for folder in ["~/job/sub", "~/job/sub/a"] {
+                assert_eq!(
+                    computer.found(folder),
+                    format!("{git_dir} job"),
+                    "{folder} in {form:?}"
+                );
+            }
+            // What the repository around it names, git does not run in the submodule.
+            computer.write("~/job/.git/hooks/post-commit", "x").write("~/job/.git/config", program);
+            assert_eq!(computer.found("~/job"), format!("{JOB} hooks programs"), "{form:?}");
+            assert_eq!(computer.found("~/job/sub"), format!("{git_dir} job"), "{form:?}");
+            computer.write(&format!("{git_dir}/hooks/post-commit"), "x");
+            assert_eq!(computer.found("~/job/sub"), format!("{git_dir} job hooks"), "{form:?}");
+            computer.write(&format!("{git_dir}/config.worktree"), program);
+            let all = format!("{git_dir} job hooks programs");
+            assert_eq!(computer.found("~/job/sub"), all, "{form:?}");
+        }
+        // One whose git directory is in its own folder is a repository like any other.
+        let mut computer = Computer::new(form);
+        computer.repository("~/job/sub/.git");
+        assert_eq!(computer.found("~/job/sub"), "~/job/sub/.git", "{form:?}");
+        // The job works in a worktree, whose git directories lie outside its folders.
+        let git_dir = "~/main/.git/worktrees/w/modules/sub";
+        let mut computer = Computer::new(form);
+        computer.worktree("~/job");
+        computer.scope.git_dirs =
+            ["~/main/.git/worktrees/w", "~/main/.git"].map(|path| spelled(form, path)).into();
+        submodule(&mut computer, git_dir);
+        assert_eq!(computer.found("~/job/sub"), format!("{git_dir} job"), "{form:?}");
+    }
+}
+
+#[test]
+fn a_submodule_that_leads_out_of_the_job_s_repository_is_not_the_job_s() {
+    for form in FORMS {
+        for (starts_with, git_dir) in [
+            (&["~/job/.git"][..], "~/job/.git/modules/sub"),
+            (&["~/main/.git/worktrees/w", "~/main/.git"], "~/main/.git/worktrees/w/modules/sub"),
+        ] {
+            let computer = || {
+                let mut computer = Computer::new(form);
+                computer.scope.git_dirs = starts_with.iter().map(|at| spelled(form, at)).collect();
+                computer.repository("~/other/.git");
+                submodule(&mut computer, git_dir);
+                computer
+            };
+            // By its text the file names a folder in the job's repository, and it is a link.
+            let mut linked = computer();
+            linked.link(&format!("{git_dir}/out"), "~/other/.git");
+            let there = linked.at(&format!("{git_dir}/out")).replace('\\', "/");
+            linked.write("~/job/sub/.git", format!("gitdir: {there}\n"));
+            assert_eq!(linked.found("~/job/sub"), "~/other/.git", "{git_dir} in {form:?}");
+            // So may the link be the folder that git made for the submodule.
+            let mut moved = Computer::new(form);
+            moved.scope.git_dirs = starts_with.iter().map(|at| spelled(form, at)).collect();
+            moved.repository("~/other/.git").link(git_dir, "~/other/.git");
+            let there = moved.at(git_dir).replace('\\', "/");
+            moved.write("~/job/sub/.git", format!("gitdir: {there}\n"));
+            assert_eq!(moved.found("~/job/sub"), "~/other/.git", "{git_dir} in {form:?}");
+            // What it keeps somewhere else is not the job's.
+            for (file, text) in [
+                ("commondir", "~/other/.git"),
+                ("objects/info/alternates", "~/other/.git/objects"),
+                ("config", "[core]\n\tworktree = ~/other\n"),
+                ("config.worktree", "[core]\n\tworktree = ~/other\n"),
+                ("config", "[extensions]\n\trefStorage = files://x\n"),
+            ] {
+                let mut kept = computer();
+                let home = kept.at("~").replace('\\', "/");
+                kept.write(&format!("{git_dir}/{file}"), text.replace('~', &home));
+                assert_eq!(kept.found("~/job/sub"), NONE, "{git_dir}/{file} in {form:?}");
+            }
+            for folder in ["objects", "refs"] {
+                let mut kept = computer();
+                kept.link(&format!("{git_dir}/{folder}"), &format!("~/other/.git/{folder}"));
+                assert_eq!(kept.found("~/job/sub"), NONE, "{git_dir}/{folder} in {form:?}");
+            }
+        }
     }
 }
 
