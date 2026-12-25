@@ -3,34 +3,70 @@
 use tokio::time::advance;
 
 use super::*;
+use crate::agents::{ENDED, NO_ROUTE};
+use crate::node::BUSY;
 use crate::tools::again::Unanswered;
 
-#[tokio::test(start_paused = true)]
-async fn only_a_call_without_an_answer_is_kept_and_for_five_minutes() {
-    let calls: Unanswered<&str, u8> = Unanswered::default();
-    let ends = |asked, request, answer: Result<(), MeshError>| {
-        assert_eq!(calls.open(asked, request).answered(answer.clone()), answer);
-    };
-    ends("silent", 1, Err(MeshError::NoAnswer));
-    ends("away", 2, Err(MeshError::Away(String::new())));
-    ends("done", 3, Ok(()));
-    drop(calls.open("given up", 4));
-    let kept = ["silent", "away", "done", "given up"].map(|asked| calls.take(&asked));
-    assert_eq!(kept, [Some(1), None, None, Some(4)]);
-    assert_eq!(calls.take(&"silent"), None, "one call takes it up");
+const SECOND: Duration = Duration::from_secs(1);
 
-    drop(calls.open("old", 5));
-    advance(Duration::from_secs(299)).await;
-    drop(calls.open("new", 6));
-    advance(Duration::from_secs(1)).await;
-    assert_eq!((calls.take(&"old"), calls.take(&"new")), (None, Some(6)));
+type Calls = Unanswered<&'static str, u8>;
+
+/// Makes the call `asked` once more, and settles it. Gives the request it takes up, if it does.
+fn taken_up(calls: &Calls, asked: &'static str) -> Option<u8> {
+    let open = calls.again(&asked)?;
+    assert!(open.again);
+    let request = open.request;
+    open.answered(Ok(())).unwrap();
+    Some(request)
 }
 
 #[tokio::test(start_paused = true)]
-async fn of_many_calls_without_an_answer_the_oldest_is_forgotten() {
+async fn a_call_is_kept_while_it_may_have_been_carried_out_unheard() {
+    let refused = |code: &str| MeshError::Refused(Refusal::new(code, "no"));
+    let away = MeshError::Away("it sleeps".to_owned());
+    // Whether a first call is kept after each answer, and one that takes up another.
+    for (answer, first, again) in [
+        (Ok(()), false, false),
+        (Err(MeshError::NoAnswer), true, true),
+        (Err(MeshError::Unreadable), true, true),
+        (Err(away), false, true),
+        (Err(refused(BUSY)), false, true),
+        (Err(refused(NO_ROUTE)), false, false),
+        (Err(refused(ENDED)), false, false),
+        (Err(MeshError::NoMachine), false, false),
+        (Err(MeshError::Restarted), false, false),
+    ] {
+        let calls = Calls::default();
+        assert_eq!(calls.open("a", 1).answered(answer.clone()), answer);
+        assert_eq!(taken_up(&calls, "a"), first.then_some(1), "{answer:?}");
+        drop(calls.open("a", 2));
+        assert_eq!(calls.again(&"a").unwrap().answered(answer.clone()), answer);
+        assert_eq!(taken_up(&calls, "a"), again.then_some(2), "{answer:?}");
+        assert_eq!(taken_up(&calls, "a"), None, "one call takes it up");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_call_is_kept_for_five_minutes_from_when_it_was_last_lost() {
+    let calls = Calls::default();
+    let slow = calls.open("slow", 1);
+    advance(100 * SECOND).await;
+    drop(slow);
+    drop(calls.open("old", 2));
+    advance(299 * SECOND).await;
+    drop(calls.again(&"slow"));
+    advance(SECOND).await;
+    assert_eq!(taken_up(&calls, "old"), None);
+    advance(298 * SECOND).await;
+    assert_eq!(taken_up(&calls, "slow"), Some(1), "it was lost once more");
+}
+
+#[tokio::test(start_paused = true)]
+async fn of_more_lost_calls_than_are_kept_the_oldest_is_forgotten() {
     let calls: Unanswered<u8, u8> = Unanswered::default();
-    for number in 0..17 {
+    for number in 0..65 {
         drop(calls.open(number, number));
     }
-    assert_eq!((calls.take(&0), calls.take(&1), calls.take(&16)), (None, Some(1), Some(16)));
+    let kept = [0, 1, 64].map(|number| calls.again(&number).map(|open| open.request));
+    assert_eq!(kept, [None, Some(1), Some(64)]);
 }

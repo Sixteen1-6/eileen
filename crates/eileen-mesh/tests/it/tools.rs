@@ -1,8 +1,12 @@
 //! The tools over whole hosts, as a model calls them. The agents do what their messages say, and a
 //! computer can go away, keep silent, answer late or lose its answers.
 
+mod lost;
+mod restart;
 mod trouble;
 
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -16,7 +20,7 @@ use eileen_mesh::backend::{
     Carried, Carry, Happened, Machine, MeshBackend as _, MeshError, MeshEvent, Pending, Reach,
 };
 use eileen_mesh::host::{Host, Running, Session, SessionStarter, Told};
-use eileen_mesh::node::{Body, MachineId};
+use eileen_mesh::node::{BUSY, Body, MachineId, Refusal};
 use eileen_mesh::tools::{MeshTools, specs};
 use eileen_rt::task::spawn;
 use eileen_stdx::clock::ManualClock;
@@ -29,7 +33,8 @@ const SECOND: Duration = Duration::from_secs(1);
 /// The time in every id the tools are given.
 const STAMP: u64 = 7;
 
-/// Plays agents. Each message is a turn, and its first word says what happens in it.
+/// Plays agents. Each message is a turn, and its first word says what happens in it. One that comes
+/// before the turn is over waits.
 struct Player;
 
 impl SessionStarter for Player {
@@ -45,14 +50,17 @@ impl SessionStarter for Player {
         Box::pin(async move {
             let folder = Some(Untrusted::new(start.folder));
             session.report(AgentEvent::Started { model: None, folder });
-            let mut words = start.task;
+            let (mut words, mut waiting) = (start.task, VecDeque::new());
             loop {
-                let Some(summary) = turn(&words, &mut session).await else {
+                let Some(summary) = turn(&words, &mut session, &mut waiting).await else {
                     return AgentEnd::Exited;
                 };
                 let summary = Untrusted::new(summary);
                 session.report(AgentEvent::TurnEnded { failed: false, summary });
                 words = loop {
+                    if let Some(words) = waiting.pop_front() {
+                        break words;
+                    }
                     match session.next().await {
                         Some(Told::Message(_, words)) => break words,
                         Some(Told::Answer(..) | Told::Interrupt) => {}
@@ -65,11 +73,24 @@ impl SessionStarter for Player {
 }
 
 /// One turn. Gives its last words, or nothing when the agent is to end.
-async fn turn(words: &str, session: &mut Session) -> Option<String> {
+async fn turn(
+    words: &str,
+    session: &mut Session,
+    waiting: &mut VecDeque<String>,
+) -> Option<String> {
     let (what, rest) = words.split_once(' ').unwrap_or((words, ""));
     match what {
-        // Works until it is interrupted.
-        "work" => session.next().await.map(|_| "interrupted".to_owned()),
+        // Works until it is interrupted, and takes so many seconds to end then.
+        "work" => loop {
+            match session.next().await? {
+                Told::Message(_, words) => waiting.push_back(words),
+                Told::Answer(..) => {}
+                Told::Interrupt => {
+                    sleep(SECOND * rest.parse().unwrap_or(0)).await;
+                    return Some("interrupted".to_owned());
+                }
+            }
+        },
         "ask" => {
             let text = Untrusted::new(rest.to_owned());
             let choices = ["red", "blue"].map(|word| Untrusted::new(word.to_owned())).to_vec();
@@ -91,6 +112,8 @@ enum Way {
     Away,
     /// It is not paired any more.
     Forgotten,
+    /// It refuses everything until later.
+    Busy,
     /// It was started again, and has none of the agents it had.
     Restarted,
     /// It takes nothing in and says nothing.
@@ -118,6 +141,8 @@ struct Computer {
 struct Net {
     computers: Arc<[Computer]>,
     events: Sender<MeshEvent>,
+    /// Whether nobody can say which computers there are.
+    hidden: Arc<AtomicBool>,
 }
 
 impl Net {
@@ -141,7 +166,11 @@ impl Net {
             Computer { id, label, host, restarted, way, asked }
         };
         let computers = labels.iter().enumerate().map(computer).collect();
-        Self { computers, events }
+        Self { computers, events, hidden: Arc::default() }
+    }
+
+    fn hide(&self, hidden: bool) {
+        self.hidden.store(hidden, Ordering::Relaxed);
     }
 
     /// The requests called `asks` that were made of a computer.
@@ -174,7 +203,8 @@ impl Carry for Net {
         };
         let paired = |one: &&Computer| *one.way.lock().unwrap() != Way::Forgotten;
         let machines = self.computers.iter().filter(paired).map(machine).collect();
-        Box::pin(async { Ok(machines) })
+        let hidden = self.hidden.load(Ordering::Relaxed);
+        Box::pin(async move { if hidden { Err(MeshError::NoAnswer) } else { Ok(machines) } })
     }
 
     fn carry<'a>(&'a self, machine: &'a MachineId, name: &'a str, with: Body) -> Pending<'a, Body> {
@@ -186,6 +216,9 @@ impl Carry for Net {
             match way {
                 Way::Away => return Err(MeshError::Away("asleep".to_owned())),
                 Way::Forgotten => return Err(MeshError::NoMachine),
+                Way::Busy => {
+                    return Err(Refusal::new(BUSY, "too many requests are open").into());
+                }
                 Way::Silent => std::future::pending().await,
                 Way::Late(seconds) => sleep(SECOND * u32::try_from(seconds).unwrap()).await,
                 Way::There | Way::Restarted | Way::Mute | Way::Garbled => {}
@@ -198,6 +231,7 @@ impl Carry for Net {
                 Way::There
                 | Way::Away
                 | Way::Forgotten
+                | Way::Busy
                 | Way::Restarted
                 | Way::Silent
                 | Way::Late(_) => Ok(answer),
@@ -233,21 +267,8 @@ impl World {
         Self { tools, ..self }
     }
 
-    /// Calls a tool. Gives what a recipe reads, or the words of an error.
     async fn call(&self, tool: &str, args: Value) -> Result<Value, String> {
-        let all = specs().unwrap();
-        let spec = all.iter().find(|spec| spec.name.as_str() == tool).unwrap();
-        let asked = Instant::now();
-        let result = self.tools.call(tool, &Untrusted::new(args)).await;
-        let passed = asked.elapsed();
-        assert!(passed <= Duration::from_millis(spec.timeout_ms.into()), "{tool}: {passed:?}");
-        assert!(spec.budget.holds(&result.content), "{tool}: {result:?}");
-        let [Content::Text(text)] = result.content.as_slice() else { panic!("{result:?}") };
-        assert_eq!(result.is_error, result.output.is_none());
-        let Some(output) = &result.output else { return Err(text.get().clone()) };
-        let read: Value = serde_json::from_str(text.get()).unwrap();
-        assert_eq!(read, *output.get(), "a model and a recipe read the same");
-        Ok(read)
+        call(&self.tools, tool, args).await
     }
 
     /// Starts an agent and gives its id.
@@ -288,6 +309,23 @@ impl World {
         let machines = list["machines"].as_array().unwrap();
         machines.iter().map(|one| one["agents"].as_array().unwrap().len()).collect()
     }
+}
+
+/// Calls a tool. Gives what a recipe reads, or the words of an error.
+async fn call(tools: &MeshTools, tool: &str, args: Value) -> Result<Value, String> {
+    let all = specs().unwrap();
+    let spec = all.iter().find(|spec| spec.name.as_str() == tool).unwrap();
+    let asked = Instant::now();
+    let result = tools.call(tool, &Untrusted::new(args)).await;
+    let passed = asked.elapsed();
+    assert!(passed <= Duration::from_millis(spec.timeout_ms.into()), "{tool}: {passed:?}");
+    assert!(spec.budget.holds(&result.content), "{tool}: {result:?}");
+    let [Content::Text(text)] = result.content.as_slice() else { panic!("{result:?}") };
+    assert_eq!(result.is_error, result.output.is_none());
+    let Some(output) = &result.output else { return Err(text.get().clone()) };
+    let read: Value = serde_json::from_str(text.get()).unwrap();
+    assert_eq!(read, *output.get(), "a model and a recipe read the same");
+    Ok(read)
 }
 
 fn tools(net: &Net, clock: &Arc<ManualClock>, ids: &Arc<SeqIds>) -> MeshTools {
@@ -353,7 +391,7 @@ async fn a_call_whose_answer_was_lost_is_made_again_and_starts_nothing_twice() {
     let start = json!({"machine": "Desk", "route": "claude", "name": "player", "task": "one"});
     world.net.set(0, Way::Mute);
     let lost = world.call("mesh_start", start.clone()).await.unwrap_err();
-    assert!(lost.contains("Make this same call again within five minutes"), "{lost}");
+    assert!(lost.contains("remembers this call for five minutes: make it again"), "{lost}");
     world.net.set(0, Way::There);
     let started = world.call("mesh_start", start.clone()).await.unwrap();
     assert_eq!(world.count().await, [1], "it took up the first");
@@ -361,7 +399,7 @@ async fn a_call_whose_answer_was_lost_is_made_again_and_starts_nothing_twice() {
     let tell = json!({"agent": started["agent"], "text": "two"});
     world.net.set(0, Way::Mute);
     let lost = world.call("mesh_tell", tell.clone()).await.unwrap_err();
-    assert!(lost.contains("never hears it twice"), "{lost}");
+    assert!(lost.contains("the agent hears it once"), "{lost}");
     world.net.set(0, Way::There);
     world.call("mesh_tell", tell.clone()).await.unwrap();
     world.later().await;

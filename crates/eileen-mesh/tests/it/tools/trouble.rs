@@ -32,7 +32,7 @@ async fn an_agent_is_found_on_the_computer_that_has_it() {
     assert_eq!(asked.elapsed(), Duration::ZERO, "it is known now where the agent is");
 
     let lost = after.call("mesh_stop", json!({"agent": nobody()})).await.unwrap_err();
-    assert!(lost.contains("cannot be asked now: \"Desk\""), "{lost}");
+    assert!(lost.contains("It may be on one that could not: \"Desk\"."), "{lost}");
     after.net.set(0, Way::There);
     let lost = after.call("mesh_stop", json!({"agent": nobody()})).await.unwrap_err();
     assert!(lost.starts_with("No computer has the agent") && !lost.contains("Desk"), "{lost}");
@@ -123,6 +123,27 @@ async fn a_list_waits_ten_seconds_for_a_silent_computer_and_shows_the_others() {
     assert_eq!(shown(2), (json!(false), json!("asleep"), none));
     let asked = world.net.computers.iter().map(|one| one.asked.lock().unwrap().len());
     assert_eq!(asked.collect::<Vec<_>>(), [3, 3, 0], "one that is away is not asked");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_agent_may_be_on_a_computer_that_could_not_be_asked() {
+    let world = World::new(&["Desk", "Laptop", "laptop ", "new Tablet"]);
+    let stop = async || world.call("mesh_stop", json!({"agent": nobody()})).await.unwrap_err();
+    let words = stop().await;
+    assert!(
+        words.starts_with("No computer has the agent"),
+        "never linked, never given one: {words}"
+    );
+    world.net.set(0, Way::Away);
+    let words = stop().await;
+    assert!(words.starts_with("No computer that could be asked has the agent"), "{words}");
+    assert!(words.contains("It may be on one that could not: \"Desk\"."), "{words}");
+    // A name that two have would not say which one it is.
+    world.net.set(0, Way::There);
+    world.net.set(1, Way::Silent);
+    let words = stop().await;
+    let id = MachineId::from_random([1; 16]);
+    assert!(words.contains(&format!("could not: \"{id}\".")), "{words}");
 }
 
 #[tokio::test(start_paused = true)]

@@ -1,13 +1,15 @@
 //! Why a call came to nothing, in words a model can act on: what is wrong, what was done, and what
-//! to do next.
+//! to do next. What another computer says stands in quotes, on one line, so that nobody takes its
+//! words for Eileen's.
 
 use eileen_contracts::ids::AgentId;
 use thiserror::Error;
 
 use super::fit::name;
-use crate::agents::{NO_AGENT, NO_ROUTE, NOT_OPEN, WAITING};
+use crate::agents::{CONFLICT, ENDED, NO_AGENT, NO_ROUTE, NOT_OPEN, WAITING};
 use crate::backend::MeshError;
-use crate::node::{BUSY, Refusal};
+use crate::node::{BAD_REQUEST, BUSY, NOT_SUPPORTED, Refusal, TOO_LARGE};
+use crate::serve::NOT_ALLOWED;
 
 /// The most room for what another computer says of itself.
 const WORDS_ROOM: usize = 400;
@@ -33,41 +35,181 @@ pub(super) enum Trouble {
     NonePaired,
     #[error("No computer is called {}. There are: {}.", quoted(.asked), listed(.known))]
     NoMachine { asked: String, known: Vec<String> },
-    #[error("Several computers are called {}. Give the id of one: {}.", quoted(.asked), .ids.join(", "))]
+    #[error("Several computers are called {}. {}", quoted(.asked), one_of(.ids))]
     Several { asked: String, ids: Vec<String> },
     #[error(
         "{} was never reached since it was paired, so nothing can be asked of it yet.",
         quoted(.0)
     )]
     NeverReached(String),
-    #[error("{} can start no agent now.", quoted(.0))]
+    #[error(
+        "{} can start no agent now: no AI program is ready there. Tell the person.",
+        quoted(.0)
+    )]
     NoRoutes(String),
-    #[error("No computer has the agent {agent}.{} {GONE}", absent(.unasked))]
+    #[error("{}", lost(*.agent, .unasked))]
     NoAgent { agent: AgentId, unasked: Vec<String> },
     #[error(
         "Two computers say that they have the agent {0}, so nothing was asked of either. Tell the \
          person: one of them says what is not so."
     )]
     TwoHaveIt(AgentId),
-    #[error("{} {}", problem(.machine, .error), advice(.error, *.of))]
+    #[error("{}", came_of(.machine, *.of, .error))]
     Asked { machine: String, of: Of, error: MeshError },
 }
 
-/// What was asked of a computer, for what to do when it came to nothing.
+/// What was asked of a computer, for what to say when it came to nothing. `again` says that an
+/// earlier call asked it already, and may have been heard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Of {
-    /// It changes nothing.
+    /// Something that changes nothing.
     Look,
-    /// `mesh_start`.
-    Start,
-    /// `mesh_tell`.
-    Tell,
-    /// `mesh_answer`, `mesh_interrupt` or `mesh_stop`, which a node takes twice as once.
-    Order,
+    Start {
+        again: bool,
+    },
+    Tell {
+        again: bool,
+    },
+    Answer,
+    Interrupt {
+        again: bool,
+    },
+    Stop,
 }
 
-const GONE: &str = "An agent ends with the Eileen that ran it, and is forgotten some time after its \
-                    end.";
+impl Of {
+    const fn again(self) -> bool {
+        match self {
+            Self::Start { again } | Self::Tell { again } | Self::Interrupt { again } => again,
+            Self::Look | Self::Answer | Self::Stop => false,
+        }
+    }
+
+    /// What nobody knows whether `who` did, and what to do then.
+    fn maybe(self, who: &str) -> String {
+        match self.did() {
+            Some((did, next)) => format!("{who} may have {did}. {next}"),
+            None => format!("{NOTHING} Try again."),
+        }
+    }
+
+    /// What it does, and how to make sure of it.
+    const fn did(self) -> Option<(&'static str, &'static str)> {
+        match self {
+            Self::Look => None,
+            Self::Start { .. } => Some((
+                "started the agent",
+                "Eileen remembers this call for five minutes: make it again word for word, and no \
+                 second one starts. Later, look in mesh_list first.",
+            )),
+            Self::Tell { .. } => Some((
+                "given the agent the message",
+                "Eileen remembers this call for five minutes: make it again word for word, and the \
+                 agent hears it once. Later, look in mesh_recap first.",
+            )),
+            Self::Answer => Some((
+                "given the agent the answer",
+                "Make this same call again: a question takes one answer.",
+            )),
+            Self::Interrupt { .. } => Some((
+                "interrupted the agent",
+                "Eileen remembers this call for five minutes: make it again, and nothing is ended \
+                 twice.",
+            )),
+            Self::Stop => Some(("stopped the agent", "Make this same call again to be sure.")),
+        }
+    }
+}
+
+const NOTHING: &str = "Nothing was started or changed.";
+const GONE: &str = "An agent ends with the Eileen that ran it, and is forgotten some time after \
+                    its end. mesh_list shows those there are.";
+const OLD: &str = "Tell the person: one of the two Eileens may need an update.";
+
+/// What came of a request, and what to do next.
+fn came_of(machine: &str, of: Of, error: &MeshError) -> String {
+    let machine = quoted(machine);
+    match error {
+        MeshError::NoMachine => format!(
+            "{machine} is not paired with this computer any more. mesh_list shows those that are."
+        ),
+        MeshError::Away(why) => {
+            let next = if of.again() {
+                of.maybe("The call before")
+            } else {
+                "Call again once mesh_list shows it up.".to_owned()
+            };
+            let why = said(why);
+            format!("{machine} cannot be reached now ({why}), so this call did nothing. {next}")
+        }
+        MeshError::NoAnswer => {
+            format!("{machine} gave no answer in time. {}", of.maybe("It"))
+        }
+        MeshError::Restarted => {
+            let next = if matches!(of, Of::Start { .. }) {
+                "If it had started the agent, that agent has ended. Call again to start one."
+            } else {
+                "An agent ends with the Eileen that ran it: mesh_start starts a new one."
+            };
+            format!("The Eileen on {machine} started again since it was asked this. {next}")
+        }
+        MeshError::Refused(Refusal { code, text }) => {
+            let next = if of.again() && code == BUSY {
+                of.maybe("The call before")
+            } else {
+                advice(code, of).to_owned()
+            };
+            let refused = format!("{machine} refused, in its words: {}.", said(text));
+            if next.is_empty() { refused } else { format!("{refused} {next}") }
+        }
+        MeshError::Unreadable => {
+            let did = of.did().map(|(did, _)| format!("It may have {did}."));
+            let did = did.as_deref().unwrap_or(NOTHING);
+            format!("{machine} gave an answer that this Eileen cannot read. {did} {OLD}")
+        }
+    }
+}
+
+/// What to do after a refusal. Only its code says so, never the words with it, which are another
+/// computer's.
+fn advice(code: &str, of: Of) -> &'static str {
+    match (code, of) {
+        (NO_AGENT, _) => GONE,
+        (ENDED, _) => "mesh_start starts a new one.",
+        (WAITING, _) => "mesh_recap shows what the agent asks, and mesh_answer answers it.",
+        (NOT_OPEN, _) => "mesh_recap shows what the agent asks now.",
+        (NO_ROUTE, _) => "mesh_list shows what it can start.",
+        (BUSY, _) => "Try again a little later.",
+        (TOO_LARGE, _) => "Make it shorter, or give it in parts.",
+        (CONFLICT, _) => "Call again: it gets a new id.",
+        (NOT_ALLOWED, _) => "Only the person can change that, on that computer.",
+        (BAD_REQUEST, Of::Start { .. }) => "Give another name, folder or model.",
+        (BAD_REQUEST, Of::Answer) => {
+            "mesh_recap shows the parts of the question, each of which takes one answer."
+        }
+        (BAD_REQUEST | NOT_SUPPORTED, _) => OLD,
+        _ => "",
+    }
+}
+
+fn lost(agent: AgentId, unasked: &[String]) -> String {
+    if unasked.is_empty() {
+        return format!("No computer has the agent {agent}. {GONE}");
+    }
+    let unasked = listed(unasked);
+    format!(
+        "No computer that could be asked has the agent {agent}. It may be on one that could not: \
+         {unasked}. Call again once mesh_list shows it up."
+    )
+}
+
+fn one_of(ids: &[String]) -> String {
+    if ids.is_empty() {
+        "None of them was reached since it was paired, so nothing can be asked of them yet.".into()
+    } else {
+        format!("Give the id of one: {}.", listed(ids))
+    }
+}
 
 /// A name in quotes, with nothing in it that a terminal would act on.
 fn quoted(words: &str) -> String {
@@ -79,62 +221,7 @@ fn listed(names: &[String]) -> String {
     name(&names.join(", "), NAMES_ROOM)
 }
 
-fn absent(unasked: &[String]) -> String {
-    if unasked.is_empty() {
-        String::new()
-    } else {
-        format!(" It may be on one that cannot be asked now: {}.", listed(unasked))
-    }
-}
-
-fn problem(machine: &str, error: &MeshError) -> String {
-    let machine = quoted(machine);
-    match error {
-        MeshError::NoMachine => format!("{machine} is not paired with this computer any more."),
-        MeshError::Away(why) => {
-            format!("{machine} cannot be reached now ({}).", name(why, WORDS_ROOM))
-        }
-        MeshError::NoAnswer => format!("{machine} gave no answer in time."),
-        MeshError::Restarted => {
-            format!("The Eileen on {machine} started again before it answered.")
-        }
-        MeshError::Refused(Refusal { text, .. }) => {
-            format!("{machine} refused: {}.", name(text, WORDS_ROOM))
-        }
-        MeshError::Unreadable => format!(
-            "{machine} gave an answer that this Eileen cannot read. One of the two may need an \
-             update."
-        ),
-    }
-}
-
-fn advice(error: &MeshError, of: Of) -> &'static str {
-    match (error, of) {
-        (MeshError::Away(_), _) => "Nothing was asked of it.",
-        (MeshError::NoAnswer, Of::Look) => "Try again.",
-        (MeshError::Restarted, Of::Start) => {
-            "If it had started the agent, that agent has ended. Call again to start one."
-        }
-        (MeshError::Restarted, Of::Look | Of::Tell | Of::Order) => GONE,
-        (MeshError::NoAnswer, Of::Start) => {
-            "It may have started the agent. Make this same call again within five minutes, word for \
-             word: it takes this start up, and never starts a second agent."
-        }
-        (MeshError::NoAnswer, Of::Tell) => {
-            "It may have given the agent the message. Make this same call again within five \
-             minutes, word for word: the agent never hears it twice."
-        }
-        (MeshError::NoAnswer, Of::Order) => {
-            "It may have done it. Make this same call again: it is never done twice."
-        }
-        (MeshError::Refused(refusal), _) => match refusal.code.as_str() {
-            NO_AGENT => GONE,
-            WAITING => "mesh_recap shows what the agent asks, and mesh_answer answers it.",
-            NOT_OPEN => "mesh_recap shows what the agent asks now.",
-            NO_ROUTE => "mesh_list shows what it can start.",
-            BUSY => "Try again a little later.",
-            _ => "",
-        },
-        (MeshError::NoMachine | MeshError::Unreadable, _) => "",
-    }
+/// What another computer says.
+fn said(words: &str) -> String {
+    name(&format!("{words:?}"), WORDS_ROOM)
 }

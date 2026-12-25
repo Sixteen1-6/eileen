@@ -80,6 +80,7 @@ pub struct MeshTools {
     known: Mutex<Known>,
     starts: Unanswered<(MachineId, MeshStart), StartAgent>,
     messages: Unanswered<MeshTell, TellAgent>,
+    interrupts: Unanswered<MeshOne, InterruptAgent>,
 }
 
 impl fmt::Debug for MeshTools {
@@ -101,6 +102,7 @@ impl MeshTools {
             known: Mutex::default(),
             starts: Unanswered::default(),
             messages: Unanswered::default(),
+            interrupts: Unanswered::default(),
         }
     }
 
@@ -147,14 +149,16 @@ impl MeshTools {
         let machines = self.machines(by).await?;
         let machine = machines.named(&args.machine)?.clone();
         let asked = (machine.clone(), args);
-        let start = match self.starts.take(&asked) {
-            Some(start) => start,
-            None => self.new_start(&machines, &machine, &asked.1, by).await?,
+        let open = if let Some(open) = self.starts.again(&asked) {
+            open
+        } else {
+            let start = self.new_start(&machines, &machine, &asked.1, by).await?;
+            self.starts.open(asked, start)
         };
+        let (start, of) = (open.request.clone(), Of::Start { again: open.again });
         let agent = start.agent;
-        let open = self.starts.open(asked, start.clone());
         let answer = open.answered(ask(by, self.backend.start(&machine, start)).await);
-        let answer = self.agent(&machines, &machine, Of::Start, answer)?;
+        let answer = self.agent(&machines, &machine, of, answer)?;
         self.known().learn(agent, &machine);
         Ok(answer)
     }
@@ -188,13 +192,14 @@ impl MeshTools {
     async fn tell(&self, args: MeshTell, by: Instant) -> Result<MeshAgent, Trouble> {
         let agent = args.agent;
         let (machines, machine) = self.on(agent, by).await?;
-        let tell = self.messages.take(&args).unwrap_or_else(|| {
+        let open = self.messages.again(&args).unwrap_or_else(|| {
             let input = AgentInputId::from_ulid(self.ids.ulid());
-            TellAgent { agent, input, text: args.text.clone() }
+            let tell = TellAgent { agent, input, text: args.text.clone() };
+            self.messages.open(args, tell)
         });
-        let open = self.messages.open(args, tell.clone());
+        let (tell, of) = (open.request.clone(), Of::Tell { again: open.again });
         let answer = open.answered(ask(by, self.backend.tell(&machine, tell)).await);
-        self.agent(&machines, &machine, Of::Tell, answer)
+        self.agent(&machines, &machine, of, answer)
     }
 
     async fn answer(&self, args: MeshAnswer, by: Instant) -> Result<MeshAgent, Trouble> {
@@ -202,17 +207,21 @@ impl MeshTools {
         let (machines, machine) = self.on(agent, by).await?;
         let answer = AnswerAgent { agent, question, answers };
         let answer = ask(by, self.backend.answer(&machine, answer)).await;
-        self.agent(&machines, &machine, Of::Order, answer)
+        self.agent(&machines, &machine, Of::Answer, answer)
     }
 
     async fn interrupt(&self, args: MeshOne, by: Instant) -> Result<MeshAgent, Trouble> {
-        let MeshOne { agent } = args;
+        let agent = args.agent;
         let (machines, machine) = self.on(agent, by).await?;
-        let input = AgentInputId::from_ulid(self.ids.ulid());
-        let interrupt = InterruptAgent { agent, input };
-        let answer = ask(by, self.backend.interrupt(&machine, interrupt)).await;
-        let answer = self.over(&machine, answer, by).await;
-        self.agent(&machines, &machine, Of::Order, answer)
+        let open = self.interrupts.again(&args).unwrap_or_else(|| {
+            let input = AgentInputId::from_ulid(self.ids.ulid());
+            self.interrupts.open(args, InterruptAgent { agent, input })
+        });
+        let of = Of::Interrupt { again: open.again };
+        let answer = ask(by, self.backend.interrupt(&machine, open.request)).await;
+        // Its caller hears nothing before the turn is over, and may give up until then.
+        let answer = open.answered(self.over(&machine, answer, by).await);
+        self.agent(&machines, &machine, of, answer)
     }
 
     async fn stop(&self, args: MeshOne, by: Instant) -> Result<MeshAgent, Trouble> {
@@ -220,7 +229,7 @@ impl MeshTools {
         let (machines, machine) = self.on(agent, by).await?;
         let answer = ask(by, self.backend.stop(&machine, agent)).await;
         let answer = self.over(&machine, answer, by).await;
-        self.agent(&machines, &machine, Of::Order, answer)
+        self.agent(&machines, &machine, Of::Stop, answer)
     }
 
     /// Waits until what was told to end has ended, the turn or the agent. When that takes too long

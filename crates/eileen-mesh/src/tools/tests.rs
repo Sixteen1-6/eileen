@@ -113,11 +113,12 @@ impl Maker {
     }
 
     fn error(&mut self) -> MeshError {
-        let codes = ["busy", "no_agent", "waiting", "not_open", "no_route", "conflict", "else"];
+        let codes = ["busy", "no_agent", "waiting", "not_open", "no_route", "bad_request", "else"];
         let refusal = Refusal { code: self.one(&codes).to_owned(), text: self.text() };
         let away = MeshError::Away(self.text());
-        let no_answer = MeshError::NoAnswer;
-        self.one(&[away, no_answer, MeshError::Unreadable, MeshError::Refused(refusal)])
+        let short = [MeshError::NoMachine, MeshError::Restarted, MeshError::Unreadable];
+        let short = self.one(&short);
+        self.one(&[away, MeshError::NoAnswer, short, MeshError::Refused(refusal)])
     }
 }
 
@@ -210,12 +211,15 @@ impl MeshBackend for Anything {
         self.answer(move |make| make.agent(answer.agent))
     }
 
-    fn read<'a>(&'a self, _: &'a MachineId, _: ReadAgent) -> Pending<'a, AgentPage> {
-        Box::pin(async { Err(MeshError::NoAnswer) })
+    fn read<'a>(&'a self, _: &'a MachineId, read: ReadAgent) -> Pending<'a, AgentPage> {
+        self.answer(move |make| {
+            let agent = make.agent(read.agent);
+            AgentPage { agent, first_kept: make.number(), entries: Vec::new() }
+        })
     }
 
-    fn interrupt<'a>(&'a self, _: &'a MachineId, asked: InterruptAgent) -> Pending<'a, Agent> {
-        self.answer(move |make| make.agent(asked.agent))
+    fn interrupt<'a>(&'a self, _: &'a MachineId, interrupt: InterruptAgent) -> Pending<'a, Agent> {
+        self.answer(move |make| make.agent(interrupt.agent))
     }
 
     fn stop<'a>(&'a self, _: &'a MachineId, agent: AgentId) -> Pending<'a, Agent> {
