@@ -1,0 +1,132 @@
+---
+source: crates/eileen-hud/src/layout/tests/pages.rs
+expression: "frames(cases.iter().map(|(name, page)| (name.clone(), page)))"
+---
+# a draft, 1
+overlay 1030,24 320x0 opacity 90%
+strip 1030,30 320x254 opacity 90%
+  fill 1030,30 320x254 r10 #18181ce6
+  fill 1038,244 32x32 r16 #3a3a44ff
+  icon 1044,250 20x20 Mic #f2f2f2ff
+  hit 1038,244 32x32 "mute"
+  text 1076,244 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1038,38 234x32 14px bold #f2f2f2ff lines 1 "Review a drafted skill"
+  fill 1278,38 64x32 r6 #3a3a44ff
+  text 1278,38 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1278,38 64x32 "dismiss_panel"
+  text 1038,76 304x16 12px #b4b4bcff lines 1 "Read the whole draft before approving it."
+  text 1038,98 26x16 12px #b4b4bcff lines 1 "1"
+  text 1070,98 272x16 12px #f2f2f2ff lines 1 "---"
+  text 1038,120 26x16 12px #b4b4bcff lines 1 "2"
+  text 1070,120 272x80 12px #f2f2f2ff from 0 lines 5 "Open the Edit page, and ask which timeline to use for the rough cut today. Open the Edit page, and ask which timeline to use for the rough cut today. Open the Edit page, and ask which timeline to use for the rough cut today. Open the Edit page, and ask which timeline to use for the rough cut today. Open the Edit page, and ask which timeline to use for the rough cut today."
+  fill 1278,206 64x32 r6 #3a3a44ff
+  text 1278,206 64x32 12px bold centre #f2f2f2ff lines 1 "Next"
+  turn 1278,206 64x32 next to block 2 line 5 by hand
+  text 1102,206 176x32 12px centre #b4b4bcff lines 1 "Page 1 of 3"
+
+# a draft, 2
+overlay 1030,24 320x0 opacity 90%
+strip 1030,30 320x254 opacity 90%
+  fill 1030,30 320x254 r10 #18181ce6
+  fill 1038,244 32x32 r16 #3a3a44ff
+  icon 1044,250 20x20 Mic #f2f2f2ff
+  hit 1038,244 32x32 "mute"
+  text 1076,244 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1038,38 234x32 14px bold #f2f2f2ff lines 1 "Review a drafted skill"
+  fill 1278,38 64x32 r6 #3a3a44ff
+  text 1278,38 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1278,38 64x32 "dismiss_panel"
+  text 1038,76 26x16 12px #b4b4bcff lines 1 "2"
+  text 1070,76 272x96 12px #f2f2f2ff from 5 lines 6 "Open the Edit page, and ask which timeline to use for the rough cut today. Open the Edit page, and ask which timeline to use for the rough cut today. Open the Edit page, and ask which timeline to use for the rough cut today. Open the Edit page, and ask which timeline to use for the rough cut today. Open the Edit page, and ask which timeline to use for the rough cut today."
+  fill 1038,206 64x32 r6 #3a3a44ff
+  text 1038,206 64x32 12px bold centre #f2f2f2ff lines 1 "Back"
+  turn 1038,206 64x32 back to block 0 line 0
+  fill 1278,206 64x32 r6 #3a3a44ff
+  text 1278,206 64x32 12px bold centre #f2f2f2ff lines 1 "Next"
+  turn 1278,206 64x32 next to block 3 line 0 by hand
+  text 1102,206 176x32 12px centre #b4b4bcff lines 1 "Page 2 of 3"
+
+# a draft, 3
+overlay 1030,24 320x0 opacity 90%
+strip 1030,30 320x254 opacity 90%
+  fill 1030,30 320x254 r10 #18181ce6
+  fill 1038,244 32x32 r16 #3a3a44ff
+  icon 1044,250 20x20 Mic #f2f2f2ff
+  hit 1038,244 32x32 "mute"
+  text 1076,244 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1038,38 234x32 14px bold #f2f2f2ff lines 1 "Review a drafted skill"
+  fill 1278,38 64x32 r6 #3a3a44ff
+  text 1278,38 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1278,38 64x32 "dismiss_panel"
+  text 1038,76 26x16 12px #b4b4bcff lines 1 "3"
+  text 1070,76 272x16 12px #f2f2f2ff lines 1 "---"
+  fill 1038,98 304x32 r6 #3a3a44ff
+  text 1038,98 304x32 12px bold centre #f2f2f2ff lines 1 "Approve the draft"
+  hit 1038,98 304x32 {"approve_draft":{"skill":"resolve-goto-15"}}
+  fill 1038,206 64x32 r6 #3a3a44ff
+  text 1038,206 64x32 12px bold centre #f2f2f2ff lines 1 "Back"
+  turn 1038,206 64x32 back to block 2 line 5
+  text 1102,206 176x32 12px centre #b4b4bcff lines 1 "Page 3 of 3"
+
+# calls, 1
+overlay 1030,20 320x0 opacity 90%
+strip 1030,26 320x258 opacity 90%
+  fill 1030,26 320x258 r10 #18181ce6
+  fill 1038,244 32x32 r16 #3a3a44ff
+  icon 1044,250 20x20 Mic #f2f2f2ff
+  hit 1038,244 32x32 "mute"
+  text 1076,244 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1038,34 234x32 14px bold #f2f2f2ff lines 1 "What I let through"
+  fill 1278,34 64x32 r6 #3a3a44ff
+  text 1278,34 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1278,34 64x32 "dismiss_panel"
+  fill 1038,72 3x128 r1 #ffb020ff
+  text 1047,72 295x128 12px #f2f2f2ff from 0 lines 8 "Open the Edit page, and ask which timeline to use for the rough cut today. Open the Edit page, and ask which timeline to use for the rough cut today. Open the Edit page, and ask which timeline to use for the rough cut today. Open the Edit page, and ask which timeline to use for the rough cut today. Open the Edit page, and ask which timeline to use for the rough cut today. "
+  fill 1278,206 64x32 r6 #3a3a44ff
+  text 1278,206 64x32 12px bold centre #f2f2f2ff lines 1 "Next"
+  turn 1278,206 64x32 next to block 0 line 8
+  text 1102,206 176x32 12px centre #b4b4bcff lines 1 "Page 1 of 3"
+
+# calls, 2
+overlay 1030,20 320x0 opacity 90%
+strip 1030,26 320x258 opacity 90%
+  fill 1030,26 320x258 r10 #18181ce6
+  fill 1038,244 32x32 r16 #3a3a44ff
+  icon 1044,250 20x20 Mic #f2f2f2ff
+  hit 1038,244 32x32 "mute"
+  text 1076,244 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1038,34 234x32 14px bold #f2f2f2ff lines 1 "What I let through"
+  fill 1278,34 64x32 r6 #3a3a44ff
+  text 1278,34 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1278,34 64x32 "dismiss_panel"
+  fill 1038,72 3x64 r1 #ffb020ff
+  text 1047,72 295x32 12px #f2f2f2ff from 8 lines 2 "Open the Edit page, and ask which timeline to use for the rough cut today. Open the Edit page, and ask which timeline to use for the rough cut today. Open the Edit page, and ask which timeline to use for the rough cut today. Open the Edit page, and ask which timeline to use for the rough cut today. Open the Edit page, and ask which timeline to use for the rough cut today. "
+  text 1047,104 295x32 12px #b4b4bcff lines 2 "fix the build, just now. I would have asked."
+  fill 1038,142 3x48 r1 #ff5c5cff
+  text 1047,142 295x16 12px #f2f2f2ff lines 1 "Open the sign-in page of the bank"
+  text 1047,158 295x32 12px #b4b4bcff lines 2 "fix the build, 2 min ago. I would have refused."
+  fill 1038,206 64x32 r6 #3a3a44ff
+  text 1038,206 64x32 12px bold centre #f2f2f2ff lines 1 "Back"
+  turn 1038,206 64x32 back to block 0 line 0
+  fill 1278,206 64x32 r6 #3a3a44ff
+  text 1278,206 64x32 12px bold centre #f2f2f2ff lines 1 "Next"
+  turn 1278,206 64x32 next to block 2 line 0
+  text 1102,206 176x32 12px centre #b4b4bcff lines 1 "Page 2 of 3"
+
+# calls, 3
+overlay 1030,20 320x0 opacity 90%
+strip 1030,26 320x258 opacity 90%
+  fill 1030,26 320x258 r10 #18181ce6
+  fill 1038,244 32x32 r16 #3a3a44ff
+  icon 1044,250 20x20 Mic #f2f2f2ff
+  hit 1038,244 32x32 "mute"
+  text 1076,244 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1038,34 234x32 14px bold #f2f2f2ff lines 1 "What I let through"
+  fill 1278,34 64x32 r6 #3a3a44ff
+  text 1278,34 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1278,34 64x32 "dismiss_panel"
+  text 1038,72 304x16 12px #b4b4bcff lines 1 "9 older calls are not listed."
+  fill 1038,206 64x32 r6 #3a3a44ff
+  text 1038,206 64x32 12px bold centre #f2f2f2ff lines 1 "Back"
+  turn 1038,206 64x32 back to block 0 line 8
+  text 1102,206 176x32 12px centre #b4b4bcff lines 1 "Page 3 of 3"

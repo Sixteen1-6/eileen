@@ -9,6 +9,7 @@ use super::{
 };
 use crate::draw::{Frame, Item, Rect, Text, Weight};
 use crate::layout::{NORMAL, SCALE_RANGE, Screen, Standing, blank, layout, right};
+use crate::pages::Pages;
 use crate::text::{Extent, FixedWidth, TextMeasure};
 
 /// Whether a click on the strip sends an input that `wanted` picks.
@@ -42,9 +43,10 @@ pub(super) fn whole<'f>(frame: &'f Frame, content: &str) -> Option<&'f Text> {
         | Item::Icon { .. }
         | Item::Thumbnail { .. }
         | Item::Image { .. }
-        | Item::Hit { .. } => None,
+        | Item::Hit { .. }
+        | Item::Turn { .. } => None,
     });
-    let high = |text: &Text| text.rect.h >= u32::from(text.max_lines) * text.size;
+    let high = |text: &Text| text.rect.h >= text.max_lines * text.size;
     boxes.into_iter().find(|text| shows_whole(text) && high(text))
 }
 
@@ -165,7 +167,8 @@ fn any_two_hundred_ascii_characters_can_be_allowed_at_every_scale() {
             let mut state = asked(&summary);
             state.layout.scale_pct = scale_pct;
             let screen = Screen { work_area, dpi_pct: 100 };
-            let frame = layout(&state, Standing::Latest, &screen, super::NOW, &Widest);
+            let frame =
+                layout(&state, Standing::Latest, &screen, super::NOW, &Widest, Pages::default());
             assert!(allows(&frame), "{letters} letters a word at {scale_pct}%");
         }
     }

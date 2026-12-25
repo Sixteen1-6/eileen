@@ -3,18 +3,18 @@ source: crates/eileen-hud/src/layout/tests/intent.rs
 expression: "frames(cases.iter().map(|(name, frame)| ((*name).to_owned(), frame)))"
 ---
 # a button mid-screen
-overlay 894,52 1010x482 opacity 90%
-  fill 1584,90 320x26 r10 #18181ce6
-  icon 1592,94 18x18 Machine #ffb020ff
-  text 1616,94 280x18 12px #f2f2f2ff lines 1 "spare paused: Resolve, 6 GB"
-  fill 1584,52 320x32 r10 #18181ce6
-  text 1592,60 304x16 12px #ffb020ff lines 1 "a job is using the mouse and keyboard"
+overlay 894,18 1010x516 opacity 90%
+  fill 1584,56 320x26 r10 #18181ce6
+  icon 1592,60 18x18 Machine #ffb020ff
+  text 1616,60 280x18 12px #f2f2f2ff lines 1 "spare paused: Resolve, 6 GB"
+  fill 1584,18 320x32 r10 #18181ce6
+  text 1592,26 304x16 12px #ffb020ff lines 1 "a job is using the mouse and keyboard"
   stroke 894,494 92x40 r4 w2 #000000ff
   stroke 896,496 88x36 r2 w2 #ffffffff
   fill 894,464 37x24 r4 #000000ff
   text 898,464 29x24 12px bold #ffffffff lines 1 "Save"
-strip 1584,122 320x902 opacity 90%
-  fill 1584,122 320x902 r10 #18181ce6
+strip 1584,88 320x936 opacity 90%
+  fill 1584,88 320x936 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   stroke 1592,984 32x32 r16 w2 #4ea1ffff
   icon 1598,990 20x20 Mic #f2f2f2ff
@@ -64,46 +64,49 @@ strip 1584,122 320x902 opacity 90%
   fill 1792,662 104x32 r6 #3a3a44ff
   text 1792,662 104x32 12px bold centre #f2f2f2ff lines 1 "Start anyway"
   hit 1792,662 104x32 {"start_anyway":"job_01K8ZQ3V2X4Y5Z6A7B8C9D0E08"}
-  text 1592,130 234x32 14px bold #f2f2f2ff lines 1 "This PC: tight on memory"
-  fill 1832,130 64x32 r6 #3a3a44ff
-  text 1832,130 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
-  hit 1832,130 64x32 "dismiss_panel"
-  text 1592,168 304x54 14px #f2f2f2ff lines 3 "This PC usually has 1.8 GB free, so Eileen keeps no spare brain and starts the deep session only when memory allows."
-  text 1592,228 304x16 12px bold #b4b4bcff lines 1 "The plan"
-  text 1592,250 304x18 14px bold #f2f2f2ff lines 1 "speech.asr: nemotron"
-  text 1592,268 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers it."
-  text 1592,290 304x18 14px bold #f2f2f2ff lines 1 "speech.tts_precision: fp32"
-  text 1592,308 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers fp32."
-  text 1592,330 304x18 14px bold #f2f2f2ff lines 1 "memory.pool_deep: 1"
-  text 1592,348 304x16 12px #b4b4bcff lines 1 "Automatic. Starts only when memory allows."
-  fill 1592,442 128x32 r6 #3a3a44ff
-  text 1592,442 128x32 12px bold centre #f2f2f2ff lines 1 "Back to automatic"
-  hit 1592,442 128x32 {"set_setting":{"key":"routing.hot_spare","value":"auto"}}
-  text 1592,370 304x18 14px bold #ffb020ff lines 1 "routing.hot_spare: on"
-  text 1592,388 304x48 12px #b4b4bcff lines 3 "Your choice, over the budget. You kept a spare; it uses about 500 MB here, so jobs queue more often."
-  text 1592,480 304x18 14px bold #f2f2f2ff lines 1 "speech.threads: 4"
-  text 1592,498 304x16 12px #b4b4bcff lines 1 "Automatic. 4 threads measured fastest."
-  text 1592,520 304x18 14px bold #f2f2f2ff lines 1 "memory.max_workers: 6"
-  text 1592,538 304x16 12px #b4b4bcff lines 1 "Automatic. This PC runs six at once."
-  text 1592,560 304x18 14px bold #f2f2f2ff lines 1 "recording.max_mb: 2 GB"
-  text 1592,578 304x16 12px #b4b4bcff lines 1 "Automatic. The default."
-  text 1592,600 304x18 14px bold #f2f2f2ff lines 1 "idle_work: on"
-  text 1592,618 304x16 12px #b4b4bcff lines 1 "Automatic. Runs while idle."
-  text 1592,640 304x16 12px #b4b4bcff lines 1 "9 more rows did not fit"
+  text 1592,96 234x32 14px bold #f2f2f2ff lines 1 "This PC: tight on memory"
+  fill 1832,96 64x32 r6 #3a3a44ff
+  text 1832,96 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,96 64x32 "dismiss_panel"
+  text 1592,134 304x72 14px #f2f2f2ff lines 4 "This PC usually has 1.8 GB free, so Eileen keeps no spare brain and starts the deep session only when memory allows."
+  text 1592,212 304x16 12px bold #b4b4bcff lines 1 "The plan"
+  text 1592,234 304x18 14px bold #f2f2f2ff lines 1 "speech.asr: nemotron"
+  text 1592,252 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers it."
+  text 1592,274 304x18 14px bold #f2f2f2ff lines 1 "speech.tts_precision: fp32"
+  text 1592,292 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers fp32."
+  text 1592,314 304x18 14px bold #f2f2f2ff lines 1 "memory.pool_deep: 1"
+  text 1592,332 304x16 12px #b4b4bcff lines 1 "Automatic. Starts only when memory allows."
+  fill 1592,426 128x32 r6 #3a3a44ff
+  text 1592,426 128x32 12px bold centre #f2f2f2ff lines 1 "Back to automatic"
+  hit 1592,426 128x32 {"set_setting":{"key":"routing.hot_spare","value":"auto"}}
+  text 1592,354 304x18 14px bold #ffb020ff lines 1 "routing.hot_spare: on"
+  text 1592,372 304x48 12px #b4b4bcff lines 3 "Your choice, over the budget. You kept a spare; it uses about 500 MB here, so jobs queue more often."
+  text 1592,464 304x18 14px bold #f2f2f2ff lines 1 "speech.threads: 4"
+  text 1592,482 304x16 12px #b4b4bcff lines 1 "Automatic. 4 threads measured fastest."
+  text 1592,504 304x18 14px bold #f2f2f2ff lines 1 "memory.max_workers: 6"
+  text 1592,522 304x16 12px #b4b4bcff lines 1 "Automatic. This PC runs six at once."
+  text 1592,544 304x18 14px bold #f2f2f2ff lines 1 "recording.max_mb: 2 GB"
+  text 1592,562 304x16 12px #b4b4bcff lines 1 "Automatic. The default."
+  text 1592,584 304x18 14px bold #f2f2f2ff lines 1 "idle_work: on"
+  text 1592,602 304x16 12px #b4b4bcff lines 1 "Automatic. Runs while idle."
+  fill 1832,624 64x32 r6 #3a3a44ff
+  text 1832,624 64x32 12px bold centre #f2f2f2ff lines 1 "Next"
+  turn 1832,624 64x32 next to block 10 line 0
+  text 1656,624 176x32 12px centre #b4b4bcff lines 1 "Page 1 of 2"
 
 # at the top edge, the label below
-overlay 0,0 1904x116 opacity 90%
-  fill 1584,90 320x26 r10 #18181ce6
-  icon 1592,94 18x18 Machine #ffb020ff
-  text 1616,94 280x18 12px #f2f2f2ff lines 1 "spare paused: Resolve, 6 GB"
-  fill 1584,52 320x32 r10 #18181ce6
-  text 1592,60 304x16 12px #ffb020ff lines 1 "a job is using the mouse and keyboard"
+overlay 0,0 1904x82 opacity 90%
+  fill 1584,56 320x26 r10 #18181ce6
+  icon 1592,60 18x18 Machine #ffb020ff
+  text 1616,60 280x18 12px #f2f2f2ff lines 1 "spare paused: Resolve, 6 GB"
+  fill 1584,18 320x32 r10 #18181ce6
+  text 1592,26 304x16 12px #ffb020ff lines 1 "a job is using the mouse and keyboard"
   stroke 0,0 52x36 r4 w2 #000000ff
   stroke 2,2 48x32 r2 w2 #ffffffff
   fill 0,42 37x24 r4 #000000ff
   text 4,42 29x24 12px bold #ffffffff lines 1 "File"
-strip 1584,122 320x902 opacity 90%
-  fill 1584,122 320x902 r10 #18181ce6
+strip 1584,88 320x936 opacity 90%
+  fill 1584,88 320x936 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   stroke 1592,984 32x32 r16 w2 #4ea1ffff
   icon 1598,990 20x20 Mic #f2f2f2ff
@@ -153,46 +156,49 @@ strip 1584,122 320x902 opacity 90%
   fill 1792,662 104x32 r6 #3a3a44ff
   text 1792,662 104x32 12px bold centre #f2f2f2ff lines 1 "Start anyway"
   hit 1792,662 104x32 {"start_anyway":"job_01K8ZQ3V2X4Y5Z6A7B8C9D0E08"}
-  text 1592,130 234x32 14px bold #f2f2f2ff lines 1 "This PC: tight on memory"
-  fill 1832,130 64x32 r6 #3a3a44ff
-  text 1832,130 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
-  hit 1832,130 64x32 "dismiss_panel"
-  text 1592,168 304x54 14px #f2f2f2ff lines 3 "This PC usually has 1.8 GB free, so Eileen keeps no spare brain and starts the deep session only when memory allows."
-  text 1592,228 304x16 12px bold #b4b4bcff lines 1 "The plan"
-  text 1592,250 304x18 14px bold #f2f2f2ff lines 1 "speech.asr: nemotron"
-  text 1592,268 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers it."
-  text 1592,290 304x18 14px bold #f2f2f2ff lines 1 "speech.tts_precision: fp32"
-  text 1592,308 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers fp32."
-  text 1592,330 304x18 14px bold #f2f2f2ff lines 1 "memory.pool_deep: 1"
-  text 1592,348 304x16 12px #b4b4bcff lines 1 "Automatic. Starts only when memory allows."
-  fill 1592,442 128x32 r6 #3a3a44ff
-  text 1592,442 128x32 12px bold centre #f2f2f2ff lines 1 "Back to automatic"
-  hit 1592,442 128x32 {"set_setting":{"key":"routing.hot_spare","value":"auto"}}
-  text 1592,370 304x18 14px bold #ffb020ff lines 1 "routing.hot_spare: on"
-  text 1592,388 304x48 12px #b4b4bcff lines 3 "Your choice, over the budget. You kept a spare; it uses about 500 MB here, so jobs queue more often."
-  text 1592,480 304x18 14px bold #f2f2f2ff lines 1 "speech.threads: 4"
-  text 1592,498 304x16 12px #b4b4bcff lines 1 "Automatic. 4 threads measured fastest."
-  text 1592,520 304x18 14px bold #f2f2f2ff lines 1 "memory.max_workers: 6"
-  text 1592,538 304x16 12px #b4b4bcff lines 1 "Automatic. This PC runs six at once."
-  text 1592,560 304x18 14px bold #f2f2f2ff lines 1 "recording.max_mb: 2 GB"
-  text 1592,578 304x16 12px #b4b4bcff lines 1 "Automatic. The default."
-  text 1592,600 304x18 14px bold #f2f2f2ff lines 1 "idle_work: on"
-  text 1592,618 304x16 12px #b4b4bcff lines 1 "Automatic. Runs while idle."
-  text 1592,640 304x16 12px #b4b4bcff lines 1 "9 more rows did not fit"
+  text 1592,96 234x32 14px bold #f2f2f2ff lines 1 "This PC: tight on memory"
+  fill 1832,96 64x32 r6 #3a3a44ff
+  text 1832,96 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,96 64x32 "dismiss_panel"
+  text 1592,134 304x72 14px #f2f2f2ff lines 4 "This PC usually has 1.8 GB free, so Eileen keeps no spare brain and starts the deep session only when memory allows."
+  text 1592,212 304x16 12px bold #b4b4bcff lines 1 "The plan"
+  text 1592,234 304x18 14px bold #f2f2f2ff lines 1 "speech.asr: nemotron"
+  text 1592,252 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers it."
+  text 1592,274 304x18 14px bold #f2f2f2ff lines 1 "speech.tts_precision: fp32"
+  text 1592,292 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers fp32."
+  text 1592,314 304x18 14px bold #f2f2f2ff lines 1 "memory.pool_deep: 1"
+  text 1592,332 304x16 12px #b4b4bcff lines 1 "Automatic. Starts only when memory allows."
+  fill 1592,426 128x32 r6 #3a3a44ff
+  text 1592,426 128x32 12px bold centre #f2f2f2ff lines 1 "Back to automatic"
+  hit 1592,426 128x32 {"set_setting":{"key":"routing.hot_spare","value":"auto"}}
+  text 1592,354 304x18 14px bold #ffb020ff lines 1 "routing.hot_spare: on"
+  text 1592,372 304x48 12px #b4b4bcff lines 3 "Your choice, over the budget. You kept a spare; it uses about 500 MB here, so jobs queue more often."
+  text 1592,464 304x18 14px bold #f2f2f2ff lines 1 "speech.threads: 4"
+  text 1592,482 304x16 12px #b4b4bcff lines 1 "Automatic. 4 threads measured fastest."
+  text 1592,504 304x18 14px bold #f2f2f2ff lines 1 "memory.max_workers: 6"
+  text 1592,522 304x16 12px #b4b4bcff lines 1 "Automatic. This PC runs six at once."
+  text 1592,544 304x18 14px bold #f2f2f2ff lines 1 "recording.max_mb: 2 GB"
+  text 1592,562 304x16 12px #b4b4bcff lines 1 "Automatic. The default."
+  text 1592,584 304x18 14px bold #f2f2f2ff lines 1 "idle_work: on"
+  text 1592,602 304x16 12px #b4b4bcff lines 1 "Automatic. Runs while idle."
+  fill 1832,624 64x32 r6 #3a3a44ff
+  text 1832,624 64x32 12px bold centre #f2f2f2ff lines 1 "Next"
+  turn 1832,624 64x32 next to block 10 line 0
+  text 1656,624 176x32 12px centre #b4b4bcff lines 1 "Page 1 of 2"
 
 # at the right edge, the label kept on screen
-overlay 16,52 1904x378 opacity 90%
-  fill 16,90 320x26 r10 #18181ce6
-  icon 24,94 18x18 Machine #ffb020ff
-  text 48,94 280x18 12px #f2f2f2ff lines 1 "spare paused: Resolve, 6 GB"
-  fill 16,52 320x32 r10 #18181ce6
-  text 24,60 304x16 12px #ffb020ff lines 1 "a job is using the mouse and keyboard"
+overlay 16,18 1904x412 opacity 90%
+  fill 16,56 320x26 r10 #18181ce6
+  icon 24,60 18x18 Machine #ffb020ff
+  text 48,60 280x18 12px #f2f2f2ff lines 1 "spare paused: Resolve, 6 GB"
+  fill 16,18 320x32 r10 #18181ce6
+  text 24,26 304x16 12px #ffb020ff lines 1 "a job is using the mouse and keyboard"
   stroke 1874,394 46x36 r4 w2 #000000ff
   stroke 1876,396 42x32 r2 w2 #ffffffff
   fill 1847,364 73x24 r4 #000000ff
   text 1851,364 65x24 12px bold #ffffffff lines 1 "Close tab"
-strip 16,122 320x902 opacity 90%
-  fill 16,122 320x902 r10 #18181ce6
+strip 16,88 320x936 opacity 90%
+  fill 16,88 320x936 r10 #18181ce6
   fill 24,984 32x32 r16 #3a3a44ff
   stroke 24,984 32x32 r16 w2 #4ea1ffff
   icon 30,990 20x20 Mic #f2f2f2ff
@@ -242,46 +248,49 @@ strip 16,122 320x902 opacity 90%
   fill 224,662 104x32 r6 #3a3a44ff
   text 224,662 104x32 12px bold centre #f2f2f2ff lines 1 "Start anyway"
   hit 224,662 104x32 {"start_anyway":"job_01K8ZQ3V2X4Y5Z6A7B8C9D0E08"}
-  text 24,130 234x32 14px bold #f2f2f2ff lines 1 "This PC: tight on memory"
-  fill 264,130 64x32 r6 #3a3a44ff
-  text 264,130 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
-  hit 264,130 64x32 "dismiss_panel"
-  text 24,168 304x54 14px #f2f2f2ff lines 3 "This PC usually has 1.8 GB free, so Eileen keeps no spare brain and starts the deep session only when memory allows."
-  text 24,228 304x16 12px bold #b4b4bcff lines 1 "The plan"
-  text 24,250 304x18 14px bold #f2f2f2ff lines 1 "speech.asr: nemotron"
-  text 24,268 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers it."
-  text 24,290 304x18 14px bold #f2f2f2ff lines 1 "speech.tts_precision: fp32"
-  text 24,308 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers fp32."
-  text 24,330 304x18 14px bold #f2f2f2ff lines 1 "memory.pool_deep: 1"
-  text 24,348 304x16 12px #b4b4bcff lines 1 "Automatic. Starts only when memory allows."
-  fill 24,442 128x32 r6 #3a3a44ff
-  text 24,442 128x32 12px bold centre #f2f2f2ff lines 1 "Back to automatic"
-  hit 24,442 128x32 {"set_setting":{"key":"routing.hot_spare","value":"auto"}}
-  text 24,370 304x18 14px bold #ffb020ff lines 1 "routing.hot_spare: on"
-  text 24,388 304x48 12px #b4b4bcff lines 3 "Your choice, over the budget. You kept a spare; it uses about 500 MB here, so jobs queue more often."
-  text 24,480 304x18 14px bold #f2f2f2ff lines 1 "speech.threads: 4"
-  text 24,498 304x16 12px #b4b4bcff lines 1 "Automatic. 4 threads measured fastest."
-  text 24,520 304x18 14px bold #f2f2f2ff lines 1 "memory.max_workers: 6"
-  text 24,538 304x16 12px #b4b4bcff lines 1 "Automatic. This PC runs six at once."
-  text 24,560 304x18 14px bold #f2f2f2ff lines 1 "recording.max_mb: 2 GB"
-  text 24,578 304x16 12px #b4b4bcff lines 1 "Automatic. The default."
-  text 24,600 304x18 14px bold #f2f2f2ff lines 1 "idle_work: on"
-  text 24,618 304x16 12px #b4b4bcff lines 1 "Automatic. Runs while idle."
-  text 24,640 304x16 12px #b4b4bcff lines 1 "9 more rows did not fit"
+  text 24,96 234x32 14px bold #f2f2f2ff lines 1 "This PC: tight on memory"
+  fill 264,96 64x32 r6 #3a3a44ff
+  text 264,96 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 264,96 64x32 "dismiss_panel"
+  text 24,134 304x72 14px #f2f2f2ff lines 4 "This PC usually has 1.8 GB free, so Eileen keeps no spare brain and starts the deep session only when memory allows."
+  text 24,212 304x16 12px bold #b4b4bcff lines 1 "The plan"
+  text 24,234 304x18 14px bold #f2f2f2ff lines 1 "speech.asr: nemotron"
+  text 24,252 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers it."
+  text 24,274 304x18 14px bold #f2f2f2ff lines 1 "speech.tts_precision: fp32"
+  text 24,292 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers fp32."
+  text 24,314 304x18 14px bold #f2f2f2ff lines 1 "memory.pool_deep: 1"
+  text 24,332 304x16 12px #b4b4bcff lines 1 "Automatic. Starts only when memory allows."
+  fill 24,426 128x32 r6 #3a3a44ff
+  text 24,426 128x32 12px bold centre #f2f2f2ff lines 1 "Back to automatic"
+  hit 24,426 128x32 {"set_setting":{"key":"routing.hot_spare","value":"auto"}}
+  text 24,354 304x18 14px bold #ffb020ff lines 1 "routing.hot_spare: on"
+  text 24,372 304x48 12px #b4b4bcff lines 3 "Your choice, over the budget. You kept a spare; it uses about 500 MB here, so jobs queue more often."
+  text 24,464 304x18 14px bold #f2f2f2ff lines 1 "speech.threads: 4"
+  text 24,482 304x16 12px #b4b4bcff lines 1 "Automatic. 4 threads measured fastest."
+  text 24,504 304x18 14px bold #f2f2f2ff lines 1 "memory.max_workers: 6"
+  text 24,522 304x16 12px #b4b4bcff lines 1 "Automatic. This PC runs six at once."
+  text 24,544 304x18 14px bold #f2f2f2ff lines 1 "recording.max_mb: 2 GB"
+  text 24,562 304x16 12px #b4b4bcff lines 1 "Automatic. The default."
+  text 24,584 304x18 14px bold #f2f2f2ff lines 1 "idle_work: on"
+  text 24,602 304x16 12px #b4b4bcff lines 1 "Automatic. Runs while idle."
+  fill 264,624 64x32 r6 #3a3a44ff
+  text 264,624 64x32 12px bold centre #f2f2f2ff lines 1 "Next"
+  turn 264,624 64x32 next to block 10 line 0
+  text 88,624 176x32 12px centre #b4b4bcff lines 1 "Page 1 of 2"
 
 # a long label, capped
-overlay 16,464 1190x524 opacity 90%
-  fill 16,924 320x26 r10 #18181ce6
-  icon 24,928 18x18 Machine #ffb020ff
-  text 48,928 280x18 12px #f2f2f2ff lines 1 "spare paused: Resolve, 6 GB"
-  fill 16,956 320x32 r10 #18181ce6
-  text 24,964 304x16 12px #ffb020ff lines 1 "a job is using the mouse and keyboard"
+overlay 16,464 1190x558 opacity 90%
+  fill 16,958 320x26 r10 #18181ce6
+  icon 24,962 18x18 Machine #ffb020ff
+  text 48,962 280x18 12px #f2f2f2ff lines 1 "spare paused: Resolve, 6 GB"
+  fill 16,990 320x32 r10 #18181ce6
+  text 24,998 304x16 12px #ffb020ff lines 1 "a job is using the mouse and keyboard"
   stroke 894,494 92x40 r4 w2 #000000ff
   stroke 896,496 88x36 r2 w2 #ffffffff
   fill 894,464 312x24 r4 #000000ff
   text 898,464 304x24 12px bold #ffffffff lines 1 "Render queue item Render queue item Render queue item Render queue item Render queue item Render queue item Render queue item Render queue item Render queue item Render queue item "
-strip 16,16 320x902 opacity 90%
-  fill 16,16 320x902 r10 #18181ce6
+strip 16,16 320x936 opacity 90%
+  fill 16,16 320x936 r10 #18181ce6
   fill 24,24 32x32 r16 #3a3a44ff
   stroke 24,24 32x32 r16 w2 #4ea1ffff
   icon 30,30 20x20 Mic #f2f2f2ff
@@ -335,25 +344,28 @@ strip 16,16 320x902 opacity 90%
   fill 264,384 64x32 r6 #3a3a44ff
   text 264,384 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
   hit 264,384 64x32 "dismiss_panel"
-  text 24,422 304x54 14px #f2f2f2ff lines 3 "This PC usually has 1.8 GB free, so Eileen keeps no spare brain and starts the deep session only when memory allows."
-  text 24,482 304x16 12px bold #b4b4bcff lines 1 "The plan"
-  text 24,504 304x18 14px bold #f2f2f2ff lines 1 "speech.asr: nemotron"
-  text 24,522 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers it."
-  text 24,544 304x18 14px bold #f2f2f2ff lines 1 "speech.tts_precision: fp32"
-  text 24,562 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers fp32."
-  text 24,584 304x18 14px bold #f2f2f2ff lines 1 "memory.pool_deep: 1"
-  text 24,602 304x16 12px #b4b4bcff lines 1 "Automatic. Starts only when memory allows."
-  fill 24,696 128x32 r6 #3a3a44ff
-  text 24,696 128x32 12px bold centre #f2f2f2ff lines 1 "Back to automatic"
-  hit 24,696 128x32 {"set_setting":{"key":"routing.hot_spare","value":"auto"}}
-  text 24,624 304x18 14px bold #ffb020ff lines 1 "routing.hot_spare: on"
-  text 24,642 304x48 12px #b4b4bcff lines 3 "Your choice, over the budget. You kept a spare; it uses about 500 MB here, so jobs queue more often."
-  text 24,734 304x18 14px bold #f2f2f2ff lines 1 "speech.threads: 4"
-  text 24,752 304x16 12px #b4b4bcff lines 1 "Automatic. 4 threads measured fastest."
-  text 24,774 304x18 14px bold #f2f2f2ff lines 1 "memory.max_workers: 6"
-  text 24,792 304x16 12px #b4b4bcff lines 1 "Automatic. This PC runs six at once."
-  text 24,814 304x18 14px bold #f2f2f2ff lines 1 "recording.max_mb: 2 GB"
-  text 24,832 304x16 12px #b4b4bcff lines 1 "Automatic. The default."
-  text 24,854 304x18 14px bold #f2f2f2ff lines 1 "idle_work: on"
-  text 24,872 304x16 12px #b4b4bcff lines 1 "Automatic. Runs while idle."
-  text 24,894 304x16 12px #b4b4bcff lines 1 "9 more rows did not fit"
+  text 24,422 304x72 14px #f2f2f2ff lines 4 "This PC usually has 1.8 GB free, so Eileen keeps no spare brain and starts the deep session only when memory allows."
+  text 24,500 304x16 12px bold #b4b4bcff lines 1 "The plan"
+  text 24,522 304x18 14px bold #f2f2f2ff lines 1 "speech.asr: nemotron"
+  text 24,540 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers it."
+  text 24,562 304x18 14px bold #f2f2f2ff lines 1 "speech.tts_precision: fp32"
+  text 24,580 304x16 12px #b4b4bcff lines 1 "Automatic. The budget covers fp32."
+  text 24,602 304x18 14px bold #f2f2f2ff lines 1 "memory.pool_deep: 1"
+  text 24,620 304x16 12px #b4b4bcff lines 1 "Automatic. Starts only when memory allows."
+  fill 24,714 128x32 r6 #3a3a44ff
+  text 24,714 128x32 12px bold centre #f2f2f2ff lines 1 "Back to automatic"
+  hit 24,714 128x32 {"set_setting":{"key":"routing.hot_spare","value":"auto"}}
+  text 24,642 304x18 14px bold #ffb020ff lines 1 "routing.hot_spare: on"
+  text 24,660 304x48 12px #b4b4bcff lines 3 "Your choice, over the budget. You kept a spare; it uses about 500 MB here, so jobs queue more often."
+  text 24,752 304x18 14px bold #f2f2f2ff lines 1 "speech.threads: 4"
+  text 24,770 304x16 12px #b4b4bcff lines 1 "Automatic. 4 threads measured fastest."
+  text 24,792 304x18 14px bold #f2f2f2ff lines 1 "memory.max_workers: 6"
+  text 24,810 304x16 12px #b4b4bcff lines 1 "Automatic. This PC runs six at once."
+  text 24,832 304x18 14px bold #f2f2f2ff lines 1 "recording.max_mb: 2 GB"
+  text 24,850 304x16 12px #b4b4bcff lines 1 "Automatic. The default."
+  text 24,872 304x18 14px bold #f2f2f2ff lines 1 "idle_work: on"
+  text 24,890 304x16 12px #b4b4bcff lines 1 "Automatic. Runs while idle."
+  fill 264,912 64x32 r6 #3a3a44ff
+  text 264,912 64x32 12px bold centre #f2f2f2ff lines 1 "Next"
+  turn 264,912 64x32 next to block 10 line 0
+  text 88,912 176x32 12px centre #b4b4bcff lines 1 "Page 1 of 2"
