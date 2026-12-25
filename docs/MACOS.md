@@ -344,8 +344,8 @@ operation, then repeat with another role's token and require refusal in every ca
 **On the owner's Mac.** Run the same trait conformance cases against fakes and each real
 backend. Record the OS build, app version and results in [WP13](wp/WP13-macos.md).
 Hold `desktop.lock` through `cargo xtask` for every desktop test, including the signed
-permission probes before A2. The [test runner](../xtask/src/cargo_run.rs) takes the
-lock automatically only on Windows. On macOS, run `cargo xtask desktop-lock --hold`
+permission probes before A2. `cargo xtask test` takes the lock itself for the `desktop`
+test group. For a probe that it does not run, start `cargo xtask desktop-lock --hold`
 in a separate terminal and wait for it to confirm the lock before starting. Check
 that a second probe cannot start while the lock is held. Release it only after the
 test ends. Use only windows and devices the test created or the owner agreed to.
