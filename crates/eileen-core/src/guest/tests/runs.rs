@@ -1,11 +1,12 @@
 //! What runs: its result, the input lock, a client that gives up, and the end of the job.
 
 use eileen_contracts::ids::ToolName;
+use eileen_contracts::jobs::Tier;
 
-use super::super::{Act, Connection, MAX_CALLS, NotYet, Refusal};
+use super::super::{Act, Answer, Connection, MAX_CALLS, Need, NotYet, Refusal, Standing};
 use super::{
-    ANSWER, Bench, CODEX, HOUR, KEEP, MINUTE, SECOND, SHIM, Want, focus, id, key, next_track,
-    not_yet, refused, result, still_running,
+    ANSWER, Bench, CODEX, HOUR, KEEP, MINUTE, QUESTION, SECOND, SHIM, Want, asked, focus, id, key,
+    next_track, not_yet, open, refused, render, result, site, still_running,
 };
 
 const RUN: u64 = 10 * MINUTE;
@@ -14,9 +15,15 @@ const IDLE: u64 = 10 * MINUTE;
 #[test]
 fn a_call_is_told_the_end_and_not_to_come_back_for_it() {
     let mut bench = Bench::at_work();
-    bench.call(2, next_track());
+    bench.call(2, render());
+    bench.until_due(ANSWER);
+    bench.wait(QUESTION - 2 * ANSWER);
+    bench.call(3, render());
+    let over = [Act::Withdraw(asked(2, Need::Yes)), refused(3, Refusal::NoAnswer)];
+    assert_eq!(bench.until_due(ANSWER), over, "the question ends as the call has to be answered");
+    bench.call(4, next_track());
     bench.now += HOUR;
-    let stopped = [Act::Cancel(id(2)), refused(2, Refusal::TookTooLong), Act::JobEnded(CODEX)];
+    let stopped = [Act::Cancel(id(4)), refused(4, Refusal::TookTooLong), Act::JobEnded(CODEX)];
     assert_eq!(bench.tick(), stopped, "the computer slept through all of it");
 }
 
@@ -72,7 +79,8 @@ fn asking_twice_for_the_next_track_moves_two_tracks() {
 #[test]
 fn only_the_same_tool_op_and_arguments_are_the_same_call() {
     let mut bench = Bench::at_work();
-    let first = Want { args: "https://a.example/a".to_owned(), ..next_track() };
+    let first = open("a.example");
+    let first = Want { standing: None, op: "page".to_owned(), ..first };
     bench.call(2, first.clone());
     bench.until_due(ANSWER);
     let others = [
@@ -108,6 +116,15 @@ fn a_run_on_another_target_is_another_run() {
     assert_eq!(bench.call(3, on("two")), [Act::Run(id(3))], "not the result of the first");
     assert_eq!(bench.done(2), [], "which waits for its own call");
     assert_eq!(bench.call(4, on("one")), [result(4, 2)], "and is handed to it");
+    let mut bench = Bench::at_work();
+    let app = |name: &str| Standing::App(name.to_owned());
+    let within = |name| Want { standing: Some(app(name)), ..on("Save") };
+    bench.call(2, within("notes"));
+    bench.answer(&asked(2, Need::Standing(app("notes"))), Answer::FromNowOn);
+    bench.until_due(ANSWER);
+    let bank = [Act::Ask(asked(3, Need::Standing(app("bank"))))];
+    assert_eq!(bench.call(3, within("bank")), bank, "another app is another place to save in");
+    assert_eq!(bench.done(2), [], "of which the first says nothing");
 }
 
 #[test]
@@ -121,9 +138,13 @@ fn eight_calls_are_open_at_most() {
     let answered: Vec<_> = (2..=most).map(still_running).collect();
     assert_eq!(bench.until_due(ANSWER), answered, "they run on after their answers");
     bench.done(2);
-    assert_eq!(bench.call(51, focus("Notes")), [refused(51, Refusal::Full)], "and count");
+    assert_eq!(bench.call(51, open("a.example")), [refused(51, Refusal::Full)], "and count");
     assert_eq!(bench.call(52, next_track()), [result(52, 2)], "until their results are fetched");
-    assert_eq!(bench.call(53, focus("Notes")), [Act::Lock(id(53))], "room");
+    assert_eq!(bench.call(53, open("a.example")), [Act::Ask(site(53, "a.example"))], "room");
+    bench.until_due(ANSWER);
+    bench.answer(&site(53, "a.example"), Answer::No);
+    let no_room = [refused(54, Refusal::Full)];
+    assert_eq!(bench.call(54, render()), no_room, "a no that is kept takes a place as well");
 }
 
 #[test]
@@ -148,6 +169,32 @@ fn a_call_that_needs_the_pointer_waits_for_the_input_lock() {
 }
 
 #[test]
+fn a_yes_outlives_the_queue_for_the_input_lock() {
+    let mut bench = Bench::at_work();
+    let act = Want { tier: Tier::Consequential, ..focus("Notes") };
+    bench.call(2, act.clone());
+    let yes = bench.answer(&asked(2, Need::Yes), Answer::Yes);
+    assert_eq!(yes, [Act::Lock(id(2))], "a yes puts it in the queue");
+    assert_eq!(
+        bench.until_due(ANSWER),
+        [not_yet(2, NotYet::Input), Act::Unlock(id(2))],
+        "too long"
+    );
+    assert_eq!(bench.call(3, act.clone()), [Act::Lock(id(3))], "the yes was not used");
+    bench.wait(ANSWER - 1);
+    bench.take_back(3);
+    for left in [ANSWER, SECOND] {
+        let mut bench = bench.clone();
+        bench.wait(KEEP - 2 * ANSWER + 1 - left);
+        assert_eq!(bench.call(4, act.clone()), [Act::Lock(id(4))], "nor when its client gave up");
+        let over = [not_yet(4, NotYet::Input), Act::Unlock(id(4))];
+        assert_eq!(bench.until_due(ANSWER), over, "which has it until it is answered");
+        let anew = [Act::Ask(asked(5, Need::Yes))];
+        assert_eq!(bench.call(5, act.clone()), anew, "but it is over by then");
+    }
+}
+
+#[test]
 fn a_call_like_one_that_waits_for_the_input_lock_is_another() {
     let mut bench = Bench::at_work();
     assert_eq!(bench.call(2, focus("Notes")), [Act::Lock(id(2))], "the first");
@@ -167,14 +214,28 @@ fn an_input_lock_that_comes_too_late_starts_nothing_though_the_timer_is_later_st
 }
 
 #[test]
+fn a_yes_from_now_on_leaves_nothing_behind_in_the_queue() {
+    let mut bench = Bench::at_work();
+    let app = Standing::App("resolve".to_owned());
+    let act = Want { standing: Some(app.clone()), ..focus("Resolve") };
+    bench.call(2, act.clone());
+    let yes = bench.answer(&asked(2, Need::Standing(app)), Answer::FromNowOn);
+    assert_eq!(yes, [Act::Lock(id(2))], "the app is allowed");
+    assert_eq!(bench.until_due(ANSWER), [not_yet(2, NotYet::Input), Act::Unlock(id(2))], "taken");
+    assert_eq!(bench.until_due(IDLE - ANSWER), [Act::JobEnded(CODEX)], "no yes is left to keep");
+    assert_eq!(bench.call(3, act), [Act::JobOpened(CODEX), Act::Lock(id(3))], "it still counts");
+}
+
+#[test]
 fn a_call_its_client_took_back_is_not_answered_and_does_not_go_on() {
     let mut bench = Bench::at_work();
-    bench.arrive(SHIM, 8, &focus("Mail"));
+    bench.arrive(SHIM, 8, &open("a.example"));
     bench.arrive(SHIM, 9, &next_track());
     assert_eq!(bench.take_back(9), [Act::Cancel(id(9))], "nothing more is found out about it");
     assert_eq!(bench.found(9, next_track()), [], "and it does not run");
-    assert_eq!(bench.found(8, focus("Mail")), [Act::Lock(id(8))], "as another call does");
-    bench.take_back(8);
+    let other = bench.found(8, open("a.example"));
+    assert_eq!(other, [Act::Ask(site(8, "a.example"))], "as another call does");
+    bench.answer(&site(8, "a.example"), Answer::No);
     bench.call(2, next_track());
     assert_eq!(bench.take_back(2), [Act::Cancel(id(2))], "what runs is stopped");
     assert_eq!(bench.done(2), [Act::Forget(id(2))], "and what comes of it is nobody's");
@@ -184,7 +245,11 @@ fn a_call_its_client_took_back_is_not_answered_and_does_not_go_on() {
     bench.locked(4);
     let stops = [Act::Cancel(id(4)), Act::Unlock(id(4))];
     assert_eq!(bench.take_back(4), stops, "and frees the lock");
-    assert_eq!(bench.take_back(4), [], "a call that is over takes nothing with it");
+    bench.call(5, render());
+    assert_eq!(bench.take_back(5), [], "its question stays, for a client that tries again");
+    assert_eq!(bench.call(6, render()), [], "which this one does");
+    assert_eq!(bench.answer(&asked(5, Need::Yes), Answer::Yes), [Act::Run(id(6))], "to its end");
+    assert_eq!(bench.take_back(5), [], "the call that is over takes nothing with it");
 }
 
 #[test]
@@ -205,6 +270,7 @@ fn a_connection_takes_its_waiting_calls_with_it_and_no_others() {
     bench.call(2, next_track());
     assert_eq!(bench.until_due(ANSWER), [still_running(2)], "this one is answered");
     bench.call(3, focus("Notes"));
+    bench.call(4, open("a.example"));
     bench.call_by(other, 5, focus("Mail"));
     bench.arrive(SHIM, 8, &next_track());
     let left = bench.input(|guests, now, out| guests.left(SHIM, now, out));
@@ -213,6 +279,7 @@ fn a_connection_takes_its_waiting_calls_with_it_and_no_others() {
     assert_eq!(bench.locked(5), [Act::Run(id(5))], "another connection's call goes on");
     bench.done(2);
     assert_eq!(bench.call_by(other, 6, next_track()), [result(6, 2)], "as does what was answered");
+    assert_eq!(bench.call_by(other, 7, open("a.example")), [], "and the question stays open");
 }
 
 #[test]
@@ -270,13 +337,24 @@ fn a_job_ends_ten_minutes_after_the_last_call_unless_something_is_open() {
     bench.call(2, click);
     assert_eq!(bench.until_due(IDLE), [Act::JobEnded(CODEX)], "a refused call is a call too");
     assert!(!bench.agent(CODEX).job_open, "and a restart does not open it again");
-    let opened = [Act::JobOpened(CODEX), Act::Run(id(3))];
-    assert_eq!(bench.call(3, next_track()), opened, "the next one opens another");
+    let opened = [Act::JobOpened(CODEX), Act::Ask(asked(3, Need::Yes))];
+    assert_eq!(bench.call(3, render()), opened, "the next one opens another");
+    bench.until_due(ANSWER);
+    bench.wait(IDLE + MINUTE);
+    bench.answer(&asked(3, Need::Yes), Answer::Yes);
+    assert_eq!(bench.until_due(KEEP), [Act::JobEnded(CODEX)], "an unused yes held it open");
+    bench.call(4, render());
+    bench.answer(&asked(4, Need::Yes), Answer::Yes);
     bench.until_due(ANSWER);
     bench.wait(RUN - ANSWER - 1);
-    bench.done(3);
-    assert_eq!(bench.until_due(KEEP), [Act::Forget(id(3)), Act::JobEnded(CODEX)], "and a result");
-    bench.call(4, next_track());
+    bench.done(4);
+    assert_eq!(bench.until_due(KEEP), [Act::Forget(id(4)), Act::JobEnded(CODEX)], "and a result");
+    bench.call(5, open("a.example"));
+    bench.until_due(ANSWER);
+    bench.wait(IDLE);
+    let settled = bench.answer(&site(5, "a.example"), Answer::FromNowOn);
+    assert_eq!(settled, [Act::JobEnded(CODEX)], "and a question, to the step it is answered in");
+    bench.call(6, render());
     bench.restart();
     assert_eq!(bench.until_due(IDLE), [Act::JobEnded(CODEX)], "of which a restart leaves none");
 }
@@ -285,11 +363,14 @@ fn a_job_ends_ten_minutes_after_the_last_call_unless_something_is_open() {
 fn what_an_agent_has_open_outlives_its_last_connection() {
     let other = Connection(2);
     let mut bench = Bench::at_work();
-    bench.call(2, next_track());
+    bench.call(2, render());
+    bench.call(3, next_track());
     bench.until_due(ANSWER);
     let left = bench.input(|guests, now, out| guests.left(SHIM, now, out));
-    assert_eq!(left, [], "its program ended, and what runs goes on");
-    assert_eq!(bench.done(2), [], "the result is kept");
+    assert_eq!(left, [], "its program ended, and the question and the run go on");
+    assert_eq!(bench.done(3), [], "the result is kept");
+    assert_eq!(bench.answer(&asked(2, Need::Yes), Answer::Yes), [], "and so is the yes");
     bench.join(other, 1);
-    assert_eq!(bench.call_by(other, 3, next_track()), [result(3, 2)], "for the next program");
+    assert_eq!(bench.call_by(other, 4, render()), [Act::Run(id(4))], "for the next program");
+    assert_eq!(bench.call_by(other, 5, next_track()), [result(5, 3)], "both of them");
 }

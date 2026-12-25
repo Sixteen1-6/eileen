@@ -4,12 +4,12 @@ use eileen_contracts::ids::WallTime;
 use eileen_contracts::jobs::{Route, TurnSource};
 
 use super::super::{
-    Act, Answer, Call, Connection, Guests, Level, MAX_AGENTS, MAX_CONNECTIONS, MAX_ENDED, NotAsked,
-    NotJoined, Now, Question, Refusal, Request, Seen, User,
+    Act, Answer, Call, Connection, Guests, Level, MAX_AGENTS, MAX_CONNECTIONS, MAX_ENDED, Need,
+    NotAsked, NotJoined, Now, Question, Refusal, Request, Seen, User,
 };
 use super::{
-    ANSWER, Bench, CODEX, DAY, GROK, MINUTE, QUESTION, SHIM, Want, connecting, id, key, next_track,
-    refused, user,
+    ANSWER, Bench, CODEX, DAY, GROK, MINUTE, QUESTION, SHIM, Want, asked, connecting, id, key,
+    next_track, open, refused, render, site, user,
 };
 
 /// A connection that is not [`SHIM`].
@@ -53,7 +53,8 @@ fn only_a_yes_connects_an_agent() {
     assert!(bench.guests.table().agents.is_empty(), "connects nobody either");
     assert_eq!(bench.answer(&question, Answer::Yes), [Act::MakeKey(CODEX)], "the user's yes does");
     assert_eq!(bench.answer(&question, Answer::Yes), [], "once");
-    assert_eq!(bench.agent(CODEX).level, Level::Actions, "it starts small");
+    let codex = bench.agent(CODEX);
+    assert_eq!((codex.level, codex.allowed.len()), (Level::Actions, 0), "it starts small");
 }
 
 #[test]
@@ -157,7 +158,8 @@ fn connecting_an_agent_again_starts_it_over() {
     let mut bench = Bench::codex();
     bench.guests.raise(CODEX, user(), bench.at(), &mut Vec::new()).unwrap();
     bench.answer(&Question::Raise { agent: CODEX }, Answer::Yes);
-    bench.call(1, next_track());
+    bench.call(1, open("github.com"));
+    bench.answer(&site(1, "github.com"), Answer::FromNowOn);
     bench.ask_to_connect(CODEX, Some(user())).unwrap();
     assert_eq!(bench.call(2, next_track()), [Act::Run(id(2))], "until the yes nothing changes");
     let over = [
@@ -170,10 +172,25 @@ fn connecting_an_agent_again_starts_it_over() {
         Act::MakeKey(CODEX),
     ];
     assert_eq!(bench.answer(&connecting(CODEX), Answer::Yes), over, "its calls and job end");
-    assert_eq!(bench.agent(CODEX).level, Level::Actions, "it starts small again");
+    let codex = bench.agent(CODEX);
+    assert_eq!((codex.level, codex.allowed.len()), (Level::Actions, 0), "nothing is allowed");
     assert_eq!(bench.joining(OTHER, 1), Err(NotJoined::Ended), "the old key has ended");
     let late = bench.call(3, next_track());
     assert_eq!(late, [refused(3, Refusal::Ended)], "as has its connection");
+}
+
+#[test]
+fn connecting_an_agent_again_forgets_the_noes_and_that_every_site_was_allowed() {
+    let mut bench = Bench::codex();
+    bench.call(1, open("a.example"));
+    bench.answer(&site(1, "a.example"), Answer::EverySite);
+    bench.call(2, render());
+    bench.answer(&asked(2, Need::Yes), Answer::No);
+    let codex = bench.agent(CODEX);
+    assert_eq!((codex.every_site, codex.denials), (true, 1), "both are known");
+    bench.connect(CODEX, 2);
+    let codex = bench.agent(CODEX);
+    assert_eq!((codex.every_site, codex.denials), (false, 0), "and neither after it");
 }
 
 #[test]
@@ -230,6 +247,18 @@ fn the_last_key_made_is_the_one_that_counts() {
     assert_eq!(replaced, ended, "the earlier key and what came with it end");
     assert_eq!(bench.joining(OTHER, 1), Err(NotJoined::Ended), "so it no longer joins");
     assert_eq!(bench.joining(OTHER, 9), Ok(CODEX), "the last one does");
+    bench.join(SHIM, 9);
+    bench.call(2, open("a.example"));
+    bench.until_due(ANSWER);
+    bench.wait(10 * MINUTE);
+    let idle = bench.input(|guests, now, out| guests.keyed(CODEX, key(10), now, out));
+    let all = [
+        Act::Withdraw(site(2, "a.example")),
+        Act::Close(SHIM),
+        Act::Close(Connection(2)),
+        Act::JobEnded(CODEX),
+    ];
+    assert_eq!(idle, all, "a job that only a question held open ends too");
     let nobody = bench.input(|guests, now, out| guests.keyed(GROK, key(7), now, out));
     assert_eq!(nobody, [], "a key for an agent that is gone");
     assert_eq!(bench.joining(Connection(3), 7), Err(NotJoined::Ended), "opens nothing");
@@ -317,21 +346,24 @@ fn a_call_is_written_down_once_a_day_and_never_with_an_earlier_date() {
 
 #[test]
 fn only_what_can_approve_answers_a_question() {
-    let mut bench = Bench::new();
+    let mut bench = Bench::at_work();
+    bench.call(2, render());
     bench.ask_to_connect(GROK, Some(user())).unwrap();
     let before = bench.guests.clone();
     for source in [TurnSource::Typed, TurnSource::Tray] {
         let by = User::behind(&source).unwrap();
-        for answer in [Answer::No, Answer::Yes] {
-            let out = bench.input(|guests, now, out| {
-                guests.answer(&connecting(GROK), answer, by, now, out);
-            });
-            assert_eq!(out, [], "{answer:?} from {source:?}");
+        for question in [connecting(GROK), asked(2, Need::Yes)] {
+            for answer in [Answer::No, Answer::Yes] {
+                let out = bench.input(|guests, now, out| {
+                    guests.answer(&question, answer, by, now, out);
+                });
+                assert_eq!(out, [], "{answer:?} from {source:?}");
+            }
         }
     }
     assert_eq!(bench.guests, before, "they change nothing");
-    let yes = bench.answer(&connecting(GROK), Answer::Yes);
-    assert_eq!(yes, [Act::MakeKey(GROK)], "and the question stays open");
+    let yes = bench.answer(&asked(2, Need::Yes), Answer::Yes);
+    assert_eq!(yes, [Act::Run(id(2))], "and the questions stay open");
 }
 
 #[test]
