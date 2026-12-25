@@ -257,6 +257,20 @@ fn received(signal: &str) -> impl Fn(&str) -> bool {
     move |line| line.contains(&fields) && line.contains(r#""level":"INFO""#)
 }
 
+/// The arguments go on as they are, and what `eileen-speech` says comes back as its own.
+#[tokio::test]
+async fn a_voice_command_is_the_speech_process_s() {
+    if !support::beside_eileen(&["eileen-speech"]) {
+        return;
+    }
+    let (done, _, said) = eileen(&["voice", "list"]).await;
+    assert!(!done && said.contains("`eileen-speech voice` is not built yet"), "{said}");
+    let (done, _, said) = eileen(&["voice", "render", "private words", "--no-such-flag"]).await;
+    assert!(!done && said.contains("--no-such-flag"), "{said}");
+    let (done, said, _) = eileen(&["voice", "render", "--help"]).await;
+    assert!(done && said.contains("--out"), "{said}");
+}
+
 /// Two programs of their own, each with its own copy of the rule: a model fetched by hand must be
 /// where Eileen starts the speech process.
 #[tokio::test]
