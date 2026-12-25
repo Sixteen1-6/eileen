@@ -1,4 +1,5 @@
-//! The apps toolset's arguments and op results.
+//! The apps toolset's arguments and op results, and the file with the tool names of approved
+//! third-party MCP servers ([`McpToolsCache`]).
 //!
 //! Provisional: WP6 pins this module (BUILD.md section 3.3).
 //!
@@ -6,13 +7,14 @@
 //! `action`) has one op per variant, named by the variant's `snake_case` tag. The result
 //! structs are the ops' `output_schema`s, which recipes point into.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 use super::{ToolInput, input};
 use crate::desktop::Rect;
+use crate::ids::ParseError;
 use crate::schema::Registry;
 
 const MODULE: &str = "tools/apps";
@@ -644,6 +646,64 @@ pub enum PhotoshopOp {
     },
 }
 
+/// `cache\mcp-tools.json`: the names of the tools that each approved third-party MCP server listed
+/// right after its install (section 2.5), or later, when the file was lost and Eileen asked again.
+/// The apps sidecar alone writes it. The learning linter reads the names of the server that
+/// `mcp.servers` names for an app, with provenance `Tool` (section 2.10 item 9), and of no other
+/// server that the file still has for that app.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct McpToolsCache {
+    /// Per app, then per server, by its `registry_id`, which ends in its version.
+    pub servers: BTreeMap<String, BTreeMap<String, BTreeSet<McpToolName>>>,
+}
+
+/// The name of a tool of a third-party MCP server, as the server lists it: 1 to 128 ASCII letters,
+/// digits, underscores, hyphens and dots, which is what MCP allows. A stranger chose it, and it can
+/// read as an order, a host, a file or a program (`delete_everything`, `example.com`, `run.sh`), so
+/// it counts only as a whole, and only where a tool is named. A session of the claude CLI shows its
+/// dots as underscores, so a name that comes from a session is compared in that spelling.
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(try_from = "String", into = "String")]
+#[schemars(extend("pattern" = "^[A-Za-z0-9_.-]{1,128}$"))]
+pub struct McpToolName(String);
+
+impl McpToolName {
+    /// The name, if MCP allows it.
+    pub fn new(name: impl Into<String>) -> Result<Self, ParseError> {
+        const RULE: &str = "1 to 128 ASCII letters, digits, underscores, hyphens and dots";
+        let name = name.into();
+        let allowed = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.');
+        if (1..=128).contains(&name.len()) && name.bytes().all(allowed) {
+            Ok(Self(name))
+        } else {
+            Err(ParseError::Invalid { what: "McpToolName", rule: RULE })
+        }
+    }
+
+    /// The name.
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for McpToolName {
+    type Error = ParseError;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        Self::new(name)
+    }
+}
+
+impl From<McpToolName> for String {
+    fn from(name: McpToolName) -> Self {
+        name.0
+    }
+}
+
 pub(super) fn inputs(out: &mut BTreeMap<&'static str, ToolInput>) {
     input::<AppsMedia>(out, MODULE, "apps_media");
     input::<AppsOpenUrl>(out, MODULE, "apps_open_url");
@@ -699,4 +759,9 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<RecentHit>();
     r.add::<AppsPhotoshop>();
     r.add::<PhotoshopOp>();
+    r.add::<McpToolsCache>();
+    r.add::<McpToolName>();
 }
+
+#[cfg(test)]
+mod tests;

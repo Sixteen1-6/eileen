@@ -628,6 +628,32 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ],
       "type": "object"
     },
+    "McpToolName": {
+      "description": "The name of a tool of a third-party MCP server, as the server lists it: 1 to 128 ASCII letters,\ndigits, underscores, hyphens and dots, which is what MCP allows. A stranger chose it, and it can\nread as an order, a host, a file or a program (`delete_everything`, `example.com`, `run.sh`), so\nit counts only as a whole, and only where a tool is named. A session of the claude CLI shows its\ndots as underscores, so a name that comes from a session is compared in that spelling.",
+      "pattern": "^[A-Za-z0-9_.-]{1,128}$",
+      "type": "string"
+    },
+    "McpToolsCache": {
+      "description": "`cache\\mcp-tools.json`: the names of the tools that each approved third-party MCP server listed\nright after its install (section 2.5), or later, when the file was lost and Eileen asked again.\nThe apps sidecar alone writes it. The learning linter reads the names of the server that\n`mcp.servers` names for an app, with provenance `Tool` (section 2.10 item 9), and of no other\nserver that the file still has for that app.",
+      "properties": {
+        "servers": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "items": {
+                "$ref": "#/$defs/McpToolName"
+              },
+              "type": "array",
+              "uniqueItems": true
+            },
+            "type": "object"
+          },
+          "default": {},
+          "description": "Per app, then per server, by its `registry_id`, which ends in its version.",
+          "type": "object"
+        }
+      },
+      "type": "object"
+    },
     "MediaAction": {
       "description": "What `apps_media` does.",
       "oneOf": [

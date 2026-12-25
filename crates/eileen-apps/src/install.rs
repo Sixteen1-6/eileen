@@ -2,16 +2,16 @@
 //! server"): which package of the registry entry to install, the exact command that installs it
 //! once into the app's folder, and the refusals, each a sentence Eileen says.
 //!
-//! The plan installs only from npm and `PyPI`, at one exact version, with nothing of the package
-//! run during the install: npm with `--ignore-scripts`, and uv with `--only-binary :all:`, since
-//! building a source distribution runs its own code. OCI images and remote-only entries are
-//! refused.
+//! The plan installs only from npm and `PyPI`, at one exact version, and lets neither run anything
+//! of the package: npm gets `--ignore-scripts`, and uv `--only-binary :all:`, since building a
+//! source distribution runs its own code. OCI images and remote-only entries are refused.
 //!
 //! An npm install runs npm twice. The plan's command only works out the tree and writes it to
 //! `package-lock.json` in the folder. [`lock`] checks that lockfile and writes the one `npm ci`
 //! then installs from. Which packages of the tree the server needs depends on the [`platform`] that
-//! the user's Node.js runs on, so Node.js is asked for that first. [`run`] takes the install
-//! through all of that, step by step, and [`failure`] says why one ended early.
+//! the user's Node.js runs on, so Node.js is asked for that first. Last, the server is started and
+//! asked for its [`tools`]. [`run`] takes the install through all of that, step by step, and
+//! [`failure`] says why one ended early.
 
 pub mod failure;
 pub mod lock;
@@ -20,6 +20,7 @@ pub mod platform;
 mod range;
 pub mod run;
 pub(crate) mod said;
+pub mod tools;
 
 use eileen_contracts::learn::PackageType;
 use eileen_contracts::tools::worker::RegistryServer;
@@ -146,7 +147,7 @@ pub enum InstallRefusal {
     /// The version is not one exact version.
     #[error("That entry does not name one exact version, so Eileen will not install it.")]
     BadVersion,
-    /// The folder would read as an option.
+    /// The folder would read as an option, or has a `$`.
     #[error("The install folder is not a plain path.")]
     BadFolder,
 }
@@ -154,6 +155,9 @@ pub enum InstallRefusal {
 /// The plan for installing `server` into `folder`, a new one for this install under
 /// `%LOCALAPPDATA%\eileen\mcp\<app>\`: its first npm package, else its first `PyPI` package. The
 /// folder must be empty, since npm adds the package to a `package.json` it finds there.
+///
+/// No session starts a server from a folder with a `$` in its path, because the claude CLI puts
+/// variables into what it is told to start (`SessionError::ExpandableMcpArg` in `eileen-harness`).
 pub fn plan_install(server: &RegistryServer, folder: &str) -> Result<InstallPlan, InstallRefusal> {
     let status = server.status.get();
     if status != ACTIVE {
@@ -161,7 +165,8 @@ pub fn plan_install(server: &RegistryServer, folder: &str) -> Result<InstallPlan
             status.chars().filter(char::is_ascii_alphabetic).take(20).collect(),
         ));
     }
-    if folder.is_empty() || folder.starts_with('-') || folder.chars().any(char::is_control) {
+    let bad = |c: char| c == '$' || c.is_control();
+    if folder.is_empty() || folder.starts_with('-') || folder.contains(bad) {
         return Err(InstallRefusal::BadFolder);
     }
     let of_type = |kind: &str| {
@@ -511,10 +516,13 @@ mod tests {
                 "pypi {bad}"
             );
         }
-        assert_eq!(
-            plan_install(&server("active", vec![package("npm", "x", "1.0.0")]), "--prefix"),
-            Err(InstallRefusal::BadFolder)
-        );
+        for bad in ["", "--prefix", "C:\\Users\\a$b\\mcp", "/home/${USER}/mcp", "/mcp\n"] {
+            assert_eq!(
+                plan_install(&server("active", vec![package("npm", "x", "1.0.0")]), bad),
+                Err(InstallRefusal::BadFolder),
+                "{bad:?}"
+            );
+        }
     }
 
     #[test]
