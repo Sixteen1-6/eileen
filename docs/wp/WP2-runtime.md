@@ -1841,8 +1841,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
     names another session is not delivered.
   - **Tests.** `loopback::server::tests` and its `lines` are unchanged, down to the last byte: they
     judge the door through the hook endpoint, as they judged the code before it moved. New are
-    `door::tests::a_call_that_nobody_waits_for_any_more_gives_its_place_back` and
-    `door::tests::a_door_that_closes_denies_at_once_who_waits_and_who_comes_later`.
+    those of `door::tests`: that the core hears of a call as it was told, that a denial tells a door
+    with no room from a decision that did not come, that the disk has a second for each question,
+    that a call that nobody waits for any more leaves nothing behind, neither its place nor its
+    look-up, and that a door that closes leaves nobody waiting, neither for a decision nor for a turn
+    to be looked up.
 - `amend/guard-tool` (amendment, for Codex on another computer, stage S3 of WP12): the dispatcher
   answers one tool itself, `guard`, with which Eileen's hook in a Codex asks before each of its calls
   (section 3.3.8, D110). The call goes to the door as one of Claude's does. Where the core wants a
@@ -1876,17 +1879,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
     of their own, and the input of a call in another folder has the field `workdir`, which Claude's
     shell tools do not know.
   - **Tests.** `dispatch::server::tests::guard` has the hook's end of the pipe with the real door; the
-    record is tested in `sessions::tests`, the shim's part in `eileen-mcp`'s `bridge::tests`. That
-    the door closes with the loopback server, which no test noticed before, is
-    `loopback::server::tests::door::the_door_closes_with_the_server`.
-    those of `door::tests`: that a call that nobody waits for any more leaves nothing behind, neither
-    its place nor its look-up, and that a door that closes leaves nobody waiting, neither for a
-    decision nor for a turn to be looked up.
-    those of `door::tests`: that the core hears of a call as it was told, that a denial tells a door
-    with no room from a decision that did not come, that the disk has a second for each question,
-    that a call that nobody waits for any more leaves nothing behind, neither its place nor its
-    look-up, and that a door that closes leaves nobody waiting, neither for a decision nor for a turn
-    to be looked up.
+    record is tested in `sessions::tests`, the shim's part in `eileen-mcp`'s `bridge::tests`. Two
+    rules that no test noticed before have one now: the door closes with the loopback server
+    (`loopback::server::tests::door`), and a call that the core has no room for gives its place back
+    (`dispatch::server::tests::calls`).
 
 ## Surprises
 
