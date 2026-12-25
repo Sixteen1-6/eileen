@@ -29,7 +29,7 @@ fn clock() -> Arc<dyn Clock> {
 #[tokio::test]
 async fn the_stub_s_threads_end_with_the_process() {
     let Loaded { ears, voice, threads, .. } = stub(Script::default(), &clock()).unwrap();
-    assert!(voice.is_some() && threads.len() == 1);
+    assert!(voice.is_ok() && threads.len() == 1);
     // What `Speaking` does as it goes: the voice's queue closes.
     drop(voice);
     assert!(ended(Some(ears.into_asr()), threads).await, "both threads came out at once");
@@ -142,6 +142,7 @@ mod real {
     use std::path::PathBuf;
 
     use eileen_contracts::ids::WallTime;
+    use eileen_contracts::speech::VoiceLoss;
     use eileen_stdx::clock::ManualClock;
 
     use super::super::real::{VOICE_ACTIVITY, Watch, listening, load_voice};
@@ -170,7 +171,8 @@ mod real {
         let missing = [PathBuf::from("tts/phonon-31m-en/model.q8.gguf")];
         let open = |_: &dyn Clock| -> Result<Tone, String> { panic!("it was opened") };
         let voice = load_voice(&missing, open, &spent(), &mut threads).unwrap();
-        assert!(voice.is_none() && threads.is_empty(), "no voice and no thread");
+        assert_eq!(voice.err(), Some(VoiceLoss::FilesMissing));
+        assert!(threads.is_empty(), "no thread");
     }
 
     /// The listening engines took the limit: a voice that cannot load in what is left is no
@@ -184,7 +186,7 @@ mod real {
         };
         let mut threads = Vec::new();
         let voice = load_voice(&[], open, &spent(), &mut threads).unwrap();
-        assert!(voice.is_none(), "replies are only shown");
+        assert_eq!(voice.err(), Some(VoiceLoss::NotLoaded), "replies are only shown");
         drop(let_go);
         let thread = threads.pop().unwrap();
         assert!(thread.join_by(Instant::now() + HANG).await, "its thread ends once let go");

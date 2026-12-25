@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use eileen_contracts::speech::LanguageSupport;
+use eileen_contracts::speech::{LanguageSupport, VoiceLoss};
 use eileen_stdx::clock::Clock;
 use eileen_stdx::thread::spawn_named;
 
@@ -121,21 +121,21 @@ pub(super) fn listening<N: Network, D: Decoder>(
     Ok((detector, asr, threads))
 }
 
-/// The voice, loaded with `open` on its thread, which goes to `threads`. `None` when a file of it
-/// is `missing`, or it fails or is late: a voice costs only speech, and replies are then only
-/// shown.
+/// The voice, loaded with `open` on its thread, which goes to `threads`; or why there is none, when
+/// a file of it is `missing`, or it fails or is late: a voice costs only speech, and replies are
+/// then only shown.
 pub(super) fn load_voice<S: Synth, E: std::fmt::Display>(
     missing: &[PathBuf],
     open: impl FnOnce(&dyn Clock) -> Result<S, E> + Send + 'static,
     watch: &Watch,
     threads: &mut Vec<EngineThread>,
-) -> Result<Option<Voice>, StartError> {
+) -> Result<Result<Voice, VoiceLoss>, StartError> {
     if !missing.is_empty() {
         tracing::warn!(
             missing = super::listed(missing),
             "the voice's model is missing, which `eileen-speech setup` fetches; replies are only shown"
         );
-        return Ok(None);
+        return Ok(Err(VoiceLoss::FilesMissing));
     }
     watch.now(VOICE);
     let timer = Arc::clone(&watch.clock);
@@ -145,12 +145,12 @@ pub(super) fn load_voice<S: Synth, E: std::fmt::Display>(
         Ok((voice, thread)) => {
             watch.loaded(VOICE, voice.cost);
             threads.push(thread);
-            Ok(Some(voice))
+            Ok(Ok(voice))
         }
         Err((why, thread)) => {
             tracing::warn!(%why, "the voice did not load, so replies are only shown");
             threads.push(thread);
-            Ok(None)
+            Ok(Err(VoiceLoss::NotLoaded))
         }
     }
 }
