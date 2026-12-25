@@ -286,7 +286,7 @@ impl ClaudeBrain {
                         reason,
                     }));
                 }
-                // A brain gives only its exit for a failed check (section 3.3.8).
+                // A brain's exit says why it is gone (section 3.3.8).
                 Output::Refused(_) => {}
                 Output::Line(line) => match active.on_line(line) {
                     Ok(Some(heard)) => return Some(heard),

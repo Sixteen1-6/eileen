@@ -1081,6 +1081,7 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "eileen-audio",
+ "eileen-audio-mac",
  "eileen-config",
  "eileen-contracts",
  "eileen-core",
