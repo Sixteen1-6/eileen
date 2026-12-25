@@ -72,12 +72,6 @@ const COMMANDS: &[&[&str]] = &[
     &["notes", "forget"],
     &["notes", "keep"],
     &["notes", "drop"],
-    &["voice", "list"],
-    &["voice", "learn"],
-    &["voice", "use", "nova", "--engine", "chatterbox-turbo"],
-    &["voice", "delete"],
-    &["voice", "render", "hello", "--voice", "nova", "--out", "hello.wav"],
-    &["voice", "check-mark", "hello.wav"],
     &["scenario"],
     &["scenario", "save"],
     &["scenario", "list"],
@@ -121,7 +115,8 @@ const COMMANDS: &[&[&str]] = &[
 
 /// The forms whose command is built. They are parsed here and not run: `eileen run` runs until
 /// Ctrl+C, `eileen doctor claude` starts the installed claude CLI, `eileen doctor machine`
-/// reads this PC's machine-wide files, and the crate that implements each one tests it.
+/// reads this PC's machine-wide files, `eileen voice` gives its place to `eileen-speech`
+/// (`process::a_voice_command_is_the_speech_process_s`), and the crate that implements each one tests it.
 const BUILT: &[&[&str]] = &[
     &["run"],
     &["run", "--data-dir", "d", "--no-hud"],
@@ -142,6 +137,12 @@ const BUILT: &[&[&str]] = &[
     &["mesh", "list"],
     &["mesh", "forget", "laptop"],
     &["mesh", "mcp"],
+    &["voice", "list"],
+    &["voice", "learn"],
+    &["voice", "use", "nova", "--engine", "chatterbox-turbo"],
+    &["voice", "delete"],
+    &["voice", "render", "hello", "--voice", "nova", "--out", "hello.wav"],
+    &["voice", "check-mark", "hello.wav"],
 ];
 
 #[test]
