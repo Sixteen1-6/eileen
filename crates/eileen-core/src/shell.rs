@@ -52,6 +52,8 @@ mod read;
 #[cfg(test)]
 mod tests;
 
+use std::iter;
+
 pub use marks::{Access, Mark};
 pub use read::bash;
 
@@ -84,14 +86,23 @@ pub struct Command {
     pub joined: Joined,
     /// The harmless variables set for it alone, as written: `CI=1`.
     pub settings: Vec<String>,
-    /// Its words, the program first; at least one.
-    pub words: Vec<Word>,
+    /// Its first word: a program, or a command of the shell's own.
+    pub program: Word,
+    /// The words after it.
+    pub args: Vec<Word>,
     /// Where its streams go, in the order written, which is the order the shell opens them in.
     pub redirects: Vec<Redirect>,
     /// Every folder it may run in, at least one: each the `cd` words to follow, one after the
     /// other, from the folder the line starts in. More than one when a `cd` before it may have
     /// failed, as in `cd x; ls`.
     pub folders: Vec<Vec<Word>>,
+}
+
+impl Command {
+    /// All its words, the program first.
+    pub fn words(&self) -> impl Iterator<Item = &Word> {
+        iter::once(&self.program).chain(&self.args)
+    }
 }
 
 /// How a command follows the one before it.

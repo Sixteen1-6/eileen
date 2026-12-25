@@ -65,11 +65,10 @@ impl Command {
     fn paths(&self) -> Vec<(Access, Word)> {
         let here = Word { text: ".".to_owned(), home: false };
         let mut paths = vec![(Access::Either, here)];
-        let program = &self.words[0];
-        if program.home || program.text.contains(['/', '\\']) {
-            paths.push((Access::Read, program.clone()));
+        if self.program.home || self.program.text.contains(['/', '\\']) {
+            paths.push((Access::Read, self.program.clone()));
         }
-        paths.extend(self.words[1..].iter().flat_map(may_name).map(|path| (Access::Either, path)));
+        paths.extend(self.args.iter().flat_map(may_name).map(|path| (Access::Either, path)));
         let files = self.redirects.iter().filter_map(Redirect::file);
         paths.extend(files.map(|(access, file)| (access, file.clone())));
         paths.retain(|(_, path)| path.home || path.text != NOWHERE);
@@ -98,11 +97,12 @@ fn may_name(word: &Word) -> Vec<Word> {
     }
     let text = word.text.as_str();
     let option = text.starts_with('-');
-    let short = || text.char_indices().nth(2).map(|(at, _)| &text[at..]);
     let value = match text.split_once('=') {
         Some((_, value)) => Some(value),
         None if option && !text.starts_with("--") => {
-            short().filter(|value| value.contains(['/', '\\']))
+            let mut joined = text.chars();
+            joined.nth(1);
+            Some(joined.as_str()).filter(|value| value.contains(['/', '\\']))
         }
         None => None,
     };
@@ -121,18 +121,12 @@ fn may_name(word: &Word) -> Vec<Word> {
 pub(super) fn follow(commands: &mut [Command]) -> Result<(), Unclear> {
     // The folders the shell may be in now, when the last command ended well and when it failed.
     let (mut well, mut failed) = (vec![Vec::new()], Vec::new());
-    let mut start = 0;
-    while start < commands.len() {
-        let pipe = commands[start + 1..].iter().take_while(|next| next.joined == Joined::Pipe);
-        let end = start + 1 + pipe.count();
-        let pipeline = &mut commands[start..end];
+    for pipeline in commands.chunk_by_mut(|_, next| next.joined == Joined::Pipe) {
         // Where it runs, and the folders the shell stays in when it is passed over.
-        let (here, well_past, failed_past) = match pipeline[0].joined {
-            Joined::And => (well, Vec::new(), failed),
-            Joined::Or => (failed, well, Vec::new()),
-            Joined::First | Joined::Then | Joined::Pipe => {
-                (either(well, failed)?, Vec::new(), Vec::new())
-            }
+        let (here, well_past, failed_past) = match pipeline.first().map(|first| first.joined) {
+            Some(Joined::And) => (well, Vec::new(), failed),
+            Some(Joined::Or) => (failed, well, Vec::new()),
+            _ => (either(well, failed)?, Vec::new(), Vec::new()),
         };
         let there = match moves_to(pipeline)? {
             Some(target) => here.iter().map(|folder| moved(folder, &target)).collect(),
@@ -143,7 +137,6 @@ pub(super) fn follow(commands: &mut [Command]) -> Result<(), Unclear> {
         }
         well = either(well_past, there)?;
         failed = either(failed_past, here)?;
-        start = end;
     }
     Ok(())
 }
@@ -168,18 +161,16 @@ fn moved(folder: &[Word], target: &Word) -> Vec<Word> {
 /// The folder that `pipeline` moves to, when it is a `cd`: one word, alone, with a folder that
 /// neither shell reads as an option or as a place it remembers.
 fn moves_to(pipeline: &[Command]) -> Result<Option<Word>, Unclear> {
-    let is_cd = |command: &Command| !command.words[0].home && command.words[0].text == "cd";
-    if !pipeline.iter().any(is_cd) {
+    if !pipeline.iter().any(|command| !command.program.home && command.program.text == "cd") {
         return Ok(None);
     }
-    match pipeline {
-        [only] => match &only.words[1..] {
-            [folder] if folder.home => Ok(Some(folder.clone())),
-            [folder] if !folder.text.is_empty() && !folder.text.starts_with(['-', '+']) => {
-                Ok(Some(folder.clone()))
-            }
-            _ => Err(Unclear::Folder),
-        },
+    let [Command { args, .. }] = pipeline else { return Err(Unclear::Folder) };
+    match args.as_slice() {
+        [folder]
+            if folder.home || !folder.text.is_empty() && !folder.text.starts_with(['-', '+']) =>
+        {
+            Ok(Some(folder.clone()))
+        }
         _ => Err(Unclear::Folder),
     }
 }

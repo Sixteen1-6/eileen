@@ -43,7 +43,7 @@ pub fn shell_command(data: &[u8]) -> Result<(), &'static str> {
 fn limits(line: &Line) -> Result<(), &'static str> {
     let words = |command: &Command| {
         let files = command.redirects.iter().filter_map(Redirect::file).count();
-        command.settings.len() + command.words.len() + files
+        command.settings.len() + command.words().count() + files
     };
     if line.commands.is_empty() || line.commands.len() > MAX_COMMANDS {
         return Err("a line with no command or too many");
@@ -51,11 +51,9 @@ fn limits(line: &Line) -> Result<(), &'static str> {
     if line.commands.iter().map(words).sum::<usize>() > MAX_WORDS {
         return Err("a line with too many words");
     }
-    let in_bounds = |command: &Command| {
-        !command.words.is_empty() && (1..=MAX_FOLDERS).contains(&command.folders.len())
-    };
+    let in_bounds = |command: &Command| (1..=MAX_FOLDERS).contains(&command.folders.len());
     if !line.commands.iter().all(in_bounds) {
-        return Err("a command with no word, or with no folder or too many");
+        return Err("a command with no folder or too many");
     }
     if line.marks().len() > MAX_MARKS {
         return Err("a line with too many marks");
@@ -77,11 +75,12 @@ fn quoted(line: &Line) -> String {
         for setting in &command.settings {
             text = text + setting + " ";
         }
-        for word in &command.words {
+        for word in command.words() {
             text = text + &quote(word) + " ";
         }
         for redirect in &command.redirects {
-            let stream = redirect.stream.map_or("&".to_owned(), |stream| stream.to_string());
+            let stream = redirect.stream.map(|stream| stream.to_string());
+            let stream = stream.unwrap_or_else(|| "&".to_owned());
             text =
                 text + &match &redirect.to {
                     Target::Read(file) => format!(" {stream}<{}", quote(file)),
@@ -94,26 +93,29 @@ fn quoted(line: &Line) -> String {
     text
 }
 
-/// `word` in single quotes, and what holds a single quote in double ones.
+/// `word` in single quotes, and the single quotes in it in double ones.
 fn quote(word: &Word) -> String {
-    let mut quoted = if word.home { "~".to_owned() } else { String::new() };
+    let mut quoted = String::new();
     let mut rest = word.text.as_str();
     if word.home {
         // What follows the `~` begins with a slash, which has to stand outside the quotes.
-        let slash = rest.len().min(1);
-        quoted += &rest[..slash];
-        rest = &rest[slash..];
+        quoted.push('~');
+        if let Some(path) = rest.strip_prefix('/') {
+            quoted.push('/');
+            rest = path;
+        }
     } else if rest.is_empty() {
-        return "''".to_owned();
+        quoted.push_str("''");
     }
     while !rest.is_empty() {
-        let quotes = rest.starts_with('\'');
-        let end = rest.find(|c: char| (c == '\'') != quotes).unwrap_or(rest.len());
-        let mark = if quotes { '"' } else { '\'' };
-        quoted.extend([mark]);
-        quoted += &rest[..end];
-        quoted.extend([mark]);
-        rest = &rest[end..];
+        let is_quote = rest.starts_with('\'');
+        let end = rest.find(|c: char| (c == '\'') != is_quote).unwrap_or(rest.len());
+        let (piece, left) = rest.split_at(end);
+        let mark = if is_quote { '"' } else { '\'' };
+        quoted.push(mark);
+        quoted.push_str(piece);
+        quoted.push(mark);
+        rest = left;
     }
     quoted
 }

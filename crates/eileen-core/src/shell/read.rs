@@ -49,9 +49,6 @@ const HARMLESS: &[&str] = &["RUST_BACKTRACE", "RUST_LOG", "CARGO_TERM_COLOR", "N
 /// The one here document that is read: how Claude Code tells its model to write a commit message.
 const MESSAGE_OPENS: &str = "\"$(cat <<'EOF'";
 
-/// How it ends, after the line break before it.
-const MESSAGE_ENDS: &str = "\nEOF\n)\"";
-
 /// Reads `text`, the command line of a `Bash` tool call, or says why nobody but a shell can.
 pub fn bash(text: &str) -> Result<Line, Unclear> {
     if text.len() > MAX_BYTES {
@@ -60,7 +57,7 @@ pub fn bash(text: &str) -> Result<Line, Unclear> {
     if text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t')) {
         return Err(Unclear::Control);
     }
-    let mut reader = Reader { text, at: 0, words: 0 };
+    let mut reader = Reader { rest: text, words: 0 };
     let mut line = Line { commands: Vec::new() };
     let mut joined = Joined::First;
     loop {
@@ -87,43 +84,37 @@ pub fn bash(text: &str) -> Result<Line, Unclear> {
     Ok(line)
 }
 
-/// The text and how far it is read.
+/// What is left of the text, and how many words it had so far.
 struct Reader<'a> {
-    text: &'a str,
-    at: usize,
+    rest: &'a str,
     words: usize,
 }
 
 impl<'a> Reader<'a> {
-    fn rest(&self) -> &'a str {
-        &self.text[self.at..]
-    }
-
     fn peek(&self) -> Option<char> {
-        self.rest().chars().next()
+        self.rest.chars().next()
     }
 
     fn bump(&mut self) -> Option<char> {
-        let c = self.peek()?;
-        self.at += c.len_utf8();
+        let mut rest = self.rest.chars();
+        let c = rest.next()?;
+        self.rest = rest.as_str();
         Some(c)
     }
 
     /// Whether `next` comes next; it is then read.
     fn eat(&mut self, next: &str) -> bool {
-        let here = self.rest().starts_with(next);
-        if here {
-            self.at += next.len();
-        }
-        here
+        let left = self.rest.strip_prefix(next);
+        self.rest = left.unwrap_or(self.rest);
+        left.is_some()
     }
 
     /// Skips `these`; whether there were any.
     fn skip(&mut self, these: &[char]) -> bool {
-        let rest = self.rest();
-        let left = rest.trim_start_matches(these);
-        self.at += rest.len() - left.len();
-        left.len() < rest.len()
+        let left = self.rest.trim_start_matches(these);
+        let any = left.len() < self.rest.len();
+        self.rest = left;
+        any
     }
 
     /// What stands between two commands; none at the end of the line.
@@ -150,62 +141,57 @@ impl<'a> Reader<'a> {
 
     /// One command, up to the operator after it.
     fn command(&mut self, joined: Joined) -> Result<Command, Unclear> {
-        let mut command = Command {
-            joined,
-            settings: Vec::new(),
-            words: Vec::new(),
-            redirects: Vec::new(),
-            folders: Vec::new(),
-        };
+        let (mut settings, mut redirects) = (Vec::new(), Vec::new());
+        let (mut program, mut args) = (None, Vec::new());
         loop {
             let blank = self.skip(&[' ', '\t']);
             if self.ends_command() {
                 break;
             }
-            if let Some(stream) = self.redirects() {
-                if !blank || command.words.is_empty() {
+            if self.redirects() {
+                if !blank || program.is_none() {
                     return Err(Unclear::Redirection);
                 }
-                command.redirects.push(self.redirect(stream)?);
+                redirects.push(self.redirect()?);
                 continue;
             }
             let (word, bare) = self.word()?;
-            if command.words.is_empty() && bare && is_harmless(&word.text) {
-                command.settings.push(word.text);
-                continue;
-            }
-            if command.words.is_empty() {
+            if program.is_some() {
+                args.push(word);
+            } else if bare && is_harmless(&word.text) {
+                settings.push(word.text);
+            } else {
                 check_name(&word)?;
+                program = Some(word);
             }
-            command.words.push(word);
         }
-        if !command.words.is_empty() {
-            return Ok(command);
-        }
-        Err(if command.settings.is_empty() { Unclear::NoCommand } else { Unclear::Assignment })
+        let nothing = if settings.is_empty() { Unclear::NoCommand } else { Unclear::Assignment };
+        let program = program.ok_or(nothing)?;
+        Ok(Command { joined, settings, program, args, redirects, folders: Vec::new() })
     }
 
     /// Whether the command ends here: at the line's end or before an operator.
     fn ends_command(&self) -> bool {
         match self.peek() {
             None | Some('\n' | ';' | '|') => true,
-            Some('&') => !self.rest().starts_with("&>"),
+            Some('&') => !self.rest.starts_with("&>"),
             Some(_) => false,
         }
     }
 
-    /// Whether a redirection comes next, and the number before its operator.
-    fn redirects(&self) -> Option<Option<u8>> {
-        match *self.rest().as_bytes() {
-            [number @ b'0'..=b'2', b'<' | b'>', ..] => Some(Some(number - b'0')),
-            [b'<' | b'>', ..] | [b'&', b'>', ..] => Some(None),
-            _ => None,
-        }
+    /// Whether a redirection comes next.
+    fn redirects(&self) -> bool {
+        let operator = self.rest.strip_prefix(['0', '1', '2']).unwrap_or(self.rest);
+        operator.starts_with(['<', '>']) || self.rest.starts_with("&>")
     }
 
-    /// A redirection, `number` the stream written before its operator.
-    fn redirect(&mut self, number: Option<u8>) -> Result<Redirect, Unclear> {
-        self.at += usize::from(number.is_some());
+    /// The redirection that comes next.
+    fn redirect(&mut self) -> Result<Redirect, Unclear> {
+        let digit = self.peek().and_then(|c| c.to_digit(10));
+        let number = digit.and_then(|digit| u8::try_from(digit).ok());
+        if number.is_some() {
+            self.bump();
+        }
         for (operator, reason) in [
             ("<<", Unclear::HereDocument),
             ("<(", Unclear::ProcessSubstitution),
@@ -213,7 +199,7 @@ impl<'a> Reader<'a> {
             ("&>>", Unclear::Redirection),
             (">>&", Unclear::Redirection),
         ] {
-            if self.rest().starts_with(operator) {
+            if self.rest.starts_with(operator) {
                 return Err(reason);
             }
         }
@@ -289,10 +275,10 @@ impl<'a> Reader<'a> {
 
     /// A piece in single quotes: every character is itself.
     fn single(&mut self) -> Result<&'a str, Unclear> {
-        let inside = &self.rest()[1..];
-        let end = inside.find('\'').ok_or(Unclear::Unfinished)?;
-        self.at += end + 2;
-        if self.peek() == Some('\'') { Err(Unclear::QuotedTwice) } else { Ok(&inside[..end]) }
+        self.bump();
+        let (inside, rest) = self.rest.split_once('\'').ok_or(Unclear::Unfinished)?;
+        self.rest = rest;
+        if self.peek() == Some('\'') { Err(Unclear::QuotedTwice) } else { Ok(inside) }
     }
 
     /// A piece in double quotes, added to `text`.
@@ -328,13 +314,13 @@ impl<'a> Reader<'a> {
     /// longer text: `$(...)` there runs. So the text may hold no parenthesis, quote, backquote,
     /// `$` or backslash (`shells::bash_3_2_ends_a_message_early`).
     fn message(&mut self) -> Option<&'a str> {
-        let text = self.rest().strip_prefix(MESSAGE_OPENS)?;
+        let text = self.rest.strip_prefix(MESSAGE_OPENS)?;
         // It ends at the first line that is `EOF`, which has to be the last one too.
-        let (message, _) = text.split_once("\nEOF\n")?;
-        let whole = text[message.len()..].starts_with(MESSAGE_ENDS);
+        let (message, rest) = text.split_once("\nEOF\n")?;
+        let rest = rest.strip_prefix(")\"")?;
         let plain = !message.contains(['(', ')', '\'', '"', '`', '$', '\\']);
-        let message = message.strip_prefix('\n').filter(|_| whole && plain)?;
-        self.at += MESSAGE_OPENS.len() + 1 + message.len() + MESSAGE_ENDS.len();
+        let message = message.strip_prefix('\n').filter(|_| plain)?;
+        self.rest = rest;
         // The shell drops the line breaks at the end of what a command prints.
         Some(message.trim_end_matches('\n'))
     }

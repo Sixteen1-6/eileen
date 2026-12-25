@@ -23,17 +23,18 @@ fn show(line: &Line) -> String {
             Joined::Pipe => " | ",
         };
         for setting in &command.settings {
-            shown += &format!("({setting})");
+            shown = shown + "(" + setting + ")";
         }
-        shown += &command.words.iter().map(word).collect::<String>();
+        shown.extend(command.words().map(word));
         for redirect in &command.redirects {
-            let stream = redirect.stream.map_or("&".to_owned(), |stream| stream.to_string());
-            shown += &match &redirect.to {
-                Target::Read(file) => format!(" {stream}<{}", word(file)),
-                Target::Write(file) => format!(" {stream}>{}", word(file)),
-                Target::Append(file) => format!(" {stream}>>{}", word(file)),
-                Target::Stream(other) => format!(" {stream}>&{other}"),
+            let stream = redirect.stream.map(|stream| stream.to_string());
+            let (operator, to) = match &redirect.to {
+                Target::Read(file) => ("<", word(file)),
+                Target::Write(file) => (">", word(file)),
+                Target::Append(file) => (">>", word(file)),
+                Target::Stream(other) => (">&", other.to_string()),
             };
+            shown = shown + " " + stream.as_deref().unwrap_or("&") + operator + &to;
         }
     }
     shown
@@ -261,8 +262,7 @@ fn only_five_variables_may_be_set_and_only_to_a_plain_word() {
 #[test]
 fn a_commit_message_in_a_here_document_is_one_word() {
     let message = |text: &str| format!("git commit -m \"$(cat <<'EOF'\n{text}\nEOF\n)\"");
-    let words =
-        |text: &str| bash(&message(text)).map(|line| line.commands[0].words[3].text.clone());
+    let words = |text: &str| bash(&message(text)).map(|line| line.commands[0].args[2].text.clone());
     for (text, word) in [
         ("Fix it", "Fix it"),
         ("Fix it\n\nBecause: a & b | c; #7 <x> *", "Fix it\n\nBecause: a & b | c; #7 <x> *"),
@@ -411,12 +411,13 @@ fn a_line_past_a_limit_is_unclear() {
         (cds(MAX_FOLDERS - 1), cds(MAX_FOLDERS)),
     ];
     for (most, more) in limits {
-        assert!(bash(&most).is_ok(), "{:.40}", most);
+        assert!(bash(&most).is_ok(), "{most:.40}");
         assert_eq!(bash(&more), Err(Unclear::TooMuch), "{more:.40}");
     }
 }
 
 /// `count` folders one after the other, each of which may have failed.
 fn cds(count: usize) -> String {
-    (0..count).map(|n| format!("cd /{n}; ")).collect::<String>() + "a"
+    let folders: Vec<_> = (0..count).map(|n| format!("cd /{n}")).collect();
+    folders.join("; ") + "; a"
 }

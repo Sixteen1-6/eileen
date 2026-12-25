@@ -231,7 +231,7 @@ impl Case<'_> {
                 Component::ParentDir => {
                     path.pop();
                 }
-                part => path.push(part),
+                Component::Prefix(_) | Component::RootDir | Component::Normal(_) => path.push(part),
             }
         }
         path
@@ -301,13 +301,13 @@ impl Case<'_> {
                     written.insert(self.path(&here, file));
                 }
             }
-            let name = self.word(&command.words[0]);
+            let name = self.word(&command.program);
             if name == "cd" {
-                let there = self.path(&here, &command.words[1]);
+                let there = self.path(&here, &command.args[0]);
                 well = there.is_dir();
                 here = if well { there } else { here };
             } else if shell.writes_down(&name) {
-                let words = command.words.iter().map(|word| self.word(word));
+                let words = command.words().map(|word| self.word(word));
                 let record = [here.display().to_string()].into_iter().chain(words).collect();
                 ran.last_mut().unwrap().push(record);
                 well = name.starts_with('a') == flip;
@@ -371,14 +371,14 @@ fn cases<'a>(lines: &'a [(String, Line)], shell: &Shell, flip: bool, root: &Path
             continue;
         }
         let own = any(|command| {
-            command.words[0].text == "cd" || command.redirects.iter().any(|to| to.file().is_some())
+            command.program.text == "cd" || command.redirects.iter().any(|to| to.file().is_some())
         });
         let start = root.join(if own { format!("own/{number}") } else { "shared".to_owned() });
         let home = if own { start.join("home") } else { PathBuf::from("/h") };
         let case = Case { text, line, start, own, home };
         // A `.` reads a file.
         let says = |command: &Command| {
-            let name = case.word(&command.words[0]);
+            let name = case.word(&command.program);
             name != "." && (shell.writes_down(&name) || name.contains('/'))
         };
         if line.commands.iter().all(says) && (!own || case.prepare(&mut random)) {
@@ -398,7 +398,7 @@ async fn run(
 ) -> BTreeMap<usize, Vec<Vec<String>>> {
     let names = cases
         .iter()
-        .flat_map(|case| case.line.commands.iter().map(|command| case.word(&command.words[0])));
+        .flat_map(|case| case.line.commands.iter().map(|command| case.word(&command.program)));
     let names: BTreeSet<_> = names.filter(|name| shell.has(name) && name != "cd").collect();
     let functions = names
         .iter()
