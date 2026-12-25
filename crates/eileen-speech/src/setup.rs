@@ -109,7 +109,7 @@ fn fetcher<T>(
 /// `~/.local/share`. The two programs share no code, so
 /// `it::process::setup_by_hand_and_a_run_find_the_same_data_folder` in `eileen-cli` holds one to
 /// the other. One started by Eileen is always given the first variable.
-fn data_folder(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+pub(crate) fn data_folder(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
     let set = |name| var(name).filter(|value| !value.is_empty()).map(PathBuf::from);
     let base = || {
         if cfg!(windows) {
