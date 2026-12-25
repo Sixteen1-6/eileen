@@ -2234,6 +2234,35 @@ Every pull request also meets the rules section 6.1 sets for every package.
   3.3.16 that a scenario's fresh core gets the same first step. Until then `TimerId(0)` stands for
   the run's start, a reader of a recording must not take that first timer for one the core set,
   and the driver's constant is the one place that names it.
+- `wp2/mac-unmute`: `eileen run --console` on a Mac had no way to unmute: "Eileen, mute" held
+  until a restart, since voice never unmutes and the menu bar and mute hotkey are WP13's. Now a
+  press of `m` in the run's own terminal is a mute press (`cli::run::view::keys`, `tty`). It goes
+  to the core as `UserInput::MutePress`, numbered above the last press answered, naming the mute
+  the console has printed for `REACTION` (1 s), or nothing, so the core's compare and set decides
+  unchanged, and the muted line says "press m here". Only a read of one byte, `m` or `M`, counts;
+  only stdin that is the run's controlling terminal with its process group in the foreground,
+  and only while stdout is a terminal too. The terminal is in cbreak mode (no echo, no line
+  editing, `ISIG` kept, so Ctrl+C still stops the run) until the view ends, and gets its modes
+  back on every way out, a panic's unwinding included; SIGKILL and SIGQUIT leave it for
+  `stty sane`. Windows and Linux are unchanged: their shells' hotkeys unmute there.
+  - Prior art read: LiveKit Agents' console (`livekit/agents` at `a1e3c415`,
+    `livekit-agents/livekit/agents/cli/readchar.py`, `cli/_legacy.py`): cbreak with `ISIG`,
+    Ctrl+T toggles text and audio, keys listed on screen, modes restored in a `finally`. The
+    OpenAI Agents SDK's streamed voice example (`openai/openai-agents-python` at `e5a888ce`,
+    `examples/voice/streamed/main.py`): K starts and stops recording, said on the status line.
+    Codex's TUI (`openai/codex` at `f8cc658d`, `codex-rs/tui/src/tui.rs`): refuses unless stdin
+    and stdout are terminals, restores from a panic hook. Taken: cbreak with `ISIG`, a letter
+    that says what it does, the line that names it, both ends checked, restore on every exit.
+    Better: LiveKit sets the mode around every key with `TCSAFLUSH`, dropping keys typed between;
+    here it is set once, a paste or an escape sequence is no press, a background run reads
+    nothing, and the key only proposes: the core decides against the mute the person saw, by its
+    number, as for the Windows hotkey.
+  - Not a device check: whatever can type into that terminal can press `m`, and on macOS
+    Eileen's children share the run's session and so its controlling terminal (they get a
+    process group of their own, not a session), so a worker could likely inject a key there with
+    `TIOCSTI` (read from the terminal driver's rules, not tried). BUILD.md section 2.9 says an unmute counts only from a device, so this waits on
+    an amendment; the pull request names the text, and a supervisor change (a new session for
+    each child on macOS) that closes the injection.
 
 ## Outcome
 
