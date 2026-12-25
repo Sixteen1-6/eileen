@@ -124,17 +124,19 @@ const LOCALE: [&str; 3] = ["LC_ALL", "LC_CTYPE", "LANG"];
 /// Eileen did. In a set whose characters have two bytes, such as EUC or GBK, a shell can take the
 /// quote after a letter of UTF-8 for a part of that letter, and then what stood in quotes runs. A
 /// name without a set can stand for such a one, so it gets UTF-8 too. The language and what follows
-/// an `@` stay. So do C and POSIX, where every byte stands alone, and macOS' bare `UTF-8`. `None`
-/// for what is no single name, but one for each category, or a path.
+/// an `@` stay, but for glibc's `@euro`, which names a set. So do C and POSIX, where every byte
+/// stands alone, and macOS' bare `UTF-8`. `None` for what is no single name, but one for each
+/// category, or a path.
 fn in_utf8(value: &str) -> Option<String> {
     if !value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-.@".contains(&byte)) {
         return None;
     }
-    if ["", "C", "POSIX", "UTF-8"].contains(&value) {
+    if ["", "C", "POSIX"].contains(&value) || value.eq_ignore_ascii_case("UTF-8") {
         return Some(value.to_owned());
     }
     let (name, variant) = value.split_at(value.find('@').unwrap_or(value.len()));
     let language = name.split_once('.').map_or(name, |(language, _set)| language);
+    let variant = if variant == "@euro" { "" } else { variant };
     Some(format!("{language}.UTF-8{variant}"))
 }
 
@@ -519,13 +521,15 @@ mod tests {
             let host = HostEnv { vars, names_ignore_case, ..HostEnv::default() };
             worker_env(JobKind::Coding, &host).get(name).map(str::to_owned)
         };
-        let same = ["", "C", "POSIX", "UTF-8", "C.UTF-8", "en_US.UTF-8", "ca_ES.UTF-8@valencia"];
+        let bare = ["", "C", "POSIX", "UTF-8", "utf-8"];
+        let named = ["C.UTF-8", "en_US.UTF-8", "ca_ES.UTF-8@valencia"];
         let changed = [
             ("zh_CN.eucCN", "zh_CN.UTF-8"),
             ("zh_CN.GBK", "zh_CN.UTF-8"),
             ("ja_JP.utf8", "ja_JP.UTF-8"),
             ("ko_KR", "ko_KR.UTF-8"),
             ("sr_RS@latin", "sr_RS.UTF-8@latin"),
+            ("de_DE@euro", "de_DE.UTF-8"),
             ("x.UTF-8.GBK", "x.UTF-8"),
             ("de_DE.UTF-8@euro.GBK", "de_DE.UTF-8@euro.GBK"),
         ];
@@ -535,9 +539,9 @@ mod tests {
             "LC_NUMERIC=C.UTF-8@x;LC_CTYPE=zh_CN.GBK",
             "/usr/lib/locale/zh_CN.gbk",
         ];
-        let kept = same.map(|value| (value, Some(value)));
+        let kept = bare.into_iter().chain(named).map(|value| (value, Some(value)));
         let changed = changed.map(|(value, now)| (value, Some(now)));
-        let cases = kept.into_iter().chain(changed).chain(none.map(|value| (value, None)));
+        let cases = kept.chain(changed).chain(none.map(|value| (value, None)));
         for (value, now) in cases {
             for name in ["LC_ALL", "LC_CTYPE", "LANG"] {
                 assert_eq!(of(name, value, false).as_deref(), now, "{name}={value}");
