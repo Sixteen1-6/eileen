@@ -196,13 +196,13 @@ fn bound_as(bound: &[BoundHotkey]) -> Way {
 /// left the bus since, or come back without `GlobalShortcuts`, has stopped serving it, so
 /// `Unavailable` stays for a desktop that has had none, and `NotFound` [`UNBOUND`]'s.
 fn off(why: DbusError) -> PlatformError {
-    match why {
-        DbusError::DeadlineExceeded { call: DIALOG } => UNANSWERED,
-        DbusError::Unavailable { what } | DbusError::NotFound { what } => {
-            PlatformError::Io { what, detail: "it stopped serving the hotkey".to_owned() }
-        }
-        why => why.into(),
+    if why == (DbusError::DeadlineExceeded { call: DIALOG }) {
+        return UNANSWERED;
     }
+    if let DbusError::Unavailable { what } | DbusError::NotFound { what } = why {
+        return PlatformError::Io { what, detail: "it stopped serving the hotkey".to_owned() };
+    }
+    why.into()
 }
 
 /// The hotkey's field.

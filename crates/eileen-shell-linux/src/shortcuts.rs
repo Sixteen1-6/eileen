@@ -258,10 +258,10 @@ impl ShortcutsSession {
         };
         let portal = request.follow(&reply).await?;
         let answer = request.answer(&portal, deadline).await;
-        let mut response = answer.map_err(|error| match error {
-            DbusError::DeadlineExceeded { .. } => DbusError::DeadlineExceeded { call: DIALOG },
-            other => other,
-        })?;
+        if let Err(DbusError::DeadlineExceeded { .. }) = answer {
+            return Err(DbusError::DeadlineExceeded { call: DIALOG });
+        }
+        let mut response = answer?;
         confirmed(BIND_WHAT, response.code)?;
         let list = response.results.remove("shortcuts").map(Vec::<Described>::try_from);
         let list = list.transpose().map_err(|_malformed| DbusError::Invalid {
