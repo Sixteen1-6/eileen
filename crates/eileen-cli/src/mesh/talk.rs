@@ -7,7 +7,7 @@
 //!   then Enter has typed one too, since a key that is no text is no part of a line.
 //! - **There is no answer** once nobody can type one any more.
 //! - **Whoever asks while other things go on**, as `eileen mesh serve` does, shows the question with
-//!   [`Talk::pose`] and takes the lines as they come ([`Talk::typed`]). Each says when it was typed,
+//!   [`Talk::pose`] and takes the lines as they come ([`Talk::typed`]). Each says when it was begun,
 //!   so the first rule holds there too, also when the terminal stood still for a while and took no
 //!   question.
 
@@ -33,7 +33,8 @@ const USE: &str = "use the terminal";
 pub struct Typed {
     /// The line, without the space around it.
     pub line: String,
-    /// When they had typed it.
+    /// When the first of it came. Ctrl+D hands over a line that Enter has not ended yet, so the
+    /// rest may come long after, and answer a question that nobody had asked when it was begun.
     pub at: Instant,
 }
 
@@ -129,6 +130,12 @@ impl<W: Write> Talk<W> {
         self.tty.as_ref()?.columns()
     }
 
+    /// How many rows it shows at once, if it says so.
+    #[must_use]
+    pub fn rows(&self) -> Option<usize> {
+        self.tty.as_ref()?.rows()
+    }
+
     /// Shows some lines.
     ///
     /// # Errors
@@ -139,7 +146,8 @@ impl<W: Write> Talk<W> {
     }
 
     /// Shows a question whose answer comes with [`Self::typed`], and says since when it can be read.
-    /// A line that was typed before that is no answer. One that was only begun does not come.
+    /// A line that was begun before that is no answer. What the terminal still has of one does not
+    /// come.
     ///
     /// # Errors
     ///
@@ -159,9 +167,16 @@ impl<W: Write> Talk<W> {
     pub async fn ask(&mut self, question: &str) -> Result<Option<String>, MeshError> {
         write!(self.shown, "{question} ").and_then(|()| self.shown.flush()).map_err(cannot(USE))?;
         self.settles()?;
+        let since = Instant::now();
         // Only now, since lines were still read while the terminal stood still and showed nothing.
         while self.typed.try_recv().is_ok() {}
-        let answer = self.typed.recv().await.map(|typed| typed.line);
+        let answer = loop {
+            match self.typed.recv().await {
+                // Its beginning is no part of any answer, and so nor is the rest.
+                Some(typed) if typed.at < since => {}
+                typed => break typed.map(|typed| typed.line),
+            }
+        };
         if answer.is_none() {
             // The cursor still stands behind the question.
             writeln!(self.shown).map_err(cannot(USE))?;
@@ -178,12 +193,26 @@ impl<W: Write> Talk<W> {
 /// Passes on the text of each line of `input` until that ends.
 fn read_lines(mut input: impl BufRead, lines: &Sender<Typed>) {
     let mut line = Vec::new();
-    while matches!(input.read_until(b'\n', &mut line), Ok(1..)) {
+    while let Some(at) = begins(&mut input)
+        && matches!(input.read_until(b'\n', &mut line), Ok(1..))
+    {
         // Once there is no room, nobody has asked for anything for a long time.
-        if let Err(TrySendError::Closed(_)) = lines.try_send(Typed::now(&text(&line))) {
+        let typed = Typed { line: text(&line), at };
+        if let Err(TrySendError::Closed(_)) = lines.try_send(typed) {
             return;
         }
         line.clear();
+    }
+}
+
+/// Waits for the first of the next line, and says when that came, or `None` once nothing comes.
+fn begins(input: &mut impl BufRead) -> Option<Instant> {
+    loop {
+        match input.fill_buf() {
+            Ok(typed) => return (!typed.is_empty()).then(Instant::now),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(_) => return None,
+        }
     }
 }
 
@@ -197,6 +226,7 @@ fn text(line: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use std::hint::spin_loop;
+    use std::io::{BufReader, Read};
     use std::sync::{Arc, Mutex};
 
     use super::*;
@@ -257,6 +287,18 @@ mod tests {
         assert_eq!(talk.shown, b"Hello.\n");
     }
 
+    /// The clock moves on by a tick, and this gives the time then.
+    fn ticks() -> Instant {
+        let begins = Instant::now();
+        loop {
+            let now = Instant::now();
+            if now > begins {
+                return now;
+            }
+            spin_loop();
+        }
+    }
+
     /// A terminal that keeps what it is given to show, and what of that stood there and when each
     /// time that it settled.
     #[derive(Debug, Clone, Default)]
@@ -283,12 +325,13 @@ mod tests {
             Some(50)
         }
 
+        fn rows(&self) -> Option<usize> {
+            Some(20)
+        }
+
         fn settles(&self) -> io::Result<()> {
-            // It takes some time, if only a tick of the clock.
-            let begins = Instant::now();
-            while Instant::now() == begins {
-                spin_loop();
-            }
+            // It takes some time.
+            ticks();
             let shown = String::from_utf8(self.shown.lock().unwrap().clone()).unwrap();
             self.settled.lock().unwrap().push((shown, Instant::now()));
             if self.gone { Err(io::ErrorKind::NotConnected.into()) } else { Ok(()) }
@@ -300,7 +343,7 @@ mod tests {
         let (lines, typed) = channel::bounded("mesh.typed", MAX_TYPED);
         let kept = Kept::default();
         let mut talk = Talk::new(typed, kept.clone()).at(Box::new(kept.clone()));
-        assert_eq!(talk.columns(), Some(50));
+        assert_eq!((talk.columns(), talk.rows()), (Some(50), Some(20)));
         let since = talk.pose("Is it you?").unwrap();
         let settled = || kept.settled.lock().unwrap().clone();
         let [(shown, at)] = settled().try_into().unwrap();
@@ -316,21 +359,31 @@ mod tests {
         let mut talk = Talk::nobody(gone.clone()).at(Box::new(gone));
         assert!(talk.pose("Is it you?").is_err());
         assert!(talk.ask("Name:").await.is_err());
-        assert_eq!(Talk::nobody(Vec::new()).columns(), None);
+        let nobody = Talk::nobody(Vec::new());
+        assert_eq!((nobody.columns(), nobody.rows()), (None, None));
     }
 
     /// A terminal that somebody had stopped. They typed `yes` before it went on and showed the
-    /// question.
+    /// question, and had begun the next line.
     #[derive(Debug)]
-    struct StoodStill(Sender<Typed>);
+    struct StoodStill {
+        lines: Sender<Typed>,
+        begun: Arc<Mutex<Option<Instant>>>,
+    }
 
     impl Tty for StoodStill {
         fn columns(&self) -> Option<usize> {
             None
         }
 
+        fn rows(&self) -> Option<usize> {
+            None
+        }
+
         fn settles(&self) -> io::Result<()> {
-            self.0.try_send(Typed::now("yes")).unwrap();
+            self.lines.try_send(Typed::now("yes")).unwrap();
+            *self.begun.lock().unwrap() = Some(ticks());
+            ticks();
             Ok(())
         }
     }
@@ -338,14 +391,86 @@ mod tests {
     #[tokio::test]
     async fn a_line_that_was_typed_while_the_terminal_stood_still_answers_nothing() {
         let (lines, talk) = talk();
-        let mut talk = talk.at(Box::new(StoodStill(lines.clone())));
+        let begun = Arc::<Mutex<_>>::default();
+        let tty = StoodStill { lines: lines.clone(), begun: Arc::clone(&begun) };
+        let mut talk = talk.at(Box::new(tty));
         let asks = talk.ask("Do both show the same?");
         let types = async {
             tokio::task::yield_now().await;
+            let at = begun.lock().unwrap().unwrap();
+            lines.try_send(Typed { line: "yes".to_owned(), at }).unwrap();
             lines.try_send(Typed::now("no")).unwrap();
         };
         let (answer, ()) = tokio::join!(asks, types);
         assert_eq!(answer.unwrap().as_deref(), Some("no"));
+    }
+
+    /// Ctrl+D had handed `ye` over before, and `s` with Enter comes after the question.
+    #[tokio::test]
+    async fn a_line_that_was_begun_before_the_question_answers_nothing() {
+        let (lines, mut talk) = talk();
+        let begun = Instant::now();
+        ticks();
+        let types = async {
+            tokio::task::yield_now().await;
+            for (line, at) in [("yes", begun), ("no", ticks())] {
+                lines.try_send(Typed { line: line.to_owned(), at }).unwrap();
+            }
+        };
+        let (answer, ()) = tokio::join!(talk.ask("Do both show the same?"), types);
+        assert_eq!(answer.unwrap().as_deref(), Some("no"));
+    }
+
+    /// Somebody who types one part after the other, as the test says.
+    struct Parts<F>(F);
+
+    impl<F: FnMut() -> io::Result<&'static [u8]>> Read for Parts<F> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let part = (self.0)()?;
+            buf.iter_mut().zip(part).for_each(|(to, from)| *to = *from);
+            Ok(part.len())
+        }
+    }
+
+    #[test]
+    fn a_line_says_when_the_first_of_it_came() {
+        let (lines, mut typed) = channel::bounded("mesh.typed", MAX_TYPED);
+        let mut came = Vec::new();
+        // The reader waits for each of them.
+        let mut parts = ["ye", "s\n", "no\n", ""].into_iter();
+        let person = Parts(|| {
+            ticks();
+            came.push(ticks());
+            Ok(parts.next().unwrap().as_bytes())
+        });
+        read_lines(BufReader::new(person), &lines);
+        let [first, second, third, _] = came.try_into().unwrap();
+        let yes = typed.try_recv().unwrap();
+        assert_eq!(yes.line, "yes");
+        assert!((first..second).contains(&yes.at), "neither before nor with the rest");
+        let no = typed.try_recv().unwrap();
+        assert!(no.line == "no" && no.at >= third, "{no:?}");
+    }
+
+    #[test]
+    fn a_reader_goes_on_where_there_was_no_room_and_after_a_signal() {
+        let (lines, mut typed) = channel::bounded("mesh.typed", MAX_TYPED);
+        let mut count = 0;
+        let person = Parts(|| {
+            count += 1;
+            let line = match count {
+                1..=20 => "early\n",
+                21 => return Err(io::ErrorKind::Interrupted.into()),
+                22 => {
+                    while typed.try_recv().is_ok() {}
+                    "late\n"
+                }
+                _ => "",
+            };
+            Ok(line.as_bytes())
+        });
+        read_lines(BufReader::new(person), &lines);
+        assert_eq!(typed.try_recv().unwrap().line, "late");
     }
 
     #[test]
