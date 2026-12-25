@@ -395,8 +395,7 @@ again instead of fork and exec; take it once it is stable.
 (`eileen_platform::hud::TextMeasure`), on Core Text with the system's own font. It shapes each
 paragraph once and takes its lines from Core Text's typesetter. The lines it counted are the very
 lines it hands out to be drawn, each with its place in the text's box; a text that does not fit ends
-in an ellipsis, and a caption shows its last lines. Nothing calls it yet: the painting and the
-windows come next.
+in an ellipsis, and a caption shows its last lines.
 
 - **Read.** Zed's gpui 0.2.2
   ([line_layout.rs](https://docs.rs/crate/gpui/0.2.2/source/src/text_system/line_layout.rs),
@@ -420,6 +419,37 @@ windows come next.
     over 14 texts, Hebrew, Arabic, Japanese, Thai and emoji among them).
   - A text that Core Text calls too much work to lay out has no answer. It shows as an ellipsis, and
     the layout offers no click that agrees to it.
+
+### The HUD's pictures (`claude/project-thread-4aet1j`)
+
+`eileen-hud-mac` draws each layer of a frame into a picture of its window: the shapes with Core
+Graphics, the texts in the lines that they were measured in, and for icons the system's own symbols
+in the item's colour. The windows that show the pictures come next. Until then `eileen-hud`'s tests
+draw with it whatever the strip can click on, each thing the microphone does, every indicator, an
+outline with its label, and all of it at once, also in the colours for more contrast, at one and at
+two pixels a point (`every_sample_can_be_drawn`).
+
+- **Read.** The Core Graphics backend of piet 0.7.0
+  ([lib.rs](https://github.com/linebender/piet/blob/v0.7.0/piet-coregraphics/src/lib.rs), Apache-2.0
+  or MIT) and what Alacritty draws its letters with, crossfont 0.9.0
+  ([darwin/mod.rs](https://github.com/alacritty/crossfont/blob/v0.9.0/src/darwin/mod.rs),
+  Apache-2.0). Ideas only; no code was copied.
+- **The same.** A letter is drawn by the main processor into a picture in memory, as in crossfont,
+  and what a clip or a text changed about the context is set back after it, as in piet.
+- **Better here.**
+  - A layer with something in it that cannot be drawn is refused whole, because a click may agree
+    only to what shows; a live thumbnail alone may be missing, since no click agrees to anything by
+    it. piet leaves out an image with nothing in it without a word, and its `finish` says that all
+    went well whatever happened.
+  - piet draws a line along the middle of a rectangle's edge, so half of it lies outside. Here all
+    of it lies inside, and a button never shows where a click on it would miss
+    (`a_stroke_stays_inside_its_rectangle_and_leaves_the_middle`).
+  - crossfont lets macOS thicken the letters, as it does by default, over a background that it
+    paints first. The HUD's windows let what is behind them through, for which that is not made, so
+    here it is off, and a letter is as strong as the part of the pixel that it covers.
+  - Core Graphics ends the process when it is asked for round corners larger than the rectangle.
+    Here they are the largest that fit
+    (`corners_are_round_and_never_more_than_the_rectangle_has_room_for`).
 
 ## Surprises
 
