@@ -6,8 +6,9 @@
 //! `{"v":1,"input":{...},"physical":true}` per line ([`HudInputLine`]); at most
 //! [`MAX_LINE_BYTES`] per line. `physical` is false unless the click passed the check of
 //! BUILD.md section 2.9, and always false on Linux; the core ignores non-physical approvals, mute
-//! changes, heard lines (`RunHeardLine`), draft and line approvals, "start it anyway" and
-//! first-run consent. Emptying the consent box only takes consent back, so it always counts.
+//! changes, heard lines (`RunHeardLine`), draft and line approvals, accepted route proposals
+//! (`AcceptRoute`), "start it anyway" and first-run consent. Emptying the consent box only takes
+//! consent back, so it always counts.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -21,6 +22,7 @@ use crate::ids::{
     WallTime,
 };
 use crate::jobs::{JobStatus, Tier};
+use crate::learn::RouteKind;
 use crate::machine::{FitChoice, FitPause, MachineBench, MachineClass, StagedFeature};
 use crate::record::BlobRef;
 use crate::schema::Registry;
@@ -319,29 +321,12 @@ pub enum HudPanel {
         /// The lines held for approval.
         held_lines: Vec<u32>,
     },
-    /// A route proposal, shown only from registry fields.
-    RouteProposal {
-        /// The proposal.
-        proposal: RouteProposalId,
-        /// The app.
-        app: String,
-        /// The server's name.
-        server: Untrusted<String>,
-        /// The verified namespace's display.
-        publisher: Option<String>,
-        /// The namespace is a domain listed for this app.
-        from_app_vendor: bool,
-        /// Matched to a registry entry.
-        verified: bool,
-        /// The package.
-        package: Option<Untrusted<String>>,
-        /// The source repository.
-        source_url: Untrusted<String>,
-        /// The worker's note, fenced.
-        note: Untrusted<String>,
-    },
+    /// A route proposal.
+    RouteProposal(RoutePanel),
     /// Voices to pick from.
     VoicePicker {
+        /// The picker's id, for the answer.
+        id: u64,
         /// The voices.
         voices: Vec<String>,
         /// A sample of each.
@@ -421,6 +406,35 @@ pub struct SettingsPanel {
     pub confirm_sentence: String,
     /// Whether it needs a yes.
     pub needs_yes: bool,
+}
+
+/// A route proposal on the HUD. A server's fields come from its registry entry alone. No registry
+/// vouches for the other kinds, so `verified` is false and Claude suggested them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RoutePanel {
+    /// The proposal.
+    pub proposal: RouteProposalId,
+    /// The app.
+    pub app: String,
+    /// The kind of route, which decides what accepting it does ([`HudInput::AcceptRoute`]).
+    pub kind: RouteKind,
+    /// The server's name; for links to the app the scheme they start with, with its colon
+    /// (`obsidian:`); for its scripting interface what the guide is called.
+    pub server: Untrusted<String>,
+    /// The verified namespace's display.
+    pub publisher: Option<String>,
+    /// The namespace is a domain listed for this app.
+    pub from_app_vendor: bool,
+    /// Matched to a registry entry.
+    pub verified: bool,
+    /// What accepting a server installs: the package's name, its exact version and where it comes
+    /// from, as in `@bmd/resolve-mcp@1.2.0 (npm)`. A server without one cannot be accepted.
+    pub package: Option<Untrusted<String>>,
+    /// The server's source repository, or the guide's link. The core sends none with a user name
+    /// before its site, as in `https://example.com@other.example`, which reads as the wrong site.
+    pub source_url: Untrusted<String>,
+    /// The worker's note, fenced.
+    pub note: Untrusted<String>,
 }
 
 /// One credits line.
@@ -527,12 +541,20 @@ pub enum HudInput {
         /// The skill.
         skill: SkillId,
     },
-    /// Answer a confirm panel, a contact sheet, a clarifying question or a route proposal.
+    /// Answer a confirm panel, a contact sheet, the voice picker or a clarifying question.
     Answer {
-        /// The question's id.
+        /// The question's id. The panels it answers take their ids from one counter, so an answer
+        /// that arrives after another of them opened is not taken for that one.
         id: u64,
         /// The chosen option.
         option: u8,
+    },
+    /// Accept a route proposal (BUILD.md section 2.5). A server and a link scheme become a Safety
+    /// settings change that asks for the user's approval; a link to an app's scripting interface
+    /// is stored as an approved fact with no further question, so this click is the approval.
+    AcceptRoute {
+        /// The proposal.
+        proposal: RouteProposalId,
     },
     /// "That was for you", by tap.
     RunHeardLine {
@@ -607,6 +629,7 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<HudPanel>();
     r.add::<ContactItem>();
     r.add::<SettingsPanel>();
+    r.add::<RoutePanel>();
     r.add::<Credit>();
     r.add::<FirstRunView>();
     r.add::<Indicators>();
