@@ -28,9 +28,9 @@
 //! too long is stopped, and until it comes back every clause is ready at once with no samples;
 //! then the voice is asked again, since a PC that slept or ran out of memory is no broken model.
 //! After [`FAILURES_MAX`] failures in a row it is not asked any more, and [`Speaking::fit`] ends
-//! the process at a quiet moment, so that the next one loads the voice again.
-
-#![cfg_attr(not(test), expect(dead_code, reason = "the run uses it once every engine is there"))]
+//! the process at a quiet moment, so that the next one loads the voice again. Quiet is more than
+//! no open turn and an empty outbox at that instant: an end that was said and has not left the
+//! process yet would go with it ([`Unfit::Failing`](crate::lane::Unfit::Failing)).
 
 use std::cell::Cell;
 use std::collections::VecDeque;

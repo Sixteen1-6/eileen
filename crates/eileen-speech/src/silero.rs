@@ -24,6 +24,9 @@ use crate::listen::VoiceActivity;
 #[cfg(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))]
 mod session;
 
+#[cfg(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))]
+pub(crate) use session::OnnxSilero;
+
 /// The samples before a window that the network also reads, at 16 kHz.
 const CONTEXT: usize = 64;
 

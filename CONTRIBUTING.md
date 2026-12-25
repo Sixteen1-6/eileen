@@ -67,8 +67,10 @@ A small fix inside a settled design needs no survey.
 
 Documents no package owns, [docs/BUILD.md](docs/BUILD.md), [docs/DECISIONS.md](docs/DECISIONS.md)
 and [docs/OWNER-DIRECTION.md](docs/OWNER-DIRECTION.md), change only through an `amendment` pull
-request that touches only them, and the owner reviews it. A change to the decision log also
-updates [docs/PLAYBOOK.md](docs/PLAYBOOK.md), or says under "Playbook" why it is unaffected.
+request that touches only them, and the owner reviews it. A change to BUILD.md adds an entry to
+[docs/revisions](docs/revisions/README.md): a file of its own, which conflicts with no other. A
+change to the decision log also updates [docs/PLAYBOOK.md](docs/PLAYBOOK.md), or says under
+"Playbook" why it is unaffected.
 
 ## The checks
 

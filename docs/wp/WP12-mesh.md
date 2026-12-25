@@ -88,6 +88,8 @@ Read in their code on 2026-12-23.
 | Syncthing ([3875bc4](https://github.com/syncthing/syncthing/tree/3875bc4), read on 2026-12-24) | `lib/protocol/protocol.go` | nothing: a request ends with its connection there | the same as above |
 | rust-libp2p ([d1d9a59](https://github.com/libp2p/rust-libp2p/tree/d1d9a59), read on 2026-12-24) | `swarm/src/connection`, `protocols/request-response` | nothing: a request ends with its connection there too | the same as above |
 | Tailscale ([71dd0c8](https://github.com/tailscale/tailscale/tree/71dd0c8), read on 2026-12-24) | `derp/derphttp/mesh_client.go` | a new connection starts with all there is, then only news follows | a computer that returns tells only what is new, and nothing known is taken back |
+| Zed (`crates/agent_servers`, [51241d4](https://github.com/zed-industries/zed/tree/51241d4/crates/agent_servers), read on 2026-12-24) | `acp.rs` | each message finds its session by its id | there all sessions share one queue without a maximum, and somebody has to ask for the end of one that nobody took; here each has a queue of its own with a maximum, and a session that nobody holds is always told to end |
+| Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2, read on 2026-12-24) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
 
 ## What nodes say to each other
 
@@ -163,6 +165,35 @@ requests' types go there, by amendment. The envelope stays here, since only this
 
 Not tried yet over a real slow network, where the system's own buffers hold some more in front of an
 answer.
+
+## Claude on a node, as built
+
+`eileen-cli`'s `mesh::agent` decides for one agent, without IO. What the plan left open:
+
+- **One end for each message.** The home counts ends to know when an agent is idle, and the CLI promises
+  none: what it is given during a turn can join that turn. So a message goes to it only once the turn
+  before is over, and that turn's one result ends it, failed and interrupted turns too. A result does not
+  say whose it is. The harness lets nobody but Eileen begin a turn, so one that comes during a message's
+  turn counts as that message's.
+- **An interrupt is repeated.** The CLI may pass over one that comes before it began with a message. So
+  another follows every 10 s while the turn goes on, and after six the agent is ended.
+- **A session has a minute to begin.** One that has a message and has shown no init by then is ended, so
+  that it does not keep a place of the node's for nothing.
+- **A question belongs to one use of `ask_user`.** The vendor gives each use an id, the hook brings it
+  before the call does, and only the turn that let a use through can open its question. So a call that an
+  interrupted turn left behind asks nobody, and of two questions in the same words the right one closes.
+  An answer that crosses with the end of its question comes to the agent with its next message.
+- **Nobody is asked for a secret.** A question for a password, a PIN, a one-time code or a card number is
+  refused, and the agent is told to let the person do that step. `mesh::question` knows the common
+  ways to ask for one in English, and not all of them. It is a net and not a proof.
+- **A permission is denied at once for now.** The CLI asks for one through `approve`. Nobody at the home
+  can give it yet, so the agent is told to go on without it or to ask with `ask_user`.
+- **The drivers of `eileen run`, without its core.** A node has its own harness, loopback endpoint and
+  dispatcher, and `mesh::hub` stands where the core does for them. It joins each agent to its session by a
+  line with a queue of its own, so one that falls behind holds up no other. What no agent can take now is
+  refused at once, and the driver answers it.
+- **No CLI outlives its agent.** A line that is dropped cancels its session, whatever waits before the
+  cancel. A node whose run is dropped ends its drivers in order, as one that is told to end does.
 
 ## The backend trait, as built
 

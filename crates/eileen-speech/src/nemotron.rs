@@ -17,9 +17,10 @@
 //! is 150 to 300 ms on an Apple silicon Mac, as other work allows. A turn of digital silence,
 //! every sample 0, runs nothing.
 //!
-//! **Trust.** The three files are checked against the pins in [`PINS`] before ONNX Runtime opens
-//! them by path (`onnx::open_file`), and each graph's inputs and outputs, by name, element type and
-//! size, against what this code gives and reads ([`fit`]). A graph that differs is refused at load
+//! **Trust.** The three graphs and the tokens are checked against their `models.toml` rows, the
+//! same rows `eileen-speech setup` fetches them by, before ONNX Runtime opens a graph by path
+//! (`onnx::open_file`), and each graph's inputs and outputs, by name, element type and size,
+//! against what this code gives and reads ([`fit`]). A graph that differs is refused at load
 //! with the file's path, never at the first word: a wrong type or size names the first difference,
 //! and a wrong port name, caught first by `onnx`, lists the graph's own ports. Each run is checked
 //! again by the search, and its sizes here.
@@ -49,10 +50,7 @@
 //! stream, which cannot be copied, so it settles by padding the live stream; here a turn's state
 //! is plain values that a copy shares nothing with. docs/wp/WP4-voice.md has the rest.
 
-#![cfg_attr(not(test), expect(dead_code, reason = "the recognizer's thread runs it once joined"))]
-
 use std::fmt;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use eileen_contracts::speech::{AUDIO_FRAME_SAMPLES, LanguageSupport};
@@ -60,7 +58,7 @@ use eileen_stdx::clock::Clock;
 
 use crate::decoder::{DecodeError, Decoder, Flushed};
 use crate::listen::Heard;
-use crate::models::{Model, ModelError};
+use crate::models::{self, Model, ModelError};
 use crate::nemo_mel::{Frame, MelState, NemoMel};
 use crate::transducer::{
     FRAMES, MELS, Network, SHIFT, Shape, Tokens, Transducer, TransducerError, Turn, WINDOW,
@@ -73,6 +71,7 @@ mod session;
 pub(crate) use session::OnnxNemotron;
 
 /// The model's folder under the data folder's `models`.
+#[cfg(test)]
 pub(crate) const DIR: &str = "asr/nemotron-speech-streaming-en-0.6b-560ms";
 
 /// The silence the log-mel is given at the end: half a window and the sample after it, so the last
@@ -99,54 +98,11 @@ pub(crate) const ENCODER_THREADS: usize = 4;
 #[cfg(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))]
 pub(crate) const SMALL_THREADS: usize = 1;
 
-/// Nemotron's files at Hugging Face commit 52056fdc0709 of csukuangfj2's export, as BUILD.md
-/// section 4.2 pins them, with `tokens.txt`'s SHA-256 taken from the file. Each `file` is its path
-/// under the models folder, so the entries can move into `models.toml` as they are, which is when
-/// `eileen-speech setup` starts fetching them.
-const PINS: &str = r#"
-[nemotron-encoder]
-role = "asr"
-file = "asr/nemotron-speech-streaming-en-0.6b-560ms/encoder.int8.onnx"
-url = "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25/resolve/52056fdc070914a48dcd68b31b44d6a6f5b85902/encoder.int8.onnx"
-redirects = ["us.aws.cdn.hf.co", "us.gcp.cdn.hf.co", "cdn-lfs-us-1.hf.co", "cdn-lfs-eu-1.hf.co"]
-size = 652916849
-sha256 = "7d932213491ad355c6e5576705dc3494731a52af87d7a1b954559340147909d8"
-license = "NVIDIA Open Model License"
-languages = { listed = ["en"] }
-residency = "always"
-
-[nemotron-decoder]
-role = "asr"
-file = "asr/nemotron-speech-streaming-en-0.6b-560ms/decoder.int8.onnx"
-url = "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25/resolve/52056fdc070914a48dcd68b31b44d6a6f5b85902/decoder.int8.onnx"
-redirects = ["us.aws.cdn.hf.co", "us.gcp.cdn.hf.co", "cdn-lfs-us-1.hf.co", "cdn-lfs-eu-1.hf.co"]
-size = 7257753
-sha256 = "0be9702c2f427a2b6bb241d298e0d3836a558de1f5b9fd3018f1cce6e2b3fa98"
-license = "NVIDIA Open Model License"
-languages = { listed = ["en"] }
-residency = "always"
-
-[nemotron-joiner]
-role = "asr"
-file = "asr/nemotron-speech-streaming-en-0.6b-560ms/joiner.int8.onnx"
-url = "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25/resolve/52056fdc070914a48dcd68b31b44d6a6f5b85902/joiner.int8.onnx"
-redirects = ["us.aws.cdn.hf.co", "us.gcp.cdn.hf.co", "cdn-lfs-us-1.hf.co", "cdn-lfs-eu-1.hf.co"]
-size = 1735862
-sha256 = "a35eac38a22ebceb04d230ed7afe0d68f446ba6914a036b97f14fece95967e23"
-license = "NVIDIA Open Model License"
-languages = { listed = ["en"] }
-residency = "always"
-
-[nemotron-tokens]
-role = "asr"
-file = "asr/nemotron-speech-streaming-en-0.6b-560ms/tokens.txt"
-url = "https://huggingface.co/csukuangfj2/sherpa-onnx-nemotron-speech-streaming-en-0.6b-560ms-int8-2026-04-25/raw/52056fdc070914a48dcd68b31b44d6a6f5b85902/tokens.txt"
-size = 8952
-sha256 = "dc0b4584ab2e4ddbf888425c076c61b736e7356a015250db7d307e6f1a8188ff"
-license = "NVIDIA Open Model License"
-languages = { listed = ["en"] }
-residency = "always"
-"#;
+/// The names of Nemotron's files in `models.toml`, at Hugging Face commit 52056fdc0709 of
+/// csukuangfj2's export, as BUILD.md section 4.2 pins them. Their rows there are the only pins:
+/// what `eileen-speech setup` fetches is what [`Nemotron`] checks.
+const FILES: [&str; 4] =
+    ["nemotron-decoder", "nemotron-encoder", "nemotron-joiner", "nemotron-tokens"];
 
 /// Why the recognizer did not load.
 #[derive(Debug, thiserror::Error)]
@@ -155,18 +111,16 @@ pub(crate) enum OpenError {
     #[error(transparent)]
     Model(#[from] ModelError),
     #[error("{file} did not load: {why}")]
-    Load { file: PathBuf, why: String },
+    Load { file: std::path::PathBuf, why: String },
     #[error("{file} is not the graph the recognizer runs: {what}")]
-    Graph { file: PathBuf, what: String },
+    Graph { file: std::path::PathBuf, what: String },
     #[error("the recognizer does not run: {0}")]
     Search(#[from] TransducerError),
 }
 
-/// The pinned entry `name`.
-pub(crate) fn pin(name: &str) -> Result<Model, ModelError> {
-    let mut pins: std::collections::BTreeMap<String, Model> =
-        toml::from_str(PINS).map_err(ModelError::List)?;
-    pins.remove(name).ok_or_else(|| ModelError::Unlisted(name.to_owned()))
+/// The recognizer's files, by name, as `models.toml` lists them.
+pub(crate) fn pins() -> Result<std::collections::BTreeMap<String, Model>, ModelError> {
+    FILES.into_iter().map(|name| Ok((name.to_owned(), models::listed(name)?))).collect()
 }
 
 /// An element type of a graph's input or output.
@@ -323,7 +277,7 @@ impl Nemotron<OnnxNemotron> {
     /// When a file is missing or not the one pinned, ONNX Runtime is missing or refuses a graph,
     /// a graph takes or gives other than this code does, or the model does not run on silence.
     pub(crate) fn load(models: &std::path::Path, clock: &dyn Clock) -> Result<Self, OpenError> {
-        let tokens = pin("nemotron-tokens")?;
+        let tokens = models::listed("nemotron-tokens")?;
         let languages = tokens.languages.clone();
         let list = tokens.read(models)?;
         let file = models.join(&tokens.file);
@@ -332,8 +286,9 @@ impl Nemotron<OnnxNemotron> {
         // Read, the list has a token on each line, the blank's last.
         let vocabulary =
             list.bytes().split(|&byte| byte == b'\n').filter(|line| !line.is_empty()).count();
-        let encoder = pin("nemotron-encoder")?.check(models)?;
-        let (decoder, joiner) = (pin("nemotron-decoder")?, pin("nemotron-joiner")?);
+        let encoder = models::listed("nemotron-encoder")?.check(models)?;
+        let (decoder, joiner) =
+            (models::listed("nemotron-decoder")?, models::listed("nemotron-joiner")?);
         let (decoder_path, joiner_path) = (models.join(&decoder.file), models.join(&joiner.file));
         let (decoder, joiner) = (decoder.read(models)?, joiner.read(models)?);
         let network = OnnxNemotron::load(

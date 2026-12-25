@@ -23,11 +23,11 @@
 //! - **The shim.** The one executable the dispatcher admits is `eileen-shim` beside the
 //!   process's own image, as the OS names it, so the two compare by the same spelling.
 //! - **The owner's pipe.** A call on it carries the owner's authority and asks no origins, and
-//!   its caller must be outside every job of the run, which holds each session the harness starts.
-//!   No owner's session can reach it until a later part writes the owner's token file. That part
-//!   may write it only where `eileen_supervisor::ipc::refuses_what_other_runs_started` says yes:
-//!   elsewhere what outlived an earlier run, as a crash can leave on Linux, is outside every job
-//!   of this one too.
+//!   its caller must be outside every job of the run. The sessions the user starts find it by the
+//!   file at [`ServerParts::session_file`] (`session_file`), and reach nothing in a run that
+//!   writes none. What the run starts is in its `Jobs`, so it is refused. What another run
+//!   started is in none of them, so a path is refused where that process would pass for the
+//!   user's own: on Linux, and on Windows without the one name of [`OWNER_PIPE`].
 //!
 //! Prior art read: Vector's topology (`src/topology/running.rs`, `start_init_validated`, commit
 //! d34b1fc3b6), which builds every source, transform and sink, its listeners bound, and runs
@@ -46,13 +46,16 @@ use eileen_platform::{Deadline, FileHandler, FinalPath, PathProbe, PlatformError
 use eileen_supervisor::ipc::{IpcError, Moment, Peer, PipeServer};
 use eileen_trace::names;
 
+use self::session_file::{Announced, OtherRuns};
 use super::Root;
 use crate::Component;
 use crate::cli::CliError;
 use crate::dispatch::server::{self as dispatch, Dispatcher, Origins, Pipes};
 use crate::loopback::server::{self as loopback, Loopback, OsCallers};
-use crate::pipes::{Image, OsPipe};
+use crate::pipes::{Image, Listener, OsPipe};
 use crate::sessions::{self, OsRandom, Sessions, TokenSource};
+
+mod session_file;
 
 /// The pipe the owner's own Claude sessions reach the dispatcher by: one per machine.
 pub const OWNER_PIPE: &str = "eileen-dispatch-owner";
@@ -69,8 +72,20 @@ pub struct ServerParts {
     /// The tools the dispatcher serves, each to the roles whose toolsets hold it: only those
     /// something in this process answers.
     pub tools: Vec<ToolSpec>,
-    /// The name of the owner's pipe: [`OWNER_PIPE`], or a test's own.
+    /// The name of the owner's pipe: [`OWNER_PIPE`], or another one for a process that can run
+    /// beside the one that has it, such as a test, or a Mesh node on macOS. On Windows only the
+    /// one name keeps two runs apart, so a run that starts agents takes it there, and a run with
+    /// another name gets no [`Self::session_file`].
     pub owner_pipe: String,
+    /// The path of this run's session file, by which the sessions the user starts find it
+    /// (`eileen-shim --role session --file <path>`). It is written once both pipes exist and
+    /// removed when the owner's is served no more. Its folder must exist, and only the user may
+    /// write there. `None` for a run they are not to find. A path is refused on Linux, and on
+    /// Windows unless [`Self::owner_pipe`] is [`OWNER_PIPE`], since what another run started
+    /// would pass for the user's own. A run that cannot write its file, be it for a folder at the
+    /// path, does not start: one that those it serves tools to cannot find should not look as if
+    /// it runs.
+    pub session_file: Option<PathBuf>,
 }
 
 impl std::fmt::Debug for ServerParts {
@@ -113,6 +128,9 @@ pub fn sessions_pipe(session: SessionId) -> String {
 ///
 /// # Errors
 ///
+/// [`CliError::Wiring`] for a [`ServerParts::session_file`] that cannot be written, or that this
+/// run may not have on this OS.
+///
 /// [`CliError::Start`] when the loopback port cannot be bound; [`CliError::Wiring`] when a pipe
 /// cannot be made for a reason other than an OS with no pipes, or Eileen's own executable
 /// cannot be named; [`CliError::Random`] when the OS's random generator fails. Each names the
@@ -136,7 +154,17 @@ struct Made {
 }
 
 fn make(root: &Root<'_>, parts: ServerParts) -> Result<Made, CliError> {
-    let ServerParts { probe, origins, tools, owner_pipe } = parts;
+    if parts.session_file.is_some() {
+        session_file::allowed(&parts.owner_pipe, OtherRuns::here())?;
+    }
+    make_allowed(root, parts)
+}
+
+/// [`make`], once the run may have the session file its parts name. The tests that write a file
+/// call it, since on Windows [`make`] gives one only to [`OWNER_PIPE`], a name no test may take
+/// from an Eileen that runs.
+fn make_allowed(root: &Root<'_>, parts: ServerParts) -> Result<Made, CliError> {
+    let ServerParts { probe, origins, tools, owner_pipe, session_file } = parts;
     let listener =
         loopback::bind().map_err(|e| CliError::Start("the loopback endpoint", e.kind()))?;
     let port = listener
@@ -169,7 +197,14 @@ fn make(root: &Root<'_>, parts: ServerParts) -> Result<Made, CliError> {
         random,
         limits: dispatch::Limits::default(),
     };
-    let pipes = Pipes { sessions: Box::new(sessions_door), owner: Box::new(owner_door) };
+    let owner_door: Box<dyn Listener> = match session_file {
+        Some(path) => {
+            let token = setup.owner.clone();
+            Box::new(Announced::new(owner_door, owner_pipe, token, path, root.redactor)?)
+        }
+        None => Box::new(owner_door),
+    };
+    let pipes = Pipes { sessions: Box::new(sessions_door), owner: owner_door };
     Ok(Made { sessions, loopback, dispatcher: Some(Dispatcher::new(pipes, setup)) })
 }
 

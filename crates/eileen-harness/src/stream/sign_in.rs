@@ -1,20 +1,21 @@
-//! Whether a turn failed because nobody is signed in to the CLI, or the sign-in it has does not
-//! work (BUILD.md section 3.3.8).
+//! Whether a turn failed for want of a sign-in that works, or because the vendor does not serve
+//! the account that the CLI is signed in to (BUILD.md section 3.3.8). They are kept apart because
+//! signing in again settles only the first.
 //!
-//! The words for one change with the CLI's version, so the cause that the CLI marks on its message
-//! before the `result` counts first. The mark does not settle every case, as claude-agent-acp
-//! found (`result-end.ts`, `message-filters.ts` and `session-failure-extension.ts` at 05afa93d):
+//! The words for each change with the CLI's version, so the cause that the CLI marks on its message
+//! before the `result` counts first. On the account it decides alone. It does not settle every
+//! missing sign-in, as claude-agent-acp found (`result-end.ts`, `message-filters.ts` and
+//! `session-failure-extension.ts` at 05afa93d):
 //!
 //! - A 403 is marked as a missing sign-in too, but a firewall in front of the API or an access rule
 //!   gives one as well. A new sign-in helps only when the words name a revoked one, or `/login`.
 //! - An expired sign-in can be marked `invalid_request`, with words that say to run `/login`.
 //! - The words of a usage limit can name `/login` as well, to change accounts.
 //!
-//! An organization that takes no subscription sign-in counts as one too, as section 3.3.8 orders:
-//! the user signs in with another account, or asks its administrator.
-//!
 //! Only the CLI's own words are judged, never what it quotes: a tool, or a server it could not
 //! reach, can speak of a sign-in of its own.
+
+use eileen_contracts::harness::AccountProblem;
 
 use super::{CallFailed, RetryCause, TurnResult};
 
@@ -37,7 +38,6 @@ pub(super) fn missing(cause: Option<&RetryCause>, status: Option<u16>, words: &s
     let told = words.contains(RUN_LOGIN);
     let refused = status == Some(403) && !told && !words.contains("revoked");
     match cause {
-        Some(RetryCause::OauthOrgNotAllowed) => true,
         Some(RetryCause::AuthenticationFailed) => !refused,
         None | Some(RetryCause::InvalidRequest | RetryCause::Unknown | RetryCause::Other(_)) => {
             let says_so = told || WORDS.iter().any(|known| words.contains(known));
@@ -45,8 +45,10 @@ pub(super) fn missing(cause: Option<&RetryCause>, status: Option<u16>, words: &s
             status == Some(401) || (says_so && !refused && !limit)
         }
         Some(
-            RetryCause::AccountOnHold
+            RetryCause::OauthOrgNotAllowed
+            | RetryCause::AccountOnHold
             | RetryCause::BillingError
+            | RetryCause::VerificationRequired
             | RetryCause::RateLimit
             | RetryCause::Overloaded
             | RetryCause::ModelNotFound
@@ -57,17 +59,41 @@ pub(super) fn missing(cause: Option<&RetryCause>, status: Option<u16>, words: &s
     }
 }
 
+/// What `cause` says is wrong with the account the CLI is signed in to, if anything.
+const fn account(cause: &RetryCause) -> Option<AccountProblem> {
+    match cause {
+        RetryCause::BillingError => Some(AccountProblem::Unpaid),
+        RetryCause::AccountOnHold => Some(AccountProblem::OnHold),
+        RetryCause::VerificationRequired => Some(AccountProblem::Unverified),
+        RetryCause::OauthOrgNotAllowed => Some(AccountProblem::SubscriptionOff),
+        RetryCause::AuthenticationFailed
+        | RetryCause::RateLimit
+        | RetryCause::Overloaded
+        | RetryCause::InvalidRequest
+        | RetryCause::ModelNotFound
+        | RetryCause::ServerError
+        | RetryCause::MaxOutputTokens
+        | RetryCause::CloudCredentialError
+        | RetryCause::Unknown
+        | RetryCause::Other(_) => None,
+    }
+}
+
 impl TurnResult {
-    /// Judges the turn's end again, by what the CLI said of the failed call just before it.
-    pub(crate) fn after(&mut self, failed: &CallFailed) {
+    /// Judges the turn's end again, by what the CLI said of the failed call just before it. Gives
+    /// what is wrong with the account when that failed the turn.
+    pub(crate) fn after(&mut self, failed: &CallFailed) -> Option<AccountProblem> {
         let CallFailed { cause, text } = failed;
         self.auth_failed = self.is_error && missing(Some(cause), self.error_status, text.get());
+        account(cause).filter(|_| self.is_error)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{RetryCause, missing};
+    use eileen_contracts::harness::AccountProblem;
+
+    use super::{RetryCause, account, missing};
 
     #[test]
     fn only_a_missing_sign_in_is_one() {
@@ -84,7 +110,6 @@ mod tests {
             (failed(), Some(403), "OAuth token revoked. Please log in again.", true),
             (failed(), Some(403), never, true),
             (failed(), Some(403), blocked, false),
-            (Some(RetryCause::OauthOrgNotAllowed), Some(403), new, true),
             (Some(RetryCause::InvalidRequest), None, expired, true),
             (Some(RetryCause::InvalidRequest), None, "The prompt is too long", false),
             (Some(RetryCause::Unknown), None, never, true),
@@ -105,8 +130,10 @@ mod tests {
         }
         // Causes that a new sign-in does not change, whatever the words and the status say.
         for cause in [
+            RetryCause::OauthOrgNotAllowed,
             RetryCause::AccountOnHold,
             RetryCause::BillingError,
+            RetryCause::VerificationRequired,
             RetryCause::RateLimit,
             RetryCause::Overloaded,
             RetryCause::ModelNotFound,
@@ -115,6 +142,31 @@ mod tests {
             RetryCause::CloudCredentialError,
         ] {
             assert!(!missing(Some(&cause), Some(401), never), "{cause:?}");
+        }
+    }
+
+    #[test]
+    fn four_causes_are_a_problem_of_the_account() {
+        let other = |name: &str| RetryCause::Other(name.to_owned());
+        for (cause, problem) in [
+            (RetryCause::BillingError, Some(AccountProblem::Unpaid)),
+            (RetryCause::AccountOnHold, Some(AccountProblem::OnHold)),
+            (RetryCause::VerificationRequired, Some(AccountProblem::Unverified)),
+            (RetryCause::OauthOrgNotAllowed, Some(AccountProblem::SubscriptionOff)),
+            // The first of these is a missing sign-in, and the rest say nothing of the account.
+            (RetryCause::AuthenticationFailed, None),
+            (RetryCause::RateLimit, None),
+            (RetryCause::Overloaded, None),
+            (RetryCause::InvalidRequest, None),
+            (RetryCause::ModelNotFound, None),
+            (RetryCause::ServerError, None),
+            (RetryCause::MaxOutputTokens, None),
+            (RetryCause::CloudCredentialError, None),
+            (RetryCause::Unknown, None),
+            // One the CLI may add later is not guessed at from its name.
+            (other("account_suspended"), None),
+        ] {
+            assert_eq!(account(&cause), problem, "{cause:?}");
         }
     }
 }
