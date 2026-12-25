@@ -6,4 +6,5 @@ decision D108) opened by whatever program shows the request, and one of them ope
 computer, by the lock file `person-check.lock`. `eileen mesh serve` is the first to show one, in its
 terminal. So the binary names the trait, picks the platform's check, and finds the lock where every
 machine-wide file lies, which `eileen_buildguard::samples::machine_root` alone knows (section 2.15).
+The row also names `audio-mac` now, which the binary already uses on macOS.
 Contract change: none.

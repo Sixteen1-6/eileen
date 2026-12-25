@@ -1497,7 +1497,7 @@ WP0 creates every crate below except the `-linux` ones as a documented stub that
 | `eileen-crash` | lib | neutral, Windows module | all | `ffi` only | WP2 | contracts, trace |
 | `eileen-shell-win` | lib | Windows | core | `ffi` only | WP2 | platform, contracts, stdx, trace |
 | `eileen-scenarios` | lib | neutral | core, tools | forbid | WP2 | record, replay, supervisor, rt, contracts, stdx, trace |
-| `eileen-cli` | bin `eileen` | neutral | core | forbid | WP2 | runtime, core, config, harness, audio, learn, skills, intent, dictation, mcp, mesh, record, replay, scenarios, fleet, crash, rt, supervisor, platform (the system's check of the person), buildguard (where the machine-wide files lie, that check's lock among them), contracts, stdx, trace; shell-win (Windows target), shell-linux (Linux target), shell-mac (Apple silicon macOS target) |
+| `eileen-cli` | bin `eileen` | neutral | core | forbid | WP2 | runtime, core, config, harness, audio, learn, skills, intent, dictation, mcp, mesh, record, replay, scenarios, fleet, crash, rt, supervisor, platform (the system's check of the person), buildguard (where the machine-wide files lie, that check's lock among them), contracts, stdx, trace; shell-win (Windows target), shell-linux (Linux target), shell-mac and audio-mac (Apple silicon macOS target) |
 | `eileen-shim` | bin `eileen-shim` | neutral | shim | forbid | WP2 | mcp, supervisor (its `ipc` module, for the check of the pipe's server, and its `qos` module), rt, contracts, stdx, trace |
 | `eileen-guard` | bin `eileen-guard` | neutral, Windows module | guard | none of its own | WP2 | crash, contracts, stdx, trace |
 | `eileen-harness` | lib | neutral | core | forbid | WP3 | supervisor, buildguard, rt, contracts, stdx, trace |
