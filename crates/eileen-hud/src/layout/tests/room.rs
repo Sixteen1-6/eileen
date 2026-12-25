@@ -3,13 +3,17 @@
 
 use eileen_contracts::hud::{Corner, HudInput, HudLease, HudPanel, HudState};
 use eileen_contracts::ids::{ApprovalId, Untrusted};
-use eileen_contracts::jobs::JobStatus;
+use eileen_contracts::jobs::{JobStatus, Tier};
 
 use super::parts::texts;
 use super::whole::whole;
-use super::{CORNERS, DESKTOP, approval, click_only, first_run, job, lay, picks, read, state};
-use crate::draw::{Frame, Item, Rect};
-use crate::layout::{GAP, Screen};
+use super::{
+    CORNERS, DESKTOP, NOW, approval, bypass, click_only, first_run, job, lay, picks, read, state,
+};
+use crate::draw::{Frame, Item, Rect, Weight};
+use crate::layout::{ASKING_OPACITY, GAP, SMALL_LINE, Screen, Standing, layout};
+use crate::pages::{Paged, Pages};
+use crate::text::{Extent, FixedWidth, TextMeasure};
 
 /// Common laptops, less the taskbar: 728, 688, 652 and 566 pixels high at 100 percent.
 const LAPTOPS: [Screen; 4] = [
@@ -275,50 +279,168 @@ fn what_waits_shows_or_is_named_at_every_size_of_the_hud() {
     }
 }
 
+/// Whether the strip has room for one more line than it shows.
+fn has_room_for_a_line(frame: &Frame, screen: &Screen) -> bool {
+    // The indicators keep 22 pixels of the 32 that the margins leave.
+    frame.strip.bounds.h + 22 + GAP + SMALL_LINE <= screen.work_area.h - 32
+}
+
 #[test]
-fn the_first_run_s_choices_hide_nothing_that_waits_without_a_word() {
+fn the_first_run_takes_only_what_the_rest_leaves_and_is_named_where_that_is_too_little() {
     let choices = |frame: &Frame| takes(frame, |input| matches!(input, HudInput::FirstRun { .. }));
-    for lines in [&[1][..], &[1, 1], &[4, 60, 1], &[60, 1]] {
-        let alone = asks(lines);
-        let view = first_run::view(&first_run::ALL, false);
-        let beside = HudState { first_run: Some(view), ..alone.clone() };
-        let (mut choice_shows, mut gives_way) = (0, 0);
-        for h in 100..700 {
+    let view = first_run::view(&first_run::ALL, false);
+    for lines in [&[][..], &[1], &[3], &[1, 1], &[4, 60, 1], &[60, 1]] {
+        let alone = if lines.len() % 2 == 1 { busy(lines) } else { asks(lines) };
+        let beside = HudState { first_run: Some(view.clone()), ..alone.clone() };
+        let (mut choice_shows, mut named) = (0, 0);
+        for h in 100..900 {
             let screen = screen(1366, h, 100);
-            let (alone, beside) = (lay(&alone, &screen), lay(&beside, &screen));
+            let case = format!("{lines:?}, {h} pixels high");
+            let pages = [&alone, &beside].map(|state| read(state, &screen));
+            let [first, second] = pages.each_ref().map(|pages| &pages[0]);
+            // What else can be answered is there all the same, the long question after the first
+            // only while the row leaves it room.
+            let answers = |pages: &[Frame], place: usize| {
+                let id = alone.approvals[place].id;
+                let allows = |frame: &Frame| {
+                    frame.strip.hits().any(|(_, input)| *input == HudInput::Approve(id))
+                };
+                pages.iter().any(allows)
+            };
+            for (place, count) in lines.iter().enumerate() {
+                let [alone, beside] = pages.each_ref().map(|pages| answers(pages, place));
+                assert!(beside || !alone || (place > 0 && *count > 4), "{place}: {case}");
+            }
+            for input in [HudInput::ContinueDesktopJobs, HudInput::DismissPanel] {
+                let [alone, beside] = [first, second]
+                    .map(|frame| frame.strip.hits().filter(|(_, other)| **other == input).count());
+                assert_eq!(alone, beside, "{input:?}: {case}");
+            }
             let all = |frame: &Frame| denies(frame) + counted(frame) == lines.len();
-            assert!(all(&beside) || !all(&alone), "{lines:?}, {h} pixels high");
-            if choices(&beside) == 0 {
-                assert_eq!(beside.strip.items, alone.strip.items, "{lines:?}, {h} pixels high");
-                gives_way += 1;
-            } else {
-                assert_eq!(choices(&beside), 3, "{lines:?}, {h} pixels high");
-                choice_shows += 1;
+            assert!(all(second) || !all(first), "{case}");
+
+            let says = left_out(second).contains("the intro");
+            match choices(second) {
+                0 => assert!(says || !has_room_for_a_line(second, &screen), "{case}"),
+                all => assert_eq!((all, says), (3, false), "{case}"),
+            }
+            choice_shows += usize::from(choices(second) > 0);
+            named += usize::from(says);
+        }
+        assert!(choice_shows > 100 && named > 100, "{lines:?}: {choice_shows}, {named}");
+    }
+}
+
+/// The buttons of all that waits beside the open panel, and where each is.
+fn beside_the_panel(frame: &Frame) -> (Vec<(Rect, HudInput)>, Vec<Rect>) {
+    let hits = frame.strip.hits().filter(|(_, input)| **input != HudInput::DismissPanel);
+    let turns = frame.strip.turns().filter(|(_, turn)| turn.text != Paged::Panel);
+    (hits.map(|(at, input)| (*at, input.clone())).collect(), turns.map(|(at, _)| *at).collect())
+}
+
+#[test]
+fn a_panel_that_grows_moves_no_button_beside_it() {
+    let reply =
+        |lines: usize| HudPanel::Markdown(Untrusted::new("What it does.\n\n".repeat(lines)));
+    let calls = |count: usize| {
+        let calls = vec![bypass::call(5, Tier::Reversible, "Move 212 files"); count];
+        HudPanel::Bypassed { calls, older: 0 }
+    };
+    let grows: [&dyn Fn(usize) -> HudPanel; 2] = [&reply, &calls];
+    let screens = LAPTOPS.into_iter().chain([screen(1366, 696, 150)]);
+    let mut in_pages = 0;
+    for (screen, scale_pct) in screens.flat_map(|at| [100, 150].map(|scale_pct| (at, scale_pct))) {
+        for (nth, lines) in
+            [&[24][..], &[20], &[60], &[60, 1], &[4, 12], &[]].into_iter().enumerate()
+        {
+            for (corner, busy) in CORNERS.into_iter().zip([true, false, false, true]) {
+                let mut state = asks(lines);
+                (state.layout.corner, state.layout.scale_pct) = (corner, scale_pct);
+                if busy {
+                    let [render, export] = [(1, JobStatus::Running), (2, JobStatus::Queued)]
+                        .map(|(n, at)| job(n, "render", at));
+                    state.lease = Some(HudLease::TookOver { job: render.id });
+                    state.jobs = vec![render, export];
+                    state.first_run = Some(first_run::view(&first_run::ALL, false));
+                }
+                let mut buttons = |lines: usize| {
+                    state.panel = Some(grows[nth % 2](lines));
+                    beside_the_panel(&lay(&state, &screen))
+                };
+                let first = buttons(1);
+                in_pages += usize::from(!first.1.is_empty());
+                for count in [2, 3, 4, 5, 6, 7, 8, 10, 14, 40] {
+                    assert_eq!(
+                        buttons(count),
+                        first,
+                        "{count} beside {lines:?} at {scale_pct}, {corner:?} on {screen:?}"
+                    );
+                }
             }
         }
-        assert!(choice_shows > 200 && gives_way > 200, "{lines:?}: {choice_shows}, {gives_way}");
+    }
+    assert!(in_pages > 100, "{in_pages}");
+}
+
+#[test]
+fn one_that_can_be_allowed_has_a_place_before_the_last_that_nobody_can() {
+    let mut state = asks(&[1, 1, 1, 1, 1, 1]);
+    for hides in &mut state.approvals[..4] {
+        "rm -r\u{200b} build".clone_into(&mut hides.summary);
+    }
+    let frame = lay(&state, &DESKTOP);
+    let shows: Vec<_> = (0..6)
+        .filter(|place| {
+            let deny = HudInput::Deny(state.approvals[*place].id);
+            frame.strip.hits().any(|(_, input)| *input == deny)
+        })
+        .collect();
+    assert_eq!((shows, allows(&frame), counted(&frame)), (vec![0, 1, 4], 1, 3));
+}
+
+#[test]
+fn the_line_that_names_the_rest_can_be_read_however_faint_the_hud_is() {
+    let mut state = asks(&[1]);
+    state.layout.opacity_pct = 20;
+    let mut only_named = 0;
+    for h in 100..200 {
+        let frame = lay(&state, &screen(1366, h, 100));
+        let named = !left_out(&frame).is_empty();
+        only_named += usize::from(named && denies(&frame) == 0);
+        let readable = frame.strip.opacity_pct >= ASKING_OPACITY;
+        assert_eq!(readable, named || denies(&frame) > 0, "{h} pixels high");
+    }
+    assert!(only_named > 20, "{only_named}");
+}
+
+/// An engine that cannot lay out any text of more than so many characters.
+#[derive(Debug)]
+struct Fails(usize);
+
+impl TextMeasure for Fails {
+    fn measure(&self, content: &str, width: u32, size: u32, weight: Weight) -> Option<Extent> {
+        let can = content.chars().count() <= self.0;
+        can.then(|| FixedWidth.measure(content, width, size, weight)).flatten()
     }
 }
 
 #[test]
-fn a_reply_that_streams_in_moves_no_button_of_a_question_in_pages() {
-    for (screen, corner) in LAPTOPS.into_iter().flat_map(|at| CORNERS.map(|corner| (at, corner))) {
-        let mut state = asks(&[60]);
-        state.layout.corner = corner;
-        let mut buttons = |lines: usize| {
-            let reply = Untrusted::new("What it does.\n".repeat(lines));
-            state.panel = Some(HudPanel::Markdown(reply));
-            let frame = lay(&state, &screen);
-            let hits = frame.strip.hits().filter(|(_, input)| matches!(input, HudInput::Deny(_)));
-            let places = hits.map(|(rect, _)| *rect);
-            places.chain(frame.strip.turns().map(|(rect, _)| *rect).take(1)).collect::<Vec<_>>()
-        };
-        let first = buttons(1);
-        assert_eq!(first.len(), 2, "Deny and Next");
-        for lines in 2..60 {
-            assert_eq!(buttons(lines), first, "{lines} lines, {corner:?} on {screen:?}");
-        }
+fn a_panel_shows_or_is_named_when_the_engine_cannot_lay_out_its_text() {
+    let mut state = busy(&[1]);
+    state.panel = Some(HudPanel::Learned { lines: vec!["Go to a timecode. ".repeat(9); 60] });
+    let (mut shows, mut named) = (0, 0);
+    for (engine, h) in
+        [Fails(0), Fails(40)].iter().flat_map(|with| (300..1_300).map(move |h| (with, h)))
+    {
+        let screen = screen(1366, h, 100);
+        let frame = layout(&state, Standing::Latest, &screen, NOW, engine, Pages::default());
+        let closes = takes(&frame, |input| *input == HudInput::DismissPanel);
+        let says = left_out(&frame).contains("a panel");
+        assert_eq!(closes == 0, says, "{engine:?}, {h} pixels high");
+        shows += closes;
+        named += usize::from(says);
     }
+    assert!(shows > 500 && named > 100, "{shows} and {named}");
 }
 
 /// How many lines show of the approval in this place.
