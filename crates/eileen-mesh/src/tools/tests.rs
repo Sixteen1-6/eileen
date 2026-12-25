@@ -232,13 +232,12 @@ fn a_tool_says_whether_it_changes_anything_and_whether_an_agent_wrote_what_it_gi
     for ToolSpec { name, ops, timeout_ms, .. } in specs().unwrap() {
         let [op] = ops.as_slice() else { panic!("{name:?} does one thing") };
         let looks = name.as_str() == "mesh_list";
-        let (tier, observes) = if looks {
-            (Tier::Observe, ObservesRule::Fixed(ObservedSource::Web))
-        } else {
-            (Tier::Reversible, ObservesRule::None)
-        };
+        let tier = if looks { Tier::Observe } else { Tier::Reversible };
         assert_eq!((op.read_only, op.tier), (looks, TierRule::Fixed(tier)), "{name:?}");
-        assert_eq!(op.observes, observes, "{name:?}");
+        let again = ["mesh_list", "mesh_interrupt", "mesh_stop"].contains(&name.as_str());
+        assert_eq!(op.idempotent, again, "whether a recipe may make {name:?} again");
+        // The answer of each holds the name and the folder that an agent goes by.
+        assert_eq!(op.observes, ObservesRule::Fixed(ObservedSource::Web), "{name:?}");
         assert!(timeout_ms < 60_000, "many clients give up on {name:?} then");
     }
 }

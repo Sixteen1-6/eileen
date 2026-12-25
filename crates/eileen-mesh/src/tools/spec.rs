@@ -45,18 +45,20 @@ pub fn specs() -> Result<Vec<ToolSpec>, SpecError> {
     Ok(catalogue::specs(&ConnectorId::new(CONNECTOR)?, tools)?)
 }
 
-/// A tool that changes nothing. What it gives was written by an agent, which may have read anything
-/// on the web.
+/// What every tool here gives holds words of an agent, if only its name and its folder, and an
+/// agent may have read anything on the web.
+const OBSERVES: ObservesRule = ObservesRule::Fixed(ObservedSource::Web);
+
+/// A tool that changes nothing.
 fn reads(name: &'static str, budget: u16, description: &'static str) -> Tool {
-    let observes = ObservesRule::Fixed(ObservedSource::Web);
-    let op = Op::new("", TierRule::Fixed(Tier::Observe), observes);
+    let op = Op::new("", TierRule::Fixed(Tier::Observe), OBSERVES);
     let ops = vec![Op { read_only: true, idempotent: true, ..op }];
     Tool { name, description, ops, timeout_ms: CALL_MS, budget, rung: Rung::AppApi }
 }
 
 /// A tool that changes what an agent does, and gives the agent as it is then.
 fn acts(name: &'static str, description: &'static str, idempotent: bool) -> Tool {
-    let op = Op::new("", TierRule::Fixed(Tier::Reversible), ObservesRule::None);
+    let op = Op::new("", TierRule::Fixed(Tier::Reversible), OBSERVES);
     let ops = vec![Op { idempotent, ..op }];
     Tool { name, description, ops, timeout_ms: CALL_MS, budget: AGENT, rung: Rung::AppApi }
 }
