@@ -327,6 +327,24 @@ fn an_init_in_another_mode_than_the_session_is_to_be_in_ends_it() {
     });
 }
 
+/// Its agent can go into plan mode by itself, and nobody asked for that.
+#[test]
+fn a_later_turn_outside_the_bypass_goes_on_and_is_logged() {
+    let ((), captured) = capture(|| {
+        runtime().block_on(async {
+            let mut cli = in_bypass();
+            for mode in [BYPASS, "plan"] {
+                let line = Line::Init(Box::new(init_in(Some(mode))));
+                assert!(cli.on_line(line).await.is_some(), "{mode}: the session goes on");
+            }
+            cli.kill().await;
+        });
+    });
+    let logged = format!("{captured:?}");
+    let said = "a turn began outside the CLI's bypass, which the session was to be in";
+    assert_eq!(logged.matches(said).count(), 1, "the second turn alone: {logged}");
+}
+
 #[test]
 fn a_session_that_went_back_is_ended_by_an_init_that_does_not_say_so() {
     runtime().block_on(async {
