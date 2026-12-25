@@ -436,6 +436,7 @@ impl Agent {
                 self.trouble = Some(format!("it reached its memory limit of {limit_mb} MB"));
             }
             WorkerEvent::SkillInvoked { .. }
+            | WorkerEvent::Bypass { .. }
             | WorkerEvent::RateLimit(_)
             | WorkerEvent::Malformed { .. }
             // Taken above.

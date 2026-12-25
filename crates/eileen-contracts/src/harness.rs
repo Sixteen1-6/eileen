@@ -276,6 +276,14 @@ pub enum WorkerEvent {
         /// Why the driver killed the session.
         reason: WorkerRefusal,
     },
+    /// What came of a [`WorkerCmd::SetBypass`]: whether the session is in the CLI's own bypass
+    /// now, as the CLI confirmed it. `on: false` after a command to enter it says that the
+    /// session could not, and stays as it was. A command that another one follows before the CLI
+    /// has answered gives no event of its own.
+    Bypass {
+        /// Whether it is in it.
+        on: bool,
+    },
 }
 
 /// Why the harness killed a worker's session that cannot go on, without any vendor text or paths.
@@ -293,6 +301,9 @@ pub enum WorkerRefusal {
     Account(AccountProblem),
     /// It was not ready within the init deadline, or did not begin its job within it.
     TimedOut,
+    /// The CLI is not in the permission mode the session was to be in, or did not say in time
+    /// which one it is in. It may still be in its bypass, so the session is not left running.
+    PermissionMode,
 }
 
 /// To a worker session.
@@ -310,6 +321,13 @@ pub enum WorkerCmd {
     },
     /// Interrupt the turn in progress.
     Interrupt,
+    /// Put the session into the CLI's own bypass or take it out of it, as the user's bypass mode
+    /// begins or ends for it (section 2.20). [`WorkerEvent::Bypass`] says what came of it, or
+    /// [`WorkerEvent::Refused`] ends the session when that is not known.
+    SetBypass {
+        /// Whether the session is to be in it.
+        on: bool,
+    },
     /// Kill the session's Job Object.
     Cancel,
     /// End the session and start a fresh one in its place.
@@ -473,7 +491,8 @@ pub struct SessionSpec {
     pub allowed_tools: Vec<String>,
     /// Approved third-party MCP servers.
     pub extra_mcp_servers: Vec<ApprovedMcpServer>,
-    /// `--tools`: the kind's built-in tools; nothing else exists in the session.
+    /// `--tools`: the kind's built-in tools; nothing else exists in the session, but for one that
+    /// starts under the bypass mode ([`Self::bypass`]).
     pub builtin_tools: Vec<String>,
     /// `--disallowedTools`: the subagent tools from the harness's flag constant.
     pub disallowed_tools: Vec<String>,
@@ -485,6 +504,12 @@ pub struct SessionSpec {
     pub resume_session: Option<String>,
     /// Whether Claude in Chrome is on for it.
     pub chrome: bool,
+    /// Whether it starts under the user's bypass mode (section 2.20): then with every built-in
+    /// tool but those that no session gets, and in the CLI's own bypass when it says
+    /// [`WorkerEvent::Ready`]. A session that starts without it cannot enter that bypass later.
+    /// The brain and the librarian start without it, whatever this says.
+    #[serde(default)]
+    pub bypass: bool,
     /// How its environment is built (section 2.12).
     pub env: EnvPolicy,
     /// Held for build-heavy coding jobs; carries the memory-scaled cargo job count.

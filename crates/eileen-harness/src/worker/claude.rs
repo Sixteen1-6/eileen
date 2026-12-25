@@ -11,23 +11,28 @@
 //!   jobs under the session's key while it lives (`SessionFiles::job`). The CLI writes nothing on
 //!   stdout, `system/init` included, until its first user line (CLI 2.1.316), so readiness
 //!   comes from the stdio control protocol, which it answers before any user line:
-//!   `initialize`, then `mcp_status` until `eileen` is `connected`, all within
+//!   `initialize`, then `mcp_status` until `eileen` is `connected`, then for a session that
+//!   starts under the user's bypass mode the CLI's own bypass, all within
 //!   `HarnessConfig::init_deadline`. A session whose `eileen` is `failed` (or any status but
-//!   `pending`) is killed and never bound (section 2.5), with a `worker.refused` log; any other
-//!   start that fails, before its process exists too, logs `worker.fault`.
-//! - `prompt` writes one user line. An interrupt needs a capability from a checked init.
+//!   `pending`), or that does not say that it is in the bypass, is killed and never bound
+//!   (section 2.5), with a `worker.refused` log; any other start that fails, before its process
+//!   exists too, logs `worker.fault`.
+//! - `prompt` writes one user line. An interrupt needs a capability from a checked init. It and
+//!   the permission mode of a running session are the `control` module's.
 //!   A failed or timed out write ends the session because it can leave a partial line on stdin.
 //! - `next` checks every init before handing it to either driver. A CLI under
-//!   `locate::MIN_CLI`, a missing connection or a reported auto-memory folder (D77) kills the
-//!   session at that line (`init::check_init`). Only the worker sends the first init on to the
+//!   `locate::MIN_CLI`, a missing connection, a reported auto-memory folder (D77) or another
+//!   permission mode than the session is to be in kills the session at that line
+//!   (`init::check_init`, `control::check_mode`). Only the worker sends the first init on to the
 //!   core. Section 3.3.8 also requires the core to hold the worker's `PreToolUse` until then, since
 //!   the stdout reader can fall behind the CLI. A turn that failed because the vendor does not
 //!   serve the account kills the session too (`stream::sign_in`).
-//! - Control requests still open when the next turn's init arrives are abandoned, so a CLI that
+//! - Interrupts still open when the next turn's init arrives are abandoned, so a CLI that
 //!   drops a reply never fills `stream::control::MAX_OPEN_REQUESTS`, while a reply written
 //!   after its turn's `result` still settles its request.
 //! - `next` takes the time past which the session is killed: when a brain's turn has been silent
-//!   for too long, or when a worker's job should have begun. An idle session waits for its next
+//!   for too long, or when a worker's job should have begun. A request for a permission mode
+//!   brings its own. An idle session waits for its next
 //!   prompt, and a job that has begun may take as long as its work does, until the core cancels it.
 //! - Dropping `next` is safe. A partly read line stays buffered, and a session being ended
 //!   stays in `ending`, with the deadline of the wait it is in, until its exit and its last
@@ -35,6 +40,7 @@
 //! - A session's tokens stay registered until its stderr forwarding has ended, so its last
 //!   stderr lines are logged redacted.
 
+mod control;
 mod init;
 mod lines;
 
@@ -58,12 +64,13 @@ use tokio::process::{ChildStdin, ChildStdout};
 use tokio::task::{JoinError, JoinHandle};
 use tokio::time::Instant;
 
-use crate::session::{EILEEN_SERVER, SessionFiles, is_brain, session_files};
-use crate::stream::control::{Message, Reply, Requests, SendError};
+use crate::session::{EILEEN_SERVER, SessionFiles, is_brain, session_files, starts_in_bypass};
+use crate::stream::control::{Message, Requests, SET_MODE};
 use crate::stream::{self, CallFailed, Init, Line};
 use crate::{DriverError, HarnessConfig};
 
-use self::init::{check_init, log_compaction, log_load_errors};
+use self::control::{Modes, abandon_interrupts, check_mode, mode_due};
+use self::init::{check_init, log_compaction, log_load_errors, log_unsorted_tools};
 use self::lines::Lines;
 
 /// How long one write to the session's stdin may take. A CLI that stops reading its stdin
@@ -80,9 +87,11 @@ const STATUS_POLL: Duration = Duration::from_millis(250);
 /// The shared driver passes on checked lines and exactly one exit per started session. Just before
 /// that exit comes why the session was ended, when it was for an init or a `result` held back or for
 /// its silence. The exit carries the error the session was ended for, none when it exited by itself
-/// or was told to stop.
+/// or was told to stop. `Bypass` says whether the session is in the CLI's own bypass, after the
+/// CLI answered a request for a mode.
 pub(crate) enum Output {
     Line(Line),
+    Bypass(bool),
     Refused(WorkerRefusal),
     Exited { code: Option<i32>, fault: Option<DriverError> },
 }
@@ -200,29 +209,21 @@ impl ClaudeSession {
         let session = self.session.as_mut()?;
         match line {
             Line::Init(init) => {
-                abandon_open(session);
+                abandon_interrupts(session);
                 // Before the check, which these errors can explain.
                 log_load_errors(session.id, session.init.as_ref(), &init);
-                if let Err(refusal) = check_init(&init) {
+                if let Err(refusal) = check_init(&init).and_then(|()| check_mode(session, &init)) {
                     self.refuse_as(refusal).await;
                     return None;
                 }
-                session.init = Some((*init).clone());
+                if session.init.replace((*init).clone()).is_none() {
+                    log_unsorted_tools(session.id, &init);
+                }
                 session.failed = None;
                 Some(Output::Line(Line::Init(init)))
             }
-            Line::Control(Message::Response { request_id, error }) => {
-                let fault = match session.requests.settle(&request_id, error) {
-                    Ok(Reply { error: None, .. }) => None,
-                    Ok(Reply { error: Some(_), .. }) => {
-                        Some("an interrupt was answered with an error")
-                    }
-                    Err(_) => Some("a control reply to a request that is not open"),
-                };
-                if let Some(fault) = fault {
-                    tracing::warn!(name: names::WORKER_FAULT, ws_id = %session.id, fault);
-                }
-                None
+            Line::Control(Message::Response { request_id, mode, error }) => {
+                self.on_reply(&request_id, mode, error).await
             }
             Line::Compacted(compaction) => {
                 session.failed = None;
@@ -289,14 +290,6 @@ impl ClaudeSession {
         self.write(&user_line(text)).await
     }
 
-    pub(crate) async fn interrupt(&mut self) -> Result<(), DriverError> {
-        let session = self.session_mut()?;
-        // Before the first turn's init nothing says the CLI takes an interrupt.
-        let init = session.init.as_ref().ok_or(SendError::NotBegun)?;
-        let line = session.requests.interrupt(init)?;
-        self.write(&line).await
-    }
-
     pub(crate) async fn next(
         &mut self,
         redactor: &Redactor,
@@ -311,14 +304,18 @@ impl ClaudeSession {
                 return Some(Output::Exited { code, fault: self.fault.take() });
             }
             let session = self.session.as_mut()?;
+            let turn = until.map(|by| (by, WorkerRefusal::TimedOut, DriverError::TurnDeadline));
+            let due = [turn, mode_due(&session.requests)];
             let stdout = &mut session.process.io.stdout;
-            let body = if let Some(until) = until {
+            let body = if let Some((until, refusal, fault)) =
+                due.into_iter().flatten().min_by_key(|(until, ..)| *until)
+            {
                 // Give the deadline priority even if unrelated control lines keep arriving.
                 tokio::select! {
                     biased;
                     () = tokio::time::sleep_until(until) => {
-                        self.refusal = Some(WorkerRefusal::TimedOut);
-                        self.fail(DriverError::TurnDeadline).await;
+                        self.refusal = Some(refusal);
+                        self.fail(fault).await;
                         continue;
                     }
                     body = stdout.next() => body,
@@ -349,6 +346,7 @@ struct Session {
     /// The CLI's word that a call to the model failed, while nothing of the turn's came after it.
     failed: Option<CallFailed>,
     requests: Requests,
+    modes: Modes,
     /// The session's tokens, registered with the redactor while it lives, and in `Ending`
     /// until its last stderr line is logged.
     _secrets: Vec<LiteralGuard>,
@@ -370,7 +368,8 @@ impl Session {
         let name = if is_brain(spec) { "claude.brain" } else { "claude.worker" };
         let mut process = Process::spawn(name, &files, &cfg.claude_exe)?;
         let id = spec.session;
-        if let Err(asked) = process.wait_ready(cfg.init_deadline).await {
+        let bypass = starts_in_bypass(spec);
+        if let Err(asked) = process.wait_ready(cfg.init_deadline, bypass).await {
             // Ended like any session, so its tokens stay registered to its last stderr line.
             let mut ending = Ending::new(id, process, secrets);
             return Err(match asked {
@@ -383,14 +382,20 @@ impl Session {
                 }
             });
         }
-        let requests = Requests::default();
-        Ok(Self { id, process, init: None, failed: None, requests, _secrets: secrets })
+        let (requests, modes) = (Requests::default(), Modes::ready(bypass));
+        Ok(Self { id, process, init: None, failed: None, requests, modes, _secrets: secrets })
     }
 }
 
 /// Logs why a session's start failed, and gives the error back.
 pub(crate) fn start_failed(session: WorkerSessionId, error: DriverError) -> DriverError {
-    if error == DriverError::EileenNotConnected {
+    let refused = matches!(
+        error,
+        DriverError::EileenNotConnected
+            | DriverError::PermissionMode
+            | DriverError::ControlRefused { request: SET_MODE }
+    );
+    if refused {
         tracing::warn!(name: names::WORKER_REFUSED, ws_id = %session, reason = %error);
     } else {
         tracing::warn!(name: names::WORKER_FAULT, ws_id = %session, fault = %error);
@@ -546,9 +551,9 @@ impl Process {
     }
 
     /// Waits, within `deadline`, until the session is ready for its job (`Pipes::ready`).
-    async fn wait_ready(&mut self, deadline: Duration) -> Result<(), Asked> {
+    async fn wait_ready(&mut self, deadline: Duration, bypass: bool) -> Result<(), Asked> {
         let missed = Err(Asked::Failed(DriverError::ReadyDeadline { secs: deadline.as_secs() }));
-        with_deadline("claude.ready", deadline, self.io.ready()).await.unwrap_or(missed)
+        with_deadline("claude.ready", deadline, self.io.ready(bypass)).await.unwrap_or(missed)
     }
 }
 
@@ -569,14 +574,16 @@ impl<W: AsyncWrite + Unpin, R: AsyncBufRead + Unpin> Pipes<W, R> {
         Self { stdin, stdout: Lines::new(stdout), torn: false, asked: 0 }
     }
 
-    /// Waits until the session is ready for its job: `initialize` answered, then `mcp_status`
-    /// asked until `eileen` is connected. The caller bounds the wait.
-    async fn ready(&mut self) -> Result<(), Asked> {
+    /// Waits until the session is ready for its job: `initialize` answered, `mcp_status`
+    /// asked until `eileen` is connected, and with `bypass` the CLI's own bypass entered. The
+    /// caller bounds the wait.
+    async fn ready(&mut self, bypass: bool) -> Result<(), Asked> {
         // The reply carries the signed-in account (section 3.3.8): only its success counts,
         // and it is dropped here, never logged, traced, recorded or kept.
         drop(self.ask("initialize").await?);
         loop {
             match eileen_status(&self.ask("mcp_status").await?) {
+                Status::Connected if bypass => return self.enter_bypass().await,
                 Status::Connected => return Ok(()),
                 Status::Pending => tokio::time::sleep(STATUS_POLL).await,
                 Status::Refused => return Err(Asked::Failed(DriverError::EileenNotConnected)),
@@ -584,18 +591,31 @@ impl<W: AsyncWrite + Unpin, R: AsyncBufRead + Unpin> Pipes<W, R> {
         }
     }
 
-    /// Writes the control request `subtype` and reads stdout to its reply, whose `response`
-    /// it returns. Nothing else the CLI writes before the job belongs to one, so it is passed
-    /// over unread. An error reply becomes `ControlRefused`, which names only the request.
+    /// [`Self::request`], for the control request that is no more than its `subtype`.
     async fn ask(&mut self, subtype: &'static str) -> Result<Value, Asked> {
+        let line = |request_id: &str| {
+            json!({
+                "type": "control_request",
+                "request_id": request_id,
+                "request": { "subtype": subtype },
+            })
+            .to_string()
+        };
+        self.request(subtype, line).await
+    }
+
+    /// Writes the control request `subtype`, as `line` gives it for its id, and reads stdout to
+    /// its reply, whose `response` it returns. Nothing else the CLI writes before the job belongs
+    /// to one, so it is passed over unread. An error reply becomes `ControlRefused`, which names
+    /// only the request.
+    async fn request(
+        &mut self,
+        subtype: &'static str,
+        line: impl FnOnce(&str) -> String,
+    ) -> Result<Value, Asked> {
         self.asked = self.asked.saturating_add(1);
         let request_id = format!("eileen_ready_{}", self.asked);
-        let line = json!({
-            "type": "control_request",
-            "request_id": request_id,
-            "request": { "subtype": subtype },
-        });
-        self.write(&line.to_string()).await.map_err(Asked::Failed)?;
+        self.write(&line(&request_id)).await.map_err(Asked::Failed)?;
         loop {
             let body = self.stdout.next().await.ok_or(Asked::Ended)?;
             match reply_to(body, &request_id) {
@@ -678,15 +698,6 @@ pub(crate) fn reply_to(line: &[u8], request_id: &str) -> Option<Result<Value, ()
     match response.get("subtype").and_then(Value::as_str) {
         Some("success") => Some(Ok(response.get("response").cloned().unwrap_or(Value::Null))),
         Some(_) | None => Some(Err(())),
-    }
-}
-
-/// Abandons every control request still open on `session`: once the next turn's init arrives
-/// its reply is no longer coming.
-fn abandon_open(session: &mut Session) {
-    if session.requests.abandon_all() > 0 {
-        let fault = "control requests were left unanswered until the next turn";
-        tracing::warn!(name: names::WORKER_FAULT, ws_id = %session.id, fault);
     }
 }
 
