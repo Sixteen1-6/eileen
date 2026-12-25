@@ -75,7 +75,9 @@ impl Draw {
     fn want(&mut self) -> Want {
         let all = [WantNeed::Yes, WantNeed::Finger, WantNeed::Bypass, WantNeed::Other];
         let needs = [all[self.pick(9) % 4], all[self.pick(9) % 4]];
-        if self.one_in(3) { want(&needs) } else { want(&needs[..1]) }
+        let covers = if self.one_in(2) { WantCovers::SameCall } else { WantCovers::ThisCall };
+        let count = if self.one_in(3) { 2 } else { 1 };
+        Want { covers, ..want(&needs[..count]) }
     }
 
     /// An answer to what an agent of `book` waits for, or now and then to anything.
@@ -85,7 +87,11 @@ impl Draw {
             Some((at, want)) if !self.one_in(8) => (*at, want.clone()),
             _ => ((self.agent(), self.below(9)), self.want()),
         };
-        let answer = if self.one_in(4) { PermitAnswer::Deny } else { PermitAnswer::Allow };
+        let answer = match self.below(8) {
+            0 | 1 => PermitAnswer::Deny,
+            2 | 3 => PermitAnswer::AllowSame,
+            _ => PermitAnswer::AllowOnce,
+        };
         let by = match self.below(8) {
             0 => PermitBy::Rule,
             1 => PermitBy::Person,

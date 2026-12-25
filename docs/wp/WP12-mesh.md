@@ -243,8 +243,12 @@ building it settled:
   says of an agent names the oldest thing that it waits for. A question that ended while the home was away
   is gone here too with the next word about its agent. Whoever asks the person looks at all that is open.
 - **A yes names what was shown.** It carries the BLAKE3 digest of the call as this Eileen read it, without
-  the reasons and the time. A release that leaves out a field which it does not know comes to another
-  digest, and its yes is refused, so nobody says yes to a part of a command. A no needs no digest.
+  the reasons, the time and what more a yes could be for. A release that leaves out a field which it does
+  not know comes to another digest, and its yes is refused, so nobody says yes to a part of a command. A no
+  needs no digest.
+- **A yes says what it is for**: this one call, or the same call again until its agent ends. Only the person
+  gives the second, and only where the request offers it. At first the request alone said that. Then a build
+  that the bypass mode had allowed could run again without a question once the mode was over.
 - **Who may answer is settled at both ends.** The agent's computer takes an answer only from the computer
   that started the agent, and only to something the agent still waits for. The home sends none that came by
   way of a tool, so no model can answer for the person.

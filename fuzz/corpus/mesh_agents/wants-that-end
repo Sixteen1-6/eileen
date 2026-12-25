@@ -9,10 +9,10 @@ did {"agent":"agent_00000000010000000000000001","event":{"covers":"this_call","f
 did {"agent":"agent_00000000010000000000000001","event":{"how":"expired","kind":"permitted","request":3}}
 entry {"agent":"agent_00000000010000000000000001","entry":{"seq":4,"at":0,"event":{"kind":"wants","tool":"Bash","folder":"/home/dana/site","shows":[{"what":"command","text":"echo \"né\"\n\t\\ \u0001 "}],"needs":["bypass","finger"],"covers":"this_call","why":[],"waits_s":1800}}}
 entry {"agent":"agent_00000000010000000000000001","entry":{"seq":5,"at":0,"event":{"kind":"permitted","request":3,"how":"expired"}}}
-agent.permit {"agent":"agent_00000000010000000000000001","request":3,"shown":"07971339aee7d798e9ec8e5bf3dbaba68422905f00411adc5b19ce7d47dac953","answer":"allow","by":"person","words":null}
+agent.permit {"agent":"agent_00000000010000000000000001","request":3,"shown":"5df8bb5a460b9597fddb1474689d0e322ca2dd12e0427f6a084a4f529fa0146a","answer":"allow_once","by":"person","words":null}
 no 0 not_open
 did {"agent":"agent_00000000010000000000000001","event":{"failed":false,"kind":"turn_ended","summary":"done"}}
-agent.permit {"agent":"agent_00000000010000000000000001","request":4,"shown":"e634ea1470d298b17889d5635784c1f9e363d2693509f5a35a6f049071d17244","answer":"deny","by":"rule","words":null}
+agent.permit {"agent":"agent_00000000010000000000000001","request":4,"shown":"f8b0cf667b168638ae713b3e6570b3ed0d02acdd5451c8a702ace4553fed7855","answer":"deny","by":"rule","words":null}
 no 0 not_open
 up 1
 ok 0 {"routes":[{"route":"claude","version":null}],"agents":[{"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"idle","since":null,"question":null,"wants":null,"home":null,"last":7}]}

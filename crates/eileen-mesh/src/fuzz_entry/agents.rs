@@ -20,7 +20,7 @@ use eileen_contracts::ids::{AgentId, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
     AgentEnd, AgentEntry, AgentEvent, AgentList, AgentNews, AgentPage, MAX_TEXT_BYTES, OneAgent,
-    PermitAgent, PermitAnswer, PermitBy, RouteOffer, Want, WantNeed, name,
+    PermitAgent, PermitAnswer, PermitBy, RouteOffer, Want, WantCovers, WantNeed, name,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -172,7 +172,14 @@ impl Book {
             (PermitBy::Person, true) | (PermitBy::Rule | PermitBy::Other, _) => false,
         };
         let whole = permit::digest(want).is_some_and(|digest| digest == permit.shown);
-        if permit.answer != PermitAnswer::Allow || !enough || needs(WantNeed::Other) || !whole {
+        let offered = match permit.answer {
+            PermitAnswer::AllowOnce => true,
+            PermitAnswer::AllowSame => {
+                permit.by == PermitBy::Person && !finger && want.covers == WantCovers::SameCall
+            }
+            PermitAnswer::Deny | PermitAnswer::Other => false,
+        };
+        if !offered || !enough || needs(WantNeed::Other) || !whole {
             return Err("an agent heard a yes that is none");
         }
         self.allowed += 1;
