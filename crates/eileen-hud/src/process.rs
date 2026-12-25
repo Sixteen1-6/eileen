@@ -219,8 +219,8 @@ fn since_start(clock: &dyn Clock) -> Duration {
 /// it is, so the HUD holds no more of it.
 fn read_lines(from: impl Read, states: &SyncSender<Vec<u8>>, wake: &dyn Fn()) -> io::Result<()> {
     let mut from = BufReader::new(from);
-    // The longest line, its ending, and one byte that says there was more.
-    let most = saturating_u64_from_usize(MAX_LINE_BYTES).saturating_add(3);
+    // The longest line with its ending. One that is cut here has no ending, so it is too long yet.
+    let most = saturating_u64_from_usize(MAX_LINE_BYTES).saturating_add(2);
     loop {
         let mut line = Vec::new();
         if from.by_ref().take(most).read_until(b'\n', &mut line)? == 0 {

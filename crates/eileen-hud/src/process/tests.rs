@@ -1,4 +1,4 @@
-use std::io::{self, Read, Write as _};
+use std::io::{self, BufRead as _, BufReader, Read, Write as _};
 use std::ops::ControlFlow;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
@@ -6,13 +6,15 @@ use std::time::Duration;
 
 use eileen_contracts::hud::{HudInput, HudState};
 use eileen_platform::PlatformError;
-use eileen_platform::hud::{FakeHudSurface, HudClick, HudEvent, Point, Rect, Screen};
+use eileen_platform::hud::{
+    FakeHudSurface, HudClick, HudEvent, HudSurface, HudWaker, Point, Rect, Screen, TextMeasure,
+};
 use eileen_stdx::clock::ManualClock;
 use eileen_stdx::thread::spawn_named;
 
 use super::{CLICKS, Hud, RETRY, STATES, TRIES, read_lines, run, write_lines};
 use crate::draw::{Frame, Item};
-use crate::protocol::{MAX_LINE_BYTES, decode_input, encode_state};
+use crate::protocol::{LineError, MAX_LINE_BYTES, decode_input, decode_state, encode_state};
 use crate::session::tests::{asking, at, email, muted, state};
 use crate::text::FixedWidth;
 
@@ -279,21 +281,111 @@ fn a_click_the_core_does_not_read_is_lost_and_the_hud_goes_on() {
 }
 
 #[test]
+fn a_drawing_that_failed_is_tried_again_in_a_second_or_when_the_frame_changes() {
+    let clock = ManualClock::new(at(0));
+    let (mut hud, core) = hud(&clock);
+    // Countdowns whose words change in a quarter of a second, and in 20 of them.
+    for (deadline, wait) in [(10_250, Duration::from_millis(250)), (200_000, RETRY)] {
+        let mut asks = asking(&[email()]);
+        asks.approvals[0].deadline = at(deadline);
+        core.says(&asks);
+        hud.surface.refusals.push_back(failed());
+        turn(&mut hud, HudEvent::Nothing);
+        assert_eq!(hud.surface.waits.last(), Some(&Some(wait)));
+    }
+}
+
+#[test]
+fn a_state_that_comes_with_the_end_of_the_pipe_is_not_drawn() {
+    let clock = ManualClock::new(at(0));
+    let (mut hud, core) = hud(&clock);
+    core.says(&muted());
+    drop(core);
+    assert_eq!(hud.turn(), Ok(ControlFlow::Break(())));
+    assert_eq!(hud.surface.frames, [], "the windows are about to go");
+}
+
+/// A surface that another thread looks at: it hands over every frame so far before each wait, and
+/// what that thread has happen comes in the next one.
+struct Watched {
+    fake: FakeHudSurface,
+    waits: SyncSender<Vec<Frame>>,
+    happens: Receiver<HudEvent>,
+}
+
+impl HudSurface for Watched {
+    fn text(&self) -> Rc<dyn TextMeasure> {
+        self.fake.text()
+    }
+
+    fn screen(&self) -> Screen {
+        self.fake.screen()
+    }
+
+    fn double_click(&self) -> Duration {
+        self.fake.double_click()
+    }
+
+    fn draw(&mut self, frame: &Frame) -> Result<(), PlatformError> {
+        self.fake.draw(frame)
+    }
+
+    fn hide(&mut self) -> Result<(), PlatformError> {
+        self.fake.hide()
+    }
+
+    fn wait(&mut self, timeout: Option<Duration>) -> Result<HudEvent, PlatformError> {
+        self.fake.events.extend(self.happens.try_iter());
+        self.waits.try_send(self.fake.frames.clone()).unwrap();
+        self.fake.wait(timeout)
+    }
+
+    fn waker(&self) -> HudWaker {
+        self.fake.waker()
+    }
+}
+
+/// A guard against a hang, never a measurement.
+const HANG: Duration = Duration::from_secs(20);
+
+#[test]
 fn the_hud_runs_on_two_pipes_until_the_core_closes_its_own() {
     let (from_core, mut core_says) = io::pipe().unwrap();
-    let (mut core_hears, to_core) = io::pipe().unwrap();
+    let (core_hears, to_core) = io::pipe().unwrap();
+    let (waits, waited) = sync_channel(16);
+    let (user, happens) = sync_channel(1);
+    let fake = FakeHudSurface::new(SCREEN, Rc::new(FixedWidth));
+    let surface = Watched { fake, waits, happens };
+    let wake = surface.waker();
     let core = spawn_named("test-core", move || {
+        // What it has drawn once it waits with this many frames.
+        let drawn = |count: usize| loop {
+            let frames: Vec<Frame> = waited.recv_timeout(HANG).unwrap();
+            if frames.len() == count {
+                return frames;
+            }
+        };
+        let _nothing = drawn(0);
         core_says.write_all(&encode_state(&state()).unwrap()).unwrap();
-        core_says.write_all(&encode_state(&muted()).unwrap()).unwrap();
-        drop(core_says);
+        let mute = click_on(&drawn(1)[0], &HudInput::Mute);
+        user.try_send(mute).unwrap();
+        wake();
+        let mut core_hears = BufReader::new(core_hears);
         let mut heard = Vec::new();
+        core_hears.read_until(b'\n', &mut heard).unwrap();
+        let line = decode_input(&heard).unwrap();
+        assert_eq!((line.input, line.physical), (HudInput::Mute, true));
+        core_says.write_all(&encode_state(&muted()).unwrap()).unwrap();
+        assert!(says(&drawn(2)[1], "Muted"));
+        drop(core_says);
+        heard.clear();
         core_hears.read_to_end(&mut heard).unwrap();
-        heard
+        assert_eq!(heard, b"", "the HUD closed its end, and nobody clicked again");
     });
-    let surface = FakeHudSurface::new(SCREEN, Rc::new(FixedWidth));
-    let clock = ManualClock::new(at(0));
-    run(surface, from_core, to_core, &clock).unwrap();
-    assert_eq!(core.unwrap().join().unwrap(), b"", "the HUD closed its end, and nobody clicked");
+    // Each click arrives as it is made, even when what writes them keeps some back.
+    let to_core = io::BufWriter::new(to_core);
+    run(surface, from_core, to_core, &ManualClock::new(at(0))).unwrap();
+    core.unwrap().join().unwrap();
 }
 
 /// The lines that reach the HUD from a core that writes `bytes`, and how often it is woken.
@@ -320,10 +412,17 @@ fn a_line_too_long_is_cut_and_the_next_one_is_whole() {
     let (lines, wakes) = lines_of([longest.clone(), over, b"next\n".to_vec()].concat());
     assert_eq!(wakes, 3);
     assert_eq!(lines[0], longest);
-    assert!(lines[1].len() > MAX_LINE_BYTES && lines[1].len() < MAX_LINE_BYTES + 4);
+    assert_eq!(decode_state(&lines[1]), Err(LineError::TooLong { len: MAX_LINE_BYTES + 2 }));
     assert_eq!(lines[2], b"next\n");
     let unended = lines_of(b"c".repeat(MAX_LINE_BYTES + 3)).0;
     assert_eq!(unended.len(), 1, "nothing comes after a line that the pipe's end cut");
+}
+
+#[test]
+fn nobody_is_woken_for_a_hud_that_is_gone() {
+    let (states, lines) = sync_channel(1);
+    drop(lines);
+    read_lines(&b"one\ntwo\n"[..], &states, &|| panic!("the first line ends it")).unwrap();
 }
 
 /// A pipe whose reader closed it.

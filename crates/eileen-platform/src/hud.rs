@@ -164,6 +164,9 @@ mod fake {
         pub events: VecDeque<HudEvent>,
         /// The timeout of every wait so far.
         pub waits: Vec<Option<Duration>>,
+        /// How long a wait without a timeout goes on, so that a test in which nobody wakes the HUD
+        /// fails instead of hanging.
+        pub patience: Duration,
         /// Holds the one wake that a waker left.
         woken: Receiver<()>,
         waker: SyncSender<()>,
@@ -183,6 +186,7 @@ mod fake {
                 refusals: VecDeque::new(),
                 events: VecDeque::new(),
                 waits: Vec::new(),
+                patience: Duration::from_secs(10),
                 woken,
                 waker,
             }
@@ -227,15 +231,16 @@ mod fake {
         }
 
         /// It never waits for the time to pass: with no event and no wake it answers a wait that
-        /// has a timeout at once, and one without a timeout when a waker is called.
+        /// has a timeout at once, and one without a timeout when a waker is called. When none is,
+        /// that one fails once its patience is over.
         fn wait(&mut self, timeout: Option<Duration>) -> Result<HudEvent, PlatformError> {
             self.waits.push(timeout);
             if let Some(event) = self.events.pop_front() {
                 return Ok(event);
             }
             if self.woken.try_recv().is_err() && timeout.is_none() {
-                // The surface holds a waker of its own, so this ends only when one is called.
-                let _woken = self.woken.recv();
+                let nobody = PlatformError::DeadlineExceeded { call: "the wait for a waker" };
+                self.woken.recv_timeout(self.patience).map_err(|_| nobody)?;
             }
             Ok(HudEvent::Nothing)
         }
@@ -311,6 +316,9 @@ mod tests {
         assert_eq!(hud.wait(None), Ok(HudEvent::Nothing), "a wake from before the wait ends it");
         assert_eq!(hud.wait(second), Ok(HudEvent::Nothing), "two wakes in a row end one wait");
         assert_eq!(hud.waits, [second, None, None, second]);
+        hud.patience = Duration::ZERO;
+        let nobody = PlatformError::DeadlineExceeded { call: "the wait for a waker" };
+        assert_eq!(hud.wait(None), Err(nobody));
     }
 
     #[test]

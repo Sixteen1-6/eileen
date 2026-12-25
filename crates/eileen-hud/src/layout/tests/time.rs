@@ -83,9 +83,9 @@ fn a_pause_changes_with_its_minutes() {
     let stays = changes(&paused_since(&[61_500_000]), 3);
     let minute = Duration::from_secs(60);
     assert_eq!(stays, [Duration::from_millis(58_500), minute, minute]);
-    // The PC's clock was set back since.
-    let ahead = paused_since(&[-10_000_000]);
-    assert_eq!(changes_in(&ahead, NOW), Some(Duration::from_secs(70)));
+    // The PC's clock was set back since: a pause that is still to come was just now.
+    let ahead = paused_since(&[-70_000_000]);
+    assert_eq!(changes_in(&ahead, NOW), Some(Duration::from_secs(130)));
 }
 
 #[test]
