@@ -539,9 +539,11 @@ as well. `allow` reads what is typed, `bypass` turns the mode on and off, `marks
   rest. Allowing the same for longer takes the place of the mark that was there.
 - **It covers what a yes would allow, and what Eileen blocks otherwise.** Whatever wipes a home folder or a disk
   still takes the finger, each time. What this release cannot show is still told no.
-- **It covers nothing before the other computer shows it.** What an agent there wants waits for that, since a
-  moment later nobody has to be asked. After three seconds a line says where the mode has not begun. A computer
-  that never shows it is told of with the way out, and the person is asked as before.
+- **It covers nothing before the other computer shows it**, which that one says once somebody there can read
+  it. What an agent there wants waits for that, since a moment later nobody has to be asked. After three
+  seconds a line says where the mode has not begun, whatever holds it up: no connection, or a terminal there
+  that takes no line just now. A computer that never shows it is told of with the way out, and the person is
+  asked as before.
 - **Nothing goes through that is not on record.** The row is on the disk before the yes goes out. Where that
   fails the mode is over everywhere, and a line says why.
 - **Off is off at once**, for all, without a check and also when it was typed too early to answer a request.

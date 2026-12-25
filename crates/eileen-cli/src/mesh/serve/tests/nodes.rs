@@ -48,13 +48,13 @@ impl SessionStarter for Wants {
     }
 
     fn run(&self, _start: StartAgent, mut session: Session) -> Running {
-        let (hears, needs) = (self.0.clone(), self.1.clone());
+        let (hears, needs) = (self.0.clone(), self.1);
         Box::pin(async move {
             session.report(AgentEvent::Started { model: None, folder: None });
             let mut number = 0;
             let mut wants = |session: &mut Session| {
                 number += 1;
-                let (covers, needs) = (WantCovers::SameCall, vec![needs.clone()]);
+                let (covers, needs) = (WantCovers::SameCall, vec![needs]);
                 session.want(Want { covers, needs, ..run(number).want })
             };
             let mut open = wants(&mut session);
@@ -252,6 +252,7 @@ async fn an_agent_there_goes_on_without_a_yes_while_everything_is_allowed_and_sh
     let [shown] = modes.now().try_into().unwrap();
     assert_eq!((shown.computer.as_str(), &shown.agent), ("desk", &None));
     assert!(shown.left.is_some_and(|left| left <= Duration::from_hours(1)), "{shown:?}");
+    modes.stands(shown.id);
     // What waited goes on too.
     let by_mode = (Some(WantCovers::ThisCall), PermitBy::Bypass, None);
     for _ in 0..3 {
@@ -287,10 +288,11 @@ async fn what_eileen_blocks_there_runs_once_everything_is_allowed() {
     two.until("wants something that Eileen blocks unless you\nallow everything").await;
     let (allowed, by, words) = two.hears().await;
     assert_eq!((allowed, by), (None, PermitBy::Rule));
-    assert!(words.unwrap().contains("allow everything"), "it can tell its person what helps");
+    assert!(words.unwrap().contains("allows everything"), "it can tell its person what helps");
     assert!(ASKED_HERE.contains("`allow everything`"), "and they read what to type");
     two.types("allow everything").await;
     timeout(HANG, modes.changed()).await.unwrap();
+    modes.stands(modes.now()[0].id);
     let mut hears = two.hears().await;
     while hears.1 == PermitBy::Rule {
         hears = two.hears().await;

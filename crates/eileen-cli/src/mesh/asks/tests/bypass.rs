@@ -248,8 +248,7 @@ fn nothing_goes_through_before_its_computer_shows_it() {
     assert_eq!(home.wants(run(2)), all([]));
     // The mode changes nothing about a wipe.
     assert_eq!(home.wants(needs(run(3), [WantNeed::Finger])), all(["rings", "asks 3"]));
-    let late = "It has not begun on studio yet, since nothing answers there. It does once \
-                something answers.";
+    let late = "It has not begun on studio yet. It begins once a window there shows it.";
     assert_eq!(home.later(PATIENCE), all([late]), "whoever waits for it hears that");
     assert_eq!(home.later(MINUTE), all([]), "once");
     home.did.shows.insert(1, Shows::Yes);

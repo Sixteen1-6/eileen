@@ -386,10 +386,8 @@ impl Asks {
         }
         if !late.is_empty() {
             let whom = whom(&late.iter().collect::<Vec<_>>());
-            let says = format!(
-                "It has not begun {whom} yet, since nothing answers there. It does once something \
-                 answers."
-            );
+            let says =
+                format!("It has not begun {whom} yet. It begins once a window there shows it.");
             self.say(&says, out);
         }
     }
