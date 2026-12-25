@@ -8,8 +8,9 @@ use std::task::{Context, Waker};
 use std::time::Duration;
 
 use eileen_contracts::harness::{WorkerCmd, WorkerEvent, WorkerRefusal};
-use eileen_trace::Redactor;
+use eileen_contracts::ids::WorkerSessionId;
 use eileen_trace::test_support::capture;
+use eileen_trace::{Redactor, names};
 use serde_json::{Value, json};
 use tokio::time::{self, Instant, timeout};
 
@@ -20,7 +21,7 @@ use super::{
 use crate::stream::control::MAX_OPEN_REQUESTS;
 use crate::stream::{Init, Line, parse};
 use crate::worker::claude::control::{MODE_DEADLINE, Modes};
-use crate::worker::claude::{Asked, ClaudeSession, Output};
+use crate::worker::claude::{Asked, ClaudeSession, Output, start_failed};
 use crate::{ClaudeWorker, DriverError, WorkerDriver as _};
 
 /// The CLI's own bypass and `dontAsk`, as a reply and a `system/init` name them.
@@ -113,6 +114,24 @@ fn a_session_under_the_mode_is_ready_only_once_the_cli_says_it_is_in_its_bypass(
     assert_eq!(exchange.asked, ["initialize", "mcp_status"], "outside the mode it is not asked");
 }
 
+/// Like a session that is refused while it runs.
+#[test]
+fn a_start_whose_cli_is_not_in_its_bypass_is_logged_as_refused() {
+    for (error, refused) in [
+        (DriverError::PermissionMode, true),
+        (DriverError::ControlRefused { request: "set_permission_mode" }, true),
+        (DriverError::ControlRefused { request: "initialize" }, false),
+        (DriverError::ReadyDeadline { secs: 120 }, false),
+    ] {
+        let id = WorkerSessionId::from_parts(1_700_000_000_000, 21);
+        let (given, logs) = capture(|| start_failed(id, error.clone()));
+        assert_eq!(given, error, "it goes back to the caller");
+        let counts =
+            [names::WORKER_REFUSED, names::WORKER_FAULT].map(|name| logs.events_named(name).len());
+        assert_eq!(counts, if refused { [1, 0] } else { [0, 1] }, "{error}");
+    }
+}
+
 #[test]
 fn a_running_session_leaves_the_bypass_and_enters_it_again_as_the_cli_says() {
     let another = "a request for a permission mode was not answered with that mode";
@@ -166,14 +185,18 @@ fn a_refusal_to_enter_the_bypass_leaves_the_session_as_it_was_and_says_so() {
 #[test]
 fn a_session_that_is_not_known_to_be_back_is_ended_and_never_said_to_be() {
     runtime().block_on(async {
-        for (reply, what) in [
-            (refuses(1), "refused"),
-            (names(1, BYPASS), "still in it"),
-            (names(1, "plan"), "in another mode"),
-            (control_reply("eileen_1", &json!({})), "no mode named"),
+        let unnamed = control_reply("eileen_1", &json!({}));
+        for (on, reply, what) in [
+            (false, refuses(1), "refused"),
+            (false, names(1, BYPASS), "still in it"),
+            (false, names(1, "plan"), "in another mode"),
+            (false, unnamed.clone(), "no mode named"),
+            // Told to enter, it may be anywhere too.
+            (true, names(1, "plan"), "another mode in place of the bypass"),
+            (true, unnamed, "no mode named in place of the bypass"),
         ] {
             let mut cli = in_bypass();
-            cli.set_bypass(false).await.unwrap();
+            cli.set_bypass(on).await.unwrap();
             assert_eq!(told(&mut cli, &reply).await, None, "{what}: nothing is said of it");
             assert_ended(&mut cli, DriverError::PermissionMode, what).await;
         }

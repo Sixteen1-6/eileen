@@ -14,9 +14,9 @@
 //!   `initialize`, then `mcp_status` until `eileen` is `connected`, then for a session that
 //!   starts under the user's bypass mode the CLI's own bypass, all within
 //!   `HarnessConfig::init_deadline`. A session whose `eileen` is `failed` (or any status but
-//!   `pending`), or that names another mode, is killed and never bound (section 2.5), with a
-//!   `worker.refused` log; any other start that fails, before its process exists too, logs
-//!   `worker.fault`.
+//!   `pending`), or that does not say that it is in the bypass, is killed and never bound
+//!   (section 2.5), with a `worker.refused` log; any other start that fails, before its process
+//!   exists too, logs `worker.fault`.
 //! - `prompt` writes one user line. An interrupt needs a capability from a checked init. It and
 //!   the permission mode of a running session are the `control` module's.
 //!   A failed or timed out write ends the session because it can leave a partial line on stdin.
@@ -65,7 +65,7 @@ use tokio::task::{JoinError, JoinHandle};
 use tokio::time::Instant;
 
 use crate::session::{EILEEN_SERVER, SessionFiles, is_brain, session_files, starts_in_bypass};
-use crate::stream::control::{Message, Requests};
+use crate::stream::control::{Message, Requests, SET_MODE};
 use crate::stream::{self, CallFailed, Init, Line};
 use crate::{DriverError, HarnessConfig};
 
@@ -389,7 +389,13 @@ impl Session {
 
 /// Logs why a session's start failed, and gives the error back.
 pub(crate) fn start_failed(session: WorkerSessionId, error: DriverError) -> DriverError {
-    if matches!(error, DriverError::EileenNotConnected | DriverError::PermissionMode) {
+    let refused = matches!(
+        error,
+        DriverError::EileenNotConnected
+            | DriverError::PermissionMode
+            | DriverError::ControlRefused { request: SET_MODE }
+    );
+    if refused {
         tracing::warn!(name: names::WORKER_REFUSED, ws_id = %session, reason = %error);
     } else {
         tracing::warn!(name: names::WORKER_FAULT, ws_id = %session, fault = %error);

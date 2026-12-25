@@ -12,6 +12,8 @@
 //!   refused, named another mode or none, or did not answer within [`MODE_DEADLINE`]. Asking again
 //!   would leave it running in the bypass meanwhile, and telling the caller would leave the caller
 //!   to end it. So whoever hears `on: false` can rely on it, and hears of an end otherwise.
+//! - A CLI that names neither of the two modes ends the session whichever way it was to go: nobody
+//!   then knows what it lets through.
 //! - While a later request is still to be answered, an answer tells the caller nothing: the last
 //!   one's says where the session is.
 //! - Requests are written only where the caller sends a command. Written while `next` reads, one
