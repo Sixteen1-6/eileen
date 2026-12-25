@@ -1,12 +1,17 @@
-# The weekly lane of BUILD.md section 4.6: what looks at a whole week, on `main` early on Sundays
-# and from the Actions tab.
+# The weekly lane of BUILD.md section 4.6: what takes hours or looks at a whole week, on `main`
+# early on Sundays and from the Actions tab.
 #
-# - `report`: an issue when half of the week's runs of CI for pull requests took too long.
+# - `mutants`: small changes to the code, one at a time, such as `>=` for `>` or another return
+#   value, and the tests after each. One after which they all pass shows a mistake that no test
+#   would notice. Only what `main` got since the run before is changed: all of the code would take
+#   days, mostly for the same answers every week. `plan` picks the changes, one for each line.
+# - `report`: an issue on these, one for each part of the run that failed, and one when half of the
+#   week's runs of CI for pull requests took too long.
 #
-# Still to come from section 4.6: the mutation run, and the soak of 4 hours once `cargo xtask soak`
-# exists. The hour of fuzzing for each hot target that the plan has here is spread over the nights,
-# which build on each other: `nightly.yml` gives every target 20 minutes. Dependabot opens its
-# update pull requests by itself (`.github/dependabot.yml`).
+# Still to come from section 4.6: the soak of 4 hours, once `cargo xtask soak` exists. The hour of
+# fuzzing for each hot target that the plan has here is spread over the nights, which build on each
+# other: `nightly.yml` gives every target 20 minutes. Dependabot opens its update pull requests by
+# itself (`.github/dependabot.yml`).
 name: weekly
 
 on:
@@ -15,6 +20,11 @@ on:
     # time (see `nightly.yml`).
     - cron: "23 0 * * 0"
   workflow_dispatch:
+    inputs:
+      since:
+        description: Change what main got since this commit (empty for the last scheduled run's)
+        type: string
+        default: ""
 
 permissions: {}
 
@@ -24,17 +34,248 @@ concurrency:
   group: weekly-${{ github.ref }}
 
 env:
-  CARGO_INCREMENTAL: 0
   CARGO_NET_RETRY: 10
+  CARGO_PROFILE_DEV_DEBUG: "0" # less to link after each change
   CARGO_TERM_COLOR: always
+  SIZE: 600 # changes for each runner, which take it about two hours
 
 defaults:
   run:
     shell: bash
 
+# `report` finds the logs of a job that failed by its name, whose first word is the part it is of.
 jobs:
+  plan:
+    name: mutants plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      actions: read # the weekly run before
+      contents: read
+    outputs:
+      parts: ${{ steps.plan.outputs.parts }}
+    steps:
+      - name: Find the commit that the last scheduled run was of
+        id: last
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          runs="actions/workflows/weekly.yml/runs?event=schedule&status=success&per_page=1"
+          commit="$(gh api "repos/$GH_REPO/$runs" --jq '.workflow_runs[].head_sha')"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # what `main` got since then
+      - name: Install the toolchain rust-toolchain.toml pins
+        timeout-minutes: 10
+        run: rustup toolchain install --no-self-update && rustup show active-toolchain
+      - uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+        with:
+          tool: cargo-mutants@27.1.0
+      - name: Leave out what does not ship or is not compiled here
+        # No test here would notice a change to what only Windows or macOS compiles. The compiler
+        # names each file that it has read, of a crate for one of them just the empty `lib.rs`.
+        # Nor does anybody need a test for what the fuzz targets check (`fuzz_entry`) or for how a
+        # value prints for debugging.
+        run: |
+          cargo check --workspace --exclude eileen-e2e --exclude eileen-sim \
+            --exclude eileen-stub-harness --locked
+          export LC_ALL=C
+          find target/debug/deps -name '*.d' -exec sed -n 's/:$//p' {} + \
+            | grep -vE '^crates/[^/]*-(mac|win)/|/fuzz_entry(\.rs$|/)' | sort > compiled
+          left_out="$(git ls-files '*.rs' | sort | comm -23 - compiled)"
+          files="$(jq --raw-input --slurp --compact-output 'split("\n") - [""]' <<< "$left_out")"
+          printf '%s\n' "exclude_globs = $files" "exclude_re = ['<impl [a-z:]*Debug for ']" \
+            > mutants.toml
+      - name: Pick the changes and split them over the runners
+        id: plan
+        env:
+          ASKED_FOR: ${{ inputs.since }}
+          LAST: ${{ steps.last.outputs.commit }}
+          MOST: 12 # runners
+        run: |
+          a_week_ago="$(git rev-list -1 --first-parent --before='7 days ago' HEAD)"
+          since="$(git rev-parse --verify "${ASKED_FOR:-${LAST:-$a_week_ago}}^{commit}")"
+          git diff "$since" HEAD -- '*.rs' > new.diff
+          # In random order, so that the first one of each line can be any, and so that those there
+          # is no time for can be anywhere.
+          cargo mutants --list --colors never --config mutants.toml --in-diff new.diff \
+            | sort --random-sort | awk -F: '!seen[$1 ":" $2]++' > changes
+          mkdir plan
+          jq --null-input --arg since "$since" --argjson changes "$(wc -l < changes)" \
+            '{$since, $changes}' | tee plan/plan.json
+          # Neighbors go to the same runner, which then has fewer crates to build.
+          head -n "$((SIZE * MOST))" changes | sort > plan/changes
+          jq --raw-input --null-input --raw-output --argjson size "$SIZE" \
+            '"parts=\([range([inputs] | length / $size | ceil)] | tojson)"' plan/changes \
+            >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutants-plan
+          path: plan/
+
+  mutants:
+    name: mutants ${{ matrix.part }}
+    needs: [plan]
+    if: needs.plan.outputs.parts != '[]'
+    strategy:
+      fail-fast: false # each has changes of its own
+      max-parallel: 4 # pull requests wait for the other runners
+      matrix:
+        part: ${{ fromJSON(needs.plan.outputs.parts) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    permissions:
+      actions: read # the plan is an artifact
+      contents: read
+    steps:
+      - name: Take the plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name mutants-plan \
+            --dir "$RUNNER_TEMP/plan"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the toolchain rust-toolchain.toml pins
+        timeout-minutes: 10
+        run: rustup toolchain install --no-self-update && rustup show active-toolchain
+      - uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+        with:
+          tool: cargo-mutants@27.1.0,cargo-nextest@0.9.148
+      - name: Fetch the pinned ONNX Runtime and check it (cargo xtask fetch-native)
+        run: cargo --locked xtask fetch-native --print-env >> "$GITHUB_ENV"
+      - name: Fence in what the tests start
+        # A change can make a test take all of the memory, start programs without end or kill every
+        # process that it finds. That would be the end of the runner, and of what it has found so
+        # far. So what this cargo starts gets three quarters of the memory and 10,000 processes,
+        # sees no others and ends with it.
+        run: |
+          fence="$RUNNER_TEMP/fence"
+          mkdir "$fence"
+          # Run with `sudo`, the tests would be root's, and cargo-mutants could not stop them.
+          install "$(command -v unshare)" "$fence/unshare"
+          sudo setcap cap_sys_admin+ep "$fence/unshare"
+          sudo mkdir /sys/fs/cgroup/fence
+          awk '$1 == "MemTotal:" { print int($2 * 3 / 4) "K" }' /proc/meminfo \
+            | sudo tee /sys/fs/cgroup/fence/memory.max
+          echo 0 | sudo tee /sys/fs/cgroup/fence/memory.swap.max
+          echo 10000 | sudo tee /sys/fs/cgroup/fence/pids.max
+          cat > "$fence/cargo" <<'END'
+          #!/usr/bin/env bash
+          set -e
+          # What the tests of one change leave could make those of the next one fail: a case that
+          # a property test keeps, or a folder that is named after a process, since the numbers of
+          # these start again in there.
+          git clean -dfq || :
+          sudo rm -rf /tmp/fence target/tmp/*
+          mkdir /tmp/fence
+          echo $$ | sudo tee /sys/fs/cgroup/fence/cgroup.procs > /dev/null
+          # The first process in there, whose end is that of all, is a bash: it waits for those that
+          # lose their parent. Without the `trap` no signal to stop would reach it. The session of
+          # the runner has no number in there, and no TMPDIR gets past a program with a capability.
+          exec "${0%/*}/unshare" --pid --fork --kill-child --mount-proc \
+            bash -c 'trap exit TERM; TMPDIR=/tmp/fence setsid "$@" & wait $!' _ cargo "$@"
+          END
+          chmod +x "$fence/cargo"
+          "$fence/cargo" --version
+      - name: Make each change and run the tests
+        env:
+          NEXTEST_NO_TESTS: pass # a crate without tests notices nothing
+          NEXTEST_RETRIES: 1 # nor does a test that fails now and then
+          PART: ${{ matrix.part }}
+        run: |
+          export LC_ALL=C
+          # The crates that a file with changes names. In random order, so that those there is no
+          # time for are not the same every week.
+          crates() {
+            sed -E 's,^(crates/)?([^/]*)/.*,\2,' "$1" | sort -u | sort --random-sort
+          }
+          # The crates whose tests can notice a change to this one: those that use it and, where it
+          # may be part of a program, those whose tests start one.
+          tested_by() {
+            local users
+            users="$(cargo tree --workspace --invert "$1" --prefix none --locked)" || return
+            users="$(cut -d ' ' -f 1 <<< "$users")"
+            if grep -qxE 'eileen-(cli|shim|speech|stub-harness)' <<< "$users"; then
+              users+=$'\neileen-cli\neileen-shell-linux\neileen-speech'
+            fi
+            sort -u <<< "$users"
+          }
+          # Makes the changes to a crate that a file names and runs tests after each:
+          # mutate <file> <crate> <folder for what came of them> <seconds> [<option>...]
+          mutate() {
+            local out="$RUNNER_TEMP/$3/$2" code=0
+            local all=(cargo mutants --list --colors never --package "$2")
+            mkdir -p "$out/mutants.out"
+            grep -E "^(crates/)?$2/" "$1" | sort > "$out/changes"
+            # The others count as caught before. With patterns for those to make, cargo-mutants
+            # would also make some that match none (its issue 666).
+            "${all[@]}" | sort | comm -23 - "$out/changes" > "$out/mutants.out/caught.txt"
+            "${all[@]}" --iterate --output "$out" | sort | diff "$out/changes" - || return
+            # Without --foreground, the `timeout` of Ubuntu 26.04 takes its own signal for one from
+            # outside and kills at once. As `cargo mutants` it would not take another cargo.
+            CARGO="$fenced" timeout --foreground --signal=INT --kill-after=2m "$4" \
+              cargo-mutants mutants --iterate --output "$out" --package "$2" --shuffle \
+                --in-place --test-tool nextest --timeout 900 --annotations none \
+                --cargo-arg=--locked "${@:5}" || code=$?
+            # One that had to be killed leaves its last change.
+            git checkout --quiet .
+            # 2: a change went unnoticed. 3: tests did not end. 124: there was no more time.
+            case $code in 0 | 2 | 3 | 124) ;; *) return "$code" ;; esac
+          }
+          fenced="$RUNNER_TEMP/fence/cargo"
+          failed=""
+          mkdir "$RUNNER_TEMP"/{own,every}
+          sed -n "$((PART * SIZE + 1)),$(((PART + 1) * SIZE))p" "$RUNNER_TEMP/plan/changes" \
+            > "$RUNNER_TEMP/changes"
+          # Tests that start programs of other crates leave themselves out where these are not
+          # built, but not in CI.
+          unset CI
+          for crate in $(crates "$RUNNER_TEMP/changes"); do
+            left=$((10800 - SECONDS))
+            if [ "$left" -lt 60 ]; then break; fi
+            tests="$(tested_by "$crate")"
+            look=own
+            if [ "$tests" = "$crate" ]; then look=every; fi
+            # One that is left would be of a change to the crate before.
+            rm -f target/debug/eileen*
+            mutate "$RUNNER_TEMP/changes" "$crate" "$look" "$left" || failed+=" $crate"
+          done
+          export CI=true
+          # What a crate does is often tested in another, for `eileen-core` in the simulator. So
+          # what its own tests have not noticed is tried again with those of all that can notice.
+          find "$RUNNER_TEMP/own" -path '*/mutants.out/missed.txt' -exec cat {} + \
+            > "$RUNNER_TEMP/missed"
+          if [ -s "$RUNNER_TEMP/missed" ]; then
+            # A test that fails without a change would pass for one that notices each.
+            "$fenced" nextest run --workspace --locked --status-level slow
+          fi
+          for crate in $(crates "$RUNNER_TEMP/missed"); do
+            left=$((18000 - SECONDS))
+            if [ "$left" -lt 60 ]; then break; fi
+            tests="$(tested_by "$crate" | sed 's/.*/package(&)/' | paste -s -d '|' -)"
+            mutate "$RUNNER_TEMP/missed" "$crate" every "$left" --baseline=skip \
+              --test-workspace=true -- -E "$tests" || failed+=" $crate"
+          done
+          if [ -n "$failed" ]; then
+            echo "::error::Not all changes could be tried in$failed"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: mutants-${{ matrix.part }}
+          path: |
+            ${{ runner.temp }}/own/
+            ${{ runner.temp }}/every/
+
   report:
     name: report
+    needs: [plan, mutants]
     # A run on another branch, which only a person starts, posts nothing.
     if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
@@ -56,5 +297,15 @@ jobs:
       - name: Tell in issues what the week was like (cargo xtask weekly-report)
         env:
           GH_TOKEN: ${{ github.token }}
+          PLANNED: ${{ needs.plan.result }}
         run: |
-          cargo --locked xtask weekly-report --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID"
+          mutants=()
+          code=0
+          if [ "$PLANNED" = success ]; then
+            mutants=(--mutants mutants)
+            gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --pattern 'mutants-*' \
+              --dir mutants || code=$?
+          fi
+          cargo --locked xtask weekly-report --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID" \
+            "${mutants[@]}"
+          exit "$code" # after what there is to tell without all of the parts

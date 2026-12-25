@@ -24,9 +24,6 @@ use crate::github::{
 };
 use crate::report::quoted;
 
-/// The label of the issues on the parts of the nightly run.
-pub(crate) const NIGHTLY: &str = "nightly";
-
 /// The label of the issue on the tests that fail now and then, and its title.
 pub(crate) const FLAKE: &str = "flake";
 const FLAKE_TITLE: &str = "Tests that fail now and then";
@@ -49,15 +46,17 @@ pub(crate) fn report(github: &mut dyn GitHub, run: u64) -> Vec<Told> {
         Ok(night) => night,
         Err(problem) => return vec![Err(problem)],
     };
-    let mut told = failed_parts(github, &night);
+    let mut told = failed_parts(github, "Nightly", &night);
     let found = failures_on_main(github, &night);
     told.push(tell_if_any(github, FLAKE, FLAKE_TITLE, found));
     told
 }
 
-/// Tells of each part of the night that failed in an issue of its own.
-fn failed_parts(github: &mut dyn GitHub, night: &Value) -> Vec<Told> {
-    let parts = match failed_jobs(github, number(night, "id")) {
+/// Tells of each part of a run that failed in an issue of its own. The titles of these begin with
+/// the lane, `Nightly` or `Weekly`, and their label is the same in small letters.
+pub(crate) fn failed_parts(github: &mut dyn GitHub, lane: &str, run: &Value) -> Vec<Told> {
+    let label = lane.to_ascii_lowercase();
+    let parts = match failed_jobs(github, number(run, "id")) {
         Ok(jobs) => by_part(jobs),
         Err(problem) => return vec![Err(problem)],
     };
@@ -66,8 +65,8 @@ fn failed_parts(github: &mut dyn GitHub, night: &Value) -> Vec<Told> {
     }
     let mut told = Vec::new();
     for (part, jobs) in parts {
-        let text = part_failed(github, &part, night, &jobs);
-        told.push(tell(github, NIGHTLY, &format!("Nightly: {part} failed"), text));
+        let text = part_failed(github, &label, &part, run, &jobs);
+        told.push(tell(github, &label, &format!("{lane}: {part} failed"), text));
     }
     told
 }
@@ -97,7 +96,7 @@ fn failed_jobs(github: &dyn GitHub, run: u64) -> Result<Vec<Job>, String> {
         .collect())
 }
 
-/// The jobs by the part of the night they belong to. The name of a job begins with its part's:
+/// The jobs by the part of the run they belong to. The name of a job begins with its part's:
 /// `tests on windows-latest`, or `fuzz / fuzz 1` in a workflow that the nightly one calls.
 fn by_part(jobs: Vec<Job>) -> BTreeMap<String, Vec<Job>> {
     let mut parts: BTreeMap<String, Vec<Job>> = BTreeMap::new();
@@ -108,13 +107,13 @@ fn by_part(jobs: Vec<Job>) -> BTreeMap<String, Vec<Job>> {
     parts
 }
 
-/// What an issue says of a part of the night that failed.
-fn part_failed(github: &dyn GitHub, part: &str, night: &Value, jobs: &[Job]) -> String {
-    let run = text(night, "html_url");
-    let branch = quoted(text(night, "head_branch"));
-    let commit = short(text(night, "head_sha"));
+/// What an issue says of a part of a run that failed.
+fn part_failed(github: &dyn GitHub, lane: &str, part: &str, run: &Value, jobs: &[Job]) -> String {
+    let link = text(run, "html_url");
+    let branch = quoted(text(run, "head_branch"));
+    let commit = short(text(run, "head_sha"));
     let mut said =
-        vec![format!("`{part}` of [the nightly run]({run}) failed on `{branch}` at `{commit}`.\n")];
+        vec![format!("`{part}` of [the {lane} run]({link}) failed on `{branch}` at `{commit}`.\n")];
     said.extend(logs(github, jobs));
     said.join("\n")
 }

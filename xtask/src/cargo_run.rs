@@ -263,8 +263,7 @@ pub(crate) fn ci_steps(
             .to_owned(),
     );
     skipped.push(
-        "cargo mutants --in-diff: never run locally, it is heavy on this PC (CI's advisory lane)"
-            .to_owned(),
+        "cargo mutants: never run locally, it is heavy on this PC (the weekly lane)".to_owned(),
     );
     if !windows {
         skipped.push(
