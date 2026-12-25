@@ -106,8 +106,7 @@ async fn a_run_that_cannot_have_the_owner_s_pipe_leaves_the_file_of_the_one_that
     let run = Run::new("second");
     let _first = run.starts(1).unwrap();
     let said = fs::read(run.file()).unwrap();
-    let Err(CliError::Wiring(why)) = run.starts(2) else { panic!("the first run has the pipe") };
-    assert!(why.starts_with("the owner's dispatcher pipe"), "{why}");
+    assert_eq!(run.starts(2).unwrap_err(), CliError::AlreadyRuns, "the first run has the pipe");
     assert_eq!(fs::read(run.file()).unwrap(), said);
 }
 

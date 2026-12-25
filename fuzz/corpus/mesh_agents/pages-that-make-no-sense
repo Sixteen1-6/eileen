@@ -1,0 +1,16 @@
+up 1
+ok 0 {"routes":[{"route":"claude","version":null}],"agents":[]}
+entry {"agent":"agent_00000000010000000000000001","entry":{"seq":3,"at":0,"event":{"kind":"said","text":"x"}}}
+entry {"agent":"agent_00000000010000000000000002","entry":{"seq":2,"at":0,"event":{"kind":"said","text":"x"}}}
+ok 0 {"agent":{"id":"agent_00000000010000000000000002","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":2},"first_kept":1,"entries":[{"seq":1,"at":0,"event":{"kind":"said","text":"x"}}]}
+ok 0 {"agent":{"id":"agent_00000000010000000000000002","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":2},"first_kept":1,"entries":[{"seq":2,"at":0,"event":{"kind":"said","text":"x"}},{"seq":1,"at":0,"event":{"kind":"said","text":"x"}},{"seq":2,"at":0,"event":{"kind":"said","text":"x"}}]}
+entry {"agent":"agent_00000000010000000000000001","entry":{"seq":9,"at":0,"event":{"kind":"said","text":"x"}}}
+ok 0 {}
+entry {"agent":"agent_00000000010000000000000001","entry":{"seq":8,"at":0,"event":{"kind":"said","text":"x"}}}
+up 1
+ok 0 {"routes":[{"route":"claude","version":null}],"agents":[{"id":"agent_00000000010000000000000002","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":7}]}
+no 0 no_agent
+entry {"agent":"agent_00000000010000000000000001","entry":{"seq":10,"at":0,"event":{"kind":"said","text":"x"}}}
+entry {"agent":"agent_00000000010000000000000002","entry":{"seq":8,"at":0,"event":{"kind":"said","text":"x"}}}
+up 1
+ok 0 {"routes":[{"route":"claude","version":null}],"agents":[{"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"last":1}]}

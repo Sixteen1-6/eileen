@@ -8,8 +8,8 @@ connects uses Eileen's desktop and app tools, under Eileen's own controls (decis
 
 Codex, Claude Code, an editor or a script calls the tools through `eileen-shim`, once the user has
 connected it, with the tiers, consents, input lock and stop that hold for Eileen's own workers.
-**No agent can connect yet.** Slice S1 comes first; what is here so far are the first parts of the
-pure rules, which touch no file of the slice.
+**No agent can connect yet.** Slice S1 comes first; what is here so far are the pure rules, which
+touch no file of the slice.
 
 ## Branch, dependencies and files
 
@@ -35,14 +35,15 @@ and an outside agent in one step, and the agent itself is told; (6) at most 20 m
 
 ## Progress
 
-- [x] The rules but for the stop, in `eileen_core::guest`: who is connected and what it may do
-  (`table`, `level`), what becomes of a call (`job`), and who counts as the user (`user`). Pure, with
-  time and every fact passed in. The rules were removed or bent one at a time, 244 edits in all, and
-  a unit test notices each.
-- [ ] What the user's stop does (`stop`), in the next pull request. It is written.
+- [x] The rules, in `eileen_core::guest`: who is connected and what it may do (`table`, `level`),
+  what becomes of a call (`job`), who counts as the user (`user`) and what their stop does (`stop`).
+  Pure, with time and every fact passed in. The rules were removed or bent one at a time, 305 edits
+  in all, and a unit test notices each.
 - [ ] Item 1, in `eileen_sim::guest`: invariant 18 in every state of a few scenes, and on every pull
   request seed. It is written.
-- [ ] One stop through this machine and WP15's in one step, of item 5, in the simulator.
+- [x] One stop reaches a screen driver (WP15) and an outside agent in one step, of item 5
+  (`eileen-core::it::one_stop`). A desktop job joins them, in the simulator, once `Core::step` holds
+  all three.
 - [ ] The contract types, by amendment, once S1 has passed. Then the role, the key and the
   question; the level Actions tool by tool; the agents' own stop; the reference; See and control.
 
@@ -98,22 +99,57 @@ The rules themselves are section 2.19's. These are the reasons for what it left 
   A yes sets the count back.
 - **A run ends after 10 minutes.** No tool of the two levels runs that long, so this is only for one
   that hangs; without it a hung tool would hold the input lock and the job for good.
+- **A stop keeps what was decided or done before it.** Told "the user stopped this", an agent would
+  otherwise not know that its last action had run. What the stop cut off while no call waited leaves
+  word of that, since the call that comes for its result would start it anew. A yes that was not used
+  is void, because the user's last word is the stop.
+- **A plain stop lasts over a restart.** The user has not said "continue", and a crash is no reason
+  to take it for said. An agent's open job lasts over one too, or a stop right after it would miss
+  an agent at work.
+- **No yes lifts a stop it does not speak of.** Connecting an agent anew lets it go on, and the
+  question says so while a stop is in force. A stop that comes while the question is open is not in
+  it, so the stop ends the question. A program that disconnected a stopped agent could ask to connect
+  it as if nothing had been, so no program may ask after that.
+- **A refused call opens the job and counts as being at work.** An agent that keeps calling after a
+  plain stop is still going, and the next stop should reach it.
+- **Of several connections the worst counts.** The window that was not reached may be the one that
+  goes on.
+- **After a plain stop Eileen speaks of one case only**, an agent that is there, was at work and was
+  not reached. "Stop" is said many times a day, and mostly about something else.
+- **Time that the computer slept is time.** A job whose ten minutes without a call passed in a sleep
+  is over, and a plain stop after it does not close the tools, as after any ten quiet minutes. "Stop
+  Codex" always does.
 - **A key is judged when a program brings it.** So a wrong clock closes nothing that is open and
   loses nothing: the agent stays in the list, and connecting it anew is one question.
-- **What only the user can do takes a `User`.** It is made in one function from the source of a
-  command, with no arm that catches all, so a new source has to say whether it is the user.
+- **Only `User` stops, goes on, raises and clears.** It is made in one function from the source of
+  a command, with no arm that catches all, so a new source has to say whether it is the user.
 - **Sixteen ended keys, 256 allowed places.** Every list has an end. Past the first, an old key is
   reported as unknown; past the second, a yes counts once.
+
+## Surprises
+
+- A check written by the author of the rules has the author's gaps. Readers who had only the text and
+  the code found each time what the unit tests and the simulator had both passed, because the check
+  did not ask for it either: that a stop missed an agent whose every call had been refused, and then
+  that it missed a call the core was still finding out about, which ran after the stop. The second
+  could not show, since a call and its facts were one input: what a model takes as given, it cannot
+  find fault with.
+- A third reader went for the moment in which the core finds out about a call. There the agent lost
+  what was kept for it, or the user was asked twice, and the check had made the same choices as the
+  rules.
 
 ## Left to the parts to come
 
 - The start taint (`Web`, and `private_read`), the lock's order behind the user's own requests and
   the silence while muted or in a call belong to the core that will hold this machine.
-- The system's own check of the person, such as Touch ID, is to answer approvals as well (#1116). It
-  is no source of a turn, so `User` then gets a second way to be made, from that check alone.
-- The bypass mode that the owner asked for (#1120) is to cover an outside agent only when the user
-  names it. For this machine that is one more fact about a call. The levels, the stop and every limit
-  hold as before.
+- The system's own check of the person, such as Touch ID, answers approvals too (decision D108). It
+  is no source of a turn, so `User` gets a second way to be made, from that check alone. While one
+  is open the desktop server sends no input, which for this machine is an input lock that is taken.
+- The bypass mode (decision D109) covers an outside agent only when the user names it. For this
+  machine that is one more fact about a call: it needs no yes, unless it wipes a disk or the home
+  folder. The levels, the stop and the limits on calls hold as before. Still to be built here: an
+  open question that the mode covers is answered yes when it begins, and a call that waits for the
+  lock when it ends is judged again.
 - The target of a call is found again when it runs, by the desktop server, as for any approval.
 - Private windows and private apps are left out where the facts are read (WP5).
 - A run that is cancelled is over for this machine, though it may take a moment to end. So the
