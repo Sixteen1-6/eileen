@@ -6,13 +6,14 @@
 //!   told by their numbers too where they are its own. So the text can be read back from the rows.
 //! - **What is not known is told.** The standard library says which characters draw something, so
 //!   one that a later Unicode brings is told by its number until this Eileen is built with it.
-//! - **Eileen breaks the rows, never the terminal**, whose next row could begin with anything. A
+//! - **Eileen breaks the rows, and not the terminal**, whose next row could begin with anything. A
 //!   text of several lines has them numbered, so a row without a number goes on with the line
 //!   before. A blank that nobody would see at the end of a row is a dot, and so is each of a few in
 //!   a row.
 //!
-//! What it does not cover: a letter that looks like another one, as a Cyrillic a does, and the
-//! order that some terminals give to letters written from right to left.
+//! What it does not cover: a letter that looks like another one, as a Cyrillic a does, the order
+//! that some terminals give to letters written from right to left, and a window that is made
+//! narrower once the rows stand in it.
 //!
 //! # Prior art
 //!
@@ -46,7 +47,7 @@ const DOT: &str = "·";
 /// The most columns of one character.
 const WIDEST: usize = 2;
 /// The most columns of a name in a line of Eileen's own, without the quotes.
-const NAME: usize = 32;
+pub(super) const NAME: usize = 32;
 
 /// What is told by its number although the standard library draws it: letters and signs that show
 /// nothing, and what is Eileen's own here.
@@ -141,18 +142,9 @@ fn draws(c: char) -> bool {
 
 /// Whether `c` is drawn on the character before it, as an accent is.
 fn is_accent(c: char) -> bool {
-    let unseen = matches!(
-        c,
-        '\u{34f}'
-            | '\u{17b4}'
-            | '\u{17b5}'
-            | '\u{180b}'..='\u{180f}'
-            | '\u{fe00}'..='\u{fe0f}'
-            | '\u{e0100}'..='\u{e01ef}'
-    );
     // The standard library escapes one only where no other character stands before it.
     let escaped = || !c.escape_debug().eq([c]);
-    !c.is_ascii() && !unseen && escaped() && format!("a{c}").escape_debug().eq(['a', c])
+    !c.is_ascii() && escaped() && format!("a{c}").escape_debug().eq(['a', c])
 }
 
 /// What stands for `times` of `c`, which draws nothing.

@@ -1,32 +1,37 @@
 //! The terminal over agents, a person and a system that a test plays. The clock stands still but
-//! while everybody waits. `nodes` has it over two real nodes.
-
-mod nodes;
+//! while everybody waits. `serve`'s tests have it over two real nodes.
 
 use std::collections::VecDeque;
 use std::future::ready;
 use std::io;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, SyncSender, sync_channel};
 use std::sync::{Mutex, PoisonError};
 
 use eileen_mesh::backend::Happened;
 use eileen_mesh::node::MachineId;
-use eileen_platform::{FakePerson, PlatformError, Subscription};
+use eileen_platform::{
+    CheckQuestion, Deadline, FakePerson, PersonCheck, PlatformError, Subscription,
+};
 use tokio::sync::{Notify, oneshot};
 use tokio::task::yield_now;
-use tokio::time::sleep;
+use tokio::time::{advance, sleep};
 
+use super::super::answer::Rule;
 use super::super::tests::{bash, wanted};
-use super::super::{READ, Rule};
+use super::super::words::LEAST_COLUMNS;
+use super::super::{READ, visible};
 use super::*;
+use crate::mesh::talk::Tty;
 use crate::wiring::person::tests::Asked;
 
 /// Long past any wait here: a test that gets there hangs.
-const HANG: Duration = Duration::from_secs(3_600);
-const ROOM: NonZeroUsize = NonZeroUsize::new(16).unwrap();
+pub(in crate::mesh) const HANG: Duration = Duration::from_secs(3_600);
+pub(in crate::mesh) const ROOM: NonZeroUsize = NonZeroUsize::new(16).unwrap();
 
 /// What the person sees.
 #[derive(Clone, Default)]
-struct Screen(Arc<(Mutex<String>, Notify)>);
+pub(in crate::mesh) struct Screen(Arc<(Mutex<String>, Notify)>);
 
 impl Screen {
     fn shown(&self) -> String {
@@ -48,15 +53,15 @@ impl Write for Screen {
 
 /// The person in front of it.
 #[derive(Default)]
-struct Reader {
-    screen: Screen,
+pub(in crate::mesh) struct Reader {
+    pub(in crate::mesh) screen: Screen,
     /// How much of the screen they have read.
     read: usize,
 }
 
 impl Reader {
     /// Reads on until `words` are there, and gives all that stands before their end.
-    async fn until(&mut self, words: &str) -> String {
+    pub(in crate::mesh) async fn until(&mut self, words: &str) -> String {
         let reads = async {
             loop {
                 let shown = self.screen.shown();
@@ -130,16 +135,28 @@ fn says(event: &MeshEvent) -> Option<String> {
 impl Table {
     /// Starts where `open` is wanted already.
     fn new(open: Vec<Request>) -> Self {
+        let asked = Asked::new();
+        let system = asked.person();
+        Self::of(open, asked, system, |talk| talk)
+    }
+
+    /// The same with another system, which holds the lock of `asked`, and at this terminal.
+    fn of(
+        open: Vec<Request>,
+        asked: Asked,
+        system: Person,
+        at: impl FnOnce(Talk<Screen>) -> Talk<Screen>,
+    ) -> Self {
         let agents = Arc::new(Agents { open: Mutex::new(open), ..Agents::default() });
         let (keys, typed) = channel::bounded("test.typed", ROOM);
         let (events, news) = channel::broadcast(ROOM);
         let (over, ended) = oneshot::channel();
-        let (person, asked) = (Reader::default(), Asked::new());
+        let person = Reader::default();
         let opens = Arc::new(Notify::new());
         let opened = Arc::clone(&opens);
         let watching = asked.check.watch(Box::new(move |_| opened.notify_one()));
-        let talk = Talk::new(typed, person.screen.clone());
-        let terminal = Terminal::new(talk, Arc::clone(&agents), asked.person());
+        let talk = at(Talk::new(typed, person.screen.clone()));
+        let terminal = Terminal::new(talk, Arc::clone(&agents), system);
         let ends = async { drop(ended.await) };
         let runs = spawn("test.terminal", terminal.runs(news, says, ends));
         let keys = Some(keys);
@@ -164,12 +181,16 @@ impl Table {
     /// Types a line, once what was read last was there for long enough.
     async fn types(&self, line: &str) {
         sleep(READ).await;
-        self.keys.as_ref().unwrap().send(Typed::now(line)).await.unwrap();
+        self.sends(Typed::now(line)).await;
+    }
+
+    async fn sends(&self, typed: Typed) {
+        self.keys.as_ref().unwrap().send(typed).await.unwrap();
     }
 
     /// Reads the next request, types `yes`, and waits for the system's window.
     async fn says_yes(&mut self) {
-        self.until("that the agent is to hear.").await;
+        self.until("a few words for the agent.").await;
         self.types("yes").await;
         self.until("type `no` here.").await;
         timeout(HANG, self.opens.notified()).await.unwrap();
@@ -182,7 +203,7 @@ impl Table {
     }
 }
 
-fn run(number: u64) -> Request {
+pub(in crate::mesh) fn run(number: u64) -> Request {
     wanted(1, number, bash(&format!("run {number}")))
 }
 
@@ -195,7 +216,7 @@ async fn a_yes_goes_to_the_agent_once_the_system_has_checked_the_person() {
     assert_eq!(table.agents.told(), [], "a typed yes is none");
     assert!(table.asked.check.answer(CheckAnswer::Allowed));
     table.until("Claude on studio (fix-login) was told yes.").await;
-    assert_eq!(table.agents.told(), [Answer::Yes]);
+    assert_eq!(table.agents.told(), [Answer::Yes(Yes::Once)]);
     // The next one comes with an event, and its answer has to be sent twice.
     table.agents.ways.lock().unwrap().push_back(MeshError::NoAnswer);
     table.wants(run(2));
@@ -206,7 +227,7 @@ async fn a_yes_goes_to_the_agent_once_the_system_has_checked_the_person() {
     table.until("was told no.").await;
     let words = Answer::No(Some("use the tests".to_owned()));
     let (agents, asked) = table.ends().await;
-    assert_eq!(agents.told(), [Answer::Yes, words, Answer::No(None)]);
+    assert_eq!(agents.told(), [Answer::Yes(Yes::Once), words, Answer::No(None)]);
     assert_eq!(asked.check.asked().len(), 1, "a no needs no check");
 }
 
@@ -246,7 +267,138 @@ async fn a_check_that_the_system_does_not_open_leaves_the_request_standing() {
     table.asked.check.set_person(FakePerson::Answers(CheckAnswer::Allowed));
     table.types("yes").await;
     table.until("was told yes.").await;
-    assert_eq!(table.agents.told(), [Answer::Yes]);
+    assert_eq!(table.agents.told(), [Answer::Yes(Yes::Once)]);
+}
+
+/// The reader's thread takes lines while this terminal stands still, and gives them on later.
+#[tokio::test(start_paused = true)]
+async fn a_line_counts_from_when_it_was_typed_and_not_from_when_it_comes() {
+    let mut table = Table::new(vec![run(1)]);
+    table.until("a few words for the agent.").await;
+    let early = Typed::now("yes");
+    sleep(READ).await;
+    table.sends(early).await;
+    table.until("so it does not count.").await;
+    // Nor does one from before this program.
+    let mut table = Table::new(vec![run(1)]);
+    table.until("a few words for the agent.").await;
+    sleep(READ).await;
+    let old = Instant::now().checked_sub(Duration::from_mins(1)).unwrap();
+    table.sends(Typed { line: "no".to_owned(), at: old }).await;
+    table.until("so it does not count.").await;
+    assert_eq!(table.agents.told(), []);
+}
+
+/// A terminal that says how many columns it has.
+#[derive(Debug)]
+struct Wide(Arc<AtomicUsize>);
+
+impl Tty for Wide {
+    fn columns(&self) -> Option<usize> {
+        Some(self.0.load(Ordering::Relaxed))
+    }
+
+    fn settles(&self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_request_waits_for_a_window_that_has_room_and_then_fits_it() {
+    let columns = Arc::new(AtomicUsize::new(LEAST_COLUMNS - 1));
+    let (asked, wide) = (Asked::new(), Wide(Arc::clone(&columns)));
+    let system = asked.person();
+    let mut table = Table::of(vec![run(1)], asked, system, |talk| talk.at(Box::new(wide)));
+    table.until("press Enter.\n").await;
+    columns.store(LEAST_COLUMNS, Ordering::Relaxed);
+    table.types("").await;
+    let read = table.until("for the agent.\n").await;
+    assert!(read.contains("run 1"), "{read}");
+    assert!(read.lines().all(|line| visible::columns(line) <= LEAST_COLUMNS), "{read}");
+}
+
+/// A system whose window goes only when the test lets it, whatever it is told.
+#[derive(Clone)]
+struct Slow(Arc<SlowWindow>);
+
+struct SlowWindow {
+    goes: Mutex<mpsc::Receiver<CheckAnswer>>,
+    opens: Notify,
+    taken_back: Notify,
+}
+
+impl Slow {
+    fn new() -> (SyncSender<CheckAnswer>, Self) {
+        let (lets_go, goes) = sync_channel(1);
+        let (opens, taken_back) = (Notify::new(), Notify::new());
+        (lets_go, Self(Arc::new(SlowWindow { goes: Mutex::new(goes), opens, taken_back })))
+    }
+}
+
+impl PersonCheck for Slow {
+    fn can_ask(&self) -> Result<(), PlatformError> {
+        Ok(())
+    }
+
+    fn question(&self, _words: CheckWords, _by: CheckBy) -> Arc<dyn CheckQuestion> {
+        Arc::<SlowWindow>::clone(&self.0)
+    }
+}
+
+impl CheckQuestion for SlowWindow {
+    fn ask(&self, _deadline: Deadline) -> Result<CheckAnswer, PlatformError> {
+        self.opens.notify_one();
+        // A test that has failed lets it go too.
+        Ok(self.goes.lock().unwrap().recv().unwrap_or(CheckAnswer::Closed))
+    }
+
+    fn take_back(&self) {
+        self.taken_back.notify_one();
+    }
+}
+
+/// The lock on the person goes with the window, so another program of Eileen's would open its own
+/// beside it.
+#[tokio::test(start_paused = true)]
+async fn the_end_waits_for_a_window_that_is_slow_to_go_but_not_for_ever() {
+    for goes in [true, false] {
+        let (lets_go, slow) = Slow::new();
+        let asked = Asked::new();
+        let system = Person::new(Arc::new(slow.clone()), asked.lock());
+        let mut table = Table::of(vec![run(1)], asked, system, |talk| talk);
+        table.until("a few words for the agent.").await;
+        table.types("yes").await;
+        timeout(HANG, slow.0.opens.notified()).await.unwrap();
+        table.over.send(()).unwrap();
+        timeout(HANG, slow.0.taken_back.notified()).await.unwrap();
+        assert!(!has_ended(&table.runs).await, "its window is still there");
+        if goes {
+            lets_go.send(CheckAnswer::Closed).unwrap();
+            timeout(HANG, table.runs).await.unwrap().unwrap();
+        } else {
+            // The clock moves only by hand while the window holds its thread.
+            advance(WINDOW_GOES).await;
+            assert!(has_ended(&table.runs).await, "one that never goes holds up the end");
+        }
+    }
+}
+
+/// Whether it ends without any more time.
+async fn has_ended(runs: &JoinHandle<()>) -> bool {
+    for _ in 0..100 {
+        yield_now().await;
+    }
+    runs.is_finished()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_yes_with_words_does_not_open_the_systems_window() {
+    let mut table = Table::new(vec![run(1)]);
+    table.until("a few words for the agent.").await;
+    table.types("yes, but only the tests").await;
+    table.until("run 1").await;
+    table.says_yes().await;
+    assert_eq!(table.asked.check.asked().len(), 1);
 }
 
 #[tokio::test(start_paused = true)]
@@ -301,8 +453,10 @@ async fn once_the_input_ends_an_agent_hears_a_no_at_once() {
 #[test]
 fn only_a_yes_allows_and_each_answer_says_whose_it_is() {
     let words = || "use the tests".to_owned();
-    assert_eq!(permit_of(Answer::Yes), (true, PermitBy::Person, None));
-    assert_eq!(permit_of(Answer::No(None)), (false, PermitBy::Person, None));
-    assert_eq!(permit_of(Answer::No(Some(words()))), (false, PermitBy::Person, Some(words())));
-    assert_eq!(permit_of(Answer::Rule("use the tests")), (false, PermitBy::Rule, Some(words())));
+    let (once, same, no) = (PermitAnswer::AllowOnce, PermitAnswer::AllowSame, PermitAnswer::Deny);
+    assert_eq!(permit_of(Answer::Yes(Yes::Once)), (once, PermitBy::Person, None));
+    assert_eq!(permit_of(Answer::Yes(Yes::Always)), (same, PermitBy::Person, None));
+    assert_eq!(permit_of(Answer::No(None)), (no, PermitBy::Person, None));
+    assert_eq!(permit_of(Answer::No(Some(words()))), (no, PermitBy::Person, Some(words())));
+    assert_eq!(permit_of(Answer::Rule("use the tests")), (no, PermitBy::Rule, Some(words())));
 }

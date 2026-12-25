@@ -54,6 +54,12 @@ thiserror.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+# rustix's termios feature gives how wide a terminal is, when it has shown a question, and the end
+# of what was typed before that. Its process feature gives the group that a shell runs a program in,
+# which tells whether that may read the terminal.
+rustix = { workspace = true, features = ["process", "termios"] }
+
 [target.'cfg(windows)'.dependencies]
 eileen-shell-win.workspace = true
 
@@ -75,8 +81,8 @@ tokio = { workspace = true, features = ["test-util"] }
 
 [target.'cfg(unix)'.dev-dependencies]
 # rustix's process feature gives kill, which stops a run as Ctrl+C does, and with which the
-# process test sends `eileen run` SIGTERM.
-rustix = { workspace = true, features = ["process"] }
+# process test sends `eileen run` SIGTERM. Its pty feature gives a test a terminal of its own.
+rustix = { workspace = true, features = ["process", "pty"] }
 
 [lints]
 workspace = true

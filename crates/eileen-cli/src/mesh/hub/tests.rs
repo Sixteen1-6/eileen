@@ -46,7 +46,10 @@ where
 }
 
 /// A component that does nothing until it is told to end.
-fn quiet(name: &'static str, accepts: &'static [EffectFamily]) -> Box<dyn Component> {
+pub(in crate::mesh) fn quiet(
+    name: &'static str,
+    accepts: &'static [EffectFamily],
+) -> Box<dyn Component> {
     part(name, accepts, |ctx| async move {
         ctx.shutdown.wait().await;
         Ok(())

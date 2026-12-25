@@ -14,7 +14,8 @@
 //!   goes. The rest is in the logs.
 //! - **It asks the person** what the agents that this computer started elsewhere want a permission
 //!   for (`asks`), where somebody is at its terminal and the system can tell that it is them. Where
-//!   that is missing it does not offer to ask, so the other computers say no by themselves.
+//!   that is missing it does not offer to ask, so the other computers say no by themselves, and it
+//!   does not read the terminal either: in the background it would be stopped for that.
 
 use std::fmt;
 use std::future::{Future, pending};
@@ -32,6 +33,7 @@ use eileen_mesh::host::Host;
 use eileen_mesh::roster::Paired;
 use eileen_mesh::serve::{Listener, Node, Parts, Permits, Service, Tcp};
 use eileen_mesh::tools::{self, MeshTools};
+use eileen_platform::PlatformError;
 use eileen_rt::channel::{self, Receiver};
 use eileen_runtime::cli::{CliError, Process, Root};
 use eileen_runtime::driver::Shutdown;
@@ -46,13 +48,14 @@ use super::folder::{Folder, Held, draw};
 use super::hub::{Hub, HubError, OwnersCall};
 use super::pairing::{listen, reached_at};
 use super::starter::{self, Door, owner_pipe};
-use super::talk::{Talk, is_somebody_there};
+use super::talk::{Talk, is_somebody_there, may_read};
 use super::{MeshError, RELEASE};
 use crate::wiring::core_config;
 use crate::wiring::person::{Person, person};
 use crate::wiring::routes::stub::Stub;
 
-/// How long the end waits for the terminal, which closes the system's window first.
+/// How long the end waits for the terminal, which closes the system's window first. One that stands
+/// still is left behind, and that window goes with this process.
 const TERMINAL_ENDS: Duration = Duration::from_secs(4);
 
 /// What a person reads about the agents that need their yes.
@@ -71,9 +74,9 @@ pub(super) fn serve(at: SocketAddr) -> Result<(), MeshError> {
             Served::make(root, Setup { held: &held, at, pipe, stub: None })
         })?;
         // A computer that gives no orders asks nobody anything.
-        let asks = made.listener.is_some() && is_somebody_there();
-        let talk = if asks { Talk::here()? } else { Talk::nobody(io::stdout()) };
-        let person = if asks { person() } else { None };
+        let person = if made.listener.is_some() { person() } else { None };
+        let reads = person.is_some() && is_somebody_there() && may_read();
+        let talk = if reads { Talk::here()? } else { Talk::nobody(io::stdout()) };
         process.run("Mesh", |shutdown| made.run(shutdown, talk, person))
     })
 }
@@ -157,10 +160,10 @@ impl Served {
         let Self { hub, data_dir, session, node, service, listener, door, at } = self;
         let (lines, opens) = (hub.lines(), door.is_some());
         // Before the service runs, which tells the other computers whether anybody is asked here.
-        let asker = asker(&node, listener.is_some() && talk.hears(), person).await;
-        let asks = asker.as_ref().err().copied().unwrap_or(ASKED_HERE);
+        let gives_orders = listener.is_some();
+        let (asker, asks) = asker(&node, gives_orders && talk.hears(), person).await;
         // Nobody can read it when it cannot be written.
-        drop(talk.say(&greeting(&paired(&node), &reached_at(at), opens, asks)));
+        drop(talk.say(&greeting(&paired(&node), &reached_at(at), opens, &asks)));
         let (goes_on, ended) = oneshot::channel::<()>();
         let over = {
             let shutdown = shutdown.clone();
@@ -175,7 +178,7 @@ impl Served {
         // From here on, so that whoever comes first is told too.
         let (events, comes) = (node.events(), node.clone());
         let says = move |event: &MeshEvent| who_comes(&comes, event);
-        let terminal = terminal::starts(talk, asker.ok(), events, says, over);
+        let terminal = terminal::starts(talk, asker, events, says, over);
 
         let (failed, parts) = (Shutdown::new(), Shutdown::new());
         let stop = async {
@@ -233,22 +236,30 @@ async fn in_order(
     }
 }
 
-/// What asks the person here for the agents elsewhere, if `may_ask`, or what they read where nothing
-/// does.
+/// What asks the person here for the agents elsewhere, if somebody can type and the system has a
+/// check of them, and what they read about it.
 async fn asker(
     node: &Node,
-    may_ask: bool,
+    can_type: bool,
     person: Option<Person>,
-) -> Result<(Permits, Person), &'static str> {
-    if !may_ask {
-        return Err(NOBODY_TYPES);
+) -> (Option<(Permits, Person)>, String) {
+    let nobody = |why: &str| (None, why.to_owned());
+    // Before all else, since where there is no check it does not help to type.
+    let Some(person) = person else { return nobody(NO_CHECK) };
+    let can_ask = person.can_ask().await;
+    if matches!(can_ask, Err(PlatformError::Unavailable { .. })) {
+        return nobody(NO_CHECK);
     }
-    match person {
-        Some(person) if person.has_check().await => {
-            node.permits(false).map(|permits| (permits, person)).ok_or(NO_CHECK)
-        }
-        Some(_) | None => Err(NO_CHECK),
-    }
+    let permits = if can_type { node.permits(false) } else { None };
+    let Some(permits) = permits else { return nobody(NOBODY_TYPES) };
+    // It may be able to by the time that an agent wants something, so no agent is told no for this.
+    let why_not = match can_ask {
+        Ok(()) => return (Some((permits, person)), ASKED_HERE.to_owned()),
+        Err(PlatformError::Refused { reason, .. }) => reason.to_owned(),
+        Err(error) => error.to_string(),
+    };
+    let now = format!("Right now this computer cannot check that it is you: {why_not}.");
+    (Some((permits, person)), format!("{ASKED_HERE}\n{now}"))
 }
 
 fn paired(node: &Node) -> Vec<Paired> {
@@ -292,10 +303,13 @@ fn who_comes(node: &Node, event: &MeshEvent) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    mod nodes;
+
     use std::cell::RefCell;
 
+    use eileen_mesh::host::SessionStarter;
     use eileen_mesh::roster::Roster;
-    use eileen_platform::PlatformError;
+    use eileen_mesh::serve::Network;
     use eileen_stdx::clock::{Clock, SystemClock};
 
     use super::super::pairing::Nobody;
@@ -331,37 +345,55 @@ mod tests {
         assert!(ended.into_inner(), "no agent goes on without it");
     }
 
-    /// A node with no agents, which reaches nobody.
-    fn node() -> Node {
+    fn node(
+        roster: Roster,
+        starter: impl SessionStarter + 'static,
+        network: impl Network + 'static,
+    ) -> (Node, Service) {
         let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
         let parts = Parts {
-            roster: Roster::new([0; 16], [200; 32]).unwrap(),
+            roster,
             keep: Box::new(|_| Ok(())),
-            host: Host::new(Box::new(Nobody), Arc::clone(&clock)),
+            host: Host::new(Box::new(starter), Arc::clone(&clock)),
             release: RELEASE.to_owned(),
             random: Box::new(draw),
             clock,
-            network: Box::new(Nobody),
+            network: Box::new(network),
         };
-        Node::new(parts).unwrap().0
+        Node::new(parts).unwrap()
     }
 
     #[tokio::test]
     async fn the_other_computers_hear_of_somebody_to_ask_only_where_there_is() {
-        let system = Asked::new();
-        for (may_ask, person, has_check, why) in [
-            (true, Some(system.person()), true, None),
-            (false, Some(system.person()), true, Some(NOBODY_TYPES)),
-            (true, Some(system.person()), false, Some(NO_CHECK)),
-            (true, None, true, Some(NO_CHECK)),
+        let locked = PlatformError::Refused { what: "the check", reason: "the screen is locked" };
+        let hangs = PlatformError::DeadlineExceeded { call: "the check of the person" };
+        let missing = PlatformError::Unavailable { what: "the check" };
+        let not_now = |why: &str| {
+            format!("{ASKED_HERE}\nRight now this computer cannot check that it is you: {why}.")
+        };
+        let (is_locked, does_not_say) =
+            (not_now("the screen is locked"), not_now(&hangs.to_string()));
+        for (can_type, has_person, cannot, is_asked, says) in [
+            (true, true, None, true, ASKED_HERE),
+            (false, true, None, false, NOBODY_TYPES),
+            (true, false, None, false, NO_CHECK),
+            (true, true, Some(&missing), false, NO_CHECK),
+            // It would not help to type there.
+            (false, false, None, false, NO_CHECK),
+            (false, true, Some(&missing), false, NO_CHECK),
+            // Whatever may be over by the time that an agent asks.
+            (true, true, Some(&locked), true, &is_locked),
+            (true, true, Some(&hangs), true, &does_not_say),
+            (false, true, Some(&locked), false, NOBODY_TYPES),
         ] {
-            let missing = PlatformError::Unavailable { what: "the check" };
-            system.check.set_cannot_ask((!has_check).then_some(missing));
-            let node = node();
-            let given = asker(&node, may_ask, person).await;
+            let system = Asked::new();
+            system.check.set_cannot_ask(cannot.cloned());
+            let (node, _) = node(Roster::new([0; 16], [200; 32]).unwrap(), Nobody, Nobody);
+            let person = has_person.then(|| system.person());
+            let (given, told) = asker(&node, can_type, person).await;
+            assert_eq!((given.is_some(), told.as_str()), (is_asked, says));
             // Whoever takes it has the node say so at each greeting, and it can be taken once.
-            assert_eq!(node.permits(false).is_some(), why.is_some(), "{why:?}");
-            assert_eq!(given.err(), why);
+            assert_eq!(node.permits(false).is_none(), is_asked, "{says}");
         }
     }
 

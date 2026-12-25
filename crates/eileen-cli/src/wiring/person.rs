@@ -77,12 +77,17 @@ impl Person {
         Self { check, lock }
     }
 
-    /// Whether this system has a check of the person at all. That it cannot ask right now, as while
-    /// the screen is locked, does not count.
-    pub async fn has_check(&self) -> bool {
+    /// Whether the system could ask the person now, as [`PersonCheck::can_ask`] says.
+    ///
+    /// # Errors
+    ///
+    /// Why it could not. Only [`PlatformError::Unavailable`] means that it has no such check.
+    pub async fn can_ask(&self) -> Result<(), PlatformError> {
         let check = Arc::clone(&self.check);
         let says = timeout(SAYS, spawn_blocking("person.can_ask", move || check.can_ask())).await;
-        !matches!(says, Ok(Ok(Err(PlatformError::Unavailable { .. }))))
+        // A fault of this program is in its log.
+        let nothing = || Err(PlatformError::DeadlineExceeded { call: "the check of the person" });
+        says.ok().and_then(Result::ok).unwrap_or_else(nothing)
     }
 
     /// A question in these words that takes this yes, not shown yet.
@@ -246,16 +251,12 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
-    async fn a_system_without_a_check_is_told_from_one_that_cannot_ask_now() {
+    async fn the_system_says_why_it_could_not_ask() {
         let asked = Asked::new();
         let refused = PlatformError::Refused { what: "the check", reason: "the screen is locked" };
-        for (why, has) in [
-            (None, true),
-            (Some(refused), true),
-            (Some(PlatformError::Unavailable { what: "the check" }), false),
-        ] {
+        for why in [None, Some(refused), Some(PlatformError::Unavailable { what: "the check" })] {
             asked.check.set_cannot_ask(why.clone());
-            assert_eq!(asked.person().has_check().await, has, "{why:?}");
+            assert_eq!(asked.person().can_ask().await.err(), why);
         }
     }
 

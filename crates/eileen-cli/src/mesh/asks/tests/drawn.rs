@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use proptest::prelude::*;
 
+use super::super::visible::columns;
 use super::*;
 
 #[derive(Debug, Clone, Copy)]
@@ -26,6 +27,8 @@ enum Step {
     Wait(u64),
     /// The terminal stands still for so many milliseconds when something is written next.
     StandsStill(u64),
+    /// The window has so many columns now.
+    Resizes(usize),
     /// Nobody can type any more, or nothing can be written.
     Leaves,
     Tears,
@@ -34,6 +37,8 @@ enum Step {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Plain,
+    /// The same call again can be allowed with it.
+    Same,
     Finger,
     Unknown,
     Blocked,
@@ -44,6 +49,8 @@ enum Kind {
 enum Way {
     GetsThere,
     Fails,
+    /// Nobody hears whether it got there, which it did if so.
+    IsLost(bool),
     IsLate,
     /// A yes to something that could not be shown here.
     NotShown,
@@ -51,13 +58,15 @@ enum Way {
 
 fn step() -> impl Strategy<Value = Step> {
     let kind = prop_oneof![
-        8 => Just(Kind::Plain),
+        5 => Just(Kind::Plain),
+        3 => Just(Kind::Same),
         2 => Just(Kind::Finger),
         1 => Just(Kind::Unknown),
         1 => Just(Kind::Blocked),
     ];
     let line = prop_oneof![
-        8 => Just("yes"),
+        6 => Just("yes"),
+        2 => Just("always"),
         5 => Just("no"),
         1 => Just("no, use the tests"),
         1 => Just("hm"),
@@ -74,6 +83,7 @@ fn step() -> impl Strategy<Value = Step> {
     let way = prop_oneof![
         6 => Just(Way::GetsThere),
         3 => Just(Way::Fails),
+        2 => any::<bool>().prop_map(Way::IsLost),
         1 => Just(Way::IsLate),
         1 => Just(Way::NotShown),
     ];
@@ -90,6 +100,8 @@ fn step() -> impl Strategy<Value = Step> {
         12 => (0_usize..4, way).prop_map(|(which, way)| Step::Arrives(which, way)),
         16 => time.prop_map(Step::Wait),
         1 => (1_u64..5_000).prop_map(Step::StandsStill),
+        2 => prop_oneof![1 => 20_usize..LEAST_COLUMNS, 4 => LEAST_COLUMNS..100]
+            .prop_map(Step::Resizes),
         1 => prop_oneof![1 => Just(Step::Leaves), 1 => Just(Step::Tears), 8 => Just(Step::Look)],
     ]
 }
@@ -97,8 +109,9 @@ fn step() -> impl Strategy<Value = Step> {
 /// The system's window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Window {
-    /// The request that it is for.
+    /// The request that it is for, and how much of it.
     number: u64,
+    yes: Yes,
     back: bool,
 }
 
@@ -107,6 +120,8 @@ struct Window {
 struct World {
     now: Duration,
     stands_still: Duration,
+    /// How wide the window is, once it says so.
+    columns: Option<usize>,
     /// Every request there was.
     all: BTreeMap<u64, Request>,
     /// Those that are open at the other computer.
@@ -119,6 +134,8 @@ struct World {
     shown: BTreeSet<u64>,
     /// Those whose answer failed, so that they may be shown once more.
     failed: BTreeSet<u64>,
+    /// Those with an answer that was lost, and what may count of it now.
+    lost: BTreeMap<u64, Said>,
     /// Those whose yes came back since something in them was not shown.
     unshown: BTreeSet<u64>,
     /// The noes in a row that the person read of, for each agent.
@@ -129,7 +146,7 @@ struct World {
     /// What is handled right now: a line with the time it was typed at, and the end of a check that
     /// was not taken back.
     typed: Option<(&'static str, Duration)>,
-    ended: Option<(u64, CheckAnswer)>,
+    ended: Option<(Window, CheckAnswer)>,
 }
 
 /// The number in `run 7`, up to `end`.
@@ -157,16 +174,27 @@ impl World {
 
     /// The person reads one of Eileen's lines.
     fn reads(&mut self, line: &str) {
-        let is_no =
-            [" was told no.", "Your no came too late", "in time, which is a no", " ran out"];
+        let is_no = [
+            " was told no.",
+            "Your no came too late",
+            "in time, which is a no",
+            " ran out",
+            "Your no may have got through.",
+        ];
         if is_no.iter().any(|no| line.contains(no)) {
             let agent = self.agent_named_in(line).unwrap();
             *self.noes.entry(agent).or_default() += 1;
         }
-        if line.contains("Type your answer again.") {
-            let (number, since) = self.read.as_mut().unwrap();
-            assert!(self.failed.remove(number), "{line}");
-            *since = self.now;
+        if line.ends_with(" may have got through.") {
+            let agent = self.agent_named_in(line);
+            let mut lost =
+                self.lost.iter().filter(|(_, said)| line.contains(&format!("Your {said} may")));
+            let one = lost.find(|(number, _)| Some(self.all[number].agent) == agent);
+            let number = *one.expect("no answer of that kind was lost").0;
+            self.lost.remove(&number);
+        }
+        if line.contains("too narrow") {
+            assert!(self.columns.unwrap() < LEAST_COLUMNS, "there is room enough");
         }
         if line.starts_with("You are asked again about") {
             let again = |label: &str| line.contains(&format!("({label})"));
@@ -177,22 +205,40 @@ impl World {
     }
 }
 
-impl Out for World {
-    fn show(&mut self, lines: &str) -> Option<Duration> {
+impl World {
+    /// Something is written, which stays true to the window's width.
+    fn writes(&mut self, lines: &str) -> bool {
         self.now += mem::take(&mut self.stands_still);
-        if self.torn {
-            return None;
-        }
-        if lines.starts_with('\n') {
-            let number = number_in(lines, "command        | run ", '\n').unwrap();
-            assert!(!self.nobody, "request {number} is shown to nobody");
-            let again = self.failed.remove(&number);
-            assert!(self.shown.insert(number) || again, "request {number} is shown twice");
-            assert!(*self.noes_of(number) < MAX_NOES, "the agent of {number} was stopped");
-            self.read = Some((number, self.now));
-        } else {
+        let width = self.columns.unwrap_or(80).max(LEAST_COLUMNS);
+        assert!(lines.lines().all(|line| columns(line) <= width), "{width}: {lines}");
+        !self.torn
+    }
+}
+
+impl Out for World {
+    fn columns(&self) -> Option<usize> {
+        self.columns
+    }
+
+    fn show(&mut self, lines: &str) -> bool {
+        let is_read = self.writes(lines);
+        if is_read {
             self.reads(&lines.replace('\n', " "));
         }
+        is_read
+    }
+
+    fn pose(&mut self, lines: &str) -> Option<Duration> {
+        if !self.writes(lines) {
+            return None;
+        }
+        assert!(self.columns.is_none_or(|columns| columns >= LEAST_COLUMNS), "it has no room");
+        let number = number_in(lines, "command        | run ", '\n').unwrap();
+        assert!(!self.nobody, "request {number} is shown to nobody");
+        let again = self.failed.remove(&number);
+        assert!(self.shown.insert(number) || again, "request {number} is shown twice");
+        assert!(*self.noes_of(number) < MAX_NOES, "the agent of {number} was stopped");
+        self.read = Some((number, self.now));
         Some(self.now)
     }
 
@@ -203,10 +249,13 @@ impl Out for World {
     fn check(&mut self, words: CheckWords, by: CheckBy) {
         assert_eq!(self.window, None, "two windows are open");
         let number = number_in(words.as_str(), "“run ", '”').unwrap();
-        assert!(self.typed_for("yes", number), "nobody asked for this check of {number}");
-        let finger = self.all[&number].want.needs.contains(&WantNeed::Finger);
-        assert_eq!(by == CheckBy::Finger, finger);
-        self.window = Some(Window { number, back: false });
+        let often = words.as_str().ends_with(" as often as it wants until this agent ends");
+        let (word, yes) = if often { ("always", Yes::Always) } else { ("yes", Yes::Once) };
+        assert!(self.typed_for(word, number), "nobody asked for this check of {number}");
+        let want = &self.all[&number].want;
+        assert!(!often || want.covers == WantCovers::SameCall, "{number} is for this once");
+        assert_eq!(by == CheckBy::Finger, want.needs.contains(&WantNeed::Finger));
+        self.window = Some(Window { number, yes, back: false });
     }
 
     fn take_back(&mut self) {
@@ -219,12 +268,14 @@ impl Out for World {
         assert_eq!(request, &self.all[&number], "it is answered as it was shown");
         let answered = self.flight.iter().any(|(other, _)| other.number == number);
         assert!(!answered, "request {number} has two answers on their way");
+        let ended = self.ended.map(|(window, answer)| (window.number, window.yes, answer));
         match answer {
-            Answer::Yes => {
-                assert_eq!(self.ended, Some((number, CheckAnswer::Allowed)), "a yes of nobody's");
+            Answer::Yes(yes) => {
+                assert_eq!(ended, Some((number, yes, CheckAnswer::Allowed)), "a yes of nobody's");
             }
             Answer::No(_) => {
-                let denied = self.ended == Some((number, CheckAnswer::Denied));
+                let denied = ended
+                    .is_some_and(|(of, _, answer)| of == number && answer == CheckAnswer::Denied);
                 assert!(denied || self.typed_for("no", number), "a no of nobody's to {number}");
             }
             Answer::Rule(_) => {
@@ -252,8 +303,11 @@ impl Run {
                 let number = u64::try_from(world.all.len()).unwrap() + 1;
                 let mut request = run_of(agent, number);
                 request.want.waits_s = waits_s;
+                if kind == Kind::Same {
+                    request.want.covers = WantCovers::SameCall;
+                }
                 request.want.needs = match kind {
-                    Kind::Plain => vec![WantNeed::Yes],
+                    Kind::Plain | Kind::Same => vec![WantNeed::Yes],
                     Kind::Finger => vec![WantNeed::Finger],
                     Kind::Unknown => vec![WantNeed::Yes, WantNeed::Other],
                     Kind::Blocked => vec![WantNeed::Bypass],
@@ -276,7 +330,7 @@ impl Run {
             Step::Types(..) => {}
             Step::Ends(answer) => {
                 let Some(window) = world.window.take() else { return };
-                world.ended = (!window.back).then_some((window.number, answer));
+                world.ended = (!window.back).then_some((window, answer));
                 if world.ended.is_some() && answer == CheckAnswer::Allowed {
                     *world.noes_of(window.number) = 0;
                 }
@@ -293,6 +347,7 @@ impl Run {
                 world.now = until.max(world.now);
             }
             Step::StandsStill(time) => world.stands_still = Duration::from_millis(time),
+            Step::Resizes(columns) => world.columns = Some(columns),
             Step::Leaves => {
                 world.nobody = true;
                 asks.leave(world.now, world);
@@ -317,17 +372,32 @@ impl Run {
         let number = request.number;
         let went = match way {
             Way::Fails => Err(away()),
+            Way::IsLost(_) => Err(MeshError::NoAnswer),
             Way::IsLate => Err(refused(NOT_OPEN)),
-            Way::NotShown if answer == Answer::Yes => {
+            Way::NotShown if matches!(answer, Answer::Yes(_)) => {
                 world.unshown.insert(number);
                 Err(refused(NOT_SHOWN))
             }
             Way::GetsThere | Way::NotShown => Ok(()),
         };
-        if way == Way::Fails && !matches!(answer, Answer::Rule(_)) {
+        let said = match answer {
+            Answer::Yes(yes) => Some(Said::Yes(yes)),
+            Answer::No(_) => Some(Said::No),
+            Answer::Rule(_) => None,
+        };
+        if said.is_some() && matches!(way, Way::Fails | Way::IsLost(_)) {
             world.failed.insert(number);
         }
-        if went.is_ok() || way == Way::IsLate {
+        if let (Some(said), Way::IsLost(_)) = (said, way) {
+            let lost = world.lost.entry(number).or_insert(said);
+            *lost = said.max(*lost);
+        }
+        if went.is_ok() {
+            // It was still open, so none before this one got there.
+            world.lost.remove(&number);
+        }
+        // Whatever else is over stays open until the news of it comes.
+        if way == Way::IsLost(true) {
             world.open.retain(|open| open.number != number);
         }
         asks.settled(&Key::of(&request), went, world.now, world);
@@ -342,24 +412,34 @@ impl Run {
         if let Some(number) = standing {
             assert_eq!(world.read.unwrap().0, number, "what stands is what was shown last");
         }
-        let sent = asks.open.iter().filter(|ask| matches!(ask.stage, Stage::Sent(_)));
+        let sent = asks.open.iter().filter(|ask| matches!(ask.stage, Stage::Sent(..)));
         let sent: BTreeSet<_> = sent.map(|ask| ask.request.number).collect();
         let flight: BTreeSet<_> = world.flight.iter().map(|(one, _)| one.number).collect();
         assert_eq!(sent, flight, "each answer on its way is of a request that waits for it");
-        let window = asks.check.as_ref().map(|check| (check.key.number, check.back));
-        assert_eq!(window, world.window.map(|window| (window.number, window.back)));
-        if let Some((number, false)) = window {
-            assert_eq!(standing, Some(number), "a check is open for what stands");
+        let window = asks.check.as_ref().map(|check| Window {
+            number: check.key.number,
+            yes: check.yes,
+            back: check.back,
+        });
+        assert_eq!(window, world.window);
+        if let Some(window) = window.filter(|window| !window.back) {
+            assert_eq!(standing, Some(window.number), "a check is open for what stands");
         }
-        // Nothing waits for its turn but behind another one of the person's.
+        // Nothing waits for its turn but behind another one of the person's, whose answer went only
+        // just now if it was given, or for a wider window.
         let waits = asks.open.iter().any(|ask| ask.stage == Stage::Waits);
-        assert!(!waits || standing.is_some() || asks.open.iter().any(Ask::is_answered));
-        let rests = asks.open.iter().any(|ask| !matches!(ask.stage, Stage::Sent(_)));
+        let just_sent = asks.open.iter().any(|ask| match ask.stage {
+            Stage::Sent(_, next) => next.is_some_and(|next| next <= world.now + PATIENCE),
+            Stage::Waits | Stage::Stands { .. } | Stage::Held(_) => false,
+        });
+        assert!(!waits || standing.is_some() || just_sent || asks.narrow, "nobody is asked");
+        let rests = asks.open.iter().any(|ask| !matches!(ask.stage, Stage::Sent(_, None)));
         assert_eq!(asks.due().is_some(), rests, "whatever waits has an end");
     }
 
     /// Nobody does anything more, and every answer gets there.
     fn rest(&mut self) {
+        self.world.columns = None;
         self.step(Step::Look);
         // Each turn ends a request, a window or an answer's way.
         for _ in 0..3 * self.world.all.len() + 3 {
@@ -386,5 +466,7 @@ proptest! {
         run.rest();
         prop_assert!(run.asks.open.is_empty(), "left over: {:?}", run.asks.open);
         prop_assert!(run.world.window.is_none() && run.world.flight.is_empty());
+        // Whatever may have counted unheard was told of in the end.
+        prop_assert!(run.world.lost.is_empty() || run.world.torn, "{:?}", run.world.lost);
     }
 }

@@ -91,7 +91,7 @@ Read in their code on 2026-12-23.
 | Happy ([ec72c10f](https://github.com/slopus/happy/tree/ec72c10f), read on 2026-12-24) | its apps' `ChatPermissionButtons.swift` and `PermissionFooter.kt` | while one answer is on its way no other can be given | one that did not get there says so. There the request stays, without a word |
 | Paseo (`packages/cli`, [bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2/packages/cli), read on 2026-12-24) | `src/commands/permit`, `src/output/table.ts` | nothing | a yes is for one request that was read, and the system checks who gives it. There `permit allow <agent>` allows all that is open at that moment, also what nobody has seen, and `permit ls` shows no call |
 | Claude Code (closed), by [its changelog](https://github.com/anthropics/claude-code/blob/9ad4ed1ac70bf7f2569c45300b7312759e055d38/CHANGELOG.md), and [Trail of Bits](https://blog.trailofbits.com/2025/04/29/deceiving-users-with-ansi-terminal-codes-in-mcp/) on it, read on 2026-12-24 | its fixes of commands that hid a part of themselves: behind tabs, invisible characters or a comment in the first line | something is shown in place of an escape byte | each blank and each character that draws nothing is told, so what a new Unicode brings hides nothing either |
-| sudo ([3d19f16](https://github.com/sudo-project/sudo/tree/3d19f16a6b4e3dbc6c04c1756bd333f45a77b113), read on 2026-12-24) | `lib/util/lbuf.c`, `lib/eventlog/eventlog.c`, `lib/util/term.c` | it breaks its rows itself, writes a control character as its number, and throws away what was typed before its question | it reads bytes, so what hides or reorders text in Unicode passes there |
+| sudo ([3d19f16](https://github.com/sudo-project/sudo/tree/3d19f16a6b4e3dbc6c04c1756bd333f45a77b113), read on 2026-12-24) | `lib/util/lbuf.c`, `lib/eventlog/eventlog.c`, `lib/util/term.c`, `src/tgetpass.c` | it breaks its rows itself, writes a control character as its number, and throws away what was typed before its question | it reads bytes, so what hides or reorders text in Unicode passes there. It throws that away before its question is on the screen, so what is typed meanwhile into a terminal that stands still is a part of the answer. Here that goes only once the question can be read |
 | polkit's agent for a terminal ([d19a62d](https://github.com/polkit-org/polkit/tree/d19a62d5f94add1beb325fe29e5fba4fb5e9f126/src), read on 2026-12-24) | `polkitagent/polkitagenttextlistener.c`, `programs/pkexec.c` | no second question opens while one is open | a call is never cut and never written as it came. There the message is written as it is given, and `pkexec` cuts the middle out of a command of more than 80 characters |
 | magic-wormhole (fbe1a35) | `src/wormhole/cli/cmd_send.py` | the whole command for the other computer is shown, ready to type | the code is not part of that command |
 | croc (2008063) | `src/cli/cli.go` | the same | croc calls a code in the arguments insecure, and offers a variable; here it is typed |
@@ -361,28 +361,40 @@ IO. What building it settled:
 - **Only the system's check is a yes.** A typed `yes` opens it for the request that stands, and only a check
   that was passed for that very request allows anything. One that was taken back counts for nothing, whatever
   still comes of it. A `no` needs no check, and can be typed while one is open.
+- **A yes is for one call.** `always` is for the same call again too, until the agent ends. It is offered only
+  where the request says that it can be given, and the system's window then says so as well. What takes the
+  finger takes it each time. Words go to the agent only with a no, since the claude CLI has no place for them
+  beside a yes. So a `yes` with more behind it is none, and the request is shown again.
 - **One request stands at a time**, in the order in which this computer first saw them, and a line says how
   many more wait. What was typed before a request could be read for a second is no answer to it. So a `yes`
   that was meant for the one before opens no check for the next one. Each line brings the time at which it was
-  typed, since a terminal stands still while somebody selects text in it, and then shows all at once.
+  typed, since a terminal stands still while somebody selects text in it, and then shows all at once. A line
+  that was only begun when the request came is thrown away once that is on the screen, or it would become a
+  part of the answer.
 - **Nothing an agent wrote passes for a line of Eileen's.** Those begin at the left edge. What comes from the
   other computer is set in, in rows that Eileen breaks, with what each part is before a bar and its text
   behind it. What draws nothing or moves the cursor is told by its name or its number, and so are blanks that
   nobody would see. Nothing is dropped and nothing is cut, and a property test reads each text back from its
-  rows.
-- **The system's window has one sentence.** It holds the whole command and its folder, if a person can read
-  it as it is and it fits. Otherwise it says that the request stands in Eileen's window.
+  rows. These are as wide as the window when they are written. In one of fewer than 40 columns no request
+  stands, and a line asks for more room.
+- **The system's window has one sentence.** It holds the whole command and its folder's whole name, if a
+  person can read both as they are and they fit. Otherwise it says that the request stands in Eileen's window.
 - **Every request ends.** It is answered, its computer closes it, or its time is over. That time runs here
   too, since what a computer wants that is away stays open. An answer that does not get there is told, and the
-  request is asked again after the others that wait, so that one computer that is away does not keep the
-  person from the rest.
+  request is shown again after the others that wait. These wait for an answer that is on its way for three
+  seconds only. So one computer that is away or silent does not keep the person from the rest.
+- **What nobody knows is not told as known.** An answer may have counted there although nothing came back. The
+  person reads that at once and again when the request ends, and a yes of that kind is not counted as a no.
 - **What nobody here can allow is a no at once**, with the reason for the agent: what this release cannot
   show, what Eileen blocks, and everything once nobody can type here any more. The person reads a line about
   the first two, for each agent three times at most.
 - **After three noes in a row an agent's questions stop**, until the person types `ask again`. A request that
   ran out is a no too, and a yes sets the count back.
 - **Where nobody can be asked, the others hear that at the greeting**, and an agent is told no at once: when
-  nobody is at the terminal, and on Windows and Linux, whose checks Eileen does not have yet.
+  nobody is at the terminal, when `eileen mesh serve` was started in the background, where the system would
+  stop it for reading the terminal, and on Windows and Linux, whose checks Eileen does not have yet. A locked
+  screen or a sensor that was tried too often is no such reason, since that may be over by the time that an
+  agent asks. The person reads it at the start.
 - **One check is open on the whole computer.** `person-check.lock` is held from before its window opens until
   that has gone. While another program of Eileen's holds it, the request stands and a line says so.
 - **The terminal has a thread of its own**, so one that stands still holds up neither the node nor an answer
@@ -528,7 +540,11 @@ What the plan left open:
 - On macOS an agent can use no file tool, since Eileen cannot tell there yet where a path leads.
 - No person has answered the system's real window for an agent yet. The tests play it.
 - What a person reads of a request marks no letter that looks like another one, as a Cyrillic a does, and the
-  order of letters that are written from right to left is the terminal's.
+  order of letters that are written from right to left is the terminal's. A window that is made narrower
+  afterwards breaks the rows that stand in it itself.
+- An `eileen mesh serve` that is sent to the background after it began (Ctrl+Z, then `bg`) is stopped by the
+  system, as every program is that reads its terminal there. Until it is brought back, this computer is away
+  for the others.
 - After Eileen started again on the computer that gives the orders, the time that it shows for a request counts
   from then. The agent's computer still closes the request when its own time is over.
 - The tools say that an agent needs a permission, and not yet that its person gives it in the terminal of

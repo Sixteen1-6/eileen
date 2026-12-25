@@ -6,7 +6,8 @@ use std::io::ErrorKind;
 
 use eileen_contracts::ids::{Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
-use eileen_contracts::mesh::WantText;
+use eileen_contracts::mesh::{Want, WantCovers, WantText};
+use eileen_mesh::agents::{ENDED, NO_AGENT, NOT_OPEN, NOT_YOURS};
 use eileen_mesh::node::Refusal;
 use eileen_platform::PlatformError;
 
@@ -82,16 +83,25 @@ struct Did {
     torn: bool,
     /// How long the terminal stands still when something is written next.
     stands_still: Duration,
+    /// How wide it is, if it says so.
+    columns: Option<usize>,
 }
 
 impl Out for Did {
-    fn show(&mut self, lines: &str) -> Option<Duration> {
-        let whole = lines.starts_with('\n');
-        let command = lines.lines().find_map(|line| line.strip_prefix("  command        | run "));
-        self.all.push(match command {
-            Some(number) if whole => format!("asks {number}"),
-            _ => lines.replace('\n', " "),
-        });
+    fn columns(&self) -> Option<usize> {
+        self.columns
+    }
+
+    fn show(&mut self, lines: &str) -> bool {
+        self.all.push(lines.replace('\n', " "));
+        self.now += mem::take(&mut self.stands_still);
+        !self.torn
+    }
+
+    fn pose(&mut self, lines: &str) -> Option<Duration> {
+        let mut commands =
+            lines.lines().filter_map(|line| line.strip_prefix("  command        | run "));
+        self.all.push(format!("asks {}", commands.next().unwrap()));
         self.now += mem::take(&mut self.stands_still);
         (!self.torn).then_some(self.now)
     }
@@ -111,7 +121,8 @@ impl Out for Did {
     fn send(&mut self, request: &Request, answer: Answer) {
         let number = request.number;
         self.all.push(match answer {
-            Answer::Yes => format!("yes to {number}"),
+            Answer::Yes(Yes::Once) => format!("yes to {number}"),
+            Answer::Yes(Yes::Always) => format!("always to {number}"),
             Answer::No(None) => format!("no to {number}"),
             Answer::No(Some(words)) => format!("no to {number}: {words}"),
             Answer::Rule(why) => format!("rule for {number}: {why}"),
@@ -236,6 +247,81 @@ fn a_yes_is_the_systems_check_for_the_request_that_stands() {
 }
 
 #[test]
+fn a_yes_is_for_the_same_again_only_where_that_can_be_given_and_is_typed() {
+    let opens = "Person: let Claude on studio run “run 1” in shop";
+    let often = format!("{opens}, as often as it wants until this agent ends");
+    for (covers, needs, most) in [
+        (WantCovers::SameCall, vec![WantNeed::Yes], Yes::Always),
+        (WantCovers::ThisCall, vec![WantNeed::Yes], Yes::Once),
+        // Something that this Eileen does not know. This once can still be allowed.
+        (WantCovers::Other, vec![WantNeed::Yes], Yes::Once),
+        // The finger is given each time.
+        (WantCovers::SameCall, vec![WantNeed::Finger], Yes::Once),
+        (WantCovers::SameCall, vec![WantNeed::Yes, WantNeed::Finger], Yes::Once),
+    ] {
+        let mut request = run(1);
+        (request.want.covers, request.want.needs) = (covers, needs.clone());
+        let mut home = Home::default();
+        assert_eq!(home.wants(request.clone()), all(["rings", "asks 1"]), "{covers:?}");
+        if most == Yes::Once {
+            assert_eq!(home.types("always"), all([answers(Yes::Once)]), "{covers:?}, {needs:?}");
+        } else {
+            assert_eq!(home.types("Always."), all([&often, OPENS]));
+            assert_eq!(home.types("yes"), all([IS_OPEN]), "what the window says is what counts");
+            assert_eq!(home.checked(Ok(CheckAnswer::Allowed)), all(["always to 1"]));
+            assert_eq!(home.went(1, Ok(())), all([&format!("{WHO} was told `always`.")]));
+        }
+        let mut home = Home::default();
+        home.wants(request);
+        assert!(home.types("yes")[0].ends_with(": let Claude on studio run “run 1” in shop"));
+        assert_eq!(
+            home.types("always").last().unwrap(),
+            match most {
+                Yes::Once => answers(Yes::Once),
+                Yes::Always => IS_OPEN,
+            }
+        );
+        assert_eq!(home.checked(Ok(CheckAnswer::Allowed)), all(["yes to 1"]), "{covers:?}");
+    }
+}
+
+/// The agent would not hear them, and nobody means all of it who says "yes, but".
+#[test]
+fn a_yes_with_words_is_none_and_the_question_comes_again() {
+    let mut home = Home::default();
+    home.wants(run(1));
+    home.wants(run_of(2, 2));
+    for line in ["yes, but only the tests", "y go on", "always, please"] {
+        assert_eq!(home.types(line), all([NO_WORDS, "asks 1"]), "{line:?}");
+        assert_eq!(home.types_at_once("yes"), all([EARLY]), "it has to be read again");
+    }
+    // While the system's window has the question, that stays where it is.
+    home.types("yes");
+    assert_eq!(home.types("yes, but only the tests"), all([NO_WORDS]));
+    assert_eq!(home.types("no, only the tests"), all(["takes back", "no to 1: only the tests"]));
+    // A window that only has to close asks nothing any more.
+    assert_eq!(home.went(1, Ok(())), all([&format!("{WHO} was told no."), "asks 2"]));
+    assert_eq!(home.types("yes, but only the tests"), all([NO_WORDS, "asks 2"]));
+}
+
+#[test]
+fn the_request_that_stands_comes_again_before_any_other() {
+    let mut home = Home::default();
+    for number in 1..=3 {
+        home.wants(run(number));
+        home.says_no(number);
+    }
+    // Its place is before that of the next, and it may be asked for again.
+    home.wants(run(4));
+    home.went(4, Err(away()));
+    home.wants(run_of(2, 5));
+    home.types("ask again");
+    let one_more = "One more request waits behind that of Claude on studio (agent-2).";
+    assert_eq!(home.later(AGAIN), all([one_more]));
+    assert_eq!(home.types("yes, but only the tests"), all([NO_WORDS, "asks 5"]));
+}
+
+#[test]
 fn a_no_is_the_answer_at_once_with_what_the_person_says() {
     let long = "é".repeat(MAX_LABEL_BYTES);
     let first = "é".repeat(MAX_LABEL_BYTES / 2);
@@ -260,11 +346,11 @@ fn a_no_is_the_answer_at_once_with_what_the_person_says() {
 fn anything_else_says_what_can_be_typed() {
     let mut home = Home::default();
     home.wants(run(1));
-    for line in ["", "yes please", "yesno", "not now", "ok", "ask", "ask agains", "\u{fffd}"] {
-        assert_eq!(home.types(line), all([ANSWERS]), "{line:?}");
+    for line in ["", "yesno", "not now", "ok", "ask", "ask agains", "\u{fffd}"] {
+        assert_eq!(home.types(line), all([answers(Yes::Once)]), "{line:?}");
     }
     home.says_no(1);
-    for line in ["", "yes", "no", "ok"] {
+    for line in ["", "yes", "yes please", "always", "no", "ok"] {
         assert_eq!(home.types(line), all(["Nothing waits for your answer."]), "{line:?}");
     }
 }
@@ -354,18 +440,17 @@ fn what_this_eileen_cannot_show_or_blocks_is_a_no_at_once() {
          here."
     );
     let blocked = format!("{WHO} wants something that Eileen blocks, so it is told no.");
-    for (needs, covers, line, rule) in [
-        (vec![WantNeed::Yes, WantNeed::Other], WantCovers::ThisCall, &unknown, Rule::Unknown),
-        (vec![WantNeed::Yes], WantCovers::Other, &unknown, Rule::Unknown),
-        (vec![], WantCovers::ThisCall, &unknown, Rule::Unknown),
-        (vec![WantNeed::Bypass], WantCovers::ThisCall, &blocked, Rule::Blocked),
-        (vec![WantNeed::Bypass, WantNeed::Other], WantCovers::ThisCall, &unknown, Rule::Unknown),
-        (vec![WantNeed::Finger, WantNeed::Bypass], WantCovers::SameCall, &blocked, Rule::Blocked),
+    for (needs, line, rule) in [
+        (vec![WantNeed::Yes, WantNeed::Other], &unknown, Rule::Unknown),
+        (vec![], &unknown, Rule::Unknown),
+        (vec![WantNeed::Bypass], &blocked, Rule::Blocked),
+        (vec![WantNeed::Bypass, WantNeed::Other], &unknown, Rule::Unknown),
+        (vec![WantNeed::Finger, WantNeed::Bypass], &blocked, Rule::Blocked),
     ] {
         let mut home = Home::default();
         let asks = |number| {
             let mut request = run(number);
-            (request.want.needs, request.want.covers) = (needs.clone(), covers);
+            request.want.needs.clone_from(&needs);
             request
         };
         let no = |number| format!("rule for {number}: {}", rule.for_the_agent());
@@ -479,50 +564,168 @@ fn the_person_says_which_agent_may_ask_again() {
 }
 
 #[test]
-fn an_answer_that_does_not_get_there_is_asked_for_again() {
+fn a_request_whose_answer_does_not_get_there_is_shown_again_whole() {
     let why = "  why            | that computer cannot be reached: it sleeps";
+    let failed = |said: &str, again: &str| {
+        format!(
+            "Your {said} did not get through to {WHO}, which still waits. You are asked {again}."
+        )
+    };
     let mut home = Home::default();
     home.wants(run(1));
     home.types("yes");
     home.checked(Ok(CheckAnswer::Allowed));
-    let failed = |said: &str, next: &str| {
-        format!("Your {said} did not get through to {WHO}, which still waits. {next}")
-    };
-    let shown = home.went(1, Err(away()));
-    let line = format!("{} {why}", failed("yes", "Type your answer again."));
-    assert_eq!(shown, all([&line]), "it stands as it is");
+    assert_eq!(home.went(1, Err(away())), all([&failed("yes", "again"), why, "asks 1"]));
     assert_eq!(home.types_at_once("yes"), all([EARLY]));
-    // With another one behind it, that one comes first.
+    // Another one comes first, whether it waits or stands by then.
     home.wants(run_of(2, 2));
     home.types("no");
-    let line = format!("{} {why}", failed("no", "You are asked again after the others."));
-    assert_eq!(home.went(1, Err(away())), all([&line, "asks 2"]));
-    home.says_no(2);
-    assert_eq!(home.types("no"), all(["no to 1"]), "it was shown once more, whole");
-    let late = format!("Your no came too late: {WHO} no longer waits for it.");
-    home.later(30 * MINUTE);
-    assert_eq!(home.went(1, Err(MeshError::NoAnswer)), all([&late]));
+    let behind = failed("no", "again after the others");
+    assert_eq!(home.went(1, Err(away())), all([&behind, why, "asks 2"]));
+    assert_eq!(home.says_no(2), all(["Claude on studio (agent-2) was told no.", "asks 1"]));
+    home.wants(run_of(2, 3));
+    home.types("no");
+    home.later(PATIENCE);
+    let one_more = "One more request waits behind that of Claude on studio (agent-2).";
+    assert_eq!(home.went(1, Err(away())), all([&behind, why, one_more]));
+}
+
+#[test]
+fn an_answer_on_its_way_holds_the_others_up_for_a_moment_only() {
+    let mut home = Home::default();
+    home.wants(run(1));
+    home.wants(run_of(2, 2));
+    assert_eq!(home.types("no"), all(["no to 1"]));
+    let moment = Duration::from_nanos(1);
+    assert_eq!(home.later(PATIENCE.checked_sub(moment).unwrap()), all([]));
+    assert_eq!(home.later(moment), all(["asks 2"]));
+    assert_eq!(home.types("no"), all(["no to 2"]), "the first one is still on its way");
+    assert_eq!(home.went(1, Ok(())), all([&format!("{WHO} was told no.")]));
+}
+
+#[test]
+fn an_answer_that_may_have_got_there_is_never_told_as_a_sure_one() {
+    for error in [MeshError::NoAnswer, MeshError::Restarted, MeshError::Unreadable] {
+        let mut home = Home::default();
+        home.wants(run(1));
+        home.types("no");
+        let failed = format!("Your no may not have got through to {WHO}. You are asked again.");
+        assert_eq!(home.went(1, Err(error.clone())).first(), Some(&failed), "{error}");
+    }
+    let stops = format!("That was the third no in a row for {WHO}, so");
+    for (said, word) in [(CheckAnswer::Allowed, "yes"), (CheckAnswer::Denied, "no")] {
+        for end in ["closed", "over", "slow", "late", "failed and closed"] {
+            let mut home = Home::default();
+            for number in 1..=3 {
+                home.wants(run(number));
+                home.types("yes");
+                home.checked(Ok(said));
+                if end == "slow" {
+                    home.later(30 * MINUTE);
+                }
+                let failed = home.went(number, Err(MeshError::NoAnswer));
+                if end == "late" || end == "failed and closed" {
+                    assert_eq!(home.types("no"), all([&format!("no to {number}")]));
+                }
+                let did = match end {
+                    "closed" => home.closes(number),
+                    "over" => home.later(30 * MINUTE),
+                    "slow" => failed,
+                    "late" => home.went(number, Err(refused(NOT_OPEN))),
+                    _ => {
+                        home.went(number, Err(away()));
+                        home.closes(number)
+                    }
+                };
+                let told = format!(
+                    "{WHO} no longer waits for your answer. Your {word} may have got through."
+                );
+                assert_eq!(did.first(), Some(&told), "{end}");
+                // A yes is no no, whatever came after it.
+                let is_third = did.get(1).is_some_and(|line| line.starts_with(&stops));
+                assert_eq!(is_third, word == "no" && number == 3, "{end}: {did:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn of_two_answers_that_may_have_got_there_the_one_that_allows_more_is_told() {
+    for (first, second, told) in [
+        ("always", "yes", "`always`"),
+        ("yes", "always", "`always`"),
+        ("always", "no", "`always`"),
+        ("no", "yes", "yes"),
+        ("no", "no", "no"),
+    ] {
+        let mut home = Home::default();
+        let mut request = run(1);
+        request.want.covers = WantCovers::SameCall;
+        home.wants(request);
+        for line in [first, second] {
+            home.types(line);
+            if line != "no" {
+                home.checked(Ok(CheckAnswer::Allowed));
+            }
+            home.went(1, Err(MeshError::NoAnswer));
+        }
+        let told =
+            format!("{WHO} no longer waits for your answer. Your {told} may have got through.");
+        assert_eq!(home.closes(1), all([&told]), "{first}, {second}");
+    }
 }
 
 #[test]
 fn an_answer_to_what_is_over_says_so() {
+    let late = format!("Your no came too late: {WHO} no longer waits for it.");
     for over in [ENDED, NO_AGENT, NOT_OPEN, NOT_YOURS] {
         let mut home = Home::default();
         home.wants(run(1));
         home.types("no");
-        let late = format!("Your no came too late: {WHO} no longer waits for it.");
         assert_eq!(home.went(1, Err(refused(over))), all([&late]), "{over}");
         assert_eq!(home.asks.due(), None, "{over}");
     }
-    // One that its computer closed meanwhile is over too, whatever becomes of the answer.
-    let mut home = Home::default();
-    home.wants(run(1));
-    home.types("no");
+    // One that its computer closed meanwhile is over too, and one whose time is, whatever becomes
+    // of the answer.
     let key = Key::of(&run(1));
-    assert_eq!(home.closes(1), all([]), "how the answer went is yet to come");
-    home.asks.settled(&key, Err(away()), home.did.now, &mut home.did);
-    let late = format!("Your no came too late: {WHO} no longer waits for it.");
-    assert_eq!(home.did(), all([&late]));
+    for closes in [true, false] {
+        let mut home = Home::default();
+        home.wants(run(1));
+        home.types("no");
+        let meanwhile = if closes { home.closes(1) } else { home.later(30 * MINUTE) };
+        assert_eq!(meanwhile, all([]), "how the answer went is yet to come");
+        home.asks.settled(&key, Err(away()), home.did.now, &mut home.did);
+        assert_eq!(home.did(), all([&late]));
+    }
+}
+
+#[test]
+fn what_is_over_here_is_not_asked_again_until_its_computer_closes_it() {
+    for went in [Ok(()), Err(refused(NOT_OPEN))] {
+        let mut home = Home::default();
+        home.wants(run(1));
+        home.types("no");
+        home.asks.settled(&Key::of(&run(1)), went, home.did.now, &mut home.did);
+        assert_eq!(home.did().len(), 1);
+        assert_eq!(home.look(), all([]), "the news of it is still on its way");
+        assert_eq!(home.closes(1), all([]));
+    }
+}
+
+#[test]
+fn a_window_that_is_too_narrow_shows_no_request() {
+    let mut home = Home::default();
+    home.did.columns = Some(LEAST_COLUMNS - 1);
+    assert_eq!(home.wants(run(1)), all(["rings", TOO_NARROW]));
+    assert_eq!(home.look(), all([]), "it is said once");
+    assert_eq!(home.types("yes"), all([TOO_NARROW]), "nothing stands that this could answer");
+    home.did.columns = Some(LEAST_COLUMNS);
+    assert_eq!(home.types(""), all(["asks 1"]));
+    home.did.columns = Some(LEAST_COLUMNS - 1);
+    assert_eq!(home.says_no(1), all([&format!("{WHO} was told no.")]));
+    home.wants(run(2));
+    home.later(30 * MINUTE);
+    assert_eq!(home.types(""), all(["Nothing waits for your answer."]));
 }
 
 #[test]

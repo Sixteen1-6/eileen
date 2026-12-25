@@ -16,7 +16,7 @@ use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use eileen_contracts::mesh::PermitBy;
+use eileen_contracts::mesh::{PermitAnswer, PermitBy};
 use eileen_mesh::backend::{MeshError, MeshEvent};
 use eileen_mesh::serve::{Permits, Request};
 use eileen_platform::{CheckAnswer, CheckBy, CheckWords};
@@ -27,7 +27,8 @@ use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until, timeout};
 
-use super::{Answer, Asks, Key, Out};
+use super::answer::{Answer, Yes};
+use super::{Asks, Key, Out};
 use crate::mesh::talk::{Talk, Typed};
 use crate::wiring::person::{Person, Question, Unasked};
 
@@ -111,17 +112,18 @@ impl Source for Permits {
     }
 
     async fn settle(&self, request: &Request, answer: Answer) -> Result<(), MeshError> {
-        let (allow, by, words) = permit_of(answer);
-        Self::settle(self, request, allow, by, words).await.map(drop)
+        let (answer, by, words) = permit_of(answer);
+        Self::settle(self, request, answer, by, words).await.map(drop)
     }
 }
 
-/// Whether `answer` allows, whose it is, and what the agent hears beside it.
-fn permit_of(answer: Answer) -> (bool, PermitBy, Option<String>) {
+/// What `answer` allows, whose it is, and what the agent hears beside it.
+fn permit_of(answer: Answer) -> (PermitAnswer, PermitBy, Option<String>) {
     match answer {
-        Answer::Yes => (true, PermitBy::Person, None),
-        Answer::No(words) => (false, PermitBy::Person, words),
-        Answer::Rule(why) => (false, PermitBy::Rule, Some(why.to_owned())),
+        Answer::Yes(Yes::Once) => (PermitAnswer::AllowOnce, PermitBy::Person, None),
+        Answer::Yes(Yes::Always) => (PermitAnswer::AllowSame, PermitBy::Person, None),
+        Answer::No(words) => (PermitAnswer::Deny, PermitBy::Person, words),
+        Answer::Rule(why) => (PermitAnswer::Deny, PermitBy::Rule, Some(why.to_owned())),
     }
 }
 
@@ -226,9 +228,17 @@ impl<W, S> Hands<W, S> {
 }
 
 impl<W: Write, S: Source> Out for Hands<W, S> {
-    fn show(&mut self, lines: &str) -> Option<Duration> {
-        // Only once it is written: a terminal that stands still takes lines all the same.
-        self.talk.say(lines).ok().map(|()| self.now())
+    fn columns(&self) -> Option<usize> {
+        self.talk.columns()
+    }
+
+    fn show(&mut self, lines: &str) -> bool {
+        self.talk.say(lines).is_ok()
+    }
+
+    fn pose(&mut self, lines: &str) -> Option<Duration> {
+        let since = self.talk.pose(lines).ok()?;
+        Some(since.saturating_duration_since(self.start))
     }
 
     fn ring(&mut self) {
@@ -254,7 +264,8 @@ impl<W: Write, S: Source> Out for Hands<W, S> {
 
     fn send(&mut self, request: &Request, answer: Answer) {
         let said = match answer {
-            Answer::Yes => "yes",
+            Answer::Yes(Yes::Once) => "yes",
+            Answer::Yes(Yes::Always) => "always",
             Answer::No(_) => "no",
             Answer::Rule(_) => "no, by rule",
         };
@@ -278,4 +289,4 @@ impl<W, S> Drop for Hands<W, S> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::mesh) mod tests;
