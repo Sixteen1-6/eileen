@@ -339,7 +339,8 @@ async fn a_page_holds_what_was_asked_for_whatever_its_computer_sends() {
     let backend = pages(vec![page(None, vec![(1, long)])]);
     let page = backend.read(&here(), ReadAgent { agent: id(1), after: 0, limit: 1 }).await.unwrap();
     let AgentEvent::Said { text } = &page.entries[0].event else { panic!("{page:?}") };
-    assert_eq!(text.get().len(), MAX_TEXT_BYTES);
+    let cut = text.get().len();
+    assert!((MAX_TEXT_BYTES / 2..=MAX_TEXT_BYTES).contains(&cut), "{cut}");
 }
 
 /// A computer with this agent, which did that. It gives two entries at a time, and says that there

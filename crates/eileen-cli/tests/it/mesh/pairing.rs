@@ -398,7 +398,7 @@ async fn a_code_that_was_mistyped_is_asked_for_again() {
     };
     let ((pairs, ()), (joins, (short, wrong))) = both(&desk, &laptop, at_home, at_the_other).await;
     assert!(short.contains("That is no code: it needs 20 letters and digits."), "{short}");
-    assert!(wrong.contains("The code did not match."), "{wrong}");
+    assert!(wrong.contains("The code did not match, or another computer"), "{wrong}");
     assert_eq!((pairs, joins), (Ok(()), Ok(())), "a wrong code uses up nothing");
     assert_eq!((paired(&desk).len(), paired(&laptop).len()), (1, 1));
 }
