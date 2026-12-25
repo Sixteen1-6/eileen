@@ -758,6 +758,11 @@ is still open. The platform-neutral parts that need no window are built ahead of
     on the strip has a contrast of at least 4.5:1 with its background, whatever is behind the HUD
     and in both themes (`every_text_on_a_strip_that_asks_stands_out_on_any_background`). Secondary
     text had 3.8:1 there and the hint under a greyed line 3.6:1, so both are lighter now.
+- `hud.opacity` alone says how much shows through the HUD: its boxes are opaque. They let a tenth
+  through themselves at first, and the window's opacity came on top. So the HUD was translucent at
+  100 percent too, and at the default of 90 percent the line of a failed job had a contrast of 3.5:1
+  over a white page. Now every text of both windows has at least 4.5:1 at the default, whatever is
+  behind the HUD (`every_text_stands_out_on_any_background_at_the_default_opacity`).
 
 ## Outcome
 

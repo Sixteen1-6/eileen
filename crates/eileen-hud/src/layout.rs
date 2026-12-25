@@ -411,9 +411,10 @@ struct Theme {
     track: Rgba,
 }
 
-/// The default theme: light text on a dark, slightly translucent panel.
+/// The default theme: light text on dark boxes. They are opaque, so that `hud.opacity_pct` alone
+/// says how much of what is behind them shows through.
 const NORMAL: Theme = Theme {
-    panel: Rgba([24, 24, 28, 230]),
+    panel: Rgba([24, 24, 28, 255]),
     border: None,
     text: Rgba([242, 242, 242, 255]),
     dim: Rgba([180, 180, 188, 255]),
