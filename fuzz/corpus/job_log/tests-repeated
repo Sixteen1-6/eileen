@@ -1,0 +1,41 @@
+ Nextest run ID bc71 with nextest profile: nightly
+    Starting 4 tests across 2 binaries (319 tests skipped)
+────────────
+ Stress test iteration 1 (00:00:00/00:25:00 elapsed so far, 00:25:00 remaining)
+  TRY 1 FAIL [   0.005s] [1] (───) demo always
+  stderr ───
+
+    thread 'always' (1) panicked at src/a.rs:1:1:
+    never works
+    note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+  TRY 2 FAIL [   0.005s] [1] (───) demo always
+  TRY 3 FAIL [   0.005s] [1] (1/4) demo always
+  TRY 1 FAIL [   0.007s] [1] (───) demo sometimes
+  stderr ───
+
+    thread 'tokio-rt-worker' (3) panicked at src/b.rs:2:2:
+    another thread's
+    thread 'sometimes' (2) panicked at src/a.rs:2:2:
+    the first time
+
+  TRY 2 PASS [   0.006s] [1] (2/4) demo sometimes
+           - test configured to fail if flaky
+  TRY 1 SLOW [> 10.000s] [1] (───) demo hangs
+TRY 1 TRMNTG [> 30.000s] [1] (───) demo hangs
+   TRY 1 TMT [  30.005s] [1] (───) demo hangs
+  stdout ───
+
+    running 1 test
+
+    (test timed out)
+
+ Stress test [  90.020s] iteration 1: 4 tests run: 1 passed, 3 failed, 319 skipped
+────────────
+     Summary [1500.018s] 1200 stress run iterations: 0 passed, 1200 failed
+  TRY 3 FAIL [   0.005s] [1] (1/4) demo always
+ FLKY-FL 2/3 [   0.006s] [1] (2/4) demo sometimes
+   TRY 3 TMT [  30.004s] [1] (4/4) demo hangs
+  TRY 3 FAIL [   0.005s] [2] (1/4) demo always
+  TRY 3 FAIL [   0.007s] [3] (1/4) demo sometimes
+error: test run failed

@@ -149,6 +149,7 @@ fn every_command_section_4b5_names_parses() {
             "desktop-lock" => parse_strs(&[name, "--hold"]),
             "tidy" => parse_strs(&[name, "denylist-add"]),
             "fuzz" => parse_strs(&[name, "--build"]),
+            "failures" => parse_strs(&[name, "a.log"]),
             _ => parse_strs(&[name]),
         };
         assert!(parsed.is_ok(), "`cargo xtask {name}` parses: {parsed:?}");
@@ -273,5 +274,14 @@ fn fuzz_runs_targets_builds_or_lists_them() {
         &["fuzz", "sim", "sim"],
     ] {
         assert!(parse_strs(wrong).is_err(), "{wrong:?} is refused");
+    }
+}
+
+#[test]
+fn failures_takes_the_file_that_holds_the_log() {
+    let log = PathBuf::from("a.log");
+    assert_eq!(parse_strs(&["failures", "a.log"]), Ok(Command::Failures { log }));
+    for args in [&["failures"][..], &["failures", "a.log", "b.log"], &["failures", "--log"]] {
+        assert!(parse_strs(args).is_err_and(|e| e.contains("takes the file")), "{args:?}");
     }
 }
