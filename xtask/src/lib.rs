@@ -120,6 +120,12 @@ fn repo_root() -> std::path::PathBuf {
     manifest_dir.parent().unwrap_or(manifest_dir).to_path_buf()
 }
 
+/// `cargo xtask lint-repo` over the tree at `root`, for the integration tests' scratch trees.
+#[doc(hidden)]
+pub fn lint_repo(root: &std::path::Path, out: &mut dyn Write) -> io::Result<ExitCode> {
+    lint_repo::main(root, out)
+}
+
 /// Runs one `cargo xtask` command with the arguments after the program name and returns the
 /// process exit code.
 pub fn run<I>(args: I) -> ExitCode
