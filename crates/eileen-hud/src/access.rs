@@ -54,7 +54,7 @@ pub fn reach(input: &HudInput) -> Option<Reach> {
         HudInput::CancelJob(_) => Reach::Say("cancel <job>"),
         HudInput::PauseDesktopJobs => Reach::SayOrPress("pause the agents", Hotkey::HandsOff),
         HudInput::ContinueDesktopJobs => Reach::Say("continue"),
-        HudInput::SaveScenario => Reach::Say("save that as a test"),
+        HudInput::SaveScenario { .. } => Reach::Say("save that as a test"),
         HudInput::Answer { .. } => Reach::Say("the second one"),
         HudInput::AcceptRoute { .. } => Reach::Say("add that server"),
         HudInput::RunHeardLine { .. } => Reach::Say("that was for you"),
@@ -65,7 +65,7 @@ pub fn reach(input: &HudInput) -> Option<Reach> {
         // (docs/wp/WP8-hud.md, Surprises).
         HudInput::StartAnyway(_) => Reach::Say("start it anyway"),
         HudInput::Fix { .. } => Reach::Say("fix it"),
-        HudInput::Back => Reach::SayOrPress("back", Hotkey::HandsOff),
+        HudInput::Back { .. } => Reach::SayOrPress("back", Hotkey::HandsOff),
         HudInput::DismissPanel
         | HudInput::ApproveSkillLine { .. }
         | HudInput::ApproveDraft { .. }
