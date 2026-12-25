@@ -271,24 +271,29 @@ fn a_run_with_no_session_bus_warns_once_that_it_has_no_shell() {
     assert_eq!(logged.end(), [], "and nothing of the toasts, the hotkey or the tray");
 }
 
-/// The mutes' line comes first, since the thread takes toasts once it has shown the tray.
+/// The component's task takes one effect at a time and writes what the thread has told it before it
+/// takes the next, so once the last of three toasts after a refusal has reached the server, the
+/// log has every line of the refusals.
 #[test]
 fn toasts_not_shown_are_one_warning_until_one_is_shown_and_never_name_their_text() {
     let bus = PrivateBus::start();
     let mut fakes = Fakes::new();
     let mut asked = desktop_on(&bus, &mut fakes);
     let logged = Logged::start(following(&bus, DEFAULT_DEADLINE));
+    // First, since the thread takes toasts once it has shown the tray.
     logged.line().mutes(Level::WARN);
-    for title in [REFUSED, REFUSED, SHOWN, REFUSED] {
+    for title in [REFUSED, REFUSED, SHOWN, SHOWN, SHOWN] {
         logged.toast(title);
         assert_eq!(asked.blocking_recv().unwrap().summary, title, "it reached the server");
     }
-    for again in ["the first", "the one after a toast shown"] {
-        let line = logged.line();
+    let refused: Vec<Line> = logged.lines.try_iter().collect();
+    assert_eq!(refused.len(), 1, "the second in a row is no news: {refused:?}");
+    logged.toast(REFUSED);
+    for line in [&refused[0], &logged.line()] {
         let (part, reason) = line.unserved();
-        assert_eq!(part, "toasts", "{again}");
-        assert!(reason.contains("notification service did not take it"), "{again}: {reason}");
-        assert!(!format!("{line:?}").contains(REFUSED), "{again}: the toast's title");
+        assert_eq!(part, "toasts", "{line:?}");
+        assert!(reason.contains("notification service did not take it"), "{reason}");
+        assert!(!format!("{line:?}").contains(REFUSED), "the toast's title: {line:?}");
     }
-    assert_eq!(logged.end(), [], "the second in a row is no news");
+    assert_eq!(logged.end(), [], "and nothing else");
 }

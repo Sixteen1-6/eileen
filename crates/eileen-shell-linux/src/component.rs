@@ -261,8 +261,9 @@ impl Component for Shell {
 }
 
 /// Takes effects, handing each toast and each change of the mute to the thread, sends the core
-/// what the thread's shell asks of it, writes the log's lines, and has the thread try the hotkey again when no portal
-/// answered for it, and the tray when it has no item, until shutdown or the source's close.
+/// what the thread's shell asks of it, writes the log's lines, and has the thread try the hotkey
+/// again when no portal answered for it, and the tray when it has no item, until shutdown or the
+/// source's close.
 async fn run(
     config: ShellConfig,
     clock: Arc<dyn Clock>,

@@ -357,9 +357,13 @@ mod tests {
         let (hotkey, shown) = told(&news).expect("both have answered");
         assert!(hotkey.contains("is not there"), "{hotkey}");
         assert_eq!(shown, "ready", "the tray");
-        news.hotkey_failed(PlatformError::DeadlineExceeded { call: HOTKEY });
-        news.hotkey_failed(PlatformError::Unavailable { what: HOTKEY });
-        assert_eq!(told(&news), None, "tries that failed, each for a reason of its own");
+        for again in [
+            PlatformError::Unavailable { what: HOTKEY },
+            PlatformError::DeadlineExceeded { call: HOTKEY },
+        ] {
+            news.hotkey_failed(again.clone());
+            assert_eq!(told(&news), None, "a try that failed again: {again}");
+        }
         hears(bound("Press Ctrl+Alt+M"));
         let ready = || Some(("ready".to_owned(), "ready".to_owned()));
         assert_eq!(told(&news), ready(), "a later try worked");
