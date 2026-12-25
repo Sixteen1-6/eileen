@@ -140,6 +140,7 @@ fn what_the_user_says_is_what_the_window_shows() {
         // A leader, the time of day, and an odd start.
         ("00:58:30:00", hour - 90, 6_000, "1:15:30", "01:15:30:00", Some("02:15:30:00")),
         ("00:58:30:00", hour - 90, 6_000, "0:59:00", "01:59:00:00", Some("00:59:00:00")),
+        ("00:58:30:00", hour - 90, 6_000, "0:59:59", "01:59:59:00", Some("00:59:59:00")),
         ("00:58:30:00", hour - 90, 2_400, "0:59:00", "00:59:00:00", None),
         ("14:23:17:00", 51_797, hour, "0:15:30", "14:38:47:00", None),
         ("14:23:17:00", 51_797, hour, "14:30:00", "14:30:00:00", None),
@@ -157,8 +158,10 @@ fn what_the_user_says_is_what_the_window_shows() {
         let meant = (place.tc.as_str(), second.as_deref());
         assert_eq!(meant, (tc, other), "{said} on {long_s} s from {start_tc}");
     }
-    let with_leader = ruler(24.0, "00:59:50:00", 86_160, 60_000);
-    assert_eq!(with_leader.said(-10.0).unwrap(), (with_leader.at(-10.0).unwrap(), None));
+    for (start_tc, start_frame) in [("00:59:50:00", 86_160), ("23:58:30:00", 2_071_440)] {
+        let with_leader = ruler(24.0, start_tc, start_frame, 60_000);
+        assert_eq!(with_leader.said(-5.0).unwrap(), (with_leader.at(-5.0).unwrap(), None));
+    }
 }
 
 #[test]
@@ -183,7 +186,12 @@ fn what_is_not_on_the_timeline_is_refused_with_where_it_goes() {
     assert_eq!(party_ends.to_string(), text);
 
     assert_eq!(party().at(2_400.0).unwrap().tc, "01:40:00:00", "the end is on it");
-    let never = [6_000.04, -0.04, 1e9, -1e9, 1e300, f64::INFINITY, f64::NEG_INFINITY, f64::NAN];
+    // The third is 15:30 again if its number does not fit.
+    let never = [6_000.04, -0.04, 178_957_900.666_666_7, 1e9, -1e9, 1e300].into_iter().chain([
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NAN,
+    ]);
     for offset_s in never {
         assert_eq!(party().at(offset_s).as_ref(), Err(&party_ends), "{offset_s}");
         assert_eq!(party().said(offset_s), Err(party_ends.clone()), "{offset_s}");
@@ -194,6 +202,8 @@ fn what_is_not_on_the_timeline_is_refused_with_where_it_goes() {
     for tc in ["00:40:00:01", "01:40:00:01", "02:00:00:00", "23:59:59:23"] {
         assert_eq!(party().find(tc).as_ref(), Err(&party_ends), "{tc}");
     }
+    let from_zero = ruler(24.0, "00:00:00:00", 0, 86_400);
+    assert_eq!(from_zero.at(-1.0), Err(outside("00:00:00:00", "01:00:00:00")));
     let late = ruler(25.0, "10:00:00:00", 900_000, 90_000);
     assert_eq!(late.find("09:59:50:00"), Err(outside("10:00:00:00", "11:00:00:00")));
 
@@ -232,7 +242,7 @@ fn a_timeline_goes_on_after_midnight() {
     let longest = ruler(24.0, "01:00:00:00", 86_400, u64::MAX);
     assert_eq!(longest.outside(), outside("01:00:00:00", "00:59:59:23"));
     assert_eq!(longest.find("00:59:59:23").unwrap().from_start, 2_073_599);
-    for past in [2_160_000, u64::from(u32::MAX), u64::from(u32::MAX) + 86_400, u64::MAX] {
+    for past in [2_160_000, u64::from(u32::MAX), (1 << 32) + 86_400, u64::MAX] {
         assert_eq!(longest.frame(past), Err(longest.outside()), "{past}");
     }
     assert_eq!(longest.marker(i64::MAX), Err(longest.outside()));

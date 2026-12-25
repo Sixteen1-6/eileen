@@ -8,7 +8,7 @@
 //!
 //! Times count from the timeline's first frame ([`Ruler::at`]). A timeline that starts shortly
 //! before a whole hour has a leader there, such as bars and a slate, and its times count from the
-//! hour. What the user says goes by the window instead where the two differ ([`Ruler::said`]).
+//! hour. A time that is said as the window shows it goes by the window ([`Ruler::said`]).
 //!
 //! Drop-frame timecode stays with the clock by leaving out numbers, never frames: at 29.97 the
 //! first two of each minute but every tenth, at 59.94 four and at 119.88 eight. A number that is
@@ -129,11 +129,12 @@ impl Ruler {
         self.counted(offset_s).ok_or_else(|| self.outside())
     }
 
-    /// The place that the user means by a time, and the other one that they may mean by it.
+    /// The place that the user means by a time that they say as Resolve's window shows it
+    /// (`as_shown` in the contract), and the other one that they may mean by it.
     ///
-    /// They say what Resolve's window shows, and leave out an hour that is always the same. So
-    /// "15:30" is a time from the start, and "1:15:30" is the timecode itself, also on two hours
-    /// that start at one hour. When the timeline has no such place, it is the other way round.
+    /// They leave out an hour that is always the same. So "15:30" is a time from the start, and
+    /// "1:15:30" is the timecode itself, also on two hours that start at one hour. When the
+    /// timeline has no such place, it is the other way round.
     pub fn said(self, time_s: f64) -> Result<(Place, Option<Place>), NoPlace> {
         let counted = self.counted(time_s);
         let shown = self.number(time_s).and_then(|number| self.shows(number));
