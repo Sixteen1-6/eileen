@@ -322,6 +322,28 @@ fn a_monitor_that_changed_gets_the_same_frame_again_and_a_click_on_it_counts() {
     assert_eq!(core.hears(), [(UNMUTE, true)], "it had settled");
 }
 
+/// As by a program that arranges the windows of every app. A click finds its button by the place that
+/// the strip has in the frame, so while the strip is elsewhere it can hit another than the one that
+/// the user saw.
+#[test]
+fn a_window_that_something_else_moved_is_drawn_again_and_all_on_it_is_new() {
+    let clock = ManualClock::new(at(0));
+    let (mut hud, core) = hud(&clock);
+    core.says(&HudState { approvals: asking(&[email()]).approvals, ..muted() });
+    turn(&mut hud, HudEvent::Nothing);
+    clock.advance(SETTLED);
+    turn(&mut hud, HudEvent::Moved);
+    let last = hud.surface.frames.last().unwrap().clone();
+    let allow = click_on(&last, &HudInput::Approve(email()));
+    turn(&mut hud, allow);
+    assert!(hud.surface.frames.ends_with(&[last.clone(), last.clone()]), "in its place again");
+    turn(&mut hud, click_on(&last, &UNMUTE));
+    assert_eq!(core.hears(), [(HudInput::Mute, true)], "neither had settled there");
+    clock.advance(SETTLED);
+    turn(&mut hud, allow);
+    assert_eq!(core.hears(), [(HudInput::Approve(email()), true)]);
+}
+
 /// A drawing that failed.
 fn failed() -> PlatformError {
     PlatformError::Os { call: "draw", code: 5 }

@@ -203,13 +203,14 @@ is still open. The platform-neutral parts that need no window are built ahead of
 - The HUD process's loop (`eileen_hud::process`): it reads the core's state lines from one pipe,
   draws each new frame on any `HudSurface`, waits for the next event or for the next step of a
   countdown, and writes the clicks that count to another pipe. A monitor that changed gets the frame
-  again even when it stays the same, because the system may have moved the windows. Windows that
-  fail to draw are hidden and tried again, and after five failures in a row, each a second or more
-  after the last, the process ends, so that the core starts another. A frame that the surface has no
-  way to draw ends nothing, since another process could not draw it either.
-  It is tested on a surface that a test plays. On a Mac the binary runs it in the windows of
-  `eileen-hud-mac` ([WP13-macos.md](WP13-macos.md), "The HUD's program on a Mac"); elsewhere it
-  says that it is not built yet.
+  again even when it stays the same, because the system may have moved the windows. When something
+  else has moved one, all that shows counts as new too, because a click finds its button by the
+  place that the frame gave it. Windows that fail to draw are hidden and tried again, and after five
+  failures in a row, each a second or more after the last, the process ends, so that the core starts
+  another. A frame that the surface has no way to draw ends nothing, since another process could not
+  draw it either. It is tested on a surface that a test plays. On a Mac the binary runs it in the
+  windows of `eileen-hud-mac` ([WP13-macos.md](WP13-macos.md), "The HUD's program on a Mac");
+  elsewhere it says that it is not built yet.
 
 ## Surprises
 
