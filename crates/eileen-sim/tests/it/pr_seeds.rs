@@ -161,13 +161,11 @@ fn the_seeds_lose_the_speaker_under_her_words() {
     let lost = PR_SEEDS.iter().any(|seed| {
         // The device reports how far it is until the utterance is over.
         let mut playing = false;
-        run_seed(&profile, *seed, None).unwrap().inputs.iter().any(|record| match &record.input {
-            Input::Playback(PlaybackEvent::Stalled) => playing,
-            Input::Playback(event) => {
-                playing = matches!(event, PlaybackEvent::Played { .. });
-                false
-            }
-            _ => false,
+        run_seed(&profile, *seed, None).unwrap().inputs.iter().any(|record| {
+            let Input::Playback(event) = &record.input else { return false };
+            let was_playing = playing;
+            playing = matches!(event, PlaybackEvent::Played { .. });
+            was_playing && matches!(event, PlaybackEvent::Stalled)
         })
     });
     assert!(lost, "none does");
