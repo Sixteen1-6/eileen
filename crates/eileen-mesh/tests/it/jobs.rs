@@ -35,7 +35,7 @@ use tokio::time::{Instant, sleep, timeout};
 
 use super::sim::{Draw, Fault, net, roster};
 
-const SECOND: Duration = Duration::from_secs(1);
+pub(super) const SECOND: Duration = Duration::from_secs(1);
 const AGENTS: u128 = 3;
 
 /// What each session was told, in order.
@@ -78,7 +78,7 @@ impl SessionStarter for Player {
                 words = match session.next().await {
                     Some(Told::Message(_, words)) => words,
                     Some(Told::Answer(_, answers)) => answers.concat(),
-                    Some(Told::Interrupt) => panic!("nobody interrupts"),
+                    Some(told @ (Told::Permit { .. } | Told::Interrupt)) => panic!("{told:?}"),
                     None => return AgentEnd::Exited,
                 };
             }
@@ -182,7 +182,7 @@ pub(super) fn node(
 type Home = Carried<Node>;
 
 /// Asks until there is an answer, as whoever hears that none came may do.
-async fn insist<'a, T>(ask: impl Fn() -> Pending<'a, T>) -> T {
+pub(super) async fn insist<'a, T>(ask: impl Fn() -> Pending<'a, T>) -> T {
     loop {
         match ask().await {
             Ok(answer) => return answer,
@@ -242,7 +242,7 @@ async fn asked(home: &Home, machine: &MachineId, agent: AgentId) -> Question {
 }
 
 /// Everything the host has of an agent.
-fn journal(host: &Host, agent: AgentId) -> Vec<AgentEntry> {
+pub(super) fn journal(host: &Host, agent: AgentId) -> Vec<AgentEntry> {
     let read = ReadAgent { agent, after: 0, limit: 256 };
     let read = serde_json::to_value(read).unwrap().as_object().unwrap().clone();
     let page = Value::Object(host.ask(name::READ, read).unwrap());

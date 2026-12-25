@@ -15,12 +15,14 @@ use tokio::time::timeout;
 use super::{LAST_NEWS_DEADLINE, NOT_ALLOWED};
 use crate::conn::{Conn, End};
 use crate::host::Host;
-use crate::node::{Body, Heard, Refusal};
+use crate::node::{Body, Heard, MachineId, Refusal};
 use crate::remote::Remote;
 
 /// What this computer's home may ask of it, and what it hears.
 struct Orders {
     host: Host,
+    /// The home, by the id of its greeting.
+    home: Option<MachineId>,
     news: Receiver<AgentNews>,
 }
 
@@ -39,9 +41,16 @@ impl<S: AsyncRead + AsyncWrite> Link<S> {
     /// that computer, if it takes this one's orders. Tell it with [`Remote::away`] when this
     /// connection is gone and no other took its place: until then requests wait for it.
     pub(super) fn new(conn: Conn<S>, host: Option<&Host>, remote: Option<Remote>) -> Self {
-        // From before the first request is settled, so that no entry falls between the two.
-        let orders = host.map(|host| Orders { host: host.clone(), news: host.news() });
-        if let (Some(remote), Some(peer)) = (&remote, conn.peer()) {
+        let peer = conn.peer();
+        let orders = host.map(|host| {
+            if let Some(peer) = peer {
+                host.greeted(peer);
+            }
+            let home = peer.map(|peer| peer.machine.clone());
+            // From before the first request is settled, so that no entry falls between the two.
+            Orders { host: host.clone(), home, news: host.news() }
+        });
+        if let (Some(remote), Some(peer)) = (&remote, peer) {
             remote.up(&peer.run);
         }
         Self { conn, orders, remote }
@@ -77,8 +86,8 @@ impl<S: AsyncRead + AsyncWrite> Link<S> {
             };
             match heard {
                 Ok(Some(Heard::Ask { id, name, with })) => {
-                    let answer = if let Some(Orders { host, .. }) = orders {
-                        host.ask(&name, with)
+                    let answer = if let Some(Orders { host, home, .. }) = orders {
+                        host.ask_by(home.as_ref(), &name, with)
                     } else {
                         Err(Refusal::new(NOT_ALLOWED, "this computer takes no orders from yours"))
                     };
@@ -140,7 +149,7 @@ fn fields(news: &AgentNews) -> Option<Body> {
 
 /// The next entry to tell, if the connection is `quick` enough for one.
 async fn entry(orders: Option<&mut Orders>, quick: bool) -> Result<Body, End> {
-    let Some(Orders { host, news }) = orders else { return pending().await };
+    let Some(Orders { host, news, .. }) = orders else { return pending().await };
     if !quick {
         // A home that does not read must not keep this computer from closing.
         host.closed().await;

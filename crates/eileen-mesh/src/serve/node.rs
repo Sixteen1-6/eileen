@@ -5,9 +5,10 @@ use std::fmt;
 use std::future::{Future, pending};
 use std::io;
 use std::num::NonZeroUsize;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use eileen_contracts::ids::WallTime;
+use eileen_contracts::mesh::{can, name};
 use eileen_rt::channel::{self, Sender, TrySendError};
 use eileen_rt::task::{spawn, spawn_blocking};
 use eileen_stdx::clock::Clock;
@@ -20,6 +21,7 @@ use super::keep::{Contact, keep};
 use super::listen::listen;
 use super::net::{Listener, Network, Wire};
 use super::pair::Front;
+use super::permits::Permits;
 use super::{LAST_STORE_DEADLINE, NOT_ALLOWED};
 use crate::agents::SERVES;
 use crate::backend::{Carry, Machine, MeshError, MeshEvent, Pending, Reach};
@@ -96,6 +98,8 @@ struct Shared {
     /// The roster that was stored last. Held while one is stored, so that the newest comes last.
     stores: tokio::sync::Mutex<Arc<Roster>>,
     front: Front,
+    /// Once something here answers what agents want: whether it knows the bypass mode.
+    answers: OnceLock<bool>,
     book: Mutex<Book>,
 }
 
@@ -148,6 +152,7 @@ impl Node {
             events: channel::broadcast(MAX_EVENTS).0,
             stores,
             front: Front::default(),
+            answers: OnceLock::new(),
             book: Mutex::new(book),
         }));
         drop(node.follow(&mut node.book()));
@@ -174,6 +179,18 @@ impl Node {
         let all = book.roster.paired().iter().map(|one| (one.clone(), reach(one))).collect();
         drop(book);
         all
+    }
+
+    /// What answers the agents that this computer started elsewhere, given once. From then on this
+    /// node says in its greeting that such agents can ask here, and with `bypass` that the bypass
+    /// mode is known here too (BUILD.md section 2.20). So take it before the [`Service`] runs, and
+    /// answer all of it from then on: with a no by [`PermitBy::Rule`] when nobody can be asked.
+    ///
+    /// [`PermitBy::Rule`]: eileen_contracts::mesh::PermitBy::Rule
+    #[must_use]
+    pub fn permits(&self, bypass: bool) -> Option<Permits> {
+        self.0.answers.set(bypass).ok()?;
+        Some(Permits::new(self.clone()))
     }
 
     /// Forgets the computer that `key` is pinned for, and leaves it at once. Agents it started here
@@ -244,7 +261,7 @@ impl Node {
         let mut left = Vec::new();
         for (_, Known { contact, keeper }) in known.extract_if(.., |key, known| !stays(key, known))
         {
-            contact.leave(self.now());
+            contact.forget(self.now());
             left.extend(keeper.map(|keeper| keeper.task));
         }
         for (key, paired) in paired {
@@ -352,10 +369,17 @@ impl Node {
             machine: self.roster().machine().clone(),
             run: self.0.run.clone(),
             release: self.0.release.clone(),
-            can: BTreeMap::new(),
+            can: self.can(),
             serves: SERVES,
             expects: None,
         }
+    }
+
+    /// What this computer can do for the agents that it started elsewhere.
+    fn can(&self) -> BTreeMap<String, u64> {
+        let Some(&bypass) = self.0.answers.get() else { return BTreeMap::new() };
+        let names = [Some(can::PERMITS), bypass.then_some(can::BYPASS)];
+        names.into_iter().flatten().map(|name| (name.to_owned(), 1)).collect()
     }
 
     pub(super) fn draw<const N: usize>(&self) -> io::Result<[u8; N]> {
@@ -377,8 +401,19 @@ impl Node {
         byte
     }
 
+    /// The computers that take this one's orders and have greeted, with what the person calls them.
+    pub(super) fn remotes(&self) -> Vec<(MachineId, String, Remote)> {
+        let book = self.book();
+        let remote = |paired: &Paired| {
+            let known = book.known.get(&paired.key()?)?;
+            let remote = known.contact.remote()?.clone();
+            Some((paired.machine()?.clone(), paired.label().to_owned(), remote))
+        };
+        book.roster.paired().iter().filter_map(remote).collect()
+    }
+
     /// The computer `machine`, if it takes this one's orders.
-    fn remote(&self, machine: &MachineId) -> Result<Remote, MeshError> {
+    pub(super) fn remote(&self, machine: &MachineId) -> Result<Remote, MeshError> {
         let book = self.book();
         let paired = book.roster.paired().iter().find(|one| one.machine() == Some(machine));
         let paired = paired.ok_or(MeshError::NoMachine)?;
@@ -423,7 +458,14 @@ impl Carry for Node {
     }
 
     fn carry<'a>(&'a self, machine: &'a MachineId, name: &'a str, with: Body) -> Pending<'a, Body> {
-        Box::pin(async move { self.remote(machine)?.carry(name, with).await })
+        Box::pin(async move {
+            if name == name::PERMIT {
+                // Whoever holds this, a tool perhaps, is not the person ([`Permits`]).
+                let why = "only the person gives a permission, in Eileen on this computer";
+                return Err(Refusal::new(NOT_ALLOWED, why).into());
+            }
+            self.remote(machine)?.carry(name, with).await
+        })
     }
 
     fn events(&self) -> broadcast::Receiver<MeshEvent> {
