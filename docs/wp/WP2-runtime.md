@@ -1815,6 +1815,37 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `cli::process::tests::a_process_is_not_slowed_down_while_it_works`; the core, the shim and the
     speech process are asked about in the process tests of their crates. For a refusal the test in
     `qos::tests` gives a handle that may only ask about a process.
+- `amend/guard-door` (amendment, for Codex on another computer, stage S3 of WP12): the part of the
+  loopback server that asks the core about a worker's call and waits for its decision is a module of
+  its own, `door`, with two functions: `Door::decide`, which a server calls, and `Door::answer`,
+  which takes the core's word. Codex will be stopped before each call by a tool of Eileen's own
+  server, which the dispatcher answers, and its calls have to pass the same door as Claude's, with
+  the same facts, bounds and denials. Whoever builds the core's permission gate stands behind these
+  two functions for both. Nothing changes for Claude.
+  - **Read.** opencode's one service for the permissions of all its tools (`permission.ts`, commit
+    [16cf4be](https://github.com/sst/opencode/blob/16cf4bee32b7d609fbd7e6116464d10e2fff60dc/packages/core/src/permission.ts)),
+    the approvals of Codex (`state/turn.rs` and `session/mod.rs`, commit
+    [1c48bf8](https://github.com/openai/codex/blob/1c48bf80c58773e3fd012667fa450b66cd5092c0/codex-rs/core/src/state/turn.rs))
+    and vibe-kanban's one service for the agents of several vendors (`approvals.rs`, commit
+    [09576b3](https://github.com/BloopAI/vibe-kanban/blob/09576b3e6589abe3ee11d090fc1abd506bc39272/crates/services/src/services/approvals.rs)).
+    Ideas only; no code was copied.
+  - **Taken.** One place that every vendor's calls pass, as in vibe-kanban. From opencode, that
+    closing it refuses all that waits and all that comes later. From Codex, that a call leaves the
+    list when whoever asked goes away. The loopback server never drops a request before its
+    deadline; the dispatcher drops all that a connection still waits for once that ends, and such
+    a call may not keep its place.
+  - **Better here.** None of the three limits how many calls wait. opencode and Codex wait without a
+    deadline, and vibe-kanban starts a task for each one. Here one deadline covers the facts and the
+    decision, and ends with a denial in words. Codex lists a call under the vendor's id, so a second
+    one with that id takes the place of the first; here the door numbers them, and an answer that
+    names another session is not delivered.
+  - **Tests.** `loopback::server::tests` and its `lines` are unchanged, down to the last byte: they
+    judge the door through the hook endpoint, as they judged the code before it moved. New are
+    those of `door::tests`: that the core hears of a call as it was told, that a denial tells a door
+    with no room from a decision that did not come, that the disk has a second for each question,
+    that a call that nobody waits for any more leaves nothing behind, neither its place nor its
+    look-up, and that a door that closes leaves nobody waiting, neither for a decision nor for a turn
+    to be looked up.
 
 ## Surprises
 

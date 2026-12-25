@@ -1,8 +1,8 @@
 //! Mesh: Claude on one of a person's computers starts and drives coding agents on another
 //! (BUILD.md section 6.13, decision D96). Built so far: the encrypted link between two computers
 //! ([`link`]), what their nodes say over it ([`node`]), the node that keeps the links ([`serve`]),
-//! the agents it runs ([`host`]), what their home asks and hears of them ([`remote`]), what all
-//! above talks to ([`backend`]), and the client of an `OpenHarness` daemon ([`session`]).
+//! the agents it runs ([`host`]), what their home asks and hears ([`remote`]), the trait above them
+//! ([`backend`]), the tools ([`tools`]), and the client of an `OpenHarness` daemon ([`session`]).
 //!
 //! # Owns
 //!
@@ -31,8 +31,8 @@
 //!   and a pushed frame whose two agent ids differ is malformed (`wire::tests`).
 //! - Eileen selects a machine as a tool, never as a window, so the daemon never counts it as a
 //!   person looking, and never encodes a request past the daemon's limit (`wire::tests`).
-//! - No randomness is read, and only [`conn`], [`host`], [`serve`], [`remote`] and [`backend`] wait
-//!   on a clock. Requests are numbered; other ids, nonces and mask keys are the caller's.
+//! - No randomness is read, and only [`conn`], [`host`], [`serve`], [`remote`], [`backend`] and
+//!   [`tools`] wait on a clock. Requests are numbered; other ids, nonces and keys are the caller's.
 //! - A typed answer cuts every text, drops an id that does not fit and bounds every list
 //!   ([`ops::MAX_AGENTS`] and the rest); a request the daemon would refuse for its form is not
 //!   built (`ops::tests`, the fuzz target).
@@ -96,5 +96,6 @@ pub mod remote;
 pub mod roster;
 pub mod serve;
 pub mod session;
+pub mod tools;
 pub mod wire;
 pub mod ws;

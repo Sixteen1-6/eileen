@@ -2,9 +2,9 @@
 //! the driver loop that owns `Core`, the store, the bus, the memory sampler, the machine profile,
 //! the loopback endpoint, path classification, the dispatcher pipe, the sidecar clients and the
 //! flight recorder wiring. Built so far: [`driver`], [`bus`], [`console`], [`sampler`],
-//! [`machine`], [`store`], [`sessions`], the hooks of [`loopback`], the server of [`dispatch`],
-//! the speech process and its pipe ([`speech`]), the slice's resolver ([`bootstrap`]) and part of
-//! [`paths`].
+//! [`machine`], [`store`], [`sessions`], the hooks of [`loopback`], the [`door`] a worker's calls
+//! pass, the server of [`dispatch`], the speech process and its pipe ([`speech`]), the slice's
+//! resolver ([`bootstrap`]) and part of [`paths`].
 //!
 //! # Owns
 //!
@@ -12,8 +12,9 @@
 //!   effects routed to components by family, the core's timers), the store, the bus with
 //!   explicit `Lagged` ([`bus`]), the view `eileen run --console` prints from it ([`console`]),
 //!   the sampler and the machine profile.
-//! - The loopback endpoint and the hooks, `PathFact`, `GitFact` and `UrlFact` classification,
-//!   the dispatcher and the `session` and `dev` toolsets.
+//! - The loopback endpoint and the hooks, the [`door`] at which a worker's call waits for the
+//!   core's decision, `PathFact`, `GitFact` and `UrlFact` classification, the dispatcher and the
+//!   `session` and `dev` toolsets.
 //! - The commands of section 3.5 it implements ([`cli`]) and the `fuzz_entry` functions for
 //!   `incident_bundle`, `windows_path`, `worker_hook_payload`, `http_request` and `shell_facts`.
 //!
@@ -55,6 +56,9 @@
 //!   (`loopback::tests::the_guard_s_replies_are_the_recorded_shapes_and_never_allow`).
 //! - A hook reaches the core only from inside its own session's job, with its own token, and
 //!   never a brain's (`loopback::server::tests`).
+//! - A worker's call that nobody decides in time is denied, and so is one that the [`door`] or the
+//!   core has no room for (`loopback::server::tests`), or that waits when the door closes; a call
+//!   that nobody waits for any more keeps no place (`door::tests`).
 //! - A shim is admitted only with its own session's token and role, as Eileen's own
 //!   `eileen-shim`, from inside that session's job; the owner's only from outside every job
 //!   (`dispatch::tests::every_role_is_admitted_only_from_its_own_place`,
@@ -146,6 +150,7 @@ pub mod bus;
 pub mod cli;
 pub mod console;
 pub mod dispatch;
+pub mod door;
 pub mod driver;
 #[doc(hidden)]
 pub mod fuzz_entry;
