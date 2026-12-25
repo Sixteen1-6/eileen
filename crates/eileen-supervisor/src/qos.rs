@@ -35,6 +35,32 @@ pub fn opt_out_of_ecoqos() -> Result<(), QosError> {
     }
 }
 
+/// Whether Windows may not slow the process `pid` down as one in the background, because it opted
+/// out ([`opt_out_of_ecoqos`]). Off Windows always, since nothing is slowed down that way.
+///
+/// # Errors
+///
+/// When there is no such process, and on a Windows before 11 22H2, which does not say.
+#[cfg_attr(
+    not(windows),
+    expect(
+        unused_variables,
+        clippy::missing_const_for_fn,
+        clippy::unnecessary_wraps,
+        reason = "the signature is the Windows one; off Windows there is nothing to ask"
+    )
+)]
+pub fn is_opted_out(pid: u32) -> Result<bool, QosError> {
+    #[cfg(windows)]
+    {
+        crate::ffi::is_opted_out(pid)
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(true)
+    }
+}
+
 /// The calling thread's MMCSS registration; dropping it reverts the thread.
 ///
 /// Not `Send` on any OS: MMCSS must be reverted on the thread that joined it, and the marker
@@ -89,11 +115,16 @@ pub fn boost_audio_thread() -> Result<AudioBoost, QosError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{boost_audio_thread, opt_out_of_ecoqos};
+    use std::process::id;
 
+    use super::{boost_audio_thread, is_opted_out, opt_out_of_ecoqos};
+
+    /// Each test has a process of its own, so nothing opted this one out before.
     #[test]
-    fn this_process_opts_out_of_ecoqos() {
+    fn a_process_is_opted_out_of_ecoqos_once_it_asked_to_be() {
+        assert_eq!(is_opted_out(id()), Ok(cfg!(not(windows))), "Windows may slow it down");
         opt_out_of_ecoqos().unwrap();
+        assert_eq!(is_opted_out(id()), Ok(true));
     }
 
     #[test]

@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use eileen_stdx::clock::{Clock as _, SystemClock};
+use eileen_supervisor::qos::is_opted_out;
 use eileen_supervisor::{ChildSpec, spawn};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, Lines};
@@ -50,6 +51,7 @@ async fn the_binary_answers_initialize_within_100_ms() {
 
     let pong = ask(&mut stdin, &mut lines, PING).await;
     assert_eq!(pong["id"], 0, "the shim is up");
+    assert_eq!(is_opted_out(child.id().unwrap()), Ok(true), "Windows may not slow it down");
 
     let clock = SystemClock::new();
     let start = clock.mono();
