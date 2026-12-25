@@ -70,6 +70,21 @@ async fn a_last_yes_that_a_reset_answers_was_not_heard() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_goodbye_after_a_sleep_does_not_say_that_the_last_yes_was_heard() {
+    let key = roster(1).keys().public();
+    for (slept, heard) in [(9 * SECOND, Ok(key)), (11 * SECOND, Err(End::Silent))] {
+        let (mut near, far) = met().await;
+        near.line.approve(near.pipe.out()).unwrap();
+        near.pipe.flush().await.unwrap();
+        let mut last = far.approve().await.unwrap();
+        last.pipe.sleep(slept);
+        // By then the other computer may have given up, and it hangs up in the same way.
+        let (_, said) = tokio::join!(near.pipe.leave(), last.key());
+        assert_eq!(said, heard, "{slept:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_person_who_does_not_approve_ends_the_pairing_at_both_ends() {
     for (here, there) in [(false, true), (true, false), (false, false)] {
         let (near, far) = met().await;

@@ -366,7 +366,10 @@ impl<S: AsyncRead + AsyncWrite> Meeting<S> {
         self.events.extend(event);
         loop {
             match self.events.pop_front() {
-                Some(Event::Paired(key)) => return Ok(Agreed { pipe: self.pipe, key }),
+                Some(Event::Paired(key)) => {
+                    let since = self.pipe.now();
+                    return Ok(Agreed { pipe: self.pipe, key, since });
+                }
                 Some(event) => return Err(parted(&event)),
                 None => self.pipe.step(&mut self.line, None, &mut self.events).await?,
             }
@@ -406,6 +409,8 @@ fn parted(event: &Event) -> End {
 pub struct Agreed<S> {
     pipe: Pipe<S>,
     key: PublicKey,
+    /// When both had said yes, by the clock of the pipe.
+    since: Duration,
 }
 
 impl<S: AsyncRead + AsyncWrite> Agreed<S> {
@@ -413,10 +418,14 @@ impl<S: AsyncRead + AsyncWrite> Agreed<S> {
     /// yes. [`End::Silent`] if it does not in time, and [`End::Cut`] if the connection broke
     /// instead: it may not have heard it.
     pub async fn key(mut self) -> Result<PublicKey, End> {
-        match timeout(HANDSHAKE_DEADLINE, self.pipe.leave()).await {
-            Ok(Ok(())) => Ok(self.key),
+        let left = timeout(HANDSHAKE_DEADLINE, self.pipe.leave()).await;
+        // The timer stands still while this computer sleeps. By then the other one may have given
+        // up, and it hangs up in the same way.
+        let took = self.pipe.now().saturating_sub(self.since);
+        match left {
+            Ok(Ok(())) if took <= HANDSHAKE_DEADLINE => Ok(self.key),
             Ok(Err(_)) => Err(End::Cut),
-            Err(_) => Err(End::Silent),
+            Ok(Ok(())) | Err(_) => Err(End::Silent),
         }
     }
 }
