@@ -1,6 +1,6 @@
 //! The two limits that hold in every mode, line by line. No line here is ever run.
 
-use super::{CLEAN, judge, line};
+use super::{CLEAN, judge, line, show};
 use crate::tiers::{Call, Here, Verdict, Wiped, claude_tool_tier};
 use eileen_contracts::core_io::PathAccess;
 use eileen_contracts::jobs::{JobKind, Taint, Tier};
@@ -16,23 +16,24 @@ fn wipes(verdict: &Verdict) -> &'static str {
         Some((Wiped::Drive, false)) => "drive",
         Some((Wiped::Drive, true)) => "drive?",
         Some((Wiped::Disk, _)) => "disk",
+        Some((Wiped::Fingers, _)) => "fingers",
     }
 }
 
 /// Expects each line to wipe what stands beside it, and says all that do not at once.
 fn all_wipe(is: impl Fn(&str) -> Verdict, cases: &[(&str, &[&str])]) {
-    let mut wrong = String::new();
+    let mut wrong = Vec::new();
     for (expected, texts) in cases {
         for text in *texts {
             let verdict = is(text);
             let found = wipes(&verdict);
             if found != *expected {
-                wrong += &format!("{text:?} is {found:?}, not {expected:?}\n");
+                wrong.push(format!("{text:?} is {found:?}, not {expected:?}"));
             }
             assert!(found.is_empty() || verdict.tier >= Tier::Consequential, "{text:?}");
         }
     }
-    assert!(wrong.is_empty(), "{wrong}");
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// A line of `PowerShell` on a computer with Windows.
@@ -431,6 +432,50 @@ fn a_command_that_formats_or_erases_a_disk_wipes_it() {
         let fact = super::placed("file_path", path, PathAccess::Read);
         assert_eq!(wipes(&judge(CLEAN, "Read", &input, &[fact], &[])), "", "{path}");
     }
+}
+
+#[test]
+fn a_command_that_changes_which_fingers_are_known_counts_as_a_wipe() {
+    all_wipe(
+        |text| line(CLEAN, text),
+        &[
+            (
+                "fingers",
+                &[
+                    "bioutil -p",
+                    "bioutil --purge",
+                    "bioutil -d 501",
+                    "bioutil -w -f 0",
+                    "bioutil -ws -u 0",
+                    "bioutil -r -p",
+                    "sudo bioutil -s -d 501",
+                    "env A=1 nice -n 5 /usr/bin/bioutil -p",
+                    "bash -c 'bioutil -w -u 0'",
+                    // Nobody can say what stands there.
+                    "bioutil \"$OPTION\"",
+                    "bioutil {-r,-p}",
+                    "echo $(bioutil `cat x`)",
+                ],
+            ),
+            (
+                "",
+                &[
+                    "bioutil",
+                    "bioutil -r",
+                    "bioutil -c",
+                    "bioutil -r -s",
+                    "bioutil --count --system",
+                    "sudo bioutil -cs 2>&1 | cat",
+                    "bioutil -r > x 2>/dev/null",
+                    "man bioutil; ls /x",
+                    "grep -rn 'bioutil -p' .; ls /x",
+                    "git commit -m 'Say what bioutil -p does'; ls /x",
+                ],
+            ),
+        ],
+    );
+    // One that only reads is asked about, like any program that is not known.
+    assert_eq!(show(&line(CLEAN, "bioutil -c -s")), "2* UnknownCommand");
 }
 
 #[test]

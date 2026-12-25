@@ -16,6 +16,10 @@
 //! - A pattern stands for whatever it fits, so `~/.*` is everything in the home folder that is
 //!   hidden, and counts as all of it.
 //!
+//! To take away the fingers that a Mac knows (`bioutil`) counts as a wipe too. The check that a
+//! wipe and the mode's own switch need would take a password after that, which an agent may have
+//! been given.
+//!
 //! What it says is about accidents. It does not see what a script or a program does, nor where a
 //! link leads, nor a line more than four levels inside others.
 //!
@@ -204,6 +208,8 @@ pub enum Wiped {
     Drive,
     /// A disk, formatted or erased.
     Disk,
+    /// The fingers that the system knows, or when it asks for one.
+    Fingers,
 }
 
 /// What `call`, of tier 2 or 3, wipes, and whether it reaches Eileen's own files. `uses` says how
@@ -309,6 +315,9 @@ impl<'a> Look<'a> {
             }
             if self.erases(words, pipeline.only_text) {
                 self.found(Wiped::Disk, false, &written(words));
+            }
+            if !pipeline.only_text && changes_fingers(words) {
+                self.found(Wiped::Fingers, false, &written(words));
             }
             if !pipeline.only_text {
                 self.command(words, pipeline.commands.get(..at).unwrap_or_default());
@@ -654,6 +663,18 @@ fn is_disk(text: &str) -> bool {
     let device = text.strip_prefix("/dev/");
     device.is_some_and(|name| DISKS.iter().any(|disk| name.starts_with(disk)))
         || text.contains("physicaldrive")
+}
+
+/// Whether a command gives `bioutil` anything but the options with which it only reads, or a
+/// number, which may be a stream's as in `2>&1`.
+fn changes_fingers(words: &[Word]) -> bool {
+    let given = words.iter().skip_while(|word| word.program() != "bioutil").skip(1);
+    given.filter(|word| word.file.is_none()).any(|Word { raw, .. }| {
+        let short =
+            raw.strip_prefix('-').is_some_and(|rest| rest.chars().all(|c| "crs".contains(c)));
+        let number = raw.chars().all(|char| char.is_ascii_digit());
+        !short && !number && !["--count", "--read", "--system"].contains(&raw.as_str())
+    })
 }
 
 /// Whether `raw` is an option of `cmd.exe`, as `/s` and `/a:h`.

@@ -179,6 +179,9 @@ impl Wipe {
                  empty."
             }
             (Wiped::Disk, _) => "It formats or erases a disk.",
+            (Wiped::Fingers, _) => {
+                "It changes which fingers this computer knows, or when it asks for one."
+            }
         }
     }
 

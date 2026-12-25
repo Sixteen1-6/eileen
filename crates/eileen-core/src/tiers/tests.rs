@@ -549,6 +549,8 @@ fn what_a_call_takes_and_what_follows_is_one_table() {
     let refused_wipe = line(CLEAN, "sudo rm -rf ~");
     let ours = file(CLEAN, "Write", &json!({ "file_path": "~/.eileen/config" }));
     let ours_and_wipe = line(CLEAN, "rm -rf ~; cat ~/.eileen/config");
+    let fingers = line(CLEAN, "bioutil -p");
+    let refused_fingers = line(CLEAN, "sudo bioutil -s -d 501");
     let ask = Decision::Ask;
     for (verdict, needs, without, covered) in [
         (line(CLEAN, "ls"), Takes::Nothing, Decision::Run, Decision::Run),
@@ -558,6 +560,8 @@ fn what_a_call_takes_and_what_follows_is_one_table() {
         (wipe, Takes::Yes(Yes::Finger), ask(Yes::Finger), ask(Yes::Finger)),
         (refused, Takes::Mode { finger: false }, Decision::Refuse, Decision::Run),
         (refused_wipe, Takes::Mode { finger: true }, Decision::Refuse, ask(Yes::Finger)),
+        (fingers, Takes::Yes(Yes::Finger), ask(Yes::Finger), ask(Yes::Finger)),
+        (refused_fingers, Takes::Mode { finger: true }, Decision::Refuse, ask(Yes::Finger)),
         (ours, Takes::Never, Decision::Refuse, Decision::Refuse),
         (ours_and_wipe, Takes::Never, Decision::Refuse, Decision::Refuse),
     ] {
