@@ -31,8 +31,9 @@ WP0 supplies `MachineProbe` with `wp0/machine-contracts`. WP2 supplies `PathProb
 WP13 adds five crates, each gated by `#![cfg(all(target_os = "macos", target_arch = "aarch64"))]`.
 A `-mac` crate links macOS' own frameworks itself, with `#[link]` in its private `ffi` module, and
 needs no crate for them: `eileen-audio-mac` links CoreAudio, AudioToolbox, AVFoundation and the
-Objective-C runtime, and `eileen-shell-mac` LocalAuthentication and that runtime. Any other native
-dependency goes only in a macOS target table, and the first one still needs an amendment to
+Objective-C runtime, `eileen-shell-mac` LocalAuthentication and that runtime, and `eileen-hud-mac`
+AppKit, CoreFoundation, CoreGraphics, CoreText, IOKit, QuartzCore and that runtime. Any other
+native dependency goes only in a macOS target table, and the first one still needs an amendment to
 [BUILD.md section 4.1](BUILD.md#41-dependency-pins), which AGENTS.md rule 11 follows.
 No framework type enters the core. Only `eileen-contracts` types cross a process boundary.
 
@@ -109,7 +110,7 @@ implementation as the apps sidecar. App scripting and media stay in the apps sid
 | `MediaSessions` | `eileen-apps-mac` | Discover supported players with NSWorkspace. Read, control and follow each through its public API or Apple events. Report missing controls per player. Never depend on a private system player registry. |
 | `RecentSources` | `eileen-apps-mac` | Use Eileen's history and Spotlight metadata in allowed folders, [FSEvents][events] for changes and [Quick Look][quicklook] for thumbnails. Watch coverage is incomplete. |
 | `ShellHost` | `eileen-shell-mac` | AppKit [NSStatusItem][status] and `NSMenu`, HIToolbox `RegisterEventHotKey` for mute, a listen-only `CGEventTap` for the input watch, UserNotifications for alerts, Service Management for login and IOKit [power assertions][power] while armed. |
-| `HudSurface` | `eileen-hud-mac` | AppKit [NSPanel][panel] for a click-through overlay and separate controls, Core Graphics and Core Text for drawing. For an explicit live view that needs pixels, use a window-filtered ScreenCaptureKit stream inside the HUD. Close it when the view closes. |
+| `HudSurface` | `eileen-hud-mac` | AppKit [NSPanel][panel] for a click-through overlay and separate controls, Core Graphics and Core Text for drawing. [BUILD.md section 2.9](BUILD.md#29-the-hud-and-the-claude-app) says how both windows behave and when they hide. For an explicit live view that needs pixels, use a window-filtered ScreenCaptureKit stream inside the HUD. Close it when the view closes. |
 
 **App launch.** `Apps::launch` returns the actual PID. For `desktop_launch_app`,
 `Apps::main_window` waits within the deadline for that process's main window, ignoring
@@ -169,6 +170,16 @@ terminal takes the key `m` there as a press of the mute hotkey, by
 the console has shown for a second, and counts only from the run's own foreground terminal,
 never from piped input. Eileen's children start in sessions of their own, with no controlling
 terminal, so none of them can type into that terminal.
+A click on the HUD is told from a program's by two marks. The window server writes the number of
+the process that made an event into it (`kCGEventSourceUnixProcessID`), over whatever that process
+wrote there, and only an event that comes from a device carries that device's own event
+(`CGEventCopyIOHIDEvent`, which Apple does not document). So a click is physical when it names no
+process and carries the event of a device that is attached at that moment, and never where one of
+the two cannot be read. In CI each way that a program has of clicking left its number and no
+device's event: `CGEvent` at each tap, a second press on top of the first, as root too, the HID
+system's own call and Mouse Keys. A program that makes up a device needs an entitlement of Apple's,
+and macOS ended each one that signed itself with it. What a hand's click carries is still to be seen
+(section 9), so until then every click counts as a program's.
 `PersonCheck` needs no such evidence for a finger, which the system itself takes. Whether a program can
 type the password there is one of the risks of section 9.
 Keep the desktop input lock and block Eileen's own hotkeys and windows as in
@@ -404,6 +415,14 @@ traits, contracts, guidance and workflows go through their owners by amendment.
   event posting rights, and lock detection and locking through public session APIs are
   **to verify on the owner's Mac**. Test real and injected events separately. Keep
   unattended runs off if the session cannot be checked and locked reliably.
+- **The HUD.** Its windows were shown on GitHub's Macs only, which nobody looks at or clicks. These
+  are **to verify on the owner's Mac**:
+  - What a click carries that a hand makes, with a mouse, on the trackpad with a press and with a
+    tap, over Screen Sharing and from an iPad with Sidecar, against the marks of section 4.
+  - That a live share in the apps the owner calls with leaves both windows out.
+  - When the HUD hides: for a film in full-screen mode, maybe for a call there, and not for an
+    editor; beside the camera housing, and with a menu bar that hides itself. With two displays it
+    comes back over slides on the first when the user clicks into an app on the second.
 - **The check of the person.** It is built, and its window was never shown: the tests run the real
   framework without one, and nothing that nextest starts can show it. These are **to verify on the
   owner's Mac**, by hand and outside a test:
