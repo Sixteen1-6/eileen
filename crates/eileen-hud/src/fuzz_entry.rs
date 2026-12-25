@@ -4,20 +4,21 @@
 //! an ordinary test (`it::fuzz_corpus`). It returns `Err` naming the invariant an input broke and
 //! never panics, because the HUD process links it.
 
+use std::collections::BTreeSet;
 use std::time::Duration;
 
-use eileen_contracts::hud::HudInput;
+use eileen_contracts::hud::{HudInput, HudState};
 use eileen_contracts::ids::WallTime;
 use serde_json::Value;
 
-use crate::draw::{Frame, Rect};
+use crate::draw::{Frame, Item, Rect, Text};
 use crate::layout::Screen;
 use crate::protocol::{
     LineError, MAX_JOBS, MAX_LINE_BYTES, MAX_SUGGESTIONS, PROTOCOL_VERSION, decode_input,
     decode_state, encode_input, encode_state,
 };
 use crate::session::{Click, MIN_SETTLE, Session, UNMUTE_SETTLE};
-use crate::text::FixedWidth;
+use crate::text::{FixedWidth, TextMeasure};
 
 /// The monitors a state is drawn on: an ordinary one, a dense one to its left, and one too small
 /// for the HUD at its full size.
@@ -27,6 +28,9 @@ const SCREENS: [Screen; 3] = [
     Screen { work_area: Rect { x: 0, y: 0, w: 300, h: 200 }, dpi_pct: 100 },
 ];
 
+/// The least opacity of a strip that asks, percent.
+const READABLE: u8 = 85;
+
 /// One HUD protocol line, read both ways.
 pub fn hud_line(data: &[u8]) -> Result<(), &'static str> {
     state_line_holds(data)?;
@@ -35,9 +39,11 @@ pub fn hud_line(data: &[u8]) -> Result<(), &'static str> {
 }
 
 /// A state the HUD accepts is drawn on the monitor and inside its two windows. No point of the
-/// strip has two things to click, so one click never has two meanings, and a click on each control
-/// sends that control's input once it has settled.
+/// strip has two things to click, so one click never has two meanings, a click on each control
+/// sends that control's input once it has settled, and one that allows an approval or runs a greyed
+/// line is offered only beside all of its text.
 fn frame_holds(data: &[u8], screen: Screen) -> Result<(), &'static str> {
+    let Ok(state) = decode_state(data) else { return Ok(()) };
     let mut session = Session::new(screen, MIN_SETTLE, FixedWidth);
     if session.state_line(data, WallTime(1_765_000_000_000_000)).is_err() {
         return Ok(());
@@ -45,7 +51,12 @@ fn frame_holds(data: &[u8], screen: Screen) -> Result<(), &'static str> {
     let mut at = Duration::ZERO;
     let mut drawn = None;
     session.draw(|frame| {
-        drawn = Some(controls(frame, screen)?);
+        let controls = controls(frame, screen)?;
+        let seen = Seen::new(frame);
+        if !controls.iter().all(|(_, input)| agrees_to_shown(input, &state, &seen)) {
+            return Err("a click agrees to a text that does not show whole");
+        }
+        drawn = Some(controls);
         Ok(at)
     })?;
     for (rect, input) in drawn.ok_or("an accepted state draws nothing")? {
@@ -81,6 +92,61 @@ fn controls(frame: &Frame, screen: Screen) -> Result<Vec<(Rect, HudInput)>, &'st
         controls.push((*rect, input.clone()));
     }
     Ok(controls)
+}
+
+/// Whether the strip shows what a click that sends `input` agrees to, as the core wrote it. A
+/// character that draws nothing counts as shown where it was drawn; the tests of `layout` cover
+/// those.
+fn agrees_to_shown(input: &HudInput, state: &HudState, seen: &Seen) -> bool {
+    if let HudInput::Approve(id) = input {
+        state.approvals.iter().any(|open| open.id == *id && seen.text(&open.summary))
+    } else if let HudInput::RunHeardLine { .. } = input {
+        state.heard.as_ref().is_some_and(|heard| seen.text(heard.text.get()))
+    } else {
+        true
+    }
+}
+
+/// What the user sees on the strip: nothing when it is too faint to read.
+struct Seen {
+    /// The texts whose boxes have room for all of their lines, each as [`visible`] reads it.
+    texts: BTreeSet<String>,
+}
+
+impl Seen {
+    fn new(frame: &Frame) -> Self {
+        let readable = frame.strip.opacity_pct >= READABLE;
+        let texts = frame.strip.items.iter().filter_map(|item| match item {
+            Item::Text(text) if readable && roomy(text) => Some(visible(&text.content)),
+            Item::Text(_)
+            | Item::Fill { .. }
+            | Item::Stroke { .. }
+            | Item::Icon { .. }
+            | Item::Thumbnail { .. }
+            | Item::Image { .. }
+            | Item::Hit { .. } => None,
+        });
+        Self { texts: texts.collect() }
+    }
+
+    /// Whether all of `text` shows.
+    fn text(&self, text: &str) -> bool {
+        self.texts.contains(&visible(text))
+    }
+}
+
+/// Whether a text's box has room for all of its lines.
+fn roomy(text: &Text) -> bool {
+    let extent = FixedWidth.measure(&text.content, text.rect.w, text.size, text.weight);
+    let lines = extent.map_or(u32::MAX, |extent| extent.lines);
+    lines <= u32::from(text.max_lines) && lines.saturating_mul(text.size) <= text.rect.h
+}
+
+/// A text without its spaces, and without the marks for the direction of Hebrew and Arabic, which
+/// the layout may take out. Everything else in it has to be drawn.
+fn visible(text: &str) -> String {
+    let marks = ['\u{61c}', '\u{200e}', '\u{200f}', '\u{2066}', '\u{2068}', '\u{2069}'];
+    text.chars().filter(|c| !c.is_whitespace() && !marks.contains(c)).collect()
 }
 
 /// Whether `inner` lies in `outer`, checked without the layout's own arithmetic.
@@ -182,4 +248,68 @@ fn written_line_holds(line: &[u8]) -> Result<(), &'static str> {
         return Err("a written line is over the limit");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::{Align, Keep, Layer, Rgba, Weight};
+    use crate::layout::{Standing, layout};
+
+    #[test]
+    fn only_a_text_that_can_be_read_to_its_end_counts_as_shown() {
+        // A character of size 18 is 10.8 pixels wide here, so nine of them fit on a line.
+        let text = |content: &str, max_lines: u8, h: u32| {
+            Item::Text(Text {
+                rect: Rect { x: 0, y: 0, w: 100, h },
+                content: content.to_owned(),
+                size: 18,
+                weight: Weight::Regular,
+                colour: Rgba([255; 4]),
+                max_lines,
+                keep: Keep::First,
+                align: Align::Start,
+            })
+        };
+        let shown = |item: Item, opacity_pct: u8| {
+            let layer =
+                |items| Layer { bounds: Rect { x: 0, y: 0, w: 100, h: 100 }, opacity_pct, items };
+            let frame = Frame { overlay: layer(Vec::new()), strip: layer(vec![item]) };
+            !Seen::new(&frame).texts.is_empty()
+        };
+        assert!(shown(text("send the file", 2, 36), 85));
+        assert!(!shown(text("send the file", 1, 36), 85), "its last line is cut");
+        assert!(!shown(text("send the file", 2, 35), 85), "its box is too low");
+        assert!(!shown(text("send the file", 2, 36), 84), "it is too faint");
+    }
+
+    /// The texts on the strip of the seed `name` that a click on `input` needs to be there.
+    fn needs(name: &str, input: &HudInput) -> Vec<String> {
+        let corpus = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fuzz/corpus/hud_line/");
+        let state = decode_state(&std::fs::read(format!("{corpus}{name}")).unwrap()).unwrap();
+        let frame = layout(&state, Standing::Latest, &SCREENS[0], WallTime(0), &FixedWidth);
+        assert!(frame.strip.hits().any(|(_, offered)| offered == input), "{name}: {input:?}");
+        assert!(agrees_to_shown(input, &state, &Seen::new(&frame)), "{name}: {input:?}");
+        let mut needed = Vec::new();
+        for (at, item) in frame.strip.items.iter().enumerate() {
+            let mut without = frame.clone();
+            without.strip.items.remove(at);
+            if !agrees_to_shown(input, &state, &Seen::new(&without)) {
+                let Item::Text(text) = item else { panic!("{name}: {input:?} needs {item:?}") };
+                needed.push(text.content.clone());
+            }
+        }
+        needed
+    }
+
+    #[test]
+    fn a_click_needs_everything_that_it_agrees_to() {
+        let approval = "appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E01".parse().unwrap();
+        let summary = "Send the email to Sam:\n\"See you at 9\"";
+        assert_eq!(needs("state-approvals", &HudInput::Approve(approval)), [summary]);
+        assert_eq!(needs("state-approvals", &HudInput::Deny(approval)), [""; 0]);
+        let turn = "turn_01K8ZQ3V2X4Y5Z6A7B8C9D0E1F".parse().unwrap();
+        let heard = "do you want coffee before we go to the meeting";
+        assert_eq!(needs("state-not-for-me", &HudInput::RunHeardLine { turn }), [heard]);
+    }
 }

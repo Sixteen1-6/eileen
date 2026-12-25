@@ -109,7 +109,7 @@ fn kept(line: &str) -> Option<&str> {
 
 /// A line without control characters other than tabs, since an input can put some into a panic
 /// message that change what a terminal shows.
-pub(super) fn printable(line: &str) -> String {
+pub(super) fn for_a_terminal(line: &str) -> String {
     line.chars().map(|c| if c.is_control() && c != '\t' { '?' } else { c }).collect()
 }
 
@@ -264,7 +264,7 @@ Error: Fuzz target exited with exit status: 77
             log.why,
             [
                 "thread '<unnamed>' (4242) panicked at fuzz_targets/demo.rs:9:9:",
-                "the length '?[31m?' is over the frame's end",
+                "the length '\\u{1b}[31m\\u{fffd}' is over the frame's end",
                 "==4242== ERROR: libFuzzer: deadly signal",
             ],
             "printable, and with nothing that could end the report's code block"
@@ -322,7 +322,7 @@ Fuzzed 3 targets for 10 minutes each at `db4640902fd7`: 1 clean, 2 failed.
 
 ```text
 thread '<unnamed>' (4242) panicked at fuzz_targets/demo.rs:9:9:
-the length '?[31m?' is over the frame's end
+the length '\\u{1b}[31m\\u{fffd}' is over the frame's end
 ==4242== ERROR: libFuzzer: deadly signal
 ```
 
@@ -408,6 +408,6 @@ Error: failed to build fuzz script
     #[test]
     fn nothing_printed_can_steer_a_terminal() {
         let line = "\u{1b}[2Jgone\u{9b}31m\r#12\tcov: ─ é";
-        assert_eq!(super::printable(line), "?[2Jgone?31m?#12\tcov: ─ é");
+        assert_eq!(super::for_a_terminal(line), "?[2Jgone?31m?#12\tcov: ─ é");
     }
 }

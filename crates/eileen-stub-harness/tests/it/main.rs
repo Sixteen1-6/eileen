@@ -12,6 +12,8 @@ mod component_brain;
 #[cfg(test)]
 mod corpus;
 #[cfg(test)]
+mod first_turn;
+#[cfg(test)]
 mod fuzz_corpus;
 #[cfg(test)]
 mod models;

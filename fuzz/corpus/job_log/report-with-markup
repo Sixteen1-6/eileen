@@ -1,0 +1,19 @@
+##[group]Run cargo xtask fuzz bytes
+[36;1mcargo xtask fuzz bytes[0m
+shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+env:
+  CARGO_TERM_COLOR: always
+##[endgroup]
+The report, which is also in fuzz/target/fuzz-report.md:
+
+see ``` @octocat #12 GH-12 https://example.com [a](https://example.com) <details> ` `` more
+| a |
+|---|
+| `x | @octocat owner/name#12` | hidden |
+```mermaid
+click A "https://example.com"
+```
+- ````
+```````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````````
+www. 0d854d27f0a7 :octocat: ‮ right to left
+##[error]Process completed with exit code 1.

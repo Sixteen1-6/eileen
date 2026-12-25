@@ -20,7 +20,7 @@ WP12 owns `crates/eileen-mesh`, the `eileen mesh` subcommands, Mesh's fuzz targe
 | Stage | State |
 |---|---|
 | S1, link | the link itself, without IO, is built (2026-12-23); its fuzz target `mesh_link` too; the file of keys and paired computers (`eileen_mesh::roster`) too; it runs over a real TCP connection (`eileen_mesh::conn`), tried on one computer only, and over a simulated network that cuts, falls silent and damages bytes (`tests/it/sim.rs`); when to dial again is `eileen_mesh::redial`. What is left of S1: nothing resends what a fault lost, which S2's requests settle |
-| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). `MeshBackend` with its conformance suite is built too (`eileen_mesh::backend`). A starter over `eileen-harness`, permission requests, `eileen mesh serve` and the MCP tools are next |
+| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). `MeshBackend` with its conformance suite is built too (`eileen_mesh::backend`). So is the starter that runs Claude over `eileen-harness` (`eileen_cli::mesh::starter`). Permission requests, `eileen mesh serve` and the MCP tools are next |
 | S3, Codex and the other routes | not started |
 | S4, relay and discovery | not started |
 | S5, phone | not started |
@@ -89,6 +89,7 @@ Read in their code on 2026-12-23.
 | Bitwarden (`desktop_native/biometric/src`, [6fdd01b](https://github.com/bitwarden/clients/tree/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/desktop_native/biometric/src), read on 2026-12-24) | `linux.rs`, `windows.rs`, `windows_focus.rs` | the check says only yes or no, and polkit shows none of the program's words | the whole request stands in Eileen's own window or terminal beside the system's |
 | Secretive (`SecretAgentKit`, [4a54399](https://github.com/maxgoedjen/secretive/blob/4a5439939ac42916ed1470f2c5a236a11737004a/Sources/Packages/Sources/SecretAgentKit/AuthenticationHandler.swift), read on 2026-12-24) | `AuthenticationHandler.swift` | one window at a time, the button that closes it says Deny, and a question that is over closes its window | none of its lasting yes: one check answers one question |
 | Zed (`crates/agent_servers`, [51241d4](https://github.com/zed-industries/zed/tree/51241d4/crates/agent_servers), read on 2026-12-24) | `acp.rs` | each message finds its session by its id | there all sessions share one queue without a maximum, and somebody has to ask for the end of one that nobody took; here each has a queue of its own with a maximum, and a session that nobody holds is always told to end |
+| vibe-kanban (`crates/executors`, [09576b3e65](https://github.com/BloopAI/vibe-kanban/tree/09576b3e65/crates/executors), read on 2026-12-24) | the executors | each vendor's CLI behind one trait | there a start hands back a process that somebody else has to end, and only the start shows that a CLI is missing; here one future is the whole agent, and a node offers only what is there |
 | Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2, read on 2026-12-24) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
 
 ## What nodes say to each other
@@ -159,6 +160,22 @@ requests' types go there, by amendment. The envelope stays here, since only this
   refused at once, and the driver answers it.
 - **No CLI outlives its agent.** A line that is dropped cancels its session, whatever waits before the
   cancel. A node whose run is dropped ends its drivers in order, as one that is told to end does.
+- **One tool of Eileen's for the model, `ask_user`.** Its answer may take 12 hours. The tool, the CLI's
+  own limit for a call and the agent take that time from one constant. An answer has at most 40,000 bytes,
+  since a tool's result has room for no more in every script. The CLI is served `approve` as well, because
+  it ends when it needs that tool and finds none.
+- **The person's own sessions come in by a door, or not at all.** `mesh::starter::make` takes the tools
+  behind it and who takes the calls. Without a door none of their tools is served, and a call of theirs is
+  refused at once. Section 6.13 says on which system a node may have one.
+- **On Windows a node and `eileen run` take turns.** A node there always takes the owner's pipe under its
+  one name, with a door or without. Nothing else keeps the two apart: what the one started would pass for
+  the person's own at the other. So whichever starts second fails and says so.
+- **A node offers what it can start.** It lists Claude only when the CLI and `eileen-shim` are both there.
+- **A folder of its own.** An agent works in `run/<session>/cwd` in the node's data folder. Its home hears
+  the whole path, and what the agent made there stays.
+
+`crates/eileen-cli/tests/it/mesh.rs` runs a whole node with the real `eileen-shim`, and with a stub in place
+of the claude CLI. No real Claude has run on one yet.
 
 ## The backend trait, as built
 
@@ -184,3 +201,11 @@ they are reached. Section 6.13 lists what it offers. What building it settled:
   the computer there is still the same one. While a code is open, whoever connects learns this computer's
   public key. Neither gives them a line.
 - The link is Eileen's own composition and has had no outside review.
+- A start that names a folder is refused. It waits for the code that makes the jobs folder and checks
+  `jobs.folder` (BUILD.md section 2.15), and for `worker_policy` to name a worker's folder by its path.
+  What happens when two agents write in one folder at once is not decided.
+- On macOS an agent can use no file tool, since Eileen cannot tell there yet where a path leads.
+- On Windows a node and `eileen run` cannot run at the same time. That needs a way for each to know what
+  the other started, such as one Job Object for the whole logon that every child joins first.
+- What the real CLI does with an interrupt, how long it waits for an answer, and whether it sends its id of
+  a tool use with every call, needs a run on a signed-in computer.

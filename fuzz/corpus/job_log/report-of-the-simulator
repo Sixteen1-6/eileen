@@ -1,0 +1,24 @@
+The report, which is also in target/sim-report.md:
+
+Ran random seeds of 2 simulator profiles at `0d854d27f0a7` with uncommitted changes, each for a minute of one processor: 1 clean, 1 failed, stopped early for want of memory.
+
+| Profile | Result | Seeds passed |
+|---|---|---|
+| `default` | clean | 4,658 |
+| `handoffs` | **2 seeds failed** | 37,928 |
+
+Seed 12 of `handoffs` broke an invariant at step 5:
+
+```text
+a handoff ends twice
+```
+
+To replay it:
+
+```sh
+cargo xtask sim --seed 12 --profile handoffs --doublecheck
+```
+
+Other seeds of `handoffs`:
+
+- seed 7 failed (exit status: 101): `it's not over`
