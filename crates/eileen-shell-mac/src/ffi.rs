@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use eileen_platform::PlatformError;
 
-pub(crate) use local_auth::{Context, has_screen};
+pub(crate) use local_auth::LocalAuthentication;
 
 use crate::memory::Pages;
 use crate::probe::{CpuTicks, Volume};

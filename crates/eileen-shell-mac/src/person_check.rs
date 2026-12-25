@@ -3,43 +3,51 @@
 //!
 //! # From a question to its answer
 //!
-//! `ask` takes the one place that this process has for an open question, and looks, without a
-//! window, whether the person can be asked and by which policy. It makes an `LAContext` for this
-//! question alone and starts its evaluation, which brings up the window and returns at once. The
-//! framework calls a block with the outcome, which keeps it with the time it came and wakes `ask`.
-//! Whatever comes first ends the question: the outcome, `take_back` or the deadline. Then
-//! `invalidate` takes the window away, the place is free again, and an outcome that came in time
-//! is the answer. An outcome has only its own question to go to, so one that comes late, or never,
-//! changes nothing for the next.
+//! `ask` takes the one place that this process has for an open question, and a thread of its own
+//! does the rest. It makes an `LAContext` for this question alone, hears from it whether the person
+//! can be asked by which policy, and starts its evaluation, which brings up the window and returns
+//! at once. The framework calls a block with the outcome, which keeps it with the time it came and
+//! wakes the thread. Whatever comes first ends the question: the outcome, `take_back` or the
+//! deadline. Then `invalidate` takes the window away, the place is free again, and an outcome that
+//! came in time is the answer. An outcome has only its own question to go to, so one that comes
+//! late, or never, changes nothing for the next.
 //!
 //! # Threads
 //!
-//! Nothing here starts a thread or needs a run loop: the window belongs to another process, and
-//! the framework calls the block on a queue of its own. `ask` waits for up to two minutes, so it
-//! belongs on a thread that may block, never on `AppKit`'s main thread or an async worker.
-//! `can_ask` waits too, for some milliseconds as a rule. `take_back` waits for nothing and may come
-//! from any thread.
+//! `ask` waits for up to two minutes, so it belongs on a thread that may block, never on `AppKit`'s
+//! main thread or an async worker. `can_ask` waits too, for some milliseconds as a rule.
+//! `take_back` waits for nothing and may come from any thread. Nothing needs a run loop: the
+//! window belongs to another process, and the framework calls the block on a queue of its own.
 //!
-//! One wait has no deadline: `LAContext`'s `init` calls the system's service and waits for it (read
-//! in macOS 27.2.1; it took 1 to 14 ms). If that service hangs, so does `ask`, and so do the Mac's
-//! own password windows.
+//! The framework is called on threads of this module's, because an `LAContext` that is made, set
+//! up, looked at or ended waits for a service of the system's without a limit (read in macOS
+//! 27.2.1; it took 1 to 14 ms), and a wait for another process has a deadline (BUILD.md section
+//! 2.1). Past it the caller goes on and the thread is left behind with its place, so a service that
+//! hangs keeps two threads at most, one for a question and one for a look. Once it is back, no
+//! window comes up for a question whose time is over.
 //!
-//! # Looking without a window
+//! # Whether the person can be asked
 //!
-//! An evaluation that may not interact fails with `notInteractive` where the person can be asked,
-//! and with the reason where not, as Apple's own `pam_tid` uses it. `canEvaluatePolicy` does the
-//! same inside, but gives its caller no deadline. Neither sees a locked screen, or another user's
-//! session in front: there the real evaluation fails with that same `notInteractive`, and `ask`
-//! refuses. That was read in the framework and is still to be tried (docs/MACOS.md section 9). A
-//! session without a screen, as over SSH, is known from the process's audit session.
+//! `canEvaluatePolicy` shows nothing. It does not see a locked screen, or another user's session in
+//! front: there the evaluation itself fails with `notInteractive`, and `ask` refuses. That was read
+//! in the framework and is still to be tried (docs/MACOS.md section 9). A session without a screen,
+//! as over SSH, is known from the process's audit session.
 //!
 //! # The finger alone
 //!
-//! `CheckBy::Finger` falls back to the usual question only before a window, and only where nobody
-//! has a finger to give. A sensor that is locked, or whose keyboard is disconnected, refuses,
-//! because any program can bring that about. Whoever knows the password can still remove the
-//! fingers first, as `bioutil -p` does once it has it (read, not tried), and then gets the usual
-//! question.
+//! `CheckBy::Finger` becomes the usual question only before a window, and only where no finger can
+//! be given: there is no sensor, no enrolled finger, no keyboard with a sensor paired, or the lid
+//! is closed over the sensor. Where any program could bring it about, the password must not become
+//! the way in, so a locked sensor and one whose keyboard is disconnected are refused, and so is
+//! every code that is not known here.
+//!
+//! Another program's evaluation can go first, and then the look is cancelled with the code that a
+//! closed lid has too (read, not tried). So the lid is known by the whole text of its error, which
+//! was the same in macOS 12.5.1 and 27.2.1, and the rest is `Busy`. If the text ever changes, the
+//! finger's question waits until the lid is open.
+//!
+//! Whoever knows the password can still remove the fingers first, as `bioutil -p` does once it has
+//! it (read, not tried), and then gets the usual question.
 //!
 //! # Prior art
 //!
@@ -52,13 +60,13 @@
 //! - Bitwarden (`desktop_native/objc/.../user_verification.m` at `6fdd01bf`) calls three ways to
 //!   be cancelled one, and nothing holds the context until the reply, which Apple asks for.
 //!
-//! Here a pass counts for one question only, a question ends in time also when no reply comes, a
-//! failure keeps its meaning, and the tests run the real framework without a window.
+//! Here a pass counts for one question only, a question ends in time also when its reply never
+//! comes or the service hangs, a failure keeps its meaning, and the tests run the real framework
+//! too, without its window.
 
 use std::fmt;
 use std::mem;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::Duration;
 
 use eileen_contracts::ids::MonoTime;
@@ -68,15 +76,25 @@ use eileen_platform::{
 };
 use eileen_stdx::clock::{self, Clock};
 use eileen_stdx::num;
+use eileen_stdx::thread::spawn_named;
 
-use crate::ffi;
+use crate::ffi::LocalAuthentication;
 
 #[cfg(test)]
 mod tests;
 
-/// How long the framework has to say whether the person can be asked, and to let go of a question
-/// that is over. A Mac busy with builds (a load of 860) took 1 s for five evaluations.
-const PATIENCE: Duration = Duration::from_secs(5);
+/// How long the framework may take beyond the time that a question is open.
+#[derive(Debug, Clone, Copy)]
+struct Patience {
+    /// For its calls, which wait for a service.
+    calls: Duration,
+    /// For the reply of a question that is over, by which it lets go of it.
+    reply: Duration,
+}
+
+/// A Mac busy with builds (a load of 860) took 1 s for five evaluations.
+const PATIENCE: Patience =
+    Patience { calls: Duration::from_secs(5), reply: Duration::from_secs(5) };
 
 /// What a question takes as a yes, in the framework's terms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,24 +105,22 @@ pub(crate) enum Policy {
     Owner,
 }
 
-/// Whether an evaluation may bring up the system's window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Shows {
-    /// It may not, and fails where it would have to.
-    Nothing,
-    /// It may.
-    Window,
-}
-
-/// What became of an evaluation: `Ok` where the person passed the check.
+/// What became of an evaluation, `Ok` where the person passed the check, or whether one could be
+/// passed now.
 pub(crate) type Outcome = Result<(), Fault>;
 
-/// Why an evaluation did not pass: the code of its `NSError`.
+/// Why an evaluation did not pass, or could not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fault {
-    /// A code of `LocalAuthentication`'s own, listed in `LAError.h` or not.
+    /// There is no such framework.
+    Missing,
+    /// This process belongs to no session that has the screen.
+    NoScreen,
+    /// The lid is closed over the sensor, and no keyboard with one is connected.
+    LidClosed,
+    /// The code of an `NSError` of `LocalAuthentication`'s, listed in `LAError.h` or not.
     Check(i64),
-    /// A code of anything else, or 0 for no error at all.
+    /// The code of any other `NSError`, or 0 for no error at all.
     Other(i64),
 }
 
@@ -114,7 +130,9 @@ pub(crate) type Reply = Box<dyn Fn(Outcome) + Send + Sync>;
 
 /// One `LAContext`, for one evaluation.
 pub(crate) trait Evaluation {
-    /// Starts the evaluation and returns at once.
+    /// Whether it could be passed now. It shows nothing.
+    fn can_start(&self) -> Outcome;
+    /// Starts it, which brings up its window, and returns at once.
     fn start(&self, words: &CheckWords, reply: Reply);
     /// Ends it, and takes its window away. A context that passed is of no use to another question
     /// after this.
@@ -122,24 +140,11 @@ pub(crate) trait Evaluation {
 }
 
 /// `LocalAuthentication`, or a test in its place.
-trait Framework: Send + Sync {
+pub(crate) trait Framework: Send + Sync {
     /// Whether this process belongs to a session that has the screen.
     fn has_screen(&self) -> bool;
     /// A context of its own for one evaluation, or `None` where there is no such framework.
-    fn context(&self, policy: Policy, shows: Shows) -> Option<Box<dyn Evaluation>>;
-}
-
-struct LocalAuthentication;
-
-impl Framework for LocalAuthentication {
-    fn has_screen(&self) -> bool {
-        ffi::has_screen()
-    }
-
-    fn context(&self, policy: Policy, shows: Shows) -> Option<Box<dyn Evaluation>> {
-        let context = ffi::Context::new(policy, shows)?;
-        Some(Box::new(context))
-    }
+    fn context(&self, policy: Policy) -> Option<Box<dyn Evaluation>>;
 }
 
 /// The codes of `LAError.h` that this module tells apart.
@@ -164,9 +169,6 @@ const fn refused(reason: &'static str) -> PlatformError {
     PlatformError::Refused { what: "the check of the person", reason }
 }
 
-const NO_SCREEN: PlatformError =
-    refused("this program runs where nobody sees its windows, as over SSH");
-
 /// What an outcome means for the question. Only a pass is a yes, and only the person's cancel, the
 /// button that says no, is a no.
 const fn answer(outcome: Outcome) -> Result<CheckAnswer, PlatformError> {
@@ -177,16 +179,22 @@ const fn answer(outcome: Outcome) -> Result<CheckAnswer, PlatformError> {
     match fault {
         Fault::Check(code::USER_CANCEL) => Ok(CheckAnswer::Denied),
         Fault::Check(code::AUTHENTICATION_FAILED) => Ok(CheckAnswer::NotRecognized),
-        Fault::Check(
+        Fault::LidClosed
+        | Fault::Check(
             code::SYSTEM_CANCEL | code::APP_CANCEL | code::INVALID_CONTEXT | code::USER_FALLBACK,
         ) => Ok(CheckAnswer::Closed),
-        Fault::Check(_) | Fault::Other(_) => Err(why(fault)),
+        Fault::Missing | Fault::NoScreen | Fault::Check(_) | Fault::Other(_) => Err(why(fault)),
     }
 }
 
 /// Why the person was not asked, or could not answer.
 const fn why(fault: Fault) -> PlatformError {
     match fault {
+        Fault::Missing => PlatformError::Unavailable { what: "the check of the person" },
+        Fault::NoScreen => refused("this program runs where nobody sees its windows, as over SSH"),
+        Fault::Check(code::SYSTEM_CANCEL) => {
+            refused("another program is asking the person now: let it finish, then ask again")
+        }
         Fault::Check(code::PASSCODE_NOT_SET) => {
             refused("this account has no password, and System Settings can give it one")
         }
@@ -197,7 +205,8 @@ const fn why(fault: Fault) -> PlatformError {
         Fault::Check(code::BIOMETRY_DISCONNECTED) => {
             refused("the keyboard with Touch ID is not connected: connect it, then ask again")
         }
-        Fault::Check(
+        Fault::LidClosed
+        | Fault::Check(
             code::BIOMETRY_NOT_AVAILABLE | code::BIOMETRY_NOT_ENROLLED | code::BIOMETRY_NOT_PAIRED,
         ) => refused("Touch ID cannot be used now"),
         Fault::Check(code::NOT_INTERACTIVE) => {
@@ -209,8 +218,8 @@ const fn why(fault: Fault) -> PlatformError {
     }
 }
 
-/// Asks the person at this Mac through `LocalAuthentication`. A program that is no app is named
-/// in the window by its file, and an app by its bundle.
+/// Asks the person at this Mac through `LocalAuthentication`. By the framework's code its window
+/// names an app by its bundle, and any other program by its file.
 ///
 /// The desktop server's lock file (`person-check.lock`) is not taken here: whoever asks holds it.
 #[derive(Clone)]
@@ -222,9 +231,11 @@ pub struct MacPersonCheck {
 struct Desk {
     framework: Box<dyn Framework>,
     clock: Arc<dyn Clock>,
-    /// Whether a question is open.
-    taken: AtomicBool,
-    patience: Duration,
+    patience: Patience,
+    /// Taken by the open question.
+    open: Arc<Place>,
+    /// Taken by a look at whether the person can be asked.
+    look: Arc<Place>,
 }
 
 impl MacPersonCheck {
@@ -241,15 +252,20 @@ impl MacPersonCheck {
 
 impl fmt::Debug for MacPersonCheck {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let open = self.desk.taken.load(Ordering::SeqCst);
+        let open = *self.desk.open.lock();
         f.debug_struct("MacPersonCheck").field("open", &open).finish_non_exhaustive()
     }
 }
 
 impl PersonCheck for MacPersonCheck {
     fn can_ask(&self) -> Result<(), PlatformError> {
-        let desk = &self.desk;
-        desk.policy(CheckBy::Person, desk.after(desk.patience)).map(drop)
+        let desk = Arc::clone(&self.desk);
+        let limit = desk.patience.calls;
+        let late = PlatformError::DeadlineExceeded { call: "can_ask" };
+        let place = desk.look.take(limit).ok_or(late)?;
+        within("can_ask", limit, place, move || {
+            desk.context(CheckBy::Person).map(drop).map_err(why)
+        })
     }
 
     fn question(&self, words: CheckWords, by: CheckBy) -> Arc<dyn CheckQuestion> {
@@ -259,50 +275,37 @@ impl PersonCheck for MacPersonCheck {
 }
 
 impl Desk {
-    fn new(framework: Box<dyn Framework>, clock: Arc<dyn Clock>, patience: Duration) -> Self {
-        Self { framework, clock, taken: AtomicBool::new(false), patience }
+    fn new(framework: Box<dyn Framework>, clock: Arc<dyn Clock>, patience: Patience) -> Self {
+        Self { framework, clock, patience, open: Arc::default(), look: Arc::default() }
     }
 
-    /// By which policy this yes can be asked for now, or why nobody can be asked, known by `end`.
-    fn policy(&self, by: CheckBy, end: MonoTime) -> Result<Policy, PlatformError> {
+    /// A context that can ask for this yes now.
+    fn context(&self, by: CheckBy) -> Result<Box<dyn Evaluation>, Fault> {
         if !self.framework.has_screen() {
-            return Err(NO_SCREEN);
+            return Err(Fault::NoScreen);
         }
         if by == CheckBy::Finger {
-            match self.look(Policy::Finger, end)? {
-                Ok(()) => return Ok(Policy::Finger),
-                // Nobody has a finger to give here, so it is the usual question.
-                Err(Fault::Check(
-                    code::BIOMETRY_NOT_AVAILABLE
-                    | code::BIOMETRY_NOT_ENROLLED
-                    | code::BIOMETRY_NOT_PAIRED,
-                )) => {}
-                // Locked, or its keyboard switched off: a program can bring either about, and the
-                // password must not become the way in by that.
-                Err(fault) => return Err(why(fault)),
+            match self.looks(Policy::Finger) {
+                // No finger can be given here, so it is the usual question.
+                Err(
+                    Fault::LidClosed
+                    | Fault::Check(
+                        code::BIOMETRY_NOT_AVAILABLE
+                        | code::BIOMETRY_NOT_ENROLLED
+                        | code::BIOMETRY_NOT_PAIRED,
+                    ),
+                ) => {}
+                // It can, or a program may have seen to it that it cannot.
+                finger => return finger,
             }
         }
-        self.look(Policy::Owner, end)?.map(|()| Policy::Owner).map_err(why)
+        self.looks(Policy::Owner)
     }
 
-    /// Whether an evaluation by this policy could be passed now, from one that shows nothing.
-    fn look(&self, policy: Policy, end: MonoTime) -> Result<Outcome, PlatformError> {
-        let context = self.context(policy, Shows::Nothing)?;
-        let line = Arc::new(Line::default());
-        context.start(&CheckWords::new("ask you something")?, line.reply(&self.clock));
-        let came = line.wait(self.until(end).min(self.patience), |_| false);
-        context.end();
-        match came {
-            // It would need its window, so there is one to show.
-            Some((Err(Fault::Check(code::NOT_INTERACTIVE)), _)) => Ok(Ok(())),
-            Some((outcome, _)) => Ok(outcome),
-            None => Err(PlatformError::DeadlineExceeded { call: "evaluatePolicy" }),
-        }
-    }
-
-    fn context(&self, policy: Policy, shows: Shows) -> Result<Box<dyn Evaluation>, PlatformError> {
-        let missing = PlatformError::Unavailable { what: "the check of the person" };
-        self.framework.context(policy, shows).ok_or(missing)
+    /// A context for this policy, if an evaluation could be passed now.
+    fn looks(&self, policy: Policy) -> Result<Box<dyn Evaluation>, Fault> {
+        let context = self.framework.context(policy).ok_or(Fault::Missing)?;
+        context.can_start().map(|()| context)
     }
 
     /// The time on the clock when `time` has passed.
@@ -317,20 +320,56 @@ impl Desk {
     }
 }
 
-/// The place of the open question, free again when this goes.
-struct Place<'a>(&'a AtomicBool);
+/// Room for one thread that calls the framework.
+#[derive(Default)]
+struct Place {
+    taken: Mutex<bool>,
+    freed: Condvar,
+}
 
-impl<'a> Place<'a> {
-    fn take(taken: &'a AtomicBool) -> Option<Self> {
-        // Made only where it was free, since one that goes frees it.
-        (!taken.swap(true, Ordering::SeqCst)).then(|| Self(taken))
+/// A [`Place`] that is taken, and free again when this goes.
+struct Taken(Arc<Place>);
+
+impl Place {
+    fn lock(&self) -> MutexGuard<'_, bool> {
+        self.taken.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Takes it, or gives `None` where it is not free before `limit` has passed.
+    fn take(self: &Arc<Self>, limit: Duration) -> Option<Taken> {
+        let waited = self.freed.wait_timeout_while(self.lock(), limit, |taken| *taken);
+        let mut taken = waited.unwrap_or_else(PoisonError::into_inner).0;
+        let is_free = !mem::replace(&mut *taken, true);
+        drop(taken);
+        is_free.then(|| Taken(Arc::clone(self)))
     }
 }
 
-impl Drop for Place<'_> {
+impl Drop for Taken {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
+        *self.0.lock() = false;
+        self.0.freed.notify_one();
     }
+}
+
+/// Does `work` on a thread of its own and answers as it does, or with
+/// [`PlatformError::DeadlineExceeded`] naming `call` once `limit` has passed. The thread is then
+/// left behind, and keeps `place` until the framework comes back to it.
+fn within<T: Send + 'static>(
+    call: &'static str,
+    limit: Duration,
+    place: Taken,
+    work: impl FnOnce() -> Result<T, PlatformError> + Send + 'static,
+) -> Result<T, PlatformError> {
+    let (answer, answered) = mpsc::sync_channel(1);
+    let thread = spawn_named("eileen-person", move || {
+        let worked = work();
+        // Free before the answer is out, so that whoever has it can ask again.
+        drop(place);
+        let _left_behind = answer.send(worked);
+    });
+    drop(thread.map_err(|error| PlatformError::io(call, &error))?);
+    answered.recv_timeout(limit).unwrap_or(Err(PlatformError::DeadlineExceeded { call }))
 }
 
 /// What the thread that asks, whoever takes the question back and the framework's block share.
@@ -379,6 +418,7 @@ impl Line {
     }
 }
 
+#[derive(Clone)]
 struct Question {
     desk: Arc<Desk>,
     words: CheckWords,
@@ -389,11 +429,17 @@ struct Question {
 impl Question {
     /// Shows the window, once, and waits for what comes first.
     fn show(&self, end: MonoTime) -> Result<CheckAnswer, PlatformError> {
+        const TOO_LATE: PlatformError = PlatformError::DeadlineExceeded { call: "ask" };
         let (desk, line) = (&self.desk, &self.line);
-        let Some(_place) = Place::take(&desk.taken) else {
-            return Ok(CheckAnswer::Busy);
+        let context = match desk.context(self.by) {
+            Ok(context) => context,
+            Err(Fault::Check(code::SYSTEM_CANCEL)) => return Ok(CheckAnswer::Busy),
+            Err(fault) => return Err(why(fault)),
         };
-        let context = desk.context(desk.policy(self.by, end)?, Shows::Window)?;
+        // The service may have held this thread until long after `ask` gave up.
+        if desk.until(end).is_zero() {
+            return Err(TOO_LATE);
+        }
         if !line.opens() {
             return Ok(CheckAnswer::Closed);
         }
@@ -401,21 +447,27 @@ impl Question {
         let came = line.wait(desk.until(end), |state| state.taken_back);
         context.end();
         // The framework lets go of this question before the next one has the place.
-        line.wait(desk.patience, |_| false);
+        line.wait(desk.patience.reply, |_| false);
         match came {
             Some((outcome, at)) if at < end => answer(outcome),
-            Some(_) | None => Err(PlatformError::DeadlineExceeded { call: "ask" }),
+            Some(_) | None => Err(TOO_LATE),
         }
     }
 }
 
 impl CheckQuestion for Question {
     fn ask(&self, deadline: Deadline) -> Result<CheckAnswer, PlatformError> {
-        let end = self.desk.after(deadline.min(LONGEST_CHECK).budget());
+        let desk = &self.desk;
+        let end = desk.after(deadline.min(LONGEST_CHECK).budget());
         if self.line.lock().asked {
             return Ok(CheckAnswer::Closed);
         }
-        let answer = self.show(end);
+        let Patience { calls, reply } = desk.patience;
+        let (question, limit) = (self.clone(), desk.until(end) + calls + reply);
+        let answer = match desk.open.take(Duration::ZERO) {
+            Some(place) => within("ask", limit, place, move || question.show(end)),
+            None => Ok(CheckAnswer::Busy),
+        };
         if self.line.lock().taken_back { Ok(CheckAnswer::Closed) } else { answer }
     }
 

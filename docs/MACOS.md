@@ -97,7 +97,7 @@ implementation as the apps sidecar. App scripting and media stay in the apps sid
 | `MachineIdentity` | `eileen-shell-mac` | Read the [platform UUID][uuid] (`IOPlatformUUID`) through IOKit. Return `None` when there is no usable ID. Only the neutral [machine hash](../crates/eileen-platform/src/machine.rs) combines it with the salt and random install ID. Never persist or log the raw UUID. |
 | `MachineProbe` | `eileen-shell-mac` | [sysctlbyname][cpu] for CPU classes, memory and OS build, Mach tick deltas for load, IOKit for power, Metal for the GPU, `statfs` for the data volume and Core Graphics for displays. Watch power and display changes. |
 | `SecretStore` | `eileen-shell-mac` | Security framework [Keychain Services][keychain] for Eileen's own named items. Distinguish a missing item from a denied read. Vendor sign-ins stay with the user. |
-| `PersonCheck` | `eileen-shell-mac` | LocalAuthentication, built in [its module](../crates/eileen-shell-mac/src/person_check.rs), which says how a question runs. An [LAContext][la] for each question, with the policy `deviceOwnerAuthentication`, which takes a finger, an Apple Watch or the account's password, or `deviceOwnerAuthenticationWithBiometrics` for the finger alone. A used context lets the next question pass unasked, so each is invalidated after its one answer, which also closes the window. Whether the person can be asked comes from an evaluation with `interactionNotAllowed`, which shows nothing: `canEvaluatePolicy` does the same inside and takes no deadline. The window puts `"Eileen" is trying to` before the words. |
+| `PersonCheck` | `eileen-shell-mac` | LocalAuthentication, built in [its module](../crates/eileen-shell-mac/src/person_check.rs), which says how a question runs. An [LAContext][la] for each question, with the policy `deviceOwnerAuthentication`, which takes a finger, an Apple Watch or the account's password, or `deviceOwnerAuthenticationWithBiometrics` for the finger alone. A used context lets the next question pass unasked, so each is invalidated after its one answer, which also closes the window. `canEvaluatePolicy` says whether the person can be asked, and shows nothing. It and most other calls wait for a system service without a limit, so they run on a thread that is given up at a deadline, two at most. The window puts `"Eileen" is trying to` before the words. |
 | `PathProbe` | `eileen-shell-mac` | Darwin `openat`, `fstatat` and `readlinkat` for a component walk without following unchecked links. Use Foundation for file URLs and [Launch Services][ls] for handlers. Refuse ambiguous aliases, mounts or hard links. |
 | `AppHost` | `eileen-apps-mac` | [NSWorkspace][workspace] and `NSRunningApplication` for running apps. Prefer the app's API or MCP server, then its documented Apple events for supported operations. Keep the Resolve process check here. |
 | `Grounding` | `eileen-desktop-mac` | AppKit screens, NSWorkspace focus and the [Accessibility API][ax] (`AXUIElement`, `AXObserver`) for windows, hit tests, selection, focus and changes. Check for other microphone users through Core Audio. |
@@ -399,18 +399,23 @@ traits, contracts, guidance and workflows go through their owners by amendment.
   framework in the way that shows none. These are **to verify on the owner's Mac**, by hand:
   - The window: how much of a sentence of 200 characters it shows, whether its button says Deny,
     which name it gives a program without a bundle (its file's, by the framework's code), whether it
-    comes to the front from a terminal, and whether it has gone when `ask` returns after a deadline
-    or a `take_back`.
+    comes to the front from a terminal, whether `can_ask` leaves an open one alone, and whether it
+    has gone when `ask` returns after a deadline or a `take_back`.
   - The finger alone: whether that window ever takes the password, after five wrong fingers too, and
-    what the reply then says. Apple's headers contradict each other there.
+    what the reply then says. Apple's headers contradict each other there. With the lid closed it has
+    to become the usual question, by the text of the framework's error, which is read and not tried.
+    Also what is said once a keyboard with Touch ID was removed in the Bluetooth settings: -12 makes
+    it the usual question, -13 refuses.
   - Who else can answer: whether a program can type into the password field (System Events,
     `CGEvent`), whether Eileen's own desktop control would, and which of two programs' windows a
-    finger answers. If a program can type there, ask for the finger alone where a sensor is in reach.
-  - No window: the reply with the lid closed, the screen locked, another user in front and the
-    keyboard with Touch ID switched off, both before the question and while it is open. By the
-    framework's code a locked screen refuses at once, and `can_ask` does not see it. Also whether the
-    finger that unlocks the screen can answer a question that was open behind the lock.
-  - A session over SSH, which is refused by its audit session, and an Apple Watch.
+    finger answers. By the framework's code the later one closes the earlier. If a program can type
+    there, ask for the finger alone where a sensor is in reach.
+  - No window: the reply with the screen locked, another user in front and the keyboard with Touch ID
+    switched off, both before the question and while it is open. By the framework's code a locked
+    screen refuses at once, and `can_ask` does not see it. Also whether the finger that unlocks the
+    screen can answer a question that was open behind the lock.
+  - A Mac that sleeps with a question open, whose two minutes are time awake, a session over SSH,
+    which is refused by its audit session, and an Apple Watch.
 - **Audio and displays.** Tap coverage after changing outputs, distinguishing other
   microphone users from Eileen, indicator timing, presentation detection, matching
   Accessibility windows to capture targets and converting points to physical pixels
