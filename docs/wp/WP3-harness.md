@@ -1273,6 +1273,35 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     With the real CLI, not run yet:
     `it::real_claude::bypass::a_session_goes_into_the_bypass_and_back_to_a_mode_that_refuses_what_it_let_through`,
     `every_tool_the_cli_gives_such_a_session_is_sorted`.
+- `amend/worker-own-variables` (`type: amendment`): the user's own variables change no line of a
+  worker. Found by the last review of the rule that lets some lines run without asking.
+  - **What was wrong**, tried with git 2.54, zsh 5.9, ripgrep and macOS' own `grep`: `CDPATH` sends
+    `cd Documents` to the home folder's; `RIPGREP_CONFIG_PATH` can name a file that says
+    `--follow`, and then `rg x` leaves the folder through links; with `GREP_OPTIONS=-r` a `grep`
+    that names a folder reads all of it; `GIT_DIR` makes git use another repository than the one
+    the runtime finds.
+  - **Now** the denylist removes them, `GIT_EXTERNAL_DIFF` too, and what git counts as one
+    repository's own. That list is git's (`environment.c`, `local_repo_env`, read in
+    [v2.51.0](https://github.com/git/git/blob/v2.51.0/environment.c)), which git unsets itself
+    before it works in another repository. `GIT_REFERENCE_BACKEND` is new in git 2.54 and not in
+    that list: with it `git branch x` made the branch in another repository. Later versions add
+    `GIT_REF_STORAGE_FORMAT` and `GIT_OBJECT_STORAGE_FORMAT`, which do the same for branches and
+    contents ([`setup.c` of git 2.98][git-setup], not tried). What the user chose for all their
+    repositories stays: their name, their settings file, how SSH is started, and `GIT_EXEC_PATH`,
+    which like `PATH` says where their programs are.
+  - On Windows the CLI answers some reading commands itself, and
+    `CLAUDE_CODE_DISABLE_IN_PROCESS_SHELL_READS=1` has them run in Git Bash, from 2.1.333 on
+    ([its variables](https://code.claude.com/docs/en/env-vars), read on 2026-12-24; the page does
+    not say since when it answers them itself). Eileen reads a line as Git Bash does, and nothing
+    says how the CLI reads it, so with an older one there every line has to be asked. The price is
+    a shell's start for each `cat`.
+  - Not covered: what the user's own shell files set. The CLI takes aliases, functions and options
+    from `.zshrc` or `.bashrc` once, when it starts, and the shell of each command reads `.zshenv`,
+    or the file that `BASH_ENV` names, again.
+  - Test: `session::env::tests::what_would_give_a_line_another_meaning_does_not_reach_a_worker`.
+    Not tried with the real CLI.
+
+  [git-setup]: https://github.com/git/git/blob/dec13ab65fd1479d0d70a320aeac692fd289dcf2/setup.c
 
 ## Surprises
 
