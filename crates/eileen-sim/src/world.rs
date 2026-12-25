@@ -835,6 +835,7 @@ impl World {
             WorkerCmd::Bind(_)
             | WorkerCmd::Prompt { .. }
             | WorkerCmd::Interrupt
+            | WorkerCmd::SetBypass { .. }
             | WorkerCmd::Cancel
             | WorkerCmd::Recycle
             | WorkerCmd::RemoveWorktree

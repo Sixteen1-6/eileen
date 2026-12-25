@@ -472,6 +472,38 @@ async fn a_recycle_reopens_the_session_and_a_shutdown_ends_what_still_runs() {
     assert_eq!(calls, [open.clone(), close.clone(), open, close], "the shutdown closed the rest");
 }
 
+/// What came of telling the session that the mode is on. A process that started outside the mode
+/// cannot enter the bypass, so the answer shows how this one started.
+async fn started_under_the_bypass_mode(harness: &mut Harness) -> bool {
+    harness.send(WorkerCmd::SetBypass { on: true }).await;
+    let WorkerEvent::Bypass { on } = harness.next().await else { panic!("what came of it") };
+    on
+}
+
+#[tokio::test]
+async fn a_recycle_starts_under_the_bypass_mode_again_unless_that_is_over() {
+    let dir = Scratch::new();
+    let mut harness = Harness::new(&dir, "driver-hold.ndjson", Endpoints::default());
+    let under = SessionSpec { bypass: true, ..*core_spec() };
+    harness.send(WorkerCmd::Start(Box::new(under))).await;
+    assert!(matches!(harness.next().await, WorkerEvent::Ready { .. }), "in the bypass");
+    // What the session is told before each recycle, and whether the fresh process may enter the
+    // bypass. One that may not is told the same as before, and never may again.
+    for (told, may) in
+        [(vec![], true), (vec![false, true], true), (vec![false], false), (vec![true], false)]
+    {
+        for on in &told {
+            harness.send(WorkerCmd::SetBypass { on: *on }).await;
+            assert!(matches!(harness.next().await, WorkerEvent::Bypass { .. }), "{told:?}: {on}");
+        }
+        harness.send(WorkerCmd::Recycle).await;
+        assert!(matches!(harness.next().await, WorkerEvent::Ready { .. }), "{told:?}: a fresh one");
+        assert_eq!(started_under_the_bypass_mode(&mut harness).await, may, "{told:?}");
+    }
+    assert_eq!(recorded_envs(&dir).len(), 5, "five processes");
+    harness.stop().await;
+}
+
 #[tokio::test]
 async fn a_cancel_while_the_session_starts_ends_it_at_once_and_closes_its_endpoints() {
     let dir = Scratch::new();

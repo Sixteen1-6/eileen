@@ -1,31 +1,31 @@
 //! What every session turns off, and what the brain alone turns off (BUILD.md section 3.3.8,
 //! "Claude CLI 2.1.346").
 
-use super::{all_three, brain, files, flag_value, librarian};
-use crate::SUBAGENT_TOOLS;
+use eileen_contracts::harness::SessionSpec;
+
+use super::{all_three, brain, config, files, flag_value, host, librarian};
+use crate::session::session_files;
+use crate::tools::{KEPT_OUT_TOOLS, is_kept_out};
 
 /// The variables only the brain sets.
 pub(super) const BRAIN_VARS: [&str; 1] = ["DISABLE_AUTO_COMPACT"];
 
 #[test]
 fn no_session_gets_a_subagent_tool_or_a_workflow() {
-    assert_eq!(SUBAGENT_TOOLS, ["Task", "Agent", "Workflow"], "the subagent tools");
+    let kept_out = KEPT_OUT_TOOLS.map(|(tool, _)| tool.to_owned());
     for (kind, mut spec) in all_three() {
-        spec.builtin_tools.extend(["Task".to_owned(), "Agent".to_owned(), "Workflow".to_owned()]);
-        spec.allowed_tools.extend(["Agent".to_owned(), "Workflow".to_owned()]);
-        spec.disallowed_tools = vec!["Task".to_owned(), "WebSearch".to_owned()];
+        spec.builtin_tools.extend(kept_out.clone());
+        spec.allowed_tools.extend(kept_out.clone());
+        spec.disallowed_tools = ["Task", "WebSearch", "Monitor"].map(str::to_owned).into();
         let files = files(&spec);
         assert_eq!(
             flag_value(&files, "--disallowedTools"),
-            Some("Task,Agent,Workflow,WebSearch"),
-            "{kind}: the subagent tools first, each once"
+            Some("Task,Agent,Workflow,WebSearch,Monitor"),
+            "{kind}: the subagent tools first, each once, then the spec's own"
         );
         for flag in ["--tools", "--allowedTools"] {
             let listed = flag_value(&files, flag).unwrap_or_default();
-            assert!(
-                !listed.split(',').any(|tool| SUBAGENT_TOOLS.contains(&tool)),
-                "{kind}: {flag} lists a subagent tool"
-            );
+            assert!(!listed.split(',').any(is_kept_out), "{kind}: {flag} lists one: {listed}");
         }
         assert_eq!(files.env.get("CLAUDE_CODE_DISABLE_WORKFLOWS"), Some("1"), "{kind}: off");
     }
@@ -39,6 +39,21 @@ fn no_session_backgrounds_work_or_lowers_the_output_limit() {
         assert_eq!(env.get("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"), Some("1"), "{kind}: off");
         assert_eq!(env.get("MAX_MCP_OUTPUT_TOKENS"), Some("25000"), "{kind}: the spill line");
         assert!(env.get("CLAUDE_AUTO_BACKGROUND_TASKS").is_none(), "{kind}: never set");
+    }
+}
+
+/// Such a mod runs inside the CLI, where it could answer for the guard (section 2.20).
+#[test]
+fn no_session_looks_for_a_mod_that_its_agent_writes_whatever_the_user_set() {
+    let watch = "CLAUDE_CODE_PLUGIN_DIR_WATCH";
+    let mut theirs = host();
+    theirs.vars.push((watch.to_owned(), "1".to_owned()));
+    for (kind, spec) in all_three().into_iter().chain([("librarian", librarian())]) {
+        for bypass in [false, true] {
+            let spec = SessionSpec { bypass, ..spec.clone() };
+            let files = session_files(&spec, &config(), &theirs).unwrap();
+            assert_eq!(files.env.get(watch), Some("0"), "{kind}, under the mode: {bypass}");
+        }
     }
 }
 

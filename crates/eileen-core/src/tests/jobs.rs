@@ -229,6 +229,10 @@ fn a_refusal_fails_the_job_once_with_its_own_reason() {
             "your organization does not let Claude Code use its plan",
         ),
         (WorkerRefusal::TimedOut, "the worker took too long to start"),
+        (
+            WorkerRefusal::PermissionMode,
+            "the worker's program did not confirm the permissions Eileen set",
+        ),
     ] {
         let mut h = Harness::new();
         let turn = ask_brain(&mut h, "Eileen, create a file");
