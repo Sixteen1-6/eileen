@@ -10,9 +10,10 @@
 //! `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1`, with which every line starts in the session's own.
 //!
 //! **Its folders.** The line's `cd`s and git's `-C` are followed one after the other (`Trail`), a
-//! `..` only where every reading of it agrees. With `CDPATH` set, `cd x` looks for `x` in other
-//! folders first, so then only `./x`, `../x` and a full path are followed. A path in a folder that
-//! cannot be followed is `Unknown`.
+//! `..` only where every reading of it agrees. `cd src` is followed as `cd ./src`, which is what it
+//! means to whoever writes it. It may lead elsewhere, so the core lets no such line pass; it tells
+//! the agent to write `cd ./src` when these facts show nothing else to ask about. A path in a
+//! folder that cannot be followed is `Unknown`.
 //!
 //! **Its words** are taken as the shell hands them to a program:
 //!
@@ -34,9 +35,8 @@
 //! mount table is read. A link that only Git Bash's own programs follow (a system file, or a
 //! `.lnk` that may not be written) is a plain file to Windows and so to the probe. A path is judged
 //! by where it leads, so of a command that removes a link the facts say where the link leads; the
-//! core knows no such command and asks. What the user's own shell files do is not seen either: an
-//! alias, or a `CDPATH` that is not in the worker's environment. `runs_code` and `opens_web` are
-//! never set: no rule for a line reads them.
+//! core knows no such command and asks. What the user's own shell files do, such as an alias, is
+//! not seen either. `runs_code` and `opens_web` are never set: no rule for a line reads them.
 //!
 //! Prior art: Gemini CLI (google-gemini/gemini-cli at 65067659da4d, `resolveToRealPath` in
 //! `packages/core/src/utils/paths.ts`) takes `..` off by name before it follows links, which is one
@@ -79,7 +79,8 @@ pub(crate) fn line_facts(
     deadline: Deadline,
 ) -> Facts {
     let mut facts = Facts::default();
-    let Ok(line) = shell::bash(line) else { return facts };
+    // Whatever is in doubt about the line, the core finds out and judges for itself.
+    let Ok((line, _)) = shell::bash_as_meant(line) else { return facts };
     let counted = Counted::new(probe, MAX_CALLS);
     let ask = Ask { at, probe: &counted, deadline };
     let Ok(start) = start(cwd, ask) else { return facts };
@@ -141,10 +142,10 @@ fn start(cwd: &str, ask: Ask<'_>) -> Result<Trail, Unclear> {
 
 /// The folder that `words`, those of `cd` and `git -C`, lead to from `start`.
 fn follow(start: &Trail, words: &[Word], ask: Ask<'_>) -> Result<Trail, Unclear> {
-    let searches = ask.at.env.get("CDPATH").is_some_and(|folders| !folders.is_empty());
     words.iter().try_fold(start.clone(), |from, word| {
-        let from_here = matches!(word.text.split('/').next(), Some("" | "." | ".."));
-        if searches && !word.home && !from_here {
+        // The core takes `C:/x` for a full path. Outside Windows `C:` is a name like any other, for
+        // which `cd` may look in other folders first.
+        if ask.at.form == PathForm::Linux && drive(&word.text).is_some() {
             return Err(Unclear);
         }
         step(&from, word, ask)
