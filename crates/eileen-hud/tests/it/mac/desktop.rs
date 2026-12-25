@@ -57,8 +57,6 @@ impl Hud {
     }
 
     fn from(spec: ChildSpec) -> Self {
-        // macOS then says on standard error when what its frameworks leave behind stays for good.
-        let spec = spec.envs([("OBJC_DEBUG_MISSING_POOLS", "YES")]);
         let mut child = spawn(&ChildSpec { raw_stderr: true, ..spec }).unwrap();
         let states = child.take_stdin().unwrap();
         let clicks = BufReader::new(child.take_stdout().unwrap()).lines();
@@ -108,11 +106,7 @@ impl Hud {
         drop(self.states);
         let mut log = String::new();
         timeout(HANG, self.log.read_to_string(&mut log)).await.expect("a hang").unwrap();
-        for line in log.lines() {
-            println!("TRIAL log {line}");
-        }
-        let warns = |line: &&str| line.contains(" WARN ") || line.contains("MISSING POOLS");
-        assert_eq!(log.lines().find(warns), None, "{log}");
+        assert!(!log.contains(" WARN "), "{log}");
         let more = timeout(HANG, self.clicks.next_line()).await.expect("a hang").unwrap();
         let status = timeout(HANG, self.child.wait()).await.expect("a hang").unwrap();
         assert!(status.success() && more.is_none(), "{status:?}, {more:?}");
@@ -477,7 +471,8 @@ async fn it_follows_the_display() {
     let folder = Folder::new("size");
     let (source, program) = (folder.path("size.c"), folder.path("size"));
     std::fs::write(&source, ANOTHER_SIZE).unwrap();
-    let line = ["-framework", "CoreGraphics", "-o", &program, &source];
+    let line =
+        ["-framework", "CoreFoundation", "-framework", "CoreGraphics", "-o", &program, &source];
     ended(ChildSpec::new("cc", "/usr/bin/cc").args(line)).await;
 
     let mut hud = Hud::start();

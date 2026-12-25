@@ -135,20 +135,20 @@ impl Held {
 
 impl Drop for Held {
     fn drop(&mut self) {
+        // An object can leave others behind as it goes.
+        let _pool = Pool::new();
         // SAFETY: the reference that this holds, given back once.
         unsafe { objc_release(self.as_ptr()) };
     }
 }
 
 /// An autorelease pool. Dropping it frees what the calls made in its time left in it. Each entry of
-/// the surface has one, since this process has no loop of `AppKit`'s, which would empty its own.
+/// the surface and of its texts has one, since this process has no loop of `AppKit`'s, which would
+/// empty its own.
 pub(crate) struct Pool(*mut c_void);
 
 impl Pool {
     pub(crate) fn new() -> Self {
-        if std::env::var("EILEEN_HUD_TRIAL").is_ok_and(|trial| trial == "nopool") {
-            return Self(std::ptr::null_mut());
-        }
         // SAFETY: popped once, on this thread, since a pointer keeps it from being sent.
         Self(unsafe { objc_autoreleasePoolPush() })
     }
@@ -156,9 +156,6 @@ impl Pool {
 
 impl Drop for Pool {
     fn drop(&mut self) {
-        if self.0.is_null() {
-            return;
-        }
         // SAFETY: the pool that `new` pushed, after every pool made later went.
         unsafe { objc_autoreleasePoolPop(self.0) };
     }

@@ -392,6 +392,7 @@ fn a_frame_the_windows_cannot_draw_ends_nothing() {
     hud.surface.refusals.extend((0..TRIES * 2).map(|_| picture.clone()));
     for _ in 0..TRIES * 2 {
         turn(&mut hud, HudEvent::Nothing);
+        clock.advance(RETRY);
         assert!(!hud.surface.shows);
     }
     turn(&mut hud, HudEvent::Nothing);
@@ -435,13 +436,13 @@ fn a_drawing_that_failed_is_tried_again_in_a_second_or_when_the_frame_changes() 
     let clock = ManualClock::new(at(0));
     let (mut hud, core) = hud(&clock);
     // Countdowns whose words change in a quarter of a second, and in 20 of them.
-    for (deadline, wait) in [(10_250, Duration::from_millis(250)), (200_000, RETRY)] {
+    for (deadline, wait) in [(10_250, 250), (200_000, 1_000)] {
         let mut asks = asking(&[email()]);
         asks.approvals[0].deadline = at(deadline);
         core.says(&asks);
         hud.surface.refusals.push_back(failed());
         turn(&mut hud, HudEvent::Nothing);
-        assert_eq!(hud.surface.waits.last(), Some(&Some(wait)));
+        assert_eq!(hud.surface.waits.last(), Some(&Some(Duration::from_millis(wait))));
     }
 }
 

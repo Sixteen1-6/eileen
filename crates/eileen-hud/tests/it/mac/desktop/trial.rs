@@ -86,12 +86,6 @@ async fn look(name: &str) {
     tried("a look", run("/usr/sbin/screencapture", &["-x", "-D", "1", &picture])).await;
 }
 
-/// The program with this in its environment, which only the trial looks at.
-fn changed(how: &'static str) -> ChildSpec {
-    let spec = ChildSpec::new("eileen-hud", env!("CARGO_BIN_EXE_eileen-hud"));
-    spec.envs([("EILEEN_HUD_TRIAL", how)])
-}
-
 /// Builds an app of this name from the source, and answers its folder and where the app is.
 async fn bundled(name: &str, source: &str, frameworks: &[&str]) -> (String, String) {
     let folder = programs();
@@ -135,22 +129,43 @@ async fn what_the_system_says() {
     panic!("the trial's notes");
 }
 
-/// Whether the log would say so if the HUD made no pool for what the frameworks leave behind.
+/// What the frameworks leave on each thread for as long as the program runs, because no pool is there
+/// to take it, while texts and windows come and go.
 #[tokio::test]
-async fn a_hud_without_pools() {
-    let mut hud = Hud::from(changed("nopool"));
-    hud.say(speaking(Corner::TopLeft)).await;
-    let [strip, _] = hud.windows().await;
-    click_at(strip.bounds.x + 24.0, strip.bounds.y + 24.0).await;
-    println!("TRIAL without pools: {:?}", hud.click().await);
-    drop(hud.states);
+async fn what_stays_without_a_pool() {
+    let spec = ChildSpec::new("eileen-hud", env!("CARGO_BIN_EXE_eileen-hud"));
+    let mut hud = Hud::from(spec.envs([("OBJC_DEBUG_MISSING_POOLS", "YES")]));
     let mut log = String::new();
-    timeout(HANG, hud.log.read_to_string(&mut log)).await.expect("a hang").unwrap();
-    let missing = log.lines().filter(|line| line.contains("MISSING POOLS")).count();
-    println!("TRIAL without pools: {missing} of {} lines", log.lines().count());
-    for line in log.lines().take(4) {
-        println!("TRIAL without pools: {line}");
+    let story = async {
+        for corner in [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft] {
+            for words in ["One", "Two of them, and more", "Three \u{1f600} \u{5d0}\u{5d1}"] {
+                let speaking = Some(format!("{corner:?}: {words}"));
+                let mut state = HudState { speaking, ..busy() };
+                state.layout.corner = corner;
+                let line = HudStateLine { v: PROTOCOL_VERSION, state };
+                let line = serde_json::to_string(&line).unwrap() + "\n";
+                hud.states.write_all(line.as_bytes()).await.unwrap();
+                sleep(Duration::from_millis(400)).await;
+            }
+        }
+        drop(hud.states);
+    };
+    // The log is read all the while, because the system's own threads can write more than a pipe
+    // holds.
+    let ((), read) = tokio::join!(story, hud.log.read_to_string(&mut log));
+    read.unwrap();
+    let mut threads = std::collections::BTreeMap::<&str, Vec<&str>>::new();
+    for line in log.lines() {
+        if let Some((_, rest)) = line.split_once("MISSING POOLS: (") {
+            let thread = rest.split(')').next().unwrap();
+            let class = rest.split("of class ").nth(1).unwrap_or_default();
+            threads.entry(thread).or_default().push(class.split(' ').next().unwrap());
+        }
     }
+    for (thread, classes) in threads {
+        println!("TRIAL pools: {thread} {} {:?}", classes.len(), &classes[..classes.len().min(12)]);
+    }
+    println!("TRIAL pools: {} lines, {:?}", log.lines().count(), hud.child.wait().await);
     panic!("the trial's notes");
 }
 
@@ -283,7 +298,7 @@ async fn a_film_in_chrome() {
     let user: &str = format!("--user-data-dir={}/chrome", programs()).leak();
     let line = [user, "--no-first-run", "--no-default-browser-check", "--use-mock-keychain"];
     let program = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
-    a_film_on_a_page("chrome", run(program, &line), user).await;
+    a_film_on_a_page("chrome", run(program, &line), user.trim_start_matches('-')).await;
 }
 
 /// The same in Safari.

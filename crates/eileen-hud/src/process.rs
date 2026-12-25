@@ -185,7 +185,7 @@ impl<'a, S: HudSurface> Hud<'a, S> {
         let Self { surface, session, clock, .. } = self;
         let drawn = session.draw(|frame| surface.draw(frame).map(|()| since_start(*clock)));
         let Err(error) = drawn else {
-            (self.refused, self.failed, self.failed_at) = (None, 0, None);
+            (self.refused, self.failed) = (None, 0);
             return Ok(());
         };
         let now = since_start(self.clock);
