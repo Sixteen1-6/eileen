@@ -68,6 +68,13 @@ struct News {
     asked: u8,
 }
 
+impl News {
+    /// Whether the HUD still has to have it.
+    const fn waits(&self) -> bool {
+        self.asked < ASKED_BESIDE_NEWS
+    }
+}
+
 /// The speaker, as the core hears of it, and what it leaves to the HUD.
 #[derive(Debug, Default)]
 pub(super) struct Speaker {
@@ -158,7 +165,10 @@ impl Speaker {
     pub(super) fn begins(&mut self, speak: SpeakId, of: TraceCtx, news: bool) {
         if news {
             self.counted &= of.job.is_some();
-            if let Some(told) = self.news.iter().position(|news| news.job == of.job) {
+            // What an earlier call came to may have left the HUD by now, and has the same words.
+            let its = |news: &News| news.job == of.job;
+            let waits = self.news.iter().position(|news| its(news) && news.waits());
+            if let Some(told) = waits.or_else(|| self.news.iter().position(its)) {
                 // She tells the oldest first, so those before it had no room to wait.
                 self.news.drain(..=told);
             }
@@ -210,6 +220,11 @@ impl Speaker {
         unheard.map(|unheard| unheard.said.as_str())
     }
 
+    /// Whether the speaker left words that the line has to have.
+    pub(super) fn left_words(&self) -> bool {
+        self.unheard.as_ref().is_some_and(|unheard| !unheard.rest.is_empty())
+    }
+
     /// What breaks a rule after the step at `now_ms`, with what the HUD shows then.
     pub(super) fn check(&mut self, now_ms: u64, hud: Option<&HudState>) -> Result<(), String> {
         if let Some(Saying { speak, lost_ms: Some(lost_ms), .. }) = &self.saying
@@ -237,8 +252,7 @@ impl Speaker {
             let mut shown = line.into_iter().chain(rows().map(|text| text.get().as_str()));
             shown.any(|text| text.to_lowercase().contains(words))
         };
-        let mut waits = self.news.iter().filter(|news| news.asked < ASKED_BESIDE_NEWS);
-        match waits.find(|news| !has(&news.words)) {
+        match self.news.iter().find(|news| news.waits() && !has(&news.words)) {
             Some(News { words, .. }) => {
                 Err(format!("no speaker works, and the HUD does not have the news of {words:?}"))
             }

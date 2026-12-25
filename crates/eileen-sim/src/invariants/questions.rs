@@ -9,7 +9,8 @@
 //! - It is asked, in the step that routes it or, while the device still has to report where
 //!   Eileen's own speech stopped, within [`ASKED_WITHIN_MS`]. A newer question or a command may
 //!   take its place first. No words take the cue's place as it is asked: they would be older, such
-//!   as the rest of the reply that was stopped, and pass for the answer.
+//!   as the rest of the reply that was stopped, and pass for the answer. Only what no speaker took
+//!   of her words does, when the question may not be for Eileen.
 //! - The core waits for the question it sent last and for no other: that one has the only
 //!   `brain.turn` span open, and none is open once it ended or was taken back.
 //! - Its end is on its way from the moment it is sent: a `TurnDone` for it, or the `Exited` of the
@@ -208,12 +209,12 @@ fn line_of(hud: &HudState) -> Option<&str> {
 /// beside the line and has taken it is none.
 fn line_answers(new: &HudState, old: Option<&HudState>) -> bool {
     line_of(new).is_some_and(|line| {
+        // Two jobs of one name have the same words.
         let beside = |state: &HudState| {
-            let mut notices = state.jobs.iter().filter_map(|job| job.line.as_ref());
-            notices.any(|notice| notice.get() == line)
+            let notices = state.jobs.iter().filter_map(|job| job.line.as_ref());
+            notices.filter(|notice| notice.get() == line).count()
         };
-        let known =
-            old.is_some_and(|old| line_of(old) == Some(line) || (beside(old) && !beside(new)));
+        let known = old.is_some_and(|old| line_of(old) == Some(line) || beside(old) > beside(new));
         line != CUE && says_something(line) && !known
     })
 }
@@ -478,7 +479,10 @@ impl QuestionWatch {
         if let Err(detail) = self.speaker.check(now_ms, self.hud.as_ref()) {
             return fail(detail);
         }
-        if step.cued && line.is_some_and(|line| line != CUE) {
+        // For talk that may not be for Eileen, the words that nobody heard are worth more.
+        let may_give_way = self.asked.as_ref().is_some_and(|asked| asked.unsure);
+        let gives_way = may_give_way && self.speaker.left_words();
+        if step.cued && !gives_way && line.is_some_and(|line| line != CUE) {
             return fail(format!("a question is asked with {line:?} in place of the cue"));
         }
         let replaced = |asked: &Asked| {

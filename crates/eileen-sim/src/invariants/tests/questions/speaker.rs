@@ -271,6 +271,32 @@ fn what_no_speaker_took_stays_on_the_line() {
     }
 }
 
+/// Someone talks in the room before the device has reported where she stopped.
+#[test]
+fn what_no_speaker_took_comes_in_place_of_the_cue_for_talk_that_may_not_be_for_her() {
+    let unsure = "[heard] and lakes\n        [addressee: unsure]";
+    let rest = "rs carry water.";
+    for (reason, message, heard, breaks) in [
+        ("addressee_unsure", unsure, 4, None),
+        // All of it was heard, so these are older words.
+        ("addressee_unsure", unsure, 19, Some("in place of the cue")),
+        ("brain", "[heard] and lakes", 4, Some("in place of the cue")),
+    ] {
+        let mut history = History::asked();
+        assert_eq!(history.step(&answers(turn(1)), vec![says(1)]), Ok(()), "she begins");
+        let mut over = stopped_reply(1);
+        if let Effect::Emit(BusEvent::SpeakingStopped { heard_chars, .. }) = &mut over.1 {
+            *heard_chars = heard;
+        }
+        let mut taken = takes(2);
+        taken[0] = routed(2, TurnRoute::Brain, reason);
+        taken.push(shows(Some("Thinking..."), None));
+        let asked = vec![over, sent_with(2, message), shows(Some(rest), None)];
+        let steps = vec![(LOST, vec![stops_reply(1)]), (other(), taken), (other(), asked)];
+        judge(history, &steps, breaks);
+    }
+}
+
 /// The brain does not know that nobody hears it, and writes on.
 #[test]
 fn the_end_of_an_answer_follows_what_no_speaker_took_of_it() {
@@ -460,6 +486,20 @@ fn news_is_on_the_hud_while_no_speaker_works() {
     }
 }
 
+/// Two jobs of one name have the same news, so a row of the same words may stay beside it.
+#[test]
+fn news_that_takes_the_line_from_a_row_is_no_answer() {
+    let news = "The report failed: it timed out.";
+    let nothing = Some("the user was told nothing");
+    // With both rows still there, the brain has written those words.
+    for (rows, breaks) in [(&[news, news][..], None), (&[news], nothing), (&[], nothing)] {
+        let mut history = History::default();
+        let waits = shows_news(Some("Thinking..."), &[news, news]);
+        assert_eq!(history.step(&other(), [asks(1), vec![waits]].concat()), Ok(()), "asked");
+        judge(history, &vec![(done(turn(1)), vec![shows_news(Some(news), rows)])], breaks);
+    }
+}
+
 /// The user can read it beside that answer.
 #[test]
 fn news_stays_on_the_hud_until_the_question_after_next() {
@@ -507,6 +547,37 @@ fn what_the_jobs_of_a_call_came_to_is_on_the_hud_after_it() {
         ),
     ] {
         judge(History::default(), &steps, (!there).then_some(NO_NEWS));
+    }
+}
+
+/// What two calls came to has the same words. The first of them may leave the HUD once the user has
+/// asked for two things beside it, and what she tells after that is the other.
+#[test]
+fn what_the_jobs_of_each_call_came_to_is_told_once() {
+    let on = |in_use| Input::Activity(ActivityEvent::MicInUseElsewhere(in_use));
+    let summary = "During the call, 1 job completed.";
+    let call = || {
+        let ended = (other(), completes(1, "the report"));
+        vec![(on(true), vec![]), ended, (on(false), vec![shows(Some(summary), None)])]
+    };
+    let asked = |n| {
+        let line = shows(Some("Thinking... During the call, 1 job completed."), None);
+        vec![(other(), vec![routed(n, TurnRoute::Brain, "brain"), sent(n), line])]
+    };
+    for (before, times, all_told) in [
+        ([call(), call()].concat(), 1, false),
+        ([call(), call()].concat(), 2, true),
+        ([call(), asked(1), call()].concat(), 1, false),
+        ([call(), asked(1), asked(2), call()].concat(), 1, true),
+        ([call(), call(), asked(1), asked(2)].concat(), 1, true),
+    ] {
+        let mut steps = [vec![(LOST, vec![])], before, vec![(BACK, vec![])]].concat();
+        for _ in 0..times {
+            steps.push((other(), tells(None, summary)));
+            steps.push((other(), vec![stopped_reply(1), shows(None, None)]));
+        }
+        steps.push((LOST, vec![]));
+        judge(History::default(), &steps, (!all_told).then_some(NO_NEWS));
     }
 }
 
