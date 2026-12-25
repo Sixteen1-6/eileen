@@ -117,14 +117,13 @@
 //!   WP2's transport; WP2's tests use `fake`. Cross-crate items: [`SpeechTransport`],
 //!   [`SpeechConnection`] and its halves and byte traits, [`AudioSource`], [`AudioSink`],
 //!   [`AudioStream`] with its [`StreamHealth`] and [`Refusal`], `microphone` and `speakers`
-//!   (Windows, Linux and macOS; on Linux with `AudioThreads`, which raise their threads),
-//!   `loopback` (Windows and Linux), [`AudioConfig`] with its [`SharedSource`] and [`SharedSink`],
-//!   [`SetupError`], and the test audio `eileen run --audio-source wav:<file> --audio-sink
-//!   capture:<file>` selects and other crates' tests use:
-//!   [`WavClip`], [`WavSource`], [`CaptureSink`], [`RoomMixer`] with its speaker, microphone and
-//!   loopback, [`RoomConfig`], [`Bed`] and [`BedSource`], [`Pace`], and `fake::played`, what
-//!   playback hands a device for given synthesized samples. The component never names the pipe,
-//!   spawns a process or sees the token.
+//!   (Windows, Linux and macOS), `loopback` (Windows and Linux), Linux's `AudioThreads` for the
+//!   three, [`AudioConfig`] with its [`SharedSource`] and [`SharedSink`], [`SetupError`], and the
+//!   test audio `eileen run --audio-source wav:<file> --audio-sink capture:<file>` selects and
+//!   other crates' tests use: [`WavClip`], [`WavSource`], [`CaptureSink`], [`RoomMixer`] with its
+//!   speaker, microphone and loopback, [`RoomConfig`], [`Bed`] and [`BedSource`], [`Pace`], and
+//!   `fake::played`, what playback hands a device for given synthesized samples. The component
+//!   never names the pipe, spawns a process or sees the token.
 //! - May depend on `eileen-platform`, `eileen-rt`, `eileen-contracts`, `eileen-stdx`,
 //!   `eileen-trace`, `tracing`, `tokio` and `thiserror`; `eileen-audio-win` and `cpal` under the
 //!   Windows target table, `eileen-audio-linux` under the Linux one and `eileen-audio-mac` under the
@@ -164,9 +163,9 @@
 //!   a mute and unmute, and the callbacks inside `allocation_counter::measure`), while of
 //!   `device::wasapi`, the thin layer over cpal on Windows, only how it takes cpal's errors is
 //!   tested yet, and of `device::pulse`, the one over the audio server's streams on Linux, how it
-//!   raises their threads and takes their errors, losses and prebuffer, and no server, while
-//!   `device::coreaudio`, as thin over Core Audio, also runs on a Mac's own devices in its
-//!   `owner_pc` tests; unit tests for
+//!   raises their threads and takes their errors, losses and prebuffer, and no server or output
+//!   device, while `device::coreaudio`, as thin over Core Audio, also runs on a Mac's own devices
+//!   in its `owner_pc` tests; unit tests for
 //!   the capture framing (`capture::tests`, a buffer that ends inside a device frame among them,
 //!   and the callback inside `allocation_counter::measure`), the DSP, the ring's rules and the
 //!   memory transport (paused tokio time), loom for the ring's shared atomics
