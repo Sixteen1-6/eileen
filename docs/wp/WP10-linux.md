@@ -3630,13 +3630,15 @@ below).
     npm linked under a named prefix or nvm off Eileen's `PATH`, one install more that the brain
     answer and the Claude job can start from, in scratch layouts and not with the real CLI,
     `eileen-harness::locate::unix::tests`, eighteen tests, and
-    `eileen-cli::wiring::tests::a_run_finds_an_npm_claude_off_its_path`) and
+    `eileen-cli::wiring::tests::a_run_finds_an_npm_claude_off_its_path`),
     `wp10/worker-path-linux` (a coding job's `PATH` ends with the toolchain folders it lacks, which
     a run started at sign-in can, in scratch home folders and not with the real CLI,
     `eileen-harness::locate::toolchains::tests`, eight tests,
     `eileen-harness::session::tests::worker_path::off_windows_a_coding_session_gets_missing_toolchain_folders_last`
-    and `eileen-cli::wiring::tests::a_run_has_the_toolchain_folders_its_path_lacks`), none of which
-    makes the slice pass.
+    and `eileen-cli::wiring::tests::a_run_has_the_toolchain_folders_its_path_lacks`) and
+    `wp10/run-job-linux` (a job asked for by voice in the real `eileen` writes its file and is
+    announced, with the scripted `claude`, `eileen-shell-linux::it::run_job::e2e`, one test), none
+    of which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's first eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17
     (#350), and replay their corpora on Linux in `logic-linux`, all in run 50107321285. The
@@ -4752,7 +4754,10 @@ For the owner, WP0, WP2 and WP3, from the owner's merges of 2026-12-20 and 2026-
     (`crates/eileen-runtime/src/cli/run/servers.rs:139`), which `wp10/run-hook-admission` tests on
     Linux as the run's servers make it (the paragraph before point 29); its doc still says every
     check off Windows is `Unsupported` (`crates/eileen-runtime/src/loopback/server.rs:143-145`), the
-    line the #441 and #442 item above and that paragraph ask WP2 to update.
+    line the #441 and #442 item above and that paragraph ask WP2 to update. On Linux a test follows
+    that chain since `wp10/run-job-linux`, which uses the tools itself beside the stub
+    ([run-job-linux.md](WP10-linux/run-job-linux.md)). What is asked of WP3 and WP2 stands for the
+    other OSes.
 
 For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-bash-session`):
 
