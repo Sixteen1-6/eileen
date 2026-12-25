@@ -11,7 +11,9 @@
 //!
 //! **Missing models** are named all at once, with the command that fetches them, before anything
 //! loads. A missing listening model ends the start; a missing voice does not, and replies are then
-//! only shown, as for a voice that fails to load.
+//! only shown, as for a voice that fails to load. A missing ONNX Runtime ends the start next. Each
+//! of the two has an exit code of its own, by which the core can say what to do
+//! (`run::RunError::code`).
 //!
 //! **The limit.** Loading may take [`LOAD_WITHIN`], 100 s, of the 120 s the core allows a start.
 //! A wait for a thread's engine ends there, and the start gives up with the engine's name. A load
@@ -76,6 +78,14 @@ pub(crate) enum StartError {
         listed(.0)
     )]
     Missing(Vec<PathBuf>),
+    /// ONNX Runtime's library is not beside this program, in the words of
+    /// `onnx::LibraryError::Missing`.
+    #[cfg_attr(
+        not(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64"))),
+        expect(dead_code, reason = "a system without ONNX Runtime opens no library")
+    )]
+    #[error("{0}")]
+    NoLibrary(String),
     #[error("{engine} did not load: {why}")]
     Failed { engine: &'static str, why: String },
     #[error("{engine} did not load within {} s, so the speech process gives up", LOAD_WITHIN.as_secs())]

@@ -81,6 +81,8 @@ use eileen_runtime::cli::RunArgs;
 use eileen_stdx::clock::Clock;
 use eileen_trace::names;
 
+use super::Platform;
+
 /// What a device's stream gets for its first buffer before a person is told it never worked: the
 /// device thread's own allowance (`FIRST_BUFFER` in `eileen-audio`'s `device/keeper.rs`, which
 /// that crate keeps to itself), since a Bluetooth headset changes profile when its microphone
@@ -153,7 +155,7 @@ const MADE: (bool, bool) = (true, true);
 /// Windows' default microphone and speakers.
 #[cfg(windows)]
 #[must_use]
-pub fn devices() -> Devices {
+pub fn devices(_platform: &Platform) -> Devices {
     let (capture, playback) = (eileen_audio::microphone(), eileen_audio::speakers());
     Devices {
         sound: Sound { capture: Some(capture), playback: Some(playback) },
@@ -168,10 +170,14 @@ const MADE: (bool, bool) = (true, true);
 /// Linux's default microphone and speakers. Eileen reaches both at the audio server's own socket,
 /// so no portal or privacy switch is known to refuse her, and a person is sent to the sound
 /// settings. Whether GNOME's microphone switch governs a program outside a sandbox is not checked.
+/// Their streams' threads ask `RealtimeKit` for real time over `platform`'s bridge, the process's
+/// one, as they open; on Windows and on a Mac the system's own calls need nothing from here.
 #[cfg(target_os = "linux")]
 #[must_use]
-pub fn devices() -> Devices {
-    let (capture, playback) = (eileen_audio::microphone(), eileen_audio::speakers());
+pub fn devices(platform: &Platform) -> Devices {
+    let threads = eileen_audio::AudioThreads::on(platform.bridge());
+    let capture = eileen_audio::microphone(&threads);
+    let playback = eileen_audio::speakers(&threads);
     Devices {
         sound: Sound { capture: Some(capture), playback: Some(playback) },
         privacy: "the desktop's sound settings",
@@ -195,7 +201,7 @@ const ASKS: bool = false;
 /// so that is the switch a person is sent to.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[must_use]
-pub fn devices() -> Devices {
+pub fn devices(_platform: &Platform) -> Devices {
     let (capture, playback) = (eileen_audio::microphone(), eileen_audio::speakers());
     Devices {
         sound: Sound { capture: Some(capture), playback: Some(playback) },
@@ -244,7 +250,7 @@ const MADE: (bool, bool) = (false, false);
 /// Any other system's, an Intel Mac's included: none.
 #[cfg(not(any(windows, target_os = "linux", all(target_os = "macos", target_arch = "aarch64"))))]
 #[must_use]
-pub fn devices() -> Devices {
+pub fn devices(_platform: &Platform) -> Devices {
     Devices::default()
 }
 

@@ -21,26 +21,26 @@ use crate::audio_server::{Client, DISPLAY, DISPLAY_MONITOR, DUMMY, FakeAudioServ
 use crate::audio_server::{HEADSET, MONITOR, Machine, SINK, SOURCE, Sent, WEBCAM};
 
 /// A deadline no call to the fake server comes near.
-const DEADLINE: Deadline = Deadline::after(Duration::from_secs(5));
+pub(super) const DEADLINE: Deadline = Deadline::after(Duration::from_secs(5));
 
 /// How long a test waits for what a stream's thread hands it.
-const WAIT: Duration = Duration::from_secs(5);
+pub(super) const WAIT: Duration = Duration::from_secs(5);
 
 /// The 10 ms the fake asks a new playback stream for: 480 stereo frames.
-const FIRST: usize = 960;
+pub(super) const FIRST: usize = 960;
 
 /// The two capture streams.
 #[derive(Debug, Clone, Copy)]
-enum Capture {
+pub(super) enum Capture {
     Microphone,
     Loopback,
 }
 
 /// What a stream's callbacks hand the test: each buffer recorded or filled, each loss, and the
 /// thread the first buffer came on.
-struct Heard {
-    audio: Receiver<Vec<f32>>,
-    lost: Receiver<Lost>,
+pub(super) struct Heard {
+    pub(super) audio: Receiver<Vec<f32>>,
+    pub(super) lost: Receiver<Lost>,
     thread: Receiver<u64>,
 }
 
@@ -65,7 +65,7 @@ fn kernel_thread_id() -> u64 {
 }
 
 /// Opens the capture stream `of` on `server` within `deadline`.
-fn capture(
+pub(super) fn capture(
     server: &FakeAudioServer,
     of: Capture,
     deadline: Deadline,
@@ -87,7 +87,7 @@ fn capture(
 }
 
 /// Opens the speakers on `server`, filling each buffer with a ramp that goes on from the last.
-fn speakers(server: &FakeAudioServer) -> (Result<RenderStream, PlatformError>, Heard) {
+pub(super) fn speakers(server: &FakeAudioServer) -> (Result<RenderStream, PlatformError>, Heard) {
     let (buffers, audio) = sync_channel(64);
     let (losses, lost) = sync_channel(64);
     let (threads, thread) = sync_channel(1);
@@ -107,7 +107,7 @@ fn speakers(server: &FakeAudioServer) -> (Result<RenderStream, PlatformError>, H
 
 /// A server that has `machine`, runs `started` once a client's stream starts, and gives each
 /// frame its clients send after their handshakes.
-fn serving(
+pub(super) fn serving(
     machine: Machine,
     started: impl Fn(&mut Client) + Send + Sync + 'static,
 ) -> (FakeAudioServer, Receiver<Sent>) {

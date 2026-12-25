@@ -42,6 +42,13 @@
 //! as one over the codec's cap ends a connection. The server's events for the stream go to the
 //! trouble callback ([`Trouble`]), and so does the end.
 //!
+//! After each quarter of a second of audio the thread sleeps for a millisecond ([`REST`]), once the
+//! buffer is handed over and long before the next is due. A server keeps what a stopped process
+//! does not read (up to 4 MiB, 21 s of 48 kHz mono), and gives it all at once when the process goes
+//! on. Under a real-time policy, taking that without a sleep would end the whole process: the
+//! kernel kills one whose real-time thread runs for `RLIMIT_RTTIME`, 200 ms under `RealtimeKit`,
+//! without a system call that blocks.
+//!
 //! Dropping the stream sends `DELETE_RECORD_STREAM` and waits for its reply for at most
 //! [`STOP_WITHIN`], then stops the thread, which closes the connection. So a mute ends the capture
 //! on the server, and GNOME's microphone indicator with it, before the drop returns, and a server
@@ -92,6 +99,9 @@ pub(crate) const NO: Value = Value::Bool(false);
 /// The most of a packet the thread reads, and the piece it reads past the rest in: well over
 /// the largest reply or event it takes, a move's, whose device name `PulseAudio` caps at 128.
 pub(crate) const PACKET: usize = 4096;
+/// How long the thread sleeps after each quarter of a second of audio (the module's doc).
+const REST: Duration = Duration::from_millis(1);
+const TURNS_PER_SECOND: usize = 4;
 
 /// A stream's rate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -260,8 +270,8 @@ impl RecordStream {
     }
 
     /// The kernel id (`gettid`) of the thread the callbacks run on, as `RealtimeKit` names a
-    /// thread. `register_audio_thread` registers the thread it is called on, so the first
-    /// `on_audio` can call it; this id says which thread that is.
+    /// thread. Whoever opened the stream asks for its priority by this id, from another thread:
+    /// a callback has a period to keep, and does not wait for a bus.
     #[must_use]
     pub const fn thread_id(&self) -> u64 {
         self.thread_id
@@ -469,6 +479,8 @@ struct Buffers {
     bytes: Vec<u8>,
     samples: Vec<f32>,
     packet: Vec<u8>,
+    /// The audio the thread takes before it rests, in bytes ([`REST`]).
+    turn: usize,
 }
 
 impl Buffers {
@@ -478,7 +490,13 @@ impl Buffers {
         let second = frame * usize::try_from(spec.rate).unwrap_or(usize::MAX).max(1);
         let fragment = usize::try_from(fragsize).unwrap_or(usize::MAX).clamp(frame, second);
         let cap = fragment - fragment % frame;
-        Self { frame, bytes: vec![0; cap], samples: vec![0.0; cap / 4], packet: vec![0; PACKET] }
+        Self {
+            frame,
+            bytes: vec![0; cap],
+            samples: vec![0.0; cap / 4],
+            packet: vec![0; PACKET],
+            turn: second / TURNS_PER_SECOND,
+        }
     }
 
     /// Where a frame of `length` bytes is read: `None` for one over the cap or of a partial
@@ -556,6 +574,7 @@ async fn receive<A: FnMut(&[f32]), T: FnMut(Trouble)>(
     callbacks: &mut Callbacks<A, T>,
 ) -> End {
     let ended = End::Trouble(Trouble::Ended);
+    let mut taken = 0;
     loop {
         let mut head = [0; DESCRIPTOR];
         if reading.read_exact(&mut head).await.is_err() {
@@ -570,6 +589,11 @@ async fn receive<A: FnMut(&[f32]), T: FnMut(Trouble)>(
                     return ended;
                 }
                 (callbacks.on_audio)(buffers.samples(length));
+                taken += length;
+                if taken >= buffers.turn {
+                    taken = 0;
+                    tokio::time::sleep(REST).await;
+                }
             }
             Frame::Packet { .. } if length <= PACKET => {
                 let Some(payload) = buffers.packet.get_mut(..length) else { return ended };
@@ -631,5 +655,46 @@ fn answer<A, T: FnMut(Trouble)>(
             None
         }
         Ok(Some(_) | None) | Err(_) => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    const CHANNEL: u32 = 3;
+
+    /// Ten seconds of audio that a server kept while this process was stopped, all there to read at
+    /// once. On paused time, which moves only while the thread has nothing to do and sleeps, so the
+    /// audio handed over at one time is what the thread does without a sleep, which is what the
+    /// kernel counts of a real-time thread (`RLIMIT_RTTIME`).
+    #[tokio::test(start_paused = true)]
+    async fn a_backlog_is_taken_with_a_sleep_after_each_quarter_of_a_second_of_it() {
+        let spec = sample_spec(Rate::Hz48000, Channels::Mono);
+        let fragment = 1920_u16;
+        let frame = [
+            &packet::audio_descriptor(CHANNEL, u32::from(fragment))[..],
+            &vec![0; usize::from(fragment)],
+        ];
+        let backlog = frame.concat().repeat(1000);
+        let started = tokio::time::Instant::now();
+        let mut without_a_sleep = BTreeMap::<Duration, u32>::new();
+        let mut callbacks = Callbacks {
+            on_audio: |samples: &[f32]| {
+                assert_eq!(samples.len(), 480, "10 ms");
+                *without_a_sleep.entry(started.elapsed()).or_default() += 10;
+            },
+            on_trouble: |_| {},
+        };
+        let buffers = Buffers::new(spec, u32::from(fragment));
+        let unanswered = RefCell::default();
+        let mut reading = backlog.as_slice();
+        let end = receive(&mut reading, CHANNEL, buffers, &unanswered, &mut callbacks).await;
+        assert!(matches!(end, End::Trouble(Trouble::Ended)), "the backlog's end");
+        assert_eq!(without_a_sleep.values().sum::<u32>(), 10_000, "every buffer is handed over");
+        let most = without_a_sleep.values().max();
+        assert_eq!(most, Some(&250), "milliseconds of audio taken without a sleep");
     }
 }

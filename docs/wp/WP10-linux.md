@@ -3428,8 +3428,9 @@ below).
     devices, no models, and no session bus for the Linux shell, which the run has since
     `wp10/cli-wire-shell-linux`. Beside them on `main` are pieces of the slice, each
     tested in `logic-linux` (run 50107321285), of which `eileen run` has the tray, the mute
-    hotkey's holder, `LinuxPathProbe` and the shell's component since #457, and the pipes and
-    the caller checks since #641 and #701, and no process has the others yet:
+    hotkey's holder, `LinuxPathProbe` and the shell's component since #457, the pipes and
+    the caller checks since #641 and #701, and the audio threads' registration since
+    `wp10/audio-priority-linux`, and no process has the others yet:
     `register_audio_thread` through RealtimeKit (#90,
     #123, #198, #477); the tray and the mute hotkey's holder (#107, #110, #122, #199, #474, #475);
     the AT-SPI2 client (#87), each against fakes on the private bus; `LinuxPathProbe` (#298,
@@ -3632,13 +3633,15 @@ below).
     npm linked under a named prefix or nvm off Eileen's `PATH`, one install more that the brain
     answer and the Claude job can start from, in scratch layouts and not with the real CLI,
     `eileen-harness::locate::unix::tests`, eighteen tests, and
-    `eileen-cli::wiring::tests::a_run_finds_an_npm_claude_off_its_path`) and
+    `eileen-cli::wiring::tests::a_run_finds_an_npm_claude_off_its_path`),
     `wp10/worker-path-linux` (a coding job's `PATH` ends with the toolchain folders it lacks, which
     a run started at sign-in can, in scratch home folders and not with the real CLI,
     `eileen-harness::locate::toolchains::tests`, eight tests,
     `eileen-harness::session::tests::worker_path::off_windows_a_coding_session_gets_missing_toolchain_folders_last`
-    and `eileen-cli::wiring::tests::a_run_has_the_toolchain_folders_its_path_lacks`), none of which
-    makes the slice pass.
+    and `eileen-cli::wiring::tests::a_run_has_the_toolchain_folders_its_path_lacks`) and
+    `wp10/run-job-linux` (a job asked for by voice in the real `eileen` writes its file and is
+    announced, with the scripted `claude`, `eileen-shell-linux::it::run_job::e2e`, one test), none
+    of which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's first eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17
     (#350), and replay their corpora on Linux in `logic-linux`, all in run 50107321285. The
@@ -4287,8 +4290,10 @@ paths is under #443, above, and the build guard under Still open.
     (`/mnt/wslg/runtime-dir`, with no `/run/user/1000`, so `Os` (`open`) at `connect`; Surprises).
     The literal `XDG_RUNTIME_DIR` #512 writes in the `eileen` server's `env` (`session.rs`,
     `mcp_config`) reaches it everywhere.
-22. **An audio boost that does nothing off Windows** (WP4). `eileen_supervisor::qos`'s
-    `boost_audio_thread` joins the calling thread to MMCSS on Windows, and off Windows returns
+22. **An audio boost that does nothing off Windows** (WP4). Settled for Linux by
+    `wp10/audio-priority-linux`: the threads of `eileen-audio`'s Linux streams are registered by
+    their ids, with `AudioThreads`. `eileen_supervisor::qos`'s `boost_audio_thread` joins the
+    calling thread to MMCSS on Windows, and off Windows returns
     `Ok` with an `AudioBoost` that does nothing, as its doc says, and logs nothing, so an audio
     thread registered through it on Linux would run at its normal priority with no sign of it.
     Linux's registration is `AudioEndpoints::register_audio_thread`, which
@@ -4298,11 +4303,9 @@ paths is under #443, above, and the build guard under Still open.
     every OS, which BUILD.md section 3.1 gives `eileen-audio` through a Linux target table, in its
     `Cargo.toml` since `wp10/audio-linux-host`; or, for a stream whose callbacks run on a thread of
     the audio-server client's own (#779, #782), through `LinuxAudioEndpoints::register_thread`, from
-    the thread that opened it (`wp10/audio-thread-by-id`). Which process lowers its `RLIMIT_RTTIME`
-    first stays WP4's wiring (LINUX.md section 5). Nothing calls either yet, and since
-    `wp10/run-speakers-linux` a Linux run given no `--audio-sink` has a playback thread, and since
-    `wp10/run-microphone-linux` a normal one a capture thread, which run at normal priority until
-    something does.
+    the thread that opened it (`wp10/audio-thread-by-id`). `AudioThreads` is that second way, from a
+    thread of its own rather than the opener's, and the core is the process that lowers its
+    `RLIMIT_RTTIME` (LINUX.md section 5).
 23. **Linux's code-running files in `apps_open_path`** (WP6). Fixed by the amendment
     `wp10/open-linux-code-files`, which merged before any Linux path could class as a document in
     a run: the runtime's `place` read Windows' form until `wp10/path-places-linux`. `eileen-apps`'
@@ -4733,18 +4736,19 @@ For the owner, WP0, WP2 and WP3, from the owner's merges of 2026-12-20 and 2026-
     (Decisions to record, its choice 7) makes the same ask with lists of its own, after nono's
     Linux groups, for the owner to settle with it. Built by `wp10/path-places-linux` in
     `paths/wide/linux.rs`, with both lists, WP10's choice, open to the owner's word.
-43. **No test reaches the dispatcher through the harness** (WP3, WP2). The stub CLI that the
-    harness's integration tests start in place of `claude` "ignores other arguments"
-    (`crates/eileen-stub-harness/src/lib.rs:8`), `--mcp-config` among them, so it never starts
-    the `eileen-shim` a session's MCP config names. Since the owner's #729,
+43. **No test on Windows or macOS reaches the dispatcher through the harness** (WP3, WP2; closed on
+    Linux since `wp10/run-job-linux`). The stub CLI that the harness's integration tests start in
+    place of `claude` "ignores other arguments" (`crates/eileen-stub-harness/src/lib.rs:8`),
+    `--mcp-config` among them, so it never starts the `eileen-shim` a session's MCP config names.
+    Since the owner's #729,
     `eileen run --stub-harness` runs over that stub (`crates/eileen-cli/src/wiring/routes/stub.rs`),
     and a test holds slice S1's conversation through it on Windows and Linux
     (`eileen-cli::it::run::e2e::eileen_answers_the_time_itself_and_a_question_through_the_brain`),
-    but its script calls no tool and runs no worker's job. So on neither OS does a test follow a
-    session from the harness through its shim to the dispatcher
+    but its script calls no tool and runs no worker's job. So until `wp10/run-job-linux`
+    no test on any OS followed a session from the harness through its shim to the dispatcher
     #641 makes: the shim's own test serves the pipe itself, standing in for both the core and
     the CLI (`eileen-shim::it::core`), and #671's tests check the registry's entry, not a call
-    through it. On Linux that chain rests on a measurement (the CLI starts the shim in the
+    through it. On Linux that chain rested until then on a measurement (the CLI starts the shim in the
     CLI's own session; Measured, and not yet verified), one link below the leader of its job, which
     #801's job by parents holds, as #463's by session did. Asked of WP3: the stub starts each stdio
     server its `--mcp-config` names, as the CLI does, when a script asks for it; of WP2: a test of
@@ -4754,7 +4758,10 @@ For the owner, WP0, WP2 and WP3, from the owner's merges of 2026-12-20 and 2026-
     (`crates/eileen-runtime/src/cli/run/servers.rs:139`), which `wp10/run-hook-admission` tests on
     Linux as the run's servers make it (the paragraph before point 29); its doc still says every
     check off Windows is `Unsupported` (`crates/eileen-runtime/src/loopback/server.rs:143-145`), the
-    line the #441 and #442 item above and that paragraph ask WP2 to update.
+    line the #441 and #442 item above and that paragraph ask WP2 to update. The Linux test
+    of `wp10/run-job-linux` uses the tools itself beside the stub
+    ([run-job-linux.md](WP10-linux/run-job-linux.md)). What is asked of WP3 and WP2 stands for the
+    other OSes.
 
 For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-bash-session`):
 
@@ -5713,9 +5720,10 @@ log's grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   in order, so a revert sent then lands after the grant.
 - Consequences: The bound is process-wide and permanent, and every process the core starts after
   it inherits it; a real-time thread that runs past it without a blocking call ends the process
-  with `SIGKILL`. WP4's audio threads are registered once each, by themselves or, by their id, by
-  the thread that opened their stream (`LinuxAudioEndpoints::register_thread`), before their first
-  period, and end with their tickets. `eileen-audio-linux`'s crate doc lists the bound, and that
+  with `SIGKILL`. A run's audio threads are registered once each, by their ids
+  (`LinuxAudioEndpoints::register_thread`), on threads that do only that while the streams play
+  (`wp10/audio-priority-linux`), and end just after their tickets are let go of.
+  `eileen-audio-linux`'s crate doc lists the bound, and that
   real-time comes only through RealtimeKit, under "Do not change without a decision record".
 - Source: LINUX.md sections 4 and 5; rtkit 0.13's and 0.14's `rtkit-daemon.c`; PipeWire 1.0.5's
   `pipewire.conf`; #80, on `main` as d4945f2; #90, on `main` as aac5055; #123, on `main` as
@@ -7478,7 +7486,9 @@ Not yet verified:
   registers, which keeps its policy and priority (`wp10/rtkit-realtime-threads`), and one made
   `SCHED_FIFO` after it registers, which its ticket leaves as it is (`wp10/rtkit-revert-policy`),
   and one registered with a rtkit-daemon started with `--scheduling-policy=FIFO`, which its ticket
-  reverts (`wp10/rtkit-fifo-revert`).
+  reverts (`wp10/rtkit-fifo-revert`). A normal run has two such threads since
+  `wp10/audio-priority-linux`, whose file
+  ([audio-priority-linux.md](WP10-linux/audio-priority-linux.md)) has the command to see them.
 - `pipewire-pulse` on Ubuntu 26.04, for the audio-server proposal (Decisions to record): that it
   answers the handshake, lists, events and setters the proposal uses at
   `$XDG_RUNTIME_DIR/pulse/native`, whether it checks the cookie, which form factor and bus it gives

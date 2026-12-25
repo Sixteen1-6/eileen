@@ -8,7 +8,7 @@ use eileen_contracts::connectors::{SidecarCmd, SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{Effect, Input, PlaybackEvent, TimerId, UserInput};
 use eileen_contracts::hud::{HudStateLine, MAX_LINE_BYTES, MicState};
 use eileen_contracts::ids::{MonoTime, TurnId};
-use eileen_contracts::speech::VoiceEvent;
+use eileen_contracts::speech::{EXIT_LIBRARY_MISSING, EXIT_MODELS_MISSING, VoiceEvent};
 
 use super::{
     Harness, ask_brain, brain_turn, delta, done, end_of_turn, events, ports, ready, speech, spoken,
@@ -123,6 +123,37 @@ fn an_exit_restarts_without_a_dump() {
     assert_eq!(effects.first(), Some(&RESTART), "{effects:?}");
     h.step(speech(ready()));
     assert_eq!(h.mic(), Some(&MicState::Listening), "back");
+}
+
+/// Code 4 is a missing model, 5 a missing ONNX Runtime. An unknown code and an end by a signal,
+/// which has none, say only that the process ended.
+#[test]
+fn a_speech_process_without_its_models_says_so_when_it_starts_again() {
+    for (code, why) in [
+        (Some(i32::from(EXIT_MODELS_MISSING)), "speech models missing"),
+        (Some(i32::from(EXIT_LIBRARY_MISSING)), "ONNX Runtime missing"),
+        (Some(1), "exited"),
+        (Some(256 + i32::from(EXIT_MODELS_MISSING)), "exited"),
+        (None, "exited"),
+    ] {
+        let mut h = Harness::booting(CoreConfig::default(), Vec::new());
+        h.step(Input::User(UserInput::SetMute(false)));
+        let effects = h.step(speech(SidecarEvent::Exited { code }));
+        let restart = timer_at(&effects, h.now_ms + 1_000).expect("restarted after 1 s");
+        let at = h.now_ms + 1_000;
+        let effects = fire(&mut h, restart, at);
+        let told: Vec<_> = events(&effects)
+            .into_iter()
+            .filter_map(|event| {
+                if let BusEvent::SidecarRestarted { which: SidecarId::Speech, reason } = event {
+                    Some(reason)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(told, [why], "{code:?}");
+    }
 }
 
 #[test]

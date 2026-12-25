@@ -15,7 +15,9 @@
 //! `eileen-cli`'s wiring composes it, in this binary run again and stopped at SIGINT (`run_stop`,
 //! which also holds slice S1's stub conversation with the real `eileen` binary, stopped the same
 //! way; the desktop lane's forms of the two are `linux_session::run` and
-//! `linux_session::conversation`); the `ShellHost`, `SystemMemory`, `MachineProbe`, `PathProbe` and
+//! `linux_session::conversation`), and slice S1's Claude job in that same `eileen`, with this binary
+//! run again as the claude CLI's hands (`run_job`);
+//! the `ShellHost`, `SystemMemory`, `MachineProbe`, `PathProbe` and
 //! `MachineIdentity` suites of `tests/conformance/` on the fakes and the Linux backends, the last
 //! on `eileen-platform`'s `FileMachineIdentity`, the `SecretStore` suite on its fake alone,
 //! and this machine's own id, read only (`conformance`, `live`); `MachineProbe` through
@@ -42,6 +44,9 @@ mod codeowners;
 #[cfg(test)]
 mod conformance;
 #[cfg(test)]
+#[path = "../common/conversation.rs"]
+mod conversation;
+#[cfg(test)]
 mod core_mute;
 #[cfg(test)]
 #[path = "../common/core_ports.rs"]
@@ -67,6 +72,9 @@ mod memory;
 #[cfg(test)]
 mod notifications;
 #[cfg(test)]
+#[path = "../common/on_bus.rs"]
+mod on_bus;
+#[cfg(test)]
 mod path_classes;
 #[cfg(test)]
 mod path_places;
@@ -78,6 +86,8 @@ mod portal_returns;
 mod run_admission;
 #[cfg(test)]
 mod run_callers;
+#[cfg(test)]
+mod run_job;
 #[cfg(test)]
 mod run_stop;
 #[cfg(test)]
