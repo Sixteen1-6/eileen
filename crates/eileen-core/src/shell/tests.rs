@@ -132,6 +132,7 @@ fn a_redirection_names_its_stream_and_its_file() {
         ("> x", Unclear::Redirection),
         ("> x a", Unclear::Redirection),
         ("a && >x", Unclear::Redirection),
+        ("CI=1 > x a", Unclear::Redirection),
         ("a << x", Unclear::HereDocument),
         ("a <<< x", Unclear::HereDocument),
         ("a <(b)", Unclear::ProcessSubstitution),
