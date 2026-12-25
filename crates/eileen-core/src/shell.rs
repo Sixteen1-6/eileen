@@ -12,20 +12,29 @@
 //! of them and expects the words, the order, the folders and the files that this module says.
 //!
 //! What it reads: words of plain characters, `'...'` and `"..."` with no `$` or backquote to work
-//! out; `&&`, `||`, `;`, `|` and new lines; `>`, `>>`, `<`, `&>`, `2>&1` and the like with a blank
-//! before them; `~` and `~/x`; the five variables that name nothing (`CI=1 cargo test`); and the
-//! one here document that Claude Code tells its model to write a commit message with. In double
-//! quotes every shell takes a backslash away before `"`, `\`, `$` and a backquote and keeps it
-//! before anything else, so `grep "a\|b"` is read too. These are left out because the shells
-//! differ, each found by the comparison or in the shells' manuals:
+//! out; `&&`, `||`, `;`, `|` and new lines; `cd ./x`, `cd ../x`, `cd ~/x` and `cd /x`; `>`, `>>`,
+//! `<`, `&>`, `2>&1` and the like with a blank before them; `~` and `~/x`; the five variables that
+//! name nothing (`CI=1 cargo test`); and the one here document that Claude Code tells its model to
+//! write a commit message with. In double quotes every shell takes a backslash away before `"`,
+//! `\`, `$` and a backquote and keeps it before anything else, so `grep "a\|b"` is read too. These
+//! are left out because the shells differ, or because one does with some setting of its user's:
 //!
 //! - `~` after `=` or `:`, which bash expands in an argument and zsh does not, and `=` at the start
 //!   of a word or after `=` or `:`, which zsh expands to a program's path.
 //! - `'a''b'`, one word with a quote in it under zsh's `rc_quotes`.
+//! - In double quotes a backslash after a character outside ASCII. In GBK, Big5 and Shift JIS bash
+//!   can take its last byte and the backslash for one character, and then runs the `$(x)` that the
+//!   backslash should have made text.
 //! - `<1-9>`, a pattern in zsh, so a redirection has a blank before it; `&>>`, which bash 3.2 reads
-//!   as `&` and `>>`; one to `/dev/tcp/`, where bash opens a connection to a host; and one with no
-//!   command, which runs `cat` or `more` in zsh.
+//!   as `&` and `>>`; one to `/dev/tcp/`, where bash opens a connection to a host; `1<x`, which zsh
+//!   may refuse; and one with no command, which runs `cat` or `more` in zsh.
 //! - A name such as `-` or `%1` where a command begins, and the reserved words of either shell.
+//! - `a=b` after the command's name, a variable of the command's under bash's `keyword`.
+//! - `...`, which Oh My Zsh makes `../..` of.
+//! - `cd src`: with `CDPATH` set, or `cdable_vars`, it can go somewhere else than `cd ./src`.
+//! - The shell's own commands that move it or run their words in it (`pushd`, `eval`), and a `$` or
+//!   a backquote, in quotes too, for those that work out what a word holds: zsh runs `x` for
+//!   `printf %d 'path[$(x)]'`.
 //!
 //! **What the runtime does with it.** The core cannot look at the disk, so [`Line::marks`] lists
 //! what has to be looked up there: every path the line names or may name, with the folder it is
@@ -34,8 +43,11 @@
 //! fact pass.
 //!
 //! What it cannot see, and nobody should read into it: a function, an alias or a program that the
-//! user made under a known name (their own shell's set-up counts as theirs), and what a program
-//! does with the words it gets.
+//! user made under a known name (their own shell's set-up counts as theirs), and what a command
+//! does with the words it gets, one of the shell's own such as `alias`, `hash` or `set` to the
+//! commands after it too. Of the shells' options one changes the words of a line that is read:
+//! zsh's `extended_glob`, for which `HEAD^` is a pattern. The CLI turns it off before each line, so
+//! `HEAD^` and `HEAD~1`, which agents write all day, are read.
 //!
 //! Prior art: Codex (openai/codex at 1c48bf80c587, `codex-rs/shell-command/src/bash.rs`) parses
 //! with tree-sitter's bash grammar and then allows only a few kinds of node, which is where the
@@ -55,7 +67,7 @@ mod tests;
 use std::iter;
 
 pub use marks::{Access, Mark};
-pub use read::bash;
+pub use read::{bash, bash_as_meant};
 
 /// The longest line read, in bytes.
 pub const MAX_BYTES: usize = 16 * 1024;
@@ -90,8 +102,9 @@ pub struct Command {
     pub program: Word,
     /// The words after it.
     pub args: Vec<Word>,
-    /// Where its streams go, in the order written, which is the order the shell opens them in.
-    pub redirects: Vec<Redirect>,
+    /// The files that its redirections open and how, in the order written, which is the order in
+    /// which the shell opens them.
+    pub files: Vec<(Access, Word)>,
     /// Every folder it may run in, at least one: each the `cd` words to follow, one after the
     /// other, from the folder the line starts in. More than one when a `cd` before it may have
     /// failed, as in `cd x; ls`.
@@ -129,28 +142,6 @@ pub struct Word {
     pub home: bool,
 }
 
-/// Where one stream of a command goes, or comes from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Redirect {
-    /// The stream: 0 what it reads, 1 what it writes, 2 its errors; none for 1 and 2 together.
-    pub stream: Option<u8>,
-    /// The other end.
-    pub to: Target,
-}
-
-/// The other end of a redirection.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Target {
-    /// `<`: the file is read.
-    Read(Word),
-    /// `>`: the file is emptied and written.
-    Write(Word),
-    /// `>>`: the file is written at its end.
-    Append(Word),
-    /// `>&1` or `>&2`: wherever that stream goes.
-    Stream(u8),
-}
-
 /// What a line holds that only a shell can work out, or that the shells read differently. The
 /// line is not refused for it: the user is asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -171,7 +162,8 @@ pub enum Unclear {
     Exclamation,
     /// `#`: a comment, or in zsh part of a pattern.
     Hash,
-    /// A backslash outside single quotes that a shell may take away.
+    /// A backslash outside single quotes that a shell may take away, or take for part of the
+    /// character before it.
     Backslash,
     /// `&` alone: the command goes on in the background.
     Background,
@@ -187,11 +179,11 @@ pub enum Unclear {
     Redirection,
     /// A word of a shell's own grammar where a command begins: `if`, `for`, `time`, `export`.
     Keyword,
-    /// A variable set before a command or on its own.
+    /// A variable set before a command or on its own, or a word after it that looks like one.
     Assignment,
     /// A command whose name begins with a character that some shell reads as more than a name.
     Name,
-    /// `~`, `^` or `=` at a place where some shell expands it.
+    /// `~`, `^` or `=` at a place where some shell expands it, or `...` alone.
     Expansion,
     /// Two pieces in single quotes with nothing between them, which zsh may join with a quote.
     QuotedTwice,
@@ -201,8 +193,11 @@ pub enum Unclear {
     Control,
     /// A character outside ASCII that is not in quotes.
     NotAscii,
-    /// A `cd` that nobody can follow: in a pipe, to `-`, with an option or without a folder.
+    /// A `cd` that nobody can follow: in a pipe, to `-`, with an option or without a folder; or
+    /// another of the shell's own commands that can move it, such as `pushd` and `eval`.
     Folder,
+    /// A `cd` to a name with nothing in front of it, which can lead elsewhere than `./` and the name.
+    BareFolder,
     /// More than the limits of this module.
     TooMuch,
 }
