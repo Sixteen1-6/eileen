@@ -32,9 +32,11 @@ fn the_variable_names_another_file_by_its_full_path() {
     let named = |path: &Path| library(Some(path.into()), missing.clone());
     assert_eq!(named(&there()).unwrap(), there());
     let gone = there().with_file_name("gone.so");
-    assert!(matches!(named(&gone), Err(LibraryError::Missing(path)) if path == gone));
+    let refused = named(&gone).unwrap_err();
+    assert!(matches!(&refused, LibraryError::NamedMissing(path) if *path == gone), "{refused}");
+    assert!(refused.to_string().contains(NAMED), "{refused}");
     let folder = there().parent().unwrap().to_owned();
-    assert!(matches!(named(&folder), Err(LibraryError::Missing(path)) if path == folder));
+    assert!(matches!(named(&folder), Err(LibraryError::NamedMissing(path)) if path == folder));
 }
 
 #[test]
