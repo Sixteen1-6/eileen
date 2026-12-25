@@ -25,17 +25,22 @@
 //! ([`NAMES_ONE`]). How the repository is kept that the job started with is the user's choice, and
 //! nobody asks.
 //!
-//! **None to git.** Some repositories git finds and does not use. Such a one has no fact either,
-//! because `git diff a keys` then compares two files as `diff` does: it reads `a` in the folder
-//! that a link `keys` leads to. Git does not use what belongs to another user (`safe.directory`),
-//! be it the root of the working tree, its `.git` or the git directory. Nor a git directory that no
+//! **None to git.** Some repositories git finds and does not use, and then `git diff a keys`
+//! compares two files as `diff` does: it reads `a` in the folder that a link `keys` leads to. Such
+//! a one has no fact either. Git does not use what belongs to another user (`safe.directory`), be
+//! it the root of the working tree, its `.git` or the git directory. Nor a git directory that no
 //! `.git` leads to, since every worker's environment says `safe.bareRepository=explicit`: a bare
 //! repository, and before version 2.44 the `.git` that a command works inside. And it goes up
-//! neither to another disk nor to a folder of `GIT_CEILING_DIRECTORIES`.
+//! neither to another disk nor to a folder of `GIT_CEILING_DIRECTORIES`. Nor is there a fact where
+//! the line itself may make a git directory of a folder on the way, by `mkdir objects refs` and a
+//! `> HEAD`.
 //!
 //! **Limits.** A link below `objects` or `refs` is not seen; whoever makes one writes in a git
-//! directory, which takes a yes by hand. And a git that is older than what the repository's
-//! settings ask for (`extensions`) does not use it either.
+//! directory, which takes a yes by hand. A git that does not know what the repository's settings
+//! ask for (`core.repositoryFormatVersion`, `extensions`) does not use it either; what `git diff`
+//! then compares the core has looked up, word by word. And a git before version 2.38, which does
+//! not know `safe.bareRepository`, uses a bare repository that a `git switch` in the same line has
+//! brought.
 //!
 //! **What it reads.** Where paths lead comes from the `PathProbe` (decision D86), which opens no
 //! share and no device. What stands in a file or a folder that the probe has settled comes from
@@ -61,7 +66,7 @@ use eileen_supervisor::ipc::{NotRead, belongs_to_the_user, read_at_most};
 
 use super::place::{Ask, MAX_DEPTH, Unclear, joined};
 use super::trail::{Trail, above, drive};
-use super::{Match, Parsed, PathForm, separator};
+use super::{Match, Parsed, PathForm, broad_key, separator};
 use settings::{holds_only, is_as_written};
 
 mod settings;
@@ -71,8 +76,8 @@ mod starts;
 const MAX_POINTER: usize = 64 * 1024;
 
 /// The variables with which git uses another repository, or another's objects or branches, than it
-/// finds.
-const NAMES_ONE: [&str; 8] = [
+/// finds, or none.
+const NAMES_ONE: [&str; 9] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_COMMON_DIR",
@@ -82,6 +87,8 @@ const NAMES_ONE: [&str; 8] = [
     "GIT_REFERENCE_BACKEND",
     "GIT_REF_STORAGE_FORMAT",
     "GIT_OBJECT_STORAGE_FORMAT",
+    // Then all that it finds belongs to somebody else.
+    "GIT_TEST_ASSUME_DIFFERENT_OWNER",
 ];
 
 /// The settings that say how a repository keeps its branches and its objects: `files`, or since git
@@ -143,6 +150,8 @@ impl GitFiles for OsFiles {
 pub(super) struct Look<'a> {
     pub(super) ask: Ask<'a>,
     pub(super) files: &'a dyn GitFiles,
+    /// The final paths of what the line itself writes.
+    pub(super) written: &'a [String],
 }
 
 /// A repository, by the final paths of its folders.
@@ -209,12 +218,34 @@ impl Look<'_> {
             let Some(next) = above(&here, self.ask.at.form) else { return Ok(None) };
             // Git goes up to no other disk, and to none of the folders that this one names.
             let ceilings = self.ask.at.env.contains_key("GIT_CEILING_DIRECTORIES");
-            if ceilings || disk(&next)? != disk(&here)? {
+            if ceilings || self.may_become_one(&here)? || disk(&next)? != disk(&here)? {
                 return Err(Unclear);
             }
             here = next;
         }
         Err(Unclear)
+    }
+
+    /// Whether the line itself may make a git directory of `folder`, which is none yet, before git
+    /// comes there: it writes one of the names that are missing for it.
+    fn may_become_one(self, folder: &str) -> Result<bool, Unclear> {
+        let there = Parsed::new(folder, self.ask.at.form);
+        for path in self.written {
+            let path = Parsed::new(path, self.ask.at.form);
+            let below = path.parts.get(there.parts.len());
+            let Some(name) = below.filter(|_| path.within(&there, Match::Broad)) else { continue };
+            let is_part = match broad_key(name).as_str() {
+                // These two are files.
+                "COMMONDIR" | "HEAD" => path.parts.len() == there.parts.len() + 1,
+                "OBJECTS" | "REFS" => true,
+                _ => false,
+            };
+            if is_part && self.entry(folder, name)?.is_none() {
+                return Ok(true);
+            }
+        }
+        // With this file what is missing is missing somewhere else, or the file is written again.
+        Ok(!self.written.is_empty() && self.entry(folder, "commondir")?.is_some())
     }
 
     /// The repository of the working tree whose root is the folder `root`, a final path, when it is
@@ -228,12 +259,15 @@ impl Look<'_> {
                 Err(NotRead::Missing | NotRead::TooLong | NotRead::Os(_)) => return Err(Unclear),
             };
             if let Some(found) = found {
+                // Of a `.git` that is a link one system's git asks about the link, another's about
+                // what it leads to.
                 let by_name = self.child(root, ".git");
-                let whose = [root, &by_name, &found.git_dir].map(|path| self.files.is_ours(path));
-                return if whose == [Ok(true); 3] { Ok(Some(found)) } else { Err(Unclear) };
+                let all = [root, &by_name, &dot_git.path, &found.git_dir];
+                let is_ours = all.iter().all(|path| self.files.is_ours(path) == Ok(true));
+                return if is_ours { Ok(Some(found)) } else { Err(Unclear) };
             }
         }
-        // It may be a git directory itself, which git uses only when it is told its name.
+        // It may be a git directory itself, which git does not use wherever it merely finds one.
         if self.repository(root, root)?.is_some() { Err(Unclear) } else { Ok(None) }
     }
 

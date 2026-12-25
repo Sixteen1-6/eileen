@@ -56,7 +56,8 @@ pub struct SessionGrounds {
     pub job_folders: Vec<String>,
     /// The job's temporary folders.
     pub job_temp: Vec<String>,
-    /// The job repository's git and common directories, which a worktree keeps elsewhere.
+    /// The job repository's git and common directories, which a worktree keeps elsewhere, and the
+    /// folder of hooks that its `core.hooksPath` names, so that nobody writes there unasked.
     pub git_dirs: Vec<String>,
     /// The session's learned-skill snapshot (`run\<session>\plugin`).
     pub snapshot: Option<String>,

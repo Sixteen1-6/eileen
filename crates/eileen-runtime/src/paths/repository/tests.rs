@@ -4,12 +4,16 @@
 //! `paths::shell::tests::folders`.
 
 use std::collections::BTreeMap;
+#[cfg(unix)]
+use std::fs;
 use std::io::ErrorKind;
 use std::time::Duration;
 
 use eileen_platform::{Deadline, PathForm};
 use eileen_supervisor::ipc::NotRead;
 
+#[cfg(unix)]
+use super::{GitFiles as _, OsFiles};
 use super::{Look, MAX_POINTER, used_in};
 use crate::paths::PathScope;
 use crate::paths::place::{Ask, MAX_DEPTH, Place};
@@ -99,7 +103,7 @@ impl Computer {
         let (folder, cwd) = (format!("{prefix}{}", self.at(folder)), self.at("~/job"));
         let at = Place { form, cwd: &cwd, env: &self.env, scope: &self.scope };
         let ask = Ask { at, probe: &self.disk, deadline: DEADLINE };
-        let Some(fact) = used_in(&folder, Look { ask, files: &self.disk }) else {
+        let Some(fact) = used_in(&folder, Look { ask, files: &self.disk, written: &[] }) else {
             return NONE.to_owned();
         };
         let job = if fact.job_repo { " job" } else { "" };
@@ -131,7 +135,8 @@ fn a_repository_is_looked_for_from_the_folder_upward() {
 
 #[test]
 fn a_git_directory_that_no_dot_git_leads_to_gives_no_fact() {
-    // Every worker's environment tells git to use none of them, and git goes no further up.
+    // Every worker's environment tells git to use none of them, though since version 2.44 it uses
+    // the `.git` that it works inside. It goes no further up from any.
     for form in FORMS {
         let mut computer = Computer::new(form);
         computer.repository("~/job/bare").add("~/job/bare/sub").worktree("~/job/tree");
@@ -171,14 +176,37 @@ fn a_repository_that_belongs_to_somebody_else_gives_no_fact() {
             assert_eq!(computer.found("~/job/tree/sub"), git_dir, "{path} in {form:?}");
         }
         // Of a `.git` that is a link it asks about the link, and here about both.
-        for path in ["~/job/linked/.git", "~/main/.git"] {
-            let mut computer = with("~/other", Ok(false));
-            computer.link("~/job/linked/.git", "~/main/.git");
-            assert_eq!(computer.found("~/job/linked"), "~/main/.git", "{form:?}");
-            computer.disk.owners.insert(spelled(form, path), Ok(false));
-            assert_eq!(computer.found("~/job/linked"), NONE, "{path} in {form:?}");
+        for (target, git_dir) in [("~/main/.git", "~/main/.git"), ("~/job/tree/.git", git_dir)] {
+            for path in ["~/job/linked/.git", target, git_dir] {
+                let mut computer = with("~/other", Ok(false));
+                computer.link("~/job/linked/.git", target);
+                assert_eq!(computer.found("~/job/linked"), git_dir, "{form:?}");
+                computer.disk.owners.insert(spelled(form, path), Ok(false));
+                assert_eq!(computer.found("~/job/linked"), NONE, "{path} in {form:?}");
+            }
         }
     }
+}
+
+/// The disk of the tests above is made up. This is the computer's, whose `/` is the system's and
+/// whose `/dev` is a disk of its own.
+#[cfg(unix)]
+#[test]
+fn whose_a_folder_is_and_on_which_disk_the_computer_says() {
+    use std::os::unix::fs::MetadataExt as _;
+
+    let own = std::env::temp_dir().join(format!("eileen-whose-{}", std::process::id()));
+    let sub = own.join("sub");
+    fs::create_dir_all(&sub).unwrap();
+    let is_the_system = fs::metadata(&own).unwrap().uid() == fs::metadata("/").unwrap().uid();
+    let [own, sub] = [&own, &sub].map(|path| path.to_str().unwrap());
+    assert_eq!(OsFiles.is_ours(own), Ok(true));
+    assert_eq!(OsFiles.is_ours("/"), Ok(is_the_system));
+    assert_eq!(OsFiles.disk(own), OsFiles.disk(sub));
+    assert_ne!(OsFiles.disk("/").unwrap(), OsFiles.disk("/dev").unwrap());
+    fs::remove_dir_all(own).unwrap();
+    assert_eq!(OsFiles.is_ours(own), Err(NotRead::Missing));
+    assert_eq!(OsFiles.disk(own), Err(NotRead::Missing));
 }
 
 #[test]
@@ -595,6 +623,7 @@ fn a_worker_s_environment_that_names_a_repository_gives_no_fact() {
         "GIT_REFERENCE_BACKEND",
         "GIT_REF_STORAGE_FORMAT",
         "GIT_OBJECT_STORAGE_FORMAT",
+        "GIT_TEST_ASSUME_DIFFERENT_OWNER",
     ];
     for form in FORMS {
         for name in names {

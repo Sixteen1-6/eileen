@@ -104,11 +104,12 @@ struct GitTexts<'a> {
 }
 
 impl GitTexts<'_> {
-    fn note(&self, path: &str) {
-        // So are the folders on the way to what the probe has settled.
+    /// Notes whether the probe has settled `path` or, for what is asked `of_a_folder` and opens
+    /// nothing, something below it.
+    fn note(&self, path: &str, of_a_folder: bool) {
         let separator = separator(self.probe.form);
         let below = format!("{}{separator}", path.trim_end_matches(separator));
-        let is_it = |found: &String| found == path || found.starts_with(&below);
+        let is_it = |found: &String| found == path || of_a_folder && found.starts_with(&below);
         let settled = self.probe.found.lock().is_ok_and(|found| found.iter().any(is_it));
         if !settled && let Ok(mut strayed) = self.strayed.lock() {
             *strayed = true;
@@ -118,7 +119,7 @@ impl GitTexts<'_> {
 
 impl GitFiles for GitTexts<'_> {
     fn read(&self, path: &str, longest: usize) -> Result<Vec<u8>, NotRead> {
-        self.note(path);
+        self.note(path, false);
         let name = path.rsplit(separator(self.probe.form)).next();
         let file = self.files.iter().find(|(file, _)| Some(*file) == name);
         match file {
@@ -129,17 +130,17 @@ impl GitFiles for GitTexts<'_> {
     }
 
     fn names(&self, path: &str, _most: usize) -> Result<Vec<String>, NotRead> {
-        self.note(path);
+        self.note(path, false);
         Ok(Vec::new())
     }
 
     fn is_ours(&self, path: &str) -> Result<bool, NotRead> {
-        self.note(path);
+        self.note(path, true);
         Ok(true)
     }
 
     fn disk(&self, path: &str) -> Result<u64, NotRead> {
-        self.note(path);
+        self.note(path, true);
         Ok(0)
     }
 }

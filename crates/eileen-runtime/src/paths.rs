@@ -63,15 +63,17 @@
 //!   already. A FAT or a Windows drive opens a file by its short name on Linux too, and the
 //!   kernel keeps that name in the final path, where Windows expands it. A name of that shape in
 //!   the scope's folder counts the same way, and a folder no deeper than the job folder that
-//!   holds the path is left out, so a job folder with such a name still works.
+//!   holds the path is left out, so a job folder with such a name still works. A name that nothing
+//!   has is no short one, since that is the second name of something that is there: the `HEAD~1`
+//!   of `git diff HEAD~1 a` names a commit.
 //!
 //! [`place`] makes the two strings from a path argument as a tool call writes it, through
 //! `PathProbe`, and turns a built-in tool's call into its `PathFact`s. Three private modules do the
 //! same for a shell line: `shell` places the paths that the line names, `trail` follows its folders
-//! and every `..`, and `repository` finds the repository of each of its git commands. [`wide`] reads
-//! the run-wide lists (toolchains, credentials, browser profiles) once when a run starts. All take
-//! the same form. Not here yet: the `Notes` class, which waits for WP7's amendment of D77's
-//! shapes, `runs_code` and `opens_web`.
+//! and every `..`, and `repository` finds the repository of each of its git commands. [`wide`]
+//! reads the run-wide lists (toolchains, credentials, browser profiles) once when a run starts.
+//! All take the same form. Not here yet: the `Notes` class, which waits for WP7's amendment of
+//! D77's shapes, `runs_code` and `opens_web`.
 
 use eileen_contracts::core_io::PathClass;
 /// The grammar [`classify`] and [`PathScope::problem`] take, and what reads a path's final path,
@@ -92,7 +94,8 @@ pub struct PathScope {
     pub job_folders: Vec<String>,
     /// The job's temporary folders.
     pub job_temp: Vec<String>,
-    /// The job repository's git directory and common directory, wherever they live.
+    /// The job repository's git directory and common directory, wherever they live, and the folder
+    /// of hooks that its `core.hooksPath` names when the job starts.
     pub git_dirs: Vec<String>,
     /// The session's own learned-skill snapshot (`run\<session>\plugin`).
     pub snapshot: Option<String>,
@@ -136,6 +139,16 @@ pub struct Classified {
 /// The class of `path` in `scope`, both written in `form`, decided on its final path.
 #[must_use]
 pub fn classify(path: Located<'_>, scope: &PathScope, form: PathForm) -> Classified {
+    classify_new(path, 0, scope, form)
+}
+
+/// As [`classify`], for a path whose last `new` components nothing has yet.
+pub(crate) fn classify_new(
+    path: Located<'_>,
+    new: usize,
+    scope: &PathScope,
+    form: PathForm,
+) -> Classified {
     let git_component =
         path.under_git_dir || has_dotgit(path.written) || has_dotgit(path.final_path);
     let at = Parsed::new(path.final_path, form);
@@ -151,7 +164,8 @@ pub fn classify(path: Located<'_>, scope: &PathScope, form: PathForm) -> Classif
             None if unclear => PathClass::Unknown,
             None => {
                 let class = class_in(&at, git_component, scope, form);
-                if !short_name_hides(&at, scope, form) {
+                let there = at.parts.len().saturating_sub(new);
+                if !short_name_hides(&at, there, scope, form) {
                     class
                 } else if matches!(class, PathClass::SkillSnapshot | PathClass::EileenData) {
                     PathClass::EileenData
@@ -242,9 +256,10 @@ fn class_in(at: &Parsed, git_component: bool, scope: &PathScope, form: PathForm)
     }
 }
 
-/// Whether an 8.3 short name keeps a clear path from matching a folder that makes it stricter:
-/// in Linux's form alone, since Windows' final path has the long names (see the module doc).
-fn short_name_hides(at: &Parsed, scope: &PathScope, form: PathForm) -> bool {
+/// Whether an 8.3 short name among the first `there` components, those that exist, keeps a clear
+/// path from matching a folder that makes it stricter: in Linux's form alone, since Windows' final
+/// path has the long names (see the module doc).
+fn short_name_hides(at: &Parsed, there: usize, scope: &PathScope, form: PathForm) -> bool {
     if form == PathForm::Windows {
         return false;
     }
@@ -256,7 +271,7 @@ fn short_name_hides(at: &Parsed, scope: &PathScope, form: PathForm) -> bool {
         .chain(scope.data())
         .map(|folder| Parsed::new(folder, form))
         .filter(|folder| held.is_none_or(|held| folder.parts.len() > held))
-        .any(|folder| at.within(&folder, Match::Short) && !at.within(&folder, Match::Broad))
+        .any(|folder| at.within(&folder, Match::Short(there)) && !at.within(&folder, Match::Broad))
 }
 
 /// The data folders of a scope that names none: one entry that is no path.
@@ -356,8 +371,9 @@ enum Match {
     Strict,
     /// A drive, share or Unix path, its components equal by [`broad_key`].
     Broad,
-    /// As [`Self::Broad`], with a component of either path that [`is_short_name`] equal to any.
-    Short,
+    /// As [`Self::Broad`], with a component of either path that [`is_short_name`] equal to any, if
+    /// it is one of the first so many.
+    Short(usize),
 }
 
 /// What a path starts from.
@@ -464,26 +480,27 @@ impl Parsed {
             (
                 Root::Share { host, share },
                 Root::Share { host: their_host, share: their_share },
-                Match::Broad | Match::Short,
+                Match::Broad | Match::Short(_),
             ) => {
                 broad_key(host) == broad_key(their_host)
                     && broad_key(share) == broad_key(their_share)
             }
             _ => false,
         };
-        let same = |ours: &String, theirs: &String| match how {
+        let same = |(at, (ours, theirs)): (usize, (&String, &String))| match how {
             Match::Strict if self.root == Root::Unix => ours == theirs,
             Match::Strict => ours.eq_ignore_ascii_case(theirs),
             Match::Broad => broad_key(ours) == broad_key(theirs),
-            Match::Short => {
-                is_short_name(ours) || is_short_name(theirs) || broad_key(ours) == broad_key(theirs)
+            Match::Short(there) => {
+                at < there && (is_short_name(ours) || is_short_name(theirs))
+                    || broad_key(ours) == broad_key(theirs)
             }
         };
         roots
             && !self.dotted
             && !folder.dotted
             && self.parts.len() >= folder.parts.len()
-            && self.parts.iter().zip(&folder.parts).all(|(ours, theirs)| same(ours, theirs))
+            && self.parts.iter().zip(&folder.parts).enumerate().all(same)
     }
 }
 

@@ -31,11 +31,18 @@ fn what_this_process_makes_is_the_user_s_and_what_came_with_the_system_is_not() 
     assert_eq!(missing, Err(io::ErrorKind::NotFound));
 }
 
-#[cfg(unix)]
 #[test]
 fn of_a_link_it_is_the_link_s_own_owner_that_counts() {
     let dir = TempDir::new("owner-link");
-    let link = dir.0.join("link");
-    std::os::unix::fs::symlink(of_the_system().0, &link).unwrap();
+    let (system, link) = (of_the_system().0, dir.0.join("link"));
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(system, &link).unwrap();
+    // Not every user of Windows may make one. On GitHub's computers this test may.
+    #[cfg(windows)]
+    if let Err(error) = std::os::windows::fs::symlink_dir(system, &link) {
+        let not_allowed = windows::Win32::Foundation::ERROR_PRIVILEGE_NOT_HELD.0;
+        assert_eq!(error.raw_os_error().map(i32::cast_unsigned), Some(not_allowed), "{error}");
+        return;
+    }
     assert!(belongs_to_the_user(&link).unwrap(), "the link is this test's");
 }
