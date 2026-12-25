@@ -51,6 +51,7 @@ records when they exist.
 | 28 | `claude/project-thread-wpn092` | The merge queue's drafts without `pr-meta`, from 2026-12-25, in two steps, since Mergify reads `.mergify.yml` from `main` only: first the queue takes a skipped `pr-meta` on its draft, then the job leaves these drafts out. A pull request still enters the queue only with a `pr-meta` that passed. Test: `workflows::tests::mergify::a_skipped_pr_meta_counts_only_on_the_queues_draft` |
 | 29 | `claude/project-thread-wpn092` | The weekly lane, from 2026-12-25: `weekly.yml` runs `cargo xtask weekly-report` on Sundays, which opens an issue, or adds to it, when half of the week's runs of CI for pull requests took longer than 15 minutes, with the jobs that ended last. What it asks of GitHub it shares with `nightly-report` (`xtask/src/github.rs`). Tests in `xtask::weekly::tests` and `workflows::tests::nightly`, which holds both lanes to the same rules. Still to come: the soak |
 | 30 | `claude/project-thread-wpn092` | The weekly mutation run, from 2026-12-25: `weekly.yml` makes small changes to the code that `main` got since the run before, one at a time, and runs the tests after each (cargo-mutants 27.1.0), first those of its crate and then, if these notice nothing, those of every crate that can notice. Its report opens an issue, or adds to it, on what no test noticed, by crate and function. Tests in `xtask::weekly::mutants::tests` and `workflows::tests::mutants`, which runs the workflow's scripts with stand-ins for cargo and the clock |
+| 31 | `claude/project-thread-wpn092` | What the first weekly mutation run on `main` found in xtask itself, from 2026-12-25: a test now notices 11 of the 12 changes. `it::reports` runs the built xtask's report on a night with a stand-in for `gh`, which gets the text of an issue on its standard input. Tests also in `github::tests` and `lint_repo::tests` |
 
 `wp0/ci-bootstrap` holds the workspace root with the pins of section 4.1, the configuration of
 section 4b, `ci.yml` (`plan`, `hygiene`, `logic-linux`, `windows-clippy`, `windows-test`,
@@ -1381,6 +1382,18 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
     that it sends for one from outside: it kills at once, and cargo-mutants, which puts the changed
     line back when it is interrupted, has no time to. With `--foreground` it waits. A job puts back
     what is left all the same.
+  - The first run on `main`, of the changes of six hours, took two runners an hour and a half. Of the
+    778 that compiled, 31 went unnoticed ([its issue](https://github.com/Sixteen1-6/eileen/issues/1328)),
+    12 of them in `xtask` itself and most of those where the reports ask GitHub: their tests had only
+    ever met one in memory. Now the built xtask also reports on a night with a stand-in for `gh`
+    that knows each question word for word (`it::reports`), and an issue's text goes to `gh` by its
+    standard input: the file in `target/` that held it was the same for two reports at once. The
+    change to `pre_push` stays: a test of it would have to run all that the hook runs. Read for this:
+    [git-stk](https://docs.rs/crate/git-stk/0.9.6/source/tests/common/mod.rs), which copies a helper
+    program into a folder on `PATH` as `gh` and has it answer by rules, on Windows as well, and
+    [git-prism](https://docs.rs/crate/git-prism/0.9.4/source/tests/test_gh_classify.rs), which puts a
+    script there. A script is enough here, since the jobs that report run on Linux, and this one
+    refuses what it was not told of, so a question that is wrong in one word fails the test.
   - Read for this: Google's [Practical Mutation Testing at Scale](https://arxiv.org/pdf/2102.11378),
     which changes only the lines of a diff, at most one change for each, and shows at most seven
     times as many as the diff has files, since people stop using what takes too long to read;
