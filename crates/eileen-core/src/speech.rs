@@ -201,7 +201,10 @@ impl Core {
         self.spans.close_speak(speak, heard_chars, interrupted);
         self.timers.cancel(cx, TimerKind::Stop);
         let owner = self.owner_of(speak);
+        // While a question waits for this report, the line is what says that it was taken.
+        let asked = matches!(self.after_stop, Some(AfterStop::Brain(_)));
         if self.current.take().is_some_and(|current| current.show_rest)
+            && !asked
             && let Some(rest) = self.turns.rest()
         {
             // A mute or a call cut playback short. More of the reply may have reached the HUD
@@ -326,10 +329,14 @@ impl Core {
             Due::Never => {}
             Due::At(at) => self.timers.set(cx, TimerKind::Announce, at),
             Due::Now => {
+                let of_the_panel = self.announcements.next_is_of_the_panel();
                 if let Some(summary) = self.announcements.take_summary() {
                     self.say(cx, Owner::default(), SpeakCause::Announcement, &summary);
                 } else if let Some(next) = self.announcements.pop() {
                     self.say(cx, Owner::job(next.job), SpeakCause::Announcement, &next.text);
+                    if of_the_panel {
+                        self.hud.told_of_answer();
+                    }
                 }
             }
         }

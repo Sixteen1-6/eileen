@@ -104,14 +104,14 @@ impl Cutter {
         space
     }
 
-    /// `text` as a clause, if it says something: what stood around an ignore marker, such as
-    /// quotes or brackets, does not. A clause complete before the marker comes is given out as it
-    /// is, since a streamed reply has spoken it by then: in "Well. * Fine. ---ignore--- * No." the
+    /// `text` as a clause, if it says something. What stood around an ignore marker, such as quotes
+    /// or brackets, is left out. A clause complete before the marker comes is given out as it is,
+    /// since a streamed reply has spoken it by then: in "Well. * Fine. ---ignore--- * No." the
     /// first `*` stays, and the voice's text step reads no mark aloud.
     fn clause(&self, text: &str) -> Option<String> {
         let spoken = |word: &&str| !self.ignored || word.contains(|c| !AROUND.contains(&c));
         let clause = text.split_whitespace().filter(spoken).collect::<Vec<_>>().join(" ");
-        clause.contains(|c: char| !self.ignored || c.is_alphanumeric()).then_some(clause)
+        says_something(&clause).then_some(clause)
     }
 
     /// The text left at the end of the turn, as a last clause. A reply cut off inside
@@ -124,19 +124,18 @@ impl Cutter {
         rest
     }
 
-    /// The screen part when it changed since it was last given out: its complete lines while
-    /// the reply streams, and all of it at the end (`all`). `None` for a reply with no
-    /// `---hud---`. Another `---` line before the marker, a Markdown rule, ends the speech
-    /// but not the screen part after it.
+    /// The screen part: its complete lines while the reply streams, when there are more than were
+    /// given out last, and all of it at the end (`all`). `None` for a reply with no `---hud---`,
+    /// and while nothing after it says something. Another `---` line before the marker, a Markdown
+    /// rule, ends the speech but not the screen part after it.
     pub(crate) fn screen(&mut self, all: bool) -> Option<&str> {
         let part = screen_part(&self.tail, false)?;
         let end = if all { part.len() } else { part.rfind('\n').map_or(0, |at| at + 1) };
-        if end <= self.shown {
+        if end <= self.shown && !all {
             return None;
         }
         self.shown = end;
-        let text = part.get(..end)?.trim();
-        (!text.is_empty()).then_some(text)
+        part.get(..end).map(str::trim).filter(|text| says_something(text))
     }
 
     /// Whether `---ignore---` came before the screen part.
@@ -159,7 +158,7 @@ impl Cutter {
 
     /// Whether the reply has a screen part that says something.
     pub(crate) fn has_screen(&self) -> bool {
-        screen_part(&self.tail, false).is_some_and(|part| part.contains(char::is_alphanumeric))
+        screen_part(&self.tail, false).is_some_and(says_something)
     }
 
     /// The text not cut into a clause yet, without what may become a marker.
@@ -181,6 +180,12 @@ impl Cutter {
         }
         self.tail.push_str(text.get(..end).unwrap_or_default());
     }
+}
+
+/// Whether `text` has a letter or digit. The voice is silent on anything less, such as "...", an
+/// emoji or an empty code fence, and on the screen it is no answer either.
+pub(crate) fn says_something(text: &str) -> bool {
+    text.contains(char::is_alphanumeric)
 }
 
 /// Where the first line that starts with `marker`, after any indent, has it. With `mid_line` the
@@ -224,7 +229,7 @@ mod tests {
     use proptest::collection::vec;
     use proptest::prelude::*;
 
-    use super::Cutter;
+    use super::{Cutter, says_something};
 
     /// What came of a reply given as `deltas`: every clause, whether it was ignored, and its part
     /// for the screen.
@@ -353,20 +358,31 @@ mod tests {
         );
     }
 
-    /// A marker may follow them, and then they are no answer. With no marker nothing is lost.
+    /// The voice makes no sound of them, and a reply of nothing else is no answer.
     #[test]
-    fn punctuation_before_the_first_words_waits_for_them() {
+    fn marks_go_out_only_with_words() {
         let mut cutter = Cutter::default();
         assert!(cutter.push("... \n```\n").is_empty(), "no words yet");
         assert_eq!(cutter.push("It is late. "), ["... ``` It is late."], "with them, on one line");
-        assert_eq!(cutter.push("...\n"), ["..."], "between words nothing waits");
-        for text in ["\u{1f44d}", "\u{1f44d}\n", "...\n"] {
+        assert!(cutter.push("...\n").is_empty(), "a clause of their own says nothing");
+        assert_eq!(cutter.push("Good night. "), ["Good night."]);
+        for text in ["\u{1f44d}", "\u{1f44d}\n", "...\n", "- - - - - - - - ", "```\n```"] {
             let mut cutter = Cutter::default();
             assert!(cutter.push(text).is_empty(), "{text:?}");
-            assert_eq!(cutter.finish().as_deref(), Some(text.trim()), "given out at the end");
+            assert_eq!(cutter.finish(), None, "{text:?}: nor at the end");
+            assert_eq!(cutter.push("---hud---\n"), Vec::<String>::new());
         }
         let mut cutter = Cutter::default();
-        assert_eq!(cutter.push("- - - - - - - "), ["- - - - - -"], "six at most");
+        cutter.push("---hud---\n```\n");
+        assert_eq!(cutter.screen(false), None, "a code fence shows nothing yet");
+        cutter.push("let x = 1;\n");
+        assert_eq!(cutter.screen(false), Some("```\nlet x = 1;"), "and goes with what it holds");
+        for text in ["---hud---\n```\n```\n", "---hud---\n---\n"] {
+            let mut cutter = Cutter::default();
+            cutter.push(text);
+            assert_eq!(cutter.screen(false), None, "{text:?}");
+            assert_eq!(cutter.screen(true), None, "{text:?}: nor at the end");
+        }
     }
 
     #[test]
@@ -466,6 +482,10 @@ mod tests {
     /// the marker inside a line and have it read.
     #[test]
     fn a_screen_marker_counts_only_as_a_line() {
+        let words = |text: &str| {
+            let words = text.split_whitespace().filter(|word| says_something(word));
+            words.map(str::to_owned).collect::<Vec<_>>()
+        };
         for reply in [
             "Use `---hud---` to mark the screen part. Then more.",
             "Here it is:\n```\nfoo ---hud--- bar\n```\nDone.",
@@ -475,8 +495,7 @@ mod tests {
                 let (clauses, ignored, screen) = outcome(pieces(reply, &[size]).into_iter());
                 assert_eq!(screen, None, "{reply:?} in pieces of {size}");
                 assert!(!ignored);
-                let words: Vec<_> = reply.split_whitespace().collect();
-                assert_eq!(clauses.join(" ").split_whitespace().collect::<Vec<_>>(), words);
+                assert_eq!(words(&clauses.join(" ")), words(reply));
             }
         }
         let cut_off = |text: &[&str]| vec!["Hi.".to_owned(), text.join(" ")];
@@ -508,13 +527,17 @@ mod tests {
             Some("| River | Length |\n| Nile | 6,650 km |"),
             "all of it at the end"
         );
-        assert_eq!(cutter.screen(true), None, "and only once");
+        assert_eq!(cutter.screen(false), None, "with nothing new to give out");
+        let mut told = Cutter::default();
+        assert!(told.push("---hud---\n# Rivers\n").is_empty(), "nothing to speak");
+        assert_eq!(told.screen(false), Some("# Rivers"));
+        assert_eq!(told.screen(true), Some("# Rivers"), "all of it, given out before or not");
         let mut ruled = Cutter::default();
         assert_eq!(ruled.push("Hi there.\n---\nMore.\n---hud---\n| a |\n"), ["Hi there."]);
         assert_eq!(ruled.screen(false), Some("| a |"), "a rule before the marker keeps it");
         assert_eq!(ruled.finish(), None);
         assert_eq!(ruled.push("---hud---\nlate\n"), Vec::<String>::new(), "after the end");
-        assert_eq!(ruled.screen(true), None, "nothing comes after the end");
+        assert_eq!(ruled.screen(true), Some("| a |"), "nothing comes after the end");
     }
 
     #[test]

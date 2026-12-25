@@ -12,9 +12,12 @@ on:
 permissions:
   contents: read
 
+# A push to a pull request ends the run of the one before. On `main` a run goes on to its end, and
+# only the newest of those that wait stays: the merge queue has tested most of these commits just
+# before, and the newest saves the caches for all of them.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_INCREMENTAL: 0
@@ -644,7 +647,7 @@ jobs:
               continue
             fi
             while read -r id key; do
-              # A concurrent push to main may have deleted it first.
+              # GitHub may have evicted it since it was listed.
               if gh cache delete "$id"; then
                 echo "$shared: deleted $key"
               else
