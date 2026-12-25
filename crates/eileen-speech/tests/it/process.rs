@@ -103,6 +103,28 @@ async fn setup_that_cannot_work_exits_with_1() {
     assert!(err.contains("EILEEN_DATA_DIR"), "{err}");
 }
 
+#[tokio::test]
+async fn a_text_cannot_be_rendered_without_the_voice_and_nothing_is_made() {
+    let data = std::env::temp_dir().join(format!("eileen-render-process-{}", std::process::id()));
+    let out = data.with_extension("wav");
+    let render = |args: &[&str]| {
+        let line = [&["voice", "render", "private words"][..], args].concat();
+        let spec = ChildSpec::new("eileen-speech", env!("CARGO_BIN_EXE_eileen-speech")).args(line);
+        ended(spec.envs([("EILEEN_DATA_DIR", &data)]))
+    };
+    let to = ["--out", out.to_str().unwrap()];
+    let nobody = [&to[..], &["--voice", "nobody"]].concat();
+    for (args, exit, expected) in
+        [(&[][..], 2, "--play"), (&nobody[..], 1, "hadley"), (&to[..], 1, "`eileen-speech setup`")]
+    {
+        let (code, said, err) = render(args).await;
+        assert_eq!(code, Some(exit), "{args:?}: {said}{err}");
+        assert!(err.contains(expected), "{args:?}: {err}");
+        assert!(!err.contains("private words"), "{err}");
+    }
+    assert!(!data.exists() && !out.exists(), "something was made");
+}
+
 /// The rule for `eileen run`'s data folder is in `eileen-runtime`, which this crate may not use
 /// (BUILD.md 3.1), so both programs are asked in the same environments. Setup prints where the
 /// models go and makes nothing. The run makes its folder, with its logs, and then stops, since

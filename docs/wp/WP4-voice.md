@@ -1131,6 +1131,18 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     avoid. Its exit without exit handlers needs `process::exit`, which clippy forbids, so the
     ruling needs an amendment.
 
+- `wp4/voice-render` (2026-12-24): `eileen-speech voice render TEXT` says a text in Eileen's voice
+  into a WAV file (`--out`), out loud (`--play`) or both, by loading Phonon alone (`render`).
+  `--voice` may be left out, and any name but `hadley` is refused, since no other voice is pinned.
+  - **Playing** goes through macOS' own `afplay`, started by the supervisor as setup's `curl` is,
+    because this crate may not use `eileen-audio` (BUILD.md section 3.1). Windows and Linux say
+    that `--play` is not there yet, before anything loads.
+  - **Prior art.** kyutai-labs/pocket-tts `pocket_tts/main.py` at 796abfa0 streams into its file
+    and does not play. Here the sound is whole before a file is made, so a model that fails part
+    way leaves none; at 25 to 40 times real time the wait is short.
+  - **Next.** `eileen voice` does not pass its arguments on yet: that is in `eileen-runtime`, WP2's.
+    Files carry no watermark; `voice.watermark_exports` waits for AudioSeal and for the settings.
+
 ## Surprises
 
 - sherpa-onnx 1.13.8 cannot serve `VoiceActivity`. Its Rust `VoiceActivityDetector` says only
