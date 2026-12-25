@@ -23,9 +23,10 @@ distribute a signed and notarized app.
   `crates/eileen-apps-mac`, `crates/eileen-hud-mac`, `scenarios/macos/`, `docs/MACOS.md`
   and this file. Changes to CI, the supervisor, the build guard, neutral crates and
   contracts need separate amendments.
-- Hold `desktop.lock` with `cargo xtask desktop-lock --hold` for every desktop
-  test on the owner's Mac, including the signed permission probes before A2.
-  Touch only windows and devices the test created or the owner agreed to.
+- Hold `desktop.lock` for every desktop test on the owner's Mac: `cargo xtask test` does so for the
+  `desktop` test group and, with `--owner`, for its whole run, and `cargo xtask desktop-lock --hold`
+  for anything else, including the signed permission probes before A2. Touch only windows and devices
+  the test created or the owner agreed to.
 
 ## Done when
 
