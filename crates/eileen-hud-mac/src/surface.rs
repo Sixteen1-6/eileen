@@ -9,9 +9,10 @@ use eileen_platform::PlatformError;
 use eileen_platform::hud::{
     Frame, HudClick, HudEvent, HudSurface, HudWaker, Layer, Point, Rect, Screen, TextMeasure,
 };
+use eileen_trace::names;
 
 use crate::ffi::{
-    App, Display, Event, Panel, Part, Picture, Until, at_once, display, displays_changed,
+    App, Display, Event, Panel, Part, Picture, Source, Until, at_once, display, displays_changed,
     double_click, waker,
 };
 use crate::paint::paint;
@@ -128,7 +129,12 @@ impl HudSurface for MacHudSurface {
             }
             match self.app.next(&until) {
                 None | Some(Event::Woken) => return Ok(HudEvent::Nothing),
-                Some(Event::Down { window, at, age }) if window == self.strip.panel.number() => {
+                Some(Event::Down { window, at, age, source })
+                    if window == self.strip.panel.number() =>
+                {
+                    if let Some(Source { pid, device }) = source {
+                        tracing::debug!(name: names::HUD_CLICK_SOURCE, pid, device);
+                    }
                     if let Some(at) = self.strip.pixel(at, &self.display) {
                         // Nothing here can yet tell a press of the user's hand from one that a
                         // program made, so none passes for the first.

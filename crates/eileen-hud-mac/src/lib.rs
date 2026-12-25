@@ -37,7 +37,7 @@
 //! - Called by `eileen-hud` under its macOS target table: by its program, on the first thread of
 //!   the process, and by its tests, to draw their samples.
 //! - May depend on `eileen-platform`, `eileen-contracts`, `eileen-stdx` and `eileen-trace`; today
-//!   it needs the first alone. It links system frameworks, and no crate brings one.
+//!   it needs the first and the last. It links system frameworks, and no crate brings one.
 //! - Must not depend on `eileen-hud` (the dependency runs the other way), another `-mac` crate or
 //!   rmcp, nor know vendor CLI flags (section 3.1).
 //! - Wire types: none.
@@ -66,8 +66,10 @@
 //!
 //! # Logs and tracing
 //!
-//! - None: a text that cannot be laid out is `None` to the caller, and a layer that cannot be drawn
-//!   a `PlatformError`, which holds no text of the frame.
+//! - `hud.click_source` (`eileen_trace::names`), at debug level: the two marks that tell a press of
+//!   the user's hand from a program's (docs/MACOS.md section 4), of each press on the strip.
+//! - Nothing of what fails: a text that cannot be laid out is `None` to the caller, and a layer
+//!   that cannot be drawn a `PlatformError`, which holds no text of the frame.
 //!
 //! # Do not change without a decision record
 //!
