@@ -429,22 +429,38 @@ pub enum HookReply {
 }
 
 /// The tier guard's answer before a tool runs. Never `Allow`.
+///
+/// It can bring the model something to know, which the CLI puts beside the result of the call: the
+/// `words` of [`Self::Tell`] and [`Self::Ask`], and the reason of [`Self::Deny`]. They are Eileen's
+/// own, and the model takes them for that, so nothing that an agent, a page or a tool wrote stands
+/// in them. Nothing is allowed by them. Words of more than [`MAX_HOOK_WORDS`] are left out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum HookDecision {
     /// No decision: the CLI's own rules apply.
     None,
+    /// No decision either, and words for the model.
+    Tell {
+        /// The words.
+        words: String,
+    },
     /// Ask the user.
     Ask {
-        /// Why.
+        /// Why, for the user. The model reads it only when nobody can be asked.
         reason: String,
+        /// Words for the model.
+        words: Option<String>,
     },
     /// Refuse.
     Deny {
-        /// Why.
+        /// Why, for the model.
         reason: String,
     },
 }
+
+/// The most characters of the words that go with a [`HookDecision`]. The CLI takes 10,000, and puts
+/// a longer text into a file that the model does not read by itself.
+pub const MAX_HOOK_WORDS: usize = 1_000;
 
 /// The answer to a permission request. `Allow` only from a `UserInput` approval.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
