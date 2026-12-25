@@ -86,3 +86,27 @@ async fn a_list_of_one_computer_holds_no_agent_to_it() {
     let words = after.call("mesh_tell", tell).await.unwrap_err();
     assert!(words.starts_with("Two computers say that they have the agent"), "{words}");
 }
+
+#[tokio::test(start_paused = true)]
+async fn an_interrupt_that_one_computer_lost_is_a_new_one_to_another() {
+    let world = World::new(&["Desk", "Laptop"]);
+    let agent = world.start("Desk", "work").await;
+    claim(&world, &agent).await;
+    let after = world.another();
+    let one = json!({"agent": agent});
+    // Laptop says that it has the agent, and then nothing more.
+    after.net.set(0, Way::Away);
+    after.net.set(1, Way::Late(2));
+    let falls_silent = async {
+        sleep(SECOND).await;
+        after.net.set(1, Way::Mute);
+    };
+    let (lost, ()) = tokio::join!(after.call("mesh_interrupt", one.clone()), falls_silent);
+    let words = lost.unwrap_err();
+    assert!(words.starts_with("\"Laptop\" gave no answer in time."), "{words}");
+    after.net.set(0, Way::There);
+    after.net.set(1, Way::Forgotten);
+    after.call("mesh_interrupt", one).await.unwrap();
+    let [desk, laptop] = [0, 1].map(|one| after.net.asked(one, name::INTERRUPT));
+    assert_ne!(desk[0]["input"], laptop[0]["input"], "Desk hears it for the first time");
+}

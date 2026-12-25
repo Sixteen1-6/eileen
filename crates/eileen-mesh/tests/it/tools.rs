@@ -2,6 +2,7 @@
 //! computer can go away, keep silent, answer late or lose its answers.
 
 mod claims;
+mod ends;
 mod lost;
 mod restart;
 mod trouble;
@@ -286,6 +287,11 @@ impl World {
         call(&self.tools, tool, args).await
     }
 
+    /// The same, with what the tool says beside its answer.
+    async fn hear(&self, tool: &str, args: Value) -> Result<(Value, Option<String>), String> {
+        hear(&self.tools, tool, args).await
+    }
+
     /// Starts an agent and gives its id.
     async fn start(&self, machine: &str, task: &str) -> Value {
         let args = json!({"machine": machine, "name": "player", "task": task});
@@ -328,6 +334,15 @@ impl World {
 
 /// Calls a tool. Gives what a recipe reads, or the words of an error.
 async fn call(tools: &MeshTools, tool: &str, args: Value) -> Result<Value, String> {
+    Ok(hear(tools, tool, args).await?.0)
+}
+
+/// Calls a tool, and gives what it says beside its answer too.
+async fn hear(
+    tools: &MeshTools,
+    tool: &str,
+    args: Value,
+) -> Result<(Value, Option<String>), String> {
     let all = specs().unwrap();
     let spec = all.iter().find(|spec| spec.name.as_str() == tool).unwrap();
     let asked = Instant::now();
@@ -335,12 +350,17 @@ async fn call(tools: &MeshTools, tool: &str, args: Value) -> Result<Value, Strin
     let passed = asked.elapsed();
     assert!(passed <= Duration::from_millis(spec.timeout_ms.into()), "{tool}: {passed:?}");
     assert!(spec.budget.holds(&result.content), "{tool}: {result:?}");
-    let [Content::Text(text)] = result.content.as_slice() else { panic!("{result:?}") };
+    let (text, beside) = match result.content.as_slice() {
+        [Content::Text(text)] => (text, None),
+        [Content::Text(text), Content::Text(beside)] => (text, Some(beside.get().clone())),
+        _ => panic!("{result:?}"),
+    };
     assert_eq!(result.is_error, result.output.is_none());
+    assert!(!result.is_error || beside.is_none(), "an error says it all: {result:?}");
     let Some(output) = &result.output else { return Err(text.get().clone()) };
     let read: Value = serde_json::from_str(text.get()).unwrap();
     assert_eq!(read, *output.get(), "a model and a recipe read the same");
-    Ok(read)
+    Ok((read, beside))
 }
 
 fn tools(net: &Net, clock: &Arc<ManualClock>, ids: &Arc<SeqIds>) -> MeshTools {

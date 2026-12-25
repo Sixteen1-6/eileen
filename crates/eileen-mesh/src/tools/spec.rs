@@ -83,7 +83,8 @@ const ANSWER_SAYS: &str = "Answers the question an agent asks, with one answer f
 
 const INTERRUPT_SAYS: &str = "Ends what an agent is doing now, not the agent: it keeps all it \
     knows and takes your next message. A question it asked is withdrawn. One with messages waiting \
-    goes on with the next, so it may still be working.";
+    goes on with the next, so it may still be working. Read what stands beside the answer before \
+    you call again: that may end the next work.";
 
 const STOP_SAYS: &str = "Ends an agent for good, whatever it is doing, and its programs with it. \
     Files it changed stay as they are. What it did can still be read for a while. Stop agents that \
