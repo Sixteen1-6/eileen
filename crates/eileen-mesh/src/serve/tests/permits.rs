@@ -195,7 +195,7 @@ async fn an_answer_to_a_computer_that_is_away_can_be_given_again() {
     wires.all(HOME, Line::Cut);
     let given = permits.settle(&request, true, PermitBy::Person, None).await;
     assert!(matches!(given, Err(MeshError::Away(_))), "{given:?}");
-    assert_eq!(permits.open(), [request.clone()], "it may still be waited for");
+    assert_eq!(permits.open(), std::slice::from_ref(&request), "it may still be waited for");
     wires.dark(HOME, false);
     home.is_up().await;
     permits.settle(&request, false, PermitBy::Person, None).await.unwrap();

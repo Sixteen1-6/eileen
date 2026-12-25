@@ -257,13 +257,12 @@ fn the_state_follows_what_the_session_does() {
 fn an_agent_says_since_when_it_is_in_its_state() {
     let mut agents = Agents::default();
     let mut since = |event: Option<AgentEvent>, at| {
-        match event {
-            Some(event) => drop(agents.record(id(1), event, WallTime(at))),
-            None => {
-                let (home, start) = (Some(home()), body(&start(1)));
-                let offers = offers();
-                drop(agents.ask(home.as_ref(), name::START, start, &offers, WallTime(at)).unwrap());
-            }
+        if let Some(event) = event {
+            drop(agents.record(id(1), event, WallTime(at)));
+        } else {
+            let (home, start) = (Some(home()), body(&start(1)));
+            let offers = offers();
+            drop(agents.ask(home.as_ref(), name::START, start, &offers, WallTime(at)).unwrap());
         }
         page(&mut agents, 1, 0, 1).agent.since
     };

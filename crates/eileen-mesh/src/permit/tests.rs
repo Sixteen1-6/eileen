@@ -68,10 +68,13 @@ fn whatever_this_release_leaves_out_gives_another_digest() {
         ("/covers", json!("the_day")),
     ] {
         let mut sent = sent.clone();
-        match sent.pointer_mut(pointer).unwrap() {
-            Value::Object(fields) => drop(fields.insert("later".to_owned(), value)),
-            Value::Array(items) => items.push(value),
-            known => *known = value,
+        let place = sent.pointer_mut(pointer).unwrap();
+        if let Some(fields) = place.as_object_mut() {
+            fields.insert("later".to_owned(), value);
+        } else if let Some(items) = place.as_array_mut() {
+            items.push(value);
+        } else {
+            *place = value;
         }
         later.push(sent);
     }
