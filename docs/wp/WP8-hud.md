@@ -213,14 +213,13 @@ is still open. The platform-neutral parts that need no window are built ahead of
   settles how `eileen-hud` reaches the trait.
 
 - BUILD.md section 3.3.6 lists the inputs the core ignores unless physical: approvals, mute
-  changes, heard lines, draft and line approvals, "start it anyway" and first-run consent. It
-  leaves out `ContinueDesktopJobs`, which lifts the pause after the user took over, and `Answer`
-  and `Fix`, which agree to something as an approval does. (The amendment that pins the `hud`
-  module adds `AcceptRoute` to the list.) The HUD sends the `physical` flag with every input either
-  way; whether the core should require it for those three is for the owner. The other way round, a
-  click that asks for mute can only stop the microphone, so the core could take it without the
-  flag, as it takes the Linux tray's mute item. The HUD's mic button would then mute on Linux too,
-  where no click counts as physical.
+  changes, heard lines, draft and line approvals, accepted route proposals, "start it anyway" and
+  first-run consent. It leaves out `ContinueDesktopJobs`, which lifts the pause after the user took
+  over, and `Answer` and `Fix`, which agree to something as an approval does. The HUD sends the
+  `physical` flag with every input either way; whether the core should require it for those three
+  is for the owner. The other way round, a click that asks for mute can only stop the microphone,
+  so the core could take it without the flag, as it takes the Linux tray's mute item. The HUD's
+  mic button would then mute on Linux too, where no click counts as physical.
 
 - `HudInput` has no way to answer a settings proposal's `ProposalId` by click, so the panel
   says "Say yes to apply it.", and a Claude session's question has no option to click, so it
@@ -358,8 +357,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
     the screen readers of Windows, macOS and Linux. BUILD.md plans that for v0.2; the table's
     phrases are then the controls' names.
 - The mic button asks to mute (`HudInput::Mute`) or to end the mute it shows (`HudInput::Unmute`,
-  with that mute's number), and never flips the mic. BUILD.md section 3.3.6 gains the two in place
-  of `ToggleMute` with the amendment that pins the `hud` module.
+  with that mute's number), and never flips the mic.
   - **Read.** BUILD.md section 2.9's rule for the tray and the mute key, whose press names the mute
     it saw, and i3status-rust's sound block, which does it both ways: its
     [PulseAudio driver](https://github.com/greshake/i3status-rust/blob/63e07dc2d3e65999cd8899119dd2136957b739df/src/blocks/sound/pulseaudio.rs)
@@ -413,9 +411,8 @@ is still open. The platform-neutral parts that need no window are built ahead of
     double click would land on the app beneath it. `eileen-hud-win` should keep the strip's old
     bounds for the double-click time after a click.
 - Back shows only while the window Eileen brought forward is still in front, and names the `Show`
-  that it goes back from; "Save a test" names the request that it saves. BUILD.md section 3.3.6
-  gains `go_back`, `save_test`, `Back`'s call and `SaveScenario`'s turn with the amendment that
-  pins the `hud` module, which also sets the state's `v` to 3.
+  that it goes back from; "Save a test" names the request that it saves. The state's `v` goes to 3
+  when the core first offers either.
   - **Read.** Peekaboo's
     [ForegroundModifierClickExecutor.swift](https://github.com/steipete/Peekaboo/blob/c28217dbb4e7b259deee1d75f9e9dbf36a564a84/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/ForegroundModifierClickExecutor.swift)
     (MIT), i3's
@@ -447,8 +444,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
   other (`a_click_on_an_opacity_moves_nothing_and_the_panel_says_when_it_will_show`). BUILD.md
   section 1's E14 gives the corner and "make it smaller" as examples of what to say; the phrases
   for a size in percent, the opacity and what Eileen hears are the accessibility table's own, for
-  WP7's grammar to take or the brain to understand. BUILD.md section 3.3.6 gains `CommonSettings`
-  with the amendment that pins the `hud` module.
+  WP7's grammar to take or the brain to understand.
   - **Read.** Codex's settings panel
     ([render.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/config_panel/render.rs),
     [toggle.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/config_panel/toggle.rs),
@@ -469,8 +465,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
     and on a lower one either every size on offer shows them or none can
     (`every_size_on_offer_shows_the_sizes_or_none_can`).
 - A question's options, a contact sheet's images and the voices are numbered, so nobody has to
-  count to say "the second one". What the user picks is a place in a list with an id. BUILD.md
-  section 3.3.6 gains the picker's id with the amendment that pins the `hud` module.
+  count to say "the second one". What the user picks is a place in a list with an id.
   - **Read.** Talon's community commands
     ([microphone_selection.py](https://github.com/talonhub/community/blob/9ee6baaa4c9f7ecb5d2764be08e3d0177de159cd/plugin/microphone_selection/microphone_selection.py),
     [homophones.py](https://github.com/talonhub/community/blob/9ee6baaa4c9f7ecb5d2764be08e3d0177de159cd/core/homophones/homophones.py),
@@ -490,8 +485,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
   (BUILD.md section 2.5): a server is added, and links to an app are allowed, after one more
   approval, while a link to an app's scripting interface is stored at once, so there the click is
   the approval. The panel gains the proposal's `kind` for it, and `HudInput::AcceptRoute` is one of
-  the inputs that count only from the user's own hand. BUILD.md section 3.3.6 gains both with the
-  same amendment.
+  the inputs that count only from the user's own hand.
   - **Read.** Goose's
     [ExtensionInstallModal.tsx](https://github.com/block/goose/blob/250d77def390b48065d22aa8841e1404361b69d8/ui/desktop/src/components/ExtensionInstallModal.tsx)
     (Apache-2.0), VS Code's
@@ -513,8 +507,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
     a package has none, because Eileen would refuse it after the click, and neither does a link such
     as `https://maker.example@evil.example`, which opens `evil.example`
     (`a_link_that_reads_as_another_site_cannot_be_accepted`).
-- Each error has an id, which its Fix button sends back. BUILD.md section 3.3.6 gains it with the
-  amendment that pins the `hud` module.
+- Each error has an id, which its Fix button sends back.
   - **Read.** Handy's
     [notices.rs](https://github.com/cjpais/handy/blob/cbde284ecdd9c157a9fea81ee7459b4967f9d840/src-tauri/src/notices.rs)
     and
@@ -606,8 +599,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
   that shrank with the tick would move "Show me something cool" down to where the box was, and a
   second click on the box would start the recording (`ticking_or_emptying_the_box_moves_nothing`).
 - The first run's consent box: the core holds the one tick, and a click on the box is an input of
-  its own, `HudInput::ConsentOwnVoice`, which BUILD.md section 3.3.6 gains with the amendment
-  that pins the `hud` module.
+  its own, `HudInput::ConsentOwnVoice`.
   - **Read.** Codex's
     [cloud_feedback_consent.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/bottom_pane/cloud_feedback_consent.rs)
     and
