@@ -166,11 +166,11 @@ pub struct Naming {
 
 /// Where a job's session works (section 2.5, "One coding job edits in place"). The core does
 /// not send it to the harness yet: until the harness records the snapshot and creates the
-/// worktree, every job works in its session's own folder.
+/// worktree, every job works where [`crate::work_folder`] says.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Checkout {
-    /// In its session's own folder under the data directory: every job but a coding job whose
-    /// repository is an absolute path.
+    /// In a folder of its own, which [`crate::work_folder`] names: every job but a coding job
+    /// whose repository is an absolute path.
     Scratch,
     /// In the user's checkout, once the harness has recorded a snapshot (`git stash create`
     /// and `HEAD`) under `snapshot_ref`, so "undo that" restores exactly what was there.
@@ -439,7 +439,7 @@ impl Registry {
     /// works in that repository, and the user's uncommitted files do not overlap the files its
     /// task names (`overlap`, which the runtime reports); otherwise in a worktree under
     /// `worktrees/<repo hash>/<slug>` on the branch `eileen/<slug>`, from the user's current
-    /// `HEAD`. Every other job works in its session's own folder, including one whose
+    /// `HEAD`. Every other job works in a folder of its own, including one whose
     /// repository is a bare name or a relative path: the brain's text never picks a folder
     /// under Eileen's data, and a name is resolved from the utterance, the focused editor or
     /// a `project` fact first (section 2.5).

@@ -247,8 +247,9 @@ names! {
     /// A run's real microphone and speakers, in words for the person at it: one line at start
     /// without fields, then one each time the `device` stops working or works again.
     SOUND_DEVICE = "sound.device", Event, "core", parents: [Any], outlives: false, fields: ["device", "state"];
-    /// A part of the harness's configuration could not be found at start (the shim or the
-    /// `claude` executable), so a session's start refuses until it is.
+    /// A part of the harness's configuration could not be found at start: the shim or the
+    /// `claude` executable, without which a session's start refuses, or the jobs folder, without
+    /// which general jobs work in Eileen's data folder.
     HARNESS_UNSET = "harness.unset", Event, "core", parents: [Any], outlives: false, fields: ["part", "error"];
     /// The run-wide folders were read in part: variables that could not be used, and folders
     /// whose final path could not be read.

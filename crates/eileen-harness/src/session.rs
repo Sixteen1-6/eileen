@@ -150,7 +150,8 @@ pub struct SessionFiles {
     /// The session's run folder, `<data_dir>/run/<session>`.
     pub run_dir: PathBuf,
     /// The folder the CLI starts in: the spec's `cwd`, under the data folder when it is
-    /// relative (section 2.5: the job's repository, or `run/<session>/cwd`).
+    /// relative (section 2.5: the job's repository, its folder in the jobs folder, which the
+    /// component puts there as a full path, or `run/<session>/cwd`).
     pub cwd: PathBuf,
     /// The arguments after the executable.
     pub argv: Vec<String>,
