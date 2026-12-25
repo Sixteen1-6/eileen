@@ -32,7 +32,7 @@ use eileen_mesh::tools::{self, MeshTools};
 use eileen_rt::channel::{self, Receiver};
 use eileen_runtime::cli::{CliError, Process, Root};
 use eileen_runtime::driver::Shutdown;
-use eileen_stdx::rng::CoreRng;
+use eileen_stdx::ids::OsIds;
 use eileen_supervisor::ipc::refuses_what_other_runs_started;
 use tokio::sync::broadcast::{self, error::RecvError};
 
@@ -49,10 +49,9 @@ use crate::wiring::routes::stub::Stub;
 pub(super) fn serve(at: SocketAddr) -> Result<(), MeshError> {
     let held = Folder::usual()?.hold()?;
     Process::scope(held.folder().path(), |process| {
-        let random = Process::rng()?;
         let made = process.enter(|root| {
             let pipe = owner_pipe(root.session);
-            Served::make(root, Setup { held: &held, at, pipe, random, stub: None })
+            Served::make(root, Setup { held: &held, at, pipe, stub: None })
         })?;
         process.run("Mesh", |shutdown| made.run(shutdown, io::stdout()))
     })
@@ -65,10 +64,8 @@ pub struct Setup<'a> {
     pub held: &'a Held,
     /// Where it listens, if another computer takes its orders.
     pub at: SocketAddr,
-    /// The name of its door's pipe: [`owner_pipe`], or a test's own.
+    /// The name of its owner's pipe: [`owner_pipe`], or a test's own.
     pub pipe: String,
-    /// Makes the ids of what is asked of other computers.
-    pub random: CoreRng,
     /// Plays the claude CLI, when there is one.
     pub stub: Option<Stub>,
 }
@@ -93,7 +90,7 @@ impl Served {
     /// [`MeshError::Alone`] when no computer is paired with this one, or the part that could not be
     /// made.
     pub fn make(root: &Root<'_>, setup: Setup<'_>) -> Result<Self, MeshError> {
-        let Setup { held, at, pipe, random, stub } = setup;
+        let Setup { held, at, pipe, stub } = setup;
         let roster = held.roster()?;
         if roster.paired().is_empty() {
             return Err(MeshError::Alone);
@@ -104,9 +101,9 @@ impl Served {
         let opens = gives_orders && refuses_what_other_runs_started();
         let (calls, taken) = channel::bounded("mesh.calls", MAX_WAITING);
         let tools = tools::specs().map_err(|error| CliError::Wiring(error.to_string()))?;
-        let session_file = held.folder().session_file();
-        let door = opens.then(|| Door { pipe, session_file, tools, calls });
-        let (hub, starter) = starter::make(root, &core_config().config.routing, door, stub)?;
+        let session_file = Some(held.folder().session_file());
+        let door = opens.then(|| Door { session_file, tools, calls });
+        let (hub, starter) = starter::make(root, &core_config().config.routing, pipe, door, stub)?;
         let clock = Arc::clone(root.clock);
         let (node, service) = Node::new(Parts {
             roster,
@@ -118,7 +115,7 @@ impl Served {
             network: Box::new(Tcp::default()),
         })?;
         let backend = Arc::new(Carried(node.clone()));
-        let door = opens.then(|| (taken, MeshTools::new(backend, clock, random)));
+        let door = opens.then(|| (taken, MeshTools::new(backend, clock, Arc::new(OsIds))));
         let (data_dir, session) = (root.data_dir.to_path_buf(), root.session);
         Ok(Self { hub, data_dir, session, node, service, listener, door, at })
     }

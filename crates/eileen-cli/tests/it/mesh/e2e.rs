@@ -3,8 +3,8 @@
 //! executable as `eileen`, since its claude CLI plays a script. The test is the person's Claude,
 //! which starts `eileen mesh mcp`.
 //!
-//! This is an `e2e` module, whose tests nextest runs one by one (`.config/nextest.toml`): on Windows
-//! the home takes the owner's one pipe, as `eileen run` does.
+//! This is an `e2e` module, whose tests nextest runs one by one (`.config/nextest.toml`): on
+//! Windows the home takes the owner's one pipe, as `eileen run` does.
 
 use std::env::{current_exe, var, var_os};
 use std::fs;
@@ -135,10 +135,9 @@ fn as_the_laptop() {
         routes::read(&args, &data, || Ok(env!("CARGO_BIN_EXE_eileen").into())).unwrap();
     routes.make().unwrap();
     let served: Result<(), MeshError> = Process::scope(&data, |process| {
-        let random = Process::rng()?;
         // The home has this address already, so this fails if the computer that joined it listens.
         let (at, pipe) = (var(HOME_AT).unwrap().parse().unwrap(), "no-door".to_owned());
-        let setup = Setup { held: &held, at, pipe, random, stub: routes.stub.take() };
+        let setup = Setup { held: &held, at, pipe, stub: routes.stub.take() };
         let made = process.enter(|root| Served::make(root, setup))?;
         process.run("Mesh", |shutdown| made.run(shutdown, io::stdout()))
     });

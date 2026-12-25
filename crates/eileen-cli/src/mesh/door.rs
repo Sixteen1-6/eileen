@@ -63,7 +63,7 @@ mod tests {
     use eileen_mesh::node::{Body, MachineId};
     use eileen_rt::channel;
     use eileen_stdx::clock::ManualClock;
-    use eileen_stdx::rng::CoreRng;
+    use eileen_stdx::ids::OsIds;
     use serde_json::json;
     use tokio::sync::broadcast;
     use tokio::time::timeout;
@@ -102,8 +102,7 @@ mod tests {
         let mut bench = Bench::new().await;
         let (calls, taken) = channel::bounded("test.calls", MAX_WAITING);
         let backend = Arc::new(Carried(Silent(broadcast::channel(1).0)));
-        let tools =
-            MeshTools::new(backend, Arc::new(ManualClock::default()), CoreRng::from_seed(1));
+        let tools = MeshTools::new(backend, Arc::new(ManualClock::default()), Arc::new(OsIds));
         let _answers = spawn("test.door", answer(taken, tools, bench.lines.clone()));
         let id = |number: usize| CallId::from_parts(1, number.try_into().unwrap());
         for number in 0..=MAX_CALLS {

@@ -422,6 +422,7 @@ fn fitted(door: Option<Door>) -> (ServerParts, Option<Sender<OwnersCall>>) {
         origins: Arc::new(NoOrigins),
         tools: vec![],
         owner_pipe: OWNER_PIPE.to_owned(),
+        session_file: None,
     };
     let calls = fit(&mut brings, "a-pipe".to_owned(), door).unwrap();
     assert_eq!(brings.owner_pipe, "a-pipe", "also without a door, for what the name is for");

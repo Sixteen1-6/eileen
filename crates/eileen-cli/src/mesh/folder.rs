@@ -15,7 +15,7 @@
 //! "is another Syncthing instance already running?". Here the message says what to do.
 
 use std::fs::{DirBuilder, File, OpenOptions, TryLockError};
-use std::io::{self, Read as _};
+use std::io;
 use std::path::{Path, PathBuf, absolute};
 
 use eileen_mesh::link::KEY_BYTES;
@@ -23,7 +23,7 @@ use eileen_mesh::roster::{MAX_FILE_BYTES, Roster, RosterError};
 use eileen_mesh::serve::Keep;
 use eileen_runtime::cli::data_dir;
 use eileen_runtime::sessions::{OsRandom, TOKEN_BYTES, TokenSource as _};
-use eileen_supervisor::ipc::write_user_only;
+use eileen_supervisor::ipc::{NotRead, read_at_most, write_user_only};
 
 use super::{KEEP, MeshError, cannot};
 
@@ -79,16 +79,14 @@ impl Folder {
     ///
     /// When there is something that does not read.
     pub fn roster(&self) -> Result<Option<Roster>, MeshError> {
-        let file = match File::open(self.0.join(ROSTER)) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(unread(error)),
+        let why = match read_at_most(&self.0.join(ROSTER), MAX_FILE_BYTES) {
+            Ok(bytes) => return Ok(Some(Roster::read(&bytes)?)),
+            Err(NotRead::Missing) => return Ok(None),
+            Err(NotRead::TooLong) => return Err(RosterError::Damaged("it is too long").into()),
+            Err(NotRead::NotAFile) => io::ErrorKind::InvalidInput,
+            Err(NotRead::Os(why)) => why,
         };
-        // One byte more than there may be, so that a longer one is refused and not cut.
-        let most = u64::try_from(MAX_FILE_BYTES).unwrap_or(u64::MAX).saturating_add(1);
-        let mut bytes = Vec::new();
-        file.take(most).read_to_end(&mut bytes).map_err(unread)?;
-        Ok(Some(Roster::read(&bytes)?))
+        Err(MeshError::Cannot { doing: "read its Mesh file", why })
     }
 
     /// Holds the folder until the [`Held`] is dropped, and makes it first where there is none.
@@ -166,10 +164,6 @@ fn make(folder: &Path) -> io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut maker, 0o700);
     maker.create(folder)
-}
-
-fn unread(error: io::Error) -> MeshError {
-    cannot("read its Mesh file")(error)
 }
 
 #[cfg(test)]
