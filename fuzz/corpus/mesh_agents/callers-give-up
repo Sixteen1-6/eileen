@@ -1,0 +1,15 @@
+agent.start {"agent":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","model":null,"task":"fix it"}
+ends 0
+agent.start {"agent":"agent_00000000010000000000000002","route":"claude","label":"fixer","folder":"~/work","model":null,"task":"fix it"}
+leaves 0
+up 1
+agent.start {"agent":"agent_00000000010000000000000003","route":"claude","label":"fixer","folder":"~/work","model":null,"task":"fix it"}
+ok 0 {"routes":[{"route":"claude","version":null}],"agents":[]}
+agent.start {"agent":"agent_00000000010000000000000004","route":"claude","label":"fixer","folder":"~/work","model":null,"task":"fix it"}
+ends 0
+leaves 0
+up 1
+up 2
+ok 0 {"routes":[{"route":"claude","version":null}],"agents":[]}
+agent.start {"agent":"agent_00000000010000000000000003","route":"claude","label":"fixer","folder":"~/work","model":null,"task":"fix it"}
+agent.start {"agent":"agent_00000000010000000000000004","route":"claude","label":"fixer","folder":"~/work","model":null,"task":"fix it"}

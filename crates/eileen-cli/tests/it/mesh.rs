@@ -515,7 +515,8 @@ async fn a_permission_its_cli_asks_for_is_denied_at_once_and_the_agent_works_on(
     assert!(why.contains("Go on without it, or ask with ask_user"), "{why}");
     drop(shim);
 
-    node.ask(name::INTERRUPT, json!({"agent": agent()}));
+    let input = AgentInputId::from_parts(1, 1);
+    node.ask(name::INTERRUPT, json!({"agent": agent(), "input": input}));
     let did = node.until("turn_ended", 1).await;
     let ended = json!({"kind": "turn_ended", "failed": false, "summary": HELLO_ENDS});
     assert_eq!(did[2..], [said(HELLO_ENDS), ended]);

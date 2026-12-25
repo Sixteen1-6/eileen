@@ -50,6 +50,15 @@ pub enum Standing {
     App(String),
 }
 
+/// What opens an agent's tools again after a stop. The later one is the stronger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Closed {
+    /// "Continue", after a stop that named no agent.
+    UntilContinue,
+    /// "Let Codex go on", after "stop Codex".
+    UntilNamed,
+}
+
 /// The last sign of life of an agent, which decides when its key lapses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Seen {
@@ -74,9 +83,12 @@ pub struct Agent {
     pub allowed: BTreeSet<Standing>,
     /// The user allowed it every site.
     pub every_site: bool,
+    /// Its tools are closed by a stop.
+    pub closed: Option<Closed>,
     /// How many of its questions in a row got no yes. At [`MAX_DENIALS`] nothing more is asked.
     pub denials: u8,
-    /// Its job is open. This lasts over a restart, so that the job ends after it too.
+    /// Its job is open. This lasts over a restart, or a stop right after one would miss an agent
+    /// that was at work.
     pub job_open: bool,
 }
 
@@ -89,6 +101,7 @@ impl Agent {
             seen: Seen::Never(at),
             allowed: BTreeSet::new(),
             every_site: false,
+            closed: None,
             denials: 0,
             job_open: false,
         }
@@ -120,6 +133,9 @@ impl Agent {
 
     /// Why nothing like this runs for it now, whatever it acts on and the user would answer.
     pub(super) fn refuses(&self, request: &Request) -> Option<Refusal> {
+        if self.closed.is_some() {
+            return Some(Refusal::Stopped);
+        }
         let has = |level: Level| level.serves(request.tool.as_str(), &request.op);
         if has(self.level) {
             None
@@ -128,6 +144,12 @@ impl Agent {
         } else {
             Some(Refusal::Never)
         }
+    }
+
+    /// A stop closes the tools to it. One that named it is not undone by "continue".
+    pub(super) fn stopped(&mut self, named: bool) {
+        let until = if named { Closed::UntilNamed } else { Closed::UntilContinue };
+        self.closed = self.closed.max(Some(until));
     }
 
     /// Whether Eileen has asked enough for it.
@@ -189,7 +211,8 @@ pub struct Table {
     /// rule of a [`Route`], so "stop Codex" finds an agent and a worker by the same word.
     pub agents: BTreeMap<Route, Agent>,
     /// No program can ask to connect an agent, until the user says yes to one they asked for
-    /// themselves. They said no to such a question or left it unanswered.
+    /// themselves. They said no to such a question, stopped the agent it was about or left it
+    /// unanswered, or a program ended an agent that they had stopped.
     pub barred: bool,
     /// The digests of keys that have ended, the newest last, at most [`MAX_ENDED`].
     pub ended: VecDeque<KeyDigest>,

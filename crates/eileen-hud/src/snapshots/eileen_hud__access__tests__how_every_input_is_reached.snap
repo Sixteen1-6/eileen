@@ -14,8 +14,17 @@ expression: table
 {"approve_skill_line":{"skill":"rename-photos","line":3}}: no way yet
 {"approve_draft":{"skill":"rename-photos"}}: no way yet
 {"answer":{"id":7,"option":1}}: say "the second one"
+{"accept_route":{"proposal":"route_00000000080000000000000004"}}: say "add that server"
 {"run_heard_line":{"turn":"turn_00000000070000000000000003"}}: say "that was for you"
 {"set_setting":{"key":"routing.hot_spare","value":"auto"}}: say "back to automatic for <setting>"
+{"set_setting":{"key":"hud.corner","value":"top_left"}}: say "put the HUD top left"
+{"set_setting":{"key":"hud.corner","value":"top_right"}}: say "put the HUD top right"
+{"set_setting":{"key":"hud.corner","value":"bottom_left"}}: say "put the HUD bottom left"
+{"set_setting":{"key":"hud.corner","value":"bottom_right"}}: say "put the HUD bottom right"
+{"set_setting":{"key":"hud.scale_pct","value":125}}: say "set the HUD's size to <n> percent"
+{"set_setting":{"key":"hud.opacity_pct","value":50}}: say "set the HUD's opacity to <n> percent"
+{"set_setting":{"key":"hud.show_transcript","value":true}}: say "show what you hear"
+{"set_setting":{"key":"hud.show_transcript","value":false}}: say "hide what you hear"
 {"consent_own_voice":{"ticked":true}}: say "yes, use my voice"
 {"consent_own_voice":{"ticked":false}}: no way yet
 {"first_run":{"choice":"tour","consent_own_voice":true}}: say "take the tour"

@@ -23,6 +23,8 @@ mod parts;
 mod picks;
 mod readable;
 mod room;
+mod routes;
+mod settings;
 mod speech;
 mod whole;
 mod words;
@@ -37,7 +39,8 @@ fn lay(state: &HudState, screen: &Screen) -> Frame {
 
 /// What the parts of a frame are built with, at 100 percent.
 fn ctx(text: &dyn TextMeasure) -> Ctx<'_> {
-    Ctx { scale: Scale(10_000), theme: &NORMAL, standing: Standing::Latest, now: NOW, text }
+    let scale = Scale::new(100, &DESKTOP);
+    Ctx { scale, theme: &NORMAL, standing: Standing::Latest, now: NOW, text }
 }
 
 /// Whether the box has room for every line of the text, by the engine that [`lay`] asks.
@@ -415,8 +418,8 @@ fn a_narrow_work_area_gets_a_smaller_hud_with_everything_on_it() {
 
 #[test]
 fn dips_are_the_most_that_fit_in_the_pixels() {
-    for scale in [5_000, 10_000, 12_500, 15_000, 26_250, 150_000] {
-        let scale = Scale(scale);
+    for product in [5_000, 10_000, 12_500, 15_000, 26_250, 150_000] {
+        let scale = Scale { product, fitted: false };
         for px in 0..400 {
             let dips = scale.dips(px);
             assert!(scale.px(dips) <= px, "{scale:?} {px}");
