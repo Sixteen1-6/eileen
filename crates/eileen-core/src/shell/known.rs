@@ -489,6 +489,12 @@ pub(crate) fn usage(command: &Command) -> Option<Usage> {
     })
 }
 
+/// Every name in the table, so that a test can try them all.
+#[cfg(test)]
+pub(crate) fn names() -> impl Iterator<Item = &'static str> {
+    KNOWN.iter().flat_map(|known| known.names).copied()
+}
+
 /// The words after `name`, when `program` and its `args` begin with it.
 fn after<'a>(name: &str, program: &str, args: &'a [Word]) -> Option<&'a [Word]> {
     let mut parts = name.split(' ');

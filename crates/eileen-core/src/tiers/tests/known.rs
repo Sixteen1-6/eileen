@@ -1,6 +1,8 @@
 //! The table of known commands: what passes, and that nothing else does.
 
 use super::{BOTH, CLEAN, Job, TAINTED, line, lines, none_passes, show};
+use crate::shell::known::names;
+use eileen_contracts::jobs::Tier;
 
 #[test]
 fn looking_passes_in_silence() {
@@ -129,7 +131,7 @@ fn a_build_passes_until_the_job_has_read_from_outside() {
         "uv run pytest",
         "go test ./... -run X",
         "dotnet build -c Release",
-        "dotnet test --filter X",
+        "dotnet test a.csproj --filter X",
         "cd sub && RUST_BACKTRACE=1 cargo test 2>&1 | tail -20",
     ];
     for text in builds {
@@ -146,6 +148,26 @@ fn a_build_passes_until_the_job_has_read_from_outside() {
         CLEAN,
         &["npm test '&calc'", "npm test 'a b'", "pnpm test '%PATH%'", "npm test '^x'"],
     );
+}
+
+/// Goes through the table itself, so a row that comes later is tried too.
+#[test]
+fn every_known_command_has_its_files_looked_up() {
+    let only_text = ["echo", "true", "false", "printf", "sleep", "tr"];
+    for name in names().filter(|name| !only_text.contains(name)) {
+        // The words that some want before their files.
+        let first = match name {
+            "sed" => " -n 5p",
+            "grep" | "rg" | "git grep" => " x",
+            "git commit" => " -m x",
+            _ => "",
+        };
+        let is = |file: &str| line(CLEAN, &format!("{name}{first}{file}")).tier;
+        assert!(is("").min(is(" a")) < Tier::Consequential, "{name}");
+        for file in [" /other/x", " ~", " a/../../x"] {
+            assert_eq!(is(file), Tier::Consequential, "{name}{first}{file}");
+        }
+    }
 }
 
 /// Each would run a program, write or read a file nobody looked up, leave the folder through a
