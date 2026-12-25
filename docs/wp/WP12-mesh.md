@@ -165,10 +165,14 @@ requests' types go there, by amendment. The envelope stays here, since only this
   no more than two pages are on their way at once, those that people read among them, and an entry or a
   request is sent only while less than 16 KiB wait besides answers. Nor does a page ask for more entries
   than lately came in 5 s, or for more than one after a page that was late: whole, that one would be late
-  each time. All this was tried on a simulated connection with agents that wrote two megabytes each. At
-  20 KiB a second everything arrived and every order had its answer within 14 s, also while twelve people
-  read at once; at 40 KiB within 7 s. At 6 KiB everything arrived too, and no order went without an answer.
-  With eight pages and a megabyte, as it was first built, much never arrived and orders ended without one.
+  each time. All this was tried with agents that wrote two megabytes each, over a simulated connection and
+  by a simulated clock, so what else the computer did meanwhile does not count. At 20 KiB a second
+  everything arrived and every order had its answer within 13 s, also while 24 people read at once; at
+  40 KiB within 6 s. Down to 2 KiB the entries went on arriving and no order went without an answer, though
+  the slowest took 89 s. At 1 KiB orders end without one: a long text of an agent takes nearly as long as
+  an answer may. With eight pages and a megabyte, as it was first built, that happened at 40 KiB already
+  when twelve agents had written while the home was away, and a quarter of an hour later it had less than a
+  fifth of their entries.
 - **The other computer may be broken or hostile.** Whatever it says, no entry is told twice or out of
   order, none is told that it did not give for that agent, nobody gets the answer to another's request, and
   what is kept has a limit. The `mesh_agents` fuzz target holds the home to this, and the book of agents
