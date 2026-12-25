@@ -13,12 +13,13 @@
 //! ```
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use eileen_stdx::clock::{self, Clock as _};
 use eileen_stdx::soft_assert::{self, Mode};
 use tracing::span::{Attributes, Id, Record};
-use tracing::{Event, Subscriber};
+use tracing::subscriber::NoSubscriber;
+use tracing::{Dispatch, Event, Subscriber};
 use tracing_subscriber::Layer;
 use tracing_subscriber::layer::{Context, SubscriberExt as _};
 use tracing_subscriber::registry::LookupSpan;
@@ -156,12 +157,44 @@ where
 /// The capture layer's record id for a span.
 struct CaptureId(u64);
 
+/// Two subscribers that want nothing and that no thread logs to. They stay from the first capture
+/// until the process ends.
+///
+/// `tracing` remembers for the whole process whether anybody wants a line of the log. While there is
+/// only one subscriber, it asks the thread that comes to the line first, so a thread without one
+/// silences the line for the thread that captures too ([tracing#3611]). With more it asks each of
+/// them. Two, so that it already does when a capture adds its own.
+///
+/// [tracing#3611]: https://github.com/tokio-rs/tracing/issues/3611
+static OTHERS: LazyLock<[Dispatch; 2]> =
+    LazyLock::new(|| [(); 2].map(|()| Dispatch::new(NoSubscriber::default())));
+
 /// Runs `f` with a capturing subscriber as this thread's default and soft assertions in
-/// `Panic` mode, and returns what it captured.
+/// `Panic` mode, and returns what it captured. What another thread logs meanwhile is in it only if
+/// that thread has this subscriber too: `eileen_rt` and the supervisor give it to theirs.
 pub fn capture<T>(f: impl FnOnce() -> T) -> (T, Captured) {
+    LazyLock::force(&OTHERS);
     let layer = CaptureLayer::default();
     let subscriber = tracing_subscriber::registry().with(layer.clone());
     let out =
         tracing::subscriber::with_default(subscriber, || soft_assert::with_mode(Mode::Panic, f));
     (out, layer.captured())
+}
+
+#[cfg(test)]
+mod tests {
+    use eileen_stdx::thread::spawn_named;
+
+    use super::*;
+
+    #[test]
+    fn a_line_that_another_thread_comes_to_first_is_captured() {
+        let writes = || tracing::info!("both threads come here");
+        let ((), seen) = capture(|| {
+            spawn_named("no-subscriber", writes).unwrap().join().unwrap();
+            writes();
+        });
+        // The other thread's own is not in it.
+        assert_eq!(seen.events.len(), 1);
+    }
 }
