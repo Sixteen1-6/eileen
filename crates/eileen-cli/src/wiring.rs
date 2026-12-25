@@ -6,8 +6,8 @@
 //!   `eileen-intent`; the dictation cleaner, the settings validator and the skill engine are
 //!   their crates' own.
 //! - **Platform.** On Linux, [`platform`] starts `eileen-shell-linux`'s `LinuxPlatform` before
-//!   anything is made, so the shell component and the servers' path probe share the process's
-//!   one D-Bus bridge; on any other OS it holds nothing.
+//!   anything is made, so the shell component, the servers' path probe and the real devices'
+//!   audio threads share the process's one D-Bus bridge; on any other OS it holds nothing.
 //! - **Servers.** The runtime's loopback endpoint and dispatcher, made through
 //!   `eileen_runtime::cli::servers` with the parts of [`server_parts`]: the platform's path
 //!   probe, the harness's record of what each session is doing, the tools the core answers, and
@@ -76,7 +76,8 @@ pub fn wire(args: &RunArgs, root: &Root<'_>) -> Result<Wired, CliError> {
     routes.make()?;
     let Routes { sound, stub, .. } = routes;
     let speaks = speech.transport.is_some();
-    let sound = sound::of(args, sound, speaks, sound::foreground(), root.clock, sound::devices);
+    let devices = || sound::devices(&platform);
+    let sound = sound::of(args, sound, speaks, sound::foreground(), root.clock, devices);
     let config = core_config();
     let registry = Registry { sessions: made.sessions, probe };
     let models = models(args, root, registry, &config.config.routing, &doing, stub);
@@ -105,7 +106,8 @@ pub fn models(
 }
 
 /// What the platform's crate gives the run's other parts: on Linux, `eileen-shell-linux`'s
-/// `LinuxPlatform`, whose one D-Bus bridge the shell component and the path probe share.
+/// `LinuxPlatform`, whose one D-Bus bridge the shell component, the path probe and the real
+/// devices' audio threads share.
 #[cfg(target_os = "linux")]
 pub type Platform = eileen_shell_linux::LinuxPlatform;
 

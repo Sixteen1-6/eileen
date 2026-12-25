@@ -72,10 +72,11 @@
 //! # A thread registered by another
 //!
 //! An audio client's stream runs its callbacks on a thread of the client's own, which has a period
-//! to keep and should not wait for a bus. So the thread that opened the stream registers that
-//! thread, by the id the client tells, before the stream plays, and nothing runs on the audio
-//! thread itself. The ticket stays with the thread that registered, since it is not `Send`, and
-//! drops there: the revert names the audio thread by its id, so it needs nothing of it.
+//! to keep and should not wait for a bus. So another thread registers that one, by the id the
+//! client tells, and nothing runs on the audio thread itself: [`AudioThreads`](crate::AudioThreads)
+//! has a thread for it, since the one that opened the stream should not wait either. The ticket
+//! stays with the thread that registered, since it is not `Send`, and drops there: the revert names
+//! the audio thread by its id, so it needs nothing of it.
 //!
 //! Drop the ticket before the stream, or right after it. When the thread has ended first, both
 //! reads of it fail, the revert goes out as after any failed read, and rtkit, which looks the
