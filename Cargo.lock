@@ -1259,6 +1259,7 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "eileen-contracts",
+ "eileen-hud-mac",
  "eileen-platform",
  "eileen-stdx",
  "eileen-trace",
@@ -1273,6 +1274,7 @@ dependencies = [
 name = "eileen-hud-mac"
 version = "0.0.0"
 dependencies = [
+ "eileen-contracts",
  "eileen-platform",
 ]
 
