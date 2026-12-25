@@ -8,7 +8,7 @@ use eileen_contracts::ids::{SkillId, Untrusted};
 
 use super::{DESKTOP, LAPTOP, NOW, access, all_in_place, crowded, ctx, first_run, greyed, state};
 use crate::draw::{Frame, Item, Keep, Rect, Rgba, Text, Weight};
-use crate::layout::words::{BODY, FINE, READ, Words};
+use crate::layout::words::{BODY, FINE, READ, Shows, Words};
 use crate::layout::{SCALE_RANGE, Screen, Standing, layout, right};
 use crate::text::{Extent, FixedWidth, TextMeasure};
 
@@ -157,10 +157,11 @@ fn a_text_that_is_not_read_to_its_end_does_not_fit() {
     let new = |content: &str| Words::new(content, 304, BODY, 60, ctx);
     let all = "\u{e9}".repeat(READ);
     let words = new(&all);
-    assert_eq!((drawn(&words), words.fits()), ((all.clone(), 56, Keep::First), true));
+    assert_eq!((drawn(&words), words.shows()), ((all.clone(), 56, Keep::First), Shows::Whole));
     let words = new(&format!("{all}s"));
-    assert_eq!((drawn(&words), words.fits()), ((format!("{all}\u{2026}"), 56, Keep::First), false));
-    let fits = |most: u8| Words::new(&all, 304, BODY, most, ctx).fits();
+    let cut = format!("{all}\u{2026}");
+    assert_eq!((drawn(&words), words.shows()), ((cut, 56, Keep::First), Shows::Cut));
+    let fits = |most: u8| Words::new(&all, 304, BODY, most, ctx).shows() == Shows::Whole;
     assert_eq!((fits(56), fits(55)), (true, false), "nor does one that needs a line more");
 }
 
@@ -168,7 +169,10 @@ fn a_text_that_is_not_read_to_its_end_does_not_fit() {
 fn a_text_that_cannot_be_laid_out_does_not_fit_its_room() {
     let engine = Always(None);
     let words = Words::new("one two", 304, BODY, 3, ctx(&engine));
-    assert_eq!((drawn(&words), words.fits()), (("one two".to_owned(), 3, Keep::First), false));
+    assert_eq!(
+        (drawn(&words), words.shows()),
+        (("one two".to_owned(), 3, Keep::First), Shows::Cut)
+    );
 }
 
 #[test]
@@ -202,7 +206,7 @@ fn live_words_leave_from_the_start_only_now_and_then() {
     assert_eq!(starts, [0, 500, 1_000, 1_500, 2_000], "so their lines hold still in between");
     let fits = |count: usize| {
         let said = said.get(..count).unwrap();
-        Words::newest(said, 304, FINE, u8::MAX, ctx(&FixedWidth)).fits()
+        Words::newest(said, 304, FINE, u8::MAX, ctx(&FixedWidth)).shows() == Shows::Whole
     };
     assert_eq!((fits(READ), fits(READ + 1)), (true, false), "without their start they do not fit");
 }

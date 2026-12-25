@@ -8,14 +8,14 @@ use eileen_contracts::config::DiffLine;
 use eileen_contracts::hud::{Credit, HudInput, HudJob, SettingsPanel};
 use eileen_contracts::ids::{JobId, Personal};
 
-use super::{Block, Button, Ctx, Panel, Tone, blank, shown};
+use super::{
+    BODY, Block, Button, Ctx, NO_ROOM, Panel, START_LINES, Shows, Tone, WHOLE_LINES, Words,
+};
 
 /// The most blocks a Markdown panel is split into; the panel's fitting cuts it further.
 const MAX_MARKDOWN_BLOCKS: usize = 64;
 /// The most lines one Markdown paragraph or a question takes.
 const PARAGRAPH_LINES: u8 = 6;
-/// The most characters of a fix's label its button shows.
-const FIX_LABEL_CHARS: usize = 60;
 
 /// The brain's `---hud---` part, up to [`MAX_MARKDOWN_BLOCKS`] blocks and then a line saying
 /// the rest was cut. Headings (`#` or an underline of `=` or `-`), bullets (`-`, `*`, `+`),
@@ -187,21 +187,42 @@ fn change(line: &DiffLine, ctx: Ctx<'_>) -> Block {
     Block::entry(line.key.clone(), &detail, Tone::Plain, None, ctx)
 }
 
-/// An error in the user's words and, when it offers a fix, the phrase that runs it, then a
-/// button with the fix's label that sends `Fix` with the error's id. The phrase comes first, so
-/// a short work area that cuts the button still says how to run the fix. The label is shown on
-/// one line, at most [`FIX_LABEL_CHARS`] characters and without hidden characters, and the
-/// button says "Fix" when nothing of the label is left to show.
-pub(super) fn error(id: u64, sentence: &str, fix_label: Option<&str>, ctx: Ctx<'_>) -> Panel {
-    let mut blocks = vec![Block::body(sentence, 4, ctx)];
-    if let Some(label) = fix_label {
-        let label = shown(label, FIX_LABEL_CHARS);
-        let label = if blank(&label) { "Fix".to_owned() } else { label };
-        let input = HudInput::Fix { error: id };
-        blocks.push(Block::line("Say \"fix it\" to run the fix.", Tone::Dim, 1, ctx));
-        blocks.push(Block::Button(Button { label, input, width: 0 }));
+/// An error in the user's words and, when it offers a fix, the phrase that runs it and a button
+/// that sends `Fix` with the error's id. The button says the fix's own label, or "Fix" when that
+/// says nothing. It shows only when `room` holds the whole error with it and the user sees all of
+/// both texts; without it a line says why, and the phrase.
+pub(super) fn error(
+    id: u64,
+    sentence: &str,
+    fix_label: Option<&str>,
+    room: u32,
+    ctx: Ctx<'_>,
+) -> Panel {
+    let error = Words::agreed(sentence, ctx.inner(), BODY, WHOLE_LINES, ctx);
+    let panel = |words: Words, rest: Vec<Block>| {
+        let mut blocks = vec![Block::Text { words, tone: Tone::Plain }];
+        blocks.extend(rest);
+        Panel { title: "Something went wrong".to_owned(), blocks }
+    };
+    let Some(label) = fix_label else {
+        return panel(error.start(START_LINES), Vec::new());
+    };
+    let label = match Button::label(label, ctx) {
+        label if label.shows() == Shows::Blank => Button::label("Fix", ctx),
+        label => label,
+    };
+    let unseen = error.shows().why_not("The error").or_else(|| label.shows().why_not("The fix"));
+    if unseen.is_none() {
+        let fix = Button::theirs(label, HudInput::Fix { error: id });
+        let say = Block::line("Say \"fix it\" to run the fix.", Tone::Dim, 1, ctx);
+        let whole = panel(error.clone(), vec![say, Block::Button(fix)]);
+        if whole.height() <= room {
+            return whole;
+        }
     }
-    Panel { title: "Something went wrong".to_owned(), blocks }
+    let why = unseen.unwrap_or_else(|| NO_ROOM.to_owned());
+    let why = format!("{why}, so say \"fix it\" to run the fix.");
+    panel(error.start(START_LINES), vec![Block::line(&why, Tone::Warn, 3, ctx)])
 }
 
 /// The version, the release channel, and each component and model with its licence and
