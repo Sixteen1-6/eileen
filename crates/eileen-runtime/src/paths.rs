@@ -492,7 +492,7 @@ fn is_dot(part: &str) -> bool {
 }
 
 /// What a path of `form` is joined with.
-const fn separator(form: PathForm) -> char {
+pub(crate) const fn separator(form: PathForm) -> char {
     match form {
         PathForm::Windows => '\\',
         PathForm::Linux => '/',

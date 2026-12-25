@@ -216,6 +216,7 @@ fn a_git_file_never_opens_a_share_or_a_device() {
 #[test]
 fn a_head_and_a_commondir_are_read_only_as_git_writes_them() {
     let (short, long) = ("0123456789".repeat(4), "0123456789abcdef".repeat(4));
+    let one_less = short.clone().split_off(1);
     let heads = [
         ("ref: refs/heads/x/y\n", true),
         ("ref: refs/heads/x", true),
@@ -226,7 +227,7 @@ fn a_head_and_a_commondir_are_read_only_as_git_writes_them() {
         ("x\n", false),
         ("ref: x\n", false),
         ("ref:refs/heads/x\n", false),
-        (&short[1..], false),
+        (&one_less, false),
         (&format!("{short}0"), false),
         (&"0".repeat(MAX_POINTER + 1), false),
     ];

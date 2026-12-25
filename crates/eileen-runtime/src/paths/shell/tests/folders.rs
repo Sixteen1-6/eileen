@@ -147,7 +147,7 @@ fn the_paths_of_a_line_and_the_job_s_own_repository_are_found() {
     let scratch = Scratch::new("own");
     scratch.repository("job/.git").write("job/sub/a", "x").write("other/x", "x");
     let (paths, repositories) =
-        scratch.facts("cd sub && cat ../sub/a ../../other/x new && git status", &["job/.git"]);
+        scratch.facts("cd ./sub && cat ../sub/a ../../other/x new && git status", &["job/.git"]);
     let expected = [
         "Read JobFolder job",
         "Read JobFolder job/sub",
@@ -170,7 +170,7 @@ fn a_repository_above_the_job_s_folder_is_found_and_is_not_the_job_s() {
     let scratch = Scratch::new("above");
     scratch.repository(".git").write("job/sub/a", "x");
     assert_eq!(scratch.repositories("git status", &[]), ["0 .git"]);
-    assert_eq!(scratch.repositories("cd sub && git status", &[]), ["1 .git"]);
+    assert_eq!(scratch.repositories("cd ./sub && git status", &[]), ["1 .git"]);
     // A folder of that name with nothing in it is no repository, so git goes on upward.
     fs::create_dir_all(scratch.at("job/.git")).unwrap();
     assert_eq!(scratch.repositories("git status", &[]), ["0 .git"]);
@@ -228,13 +228,18 @@ fn a_link_is_followed_to_where_it_leads() {
     scratch.repository("job/.git").repository("other/.git").write("other/a", "x");
     symlink(scratch.at("other"), scratch.at("job/out")).unwrap();
     symlink("../../other/a", scratch.at("job/.git/a")).unwrap();
-    let (paths, repositories) = scratch.facts("cd out && cat a && git log", &["job/.git"]);
+    let (paths, repositories) = scratch.facts("cd ./out && cat a && git log", &["job/.git"]);
     let there = "Read Elsewhere other";
     assert_eq!(paths, ["Read JobFolder job", there, there, "Read Elsewhere other/a", there]);
     assert_eq!(repositories, ["2 other/.git"]);
     let (paths, _) = scratch.facts("cat .git/a out/../a", &["job/.git"]);
     let expected = ["Read JobFolder job", "Read Elsewhere other/a git", "Read Unknown out/../a"];
     assert_eq!(paths, expected);
+    // By the text of the path it is a file above the job's folder, by the disk one in it.
+    scratch.write("secret", "x").write("job/x/secret", "x").write("job/x/y/z/a", "x");
+    symlink("x/y/z", scratch.at("job/deep")).unwrap();
+    let (paths, _) = scratch.facts("cd ./deep && cd ../.. && cat secret", &["job/.git"]);
+    assert_eq!(paths[3..], ["Read Unknown ../..", "Read Unknown .", "Read Unknown secret"]);
     // Hooks that lie where the worker may write are no samples that git laid out.
     let hooks = scratch.at("job/.git/hooks");
     fs::remove_dir_all(&hooks).unwrap();

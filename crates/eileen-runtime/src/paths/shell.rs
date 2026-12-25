@@ -32,8 +32,9 @@
 //! mount table is read. A link that only Git Bash's own programs follow (a system file, or a
 //! `.lnk` that may not be written) is a plain file to Windows and so to the probe. A path is judged
 //! by where it leads, so of a command that removes a link the facts say where the link leads; the
-//! core knows no such command and asks. `runs_code` and `opens_web` are never set: no rule for a
-//! line reads them.
+//! core knows no such command and asks. What the user's own shell files do is not seen either: an
+//! alias, or a `CDPATH` that is not in the worker's environment. `runs_code` and `opens_web` are
+//! never set: no rule for a line reads them.
 //!
 //! Prior art: Gemini CLI (google-gemini/gemini-cli at 65067659da4d, `resolveToRealPath` in
 //! `packages/core/src/utils/paths.ts`) takes `..` off by name before it follows links, which is one
@@ -88,12 +89,11 @@ pub(crate) fn line_facts(
         };
         let mut names = Vec::new();
         let there = follow(&start, &mark.folder, ask);
-        match there.and_then(|there| step(&there, &mark.path, ask)) {
-            Ok(path) => place_one(&path.path(at.form), "", ask, true, &mut names),
-            Err(Unclear) => {
-                let home = if mark.path.home { "~" } else { "" };
-                names.push(unknown(&format!("{home}{}", mark.path.text)));
-            }
+        if let Ok(path) = there.and_then(|there| step(&there, &mark.path, ask)) {
+            place_one(&path.path(at.form), "", ask, true, &mut names);
+        } else {
+            let home = if mark.path.home { "~" } else { "" };
+            names.push(unknown(&format!("{home}{}", mark.path.text)));
         }
         names.sort();
         names.dedup();

@@ -15,8 +15,9 @@
 # `linux_sock_diag`, which WP10 adds for the Linux caller checks in `eileen-supervisor`, whose
 # Linux `ipc` forms decision D86 gives it, `audioserver_packet`, which WP10 adds for the
 # audio-server client's packets in `eileen-audioserver-linux`, `download_head`, which WP4 adds
-# for the answers to `eileen-speech setup`'s downloads, and `job_log`, which WP0 adds for the logs
-# that `cargo xtask failures` reads (nor is that one in the table yet). Each target calls
+# for the answers to `eileen-speech setup`'s downloads, `job_log`, which WP0 adds for the logs
+# that `cargo xtask failures` reads, and `shell_facts`, which WP2 adds for a worker's shell line and
+# the files of git's that it leads to (nor are those two in the table yet). Each target calls
 # `fuzz_entry::<target>` in a crate that builds on Linux, owned by the package section 4.7's table
 # names (`speech_frame`'s is in `eileen-speech`, its parser in `eileen-contracts`); that crate's
 # corpus replay test runs the same function on every OS (on Linux only for the Linux targets).
@@ -370,6 +371,13 @@ bench = false
 [[bin]]
 name = "shell_command"
 path = "fuzz_targets/shell_command.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "shell_facts"
+path = "fuzz_targets/shell_facts.rs"
 test = false
 doc = false
 bench = false

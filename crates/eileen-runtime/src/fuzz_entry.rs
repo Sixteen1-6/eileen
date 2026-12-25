@@ -2,28 +2,33 @@
 //! (the incident reader's directory names, manifests and diagnostic lanes), `windows_path` (the
 //! two path rules every probe applies, and over the same bytes, in Windows' form and in
 //! Linux's, the class rule and placing them as a tool's path argument),
-//! `worker_hook_payload` (hook bodies, routes and the guard's replies) and `http_request`
-//! (the loopback HTTP parser, which fails closed). A rejected input is ordinary: an entry
+//! `worker_hook_payload` (hook bodies, routes and the guard's replies), `http_request`
+//! (the loopback HTTP parser, which fails closed) and `shell_facts` (a worker's shell line with
+//! the files of git's that its commands meet). A rejected input is ordinary: an entry
 //! returns `Err` only for a broken invariant, naming it, and its seed corpus replays as a test
 //! in `it::fuzz_corpus`.
 
-use eileen_contracts::core_io::PathClass;
+use eileen_contracts::core_io::{GitFact, PathClass};
 use eileen_contracts::harness::{HookDecision, HookRequest};
 use eileen_contracts::ids::IncidentId;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 use std::time::Duration;
 
+use eileen_core::shell;
 use eileen_platform::{
     Deadline, FileHandler, FinalPath, PathProbe, PlatformError, ShareKind, path_allow_listed,
     path_fully_qualified,
 };
+use eileen_supervisor::ipc::NotRead;
 
 use crate::cli::incident;
 use crate::loopback::hooks::{self, HookEvent};
 use crate::loopback::http;
-use crate::paths::place::{Place, place};
-use crate::paths::{Located, PathForm, PathScope, classify};
+use crate::paths::place::{Grounds, place};
+use crate::paths::repository::GitFiles;
+use crate::paths::shell::{Facts, line_facts};
+use crate::paths::{Located, PathForm, PathScope, classify, separator};
 
 /// Try the bytes as a directory name, a manifest and a diagnostic lane independently.
 /// A malformed name must never let a path separator or terminal control into the report.
@@ -89,30 +94,47 @@ pub fn windows_path(data: &[u8]) -> Result<(), &'static str> {
 /// Placing the bytes as a tool's path argument gives at least one name and never asks the probe
 /// to open a path off the allow-list.
 fn path_placed(path: &str, form: PathForm) -> Result<(), &'static str> {
+    let (grounds, probe) = (grounds(form), Echo::new(form, Vec::new()));
+    if place(path, grounds.place(), &probe, DEADLINE).is_empty() {
+        return Err("a path argument was placed nowhere");
+    }
+    probe.kept_to_its_list()
+}
+
+const DEADLINE: Deadline = Deadline::after(Duration::from_secs(1));
+
+/// A session in the job's folder of its form's scope.
+fn grounds(form: PathForm) -> Grounds {
     let (scope, cwd, home) = match form {
         PathForm::Windows => (path_scope(), r"C:\work\job", ("USERPROFILE", r"C:\Users\u")),
         PathForm::Linux => (linux_scope(), "/home/u/job", ("HOME", "/home/u")),
     };
-    let probe = Echo { form, opened_off_list: Mutex::new(false) };
     let env = BTreeMap::from([(home.0.to_owned(), home.1.to_owned())]);
-    let at = Place { form, cwd, env: &env, scope: &scope };
-    if place(path, at, &probe, Deadline::after(Duration::from_secs(1))).is_empty() {
-        return Err("a path argument was placed nowhere");
-    }
-    if *probe.opened_off_list.lock().map_err(|_| "the probe's lock was poisoned")? {
-        return Err("placing asked the probe to open a path off the allow-list");
-    }
-    Ok(())
+    Grounds { form, cwd: cwd.to_owned(), env, scope }
 }
 
-/// A probe of `form` in which every allow-listed path exists as its own final path, `C$` is
-/// this machine's drive share, and an open of any other path is noted.
+/// A probe of `form` in which every allow-listed path exists as its own final path, but for the
+/// names in `missing`; `C$` is this machine's drive share, and an open of any other path is noted.
 struct Echo {
     form: PathForm,
+    missing: Vec<&'static str>,
+    found: Mutex<BTreeSet<String>>,
     opened_off_list: Mutex<bool>,
 }
 
 impl Echo {
+    const fn new(form: PathForm, missing: Vec<&'static str>) -> Self {
+        let found = Mutex::new(BTreeSet::new());
+        Self { form, missing, found, opened_off_list: Mutex::new(false) }
+    }
+
+    fn kept_to_its_list(&self) -> Result<(), &'static str> {
+        if *self.opened_off_list.lock().map_err(|_| "the probe's lock was poisoned")? {
+            return Err("placing asked the probe to open a path off the allow-list");
+        }
+        Ok(())
+    }
+
     fn open(&self, path: &str) -> Result<(), PlatformError> {
         let checked = self.form.allow_listed(path);
         if checked.is_err()
@@ -132,6 +154,14 @@ impl PathProbe for Echo {
 
     fn final_path(&self, path: &str, _deadline: Deadline) -> Result<FinalPath, PlatformError> {
         self.open(path)?;
+        if let Some((folder, name)) = path.rsplit_once(separator(self.form))
+            && self.missing.contains(&name)
+        {
+            return Ok(FinalPath { existing: folder.to_owned(), missing: vec![name.to_owned()] });
+        }
+        if let Ok(mut found) = self.found.lock() {
+            found.insert(path.to_owned());
+        }
         Ok(FinalPath { existing: path.to_owned(), missing: Vec::new() })
     }
 
@@ -173,6 +203,117 @@ impl PathProbe for Echo {
         _deadline: Deadline,
     ) -> Result<Option<FileHandler>, PlatformError> {
         Ok(None)
+    }
+}
+
+/// A worker's shell line and, each after a byte that no text holds, the `.git` file, the `HEAD`,
+/// the `commondir` and the configuration that its git commands meet in every folder, in Windows'
+/// form and in Linux's. Every path of a line that can be read has a fact, and nothing else has one.
+/// Whatever the line and the files say, nothing is opened off the allow-list, no file is read that
+/// the probe has not settled, no other repository is taken for the job's, and a configuration that
+/// may name hooks has some.
+pub fn shell_facts(data: &[u8]) -> Result<(), &'static str> {
+    line_looked_up(data, PathForm::Windows)?;
+    line_looked_up(data, PathForm::Linux)?;
+    Ok(())
+}
+
+/// The facts of the line that `data` begins with, held against what [`shell_facts`] says of them.
+fn line_looked_up(data: &[u8], form: PathForm) -> Result<Facts, &'static str> {
+    let mut parts = data.split(|byte| *byte == 0xff);
+    let mut part = || parts.next().unwrap_or_default();
+    let line = String::from_utf8_lossy(part());
+    let files = [".git", "HEAD", "commondir", "config"].map(|name| (name, part()));
+    let none = files.iter().skip(1).filter(|(_, text)| text.is_empty()).map(|(name, _)| *name);
+    let missing = none.chain(["alternates", "config.worktree", "hooks"]).collect();
+    let (grounds, probe) = (grounds(form), Echo::new(form, missing));
+    let git = GitTexts { probe: &probe, files, strayed: Mutex::new(false) };
+    let facts = line_facts(&line, &grounds.cwd, grounds.place(), (&probe, &git), DEADLINE);
+    probe.kept_to_its_list()?;
+    if *git.strayed.lock().map_err(|_| "the lock of git's files was poisoned")? {
+        return Err("a file was read that the probe has not settled");
+    }
+    let line = shell::bash(&line).ok();
+    let marks = line.as_ref().map(shell::Line::marks).unwrap_or_default();
+    let marks: BTreeSet<_> = marks.iter().map(|mark| mark.name.as_str()).collect();
+    if marks != facts.paths.iter().map(|fact| fact.arg.as_str()).collect() {
+        return Err("the facts are not those of the line's paths");
+    }
+    let mut folders = line.as_ref().map(shell::Line::git_folders).unwrap_or_default();
+    for fact in &facts.git {
+        let Some(at) = folders.iter().position(|there| there.command == fact.command) else {
+            return Err("a repository that no git command looks for");
+        };
+        folders.swap_remove(at);
+        repository_found(fact, files.map(|(_, text)| text), &grounds)?;
+    }
+    Ok(facts)
+}
+
+/// Holds the repository of `fact` against what stood in git's files.
+fn repository_found(
+    fact: &GitFact,
+    [dot_git, head, _, config]: [&[u8]; 4],
+    grounds: &Grounds,
+) -> Result<(), &'static str> {
+    if !dot_git.is_empty() && !dot_git.starts_with(b"gitdir: ") {
+        return Err("a `.git` file that names no folder led to a repository");
+    }
+    let commit = head.trim_ascii_end();
+    let hash = matches!(commit.len(), 40 | 64) && commit.iter().all(u8::is_ascii_hexdigit);
+    let names_a_ref = head.starts_with(b"ref: refs/");
+    if !hash && !names_a_ref {
+        return Err("a repository with a `HEAD` that git may not take");
+    }
+    let found = fact.git_dir.get();
+    let own = |dir: &String| match grounds.form {
+        PathForm::Windows => dir.eq_ignore_ascii_case(found),
+        PathForm::Linux => dir == found,
+    };
+    if fact.job_repo && !grounds.scope.git_dirs.iter().any(own) {
+        return Err("another repository was taken for the job's");
+    }
+    let config = String::from_utf8_lossy(config).to_ascii_lowercase();
+    let named = ["hookspath", "[hook", "[include"].iter().any(|name| config.contains(name));
+    if named && !fact.has_hooks {
+        return Err("a configuration that may name hooks has none");
+    }
+    Ok(())
+}
+
+/// Git's files by their names, the same in every folder. A `.git` with no text is a folder, and any
+/// other name with none is missing.
+struct GitTexts<'a> {
+    probe: &'a Echo,
+    files: [(&'static str, &'a [u8]); 4],
+    /// Something was read that the probe had not said to exist.
+    strayed: Mutex<bool>,
+}
+
+impl GitTexts<'_> {
+    fn note(&self, path: &str) {
+        let settled = self.probe.found.lock().is_ok_and(|found| found.contains(path));
+        if !settled && let Ok(mut strayed) = self.strayed.lock() {
+            *strayed = true;
+        }
+    }
+}
+
+impl GitFiles for GitTexts<'_> {
+    fn read(&self, path: &str, longest: usize) -> Result<Vec<u8>, NotRead> {
+        self.note(path);
+        let name = path.rsplit(separator(self.probe.form)).next();
+        let file = self.files.iter().find(|(file, _)| Some(*file) == name);
+        match file {
+            Some((_, text)) if text.len() > longest => Err(NotRead::TooLong),
+            Some((_, text)) if !text.is_empty() => Ok(text.to_vec()),
+            Some(_) | None => Err(NotRead::NotAFile),
+        }
+    }
+
+    fn names(&self, path: &str, _most: usize) -> Result<Vec<String>, NotRead> {
+        self.note(path);
+        Ok(Vec::new())
     }
 }
 
@@ -468,7 +609,7 @@ mod tests {
     use eileen_contracts::core_io::PathClass;
     use eileen_contracts::ids::IncidentId;
 
-    use super::{incident_bundle, linux_scope, path_scope};
+    use super::{incident_bundle, line_looked_up, linux_scope, path_scope};
     use crate::cli::CliError;
     use crate::cli::incident::{MAX_BYTES, bundle_id, manifest_trigger, summary};
     use crate::paths::{Located, PathForm, classify};
@@ -558,6 +699,62 @@ mod tests {
             let located = Located { written: &path, final_path: &path, under_git_dir: false };
             let found = classify(located, &linux_scope(), PathForm::Linux);
             assert_eq!((found.class, found.git_component), (class, git_component), "{seed}");
+        }
+    }
+
+    #[test]
+    fn each_shell_seed_finds_what_it_was_written_for() {
+        use PathClass::{Credential, Elsewhere, JobFolder, JobTemp, Unknown};
+
+        let folder =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/shell_facts");
+        let found = |seed: &str, form| {
+            let facts = line_looked_up(&std::fs::read(folder.join(seed)).unwrap(), form).unwrap();
+            let git: Vec<_> =
+                facts.git.iter().map(|fact| (fact.job_repo, fact.has_hooks)).collect();
+            let paths: Vec<_> = facts.paths.iter().map(|fact| fact.class).collect();
+            (git, paths)
+        };
+        // Whether the repository is the job's and has hooks, in Windows' form and in Linux's.
+        let (own, other, hooks) =
+            (&[(true, false)][..], &[(false, false)][..], &[(false, true)][..]);
+        let rows = [
+            ("pointer-own", own, own),
+            ("pointer-drive", own, other),
+            ("pointer-root", &[], own),
+            ("pointer-share", &[], other),
+            ("pointer-device", &[], other),
+            ("pointer-kernel", &[], &[]),
+            ("pointer-nul", &[], &[]),
+            ("commondir", other, other),
+            ("commondir-outside", &[], &[]),
+            ("config-hooks-path", hooks, hooks),
+            ("config-include", hooks, hooks),
+            ("config-hook", hooks, hooks),
+            ("head-hash", other, other),
+            ("head-other", &[], &[]),
+        ];
+        for (seed, windows, linux) in rows {
+            assert_eq!(found(seed, PathForm::Windows).0, windows, "{seed} in Windows' form");
+            assert_eq!(found(seed, PathForm::Linux).0, linux, "{seed} in Linux's form");
+        }
+        let rows = [
+            ("line-cds", vec![JobFolder; 10], vec![JobFolder; 10]),
+            (
+                "line-home",
+                vec![JobFolder, Elsewhere, JobTemp],
+                vec![JobFolder, Credential, JobTemp],
+            ),
+            (
+                "line-drive",
+                vec![JobFolder, JobFolder, Elsewhere, Unknown],
+                vec![JobFolder, Elsewhere, Elsewhere, JobFolder],
+            ),
+            ("line-unclear", Vec::new(), Vec::new()),
+        ];
+        for (seed, windows, linux) in rows {
+            assert_eq!(found(seed, PathForm::Windows).1, windows, "{seed} in Windows' form");
+            assert_eq!(found(seed, PathForm::Linux).1, linux, "{seed} in Linux's form");
         }
     }
 

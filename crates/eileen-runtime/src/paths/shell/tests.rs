@@ -114,7 +114,7 @@ fn each_path_of_a_line_is_placed_where_it_leads() {
         ("cat ../temp/c", &[HERE, "Read JobTemp ~/temp/c"]),
         // Every folder the line may be in, and what is looked up in it.
         (
-            "cd sub && cat ../a",
+            "cd ./sub && cat ../a",
             &[
                 HERE,
                 "Read JobFolder ~/job/sub",
@@ -123,7 +123,7 @@ fn each_path_of_a_line_is_placed_where_it_leads() {
             ],
         ),
         (
-            "cd sub; cat b",
+            "cd ./sub; cat b",
             &[
                 HERE,
                 "Read JobFolder ~/job/sub",
@@ -145,7 +145,7 @@ fn each_path_of_a_line_is_placed_where_it_leads() {
         // Links.
         ("cat out/x", &[HERE, "Read Elsewhere ~/other/x"]),
         (
-            "cd out && cat x",
+            "cd ./out && cat x",
             &[HERE, "Read Elsewhere ~/other", "Read Elsewhere ~/other", "Read Elsewhere ~/other/x"],
         ),
         // What the command does with it.
@@ -220,15 +220,53 @@ fn a_dot_dot_is_followed_only_where_a_shell_and_the_kernel_agree() {
         assert_eq!(computer.paths("cat twin/../a"), followed, "{form:?}");
         assert_eq!(computer.paths("cat new/../a"), followed, "{form:?}");
         let there = "Read JobFolder ~/job/sub/deep";
-        assert_eq!(computer.paths("cd in && cat ../b"), [HERE, there, there, "Read Unknown ../b"]);
-        // Nothing after it can be followed either.
-        let lost = [HERE, there, there, "Read Unknown ..", "Read Unknown .", "Read Unknown a"];
-        assert_eq!(computer.paths("cd in && cd .. && cat a"), lost, "{form:?}");
+        assert_eq!(
+            computer.paths("cd ./in && cat ../b"),
+            [HERE, there, there, "Read Unknown ../b"]
+        );
     }
     let linux = Computer::new(PathForm::Linux);
     assert_eq!(linux.paths("cat /../home/u/job/a"), [HERE, "Read JobFolder ~/job/a"]);
     let windows = Computer::new(PathForm::Windows);
     assert_eq!(windows.paths("cat C:/../Users"), unknown("C:/../Users"));
+}
+
+/// After a link a shell goes up by the text of its path, or, as some users set it, by the disk.
+#[test]
+fn a_line_that_goes_up_after_a_link_is_followed_only_where_text_and_disk_agree() {
+    for form in FORMS {
+        let mut computer = Computer::new(form);
+        for path in ["~/job/x/secret", "~/secret", "~/other/y/a"] {
+            computer.disk.add(&spelled(form, path));
+        }
+        for (link, target) in [("~/job/deep", "~/job/x/y/z"), ("~/job/away", "~/other/y/z")] {
+            computer.disk.add(&spelled(form, target));
+            computer.disk.link(&spelled(form, link), &spelled(form, target));
+        }
+        let (inside, outside) = ("Read JobFolder ~/job/x/y/z", "Read Elsewhere ~/other/y/z");
+        for (link, there, up, file) in [
+            // By the text it is `~/secret`, out of the job's folder, and by the disk a file in it.
+            ("deep", inside, "../..", "secret"),
+            // By the text it is the job's own `a`, and by the disk one of another folder.
+            ("away", outside, "..", "a"),
+            // By the disk it is the job's folder again.
+            ("deep", inside, "../../..", "a"),
+        ] {
+            let lost = |word: &str| format!("Read Unknown {word}");
+            let expected = [HERE, there, there].map(str::to_owned);
+            let expected = expected.into_iter().chain([up, ".", file].map(lost));
+            let line = format!("cd ./{link} && cd {up} && cat {file}");
+            assert_eq!(computer.paths(&line), expected.collect::<Vec<_>>(), "{line} in {form:?}");
+            let line = format!("cd ./{link} && cd {up} && git status");
+            assert_eq!(computer.repositories(&line), [""; 0], "{line} in {form:?}");
+            let line = format!("git -C {link}/{up} status");
+            assert_eq!(computer.repositories(&line), [""; 0], "{line} in {form:?}");
+        }
+        // The link lies beside what it leads to, so both say `~/job`.
+        let sub = "Read JobFolder ~/job/sub";
+        let agreed = [HERE, sub, sub, HERE, HERE, "Read JobFolder ~/job/a"];
+        assert_eq!(computer.paths("cd ./twin && cd .. && cat a"), agreed, "{form:?}");
+    }
 }
 
 #[test]
@@ -278,19 +316,13 @@ fn with_folders_to_search_a_cd_is_followed_only_from_here() {
     for form in FORMS {
         let mut computer = Computer::new(form);
         computer.set("CDPATH", "/x");
-        let sub = "Read JobFolder ~/job/sub";
-        let lost = [HERE, "Read JobFolder ~/job/sub", "Read Unknown .", "Read Unknown a"];
-        assert_eq!(computer.paths("cd sub && cat a"), lost, "{form:?}");
+        let (sub, a) = ("Read JobFolder ~/job/sub", "Read JobFolder ~/job/sub/a");
+        assert!(!computer.paths("cd sub && cat a").contains(&a.to_owned()), "{form:?}");
         for folder in ["./sub", "../job/sub", "~/job/sub"] {
             let line = format!("cd {folder} && cat a");
-            assert_eq!(computer.paths(&line), [HERE, sub, sub, "Read JobFolder ~/job/sub/a"]);
+            assert_eq!(computer.paths(&line), [HERE, sub, sub, a], "{line} in {form:?}");
         }
-        assert_eq!(computer.paths("cat sub/a"), [HERE, "Read JobFolder ~/job/sub/a"]);
-        computer.set("CDPATH", "");
-        assert_eq!(
-            computer.paths("cd sub && cat a"),
-            [HERE, sub, sub, "Read JobFolder ~/job/sub/a"]
-        );
+        assert_eq!(computer.paths("cat sub/a"), [HERE, a], "{form:?}");
     }
 }
 
@@ -332,7 +364,7 @@ fn a_word_of_git_bash_is_read_as_git_bash_and_windows_both_read_it() {
     shares.insert(r"\\localhost\c$".to_owned(), ShareKind::AdminDrive('C'));
     shares.insert(r"\\localhost\docs".to_owned(), ShareKind::OtherShare);
     for (word, expected) in rows {
-        let expected = format!("Read {expected}").replace(r"\", "/");
+        let expected = format!("Read {expected}").replace('\\', "/");
         assert_eq!(computer.paths(&format!("cat {word}")), [HERE, &expected], "{word}");
     }
     let opened = computer.disk.opened();
@@ -425,10 +457,10 @@ fn each_git_command_has_the_repository_of_every_folder_it_may_run_in() {
     let (job, other) = ("~/job/.git job", "~/other/.git hooks");
     let rows: &[(&str, &[(u16, &str)])] = &[
         ("git status", &[(0, job)]),
-        ("cd sub/deep && git log", &[(1, job)]),
+        ("cd ./sub/deep && git log", &[(1, job)]),
         ("git -C ../other status", &[(0, other)]),
         ("git -C out status", &[(0, other)]),
-        ("cd out; git status", &[(1, other), (1, job)]),
+        ("cd ./out; git status", &[(1, other), (1, job)]),
         ("git log && git -C ../other log", &[(0, job), (1, other)]),
         ("git -C .git/objects log", &[(0, job)]),
         // No repository, a folder that is not there yet, and one that nobody can say.
@@ -475,6 +507,9 @@ fn a_line_with_the_most_marks_asks_once_for_each_folder() {
         let placed = facts.iter().filter(|fact| fact.starts_with("Read JobFolder")).count();
         assert_eq!(placed, MAX_MARKS, "{form:?}");
         let calls = computer.disk.calls.lock().unwrap().clone();
+        // None of these files is there, and one that is not takes two calls: its full path and
+        // where that leads. What is left is for the folders, once for the line.
+        assert!(calls.len() < 2 * MAX_MARKS + 40, "{} calls in {form:?}", calls.len());
         let mut finals: Vec<_> = calls.iter().filter(|(call, _)| *call == "final_path").collect();
         let asked = finals.len();
         finals.sort();
