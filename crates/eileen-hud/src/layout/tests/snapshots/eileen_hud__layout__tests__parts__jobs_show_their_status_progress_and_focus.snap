@@ -40,7 +40,7 @@ overlay 1584,70 320x410 opacity 90%
   fill 1592,388 18x18 r9 #3a3a44ff
   text 1592,388 18x18 12px bold centre #f2f2f2ff lines 1 "7"
   text 1616,388 280x18 14px bold #f2f2f2ff lines 1 "draft the reply"
-  text 1616,406 280x16 12px #a0a0a8ff lines 1 "Claude, cancelled"
+  text 1616,406 280x16 12px #b4b4bcff lines 1 "Claude, cancelled"
   fill 1584,434 320x46 r10 #18181ce6
   fill 1592,440 18x18 r9 #3a3a44ff
   text 1592,440 18x18 12px bold centre #f2f2f2ff lines 1 "8"
