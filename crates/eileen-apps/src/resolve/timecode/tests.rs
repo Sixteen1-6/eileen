@@ -80,6 +80,7 @@ fn go_to_15_30_ends_where_resolve_shows_15_30() {
         let from_start = u32::try_from(frame - start_frame).unwrap();
         let spoken = Place { frame, from_start, tc: tc.to_owned(), offset_s: 930.0 };
         assert_eq!(ruler.at(930.0).as_ref(), Ok(&spoken), "{fps} from {start_tc}");
+        assert_eq!(ruler.said(930.0), Ok((spoken.clone(), None)), "{fps} from {start_tc}");
         assert_eq!(ruler.find(tc).as_ref(), Ok(&spoken), "{fps} from {start_tc}");
         assert_eq!(ruler.shown(tc).as_ref(), Ok(&spoken), "{fps} from {start_tc}");
         assert_eq!(ruler.marker(from_start.into()).as_ref(), Ok(&spoken), "{fps} from {start_tc}");
@@ -102,34 +103,77 @@ fn times_count_from_the_hour_after_a_leader() {
     }
     assert_eq!(with_leader.at(-90.04), Err(outside("00:58:30:00", "01:38:30:00")));
 
-    for (start_tc, start_frame, frames, first) in [
-        ("00:50:00:01", 75_001, 60_000, -599.96),
-        ("00:59:50:00", 89_750, 251, -10.0),
-        ("23:59:00:00", 2_158_500, 60_000, -60.0),
+    for (fps, start_tc, start_frame, frames, first) in [
+        (25.0, "00:50:00:01", 75_001, 60_000, -599.96),
+        (25.0, "00:59:50:00", 89_750, 251, -10.0),
+        (25.0, "23:59:00:00", 2_158_500, 60_000, -60.0),
+        // The hour is 2,698 frames on, though its number is 2,700 higher.
+        (29.97, "00:58:30;00", 105_194, 2_699, -90.0),
         // Too long for a leader, nothing after it, and no hour near.
-        ("00:50:00:00", 75_000, 60_000, 0.0),
-        ("00:59:50:00", 89_750, 250, 0.0),
-        ("01:00:00:00", 90_000, 200_000, 0.0),
-        ("01:12:34:00", 108_850, 200_000, 0.0),
+        (25.0, "00:50:00:00", 75_000, 60_000, 0.0),
+        (25.0, "00:59:50:00", 89_750, 250, 0.0),
+        (29.97, "00:58:30;00", 105_194, 2_698, 0.0),
+        (25.0, "01:00:00:00", 90_000, 200_000, 0.0),
+        (25.0, "01:12:34:00", 108_850, 200_000, 0.0),
     ] {
-        let ruler = ruler(25.0, start_tc, start_frame, frames);
+        let ruler = ruler(fps, start_tc, start_frame, frames);
         let there = ruler.frame(start_frame).unwrap();
         assert!((there.offset_s - first).abs() < 1e-9, "{start_tc}, {frames} frames: {there:?}");
     }
 }
 
 #[test]
-fn a_time_that_is_not_on_the_timeline_is_read_the_other_way() {
-    let there = party().at(930.0);
-    assert_eq!(there.as_ref().unwrap().tc, "01:15:30:00");
-    assert_eq!(party().at(4_530.0), there, "the user read the hour too");
-    assert_eq!(party().find("01:15:30:00"), there);
-    assert_eq!(party().find("00:15:30:00"), there);
+fn what_the_user_says_is_what_the_window_shows() {
+    let hour = 3_600;
+    for (start_tc, start_s, long_s, said, tc, other) in [
+        // Forty minutes that start at one hour, an hour and a half, and two hours.
+        ("01:00:00:00", hour, 2_400, "0:15:30", "01:15:30:00", None),
+        ("01:00:00:00", hour, 2_400, "1:15:30", "01:15:30:00", None),
+        ("01:00:00:00", hour, 5_400, "1:15:30", "01:15:30:00", Some("02:15:30:00")),
+        ("01:00:00:00", hour, 5_400, "1:30:01", "01:30:01:00", None),
+        ("01:00:00:00", hour, 7_200, "1:00:00", "01:00:00:00", Some("02:00:00:00")),
+        ("01:00:00:00", hour, 7_200, "0:59:59", "01:59:59:00", None),
+        // No timecode there is a time of an hour or two.
+        ("00:00:00:00", 0, 7_200, "1:15:30", "01:15:30:00", None),
+        ("10:00:00:00", 10 * hour, 7_200, "1:15:30", "11:15:30:00", None),
+        ("10:00:00:00", 10 * hour, 7_200, "10:15:30", "10:15:30:00", None),
+        // A leader, the time of day, and an odd start.
+        ("00:58:30:00", hour - 90, 6_000, "1:15:30", "01:15:30:00", Some("02:15:30:00")),
+        ("00:58:30:00", hour - 90, 6_000, "0:59:00", "01:59:00:00", Some("00:59:00:00")),
+        ("00:58:30:00", hour - 90, 2_400, "0:59:00", "00:59:00:00", None),
+        ("14:23:17:00", 51_797, hour, "0:15:30", "14:38:47:00", None),
+        ("14:23:17:00", 51_797, hour, "14:30:00", "14:30:00:00", None),
+        ("00:10:00:00", 600, 1_200, "0:20:00", "00:30:00:00", Some("00:20:00:00")),
+        ("00:10:00:00", 600, 1_200, "0:20:01", "00:20:01:00", None),
+        // Across midnight.
+        ("23:30:00:00", 84_600, 7_200, "0:10:00", "23:40:00:00", Some("00:10:00:00")),
+        ("23:30:00:00", 84_600, 7_200, "1:10:00", "01:10:00:00", Some("00:40:00:00")),
+        ("23:30:00:00", 84_600, 7_200, "24:10:00", "00:10:00:00", None),
+    ] {
+        let ruler = ruler(24.0, start_tc, start_s * 24, long_s * 24);
+        let seconds = said.split(':').fold(0, |all, part| all * 60 + part.parse::<u32>().unwrap());
+        let (place, second) = ruler.said(seconds.into()).unwrap();
+        let second = second.map(|second| second.tc);
+        let meant = (place.tc.as_str(), second.as_deref());
+        assert_eq!(meant, (tc, other), "{said} on {long_s} s from {start_tc}");
+    }
+    let with_leader = ruler(24.0, "00:59:50:00", 86_160, 60_000);
+    assert_eq!(with_leader.said(-10.0).unwrap(), (with_leader.at(-10.0).unwrap(), None));
+}
 
+#[test]
+fn a_whole_timecode_that_the_timeline_does_not_have_is_a_time() {
+    assert_eq!(party().find("01:15:30:00"), party().at(930.0));
+    assert_eq!(party().find("00:15:30:00"), party().at(930.0));
+    let with_leader = ruler(24.0, "00:59:50:00", 86_160, 60_000);
+    for (tc, there) in [("00:00:21:03", "01:00:21:03"), ("00:59:55:00", "00:59:55:00")] {
+        assert_eq!(with_leader.find(tc).unwrap().tc, there);
+    }
     // In two hours each has a place of its own.
     let film = ruler(24.0, "01:00:00:00", 86_400, 172_800);
-    assert_eq!(film.at(4_530.0).unwrap().tc, "02:15:30:00");
-    assert_eq!(film.find("01:15:30:00").unwrap().tc, "01:15:30:00");
+    for tc in ["01:15:30:00", "02:15:30:00"] {
+        assert_eq!(film.find(tc).unwrap().tc, tc);
+    }
 }
 
 #[test]
@@ -139,9 +183,13 @@ fn what_is_not_on_the_timeline_is_refused_with_where_it_goes() {
     assert_eq!(party_ends.to_string(), text);
 
     assert_eq!(party().at(2_400.0).unwrap().tc, "01:40:00:00", "the end is on it");
-    let never = [2_400.04, -0.04, 1e9, -1e9, 1e300, f64::INFINITY, f64::NEG_INFINITY, f64::NAN];
+    let never = [6_000.04, -0.04, 1e9, -1e9, 1e300, f64::INFINITY, f64::NEG_INFINITY, f64::NAN];
     for offset_s in never {
         assert_eq!(party().at(offset_s).as_ref(), Err(&party_ends), "{offset_s}");
+        assert_eq!(party().said(offset_s), Err(party_ends.clone()), "{offset_s}");
+    }
+    for offset_s in [2_400.04, 4_530.0] {
+        assert_eq!(party().at(offset_s).as_ref(), Err(&party_ends), "{offset_s}: nobody said it");
     }
     for tc in ["00:40:00:01", "01:40:00:01", "02:00:00:00", "23:59:59:23"] {
         assert_eq!(party().find(tc).as_ref(), Err(&party_ends), "{tc}");
@@ -188,6 +236,13 @@ fn a_timeline_goes_on_after_midnight() {
         assert_eq!(longest.frame(past), Err(longest.outside()), "{past}");
     }
     assert_eq!(longest.marker(i64::MAX), Err(longest.outside()));
+
+    // A day of drop-frame timecode has 2,592 frames fewer.
+    let longest = ruler(29.97, "01:00:00;00", 107_892, u64::MAX);
+    assert_eq!(longest.outside(), outside("01:00:00;00", "00:59:59;29"));
+    let last = longest.marker(2_589_407).unwrap();
+    assert_eq!(longest.find("00:59:59;29"), Ok(last));
+    assert_eq!(longest.marker(2_589_408), Err(longest.outside()));
 }
 
 #[test]
@@ -278,7 +333,7 @@ fn a_timecode_is_written_as_resolve_writes_the_first() {
     for (fps, start_tc, start_frame, first, tc) in [
         (29.97, "01:00:00:00", 107_892, "01:00:00:00", "01:01:00:02"),
         (119.88, "01:00:00;00", 431_568, "01:00:00;00", "01:01:00;08"),
-        (120.0, "01:00:00:000", 432_000, "01:00:00:000", "01:01:00:000"),
+        (120.0, "01:00:00:000 ", 432_000, "01:00:00:000", "01:01:00:000"),
         (24.0, " 1:00:00:0 ", 86_400, "01:00:00:00", "01:01:00:00"),
     ] {
         let drop_frame = drops_by_first_frame(fps, start_tc, start_frame).unwrap_or(false);
@@ -295,7 +350,8 @@ fn a_timecode_is_written_as_resolve_writes_the_first() {
 fn a_timecode_is_read_whichever_marks_it_has() {
     let ruler = ruler(29.97, "01:00:00;00", 107_892, 60_000);
     let there = ruler.at(930.0);
-    for tc in ["01:15:30;00", "01:15:30:00", "01:15:30.00", "01;15;30;00", " 1:15:30:0 "] {
+    let marks = ["01:15:30;00", "01:15:30:00", "01:15:30.00", "01:15:30,00", "01;15;30;00"];
+    for tc in marks.into_iter().chain([" 1:15:30:0 "]) {
         assert_eq!(ruler.find(tc), there, "{tc:?}");
         assert_eq!(ruler.shown(tc), there, "{tc:?}");
     }
@@ -328,7 +384,7 @@ fn what_is_no_timecode_says_what_one_is() {
 
 #[test]
 fn a_timeline_that_does_not_add_up_has_no_ruler() {
-    for fps in [12.5, 23.5, 24.4, 0.0, -24.0, 1_002.0, f64::NAN, f64::INFINITY] {
+    for fps in [12.5, 23.5, 24.02, 0.0, -24.0, 1_002.0, f64::NAN, f64::INFINITY] {
         let ruler = Ruler::of(&timeline(fps, "01:00:00:00", 86_400, 60_000));
         assert!(matches!(ruler, Err(NoPlace::Rate(_))), "{fps}: {ruler:?}");
     }
@@ -354,6 +410,8 @@ fn each_rate_of_resolve_is_known() {
     for (fps, per_second, drops) in RATES {
         assert_eq!(Numbers::new(fps, false).unwrap().per_second, per_second);
         assert_eq!(can_drop(fps), drops, "{fps}");
+        // The largest number that a time can have.
+        assert_eq!(Numbers::new(fps, true).unwrap().kept(u32::MAX), u32::MAX, "{fps}");
     }
     // Other programs round further.
     assert_eq!(Numbers::new(23.98, false), Numbers::new(23.976, false));
@@ -411,10 +469,12 @@ proptest! {
         prop_assert_eq!(ruler.shown(&there.tc), Ok(there.clone()));
 
         let (time, frame, marker) = asked;
-        let meant = ruler.at(time).ok().filter(|place| place.from_start <= ruler.length);
-        prop_assert_eq!(&meant, &ruler.at(time).ok());
+        let meant = [time, time.abs() % 200_000.0, there.offset_s].map(|time| ruler.said(time));
+        let meant = meant.into_iter().flatten().flat_map(|(place, other)| [Some(place), other]);
+        let asked = ruler.at(time).into_iter().chain(meant.flatten()).collect::<Vec<_>>();
+        prop_assert!(asked.iter().all(|place| place.from_start <= ruler.length), "{asked:?}");
         let given = [ruler.frame(frame), ruler.marker(marker)].into_iter().flatten();
-        for place in given.chain(meant).chain([there.clone()]) {
+        for place in given.chain(asked).chain([there.clone()]) {
             prop_assert_eq!(ruler.frame(place.frame), Ok(place.clone()));
             prop_assert_eq!(ruler.marker(place.from_start.into()), Ok(place.clone()));
             if place.from_start <= ruler.length {

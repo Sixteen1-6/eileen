@@ -4,11 +4,11 @@
 //! A timecode counts whole frames in a second, 24 of them at 23.976 and 30 at 29.97, so there its
 //! seconds are a thousandth longer than a clock's. Someone who edits reads a time off Resolve's
 //! window. So a second is always one of the timecode's here, in what an op takes and in what it
-//! gives: "go to 15:30" ends where the window shows 15:30. By a clock it would end 22 frames
-//! earlier at 23.976.
+//! gives. By a clock "go to 15:30" would end 22 frames too early at 23.976.
 //!
-//! Times count from the timeline's first frame. A timeline that starts shortly before a whole hour
-//! has a leader there, such as bars and a slate, and its times count from the hour.
+//! Times count from the timeline's first frame ([`Ruler::at`]). A timeline that starts shortly
+//! before a whole hour has a leader there, such as bars and a slate, and its times count from the
+//! hour. What the user says goes by the window instead where the two differ ([`Ruler::said`]).
 //!
 //! Drop-frame timecode stays with the clock by leaving out numbers, never frames: at 29.97 the
 //! first two of each minute but every tenth, at 59.94 four and at 119.88 eight. A number that is
@@ -124,32 +124,36 @@ impl Ruler {
         })
     }
 
-    /// The place that someone means by a time in seconds. One that is past the end is the timecode
-    /// itself: "1:15:30" on 40 minutes that start at one hour.
+    /// The place at a time.
     pub fn at(self, offset_s: f64) -> Result<Place, NoPlace> {
-        let ahead = Duration::try_from_secs_f64(offset_s.abs()).ok().and_then(|ahead| {
-            let numbers = ahead.as_nanos() * u128::from(self.numbers.per_second);
-            u32::try_from((numbers + NANOS_PER_SECOND / 2) / NANOS_PER_SECOND).ok()
-        });
-        let ahead = ahead.ok_or_else(|| self.outside())?;
-        let place = if offset_s < 0.0 {
-            self.zero.checked_sub(ahead).and_then(|number| self.on_it(number))
-        } else {
-            let from_zero = self.zero.checked_add(ahead).and_then(|number| self.on_it(number));
-            from_zero.or_else(|| self.shows(ahead))
-        };
-        place.ok_or_else(|| self.outside())
+        self.counted(offset_s).ok_or_else(|| self.outside())
     }
 
-    /// The place that someone means by a timecode. One that is not on the timeline is a time from
-    /// the start: `00:15:30:00` on a timeline that starts at one hour.
+    /// The place that the user means by a time, and the other one that they may mean by it.
+    ///
+    /// They say what Resolve's window shows, and leave out an hour that is always the same. So
+    /// "15:30" is a time from the start, and "1:15:30" is the timecode itself, also on two hours
+    /// that start at one hour. When the timeline has no such place, it is the other way round.
+    pub fn said(self, time_s: f64) -> Result<(Place, Option<Place>), NoPlace> {
+        let counted = self.counted(time_s);
+        let shown = self.number(time_s).and_then(|number| self.shows(number));
+        let in_order = if time_s < 3_600.0 { [counted, shown] } else { [shown, counted] };
+        let mut places = in_order.into_iter().flatten();
+        let place = places.next().ok_or_else(|| self.outside())?;
+        let other = places.next().filter(|other| *other != place);
+        Ok((place, other))
+    }
+
+    /// The place that someone means by a whole timecode. One that is not on the timeline is a time
+    /// from the start: `00:15:30:00` on a timeline that starts at one hour.
     pub fn find(self, tc: &str) -> Result<Place, NoPlace> {
         let number = self.numbers.read(tc)?;
         let place = self.shows(number).or_else(|| self.on_it(self.zero + number));
         place.ok_or_else(|| self.outside())
     }
 
-    /// The place of a timecode that Resolve gave. The playhead can stand past the end.
+    /// The place of a timecode that Resolve gave. The playhead can stand past the end, but after
+    /// midnight only a place on the timeline is known.
     pub fn shown(self, tc: &str) -> Result<Place, NoPlace> {
         let number = self.numbers.read(tc)?;
         self.place(number).or_else(|| self.shows(number)).ok_or_else(|| self.outside())
@@ -170,10 +174,27 @@ impl Ruler {
     fn nth(self, from_start: Option<u64>) -> Result<Place, NoPlace> {
         let frames = from_start
             .and_then(|frames| u32::try_from(frames).ok())
-            .filter(|frames| *frames < self.numbers.in_a_day())
+            .filter(|frames| *frames < self.numbers.frames(self.numbers.in_a_day()))
             .map(|frames| self.numbers.frames(self.start) + frames);
         let place = frames.and_then(|frames| self.place(self.numbers.of_frame(frames)));
         place.ok_or_else(|| self.outside())
+    }
+
+    /// The number of a time, and of the nearer frame when it is between two.
+    fn number(self, time_s: f64) -> Option<u32> {
+        let time = Duration::try_from_secs_f64(time_s).ok()?;
+        let numbers = time.as_nanos() * u128::from(self.numbers.per_second);
+        u32::try_from((numbers + NANOS_PER_SECOND / 2) / NANOS_PER_SECOND).ok()
+    }
+
+    /// The place on the timeline at a time, counted from `zero`.
+    fn counted(self, offset_s: f64) -> Option<Place> {
+        let number = self.number(offset_s.abs())?;
+        self.on_it(if offset_s < 0.0 {
+            self.zero.checked_sub(number)?
+        } else {
+            self.zero.checked_add(number)?
+        })
     }
 
     /// The place on the timeline whose timecode has this number, today or after midnight.
@@ -190,7 +211,6 @@ impl Ruler {
     /// The place with this number, when it is not before the first frame.
     fn place(self, number: u32) -> Option<Place> {
         let numbers = self.numbers;
-        let number = Some(number).filter(|number| *number / 2 < numbers.in_a_day())?;
         let number = numbers.kept(number);
         let from_start = numbers.frames(number).checked_sub(numbers.frames(self.start))?;
         Some(Place {

@@ -198,13 +198,18 @@ fn each_place_leads_back(
     if first.from_start != 0 {
         return Err("a timeline's first frame is another one");
     }
-    let asked = [ruler.at(time), ruler.at(-time), ruler.find(tc)];
+    let (said, other) = ruler.said(time).map_or((None, None), |(said, other)| (Some(said), other));
+    if other.is_some() && said == other {
+        return Err("the other place that a time can mean is the same one");
+    }
+    let asked = [ruler.at(time).ok(), ruler.at(-time).ok(), ruler.find(tc).ok(), said, other];
     if asked.iter().flatten().any(|place| place.frame > timeline.end_frame) {
         return Err("a place past the timeline's end was taken for the one that was asked for");
     }
     let given = [ruler.shown(tc), ruler.frame(frame.unsigned_abs()), ruler.marker(frame)];
     let playhead = timeline.playhead_tc.as_deref().map(|tc| ruler.shown(tc));
-    for place in asked.into_iter().chain(given).chain(playhead).flatten().chain([first]) {
+    let given = given.into_iter().chain(playhead).flatten();
+    for place in asked.into_iter().flatten().chain(given).chain([first]) {
         let again = [ruler.frame(place.frame), ruler.marker(place.from_start.into())];
         if again.iter().any(|again| again.as_ref() != Ok(&place)) {
             return Err("a place's frame leads to another place");
