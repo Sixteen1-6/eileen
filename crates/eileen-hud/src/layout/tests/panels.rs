@@ -311,7 +311,8 @@ fn errors_and_questions_say_how_to_answer_by_voice() {
 #[test]
 fn a_panel_debug_leaves_its_text_out() {
     for open in [facts(), HudPanel::Machine(super::machine::owners_shape()), session_question()] {
-        let built = panel::build(&open, &[], 10_000, ctx(&FixedWidth)).unwrap();
+        let layout = state(Corner::TopLeft).layout;
+        let built = panel::build(&open, &[], layout, 10_000, ctx(&FixedWidth)).unwrap();
         let debug = format!("{built:?}");
         for personal in ["Ana", "Sam's headphones", "eileen", "config format"] {
             assert!(!debug.contains(personal), "{debug}");
