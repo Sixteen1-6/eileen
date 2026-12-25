@@ -276,6 +276,9 @@ pub fn control_message(data: &[u8]) -> Result<(), &'static str> {
         Message::Response { error: Some(error), .. } if error.get().contains(SECRET) => {
             return Err("a control_response error keeps a registered secret");
         }
+        Message::Response { mode: Some(_), error: Some(_), .. } => {
+            return Err("a request that was refused names a permission mode");
+        }
         Message::Interrupt { request_id }
         | Message::Request { request_id, .. }
         | Message::Response { request_id, .. }
@@ -299,7 +302,8 @@ pub fn control_message(data: &[u8]) -> Result<(), &'static str> {
 /// line is a reply to the request asked exactly when the parser reads a response to its id, and
 /// a success exactly when the parser finds no error, except for a subtype the parser refuses,
 /// which the driver takes as an error, and a line over the cap, which the driver never reads
-/// whole. Eileen's status is read from any success's response, and the model list from the
+/// whole. Both read the same permission mode from a success. Eileen's status is read from any
+/// success's response, and the model list from the
 /// same keeps only pairs one row names, whose alias and full id pass their checks
 /// (`models::listed`).
 fn readiness_agrees(data: &[u8], parsed: Option<&Message>) -> Result<(), &'static str> {
@@ -315,8 +319,13 @@ fn readiness_agrees(data: &[u8], parsed: Option<&Message>) -> Result<(), &'stati
     {
         return Err("the model list kept a pair no row names, or one that fails its checks");
     }
+    if let (Some(Ok(response)), Some(Message::Response { mode, .. })) = (&reply, parsed)
+        && control::mode_in(response) != *mode
+    {
+        return Err("the readiness reader and the control parser disagree on a permission mode");
+    }
     let success = match parsed {
-        Some(Message::Response { request_id, error }) if request_id == READY_ID => {
+        Some(Message::Response { request_id, error, .. }) if request_id == READY_ID => {
             Some(error.is_none())
         }
         _ => None,
@@ -357,11 +366,11 @@ fn settles_only_its_request(message: Message) -> Result<(), &'static str> {
         load_errors: Vec::new(),
     };
     requests.interrupt(&offered).map_err(|_| "an interrupt was refused on an offering session")?;
-    let Message::Response { request_id, error } = message else {
+    let Message::Response { request_id, mode, error } = message else {
         return Ok(());
     };
     let answers_it = request_id == "eileen_1";
-    match requests.settle(&request_id, error) {
+    match requests.settle(&request_id, mode, error) {
         Ok(reply) if !answers_it || reply.request_id != request_id => {
             Err("a response settled a request Eileen did not send")
         }

@@ -14,6 +14,15 @@ use crate::{Ending, InputError, RunError, SCRIPT_ARG, ScriptError, load, script_
 /// Plays `script` with `inputs` already read and stdin closed after them, and gives its stdout
 /// lines and how it ended.
 fn played(script: &str, inputs: Vec<Input>) -> (Vec<String>, Result<Ending, RunError>) {
+    played_as(false, script, inputs)
+}
+
+/// [`played`], by a stub started so that it may enter the CLI's bypass or not.
+fn played_as(
+    may_bypass: bool,
+    script: &str,
+    inputs: Vec<Input>,
+) -> (Vec<String>, Result<Ending, RunError>) {
     let script = load(script).unwrap();
     let (queue, input) = mpsc::sync_channel(inputs.len().max(1));
     for one in inputs {
@@ -21,7 +30,7 @@ fn played(script: &str, inputs: Vec<Input>) -> (Vec<String>, Result<Ending, RunE
     }
     drop(queue);
     let mut out = Vec::new();
-    let ending = play::play(&script, &input, &mut out);
+    let ending = play::play(&script, may_bypass, &input, &mut out);
     let text = String::from_utf8(out).unwrap();
     (text.lines().map(str::to_owned).collect(), ending)
 }
@@ -204,7 +213,7 @@ fn an_interrupt_before_the_turns_init_ends_none_of_its_delays() {
     let clock = clock::system();
     let start = clock.mono();
     let mut out = Interrupts { at: hook, queue: Some(queue) };
-    play::play(&script, &input, &mut out).unwrap();
+    play::play(&script, false, &input, &mut out).unwrap();
     let waited = clock.mono().0.saturating_sub(start.0);
     assert!(out.queue.is_none(), "it was sent");
     assert!(waited >= 50_000_000, "waited out: {waited} ns");
@@ -237,6 +246,42 @@ fn initialize_and_mcp_status_are_answered_before_the_first_user_line() {
         "the servers of the script's first init, before it plays"
     );
     assert_eq!(json(&lines[2])["type"], "system", "then the init, after the user line");
+}
+
+#[test]
+fn a_permission_mode_is_entered_as_the_cli_enters_it_and_named_from_then_on() {
+    let ask = |id: &str, mode| Input::Control {
+        request_id: id.to_owned(),
+        request: Request::SetMode(mode),
+    };
+    let named = r#""subtype":"init","permissionMode":"dontAsk""#;
+    let init = INIT.replace(r#""subtype":"init""#, named);
+    let turns = [AWAIT, &init, AWAIT, &init, AWAIT, &init].join("\n");
+    // Without the argument that allows it the bypass is refused, and so is a mode the CLI does
+    // not have, whatever the session was started with.
+    for (may_bypass, mode) in [(false, Some("bypassPermissions")), (false, None), (true, None)] {
+        let (lines, _) = played_as(may_bypass, &turns, vec![ask("r1", mode), Input::User]);
+        let reply = json(&lines[0]);
+        assert_eq!(reply["response"]["subtype"], "error", "{may_bypass} {mode:?}");
+        assert_eq!(reply["response"]["request_id"], "r1", "for that request");
+        assert_eq!(json(&lines[1])["permissionMode"], "dontAsk", "the mode it was in");
+        assert!(init.contains(&lines[1]), "in the script's own bytes: {}", lines[1]);
+    }
+    let there_and_back = vec![
+        ask("r1", Some("bypassPermissions")),
+        Input::User,
+        Input::User,
+        ask("r2", Some("dontAsk")),
+        Input::User,
+    ];
+    let (lines, _) = played_as(true, &turns, there_and_back);
+    let read: Vec<Value> = lines.iter().map(|line| json(line)).collect();
+    let answered = |id: &str, mode: &str| serde_json::json!({ "subtype": "success", "request_id": id, "response": { "mode": mode } });
+    assert_eq!(read[0]["response"], answered("r1", "bypassPermissions"), "before the first line");
+    assert_eq!(read[1]["permissionMode"], "bypassPermissions", "the turn after it");
+    assert_eq!(read[1]["session_id"], "s1", "with the rest of the script's init");
+    assert_eq!(read[2]["response"], answered("r2", "dontAsk"), "and back");
+    assert_eq!(read[3]["permissionMode"], "dontAsk", "from its next init on");
 }
 
 #[test]
@@ -293,6 +338,10 @@ fn stdin_lines_are_classified_as_the_protocol() {
         "\r\n\n",
         r#"{"type":"control_request","request_id":"a","request":{"subtype":"interrupt"}}"#,
         "\n",
+        r#"{"type":"control_request","request_id":"b","request":{"subtype":"set_permission_mode","mode":"plan"}}"#,
+        "\n",
+        r#"{"type":"control_request","request_id":"c","request":{"subtype":"set_permission_mode","mode":"none"}}"#,
+        "\n",
         r#"{"type":"control_cancel_request","request_id":"a"}"#,
         "\n",
         r#"{"type":"control_request","request":{"subtype":"interrupt"}}"#,
@@ -300,9 +349,20 @@ fn stdin_lines_are_classified_as_the_protocol() {
         r#"{"type":"user"}"#,
         "\n",
     );
+    let mode = |id: &str, mode| Input::Control {
+        request_id: id.to_owned(),
+        request: Request::SetMode(mode),
+    };
     assert_eq!(
         read(lines),
-        [Input::User, interrupt("a"), Input::Other, Input::Broken(InputError::BadRequestId),],
+        [
+            Input::User,
+            interrupt("a"),
+            mode("b", Some("plan")),
+            mode("c", None),
+            Input::Other,
+            Input::Broken(InputError::BadRequestId),
+        ],
         "blank lines skipped, and reading stops at the first broken line"
     );
     assert_eq!(read("not json\n"), [Input::Broken(InputError::NotJson)], "not JSON");

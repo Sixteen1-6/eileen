@@ -66,6 +66,7 @@ fn spec(session: WorkerSessionId, model: String) -> SessionSpec {
         snapshot: None,
         resume_session: None,
         chrome: false,
+        bypass: false,
         env: EnvPolicy::WorkerDenylist,
         build_slot: None,
         memory_limit_mb: None,

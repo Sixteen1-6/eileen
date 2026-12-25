@@ -4,9 +4,14 @@
 use std::collections::BTreeMap;
 
 use eileen_contracts::harness::SessionSpec;
+use serde_json::json;
 
-use super::{all_three, coding_worker, files, librarian, portable_argv};
-use crate::session::SessionFiles;
+use super::{
+    all_three, brain, coding_worker, computer_use_worker, files, flag_value, librarian,
+    portable_argv,
+};
+use crate::SUBAGENT_TOOLS;
+use crate::session::{SessionFiles, starts_in_bypass};
 
 /// One session of each kind that is started today.
 fn every_kind() -> Vec<(&'static str, SessionSpec)> {
@@ -33,4 +38,72 @@ fn a_session_outside_the_mode_starts_with_what_it_always_did() {
     }
     starts.insert("librarian: arguments".to_owned(), portable_argv(&files(&librarian())));
     insta::assert_json_snapshot!("outside_the_mode", starts);
+}
+
+/// `spec` as one that starts under the mode.
+fn under(spec: &SessionSpec) -> SessionSpec {
+    SessionSpec { bypass: true, ..spec.clone() }
+}
+
+/// Puts `value` after `flag` on the command line.
+fn set(argv: &mut [String], flag: &str, value: &str) {
+    let at = argv.iter().position(|arg| arg == flag).unwrap();
+    value.clone_into(&mut argv[at + 1]);
+}
+
+#[test]
+fn a_worker_under_the_mode_gets_every_tool_and_may_enter_the_bypass_behind_the_same_guard() {
+    for (kind, spec) in [("coding", coding_worker()), ("computer use", computer_use_worker())] {
+        let (outside, under) = (files(&spec), files(&under(&spec)));
+        let mut argv = outside.argv.clone();
+        set(&mut argv, "--tools", "default");
+        set(
+            &mut argv,
+            "--disallowedTools",
+            "Task,Agent,Workflow,SendMessage,RemoteTrigger,Monitor,CronCreate,ScheduleWakeup,\
+             McpEvents,Agent(web-fetch)",
+        );
+        let approvals = argv.iter().position(|arg| arg == "mcp__eileen__approve").unwrap();
+        argv.insert(approvals + 1, "--allow-dangerously-skip-permissions".to_owned());
+        assert_eq!(under.argv, argv, "{kind}: nothing else of the command line differs");
+        assert_eq!(flag_value(&under, "--permission-mode"), Some("dontAsk"), "{kind}: at first");
+
+        let mut settings = outside.settings.clone();
+        settings["disableBundledSkills"] = json!(true);
+        let tripwire = settings["hooks"].as_object_mut().unwrap().remove("PermissionRequest");
+        assert!(tripwire.is_some(), "{kind}: outside the mode it is there");
+        assert_eq!(under.settings, settings, "{kind}: nor of the settings");
+        let guard = &under.settings["hooks"]["PreToolUse"][0]["hooks"][0];
+        assert_eq!(guard["onFailure"], "block", "{kind}: the guard fails closed: {guard}");
+        assert_eq!(under.mcp_config, outside.mcp_config, "{kind}: the same servers");
+        assert_eq!(environment(&under), environment(&outside), "{kind}: the same environment");
+        assert_eq!(under.cwd, outside.cwd, "{kind}: the same folder");
+    }
+}
+
+#[test]
+fn neither_the_brain_nor_the_librarian_ever_starts_under_the_mode() {
+    for (kind, spec) in [("brain", brain()), ("librarian", librarian())] {
+        assert!(!starts_in_bypass(&under(&spec)), "{kind}: whatever its spec says");
+        let (told, never) = (files(&under(&spec)), files(&spec));
+        assert_eq!(told.argv, never.argv, "{kind}: its arguments");
+        assert_eq!(told.settings, never.settings, "{kind}: its settings");
+        assert_eq!(environment(&told), environment(&never), "{kind}: its environment");
+    }
+    assert!(!starts_in_bypass(&coding_worker()), "a worker does when its spec says so");
+    assert!(starts_in_bypass(&under(&coding_worker())), "and only then");
+}
+
+#[test]
+fn no_spec_brings_a_tool_that_starts_agents_into_a_session_under_the_mode() {
+    let mut spec = under(&coding_worker());
+    spec.builtin_tools.extend(SUBAGENT_TOOLS.map(str::to_owned));
+    spec.allowed_tools.extend(SUBAGENT_TOOLS.map(str::to_owned));
+    spec.disallowed_tools = ["Monitor", "WebSearch"].map(str::to_owned).into();
+    let files = files(&spec);
+    let allowed = flag_value(&files, "--allowedTools").unwrap();
+    assert_eq!(allowed, "Bash,PowerShell,Read,Edit,Write,Glob,Grep,mcp__eileen__*", "none of them");
+    let denied: Vec<&str> = flag_value(&files, "--disallowedTools").unwrap().split(',').collect();
+    assert_eq!(denied[..9], SUBAGENT_TOOLS, "all of them, since every other tool is there");
+    assert_eq!(denied[9..], ["Agent(web-fetch)", "WebSearch"], "then the spec's own, each once");
 }

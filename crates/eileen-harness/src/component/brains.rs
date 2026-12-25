@@ -656,6 +656,7 @@ fn brain_spec(session: WorkerSessionId, model: &BrainModel, summary: &str) -> Se
         snapshot: None,
         resume_session: None,
         chrome: false,
+        bypass: false,
         env: EnvPolicy::ConstructedAllowlist,
         build_slot: None,
         memory_limit_mb: None,

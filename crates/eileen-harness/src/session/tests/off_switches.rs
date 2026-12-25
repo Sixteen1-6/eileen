@@ -9,16 +9,16 @@ pub(super) const BRAIN_VARS: [&str; 1] = ["DISABLE_AUTO_COMPACT"];
 
 #[test]
 fn no_session_gets_a_subagent_tool_or_a_workflow() {
-    assert_eq!(SUBAGENT_TOOLS, ["Task", "Agent", "Workflow"], "the subagent tools");
+    assert_eq!(SUBAGENT_TOOLS[..3], ["Task", "Agent", "Workflow"], "the subagent tools");
     for (kind, mut spec) in all_three() {
-        spec.builtin_tools.extend(["Task".to_owned(), "Agent".to_owned(), "Workflow".to_owned()]);
-        spec.allowed_tools.extend(["Agent".to_owned(), "Workflow".to_owned()]);
-        spec.disallowed_tools = vec!["Task".to_owned(), "WebSearch".to_owned()];
+        spec.builtin_tools.extend(SUBAGENT_TOOLS.map(str::to_owned));
+        spec.allowed_tools.extend(SUBAGENT_TOOLS.map(str::to_owned));
+        spec.disallowed_tools = ["Task", "WebSearch", "Monitor"].map(str::to_owned).into();
         let files = files(&spec);
         assert_eq!(
             flag_value(&files, "--disallowedTools"),
-            Some("Task,Agent,Workflow,WebSearch"),
-            "{kind}: the subagent tools first, each once"
+            Some("Task,Agent,Workflow,WebSearch,Monitor"),
+            "{kind}: the subagent tools first, each once, then the spec's own"
         );
         for flag in ["--tools", "--allowedTools"] {
             let listed = flag_value(&files, flag).unwrap_or_default();

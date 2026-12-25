@@ -1,0 +1,344 @@
+//! The CLI's own bypass, as the driver enters and leaves it for the user's bypass mode (BUILD.md
+//! section 2.20): no caller hears that a session is out of it unless the CLI said so.
+
+use std::future::Future;
+use std::pin::pin;
+use std::sync::Arc;
+use std::task::{Context, Waker};
+use std::time::Duration;
+
+use eileen_contracts::harness::{WorkerCmd, WorkerEvent, WorkerRefusal};
+use eileen_trace::Redactor;
+use eileen_trace::test_support::capture;
+use serde_json::{Value, json};
+use tokio::time::{self, Instant, timeout};
+
+use super::{
+    ACCOUNT_EMAIL, HANG, control_error, control_reply, driving, eileen_at, init, quiet_process,
+    ready_against, ready_under, runtime, session_of, worker_with,
+};
+use crate::stream::control::{MAX_OPEN_REQUESTS, Mode};
+use crate::stream::{Init, Line, parse};
+use crate::worker::claude::control::{MODE_DEADLINE, Modes};
+use crate::worker::claude::{Asked, ClaudeSession, Output};
+use crate::{ClaudeWorker, DriverError, WorkerDriver as _};
+
+/// The CLI's own bypass and `dontAsk`, as a reply and a `system/init` name them.
+const BYPASS: &str = "bypassPermissions";
+const DONT_ASK: &str = "dontAsk";
+
+/// A running session that started under the mode, and so is in the CLI's bypass.
+fn in_bypass() -> ClaudeSession {
+    let mut cli = driving(quiet_process());
+    cli.session.as_mut().unwrap().modes = Modes::ready(true);
+    cli
+}
+
+/// What the CLI answers the request for a mode numbered `n` with.
+fn names(n: u32, mode: &str) -> String {
+    control_reply(&format!("eileen_{n}"), &json!({ "mode": mode }))
+}
+
+/// The CLI's refusal of the request numbered `n`, in words that quote the account.
+fn refuses(n: u32) -> String {
+    control_error(&format!("eileen_{n}"), &format!("not for {ACCOUNT_EMAIL}"))
+}
+
+/// What the driver tells of the CLI's `line`: whether the session is in the bypass, or nothing.
+async fn told(cli: &mut ClaudeSession, line: &str) -> Option<bool> {
+    match cli.on_line(parse(line.as_bytes(), &Redactor::new())).await {
+        None => None,
+        Some(Output::Bypass(on)) => Some(on),
+        Some(Output::Line(line)) => panic!("passed on: {line:?}"),
+        Some(Output::Refused(_) | Output::Exited { .. }) => panic!("not of a line"),
+    }
+}
+
+/// Moves the clock on by `time`. It runs again after, for the processes' own waits.
+async fn later(time: Duration) {
+    time::pause();
+    time::advance(time).await;
+    time::resume();
+}
+
+/// Checks that the session ended because its mode is not known, with `fault`, and that nothing
+/// else is told of it.
+async fn assert_ended(cli: &mut ClaudeSession, fault: DriverError, what: &str) {
+    let redactor = Redactor::new();
+    let refused = timeout(HANG, cli.next(&redactor, None)).await.unwrap();
+    let Some(Output::Refused(reason)) = refused else { panic!("{what}: a refusal first") };
+    assert_eq!(reason, WorkerRefusal::PermissionMode, "{what}");
+    let exited = timeout(HANG, cli.next(&redactor, None)).await.unwrap();
+    let Some(Output::Exited { fault: why, .. }) = exited else { panic!("{what}: then its exit") };
+    assert_eq!(why, Some(fault), "{what}");
+    assert!(timeout(HANG, cli.next(&redactor, None)).await.unwrap().is_none(), "{what}: no more");
+}
+
+/// A `system/init` that names `mode`, or none.
+fn init_in(mode: Option<&str>) -> Init {
+    Init { permission_mode: mode.map(str::to_owned), ..init("connected", None) }
+}
+
+#[test]
+fn a_session_under_the_mode_is_ready_only_once_the_cli_says_it_is_in_its_bypass() {
+    let before = [
+        control_reply("eileen_ready_1", &json!({})),
+        control_reply("eileen_ready_2", &eileen_at("connected")),
+    ];
+    let asked_for_it = ["initialize", "mcp_status", "set_permission_mode bypassPermissions"];
+    let answered = |answer: String| [before.as_slice(), &[answer]].concat();
+    let says = |response: &Value| answered(control_reply("eileen_ready_3", response));
+
+    let exchange = ready_under(true, &says(&json!({ "mode": BYPASS })));
+    assert!(matches!(exchange.ready, Ok(())), "ready: {exchange:?}");
+    assert_eq!(exchange.asked, asked_for_it, "asked for last, when Eileen is connected");
+
+    // One that names another mode, or none as an old CLI does, may be anywhere.
+    for response in [json!({ "mode": DONT_ASK }), json!({ "mode": "plan" }), json!({}), Value::Null]
+    {
+        let exchange = ready_under(true, &says(&response));
+        let Err(Asked::Failed(refused)) = exchange.ready else { panic!("{exchange:?}") };
+        assert_eq!(refused, DriverError::PermissionMode, "{response}");
+        assert_eq!(exchange.asked, asked_for_it, "{response}: never asked again");
+    }
+    let refusal = format!("not for {ACCOUNT_EMAIL}");
+    let exchange = ready_under(true, &answered(control_error("eileen_ready_3", &refusal)));
+    let Err(Asked::Failed(refused)) = &exchange.ready else { panic!("{exchange:?}") };
+    assert_eq!(*refused, DriverError::ControlRefused { request: "set_permission_mode" });
+    assert!(!refused.to_string().contains(ACCOUNT_EMAIL), "in none of the CLI's words");
+    assert!(!exchange.leaked, "nor in a log");
+
+    let exchange = ready_against(&before);
+    assert!(matches!(exchange.ready, Ok(())), "ready: {exchange:?}");
+    assert_eq!(exchange.asked, ["initialize", "mcp_status"], "outside the mode it is not asked");
+}
+
+#[test]
+fn a_running_session_leaves_the_bypass_and_enters_it_again_as_the_cli_says() {
+    runtime().block_on(async {
+        let mut cli = in_bypass();
+        assert_eq!(cli.may_bypass(), Ok(true), "it was started so that it may");
+        cli.set_bypass(false).await.unwrap();
+        assert!(cli.session.as_ref().unwrap().requests.asks_for(Mode::DontAsk), "asked back");
+        assert_eq!(told(&mut cli, &names(1, DONT_ASK)).await, Some(false), "it is back");
+        cli.set_bypass(true).await.unwrap();
+        assert!(cli.session.as_ref().unwrap().requests.asks_for(Mode::Bypass), "asked in");
+        assert_eq!(told(&mut cli, &names(2, BYPASS)).await, Some(true), "it is in it again");
+        // What the CLI names counts, not what it was asked for: here its policy forbids it.
+        cli.set_bypass(true).await.unwrap();
+        assert_eq!(told(&mut cli, &names(3, DONT_ASK)).await, Some(false), "it is not in it");
+        assert_eq!(told(&mut cli, &names(3, BYPASS)).await, None, "no request is open");
+        assert!(cli.running(), "and goes on");
+        cli.kill().await;
+    });
+}
+
+#[test]
+fn a_refusal_to_enter_the_bypass_leaves_the_session_as_it_was_and_says_so() {
+    let ((), captured) = capture(|| {
+        runtime().block_on(async {
+            let mut cli = in_bypass();
+            cli.set_bypass(false).await.unwrap();
+            assert_eq!(told(&mut cli, &names(1, DONT_ASK)).await, Some(false), "out of it");
+            cli.set_bypass(true).await.unwrap();
+            assert_eq!(told(&mut cli, &refuses(2)).await, Some(false), "it stays out of it");
+            let line = Line::Init(Box::new(init_in(Some(DONT_ASK))));
+            assert!(cli.on_line(line).await.is_some(), "and works on, where it is to be");
+            assert!(cli.running(), "not ended");
+            cli.kill().await;
+        });
+    });
+    let logged = format!("{captured:?}");
+    assert!(logged.contains("a request for a permission mode was answered with an error"));
+    assert!(!logged.contains(ACCOUNT_EMAIL), "in none of the CLI's words");
+}
+
+#[test]
+fn a_session_that_is_not_known_to_be_back_is_ended_and_never_said_to_be() {
+    runtime().block_on(async {
+        for (reply, what) in [
+            (refuses(1), "refused"),
+            (names(1, BYPASS), "still in it"),
+            (names(1, "plan"), "in another mode"),
+            (control_reply("eileen_1", &json!({})), "no mode named"),
+        ] {
+            let mut cli = in_bypass();
+            cli.set_bypass(false).await.unwrap();
+            assert_eq!(told(&mut cli, &reply).await, None, "{what}: nothing is said of it");
+            assert_ended(&mut cli, DriverError::PermissionMode, what).await;
+        }
+    });
+}
+
+#[test]
+fn a_cli_that_does_not_answer_for_its_mode_in_time_is_ended() {
+    runtime().block_on(async {
+        for on in [false, true] {
+            let mut cli = in_bypass();
+            cli.set_bypass(on).await.unwrap();
+            later(MODE_DEADLINE / 2).await;
+            // A second request does not put off the first one's end.
+            cli.set_bypass(on).await.unwrap();
+            {
+                let redactor = Redactor::new();
+                let mut waiting = pin!(cli.next(&redactor, None));
+                let mut cx = Context::from_waker(Waker::noop());
+                assert!(waiting.as_mut().poll(&mut cx).is_pending(), "it has more time");
+            }
+            later(MODE_DEADLINE / 2).await;
+            let silent = DriverError::ControlDeadline { request: "set_permission_mode" };
+            assert_ended(&mut cli, silent, "no answer").await;
+        }
+    });
+}
+
+#[test]
+fn the_first_of_two_deadlines_ends_the_session() {
+    runtime().block_on(async {
+        let redactor = Redactor::new();
+        for (turn, reason) in [
+            (MODE_DEADLINE / 2, WorkerRefusal::TimedOut),
+            (MODE_DEADLINE * 2, WorkerRefusal::PermissionMode),
+        ] {
+            let mut cli = in_bypass();
+            cli.set_bypass(false).await.unwrap();
+            let until = Instant::now() + turn;
+            later(MODE_DEADLINE * 3).await;
+            let first = timeout(HANG, cli.next(&redactor, Some(until))).await.unwrap();
+            let Some(Output::Refused(refused)) = first else { panic!("refused") };
+            assert_eq!(refused, reason, "the turn had {turn:?}");
+            cli.kill().await;
+        }
+    });
+}
+
+#[test]
+fn an_answer_that_a_later_request_overtook_says_nothing() {
+    runtime().block_on(async {
+        for (asked, replies, says) in [
+            (vec![false, true], vec![names(1, DONT_ASK), names(2, BYPASS)], true),
+            (
+                vec![false, true, false],
+                vec![names(1, DONT_ASK), names(2, BYPASS), names(3, DONT_ASK)],
+                false,
+            ),
+            // The CLI refused the first, and the second is still to be answered.
+            (vec![false, false], vec![refuses(1), names(2, DONT_ASK)], false),
+            // Neither did anything: the session was in it all along.
+            (vec![false, true], vec![refuses(1), refuses(2)], true),
+        ] {
+            let mut cli = in_bypass();
+            for on in &asked {
+                cli.set_bypass(*on).await.unwrap();
+            }
+            let (last, before) = replies.split_last().unwrap();
+            for reply in before {
+                assert_eq!(told(&mut cli, reply).await, None, "{asked:?}: {reply}");
+            }
+            assert_eq!(told(&mut cli, last).await, Some(says), "{asked:?}: {last}");
+            assert!(cli.running(), "{asked:?}: it goes on");
+            cli.kill().await;
+        }
+    });
+}
+
+#[test]
+fn a_cli_with_every_request_for_a_mode_unanswered_is_ended() {
+    runtime().block_on(async {
+        let mut cli = in_bypass();
+        for n in 0..MAX_OPEN_REQUESTS {
+            cli.set_bypass(n % 2 == 0).await.unwrap();
+        }
+        assert_eq!(cli.set_bypass(false).await, Err(DriverError::PermissionMode), "one more");
+        assert_ended(&mut cli, DriverError::PermissionMode, "too many").await;
+    });
+}
+
+#[test]
+fn an_init_in_another_mode_than_the_session_is_to_be_in_ends_it() {
+    // Whether it started under the mode, what it was asked since and has not answered, the mode
+    // its first init names, the one its second names, and which of the two ends it.
+    let cases = [
+        (false, None, Some(DONT_ASK), Some(DONT_ASK), None),
+        (false, None, None, None, None),
+        (false, None, Some(BYPASS), None, Some(1)),
+        (false, None, Some("default"), None, Some(1)),
+        (false, None, Some(DONT_ASK), Some("plan"), Some(2)),
+        (true, None, Some(BYPASS), Some(BYPASS), None),
+        (true, None, Some(DONT_ASK), None, Some(1)),
+        (true, None, None, None, Some(1)),
+        // The agent went into plan mode by itself, which lets less through than the bypass.
+        (true, None, Some(BYPASS), Some("plan"), None),
+        (true, None, Some(BYPASS), None, None),
+        // Both lines may have been written before the CLI took the request.
+        (true, Some(false), Some(BYPASS), Some(DONT_ASK), None),
+    ];
+    runtime().block_on(async {
+        for (bypass, asked, first, second, ends) in cases {
+            let what = format!("{bypass} {asked:?} {first:?} {second:?}");
+            let mut cli = driving(quiet_process());
+            cli.session.as_mut().unwrap().modes = Modes::ready(bypass);
+            if let Some(on) = asked {
+                cli.set_bypass(on).await.unwrap();
+            }
+            for (n, mode) in [(1, first), (2, second)] {
+                let given = cli.on_line(Line::Init(Box::new(init_in(mode)))).await;
+                assert_eq!(given.is_none(), ends == Some(n), "{what}: init {n}");
+                if ends == Some(n) {
+                    assert_ended(&mut cli, DriverError::PermissionMode, &what).await;
+                    break;
+                }
+            }
+            cli.kill().await;
+        }
+    });
+}
+
+#[test]
+fn a_session_that_went_back_is_ended_by_an_init_that_does_not_say_so() {
+    runtime().block_on(async {
+        for mode in [Some(BYPASS), Some("plan"), None] {
+            let mut cli = in_bypass();
+            assert!(cli.on_line(Line::Init(Box::new(init_in(Some(BYPASS))))).await.is_some());
+            cli.set_bypass(false).await.unwrap();
+            assert_eq!(told(&mut cli, &names(1, DONT_ASK)).await, Some(false), "it is back");
+            assert!(cli.on_line(Line::Init(Box::new(init_in(mode)))).await.is_none());
+            assert_ended(&mut cli, DriverError::PermissionMode, &format!("{mode:?}")).await;
+        }
+    });
+}
+
+#[test]
+fn a_session_started_outside_the_mode_is_told_at_once_that_it_cannot_enter_the_bypass() {
+    runtime().block_on(async {
+        let mut worker = worker_with(session_of(quiet_process(), Vec::new()), Arc::default());
+        let enter = worker.send(WorkerCmd::SetBypass { on: true }).await;
+        assert_eq!(enter, Err(DriverError::BypassNotAllowed), "not started for it");
+        let open = |worker: &ClaudeWorker| {
+            worker.cli.session.as_ref().map(|session| session.requests.open())
+        };
+        assert_eq!(open(&worker), Some(0), "nothing was written");
+        let out = Some(WorkerEvent::Bypass { on: false });
+        assert_eq!(timeout(HANG, worker.next_event()).await.unwrap(), out, "it is not in it");
+        assert_eq!(worker.send(WorkerCmd::SetBypass { on: false }).await, Ok(()), "nor to leave");
+        assert_eq!(open(&worker), Some(0), "nothing was written");
+        assert_eq!(timeout(HANG, worker.next_event()).await.unwrap(), out, "it is not in it");
+        worker.cli.kill().await;
+        let gone = worker.send(WorkerCmd::SetBypass { on: false }).await;
+        assert_eq!(gone, Err(DriverError::NoSession), "a session that ended is in no mode");
+    });
+}
+
+#[test]
+fn a_worker_gives_the_core_what_came_of_its_command() {
+    runtime().block_on(async {
+        let mut worker = worker_with(session_of(quiet_process(), Vec::new()), Arc::default());
+        worker.cli.session.as_mut().unwrap().modes = Modes::ready(true);
+        worker.send(WorkerCmd::SetBypass { on: false }).await.unwrap();
+        assert_eq!(told(&mut worker.cli, &refuses(1)).await, None);
+        let refused = WorkerEvent::Refused { reason: WorkerRefusal::PermissionMode };
+        assert_eq!(timeout(HANG, worker.next_event()).await.unwrap(), Some(refused));
+        let exited = timeout(HANG, worker.next_event()).await.unwrap();
+        assert!(matches!(exited, Some(WorkerEvent::Exited { .. })), "then its exit: {exited:?}");
+    });
+}

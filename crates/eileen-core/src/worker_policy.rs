@@ -157,6 +157,9 @@ pub const fn refusal(reason: WorkerRefusal) -> &'static str {
             }
         },
         WorkerRefusal::TimedOut => "the worker took too long to start",
+        WorkerRefusal::PermissionMode => {
+            "the worker's program did not confirm the permissions Eileen set"
+        }
     }
 }
 
@@ -202,6 +205,7 @@ pub fn session_spec(worker: Worker<'_>) -> SessionSpec {
         snapshot: None,
         resume_session: None,
         chrome: false,
+        bypass: false,
         env: EnvPolicy::WorkerDenylist,
         build_slot: None,
         memory_limit_mb: None,
