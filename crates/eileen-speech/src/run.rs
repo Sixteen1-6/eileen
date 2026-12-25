@@ -57,10 +57,14 @@ impl RunError {
     /// The process's exit code: one of its own for each cause the person can put right, which the
     /// core reads, and 1 for every other.
     pub(crate) const fn code(&self) -> u8 {
-        match self {
-            Self::Engines(StartError::Missing(_)) => EXIT_MODELS_MISSING,
-            Self::Engines(StartError::NoLibrary(_)) => EXIT_LIBRARY_MISSING,
-            _ => 1,
+        let Self::Engines(why) = self else { return 1 };
+        match why {
+            StartError::Missing(_) => EXIT_MODELS_MISSING,
+            StartError::NoLibrary(_) => EXIT_LIBRARY_MISSING,
+            StartError::Failed { .. }
+            | StartError::Late { .. }
+            | StartError::Thread(_)
+            | StartError::NoEngines => 1,
         }
     }
 }

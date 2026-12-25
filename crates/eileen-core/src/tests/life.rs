@@ -144,9 +144,12 @@ fn a_speech_process_without_its_models_says_so_when_it_starts_again() {
         let effects = fire(&mut h, restart, at);
         let told: Vec<_> = events(&effects)
             .into_iter()
-            .filter_map(|event| match event {
-                BusEvent::SidecarRestarted { which: SidecarId::Speech, reason } => Some(reason),
-                _ => None,
+            .filter_map(|event| {
+                if let BusEvent::SidecarRestarted { which: SidecarId::Speech, reason } = event {
+                    Some(reason)
+                } else {
+                    None
+                }
             })
             .collect();
         assert_eq!(told, [why], "{code:?}");
