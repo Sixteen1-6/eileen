@@ -1,0 +1,289 @@
+//! The terminal over agents, a person and a system that a test plays. The clock stands still but
+//! while everybody waits.
+
+use std::collections::VecDeque;
+use std::io;
+use std::sync::{Mutex, PoisonError};
+
+use eileen_mesh::backend::Happened;
+use eileen_mesh::node::MachineId;
+use eileen_platform::{FakePerson, PlatformError, Subscription};
+use tokio::sync::{Notify, oneshot};
+use tokio::task::yield_now;
+use tokio::time::sleep;
+
+use super::super::tests::{bash, wanted};
+use super::super::{READ, Rule};
+use super::*;
+use crate::wiring::person::tests::Asked;
+
+/// Long past any wait here: a test that gets there hangs.
+const HANG: Duration = Duration::from_secs(3_600);
+const ROOM: NonZeroUsize = NonZeroUsize::new(16).unwrap();
+
+/// What the person sees.
+#[derive(Clone, Default)]
+struct Screen(Arc<(Mutex<String>, Notify)>);
+
+impl Screen {
+    fn shown(&self) -> String {
+        self.0.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+}
+
+impl Write for Screen {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.0.lock().unwrap().push_str(std::str::from_utf8(buf).unwrap());
+        self.0.1.notify_one();
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// What the agents want, and what they were told.
+#[derive(Default)]
+struct Agents {
+    open: Mutex<Vec<Request>>,
+    told: Mutex<Vec<Answer>>,
+    /// How the next answers go. Without one they get there.
+    ways: Mutex<VecDeque<MeshError>>,
+}
+
+impl Agents {
+    fn told(&self) -> Vec<Answer> {
+        self.told.lock().unwrap().clone()
+    }
+}
+
+impl Source for Arc<Agents> {
+    fn open(&self) -> Vec<Request> {
+        self.open.lock().unwrap().clone()
+    }
+
+    async fn settle(&self, request: &Request, answer: Answer) -> Result<(), MeshError> {
+        self.told.lock().unwrap().push(answer);
+        if let Some(why) = self.ways.lock().unwrap().pop_front() {
+            return Err(why);
+        }
+        self.open.lock().unwrap().retain(|open| open != request);
+        Ok(())
+    }
+}
+
+/// A terminal that runs, and all around it.
+struct Table {
+    screen: Screen,
+    /// How much of the screen the person has read.
+    read: usize,
+    keys: Option<Sender<Typed>>,
+    agents: Arc<Agents>,
+    events: broadcast::Sender<MeshEvent>,
+    asked: Asked,
+    /// Told each time the system's window opens.
+    opens: Arc<Notify>,
+    _watching: Subscription,
+    over: oneshot::Sender<()>,
+    runs: JoinHandle<()>,
+}
+
+/// A line for whoever goes. The other events here say only that something is to be looked at.
+fn says(event: &MeshEvent) -> Option<String> {
+    matches!(event.what, Happened::Away).then(|| "studio is away.".to_owned())
+}
+
+impl Table {
+    /// Starts where `open` is wanted already.
+    fn new(open: Vec<Request>) -> Self {
+        let agents = Arc::new(Agents { open: Mutex::new(open), ..Agents::default() });
+        let (keys, typed) = channel::bounded("test.typed", ROOM);
+        let (events, news) = channel::broadcast(ROOM);
+        let (over, ended) = oneshot::channel();
+        let (screen, asked) = (Screen::default(), Asked::new());
+        let opens = Arc::new(Notify::new());
+        let opened = Arc::clone(&opens);
+        let watching = asked.check.watch(Box::new(move |_| opened.notify_one()));
+        let talk = Talk::new(typed, screen.clone());
+        let terminal = Terminal::new(talk, Arc::clone(&agents), asked.person());
+        let ends = async { drop(ended.await) };
+        let runs = spawn("test.terminal", terminal.runs(news, says, ends));
+        let keys = Some(keys);
+        let (read, _watching) = (0, watching);
+        Self { screen, read, keys, agents, events, asked, opens, _watching, over, runs }
+    }
+
+    fn happens(&self, what: Happened) {
+        let machine = MachineId::from_random([7; 16]);
+        assert!(self.events.send(MeshEvent { machine, what }).is_ok());
+    }
+
+    /// An agent wants this too.
+    fn wants(&self, request: Request) {
+        self.agents.open.lock().unwrap().push(request);
+        self.happens(Happened::Up);
+    }
+
+    /// Reads on until `words` are there, and gives all that came.
+    async fn until(&mut self, words: &str) -> String {
+        let reads = async {
+            loop {
+                let shown = self.screen.shown();
+                let new = &shown[self.read..];
+                if new.contains(words) {
+                    return new.to_owned();
+                }
+                self.screen.0.1.notified().await;
+            }
+        };
+        let new = timeout(HANG, reads).await;
+        let new = new.unwrap_or_else(|_| panic!("no {words:?} in {:?}", self.screen.shown()));
+        self.read += new.len();
+        new
+    }
+
+    /// Types a line, once what was read last was there for long enough.
+    async fn types(&self, line: &str) {
+        sleep(READ).await;
+        self.keys.as_ref().unwrap().send(Typed::now(line)).await.unwrap();
+    }
+
+    /// Reads the next request, types `yes`, and waits for the system's window.
+    async fn opens(&mut self) {
+        self.until("that the agent is to hear.").await;
+        self.types("yes").await;
+        self.until("type `no` here.").await;
+        timeout(HANG, self.opens.notified()).await.unwrap();
+    }
+
+    async fn ends(self) -> (Arc<Agents>, Asked) {
+        self.over.send(()).unwrap();
+        timeout(HANG, self.runs).await.unwrap().unwrap();
+        (self.agents, self.asked)
+    }
+}
+
+fn run(number: u64) -> Request {
+    wanted(1, number, bash(&format!("run {number}")))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_yes_goes_to_the_agent_once_the_system_has_checked_the_person() {
+    // Wanted before this program started.
+    let mut table = Table::new(vec![run(1)]);
+    assert!(table.until("asks for your yes.").await.starts_with('\u{7}'), "the bell rings");
+    table.opens().await;
+    assert_eq!(table.agents.told(), [], "a typed yes is none");
+    assert!(table.asked.check.answer(CheckAnswer::Allowed));
+    table.until("Claude on studio (fix-login) was told yes.").await;
+    assert_eq!(table.agents.told(), [Answer::Yes]);
+    // The next one comes with an event, and its answer has to be sent twice.
+    table.agents.ways.lock().unwrap().push_back(MeshError::NoAnswer);
+    table.wants(run(2));
+    table.until("run 2").await;
+    table.types("no, use the tests").await;
+    table.until("that computer gave no answer in time").await;
+    table.types("no").await;
+    table.until("was told no.").await;
+    let words = Answer::No(Some("use the tests".to_owned()));
+    let (agents, asked) = table.ends().await;
+    assert_eq!(agents.told(), [Answer::Yes, words, Answer::No(None)]);
+    assert_eq!(asked.check.asked().len(), 1, "a no needs no check");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_end_takes_the_open_check_back_and_waits_for_its_window() {
+    let mut table = Table::new(vec![run(1)]);
+    table.opens().await;
+    assert!(table.asked.check.is_open());
+    let (agents, asked) = table.ends().await;
+    assert!(!asked.check.is_open());
+    assert_eq!(agents.told(), []);
+}
+
+#[tokio::test(start_paused = true)]
+async fn no_check_stays_open_without_its_terminal() {
+    let mut table = Table::new(vec![run(1)]);
+    table.opens().await;
+    table.runs.abort();
+    let goes = async {
+        while table.asked.check.is_open() {
+            yield_now().await;
+        }
+    };
+    timeout(HANG, goes).await.unwrap();
+    assert_eq!(table.agents.told(), []);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_check_that_the_system_does_not_open_leaves_the_request_standing() {
+    let mut table = Table::new(vec![run(1)]);
+    let why = PlatformError::Refused { what: "the check", reason: "the screen is locked" };
+    table.asked.check.set_cannot_ask(Some(why));
+    table.until("asks for your yes.").await;
+    table.types("yes").await;
+    table.until("the screen is locked.").await;
+    table.asked.check.set_cannot_ask(None);
+    table.asked.check.set_person(FakePerson::Answers(CheckAnswer::Allowed));
+    table.types("yes").await;
+    table.until("was told yes.").await;
+    assert_eq!(table.agents.told(), [Answer::Yes]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn who_comes_and_goes_is_told_beside_the_requests() {
+    let mut table = Table::new(Vec::new());
+    table.happens(Happened::Away);
+    table.until("studio is away.\n").await;
+    let mut request = run(1);
+    request.want.waits_s = 60;
+    table.wants(request);
+    table.until("asks for your yes.").await;
+    table.happens(Happened::Away);
+    table.until("studio is away.\n").await;
+    // Its computer says nothing more, so the time runs here.
+    table.until("in time, which is a no.").await;
+    table.ends().await;
+
+    let (events, news) = channel::broadcast(ROOM);
+    let (over, ended) = oneshot::channel::<()>();
+    let screen = Screen::default();
+    let machine = MachineId::from_random([7; 16]);
+    for what in [Happened::Up, Happened::Away] {
+        assert!(events.send(MeshEvent { machine: machine.clone(), what }).is_ok());
+    }
+    let talk = Talk::nobody(screen.clone());
+    let runs = spawn("test.terminal", runs(talk, None, news, says, async { drop(ended.await) }));
+    while screen.shown().is_empty() {
+        screen.0.1.notified().await;
+    }
+    over.send(()).unwrap();
+    timeout(HANG, runs).await.unwrap().unwrap();
+    assert_eq!(screen.shown(), "studio is away.\n");
+}
+
+#[tokio::test(start_paused = true)]
+async fn once_the_input_ends_an_agent_hears_a_no_at_once() {
+    let mut table = Table::new(Vec::new());
+    table.keys = None;
+    table.until("Nobody can type here any more").await;
+    table.wants(run(1));
+    let told = async {
+        while table.agents.told().is_empty() {
+            yield_now().await;
+        }
+    };
+    timeout(HANG, told).await.unwrap();
+    let (agents, _) = table.ends().await;
+    assert_eq!(agents.told(), [Answer::Rule(Rule::Nobody.for_the_agent())]);
+}
+
+#[test]
+fn only_a_yes_allows_and_each_answer_says_whose_it_is() {
+    let words = || "use the tests".to_owned();
+    assert_eq!(permit_of(Answer::Yes), (true, PermitBy::Person, None));
+    assert_eq!(permit_of(Answer::No(None)), (false, PermitBy::Person, None));
+    assert_eq!(permit_of(Answer::No(Some(words()))), (false, PermitBy::Person, Some(words())));
+    assert_eq!(permit_of(Answer::Rule("use the tests")), (false, PermitBy::Rule, Some(words())));
+}

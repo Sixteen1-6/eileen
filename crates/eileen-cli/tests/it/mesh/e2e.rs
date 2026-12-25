@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use eileen_cli::mesh::MeshError;
 use eileen_cli::mesh::folder::Folder;
 use eileen_cli::mesh::serve::{Served, Setup};
+use eileen_cli::mesh::talk::Talk;
 use eileen_cli::wiring::routes;
 use eileen_mesh::tools;
 use eileen_runtime::cli::{Process, RunArgs};
@@ -139,7 +140,8 @@ fn as_the_laptop() {
         let (at, pipe) = (var(HOME_AT).unwrap().parse().unwrap(), "no-door".to_owned());
         let setup = Setup { held: &held, at, pipe, stub: routes.stub.take() };
         let made = process.enter(|root| Served::make(root, setup))?;
-        process.run("Mesh", |shutdown| made.run(shutdown, io::stdout()))
+        let talk = Talk::nobody(io::stdout());
+        process.run("Mesh", |shutdown| made.run(shutdown, talk, None))
     });
     assert_eq!(served, Ok(()));
 }
