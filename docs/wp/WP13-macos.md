@@ -389,6 +389,38 @@ the tests check the terminal itself, not only the ids. Left: std's `CommandExt::
 (`process_setsid`, unstable) would let the spawn use `posix_spawn` with `POSIX_SPAWN_SETSID`
 again instead of fork and exec; take it once it is stable.
 
+### The HUD's texts (`claude/project-thread-4aet1j`)
+
+`eileen-hud-mac` starts with the engine that the layout asks how much room a text takes
+(`eileen_platform::hud::TextMeasure`), on Core Text with the system's own font. It shapes each
+paragraph once and takes its lines from Core Text's typesetter. The lines it counted are the very
+lines it hands out to be drawn, each with its place in the text's box; a text that does not fit ends
+in an ellipsis, and a caption shows its last lines. Nothing calls it yet: the painting and the
+windows come next.
+
+- **Read.** Zed's gpui 0.2.2
+  ([line_layout.rs](https://docs.rs/crate/gpui/0.2.2/source/src/text_system/line_layout.rs),
+  [line_wrapper.rs](https://docs.rs/crate/gpui/0.2.2/source/src/text_system/line_wrapper.rs),
+  Apache-2.0) and the Core Graphics backend of piet 0.7.0
+  ([text.rs](https://github.com/linebender/piet/blob/v0.7.0/piet-coregraphics/src/text.rs),
+  [ct_helpers.rs](https://github.com/linebender/piet/blob/v0.7.0/piet-coregraphics/src/ct_helpers.rs),
+  Apache-2.0 or MIT). Ideas only; no code was copied.
+- **The same.** From gpui, a text stays laid out for as long as each frame, or the one before it,
+  asks for it. From piet, one layout answers both the measuring and the drawing.
+- **Better here.**
+  - gpui finds where a line ends by adding up the widths of single letters, which is wrong for
+    letters that join or move closer, and it may break a Thai word anywhere. The typesetter knows
+    each script's rules and measures the shaped line.
+  - piet takes a text's direction from its first letter that has one. A name in Hebrew at the start
+    of an approval would then move the rest of the question to its other side, so here a text reads
+    from left to right as a whole, and the words in it as their script does.
+  - The width a text says it takes is tried again. The space between two letters depends on both, so
+    a line can need a little more room before it is cut from the next one than after, and a button
+    as wide as its text would then wrap it (`a_text_fits_in_the_room_the_engine_says_it_takes`,
+    over 14 texts, Hebrew, Arabic, Japanese, Thai and emoji among them).
+  - A text that Core Text calls too much work to lay out has no answer. It shows as an ellipsis, and
+    the layout offers no click that agrees to it.
+
 ## Surprises
 
 On macOS 27.2.1 arm64, `cargo xtask pre-push` stopped before formatting with
