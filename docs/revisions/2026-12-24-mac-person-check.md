@@ -7,6 +7,7 @@ the audio crate's, and section 3.1's `lint-repo` rule lets this one crate link i
 answer, since an agent may have been given the account's. It falls back to the usual question only
 where the computer has no sensor or no finger is enrolled. It is refused while the sensor is locked
 or its keyboard is disconnected, because a program can bring either about, and under a closed lid,
-where the Mac does not tell such a keyboard from none. [MACOS.md](../MACOS.md) section 4 says how
-the Mac asks, and section 9 what the first window has to show. Decision D108.
+where the Mac does not tell such a keyboard from none. Section 2.20, whose two questions these are,
+says so too. [MACOS.md](../MACOS.md) section 4 says how the Mac asks, and section 9 what the first
+window has to show. Decision D108.
 Contract change: none.
