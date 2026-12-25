@@ -2,7 +2,7 @@
 //! and holds the lockfile that Eileen writes against that.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 
 use serde_json::{Map, Value};
 
@@ -48,29 +48,33 @@ pub(super) fn holds(data: &[u8]) -> Result<(), &'static str> {
         return Err("the size of a lockfile did not decide whether it is too large");
     }
     let Ok(install) = checked else { return Ok(()) };
+    let own_key = format!("node_modules/{name}");
     let own_folder = Path::new(LOCK_FOLDER).join("node_modules").join(name);
-    let [script] = install.args.as_slice() else {
-        return Err("the launch command takes more or less than the script");
+    let is_inside = |script: &PathBuf| {
+        *script != own_folder
+            && script.starts_with(&own_folder)
+            && script.components().all(|part| part != Component::ParentDir)
     };
-    let script = Path::new(script);
-    if install.command != "node"
-        || script == own_folder
-        || !script.starts_with(own_folder)
-        || script.components().any(|part| part == Component::ParentDir)
-    {
-        return Err("the launch command leaves the server's folder");
+    // The server's own `package.json` says what npm's lockfile does, or anything else.
+    let own = listed.and_then(|listed| listed.get(&own_key)).map(Value::to_string);
+    let same = own.and_then(|own| install.script(own.as_bytes()));
+    if install.own != own_folder || !same.is_some_and(|script| is_inside(&script)) {
+        return Err("the server has no start script, or one outside its folder");
+    }
+    if install.script(data).is_some_and(|script| !is_inside(&script)) {
+        return Err("a server's own file starts a script outside its folder");
     }
     if !install.is_there(data) {
         return Err("a record of every package does not show a whole install");
     }
     let mut less = lock.clone();
     let packages = less.get_mut("packages").and_then(Value::as_object_mut);
-    packages.and_then(|packages| packages.remove(&format!("node_modules/{name}")));
+    packages.and_then(|packages| packages.remove(&own_key));
     if install.is_there(less.to_string().as_bytes()) {
         return Err("an install without the server itself passes for a whole one");
     }
     let listed = listed.ok_or("a lockfile without packages was accepted")?;
-    written_is_sound(listed, &format!("node_modules/{name}"), words, &install)
+    written_is_sound(listed, &own_key, words, &install)
 }
 
 /// Whether an entry has this field and it is `true`.

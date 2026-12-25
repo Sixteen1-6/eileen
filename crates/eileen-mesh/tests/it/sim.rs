@@ -131,14 +131,14 @@ pub(super) fn roster(seed: u8) -> Roster {
     Roster::new([seed; 16], [seed; 32]).unwrap()
 }
 
-fn paired() -> (Roster, Roster) {
+pub(super) fn paired() -> (Roster, Roster) {
     let (mut one, mut two) = (roster(1), roster(2));
     one.pair(two.keys().public(), "two", None).unwrap();
     two.pair(one.keys().public(), "one", None).unwrap();
     (one, two)
 }
 
-fn about() -> About {
+pub(super) fn about() -> About {
     About {
         machine: MachineId::from_random([0; 16]),
         run: RunId::from_random([5; 16]),

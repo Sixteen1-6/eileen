@@ -705,6 +705,133 @@ Every pull request also meets the rules section 6.1 sets for every package.
   or an alias the user made under a program's name; and who uses it, since nothing calls it yet.
   Tests: `eileen-core::shell::tests::*`,
   `eileen-core::it::fuzz_corpus::shell_command_corpus_replays`, `eileen-runtime::it::shells::*`.
+- Every question to the brain ends, and the user hears of it (`wp1/question-ends`). The simulator's
+  invariant 19, `questions_to_the_brain_end` (`invariants/questions.rs`), follows each turn the core
+  routes to the brain. The step that routes it gives a sign that it was taken, and where that sign is
+  the HUD's line, no older words cover it as the question is asked. It is asked within 100 ms, the
+  core's own wait for the device's stop report. Its end, a `TurnDone` for it or the `Exited` of its
+  process, is on its way from the moment it is sent, and the core waits for it and for no other,
+  which the open `brain.turn` spans show. By the time its end came the user was told something for
+  it: words sent to the voice or shown or, only when the core was unsure whom the question was for
+  and the brain wrote no answer, the question itself greyed. What the bus was told counts for
+  nothing, since nobody sees it. And it is taken back
+  only for what takes its place: a newer question, a command, or a deep answer that it asked for and
+  that found something. Each rule is judged in the step that can break it, with no time limit on an
+  answer, since how long a brain may be silent is the harness's own deadline.
+  What it showed in the core, with the runs that broke it kept as regression files:
+  - A model may end a turn well with no text, above all after a tool's result, and Eileen said
+    nothing. Now she says what the core did for the brain in that turn, at most eight things, each in
+    the sentence it already had for it ("Started the hello file.", "Cancelled the river report."),
+    and otherwise why the turn failed, or the apology. What was done goes before why it failed,
+    since a reason asks the user to ask again, which would do it twice. A job is told of as it is by
+    then: one that was cancelled since did not start, and a lookup that found nothing says so. A
+    lookup that nobody asked for is left out. Words that may not have been for her are greyed
+    instead, as before.
+  - A reply of marks alone, such as "...", an emoji or an empty code fence, passed for an answer,
+    though the voice is silent on it. Text without a letter or a digit is now left out everywhere:
+    of her speech, the HUD, a deep answer and the rest that "go on" plays.
+  - An answer for the screen alone that the panel shows already changed nothing, so nothing said that
+    it came. Now she says "The answer is still on the HUD.", and only when it is there: at its end the
+    reply takes the panel back from whatever came there since. Until then its lines leave a panel that
+    begins with them alone, or a table asked for twice would shrink to its first line and grow again.
+    One that breaks off leaves such a panel alone for good, and she says why it broke off.
+  - An answer for the screen alone also lost the panel to a deep answer that landed while the brain
+    was writing it, and nothing said that it came. Now such a reply takes the panel at its end, since
+    the user asked for it last, and the deep answer stays under it with its name above, since the
+    user asked for that too. A deep answer from before the question stays in the same way under any
+    reply's part for the screen, if she has not told of it yet, neither with its first sentence nor
+    with "The answer is on the HUD.": the user may have been asking the question just then. While the
+    reply comes in, the panel has its lines alone, so that it only grows at its end: at any other
+    change the HUD drops a click on Close that is under way, and the console prints all of the panel
+    again. A reply that the user closes gives the panel to the deep answer, with its name, and does
+    not come up again itself: a long reply leaves no room for what is under it, and the HUD does not
+    scroll. A reply with spoken words leaves the panel to a deep answer that lands since the
+    question, as before, but now only until the user closes that one. So does one that breaks off,
+    and she says why it broke off.
+  - A question typed while she was muted or without her speech process could leave an older answer
+    on the HUD's line, as if it were the new one's, and a muted Eileen sounds no earcon either. Now
+    the line says "Thinking...", as it did during a call, and the rest of a reply that was stopped
+    for the question does not cover it.
+  - "Go on" while she could not speak cut off the answer that was coming on the HUD, for what was
+    left of an older one, or for the same words once more when a mute had cut that very answer. Now
+    an answer that begins on the HUD ends what was left of the one before, as one that she begins to
+    speak always did, and "go on" lets it finish there. An answer that was complete lost its end that
+    way too, and a question that waited was dropped, for words that the HUD's line had already. Now
+    "go on" leaves the line and the question alone when those words are anywhere on it (found by random
+    runs beyond the seeds: `flaky-sidecars`, seed 609002). And words that "go on" could only show are
+    still there for the next "go on", to be said once she can speak.
+  - Her name over an answer stops it when the pause is decided, but the core took the answer for over
+    only with the brain's next words. After a mute in between, those came on the HUD. Now the stop
+    ends the answer.
+  So that the seeds reach all this, the simulated brain can end a turn with no words
+  (`sim.brain.empty`: nothing at all, or only marks), after its tool calls, and fail to start
+  (`sim.brain.no_start`: its process exits during a turn, and the next one in place of its `Ready`),
+  for the next reason each time. A test holds the seeds to every fault of the brain. As in the
+  harness, a question taken back before its process was asked gives nothing at all. And two of the
+  generator's phrases sound like a follow-up now, so the seeds have turns that the core is unsure
+  of: the brain answers the one and ignores the other, which is talk to someone else. A third asks to
+  be shown something, which the brain answers on the screen alone.
+  Those turns showed a flaw in the runs themselves. After a restart of the core the user's open turn
+  went on, though the speech process that gave it its ID goes with the old core. The new core, which
+  had not heard it start, then routed speech from a call (invariant 9, `flaky-sidecars`, seed 6024).
+  A turn now ends with the core that heard it. That has a test and no regression file, since the
+  recorded inputs are what was wrong.
+  Read first, for what to say: Home Assistant's `conversation/util.py` and `chat_log.py` (a02ad218),
+  where an empty answer is a silent one and takes the place of the tool's own sentence; LiveKit
+  Agents' `voice/agent_activity.py` (a1e3c415), which takes the tools away at the last step so that
+  the model has to write something, and says nothing if it does not; Pipecat's
+  `turns/empty_user_turn.py` (7d96b511), which answers a user's turn with no words but not a model's;
+  and Anthropic's
+  [stop reasons](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons), which
+  says that empty answers happen. Better here: no second model turn, which costs seconds of silence
+  and may come back as empty, but at once what the core knows. For two answers on one screen:
+  OpenVoiceOS' `ovos_gui/namespace.py` (c4a6c869), a stack of pages whose top is all the user sees.
+  Closing that brings back the one below, but a newer page drops it if nothing marked it to stay, and
+  nothing says so. Better here: what the user may not know of needs no mark to be kept, and it stands
+  under the newer answer, not behind it. For the check: Coyote's and P's
+  monitors (2772c205, 05038c89), where a state is hot while something is owed, and a run that stays
+  or ends hot is a failure; TigerBeetle's `src/vopr.zig` (aea893f0), which heals every fault and
+  then wants convergence in time; and Stateright's `eventually` (5cea78f2). Better here: what the
+  parts still have to send is in a queue the check can read, so whether a question will end is known
+  when it is asked, with no bound to tune and in the step that loses it.
+  Not covered: a command such as "what time is it" still drops a question that waits for its answer,
+  as the core is built to, and a core that restarts lets its question go with its brain. A brain that
+  says "Let me check that." before a tool call and nothing after its result counts as having
+  answered. A request that the core refused gets the apology, although the brain got a better
+  sentence for it ("I can't find that job."). A deep answer is gone once a second one lands, or once
+  a later reply takes the panel from the whole one above it, since the core keeps no answers yet.
+  For the same reason a reply's part for the screen is gone once a deep answer lands after its end,
+  whatever that one is about. She counts as having told of a deep answer as she begins to, though the
+  next question can cut her off. A lookup that she started herself, or that found nothing, is still
+  told of with a hint, which the HUD draws in quotes as something to say, and which the next deep
+  answer clears. "Go on" after an unmute says what was left when she was
+  muted and ends the reply there: what came on the HUD since is not said. While the device still has
+  to report where she stopped, the check cannot know whether "go on" will have anything to play, and
+  takes it for a command that does something; the core's own tests cover that. And words given to a
+  device that plays nothing (`PlaybackEvent::Stalled`) count as said, though nobody heard them and the
+  core does not put them on the HUD yet.
+  Tests: `eileen-sim::invariants::tests::questions::*` (each rule kept, and broken by hand),
+  `eileen-sim::world::tests::invariant_19_catches_a_question_that_nobody_ends`,
+  `eileen-sim::parts::tests::an_empty_answer_ends_well_after_its_calls_with_no_words`,
+  `eileen-sim::parts::tests::a_turn_waits_for_a_starting_process_whose_exit_ends_it_if_it_cannot_start`,
+  `eileen-sim::it::world::an_empty_answer_is_answered_with_an_apology_or_what_the_brain_did`,
+  `eileen-sim::it::world::a_question_that_waits_for_a_brain_that_cannot_start_is_told_why`,
+  `eileen-sim::it::world::a_run_has_answers_for_the_screen_alone`,
+  `eileen-sim::it::addressee::a_run_has_follow_ups_that_its_brain_ignores_and_others_that_it_answers`,
+  `eileen-sim::it::addressee::text_that_a_tool_call_lets_out_while_she_is_muted_answers_the_question`,
+  `eileen-sim::it::addressee::an_answer_in_the_words_of_the_line_is_told_by_it`,
+  `eileen-sim::it::jobs::deep_answer::a_question_that_only_gets_an_anticipated_lookup_is_told_that_there_is_no_answer`,
+  `eileen-sim::run::tests::a_turn_that_a_core_restart_cut_short_is_never_heard_of_again`,
+  `eileen-sim::it::pr_seeds::the_seeds_reach_every_fault_of_the_brain`,
+  `eileen-core::tests::no_answer::*`,
+  `eileen-core::tests::ignored::only_a_question_surely_for_eileen_takes_an_older_line_away`,
+  `eileen-core::tests::screen::*`, `eileen-core::clauses::tests::marks_go_out_only_with_words`,
+  `eileen-core::tests::barge_in::go_on_plays_no_rest_older_than_the_answer_on_the_hud`,
+  `eileen-core::tests::barge_in::go_on_lets_an_answer_that_was_cut_finish_on_the_hud`,
+  `eileen-core::tests::barge_in::go_on_leaves_a_rest_that_the_hud_shows_where_it_is`,
+  `eileen-core::tests::barge_in::go_on_leaves_a_line_with_the_rest_in_it_where_it_is`,
+  `eileen-core::tests::barge_in::go_on_says_what_it_could_only_show_before` and
+  `eileen-core::tests::barge_in::a_reply_stopped_by_her_name_shows_no_more_once_she_is_muted`.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
@@ -798,8 +925,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   stuck CLI would; the other slots answer at once. The core's per-turn filter (it accepts text
   only for the turn in flight) already drops the late answer, which `it::world` shows; the
   per-instance filter of invariant 15 is shown through the core once the core starts a fallback.
-- A turn sent to a slot with no process starts one first, as the driver would; the primary
-  runs from the start as instance 1, as the runtime starts it before the core's first step.
+- A turn sent to a slot with no process is refused at once from instance 0, as the harness refuses
+  it; the primary runs from the start as instance 1, as the runtime starts it before the core's
+  first step.
 - A memory reading is due every 5 s of virtual time and goes before a timer or a part's answer
   only when strictly earlier, so the readings never reorder what the slice tests deliver.
 
@@ -860,7 +988,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   the start of a reply is what the user reads first.
 - Muting or a call during a reply puts its unheard part on the HUD ahead of any more text
   from the same reply. A newer answer shown while muted keeps the line even if the user
-  unmutes before playback reports the stop. The unheard part stays available for "go on".
+  unmutes before playback reports the stop. The unheard part stays available for "go on", shown or
+  not, until she begins to say anything else or the brain's next answer comes on the HUD.
 - A clause that comes back ready with no samples has nothing to hear, and no `Drained` will come
   for it, so a closed utterance ends with its last clause that has sound, or at once when none
   has. The words of such a clause were not heard: they go to the HUD and are left out of
@@ -874,9 +1003,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   that was stopped (BUILD.md section 1, E9: "after a real interruption"). Said while Eileen is
   speaking, pausing or still thinking with no such rest, it lets that reply finish. Before
   `wp1/go-on-keeps-answer` it interrupted the brain first, so the words already synthesized
-  played on and the rest of the answer never came. Two cases still lose part of an answer: "go
-  on" while a call or a mute has moved a streaming answer to the HUD, which drops what is there;
-  and a "go on" that begins with the name and is slow to be recognized, since a partial that has the name but not yet "go on" stops Eileen at the 600 ms decision. Tests: the four `go_on` tests of `tests::barge_in`.
+  played on and the rest of the answer never came. One case still loses part of an answer: a "go
+  on" that begins with the name and is slow to be recognized, since a partial that has the name but
+  not yet "go on" stops Eileen at the 600 ms decision. Tests: the `go_on` tests of
+  `tests::barge_in`.
 - A primary brain process that exits, while starting or once ready, is started again with
   `BrainCmd::Start` after one backoff step, the speech process's own (1 s doubling to 60 s, from
   1 s again once a process stayed up a minute after its `Ready`), or at once when a turn is sent
@@ -908,11 +1038,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
   HUD's panel as Markdown, a whole line at a time while it streams, at most ten times a second
   (a line held back is shown by a timer once that time has passed, so a reply that stalls on a
   tool call still shows it), and the rest at the end, and is never spoken. Its first lines replace
-  any panel shown before the turn started and any notice still to be spoken about one; a deep
-  answer that lands after the turn starts, or the user closing the panel once the reply's lines
-  are on it, keeps the panel from it for good. A reply that answered only on the panel
-  counts as an answer: a failed turn after it gets no apology, and the user's next turn does not
-  resend its request. A stopped reply shows nothing more, an ignored one nothing, and a
+  any panel shown before the turn started, unless that begins with them, and any notice still to be
+  spoken about one. A deep answer that lands after the turn starts keeps the panel until the user
+  closes it, unless the screen part turns out to be the whole reply, which then takes it at its end.
+  That deep answer, or one from before the turn that she has not told of yet, stays under the reply,
+  and the notice about it is still spoken. Once the user closed the panel with the reply's
+  lines on it, no more of that reply comes up, and the deep answer has the panel. A reply that
+  answered only on the panel counts as an answer while the panel has it: a failed turn after it gets
+  no apology, and the user's next turn does not resend its request. A stopped reply shows nothing
+  more, an ignored one nothing, and a
   Markdown rule before the marker ends the speech but keeps the screen part. Before `wp1/hud-part`
   the cutter threw it away. Read first: Pipecat's `utils/text/pattern_pair_aggregator.py` (commit
   a5dc0dd478, BSD-2-Clause; nothing taken), which pulls delimited spans out of the stream to TTS
@@ -943,8 +1077,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   it leaves with no letter or digit; fewer than six marks before the first words, such as "...", wait for
   those words, so they are not spoken ahead of it; a reply cut off inside it, past its first three
   dashes, counts as having it. On an unsure turn that has not acted it counts from that moment,
-  without waiting for the end of its line; on any other turn it is only left out, and a reply of
-  nothing else gets the apology, unless the brain acted. Where it stands is not judged: on an unsure
+  without waiting for the end of its line; on any other turn it is only left out, and after a reply of
+  nothing else she says what the brain did, or the apology. Where it stands is not judged: on an unsure
   turn a wrong guess only greys words that a click runs, while the other way round private words are
   published and she says the marker aloud. When the marker comes after an unsure turn's answer
   began, the speech stops and its HUD line is taken back, but no `Ignored` follows a `Heard`, the
