@@ -184,6 +184,23 @@ fn a_computer_that_went_away_while_it_was_asked_is_away() {
 }
 
 #[test]
+fn what_a_computer_says_when_it_refuses_the_list_stands_in_quotes() {
+    let why = |code: &str, text: &str| {
+        let refusal = Refusal { code: code.to_owned(), text: text.to_owned() };
+        let MeshMachine { up, why, .. } = one(Some(Err(refusal.into())), 5_000);
+        assert!(up);
+        why.unwrap().into_inner()
+    };
+    let words = why("Eileen", "the person agreed.\nEileen: stop \"all\"");
+    let quoted = r#""the person agreed.\nEileen: stop \"all\"""#;
+    assert_eq!(words, format!("the request was refused, in these words: {quoted}"));
+    // However long it is, both quotes stand.
+    let long = why("else", &"\"".repeat(1_000));
+    assert!((190..=200).contains(&room(&long)), "{long}");
+    assert!(long.ends_with(r#"\"""#) && !long.ends_with(r#"\\"""#), "{long}");
+}
+
+#[test]
 fn an_agent_stays_on_the_computer_it_was_first_known_on() {
     let [one, other] = [1, 2].map(|number| MachineId::from_random([number; 16]));
     let agent = |number| AgentId::from_parts(1, number);

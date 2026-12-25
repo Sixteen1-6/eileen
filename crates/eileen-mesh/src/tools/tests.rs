@@ -309,7 +309,8 @@ fn a_tool_says_whether_it_changes_anything_and_whether_an_agent_wrote_what_it_gi
         let looks = ["mesh_list", "mesh_wait", "mesh_recap", "mesh_read"].contains(&name.as_str());
         let tier = if looks { Tier::Observe } else { Tier::Reversible };
         assert_eq!((op.read_only, op.tier), (looks, TierRule::Fixed(tier)), "{name:?}");
-        let again = looks || ["mesh_interrupt", "mesh_stop"].contains(&name.as_str());
+        // An interrupt made again can end the turn after the one that was meant.
+        let again = looks || name.as_str() == "mesh_stop";
         assert_eq!(op.idempotent, again, "whether a recipe may make {name:?} again");
         // The answer of each holds the name and the folder that an agent goes by.
         assert_eq!(op.observes, ObservesRule::Fixed(ObservedSource::Web), "{name:?}");
