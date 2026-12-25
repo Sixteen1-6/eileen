@@ -99,7 +99,7 @@ const SEEDS: [(&str, &str); 19] = [
     ("can-use-tool-allow", "can_use_tool 70bd7443-478d-4b77-8d60-d5c6ed0c44fe Bash"),
     ("can-use-tool-deny", "can_use_tool 59734163-8fdc-47d0-b37c-77a0447b7b05 Bash"),
     ("hand-cancel", "cancel req_1_0a1b2c3d"),
-    ("hand-error-secret", "error req_1_0a1b2c3d: fuzz-secret-7c1e was refused"),
+    ("hand-error-secret", "error req_1_0a1b2c3d: hook-secret-7c1e was refused"),
     ("hand-interrupt", "interrupt req_1_0a1b2c3d"),
     ("hand-no-request-id", "malformed"),
     ("hand-not-json", "malformed"),

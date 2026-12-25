@@ -163,7 +163,7 @@ fn an_error_s_fix_button_sends_its_id_under_a_plain_label() {
     let fix = frame.strip.hits().find(|(_, input)| matches!(input, HudInput::Fix { .. }));
     let (rect, input) = fix.expect("an error with a fix has a Fix button");
     assert_eq!(input, &HudInput::Fix { error: 7 });
-    assert_eq!(label_in(&frame, *rect).as_deref(), Some("Open Resolve"), "the fix's label");
+    assert_eq!(said_in(&frame, *rect), ["Open Resolve"], "the fix's label");
     // A label from elsewhere is shown whole, on the lines it needs.
     let long = format!("Open\nResolve{}", " again".repeat(20));
     let fix_label = Some(long.clone());
@@ -172,13 +172,13 @@ fn an_error_s_fix_button_sends_its_id_under_a_plain_label() {
     let (rect, input) =
         frame.strip.hits().find(|(_, i)| matches!(i, HudInput::Fix { .. })).unwrap();
     assert_eq!(input, &HudInput::Fix { error: 9 });
-    assert_eq!(label_in(&frame, *rect), Some(long));
+    assert_eq!(said_in(&frame, *rect), [long]);
     // A label with nothing to show still names the button.
     let blank = Some("\u{200b}\u{2800} ".to_owned());
     state.panel = Some(HudPanel::Error { id: 9, sentence: "No.".to_owned(), fix_label: blank });
     let frame = lay(&state, &DESKTOP);
     let (rect, _) = frame.strip.hits().find(|(_, i)| matches!(i, HudInput::Fix { .. })).unwrap();
-    assert_eq!(label_in(&frame, *rect).as_deref(), Some("Fix"));
+    assert_eq!(said_in(&frame, *rect), ["Fix"]);
 }
 
 #[test]
@@ -198,12 +198,14 @@ fn a_short_work_area_keeps_the_fix_phrase_longer_than_the_button() {
     assert!(phrase_alone, "some work area shows the phrase and not the button");
 }
 
-/// The text drawn inside `button` on the strip.
-fn label_in(frame: &Frame, button: Rect) -> Option<String> {
-    frame.strip.items.iter().find_map(|item| {
-        let Item::Text(text) = item else { return None };
-        within(&text.rect, &button).then(|| text.content.clone())
-    })
+/// The texts drawn inside `button` on the strip, in the order they are drawn.
+pub(super) fn said_in(frame: &Frame, button: Rect) -> Vec<&str> {
+    let items = frame.strip.items.iter().filter(|item| within(item.rect(), &button));
+    items
+        .filter_map(
+            |item| if let Item::Text(text) = item { Some(text.content.as_str()) } else { None },
+        )
+        .collect()
 }
 
 #[test]
@@ -309,7 +311,8 @@ fn errors_and_questions_say_how_to_answer_by_voice() {
 #[test]
 fn a_panel_debug_leaves_its_text_out() {
     for open in [facts(), HudPanel::Machine(super::machine::owners_shape()), session_question()] {
-        let built = panel::build(&open, &[], 10_000, ctx(&FixedWidth)).unwrap();
+        let layout = state(Corner::TopLeft).layout;
+        let built = panel::build(&open, &[], layout, 10_000, ctx(&FixedWidth)).unwrap();
         let debug = format!("{built:?}");
         for personal in ["Ana", "Sam's headphones", "eileen", "config format"] {
             assert!(!debug.contains(personal), "{debug}");
