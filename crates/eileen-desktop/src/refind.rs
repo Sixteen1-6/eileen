@@ -79,13 +79,15 @@ const MAX_ANSWERS: usize = 6;
 const LAYOUT: [&str; 3] = ["Pane", "Group", CUSTOM];
 
 /// The control types of the items a list, a tree, a table, a tab strip or a menu holds.
-const ITEMS: [&str; 6] = ["ListItem", CELL, "TreeItem", "HeaderItem", "TabItem", "MenuItem"];
+pub(crate) const ITEMS: [&str; 6] =
+    ["ListItem", CELL, "TreeItem", "HeaderItem", "TabItem", "MenuItem"];
 
 /// The control types, items aside, of what is there to be pressed.
-const PRESSED: [&str; 6] = [BUTTON, "CheckBox", "Hyperlink", "Image", "RadioButton", "SplitButton"];
+pub(crate) const PRESSED: [&str; 6] =
+    [BUTTON, "CheckBox", "Hyperlink", "Image", "RadioButton", "SplitButton"];
 
 /// The control types whose names are the text a window shows.
-const SHOWN: [&str; 3] = ["Text", "Hyperlink", "Image"];
+pub(crate) const SHOWN: [&str; 3] = ["Text", "Hyperlink", "Image"];
 
 /// The control types whose names are what a user or a site wrote (`foo_bar.py`), where another
 /// spelling is another thing. An app's own labels may be spelled anew by an update.
@@ -103,14 +105,14 @@ const BUTTON: &str = "Button";
 const CUSTOM: &str = "Custom";
 
 /// The control type of a table's row and of a cell in it.
-const CELL: &str = "DataItem";
+pub(crate) const CELL: &str = "DataItem";
 
 /// The control type of a page or a document, whose name is its title.
-const DOCUMENT: &str = "Document";
+pub(crate) const DOCUMENT: &str = "Document";
 
 /// The control type of a window, whose name is its title. Chromium calls its own a pane, so the
 /// first node of a tree counts as one whatever its type.
-const WINDOW: &str = "Window";
+pub(crate) const WINDOW: &str = "Window";
 
 /// Win32's window class for dialogs.
 const DIALOG: &str = "#32770";
@@ -492,7 +494,7 @@ fn contents(tree: &ElementTree) -> Vec<Content> {
     contents
 }
 
-fn node(tree: &ElementTree, index: u32) -> Option<&ElementNode> {
+pub(crate) fn node(tree: &ElementTree, index: u32) -> Option<&ElementNode> {
     tree.nodes.get(usize::try_from(index).ok()?)
 }
 
@@ -565,7 +567,7 @@ fn lasting_class(class: &str) -> String {
 /// - An item's id that ends in a digit is its place in the list (`ListViewItem-3`).
 /// - A Win32 control's own id fits 16 bits, since a message carries it in a word; a larger
 ///   number is a window handle, which Windows Forms gives a control its app did not name.
-fn lasts(id: &str, kind: &str, in_page: bool) -> bool {
+pub(crate) fn lasts(id: &str, kind: &str, in_page: bool) -> bool {
     if in_page {
         let word = |part: &str| {
             part.is_empty() || (part.len() > 1 && part.chars().all(char::is_alphabetic))
@@ -600,7 +602,7 @@ fn dialog_title(title: &str) -> String {
 
 /// A title's parts, each without an unread count or a mark for unsaved work. A part that is only
 /// a count (`Anna - (5)`) is none.
-fn parts(title: &str) -> Vec<&str> {
+pub(crate) fn parts(title: &str) -> Vec<&str> {
     segments(title).into_iter().map(drop_decorations).filter(|part| !part.is_empty()).collect()
 }
 

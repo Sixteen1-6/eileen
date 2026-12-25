@@ -9,10 +9,14 @@
 //!
 //! An npm install takes two steps. The plan's command only works out the tree and writes it to
 //! `package-lock.json` in the folder. [`lock`] checks that lockfile and writes the one `npm ci`
-//! then installs from, and gives its digest and the launch command. Running the commands comes
-//! later.
+//! then installs from, and gives its digest and the launch command. Which packages of the tree the
+//! server needs depends on the [`platform`] that the user's Node.js runs on, so Node.js is asked
+//! for that first. Running the commands comes later.
 
 pub mod lock;
+mod needed;
+pub mod platform;
+mod range;
 
 use eileen_contracts::learn::PackageType;
 use eileen_contracts::tools::worker::RegistryServer;

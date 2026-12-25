@@ -108,8 +108,16 @@ async fn contained(answers: impl Future<Output = ()>) -> Result<(), String> {
 }
 
 async fn answer(node: &Node, stream: Wire) {
+    let mut guests = None;
     let accepted = match node.fresh() {
-        Ok(fresh) => accept(stream, &node.roster(), node.about(), || None, fresh).await,
+        Ok(fresh) => {
+            let offer = || {
+                let (offer, to) = node.front().offer()?;
+                guests = Some(to);
+                Some(offer)
+            };
+            accept(stream, &node.roster(), node.about(), offer, fresh).await
+        }
         Err(end) => Err(end),
     };
     match accepted {
@@ -123,8 +131,10 @@ async fn answer(node: &Node, stream: Wire) {
                 conn.close().await;
             }
         },
-        // No offer was given, so nobody meets here.
-        Ok(Accepted::Meeting(_)) => {}
+        Ok(Accepted::Meeting(guest)) => {
+            // To whoever showed the code that it knew, and to nobody if that one waits no more.
+            drop(guests.map(|guests| guests.try_send(guest)));
+        }
         Err(end) => tracing::debug!(why = %end, "a connection ended before it was linked"),
     }
 }
