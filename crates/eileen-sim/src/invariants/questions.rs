@@ -190,34 +190,8 @@ impl QuestionWatch {
     pub(crate) fn effect(&mut self, at_ms: u64, effect: &Envelope<Effect>, primary: Option<u32>) {
         let turn = effect.ctx.turn;
         match &effect.body {
-            Effect::Emit(BusEvent::TurnRouted { route: TurnRoute::Brain, reason })
-                if reason != "no_answer" =>
-            {
-                self.routed = turn.map(|turn| Routed { turn, at_ms, cued: false });
-                self.step.taken = turn;
-                self.step.replaced = true;
-            }
-            Effect::Emit(BusEvent::TurnRouted { route: TurnRoute::FastPath, reason }) => {
-                match reason.as_str() {
-                    // These leave a question alone; the last two were refused.
-                    "unmute" | "unmute_by_hand" | "cancel_by_user_only" => {}
-                    "go_on" if !self.stopping => self.step.goes_on = true,
-                    _ => {
-                        self.routed = None;
-                        self.step.replaced = true;
-                    }
-                }
-            }
-            Effect::Emit(BusEvent::Speaking { text, .. }) if says_something(text) => {
-                self.answered(turn);
-                self.step.replaced |= self.step.goes_on;
-            }
-            Effect::Emit(BusEvent::SpeakingStopped { .. }) => self.stopping = false,
-            Effect::Emit(BusEvent::JobCompleted { job, summary, .. })
-                if says_something(summary.get()) =>
-            {
-                self.step.found = Some(*job);
-            }
+            Effect::Emit(event) => self.event(at_ms, turn, event),
+            Effect::Hud(state) => self.shows(state),
             Effect::Audio(AudioCmd::Stop { .. }) => {
                 self.stopping = true;
                 if let Some(asked) = &mut self.asked {
@@ -240,22 +214,6 @@ impl QuestionWatch {
             Effect::Brain(BrainCmd::Interrupt { slot: BrainSlot::Primary }) => {
                 self.step.taken_back = self.asked.take();
             }
-            Effect::Hud(state) => {
-                let old = self.hud.as_ref();
-                if shows_an_answer(state, old) {
-                    self.step.shown |= !had_the_line(state, old);
-                    if self.step.answering {
-                        self.answered(self.asked.or(self.step.ended).map(|asked| asked.turn));
-                    }
-                }
-                let greyed = state.heard.as_ref().filter(|heard| heard.addressed == Some(false));
-                for asked in [&mut self.asked, &mut self.step.ended].into_iter().flatten() {
-                    if asked.unsure && greyed.is_some_and(|heard| heard.turn == asked.turn) {
-                        (asked.told, asked.coming) = (true, false);
-                    }
-                }
-                self.hud = Some((**state).clone());
-            }
             Effect::Persist(Record::JobUpsert(job))
                 if job.status == JobStatus::Completed && deep_answer_asked_for(job) =>
             {
@@ -272,13 +230,63 @@ impl QuestionWatch {
             | Effect::Learn(_)
             | Effect::Settings(_)
             | Effect::Persist(_)
-            | Effect::Emit(_)
             | Effect::SetTimer { .. }
             | Effect::CancelTimer(_)
             | Effect::Incident(_)
             | Effect::Notify(_)
             | Effect::Machine(_) => {}
         }
+    }
+
+    /// Follows an event about `turn`.
+    fn event(&mut self, at_ms: u64, turn: Option<TurnId>, event: &BusEvent) {
+        if let BusEvent::TurnRouted { route: TurnRoute::Brain, reason } = event {
+            // A turn that the core was unsure of is routed again when it ends with no answer.
+            if reason != "no_answer" {
+                self.routed = turn.map(|turn| Routed { turn, at_ms, cued: false });
+                self.step.taken = turn;
+                self.step.replaced = true;
+            }
+        } else if let BusEvent::TurnRouted { route: TurnRoute::FastPath, reason } = event {
+            match reason.as_str() {
+                // These leave a question alone; the last two were refused.
+                "unmute" | "unmute_by_hand" | "cancel_by_user_only" => {}
+                "go_on" if !self.stopping => self.step.goes_on = true,
+                _ => {
+                    self.routed = None;
+                    self.step.replaced = true;
+                }
+            }
+        } else if let BusEvent::Speaking { text, .. } = event {
+            if says_something(text) {
+                self.answered(turn);
+                self.step.replaced |= self.step.goes_on;
+            }
+        } else if let BusEvent::SpeakingStopped { .. } = event {
+            self.stopping = false;
+        } else if let BusEvent::JobCompleted { job, summary, .. } = event
+            && says_something(summary.get())
+        {
+            self.step.found = Some(*job);
+        }
+    }
+
+    /// Follows what the HUD shows now.
+    fn shows(&mut self, state: &HudState) {
+        let old = self.hud.as_ref();
+        if shows_an_answer(state, old) {
+            self.step.shown |= !had_the_line(state, old);
+            if self.step.answering {
+                self.answered(self.asked.or(self.step.ended).map(|asked| asked.turn));
+            }
+        }
+        let greyed = state.heard.as_ref().filter(|heard| heard.addressed == Some(false));
+        for asked in [&mut self.asked, &mut self.step.ended].into_iter().flatten() {
+            if asked.unsure && greyed.is_some_and(|heard| heard.turn == asked.turn) {
+                (asked.told, asked.coming) = (true, false);
+            }
+        }
+        self.hud = Some(state.clone());
     }
 
     /// Some of the answer to `turn` was said or shown.
