@@ -183,6 +183,22 @@ fn a_draft_that_is_ready_runs_what_has_not_passed_on_its_commit() {
     assert_eq!(decided(pushed), "true true all-green", "a push runs everything again");
 }
 
+/// GitHub runs at most five macOS jobs at once for the account. The runs that `main` started for
+/// commits the merge queue had just tested took a fifth of that, and every pull request waited.
+#[test]
+fn of_mains_runs_that_wait_only_the_newest_stays() {
+    let top: Vec<&str> = CI.lines().take_while(|line| *line != "jobs:").collect();
+    let at = top.iter().position(|line| *line == "concurrency:").unwrap();
+    assert_eq!(
+        top[at + 1..at + 3],
+        [
+            "  group: ci-${{ github.event.pull_request.number || github.ref }}",
+            "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}",
+        ],
+        "one group for `main`, whose run is not ended by the next, and one for each pull request"
+    );
+}
+
 /// `main` and the merge queue require a check called `all-green`. A skipped lane passes in it, so
 /// a run that left one out for a draft may not have a check of that name.
 #[test]
