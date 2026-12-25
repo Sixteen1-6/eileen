@@ -115,10 +115,13 @@ pub(crate) enum Reference {
 }
 
 /// What one chunk was processed against, and the flags of its time.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct ChunkReport {
     /// The reference used.
     pub(crate) reference: Reference,
+    /// The mean square of the reference's chunk, 0 while bypassed: what the speakers played,
+    /// against which the energy detector judges how much of the microphone is echo.
+    pub(crate) reference_power: f32,
     /// AEC3 ran and has not yet heard 3 s of sounding reference since it started or since its
     /// reference changed: what it leaves of the echo can be as loud as a voice.
     pub(crate) learning: bool,
@@ -265,14 +268,12 @@ impl EchoCanceller {
             return Err(AecError(error));
         }
         let learning = reference != Reference::Bypassed && self.learned < LEARNING_CHUNKS;
-        Ok(ChunkReport { reference, learning, repaired, flags })
-    }
-
-    /// AEC3's statistics after the last chunk, so a test can say what AEC3 was doing when the
-    /// detector misjudged a chunk.
-    #[cfg(test)]
-    pub(crate) fn aec3_statistics(&self) -> &sonora::AudioProcessingStats {
-        self.full.statistics()
+        let reference_power = match reference {
+            Reference::Loopback => loopback_energy,
+            Reference::OwnPcm => own_energy,
+            Reference::Bypassed => 0.0,
+        };
+        Ok(ChunkReport { reference, reference_power, learning, repaired, flags })
     }
 }
 
