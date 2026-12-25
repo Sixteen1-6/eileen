@@ -59,7 +59,8 @@
     registered: `AudioThreads` is given the ids that the streams tell, and no other.
   - What is left: a program started somewhere under the run that gets real time in another way, from
     an `rtprio` limit of its user's group (JACK's, say), has at most 200 ms at a time and cannot
-    raise it. rtkit asks the same of each of its clients, and Ubuntu 24.04 here gives a user no `rtprio`.
+    raise it. rtkit asks the same of each of its clients, and the user on this Ubuntu 24.04 has no
+    `rtprio` (`ulimit -Hr` says 0).
   - The core itself was at risk in one place. A server keeps up to 4 MiB, 21.8 s of 48 kHz mono, for
     a record stream that does not read, as while the run is stopped with Ctrl+Z, and gives it all
     when the run goes on. The stream's thread took it without one sleep. That is 870 ms of CPU time
