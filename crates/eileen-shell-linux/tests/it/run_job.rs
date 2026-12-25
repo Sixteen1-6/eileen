@@ -443,7 +443,8 @@ mod e2e {
     /// passed, with its file there, and its `Write` beside that folder refused, with no file.
     fn uses_were_judged(folder: &Folder) {
         let [dispatch] = &notes(folder, "brain")[..] else { panic!("one call of the brain's") };
-        assert_eq!((&dispatch["answer"], &dispatch["is_error"]), (&json!({}), &json!(false)));
+        let passed = (&dispatch["answer"], &dispatch["is_error"]);
+        assert_eq!(passed, (&json!({}), &json!(false)), "the brain's call: {dispatch}");
         let said = dispatch["result"].as_str().unwrap();
         assert!(said.starts_with("Started hello file (job_"), "{said}");
 
@@ -455,8 +456,9 @@ mod e2e {
         assert_eq!(decision, "deny", "a Write outside of it: {other}");
         let cwd = Path::new("run").join(own["session"].as_str().unwrap()).join("cwd");
         let file = folder.file("data").join(cwd).join("hello.txt");
-        assert_eq!(named(&folder.file("data"), "hello.txt"), std::slice::from_ref(&file));
+        let written = named(&folder.file("data"), "hello.txt");
+        assert_eq!(written, std::slice::from_ref(&file), "the job's file, in its own folder alone");
         assert_eq!(fs::read_to_string(&file).unwrap(), "hi");
-        assert_eq!(named(&folder.file(""), "b.txt"), Vec::<PathBuf>::new());
+        assert!(named(&folder.file(""), "b.txt").is_empty(), "the refused Write made its file");
     }
 }
