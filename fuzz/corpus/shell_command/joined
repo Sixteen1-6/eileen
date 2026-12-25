@@ -1,0 +1,3 @@
+cd a/b && cargo test -p x || cd ../c; git status | head -20
+
+ls
