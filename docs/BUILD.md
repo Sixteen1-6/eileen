@@ -3643,8 +3643,9 @@ pub trait PersonCheck: Send + Sync {             // eileen-shell-mac: LocalAuthe
     fn can_ask(&self) -> Result<(), PlatformError>;                    // shows nothing; Unavailable, or Refused and why
     fn question(&self, words: CheckWords, by: CheckBy) -> Arc<dyn CheckQuestion>;   // not shown yet
 }
-pub enum CheckBy { Person, Finger }              // whose yes counts. Finger: no password, unless no sensor is in reach or no
-                                                 // finger is enrolled; refused while the sensor is locked or disconnected
+pub enum CheckBy { Person, Finger }              // whose yes counts. Finger: no password, unless the computer has no sensor or
+                                                 // no finger is enrolled; refused while the sensor is locked, disconnected or
+                                                 // under a closed lid
 pub trait CheckQuestion: Send + Sync {           // shown once; one open at a time on a computer (person-check.lock)
     fn ask(&self, deadline: Deadline) -> Result<CheckAnswer, PlatformError>;   // nobody there: DeadlineExceeded
     fn take_back(&self);                         // from any thread, shown or not: ask answers Closed

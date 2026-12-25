@@ -55,8 +55,9 @@
 //!   read this Mac's real memory, UUID, machine facts and time zone, which hold on any Mac, CI's
 //!   runners included. Named zones are read in copies of the test binary with `TZ` set, started
 //!   through the supervisor.
-//! - No test brings up the system's window: a build for this crate's tests has no `LAContext` that
-//!   can (`ffi::local_auth`). Elsewhere it would come, so other crates test with `FakePersonCheck`.
+//! - No test brings up the system's window: no `LAContext` can in this crate's unit tests, nor in
+//!   any process that nextest starts (`ffi::local_auth`). A `tests/it` binary would show the real
+//!   one without that, and a doc test or an example does. Other crates use `FakePersonCheck`.
 //! - A bug here starts as admission that lets a job in while macOS swaps, or a machine hash that
 //!   changes between starts.
 //!
