@@ -17,8 +17,10 @@ in a session of the user's own, so no hook of Eileen's sees it.
   the code or the documentation of the program that reads it, whether anything starts without a
   question about what has changed. Some names of the CLI's went that way, and those of other agents,
   editors and hook managers came in.
-- Two sentences of "Git runs code too" now say what is so. A write into a folder of hooks is asked
-  where the folder has one of the usual names, and not wherever `core.hooksPath` may lead. A
-  `.gitconfig` in the job's folder is asked about too, and a `git/config` is not.
+- Two sentences of "Git runs code too" go with it. The usual names for a folder of hooks among the
+  files, `.githooks` and `.husky`, ask wherever they stand in the job's folders, also where nobody
+  has put the folder that `core.hooksPath` names into `git_dirs`. And of the settings that git reads
+  as the user's own once `HOME` leads to the job's folder, a `.gitconfig` is asked about when it is
+  written, and a `git/config` is not.
 
 Contract change: `PathClass` has one more value, `program_settings`.

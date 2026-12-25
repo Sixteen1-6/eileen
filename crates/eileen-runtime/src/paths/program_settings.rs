@@ -21,7 +21,8 @@
 //!   is hardly a job that writes none.
 //! - What its own program asks about again once it has changed: Neovim's `.nvim.lua`, Helix's
 //!   `.helix`, Emacs' `.dir-locals.el`.
-//! - What a hook that is there already goes on to read: a script, `.lintstagedrc`.
+//! - What a hook or an `.envrc` that is there already goes on to read among the project's files: a
+//!   script, `.lintstagedrc`, `flake.nix`.
 //! - What an agent reads as text and does not run (`AGENTS.md`), and what runs elsewhere after a
 //!   push, which is asked (`.github/workflows`).
 //!
@@ -111,6 +112,8 @@ const NAMES: &[&str] = &[
     // setting names the program that an extension starts. A folder is trusted once and for all.
     ".vscode",
     "*.code-workspace",
+    // Sublime Text: its LSP package starts the servers that a project's file names.
+    "*.sublime-project",
     // JetBrains' editors: tasks at the start, and programs that run when a file changes.
     ".idea",
     // Zed: the programs of language servers and of MCP servers. It trusts a folder once, too.
@@ -139,8 +142,10 @@ const NAMES: &[&str] = &[
     ".gitconfig",
     ".config/git",
     // A shell that goes into the folder: direnv, which asks about an `.envrc` that has changed and
-    // not about what that one loads, and mise, which trusts a path, whatever comes to stand there.
+    // not about what that one loads, such as the scripts that nix-direnv keeps in `.direnv`, and
+    // mise, which trusts a path, whatever comes to stand there.
     ".envrc*",
+    ".direnv",
     "mise.*toml",
     ".mise.*toml",
     ".mise",
@@ -164,17 +169,23 @@ const NAMES: &[&str] = &[
 ];
 
 /// Whether a path in the job's folders has one of [`NAMES`]. `last` are the components of its final
-/// path, the first `root` of them those of the job's folder, and `written` are the components of
-/// the path as the call has it.
+/// path, of which `below` says those below the job's folder that exist, and `written` are the
+/// components of the path as the call has it.
 ///
 /// What is above the job's folder does not count, because the user has put the folder there. Its
 /// own name does: whoever starts a job in `~/.claude` has it write such settings.
-pub(super) fn has_one(written: &[String], last: &[String], root: usize, form: PathForm) -> bool {
+pub(super) fn has_one(
+    written: &[String],
+    last: &[String],
+    below: Range<usize>,
+    form: PathForm,
+) -> bool {
+    let root = below.start;
     let keys = |parts: &[String]| parts.iter().map(|part| broad_key(part)).collect::<Vec<_>>();
     let (written, last) = (keys(written), keys(last));
     // On Linux a disk of Windows' opens a file by its short name too, and the kernel keeps that
     // name. It may be the one of any of them.
-    let mut below = last.iter().skip(root);
+    let mut below = last.get(below).unwrap_or_default().iter();
     let is_short = form == PathForm::Linux && below.any(|part| is_short_name(part));
     let from_the_job = |parts: &[String]| stands_in(parts, root.saturating_sub(1)..parts.len());
     // The path as written goes into the job's folder by that folder's own name, or a link takes it

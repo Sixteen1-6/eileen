@@ -170,7 +170,7 @@ pub(crate) fn classify_new(
             None => {
                 let written = Parsed::new(path.written, form);
                 let there = at.parts.len().saturating_sub(new);
-                let class = class_in(&at, &written, git_component, scope, form);
+                let class = class_in(&at, there, &written, git_component, scope, form);
                 if !short_name_hides(&at, there, scope, form) {
                     class
                 } else if matches!(class, PathClass::SkillSnapshot | PathClass::EileenData) {
@@ -234,9 +234,10 @@ fn tier_three(
 }
 
 /// The rest of the class order, for a clear final path that is no credential or browser
-/// profile, and the path as `written`.
+/// profile, of which the first `there` components exist, and the path as `written`.
 fn class_in(
     at: &Parsed,
+    there: usize,
     written: &Parsed,
     git_component: bool,
     scope: &PathScope,
@@ -258,7 +259,7 @@ fn class_in(
     } else if near(snapshot) {
         PathClass::EileenData
     } else if job {
-        job_class(at, written, scope, form)
+        job_class(at, there, written, scope, form)
     } else if matched(scope.data(), Match::Broad) {
         PathClass::EileenData
     } else if strict(&scope.toolchains) {
@@ -319,11 +320,17 @@ impl PathScope {
 /// The class of a path inside the job's folders: `ProgramSettings` for one with a name from which
 /// programs start by themselves, else `JobFolder` or `JobTemp`. The folder that holds it most
 /// closely decides, so a temporary folder inside the worktree is `JobTemp`.
-fn job_class(at: &Parsed, written: &Parsed, scope: &PathScope, form: PathForm) -> PathClass {
+fn job_class(
+    at: &Parsed,
+    there: usize,
+    written: &Parsed,
+    scope: &PathScope,
+    form: PathForm,
+) -> PathClass {
     let folder = depth(at, &scope.job_folders, form);
     let temp = depth(at, &scope.job_temp, form);
     let root = folder.max(temp).unwrap_or_default();
-    if program_settings::has_one(&written.parts, &at.parts, root, form) {
+    if program_settings::has_one(&written.parts, &at.parts, root..there, form) {
         return PathClass::ProgramSettings;
     }
     match (folder, temp) {

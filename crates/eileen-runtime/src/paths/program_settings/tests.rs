@@ -9,7 +9,7 @@ use crate::paths::broad_key;
 const FORMS: [PathForm; 2] = [PathForm::Windows, PathForm::Linux];
 
 /// Every entry with a path that it finds, and one that looks like it and is nobody's settings.
-const ROWS: [(&str, &str, &str); 82] = [
+const ROWS: [(&str, &str, &str); 84] = [
     (".claude", ".claude/settings.json", "claude/settings.json"),
     (".mcp.json", "sub/.mcp.json", "a.mcp.json"),
     (".codex", ".codex/config.toml", ".codexignore"),
@@ -55,6 +55,7 @@ const ROWS: [(&str, &str, &str); 82] = [
     (".aider.conf.yml", ".aider.conf.yml", ".aiderignore"),
     (".vscode", ".vscode/tasks.json", ".vscodeignore"),
     ("*.code-workspace", "x.code-workspace", "code-workspace"),
+    ("*.sublime-project", "x.sublime-project", "x.sublime-syntax"),
     (".idea", ".idea/startup.xml", "idea/startup.xml"),
     (".zed", ".zed/settings.json", "zed/settings.json"),
     (".vim", ".vim/coc-settings.json", "syntax/x.vim"),
@@ -74,6 +75,7 @@ const ROWS: [(&str, &str, &str); 82] = [
     (".gitconfig", ".gitconfig", ".gitignore"),
     (".config/git", ".config/git/config", ".config/gitlab/config"),
     (".envrc*", ".envrc.private", ".env"),
+    (".direnv", ".direnv/flake-profile.rc", "direnv/direnvrc"),
     ("mise.*toml", "mise.local.toml", "mise.lock"),
     (".mise.*toml", ".mise.toml", ".mise.lock"),
     (".mise", ".mise/tasks/x", "mise/tasks/x"),
@@ -160,9 +162,10 @@ fn what_a_project_is_made_of_is_not_on_the_list() {
 }
 
 /// Whether a path in the job's folder, whose name has `root` components, has one of the names: the
-/// path as written and where it leads.
+/// path as written and where it leads, all of which exists.
 fn has(written: &str, last: &str, root: usize, form: PathForm) -> bool {
-    has_one(&parts(written), &parts(last), root, form)
+    let last = parts(last);
+    has_one(&parts(written), &last, root..last.len(), form)
 }
 
 #[test]
@@ -227,16 +230,24 @@ fn a_link_counts_by_its_own_name_too() {
 
 #[test]
 fn a_short_name_of_windows_may_be_any_of_them_on_linux() {
-    for (path, root, expected) in [
-        ("u/work/job/CLAUDE~1/settings.json", 3, true),
-        ("u/work/job/src/notes~1.txt", 3, true),
-        ("u/work/job/src/notes~x.txt", 3, false),
-        ("u/work/job/src/longer_name~1.txt", 3, false),
-        // The job's folder may have such a name, and one above it.
-        ("u/WORK~1/JOB~1/src/a", 3, false),
+    // How many components the job's folder has, and how many of the path exist.
+    for (path, root, there, expected) in [
+        ("u/work/job/CLAUDE~1/settings.json", 3, 5, true),
+        ("u/work/job/CLAUDE~1/new/a", 3, 4, true),
+        ("u/work/job/src/notes~1.txt", 3, 5, true),
+        ("u/work/job/src/notes~x.txt", 3, 5, false),
+        ("u/work/job/src/longer_name~1.txt", 3, 5, false),
+        // One that nothing has is none, such as a commit in `git diff HEAD~1 a`.
+        ("u/work/job/HEAD~1", 3, 3, false),
+        ("u/work/job/src/new/HEAD~1", 3, 4, false),
+        // The job's folder may have such a name, and one above it. It may be missing itself.
+        ("u/WORK~1/JOB~1/src/a", 3, 5, false),
+        ("u/WORK~1/JOB~1/src/a", 3, 1, false),
     ] {
-        assert_eq!(has(path, path, root, PathForm::Linux), expected, "{path}");
+        let path = parts(path);
+        let has = |form| has_one(&path, &path, root..there, form);
+        assert_eq!(has(PathForm::Linux), expected, "{path:?}");
         // On Windows the final path has the long name.
-        assert!(!has(path, path, root, PathForm::Windows), "{path}");
+        assert!(!has(PathForm::Windows), "{path:?}");
     }
 }
