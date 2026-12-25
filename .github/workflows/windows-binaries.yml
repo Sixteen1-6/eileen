@@ -1,0 +1,38 @@
+# Builds eileen.exe and eileen-shim.exe for a first run of Mesh between two real computers.
+# It lives on a branch of its own (wp12/windows-binaries), which is never merged: copy it to
+# .github/workflows/ there, push, and fetch the result with
+#   gh run download <run> --repo Sixteen1-6/eileen -n eileen-windows -D <folder>
+name: windows-binaries
+
+on:
+  push:
+    branches: [wp12/windows-binaries]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-binaries
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: build
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the toolchain rust-toolchain.toml pins
+        run: rustup toolchain install --no-self-update && rustup show active-toolchain
+      - name: Build
+        run: cargo build --locked --release -p eileen-cli -p eileen-shim
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: eileen-windows
+          path: |
+            target/release/eileen.exe
+            target/release/eileen-shim.exe
+          if-no-files-found: error
+          retention-days: 7
