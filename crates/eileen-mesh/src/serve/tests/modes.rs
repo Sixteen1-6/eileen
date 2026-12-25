@@ -380,6 +380,24 @@ async fn a_computer_that_home_forgot_and_paired_again_shows_nothing_of_before() 
     assert_eq!((two.shown(), two.knows(2)), (vec![mode(2)], Shows::Yes));
 }
 
+/// That computer's Eileen started again meanwhile, so home alone knows that it was on.
+#[tokio::test(start_paused = true)]
+async fn an_id_is_on_once_however_often_the_two_are_paired() {
+    let Two { wires, home, permits, node, modes } = two().await;
+    permits.mode(&id(2), vec![all(1, None)]);
+    settle().await;
+    assert_eq!(modes.now().len(), 1);
+    home.node.forget(key(2)).await.unwrap();
+    let roster = node.disk.last();
+    node.crash(&wires);
+    let (node, modes) = starts_node(roster, &wires);
+    reads(&node.host);
+    let two = Two { wires, home, permits, node, modes };
+    two.pairs().await;
+    two.on(&[all(1, None), all(2, None)]).await;
+    assert_eq!((two.shown(), two.knows(1), two.knows(2)), (vec![mode(2)], Shows::No, Shows::Yes));
+}
+
 /// Home would take the refusal for one of the mode, and end it for all its agents there.
 #[tokio::test(start_paused = true)]
 async fn the_mode_stays_on_when_an_agent_is_stopped_that_wants_something() {
