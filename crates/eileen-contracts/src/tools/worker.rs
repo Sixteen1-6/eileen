@@ -396,7 +396,8 @@ pub struct Guard {
     pub tool_input: Untrusted<Value>,
     /// Codex's id for the call. Its own question about the same call names it too.
     pub tool_use_id: String,
-    /// The folder the call runs in.
+    /// The folder the call runs in. Its input does not say it, so whoever judges, shows or
+    /// remembers the call has to take the folder with it.
     pub cwd: Untrusted<String>,
     /// The language of a command.
     pub shell: GuardShell,

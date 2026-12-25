@@ -70,7 +70,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "`guard`: a call that Codex is about to run (decision D110). Codex's own hook sends it. Codex\nfills in every field but `shell`, which Eileen writes into the hook. All five are required: a\ncall that lacks one is answered with an error, and Codex then stops the tool, since Eileen's\nhook is set to block when it fails.\n\nThe input names its paths as the model wrote them, and a relative one starts from `cwd`. No\nfield carries `x-eileen-path`: the runtime reads the paths of the call that is judged by that\ncall's own rules, as it does for Claude's `PreToolUse`.",
       "properties": {
         "cwd": {
-          "description": "The folder the call runs in.",
+          "description": "The folder the call runs in. Its input does not say it, so whoever judges, shows or\nremembers the call has to take the folder with it.",
           "type": "string",
           "x-eileen-text": "untrusted"
         },
@@ -375,7 +375,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "`guard`: a call that Codex is about to run (decision D110). Codex's own hook sends it. Codex\nfills in every field but `shell`, which Eileen writes into the hook. All five are required: a\ncall that lacks one is answered with an error, and Codex then stops the tool, since Eileen's\nhook is set to block when it fails.\n\nThe input names its paths as the model wrote them, and a relative one starts from `cwd`. No\nfield carries `x-eileen-path`: the runtime reads the paths of the call that is judged by that\ncall's own rules, as it does for Claude's `PreToolUse`.",
       "properties": {
         "cwd": {
-          "description": "The folder the call runs in.",
+          "description": "The folder the call runs in. Its input does not say it, so whoever judges, shows or\nremembers the call has to take the folder with it.",
           "type": "string",
           "x-eileen-text": "untrusted"
         },

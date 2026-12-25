@@ -5,11 +5,13 @@ too, and nothing in the plan said yet how Eileen stops one of its calls before i
 hook now does that: before every call it asks a tool of Eileen's, `guard`, which judges the call by
 the rules that judge Claude's.
 
-- Section 3.3.8 has a block on the Codex driver: the guard, what Codex asks by itself, its sandbox,
-  the settings of a session, which Codex counts and the trial it has to pass on each computer. The
-  table's column on Codex follows it. Steering interrupts and starts a new turn, approvals go
-  through the guard, and the messages are written by hand and compared with the schema a Codex
-  prints, where the plan had them generated.
+- Section 3.3.8 has a block on the Codex driver: the guard and how long it waits, what Codex asks by
+  itself, the second look at whatever starts, its sandbox, the settings of a session, which Codex
+  counts and the trial it has to pass on each computer. It says how a session makes sure that the
+  hook is on, and why a project's own Codex settings count for nothing there. The table's column on
+  Codex follows it. Steering interrupts and starts a new turn, approvals go through the guard, and
+  the messages are written by hand and compared with the schema a Codex prints, where the plan had
+  them generated.
 - Section 3.3.9 has the tool with its arguments, and `tool_use_id` in a call's `_meta` can now come
   from Codex, which is how a model's own call of `guard` is told apart and refused.
 - Section 2.5 says which drivers are built. Section 2.10 hands the person view to Codex with each
@@ -17,7 +19,8 @@ the rules that judge Claude's.
   gives Codex's tools a table of their own, counts Codex among the workers that Eileen can stop
   first, and holds the credential boundary for its program too.
 - Section 2.20 says what the bypass mode does with Codex, and what Codex itself still refuses then.
-- Sections 1, 6.13 and 7 follow.
+- Sections 1, 6.13 and 7 follow. Section 7 names what Codex itself calls experimental or deprecated
+  among the things that the driver needs.
 
 All of it was read in Codex's code and not tried with a real one. Decision D110.
 
