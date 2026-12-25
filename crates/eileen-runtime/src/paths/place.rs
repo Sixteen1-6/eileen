@@ -70,7 +70,7 @@ use eileen_contracts::ids::Personal;
 use eileen_platform::{Deadline, FileHandler, FinalPath, PathProbe, PlatformError, ShareKind};
 use serde_json::Value;
 
-use super::{Located, PathForm, PathScope, classify, separator};
+use super::{Located, PathForm, PathScope, classify_new, separator};
 
 /// The most components of a final path the git-directory test walks.
 pub const MAX_DEPTH: usize = 64;
@@ -266,7 +266,7 @@ pub(super) fn place_one(
         return all.push(unknown(&final_path));
     };
     let located = Located { written: &written, final_path: &final_path, under_git_dir };
-    let classified = classify(located, at.scope, at.form);
+    let classified = classify_new(located, found.missing.len(), at.scope, at.form);
     all.push(Placed {
         class: classified.class,
         git_component: classified.git_component,

@@ -30,6 +30,28 @@ fn asked(computer: &Computer, line: &str) -> [String; 2] {
     })
 }
 
+/// Without a repository, or without one that it uses, `git diff` compares two files as `diff` does.
+#[test]
+fn what_git_may_compare_without_a_repository_is_asked_about() {
+    let (outside, nobody) = ("Outside(Read)", "NoRepository");
+    let rows = [
+        ("git diff main feature -- sub '*.rs' ':!sub/*.lock' ':(exclude)b'", ""),
+        // On Linux a file with the name `HEAD~1` could be the `.git` beside it. None is there.
+        ("git diff HEAD~1 HEAD", ""),
+        ("git diff out", ""),
+        // `out` leads out of the job's folder.
+        ("git diff a out", outside),
+        ("git diff -- a out", outside),
+        ("cd ./sub && mkdir objects refs && echo 'ref: refs/x' > HEAD && git status", nobody),
+    ];
+    for form in FORMS {
+        let computer = Computer::new(form);
+        for (line, why) in rows {
+            assert_eq!(asked(&computer, line), [why, why], "{line} in {form:?}");
+        }
+    }
+}
+
 #[test]
 fn git_in_a_submodule_is_asked_about_only_for_what_the_submodule_runs() {
     let (other, hooks, program) = ("OtherRepository", "Hooks", "NamedProgram");

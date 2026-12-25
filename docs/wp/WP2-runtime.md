@@ -1815,6 +1815,92 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `cli::process::tests::a_process_is_not_slowed_down_while_it_works`; the core, the shim and the
     speech process are asked about in the process tests of their crates. For a refusal the test in
     `qos::tests` gives a handle that may only ask about a process.
+- `amend/shell-facts` (amendment, toward acceptance 10, for the rule of `amend/tool-tiers`): a
+  worker's `Bash` call reaches the core with a `PathFact` for every path its line names and a
+  `GitFact` for every repository its git commands may use. The core's parser (`eileen_core::shell`)
+  says what has to be looked up. `paths::shell` follows it on the disk, `paths::trail` one name
+  after the other, `paths::repository` finds the repository the way git does and without running
+  git, and `paths::repository::starts` says whether git would start hooks or other programs there. A
+  path that not every shell would find in the same place is `Unknown`, and a repository that git
+  might not use, or that keeps its files, objects or branches outside the job's folders, has no
+  fact: the person is asked about both. Git uses none that belongs to another user, no bare one that
+  it merely finds and none above another disk's edge, and then `git diff a b` compares any two
+  files, so the core has each of its words looked up. A submodule of the job's repository is the
+  job's own, with the hooks and programs that it names itself. On Linux a name that nothing has is
+  no short name of Windows' any more, for the file tools too. The loopback endpoint does this for
+  `Bash` where it places the paths of the file tools, on the same pool and within the same deadline;
+  a call past the pool's share now waits for its turn. The facts only wait for now: until the core
+  judges lines by them (its slice W2), it refuses every `Bash` call.
+  - **Read.** git
+    ([dec13ab](https://github.com/git/git/tree/dec13ab65fd1479d0d70a320aeac692fd289dcf2): `setup.c`,
+    `config.c`, `submodule.c`, `run-command.c`, `convert.c`, `diff-no-index.c`, `compat/mingw.c`),
+    gitoxide
+    ([4ef6b6f](https://github.com/GitoxideLabs/gitoxide/tree/4ef6b6f18fa2210e5474b60625531c6784b1557a):
+    `gix-discover`, `gix-config`, `gix/src/config/tree`), Codex
+    ([f8cc658](https://github.com/openai/codex/tree/f8cc658d4616a071489aa0d2d67a04b57cb20412):
+    `git-utils/src/trust.rs` and `worktree.rs`, `shell-command/src/parse_command.rs`,
+    `tui/src/get_git_diff.rs`), Microsoft's git
+    ([4bb6096](https://github.com/microsoft/git/tree/4bb60960027d9e21d2a2770d48332de4cf0e7ca4):
+    `config.c`, `git.c`, `odb.c`, `virtualfilesystem.c`), Gemini CLI
+    ([6506765](https://github.com/google-gemini/gemini-cli/tree/65067659da4db7a7f354379b7aa118b3cf2b749a):
+    `commandSafety.ts`, `fsUtils.ts`, `paths.ts`), the runtime of Git Bash
+    ([a8ad84a](https://github.com/git-for-windows/msys2-runtime/tree/a8ad84a61eae60ca6d792fab917b3ca946e39bed):
+    `mount.cc`, `path.cc`, `strfuncs.cc`, `uinfo.cc`, `msys2_path_conv.cc`), git-lfs
+    ([70ab27b](https://github.com/git-lfs/git-lfs/tree/70ab27b7190ed1ff46675cee08bcac90390f5072):
+    `config/git_fetcher.go`, `lfs/attribute.go`, `git/config.go`, `tq/custom.go`) and nbstripout
+    ([17552c9](https://github.com/kynan/nbstripout/tree/17552c9193044aa2f41b36718c2d37a1de7c7911)).
+    Ideas only; no code was copied.
+  - **Taken.** From git what a git directory is, where it looks for one, whose it has to be, and
+    where in its settings a name may stand. From Codex that a `.git` which leads nowhere is a
+    boundary and not a reason to go on upward. From gitoxide its list of the settings that name a
+    program, to compare with.
+  - **Better here.** Codex and Gemini CLI read `..` by the text alone; here a path goes up only
+    where the text and the disk agree. Neither asks what git starts by itself in an agent's command
+    (Codex does for the one diff that it shows itself). Here the hooks and the programs that the
+    settings name are found before the command runs, in submodules too, and by name alone: a place
+    that only might be a setting counts as one, so no spelling that git takes escapes. Neither
+    knows that Git Bash opens `data.exe`, or a link `data.lnk`, for a `data` that nothing has, nor
+    that git may find a repository and not use it, which a line can bring about by itself with
+    `mkdir objects refs` and `> HEAD`.
+  - **Tried** with git 2.54 and git-lfs 3.8 in scratch repositories: which settings start a program
+    while git reads or writes files (`editor`, without a terminal too, `gc.recentObjectsHook` in a
+    commit, an alias `credential-<name>` and what git-lfs fetches with in a checkout are easy to
+    miss), that `git status` runs the filters of a submodule, that the environment's
+    `core.fsmonitor=false` holds there too, that `extensions.refStorage`, new in 2.54, shows the
+    branches of another repository, and that `git diff a keys` prints the file behind a link `keys`
+    once git uses no repository.
+  - **Tests.** By the same rows in Windows' form and in Linux's, over a disk that is made up in the
+    test: `paths::shell::tests`, `paths::trail::tests` and `paths::repository::tests`.
+    `paths::shell::tests::judged` puts the facts through the core's own rule. Over real folders and
+    links: `paths::shell::tests::folders`, whose `a_submodule_that_git_made_is_the_job_s` lets git
+    make one and whose `what_git_compares_without_a_repository_has_been_looked_up` lets it use none,
+    and
+    `paths::repository::tests::real_git::every_setting_that_git_reads_stands_where_one_is_looked_for`,
+    which writes 2,268 spellings of a setting and asks the real git which of them it reads. Through
+    the endpoint's own server: `loopback::server::tests::lines`. Whose a file is:
+    `tests::ipc::owner` in `eileen-supervisor`. And the fuzz target `shell_facts` with 21 seeds.
+  - **Undone to check.** 250 rules of this code, one at a time: the tests notice 249. The other is
+    whether `objects` in a git directory is a link that leads somewhere else, which a second check
+    answers the same way. What came last is still to be undone: what a line makes itself,
+    Microsoft's settings and hooks, patterns for git, and names that nothing has.
+  - **Not verified.** Real links and the comparison with git's own reading run on Linux and macOS
+    only; on Windows the disk is made up in the tests, and `WinPathProbe`'s tests make the
+    junctions. What Git Bash does is from its code, not tried on Windows, and so is Microsoft's git.
+    No test has the rights of an administrator in use, with which Windows gives what they own to the
+    user. Nobody has run the fuzz target for its ten minutes yet.
+  - **Still open.** `PathScope::git_dirs` is empty (`eileen-harness`' `session.rs`, copied in
+    `eileen-cli`'s `wiring/endpoints.rs`), so no repository is the job's own yet: until the harness
+    fills it, a git command is asked about where its repository does not lie in the folder that it
+    runs in, and everywhere once the job has read something from outside. Whoever fills it adds the
+    folder that `core.hooksPath` names. macOS has no `PathProbe`. In Windows' form a `:` in a word
+    (`HEAD:src/a`) has two readings, a stream of a file and a character of Git Bash's, and both have
+    a fact; a word that Git Bash may change on the way (`a/b:/c`) is `Unknown`, and so is one with a
+    character outside ASCII, until the probe can ask Windows what the code page makes of it. So is a
+    name that ends in dots, also for git, where `main...` is a range of commits, as in `git diff
+    main... -- src`. Git Bash's own mounts are `Unknown` until its mount table is read. One session
+    can take every place of the pool; none has a share of its own. What a repository's own files say
+    comes through `GitFiles`, a second way to the disk beside the `PathProbe` of D86; it opens only
+    what the probe has settled.
 
 ## Surprises
 
@@ -2234,6 +2320,35 @@ Every pull request also meets the rules section 6.1 sets for every package.
   3.3.16 that a scenario's fresh core gets the same first step. Until then `TimerId(0)` stands for
   the run's start, a reader of a recording must not take that first timer for one the core set,
   and the driver's constant is the one place that names it.
+- `wp2/mac-unmute`: `eileen run --console` on a Mac had no way to unmute: "Eileen, mute" held
+  until a restart, since voice never unmutes and the menu bar and mute hotkey are WP13's. Now a
+  press of `m` in the run's own terminal is a mute press (`cli::run::view::keys`, `tty`). It goes
+  to the core as `UserInput::MutePress`, numbered above the last press answered, naming the mute
+  the console has printed for `REACTION` (1 s), or nothing, so the core's compare and set decides
+  unchanged, and the muted line says "press m here". Only a read of one byte, `m` or `M`, counts;
+  only stdin that is the run's controlling terminal with its process group in the foreground,
+  and only while stdout is a terminal too. The terminal is in cbreak mode (no echo, no line
+  editing, `ISIG` kept, so Ctrl+C still stops the run) until the view ends, and gets its modes
+  back on every way out, a panic's unwinding included; SIGKILL and SIGQUIT leave it for
+  `stty sane`. Windows and Linux are unchanged: their shells' hotkeys unmute there.
+  - Prior art read: LiveKit Agents' console (`livekit/agents` at `a1e3c415`,
+    `livekit-agents/livekit/agents/cli/readchar.py`, `cli/_legacy.py`): cbreak with `ISIG`,
+    Ctrl+T toggles text and audio, keys listed on screen, modes restored in a `finally`. The
+    OpenAI Agents SDK's streamed voice example (`openai/openai-agents-python` at `e5a888ce`,
+    `examples/voice/streamed/main.py`): K starts and stops recording, said on the status line.
+    Codex's TUI (`openai/codex` at `f8cc658d`, `codex-rs/tui/src/tui.rs`): refuses unless stdin
+    and stdout are terminals, restores from a panic hook. Taken: cbreak with `ISIG`, a letter
+    that says what it does, the line that names it, both ends checked, restore on every exit.
+    Better: LiveKit sets the mode around every key with `TCSAFLUSH`, dropping keys typed between;
+    here it is set once, a paste or an escape sequence is no press, a background run reads
+    nothing, and the key only proposes: the core decides against the mute the person saw, by its
+    number, as for the Windows hotkey.
+  - Not a device check: whatever can type into that terminal can press `m`, and on macOS
+    Eileen's children share the run's session and so its controlling terminal (they get a
+    process group of their own, not a session), so a worker could likely inject a key there with
+    `TIOCSTI` (read from the terminal driver's rules, not tried). BUILD.md section 2.9 says an unmute counts only from a device, so this waits on
+    an amendment; the pull request names the text, and a supervisor change (a new session for
+    each child on macOS) that closes the injection.
 
 ## Outcome
 

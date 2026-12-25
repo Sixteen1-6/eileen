@@ -12,6 +12,11 @@
 //! words ([`GIT_LFS`]), a credential helper by its bare name, `ssh` with a key, and `true` as the
 //! driver of a merge, which keeps our side.
 //!
+//! **Microsoft's git** (microsoft/git), which its users of very large repositories have, starts
+//! more while it only reads: a program at each read of the index (`core.virtualFilesystem`), one
+//! that fetches what the repository lacks (`core.useGvfsHelper`), and three hooks
+//! ([`WHILE_READING`]), so these count as programs. Read in its code at 4bb60960027d, not tried.
+//!
 //! **Submodules.** `git status` and `git diff` start `git status` in each submodule that is checked
 //! out, with that submodule's settings (`is_submodule_modified` in `submodule.c`). So every git
 //! directory below the repository's `modules` is looked at too.
@@ -36,7 +41,8 @@
 //! the folder that git works in. Nor is git's index, and it alone says which repositories were
 //! added with a `.git` folder of their own; their settings lie below that `.git`, where a worker
 //! writes nothing without a yes by hand. The git directory of a submodule inside that of another
-//! (`modules/a/b` in `modules/a`), which only an old git makes, is not found.
+//! (`modules/a/b` in `modules/a`), which only an old git makes, is not found. And of a folder of
+//! hooks that a setting names nobody looks up whether Microsoft's three are in it.
 //!
 //! Prior art: git itself (git/git at dec13ab65fd1) says what it starts, and each of [`PROGRAMS`]
 //! was seen to start something with git 2.54 and git-lfs 3.8. gitoxide (GitoxideLabs/gitoxide at
@@ -50,6 +56,7 @@
 use std::iter;
 
 use super::super::place::Unclear;
+use super::super::strip_prefix_ignore_case;
 use super::settings::holds_only;
 use super::{Look, Repository};
 
@@ -72,7 +79,7 @@ const HOOKS: [&str; 3] = [
 
 /// The settings with which git starts a program while it reads or writes files, without the
 /// sections they stand in.
-const PROGRAMS: [&str; 20] = [
+const PROGRAMS: [&str; 22] = [
     // `filter.<name>`, and `lfs.extension.<name>`, which git-lfs starts from its own.
     "clean",
     "smudge",
@@ -106,7 +113,13 @@ const PROGRAMS: [&str; 20] = [
     "promisor",
     "partialCloneFilter",
     "partialClone",
+    // `core`, both of Microsoft's git alone: what says which files are there, and what fetches.
+    "virtualFilesystem",
+    "useGvfsHelper",
 ];
+
+/// The hooks that Microsoft's git runs with commands that only look, too.
+const WHILE_READING: [&str; 3] = ["pre-command", "post-command", "read-object"];
 
 /// The settings of git-lfs's own filter, as it writes them and as its earlier versions did.
 const GIT_LFS: [(&str, &str); 10] = [
@@ -166,7 +179,9 @@ impl Look<'_> {
         if let Some(hooks) = self.entry(dir, "hooks")? {
             let names = self.files.names(&hooks.path, MAX_HOOKS).map_err(|_| Unclear)?;
             let samples = names.iter().all(|name| name.ends_with(".sample"));
-            starts.hooks |= hooks.linked || !samples || names.len() >= MAX_HOOKS;
+            let more = names.len() >= MAX_HOOKS;
+            starts.hooks |= hooks.linked || !samples || more;
+            starts.programs |= more || names.iter().any(|name| runs_while_reading(name));
         }
         // Git reads the second only with `extensions.worktreeConfig`, which is not looked up.
         for name in ["config", "config.worktree"] {
@@ -177,6 +192,12 @@ impl Look<'_> {
         }
         Ok(())
     }
+}
+
+/// Whether the hook `name` is one of [`WHILE_READING`], on Windows with an ending like `.exe`.
+fn runs_while_reading(name: &str) -> bool {
+    let mut endings = WHILE_READING.iter().filter_map(|hook| strip_prefix_ignore_case(name, hook));
+    endings.any(|ending| ending != ".sample")
 }
 
 /// Whether the setting `name` with this `value` is a common one, whose program looks for no code in

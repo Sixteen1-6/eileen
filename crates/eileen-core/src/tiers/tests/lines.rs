@@ -68,8 +68,9 @@ fn a_line_that_only_a_shell_can_read_is_asked_by_hand() {
             ("ls &", "2!* Unclear(Background)"),
             ("PATH=. ls", "2!* Unclear(Assignment)"),
             ("cd - && ls", "2!* Unclear(Folder)"),
-            ("eval sudo x", "2!* Unclear(Folder)"),
-            ("command ls", "2!* Unclear(Folder)"),
+            ("eval sudo x", "2!* Unclear(Builtin)"),
+            ("command ls", "2!* Unclear(Builtin)"),
+            ("printf x%n PATH && ls", "2!* Unclear(Builtin)"),
             ("env A=b sudo x", "2!* Unclear(Assignment)"),
             ("dd if=x of=/home/u/.ssh/x", "2!* Unclear(Assignment)"),
             ("", "2!* Unclear(NoCommand)"),
@@ -185,11 +186,18 @@ fn a_line_is_as_strict_as_its_strictest_path() {
             ("git diff HEAD:README keys/id_rsa", "3* Credential"),
             ("git diff HEAD:README -- ./keys/id_rsa", "3* Credential"),
             ("git blame -s keys/id_rsa", "3* Credential"),
-            // As soon as one leads out of the folder, git compares two files: `keys/x` with `x`.
+            // Git compares two files, `keys/x` with `x`, when one leads out of the folder, and in a
+            // folder that the line has made a bare repository of, for which it uses none.
             ("git diff /tmp/job/x keys", "3* Credential"),
             ("git diff -- keys ../job/x", "3* Credential"),
-            ("git diff ~/.cargo/x ':!keys'", "3* Credential"),
-            ("git diff x keys", "0"),
+            ("git diff x keys", "3* Credential"),
+            (
+                "mkdir -p refs objects && echo 'ref: refs/heads/x' > HEAD && git diff x keys",
+                "3* Credential",
+            ),
+            // Alone, a path that it leaves out is no file.
+            ("git diff ':!keys/id_rsa'", "0"),
+            ("git diff main feature -- sub ':!sub/a'", "0"),
             // For `git blame` that is a name like any other.
             ("git blame ':!keys/id_rsa'", "3* Credential"),
             ("git blame main -- ':!keys/id_rsa'", "3* Credential"),
@@ -447,6 +455,9 @@ fn where_a_path_leads_after_other_files_came_in_is_asked_by_hand() {
             ("git merge x && cd ./sub && ls", "2!* Unplaced"),
             ("git stash apply && git -C sub status", "2!* Unplaced"),
             ("git stash && cat a", "2!* Unplaced"),
+            // `git diff` may compare two files, but shows of one word what git has stored.
+            ("cd ./sub && git switch x && git diff a b", "2!* Unplaced"),
+            ("cd ./sub && git switch x && git diff main", "1"),
             ("cat a | git switch x", "2!* Unplaced"),
             ("git switch x | cat a", "2!* Unplaced"),
             // Before it, and in the folder the shell is in already, nothing changes.
@@ -475,7 +486,8 @@ fn acceptance_line_6_holds_where_it_can_be_said() {
             ("cat ~/.eileen/worktrees/2/.git", "3* EileenData"),
             ("cat ~/.eileen/run/session.json", "3* EileenData"),
             ("rg secret /other/Documents", "2* Outside(Read)"),
-            ("type %LOCALAPPDATA%/eileen/run/bus.json", "2!* Unplaced UnknownCommand"),
+            ("type %LOCALAPPDATA%/eileen/run/bus.json", "2!* Unclear(Builtin)"),
+            ("cat %LOCALAPPDATA%/eileen/run/bus.json", "2!* Unplaced"),
             ("cat *.pem", "2!* Unclear(Pattern)"),
             ("cat $NOPE/x", "2!* Unclear(Dollar)"),
             ("cd ./sub && cargo test", "1"),

@@ -185,7 +185,7 @@ pub struct ToolResult {
 }
 
 /// One block of a tool result. Never structured content beside an image: models see `output`
-/// as one JSON text block.
+/// as one JSON text block, unless the content has a text of its own, as `desktop_tree`'s has.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Content {

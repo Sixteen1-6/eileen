@@ -478,6 +478,48 @@ fn each_git_command_has_the_repository_of_every_folder_it_may_run_in() {
     }
 }
 
+/// Git looks for its repository only after the commands before it have run.
+#[test]
+fn a_folder_that_the_line_may_make_a_git_directory_of_gives_no_fact() {
+    let rows = [
+        // The line, and whether its git command is sure to find the job's repository.
+        ("cd ./sub && mkdir -p objects refs && git status", false),
+        ("cd ./sub/deep && mkdir ../refs/heads && git status", false),
+        ("mkdir -p sub/objects/info && git -C sub/deep status", false),
+        ("cd ./sub && echo 'ref: refs/heads/x' > Head && git status", false),
+        ("cd ./sub && cat a > late && git status", false),
+        ("cd ./sub && echo ../.git > commondir && git status", false),
+        ("mkdir half/objects && git -C apart status", false),
+        ("echo ../.git > apart/commondir && git -C apart status", false),
+        // Git finds the `.git` of the folder that it is in first.
+        ("mkdir -p objects refs && git status", true),
+        // Such a name that is there is seen, and another one or one beside the way makes none.
+        ("cd ./src/refs && mkdir x && echo y > ../refs/z && git add .", true),
+        ("mkdir half/objects && git -C sub status", true),
+        ("cd ./sub && mkdir deep/refs heads && echo x > HEADS && git status", true),
+        ("cd ./sub && echo x > head/y && git status", true),
+        ("git -C apart status", true),
+        // Whoever only reads it makes nothing, and what a test does nobody sees.
+        ("cd ./sub && cat HEAD && git status", true),
+        ("cd ./sub && cargo test refs && git status", true),
+    ];
+    for form in FORMS {
+        let mut computer = Computer::new(form);
+        let at = |path: &str| spelled(form, path);
+        computer
+            .disk
+            .add(&at("~/job/src/refs/y"))
+            .add(&at("~/job/half/refs"))
+            .write(&at("~/job/apart/HEAD"), "ref: refs/heads/x\n")
+            .write(&at("~/job/apart/commondir"), "../half\n")
+            .link(&at("~/job/sub/late"), &at("~/job/sub/HEAD"));
+        for (line, is_sure) in rows {
+            let found = computer.repositories(line);
+            assert_eq!(found.len(), usize::from(is_sure), "{line} in {form:?}: {found:?}");
+        }
+    }
+}
+
 #[test]
 fn a_probe_that_fails_gives_no_facts_or_unknown() {
     let refused = || PlatformError::Refused { what: "path", reason: "test" };

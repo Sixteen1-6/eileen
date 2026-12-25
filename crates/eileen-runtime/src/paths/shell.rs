@@ -22,11 +22,13 @@
 //!   Bash does (`/c/x` is `C:\x`), or a share (`//host/share/x`). Git Bash rewrites `/c/x` for a
 //!   program of Windows', but leaves alone a word with a bracket, a quote or `@@` in it and a few
 //!   more (`from_git_bash`), and every word where the environment says so. A `:` that is no
-//!   drive's, as in `HEAD:src/a`, is read two ways, and both have a fact (`around_a_colon`). A name
-//!   that nothing has may stand for the one with `.exe` or `.lnk` after it, and at a link that is
-//!   found so this begins again (`all_places`). A word with a character outside ASCII is `Unknown`:
-//!   a program that takes its words in the computer's code page may get another character for it, a
-//!   dot for U+FF0E. `~` is what Git Bash takes for the home.
+//!   drive's, as in `HEAD:src/a`, is read two ways, and both have a fact (`readings`). A pattern
+//!   (`*.rs`) is `Unknown`, since a program of Windows may take it for all the names that it fits,
+//!   but git opens nothing for one. A name that nothing has may stand for the one with `.exe` or
+//!   `.lnk` after it, and at a link that is found so this begins again (`all_places`). A word with
+//!   a character outside ASCII is `Unknown`: a program that takes its words in the computer's code
+//!   page may get another character for it, a dot for U+FF0E. `~` is what Git Bash takes for the
+//!   home.
 //!
 //! **Bounds.** A line has at most `eileen_core::shell::MAX_MARKS` paths, and looking all of them up
 //! takes at most [`MAX_CALLS`] probe calls; what is left over then is `Unknown`. A path that
@@ -90,7 +92,9 @@ pub(crate) fn line_facts(
     let counted = Counted::new(probe, MAX_CALLS);
     let ask = Ask { at, probe: &counted, deadline };
     let Ok(start) = start(cwd, ask) else { return facts };
+    let (git_folders, mut written) = (line.git_folders(), Vec::new());
     for mark in line.marks() {
+        let by_git = git_folders.iter().any(|there| usize::from(there.command) == mark.command);
         let access = match mark.access {
             Access::Read => PathAccess::Read,
             // The core reads from the mark that nobody can say which of the two it is.
@@ -98,7 +102,7 @@ pub(crate) fn line_facts(
         };
         let mut names = Vec::new();
         let there = follow(&start, &mark.folder, ask);
-        if let Ok(paths) = there.and_then(|there| all_of(&there, &mark.path, ask)) {
+        if let Ok(paths) = there.and_then(|there| all_of(&there, &mark.path, by_git, ask)) {
             for path in paths {
                 place_one(&path, "", ask, true, &mut names);
             }
@@ -108,16 +112,19 @@ pub(crate) fn line_facts(
         }
         names.sort();
         names.dedup();
+        if mark.access == Access::Write {
+            written.extend(names.iter().map(|name| name.canonical.clone()));
+        }
         facts.paths.extend(names.into_iter().map(|name| name.fact(&mark.name, access)));
     }
+    let look = Look { ask, files, written: &written };
     let mut known = BTreeMap::new();
-    for there in line.git_folders() {
+    for there in git_folders {
         let folder = follow(&start, &there.folder, ask).and_then(|folder| folder.found(ask));
         // A folder that is not there yet may bring a repository of its own.
         let Some(folder) = folder.ok().filter(|folder| folder.missing.is_empty()) else { continue };
-        let fact = known
-            .entry(joined(&folder, at.form))
-            .or_insert_with_key(|folder| used_in(folder, Look { ask, files }));
+        let folder = joined(&folder, at.form);
+        let fact = known.entry(folder).or_insert_with_key(|folder| used_in(folder, look));
         let (command, folder) = (there.command, there.number);
         facts.git.extend(fact.clone().map(|fact| GitFact { command, folder, ..fact }));
     }
@@ -198,9 +205,9 @@ fn all_places(path: &Trail, ask: Ask<'_>) -> Result<Vec<String>, Unclear> {
     Ok(all)
 }
 
-/// Every path that `word`, one of a program's, may name in the folder `from`.
-fn all_of(from: &Trail, word: &Word, ask: Ask<'_>) -> Result<Vec<String>, Unclear> {
-    let Some(readings) = around_a_colon(&word.text, ask.at.form) else {
+/// Every path that `word`, one of a program's and `by_git` of git's, may name in the folder `from`.
+fn all_of(from: &Trail, word: &Word, by_git: bool, ask: Ask<'_>) -> Result<Vec<String>, Unclear> {
+    let Some(readings) = readings(&word.text, by_git, ask.at.form) else {
         return all_places(&step(from, word, ask)?, ask);
     };
     let there = |rest: String| {
@@ -210,18 +217,30 @@ fn all_of(from: &Trail, word: &Word, ask: Ask<'_>) -> Result<Vec<String>, Unclea
     readings.into_iter().map(there).collect::<Result<Vec<_>, _>>().map(|all| all.concat())
 }
 
-/// The two paths that a `:` leaves open in Windows' form, when it is no drive's. For a program of
-/// Windows' what follows it in a name is a stream of the file before it. For one of Git Bash's it
-/// is a character like any other, which stands on the disk as U+F03A. None for a word without one,
-/// and for one that Git Bash may change before a program of Windows' gets it.
-fn around_a_colon(text: &str, form: PathForm) -> Option<[String; 2]> {
+/// The two paths that `text` leaves open in Windows' form when it is no full path and has a `:` in
+/// it, or a pattern for git. For a program of Windows' what follows a `:` in a name is a stream of
+/// the file before it. For one of Git Bash's, and in the name of a file that its shell opens, all
+/// of them are characters like any other, which stand on the disk as U+F03A and the like. Git opens
+/// nothing by a name with a `*` or a `?`, since no name on Windows has one and it looks for none
+/// that fit. None for any other word, and for one that Git Bash may change before a program of
+/// Windows' gets it, which it does to no pattern.
+fn readings(text: &str, by_git: bool, form: PathForm) -> Option<[String; 2]> {
     let is_drive = text.find(':') == Some(1) && text.starts_with(|c: char| c.is_ascii_alphabetic());
-    let is_plain = form == PathForm::Windows && text.is_ascii();
-    if !is_plain || !text.contains(':') || is_drive || is_changed(text) {
+    let is_full = is_drive || text.starts_with(['/', '\\']);
+    let is_pattern = by_git && text.contains(['*', '?']);
+    let is_open = is_pattern || text.contains(':') && !is_changed(text);
+    if form == PathForm::Linux || !text.is_ascii() || is_full || !is_open {
         return None;
     }
     let files = text.split(['/', '\\']).map(|name| name.split(':').next().unwrap_or_default());
-    Some([files.collect::<Vec<_>>().join("/"), text.replace(':', "\u{f03a}")])
+    let on_the_disk = |c| match c {
+        ':' => '\u{f03a}',
+        '*' if by_git => '\u{f02a}',
+        '?' if by_git => '\u{f03f}',
+        _ => c,
+    };
+    let both = [files.collect::<Vec<_>>().join("/"), text.to_owned()];
+    Some(both.map(|path| path.chars().map(on_the_disk).collect()))
 }
 
 /// Whether Git Bash may hand a program of Windows' another word than `text`, which has a `:` in it.

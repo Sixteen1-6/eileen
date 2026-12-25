@@ -126,6 +126,31 @@ fn a_path_anywhere_else_is_never_the_jobs() {
 }
 
 #[test]
+fn only_a_name_that_is_there_may_be_a_short_one() {
+    let unknown = |canonical: &str| one(PathClass::Unknown, canonical);
+    let jobs = |canonical: &str| one(PathClass::JobFolder, canonical);
+    let mut disk = disk();
+    disk.add("/home/u/job/HEAD~2").add("/home/u/job/KEYS~1/id").add("/home/u/LOCAL~1/share");
+    disk.link("/home/u/job/next", "/home/u/job/KEYS~2");
+    let rows = [
+        // The job's `.git` lies beside these, so a short name there may be its own.
+        ("HEAD~1", jobs("/home/u/job/HEAD~1")),
+        ("HEAD~1/a", jobs("/home/u/job/HEAD~1/a")),
+        ("next", jobs("/home/u/job/KEYS~2")),
+        ("HEAD~2", unknown("/home/u/job/HEAD~2")),
+        ("KEYS~1/new", unknown("/home/u/job/KEYS~1/new")),
+        // What is below a short name that is there is missing under the long one too.
+        ("../LOCAL~1/share/eileen/x", unknown("/home/u/LOCAL~1/share/eileen/x")),
+        ("../LOCAL~2/share/eileen/x", one(PathClass::Elsewhere, "/home/u/LOCAL~2/share/eileen/x")),
+        // Those that git itself takes for `.git` stay so.
+        ("GIT~1", vec![(PathClass::GitInternals, true, "/home/u/job/GIT~1".to_owned())]),
+    ];
+    for (text, expected) in rows {
+        assert_eq!(placed(&disk, text), expected, "{text}");
+    }
+}
+
+#[test]
 fn a_path_linux_cannot_read_one_way_is_unknown_and_never_opened() {
     let rows = ["", "a\0b", "/home/u/job/a\0b", "/dev/null", "/sys/x", "/proc/1/../x", "a "];
     for text in rows {

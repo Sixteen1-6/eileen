@@ -4,7 +4,8 @@
 use std::time::Duration;
 
 use eileen_contracts::core_io::UserInput;
-use eileen_contracts::ids::MonoTime;
+use eileen_contracts::hud::MuteSeen;
+use eileen_contracts::ids::{MonoTime, PressId};
 
 use super::LinuxShellEvent;
 
@@ -18,80 +19,97 @@ pub const MUTE_HOTKEY: u32 = 1;
 /// microphone having been on: `eileen-shell-win`'s `DOUBT_MS`.
 const DOUBT: Duration = Duration::from_secs(1);
 
-/// What `event` asks of the core on its own, before [`Unmuting`] settles it: `ToggleMute` for a
-/// press of [`MUTE_HOTKEY`] whose times vouch for it ([`LinuxShellEvent::Hotkey`]'s `made`),
-/// `SetMute(true)` for any other press of it and for a choice of [`MUTE_ITEM`], and nothing for
-/// any other event. The press is the portal's, so the user's as far as Linux can tell (BUILD.md
+/// Whether `event` asks anything of the core: a press of [`MUTE_HOTKEY`] and a choice of
+/// [`MUTE_ITEM`] do, a mute each unless [`Unmuting`] settles that the press may unmute, and no
+/// other event does. The press is the portal's, so the user's as far as Linux can tell (BUILD.md
 /// section 2.9); a choice can be any program's on the session bus, so it only mutes, which is
 /// always safe. No event approves or denies.
-fn mute_input(event: &LinuxShellEvent) -> Option<UserInput> {
+fn asks(event: &LinuxShellEvent) -> bool {
     match event {
-        LinuxShellEvent::Hotkey { id: MUTE_HOTKEY, made: Some(_) } => Some(UserInput::ToggleMute),
-        LinuxShellEvent::Hotkey { id: MUTE_HOTKEY, made: None } => Some(UserInput::SetMute(true)),
-        LinuxShellEvent::TrayChoice(item) if item == MUTE_ITEM => Some(UserInput::SetMute(true)),
-        LinuxShellEvent::Hotkey { .. }
-        | LinuxShellEvent::TrayChoice(_)
-        | LinuxShellEvent::ShortcutsBound(_)
-        | LinuxShellEvent::ShortcutsRefused(_) => None,
+        LinuxShellEvent::Hotkey { id, .. } => *id == MUTE_HOTKEY,
+        LinuxShellEvent::TrayChoice(item) => item == MUTE_ITEM,
+        LinuxShellEvent::ShortcutsBound(_) | LinuxShellEvent::ShortcutsRefused(_) => false,
     }
 }
 
-/// What settles whether a press unmutes: whether the tray shows the core muted, and when something
-/// no press asked for last muted, if no press has come since.
+/// What settles whether a press unmutes: the mute the tray shows, by the number the core gave it
+/// (`MuteMark::epoch`), and when something no press asked for last muted, if no press has come
+/// since.
 ///
-/// A toggle flips whatever the core has once it gets there, so a press made to mute would open
-/// the microphone if a mute of another's overtook it. So a press toggles only a mute the tray has
-/// shown by the time it was made, and not again until the tray shows what that did or a press has
-/// muted. The first made before a mute that no press asked for, or within [`DOUBT`] after, only
-/// mutes, as `eileen-shell-win`'s `Doubt` has it; the next toggles again. A press too soon after
-/// the one before it, as a doubled one is, comes here with no `made` and only mutes.
+/// A press may unmute only a mute the tray has shown by the time it was made, and not again until
+/// the tray shows what that did or a press has muted. It names that mute (`MutePress`), and the
+/// core unmutes only while its mute is still that one, so a mute that the tray has yet to show is
+/// not undone. The first made before a mute that no press asked for, or within [`DOUBT`] after,
+/// only mutes, as `eileen-shell-win`'s `Doubt` has it; the next may unmute again. A press too soon
+/// after the one before it, as a doubled one is, comes here with no `made` and only mutes.
+///
+/// It lives as long as the shell, past any session of the portal's and any holder, and so do the
+/// presses' numbers. A core that starts again comes with a new shell, since the driver runs one
+/// core with one start of each component, so nothing here outlives the core's own numbers.
 #[derive(Debug, Default)]
 pub(super) struct Unmuting {
-    /// Since when the tray has shown the core muted: `None` while it does not, as while no watcher
-    /// has its item, and for a root that does not follow the core, which leaves every press a mute.
-    muted: Option<MonoTime>,
-    /// Whether the last press toggled and the tray has shown no change since, so `muted` may be
-    /// out of date.
-    toggled: bool,
+    /// The number of the mute the tray shows, and since when it has: `None` while it shows none,
+    /// as while no watcher has its item, and for a root that does not follow the core, which
+    /// leaves every press a mute.
+    muted: Option<(u64, MonoTime)>,
+    /// Whether the last press may have unmuted and the tray has shown no change since, so `muted`
+    /// may be out of date.
+    unmuted: bool,
     /// Whether a press asked for the mute the tray is to show next.
     pressed: bool,
     /// When a mute no press asked for was last seen, if no press has come since.
     doubt: Option<MonoTime>,
+    /// The next `MutePress`'s number: above every one before it, and every one the core answered.
+    next_press: u64,
 }
 
 impl Unmuting {
-    /// Takes whether the tray shows the core muted, at `now`: the tray holder's word, and
-    /// `set_tray`'s for an unmute. A mute that no press of the hotkey asked for, such as a choice of
-    /// the tray's, a spoken one, or one a new watcher shows again with no press while none did,
-    /// starts the doubt.
-    pub(super) fn shown(&mut self, muted: bool, now: MonoTime) {
-        if muted == self.muted.is_some() {
+    /// Takes the number of the mute the tray shows, or that it shows none, at `now`: the tray
+    /// holder's word, and `set_tray`'s for an unmute. A mute that no press of the hotkey asked for,
+    /// such as a choice of the tray's, a spoken one, one that took the place of the mute shown
+    /// before, or one a new watcher shows again with no press while none did, starts the doubt.
+    pub(super) fn shown(&mut self, mute: Option<u64>, now: MonoTime) {
+        if mute == self.muted.map(|(epoch, _since)| epoch) {
             return;
         }
-        self.muted = muted.then_some(now);
-        self.toggled = false;
-        if muted && !std::mem::take(&mut self.pressed) {
+        self.muted = mute.map(|epoch| (epoch, now));
+        self.unmuted = false;
+        if mute.is_some() && !std::mem::take(&mut self.pressed) {
             self.doubt = Some(now);
         }
     }
 
-    /// What `event`, judged at `now`, asks of the core in the end: [`mute_input`]'s answer, with a
-    /// toggle left only to a press that may unmute what the tray shows muted.
+    /// Takes the last press the core has answered (`MuteMark::answers`): the next is numbered
+    /// above it.
+    pub(super) fn answered(&mut self, press: Option<PressId>) {
+        if let Some(PressId(answered)) = press {
+            self.next_press = self.next_press.max(answered.saturating_add(1));
+        }
+    }
+
+    /// What `event`, judged at `now`, asks of the core: nothing, a mute, or, for a press that may
+    /// unmute, a `MutePress` naming the mute the tray showed when it was made.
     pub(super) fn settle(&mut self, event: &LinuxShellEvent, now: MonoTime) -> Option<UserInput> {
-        let input = mute_input(event)?;
+        if !asks(event) {
+            return None;
+        }
         let LinuxShellEvent::Hotkey { made, .. } = event else {
             self.doubt = Some(now);
-            return Some(input);
+            return Some(UserInput::SetMute(true));
         };
         let over = |muted: MonoTime| {
             made.is_some_and(|made| Duration::from_nanos(made.0.saturating_sub(muted.0)) > DOUBT)
         };
         let doubtful = self.doubt.take().is_some_and(|muted| !over(muted));
-        let known_muted = self.muted.filter(|_since| !self.toggled);
-        self.pressed = known_muted.is_none();
-        let seen = made.zip(known_muted).is_some_and(|(made, since)| made >= since);
-        self.toggled = seen && !doubtful && input == UserInput::ToggleMute;
-        Some(if self.toggled { input } else { UserInput::SetMute(true) })
+        let known = self.muted.filter(|_mute| !self.unmuted);
+        self.pressed = known.is_none();
+        let seen = known.filter(|(_epoch, since)| made.is_some_and(|made| made >= *since));
+        let seen = seen.filter(|_mute| !doubtful);
+        self.unmuted = seen.is_some();
+        let Some((epoch, _since)) = seen else { return Some(UserInput::SetMute(true)) };
+        let press = PressId(self.next_press);
+        self.next_press = self.next_press.saturating_add(1);
+        Some(UserInput::MutePress { press, seen: Some(MuteSeen { muted: true, epoch }) })
     }
 }
 
@@ -100,10 +118,11 @@ mod tests {
     use std::collections::BTreeSet;
 
     use eileen_contracts::core_io::UserInput;
-    use eileen_contracts::ids::{MonoTime, Untrusted};
+    use eileen_contracts::hud::MuteSeen;
+    use eileen_contracts::ids::{MonoTime, PressId, Untrusted};
     use proptest::prelude::*;
 
-    use super::{MUTE_HOTKEY, MUTE_ITEM, Unmuting, mute_input};
+    use super::{MUTE_HOTKEY, MUTE_ITEM, Unmuting};
     use crate::{BoundHotkey, DbusError, LinuxShellEvent, ShortcutId};
 
     /// Which shape `event` has. A shape added to `LinuxShellEvent` fails to compile here until
@@ -136,18 +155,26 @@ mod tests {
         LinuxShellEvent::TrayChoice(id.to_owned())
     }
 
+    /// The most a press asks: to unmute the core's mute `epoch`, as its press `press`.
+    fn unmute(press: u64, epoch: u64) -> UserInput {
+        let seen = Some(MuteSeen { muted: true, epoch });
+        UserInput::MutePress { press: PressId(press), seen }
+    }
+
+    /// The most any other event asks.
+    const MUTE: Option<UserInput> = Some(UserInput::SetMute(true));
+
     #[test]
     fn only_a_vouched_for_press_of_the_mute_hotkey_asks_for_more_than_a_mute() {
         let bound =
             BoundHotkey { id: ShortcutId::Hotkey(MUTE_HOTKEY), trigger: Untrusted::default() };
         let refused = DbusError::Refused { what: "GlobalShortcuts binding", reason: "cancelled" };
-        let mute = Some(UserInput::SetMute(true));
         let events = [
-            (press(MUTE_HOTKEY, 0), Some(UserInput::ToggleMute)),
-            (UNSURE, mute.clone()),
-            (choice(MUTE_ITEM), mute),
-            (press(0, 0), None),
-            (press(2, 0), None),
+            (press(MUTE_HOTKEY, 9_000), Some(unmute(0, 5))),
+            (UNSURE, MUTE),
+            (choice(MUTE_ITEM), MUTE),
+            (press(0, 9_000), None),
+            (press(2, 9_000), None),
             (LinuxShellEvent::Hotkey { id: u32::MAX, made: None }, None),
             (choice("Mute"), None),
             (choice("unmute"), None),
@@ -161,107 +188,168 @@ mod tests {
             (LinuxShellEvent::ShortcutsRefused(refused), None),
         ];
         for (event, expected) in &events {
-            assert_eq!(mute_input(event), *expected, "{event:?}");
+            // The tray has shown the core muted for long, so nothing else is in doubt.
+            let input = muted_since(0, 5).settle(event, at(9_000));
+            assert_eq!(input, *expected, "{event:?}");
         }
         let shapes: BTreeSet<u8> = events.iter().map(|(event, _input)| shape(event)).collect();
         assert_eq!(shapes.len(), 5, "events of every shape");
     }
 
-    /// The core's mute as the tray shows it, and the shell's answers to each event after.
-    fn muted_since(ms: u64) -> Unmuting {
+    /// The core's mute `epoch` as the tray shows it, and the shell's answers to each event after.
+    fn muted_since(ms: u64, epoch: u64) -> Unmuting {
         let mut unmuting = Unmuting::default();
-        unmuting.shown(true, at(ms));
+        unmuting.shown(Some(epoch), at(ms));
         unmuting
     }
 
     #[test]
-    fn a_press_toggles_only_a_mute_the_tray_has_shown() {
-        let (toggle, mute) = (Some(UserInput::ToggleMute), Some(UserInput::SetMute(true)));
+    fn a_press_unmutes_only_a_mute_the_tray_has_shown() {
         let mut unmuting = Unmuting::default();
-        assert_eq!(unmuting.settle(&press(1, 0), at(0)), mute, "not known to be muted");
-        assert_eq!(unmuting.settle(&press(1, 650), at(650)), mute, "nor shown muted yet");
-        unmuting.shown(true, at(700));
-        assert_eq!(unmuting.settle(&press(1, 699), at(701)), mute, "made before it was shown");
-        assert_eq!(unmuting.settle(&press(1, 1_400), at(1_400)), toggle, "the user's own, shown");
-        unmuting.shown(false, at(1_500));
-        assert_eq!(unmuting.settle(&press(1, 9_000), at(9_000)), mute, "the microphone is on");
-        unmuting.shown(true, at(9_100));
-        assert_eq!(unmuting.settle(&UNSURE, at(9_200)), mute, "a press its times do not vouch for");
+        assert_eq!(unmuting.settle(&press(1, 0), at(0)), MUTE, "not known to be muted");
+        assert_eq!(unmuting.settle(&press(1, 650), at(650)), MUTE, "nor shown muted yet");
+        unmuting.shown(Some(1), at(700));
+        assert_eq!(unmuting.settle(&press(1, 699), at(701)), MUTE, "made before it was shown");
+        let own = unmuting.settle(&press(1, 1_400), at(1_400));
+        assert_eq!(own, Some(unmute(0, 1)), "the user's own, shown");
+        unmuting.shown(None, at(1_500));
+        assert_eq!(unmuting.settle(&press(1, 9_000), at(9_000)), MUTE, "the microphone is on");
+        unmuting.shown(Some(3), at(9_100));
+        assert_eq!(unmuting.settle(&UNSURE, at(9_200)), MUTE, "a press its times do not vouch for");
     }
 
     #[test]
     fn a_second_press_before_the_tray_shows_the_first_ones_unmute_mutes() {
-        let (toggle, mute) = (Some(UserInput::ToggleMute), Some(UserInput::SetMute(true)));
-        let mut unmuting = muted_since(0);
-        assert_eq!(unmuting.settle(&press(1, 2_000), at(2_000)), toggle, "the first unmutes");
-        assert_eq!(unmuting.settle(&press(1, 2_700), at(2_700)), mute, "whatever the core has");
-        // The core went from muted to on and back before the tray was told, so it is told nothing.
-        assert_eq!(unmuting.settle(&press(1, 3_400), at(3_400)), toggle, "known muted again");
-        unmuting.shown(false, at(3_450));
-        assert_eq!(unmuting.settle(&press(1, 4_100), at(4_100)), mute, "shown on");
-        unmuting.shown(true, at(4_150));
-        assert_eq!(unmuting.settle(&press(1, 4_800), at(4_800)), toggle, "the user's own mute");
+        let mut unmuting = muted_since(0, 1);
+        let first = unmuting.settle(&press(1, 2_000), at(2_000));
+        assert_eq!(first, Some(unmute(0, 1)), "the first unmutes");
+        assert_eq!(unmuting.settle(&press(1, 2_700), at(2_700)), MUTE, "whatever the core has");
+        // The core went from muted to on and back, and the tray has shown neither: the press names
+        // the mute it shows, which the core no longer has, so it mutes.
+        let third = unmuting.settle(&press(1, 3_400), at(3_400));
+        assert_eq!(third, Some(unmute(1, 1)), "the old mute, not the new one");
+        unmuting.shown(None, at(3_450));
+        assert_eq!(unmuting.settle(&press(1, 4_100), at(4_100)), MUTE, "shown on");
+        unmuting.shown(Some(5), at(4_150));
+        let own = unmuting.settle(&press(1, 4_800), at(4_800));
+        assert_eq!(own, Some(unmute(2, 5)), "the user's own mute");
+    }
+
+    #[test]
+    fn a_mute_drawn_in_place_of_another_is_one_the_user_has_yet_to_see() {
+        let mut unmuting = muted_since(0, 1);
+        // Something else unmuted the core and muted it again, and the tray drew the last alone.
+        unmuting.shown(Some(3), at(5_000));
+        let before = unmuting.settle(&press(1, 4_999), at(5_001));
+        assert_eq!(before, MUTE, "made while the tray showed the old one");
+        let after = unmuting.settle(&press(1, 5_700), at(5_700));
+        assert_eq!(after, Some(unmute(0, 3)), "again, so they mean it, and it names the new one");
+        let mut unmuting = muted_since(0, 1);
+        unmuting.shown(Some(3), at(5_000));
+        let soon = unmuting.settle(&press(1, 6_000), at(6_000));
+        assert_eq!(soon, MUTE, "within a second of a mute no press asked for");
+        // The user's own: unmuted and muted again before the tray drew either.
+        let mut unmuting = muted_since(0, 1);
+        assert_eq!(
+            unmuting.settle(&press(1, 2_000), at(2_000)),
+            Some(unmute(0, 1)),
+            "the user unmutes"
+        );
+        assert_eq!(unmuting.settle(&press(1, 2_700), at(2_700)), MUTE, "and mutes");
+        unmuting.shown(Some(3), at(2_800));
+        let own = unmuting.settle(&press(1, 3_400), at(3_400));
+        assert_eq!(own, Some(unmute(1, 3)), "their own mute leaves no doubt");
+    }
+
+    #[test]
+    fn a_press_is_numbered_above_the_last_and_above_the_last_the_core_answered() {
+        let mut unmuting = Unmuting::default();
+        let mut next = |answered: Option<u64>, ms: u64| {
+            unmuting.answered(answered.map(PressId));
+            unmuting.shown(None, at(ms));
+            unmuting.shown(Some(ms), at(ms));
+            let mute = unmuting.settle(&choice(MUTE_ITEM), at(ms));
+            assert_eq!(mute, MUTE, "which takes no number");
+            unmuting.settle(&press(1, ms + 2_000), at(ms + 2_000))
+        };
+        assert_eq!(next(None, 0), Some(unmute(0, 0)), "the first");
+        assert_eq!(
+            next(None, 10_000),
+            Some(unmute(1, 10_000)),
+            "above the one before, unanswered yet"
+        );
+        assert_eq!(
+            next(Some(0), 20_000),
+            Some(unmute(2, 20_000)),
+            "an older answer takes none back"
+        );
+        assert_eq!(next(Some(7), 30_000), Some(unmute(8, 30_000)), "above one it never made");
+        assert_eq!(next(None, 40_000), Some(unmute(9, 40_000)), "and on from there");
     }
 
     #[test]
     fn a_mute_no_press_asked_for_does_not_turn_the_users_own_into_an_unmute() {
-        let (toggle, mute) = (Some(UserInput::ToggleMute), Some(UserInput::SetMute(true)));
         // Shown muted, which a spoken mute or another program asked for.
-        let mut unmuting = muted_since(1_000);
-        assert_eq!(unmuting.settle(&press(1, 1_100), at(1_101)), mute, "the user meant the same");
-        assert_eq!(unmuting.settle(&press(1, 1_800), at(1_800)), toggle, "again, so they mean it");
+        let mut unmuting = muted_since(1_000, 1);
+        assert_eq!(unmuting.settle(&press(1, 1_100), at(1_101)), MUTE, "the user meant the same");
+        let again = unmuting.settle(&press(1, 1_800), at(1_800));
+        assert_eq!(again, Some(unmute(0, 1)), "again, so they mean it");
         // The tray's item, which any program can choose.
-        assert_eq!(unmuting.settle(&choice(MUTE_ITEM), at(5_000)), mute, "a program mutes again");
-        assert_eq!(unmuting.settle(&press(1, 6_000), at(6_000)), mute, "a second after at most");
-        assert_eq!(unmuting.settle(&choice(MUTE_ITEM), at(7_000)), mute, "and again");
-        assert_eq!(unmuting.settle(&press(1, 8_001), at(8_001)), toggle, "long enough after");
+        assert_eq!(unmuting.settle(&choice(MUTE_ITEM), at(5_000)), MUTE, "a program mutes again");
+        assert_eq!(unmuting.settle(&press(1, 6_000), at(6_000)), MUTE, "a second after at most");
+        assert_eq!(unmuting.settle(&choice(MUTE_ITEM), at(7_000)), MUTE, "and again");
+        let after = unmuting.settle(&press(1, 8_001), at(8_001));
+        assert_eq!(after, Some(unmute(1, 1)), "long enough after");
         // Between the two the user pressed too, which the choice before it still leaves in doubt.
         let mut unmuting = Unmuting::default();
-        assert_eq!(unmuting.settle(&press(1, 0), at(0)), mute, "the user mutes");
-        assert_eq!(unmuting.settle(&choice(MUTE_ITEM), at(10)), mute, "and a program");
-        unmuting.shown(true, at(20));
-        assert_eq!(unmuting.settle(&press(1, 30), at(30)), mute, "the user pressed before it");
+        assert_eq!(unmuting.settle(&press(1, 0), at(0)), MUTE, "the user mutes");
+        assert_eq!(unmuting.settle(&choice(MUTE_ITEM), at(10)), MUTE, "and a program");
+        unmuting.shown(Some(1), at(20));
+        assert_eq!(unmuting.settle(&press(1, 30), at(30)), MUTE, "the user pressed before it");
     }
 
     #[test]
     fn a_spoken_mute_after_a_press_that_unmuted_leaves_the_users_own_in_doubt() {
-        let (toggle, mute) = (Some(UserInput::ToggleMute), Some(UserInput::SetMute(true)));
-        let mut unmuting = muted_since(0);
-        assert_eq!(unmuting.settle(&press(1, 2_000), at(2_000)), toggle, "the user unmutes");
-        unmuting.shown(false, at(2_010));
+        let mut unmuting = muted_since(0, 1);
+        assert_eq!(
+            unmuting.settle(&press(1, 2_000), at(2_000)),
+            Some(unmute(0, 1)),
+            "the user unmutes"
+        );
+        unmuting.shown(None, at(2_010));
         // No press and no choice between: the user said it, or the core did it on its own.
-        unmuting.shown(true, at(5_000));
+        unmuting.shown(Some(3), at(5_000));
         assert_eq!(
             unmuting.settle(&press(1, 5_900), at(5_900)),
-            mute,
+            MUTE,
             "they may have meant it too"
         );
-        assert_eq!(unmuting.settle(&press(1, 6_600), at(6_600)), toggle, "again, so they mean it");
+        let again = unmuting.settle(&press(1, 6_600), at(6_600));
+        assert_eq!(again, Some(unmute(1, 3)), "again, so they mean it");
     }
 
     #[test]
     fn a_mute_shown_again_is_in_doubt_unless_a_press_came_while_none_showed_it() {
-        let (toggle, mute) = (Some(UserInput::ToggleMute), Some(UserInput::SetMute(true)));
-        let mut unmuting = muted_since(0);
-        unmuting.shown(false, at(2_000));
-        unmuting.shown(true, at(7_000));
-        assert_eq!(unmuting.settle(&press(1, 7_001), at(7_001)), mute, "no press asked for it");
-        let mut unmuting = muted_since(0);
-        unmuting.shown(false, at(2_000));
-        assert_eq!(unmuting.settle(&press(1, 3_000), at(3_000)), mute, "no tray shows the mute");
-        unmuting.shown(true, at(7_000));
-        assert_eq!(unmuting.settle(&press(1, 7_001), at(7_001)), toggle, "the press asked for it");
+        let mut unmuting = muted_since(0, 1);
+        unmuting.shown(None, at(2_000));
+        unmuting.shown(Some(1), at(7_000));
+        assert_eq!(unmuting.settle(&press(1, 7_001), at(7_001)), MUTE, "no press asked for it");
+        let mut unmuting = muted_since(0, 1);
+        unmuting.shown(None, at(2_000));
+        assert_eq!(unmuting.settle(&press(1, 3_000), at(3_000)), MUTE, "no tray shows the mute");
+        unmuting.shown(Some(1), at(7_000));
+        let asked = unmuting.settle(&press(1, 7_001), at(7_001));
+        assert_eq!(asked, Some(unmute(0, 1)), "the press asked for it");
     }
 
     #[test]
     fn a_press_made_before_the_mute_but_judged_after_it_only_mutes() {
-        let mute = Some(UserInput::SetMute(true));
-        let mut unmuting = muted_since(1_020);
-        assert_eq!(unmuting.settle(&press(1, 1_000), at(2_000)), mute, "read late");
-        let mut unmuting = muted_since(1_020);
-        assert_eq!(unmuting.settle(&press(1, 2_020), at(2_900)), mute, "made in the second after");
-        let mut unmuting = muted_since(1_020);
-        assert_eq!(unmuting.settle(&UNSURE, at(9_000)), mute, "nothing says when it was made");
+        let mut unmuting = muted_since(1_020, 1);
+        assert_eq!(unmuting.settle(&press(1, 1_000), at(2_000)), MUTE, "read late");
+        let mut unmuting = muted_since(1_020, 1);
+        assert_eq!(unmuting.settle(&press(1, 2_020), at(2_900)), MUTE, "made in the second after");
+        let mut unmuting = muted_since(1_020, 1);
+        assert_eq!(unmuting.settle(&UNSURE, at(9_000)), MUTE, "nothing says when it was made");
     }
 
     /// An event of any shape, with any hotkey id or tray item.
@@ -288,28 +376,34 @@ mod tests {
 
     proptest! {
         /// Whatever came before it, no event approves, denies or sets the microphone on, and one
-        /// toggles only as a press of the mute hotkey its times vouch for, while the tray shows
-        /// the core muted.
+        /// asks to unmute only as a press of the mute hotkey its times vouch for, the mute the tray
+        /// shows by then and no other, each numbered above the last.
         #[test]
         fn no_event_ever_asks_for_more_than_a_mute_but_the_mute_hotkeys_press(
-            steps in prop::collection::vec((any_event(), any::<Option<bool>>(), any::<u64>()), 1..8)
+            steps in prop::collection::vec(
+                (any_event(), any::<Option<Option<u64>>>(), any::<u64>()),
+                1..8,
+            )
         ) {
             let mut unmuting = Unmuting::default();
-            let mut muted = false;
+            let (mut mute, mut last) = (None, None);
             for (event, shown, now) in steps {
                 if let Some(shown) = shown {
                     unmuting.shown(shown, MonoTime(now));
-                    muted = shown;
+                    mute = shown;
                 }
                 let pressed =
                     matches!(event, LinuxShellEvent::Hotkey { id: MUTE_HOTKEY, made: Some(_) });
                 let input = unmuting.settle(&event, MonoTime(now));
                 let allowed = match &input {
                     None | Some(UserInput::SetMute(true)) => true,
-                    Some(UserInput::ToggleMute) => pressed && muted,
+                    Some(UserInput::MutePress { press, seen: Some(seen) }) => {
+                        let above = last.replace(*press) < Some(*press);
+                        pressed && above && seen.muted && mute == Some(seen.epoch)
+                    }
                     Some(_) => false,
                 };
-                prop_assert!(allowed, "{:?} asked for {:?}, muted: {}", event, input, muted);
+                prop_assert!(allowed, "{:?} asked for {:?}, shown: {:?}", event, input, mute);
             }
         }
     }

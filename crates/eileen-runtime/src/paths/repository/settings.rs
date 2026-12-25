@@ -69,9 +69,9 @@ fn trimmed(value: &[u8]) -> &[u8] {
     first.zip(last).and_then(|(first, last)| value.get(first..=last)).unwrap_or_default()
 }
 
-/// Whether git takes `value` as it is written (`parse_value` in its `config.c`). It joins a line that
-/// ends in a `\` with the next one, leaves out quotes and what follows a `#` or a `;`, and older ones
-/// make a blank of a tab.
+/// Whether git takes `value` as it is written (`parse_value` in its `config.c`). It joins a line
+/// that ends in a `\` with the next one, leaves out quotes and what follows a `#` or a `;`, and
+/// older ones make a blank of a tab.
 pub(super) fn is_as_written(value: &str) -> bool {
     !value.contains(|c: char| c.is_ascii_control() || "\\\"#;".contains(c))
 }

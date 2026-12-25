@@ -244,6 +244,27 @@ async fn a_submodule_that_git_made_is_the_job_s() {
     }
 }
 
+/// Whatever is found here, git may see it differently: this repository asks for something that no
+/// git knows, and so git uses none. What it then compares has been looked up all the same.
+#[cfg(unix)]
+#[tokio::test]
+async fn what_git_compares_without_a_repository_has_been_looked_up() {
+    use crate::paths::tests::git::{gits, ran};
+
+    let scratch = Scratch::new("none");
+    let unheard_of = "[core]\n\trepositoryformatversion = 1\n[extensions]\n\tunheard = of\n";
+    scratch.repository("job/.git").write("job/.git/config", unheard_of);
+    scratch.write("job/a", "the job's\n").write("other/a", "the user's\n");
+    std::os::unix::fs::symlink("../other", scratch.at("job/keys")).unwrap();
+    let (paths, repositories) = scratch.facts("git diff a keys", &["job/.git"]);
+    assert_eq!(paths, ["Read JobFolder job", "Read JobFolder job/a", "Read Elsewhere other"]);
+    assert_eq!(repositories, ["0.0 job/.git job"]);
+    for git in gits() {
+        let (said, _) = ran(&git, "diff a keys", &PathBuf::from(scratch.at("job"))).await;
+        assert!(said.contains("+the user's"), "{}: {said}", git.display());
+    }
+}
+
 #[test]
 fn what_git_starts_by_itself_is_found_in_its_folders_and_in_its_settings() {
     let with = |name: &str, path: &str, text: &str| {
@@ -276,7 +297,7 @@ fn a_repository_of_plain_files_is_not_the_job_s_own() {
     scratch.write("job/x/objects/a", "").write("job/x/refs/a", "");
     scratch.write("job/x/config", "[diff]\n\texternal = ./y\n");
     // Git uses none that it merely finds, and this one where a `.git` leads to it.
-    assert!(scratch.repositories("git -C x diff", &["job/.git"]).is_empty());
+    assert_eq!(scratch.repositories("git -C x diff", &["job/.git"]), [""; 0]);
     scratch.write("job/sub/.git", "gitdir: ../x\n");
     let expected = ["0.0 job/x programs"];
     assert_eq!(scratch.repositories("git -C sub diff", &["job/.git"]), expected);

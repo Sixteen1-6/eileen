@@ -3,6 +3,7 @@
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::process::ExitStatus;
 use std::time::Duration;
 
 use eileen_supervisor::{ChildClass, ChildSpec, spawn};
@@ -20,6 +21,13 @@ pub(in crate::paths) fn gits() -> BTreeSet<PathBuf> {
 
 /// What `git` says to `words` in `folder`, where it knows no settings but the repository's.
 pub(in crate::paths) async fn said(git: &Path, words: &str, folder: &Path) -> String {
+    let (said, status) = ran(git, words, folder).await;
+    assert!(status.success(), "{} {words}: {status}", git.display());
+    said
+}
+
+/// The same with how `git` ended, for a command that ends with a number for what it found.
+pub(in crate::paths) async fn ran(git: &Path, words: &str, folder: &Path) -> (String, ExitStatus) {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let mut spec = ChildSpec::new("test.git", git)
         .args(words.split(' '))
@@ -36,6 +44,5 @@ pub(in crate::paths) async fn said(git: &Path, words: &str, folder: &Path) -> St
     let mut stdout = child.take_stdout().unwrap();
     timeout(hang, stdout.read_to_string(&mut said)).await.expect("git hung").unwrap();
     let status = timeout(hang, child.wait()).await.expect("git did not exit").unwrap();
-    assert!(status.success(), "{} {words}: {status}", git.display());
-    said
+    (said, status)
 }

@@ -5,9 +5,6 @@
 use eileen_contracts::bus::{BusEvent, SpeakCause};
 use eileen_contracts::connectors::{SidecarCmd, SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{ActivityEvent, Effect, Input};
-use eileen_contracts::hud::{
-    Corner, HudLayout, HudPanel, HudState, Indicators, MicState, MuteMark,
-};
 use eileen_contracts::ids::{
     Envelope, JobId, MonoTime, Personal, TraceCtx, TurnId, Untrusted, WallTime,
 };
@@ -15,7 +12,7 @@ use eileen_contracts::jobs::{Job, JobKind, JobStatus};
 use eileen_contracts::speech::{SpeechCmd, TurnEndReason, VoiceEvent};
 
 use super::jobs::{report, saved};
-use super::{in_job, in_turn, job, speak, turn};
+use super::{hud, in_job, in_turn, job, speak, turn};
 use crate::invariants::{SpeedsWatch, Violation};
 
 const ANSWER: &str = "The noodle bar is open. It is five minutes away. The cafe is closed.";
@@ -43,32 +40,7 @@ fn landed(id: JobId, text: &str) -> Envelope<Effect> {
 }
 
 fn panel(text: Option<&str>) -> Envelope<Effect> {
-    let state = HudState {
-        v: 1,
-        layout: HudLayout {
-            corner: Corner::TopRight,
-            scale_pct: 100,
-            opacity_pct: 90,
-            show_transcript: true,
-            high_contrast: false,
-        },
-        mic: MicState::Muted,
-        mute: MuteMark::default(),
-        conversation: None,
-        heard: None,
-        speaking: None,
-        jobs: Vec::new(),
-        approvals: Vec::new(),
-        intent: None,
-        input_lock: None,
-        lease: None,
-        watch: None,
-        panel: text.map(|text| HudPanel::Markdown(Untrusted::new(text.to_owned()))),
-        suggestions: Vec::new(),
-        first_run: None,
-        indicators: Indicators::default(),
-    };
-    at(TraceCtx::default(), Effect::Hud(Box::new(state)))
+    at(TraceCtx::default(), hud(None, text))
 }
 
 /// What a deep answer's arrival does when the core keeps the invariant: the panel shows it.
@@ -335,8 +307,13 @@ fn only_an_answer_the_user_asked_for_is_followed() {
     child.spec.parent = Some(job(9));
     let mut general = lookup();
     general.spec.kind = JobKind::General;
-    let cases = [(blank, " \n"), (anticipated, ANSWER), (child, ANSWER), (general, ANSWER)];
-    for (row, text) in cases {
+    for (row, text) in [
+        (blank.clone(), " \n"),
+        (blank, "..."),
+        (anticipated, ANSWER),
+        (child, ANSWER),
+        (general, ANSWER),
+    ] {
         let mut watch = SpeedsWatch::default();
         let steps =
             vec![vec![accepted(&row)], vec![landed(row.id, text)], vec![fast_reply(turn(1))]];

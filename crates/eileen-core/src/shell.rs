@@ -21,7 +21,8 @@
 //!
 //! - `~` after `=` or `:`, which bash expands in an argument and zsh does not, and `=` at the start
 //!   of a word or after `=` or `:`, which zsh expands to a program's path.
-//! - `'a''b'`, one word with a quote in it under zsh's `rc_quotes`.
+//! - `'a''b'`, one word with a quote in it under zsh's `rc_quotes`; and a backslash before a line
+//!   break, in quotes too, which zsh takes away in single ones under `csh_junkie_quotes`.
 //! - In double quotes a backslash after a character outside ASCII. In GBK, Big5 and Shift JIS bash
 //!   can take its last byte and the backslash for one character, and then runs the `$(x)` that the
 //!   backslash should have made text.
@@ -32,9 +33,11 @@
 //! - `a=b` after the command's name, a variable of the command's under bash's `keyword`.
 //! - `...`, which Oh My Zsh makes `../..` of.
 //! - `cd src`: with `CDPATH` set, or `cdable_vars`, it can go somewhere else than `cd ./src`.
-//! - The shell's own commands that move it or run their words in it (`pushd`, `eval`), and a `$` or
-//!   a backquote, in quotes too, for those that work out what a word holds: zsh runs `x` for
-//!   `printf %d 'path[$(x)]'`.
+//! - The shells' own commands, which can move the shell, run their words in it or change what comes
+//!   after them (`pushd`, `eval`, `hash`), but for `cd`, `echo`, `false`, `printf`, `pwd`, `test`
+//!   and `true`. Of these `printf` only prints words, and `test` asks one thing about a file or a
+//!   text. zsh works a number out as a sum, so that `printf %d 'path[$(x)]'` runs `x` there and
+//!   `printf %d 'PATH=1'` sets the variable, as `printf %n PATH` does in every shell.
 //!
 //! **What the runtime does with it.** The core cannot look at the disk, so [`Line::marks`] lists
 //! what has to be looked up there: every path the line names, with the folder it is looked up in,
@@ -43,14 +46,14 @@
 //! [`Line::git_folders`] lists where it looks for a repository, for its `GitFact`s. Whoever judges
 //! the line reads it again, gets the same lists, and lets nothing pass that has no fact.
 //!
-//! What it cannot see, and nobody should read into it: a function, an alias or a program that the
-//! user made under a known name (their own shell's set-up counts as theirs), and what a command
-//! does with the words it gets, one of the shell's own such as `alias`, `hash` or `set` to the
-//! commands after it too. Of the shells' options one changes the words of a line that is read:
-//! zsh's `extended_glob`, for which `HEAD^` is a pattern. The CLI turns it off before each line, so
-//! `HEAD^` and `HEAD~1`, which agents write all day, are read. And the shell has to take the text
-//! for UTF-8, or byte by byte: in an encoding such as `zh_CN.eucCN` a Mac's bash takes the quote
-//! after a character for a part of it, so whoever starts the shell lets it have no such encoding.
+//! What it cannot see, and nobody should read into it: what a program does with the words it gets,
+//! and what the user's own set-up makes of them, which counts as theirs: a function, an alias or a
+//! program under a known name, and any word that is one of zsh's global aliases. Of the shells'
+//! options one changes the words of a line that is read: zsh's `extended_glob`, for which `HEAD^` is
+//! a pattern. The CLI turns it off before each line, so `HEAD^` and `HEAD~1`, which agents write all
+//! day, are read. And the shell has to take the text for UTF-8, or byte by byte: in an encoding such
+//! as `zh_CN.eucCN` a Mac's bash takes the quote after a character for a part of it. By section 2.12
+//! a worker's shell gets no such encoding.
 //!
 //! Prior art: Codex (openai/codex at 1c48bf80c587, `codex-rs/shell-command/src/bash.rs`) parses
 //! with tree-sitter's bash grammar and then allows only a few kinds of node, which is where the
@@ -170,8 +173,7 @@ pub enum Unclear {
     Exclamation,
     /// `#`: a comment, or in zsh part of a pattern.
     Hash,
-    /// A backslash outside single quotes that a shell may take away, or take for part of the
-    /// character before it.
+    /// A backslash that a shell may take away, or take for part of the character before it.
     Backslash,
     /// `&` alone: the command goes on in the background.
     Background,
@@ -191,6 +193,9 @@ pub enum Unclear {
     Assignment,
     /// A command whose name begins with a character that some shell reads as more than a name.
     Name,
+    /// One of the shell's own commands that can move it, run its words in it or change what comes
+    /// after it, such as `pushd`, `eval` and `printf %n x`.
+    Builtin,
     /// `~`, `^` or `=` at a place where some shell expands it, or `...` alone.
     Expansion,
     /// Two pieces in single quotes with nothing between them, which zsh may join with a quote.
@@ -201,8 +206,7 @@ pub enum Unclear {
     Control,
     /// A character outside ASCII that is not in quotes.
     NotAscii,
-    /// A `cd` that nobody can follow: in a pipe, to `-`, with an option or without a folder; or
-    /// another of the shell's own commands that can move it, such as `pushd` and `eval`.
+    /// A `cd` that nobody can follow: in a pipe, to `-`, with an option or without a folder.
     Folder,
     /// A `cd` to a name with nothing in front of it, which can lead elsewhere than `./` and the name.
     BareFolder,

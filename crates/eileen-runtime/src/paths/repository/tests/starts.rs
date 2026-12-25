@@ -29,6 +29,11 @@ fn hooks_and_what_may_name_them_are_seen() {
         ("hooks/post-commit", "x", " hooks"),
         ("hooks/post-commit.sample.sh", "x", " hooks"),
         ("hooks/POST-COMMIT.SAMPLE", "x", " hooks"),
+        // Microsoft's git runs these with every command, or with each that reads.
+        ("hooks/pre-command", "x", " hooks programs"),
+        ("hooks/Post-Command.exe", "x", " hooks programs"),
+        ("hooks/read-object", "x", " hooks programs"),
+        ("hooks/pre-command.sample", "x", ""),
         ("config", "", ""),
         ("config", HOOKS_PATH, " hooks"),
         ("config", "[include]\n\tpath = x\n", " hooks programs"),
@@ -70,6 +75,8 @@ fn programs_that_the_settings_name_are_seen() {
         "[remote \"origin\"]\n\tpromisor = true\n",
         "[remote \"origin\"]\n\tpartialclonefilter = blob:none\n",
         "[extensions]\n\tpartialClone = origin\n",
+        "[core]\n\tvirtualfilesystem = .git/hooks/virtual-filesystem\n",
+        "[core]\n\tuseGvfsHelper = true\n",
     ];
     let harmless = [
         "[core]\n\trepositoryformatversion = 0\n\tfilemode = true\n\tbare = false\n\
@@ -297,7 +304,7 @@ fn what_is_read_of_a_repository_ends_at_a_bound() {
             assert_eq!(found, expected, "{length} bytes in {form:?}");
         }
         // With the one that is there already.
-        for (more, expected) in [(MAX_HOOKS - 2, own("")), (MAX_HOOKS - 1, own(" hooks"))] {
+        for (more, expected) in [(MAX_HOOKS - 2, own("")), (MAX_HOOKS - 1, all.clone())] {
             let mut computer = Computer::new(form);
             for n in 0..more {
                 computer.write(&format!("~/job/.git/hooks/{n}.sample"), "x");

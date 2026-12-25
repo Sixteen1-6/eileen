@@ -171,6 +171,41 @@ fn a_colon_in_a_word_of_git_bash_is_read_both_ways() {
     }
 }
 
+/// Another program may take it for every name that it fits. Git does not, and what the shell opens
+/// for git has other characters in its name on the disk.
+#[test]
+fn a_pattern_opens_nothing_for_git() {
+    let rows: &[(&str, &[&str])] = &[
+        ("'*.rs'", &["JobFolder ~/job/\u{f02a}.rs"]),
+        ("'sub/a?.rs'", &["JobFolder ~/job/sub/a\u{f03f}.rs"]),
+        ("'**/*.rs'", &["JobFolder ~/job/\u{f02a}\u{f02a}/\u{f02a}.rs"]),
+        ("':!*.rs'", &["JobFolder ~/job", "JobFolder ~/job/\u{f03a}!\u{f02a}.rs"]),
+        ("'../*'", &["Elsewhere ~/\u{f02a}"]),
+        ("'keys/*'", &["Credential ~/.ssh/\u{f02a}"]),
+        ("a > 'sub/*'", &["JobFolder ~/job/a", "JobFolder ~/job/sub/\u{f02a}"]),
+        // What nobody can say of any word, nobody can say of a pattern.
+        ("'/c/Users/u/job/*'", &["Unknown /c/Users/u/job/*"]),
+        ("'C:/Users/u/job/*'", &["Unknown ~/job/*"]),
+        ("'caf\u{e9}*'", &["Unknown caf\u{e9}*"]),
+    ];
+    let mut computer = Computer::new(PathForm::Windows);
+    let at = |path: &str| spelled(PathForm::Windows, path);
+    computer.disk.link(&at("~/job/keys"), &at("~/.ssh"));
+    let classes = |line: &str| {
+        let found = computer.paths(line).into_iter().skip(1);
+        found.map(|fact| fact.split_once(' ').unwrap().1.to_owned()).collect::<Vec<_>>()
+    };
+    for (word, expected) in rows {
+        let line = format!("git diff main {word}");
+        assert_eq!(classes(&line)[1..], **expected, "{word}");
+    }
+    let another = "git status && cat '*.rs'";
+    assert_eq!(computer.last_path(another), "Read Unknown *.rs", "another program");
+    assert_eq!(classes("git -C 'a*' status"), [""; 0], "a folder of git's");
+    let linux = Computer::new(PathForm::Linux);
+    assert_eq!(linux.last_path("git diff main 'sub/*'"), "Read JobFolder ~/job/sub/*");
+}
+
 #[test]
 fn a_name_that_nothing_has_stands_for_one_with_an_ending_to_git_bash() {
     let (id, keys) = ("Read Credential ~/.ssh/id", "Read Credential ~/.ssh");

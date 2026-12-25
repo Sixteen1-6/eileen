@@ -2,8 +2,8 @@
 //! regression, the `sim` fuzz target's seed corpus, the world's PC, fault points and stalling brain, slice S1's flows through the
 //! minimal core, many jobs side by side (a fan-out and a reroute among them), barge-in's timing
 //! and heard prefix, follow-ups that were not for Eileen, handoffs to screen drivers, outside
-//! agents in every state of a few scenes, and the exhaustive enumeration of turn-taking. Each module
-//! is `cfg(test)`, so clippy holds it to the test rules.
+//! agents in every state of a few scenes and in seeded runs, and the exhaustive enumeration of
+//! turn-taking. Each module is `cfg(test)`, so clippy holds it to the test rules.
 
 #[cfg(test)]
 mod addressee;

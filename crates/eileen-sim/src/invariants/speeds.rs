@@ -4,7 +4,8 @@
 //!
 //! A deep answer here is a `deep_answer` job whose first saved row, queued, has no parent and
 //! is not anticipated (an anticipated one goes only to the cache and a HUD hint). It lands when
-//! its `JobCompleted` carries text; a blank result leaves the panel as it was, with a hint.
+//! its `JobCompleted` carries text with a letter or a digit; any other result leaves the panel as
+//! it was, with a hint.
 //! Once it lands:
 //!
 //! - It goes to the HUD: at the end of that step the panel holds its text, or the head of it
@@ -36,7 +37,7 @@ use eileen_contracts::ids::{Envelope, JobId, SpeakId, TraceCtx, TurnId};
 use eileen_contracts::jobs::{Job, JobKind, JobStatus};
 use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
 
-use super::Violation;
+use super::{Violation, says_something};
 
 /// How many deep answers the watch follows; past this the oldest is let go. A landed answer
 /// is kept so a stale fast reply of its turn is still caught.
@@ -275,11 +276,8 @@ impl SpeedsWatch {
 
     /// A job's row: the first of a deep answer the user asked for starts following it.
     fn saved(&mut self, job: &Job) {
-        let asked = job.spec.kind == JobKind::DeepAnswer
-            && job.spec.parent.is_none()
-            && !job.spec.anticipated;
         let followed = self.deep.iter().any(|deep| deep.job == job.id);
-        if job.status != JobStatus::Queued || !asked || followed {
+        if job.status != JobStatus::Queued || !deep_answer_asked_for(job) || followed {
             return;
         }
         let turn = job.spec.authorized_by;
@@ -296,7 +294,7 @@ impl SpeedsWatch {
             let talking = self.hearing.is_some();
             if let Some(deep) = self.deep.iter_mut().find(|deep| deep.job == *job)
                 && deep.landed.is_none()
-                && !summary.get().trim().is_empty()
+                && says_something(summary.get())
             {
                 let fast_started = deep.fast_started;
                 deep.landed = Some(Landed { text: summary.get().clone(), talking, fast_started });
@@ -388,6 +386,12 @@ impl SpeedsWatch {
         }
         Ok(())
     }
+}
+
+/// Whether the job is a deep answer that the user waits for: a fan-out's child speaks through its
+/// parent, and an anticipated one is only a hint.
+pub(super) fn deep_answer_asked_for(job: &Job) -> bool {
+    job.spec.kind == JobKind::DeepAnswer && job.spec.parent.is_none() && !job.spec.anticipated
 }
 
 /// How many of `answer`'s pieces `said` holds, found in order.

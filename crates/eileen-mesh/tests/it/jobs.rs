@@ -144,7 +144,7 @@ impl Network for Dials {
 
 pub(super) struct Dials(pub(super) Arc<Mutex<Bad>>);
 
-struct Listens(mpsc::Receiver<Wire>);
+pub(super) struct Listens(pub(super) mpsc::Receiver<Wire>);
 
 impl Listener for Listens {
     fn accept(&mut self) -> Later<'_, io::Result<(Wire, IpAddr)>> {

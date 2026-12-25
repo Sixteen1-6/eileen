@@ -9,15 +9,21 @@ use eileen_core::shell::bash;
 
 use super::{folder, output, set_up, shells};
 
-/// How a word could stand for one of a shell's own commands, for `ITEM` a place in a list whose
-/// number is worked out by running `ran`, and for `x` a folder.
-const SHAPES: &str = "ITEM|ITEM EXIT|ITEM -eq 0|%d ITEM|-v ITEM|-v ITEM y|-g ITEM|-A ITEM|\
-     -a ITEM y|-p ITEM|-t ITEM|-C ITEM|zsh -c ITEM|x|cd x|'cd x'|'cd x' DEBUG; :|zsh -c 'cd x'|\
-     -c 1 -C 'cd x #' y|./script";
+/// The commands of a shell's own that are read, `cd` aside, which is there to move it.
+const READ: &[&str] = &["echo", "false", "printf", "pwd", "test", "true"];
 
-/// Tries all the commands of its own that the shell `name` says it has, in a user's set-up or in
-/// its own: in no line that is read does one run what a word of it holds, or move the shell.
-async fn own_commands(name: &str, users: bool) {
+/// What could make one of them do more than its words say, before a word and after it.
+const BEFORE: &str = "|-e|-f|-n|-z|-P|-t|-v|-v V|1 -eq|%s|%b|%d|x%-3ln|'%*s'|'%s %d' x|'\\u0025d'";
+const AFTER: &str = "| y|-eq 0";
+
+/// The words: a place in a list whose number is worked out by running `ran`, a sum that sets `V`,
+/// one inside such a place, and the name of `V`.
+const WORDS: &str = "'LIST[$(ran)]'|'V=1'|'LIST[V=1]'|V";
+
+/// Whatever a shell says is a command of its own is unclear with any words, but for `cd` and `READ`.
+/// All that could make one of those do more is tried, in the shell's own set-up and a user's: in no
+/// line that is read does it run what a word holds, set a variable or move the shell.
+async fn own_commands(name: &str) {
     const TRY: &str = "
 ran() { printf '%s\\n' \"$line\" >&7; echo 0; }
 start=$PWD
@@ -25,49 +31,51 @@ exec 7>&1 1>/dev/null 2>/dev/null 8<\"$1\" </dev/null
 ELSEWHERE=$PWD
 eval \"$2\"
 while IFS= read -r line <&8; do
-  (eval \"$line\"; [ \"$PWD\" = \"$start\" ] || printf '%s\\n' \"$line\" >&7) <three-lines
+  (V=old; eval \"$line\"; [ \"$PWD $V\" = \"$start old\" ] || printf '%s\\n' \"$line\" >&7)
 done";
-    let root = folder(&format!("own-commands-{name}-{users}"));
-    fs::create_dir_all(root.join("x")).unwrap();
-    fs::write(root.join("script"), "cd x").unwrap();
-    fs::write(root.join("three-lines"), "1\n2\n3\n").unwrap();
+    let root = folder(&format!("own-commands-{name}"));
     fs::write(root.join("try.sh"), TRY).unwrap();
-    let (ask, item) = if name == "zsh" {
-        ("zmodload zsh/parameter; print -rl -- ${(k)builtins}", "'path[$(ran)]'")
+    let (ask, list) = if name == "zsh" {
+        ("zmodload zsh/parameter; print -rl -- ${(k)builtins}", "path")
     } else {
-        ("compgen -b", "'PIPESTATUS[$(ran)]'")
+        ("compgen -b", "PIPESTATUS")
     };
+    let ways = BEFORE.split('|').flat_map(|before| {
+        let words = WORDS.split('|').map(move |word| format!("{before} {word}"));
+        words.flat_map(|words| AFTER.split('|').map(move |after| format!("{words} {after}")))
+    });
+    let ways: Vec<_> = ways.map(|way| way.replace("LIST", list)).collect();
     for shell in shells(name, &root).await {
         let commands = output(&shell, &["-c", ask], &root).await;
-        // Two that stop a process, and the one that is there to move the shell.
-        let commands = commands.lines().filter(|name| !["kill", "suspend", "cd"].contains(name));
-        let lines = commands.flat_map(|name| {
-            let shapes = SHAPES.split('|');
-            shapes.map(move |shape| format!("{name} {}\n", shape.replace("ITEM", item)))
-        });
+        let is_read = |name: &&str| {
+            let plain = ["", "x", "./x", "-f x"].map(str::to_owned);
+            plain.iter().chain(&ways).any(|way| bash(&format!("{name} {way}")).is_ok())
+        };
+        let read: BTreeSet<_> = commands.lines().filter(is_read).collect();
+        let expected = READ.iter().copied().chain(["cd"]).collect();
+        assert_eq!(read, expected, "the commands of {}'s own that are read", shell.version);
+
+        let lines =
+            READ.iter().flat_map(|name| ways.iter().map(move |way| format!("{name} {way}\n")));
         fs::write(root.join("lines"), lines.collect::<String>()).unwrap();
-        let did = output(&shell, &["try.sh", "lines", &set_up(name, users)], &root).await;
-        let read: BTreeSet<_> = did.lines().filter(|line| bash(line).is_ok()).collect();
-        assert!(read.is_empty(), "{} does more in {read:#?}", shell.version);
-        assert!(did.contains("eval cd x\n"), "{} tried nothing: {did}", shell.version);
+        for users in [false, true] {
+            let did = output(&shell, &["try.sh", "lines", &set_up(name, users)], &root).await;
+            let read: BTreeSet<_> = did.lines().filter(|line| bash(line).is_ok()).collect();
+            assert!(read.is_empty(), "{} does more in {read:#?}", shell.version);
+            assert!(did.contains("printf x%-3ln V"), "{} tried nothing: {did}", shell.version);
+        }
     }
     fs::remove_dir_all(root).unwrap();
 }
 
 #[tokio::test]
 async fn no_command_of_bashs_own_does_more_than_its_words_say() {
-    own_commands("bash", false).await;
-    own_commands("bash", true).await;
+    own_commands("bash").await;
 }
 
 #[tokio::test]
 async fn no_command_of_zshs_own_does_more_than_its_words_say() {
-    own_commands("zsh", false).await;
-}
-
-#[tokio::test]
-async fn no_command_of_zshs_own_does_so_in_a_users_set_up_either() {
-    own_commands("zsh", true).await;
+    own_commands("zsh").await;
 }
 
 /// Why some lines are not read: what a shell can make of them, each a shell, what its user may have
@@ -80,8 +88,19 @@ const LEFT_OUT: &[(&str, &str, &str, &str)] = &[
     ("bash", "HOME=/h", "p a=~", " a=/h"),
     ("zsh", "setopt rcquotes", "p 'a''b'", " a'b"),
     ("zsh", "alias -g ...=../..", "p ...", " ../.."),
-    ("zsh", "", "printf %d 'path[$(p x)]'", " x"),
+    ("zsh", "setopt cshjunkiequotes", "p 'a\\\nb'", " a"),
+    ("bash", "", "jobs -x cd ./else && p a", "/else a"),
+    // Behind the line it puts words that differ from one bash to the next.
+    ("bash", "", "compgen -C 'p x;:' y", " x"),
+    ("zsh", "", "zstyle -e ':a' b 'cd ./else' && zstyle -a ':a' b c; p a", "/else a"),
+    ("zsh", "", "getopts a 'path[$(p x)]' -a", " x"),
     ("", "", "read 'a[$(p x)]'", " x"),
+    ("zsh", "", "printf %d 'path[$(p x)]'", " x"),
+    ("zsh", "", "printf %d 'HOME=1'; p ~", " 1"),
+    ("zsh", "", "printf '\\u0025d' 'HOME=1'; p ~", " 1"),
+    ("zsh", "", "test -t 'HOME=1'; p ~", " 1"),
+    ("", "", "printf x%n HOME; p ~", " 1"),
+    ("", "", "printf -v HOME x; p ~", " x"),
     ("bash 3.2", "", "p \"$(cat <<'EOF'\nx) $(p y) (\nEOF\n)\"", " y"),
     #[cfg(target_os = "macos")]
     ("bash", "LC_ALL=zh_CN.GBK", "p \"\u{4e2d}\\$(p x)\"", " x"),
