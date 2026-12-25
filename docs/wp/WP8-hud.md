@@ -76,8 +76,9 @@ is still open. The platform-neutral parts that need no window are built ahead of
   valid JSON throughout, of another version or of the wrong shape, or a state with more than 8
   jobs or 3 suggestions, is refused whole with an error that never quotes the line. The `hud_line`
   fuzz entry reads every input both ways and checks that an accepted line writes back to one line
-  that reads the same, with a seed corpus of every `HudInput` kind, four states and seven refused
-  lines, replayed by `it::fuzz_corpus` (acceptance 8 still needs its 10 minute `long.yml` run).
+  that reads the same, with a seed corpus of every `HudInput` kind, of states that ask for each
+  kind of agreement and of seven refused lines, replayed by `it::fuzz_corpus` (acceptance 8 still
+  needs its 10 minute `long.yml` run).
 - The draw list and the layout's first part: `eileen_hud::draw` (two layers, the overlay and the
   strip, of fills, strokes, text boxes, icons and the strip's hit areas, in physical pixels) and
   `eileen_hud::layout` (the column in each corner, scaled by DPI and `hud.scale` together, with
@@ -121,15 +122,17 @@ is still open. The platform-neutral parts that need no window are built ahead of
   test against `NOTICE` comes with the credits' generator.
 - The pick panels: a confirm panel with its image and options, a contact sheet of up to nine
   numbered images in rows of three, a drafted skill's review, a route proposal and the voice
-  picker. Options and images answer with `Answer` and their place; a question's options and a
-  sheet's images are kept or cut together, and a confirm panel drops its image before its
-  answers, so a short work area never shows some answers without the rest. A draft held line
-  by line shows each held line in the warning colour with "Approve line <n>" under it; a draft
-  held whole has "Approve the draft" after its last line, so the button shows only when the
-  whole draft fits, never past 200 lines and never when one line needs more than 12 rows. A
-  line too long to show whole says it cannot be approved there. Untrusted text goes through
-  `eileen_contracts::desktop::sanitize` first, so bidirectional and invisible characters
-  cannot change what the user approves. A route proposal shows the registry's fields, a
+  picker. Options and images answer with `Answer` and their place. A question's answers show only
+  with the whole question, every one of them and its image, which shrinks to 96 pixels at 100
+  percent and no further; else the panel lists them beside their numbers and says why they are
+  answered by voice. A sheet's images are kept or cut together. A draft has
+  its line numbers in a column of their own, so no line can look like the next one. One held line
+  by line shows each held line in the warning colour with "Approve line <n>" under it; one held
+  whole has "Approve the draft" after its last line, so the button shows only when the whole draft
+  fits, never past 200 lines and never when one line needs more than 24 rows. A line that is too
+  long, has hidden characters or says nothing cannot be approved there, and the panel says so.
+  Untrusted text goes through `eileen_contracts::desktop::sanitize` first, so bidirectional
+  controls cannot change what the user reads. A route proposal shows the registry's fields, a
   publisher that is not the app's maker in the warning colour, and Claude's note apart, marked
   as not checked, and says to answer "add that server"; the voice picker says what to say for
   each voice. Images are a new draw item, `Item::Image`, by blob reference.
@@ -165,12 +168,12 @@ is still open. The platform-neutral parts that need no window are built ahead of
   also needs the supervisor to start it again and the core to send its state. The `hud_line` fuzz
   entry now also draws each state it accepts on three monitors and clicks every control. It checks
   that everything stays inside its window and the work area, that no point has two things to click,
-  that a settled control sends its own input, and that "Allow" and a greyed line's click are there
-  only with all of its text (`a_click_needs_everything_that_it_agrees_to`).
+  that a settled control sends its own input, and that one which agrees to something stands beside
+  every text and picture that says what (`a_click_needs_everything_that_it_agrees_to`).
 - An error's Fix button (toward acceptance 9): `HudPanel::Error` has the error's `id`, and the
   panel says `Say "fix it" to run the fix.`, then shows a button with the fix's label (or "Fix"
-  when the label shows nothing) that sends `HudInput::Fix` with that id. The phrase comes first, so
-  a short work area that cuts the button still says how to run the fix.
+  when the label shows nothing) that sends `HudInput::Fix` with that id. Where the user does not
+  see all of the error and of the label, there is no button, and the line with the phrase says why.
 - The question the layout asks the engine that draws the text, how many lines a text takes
   (`eileen_hud::text::TextMeasure`), and every text that may wrap moved over to it (Decisions).
   The renderer has to answer it, and to draw a text as `eileen_hud::draw::Text` says.
@@ -188,11 +191,12 @@ is still open. The platform-neutral parts that need no window are built ahead of
 
 - BUILD.md section 3.3.6 lists the inputs the core ignores unless physical: approvals, mute
   changes, heard lines, draft and line approvals, "start it anyway" and first-run consent. It
-  leaves out `ContinueDesktopJobs`, which lifts the pause after the user took over. The HUD sends
-  the `physical` flag with every input either way; whether the core should require it for that
-  one is for the owner. The other way round, a click that asks for mute can only stop the
-  microphone, so the core could take it without the flag, as it takes the Linux tray's mute item.
-  The HUD's mic button would then mute on Linux too, where no click counts as physical.
+  leaves out `ContinueDesktopJobs`, which lifts the pause after the user took over, and `Answer`
+  and `Fix`, which agree to something as an approval does. The HUD sends the `physical` flag with
+  every input either way; whether the core should require it for those three is for the owner. The
+  other way round, a click that asks for mute can only stop the microphone, so the core could take
+  it without the flag, as it takes the Linux tray's mute item. The HUD's mic button would then mute
+  on Linux too, where no click counts as physical.
 
 - `HudInput` has no way to answer a settings proposal's `ProposalId` by click, so the panel
   says "Say yes to apply it.", and a Claude session's question has no option to click, so it
@@ -252,7 +256,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
   should number the state lines and have each click bring the number of the one it was made on, so
   the core can drop such a click.
 
-- A draft held whole that is taller than the work area, or has a line longer than 12 rows,
+- A draft held whole that is taller than the work area, or has a line longer than 24 rows,
   cannot be approved from its panel, because panels have no paging yet (the about panel has the
   same gap, acceptance 10). Acceptance 9 needs draft review to work from its panel, so paging
   comes before it.
@@ -399,10 +403,11 @@ is still open. The platform-neutral parts that need no window are built ahead of
     time the strip still says "Muted", so until the strip knows, a click on the mic mutes. A click
     that does not name all it acts on, such as an answer to a panel, waits for a state the HUD can
     read (`while_out_of_date_only_a_click_that_names_all_it_acts_on_counts`).
-- A click allows or runs only what the user sees all of. "Allow" stands beside an approval's
-  summary, and a click runs a greyed line, only when all of that text shows, without hidden
-  characters and not too faint to read. Where one is missing, the strip says why, and the user can
-  still deny, or run the line by saying "that was for you".
+- A click agrees only to what the user sees all of. "Allow", an answer to a question, an error's
+  Fix button, "Approve line", "Approve the draft", the consent box and the click that runs a greyed
+  line are there only when every text that says what they do shows whole, with the picture that a
+  question asks about, without hidden characters and not too faint to read. Where one is missing,
+  the strip says why, and the user can still deny or answer by voice.
   - **Read.** Codex's
     [list_selection_view.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/bottom_pane/list_selection_view.rs),
     Gemini CLI's
@@ -425,9 +430,9 @@ is still open. The platform-neutral parts that need no window are built ahead of
     even a single one in a word with ASCII letters.
   - **Better here.** To run a command, Codex and Gemini CLI say how many lines they hide and take a
     yes all the same, and Trezor signs a message nobody read to its end after a longer press. Here
-    no click allows or runs a text that was cut. A thousand line breaks or three thousand spaces
-    before the last word hide nothing: the button goes, and the row says why ("Too long to show").
-    The place of a missing "Allow" stays empty, so a click meant for it never denies
+    every click that agrees to someone's words keeps the rule. A thousand line breaks or three
+    thousand spaces before the last word hide nothing: the button goes, and the row says why ("Too
+    long to show"). The place of a missing "Allow" stays empty, so a click meant for it never denies
     (`a_click_meant_for_allow_never_denies`). Gemini CLI takes zero-width and direction characters
     out of a tool's arguments and says nothing of it. Here a text that has something nobody sees
     loses its button and says so ("Hidden characters"): a package whose name has a zero-width joiner
@@ -436,13 +441,13 @@ is still open. The platform-neutral parts that need no window are built ahead of
     and direction marks, so these pass beside a character that can need one, up to two in a row. VS
     Code passes over any number of them in a word without ASCII letters, and a row of them can spell
     out anything.
-  - **Not covered.** "Start anyway" and "Continue" can be clicked beside a cut name, because the
+  - **Not covered.** An image on a contact sheet can be picked beside a cut label, because the image
+    is the answer, and "Start anyway" and "Continue" can be clicked beside a cut name, because the
     user asked for that job. The other way round, a text with the flag of England, Scotland or Wales
     cannot be agreed to: those flags are written in the tag characters that can hide a message.
-  - **Later.** The open panel's answers, an error's Fix, a draft's approvals and the consent box
-    should keep the same rule. With pages (Surprises) a long text can be read to its end and then
-    answered. Gemini CLI also warns of a link whose host has letters from outside ASCII, which can
-    look like another host; the core could say so in a summary.
+  - **Later.** With pages (Surprises) a long text can be read to its end and then answered. Gemini
+    CLI also warns of a link whose host has letters from outside ASCII, which can look like another
+    host; the core could say so in a summary.
 - Long questions share the strip's room so that nothing which waits for the user is left out without
   a word. The first that can show whole takes the room it needs. Until it is answered the others
   show whole or start, with Deny, where room is left, or are counted ("2 more approvals waiting"),

@@ -405,7 +405,7 @@ fn fixed_by(json: &str, name: &str, version: &str) -> Result<Option<String>, Str
 }
 
 /// Seconds since the Unix epoch of an RFC 3339 time such as `2026-12-08T17:03:20.12+00:00`.
-fn unix_seconds(time: &str) -> Option<i64> {
+pub(crate) fn unix_seconds(time: &str) -> Option<i64> {
     let (date, clock) = time.split_once(['T', ' '])?;
     let mut date = date.splitn(3, '-').map(str::parse::<i64>);
     let (year, month, day) = (date.next()?.ok()?, date.next()?.ok()?, date.next()?.ok()?);

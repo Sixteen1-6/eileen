@@ -14,10 +14,11 @@
 //! The layout has no fonts, so it asks the engine that draws how many lines each text that may wrap
 //! takes ([`crate::text`]), and gives the text that many up to a limit of its own.
 //!
-//! "Allow" and a click that runs a greyed line show only when the user sees all of the text that
-//! says what they do: whole, with no hidden characters and not too faint. Where one is missing, the
-//! strip says why. "Start anyway" and "Continue" stand beside a job's name that may be cut, because
-//! they let a job go on that the user asked for.
+//! A click that allows, answers, fixes, approves or runs something shows only when the user sees
+//! all that says what it does: every text whole, with no hidden characters and not too faint, and
+//! the picture that a question asks about. Where it is missing, the strip says why. Three clicks
+//! stand beside a text that may be cut: one on a contact sheet's image, which is itself the answer,
+//! and "Start anyway" and "Continue", which let a job go on that the user asked for.
 //!
 //! The open panel sits on the strip too, after the controls, because every panel has one. The
 //! intent outline goes on the overlay around a target on the HUD's work area, and the overlay
@@ -36,7 +37,8 @@ use eileen_contracts::desktop::sanitize;
 use eileen_contracts::hud::{Corner, HudState, Indicators};
 use eileen_contracts::ids::WallTime;
 
-use self::unseen::blank;
+pub(crate) use self::first_run::CONSENT;
+pub(crate) use self::unseen::blank;
 use crate::draw::{Align, Frame, Item, Keep, Layer, Rect, Rgba, Text, Weight};
 use crate::text::TextMeasure;
 
