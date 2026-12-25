@@ -3,8 +3,9 @@
 //! call and of the facts that the runtime adds to it, since the core cannot look at the disk.
 //!
 //! - **Tier 0 and 1**: it changes nothing, or something that is easy to undo.
-//! - **Tier 2**: it needs the user's own yes; for some calls a yes by hand, on this computer and
-//!   never by voice, because nobody could say in a sentence what they do.
+//! - **Tier 2**: it needs the user's own yes; for some calls a yes by hand, because nobody could
+//!   say in a sentence what they do. That is a click on the HUD or the system's own check of the
+//!   person, beside the whole call, and never the voice.
 //! - **Tier 3**: refused unless the user has allowed everything (section 2.12).
 //!
 //! [`claude_tool_tier`] says what a call is and no more: whoever reads the [`Verdict`] lets it run,
@@ -103,7 +104,8 @@ impl fmt::Debug for Call<'_> {
 pub struct Verdict {
     /// Its tier.
     pub tier: Tier,
-    /// Whether one of the reasons wants a yes by hand, on this computer, and never by voice.
+    /// Whether one of the reasons wants a yes by hand: a click or the system's own check of the
+    /// person, never the voice.
     pub by_hand: bool,
     /// Whether it reads, or may read, what is not the job's: whatever nobody could look up counts.
     /// The job's `private_read` is set once such a call runs, whoever let it.
