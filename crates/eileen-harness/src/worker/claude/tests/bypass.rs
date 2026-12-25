@@ -124,7 +124,7 @@ fn a_start_whose_cli_is_not_in_its_bypass_is_logged_as_refused() {
         (DriverError::ReadyDeadline { secs: 120 }, false),
     ] {
         let id = WorkerSessionId::from_parts(1_700_000_000_000, 21);
-        let (given, logs) = capture(|| start_failed(id, error.clone()));
+        let (given, logs) = capture(|| start_failed(id, error));
         assert_eq!(given, error, "it goes back to the caller");
         let counts =
             [names::WORKER_REFUSED, names::WORKER_FAULT].map(|name| logs.events_named(name).len());
