@@ -108,7 +108,7 @@ async fn hint(events: &mut Receiver<MeshEvent>, machine: &MachineId, agent: Agen
         let look = match &event.what {
             Happened::Up => true,
             Happened::Away => false,
-            Happened::Lost { agent: of, .. } => *of == agent,
+            Happened::Lost { agent: of, .. } | Happened::Gone { agent: of } => *of == agent,
             Happened::News(news) => news.agent == agent && moves(&news.entry.event),
         };
         if look && event.machine == *machine {
