@@ -90,6 +90,19 @@ pub const MAX_FOLDERS: usize = 8;
 /// The most marks of one line.
 pub const MAX_MARKS: usize = 256;
 
+/// What an agent is told as it starts, so that it writes lines that can be read here and that
+/// nobody has to be asked about.
+pub const FOR_AGENTS: &str = "\
+Eileen reads every shell line before it runs, and the user is asked about each one that only a \
+shell can read. So write plain lines:\n\
+- One command after another with `&&`. Enter a folder by `./`: `cd ./src && cargo test`.\n\
+- Patterns in single quotes: `grep -rn 'fn .*main' src`.\n\
+- A commit message in double quotes, with a `-m` for each paragraph: \
+`git commit -m \"Fix the parser\" -m \"It read one word too many.\"`.\n\
+- `git switch main` for a branch and `git restore a.rs` for a file, never `git checkout`.\n\
+- No `$` outside single quotes, not even `$?`, no backquotes, loops or variables, and no here \
+documents: write a file with the Write tool.";
+
 /// A command line, read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {

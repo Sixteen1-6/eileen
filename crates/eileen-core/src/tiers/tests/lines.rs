@@ -343,6 +343,22 @@ fn a_repository_that_names_programs_is_asked_about_once_the_job_has_read_from_ou
     assert_eq!(about(&verdict), ["git push", "git push"]);
 }
 
+/// What agents are told to write costs nobody a question, but for what throws work away.
+#[test]
+fn what_agents_are_told_to_write_can_be_read() {
+    let told = shell::FOR_AGENTS.split('`').skip(1).step_by(2).filter(|piece| piece.contains(' '));
+    let is: Vec<_> = told.map(|piece| (piece, show(&line(CLEAN, piece)))).collect();
+    let expected = [
+        ("cd ./src && cargo test", "1"),
+        ("grep -rn 'fn .*main' src", "0"),
+        ("git commit -m \"Fix the parser\" -m \"It read one word too many.\"", "1"),
+        ("git switch main", "1"),
+        ("git restore a.rs", "2* UnknownCommand"),
+        ("git checkout", "2!* Checkout"),
+    ];
+    assert_eq!(is, expected.map(|(piece, shown)| (piece, shown.to_owned())));
+}
+
 /// What the agent can say in plainer words costs nobody a question.
 #[test]
 fn where_other_words_say_the_same_the_agent_is_told() {
