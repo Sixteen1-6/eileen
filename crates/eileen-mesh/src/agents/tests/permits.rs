@@ -205,7 +205,7 @@ fn an_agent_waits_for_only_so_many_permissions_and_none_too_long_to_read() {
 fn an_open_want_is_kept_whatever_comes_after_it() {
     let mut agents = started();
     let (request, want) = wants(&mut agents);
-    for _ in 0..KEPT_ENTRIES + 1 {
+    for _ in 0..=KEPT_ENTRIES {
         agents.record(id(1), said("x"), NOW);
     }
     let read = page(&mut agents, 1, request - 1, 2);
