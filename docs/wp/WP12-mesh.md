@@ -284,12 +284,20 @@ shows it to whoever sits there (BUILD.md sections 2.20 and 3.3.18, rule 5). `mod
 of the user. No command turns it on yet and no node shows it, so until those are built it allows nothing.
 What building it settled:
 
-- **Each time the mode is on has an id, and the id is used up.** It ends at either computer, with its time
-  or with its agent. After that no message that comes late or twice brings it back, nor does the home that
-  names it again. So neither side has to tell an old message from a new one.
-- **Home says all of it, as it is now.** One such request is on its way at a time, and what changes meanwhile
-  goes out once, the newest alone. After each greeting it goes ahead of everything else, the list of agents
-  too, with the seconds that are left by then. So a yes that a cut held up comes to a node that knows what is on.
+- **Each time the mode is on has an id, and an id is on once.** It ends at either computer, with its time or
+  with its agent. Each computer remembers the latest 1,024 ids that were on there, also when it forgets the
+  other one, and takes none of them for a new one: not from a message that comes late or twice, not after the
+  two were paired anew, and not from another home. So neither side has to tell an old message from a new one.
+  Which agents an id is for never changes either, since nobody at the node would be told that.
+- **It counts once it can be read.** What the node has to show and what stands on its screen are two things:
+  a terminal takes its time, and takes nothing while somebody marks text in it. So whoever shows a mode says
+  when it can be read there (`Modes::stands`). Before that it covers no agent, and the home's answer waits.
+- **Home says all of it, as it is now.** After each greeting that goes ahead of everything else, the list of
+  agents too, with the seconds that are left by then. So a yes that a cut held up comes to a node that knows
+  what is on. After its first greeting home says it also when nothing is on: the node may have a mode still
+  from before home had forgotten it and paired with it again.
+- **A newer word waits for no screen.** The answer to the one before may, so that the mode is off goes out at
+  once. The answer to the newest alone counts, and at most two are on their way at a time.
 - **One for a single agent waits for that agent.** Home names it once it has heard of the agent there. Named
   too early it would be left out of the answer, and that counts for good.
 - **Home knows its agents by name while they run** (`Permits::agents`), so that the user can say for which one
@@ -298,6 +306,10 @@ What building it settled:
 - **The node's answer counts for one connection.** After a cut the home knows nothing until the next answer.
   A yes by the mode that waited is looked at again and goes out only behind an answer that covers its agent.
   The node looks too. What it refuses stays open for the person.
+- **A yes that comes too late is a no.** One that the node has taken may wait there until its agent is ready
+  for it, and the mode may end meanwhile. So the node looks once more as it hands the yes over, and else the
+  agent hears a no, with words that say why. The entries then have both: that it was allowed, and that it was
+  denied after all. A person's yes stays as it is.
 - **No run speaks for another.** A node that starts again has forgotten what was ended there, so its home
   never names to it what the run before may have heard of: the user turns the mode on anew. A home that
   starts again has none on, and with its first greeting the node drops what the run before had said.
@@ -314,10 +326,11 @@ What building it settled:
   since (`Told::Mode`). While the link is cut the node goes on showing the mode, and nothing is allowed by it, as
   each yes comes from home.
 
-`remote::modes::tests::drawn` sets the two books against each other over 1,000 drawn orders of messages, cuts
-and restarts. `tests/it/modes.rs` runs two whole nodes over 12 drawn bad networks, and once all is quiet both
-say the same, so do the agents, and home knows which of them still run. The fuzz target `mesh_agents` holds
-both against a simpler model.
+`remote::modes::tests::drawn` sets the two books against each other over 1,000 drawn orders of messages, cuts,
+restarts and new pairings. `tests/it/modes.rs` runs two whole nodes over 12 drawn bad networks, with a screen
+that takes its time and agents that do not listen for a while. Once all is quiet both say the same, so do the
+agents, and home knows which of them still run. The fuzz target `mesh_agents` holds both against a simpler
+model, which never forgets an id that was on.
 
 ## Claude on a node, as built
 

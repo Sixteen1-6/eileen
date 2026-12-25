@@ -27,13 +27,13 @@ fn run(number: u8) -> RunId {
 /// A connection comes up, whose node has just refused to list its agents.
 fn link(remote: &Remote) {
     remote.up(&run(1));
-    let mut asked = None;
-    remote.state().make(|_, _| {
-        asked = Some(1);
-        Ok(1)
-    });
-    assert_eq!(asked, Some(1));
-    remote.heard(Heard::Answer { id: 1, answer: Err(Refusal::new(BAD_REQUEST, "")) });
+    let asked = made(remote);
+    assert_eq!(asked.last().map(String::as_str), Some(name::LIST));
+    for (id, name) in (10..).zip(asked) {
+        let refused = || Err(Refusal::new(BAD_REQUEST, ""));
+        let answer = if name == name::LIST { refused() } else { Ok(Body::new()) };
+        remote.heard(Heard::Answer { id, answer });
+    }
 }
 
 /// The names of what is made now, each under its place from 10 on.
@@ -145,6 +145,9 @@ async fn a_computer_that_never_lists_its_agents_is_what_a_request_ends_with() {
     let (remote, _events) = remote();
     let silent = async {
         remote.up(&run(1));
+        assert_eq!(made(&remote), [name::MODE, name::LIST]);
+        remote.heard(Heard::Answer { id: 10, answer: Ok(Body::new()) });
+        remote.heard(Heard::Expired(11));
         loop {
             assert_eq!(made(&remote), [name::LIST], "again and again, and nothing else");
             sleep(20 * SECOND).await;
@@ -301,8 +304,10 @@ async fn what_an_agent_wants_no_more_is_not_open_here_once_somebody_answers_it()
     ] {
         let (remote, _events) = remote();
         remote.up(&run(1));
-        assert_eq!(made(&remote), [name::LIST]);
-        remote.heard(Heard::Answer { id: 10, answer: Ok(body(&list)) });
+        assert_eq!(made(&remote), [name::MODE, name::LIST]);
+        for (id, answer) in [(10, Body::new()), (11, body(&list))] {
+            remote.heard(Heard::Answer { id, answer: Ok(answer) });
+        }
         assert_eq!(made(&remote), [name::READ]);
         remote.heard(Heard::Answer { id: 10, answer: Ok(body(&page)) });
         assert_eq!(remote.wants().len(), 1);

@@ -1,14 +1,18 @@
 //! The bypass mode between two whole computers: on at home, shown where the agents work, and ended
 //! by either of them.
 
+use std::collections::BTreeSet;
+use std::future::ready;
+
 use eileen_contracts::ids::BypassId;
 use eileen_contracts::mesh::{AgentEvent, Bypass, ModeNow, PermitAnswer, PermitBy};
 use eileen_rt::task::spawn;
 
 use super::world::{Fault, roster};
 use super::*;
-use crate::agents::NO_MODE;
-use crate::host::tests::{body, events, id as agent, tell};
+use crate::agents::{ENDED, NO_MODE};
+use crate::host::Host;
+use crate::host::tests::{body, events, id as agent, one as of_agent, tell};
 use crate::mode::tests::{after, all, mode, one};
 use crate::node::BAD_REQUEST;
 
@@ -35,14 +39,38 @@ fn starts_node(roster: Roster, wires: &Wires) -> (Computer, Modes) {
     (node, modes)
 }
 
-/// Both, connected.
+/// Both, connected, and all that is on can be read where the agents work.
 async fn two() -> Two {
+    let two = unread().await;
+    reads(&two.node.host);
+    two
+}
+
+/// Both, connected, and nothing can be read there yet.
+async fn unread() -> Two {
     let (wires, (desk, worker)) = (Wires::default(), paired());
     let (home, permits) = starts_home(desk, &wires);
     let (node, modes) = starts_node(worker, &wires);
     home.is_up().await;
     node.is_up().await;
     Two { wires, home, permits, node, modes }
+}
+
+/// Has whoever sits at this computer read what is on there, each as soon as it is.
+fn reads(host: &Host) {
+    let host = host.clone();
+    drop(spawn("test.reads", async move {
+        let mut read = BTreeSet::new();
+        loop {
+            let changed = host.changed();
+            for (_, on, _) in host.shown() {
+                if read.insert(on.id) {
+                    host.modes(|modes| modes.stands(on.id));
+                }
+            }
+            changed.await;
+        }
+    }));
 }
 
 impl Two {
@@ -87,6 +115,21 @@ impl Two {
         self.home.is_up().await;
         self.node.is_up().await;
         settle().await;
+    }
+
+    /// Both people pair the two again, by a code.
+    async fn pairs(&self) {
+        self.wires.dark(HOME, false);
+        let invite = self.home.node.invite(None).unwrap();
+        let code = invite.code().clone();
+        let says_yes = async {
+            let guest = invite.guest().await.expect("nobody came");
+            guest.settle(ready(Some("worker".to_owned()))).await
+        };
+        let joins = self.node.node.join(HOME, &code, None, |_| ready(Some("desk".to_owned())));
+        let (worker, desk) = tokio::join!(says_yes, joins);
+        assert!(worker.is_ok() && desk.is_ok(), "{worker:?} {desk:?}");
+        self.back().await;
     }
 
     /// Whether nothing rings at home for a while.
@@ -182,17 +225,55 @@ async fn one_for_an_agent_that_is_not_there_yet_waits_for_it() {
     assert_eq!(two.shown(), [mode(1), mode(2)]);
 }
 
-/// Whoever sits there must see that it is for more agents than it was.
+/// Whoever sits there was told once for which agents it is.
 #[tokio::test(start_paused = true)]
-async fn one_that_is_for_other_agents_now_is_shown_anew() {
-    let mut two = two().await;
-    two.starts("work").await;
-    for (named, only) in [(one(1, 1), Some(agent(1))), (all(1, None), None)] {
-        two.on(&[named]).await;
-        timeout(SECOND, two.modes.changed()).await.expect("nobody was told");
-        let shown = two.modes.now().into_iter().map(|one| one.agent.map(|(agent, _)| agent));
-        assert_eq!((shown.collect::<Vec<_>>(), two.knows(1)), (vec![only], Shows::Yes));
+async fn one_that_is_for_other_agents_now_is_over_at_both() {
+    let two = two().await;
+    two.starts("want the mode").await;
+    two.on(&[one(1, 1)]).await;
+    assert_eq!((two.shown(), two.knows(1)), (vec![mode(1)], Shows::Yes));
+    two.on(&[all(1, None)]).await;
+    assert_eq!((two.shown(), two.knows(1)), (vec![], Shows::No));
+    assert!(is_no_mode(&two.yes().await));
+    two.on(&[all(2, None)]).await;
+    assert_eq!((two.shown(), two.knows(2)), (vec![mode(2)], Shows::Yes));
+}
+
+/// Its screen may take its time.
+#[tokio::test(start_paused = true)]
+async fn nothing_is_allowed_before_whoever_sits_there_can_read_it() {
+    let two = unread().await;
+    two.starts("want the mode").await;
+    two.on(&[all(1, None)]).await;
+    assert_eq!((two.shown(), two.knows(1)), (vec![mode(1)], Shows::NotYet));
+    let mut yes = pin!(two.yes());
+    assert!(timeout(30 * SECOND, &mut yes).await.is_err(), "it waits");
+    assert_eq!((two.knows(1), two.heard()), (Shows::NotYet, vec![]));
+    two.modes.stands(mode(1));
+    timeout(SECOND, yes).await.unwrap().unwrap();
+    assert_eq!((two.knows(1), two.heard()), (Shows::Yes, words(&[ON, YES])));
+}
+
+/// Somebody marks text on it, say.
+#[tokio::test(start_paused = true)]
+async fn a_screen_that_takes_nothing_there_holds_up_nothing_else() {
+    let two = unread().await;
+    two.on(&[all(1, None)]).await;
+    two.starts("want the mode").await;
+    // What changes at home arrives at once, first of all that it is off.
+    for (these, shown) in
+        [(vec![all(2, None)], vec![mode(2)]), (vec![], vec![]), (vec![all(3, 60)], vec![mode(3)])]
+    {
+        two.on(&these).await;
+        assert_eq!((two.shown(), two.knows(1)), (shown, Shows::No));
     }
+    assert_eq!((two.knows(3), two.heard()), (Shows::NotYet, vec![]));
+    // It ends as others do, and then its line comes to the screen.
+    two.modes.end(mode(3));
+    settle().await;
+    two.modes.stands(mode(3));
+    settle().await;
+    assert_eq!((two.shown(), two.knows(3), two.heard()), (vec![], Shows::No, vec![]));
 }
 
 /// What the mode allows is one call, and only the person's own yes can be for more.
@@ -243,6 +324,75 @@ async fn what_was_ended_there_over_a_cut_link_is_over_once_the_two_meet() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn an_id_that_was_ended_there_stays_so_when_home_names_it_again() {
+    let two = two().await;
+    two.starts("want the mode").await;
+    two.on(&[all(1, None)]).await;
+    two.modes.end(mode(1));
+    settle().await;
+    for these in [vec![], vec![all(1, None)], vec![all(1, None), all(2, 1)]] {
+        two.on(&these).await;
+        assert_eq!(two.knows(1), Shows::No);
+        assert!(!two.shown().contains(&mode(1)));
+        sleep(2 * SECOND).await;
+        assert!(is_no_mode(&two.yes().await));
+    }
+}
+
+/// The one who sits there forgets home while it is away, and it is on at home meanwhile.
+#[tokio::test(start_paused = true)]
+async fn nothing_comes_back_with_a_home_that_was_forgotten_and_is_paired_again() {
+    for ended_first in [true, false] {
+        let two = two().await;
+        two.starts("want the mode").await;
+        two.on(&[all(1, None)]).await;
+        two.cut();
+        settle().await;
+        if ended_first {
+            two.modes.end(mode(1));
+        }
+        two.node.node.forget(key(1)).await.unwrap();
+        settle().await;
+        assert_eq!((two.shown(), two.knows(1)), (vec![], Shows::NotYet));
+        two.pairs().await;
+        assert_eq!((two.shown(), two.knows(1)), (vec![], Shows::No), "{ended_first}");
+        assert!(is_no_mode(&two.yes().await), "{ended_first}");
+        // Another one is on there as before.
+        two.on(&[all(2, None)]).await;
+        two.yes().await.unwrap();
+        assert_eq!((two.shown(), two.heard()), (vec![mode(2)], words(&[ON, OVER, ON, YES])));
+    }
+}
+
+/// What it was told before, home knows no more.
+#[tokio::test(start_paused = true)]
+async fn a_computer_that_home_forgot_and_paired_again_shows_nothing_of_before() {
+    let two = two().await;
+    two.starts("want the mode").await;
+    two.on(&[all(1, None)]).await;
+    two.home.node.forget(key(2)).await.unwrap();
+    settle().await;
+    assert_eq!((two.shown(), two.knows(1)), (vec![mode(1)], Shows::No), "nothing tells it so");
+    two.pairs().await;
+    assert_eq!((two.shown(), two.heard()), (vec![], words(&[ON, OVER])));
+    assert!(is_no_mode(&two.yes().await));
+    two.on(&[all(2, None)]).await;
+    assert_eq!((two.shown(), two.knows(2)), (vec![mode(2)], Shows::Yes));
+}
+
+/// Home would take the refusal for one of the mode, and end it for all its agents there.
+#[tokio::test(start_paused = true)]
+async fn the_mode_stays_on_when_an_agent_is_stopped_that_wants_something() {
+    let two = two().await;
+    two.starts("want and hang").await;
+    two.on(&[all(1, None)]).await;
+    two.home.node.carry(&id(2), name::STOP, of_agent(1)).await.unwrap();
+    // It takes its time to end, and its request is open until then.
+    let Err(MeshError::Refused(refusal)) = two.yes().await else { panic!("it was taken") };
+    assert_eq!((refusal.code.as_str(), two.knows(1)), (ENDED, Shows::Yes));
+}
+
+#[tokio::test(start_paused = true)]
 async fn what_home_turned_off_over_a_cut_link_is_off_once_the_two_meet() {
     let two = two().await;
     two.starts("want the mode").await;
@@ -281,6 +431,7 @@ async fn nothing_is_on_where_nothing_shows_it() {
     assert_eq!((knows(1), heard(&node)), (Shows::No, vec![]));
 
     let modes = node.node.modes().unwrap();
+    reads(&node.host);
     on(2).await;
     assert_eq!((knows(2), modes.now().len()), (Shows::Yes, 1));
     drop(modes);
@@ -327,6 +478,7 @@ async fn another_run_of_the_other_computer_shows_none_that_was_on_before() {
     assert_eq!(knows(1), Shows::NotYet);
     // Somebody there may have ended it before the crash, and nothing knows that any more.
     let (node, modes) = starts_node(roster, &wires);
+    reads(&node.host);
     home.is_up().await;
     node.is_up().await;
     settle().await;
@@ -362,6 +514,7 @@ async fn each_home_has_its_own() {
     let laptop = Computer::start(parts(laptop, &wires, 3), Some(wires.listen("laptop:1").1));
     let laptop_permits = laptop.node.permits(true).unwrap();
     let (node, modes) = starts_node(worker, &wires);
+    reads(&node.host);
     desk.is_up().await;
     laptop.is_up().await;
     desk.node.carry(&id(2), name::START, start(1, "want the mode")).await.unwrap();

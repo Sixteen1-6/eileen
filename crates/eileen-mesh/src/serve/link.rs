@@ -6,7 +6,7 @@ mod tests;
 use std::future::pending;
 use std::time::Duration;
 
-use eileen_contracts::mesh::{AgentNews, ModeEnded, name};
+use eileen_contracts::mesh::{AgentNews, ModeEnded, ModeNow, name};
 use serde::Serialize;
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -23,8 +23,20 @@ use crate::remote::Remote;
 struct Orders {
     host: Host,
     /// The home, by the id of its greeting.
-    home: Option<MachineId>,
+    home: MachineId,
     news: Receiver<AgentNews>,
+    /// What it said last of the bypass mode, by the request's id. The answer waits until whoever
+    /// sits here can read all of it.
+    mode: Option<u64>,
+}
+
+/// What a home hears without asking for it now.
+#[derive(Debug, PartialEq)]
+enum Told {
+    /// Something happened.
+    Event(&'static str, Body),
+    /// The answer that waited.
+    Answer(u64, Body),
 }
 
 /// A connection, and what goes over it. Only one to a computer runs at a time ([`super::keep`]),
@@ -43,13 +55,12 @@ impl<S: AsyncRead + AsyncWrite> Link<S> {
     /// connection is gone and no other took its place: until then requests wait for it.
     pub(super) fn new(conn: Conn<S>, host: Option<&Host>, remote: Option<Remote>) -> Self {
         let peer = conn.peer();
-        let orders = host.map(|host| {
-            if let Some(peer) = peer {
-                host.greeted(peer);
-            }
-            let home = peer.map(|peer| peer.machine.clone());
+        let orders = host.zip(peer).map(|(host, peer)| {
+            host.greeted(peer);
+            let (host, home) = (host.clone(), peer.machine.clone());
             // From before the first request is settled, so that no entry falls between the two.
-            Orders { host: host.clone(), home, news: host.news() }
+            let news = host.news();
+            Orders { host, home, news, mode: None }
         });
         if let (Some(remote), Some(peer)) = (&remote, peer) {
             remote.up(&peer.run);
@@ -78,9 +89,14 @@ impl<S: AsyncRead + AsyncWrite> Link<S> {
             let heard = tokio::select! {
                 biased;
                 heard = listen => heard,
-                told = event(orders.as_mut(), quick) => match told {
-                    Ok((name, told)) if conn.tell(name, &told).is_ok() => continue,
-                    Ok(_) => return End::Cut,
+                told = tells(orders.as_mut(), quick) => match told {
+                    Ok(Told::Event(name, told)) if conn.tell(name, &told).is_ok() => continue,
+                    Ok(Told::Event(..)) => return End::Cut,
+                    Ok(Told::Answer(id, answer)) => {
+                        // A connection that has ended says so when it is next listened to.
+                        _ = conn.answer(id, Ok(answer));
+                        continue;
+                    }
                     Err(end) => return end,
                 },
                 () = asked(remote.as_ref()), if quick => continue,
@@ -88,12 +104,18 @@ impl<S: AsyncRead + AsyncWrite> Link<S> {
             match heard {
                 Ok(Some(Heard::Ask { id, name, with })) => {
                     let answer = if let Some(Orders { host, home, .. }) = orders {
-                        host.ask_by(home.as_ref(), &name, with)
+                        host.ask_by(Some(home), &name, with)
                     } else {
                         Err(Refusal::new(NOT_ALLOWED, "this computer takes no orders from yours"))
                     };
-                    // A connection that has ended says so when it is next listened to.
-                    _ = conn.answer(id, answer);
+                    let waits = orders.as_mut().filter(|_| name == name::MODE && answer.is_ok());
+                    // The one before it is answered now. Its home has given it up, and counts it as
+                    // open until then.
+                    let id = waits.map_or(Some(id), |orders| orders.mode.replace(id));
+                    if let Some(id) = id {
+                        // A connection that has ended says so when it is next listened to.
+                        _ = conn.answer(id, answer);
+                    }
                 }
                 Ok(Some(
                     heard @ (Heard::Greeted(_)
@@ -148,20 +170,28 @@ fn fields(told: &impl Serialize) -> Option<Body> {
     }
 }
 
-/// The next event to tell, and its name. That a bypass mode has ended here goes ahead of what the
-/// agents do, over a slow connection too.
-async fn event(orders: Option<&mut Orders>, quick: bool) -> Result<(&'static str, Body), End> {
-    let Some(Orders { host, home, news }) = orders else { return pending().await };
-    let ended = async {
-        match home {
-            Some(home) => host.mode_ended(home).await,
+/// The next thing to tell. What there is of the bypass mode goes ahead of what the agents do, over
+/// a slow connection too.
+async fn tells(orders: Option<&mut Orders>, quick: bool) -> Result<Told, End> {
+    let Some(Orders { host, home, news, mode }) = orders else { return pending().await };
+    let asked = *mode;
+    let shown = async {
+        match asked {
+            Some(id) => (id, host.mode_shown(home).await),
             None => pending().await,
         }
     };
     tokio::select! {
         biased;
-        bypass = ended => Ok((name::MODE_ENDED, fields(&ModeEnded { bypass }).ok_or(End::Cut)?)),
-        entry = entry(host, news, quick) => Ok((name::ENTRY, entry?)),
+        bypass = host.mode_ended(home) => {
+            let ended = fields(&ModeEnded { bypass }).ok_or(End::Cut)?;
+            Ok(Told::Event(name::MODE_ENDED, ended))
+        }
+        (id, bypass) = shown => {
+            *mode = None;
+            Ok(Told::Answer(id, fields(&ModeNow { bypass }).ok_or(End::Cut)?))
+        }
+        entry = entry(host, news, quick) => Ok(Told::Event(name::ENTRY, entry?)),
     }
 }
 

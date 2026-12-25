@@ -6,8 +6,12 @@
 //! - **Home allows and the node shows.** Each yes still comes from home, so a cut link means no.
 //!   Home gives one by the mode only after the node's answer over the connection that is there now,
 //!   and the node takes it only while it shows the mode for that agent.
-//! - **Each time has an id, which is used up once it has ended**, at either end. So nothing that
-//!   comes late or twice turns the mode on again, and nothing ends a newer one.
+//! - **It counts once it can be read.** The node answers when whoever sits there can read what is
+//!   on, and not before. A screen may take its time, or take nothing.
+//! - **Each time has an id, which is on once.** Either end remembers those that it had on and takes
+//!   none of them for a new one, also when the two are paired anew. So nothing that comes late or
+//!   twice turns the mode on again, and nothing ends a newer one. Which agents an id is for never
+//!   changes, since nobody would be shown that.
 //! - **Each side counts the time by itself**, on a clock that counts sleep and that nobody can set
 //!   ([`crate::elapsed`]). They tell each other how many seconds are left. A part of one counts as a
 //!   whole, so it is home that stops first.
@@ -29,10 +33,14 @@
 //!   has reconnected. Teleport compares the times of day of two computers, and etcd counts on a
 //!   clock that stands still while a Linux computer sleeps.
 
+use std::collections::VecDeque;
 use std::time::Duration;
 
 use eileen_contracts::ids::{AgentId, BypassId};
 use eileen_contracts::mesh::{Bypass, BypassCovers, BypassEnds};
+
+/// How many ids are remembered: of all that home had on, and at a node of each home's.
+const REMEMBERED: usize = 1024;
 
 /// Whether the bypass mode covers an agent, and for how long yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -93,6 +101,24 @@ impl Mode {
             |left| BypassEnds::After { seconds: u32::try_from(whole(left)).unwrap_or(u32::MAX) };
         let ends = self.left(now).map_or(BypassEnds::TurnedOff, after);
         Bypass { id: self.id, covers: self.covers, ends }
+    }
+}
+
+/// The latest ids that were on, each once.
+#[derive(Debug, Default)]
+pub(crate) struct Taken(VecDeque<BypassId>);
+
+impl Taken {
+    /// Takes an id for something that is on now. `false` if it was on before.
+    pub(crate) fn take(&mut self, id: BypassId) -> bool {
+        if self.0.contains(&id) {
+            return false;
+        }
+        if self.0.len() >= REMEMBERED {
+            self.0.pop_front();
+        }
+        self.0.push_back(id);
+        true
     }
 }
 
@@ -162,6 +188,17 @@ pub(crate) mod tests {
         let mode = Mode::begin(one(1, 1), Duration::ZERO);
         assert!(!mode.is_over(Duration::ZERO) && mode.is_for(first));
         assert!(!mode.is_for(AgentId::from_parts(1, 2)));
+    }
+
+    #[test]
+    fn an_id_is_taken_once_and_the_latest_are_remembered() {
+        let mut taken = Taken::default();
+        let many = REMEMBERED as u128;
+        assert!((0..many).all(|number| taken.take(mode(number))));
+        assert!(!(0..many).any(|number| taken.take(mode(number))), "none takes a place twice");
+        assert!(taken.take(mode(many)));
+        assert!(!(1..=many).any(|number| taken.take(mode(number))));
+        assert!(taken.take(mode(0)), "the oldest is forgotten");
     }
 
     #[test]

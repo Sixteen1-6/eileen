@@ -64,6 +64,10 @@ impl SessionStarter for Player {
                 }
                 "leave" => return AgentEnd::SignIn,
                 "hang" => std::future::pending().await,
+                "want and hang" => {
+                    session.want(want(&[WantNeed::Yes])).unwrap();
+                    std::future::pending::<()>().await;
+                }
                 "flood" => {
                     for _ in 0..MAX_NEWS.get() * 2 {
                         session.report(said("x"));

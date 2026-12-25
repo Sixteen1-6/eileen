@@ -1,7 +1,9 @@
 //! Both sides of the bypass mode against a network and people that each seed draws. Connections
-//! are cut with requests and answers on their way, or too slow, and Eileen starts again on either
-//! computer. The user turns the mode on and off, somebody at the other computer ends it, and
-//! agents come and go. A failure names its seed.
+//! are cut with requests and answers on their way, or too slow, Eileen starts again on either
+//! computer, and either forgets the other and pairs with it again. The user turns the mode on and
+//! off, whoever names it takes an old id at times, the screen of the other computer is slow,
+//! somebody there ends it, and agents come and go. What was over is remembered here on its own. A
+//! failure names its seed.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::Range;
@@ -12,8 +14,8 @@ use eileen_contracts::mesh::{AgentEnd, RouteOffer, StartAgent, WantNeed};
 use super::*;
 use crate::agents::Agents;
 use crate::conn::{ConnError, SILENT_AFTER};
-use crate::mode::Covered;
 use crate::mode::tests::after;
+use crate::mode::{Covered, Taken};
 use crate::node::{ASK_DEADLINE, MachineId};
 use crate::permit::tests::{permit, want};
 
@@ -53,8 +55,15 @@ fn laptop() -> MachineId {
 struct Seen {
     cuts: u32,
     restarts: u32,
+    /// Either computer forgot the other.
+    forgot: u32,
     late: u32,
+    /// Answers that were owed for a newer request, and those that waited for the screen.
+    overtaken: u32,
+    waited: u32,
     ended: u32,
+    /// Ids that home took once more, or for other agents.
+    again: u32,
     /// Yeses by the mode that the other computer took, those it did not, and those that never went
     /// out.
     taken: u32,
@@ -85,14 +94,24 @@ struct World {
     back: VecDeque<Heard>,
     /// The requests that wait for an answer: when each was made, and its name.
     open: BTreeMap<u64, (Duration, String)>,
+    /// The one that the node answers once everything can be read there.
+    owed: Option<u64>,
     /// What was made first over this connection, of what is not the mode.
     first: Option<String>,
-    /// What the user has on.
+    /// Whether home knows nothing yet of what this run of the node may have been told.
+    is_new: bool,
+    /// What the user has on, and what home remembers of that.
     on: BTreeMap<BypassId, On>,
+    taken: Taken,
+    /// What home had on and has no more, or for other agents.
+    over: BTreeSet<BypassId>,
+    /// For which agents each was named first.
+    covers: BTreeMap<BypassId, BypassCovers>,
     /// What the node has said over this connection that it shows.
     said: BTreeSet<BypassId>,
-    /// What it shows, and what it did once and does no more.
+    /// What it has on, what can be read there of that, and what it ever had on and has no more.
     shown: BTreeSet<BypassId>,
+    read: BTreeSet<BypassId>,
     gone: BTreeSet<BypassId>,
     agents: Vec<AgentId>,
     /// The agents that home has heard of, and whether it ever had a list of them.
@@ -108,6 +127,7 @@ struct World {
 impl World {
     fn new() -> Self {
         let mut world = Self::default();
+        world.home_starts();
         world.node_starts();
         world
     }
@@ -124,14 +144,33 @@ impl World {
         // Nobody has it on for an agent that home never heard of, and never will.
         let known =
             |covers| !matches!(covers, BypassCovers::One { agent } if !self.known.contains(&agent));
-        let on = self.on.len();
-        self.on.retain(|_, on| known(on.covers));
-        if self.on.len() < on {
+        let vain = self.on.extract_if(.., |_, on| !known(on.covers)).map(|(id, _)| id);
+        let vain: Vec<_> = vain.collect();
+        if !vain.is_empty() {
+            self.over.extend(vain);
             self.turn();
         }
         assert!(self.node.modes.show());
         let its = body(&ModeNow { bypass: vec![all(0, None)] });
         self.node.ask(Some(&laptop()), name::MODE, its, &[], AT).unwrap();
+        self.node.modes.stands(mode(0));
+        self.is_new = false;
+    }
+
+    fn home_starts(&mut self) {
+        self.home_forgets();
+        (self.runs.0, self.taken) = (self.runs.0.wrapping_add(1), Taken::default());
+        self.over.clear();
+    }
+
+    /// Home knows nothing of the other computer yet, or no more.
+    fn home_forgets(&mut self) {
+        self.cut();
+        (self.home, self.is_new) = (State::default(), true);
+        self.over.extend(std::mem::take(&mut self.on).into_keys());
+        self.known.clear();
+        self.listed = false;
+        self.waits.clear();
     }
 
     fn cut(&mut self) {
@@ -139,6 +178,7 @@ impl World {
         self.back.clear();
         self.open.clear();
         self.said.clear();
+        self.owed = None;
         if std::mem::take(&mut self.up) {
             self.home.away();
             self.seen.cuts += 1;
@@ -158,7 +198,7 @@ impl World {
     }
 
     fn step(&mut self, draw: &mut Draw) {
-        match draw.below(24) {
+        match draw.below(28) {
             0 | 1 if self.on.len() < 4 => {
                 let agent = if draw.below(2) == 0 { None } else { draw.one(&self.agents) };
                 let covers = agent.map_or(BypassCovers::All, |agent| BypassCovers::One { agent });
@@ -172,6 +212,7 @@ impl World {
                 let on: Vec<_> = self.on.keys().copied().collect();
                 if let Some(off) = draw.one(&on) {
                     self.on.remove(&off);
+                    self.over.insert(off);
                     self.turn();
                 }
             }
@@ -193,17 +234,25 @@ impl World {
                 self.node_starts();
             }
             10 if draw.below(12) == 0 => {
-                self.cut();
-                (self.home, self.runs.0) = (State::default(), self.runs.0.wrapping_add(1));
-                self.on.clear();
-                self.known.clear();
-                self.listed = false;
-                self.waits.clear();
+                self.seen.restarts += 1;
+                self.home_starts();
             }
             11 | 12 => self.passes(Duration::from_millis(draw.below(4000))),
             13 if draw.below(8) == 0 => self.passes(Duration::from_secs(draw.below(60))),
             14 | 15 => self.wants(draw),
             16 => self.link(),
+            17 | 18 => drop(self.reads(draw.below(4))),
+            19 if draw.below(2) == 0 => self.takes_again(draw),
+            20 if draw.below(12) == 0 => {
+                self.seen.forgot += 1;
+                self.home_forgets();
+            }
+            21 if draw.below(12) == 0 => {
+                self.seen.forgot += 1;
+                self.cut();
+                // As the host does with a home that is no more.
+                self.node.modes.keep(|home| *home != desk());
+            }
             _ => {
                 let room = draw.below(4);
                 self.make(room);
@@ -228,19 +277,59 @@ impl World {
             let ends = seconds.map_or(BypassEnds::TurnedOff, after);
             said.push(Bypass { id, covers: on.covers, ends });
         }
-        self.home.mode(said);
+        self.home.mode(said, &mut self.taken);
+    }
+
+    /// Whoever names them at home takes an id once more, or has one for other agents.
+    fn takes_again(&mut self, draw: &mut Draw) {
+        let agent = draw.one(&self.agents);
+        let others = agent.map_or(BypassCovers::All, |agent| BypassCovers::One { agent });
+        if draw.below(2) == 0 {
+            let named = self.over.iter().filter(|id| !self.on.contains_key(id));
+            let named: Vec<_> = named.copied().collect();
+            let Some(id) = draw.one(&named) else { return };
+            let covers = if draw.below(2) == 0 { self.covers.get(&id) } else { None };
+            let covers = covers.copied().unwrap_or(others);
+            self.on.insert(id, On { covers, until: None, said: None });
+        } else {
+            let on: Vec<_> = self.on.keys().copied().collect();
+            let Some(id) = draw.one(&on) else { return };
+            let on = self.on.get_mut(&id).unwrap();
+            if on.covers == others {
+                return;
+            }
+            on.covers = others;
+            self.over.insert(id);
+        }
+        self.seen.again += 1;
+        self.turn();
+        for id in self.on.keys().filter(|id| self.over.contains(id)) {
+            assert_eq!(self.home.shows(*id), Shows::No, "{id:?} was on before");
+        }
     }
 
     /// Home takes back what is over there. Gives whether something was.
     fn look(&mut self) -> bool {
         self.home.at(self.now);
-        let on = self.on.len();
-        self.on.retain(|&id, _| self.home.shows(id) != Shows::No);
-        let over = self.on.len() < on;
-        if over {
-            self.turn();
+        let over = self.on.extract_if(.., |id, _| self.home.shows(*id) == Shows::No);
+        let over: Vec<_> = over.map(|(id, _)| id).collect();
+        if over.is_empty() {
+            return false;
         }
-        over
+        self.over.extend(over);
+        self.turn();
+        true
+    }
+
+    /// Up to `lines` more of those that are on can be read there. Gives whether one can.
+    fn reads(&mut self, lines: u64) -> bool {
+        let new: Vec<_> = self.shown.difference(&self.read).copied().collect();
+        let mut some = false;
+        for id in new.into_iter().take(usize::try_from(lines).unwrap()) {
+            self.node.modes.stands(id);
+            some = self.read.insert(id);
+        }
+        some
     }
 
     /// Home starts an agent, over whatever connection.
@@ -308,7 +397,16 @@ impl World {
             Ok(self.id)
         });
         for (id, name, with) in made {
+            if std::mem::take(&mut self.is_new) {
+                assert_eq!(
+                    name,
+                    name::MODE,
+                    "that computer may still have what it was told before"
+                );
+            }
             self.open.insert(id, (self.now, name.clone()));
+            let modes = self.open.values().filter(|(_, name)| name == name::MODE);
+            assert!(modes.count() <= 2, "too many are on their way");
             if name == name::PERMIT {
                 let yes: PermitAgent = read(with.clone()).unwrap();
                 if self.out.insert((yes.agent, yes.request)) {
@@ -340,10 +438,12 @@ impl World {
     }
 
     /// Home names these to the node.
-    fn names(&self, now: &ModeNow) {
+    fn names(&mut self, now: &ModeNow) {
         for one in &now.bypass {
             let on = &self.on[&one.id];
             assert!(!self.waits_for_its_agent(on), "it names an agent of which it has not heard");
+            assert!(!self.over.contains(&one.id), "it names one that was over here");
+            self.covers.entry(one.id).or_insert(one.covers);
         }
     }
 
@@ -352,32 +452,58 @@ impl World {
         let Some((_, id, name, with)) = self.there.pop_front() else { return false };
         self.node.modes.at(self.now);
         let yes = (name == name::PERMIT).then(|| read::<PermitAgent>(with.clone()).unwrap());
-        let covered = yes.map(|yes| self.node.covered(yes.agent));
+        let covered = yes.map(|yes| self.is_covered(yes.agent));
         let answer = self.node.ask(Some(&desk()), &name, with, &[], AT);
         if let Some(covered) = covered {
             match &answer {
                 Ok(settled) if settled.order.is_some() => {
-                    assert_ne!(covered, Covered::No, "a yes was taken that nothing covers");
+                    assert!(covered, "a yes was taken that nothing covers");
                     self.seen.taken += 1;
                 }
-                Err(refusal) if refusal.code == NO_MODE => self.seen.refused += 1,
+                Err(refusal) if refusal.code == NO_MODE => {
+                    assert!(!covered, "a yes was refused that is covered");
+                    self.seen.refused += 1;
+                }
                 Ok(_) | Err(_) => {}
             }
         }
-        self.back.push_back(Heard::Answer { id, answer: answer.map(|settled| settled.answer) });
+        let answer = answer.map(|settled| settled.answer);
+        // As the link does: this one waits, and the one before it does no longer.
+        let id = if name == name::MODE { self.owed.replace(id) } else { Some(id) };
+        self.seen.overtaken += u32::from(name == name::MODE && id.is_some());
+        self.back.extend(id.map(|id| Heard::Answer { id, answer }));
         true
     }
 
-    /// The node tells home that one has ended there.
-    fn tells(&mut self) -> bool {
-        self.node.modes.at(self.now);
-        let ended = if self.up { self.node.modes.unheard(&desk()) } else { None };
-        let event = |bypass| Heard::Event {
-            name: name::MODE_ENDED.to_owned(),
-            with: body(&ModeEnded { bypass }),
+    /// Whether the mode covers `agent` where it works, by all that was said there.
+    fn is_covered(&self, agent: AgentId) -> bool {
+        let covers = |id: &BypassId| match self.covers[id] {
+            BypassCovers::All => true,
+            BypassCovers::One { agent: only } => only == agent,
+            BypassCovers::Other => false,
         };
-        self.back.extend(ended.map(event));
-        ended.is_some()
+        self.agents.contains(&agent) && self.shown.intersection(&self.read).any(covers)
+    }
+
+    /// The node tells home that one has ended there, or answers what is shown.
+    fn tells(&mut self) -> bool {
+        if !self.up {
+            return false;
+        }
+        self.node.modes.at(self.now);
+        if let Some(bypass) = self.node.modes.unheard(&desk()) {
+            let (name, with) = (name::MODE_ENDED.to_owned(), body(&ModeEnded { bypass }));
+            self.back.push_back(Heard::Event { name, with });
+            return true;
+        }
+        let Some(id) = self.owed else { return false };
+        let Some(bypass) = self.node.modes.answer(&desk()) else {
+            self.seen.waited += 1;
+            return false;
+        };
+        self.owed = None;
+        self.back.push_back(Heard::Answer { id, answer: Ok(body(&ModeNow { bypass })) });
+        true
     }
 
     fn hears(&mut self) -> bool {
@@ -385,7 +511,8 @@ impl World {
         match &heard {
             Heard::Answer { id, answer } => {
                 let Some((_, name)) = self.open.remove(id) else { return true };
-                if name == name::MODE {
+                let newer = self.open.range(id..).any(|(_, (_, name))| name == name::MODE);
+                if name == name::MODE && !newer {
                     let now: ModeNow = read(answer.clone().unwrap()).unwrap();
                     self.said = now.bypass.iter().map(|one| one.id).collect();
                 } else if name == name::LIST {
@@ -408,11 +535,12 @@ impl World {
         true
     }
 
-    /// Whether the node has said over this connection that it shows this one, whose time is not
-    /// over at home.
+    /// Whether the node has said over this connection that it shows this one, which is not over at
+    /// home.
     fn is_said(&self, id: BypassId) -> bool {
         let lasts = |on: &On| on.said.is_none_or(|until| until > self.now);
-        self.said.contains(&id) && self.on.get(&id).is_some_and(lasts)
+        let lasts = !self.over.contains(&id) && self.on.get(&id).is_some_and(lasts);
+        lasts && self.said.contains(&id)
     }
 
     fn check(&mut self) {
@@ -424,7 +552,13 @@ impl World {
         self.gone.extend(self.shown.difference(&shown));
         assert!(self.gone.is_disjoint(&shown), "one came back");
         self.shown = shown;
+        let agents = self.agents.iter().chain(&self.known);
+        for agent in agents.copied() {
+            let covered = self.node.covered(agent) != Covered::No;
+            assert_eq!(covered, self.is_covered(agent), "{agent:?}");
+        }
         for (_, one, _) in its {
+            assert_eq!(one.covers, self.covers[&one.id], "it is shown for others than before");
             // Both began to count within the time that a request can take, in whole seconds.
             if let Some(until) = self.on.get(&one.id).and_then(|on| on.until) {
                 let BypassEnds::After { seconds } = one.ends else { panic!("{one:?}") };
@@ -452,9 +586,10 @@ impl World {
         loop {
             self.make(u64::MAX);
             // All of them, each time.
-            let moved = [self.takes(), self.tells(), self.hears(), self.look()];
+            let read = self.reads(u64::MAX);
+            let moved = [read, self.takes(), self.tells(), self.hears(), self.look()];
             self.check();
-            if moved == [false; 4] && self.open.is_empty() {
+            if moved == [false; 5] && self.open.is_empty() {
                 break;
             }
         }
@@ -485,16 +620,23 @@ fn the_two_sides_agree_once_all_is_quiet_whatever_happened_before() {
             world.seen
         });
         let Ok(seen) = run else { panic!("seed {seed}") };
-        let Seen { cuts, restarts, late, ended, taken, refused, kept } = seen;
+        let Seen { cuts, restarts, forgot, late, overtaken, waited, ended, again, .. } = seen;
+        let Seen { taken, refused, kept, .. } = seen;
         all.cuts += cuts;
         all.restarts += restarts;
+        all.forgot += forgot;
         all.late += late;
+        all.overtaken += overtaken;
+        all.waited += waited;
         all.ended += ended;
+        all.again += again;
         all.taken += taken;
         all.refused += refused;
         all.kept += kept;
     }
-    let Seen { cuts, restarts, late, ended, taken, refused, kept } = all;
-    let each = [cuts, restarts, late, ended, taken, refused, kept];
+    let Seen { cuts, restarts, forgot, late, overtaken, waited, ended, again, .. } = all;
+    let Seen { taken, refused, kept, .. } = all;
+    let each =
+        [cuts, restarts, forgot, late, overtaken, waited, ended, again, taken, refused, kept];
     assert!(each.iter().all(|times| *times > 100), "{all:?}");
 }

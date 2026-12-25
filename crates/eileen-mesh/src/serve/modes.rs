@@ -2,7 +2,8 @@
 //! part of Eileen that shows them to whoever sits here (BUILD.md sections 2.20 and 3.3.18, rule 5).
 //!
 //! - **Only what is shown counts.** A node gives one [`Modes`], once. No mode is on here before that
-//!   or after it was dropped.
+//!   or after it was dropped. One that a home turns on allows nothing before [`Modes::stands`] says
+//!   that it can be read here, and until then its home has no answer.
 //! - **Whoever sits here has the last word.** One that was ended here ([`Modes::end`]) allows nothing
 //!   here any more, whatever its home says, and whether that one can be reached or not.
 //! - **It is a state, not a stream**, as [`Permits`](super::Permits) is.
@@ -10,7 +11,7 @@
 use std::time::Duration;
 
 use eileen_contracts::ids::{AgentId, BypassId, Untrusted};
-use eileen_contracts::mesh::{BypassCovers, BypassEnds};
+use eileen_contracts::mesh::BypassEnds;
 use tokio::time::sleep;
 
 use super::Node;
@@ -42,7 +43,7 @@ pub struct Shown {
 pub struct Modes {
     node: Node,
     /// What was on when [`Modes::changed`] ended last.
-    seen: Vec<(MachineId, BypassId, BypassCovers)>,
+    seen: Vec<(MachineId, BypassId)>,
 }
 
 impl Modes {
@@ -52,7 +53,7 @@ impl Modes {
         first.then(|| Self { node, seen: Vec::new() })
     }
 
-    /// What is on now, home by home.
+    /// What is on now, home by home, also what does not [stand](Modes::stands) here yet.
     #[must_use]
     pub fn now(&self) -> Vec<Shown> {
         let (shown, roster) = (self.node.host().shown(), self.node.roster());
@@ -81,8 +82,7 @@ impl Modes {
             let changed = self.node.host().changed();
             let shown = self.node.host().shown();
             let ends = shown.iter().any(|(_, mode, _)| mode.ends != BypassEnds::TurnedOff);
-            let now: Vec<_> =
-                shown.into_iter().map(|(home, mode, _)| (home, mode.id, mode.covers)).collect();
+            let now: Vec<_> = shown.into_iter().map(|(home, mode, _)| (home, mode.id)).collect();
             if now != self.seen {
                 self.seen = now;
                 return;
@@ -92,6 +92,13 @@ impl Modes {
                 () = sleep(LOOK_EVERY), if ends => {}
             }
         }
+    }
+
+    /// This one can be read here from now on, by whoever sits here. Say so once it is on the screen,
+    /// and [end](Modes::end) it when it does not come there in time: its home waits meanwhile. Only
+    /// what stands here allows anything.
+    pub fn stands(&self, id: BypassId) {
+        self.node.host().modes(|modes| modes.stands(id));
     }
 
     /// Ends this one: it allows nothing here from now on. Its home hears so at once, or as soon as

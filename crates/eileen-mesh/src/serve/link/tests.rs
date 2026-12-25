@@ -1,24 +1,24 @@
 mod faults;
+mod modes;
 
 use std::collections::BTreeMap;
 use std::future::ready;
 use std::pin::pin;
 
-use eileen_contracts::mesh::{AgentEnd, AgentEvent, AgentPage, AgentState, ModeNow, ReadAgent};
+use eileen_contracts::mesh::{AgentEnd, AgentEvent, AgentPage, AgentState, ReadAgent};
 use tokio::io::{DuplexStream, duplex};
 use tokio::sync::broadcast;
 use tokio::task::yield_now;
 use tokio::time::{Instant, sleep};
 
 use super::*;
-use crate::agents::{Modes, SERVES};
+use crate::agents::SERVES;
 use crate::backend::{Happened, MeshEvent};
 use crate::conn::tests::slow;
 use crate::conn::{Accepted, SILENT_AFTER, accept, dial};
 use crate::host::MAX_NEWS;
 use crate::host::tests::{BURST, body, ended, host, id, one, page, settle, start, tell};
 use crate::link::Fresh;
-use crate::mode::tests::{all, mode};
 use crate::node::{About, MachineId, RunId};
 use crate::roster::Roster;
 
@@ -463,27 +463,4 @@ async fn each_computer_can_be_the_others_home() {
         let AgentEvent::Told { text, .. } = first(host, number) else { panic!("its task") };
         assert_eq!(text.get(), words);
     }
-}
-
-/// Entries wait for as long as home reads long pages, and home allows by the mode meanwhile.
-#[tokio::test(start_paused = true)]
-async fn that_a_mode_has_ended_is_told_ahead_of_entries_and_does_not_wait_with_them() {
-    let host = host();
-    assert!(host.modes(Modes::show));
-    let (_home, here) = linked(1 << 16).await;
-    let desk = here.peer().unwrap().machine.clone();
-    let mut link = Link::new(here, Some(&host), None);
-    let on = body(&ModeNow { bypass: vec![all(1, None), all(2, None)] });
-    assert_eq!(host.ask_by(Some(&desk), name::MODE, on.clone()), Ok(on));
-    host.ask_by(Some(&desk), name::START, start(1, "work")).unwrap();
-    settle().await;
-    for (number, quick) in [(1, true), (2, false)] {
-        host.modes(|modes| modes.end(|on| on.id == mode(number)));
-        let told = timeout(SECOND, event(link.orders.as_mut(), quick)).await.unwrap().unwrap();
-        let ended = body(&ModeEnded { bypass: mode(number) });
-        assert_eq!(told, (name::MODE_ENDED, ended), "quick: {quick}");
-    }
-    assert!(timeout(SECOND, event(link.orders.as_mut(), false)).await.is_err());
-    let (name, _) = event(link.orders.as_mut(), true).await.unwrap();
-    assert_eq!(name, name::ENTRY);
 }

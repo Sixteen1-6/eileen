@@ -122,13 +122,11 @@ struct World {
     waiting: Vec<(u64, u64, Receiver<Answer>)>,
     /// The first run that each was made of.
     made: BTreeMap<u64, u8>,
-
     up: bool,
     id: u64,
     open: BTreeSet<u64>,
     there: VecDeque<(u64, String, Body)>,
     back: VecDeque<Heard>,
-
     /// The other computer's run, and what it did since it started.
     run: u8,
     agents: BTreeMap<AgentId, Kept>,
@@ -213,10 +211,9 @@ impl World {
     }
 
     fn make(&mut self) {
-        if !self.up {
+        let Self { state, open, there, id, made, run, waiting, seed, up: true, .. } = self else {
             return;
-        }
-        let Self { state, open, there, id, made, run, waiting, seed, .. } = self;
+        };
         state.make(|name, with| {
             if open.len() > MAX_READS + 4 {
                 return Err(AskError::Full.into());
@@ -295,6 +292,7 @@ impl World {
     fn settle(&mut self, draw: &mut Draw) {
         let Some((id, asked, with)) = self.there.pop_front() else { return };
         let answer = match asked.as_str() {
+            name::MODE => Ok(with),
             name::LIST => Ok(listed(self.agents.clone())),
             name::READ => {
                 let wanted: ReadAgent = read(with).unwrap();
@@ -324,8 +322,8 @@ impl World {
                 // It came too late, and the conversation passes it over.
                 return;
             }
-            if !self.state.follow.listed() {
-                let first: AgentList = read(answer.clone().unwrap()).unwrap();
+            let first = answer.clone().ok().filter(|_| !self.state.follow.listed());
+            if let Some(first) = first.and_then(read::<AgentList>) {
                 let ended = first.agents.iter().filter(|agent| agent.state == AgentState::Ended);
                 self.over.extend(ended.map(|agent| agent.id));
                 self.have.extend(first.agents.iter().map(|agent| (agent.id, agent.last)));
@@ -429,6 +427,7 @@ fn every_entry_is_told_once_and_every_order_done_whatever_the_network_does() {
 struct Wire(u64);
 
 impl Wire {
+    /// What goes out. That computer takes that the bypass mode is off, which goes unsaid here.
     fn made(&mut self, state: &mut State) -> Vec<(u64, String, Body)> {
         let mut made = Vec::new();
         state.make(|name, with| {
@@ -436,6 +435,9 @@ impl Wire {
             made.push((self.0, name.to_owned(), with.clone()));
             Ok(self.0)
         });
+        for (id, _, off) in made.extract_if(.., |(_, name, _)| name == name::MODE) {
+            assert_eq!(state.heard(Heard::Answer { id, answer: Ok(off) }), []);
+        }
         made
     }
 
