@@ -128,8 +128,7 @@ mod os {
 
         let other = SessionId::from_parts(1_790_000_000_002, u128::from(id()));
         let again = with_root(other, |root| make(root, parts(&owner)));
-        let Err(CliError::Wiring(why)) = again else { panic!("a second owner pipe is refused") };
-        assert!(why.starts_with("the owner's dispatcher pipe"), "{why}");
+        assert_eq!(again.unwrap_err(), CliError::AlreadyRuns, "a second owner pipe is refused");
 
         let speech_of_the_run = || with_root(session, |root| speech(root, None));
         let _held = speech_of_the_run().unwrap().expect("this OS has pipes");

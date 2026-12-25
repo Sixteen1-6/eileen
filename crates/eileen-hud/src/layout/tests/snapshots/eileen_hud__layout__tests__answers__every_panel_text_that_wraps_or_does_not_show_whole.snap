@@ -16,10 +16,12 @@ strip 1584,16 320x202 opacity 90%
   hit 1832,62 64x32 "dismiss_panel"
   text 1592,100 304x18 14px #f2f2f2ff lines 1 "Sort the photos?"
   fill 1592,124 304x48 r6 #3a3a44ff
-  text 1598,124 292x48 12px bold #f2f2f2ff lines 2 "Yes, and rename every photo in the folder to the day it was taken on"
+  text 1598,124 26x48 12px bold #f2f2f2ff lines 1 "1"
+  text 1624,124 266x48 12px bold #f2f2f2ff lines 2 "Yes, and rename every photo in the folder to the day it was taken on"
   hit 1592,124 304x48 {"answer":{"id":41,"option":0}}
   fill 1592,178 304x32 r6 #3a3a44ff
-  text 1598,178 292x32 12px bold #f2f2f2ff lines 1 "No"
+  text 1598,178 26x32 12px bold #f2f2f2ff lines 1 "2"
+  text 1624,178 266x32 12px bold #f2f2f2ff lines 1 "No"
   hit 1592,178 304x32 {"answer":{"id":41,"option":1}}
 
 # an answer too long to show
@@ -58,7 +60,8 @@ strip 1030,16 320x298 opacity 90%
   image 1038,100 304x144 b3:0101010101010101010101010101010101010101010101010101010101010101
   text 1038,250 304x18 14px #f2f2f2ff lines 1 "Sharpen this face?"
   fill 1038,274 304x32 r6 #3a3a44ff
-  text 1044,274 292x32 12px bold #f2f2f2ff lines 1 "Yes"
+  text 1044,274 26x32 12px bold #f2f2f2ff lines 1 "1"
+  text 1070,274 266x32 12px bold #f2f2f2ff lines 1 "Yes"
   hit 1038,274 304x32 {"answer":{"id":41,"option":0}}
 
 # no room for it

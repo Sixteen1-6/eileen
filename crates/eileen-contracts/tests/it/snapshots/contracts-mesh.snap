@@ -551,6 +551,39 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ],
       "type": "object"
     },
+    "Bypass": {
+      "description": "One time that the user turned on the bypass mode, for agents on another computer.",
+      "properties": {
+        "agent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AgentId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The only agent it covers; `None` for all that the sender started there, later ones too."
+        },
+        "id": {
+          "$ref": "#/$defs/BypassId",
+          "description": "Its id."
+        },
+        "left_s": {
+          "description": "How many seconds are left; `None` until somebody turns it off. The two clocks may differ,\nso it is no time of day.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
     "InterruptAgent": {
       "description": "Ends what an agent is doing now.",
       "properties": {
@@ -566,6 +599,35 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "required": [
         "agent",
         "input"
+      ],
+      "type": "object"
+    },
+    "ModeEnded": {
+      "description": "Somebody at the node ended the bypass mode there, or nothing shows it there any more. The node\ntakes no yes of it from then on.",
+      "properties": {
+        "bypass": {
+          "$ref": "#/$defs/BypassId",
+          "description": "Which one."
+        }
+      },
+      "required": [
+        "bypass"
+      ],
+      "type": "object"
+    },
+    "ModeNow": {
+      "description": "Where the user has turned on the bypass mode for agents on the node (BUILD.md section 2.20).\nThe computer that started them says so when that changes and after each greeting.",
+      "properties": {
+        "bypass": {
+          "description": "Each time it was turned on and is not over; none when it is off. The answer has those that\nthe node shows to whoever sits there, without any that was ended there. Before that answer\nthe mode allows nothing.",
+          "items": {
+            "$ref": "#/$defs/Bypass"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "bypass"
       ],
       "type": "object"
     },

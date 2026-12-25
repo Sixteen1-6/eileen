@@ -18,6 +18,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "pattern": "^appr_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
       "type": "string"
     },
+    "BypassId": {
+      "description": "A ULID with the prefix `bypass_`, upper-case Crockford base32",
+      "pattern": "^bypass_[0-7][0-9A-HJKMNP-TV-Z]{25}$",
+      "type": "string"
+    },
     "CallId": {
       "description": "A ULID with the prefix `call_`, upper-case Crockford base32",
       "pattern": "^call_[0-7][0-9A-HJKMNP-TV-Z]{25}$",

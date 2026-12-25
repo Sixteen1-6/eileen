@@ -23,6 +23,9 @@
 //!   [`PermitAgent`] alone, which no tool can send. It comes from the computer that started the
 //!   agent, and carries a digest of what that one showed. So a yes never counts for something that
 //!   an older Eileen could not read and left out.
+//! - **The bypass mode counts on a node only while the node shows it.** Whoever holds one says so
+//!   first ([`ModeNow`]), and the node answers with what it shows from then on. Somebody there can
+//!   end it.
 //! - No field is one vendor's own. A [`Route`] is an open name.
 //!
 //! What a node reports is another computer's word: every text is [`Untrusted`], and the reader
@@ -32,7 +35,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::ids::{AgentId, AgentInputId, Untrusted, WallTime};
+use crate::ids::{AgentId, AgentInputId, BypassId, Untrusted, WallTime};
 use crate::jobs::Route;
 use crate::schema::Registry;
 
@@ -45,6 +48,8 @@ pub const MAX_TEXT_BYTES: usize = 16 * 1024;
 pub const MAX_WANT_BYTES: usize = 16 * 1024;
 /// The most items in each list of a [`Want`].
 pub const MAX_WANT_ITEMS: usize = 16;
+/// The most items in a [`ModeNow`].
+pub const MAX_BYPASSES: usize = 16;
 
 /// The names the requests and events go under.
 pub mod name {
@@ -66,8 +71,12 @@ pub mod name {
     pub const INTERRUPT: &str = "agent.interrupt";
     /// [`super::OneAgent`], answered with [`super::Agent`]. Ends the agent.
     pub const STOP: &str = "agent.stop";
+    /// [`super::ModeNow`], answered with those of it that the node shows from then on.
+    pub const MODE: &str = "agent.mode";
     /// The event that carries a new [`super::AgentNews`].
     pub const ENTRY: &str = "agent.entry";
+    /// The event that carries [`super::ModeEnded`].
+    pub const MODE_ENDED: &str = "agent.mode_ended";
 }
 
 /// What a computer says in its greeting that it can do, beside the requests it serves.
@@ -182,6 +191,36 @@ pub enum PermitBy {
     /// Somebody this release does not know.
     #[serde(other)]
     Other,
+}
+
+/// Where the user has turned on the bypass mode for agents on the node (BUILD.md section 2.20).
+/// The computer that started them says so when that changes and after each greeting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ModeNow {
+    /// Each time it was turned on and is not over; none when it is off. The answer has those that
+    /// the node shows to whoever sits there, without any that was ended there. Before that answer
+    /// the mode allows nothing.
+    pub bypass: Vec<Bypass>,
+}
+
+/// One time that the user turned on the bypass mode, for agents on another computer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Bypass {
+    /// Its id.
+    pub id: BypassId,
+    /// The only agent it covers; `None` for all that the sender started there, later ones too.
+    pub agent: Option<AgentId>,
+    /// How many seconds are left; `None` until somebody turns it off. The two clocks may differ,
+    /// so it is no time of day.
+    pub left_s: Option<u32>,
+}
+
+/// Somebody at the node ended the bypass mode there, or nothing shows it there any more. The node
+/// takes no yes of it from then on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct ModeEnded {
+    /// Which one.
+    pub bypass: BypassId,
 }
 
 /// Ends what an agent is doing now.
@@ -494,6 +533,9 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<PermitAgent>();
     r.add::<PermitAnswer>();
     r.add::<PermitBy>();
+    r.add::<ModeNow>();
+    r.add::<Bypass>();
+    r.add::<ModeEnded>();
     r.add::<InterruptAgent>();
     r.add::<OneAgent>();
     r.add::<ReadAgent>();
@@ -589,6 +631,14 @@ mod tests {
         });
         assert_eq!(to_value(AgentEvent::Wants(want.clone())).unwrap(), wire);
         assert_eq!(from_value::<AgentEvent>(wire).unwrap(), AgentEvent::Wants(want));
+    }
+
+    #[test]
+    fn a_mode_that_says_less_covers_every_agent_until_it_is_turned_off() {
+        let id = BypassId::from_parts(1, 2);
+        let now: ModeNow = from_value(json!({"bypass": [{"id": id}]})).unwrap();
+        assert_eq!(now.bypass, [Bypass { id, agent: None, left_s: None }]);
+        assert_eq!(to_value(ModeEnded { bypass: id }).unwrap(), json!({"bypass": id}));
     }
 
     /// Whoever reads one of these must be able to tell that it does not know it. A need passed

@@ -28,7 +28,7 @@ use std::time::Duration;
 
 use eileen_audio::{StreamFormat, WavClip};
 use eileen_cli::wiring;
-use eileen_runtime::cli::{CliError, OWNER_PIPE, RunArgs, run, sessions_pipe};
+use eileen_runtime::cli::{CliError, RunArgs, run, sessions_pipe};
 use eileen_runtime::speech::pipe_name;
 use eileen_supervisor::ipc::{IpcError, Jobs, Moment, Peer, PipeServer};
 use eileen_supervisor::{Child, ChildSpec, spawn};
@@ -193,9 +193,7 @@ impl Run {
             return Ok(line);
         }
         let said = self.complaint().await;
-        let held = said.contains(OWNER_PIPE);
-        let why = if held { "another Eileen holds the owner's pipe" } else { "eileen ended" };
-        Err(format!("{why}: {said}"))
+        Err(format!("eileen ended: {said}"))
     }
 
     /// Everything it writes to stderr until it ends.

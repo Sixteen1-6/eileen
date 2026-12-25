@@ -8,6 +8,8 @@
 //!   that this process starts: on Linux it adopts what its jobs orphan, and on macOS it leaves the
 //!   run's mark for other runs. Whoever uses [`Process::scope`] cannot forget either. Only a crash
 //!   skips the second, and so does a panic anywhere but in [`Process::run`]'s work.
+//! - **Room for its connections.** On macOS and Linux it lets itself have as many files open as
+//!   its servers and children can need ([`allow_enough`]).
 //! - **Stopping.** The first stop signal triggers the [`Shutdown`] that the work was given
 //!   ([`Process::run`]). A second Ctrl+C drops the work at once, and what ends when the work lets
 //!   go of it. A task that it only spawned ends with the runtime, right after.
@@ -41,6 +43,7 @@ use std::time::Duration;
 use eileen_contracts::ids::SessionId;
 use eileen_stdx::clock::{Clock, SystemClock};
 use eileen_stdx::rng::CoreRng;
+use eileen_supervisor::files::allow_enough;
 use eileen_supervisor::ipc::{IpcError, Jobs, adopt_orphans, end_run};
 use eileen_trace::{ProcessKind, Redactor, TraceConfig, TraceError, TraceGuard, names};
 use tokio::runtime::Runtime;
@@ -139,6 +142,10 @@ impl Process {
     ) -> Result<Self, CliError> {
         let trace = eileen_trace::init(ProcessKind::Core, &TraceConfig::new(Some(logs(data_dir))))
             .map_err(|error| CliError::Tracing(tracing_part(&error)))?;
+        // Before the first connection and the first child, whose pipes count too.
+        if let Err(error) = allow_enough() {
+            tracing::warn!(name: names::FILES_FEW, error = %error);
+        }
         let runtime = eileen_rt::runtime::build(
             RUNTIME_NAME,
             None,
