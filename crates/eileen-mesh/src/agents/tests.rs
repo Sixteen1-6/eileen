@@ -179,7 +179,8 @@ fn only_the_latest_messages_answers_and_interrupts_of_an_agent_are_remembered() 
     assert_eq!([told.len(), answered.len(), interrupted.len()], [REMEMBERED; 3]);
     let mut known =
         |input| ask(&mut agents, name::INTERRUPT, &interrupt(1, input)).unwrap().order.is_none();
-    assert_eq!((known(last), known(0)), (true, false), "the oldest is the one forgotten");
+    assert!((0..=last).all(|_| known(last)) && known(1), "coming again it takes no second place");
+    assert!(!known(0), "the oldest is the one forgotten");
 }
 
 #[test]
