@@ -389,15 +389,17 @@ impl World {
     /// Answers a question with what Resolve is at, or with why nobody knows.
     fn tell(&mut self, query: &RenderQuery, answer: Result<Rendering, Failure>) {
         let now = MonoTime(self.now);
-        self.timed |= answer.as_ref().is_ok_and(|at| at.render_job.is_some());
         match query {
             RenderQuery::IsRendering => {
+                self.timed |= answer.as_ref().is_ok_and(|at| at.render_job.is_some());
                 let found = self.watch.on_is_rendering(now, answer.as_ref());
                 self.take(found, false);
             }
             RenderQuery::Status { render_job } => {
                 let answer = answer.and_then(|at| self.resolve.status(render_job, at));
-                self.timed |= answer.as_ref().is_ok_and(|render| render.took_ms.is_some());
+                self.timed |= answer
+                    .as_ref()
+                    .is_ok_and(|render| render.took_ms.is_some() || render.at.render_job.is_some());
                 let goes_on = answer
                     .as_ref()
                     .is_ok_and(|render| render.at.render_job.as_ref() == Some(render_job));
@@ -515,4 +517,27 @@ proptest! {
         }
         world.finish();
     }
+}
+
+/// The answer that a job is gone does not say what Resolve is at, so it shows no time that one has
+/// left. As long as none has shown, the watch cannot tell a render that was stopped at 100 percent
+/// from one that is done.
+#[test]
+fn an_answer_that_a_job_is_gone_shows_no_time() {
+    let version = Version { times: true, old_times: false, closing: 6, pause: 0, slow: 3 };
+    let mut world = World::new(version);
+    for event in [
+        Event::Start(1),
+        Event::NoProject(1),
+        Event::Clear,
+        Event::Pass(1),
+        Event::Silence(5, false),
+        Event::Start(11),
+        Event::Pass(11),
+        Event::Stop,
+        Event::Pass(1),
+    ] {
+        world.happen(&event);
+    }
+    world.finish();
 }
