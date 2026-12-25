@@ -32,6 +32,12 @@ tokio.workspace = true
 toml.workspace = true
 tracing.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# The mute key of `eileen run --console` (src/cli/run/view/tty.rs): termios sets and restores the
+# terminal's modes, event waits for a key with a deadline, process names the run's process group.
+# Already in the lock; these features add no crate.
+rustix = { workspace = true, features = ["termios", "event", "process"] }
+
 [dev-dependencies]
 eileen-platform = { workspace = true, features = ["fake"] }
 eileen-record.workspace = true
@@ -43,6 +49,10 @@ tokio = { workspace = true, features = ["test-util"] }
 # rustix's process feature gives kill and getpid, with which `eileen run`'s stop test sends
 # its own process SIGINT, SIGTERM and SIGHUP.
 rustix = { workspace = true, features = ["process"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+# A pseudo-terminal of the test's own, so the mute key's mode is tested on no real terminal.
+rustix = { workspace = true, features = ["process", "pty", "termios"] }
 
 [lints]
 workspace = true
