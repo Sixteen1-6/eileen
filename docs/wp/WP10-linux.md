@@ -4736,9 +4736,10 @@ For the owner, WP0, WP2 and WP3, from the owner's merges of 2026-12-20 and 2026-
     Linux groups, for the owner to settle with it. Built by `wp10/path-places-linux` in
     `paths/wide/linux.rs`, with both lists, WP10's choice, open to the owner's word.
 43. **No test on Windows or macOS reaches the dispatcher through the harness** (WP3, WP2; closed on
-    Linux since `wp10/run-job-linux`). The stub CLI that the harness's integration
-    tests start in place of `claude` "ignores other arguments" (`crates/eileen-stub-harness/src/lib.rs:8`), `--mcp-config` among them, so it never starts
-    the `eileen-shim` a session's MCP config names. Since the owner's #729,
+    Linux since `wp10/run-job-linux`). The stub CLI that the harness's integration tests start in
+    place of `claude` "ignores other arguments" (`crates/eileen-stub-harness/src/lib.rs:8`),
+    `--mcp-config` among them, so it never starts the `eileen-shim` a session's MCP config names.
+    Since the owner's #729,
     `eileen run --stub-harness` runs over that stub (`crates/eileen-cli/src/wiring/routes/stub.rs`),
     and a test holds slice S1's conversation through it on Windows and Linux
     (`eileen-cli::it::run::e2e::eileen_answers_the_time_itself_and_a_question_through_the_brain`),
