@@ -19,7 +19,8 @@ use eileen_mesh::agents::{CONFLICT, ENDED, NO_AGENT, NOT_OPEN, WAITING};
 use eileen_mesh::backend::{Happened, MeshBackend, MeshError, MeshEvent, Reach, needs_somebody};
 use eileen_mesh::host::{Running, Session, SessionStarter, Told};
 use eileen_mesh::node::{BAD_REQUEST, MachineId};
-use tokio::time::{Instant, sleep, timeout};
+use tokio::sync::broadcast::error::RecvError;
+use tokio::time::{Instant, timeout};
 
 /// The longest any one step of a case may take, on a backend that is slow.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -403,7 +404,8 @@ impl Bench<'_> {
         assert!(matches!(asked, MeshError::Away(_)), "{asked:?}");
 
         let returns = async {
-            sleep(second).await;
+            // A shorter wait ends with its time.
+            self.backend.wait(&self.machine, agent, second).await.unwrap_err();
             reach(true);
             self.is_there(true).await;
             self.backend.interrupt(&self.machine, interrupt(14, 1)).await.unwrap();
@@ -412,19 +414,27 @@ impl Bench<'_> {
         assert_eq!(state, AgentState::Idle, "the wait outlasted it, and the agent worked on");
     }
 
-    /// Looks until the computer is there, or is not.
-    async fn is_there(&self, wanted: bool) {
+    /// Looks until `wanted` is so, again each time something happens.
+    async fn until(&self, wanted: impl AsyncFn() -> bool) {
+        // Before the first look, so that nothing happens unseen between the two.
+        let mut events = self.backend.events();
         let looks = async {
-            loop {
-                let machines = self.backend.machines().await.unwrap();
-                let one = machines.iter().find(|one| one.id.as_ref() == Some(&self.machine));
-                if matches!(one.unwrap().reach, Reach::Up { .. }) == wanted {
-                    return;
-                }
-                sleep(Duration::from_millis(5)).await;
+            while !wanted().await {
+                // Whoever falls behind looks too.
+                assert_ne!(events.recv().await, Err(RecvError::Closed), "nothing is told any more");
             }
         };
         timeout(PATIENCE, looks).await.unwrap();
+    }
+
+    /// Waits until the computer is there, or is not.
+    async fn is_there(&self, wanted: bool) {
+        self.until(async || {
+            let machines = self.backend.machines().await.unwrap();
+            let one = machines.iter().find(|one| one.id.as_ref() == Some(&self.machine));
+            matches!(one.unwrap().reach, Reach::Up { .. }) == wanted
+        })
+        .await;
     }
 
     async fn start(&self, number: u128, task: &str) -> AgentId {
@@ -439,15 +449,11 @@ impl Bench<'_> {
         agent.state
     }
 
-    /// Looks until the agent is as it is wanted.
+    /// Waits until the agent is as it is wanted.
     async fn reaches(&self, number: u128, wanted: impl Fn(&Agent) -> bool) {
-        let looks = async {
-            let read = ReadAgent { agent: agent(number), after: 0, limit: 1 };
-            while !wanted(&self.backend.read(&self.machine, read).await.unwrap().agent) {
-                sleep(Duration::from_millis(5)).await;
-            }
-        };
-        timeout(PATIENCE, looks).await.unwrap();
+        let read = ReadAgent { agent: agent(number), after: 0, limit: 1 };
+        self.until(async || wanted(&self.backend.read(&self.machine, read).await.unwrap().agent))
+            .await;
     }
 
     /// Everything an agent did, read three entries at a time.
