@@ -328,9 +328,9 @@ does with one (`eileen-cli`'s `mesh` module). What building it settled:
   stopped first, rather than write behind its back. `list` only reads.
 - **Only the word `yes` is a yes.** Both screens show one value made of both computers' keys and what a yes
   allows, and then ask whether both show the same. An empty line, `no` and the end of the input are a no.
-  Anything else is asked again. After the yes, each person gives the other computer a name. At first that
-  name was the yes. A letter that was typed too early and the Enter that was to refuse then paired the two,
-  and so did `no`. On the computer that joins, that lets the other one run programs.
+  Anything else is asked again. After the yes, each person gives the other computer a name, and a second `yes`
+  is none. At first that name was the yes. A letter that was typed too early and the Enter that was to refuse
+  then paired the two, and so did `no`. On the computer that joins, that lets the other one run programs.
 - **What was typed before a question is no answer to it.** All of the question is on the screen first. Then
   the lines typed until that moment are thrown away, and so is one that was only begun. A key that is no
   text, such as Esc, is no part of a line. So `laptop` and the same with Ctrl+G are one name, and a name

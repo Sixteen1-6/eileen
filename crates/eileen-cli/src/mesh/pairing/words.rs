@@ -25,7 +25,7 @@ pub(super) const PLACE: &str = "Where the other computer is, as it shows it (HOS
 
 /// After what is neither a yes nor a no.
 pub(super) const ONLY_YES: &str = "Only the whole word yes goes on.";
-/// After an empty name.
+/// After an empty name, or one more yes.
 pub(super) const NO_NAME: &str =
     "It needs a name, such as laptop. Type no if you do not want to pair the two after all.";
 /// After what is no place.

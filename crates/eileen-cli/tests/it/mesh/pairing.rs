@@ -471,9 +471,11 @@ async fn only_the_word_yes_goes_on() {
         }
         person.types("YES").await;
         person.until(NAME).await;
-        person.types("").await;
-        let again = person.until(NAME).await;
-        assert!(again.contains("It needs a name, such as laptop."), "{again}");
+        for no_name in ["", "yes", "Y"] {
+            person.types(no_name).await;
+            let again = person.until(NAME).await;
+            assert!(again.contains("It needs a name, such as laptop."), "{no_name}: {again}");
+        }
         person.types("laptop").await;
     };
     let at_the_other = async |mut person: Person| person.joins(&typed.await.unwrap()).await;

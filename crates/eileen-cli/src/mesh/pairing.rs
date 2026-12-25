@@ -326,7 +326,8 @@ impl<'a> Pairing<'a> {
         }
         let others = others(&self.node, candidate.key());
         while let Some(name) = talk.ask(NAME).await?.filter(|name| !is_no(name)) {
-            if name.is_empty() {
+            // Whoever saw nothing happen after their yes types it once more.
+            if ["", "yes", "y"].iter().any(|no_name| name.eq_ignore_ascii_case(no_name)) {
                 talk.say(NO_NAME)?;
             } else if others.iter().any(|one| one.label().to_lowercase() == name.to_lowercase()) {
                 talk.say(TAKEN)?;
