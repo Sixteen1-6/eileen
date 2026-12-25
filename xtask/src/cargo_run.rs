@@ -1,10 +1,11 @@
 //! The guarded cargo commands: `check`, `test`, `clippy`, `build`, `insta`, `ci`, `pre-push` and
 //! `sim`, each run under one build slot (BUILD.md sections 4b.3, 4b.5 and 6.1).
 //!
-//! On Windows, `test` runs the `desktop` test group separately and under `desktop.lock`, with
-//! the filter `.config/nextest.toml` gives that group (test
+//! On Windows and macOS, `test` runs the `desktop` test group separately and under `desktop.lock`,
+//! with the filter `.config/nextest.toml` gives that group (test
 //! `the_desktop_filter_is_nextests`).
 
+use std::env::consts::OS;
 use std::io::{self, Write};
 use std::process::{Command, ExitCode};
 
@@ -35,7 +36,7 @@ pub(crate) fn cargo(command: &CargoCommand, out: &mut dyn Write) -> io::Result<E
     if is_release(&command.args) {
         options.exclusive = true;
     }
-    let steps = cargo_steps(command.tool, &command.args, cfg!(windows));
+    let steps = cargo_steps(command.tool, &command.args, OS);
     let name = format!("cargo xtask {}", command_name(command.tool));
     let ran = guard::run(&command_line(&name, &command.args), options, steps, false, out)?;
     if command.tool == (CargoTool::Test { owner: false }) && ran != Ran::NoSlot {
@@ -99,9 +100,14 @@ fn is_release(args: &[String]) -> bool {
     })
 }
 
-/// The steps one cargo tool runs, with `args` from the command line; `windows` splits the
-/// desktop test group off.
-pub(crate) fn cargo_steps(tool: CargoTool, args: &[String], windows: bool) -> Vec<Step> {
+/// Whether the `desktop` test group works on this system's real screen, pointer and sound, which
+/// one test at a time may have. On Linux such tests run in a headless session of their own.
+fn has_desktop(os: &str) -> bool {
+    matches!(os, "windows" | "macos")
+}
+
+/// The steps one cargo tool runs on `os`, with `args` from the command line.
+pub(crate) fn cargo_steps(tool: CargoTool, args: &[String], os: &str) -> Vec<Step> {
     let or_workspace = |defaults: &[&str]| -> Vec<String> {
         if args.is_empty() {
             defaults.iter().map(|&d| d.to_owned()).collect()
@@ -122,11 +128,12 @@ pub(crate) fn cargo_steps(tool: CargoTool, args: &[String], windows: bool) -> Ve
         )],
         CargoTool::Build => vec![Step::cargo("build", with(&["build"], args))],
         CargoTool::Insta => {
-            // `cargo insta test` runs every test, the desktop group's included, so on Windows it
-            // holds `desktop.lock` throughout (section 6.1 rule 12).
-            let mut step =
-                Step::cargo("insta", with(&["insta", "test", "--unreferenced", "reject"], args));
-            step.desktop = windows;
+            // nextest runs the `desktop` group's tests one at a time and leaves out those for the
+            // owner's computer. `cargo test`, which insta would choose, does neither. The group's
+            // are in this run too, so it holds `desktop.lock` throughout (section 6.1 rule 12).
+            let insta = ["insta", "test", "--test-runner", "nextest", "--unreferenced", "reject"];
+            let mut step = Step::cargo("insta", with(&insta, args));
+            step.desktop = has_desktop(os);
             vec![step]
         }
         CargoTool::Test { owner } => {
@@ -135,31 +142,63 @@ pub(crate) fn cargo_steps(tool: CargoTool, args: &[String], windows: bool) -> Ve
                 base.extend(["--profile".to_owned(), "owner".to_owned()]);
             }
             base.extend(or_workspace(&["--workspace"]));
-            nextest_steps("nextest", base, args, windows)
+            nextest_steps("nextest", base, owner || picks_tests(args), os)
         }
     }
 }
 
-/// `base` as one nextest step, or on Windows as two: everything but the desktop group, then
-/// the desktop group under `desktop.lock`. A run that names its own filter stays one step and
-/// takes `desktop.lock` for all of it, since the split cannot know what the filter selects.
-fn nextest_steps(label: &str, base: Vec<String>, args: &[String], windows: bool) -> Vec<Step> {
-    if !windows {
-        return vec![Step::cargo(label, base)];
-    }
-    let filtered = args.iter().any(|a| a == "-E" || a.starts_with("--filterset") || a == "--");
-    if filtered {
+/// `base` as one nextest step, or where the group has a desktop as two: everything but the group,
+/// then the group under `desktop.lock`. Either may be empty, since a crate can have tests of one
+/// kind alone.
+///
+/// A run in one piece is a step that holds `desktop.lock` for all of it: one that picks its own
+/// tests, since the split cannot know which, and nextest fails when they are none, and one with the
+/// owner's, which use the computer's own microphone and speakers.
+fn nextest_steps(label: &str, base: Vec<String>, in_one_piece: bool, os: &str) -> Vec<Step> {
+    if in_one_piece || !has_desktop(os) {
         let mut step = Step::cargo(label, base);
-        step.desktop = true;
+        step.desktop = has_desktop(os);
         return vec![step];
     }
-    let mut rest = base.clone();
-    rest.extend(["-E".to_owned(), format!("not ({DESKTOP_FILTER})")]);
-    let mut desktop = base;
-    desktop.extend(["-E".to_owned(), DESKTOP_FILTER.to_owned(), "--no-tests=pass".to_owned()]);
-    let mut desktop_step = Step::cargo(&format!("{label} (desktop group)"), desktop);
-    desktop_step.desktop = true;
-    vec![Step::cargo(label, rest), desktop_step]
+    let half = |label: &str, filter: String, desktop: bool| {
+        let args = with(&["-E", &filter, "--no-tests=pass"], &[]);
+        Step { desktop, ..Step::cargo(label, [&base[..], &args].concat()) }
+    };
+    vec![
+        half(label, format!("not ({DESKTOP_FILTER})"), false),
+        half(&format!("{label} (desktop group)"), DESKTOP_FILTER.to_owned(), true),
+    ]
+}
+
+/// Whether the arguments pick tests, with a filter or by name.
+fn picks_tests(args: &[String]) -> bool {
+    /// The options that take the next word as their value, of those that choose crates or say how
+    /// their tests run. The value of any other counts as a test's name, which only holds the lock
+    /// for longer. The other way round, a run that finds no test of a name would pass.
+    const TAKE_A_VALUE: [&str; 15] = [
+        "-p",
+        "--package",
+        "--exclude",
+        "--bin",
+        "--test",
+        "-F",
+        "--features",
+        "--target",
+        "--cargo-profile",
+        "-P",
+        "--profile",
+        "-j",
+        "--test-threads",
+        "--build-jobs",
+        "--retries",
+    ];
+    let mut value = false;
+    args.iter().any(|arg| {
+        let name = !value && !arg.starts_with('-');
+        value = TAKE_A_VALUE.contains(&arg.as_str());
+        // `-E`, `--filterset` and its older name, each with its value or before it.
+        name || arg == "--" || arg.starts_with("-E") || arg.starts_with("--filter")
+    })
 }
 
 fn with(first: &[&str], rest: &[String]) -> Vec<String> {
@@ -212,7 +251,7 @@ fn has_cargo_tool(tool: &str) -> bool {
 /// order, with what it skipped and why.
 /// `runtime_missing` says that the tests of eileen-speech that open ONNX Runtime will do nothing.
 pub(crate) fn ci_steps(
-    windows: bool,
+    os: &str,
     installed: &dyn Fn(&str) -> bool,
     runtime_missing: bool,
 ) -> (Vec<Step>, Vec<String>) {
@@ -226,7 +265,7 @@ pub(crate) fn ci_steps(
     let mut skipped = Vec::new();
     if installed("nextest") {
         let base = with(&["nextest", "run", "--workspace", "--locked", "--profile", "ci"], &[]);
-        steps.extend(nextest_steps("nextest", base, &[], windows));
+        steps.extend(nextest_steps("nextest", base, false, os));
         if runtime_missing {
             skipped.push(LIBRARY_TESTS_SKIPPED.to_owned());
         }
@@ -251,6 +290,7 @@ pub(crate) fn ci_steps(
         "simulator seeds",
         ["run", "--locked", "-p", "eileen-sim", "--bin", "eileen-sim", "--", "--doublecheck"],
     ));
+    let windows = os == "windows";
     if windows {
         skipped.push(
             "the cfg(not(windows)) compilation and cargo fuzz build: CI's Linux lane runs them"
@@ -288,7 +328,7 @@ pub(crate) fn ci_steps(
 /// `cargo xtask ci`: what the pull request lane runs, through the guard, then `lint-repo`, then
 /// the CI-only steps it skipped and why.
 pub(crate) fn ci(guard_options: GuardOptions, out: &mut dyn Write) -> io::Result<ExitCode> {
-    let (steps, skipped) = ci_steps(cfg!(windows), &has_cargo_tool, machine::runtime_missing());
+    let (steps, skipped) = ci_steps(OS, &has_cargo_tool, machine::runtime_missing());
     let ran = guard::run("cargo xtask ci", guard_options, steps, true, out)?;
     if ran == Ran::NoSlot {
         return finish(&ran, out);
@@ -357,12 +397,8 @@ pub(crate) fn pre_push(options: &PrePushOptions, out: &mut dyn Write) -> io::Res
     let tested = match changed_packages(&files) {
         None => {
             let selection = vec!["--workspace".to_owned()];
-            steps.extend(nextest_steps(
-                "nextest",
-                with(&["nextest", "run"], &selection),
-                &[],
-                cfg!(windows),
-            ));
+            let args = with(&["nextest", "run"], &selection);
+            steps.extend(nextest_steps("nextest", args, false, OS));
             Some(selection)
         }
         Some(packages) if packages.is_empty() => {
@@ -375,7 +411,7 @@ pub(crate) fn pre_push(options: &PrePushOptions, out: &mut dyn Write) -> io::Res
                 selection.extend(["-p".to_owned(), package.clone()]);
             }
             let args = with(&["nextest", "run"], &selection);
-            steps.extend(nextest_steps("nextest", args, &selection, cfg!(windows)));
+            steps.extend(nextest_steps("nextest", args, false, OS));
             Some(selection)
         }
     };
@@ -501,53 +537,85 @@ mod tests {
 
     #[test]
     fn a_bare_command_covers_the_workspace_and_arguments_replace_the_default() {
-        let check = cargo_steps(CargoTool::Check, &[], false);
+        let check = cargo_steps(CargoTool::Check, &[], "linux");
         assert_eq!(args_of(&check[0]), ["check", "--workspace", "--all-targets"], "the default");
         let one =
-            cargo_steps(CargoTool::Clippy, &["-p".to_owned(), "eileen-core".to_owned()], false);
+            cargo_steps(CargoTool::Clippy, &["-p".to_owned(), "eileen-core".to_owned()], "linux");
         assert_eq!(args_of(&one[0]), ["clippy", "-p", "eileen-core"], "the arguments given");
-        let insta = cargo_steps(CargoTool::Insta, &[], false);
-        assert_eq!(args_of(&insta[0]), ["insta", "test", "--unreferenced", "reject"], "insta");
+        let insta = cargo_steps(CargoTool::Insta, &[], "linux");
+        let line = "insta test --test-runner nextest --unreferenced reject";
+        assert_eq!(args_of(&insta[0]).join(" "), line, "with the runner of `cargo xtask test`");
     }
 
     #[test]
-    fn tests_on_windows_run_the_desktop_group_apart_and_under_its_lock() {
-        let steps = cargo_steps(CargoTool::Test { owner: true }, &[], true);
-        assert_eq!(steps.len(), 2, "the rest, then the desktop group");
-        let rest = args_of(&steps[0]);
-        assert!(
-            rest.starts_with(&[
-                "nextest".to_owned(),
-                "run".to_owned(),
-                "--profile".to_owned(),
-                "owner".to_owned()
-            ]),
-            "{rest:?}"
-        );
-        assert!(
-            rest.contains(&format!("not ({DESKTOP_FILTER})")),
-            "everything but the group: {rest:?}"
-        );
-        assert!(!steps[0].desktop, "the rest takes no desktop lock");
-        assert!(steps[1].desktop, "the group takes desktop.lock");
-        assert!(
-            args_of(&steps[1]).contains(&"--no-tests=pass".to_owned()),
-            "an empty group passes"
-        );
-        let linux = cargo_steps(CargoTool::Test { owner: false }, &[], false);
-        assert_eq!(args_of(&linux[0]), ["nextest", "run", "--workspace"], "one step off Windows");
-        let filtered = cargo_steps(
-            CargoTool::Test { owner: false },
-            &["-E".to_owned(), "test(x)".to_owned()],
-            true,
-        );
-        assert_eq!(filtered.len(), 1, "a filtered run stays whole");
-        assert!(filtered[0].desktop, "and takes the lock for all of it");
+    fn tests_on_windows_and_macos_run_the_desktop_group_apart_and_under_its_lock() {
+        for os in ["windows", "macos"] {
+            let steps = cargo_steps(CargoTool::Test { owner: false }, &[], os);
+            assert_eq!(steps.len(), 2, "{os}: the rest, then the desktop group");
+            let rest = args_of(&steps[0]);
+            assert!(
+                rest.contains(&format!("not ({DESKTOP_FILTER})")),
+                "everything but the group: {rest:?}"
+            );
+            assert!(!steps[0].desktop, "{os}: the rest takes no desktop lock");
+            assert!(steps[1].desktop, "{os}: the group takes desktop.lock");
+            for step in &steps {
+                let args = args_of(step);
+                assert!(args.contains(&"--no-tests=pass".to_owned()), "either may be empty");
+            }
+            let insta = cargo_steps(CargoTool::Insta, &[], os);
+            assert!(insta[0].desktop, "{os}: so does insta, whose run has the group in it");
+            let owners = cargo_steps(CargoTool::Test { owner: true }, &[], os);
+            assert_eq!(owners.len(), 1, "{os}: the owner's tests use the computer's devices");
+            assert!(owners[0].desktop, "{os}: so the whole run takes the lock");
+            let line = "nextest run --profile owner --workspace";
+            assert_eq!(args_of(&owners[0]).join(" "), line, "{os}");
+        }
+        for tool in
+            [CargoTool::Test { owner: false }, CargoTool::Test { owner: true }, CargoTool::Insta]
+        {
+            let linux = cargo_steps(tool, &[], "linux");
+            assert_eq!(linux.len(), 1, "one step on Linux");
+            assert!(!linux[0].desktop, "without the lock");
+        }
+    }
+
+    #[test]
+    fn a_run_that_picks_its_tests_is_one_step_under_the_lock() {
+        let steps = |line: &str| {
+            let args: Vec<String> = line.split(' ').map(str::to_owned).collect();
+            cargo_steps(CargoTool::Test { owner: false }, &args, "macos")
+        };
+        for line in [
+            "the_strip",
+            "-p eileen-hud the_strip",
+            "--package=eileen-hud the_strip",
+            "-p eileen-hud --no-fail-fast the_strip",
+            "-p eileen-hud -E test(the_strip)",
+            "-p eileen-hud -Etest(the_strip)",
+            "-p eileen-hud --filterset=test(the_strip)",
+            "-p eileen-hud --filter-expr=test(the_strip)",
+            "-p eileen-hud -- --exact the_strip",
+            "-p eileen-hud -- --ignored",
+        ] {
+            let steps = steps(line);
+            assert_eq!(steps.len(), 1, "{line}");
+            assert!(steps[0].desktop, "{line}");
+            let args = args_of(&steps[0]);
+            assert!(!args.contains(&"--no-tests=pass".to_owned()), "a wrong name fails: {args:?}");
+        }
+        for line in [
+            "-p eileen-hud",
+            "-p eileen-hud -p eileen-hud-mac --no-fail-fast",
+            "--workspace --exclude eileen-hud -j 2",
+        ] {
+            assert_eq!(steps(line).len(), 2, "{line}");
+        }
     }
 
     #[test]
     fn ci_runs_the_lanes_steps_and_says_what_it_skipped() {
-        let (steps, skipped) = ci_steps(true, &|_| true, false);
+        let (steps, skipped) = ci_steps("windows", &|_| true, false);
         let labels: Vec<&str> = steps.iter().map(|s| s.label.as_str()).collect();
         assert_eq!(
             labels,
@@ -569,7 +637,7 @@ mod tests {
             "Windows skips the Linux compile"
         );
         assert!(skipped.iter().any(|s| s.contains("mutants")), "mutants never run locally");
-        let (_, without_tools) = ci_steps(false, &|_| false, false);
+        let (_, without_tools) = ci_steps("linux", &|_| false, false);
         assert!(without_tools.iter().any(|s| s.contains("cargo-deny")), "a missing tool is named");
         for skipped in [&skipped, &without_tools] {
             let named = skipped.iter().filter(|s| s.contains("cargo fuzz build")).count();
@@ -579,7 +647,7 @@ mod tests {
 
     #[test]
     fn machete_only_scans_eileens_rust_directories() {
-        let (steps, _) = ci_steps(false, &|_| true, false);
+        let (steps, _) = ci_steps("linux", &|_| true, false);
         let machete = steps.iter().find(|step| step.label == "cargo-machete").unwrap();
         let args = args_of(machete);
         assert_eq!(
@@ -636,7 +704,7 @@ mod tests {
         ] {
             assert!(!selects_speech(&args(other)), "{other:?} runs none of them");
         }
-        let notice = |missing| ci_steps(false, &|_| true, missing).1;
+        let notice = |missing| ci_steps("linux", &|_| true, missing).1;
         assert!(
             notice(true).iter().any(|reason| reason.contains("ONNX Runtime")),
             "ci lists the library tests among what it skipped"
