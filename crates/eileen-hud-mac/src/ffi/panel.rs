@@ -9,6 +9,7 @@ use super::objc::{Held, Object, Pool, class, messages, method};
 messages! {
     DOES: fn();
     GIVES: fn() -> Object;
+    GIVES_INTEGER: fn() -> isize;
     TAKES: fn(Object);
     TAKES_BOOL: fn(u8);
     TAKES_INTEGER: fn(isize);
@@ -37,11 +38,12 @@ pub(crate) enum Part {
 pub(crate) struct Panel {
     window: Held,
     layer: Held,
+    number: isize,
 }
 
 impl Panel {
     /// A window that shows nothing yet, or `None` when there can be none. Only on the first thread
-    /// of a process that is an app (`start_app`).
+    /// of a process that is an app (`App::start`).
     pub(crate) fn new(part: Part) -> Option<Self> {
         let _pool = Pool::new();
         let window = without_frame()?;
@@ -59,7 +61,14 @@ impl Panel {
         // SAFETY: an `NSPanel`, whose background is a colour.
         unsafe { TAKES(panel, method(c"setBackgroundColor:"), clear) };
         let layer = hosted(panel)?;
-        Some(Self { window, layer })
+        // SAFETY: an `NSPanel` that was not deferred, so it has a number.
+        let number = unsafe { GIVES_INTEGER(panel, method(c"windowNumber")) };
+        Some(Self { window, layer, number })
+    }
+
+    /// The number that an event names the window by.
+    pub(crate) const fn number(&self) -> isize {
+        self.number
     }
 
     /// Shows the picture at `area` of the display, `scale` pixels of it for each point, and as

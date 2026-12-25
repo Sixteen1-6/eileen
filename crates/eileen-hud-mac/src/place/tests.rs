@@ -1,6 +1,6 @@
-//! Where the windows go.
+//! Where the windows go, and which pixel a click hits.
 
-use eileen_platform::hud::{Rect, Screen};
+use eileen_platform::hud::{Point, Rect, Screen};
 
 use crate::ffi::{Area, Display};
 
@@ -44,4 +44,39 @@ fn a_window_is_widened_to_whole_points() {
         assert_eq!(LAPTOP.whole_points(&already), already);
     }
     assert_eq!(DESK.whole_points(&rect(121, 77, 3, 5)), rect(121, 77, 3, 5));
+}
+
+/// A click names the pixel that it is in, on a window that is wider than what it shows.
+#[test]
+fn a_click_hits_the_pixel_under_it() {
+    let window = LAPTOP.whole_points(&rect(121, 77, 99, 39));
+    assert_eq!(window, rect(120, 76, 100, 40));
+    let cases = [
+        ((0.0, 20.0), (120, 76), "the upper left corner"),
+        ((0.25, 19.75), (120, 76), "inside the first pixel"),
+        ((0.5, 19.5), (121, 77), "the next one"),
+        ((49.75, 0.25), (219, 115), "the last one"),
+        ((10.0, 5.0), (140, 106), "in the middle"),
+    ];
+    for (at, (x, y), which) in cases {
+        assert_eq!(LAPTOP.pixel(&window, at), Point { x, y }, "{which}");
+    }
+}
+
+/// What a window shows and what a click on it hits go by the same rectangle: the middle of each
+/// pixel comes back as that pixel.
+#[test]
+fn every_pixel_of_a_window_comes_back() {
+    for display in [LAPTOP, DESK] {
+        let window = display.whole_points(&rect(33, 57, 21, 13));
+        let area = display.area(&window);
+        for (right, down) in (0..window.w).flat_map(|x| (0..window.h).map(move |y| (x, y))) {
+            let x = (f64::from(right) + 0.5) / display.scale;
+            let y = area.h - (f64::from(down) + 0.5) / display.scale;
+            let pixel = display.pixel(&window, (x, y));
+            let expected =
+                (window.x.checked_add_unsigned(right), window.y.checked_add_unsigned(down));
+            assert_eq!((Some(pixel.x), Some(pixel.y)), expected);
+        }
+    }
 }
