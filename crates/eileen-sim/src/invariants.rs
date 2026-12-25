@@ -65,7 +65,8 @@
 //!   a desktop, and once it is done its handoff ends.
 //! - 19, `questions_to_the_brain_end`: a turn the core routes to the brain gives a sign that it was
 //!   taken, is asked within 100 ms and ends. Its end is on its way from the moment it is sent, the
-//!   core waits for it and for no other, and by the time it came the user was told something. It is
+//!   core waits for it and for no other, and by the time it came the user was told something: some
+//!   of the answer, why there is none, or, for a turn the core was unsure of, its words greyed. It is
 //!   taken back only for something that takes its place (`questions`).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};

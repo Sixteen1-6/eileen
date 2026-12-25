@@ -62,6 +62,9 @@
 //!   where the user's own click runs them. A marker that comes after the answer began only stops
 //!   it: the window and the topic have moved. The words of an unsure turn that ended, failed or
 //!   was cut off by a command with nothing said show the same way.
+//! - Every question to the brain ends, and by then something was said or shown for it: the answer,
+//!   what the brain did, why there is none, or the words of an unsure turn greyed (invariant 19).
+//!   Text without a letter or a digit counts as nothing, since the voice is silent on it.
 //! - Barge-in ducks at the first window, pauses at the third consecutive one and resolves within
 //!   600 ms of the pause (invariant 2); the brain is told exactly the heard prefix (invariant 3).
 //! - Mute and calls silence speech and earcons (invariant 9). During a call only speech that

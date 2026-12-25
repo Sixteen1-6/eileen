@@ -7,10 +7,10 @@
 //! speaks it goes on there from what the user had not heard. A primary process that exits is
 //! started again after a backoff step, or at once for the next turn (`life`).
 //!
-//! No turn for Eileen ends in silence. One that ends with nothing said or shown is told what the
-//! brain did for it, such as the job it started, and otherwise why it failed or that there is no
-//! answer. A reply without a letter or a digit says nothing (`clauses`), and neither does one for
-//! the screen that is there already.
+//! No turn for Eileen ends in silence. For one that ends with nothing said or shown she says what
+//! the brain did for it, such as the job it started, and otherwise that the answer is on the HUD
+//! already, why the turn failed, or that there is no answer. A reply without a letter or a digit
+//! says nothing (`clauses`).
 //!
 //! The core keeps the authority it sent each turn with: a job starts only from the turn in
 //! flight and with that authority, never with what a tool call claims (section 2.3). If a new
@@ -500,9 +500,9 @@ impl Core {
             if live.on_hud {
                 self.hud.append(owner, &text);
             } else {
-                if !live.begun() {
-                    self.turns.forget_rest();
-                }
+                // A reply that she had begun to say goes on from its rest (`brain_reply_on_hud`).
+                // This one begins here.
+                self.turns.forget_rest();
                 live.on_hud = true;
                 self.hud.show(owner, &text);
             }
