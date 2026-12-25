@@ -28,6 +28,8 @@ pub struct Timeline {
     pub name: String,
     /// Its first frame, counted from timecode zero.
     pub start_frame: u64,
+    /// The frame after its last one, counted alike.
+    pub end_frame: u64,
     /// The timecode of its first frame.
     pub start_tc: String,
     /// Frames per second, as Resolve rounds them: 29.97 for 30,000/1,001. From 1 to 1,000.
@@ -45,6 +47,7 @@ pub struct Timeline {
 struct Shown {
     timeline: String,
     start_frame: u64,
+    end_frame: u64,
     start_tc: String,
     /// `timelineFrameRate`: a number, or a text such as `29.97 DF`.
     fps: Value,
@@ -59,14 +62,16 @@ impl TryFrom<Shown> for Timeline {
 
     fn try_from(shown: Shown) -> Result<Self, Self::Error> {
         let (fps, drops) = rate(&shown.fps).ok_or("the frame rate cannot be read")?;
-        // Where Resolve says it depends on its version. The setting is the least sure of them: it
-        // also stands in a project whose timelines have no drop-frame timecode.
+        // Where Resolve says it depends on its version. The setting is the least sure of them: a
+        // project at 24 or 30 frames a second can have it too, and it means nothing there.
         let set = shown.drop_frame.is_some_and(|set| set == true || set == 1 || set == "1");
+        let said = drops || set && fps.fract() > 0.0;
         let by_first_frame = drops_by_first_frame(fps, &shown.start_tc, shown.start_frame);
-        let drops = drops || shown.start_tc.contains(';') || by_first_frame.unwrap_or(set);
+        let drops = shown.start_tc.contains(';') || by_first_frame.unwrap_or(said);
         Ok(Self {
             name: shown.timeline,
             start_frame: shown.start_frame,
+            end_frame: shown.end_frame,
             start_tc: shown.start_tc,
             fps,
             drop_frame: drops && can_drop(fps),

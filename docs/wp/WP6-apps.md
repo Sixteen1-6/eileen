@@ -190,9 +190,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   eight versions of uv, 0.6 to 0.14, and with real servers. The runner is still open.
 - 2026-12-25: a time on a Resolve timeline (acceptance 1, in part). `resolve::timecode` gives the
   frame, the timecode and the seconds of a place, from any one of them, at every frame rate that
-  Resolve has, with drop-frame timecode or without. "Go to 15:30" ends on the frame that shows
-  15:30. `it::resolve` plays it against the made-up Resolve, from a page that has no playhead.
-  The tool handler that uses it is still open.
+  Resolve has, with drop-frame timecode or without, also across midnight. "Go to 15:30" ends on the
+  frame that shows 15:30, on a timeline with a leader too. `it::resolve` plays it against the
+  made-up Resolve, from a page that has no playhead. The tool handler that uses it is still open.
 - 2026-12-25: the 10-minute fuzz runs, with `cargo xtask fuzz`: `registry_reply` over 7,807,237
   inputs, `media_link` over 9,578,561, `npm_lock` over 2,647,908, `resolve_settings` over
   20,192,403, `resolve_reply` over 4,838,482, `tool_list` over 131,023 and `pypi_install` over
@@ -1071,9 +1071,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
     0.1.14](https://crates.io/crates/vtc/0.1.14) and [video-timecode
     0.6.1](https://crates.io/crates/video-timecode/0.6.1) (all three MIT). Ideas only; no code was
     copied.
-  - **Taken.** Frames count from the timeline's own first one, whatever it is, so a timeline that
-    does not start at one hour comes out right too. A timecode before the timeline's first is a
-    time from its start: Resolve refuses such a one, and a user who says `00:15:30:00` means it.
+  - **Taken.** Frames count from the timeline's own first one, whatever it is. A timecode that is
+    not on the timeline can be a time from its start: a user who says `00:15:30:00` on one that
+    starts at one hour means fifteen and a half minutes into it, and Resolve refuses that timecode.
     Drop-frame timecode shows in the rate, in a `;` or in a setting.
   - **Better here: "15:30" is where Resolve shows it.** At 23.976 and 29.97 a timecode's second is
     a thousandth longer than a clock's, and davinci-resolve-mcp leaves it to the model to know
@@ -1081,11 +1081,25 @@ Every pull request also meets the rules section 6.1 sets for every package.
     that it does take elsewhere it turns into frames at the true rate, as a clock would. After
     fifteen and a half minutes that is 22 frames off at 23.976. Here every time in seconds is the
     timecode's.
+  - **Better here: a leader does not count.** Tapes for television [had bars, a slate and a
+    countdown from
+    00:58:30:00](https://larryjordan.com/articles/why-did-timecode-use-to-start-at-1000000-and-should-it-today/)
+    and the programme from 01:00:00:00. Film work still has one: a cut that davinci-resolve-mcp was
+    tried with starts at 00:59:50:00, and a second reel at 01:59:52:00. It counts from the first
+    frame, so its own example `00:00:21:03` ends at 01:00:11:03 on the first of them. Here it ends
+    at 01:00:21:03, which is what the window shows. Ten minutes is a choice, longer than any leader
+    that was read about. On a timeline that starts anywhere else, as at the time of day, times
+    count from the first frame, and the answer names the timecode where one ended.
+  - **Better here: what is not there can be meant the other way.** "1:15:30" is no time from the
+    start on 40 minutes that begin at one hour, but it is a timecode on them. What is on the
+    timeline in neither way is refused, and the answer says from where to where the timeline goes.
+    davinci-resolve-mcp passes a timecode that is past the end on to Resolve, and what Resolve does
+    with it was not measured.
   - **Better here: every frame has its number.** resolve-mcp cuts 23.976 down to 23 frames in a
     second and 29.97 to 29, so its timecodes are wrong there from the first second on.
-    @motionharness/bridge-davinci knows drop-frame timecode at 29.97 only. With it, timecode gives
-    27,900 frames for 930 s where 27,872 is right. vtc multiplies before it divides, and gives
-    half of an hour's frames a number that is one too high, the first of them after 30 s.
+    @motionharness/bridge-davinci knows drop-frame timecode at 29.97 only. The library timecode
+    gives 27,900 frames for 930 s of it, where 27,872 is right. vtc multiplies before it divides,
+    and gives half of an hour's frames a number that is one too high, the first of them after 30 s.
     video-timecode does not count the first minute after each tenth, which moves a tenth of an
     hour's frames by two. OpenTimelineIO is right, but ends at 60 frames a second. Here a test
     counts through a whole day at 29.97 as a counter with four wheels does, and through more than
@@ -1094,20 +1108,24 @@ Every pull request also meets the rules section 6.1 sets for every package.
     frame. davinci-resolve-mcp and davinci-resolve-ai-bridge-mcp refuse them, and OpenTimelineIO
     ends two frames before the minute's first. But a user who says "go to one minute" means that
     minute, so here it is its first frame.
-  - **Better here: the first frame says which kind it is.** The others go by the rate, the `;` or
-    the setting, and which of them holds depends on the version of Resolve. The setting can also be
-    the project's, which this timeline does not follow. From the first minute on the two kinds
-    count differently: the frame at 01:00:00:00 is 107,892 with drop-frame timecode at 29.97 and
-    108,000 without. So the setting counts only where that says nothing, as on a timeline that
-    starts at zero.
+  - **Better here: the first frame can say which kind it is.** The others go by the rate, the `;`
+    or the setting, and which of them holds depends on the version of Resolve. The setting can also
+    be the project's, which this timeline does not follow. A `;` settles it here. After that comes
+    the first frame. At 29.97 a count of 107,892 for 01:00:00:00 fits drop-frame timecode only, and
+    a start such as 00:01:00:00 is one that it leaves out. When neither is so, the `DF` of the rate
+    says yes, and so does the setting, but that one only at 29.97, 59.94 and 119.88. A count of
+    108,000 says nothing: nobody has measured how Resolve counts the first frame of a timeline with
+    drop-frame timecode.
   - **For the script**, from what davinci-resolve-mcp's users measured: after a change of page
     `SetCurrentTimecode` said yes without moving the playhead. So the script reads the playhead
-    back, by its frame, up to 8 times, 0.1 s apart. If it has not moved by then, it is set once
-    more.
-  - **Limits.** How Resolve writes the frame at rates above 100 is to be measured. Until then a
-    timecode has as many digits there as the timeline's first one, and the same mark before the
-    frame. Timecodes end at 24 hours, and a timeline that runs past midnight is refused from there
-    on.
+    back up to 8 times, 0.1 s apart, and compares the digits only, since Resolve writes a `;` where
+    a `:` was asked for. If the playhead has not moved by then, it is set once more. `end_frame` in
+    `timeline_info` is Resolve's `GetEndFrame`, which is one past the last frame.
+  - **Limits.** To be measured are how Resolve counts the first frame of a timeline with drop-frame
+    timecode, how its timecode goes on after midnight, and how it writes the frame at rates above
+    100. Until then it is taken to start again at 00:00:00:00, and a timecode has as many digits as
+    the timeline's first one, and the same mark before the frame. A timeline longer than a day is
+    known for its first day only, since later timecodes would name two frames.
 
 ## Outcome
 

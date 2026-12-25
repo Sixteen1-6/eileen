@@ -125,8 +125,8 @@ impl Resolve {
                 json!({ "current": name })
             }
             ["timeline_info"] => json!({
-                "timeline": "Party", "start_frame": 86_400, "start_tc": "01:00:00:00",
-                "fps": "23.976", "drop_frame": "0", "page": self.page,
+                "timeline": "Party", "start_frame": 86_400, "end_frame": 144_000,
+                "start_tc": "01:00:00:00", "fps": "23.976", "drop_frame": "0", "page": self.page,
                 "playhead_tc": self.has_playhead().then_some(&self.playhead),
             }),
             ["open_page", page] => {
@@ -394,7 +394,7 @@ fn a_time_that_the_user_says_is_where_resolve_shows_it() {
     assert!(sidecar.ask(&goto).unwrap().is_err(), "Resolve refuses it there");
     sidecar.ask(&OpenPage { page: ResolvePage::Edit }).unwrap().unwrap();
     let landed = sidecar.ask(&goto).unwrap().unwrap();
-    assert_eq!(ruler.find(&landed.tc), Ok(there));
+    assert_eq!(ruler.shown(&landed.tc), Ok(there));
 
     // The clip that is there has its place by its frames.
     let clip = sidecar.ask(&CurrentItem).unwrap().unwrap();

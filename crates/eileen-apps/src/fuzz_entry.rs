@@ -30,7 +30,7 @@ use crate::resolve::bridge::methods::clip::{
 };
 use crate::resolve::bridge::methods::render::{IsRendering, RenderStart, RenderStatus};
 use crate::resolve::bridge::methods::timeline::{
-    CurrentItem, ExportStill, GotoTc, Marker, MarkerAdd, Markers, OpenPage, TimelineInfo,
+    CurrentItem, ExportStill, GotoTc, Marker, MarkerAdd, Markers, OpenPage, Timeline, TimelineInfo,
 };
 use crate::resolve::bridge::methods::{
     Hello, LoadProject, Method, ProjectsRecent, SetTimeline, Timelines,
@@ -39,6 +39,7 @@ use crate::resolve::bridge::{
     Bridge, Failure, MAX_LINE_BYTES, MAX_MESSAGE_CHARS, PROTOCOL, RequestId, Step,
 };
 use crate::resolve::settings::{MAX_SETTINGS_BYTES, Scripting, scripting};
+use crate::resolve::timecode::Ruler;
 use crate::routes::registry::{MAX_PACKAGES, MAX_REPLY_BYTES, MAX_TEXT_CHARS, version_ok};
 use crate::routes::search::MAX_SERVERS;
 use crate::routes::{AppVendors, Namespace, RegistryReplyError, Search, VendorsError, split_name};
@@ -158,9 +159,13 @@ fn each_method_reads(result: &Value) -> Result<(), &'static str> {
     if !result.is_array() && changes.iter().any(|(taken, shown)| *taken && !shown) {
         return Err("a change was taken for done that the result does not show");
     }
-    let timeline = TimelineInfo.read(Ok(result.clone()));
-    if timeline.is_ok_and(|timeline| !(1.0..=1_000.0).contains(&timeline.fps)) {
-        return Err("a timeline has a rate that nothing can count with");
+    if let Ok(timeline) = TimelineInfo.read(Ok(result.clone())) {
+        if !(1.0..=1_000.0).contains(&timeline.fps) {
+            return Err("a timeline has a rate that nothing can count with");
+        }
+        if let Ok(ruler) = Ruler::of(&timeline) {
+            each_place_leads_back(ruler, &timeline, result)?;
+        }
     }
     if status.read(Ok(result.clone())).is_ok_and(|render| render.percent() > 100) {
         return Err("a render is over 100 percent");
@@ -175,6 +180,44 @@ fn each_method_reads(result: &Value) -> Result<(), &'static str> {
     reads(&Versions { item: own() }, result)?;
     reads(&FusionComps { item: own() }, result)?;
     reads(&IsRendering, result)?;
+    Ok(())
+}
+
+/// Whatever time, timecode or frame is asked for, its place is the same one in each way of saying
+/// it, and one that is asked for by a time or a timecode is on the timeline.
+fn each_place_leads_back(
+    ruler: Ruler,
+    timeline: &Timeline,
+    result: &Value,
+) -> Result<(), &'static str> {
+    let number = |field: &str| result.get(field);
+    let time = number("offset_s").and_then(Value::as_f64).unwrap_or(930.0);
+    let frame = number("frame").and_then(Value::as_i64).unwrap_or(-1);
+    let tc = number("tc").and_then(Value::as_str).unwrap_or("00:15:30:00");
+    let first = ruler.frame(timeline.start_frame).map_err(|_| "a timeline has no first frame")?;
+    if first.from_start != 0 {
+        return Err("a timeline's first frame is another one");
+    }
+    let asked = [ruler.at(time), ruler.at(-time), ruler.find(tc)];
+    if asked.iter().flatten().any(|place| place.frame > timeline.end_frame) {
+        return Err("a place past the timeline's end was taken for the one that was asked for");
+    }
+    let given = [ruler.shown(tc), ruler.frame(frame.unsigned_abs()), ruler.marker(frame)];
+    let playhead = timeline.playhead_tc.as_deref().map(|tc| ruler.shown(tc));
+    for place in asked.into_iter().chain(given).chain(playhead).flatten().chain([first]) {
+        let again = [ruler.frame(place.frame), ruler.marker(place.from_start.into())];
+        if again.iter().any(|again| again.as_ref() != Ok(&place)) {
+            return Err("a place's frame leads to another place");
+        }
+        let on_it = place.frame <= timeline.end_frame;
+        if on_it
+            && [ruler.at(place.offset_s), ruler.find(&place.tc)]
+                .iter()
+                .any(|again| again.as_ref() != Ok(&place))
+        {
+            return Err("a place's time or timecode leads to another place");
+        }
+    }
     Ok(())
 }
 

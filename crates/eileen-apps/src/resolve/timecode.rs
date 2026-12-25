@@ -1,5 +1,5 @@
 //! Where a moment stands on a timeline (BUILD.md section 2.7 and story E7): its frame, the
-//! timecode that Resolve takes and shows for it, and its seconds from the timeline's start.
+//! timecode that Resolve takes and shows for it, and its time in seconds.
 //!
 //! A timecode counts whole frames in a second, 24 of them at 23.976 and 30 at 29.97, so there its
 //! seconds are a thousandth longer than a clock's. Someone who edits reads a time off Resolve's
@@ -7,9 +7,12 @@
 //! gives: "go to 15:30" ends where the window shows 15:30. By a clock it would end 22 frames
 //! earlier at 23.976.
 //!
+//! Times count from the timeline's first frame. A timeline that starts shortly before a whole hour
+//! has a leader there, such as bars and a slate, and its times count from the hour.
+//!
 //! Drop-frame timecode stays with the clock by leaving out numbers, never frames: at 29.97 the
-//! first two of each minute but every tenth, at 59.94 four and at 119.88 eight. A time whose
-//! number is left out means the first frame after it.
+//! first two of each minute but every tenth, at 59.94 four and at 119.88 eight. A number that is
+//! left out stands for the first frame after it.
 
 use std::time::Duration;
 
@@ -18,6 +21,8 @@ use super::bridge::methods::timeline::Timeline;
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
 /// How far the rate that Resolve gives may be from the real one: it says 23.976 or 23.98.
 const RATE_SLACK: f64 = 0.01;
+/// A leader is shorter than this, in seconds.
+const LEADER: u32 = 600;
 /// What people and programs write between the parts of a timecode.
 const MARKS: [char; 4] = [':', ';', '.', ','];
 
@@ -30,19 +35,19 @@ pub struct Place {
     pub from_start: u32,
     /// The timecode that Resolve shows there.
     pub tc: String,
-    /// Seconds from the timeline's start, as its timecode counts them.
+    /// Its time in seconds of the timecode. In a leader it is negative.
     pub offset_s: f64,
 }
 
 /// Why there is no such place.
-#[derive(Debug, Clone, Copy, PartialEq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum NoPlace {
     /// No timecode counts at this rate.
     #[error("Resolve says {0} frames a second for this timeline, and no timecode counts that way")]
     Rate(f64),
-    /// Where the timeline starts is unknown.
-    #[error("Resolve gives a start timecode for this timeline that cannot be read")]
-    Start,
+    /// The timeline's start timecode, first frame, end and rate do not belong together.
+    #[error("what Resolve says of where this timeline starts and ends does not add up")]
+    Unclear,
     /// It is not in the form of a timecode.
     #[error("a timecode has hours, minutes, seconds and frames, as in 01:15:30:00")]
     Form,
@@ -52,20 +57,31 @@ pub enum NoPlace {
         /// The highest.
         last: u32,
     },
-    /// It is before the timeline's first frame.
-    #[error("that is before the start of the timeline")]
-    BeforeStart,
-    /// Timecodes end at 24 hours.
-    #[error("that is past 24 hours, where timecodes end")]
-    PastMidnight,
+    /// The timeline has no clips.
+    #[error("there is nothing on this timeline yet")]
+    Empty,
+    /// The timeline does not go that far, or starts later.
+    #[error("that is not on this timeline, which goes from {first} to {end}")]
+    Outside {
+        /// Its first timecode.
+        first: String,
+        /// The one at its end.
+        end: String,
+    },
 }
 
 /// Tells the places on one timeline.
+///
+/// Its numbers go on after midnight, where the timecode starts again at 00:00:00:00.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ruler {
     numbers: Numbers,
     /// The number of the first frame.
     start: u32,
+    /// The number from which times count.
+    zero: u32,
+    /// How many frames there are, at most as many as have a timecode of their own.
+    length: u32,
     /// The first frame, as Resolve counts them for clips.
     start_frame: u64,
     /// What stands before the frame in a timecode, and how many digits the frame has at least. Both
@@ -78,33 +94,65 @@ impl Ruler {
     /// The ruler of a timeline, as `timeline_info` gave it.
     pub fn of(timeline: &Timeline) -> Result<Self, NoPlace> {
         let numbers = Numbers::new(timeline.fps, timeline.drop_frame)?;
-        let start = numbers.read(&timeline.start_tc).map_err(|_| NoPlace::Start)?;
         let start_tc = timeline.start_tc.trim();
+        let start = numbers.read(start_tc).map_err(|_| NoPlace::Unclear)?;
+        // Either kind of timecode will do: how Resolve counts the first frame of a timeline with
+        // drop-frame timecode was never measured.
+        let fits = |drop_frame| {
+            Numbers::new(timeline.fps, drop_frame).is_ok_and(|numbers| {
+                u64::from(numbers.frames(numbers.kept(start))) == timeline.start_frame
+            })
+        };
+        let fits = timeline.start_frame == 0 || fits(false) || fits(true);
+        let length = timeline.end_frame.checked_sub(timeline.start_frame).filter(|_| fits);
+        let length = u32::try_from(length.ok_or(NoPlace::Unclear)?).unwrap_or(u32::MAX);
+        let length = length.min(numbers.frames(numbers.in_a_day()) - 1);
+
+        let start = numbers.kept(start);
+        let hour = 3_600 * numbers.per_second;
+        let next_hour = start - start % hour + hour;
+        let has_leader = next_hour - start < LEADER * numbers.per_second
+            && numbers.frames(next_hour) - numbers.frames(start) < length;
         Ok(Self {
             numbers,
-            start: numbers.kept(start),
+            start,
+            zero: if has_leader { next_hour } else { start },
+            length,
             start_frame: timeline.start_frame,
             mark: if start_tc.contains(';') { ';' } else { ':' },
             digits: start_tc.rsplit(MARKS).next().map_or(2, str::len).max(2),
         })
     }
 
-    /// The place this many seconds from the start.
+    /// The place that someone means by a time in seconds. One that is past the end is the timecode
+    /// itself: "1:15:30" on 40 minutes that start at one hour.
     pub fn at(self, offset_s: f64) -> Result<Place, NoPlace> {
-        if offset_s < 0.0 {
-            return Err(NoPlace::BeforeStart);
-        }
-        let offset = Duration::try_from_secs_f64(offset_s).map_err(|_| NoPlace::PastMidnight)?;
-        let per_second = u128::from(self.numbers.per_second);
-        let from_start = (offset.as_nanos() * per_second + NANOS_PER_SECOND / 2) / NANOS_PER_SECOND;
-        self.numbered(u32::try_from(from_start).map_err(|_| NoPlace::PastMidnight)?)
+        let ahead = Duration::try_from_secs_f64(offset_s.abs()).ok().and_then(|ahead| {
+            let numbers = ahead.as_nanos() * u128::from(self.numbers.per_second);
+            u32::try_from((numbers + NANOS_PER_SECOND / 2) / NANOS_PER_SECOND).ok()
+        });
+        let ahead = ahead.ok_or_else(|| self.outside())?;
+        let place = if offset_s < 0.0 {
+            self.zero.checked_sub(ahead).and_then(|number| self.on_it(number))
+        } else {
+            let from_zero = self.zero.checked_add(ahead).and_then(|number| self.on_it(number));
+            from_zero.or_else(|| self.shows(ahead))
+        };
+        place.ok_or_else(|| self.outside())
     }
 
-    /// The place of a timecode. One before the timeline's first is a time from the start, as
-    /// `00:15:30:00` is on a timeline that starts at one hour.
+    /// The place that someone means by a timecode. One that is not on the timeline is a time from
+    /// the start: `00:15:30:00` on a timeline that starts at one hour.
     pub fn find(self, tc: &str) -> Result<Place, NoPlace> {
         let number = self.numbers.read(tc)?;
-        self.numbered(number.checked_sub(self.start).unwrap_or(number))
+        let place = self.shows(number).or_else(|| self.on_it(self.zero + number));
+        place.ok_or_else(|| self.outside())
+    }
+
+    /// The place of a timecode that Resolve gave. The playhead can stand past the end.
+    pub fn shown(self, tc: &str) -> Result<Place, NoPlace> {
+        let number = self.numbers.read(tc)?;
+        self.place(number).or_else(|| self.shows(number)).ok_or_else(|| self.outside())
     }
 
     /// The place of a clip's frame.
@@ -112,40 +160,59 @@ impl Ruler {
         self.nth(frame.checked_sub(self.start_frame))
     }
 
-    /// The place of a marker's frame, which Resolve counts from the timeline's first.
+    /// The place of a marker's frame, which Resolve counts from the timeline's first. It also keeps
+    /// markers that stand before that, or past the end.
     pub fn marker(self, frame: i64) -> Result<Place, NoPlace> {
         self.nth(u64::try_from(frame).ok())
     }
 
-    /// The place this many frames from the start, or `None` for one before it.
+    /// The place this many frames from the first, or `None` for one before it.
     fn nth(self, from_start: Option<u64>) -> Result<Place, NoPlace> {
-        let from_start = from_start.ok_or(NoPlace::BeforeStart)?;
-        let last = self.numbers.frames(self.numbers.in_a_day() - 1);
-        let frames = u32::try_from(from_start).ok();
-        let frames = frames.and_then(|frames| frames.checked_add(self.numbers.frames(self.start)));
-        let frames = frames.filter(|frames| *frames <= last).ok_or(NoPlace::PastMidnight)?;
-        self.numbered(self.numbers.of_frame(frames) - self.start)
+        let frames = from_start
+            .and_then(|frames| u32::try_from(frames).ok())
+            .filter(|frames| *frames < self.numbers.in_a_day())
+            .map(|frames| self.numbers.frames(self.start) + frames);
+        let place = frames.and_then(|frames| self.place(self.numbers.of_frame(frames)));
+        place.ok_or_else(|| self.outside())
     }
 
-    /// The place whose number is this much higher than the first frame's.
-    fn numbered(self, from_start: u32) -> Result<Place, NoPlace> {
+    /// The place on the timeline whose timecode has this number, today or after midnight.
+    fn shows(self, number: u32) -> Option<Place> {
+        let after_midnight = number.checked_add(self.numbers.in_a_day());
+        self.on_it(number).or_else(|| self.on_it(after_midnight?))
+    }
+
+    /// The place with this number, when it is on the timeline or at its end.
+    fn on_it(self, number: u32) -> Option<Place> {
+        self.place(number).filter(|place| place.from_start <= self.length)
+    }
+
+    /// The place with this number, when it is not before the first frame.
+    fn place(self, number: u32) -> Option<Place> {
         let numbers = self.numbers;
-        let number = self.start.checked_add(from_start).filter(|at| *at < numbers.in_a_day());
-        let number = numbers.kept(number.ok_or(NoPlace::PastMidnight)?);
-        let from_start = numbers.frames(number) - numbers.frames(self.start);
-        let frame = self.start_frame.checked_add(from_start.into()).ok_or(NoPlace::PastMidnight)?;
-        Ok(Place {
-            frame,
+        let number = Some(number).filter(|number| *number / 2 < numbers.in_a_day())?;
+        let number = numbers.kept(number);
+        let from_start = numbers.frames(number).checked_sub(numbers.frames(self.start))?;
+        Some(Place {
+            frame: self.start_frame + u64::from(from_start),
             from_start,
             tc: self.write(number),
-            offset_s: f64::from(number - self.start) / f64::from(numbers.per_second),
+            offset_s: (f64::from(number) - f64::from(self.zero)) / f64::from(numbers.per_second),
         })
+    }
+
+    fn outside(self) -> NoPlace {
+        if self.length == 0 {
+            return NoPlace::Empty;
+        }
+        let end = self.numbers.of_frame(self.numbers.frames(self.start) + self.length);
+        NoPlace::Outside { first: self.write(self.start), end: self.write(end) }
     }
 
     fn write(self, number: u32) -> String {
         let per_second = self.numbers.per_second;
         let (seconds, frame) = (number / per_second, number % per_second);
-        let (hours, minutes, seconds) = (seconds / 3_600, seconds / 60 % 60, seconds % 60);
+        let (hours, minutes, seconds) = (seconds / 3_600 % 24, seconds / 60 % 60, seconds % 60);
         let Self { mark, digits, .. } = self;
         format!("{hours:02}:{minutes:02}:{seconds:02}{mark}{frame:0digits$}")
     }
@@ -156,16 +223,17 @@ pub(super) fn can_drop(fps: f64) -> bool {
     Numbers::new(fps, true).is_ok_and(|numbers| numbers.left_out > 0)
 }
 
-/// Whether a timeline has drop-frame timecode, by the count of its first frame. From the first
-/// minute on, the two kinds give each timecode another frame. `None` when both fit, or neither.
+/// Whether a timeline has drop-frame timecode, by its first frame: yes when its count fits no other
+/// kind, and no when its timecode is one that drop-frame timecode leaves out. `None` when it does
+/// not say.
 pub(super) fn drops_by_first_frame(fps: f64, start_tc: &str, start_frame: u64) -> Option<bool> {
-    let fits = |drop_frame| {
-        let numbers = Numbers::new(fps, drop_frame).ok()?;
-        let first = numbers.kept(numbers.read(start_tc).ok()?);
-        Some(u64::from(numbers.frames(first)) == start_frame)
-    };
-    let (drops, counts_all) = (fits(true)?, fits(false)?);
-    (drops != counts_all).then_some(drops)
+    let numbers = Numbers::new(fps, true).ok()?;
+    let start = numbers.read(start_tc).ok()?;
+    if numbers.kept(start) != start {
+        return Some(false);
+    }
+    let frames = numbers.frames(start);
+    (frames != start && u64::from(frames) == start_frame).then_some(true)
 }
 
 /// The numbers that a timecode gives the frames of a day, all of them and those it leaves out.
@@ -230,11 +298,8 @@ impl Numbers {
         });
         let mut next = || parts.next().flatten().ok_or(NoPlace::Form);
         let (hours, minutes, seconds, frame) = (next()?, next()?, next()?, next()?);
-        if parts.next().is_some() || minutes > 59 || seconds > 59 {
+        if parts.next().is_some() || hours > 23 || minutes > 59 || seconds > 59 {
             return Err(NoPlace::Form);
-        }
-        if hours > 23 {
-            return Err(NoPlace::PastMidnight);
         }
         if frame >= self.per_second {
             return Err(NoPlace::Frame { last: self.per_second - 1 });

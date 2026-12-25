@@ -24,7 +24,8 @@ fn marker(name: &str) -> Marker {
 /// What `timeline_info` gives for a timeline, with some of it changed.
 fn info(changed: &[(&str, Value)]) -> Value {
     let mut info = json!({
-        "timeline": "Party", "start_frame": 86_400, "start_tc": "01:00:00:00", "fps": 24,
+        "timeline": "Party", "start_frame": 86_400, "end_frame": 144_000, "fps": 24,
+        "start_tc": "01:00:00:00",
         "drop_frame": "0", "page": "color", "playhead_tc": "01:15:30:00", "new": "ignored",
     });
     for (field, value) in changed {
@@ -81,6 +82,7 @@ fn a_timeline_is_read() {
     let timeline = Timeline {
         name: "Party".to_owned(),
         start_frame: 86_400,
+        end_frame: 144_000,
         start_tc: "01:00:00:00".to_owned(),
         fps: 24.0,
         drop_frame: false,
@@ -99,7 +101,7 @@ fn a_timeline_is_read() {
 
 #[test]
 fn drop_frame_is_known_whichever_way_resolve_says_it() {
-    // At one hour the first frame says which it is. At zero it says nothing.
+    // At one hour the count of the first frame can say it. At zero it says nothing.
     let (hour, zero) = ("01:00:00:00", "00:00:00:00");
     let cases = [
         // The rate, the setting, the first timecode and frame, and what they say together.
@@ -115,8 +117,15 @@ fn drop_frame_is_known_whichever_way_resolve_says_it() {
         (json!(29.97), json!(null), zero, 0, 29.97, false),
         (json!(" 29,97 fps "), json!(false), zero, 0, 29.97, false),
         (json!("30"), json!(0), hour, 108_000, 30.0, false),
-        // The setting can be the project's, which this timeline does not follow.
-        (json!("29.97"), json!("1"), hour, 108_000, 29.97, false),
+        // How Resolve counts the first frame there was never measured, so it is no sign against it.
+        (json!("29.97"), json!("1"), hour, 108_000, 29.97, true),
+        (json!("29.97 DF"), json!("0"), hour, 108_000, 29.97, true),
+        // Drop-frame timecode has no 00:01:00:00.
+        (json!("29.97"), json!("1"), "00:01:00:00", 1_800, 29.97, false),
+        (json!("29.97"), json!("0"), "00:01:00;00", 1_800, 29.97, true),
+        // At other rates the setting means nothing, and there is no such timecode at 24 or 25.
+        (json!("30"), json!("1"), zero, 0, 30.0, false),
+        (json!("30 DF"), json!("0"), zero, 0, 30.0, true),
         (json!("23.976"), json!("1"), hour, 86_400, 23.976, false),
         (json!(25), json!("1"), "01:00:00;00", 90_000, 25.0, false),
     ];
