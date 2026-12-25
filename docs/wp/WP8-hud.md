@@ -233,7 +233,9 @@ is still open. The platform-neutral parts that need no window are built ahead of
   draw are hidden and tried again, and after five failures in a row, each a second or more after the
   last, the process ends, so that the core starts another. A frame that the surface has no way to
   draw ends nothing, since another process could not draw it either. It is tested on a surface that
-  a test plays. The binary runs it once a system has a surface.
+  a test plays. On a Mac the binary runs it in the windows of `eileen-hud-mac`
+  ([WP13-macos.md](WP13-macos.md), "The HUD's program on a Mac"); elsewhere it says that it is not
+  built yet.
 
 ## Surprises
 
