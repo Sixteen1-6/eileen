@@ -558,6 +558,33 @@ the tests.
     on the overlay the app behind it, on the strip the HUD
     (`a_click_goes_through_the_overlay_and_not_through_the_strip`).
 
+### A demo of the HUD (`claude/project-thread-4aet1j`)
+
+The example `demo` of `eileen-hud` shows the HUD on a Mac with nobody behind it. A short story plays
+the core's part: what Eileen hears and says, two jobs, an approval, the settings and a question. It
+answers the clicks, hears nothing, and neither sends nor changes anything. The loop, the layout and
+the windows are the program's own, with two pipes between them and the story. With the word `shared`
+after its name, screenshots and screen shares show the demo too.
+
+Eileen takes some clicks only from the user's own hand, and nothing on a Mac can tell that yet. The
+story takes such a click all the same and says that it would not do for real. The terminal gets the
+line of each click, and with it the two marks of [section 4](../MACOS.md#4-each-trait-on-macos) that
+tell the user's hand from a program, as `pid=` and `device=` (`hud.click_source` in the log). So one
+sitting at the owner's Mac shows what section 9 has to find out about them. Until then they decide
+nothing.
+
+- **Read.** egui 0.33's demos
+  ([demo_app_windows.rs](https://github.com/emilk/egui/blob/0.33.0/crates/egui_demo_lib/src/demo/demo_app_windows.rs),
+  MIT or Apache-2.0) and the preview of Zed 0.200's components
+  ([component_preview.rs](https://github.com/zed-industries/zed/blob/v0.200.4/crates/zed/src/zed/component_preview.rs),
+  GPL-3.0). Ideas only; no code was copied.
+- **The same.** A test draws every step, as egui's draws every demo, so a change that breaks the demo
+  fails CI on every system. As in Zed, stand-ins take the place of what is behind the parts shown.
+- **Better here.** The test also clicks every control of every step, which neither of the two does,
+  so no button of the demo is dead (`the_hud_shows_every_step_and_no_control_is_dead`). And on a Mac
+  the demo is started, clicked and looked at on the real screen
+  (`the_demo_shows_its_words_and_takes_a_click`).
+
 ## Surprises
 
 On macOS 27.2.1 arm64, `cargo xtask pre-push` stopped before formatting with

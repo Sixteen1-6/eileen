@@ -86,6 +86,15 @@ impl Panel {
         unsafe { DOES(window, method(c"orderFrontRegardless")) };
     }
 
+    /// Lets screenshots and screen shares show the window.
+    #[cfg(feature = "testing")]
+    pub(crate) fn share(&self) {
+        /// `NSWindowSharingReadOnly`.
+        const SHARED: isize = 1;
+        // SAFETY: an `NSPanel`, whose setter takes a number of the header's.
+        unsafe { TAKES_INTEGER(self.window.as_ptr(), method(c"setSharingType:"), SHARED) };
+    }
+
     /// Takes the window off the screen.
     pub(crate) fn hide(&self) {
         // SAFETY: an `NSPanel`; nil is no sender.
