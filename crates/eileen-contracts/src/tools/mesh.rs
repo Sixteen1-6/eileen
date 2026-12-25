@@ -14,7 +14,8 @@
 //! call within five minutes picks up where the first was: nothing starts or is told twice. The
 //! error of the first says so. A caller that gave up a call which is still under way picks it up by
 //! the same call too. After its answer was given a call is over, also when nobody heard that: made
-//! again it is a new one. So whoever gave a call up looks in `mesh_list` first.
+//! again it is a new one. So whoever gave a call up looks first: in `mesh_list` for a start, in
+//! `mesh_recap` for a message.
 
 use std::collections::BTreeMap;
 
