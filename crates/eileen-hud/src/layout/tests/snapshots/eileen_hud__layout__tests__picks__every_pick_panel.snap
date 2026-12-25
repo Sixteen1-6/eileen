@@ -17,13 +17,13 @@ strip 1584,16 320x401 opacity 90%
   image 1592,100 304x171 b3:0101010101010101010101010101010101010101010101010101010101010101
   text 1592,277 304x18 14px #f2f2f2ff lines 1 "Sharpen this face?"
   fill 1592,301 304x32 r6 #3a3a44ff
-  text 1592,301 304x32 12px bold centre #f2f2f2ff lines 1 "Yes"
+  text 1598,301 292x32 12px bold #f2f2f2ff lines 1 "Yes"
   hit 1592,301 304x32 {"answer":{"id":41,"option":0}}
   fill 1592,339 304x32 r6 #3a3a44ff
-  text 1592,339 304x32 12px bold centre #f2f2f2ff lines 1 "No, the other one"
+  text 1598,339 292x32 12px bold #f2f2f2ff lines 1 "No, the other one"
   hit 1592,339 304x32 {"answer":{"id":41,"option":1}}
   fill 1592,377 304x32 r6 #3a3a44ff
-  text 1592,377 304x32 12px bold centre #f2f2f2ff lines 1 "Cancel"
+  text 1598,377 292x32 12px bold #f2f2f2ff lines 1 "Cancel"
   hit 1592,377 304x32 {"answer":{"id":41,"option":2}}
 
 # confirm without one
@@ -40,10 +40,10 @@ strip 1584,16 320x186 opacity 90%
   hit 1832,62 64x32 "dismiss_panel"
   text 1592,100 304x18 14px #f2f2f2ff lines 1 "Sharpen this face?"
   fill 1592,124 304x32 r6 #3a3a44ff
-  text 1592,124 304x32 12px bold centre #f2f2f2ff lines 1 "Yes"
+  text 1598,124 292x32 12px bold #f2f2f2ff lines 1 "Yes"
   hit 1592,124 304x32 {"answer":{"id":41,"option":0}}
   fill 1592,162 304x32 r6 #3a3a44ff
-  text 1592,162 304x32 12px bold centre #f2f2f2ff lines 1 "No, the other one"
+  text 1598,162 292x32 12px bold #f2f2f2ff lines 1 "No, the other one"
   hit 1592,162 304x32 {"answer":{"id":41,"option":1}}
 
 # contact sheet of five
@@ -88,15 +88,21 @@ strip 1584,16 320x294 opacity 90%
   text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
   hit 1832,62 64x32 "dismiss_panel"
   text 1592,100 304x16 12px #b4b4bcff lines 1 "Some lines wait for your approval."
-  text 1592,122 304x16 12px #b4b4bcff lines 1 "1  ---"
-  text 1592,144 304x16 12px #b4b4bcff lines 1 "2  name: resolve-goto-15"
-  text 1592,166 304x16 12px #b4b4bcff lines 1 "3  ---"
-  text 1592,188 304x16 12px #b4b4bcff lines 1 "4  Open the Edit page."
-  text 1592,210 304x32 12px #ffb020ff lines 2 "5  Ask: \"Which timeline should I use for the rough cut today?\""
+  text 1592,122 26x16 12px #b4b4bcff lines 1 "1"
+  text 1624,122 272x16 12px #b4b4bcff lines 1 "---"
+  text 1592,144 26x16 12px #b4b4bcff lines 1 "2"
+  text 1624,144 272x16 12px #b4b4bcff lines 1 "name: resolve-goto-15"
+  text 1592,166 26x16 12px #b4b4bcff lines 1 "3"
+  text 1624,166 272x16 12px #b4b4bcff lines 1 "---"
+  text 1592,188 26x16 12px #b4b4bcff lines 1 "4"
+  text 1624,188 272x16 12px #b4b4bcff lines 1 "Open the Edit page."
+  text 1592,210 26x16 12px #b4b4bcff lines 1 "5"
+  text 1624,210 272x32 12px #ffb020ff lines 2 "Ask: \"Which timeline should I use for the rough cut today?\""
   fill 1592,248 128x32 r6 #3a3a44ff
   text 1592,248 128x32 12px bold centre #f2f2f2ff lines 1 "Approve line 5"
   hit 1592,248 128x32 {"approve_skill_line":{"skill":"resolve-goto-15","line":5}}
-  text 1592,286 304x16 12px #b4b4bcff lines 1 "6  Jump to 00:15:00:00."
+  text 1592,286 26x16 12px #b4b4bcff lines 1 "6"
+  text 1624,286 272x16 12px #b4b4bcff lines 1 "Jump to 00:15:00:00."
 
 # a draft held whole
 overlay 1584,316 320x0 opacity 90%
@@ -111,12 +117,18 @@ strip 1584,16 320x294 opacity 90%
   text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
   hit 1832,62 64x32 "dismiss_panel"
   text 1592,100 304x16 12px #b4b4bcff lines 1 "Read the whole draft before approving it."
-  text 1592,122 304x16 12px #f2f2f2ff lines 1 "1  ---"
-  text 1592,144 304x16 12px #f2f2f2ff lines 1 "2  name: resolve-goto-15"
-  text 1592,166 304x16 12px #f2f2f2ff lines 1 "3  ---"
-  text 1592,188 304x16 12px #f2f2f2ff lines 1 "4  Open the Edit page."
-  text 1592,210 304x32 12px #f2f2f2ff lines 2 "5  Ask: \"Which timeline should I use for the rough cut today?\""
-  text 1592,248 304x16 12px #f2f2f2ff lines 1 "6  Jump to 00:15:00:00."
+  text 1592,122 26x16 12px #b4b4bcff lines 1 "1"
+  text 1624,122 272x16 12px #f2f2f2ff lines 1 "---"
+  text 1592,144 26x16 12px #b4b4bcff lines 1 "2"
+  text 1624,144 272x16 12px #f2f2f2ff lines 1 "name: resolve-goto-15"
+  text 1592,166 26x16 12px #b4b4bcff lines 1 "3"
+  text 1624,166 272x16 12px #f2f2f2ff lines 1 "---"
+  text 1592,188 26x16 12px #b4b4bcff lines 1 "4"
+  text 1624,188 272x16 12px #f2f2f2ff lines 1 "Open the Edit page."
+  text 1592,210 26x16 12px #b4b4bcff lines 1 "5"
+  text 1624,210 272x32 12px #f2f2f2ff lines 2 "Ask: \"Which timeline should I use for the rough cut today?\""
+  text 1592,248 26x16 12px #b4b4bcff lines 1 "6"
+  text 1624,248 272x16 12px #f2f2f2ff lines 1 "Jump to 00:15:00:00."
   fill 1592,270 304x32 r6 #3a3a44ff
   text 1592,270 304x32 12px bold centre #f2f2f2ff lines 1 "Approve the draft"
   hit 1592,270 304x32 {"approve_draft":{"skill":"resolve-goto-15"}}
