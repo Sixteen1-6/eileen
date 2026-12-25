@@ -15,7 +15,7 @@ use std::future::pending;
 use std::time::Duration;
 
 use eileen_contracts::ids::AgentId;
-use eileen_contracts::mesh::{Agent, AgentEvent, ReadAgent};
+use eileen_contracts::mesh::{Agent, AgentEntry, AgentEvent, AgentPage, MAX_ENTRIES, ReadAgent};
 use tokio::sync::broadcast::Receiver;
 use tokio::sync::broadcast::error::RecvError;
 use tokio::time::{Instant, timeout_at};
@@ -38,6 +38,32 @@ pub(super) async fn wait<B: MeshBackend + ?Sized>(
     agent: AgentId,
     within: Duration,
 ) -> Result<Agent, MeshError> {
+    let over = |page: &AgentPage| needs_somebody(&page.agent);
+    until(backend, machine, alone(agent), within, over).await
+}
+
+/// Waits as [`MeshBackend::wait`] does, but only until a turn has ended since `agent` was as given
+/// here. One with messages waiting begins the next turn at once, and never stops working.
+pub(crate) async fn turn_over<B: MeshBackend + ?Sized>(
+    backend: &B,
+    machine: &MachineId,
+    agent: &Agent,
+    within: Duration,
+) -> Result<Agent, MeshError> {
+    let since = ReadAgent { agent: agent.id, after: agent.last, limit: MAX_ENTRIES };
+    let ended = |entry: &AgentEntry| matches!(entry.event, AgentEvent::TurnEnded { .. });
+    let over = |page: &AgentPage| needs_somebody(&page.agent) || page.entries.iter().any(ended);
+    until(backend, machine, since, within, over).await
+}
+
+/// Reads an agent until what it gives is `over`.
+async fn until<B: MeshBackend + ?Sized>(
+    backend: &B,
+    machine: &MachineId,
+    read: ReadAgent,
+    within: Duration,
+    over: impl Fn(&AgentPage) -> bool,
+) -> Result<Agent, MeshError> {
     let ends = Instant::now() + within.min(LONGEST);
     // Before the first look, so that nothing happens unseen between the two.
     let mut events = backend.events();
@@ -46,16 +72,16 @@ pub(super) async fn wait<B: MeshBackend + ?Sized>(
         let asked = Instant::now();
         // The first one has its time even when the wait has none.
         let by = if seen.is_none() { ends.max(asked + LOOK) } else { ends };
-        match timeout_at(by, look(backend, machine, agent)).await {
-            Ok(Ok(agent)) if needs_somebody(&agent) => return Ok(agent),
+        match timeout_at(by, backend.read(machine, read)).await {
+            Ok(Ok(page)) if over(&page) => return Ok(page.agent),
             Ok(Err(error)) if !error.may_pass() => return Err(error),
-            Ok(now) => seen = Some(now),
+            Ok(now) => seen = Some(now.map(|page| page.agent)),
             // What was seen before says nothing of an agent whose computer has fallen silent.
             Err(_) if asked.elapsed() >= LOOK => return Err(MeshError::NoAnswer),
             Err(_) => {}
         }
         let again = ends.min(Instant::now() + LOOK_EVERY);
-        _ = timeout_at(again, hint(&mut events, machine, agent)).await;
+        _ = timeout_at(again, hint(&mut events, machine, read.agent)).await;
         if Instant::now() >= ends {
             return seen.unwrap_or(Err(MeshError::NoAnswer));
         }
@@ -67,7 +93,7 @@ pub(super) async fn question<B: MeshBackend + ?Sized>(
     machine: &MachineId,
     agent: AgentId,
 ) -> Result<Option<Question>, MeshError> {
-    let mut asks = look(backend, machine, agent).await?.question;
+    let mut asks = backend.read(machine, alone(agent)).await?.agent.question;
     for _ in 0..QUESTIONS {
         let Some(number) = asks else { return Ok(None) };
         let read = ReadAgent { agent, after: number.saturating_sub(1), limit: 1 };
@@ -86,14 +112,9 @@ pub(super) async fn question<B: MeshBackend + ?Sized>(
     Err(MeshError::NoAnswer)
 }
 
-/// An agent as it is now.
-async fn look<B: MeshBackend + ?Sized>(
-    backend: &B,
-    machine: &MachineId,
-    agent: AgentId,
-) -> Result<Agent, MeshError> {
-    let nothing = ReadAgent { agent, after: u64::MAX, limit: 1 };
-    Ok(backend.read(machine, nothing).await?.agent)
+/// Reads an agent as it is now, and nothing of what it did.
+const fn alone(agent: AgentId) -> ReadAgent {
+    ReadAgent { agent, after: u64::MAX, limit: 1 }
 }
 
 /// Ends once something was heard after which another look is worth it.

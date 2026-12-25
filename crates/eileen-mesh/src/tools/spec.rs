@@ -1,0 +1,90 @@
+//! What a model reads of each tool, and what a caller must know of it (BUILD.md section 3.3.9).
+
+use eileen_contracts::core_io::Rung;
+use eileen_contracts::ids::{ConnectorId, ParseError};
+use eileen_contracts::jobs::{ObservedSource, Tier};
+use eileen_contracts::tools::{ObservesRule, TierRule, ToolSpec};
+use eileen_mcp::catalogue::{self, CatalogueError, Op, Tool};
+use thiserror::Error;
+
+/// The connector the tools belong to.
+pub const CONNECTOR: &str = "pc.mesh";
+
+/// The most text an answer holds, in tokens: a list of computers, and an agent.
+pub(super) const LIST: u16 = 6_000;
+const AGENT: u16 = 1_500;
+
+/// The longest any call takes. Many MCP clients give up on one after 60 s.
+const CALL_MS: u32 = 50_000;
+
+/// Why the tools cannot be served.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+pub enum SpecError {
+    /// [`CONNECTOR`] is not a connector's id.
+    #[error(transparent)]
+    Connector(#[from] ParseError),
+    /// A tool does not match its contract.
+    #[error(transparent)]
+    Tool(#[from] CatalogueError),
+}
+
+/// The specs of the tools.
+///
+/// # Errors
+///
+/// [`SpecError`] when a declaration here is wrong, which this module's test rules out.
+pub fn specs() -> Result<Vec<ToolSpec>, SpecError> {
+    let tools = vec![
+        reads("mesh_list", LIST, LIST_SAYS),
+        acts("mesh_start", START_SAYS, false),
+        acts("mesh_tell", TELL_SAYS, false),
+        acts("mesh_answer", ANSWER_SAYS, false),
+        acts("mesh_interrupt", INTERRUPT_SAYS, true),
+        acts("mesh_stop", STOP_SAYS, true),
+    ];
+    Ok(catalogue::specs(&ConnectorId::new(CONNECTOR)?, tools)?)
+}
+
+/// What every tool here gives holds words of an agent, if only its name and its folder, and an
+/// agent may have read anything on the web.
+const OBSERVES: ObservesRule = ObservesRule::Fixed(ObservedSource::Web);
+
+/// A tool that changes nothing.
+fn reads(name: &'static str, budget: u16, description: &'static str) -> Tool {
+    let op = Op::new("", TierRule::Fixed(Tier::Observe), OBSERVES);
+    let ops = vec![Op { read_only: true, idempotent: true, ..op }];
+    Tool { name, description, ops, timeout_ms: CALL_MS, budget, rung: Rung::AppApi }
+}
+
+/// A tool that changes what an agent does, and gives the agent as it is then.
+fn acts(name: &'static str, description: &'static str, idempotent: bool) -> Tool {
+    let op = Op::new("", TierRule::Fixed(Tier::Reversible), OBSERVES);
+    let ops = vec![Op { idempotent, ..op }];
+    Tool { name, description, ops, timeout_ms: CALL_MS, budget: AGENT, rung: Rung::AppApi }
+}
+
+const LIST_SAYS: &str = "Lists the person's other computers: which can be reached now, which AI \
+    agents each can start (claude, codex and others), and the agents on it with what each is doing. \
+    Call it first when the person wants something done on another computer, or asks what runs there.";
+
+const START_SAYS: &str = "Starts an AI agent on one of the person's other computers and returns at \
+    once. The agent has that computer's files, programs and sign-ins, and works on its own. It \
+    knows nothing of this conversation: put all it needs into task, and what it is to report. \
+    Without a folder it gets a new, empty one. Then call mesh_wait to hear when it is done or asks \
+    something. Start several, on one computer or on many, for work that can be done side by side.";
+
+const TELL_SAYS: &str = "Gives an agent its next message: more work, or a correction. It remembers \
+    all it did before. One sent while it works waits until its turn is over; to be heard at once, \
+    call mesh_interrupt first. An agent that asks something takes only mesh_answer.";
+
+const ANSWER_SAYS: &str = "Answers the question an agent asks, with one answer for each of its \
+    parts, in order. Ask the person when the question is theirs to decide. It cannot give a \
+    permission: when an agent needs one, only the person gives it, in Eileen.";
+
+const INTERRUPT_SAYS: &str = "Ends what an agent is doing now, not the agent: it keeps all it \
+    knows and takes your next message. A question it asked is withdrawn. One with messages waiting \
+    goes on with the next, so it may still be working.";
+
+const STOP_SAYS: &str = "Ends an agent for good, whatever it is doing, and its programs with it. \
+    Files it changed stay as they are. What it did can still be read for a while. Stop agents that \
+    are no longer needed: a computer runs only so many.";
