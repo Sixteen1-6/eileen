@@ -5,7 +5,7 @@
 use eileen_contracts::ids::AgentId;
 use thiserror::Error;
 
-use super::fit::name;
+use super::fit;
 use crate::agents::{CONFLICT, ENDED, NO_AGENT, NO_ROUTE, NOT_OPEN, WAITING};
 use crate::backend::MeshError;
 use crate::node::{BAD_REQUEST, BUSY, NOT_SUPPORTED, Refusal, TOO_LARGE};
@@ -24,7 +24,7 @@ pub(super) enum Trouble {
     NoTool,
     #[error("This tool does not take {}. It takes {}.", listed(.given), .takes.join(", "))]
     Unknown { given: Vec<String>, takes: &'static [&'static str] },
-    #[error("The arguments are not what this tool takes: {}.", name(.0, WORDS_ROOM))]
+    #[error("The arguments are not what this tool takes: {}.", said(.0))]
     Arguments(String),
     #[error("{} is not the id of an agent. mesh_list shows each agent with its id.", quoted(.0))]
     NotAnAgent(String),
@@ -217,17 +217,18 @@ fn one_of(ids: &[String]) -> String {
     }
 }
 
-/// A name in quotes, with nothing in it that a terminal would act on.
-fn quoted(words: &str) -> String {
-    name(&format!("{words:?}"), NAME_ROOM)
+/// A name [in quotes](fit::quoted).
+pub(super) fn quoted(name: &str) -> String {
+    fit::quoted(name, NAME_ROOM)
 }
 
+/// Several names, each [in quotes](quoted).
 fn listed(names: &[String]) -> String {
     let names: Vec<_> = names.iter().map(|name| quoted(name)).collect();
-    name(&names.join(", "), NAMES_ROOM)
+    fit::several(&names, NAMES_ROOM)
 }
 
-/// What another computer says.
-fn said(words: &str) -> String {
-    name(&format!("{words:?}"), WORDS_ROOM)
+/// What another computer says, or what a reader says of arguments and quotes from them.
+pub(super) fn said(words: &str) -> String {
+    fit::quoted(words, WORDS_ROOM)
 }

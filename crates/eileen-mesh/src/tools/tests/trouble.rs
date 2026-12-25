@@ -150,3 +150,74 @@ fn another_computer_cannot_fill_an_error_with_its_words() {
         assert!((400..550).contains(&room(&words)), "{words}");
     }
 }
+
+/// An error without what stands in its quotes: Eileen's own words. Each quotation has to be whole,
+/// with no quote and no half of an escape that would end it early.
+fn own_words(error: &str) -> String {
+    let (mut own, mut letters) = (String::new(), error.chars());
+    while let Some(letter) = letters.next() {
+        assert!(!letter.is_control(), "{letter:?} stands bare in {error:?}");
+        own.push(letter);
+        if letter != '"' {
+            continue;
+        }
+        loop {
+            match letters.next().unwrap_or_else(|| panic!("no end of the quotes in {error}")) {
+                '"' => break,
+                '\\' => match letters.next() {
+                    Some('"' | '\\' | 'n' | 'r' | 't' | '0') => {}
+                    Some('u') => {
+                        let code: String = letters.by_ref().take_while(|one| *one != '}').collect();
+                        let code = code.strip_prefix('{').map(|code| u32::from_str_radix(code, 16));
+                        assert!(matches!(code, Some(Ok(_))), "half an escape in {error}");
+                    }
+                    half => panic!("{half:?} after a backslash in {error}"),
+                },
+                quoted => assert!(!quoted.is_control(), "{quoted:?} stands bare in {error:?}"),
+            }
+        }
+        own.push('"');
+    }
+    own
+}
+
+/// Every error that quotes something, each with `text` in all of its quotes.
+fn quoting(text: &str) -> Vec<Trouble> {
+    let (text, some) = (|| text.to_owned(), || vec![text.to_owned(); 3]);
+    let agent = AgentId::from_parts(1, 1);
+    let mut errors = vec![
+        Trouble::Unknown { given: some(), takes: &["task"] },
+        Trouble::Arguments(text()),
+        Trouble::NotAnAgent(text()),
+        Trouble::NoMachine { asked: text(), known: some() },
+        Trouble::Several { asked: text(), ids: some() },
+        Trouble::NeverReached(text()),
+        Trouble::NoRoutes(text()),
+        Trouble::NoAgent { agent, unasked: some() },
+    ];
+    let refused = |code: &str| MeshError::Refused(Refusal { code: code.to_owned(), text: text() });
+    for error in [refused(BUSY), refused(NO_AGENT), refused("else"), MeshError::Away(text())] {
+        for of in FIRST.into_iter().chain(AGAIN) {
+            errors.push(Trouble::Asked { machine: text(), of, error: error.clone() });
+        }
+    }
+    errors
+}
+
+#[test]
+fn no_text_gets_out_of_its_quotes_wherever_it_is_cut() {
+    let mut make = Maker(CoreRng::from_seed(3));
+    // The cut falls into each of the last two at every place there is.
+    let cut = (0..200).flat_map(|after| {
+        let end = "b".repeat(after);
+        [format!("{}\"{end}", "a".repeat(500)), format!("{}\u{1b}{end}", "\\".repeat(500))]
+    });
+    let texts: Vec<_> = (0..100).map(|_| make.text()).chain(cut).collect();
+    let harmless: Vec<_> = quoting("a").iter().map(|error| own_words(&error.to_string())).collect();
+    for text in texts {
+        for (error, own) in quoting(&text).iter().zip(&harmless) {
+            let error = error.to_string();
+            assert_eq!(own_words(&error), *own, "{text:?} makes it say {error}");
+        }
+    }
+}

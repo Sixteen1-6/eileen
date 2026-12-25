@@ -83,3 +83,58 @@ pub(super) fn shares(wants: &[usize], most: usize) -> Vec<usize> {
     order.sort_by_key(|(at, _)| *at);
     order.into_iter().map(|(_, share)| share).collect()
 }
+
+/// `text` in quotes and on one line, with nothing in it that a terminal would act on. One that takes
+/// more than `most` is cut as a [`name`] is, and before it is quoted: a cut through what is quoted
+/// already can take half of an escape, and leave a quote that ends the words early.
+pub(super) fn quoted(text: &str, most: usize) -> String {
+    let quote = |text: &str| format!("{text:?}");
+    let whole = quote(text);
+    if room(&whole) <= most {
+        return whole;
+    }
+    let quotes = room(&quote(""));
+    let takes = |letter: char| room(&quote(letter.encode_utf8(&mut [0; 4]))).saturating_sub(quotes);
+    let cut = ends(text.chars(), '…', most.saturating_sub(quotes), takes);
+    quote(&String::from_iter(cut))
+}
+
+/// `names` with commas between them. When they take more than `most`, the first and the last of
+/// them, each of them whole.
+pub(super) fn several(names: &[String], most: usize) -> String {
+    const COMMA: &str = ", ";
+    let all = names.join(COMMA);
+    if room(&all) <= most {
+        return all;
+    }
+    let takes = |name: &str| room(name) + room(COMMA);
+    ends(names.iter().map(String::as_str), "…", most, takes).join(COMMA)
+}
+
+/// The first and the last of more `parts` than `most` has room for, with `mark` where the others
+/// were. Each `takes` so much.
+fn ends<T: Copy>(
+    parts: impl DoubleEndedIterator<Item = T> + Clone,
+    mark: T,
+    most: usize,
+    takes: impl Fn(T) -> usize,
+) -> Vec<T> {
+    let most = most.saturating_sub(takes(mark));
+    let start = fitting(parts.clone(), most.div_ceil(2), &takes);
+    let took: usize = start.iter().map(|part| takes(*part)).sum();
+    let end = fitting(parts.rev(), most.saturating_sub(took), &takes);
+    start.into_iter().chain([mark]).chain(end.into_iter().rev()).collect()
+}
+
+/// As many of the next `parts` as take at most `most`.
+fn fitting<T: Copy>(
+    parts: impl Iterator<Item = T>,
+    mut most: usize,
+    takes: impl Fn(T) -> usize,
+) -> Vec<T> {
+    let fits = parts.map_while(|part| {
+        most = most.checked_sub(takes(part))?;
+        Some(part)
+    });
+    fits.collect()
+}
