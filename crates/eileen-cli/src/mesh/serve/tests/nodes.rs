@@ -1,7 +1,8 @@
 //! An agent on one node, and the person at the terminal of `eileen mesh serve` on the node that
 //! started it, or on its own. Both nodes are as they run, joined in memory, and so is all that
 //! `Served` does. So this shows that whatever opens a request has the terminal look, that an answer
-//! gets to the agent as it was given, and that the bypass mode counts only where a terminal shows it.
+//! gets to the agent as it was given, and that what the person allows for a while holds there until
+//! it ends, and only where a terminal shows it.
 
 use std::future::pending;
 use std::io;
@@ -22,12 +23,19 @@ use eileen_rt::channel::Sender;
 use eileen_rt::task::spawn;
 use serde_json::{Value, to_value};
 use tokio::io::duplex;
+use tokio::task::{JoinHandle, yield_now};
 use tokio::time::Instant;
 
 use super::*;
-use crate::mesh::asks::terminal::tests::{HANG, ROOM, Reader, run};
+use crate::mesh::asks::terminal::tests::{Folder, NOW, ROOM, Reader, run};
 use crate::mesh::hub::tests::quiet;
 use crate::mesh::talk::Typed;
+
+/// Longer than any wait here, where the clock runs, and shorter than whoever runs the tests waits.
+const HANG: Duration = Duration::from_secs(20);
+
+/// A file of the record from a month before [`NOW`].
+const TOO_OLD: &str = "allowed.2026-11-24.jsonl";
 
 /// What an agent hears of something that it wanted.
 type Heard = (Option<WantCovers>, PermitBy, Option<String>);
@@ -120,12 +128,14 @@ const NOTHING: &[EffectFamily] =
     &[EffectFamily::Worker, EffectFamily::Hook, EffectFamily::ToolReply];
 
 /// `eileen mesh serve` over this node, which takes what comes through `socket` if it gives orders.
-fn served(node: Node, service: Service, socket: Option<Receiver<Wire>>) -> Served {
+fn served(node: Node, service: Service, socket: Option<Receiver<Wire>>, folder: &Folder) -> Served {
     let hub = Hub::new(vec![quiet("quiet", NOTHING)], None).unwrap();
     let (data_dir, session) = (PathBuf::new(), SessionId::from_parts(1, 1));
+    // One that stands still, or the record could begin another day meanwhile.
+    let (folder, clock) = (folder.0.clone(), Arc::new(ManualClock::new(NOW)));
     let at = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 46370);
     let listener = socket.map(|socket| -> Box<dyn Listener> { Box::new(Socket(socket)) });
-    Served { hub, data_dir, session, node, service, listener, door: None, at }
+    Served { hub, data_dir, folder, clock, session, node, service, listener, door: None, at }
 }
 
 /// Two computers that are paired: desk, which gives the orders, and studio.
@@ -151,26 +161,91 @@ async fn starts(desk: &Node, there: &MachineId) {
     desk.carry(there, name::START, start).await.unwrap();
 }
 
+/// The person's computer, called desk, and the other one, called studio, with an agent that desk
+/// started there.
+struct Two {
+    person: Reader,
+    keys: Sender<Typed>,
+    heard: Receiver<Heard>,
+    /// Where desk keeps its record.
+    folder: Folder,
+    studio: Node,
+    runs: [JoinHandle<()>; 2],
+    shutdown: Shutdown,
+    /// The system's check, which this person passes each time.
+    _asked: Asked,
+}
+
+impl Two {
+    async fn new() -> Self {
+        let [desk, studio] = paired();
+        let there = studio.machine().clone();
+        let (cable, socket) = channel::bounded("test.cable", ROOM);
+        let (tells, heard) = channel::bounded("test.heard", ROOM);
+        let (desk, desks) = node(desk, Nobody, Nobody);
+        let (studio, studios) = node(studio, Wants(tells), Cable(cable));
+        let studios = spawn("test.studio", studios.run(None, pending()));
+
+        let (mut person, asked, folder) = (Reader::default(), Asked::new(), Folder::new());
+        fs::write(folder.0.join(TOO_OLD), "").unwrap();
+        asked.check.set_person(FakePerson::Answers(CheckAnswer::Allowed));
+        let (keys, typed) = channel::bounded("test.typed", ROOM);
+        let talk = Talk::new(typed, person.screen.clone());
+        let desks = served(desk.clone(), desks, Some(socket), &folder);
+        let (shutdown, system) = (Shutdown::new(), asked.person());
+        let runs = desks.run(shutdown.clone(), talk, Some(system));
+        let desks = spawn("test.desk", async { runs.await.unwrap() });
+
+        read(&mut person, ASKED_HERE).await;
+        read(&mut person, "studio is connected.").await;
+        starts(&desk, &there).await;
+        let runs = [desks, studios];
+        Self { person, keys, heard, folder, studio, runs, shutdown, _asked: asked }
+    }
+
+    async fn until(&mut self, words: &str) {
+        read(&mut self.person, words).await;
+    }
+
+    /// Types a line once a request can be read. The terminal has a thread of its own, so its clock
+    /// runs on.
+    async fn types(&self, line: &str) {
+        let at = Instant::now() + Duration::from_mins(1);
+        self.keys.send(Typed { line: line.to_owned(), at }).await.unwrap();
+    }
+
+    /// What the agent hears next.
+    async fn hears(&mut self) -> Heard {
+        let hears = timeout(HANG, self.heard.recv()).await;
+        hears.ok().flatten().unwrap_or_else(|| panic!("nothing: {:?}", self.person.screen.shown()))
+    }
+
+    /// Ends both, and gives the folder with the record, from which the old part has gone by then.
+    async fn ends(self) -> Folder {
+        let goes = async {
+            while self.folder.names().iter().any(|name| name == TOO_OLD) {
+                yield_now().await;
+            }
+        };
+        timeout(HANG, goes).await.unwrap();
+        self.shutdown.trigger();
+        let [desks, studios] = self.runs;
+        timeout(HANG, desks).await.unwrap().unwrap();
+        studios.abort();
+        self.folder
+    }
+}
+
+/// Reads on until `words` are there.
+async fn read(person: &mut Reader, words: &str) {
+    let screen = person.screen.clone();
+    let reads = timeout(HANG, person.until(words)).await;
+    assert!(reads.is_ok(), "no {words:?} in {:?}", screen.shown());
+}
+
 #[tokio::test]
 async fn an_agent_on_another_computer_hears_what_the_person_here_answers() {
-    let [desk, studio] = paired();
-    let there = studio.machine().clone();
-    let (cable, socket) = channel::bounded("test.cable", ROOM);
-    let (tells, mut heard) = channel::bounded("test.heard", ROOM);
-    let (desk, desks) = node(desk, Nobody, Nobody);
-    let (_studio, studios) = node(studio, Wants(tells), Cable(cable));
-    let studios = spawn("test.studio", studios.run(None, pending()));
-
-    let (mut person, asked) = (Reader::default(), Asked::new());
-    asked.check.set_person(FakePerson::Answers(CheckAnswer::Allowed));
-    let (keys, typed) = channel::bounded("test.typed", ROOM);
-    let talk = Talk::new(typed, person.screen.clone());
-    let (desks, shutdown) = (served(desk.clone(), desks, Some(socket)), Shutdown::new());
-    let desks = spawn("test.desk", desks.run(shutdown.clone(), talk, Some(asked.person())));
-
-    person.until(ASKED_HERE).await;
-    person.until("studio is connected.").await;
-    starts(&desk, &there).await;
+    let mut two = Two::new().await;
     let by = PermitBy::Person;
     for (number, line, hears, said) in [
         (1, "yes", (Some(WantCovers::ThisCall), by, None), "yes"),
@@ -178,17 +253,64 @@ async fn an_agent_on_another_computer_hears_what_the_person_here_answers() {
         (3, "no, use the tests", (None, by, Some("use the tests".to_owned())), "no"),
         (4, "no", (None, by, None), "no"),
     ] {
-        person.until(&format!("  command        | run {number}\n")).await;
-        person.until("a few words for the agent.").await;
-        // The terminal has a thread of its own, so its clock runs on. By then it can be read.
-        let at = Instant::now() + Duration::from_mins(1);
-        keys.send(Typed { line: line.to_owned(), at }).await.unwrap();
-        assert_eq!(timeout(HANG, heard.recv()).await.unwrap(), Some(hears));
-        person.until(&format!("Claude on studio (fix-login) was told {said}.")).await;
+        two.until(&format!("  command        | run {number}\n")).await;
+        two.until("a few words for the agent.").await;
+        two.types(line).await;
+        assert_eq!(two.hears().await, hears);
+        two.until(&format!("Claude on studio (fix-login) was told {said}.")).await;
     }
-    shutdown.trigger();
-    timeout(HANG, desks).await.unwrap().unwrap().unwrap();
-    studios.abort();
+    let on_record = two.ends().await.names();
+    assert!(on_record.is_empty(), "only what the mode let through is: {on_record:?}");
+}
+
+#[tokio::test]
+async fn an_agent_there_goes_on_without_a_yes_while_everything_is_allowed_and_shown() {
+    let mut two = Two::new().await;
+    let mut modes = two.studio.modes().unwrap();
+    two.until("a few words for the agent.").await;
+    two.types("allow everything on studio").await;
+    two.until("From now on everything is allowed on studio, for 1 hour.").await;
+    timeout(HANG, modes.changed()).await.unwrap();
+    let [shown] = modes.now().try_into().unwrap();
+    assert_eq!((shown.computer.as_str(), &shown.agent), ("desk", &None));
+    assert!(shown.left.is_some_and(|left| left <= Duration::from_hours(1)), "{shown:?}");
+    // What waited goes on too.
+    let by_mode = (Some(WantCovers::ThisCall), PermitBy::Bypass, None);
+    for _ in 0..3 {
+        assert_eq!(two.hears().await, by_mode);
+    }
+
+    // Whoever sits there ends it.
+    modes.end(shown.id);
+    timeout(HANG, modes.changed()).await.unwrap();
+    assert_eq!(modes.now(), []);
+    two.until("no longer allowed on studio: somebody ended it there").await;
+    // The agent first hears of what went through by then.
+    while two.heard.try_recv().is_ok() {}
+    two.until("a few words for the agent.").await;
+    two.types("no").await;
+    let mut hears = two.hears().await;
+    while hears == by_mode {
+        hears = two.hears().await;
+    }
+    assert_eq!(hears, (None, PermitBy::Person, None));
+    let rows = two.ends().await.rows();
+    let [began, let_through @ .., ended] = rows.as_slice() else { panic!("{rows:?}") };
+    assert_eq!((began.as_str(), ended.as_str()), ("began", "ended there"));
+    assert!(let_through.len() >= 3, "{rows:?}");
+    assert!(let_through.iter().all(|row| row.starts_with("allowed ")), "{rows:?}");
+}
+
+#[tokio::test]
+async fn where_nothing_there_shows_the_mode_the_person_is_asked_as_before() {
+    let mut two = Two::new().await;
+    two.until("a few words for the agent.").await;
+    two.types("allow everything").await;
+    two.until("It cannot begin on studio, since nothing there would show it.").await;
+    two.until("a few words for the agent.").await;
+    two.types("no").await;
+    assert_eq!(two.hears().await, (None, PermitBy::Person, None));
+    assert_eq!(two.ends().await.rows(), ["began", "ended not_shown"]);
 }
 
 #[tokio::test]
@@ -202,30 +324,30 @@ async fn whoever_sits_at_a_computer_sees_the_bypass_mode_there_and_ends_it() {
         let (cable, socket) = channel::bounded("test.cable", ROOM);
         let (tells, mut heard) = channel::bounded("test.heard", ROOM);
         let (desk, desks) = node(desk, Nobody, Nobody);
-        let mut permits = desk.permits(true).unwrap();
+        let permits = desk.permits(true).unwrap();
         let desks = spawn("test.desk", desks.run(Some(Box::new(Socket(socket))), pending()));
         let (studio, studios) = node(studio, Hears(tells), Cable(cable));
-        let mut person = Reader::default();
+        let (mut person, folder) = (Reader::default(), Folder::new());
         let (keys, typed) = channel::bounded("test.typed", ROOM);
         let talk = Talk::new(typed, person.screen.clone());
         let talk = if is_seen { talk.seen() } else { talk };
-        let (studios, shutdown) = (served(studio, studios, None), Shutdown::new());
+        let (studios, shutdown) = (served(studio, studios, None, &folder), Shutdown::new());
         let studios = spawn("test.studio", studios.run(shutdown.clone(), talk, None));
 
-        person.until("desk is connected.").await;
+        read(&mut person, "desk is connected.").await;
         starts(&desk, &there).await;
         permits.mode(&there, mode());
         if is_seen {
             let begins = "The bypass mode is on for the agents from desk, for 1 hour from now.";
-            person.until(begins).await;
+            read(&mut person, begins).await;
             let covered = timeout(HANG, heard.recv()).await.unwrap();
             assert!(matches!(covered, Some(Covered::For(_))), "{covered:?}");
-            until_it_says(&mut permits, &there, id, Shows::Yes).await;
+            until_it_says(&permits, &there, id, Shows::Yes).await;
             keys.send(Typed::now("off")).await.unwrap();
-            person.until("The bypass mode is over for the agents from desk.").await;
+            read(&mut person, "The bypass mode is over for the agents from desk.").await;
             assert_eq!(timeout(HANG, heard.recv()).await.unwrap(), Some(Covered::No));
         }
-        until_it_says(&mut permits, &there, id, Shows::No).await;
+        until_it_says(&permits, &there, id, Shows::No).await;
         assert!(heard.try_recv().is_err(), "nothing else is told");
         shutdown.trigger();
         timeout(HANG, studios).await.unwrap().unwrap().unwrap();
@@ -234,10 +356,10 @@ async fn whoever_sits_at_a_computer_sees_the_bypass_mode_there_and_ends_it() {
 }
 
 /// Waits until `there` has said this of the mode `id`.
-async fn until_it_says(permits: &mut Permits, there: &MachineId, id: BypassId, says: Shows) {
+async fn until_it_says(permits: &Permits, there: &MachineId, id: BypassId, says: Shows) {
     let said = async {
         while permits.shown(there, id) != says {
-            permits.changed().await;
+            permits.turned().await;
         }
     };
     timeout(HANG, said).await.unwrap();

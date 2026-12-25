@@ -20,7 +20,7 @@ WP12 owns `crates/eileen-mesh`, the `eileen mesh` subcommands, Mesh's fuzz targe
 | Stage | State |
 |---|---|
 | S1, link | the link itself, without IO, is built (2026-12-23); its fuzz target `mesh_link` too; the file of keys and paired computers (`eileen_mesh::roster`) too; it runs over a real TCP connection (`eileen_mesh::conn`), tried on one computer only, and over a simulated network that cuts, falls silent and damages bytes (`tests/it/sim.rs`); when to dial again is `eileen_mesh::redial`. What a fault lost is made good on the next connection, by S2's requests |
-| S2, node and Claude | built but for an agent that asks for a permission: the node with its connections and pairing (`eileen_mesh::serve`), its book of agents and their host (`agents`, `host`), the way to another computer (`remote`, `backend`), the MCP tools (`tools`), Claude on a node (`eileen-cli`'s `mesh::{starter, hub, agent}`), the question to the person about what an agent wants (`mesh::asks`) and the command `eileen mesh`. `eileen-cli`'s `tests/it/mesh/e2e.rs` pairs two computers on one and runs an agent on the other one through the real `eileen-shim`, with a stub in place of the claude CLI. No real Claude has run on another computer yet. The agent's side of a permission is next: until then it has no shell, and what its CLI asks for is denied |
+| S2, node and Claude | built but for an agent that asks for a permission: the node with its connections and pairing (`eileen_mesh::serve`), its book of agents and their host (`agents`, `host`), the way to another computer (`remote`, `backend`), the MCP tools (`tools`), Claude on a node (`eileen-cli`'s `mesh::{starter, hub, agent}`), the question to the person about what an agent wants and the bypass mode where the orders come from (`mesh::asks`), and the command `eileen mesh`. `eileen-cli`'s `tests/it/mesh/e2e.rs` pairs two computers on one and runs an agent on the other one through the real `eileen-shim`, with a stub in place of the claude CLI. No real Claude has run on another computer yet. The agent's side of a permission is next: until then it has no shell, and what its CLI asks for is denied |
 | S3, Codex and the other routes | not started |
 | S4, relay and discovery | not started |
 | S5, phone | not started |
@@ -126,6 +126,10 @@ Read in their code on 2026-12-23.
 | RustDesk (`src`, [c73b624](https://github.com/rustdesk/rustdesk/tree/c73b624d422036047cab7e3b6b0b67e624806423/src), read on 2026-12-24) | `server/connection.rs`, `ui_cm_interface.rs` | whoever sits at the controlled computer takes a permission away in its window; that computer looks at it itself before each act, and tells the other one | nothing counts where nothing shows it. There the connection goes on without the window on macOS and Linux, and what was switched off in it is on again once the other computer has reconnected |
 | Teleport (`lib/srv`, [1283425](https://github.com/gravitational/teleport/tree/1283425b60ec5f60d509ba4c791183d452923ff7/lib/srv), read on 2026-12-24) | `sess.go`, `sessiontracker.go` | what needs somebody there stops once nobody can say that somebody is | who is there is told by one connection and one clock on each side. There it is told by comparing the times of day of two computers |
 | etcd ([f85a0b3](https://github.com/etcd-io/etcd/tree/f85a0b355cd1fc7a80dd6bc58e0ecde7e41262c1), read on 2026-12-24) | `server/lease/lessor.go`, `client/v3/lease.go` | a grant is a number of seconds that each side counts from when it heard of it, what is left is told rounded up, and a client without an answer gives it up | the clocks count sleep, which Go's does not on Linux; and saying it again gives no time back, where a renewed lease starts anew |
+| Privileges by SAP (`PrivilegesAgent`, `PrivilegesTile`, [cbac78c](https://github.com/SAP/macOS-enterprise-privileges/tree/cbac78c232751f7f4cc3c7c503ec6f0a3a1b20cf), read on 2026-12-25) | `AppDelegate.m`, `PrivilegesTile.m` | rights that end by themselves after some minutes, and the minutes that are left in sight on the Dock | the end is a time of day in the user's settings there, so whoever sets the clock or that setting moves it, and the rights outlast a restart. Here it is counted in memory by a clock that no program sets, and the person says each time for whom and for how long |
+| sudo (3d19f16, read on 2026-12-25) | `plugins/sudoers/timestamp.c`, `lib/util/gettime.c`, `lib/eventlog/eventlog.c` | a yes lasts for some minutes by a clock that counts sleep | how long is a setting, and nothing says that it is on. A line of its log is handed to the system and not waited for, and `ignore_logfile_errors` runs a command that could not be logged. Here the row is on the disk first, and without it nothing goes through |
+| Teleport (`lib/srv`, 1283425, read on 2026-12-25) | `sess.go` | a session whose recording fails is stopped | its administrator can choose that it goes on without one. Here there is no such choice |
+| Codex (`codex-rs/tui`, [f8cc658](https://github.com/openai/codex/blob/f8cc658d4616a071489aa0d2d67a04b57cb20412/codex-rs/tui/src/terminal_title.rs)), neovim (`src/nvim/tui`, [eb2e20e](https://github.com/neovim/neovim/blob/eb2e20ec92756d35aed572af91e16fec3f4cbd06/src/nvim/tui/tui.c)), read on 2026-12-25 | `terminal_title.rs`, `tui.c` | what hides is left out of a title (Codex), and the terminal keeps the old one and takes it back (neovim) | both ways to give a title back are taken, so no terminal goes on saying that everything is allowed. Codex leaves an empty one |
 | Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2, read on 2026-12-24) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
 | Happy (`packages/happy-cli/src/claude/utils`, [ec72c10](https://github.com/slopus/happy/tree/ec72c10f565fe8bfbb703b9dd8f93fa2b55c1a33/packages/happy-cli/src/claude/utils), read on 2026-12-24) | `permissionHandler.ts` | what an agent waits for is a state that both sides hold, not a message that can be lost | a yes carries a digest of what was shown. There, in Paseo and in Codex it names the request and no more, so an app that shows half of a command says yes to all of it |
 | Paseo (`packages/server/src/server/agent`, bc15df2, read on 2026-12-24) | `tools/paseo-tools.ts` | nothing: a tool there lets one agent permit another what it asks for | an answer is a request of its own kind, and what the tools hold refuses to carry it |
@@ -489,6 +493,48 @@ IO. What building it settled:
 `mesh::asks::tests::drawn` lets agents, their computer, the person and the system's window do anything in any
 order, and goes by what was shown, typed and sent.
 
+## The bypass mode at home, as built
+
+In the same terminal the person can have everything allowed for a while (BUILD.md section 2.20, decision D109):
+for all agents on their other computers, for those on one computer, or for one agent. `mesh::asks` decides this
+as well. `allow` reads what is typed, `bypass` turns the mode on and off, `marks` keeps for whom it is on, and
+`record` writes down what it let through. What building it settled:
+
+- **Only the system's check turns it on, passed with the finger.** A typed `allow everything` brings up a
+  question that says for whom, for how long, and what can follow from it. The check opens a second later, when
+  that can have been read. No request stands beside this question, and after a no it stays away for a minute.
+- **The time is read first, from the end of the line**, and what stands before it is a name, whatever words
+  are in it. A name that fits nobody who is there allows nothing, and the person reads which names there are.
+  Of agents that share one the person picks by number, from a list that says where each runs and how long ago
+  it was started.
+- **Each computer and each agent has a mark of its own**, so the mode can end for one of them and go on for the
+  rest. Allowing the same for longer takes the place of the mark that was there.
+- **It covers what a yes would allow, and what Eileen blocks otherwise.** Whatever wipes a home folder or a disk
+  still takes the finger, each time. What this release cannot show is still told no.
+- **It covers nothing before the other computer shows it.** What an agent there wants waits for that, since a
+  moment later nobody has to be asked. After three seconds a line says where the mode has not begun. A computer
+  that never shows it is told of with the way out, and the person is asked as before.
+- **Nothing goes through that is not on record.** The row is on the disk before the yes goes out. Where that
+  fails the mode is over everywhere, and a line says why.
+- **Off is off at once**, for all, without a check and also when it was typed too early to answer a request.
+  Calls go through one by one, so it is heard between them, however many wait for the disk. The other computers
+  hear of it before anything is written here. What waits is judged again. What runs goes on.
+- **One terminal has one title and one `off`.** A computer can give orders to some agents and run those of
+  another home, so the mode can be on there in both ways at once. Whatever has something to show in the
+  terminal is a `Side` of it (`asks::terminal`). The title tells of what is on with any of them, and `off` goes
+  to each.
+- **It is seen for as long as it is on**: in the window's title with the time that is left, and in a line when
+  it begins, every five minutes, and when it ends. The last one says why it ended, how many calls it let
+  through and in which file they stand.
+- **The clock is looked at, not waited for.** No timer rings while a computer sleeps. So the time is read before
+  anything is let through, and each second.
+- **The record is a file for each day** in Mesh's folder, kept for 30 days, which only this user can read. Its
+  rows say when the mode began and for whom, what it let through with the whole call, and when and why it ended.
+  Each is one line of JSON, in which whatever nobody would see is written as its number.
+
+The same drawn test plays the mode as well, with computers that show it late, no more or never, with a disk that
+takes no more rows and with a sleep. `serve::tests::nodes` runs it between two whole nodes.
+
 ## The command, as built
 
 `eileen mesh serve` is a node; `pair`, `join`, `list`, `forget` and `mcp` are what a person or their Claude
@@ -637,6 +683,9 @@ What the plan left open:
 - What a person reads of a request marks no letter that looks like another one, as a Cyrillic a does, and the
   order of letters that are written from right to left is the terminal's. A window that is made narrower
   afterwards breaks the rows that stand in it itself.
+- The record of the bypass mode holds each call word for word, so a secret that stands in a command stands there
+  too. It says that Eileen let a call through, and not that it ran. A time of the mode without a row for its end
+  ended with the program. Nothing shows the record yet but a program that shows text.
 - An `eileen mesh serve` that is sent to the background after it began (Ctrl+Z, then `bg`) is stopped by the
   system, as every program is that reads its terminal there. Until it is brought back, this computer is away
   for the others.

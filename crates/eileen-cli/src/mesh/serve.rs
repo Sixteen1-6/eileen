@@ -14,7 +14,10 @@
 //!   goes. The rest is in the logs.
 //! - **It asks the person** what the agents that this computer started elsewhere want a permission
 //!   for (`asks`), where somebody is at its terminal and the system can tell that it is them. Where
-//!   that is missing it does not offer to ask, so the other computers say no by themselves.
+//!   that is missing it does not offer to ask, so the other computers say no by themselves. Whoever
+//!   is asked can also allow everything for a while (section 2.20).
+//! - **What that let through stays on record** for 30 days in Mesh's folder ([`Record`]). Each start
+//!   and each day removes what is older, also where nobody can be asked.
 //! - **It shows the bypass mode** that the computer it joined has turned on for the agents here, and
 //!   whoever sits here ends it with a line (`mode::node`). Where its output goes to no terminal,
 //!   nobody would see it, and it allows nothing here.
@@ -40,14 +43,17 @@ use eileen_mesh::serve::{Listener, Node, Parts, Permits, Service, Tcp};
 use eileen_mesh::tools::{self, MeshTools};
 use eileen_platform::PlatformError;
 use eileen_rt::channel::{self, Receiver};
+use eileen_rt::task::spawn_blocking;
 use eileen_runtime::cli::{CliError, Process, Root};
 use eileen_runtime::driver::Shutdown;
+use eileen_stdx::clock::Clock;
 use eileen_stdx::ids::OsIds;
 use eileen_supervisor::ipc::refuses_what_other_runs_started;
 use tokio::sync::oneshot;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
-use super::asks::{name, terminal};
+use super::asks::name;
+use super::asks::terminal::{self, Keeps, Record, Side};
 use super::door::{self, MAX_WAITING};
 use super::folder::{Folder, Held, draw};
 use super::hub::{Hub, HubError, OwnersCall};
@@ -63,9 +69,12 @@ use crate::wiring::routes::stub::Stub;
 /// How long the end waits for the terminal, which closes the system's window first. One that stands
 /// still is left behind, and that window goes with this process.
 const TERMINAL_ENDS: Duration = Duration::from_secs(4);
+/// How often what is too old goes from the record.
+const DAY: Duration = Duration::from_hours(24);
 
 /// What a person reads about the agents that need their yes.
-const ASKED_HERE: &str = "When an agent there needs your yes, you are asked here.";
+const ASKED_HERE: &str = "When an agent there needs your yes, you are asked here. Type `allow \
+                          everything` to let them work for an hour without asking.";
 const NOBODY_TYPES: &str =
     "An agent there that needs your yes is told no, since nobody can type here.";
 const NO_CHECK: &str = "An agent there that needs your yes is told no, since Eileen cannot check \
@@ -104,6 +113,9 @@ pub struct Setup<'a> {
 pub struct Served {
     hub: Hub,
     data_dir: PathBuf,
+    /// What this computer keeps for Mesh.
+    folder: PathBuf,
+    clock: Arc<dyn Clock>,
     session: SessionId,
     node: Node,
     service: Service,
@@ -145,9 +157,11 @@ impl Served {
             network: Box::new(Tcp::default()),
         })?;
         let backend = Arc::new(Carried(node.clone()));
-        let door = opens.then(|| (taken, MeshTools::new(backend, clock, Arc::new(OsIds))));
+        let tools = || MeshTools::new(backend, Arc::clone(&clock), Arc::new(OsIds));
+        let door = opens.then(|| (taken, tools()));
         let (data_dir, session) = (root.data_dir.to_path_buf(), root.session);
-        Ok(Self { hub, data_dir, session, node, service, listener, door, at })
+        let folder = held.folder().path().to_path_buf();
+        Ok(Self { hub, data_dir, folder, clock, session, node, service, listener, door, at })
     }
 
     /// Runs the node until `shutdown`, and says in `talk` what a person wants to know of it. Where
@@ -163,16 +177,23 @@ impl Served {
         mut talk: Talk<W>,
         person: Option<Person>,
     ) -> Result<(), MeshError> {
-        let Self { hub, data_dir, session, node, service, listener, door, at } = self;
+        let Self { hub, data_dir, folder, clock, session, node, service, listener, door, at } =
+            self;
         let (lines, opens) = (hub.lines(), door.is_some());
         // Both before the service runs, which tells the other computers whether anybody is asked
         // here, and whether anybody would see that everything is allowed.
         let gives_orders = listener.is_some();
-        let (asker, asks) = asker(&node, gives_orders && talk.hears(), person).await;
+        let (ways, told) = asker(&node, gives_orders && talk.hears(), person).await;
+        let asks = ways.map(|(permits, person)| {
+            let (record, clock) = (Record::new(&folder), Arc::clone(&clock));
+            let keeps = Keeps { record, clock, ids: Arc::new(OsIds) };
+            terminal::asks(node.clone(), permits, person, keeps)
+        });
         let modes = if talk.is_seen() { node.modes() } else { None };
         let (link, board) = modes.map(halves).unzip();
+        let board = board.map(|board| -> Box<dyn Side<W>> { Box::new(board) });
         // Nobody can read it when it cannot be written.
-        drop(talk.say(&greeting(&paired(&node), &reached_at(at), opens, &asks)));
+        drop(talk.say(&greeting(&paired(&node), &reached_at(at), opens, &told)));
         let (goes_on, ended) = oneshot::channel::<()>();
         let over = {
             let shutdown = shutdown.clone();
@@ -187,8 +208,8 @@ impl Served {
         // From here on, so that whoever comes first is told too.
         let (events, comes) = (node.events(), node.clone());
         let says = move |event: &MeshEvent| who_comes(&comes, event);
-        let board = board.unwrap_or_default();
-        let terminal = terminal::starts(talk, asker, board, events, says, over);
+        let sides = asks.into_iter().chain(board).collect();
+        let terminal = terminal::starts(talk, sides, events, says, over);
 
         let (failed, parts) = (Shutdown::new(), Shutdown::new());
         let stop = async {
@@ -217,6 +238,7 @@ impl Served {
             ended = ends => ended,
             never = answers => match never {},
             never = shows => match never {},
+            never = forgets(Record::new(&folder), clock) => match never {},
         };
         drop(goes_on);
         // It may stand still for as long as somebody holds it.
@@ -253,6 +275,20 @@ async fn in_order(
     }
 }
 
+/// Removes what is too old from the record, now and each day.
+async fn forgets(record: Record, clock: Arc<dyn Clock>) -> Infallible {
+    let record = Arc::new(record);
+    let removes = || {
+        let (record, now) = (Arc::clone(&record), clock.wall());
+        spawn_blocking("mesh.forgets", move || record.forgets(now))
+    };
+    // That fails only once this program ends.
+    while removes().await.is_ok() {
+        sleep(DAY).await;
+    }
+    pending().await
+}
+
 /// What asks the person here for the agents elsewhere, if somebody can type and the system has a
 /// check of them, and what they read about it.
 async fn asker(
@@ -267,7 +303,7 @@ async fn asker(
     if matches!(can_ask, Err(PlatformError::Unavailable { .. })) {
         return nobody(NO_CHECK);
     }
-    let permits = if can_type { node.permits(false) } else { None };
+    let permits = if can_type { node.permits(true) } else { None };
     let Some(permits) = permits else { return nobody(NOBODY_TYPES) };
     // It may be able to by the time that an agent wants something, so no agent is told no for this.
     let why_not = match can_ask {
@@ -323,12 +359,14 @@ mod tests {
     mod nodes;
 
     use std::cell::RefCell;
+    use std::fs;
 
     use eileen_mesh::host::SessionStarter;
     use eileen_mesh::roster::Roster;
     use eileen_mesh::serve::Network;
-    use eileen_stdx::clock::{Clock, SystemClock};
+    use eileen_stdx::clock::{Clock, ManualClock, SystemClock};
 
+    use super::super::asks::terminal::tests::{Folder as Temp, NOW};
     use super::super::pairing::Nobody;
     use super::*;
     use crate::wiring::person::tests::Asked;
@@ -360,6 +398,22 @@ mod tests {
         let why = in_order(pin!(hub), pin!(service), &failed, &parts).await;
         assert_eq!(why, Err(HubError::Ended("harness")));
         assert!(ended.into_inner(), "no agent goes on without it");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_is_too_old_leaves_the_record_at_the_start_and_each_day() {
+        let (folder, clock) = (Temp::new(), Arc::new(ManualClock::new(NOW)));
+        let days = ["2026-11-24", "2026-11-25", "2026-12-25"];
+        let names = days.map(|day| format!("allowed.{day}.jsonl"));
+        for name in &names {
+            fs::write(folder.0.join(name), "").unwrap();
+        }
+        let mut forgets = pin!(forgets(Record::new(&folder.0), Arc::<ManualClock>::clone(&clock)));
+        assert!(timeout(DAY / 2, &mut forgets).await.is_err());
+        assert_eq!(folder.names(), names[1..]);
+        clock.advance(DAY);
+        assert!(timeout(DAY, &mut forgets).await.is_err());
+        assert_eq!(folder.names(), names[2..]);
     }
 
     fn node(
@@ -432,7 +486,7 @@ mod tests {
         let more = format!(
             "\nThis computer is reached at {place} by laptop, “Kim's tower”.\n\
              Claude Code gets the tools for it from the MCP server `eileen mesh mcp`.\n\
-             When an agent there needs your yes, you are asked here."
+             {ASKED_HERE}"
         );
         assert_eq!(both, joined + &more);
         let shut = greeting(roster.paired(), place, false, NO_CHECK);

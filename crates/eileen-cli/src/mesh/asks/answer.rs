@@ -3,9 +3,12 @@
 
 use std::fmt;
 
+use eileen_contracts::ids::BypassId;
 use eileen_contracts::mesh::{Want, WantCovers, WantNeed};
 use eileen_mesh::agents::{ENDED, NO_AGENT, NOT_OPEN, NOT_YOURS};
 use eileen_mesh::backend::MeshError;
+
+use super::soon::{Takes, Yes as Counts};
 
 /// What a yes is for. The one that allows more comes last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -39,8 +42,25 @@ pub(super) enum Answer {
     Yes(Yes),
     /// The person's no, with what they say to the agent.
     No(Option<String>),
+    /// Eileen's own yes, by this time that the person allowed everything.
+    Mode(BypassId),
     /// Eileen's own no, with the reason for the agent.
     Rule(&'static str),
+}
+
+impl Answer {
+    /// What the person said, if it is theirs.
+    pub(super) const fn said(&self) -> Option<Said> {
+        match self {
+            Self::Yes(yes) => Some(Said::Yes(*yes)),
+            Self::No(_) => Some(Said::No),
+            Self::Mode(_) | Self::Rule(_) => None,
+        }
+    }
+
+    pub(super) const fn is_no(&self) -> bool {
+        matches!(self, Self::No(_) | Self::Rule(_))
+    }
 }
 
 /// What the person said. Of two answers that may both have got there, the one that allows more
@@ -61,13 +81,26 @@ impl fmt::Display for Said {
     }
 }
 
+/// What becomes of a request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Verdict {
+    /// The person is asked.
+    Ask,
+    /// The bypass mode lets it through.
+    Run(BypassId),
+    /// The bypass mode changes what becomes of it, once its computer shows that. Or it goes through
+    /// by it once a typed line could be heard.
+    Later,
+    /// Nobody is asked, and it is told no.
+    No(Rule),
+}
+
 /// Why Eileen says no by itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Rule {
     /// This Eileen is too old to show all of it.
     Unknown,
-    /// Eileen blocks it.
-    // FIXME(BUILD.md 2.20): the bypass mode lets it through.
+    /// Eileen blocks it unless everything is allowed.
     Blocked,
     /// The agent heard one no after another.
     Stopped,
@@ -75,24 +108,32 @@ pub(super) enum Rule {
     Nobody,
 }
 
-impl Rule {
-    /// The one for whatever wants this, whoever could be asked. A request that names no need is one
-    /// that no yes opens.
-    pub(super) fn of(want: &Want) -> Option<Self> {
-        if want.needs.is_empty() || want.needs.contains(&WantNeed::Other) {
-            Some(Self::Unknown)
-        } else {
-            want.needs.contains(&WantNeed::Bypass).then_some(Self::Blocked)
-        }
+/// What it takes for the call of `want` to run, if this Eileen knows all of that. A request that
+/// names no need is one that no yes opens.
+pub(super) fn takes(want: &Want) -> Option<Takes> {
+    let needs = |need| want.needs.contains(&need);
+    let finger = needs(WantNeed::Finger);
+    if want.needs.is_empty() || needs(WantNeed::Other) {
+        None
+    } else if needs(WantNeed::Bypass) {
+        Some(Takes::Mode { finger })
+    } else {
+        Some(Takes::Yes(if finger { Counts::Finger } else { Counts::Any }))
     }
+}
 
+impl Rule {
     pub(super) const fn for_the_agent(self) -> &'static str {
         match self {
             Self::Unknown => {
                 "The person's Eileen is older than yours and cannot show them all of this, so \
                  they were not asked."
             }
-            Self::Blocked => "Eileen blocks this, and nobody there can allow it.",
+            Self::Blocked => {
+                "Eileen blocks this unless the person there allows everything for a while, which \
+                 is theirs to decide. Go on without this, and say in your result what you could \
+                 not do."
+            }
             Self::Stopped => {
                 "Your last three requests heard no or no answer, so the person is not asked any \
                  more. Go on without this, and say in your result what you could not do."

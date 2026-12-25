@@ -6,17 +6,22 @@ use std::sync::Mutex;
 
 use eileen_contracts::ids::{AgentId, Untrusted};
 use eileen_mesh::node::MachineId;
+use eileen_rt::channel;
 use eileen_rt::task::spawn;
+use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, yield_now};
 use tokio::time::{advance, timeout};
 
 use super::*;
-use crate::mesh::asks::terminal::tests::{HANG, Reader};
+use crate::mesh::asks::terminal::starts;
+use crate::mesh::asks::terminal::tests::{HANG, ROOM, Reader, Screen};
+use crate::mesh::mode::title;
+use crate::mesh::talk::Typed;
 
 const HOUR: Duration = Duration::from_hours(1);
 
 /// The mode with this number, for all the agents from desk.
-pub(in crate::mesh) fn on(number: u128, left: Option<Duration>) -> Shown {
+fn on(number: u128, left: Option<Duration>) -> Shown {
     let (home, computer) = (MachineId::from_random([7; 16]), "desk".to_owned());
     Shown { home, computer, id: BypassId::from_parts(1, number), agent: None, left }
 }
@@ -28,11 +33,11 @@ fn for_one(number: u128, label: &str, left: Option<Duration>) -> Shown {
 
 /// What the homes say is on.
 #[derive(Debug, Clone, Default)]
-pub(in crate::mesh) struct Homes(Arc<(Mutex<Vec<Shown>>, Notify)>);
+struct Homes(Arc<(Mutex<Vec<Shown>>, Notify)>);
 
 impl Homes {
     /// They say this from now on.
-    pub(in crate::mesh) fn say(&self, on: Vec<Shown>) {
+    fn say(&self, on: Vec<Shown>) {
         *self.0.0.lock().unwrap() = on;
         self.0.1.notify_one();
     }
@@ -53,6 +58,11 @@ impl Source for Homes {
     }
 }
 
+/// What the window's title says of it.
+fn title_of(board: &mut Board) -> String {
+    title(&Side::<Screen>::on(board)).unwrap_or_default()
+}
+
 #[test]
 fn a_person_reads_when_it_begins_and_ends_and_every_five_minutes_between() {
     let mut board = Board::default();
@@ -60,7 +70,7 @@ fn a_person_reads_when_it_begins_and_ends_and_every_five_minutes_between() {
     let mut reads = |minutes: u64, on: &[Shown], can_type| {
         let now = start + Duration::from_mins(minutes);
         let lines = board.tells(on.to_vec(), now, can_type).join("\n");
-        (lines, title(&board.on()).unwrap_or_default())
+        (lines, title_of(&mut board))
     };
     let left = |minutes| Some(Duration::from_mins(minutes));
     let begins = "The bypass mode is on for the agents from desk, for 1 hour from now. It was turned \
@@ -134,11 +144,11 @@ fn running() -> (Homes, Board, JoinHandle<()>) {
 }
 
 /// Shows what there is to show until all is quiet.
-async fn settles(board: &mut Board, talk: &mut Talk<impl Write>) {
+async fn settles<W: Write>(board: &mut Board, talk: &mut Talk<W>) {
     for _ in 0..20 {
         tokio::select! {
             biased;
-            () = board.news() => board.shows(talk),
+            () = Side::<W>::news(board) => board.shows(talk),
             () = yield_now() => {}
         }
     }
@@ -204,7 +214,7 @@ async fn all_of_it_ends_with_the_terminal() {
     homes.say(vec![on(1, None)]);
     settles(&mut board, &mut talk).await;
     timeout(HANG, runs).await.unwrap().unwrap();
-    assert!(board.shown.is_empty() && !board.takes("off"));
+    assert!(board.shown.is_empty() && !board.off(&mut talk));
 }
 
 #[tokio::test(start_paused = true)]
@@ -213,31 +223,72 @@ async fn whoever_types_off_ends_all_of_it() {
     let mut person = Reader::default();
     let mut talk = Talk::nobody(person.screen.clone());
     // Nothing is on yet, so this ends nothing later.
-    assert!(!board.takes("off"));
+    assert!(!board.off(&mut talk));
     homes.say(vec![on(1, Some(HOUR)), for_one(2, "fix-login", None)]);
     settles(&mut board, &mut talk).await;
     person.until("for the agent fix-login from desk").await;
-    assert!(!board.takes("no") && homes.now().len() == 2);
-    assert!(board.takes("Turn it off."));
+    assert_eq!(homes.now().len(), 2);
+    assert!(board.off(&mut talk));
     settles(&mut board, &mut talk).await;
     person.until("over for the agents from desk").await;
     person.until("over for the agent fix-login from desk").await;
     assert_eq!(homes.now(), []);
+    assert!(!board.off(&mut talk));
+    // It ends one that came a moment ago too, before anybody read of it.
+    homes.say(vec![on(3, None)]);
+    for _ in 0..20 {
+        yield_now().await;
+    }
+    assert!(board.shown.is_empty() && board.off(&mut talk));
+    settles(&mut board, &mut talk).await;
+    person.until("over for the agents from desk").await;
+    assert_eq!(homes.now(), []);
+}
+
+/// Nobody is asked here, since this computer gives no orders.
+#[tokio::test]
+async fn a_terminal_shows_it_with_its_title_and_takes_off() {
+    let (homes, board, link) = running();
+    let (keys, typed) = channel::bounded("test.typed", ROOM);
+    let (_events, news) = channel::broadcast(ROOM);
+    let (over, ended) = oneshot::channel::<()>();
+    let mut person = Reader::default();
+    let talk = Talk::new(typed, person.screen.clone());
+    let talk = talk.titled(|name| (name == "TERM").then(|| "xterm".into()));
+    let ends = async { drop(ended.await) };
+    let runs = starts(talk, vec![Box::new(board)], news, |_| None, ends);
+    homes.say(vec![on(1, None)]);
+    let shown = person.until("Type `off` to end it.\n").await;
+    assert!(shown.starts_with("The bypass mode is on for the agents from desk"), "{shown}");
+    person
+        .until("]0;until you turn it off: everything allowed for the agents from desk\u{7}")
+        .await;
+    keys.try_send(Typed::now("Turn it off.")).unwrap();
+    person.until("The bypass mode is over for the agents from desk. What already runs").await;
+    person.until("]0;\u{7}").await;
+    assert_eq!(homes.now(), []);
+    // It is shown also where nobody can type any more.
+    drop(keys);
+    homes.say(vec![on(2, None)]);
+    let shown = person.until("and nobody is asked.\n").await;
+    assert!(shown.contains("The bypass mode is on for the agents from desk"), "{shown}");
+    over.send(()).unwrap();
+    timeout(HANG, runs).await.unwrap().unwrap();
+    timeout(HANG, link).await.unwrap().unwrap();
 }
 
 #[tokio::test(start_paused = true)]
 async fn the_time_that_is_left_is_passed_on_each_second() {
     let (homes, mut board, _runs) = running();
-    let mut person = Reader::default();
-    let mut talk =
-        Talk::nobody(person.screen.clone()).titled(|name| (name == "TERM").then(|| "xterm".into()));
+    let mut talk = Talk::nobody(Screen::default());
     let minutes = |minutes: u64| Some(Duration::from_mins(minutes));
     homes.say(vec![on(1, minutes(60))]);
     settles(&mut board, &mut talk).await;
-    person.until("]0;1 hour left: everything allowed").await;
+    let allowed = "left: everything allowed for the agents from desk";
+    assert_eq!(title_of(&mut board), format!("1 hour {allowed}"));
     // Nobody hears of this, since nothing began or ended.
     *homes.0.0.lock().unwrap() = vec![on(1, minutes(42))];
-    timeout(LOOK_EVERY * 2, board.news()).await.unwrap();
+    timeout(LOOK_EVERY * 2, Side::<Screen>::news(&mut board)).await.unwrap();
     board.shows(&mut talk);
-    person.until("]0;42 minutes left: everything allowed").await;
+    assert_eq!(title_of(&mut board), format!("42 minutes {allowed}"));
 }

@@ -18,10 +18,11 @@ use std::mem;
 use std::time::Duration;
 
 use eileen_contracts::ids::Untrusted;
+use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{Want, WantNeed};
 use eileen_mesh::backend::MeshError;
 use eileen_mesh::serve::Request;
-use eileen_platform::{CheckWords, PlatformError};
+use eileen_platform::{CheckAnswer, CheckWords, PlatformError};
 
 use super::answer::Yes;
 use super::visible::{NAME, columns, is_plain, is_word, name, rows};
@@ -80,7 +81,7 @@ impl<'a> Reply<'a> {
 }
 
 /// The first word of `text`, and what comes after it.
-fn first_word(text: &str) -> (&str, &str) {
+pub(super) fn first_word(text: &str) -> (&str, &str) {
     let text = text.trim();
     let (first, rest) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
     (first, rest.trim_start())
@@ -88,8 +89,13 @@ fn first_word(text: &str) -> (&str, &str) {
 
 /// Who asks: `Claude on studio (fix-login)`.
 pub(super) fn who(request: &Request) -> String {
-    let (ai, computer) = (request.route.display_name(), name(&request.computer));
-    match said(&request.label) {
+    who_is(&request.route, &request.computer, said(&request.label))
+}
+
+/// The same of any agent.
+pub(super) fn who_is(route: &Route, computer: &str, label: &str) -> String {
+    let (ai, computer) = (route.display_name(), name(computer));
+    match label {
         "" => format!("{ai} on {computer}"),
         label => format!("{ai} on {computer} ({})", name(label)),
     }
@@ -191,6 +197,18 @@ pub(super) fn unasked(why: &Unasked) -> String {
     }
 }
 
+/// Why the system's check gave neither a yes nor a no; `None` where it gave one.
+pub(super) fn came_to_nothing(ended: Result<CheckAnswer, Unasked>) -> Option<String> {
+    let why = match ended {
+        Ok(CheckAnswer::Allowed | CheckAnswer::Denied) => return None,
+        Ok(CheckAnswer::NotRecognized) => "This computer did not take that for you.",
+        Ok(CheckAnswer::Closed) => "The window closed without an answer.",
+        Ok(CheckAnswer::Busy) => "This computer asks you something else right now.",
+        Err(why) => return Some(unasked(&why)),
+    };
+    Some(why.to_owned())
+}
+
 /// Why an answer did not get there. The other computer may have written it.
 pub(super) fn why(error: &MeshError, width: usize) -> String {
     part("why", &error.to_string(), width).join("\n")
@@ -219,7 +237,7 @@ pub(super) fn own(lines: &str, width: usize) -> String {
 }
 
 /// `time` in words, never longer than it is.
-fn time(time: Duration) -> String {
+pub(super) fn time(time: Duration) -> String {
     match time.as_secs() {
         0 | 1 => "a second".to_owned(),
         seconds @ 2..120 => format!("{seconds} seconds"),
@@ -266,7 +284,6 @@ fn command(want: &Want) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use eileen_contracts::jobs::Route;
     use eileen_contracts::mesh::{WantCovers, WantReason, WantText};
     use proptest::prelude::*;
 

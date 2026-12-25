@@ -3,7 +3,8 @@
 //!
 //! - **It has two halves.** The agents hear that a time is over only while somebody waits for that
 //!   ([`Modes::changed`]), and a terminal takes no line for as long as somebody holds it. So [`Link`]
-//!   waits beside the node, and [`Board`] shows on the terminal's own thread what it passes on.
+//!   waits beside the node, and [`Board`] is the [`Side`] that shows on the terminal's own thread
+//!   what it passes on.
 //! - **Nothing goes on that nobody could see.** All of it ends once the terminal has gone or a line
 //!   about it cannot be written. So does one whose first line no terminal took in time
 //!   ([`SEEN_WITHIN`]), as while somebody selects text in a Windows console.
@@ -25,12 +26,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use eileen_contracts::ids::BypassId;
-use eileen_mesh::serve::{Modes, Shown};
+use eileen_mesh::serve::{Later, Modes, Shown};
 use tokio::sync::{Notify, watch};
 use tokio::time::{Instant, sleep};
 
-use super::{On, SAYS_AGAIN, is_off, left, title};
+use super::{On, SAYS_AGAIN, left};
 use crate::mesh::asks::name;
+use crate::mesh::asks::terminal::Side;
 use crate::mesh::talk::Talk;
 
 /// How often the time that is left is looked at. A timer for its end would ring late after a sleep.
@@ -156,20 +158,19 @@ pub(in crate::mesh) struct Board {
     told: Option<Instant>,
 }
 
-impl Board {
-    /// Waits until there is something to [show](Self::shows). Dropping the future loses nothing.
-    pub(in crate::mesh) async fn news(&mut self) {
-        if let Some(there) = &mut self.there
-            && there.on.changed().await.is_ok()
-        {
-            return;
-        }
-        pending::<()>().await;
+impl<W: Write> Side<W> for Board {
+    fn news(&mut self) -> Later<'_, ()> {
+        Box::pin(async {
+            if let Some(there) = &mut self.there
+                && there.on.changed().await.is_ok()
+            {
+                return;
+            }
+            pending::<()>().await;
+        })
     }
 
-    /// Shows in `talk` what is on: what has changed as lines, and the time that is left in the
-    /// window's title.
-    pub(in crate::mesh) fn shows<W: Write>(&mut self, talk: &mut Talk<W>) {
+    fn shows(&mut self, talk: &mut Talk<W>) {
         let Some(there) = &mut self.there else { return };
         let on = there.on.borrow_and_update().clone();
         let lines = self.tells(on, Instant::now(), talk.hears());
@@ -177,29 +178,26 @@ impl Board {
             // Nobody can read the next one either.
             *self = Self::default();
         }
-        talk.title(title(&self.on()).as_deref());
         if let Some(there) = &self.there {
             let stand: BTreeSet<_> = self.shown.keys().copied().collect();
             there.stand.send_if_modified(|seen| mem::replace(seen, stand.clone()) != stand);
         }
     }
 
-    /// Takes a `line` that somebody typed if it ends what stands here.
-    pub(in crate::mesh) fn takes(&self, line: &str) -> bool {
-        let ends = !self.shown.is_empty() && is_off(line);
-        if let Some(there) = self.there.as_ref().filter(|_| ends) {
-            there.off.notify_one();
-        }
-        ends
-    }
-
-    /// What stands here, for the title.
-    fn on(&self) -> Vec<On> {
+    fn on(&mut self) -> Vec<On> {
         let on = self.shown.values();
         on.map(|one| On { what: format!("everything allowed for {}", whom(one)), left: one.left })
             .collect()
     }
 
+    fn off(&mut self, _: &mut Talk<W>) -> bool {
+        // Also what came a moment ago and does not stand here yet.
+        let is_on = |there: &&There| !there.on.borrow().is_empty();
+        self.there.as_ref().filter(is_on).map(|there| there.off.notify_one()).is_some()
+    }
+}
+
+impl Board {
     /// The lines about what is `on` by `now`, if any is due. `can_type` says whether somebody could
     /// end it here.
     fn tells(&mut self, on: Vec<Shown>, now: Instant, can_type: bool) -> Vec<String> {
@@ -254,4 +252,4 @@ fn until(one: &Shown) -> String {
 }
 
 #[cfg(test)]
-pub(in crate::mesh) mod tests;
+mod tests;
