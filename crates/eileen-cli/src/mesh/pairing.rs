@@ -275,8 +275,10 @@ impl<'a> Pairing<'a> {
                 }
             };
             let talks = &mut *talk;
-            let asks = move |candidate| self.asks(Side::Other, candidate, talks);
-            match self.node.join(&place, &code, None, asks).await {
+            let joined = self.node.join(&place, &code, None, move |candidate| {
+                self.asks(Side::Other, candidate, talks)
+            });
+            match joined.await {
                 Err(NodeError::NotPaired(End::TurnedAway)) if self.stage() == Stage::Before => {
                     talk.say(WRONG_CODE)?;
                 }
