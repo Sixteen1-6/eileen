@@ -209,18 +209,8 @@ struct World {
 
 impl Out for World {
     fn effect(&mut self, effect: Effect) {
-        if let Effect::Hook(_, HookReply::PreToolUse { request, decision }) = &effect
-            && let HookDecision::Tell { words }
-            | HookDecision::Ask { words: Some(words), .. }
-            | HookDecision::Deny { reason: words } = decision
-            && let Some(news) = self.news(words)
-        {
-            if self.uses.contains_key(request) {
-                self.beside.insert(*request, news);
-            } else {
-                // The session gave up on this one meanwhile, which the agent cannot know.
-                self.knows = news;
-            }
+        if let Effect::Hook(_, HookReply::PreToolUse { request, decision }) = &effect {
+            self.hears_beside(*request, decision);
         }
         match read(effect) {
             Act::Command(WorkerCmd::Start(spec)) => self.in_bypass = spec.bypass,
@@ -375,6 +365,23 @@ impl World {
         assert!(!(on && over), "{words}");
         self.told += usize::from(on || over);
         (on || over).then_some((self.told, on))
+    }
+
+    /// What the model is to read beside its use `number` of a tool.
+    fn hears_beside(&mut self, number: u64, decision: &HookDecision) {
+        let (HookDecision::Tell { words }
+        | HookDecision::Ask { words: Some(words), .. }
+        | HookDecision::Deny { reason: words }) = decision
+        else {
+            return;
+        };
+        let Some(news) = self.news(words) else { return };
+        if self.uses.contains_key(&number) {
+            self.beside.insert(number, news);
+        } else {
+            // The session gave up on this one meanwhile, which the agent cannot know.
+            self.knows = news;
+        }
     }
 
     fn line(&mut self, text: String) {
@@ -587,7 +594,7 @@ proptest! {
         old in prop::bool::weighted(0.2),
     ) {
         let mode = mode && knows_mode;
-        let world = World { deaf, mute, old, knows_mode, mode, strict, ..World::default() };
+        let world = World { deaf, mute, old, strict, knows_mode, mode, ..World::default() };
         let mut run = Run::new(world);
         let under = run.world.in_bypass;
         if begun {

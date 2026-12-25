@@ -12,10 +12,10 @@
 //!
 //! # Prior art
 //!
-//! RustDesk (c73b624d42, `src/server/connection.rs`), read on 2026-12-25, shows each connection in a
-//! window at the computer that is controlled. If that window does not open within some seconds, the
-//! connection ends on Windows and goes on unseen elsewhere. Here it ends everywhere, and each of its
-//! lines says until when it lasts and how to end it.
+//! `RustDesk` (c73b624d42, `src/server/connection.rs`), read on 2026-12-25, shows each connection in
+//! a window at the computer that is controlled. If that window does not open within some seconds,
+//! the connection ends on Windows and goes on unseen elsewhere. Here it ends everywhere, and each of
+//! its lines says until when it lasts and how to end it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::{Future, pending};
@@ -110,8 +110,7 @@ impl<S: Source> Link<S> {
 
     /// Passes on what is `on`, and logs what has changed.
     fn passes(&self, on: Vec<Shown>) {
-        let before = self.on.send_replace(on);
-        let on = self.on.borrow();
+        let before = self.on.borrow().clone();
         let is_in = |all: &[Shown], one: &Shown| all.iter().any(|other| other.id == one.id);
         for one in on.iter().filter(|one| !is_in(&before, one)) {
             let agent = one.agent.as_ref().map(|(agent, _)| agent.to_string());
@@ -120,6 +119,7 @@ impl<S: Source> Link<S> {
         for one in before.iter().filter(|one| !is_in(&on, one)) {
             tracing::info!(id = %one.id, home = %one.home, "the bypass mode is over here");
         }
+        self.on.send_replace(on);
     }
 
     /// Ends what is `on` for too long and stands in no terminal. `unseen` says since when each does
@@ -164,7 +164,7 @@ impl Board {
         {
             return;
         }
-        pending().await
+        pending::<()>().await;
     }
 
     /// Shows in `talk` what is on: what has changed as lines, and the time that is left in the

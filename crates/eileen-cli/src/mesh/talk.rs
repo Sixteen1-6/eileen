@@ -121,7 +121,7 @@ impl<W: Write> Talk<W> {
 
     /// The same, and what it shows goes to a terminal.
     #[must_use]
-    pub(super) fn seen(mut self) -> Self {
+    pub(super) const fn seen(mut self) -> Self {
         self.seen = true;
         self
     }

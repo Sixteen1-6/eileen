@@ -4,6 +4,7 @@
 //! gets to the agent as it was given, and that the bypass mode counts only where a terminal shows it.
 
 use std::future::pending;
+use std::io;
 use std::net::{IpAddr, Ipv4Addr};
 
 use eileen_contracts::core_io::EffectFamily;

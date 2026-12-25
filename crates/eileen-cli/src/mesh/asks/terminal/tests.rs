@@ -485,18 +485,18 @@ async fn whoever_sits_where_nobody_is_asked_sees_the_bypass_mode_and_ends_it() {
     let talk = Talk::new(typed, person.screen.clone());
     let ends = async { drop(ended.await) };
     let runs = spawn("test.terminal", runs(talk, None, board, news, says, ends));
-    let types = |line| keys.try_send(Typed::now(line)).unwrap();
-    types("off");
+    let enter = |line| keys.try_send(Typed::now(line)).unwrap();
+    enter("off");
     assert_eq!(person.until("\n").await, "The bypass mode is not on here.\n");
-    types("Hello?");
+    enter("Hello?");
     assert_eq!(person.until("\n").await, "Nothing waits for your answer.\n");
     // Whoever only presses Enter wants to know nothing.
-    types("");
+    enter("");
     yield_now().await;
     homes.say(vec![on(1, None)]);
     let shown = person.until("Type `off` to end it.\n").await;
     assert!(shown.starts_with("The bypass mode is on for the agents from desk"), "{shown}");
-    types("stop");
+    enter("stop");
     person
         .until("The bypass mode is over for the agents from desk. What already runs goes on.\n")
         .await;
