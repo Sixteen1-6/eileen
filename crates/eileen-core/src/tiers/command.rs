@@ -116,8 +116,13 @@ fn one(command: &Command, alone: bool, call: &Call<'_>, found: &mut Found) {
         if let Some(sets) = git.sets.or_else(|| first.filter(|first| *first == "config")) {
             return found.because(Why::GitSetting, sets);
         }
-        if first == Some("checkout") {
-            return found.because(Why::Checkout, &written(command));
+        let has_better = match first {
+            Some("checkout") => Some(Why::Checkout),
+            Some("grep") => Some(Why::GitGrep),
+            _ => None,
+        };
+        if let Some(why) = has_better {
+            return found.because(why, &written(command));
         }
     }
     if runs_others(&name, &command.args) {

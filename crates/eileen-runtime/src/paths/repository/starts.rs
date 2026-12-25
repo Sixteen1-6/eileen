@@ -143,7 +143,7 @@ impl Look<'_> {
         let mut looked = 0;
         while let Some(folder) = folders.get(looked).cloned() {
             looked += 1;
-            if self.repository(&folder)?.is_some() {
+            if self.repository(&folder, &found.work_tree)?.is_some() {
                 self.look_at(&folder, &mut starts)?;
                 // By its name here and not by where that leads, so that a link shows.
                 if self.entry(&folder, "modules")?.is_some() {

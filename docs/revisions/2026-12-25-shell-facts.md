@@ -9,11 +9,16 @@ of a worker's shell line lead and which repository each of its git commands uses
   its files, its objects or its branches somewhere else. The second would show what is not the job's
   under a name that is: with `extensions.refStorage` git 2.54 lists the branches of another
   repository.
+- It also says which one git finds and does not use, and why that counts: without a repository `git
+  diff a keys` compares two files as `diff` does, and reads `a` in the folder that a link `keys`
+  leads to. Git 2.54 does so where the repository belongs to another user (`safe.directory`), where
+  it is a bare one and the environment says `safe.bareRepository=explicit`, as every worker's does,
+  and below a folder of `GIT_CEILING_DIRECTORIES` or another disk's.
 - The repository of a submodule is the job's own too. Its git directory is
-  `.git/modules/<name>` of the job's repository, where a worker writes nothing without a yes by hand,
-  so `git -C sub status` is asked about no more often than `git status`. Hooks and programs are
-  those that the submodule names itself, and one whose files, objects or branches are somewhere else
-  gets no fact.
+  `.git/modules/<name>` of the job's repository, where a worker changes no setting and no hook
+  without a yes by hand, so `git -C sub status` is asked about no more often than `git status`.
+  Hooks and programs are those that the submodule names itself, and one whose files, objects or
+  branches are somewhere else gets no fact.
 - The settings of a submodule count like those of the repository around it, because `git status` runs
   the filters that they name. That a repository has a submodule does not count. An alias
   `credential-<name>` counts as a program, `true` as a merge driver does not, and a hook may be named
@@ -30,7 +35,8 @@ of a worker's shell line lead and which repository each of its git commands uses
   that nothing has yet is not followed: `mkdir -p ../.claude/skills/x/../../../job/y` makes a folder
   in the user's `.claude` on its way into the job's. The programs of Git Bash open `data.exe` or a
   link `data.lnk` for a `data` that nothing has, and a repository can bring along a link of that name
-  to a file outside. And to them the folder above the user's temporary one is Git's own.
+  to a file outside, or to another name that nothing has, where the same begins again. And to them
+  the folder above the user's temporary one is Git's own.
 - Section 4.7 and acceptance 9 of WP2 name the fuzz target `shell_facts`. A `.git` file, a `HEAD`, a
   `commondir` and git's settings are read before the user has said yes to anything, and a job can
   write some of them.

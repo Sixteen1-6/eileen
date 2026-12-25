@@ -132,9 +132,9 @@ fn a_colon_in_a_word_of_git_bash_is_read_both_ways() {
         "'/c/Users/u/job/x:y'",
         r"'\Users\u\job\x:y'",
         "~/x:y",
-        "'x:a=/c/y'",
+        "'xy:a=/c/z'",
         "\"it's/x:y\"",
-        "'x:a?'",
+        "'xy:a?'",
         "'sub.:x'",
         "'HEAD:./a'",
         "'caf\u{e9}:a'",
@@ -147,6 +147,7 @@ fn a_colon_in_a_word_of_git_bash_is_read_both_ways() {
         computer.disk.link(&at(&format!("~/job/{name}")), &at("~/.ssh"));
     }
     computer.disk.add(&at("~/job/sub\u{f03a}x"));
+    computer.disk.link(&at("~/job/my\u{f03a}key.exe"), &at("~/.ssh/id"));
     for (word, windows, git_bash) in rows {
         let mut expected = vec![format!("Read {windows}"), format!("Read {git_bash}")];
         expected.sort();
@@ -155,6 +156,7 @@ fn a_colon_in_a_word_of_git_bash_is_read_both_ways() {
         found.sort();
         assert_eq!(found, expected, "{word}");
     }
+    assert!(computer.paths("cat my:key").contains(&"Read Credential ~/.ssh/id".to_owned()));
     let is_unknown = |fact: &String| fact.starts_with("Read Unknown ");
     for word in unknown {
         let found = computer.paths(&format!("cat a {word}"));
@@ -182,6 +184,12 @@ fn a_name_that_nothing_has_stands_for_one_with_an_ending_to_git_bash() {
         ("gone", &["Read Elsewhere ~/other/gone"]),
         ("next", &["Read Elsewhere ~/other/key", id]),
         ("late", &["Read JobFolder ~/job/late", "Read Elsewhere ~/other/new"]),
+        ("later", &["Read JobFolder ~/job/later", "Read JobFolder ~/job/soon", id]),
+        (
+            "two/keys/id",
+            &["Read JobFolder ~/job/two/keys/id", "Read Elsewhere ~/other/keys/id", id],
+        ),
+        ("ring", &["Read JobFolder ~/job/ring", "Read JobFolder ~/job/round"]),
         // A plain file, and a shortcut, which tells where it leads.
         ("app", &["Read JobFolder ~/job/app", "Read JobFolder ~/job/app.exe"]),
         ("memo", &["Read JobFolder ~/job/memo", "Read JobFolder ~/job/memo.lnk", id]),
@@ -201,6 +209,12 @@ fn a_name_that_nothing_has_stands_for_one_with_an_ending_to_git_bash() {
             ("~/job/gone", "~/other/gone"),
             ("~/job/next", "~/other/key"),
             ("~/job/late.lnk", "~/other/new"),
+            ("~/job/later.lnk", "~/job/soon"),
+            ("~/job/soon.exe", "~/.ssh/id"),
+            ("~/job/two.lnk", "~/other"),
+            ("~/other/keys.lnk", "~/.ssh"),
+            ("~/job/ring.lnk", "~/job/round"),
+            ("~/job/round.lnk", "~/job/ring"),
             ("~/other/key.exe", "~/.ssh/id"),
             ("~/job/other.cmd", "~/.ssh/id"),
         ] {
@@ -223,6 +237,20 @@ fn a_name_that_nothing_has_stands_for_one_with_an_ending_to_git_bash() {
             if form == PathForm::Windows { "Unknown id" } else { "JobFolder ~/job/keys/id" };
         assert_eq!(computer.last_path("cd ./keys && cat id"), format!("Read {expected}"));
     }
+}
+
+#[test]
+fn a_name_that_leads_through_more_links_than_are_followed_is_unknown() {
+    let mut computer = Computer::new(PathForm::Windows);
+    let at = |path: String| spelled(PathForm::Windows, &path);
+    for n in 0..20 {
+        computer.disk.link(&at(format!("~/job/n{n}.lnk")), &at(format!("~/job/n{}", n + 1)));
+    }
+    // The name itself and fifteen links.
+    let found = computer.paths("cat n5");
+    assert!(found.contains(&"Read JobFolder ~/job/n20".to_owned()), "{found:?}");
+    assert!(!found.iter().any(|fact| fact.contains("Unknown")), "{found:?}");
+    assert_eq!(computer.paths("cat n4"), [HERE, "Read Unknown n4"]);
 }
 
 #[test]

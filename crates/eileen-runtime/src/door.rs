@@ -317,17 +317,28 @@ impl Until {
             Ok(())
         }
     }
+
+    fn git_files(&self) -> Result<&dyn GitFiles, NotRead> {
+        self.go("git_files").map_err(|_| NotRead::Os(io::ErrorKind::TimedOut))?;
+        Ok(&*self.files)
+    }
 }
 
 impl GitFiles for Until {
     fn read(&self, path: &str, longest: usize) -> Result<Vec<u8>, NotRead> {
-        self.go("read").map_err(|_| NotRead::Os(io::ErrorKind::TimedOut))?;
-        self.files.read(path, longest)
+        self.git_files()?.read(path, longest)
     }
 
     fn names(&self, path: &str, most: usize) -> Result<Vec<String>, NotRead> {
-        self.go("names").map_err(|_| NotRead::Os(io::ErrorKind::TimedOut))?;
-        self.files.names(path, most)
+        self.git_files()?.names(path, most)
+    }
+
+    fn is_ours(&self, path: &str) -> Result<bool, NotRead> {
+        self.git_files()?.is_ours(path)
+    }
+
+    fn disk(&self, path: &str) -> Result<u64, NotRead> {
+        self.git_files()?.disk(path)
     }
 }
 

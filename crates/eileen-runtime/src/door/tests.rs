@@ -1,14 +1,15 @@
 //! What a server that asks at the door may count on besides the decision, on paused tokio time:
-//! nothing stays behind of a call that nobody waits for any more, and a door that closes leaves
-//! nobody waiting. What a decision does, the bounds and the facts are tested through the hook
-//! endpoint (`loopback::server::tests`).
+//! the core hears of the call as it was told, a denial says why, nothing stays behind of a call that
+//! nobody waits for any more, and a door that closes leaves nobody waiting. What a decision does, the
+//! bounds and the facts are tested through the hook endpoint (`loopback::server::tests`).
 
 use std::num::NonZeroUsize;
 use std::pin::pin;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use eileen_contracts::core_io::Input;
+use eileen_contracts::core_io::{Input, PathClass};
 use eileen_contracts::harness::{HookDecision, HookRequest};
 use eileen_contracts::ids::{Envelope, Untrusted, WorkerSessionId};
 use eileen_platform::{
@@ -19,7 +20,7 @@ use serde_json::json;
 use tokio::sync::{Mutex, Notify};
 use tokio::time::{Instant, timeout};
 
-use super::{Call, Door, Limits};
+use super::{Call, DENY_BUSY, DENY_LATE, Door, Limits, PROBE_CALL, SHELL, Until, deny};
 use crate::paths::PathForm;
 use crate::paths::place::Grounds;
 use crate::paths::repository::OsFiles;
@@ -117,10 +118,94 @@ fn read() -> Call {
     }
 }
 
+/// The question that the core gets about `call`.
+async fn question(call: Call, probe: Arc<dyn PathProbe>) -> (WorkerSessionId, HookRequest) {
+    let (door, inputs, mut core) = door(probe, 8, 8);
+    tokio::select! {
+        decision = door.decide(call, Instant::now() + PATIENCE, &inputs) => panic!("{decision:?}"),
+        input = core.recv() => match input.unwrap().body {
+            Input::Hook(session, request) => (session, request),
+            other => panic!("{other:?}"),
+        },
+    }
+}
+
 /// Whether the core has a question about a call that it has not read yet.
 fn asked(core: &mut Receiver<Envelope<Input>>) -> bool {
     core.try_recv()
         .is_ok_and(|input| matches!(input.body, Input::Hook(_, HookRequest::PreToolUse { .. })))
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_core_hears_of_a_call_as_it_was_told_at_the_door() {
+    let (session, request) = question(call(), Arc::<FakePathProbe>::default()).await;
+    let HookRequest::PreToolUse { tool_name, tool_input, tool_use_id, .. } = request else {
+        panic!("{request:?}")
+    };
+    let told = call();
+    assert_eq!(session, told.session);
+    assert_eq!((tool_name, tool_input, tool_use_id), (told.tool, told.input, told.id));
+}
+
+/// A name that the disk is asked about for longer is one that nobody can place, and the call goes on
+/// to the core in good time.
+#[tokio::test(start_paused = true)]
+async fn the_disk_has_a_second_for_each_question_about_a_call() {
+    let line = || Call {
+        grounds: Arc::new(Grounds {
+            form: PathForm::Windows,
+            cwd: r"C:\job".to_owned(),
+            ..Grounds::default()
+        }),
+        tool: SHELL.to_owned(),
+        input: Untrusted::new(json!({ "command": "cat a.txt" })),
+        cwd: Some(r"C:\job".to_owned()),
+        ..call()
+    };
+    for (takes, placed) in [(900, true), (1100, false)] {
+        for call in [read(), line()] {
+            let tool = call.tool.clone();
+            let probe = Arc::<FakePathProbe>::default();
+            // With this library the folder would be Git Bash's own, where no name can be placed.
+            let missing = vec!["msys-2.0.dll".to_owned()];
+            let found = FinalPath { existing: r"C:\job\usr\bin".to_owned(), missing };
+            probe.set_final_path(r"C:\job\usr\bin\msys-2.0.dll", Ok(found));
+            probe.set_file_time(Duration::from_millis(takes));
+            let (_, request) = question(call, probe).await;
+            let HookRequest::PreToolUse { paths, .. } = request else { panic!("{request:?}") };
+            let known = paths.iter().any(|fact| fact.class != PathClass::Unknown);
+            assert_eq!(known, placed, "{tool}, {takes} ms: {paths:?}");
+        }
+    }
+}
+
+/// The first call has the one place, so there is none for the second, and nobody decides the first.
+#[tokio::test(start_paused = true)]
+async fn a_denial_tells_a_door_with_no_room_from_a_decision_that_did_not_come() {
+    let (door, inputs, _core) = door(Arc::<FakePathProbe>::default(), 1, 8);
+    let by = Instant::now() + PATIENCE;
+    let mut first = pin!(door.decide(call(), by, &inputs));
+    assert!(timeout(Duration::ZERO, &mut first).await.is_err(), "it waits for the core");
+    let shown = "Door { limits: Limits { pending: 1, placing: 1 }, waiting: 1, .. }";
+    assert_eq!(format!("{door:?}"), shown, "nothing of the call");
+    assert_eq!(door.decide(call(), by, &inputs).await, deny(DENY_BUSY));
+    assert_eq!(first.await, deny(DENY_LATE));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_call_that_the_disk_keeps_too_long_is_denied_as_late() {
+    let probe = Arc::<Held>::default();
+    let (door, inputs, mut core) = door(Arc::<Held>::clone(&probe), 8, 8);
+    let gate = probe.gate.lock().await;
+    let mut kept = pin!(door.decide(read(), Instant::now() + PATIENCE, &inputs));
+    tokio::select! {
+        decision = &mut kept => panic!("{decision:?}"),
+        () = probe.asked.notified() => {}
+    }
+    tokio::time::advance(PATIENCE).await;
+    assert_eq!(kept.await, deny(DENY_LATE));
+    drop(gate);
+    assert!(!asked(&mut core), "the core did not hear of it");
 }
 
 #[tokio::test(start_paused = true)]
@@ -179,7 +264,7 @@ async fn a_call_is_denied_at_once_when_the_core_s_queue_is_full() {
     let began = Instant::now();
     let ask = async || (door.decide(call(), began + PATIENCE, &inputs).await, Instant::now());
     let (_, (decision, at)) = tokio::join!(ask(), ask());
-    assert!(matches!(decision, HookDecision::Deny { .. }), "{decision:?}");
+    assert_eq!(decision, deny(DENY_BUSY));
     assert_eq!(at, began, "nobody waited for the deadline");
 }
 
@@ -198,4 +283,27 @@ async fn a_look_up_ends_with_the_question_that_was_open_when_the_asker_left() {
     // A look-up gives its one place back when it has ended.
     let _ended = door.placing.acquire().await.unwrap();
     assert_eq!(probe.fake.calls().len(), 1, "{:?}", probe.fake.calls());
+}
+
+/// What it asks of git's files is tested with the lines (`loopback::server::tests::lines`).
+#[test]
+fn a_look_up_that_was_stopped_has_no_question_left_for_the_disk() {
+    let probe = Arc::<FakePathProbe>::default();
+    let until = Until {
+        probe: Arc::<FakePathProbe>::clone(&probe),
+        files: Arc::new(OsFiles),
+        stop: Arc::new(AtomicBool::new(true)),
+    };
+    let path = r"C:\job\a.txt";
+    let refused = [
+        until.full_path(path).is_err(),
+        until.final_path(path, PROBE_CALL).is_err(),
+        until.link_names(path, PROBE_CALL).is_err(),
+        until.short_path(path, PROBE_CALL).is_err(),
+        until.share("server", "share", PROBE_CALL).is_err(),
+        until.shortcut_target(path, PROBE_CALL).is_err(),
+        until.handler("txt", PROBE_CALL).is_err(),
+    ];
+    assert_eq!(refused, [true; 7]);
+    assert!(probe.calls().is_empty(), "{:?}", probe.calls());
 }
