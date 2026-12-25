@@ -7,6 +7,16 @@
 //! (`docs/research/fixtures/wp3-approval/mcp-approve.json`). An allow is built only from a
 //! [`PendingAsk`], which only the guard's `PreToolUse` request makes, so it carries the input the
 //! guard saw and never the call's.
+//!
+//! `guard` is how Codex asks before it runs a call (decision D110). Codex cannot send a hook to
+//! an address as the claude CLI does, but one of its hooks can call a tool. So Eileen gives each
+//! Codex it starts one hook, which calls this tool with a [`Guard`] before every call and waits
+//! for the answer. The rules that judge Claude's `PreToolUse` judge it, and a call that needs a
+//! yes is asked about as `approve` asks. No model may call it: the shim lists it for none, and
+//! the dispatcher refuses a call with the id that Codex puts on a model's calls
+//! ([`CallMeta::tool_use_id`](super::CallMeta)). The reply is one text block that holds `{}` to
+//! let the call run, or a denial with its reason in the shape a `PreToolUse` hook answers with.
+//! It is never empty and never any other text, because Codex runs the call after either.
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -15,7 +25,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{ToolInput, input};
+use super::{GUARD, ToolInput, input};
 use crate::core_io::Content;
 use crate::harness::HookRequest;
 use crate::ids::Untrusted;
@@ -370,11 +380,49 @@ impl ApproveReply {
     }
 }
 
+/// `guard`: a call that Codex is about to run (decision D110). Codex's own hook sends it. Codex
+/// fills in every field but `shell`, which Eileen writes into the hook. All five are required: a
+/// call that lacks one is answered with an error, and Codex then stops the tool, since Eileen's
+/// hook is set to block when it fails.
+///
+/// The input names its paths as the model wrote them, and a relative one starts from `cwd`. No
+/// field carries `x-eileen-path`: the runtime reads the paths of the call that is judged by that
+/// call's own rules, as it does for Claude's `PreToolUse`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct Guard {
+    /// The tool, by the name Codex gives its hooks, where every shell is `Bash`.
+    pub tool_name: Untrusted<String>,
+    /// Its input, as Codex shows it to a hook.
+    pub tool_input: Untrusted<Value>,
+    /// Codex's id for the call. Its own question about the same call names it too.
+    pub tool_use_id: String,
+    /// The folder the call runs in.
+    pub cwd: Untrusted<String>,
+    /// The language of a command.
+    pub shell: GuardShell,
+}
+
+/// The language that Codex's shell tool reads a command in. Codex calls every shell `Bash`, on
+/// Windows too, where it runs PowerShell, so the tool's name does not say it. Eileen writes it
+/// into the hook when it starts the session, by the system it runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum GuardShell {
+    /// `sh`, `bash` or `zsh`: macOS and Linux.
+    Posix,
+    /// PowerShell: Windows.
+    PowerShell,
+    /// A shell this release does not know, whose commands it cannot read.
+    #[serde(other)]
+    Other,
+}
+
 pub(super) fn inputs(out: &mut BTreeMap<&'static str, ToolInput>) {
     input::<Report>(out, MODULE, "report");
     input::<RoutesLookup>(out, MODULE, "routes_lookup");
     input::<RoutesPropose>(out, MODULE, "routes_propose");
     input::<Approve>(out, MODULE, "approve");
+    input::<Guard>(out, MODULE, GUARD);
 }
 
 pub(crate) fn register(r: &mut Registry) {
@@ -387,4 +435,6 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<RoutesPropose>();
     r.add::<Approve>();
     r.add::<ApproveReply>();
+    r.add::<Guard>();
+    r.add::<GuardShell>();
 }
