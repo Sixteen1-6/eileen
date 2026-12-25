@@ -12,6 +12,8 @@ use crate::models::{Checked, CheckedFile};
 
 mod library;
 
+pub(crate) use library::{LibraryError, open as open_library};
+
 /// The commit the ONNX Runtime 1.28.2 that Eileen ships was built from, the one its tag v1.28.2
 /// points to, as the library's build text names it.
 const COMMIT: &str = "git-commit-id=33ca962";
@@ -20,7 +22,7 @@ const COMMIT: &str = "git-commit-id=33ca962";
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum LoadError {
     #[error(transparent)]
-    Library(#[from] &'static library::LibraryError),
+    Library(#[from] &'static LibraryError),
     #[error(transparent)]
     Model(#[from] ort::Error),
 }
