@@ -264,8 +264,7 @@ impl<W: Write, S: Source> Out for Hands<W, S> {
 
     fn send(&mut self, request: &Request, answer: Answer) {
         let said = match answer {
-            Answer::Yes(Yes::Once) => "yes",
-            Answer::Yes(Yes::Always) => "always",
+            Answer::Yes(yes) => yes.word(),
             Answer::No(_) => "no",
             Answer::Rule(_) => "no, by rule",
         };

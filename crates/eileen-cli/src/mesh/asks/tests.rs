@@ -346,7 +346,9 @@ fn a_no_is_the_answer_at_once_with_what_the_person_says() {
 fn anything_else_says_what_can_be_typed() {
     let mut home = Home::default();
     home.wants(run(1));
-    for line in ["", "yesno", "not now", "ok", "ask", "ask agains", "\u{fffd}"] {
+    // A key that is no letter stands in the line that it was typed in.
+    let keys = ["yes\u{7}", "\u{7}yes", "always\u{7}", "y\u{1b}[D", "no\u{7}", "\u{fffd}"];
+    for line in ["", "yesno", "not now", "ok", "ask", "ask agains"].into_iter().chain(keys) {
         assert_eq!(home.types(line), all([answers(Yes::Once)]), "{line:?}");
     }
     home.says_no(1);
@@ -398,11 +400,15 @@ fn only_a_check_that_is_passed_or_denied_answers() {
         ),
     ] {
         let mut home = Home::default();
-        home.wants(run(1));
+        let mut request = run(1);
+        request.want.covers = WantCovers::SameCall;
+        home.wants(request);
+        for word in ["yes", "always"] {
+            assert_eq!(home.types(word).len(), 2, "it can be asked again");
+            let still = format!("{says} {WHO} still waits: type `{word}` to try again, or `no`.");
+            assert_eq!(home.checked(ended.clone()), all([&still]), "{ended:?}");
+        }
         home.types("yes");
-        let still = format!("{says} {WHO} still waits: type `yes` to try again, or `no`.");
-        assert_eq!(home.checked(ended.clone()), all([&still]), "{ended:?}");
-        assert_eq!(home.types("yes").len(), 2, "it can be asked again");
         assert_eq!(home.checked(Ok(CheckAnswer::Denied)), all(["no to 1"]));
     }
 }
@@ -415,7 +421,7 @@ fn a_no_takes_the_open_check_back_and_whatever_comes_of_it_counts_for_nothing() 
     home.types("yes");
     assert_eq!(home.types("no"), all(["takes back", "no to 1"]));
     assert_eq!(home.went(1, Ok(())), all([&format!("{WHO} was told no."), "asks 2"]));
-    assert_eq!(home.types("yes"), all([CLOSES]), "its window is still there");
+    assert_eq!(home.types("yes"), all([&closing(Yes::Once)]), "its window is still there");
     assert_eq!(home.checked(Ok(CheckAnswer::Allowed)), all([]), "the yes was for the first one");
     let opens = "Person: let Claude on studio run “run 2” in shop";
     assert_eq!(home.types("yes"), all([opens, OPENS]));

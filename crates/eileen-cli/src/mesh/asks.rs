@@ -324,7 +324,7 @@ impl Asks {
         };
         let ask = self.open.iter().find(|ask| ask.key == key);
         if let (Some(why), Some(ask)) = (why, ask) {
-            let line = still_waits(&why, ask);
+            let line = still_waits(&why, ask, yes);
             self.say(&line, out);
         }
         self.goes_on(now, out);
@@ -523,12 +523,12 @@ impl Asks {
     /// Opens the system's check for the request that stands, and gives the line about it.
     fn opens_check(&mut self, key: Key, yes: Yes, out: &mut impl Out) -> Option<String> {
         if let Some(check) = &self.check {
-            return Some(if check.back { CLOSES } else { IS_OPEN }.to_owned());
+            return Some(if check.back { closing(yes) } else { IS_OPEN.to_owned() });
         }
         let ask = self.open.iter().find(|ask| ask.key == key)?;
         let words = match sentence(&ask.request, yes) {
             Ok(words) => words,
-            Err(error) => return Some(still_waits(&unasked(&Unasked::System(error)), ask)),
+            Err(error) => return Some(still_waits(&unasked(&Unasked::System(error)), ask, yes)),
         };
         let finger = ask.request.want.needs.contains(&WantNeed::Finger);
         out.check(words, if finger { CheckBy::Finger } else { CheckBy::Person });
@@ -667,8 +667,6 @@ const CUT: &str = "Your words are longer than an agent takes, so it hears the fi
 const OPENS: &str = "This computer now asks whether it is you. Until you answer it, you can still \
                      type `no` here.";
 const IS_OPEN: &str = "This computer asks you already. Answer it, or type `no` here.";
-const CLOSES: &str = "The last question of this computer is still closing. Type `yes` again in a \
-                      moment.";
 const LEFT: &str = "Nobody can type here any more, so each agent that needs your yes is told no. \
                     Start `eileen mesh serve` again to be asked.";
 const TOO_NARROW: &str = "An agent needs your yes, and this window is too narrow to show you what \
@@ -684,7 +682,13 @@ fn no_longer(ask: &Ask) -> String {
     format!("{} no longer waits for your answer.", ask.who())
 }
 
-/// The system's check of the person came to nothing, for this reason.
-fn still_waits(why: &str, ask: &Ask) -> String {
-    format!("{why} {} still waits: type `yes` to try again, or `no`.", ask.who())
+/// The system's check of this yes came to nothing, for this reason.
+fn still_waits(why: &str, ask: &Ask, yes: Yes) -> String {
+    format!("{why} {} still waits: type `{}` to try again, or `no`.", ask.who(), yes.word())
+}
+
+/// The window of a check that was taken back has not gone yet, so this yes opens none.
+fn closing(yes: Yes) -> String {
+    let word = yes.word();
+    format!("The last question of this computer is still closing. Type `{word}` again in a moment.")
 }

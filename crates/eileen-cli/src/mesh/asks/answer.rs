@@ -22,6 +22,14 @@ impl Yes {
         let each_time = want.needs.contains(&WantNeed::Finger);
         if want.covers == WantCovers::SameCall && !each_time { Self::Always } else { Self::Once }
     }
+
+    /// What the person types for it.
+    pub(super) const fn word(self) -> &'static str {
+        match self {
+            Self::Once => "yes",
+            Self::Always => "always",
+        }
+    }
 }
 
 /// An answer, and whose it is.

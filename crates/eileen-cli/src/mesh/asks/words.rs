@@ -66,8 +66,8 @@ impl<'a> Reply<'a> {
         if is("no") || is("n") {
             return Self::No(rest);
         }
-        for (said, yes) in [("yes", Yes::Once), ("y", Yes::Once), ("always", Yes::Always)] {
-            if is(said) {
+        for yes in [Yes::Once, Yes::Always] {
+            if is(yes.word()) || (yes == Yes::Once && is("y")) {
                 return if rest.is_empty() { Self::Yes(yes) } else { Self::YesAndMore };
             }
         }
