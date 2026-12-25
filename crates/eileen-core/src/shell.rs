@@ -101,10 +101,12 @@ pub const FOR_AGENTS: &str = "\
 Eileen reads every shell line before it runs, and the user is asked about each one that only a \
 shell can read. So write plain lines:\n\
 - One command after another with `&&`. Enter a folder by `./`: `cd ./src && cargo test`.\n\
-- Patterns in single quotes: `grep -rn 'fn .*main' src`.\n\
+- Patterns in single quotes, and words such as `'a=b'`: `grep -rn 'fn .*main' src`, \
+`make 'V=1'`.\n\
 - A commit message in double quotes, with a `-m` for each paragraph: \
 `git commit -m \"Fix the parser\" -m \"It read one word too many.\"`.\n\
-- `git switch main` for a branch and `git restore a.rs` for a file, never `git checkout`.\n\
+- `git switch main` for a branch and `git restore a.rs` for a file, never `git checkout`. \
+`rg`, not `git grep`.\n\
 - No `$` outside single quotes, not even `$?`, no backquotes, loops or variables, and no here \
 documents: write a file with the Write tool.\n\
 - In the background only what takes long: the user is asked about that too.";
@@ -203,8 +205,11 @@ pub enum Unclear {
     Redirection,
     /// A word of a shell's own grammar where a command begins: `if`, `for`, `time`, `export`.
     Keyword,
-    /// A variable set before a command or on its own, or a word after it that looks like one.
+    /// A variable set before a command or on its own.
     Assignment,
+    /// A word such as `a=b` after a command's name with no quotes, which some shell takes for a
+    /// variable.
+    BareAssignment,
     /// A command whose name begins with a character that some shell reads as more than a name.
     Name,
     /// One of the shell's own commands that can move it, run its words in it or change what comes

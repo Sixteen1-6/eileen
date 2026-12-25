@@ -16,6 +16,11 @@
 - Section 2.12 says that an agent hears how to write lines that can be read, that every line is asked
   by hand under a claude CLI that may answer it by its own reading, and how a reason is told to a
   person.
+- An agent hears how to write a part of a call better whenever nothing in it is refused, and no
+  longer only when that settles everything. `cd web && npm run build` was asked about as it stood,
+  though nobody could say which folder it meant. Two hints are new: `make 'V=1'` for `make V=1`,
+  since a word such as `V=1` was the reason for half of the everyday lines that a review found
+  unclear, and `git stash apply` for `git stash pop`.
 - Section 4.7: the fuzz target `shell_command` runs the rule and the two limits too.
 
 Contract change: none.

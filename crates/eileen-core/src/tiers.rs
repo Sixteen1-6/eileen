@@ -191,6 +191,9 @@ pub enum Why {
     Checkout,
     /// `git grep` in the files of the folder, which it opens behind a link as well.
     GitGrep,
+    /// `git stash pop`, which takes a stash away: one of the user's when nothing was stashed before
+    /// it.
+    StashPop,
     /// A command that is not known names a path where writing is refused.
     MayWrite,
     /// A command that runs what its words or its input say.
@@ -250,6 +253,7 @@ impl Why {
             | Self::NoRepository
             | Self::Checkout
             | Self::GitGrep
+            | Self::StashPop
             | Self::MayWrite
             | Self::RunsOthers
             | Self::UnknownAmongOthers => (Tier::Consequential, true),
@@ -265,36 +269,6 @@ impl Why {
             | Self::EileenTool
             | Self::OtherServer => (Tier::Consequential, false),
         }
-    }
-
-    /// How an agent writes the same so that nothing is in doubt, where that can be said.
-    const fn rewrite(self) -> Option<&'static str> {
-        if matches!(self, Self::Unclear(Unclear::BareFolder)) {
-            Some("Write `cd ./x` for `cd x`: a bare name can lead to another folder.")
-        } else if matches!(self, Self::Checkout) {
-            Some(
-                "Write `git switch` for a branch or a commit (with `--detach`), and `git restore` \
-                 for files: `git checkout` does not say which of them it means.",
-            )
-        } else if matches!(self, Self::GitGrep) {
-            Some(
-                "Write `rg` for `git grep`, which opens files behind links too. What git has \
-                 stored you can search: `git grep --cached x`, or `git grep x main -- src`.",
-            )
-        } else {
-            None
-        }
-    }
-}
-
-impl Verdict {
-    /// What the agent is told to write instead, when that settles every reason there is. Whoever
-    /// would ask the user refuses the call with these words instead.
-    #[must_use]
-    pub fn rewrite(&self) -> Option<&'static str> {
-        let mut rewrites = self.reasons.iter().map(|reason| reason.why.rewrite());
-        let first = rewrites.next()??;
-        rewrites.all(|rewrite| rewrite.is_some()).then_some(first)
     }
 }
 

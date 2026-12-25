@@ -5,12 +5,58 @@
 //! call passes for a sentence of Eileen's.
 //!
 //! The person has the whole call beside the sentence. The agent can do something about it: of a
-//! line that only a shell can read, it hears what is in the way.
+//! line that only a shell can read, it hears what is in the way, and of a part that it can write so
+//! that less is in doubt, how ([`Verdict::rewrite`]).
 
 use eileen_contracts::ids::{Personal, Untrusted};
+use eileen_contracts::jobs::Tier;
 
-use super::{MAX_ABOUT, Reason, Why, Wipe, Wiped};
+use super::{MAX_ABOUT, Reason, Verdict, Why, Wipe, Wiped};
 use crate::shell::{Access, Unclear};
+
+/// What an agent is told to write for a part of a line that would be asked about: something that
+/// passes, or that has a better question.
+const REWRITES: &[(Why, &str)] = &[
+    (
+        Why::Unclear(Unclear::BareAssignment),
+        "Write `'a=b'` for `a=b` after a command: without quotes it can be a variable.",
+    ),
+    (
+        Why::Unclear(Unclear::BareFolder),
+        "Write `cd ./x` for `cd x`: a bare name can lead to another folder.",
+    ),
+    (
+        Why::Checkout,
+        "Write `git switch` for a branch or a commit (with `--detach`), and `git restore` for \
+         files: `git checkout` does not say which of them it means.",
+    ),
+    (
+        Why::GitGrep,
+        "Write `rg` for `git grep`, which opens files behind links too. What git has stored you \
+         can search: `git grep --cached x`, or `git grep x main -- src`.",
+    ),
+    (
+        Why::StashPop,
+        "Write `git stash apply` for `git stash pop`, which takes a stash of the user's away when \
+         nothing was stashed before it.",
+    ),
+];
+
+impl Verdict {
+    /// How the agent can write the call so that less of it is in doubt, unless something in it is
+    /// refused anyway. Whoever would ask the user refuses it with these words instead. Written so,
+    /// it passes, or it is asked about with a better question.
+    #[must_use]
+    pub fn rewrite(&self) -> Option<String> {
+        if self.tier >= Tier::Blocked || self.reaches_eileen {
+            return None;
+        }
+        let is_there = |why: Why| self.reasons.iter().any(|reason| reason.why == why);
+        let hints = REWRITES.iter().filter(|(why, _)| is_there(*why)).map(|(_, words)| *words);
+        let hints: Vec<_> = hints.collect();
+        (!hints.is_empty()).then(|| hints.join(" "))
+    }
+}
 
 impl Why {
     /// The name of the rule, for a record, or for whoever has words of their own for it.
@@ -67,6 +113,12 @@ impl Why {
                 "It goes to a branch or throws away what was written into a file, and its words do \
                  not say which.",
             ),
+            Self::GitGrep => {
+                ("git_grep", "It prints from files behind links too, which can lead anywhere.")
+            }
+            Self::StashPop => {
+                ("stash_pop", "It takes a stash away, which can be one of the user's.")
+            }
             Self::MayWrite => (
                 "may_write",
                 "Eileen does not know what this does to a place that nothing may change.",
@@ -128,7 +180,7 @@ const fn unclear(what: Unclear) -> &'static str {
         Unclear::Pattern => only_a_shell!("a *, ?, [ or ] outside quotes"),
         Unclear::Exclamation => only_a_shell!("a ! outside single quotes"),
         Unclear::Hash => only_a_shell!("a # outside quotes"),
-        Unclear::Backslash => only_a_shell!("a backslash outside single quotes"),
+        Unclear::Backslash => only_a_shell!("a backslash that not every shell reads alike"),
         Unclear::Background => {
             "It goes on in the background, while later calls can change what it reads and runs."
         }
@@ -138,16 +190,20 @@ const fn unclear(what: Unclear) -> &'static str {
         Unclear::ProcessSubstitution => only_a_shell!("a <( or >("),
         Unclear::Redirection => only_a_shell!("a redirection that not every shell reads alike"),
         Unclear::Keyword => only_a_shell!("a word of the shell's own, such as if or for"),
-        Unclear::Assignment => only_a_shell!("a NAME=value, which sets a variable or may do so"),
+        Unclear::Assignment => only_a_shell!("a NAME=value, which sets a variable"),
+        Unclear::BareAssignment => {
+            only_a_shell!("a NAME=value without quotes, which may set a variable")
+        }
         Unclear::Name => only_a_shell!("a command's name that not every shell reads alike"),
         Unclear::Expansion => only_a_shell!("a ~, ^, = or ... that not every shell reads alike"),
         Unclear::QuotedTwice => only_a_shell!("two quoted pieces with nothing between them"),
         Unclear::Unfinished => only_a_shell!("a quote that does not end"),
         Unclear::Control => only_a_shell!("a character that nobody can see"),
         Unclear::NotAscii => only_a_shell!("a character outside ASCII that is not in quotes"),
-        Unclear::Folder => {
-            only_a_shell!("a command that can move the shell or runs its words in it")
+        Unclear::Builtin => {
+            only_a_shell!("a command of the shell's own, which can change what comes after it")
         }
+        Unclear::Folder => only_a_shell!("a cd that nobody else can follow"),
         Unclear::BareFolder => only_a_shell!("a cd to a bare name, which can lead elsewhere"),
         Unclear::TooMuch => only_a_shell!("its length"),
     }

@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::shell::{
     Access, Command, Joined, Line, MAX_BYTES, MAX_COMMANDS, MAX_FOLDERS, MAX_MARKS, MAX_WORDS,
-    Mark, Word, bash, bash_as_meant,
+    Mark, Unclear, Word, bash, bash_as_meant,
 };
 use crate::tiers::{Call, Decision, Here, Verdict, claude_tool_tier, decide, takes};
 
@@ -33,11 +33,13 @@ pub fn shell_command(data: &[u8]) -> Result<(), &'static str> {
         sentences(verdict)?;
     }
     let read = bash_as_meant(text);
-    let certain = read.clone().and_then(|(line, doubt)| doubt.map_or(Ok(line), Err));
+    let certain = read
+        .clone()
+        .and_then(|(line, doubts)| doubts.first().map_or(Ok(line), |doubt| Err(*doubt)));
     if bash(text) != certain || read != bash_as_meant(text) {
         return Err("a line read twice is not the same line");
     }
-    let Ok((line, doubt)) = read else { return Ok(()) };
+    let Ok((line, mut doubts)) = read else { return Ok(()) };
     limits(&line)?;
     let marks = line.marks();
     let numbered = |(number, name): (usize, &str)| name == format!("command#{number}");
@@ -55,7 +57,9 @@ pub fn shell_command(data: &[u8]) -> Result<(), &'static str> {
         }
     }
     let quoted = quoted(&line);
-    if quoted.len() <= MAX_BYTES && bash_as_meant(&quoted) != Ok((line, doubt)) {
+    // In quotes a word sets no variable.
+    doubts.retain(|doubt| *doubt != Unclear::BareAssignment);
+    if quoted.len() <= MAX_BYTES && bash_as_meant(&quoted) != Ok((line, doubts)) {
         return Err("a line with its words in quotes is another line");
     }
     let again = self::verdict("Bash", &quoted);

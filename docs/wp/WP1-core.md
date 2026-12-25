@@ -656,7 +656,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   first half of acceptance 6; the tier rule of section 2.12 follows on it): `eileen_core::shell`.
   The tool hands the line to whatever shell the user has, so the reader knows only a small
   language that zsh, bash 3.2 and bash 5 read alike, whatever their user has set. Everything else
-  is `Unclear` with one of 26 reasons, which asks the user and never refuses. One reading gives the
+  is `Unclear` with its reason, which asks the user and never refuses. One reading gives the
   commands and their words, the folders each may run in (every `cd` followed through `&&`, `||` and
   `;`), and the marks: the paths the runtime has to place, each under a name that its `PathFact`
   answers to.
@@ -689,18 +689,18 @@ Every pull request also meets the rules section 6.1 sets for every package.
   what a shell makes of the lines that are left out.
   What they, the shells' manuals and a review took out of the language: `~` after `=` or `:` (bash
   expands it, zsh does not); `=ls` (zsh puts the program's path there); `'a''b'` (a quote in between
-  under zsh's `rc_quotes`); `<1-9>` (a pattern in zsh); `&>>` (`&` and `>>` in bash 3.2); `1<x`
-  (zsh can refuse the command); a redirection without a command (zsh runs `cat`); `/dev/tcp/` (bash
-  opens a connection); a line break after a backslash in quotes (zsh's `csh_junkie_quotes`), and in
-  double ones a backslash after a character outside ASCII; `a=b` as an argument (bash's `keyword`);
-  `...` (a global alias of Oh My Zsh); `pushd`, `eval`, `hash` and all but seven of the shells' own
-  commands; `printf` with anything but words to print, and `test` with more than one question about
-  a file or a text, since zsh works a number out as a sum (`printf %d 'PATH=1'` sets `PATH`) and
-  `printf %n PATH` sets one in every shell; and a commit message in a here document that holds a
-  parenthesis, a quote, `$` or a backslash, since bash 3.2 ends the `$(` at the first `)` and runs
-  what follows it. `cd src`, which `CDPATH` can lead
-  elsewhere, has a reason of its own and a reading that takes it for `cd ./src`, so that whoever
-  judges the line can tell the agent to write that.
+  under zsh's `rc_quotes`); `<1-9>` (a pattern in zsh); `&>>` (`&` and `>>` in bash 3.2); `1<x` (zsh
+  can refuse the command); a redirection without a command (zsh runs `cat`); `/dev/tcp/` (bash opens
+  a connection); a line break after a backslash in quotes (zsh's `csh_junkie_quotes`), and in double
+  ones a backslash after a character outside ASCII; `...` (a global alias of Oh My Zsh); `pushd`,
+  `eval`, `hash` and all but seven of the shells' own commands; `printf` with anything but words to
+  print, and `test` with more than one question about a file or a text, since zsh works a number out
+  as a sum (`printf %d 'PATH=1'` sets `PATH`) and `printf %n PATH` sets one in every shell; and a
+  commit message in a here document that holds a parenthesis, a quote, `$` or a backslash, since
+  bash 3.2 ends the `$(` at the first `)` and runs what follows it. `cd src`, which `CDPATH` can
+  lead elsewhere, and `make V=1`, which sets a variable under bash's `keyword`, have reasons of
+  their own and a reading that takes them for `cd ./src` and `make 'V=1'`, so that whoever judges
+  the line can tell the agent to write that.
   Not covered: Git Bash on Windows, whose translation of paths is the runtime's to do; a function
   or an alias the user made under a program's name; and who uses it, since nothing calls it yet.
   Tests: `eileen-core::shell::tests::*`,
@@ -715,9 +715,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   shell can read are tier 2 by hand. The known commands are one table (`shell/known.rs`): what each
   does at most, the options it may have and what each takes, and which of its words are files. An
   option that is not there, or is only the beginning of one, makes the command unknown. Where the
-  agent can write the same so that nothing is in doubt, `Verdict::rewrite` holds the words that
-  tell it: `cd ./x` for `cd x`, `git switch` or `git restore` for `git checkout`, `rg` for `git
-  grep`.
+  agent can write a part of a line so that less is in doubt, `Verdict::rewrite` holds the words
+  that tell it (`REWRITES` in `tiers/words.rs`, a row for each): `cd ./x` for `cd x`, `'a=b'` for
+  `a=b`, `git switch` or `git restore` for `git checkout`, `rg` for `git grep`, `git stash apply`
+  for `git stash pop`.
   Read for it: Codex (openai/codex at `1c48bf80c587`,
   `codex-rs/shell-command/src/command_safety/is_dangerous_command.rs`), which looks for a few
   dangerous commands, behind `sudo` and `bash -c` too; Gemini CLI (google-gemini/gemini-cli at
