@@ -48,6 +48,7 @@ records when they exist.
 | 25 | `claude/project-thread-wpn092` | The nightly lane, from 2026-12-24: `nightly.yml` runs on `main` each night every test once and then the same tests again and again, on Linux, Windows and macOS, the audio ring's loom models, random simulator seeds, every fuzz target and cargo-deny with every feature. Its last job, `cargo xtask nightly-report`, opens an issue for each part that failed, or adds to it, and one for what failed in CI on `main`, with what each test said. Tests in `xtask::nightly::tests` and `workflows::tests::nightly`. Still to come: what the top of `nightly.yml` lists, and the weekly lane |
 | 26 | `amend/macos-when-ready` | The macOS lane waits until a pull request is ready, from 2026-12-24: GitHub runs five macOS jobs at once for the account, and drafts took them. On a draft without the label `macos`, `ci.yml` leaves `logic-macos` out and ends with `draft-green` in place of `all-green`; marking it ready runs what has not passed on its commit yet. Tests in `workflows::tests::lanes`, which run the step that decides with a stand-in for `gh`, and in `workflows::tests::mergify` |
 | 27 | `claude/project-thread-wpn092` | A fuzz corpus that grows, from 2026-12-25: every run of `fuzz.yml` starts from what the nights on `main` have found so far, and each night hands on what it has then, in the artifact `fuzz-corpus`, without the inputs that add nothing (`cargo xtask fuzz --prune`). Tests in `xtask::fuzz::prune::tests` and `workflows::tests::corpus`, which runs the steps that find, take up and replace it with a stand-in for `gh` |
+| 28 | `claude/project-thread-wpn092` | The merge queue's drafts without `pr-meta`, from 2026-12-25, in two steps, since Mergify reads `.mergify.yml` from `main` only: first the queue takes a skipped `pr-meta` on its draft, then the job leaves these drafts out. A pull request still enters the queue only with a `pr-meta` that passed. Test: `workflows::tests::mergify::a_skipped_pr_meta_counts_only_on_the_queues_draft` |
 
 `wp0/ci-bootstrap` holds the workspace root with the pins of section 4.1, the configuration of
 section 4b, `ci.yml` (`plan`, `hygiene`, `logic-linux`, `windows-clippy`, `windows-test`,
@@ -1374,6 +1375,24 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   `all-green` among them. Declined for the same reason: an `all-green` that is skipped or passes on
   such a draft, since it would let the pull request merge from the moment it is ready until the next
   run starts. Hence the other name.
+- The merge queue's drafts without `pr-meta`, 2026-12-25. Mergify writes the state of each check
+  into the description of its draft. That edit starts `pr-meta` again, which takes the state of the
+  check back to "waiting", so Mergify edits the description again, and once more when the check has
+  passed. When a runner comes at once, that is over before Mergify looks. While runners were scarce
+  it went on for up to 11 minutes: 356 runs for 80 drafts in 9 hours, up to 11 for one. 254 of them
+  took a runner to do nothing, and one that still waits for its runner when the other checks have
+  passed would hold up the merge.
+  - A job that its condition leaves out takes no runner and has no state in between. Its conclusion
+    is `skipped`, which `check-success` does not match, so the queue has to take that on its draft.
+    Mergify's page on [how conditions read checks](https://docs.mergify.com/configuration/conditions/checks)
+    has this `or`. For a pull request that wants to enter the queue a skipped check still does not
+    count, although GitHub's branch protection would let it pass, and so would the conditions that
+    Mergify adds for that.
+  - Judged and not chosen: another name for the job when Mergify edits, as `ci.yml` ends with
+    `draft-green`, so that the first run's pass stays the newest. It needs the condition in three
+    places, one of them so that the edit does not cancel the first run. Nor a queue without drafts,
+    which is a setting in Mergify's dashboard and needs every lane to run on pushes to the queue's
+    [branches](https://docs.mergify.com/merge-queue/batches/ci).
 
 ## Measurements
 
