@@ -70,8 +70,8 @@ A small fix inside a settled design needs no survey.
 draft that changes code is tested on Linux and Windows only. Its checks end with `draft-green`, and
 nothing merges on that. Once the pull request is ready, CI runs what has not passed on its commit
 yet and ends with `all-green`. To test a draft on macOS before that, such as one that changes a
-`-mac` crate, give it the label `macos` (`gh pr edit <number> --add-label macos`). It counts from the
-next push on, or when you run the last checks again (`gh run rerun <run id>`).
+`-mac` crate, give it the label `macos` (`gh pr edit <number> --add-label macos`). It counts from
+the next push on, or when you run the last checks again (`gh run rerun <run id>`).
 
 Documents no package owns, [docs/BUILD.md](docs/BUILD.md), [docs/DECISIONS.md](docs/DECISIONS.md)
 and [docs/OWNER-DIRECTION.md](docs/OWNER-DIRECTION.md), change only through an `amendment` pull
