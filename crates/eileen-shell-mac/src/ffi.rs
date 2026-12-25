@@ -1,7 +1,10 @@
-//! The Darwin calls the shell makes, all in libSystem: `sysctlbyname` for sizes, swap and the
+//! The Darwin calls the shell makes in libSystem: `sysctlbyname` for sizes, swap and the
 //! processor, `host_statistics64` for the VM counters, `host_statistics` for the CPU ticks,
 //! `statfs` for a volume, libproc for the process list, `gethostuuid` for the platform UUID and
 //! `localtime_r` for the local time. Each becomes a safe function that answers `PlatformError`.
+//! `local_auth` holds the calls of the one framework, `LocalAuthentication`.
+
+mod local_auth;
 
 use std::ffi::{CStr, CString, c_char, c_void};
 use std::io;
@@ -11,6 +14,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use eileen_platform::PlatformError;
+
+pub(crate) use local_auth::{Context, has_screen};
 
 use crate::memory::Pages;
 use crate::probe::{CpuTicks, Volume};

@@ -1,16 +1,17 @@
 //! Eileen's shell on macOS (BUILD.md sections 2.5, 3.4 and 6.14, docs/MACOS.md section 4):
 //! `eileen-platform`'s `SystemMemory`, `MachineIdentity` and `MachineProbe` for WP13's phase A1,
-//! and the time zone reader. The menu-bar item, the mute hotkey, notifications, login start and
-//! the Keychain follow.
+//! `PersonCheck` and the time zone reader. The menu-bar item, the mute hotkey, notifications,
+//! login start and the Keychain follow.
 //!
 //! # Owns
 //!
-//! - `MacSystemMemory`: available memory, commit headroom and the paging rate from Mach's VM
+//! - `MacSystemMemory` (available memory, commit headroom and the paging rate from Mach's VM
 //!   counters and `vm.swapusage`, by the build guard's macOS formula, and the largest process
-//!   outside Eileen's tree from libproc.
-//! - `MacMachineIdentity` (the platform UUID, through `gethostuuid`) and `MacMachineProbe`
-//!   (processor, memory, OS build and data volume from `sysctlbyname` and `statfs`, load from
-//!   Mach's CPU ticks; GPU, power and displays not yet).
+//!   outside Eileen's tree from libproc), `MacMachineIdentity` (the platform UUID, through
+//!   `gethostuuid`) and `MacMachineProbe` (processor, memory, OS build and data volume from
+//!   `sysctlbyname` and `statfs`, load from Mach's CPU ticks; GPU, power and displays not yet).
+//! - `MacPersonCheck`, Touch ID or the account's password for one question at a time, through
+//!   `LocalAuthentication` (decision D108); the doc of `person_check` says how a question runs.
 //! - `zone::local_offsets`, the offsets from UTC over two years, from `localtime_r`, for the
 //!   core's local time (decision D86); and the private `ffi` module, every Darwin call the crate
 //!   makes.
@@ -25,8 +26,10 @@
 //! - Apple silicon only (decision D90): the crate is `cfg(all(target_os = "macos", target_arch =
 //!   "aarch64"))` and compiles to an empty library with no dependencies elsewhere, because the
 //!   layouts and page size it reads are arm64's; `logic-macos` in CI builds and tests it.
-//! - Unsafe code only in the private `ffi` module, one operation per block (check 10), and only
-//!   libSystem calls: no framework is linked and no native library declared (check 15).
+//! - Unsafe code only in the private `ffi` module, one operation per block (check 10). Its calls
+//!   are libSystem's; `ffi/local_auth.rs` alone links more, `LocalAuthentication` and `libobjc`.
+//! - A yes of the person counts for its own question, and only in that question's time
+//!   (`person_check::tests::a_yes_after_its_time_counts_for_nothing`).
 //! - Memory figures follow `eileen-buildguard`'s macOS formula, so the runtime and the guard
 //!   agree (`memory::tests::available_memory_counts_speculative_pages_once_and_fits_in_ram`,
 //!   `memory::tests::the_rate_counts_swapins_over_the_interval`).
@@ -52,6 +55,8 @@
 //!   read this Mac's real memory, UUID, machine facts and time zone, which hold on any Mac, CI's
 //!   runners included. Named zones are read in copies of the test binary with `TZ` set, started
 //!   through the supervisor.
+//! - No test brings up the system's window: a build for this crate's tests has no `LAContext` that
+//!   can (`ffi::local_auth`). Elsewhere it would come, so other crates test with `FakePersonCheck`.
 //! - A bug here starts as admission that lets a job in while macOS swaps, or a machine hash that
 //!   changes between starts.
 //!
@@ -76,24 +81,27 @@
 
 #[expect(
     unsafe_code,
-    reason = "the Darwin calls for memory, processes, volumes, the UUID and the local time"
+    reason = "the Darwin calls for memory, processes, volumes, the UUID, the local time and the \
+              check of the person"
 )]
 mod ffi;
 mod identity;
 mod memory;
+mod person_check;
 mod probe;
 mod processes;
 pub mod zone;
 
 pub use identity::MacMachineIdentity;
 pub use memory::{MIN_RATE_INTERVAL_MS, MacSystemMemory};
+pub use person_check::MacPersonCheck;
 pub use probe::MacMachineProbe;
 
 #[cfg(test)]
 mod tests {
-    use eileen_platform::{MachineIdentity, MachineProbe, SystemMemory};
+    use eileen_platform::{MachineIdentity, MachineProbe, PersonCheck, SystemMemory};
 
-    use super::{MacMachineIdentity, MacMachineProbe, MacSystemMemory};
+    use super::{MacMachineIdentity, MacMachineProbe, MacPersonCheck, MacSystemMemory};
 
     /// The traits need them across threads: the runtime samples on a task of its own.
     #[test]
@@ -102,10 +110,12 @@ mod tests {
         serves::<MacSystemMemory>();
         serves::<MacMachineIdentity>();
         serves::<MacMachineProbe>();
+        serves::<MacPersonCheck>();
         let probe: Box<dyn MachineProbe> = Box::new(MacMachineProbe::new(std::env::temp_dir()));
         assert!(probe.load().is_ok(), "a load through the trait");
         let memory: Box<dyn SystemMemory> = Box::new(MacSystemMemory::system().unwrap());
         let identity: Box<dyn MachineIdentity> = Box::new(MacMachineIdentity::system());
+        let _person: Box<dyn PersonCheck> = Box::new(MacPersonCheck::system());
         assert!(memory.sample().is_ok(), "a sample through the trait");
         assert!(identity.os_machine_id().unwrap().is_some(), "an id through the trait");
     }
