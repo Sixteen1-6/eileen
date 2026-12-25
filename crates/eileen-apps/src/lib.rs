@@ -2,10 +2,9 @@
 //! tools, with the Resolve bridge and its MCP route, media and the URL builder for video pages,
 //! Office, Explorer, recent work, face picking and sharpness on images, and `routes_lookup`, run
 //! as the `eileen-apps` sidecar. A lib and a binary. WP6 is building it: the registry half of
-//! `routes_lookup` ([`routes`]), the open rules ([`open`]), face geometry ([`faces`]),
-//! recent-work ranking ([`recent`]), install plans ([`install`]), the render watch ([`render`]),
-//! the media history ([`media`]), the Resolve gate ([`resolve`]) and the lines of its bridge
-//! ([`resolve::bridge`]) exist; the binary still says it is not built yet.
+//! `routes_lookup` ([`routes`]), the open rules ([`open`]), face geometry ([`faces`]), recent-work
+//! ranking ([`recent`]), install plans ([`install`]), the render watch ([`render`]), the media
+//! history ([`media`]) and the way to Resolve ([`resolve`]) exist; the binary is not built yet.
 //!
 //! # Owns
 //!
@@ -66,7 +65,8 @@
 //!   search matches any part of a server's name, sorted by name: the first page is mostly about
 //!   something else (see [`routes`]).
 //! - A publisher can write parts of the lockfile npm writes, and npm reads more into one than
-//!   JSON says, so `npm ci` gets only a lockfile that Eileen wrote (see [`install::lock`]).
+//!   JSON says, so `npm ci` gets only a lockfile that Eileen wrote. It calls no package optional,
+//!   since npm goes on without one of those and says nothing (see [`install::lock`]).
 //!
 //! # Logs and tracing
 //!
