@@ -96,6 +96,9 @@ async fn a_silent_computer_holds_up_the_search_for_an_agent_for_four_seconds() {
     let after = world.another();
     let (waited, took) = after.wait(&[&agent], 0).await;
     assert_eq!((took, ids(&waited, "ready")), (SECOND * 4, vec![agent]));
+    // It is looked for every ten seconds, but not when the wait would be over before the look is.
+    let (waited, took) = after.wait(&[&nobody()], 45).await;
+    assert_eq!((took, ids(&waited, "away")), (SECOND * 45, vec![nobody()]));
 }
 
 #[tokio::test(start_paused = true)]
