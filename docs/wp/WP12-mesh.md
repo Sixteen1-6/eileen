@@ -20,7 +20,7 @@ WP12 owns `crates/eileen-mesh`, the `eileen mesh` subcommands, Mesh's fuzz targe
 | Stage | State |
 |---|---|
 | S1, link | the link itself, without IO, is built (2026-12-23); its fuzz target `mesh_link` too; the file of keys and paired computers (`eileen_mesh::roster`) too; it runs over a real TCP connection (`eileen_mesh::conn`), tried on one computer only, and over a simulated network that cuts, falls silent and damages bytes (`tests/it/sim.rs`); when to dial again is `eileen_mesh::redial`. What is left of S1: nothing resends what a fault lost, which S2's requests settle |
-| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). `MeshBackend` with its conformance suite is built too (`eileen_mesh::backend`). A starter over `eileen-harness`, permission requests, `eileen mesh serve` and the MCP tools are next |
+| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). `MeshBackend` with its conformance suite is built too (`eileen_mesh::backend`). So are `eileen_mesh::remote`, which keeps requests and entries across a cut link, and `eileen_mesh::serve::Node`, which keeps the connections. Both are tried over TCP on one computer only, with stand-ins for agents. A starter over `eileen-harness`, permission requests, `eileen mesh serve` and the MCP tools are next |
 | S3, Codex and the other routes | not started |
 | S4, relay and discovery | not started |
 | S5, phone | not started |
@@ -83,6 +83,10 @@ Read in their code on 2026-12-23.
 | `snow` 0.10.3 | `builder.rs`, `handshakestate.rs`, `resolvers/default.rs` | the handshakes and the ciphers | the caller's randomness, served once; the all-zero check, which `snow` leaves to its caller |
 | Paseo (`packages/server/src/server/agent`, [bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2/packages/server/src/server/agent)) | `tool-policy.ts`, the Claude provider | a question is held until somebody answers it or its turn ends | whoever starts an agent there picks what it may do unasked. Here a start names no permissions: one rule in the core's code says it for this computer's workers and for the agents of another |
 | Codex (`codex-rs`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf8/codex-rs), read on 2026-12-24) | `app-server/src/request_processors/thread_processor.rs`, `config/src/config_requirements.rs`, `config/src/constraint.rs` | the computer that runs the agent has the last word: a start whose approval policy or sandbox its own list does not have is refused | a start names a folder and nothing else to refuse. There, a start that may write also marks its folder as trusted for good in Codex's own settings, so the driver of stage S3 has to ask Codex not to |
+| Syncthing ([3875bc4](https://github.com/syncthing/syncthing/tree/3875bc4), read on 2026-12-24) | `lib/connections`, `lib/protocol/protocol.go` | all addresses of a computer are dialled side by side, each a little after the one before | the newest connection takes the place of the older. There it is refused until the old one has been silent for five minutes |
+| Tailscale (71dd0c8, read on 2026-12-24) | `control/controlhttp`, `derp/derphttp/mesh_client.go` | the first address on which the computer proves itself wins | a quiet connection is replaced before it is given up, and a computer that returns tells only what is new. There the watcher forgets all it knew and is told it again |
+| rust-libp2p (d1d9a59, read on 2026-12-24) | `swarm/src/connection`, `protocols/request-response` | several dials at once, with a limit | a request outlives the connection it was made on, which ends it there and in Syncthing |
+| Paseo (bc15df2, read on 2026-12-24) | `docs/timeline-sync.md`, `packages/client/src/daemon-client-core.ts` | a gap is read page by page until nothing newer is left; a request that comes to nothing says whether it may have been carried out | the request is made again by itself after a cut, and only of the run that was asked first |
 | Paseo (`packages/server/src/server/agent`, bc15df2) | `agent-manager.ts`, `agent-timeline-store-types.ts` | one book of agents for every vendor; numbered entries, read from the last one a reader has | what is kept is bounded, and a reader is told what was dropped; a session is one future, so none runs on that the book calls ended; a request made twice acts once |
 
 ## What nodes say to each other
@@ -101,7 +105,8 @@ Two computers are never updated at the same moment, so the layer above the link 
    the other computers yet; that is a request of its own.
 3. **Built.** Each start of a node draws a random name for that run and says it in the greeting. A node
    remembers what it was asked only while it runs, so a request that got no answer may be made again only
-   where the run is the same. Otherwise a restart in between would start a task twice.
+   where the run is the same. Otherwise a restart in between would start a task twice. The same goes for a
+   request that somebody else makes again later.
 4. **Next.** An agent's route is an open string that a node lists with its version and what it can do, the
    contracts `Route` once that is an open name. Nothing in the requests or in `MeshBackend` is one vendor's
    or OpenHarness's own.
@@ -124,6 +129,34 @@ requests' types go there, by amendment. The envelope stays here, since only this
   too, and reads on from its last entry over the next connection.
 - **Closing is told.** The agents end first, each home hears how, and only then do the connections say
   goodbye.
+
+## The node, as built
+
+`eileen_mesh::serve` keeps the connections, and `eileen_mesh::remote` what must outlive them. What building
+them settled:
+
+- **An order is carried out once.** A request waits while the computer is away, and is made again after a
+  cut, unchanged. What one run of Eileen was asked is never asked of a later one, which does not know what
+  was done already. Whoever asked hears that Eileen started anew there, and looks.
+- **Every entry is heard once, in order.** A home that finds a number missing reads on from the last one it
+  has. What the other computer no longer has is told as lost, and an agent whose run is over as gone.
+- **The newest connection counts**, once it has greeted. A quiet one is dialled beside after 9 s and goes
+  on until the new one is up. With 12 s, as planned at first, an outage of one second cost 11.
+- **A computer is back within 10 s of the network**, also when the network goes once more during a dial. So
+  each step of a dial has 5 s: finding the addresses, opening a connection, the proof and the greeting.
+- **A stranger elsewhere keeps no computer out.** 128 connections may be unproven at once, for 10 s each,
+  and a newcomer gets the oldest place of whoever holds the most. Somebody at the computer's own address,
+  behind the same router for one, or with an address for each place, has to take all of them while it
+  proves itself. Where what is sent takes 50 ms that is about 500 connections a second. Each place is an
+  open file, of which a program that was started from a terminal on macOS often has 256, so there are no
+  more. The plan's limit of 4 for each address would shut out computers behind one router.
+- **Forgetting counts at once**, also while the disk does not answer. It is stored even if nobody waits for
+  that any more, and in its turn, so a forgotten computer does not return with the next start.
+- **A fault in this program costs a connection and no computer.** A starter that panics when it is asked
+  what can start offers nothing. A task that keeps a computer and panics is begun again after 5 s.
+- **The log says who came and went, and why**, but for each computer only every 10 s. One that comes and
+  goes without end would else push everything else out of it.
+- **Closing takes 17 s at the most.** The agents end, the homes hear how, and then come the goodbyes.
 
 ## The backend trait, as built
 
