@@ -83,12 +83,20 @@ pub enum MeshError {
          once more."
     )]
     NotKept(io::ErrorKind),
-    /// Another program listens on the port.
+    /// Another program listens on the port where a computer is to pair.
     #[error(
         "Another program on this computer uses port {0} already. Choose another one with \
          `--listen ADDRESS:PORT`."
     )]
     PortTaken(u16),
+    /// Another program listens on the port where computers that are paired already are to come.
+    #[error(
+        "Another program on this computer uses port {0} already. End that program. Or choose \
+         another port with `--listen ADDRESS:PORT` in both `eileen mesh pair` and `eileen mesh \
+         serve`, and pair your other computers once more, since each keeps the address at which it \
+         paired."
+    )]
+    TheirPortTaken(u16),
     /// This computer cannot give orders yet.
     #[error(
         "Your Claude cannot start agents from this system yet, so this computer can only join \

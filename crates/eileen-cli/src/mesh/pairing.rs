@@ -65,7 +65,7 @@ pub(super) fn pair(at: SocketAddr) -> Result<(), MeshError> {
     Process::scope(held.folder().path(), |process| {
         let (pairing, service, listener) = process.enter(|root| {
             let (pairing, service) = Pairing::new(&held, root.clock, Box::new(Nobody))?;
-            Ok::<_, MeshError>((pairing, service, listen(at)?))
+            Ok::<_, MeshError>((pairing, service, listen(at, MeshError::PortTaken)?))
         })?;
         process.run("pairing", |shutdown| async move {
             let mut talk = Talk::here()?;
@@ -118,11 +118,11 @@ impl Network for Nobody {
 ///
 /// # Errors
 ///
-/// [`MeshError::PortTaken`] when another program listens there.
-pub fn listen(at: SocketAddr) -> Result<Box<dyn Listener>, MeshError> {
+/// `taken` with the port when another program listens there.
+pub fn listen(at: SocketAddr, taken: fn(u16) -> MeshError) -> Result<Box<dyn Listener>, MeshError> {
     let failed = |error: io::Error| {
         if error.kind() == io::ErrorKind::AddrInUse {
-            return MeshError::PortTaken(at.port());
+            return taken(at.port());
         }
         cannot("listen for your other computers")(error)
     };

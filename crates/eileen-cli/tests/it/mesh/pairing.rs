@@ -248,8 +248,10 @@ async fn both_while<A, B>(
     let (pairing, service) = Pairing::new(home, &clock, Box::new(Nobody)).unwrap();
     let dialer = Box::new(LateDialer(Tcp::default(), other_plays.hears_ends.subscribe()));
     let (joining, _service) = Pairing::new(other, &clock, dialer).unwrap();
-    let listener: Box<dyn Listener> =
-        Box::new(LateListener(listen(at).unwrap(), at_home_plays.hears_ends.subscribe()));
+    let listener: Box<dyn Listener> = Box::new(LateListener(
+        listen(at, MeshError::PortTaken).unwrap(),
+        at_home_plays.hears_ends.subscribe(),
+    ));
     let [stops, stops_there] = [at_home_plays, other_plays].map(|plays| plays.stop.notified());
     let pair = pairing.shows_a_code(service, (listener, at), &mut shows, stops);
     let join = joining.asks_for_a_code(Some(at.to_string()), &mut asks, stops_there);
@@ -536,7 +538,8 @@ async fn why_two_computers_did_not_pair_is_said() {
 
     let at = free();
     let _another_program = TcpListener::bind(at).unwrap();
-    assert_eq!(listen(at).err(), Some(MeshError::PortTaken(at.port())));
+    let taken = listen(at, MeshError::PortTaken).err();
+    assert_eq!(taken, Some(MeshError::PortTaken(at.port())));
     let folder = laptop.folder().path().join("roster.json");
     assert!(fs::read_to_string(folder).unwrap().contains("\"paired\": []"));
 }
