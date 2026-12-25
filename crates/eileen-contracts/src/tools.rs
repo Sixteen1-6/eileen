@@ -340,9 +340,11 @@ pub struct CallLine {
 pub struct CallMeta {
     /// The caller's W3C `traceparent`, when it sent one.
     pub traceparent: Option<String>,
-    /// The CLI's own id for the tool use, from `_meta["claudecode/toolUseId"]`, when it sent
-    /// one: the id of a `tool_use` block on its output. The shim passes it on unchecked, so it
-    /// can only take an origin from a call, never give one.
+    /// The vendor's own id for the tool use, when its program sent one: from the claude CLI
+    /// `_meta["claudecode/toolUseId"]`, the id of a `tool_use` block on its output; from Codex
+    /// `_meta.callId`, which it puts on every call a model makes and on none its hook makes. The
+    /// shim passes it on unchecked, so it can only take an origin from a call, never give one,
+    /// and a call of [`GUARD`] that has one is refused.
     pub tool_use_id: Option<String>,
 }
 
@@ -406,10 +408,11 @@ fn tool_schema<T: JsonSchema>() -> Value {
     crate::schema::settings().into_generator().into_root_schema_for::<T>().to_value()
 }
 
-/// The tools of a toolset (the table of section 3.3.9). `approve`, in the worker toolset, is the
-/// permission-prompt tool WP3's contract test picked, which the CLI keeps out of the model's tool
-/// list; `session_skills` is in the session toolset only with `claude_plugin.share_skills` on,
-/// a condition the dispatcher applies.
+/// The tools of a toolset (the table of section 3.3.9). Two of the worker toolset are for the
+/// vendor's program and never for a model: `approve`, the permission-prompt tool WP3's contract
+/// test picked, which the claude CLI keeps out of the model's tool list, and [`GUARD`], which
+/// Codex's hook calls and no list shows. `session_skills` is in the session toolset only with
+/// `claude_plugin.share_skills` on. The dispatcher applies both conditions.
 #[must_use]
 pub const fn toolset_members(toolset: Toolset) -> &'static [&'static str] {
     match toolset {
@@ -459,8 +462,14 @@ const ACT_TOOLS: &[&str] = &[
     "apps_resolve",
 ];
 
+/// `guard`, the tool with which Codex asks before it runs a call (decision D110). Codex's own
+/// hook calls it, never a model: no list shows it, and the dispatcher refuses a model's own call
+/// of it. Its arguments are [`worker::Guard`].
+pub const GUARD: &str = "guard";
+
 /// The `worker` toolset.
-const WORKER_TOOLS: &[&str] = &["ask_user", "report", "routes_lookup", "routes_propose", "approve"];
+const WORKER_TOOLS: &[&str] =
+    &["ask_user", "report", "routes_lookup", "routes_propose", "approve", GUARD];
 
 /// The `desktop` toolset.
 const DESKTOP_TOOLS: &[&str] = &[
