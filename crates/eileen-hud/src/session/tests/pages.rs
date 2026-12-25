@@ -4,16 +4,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 
-use eileen_contracts::hud::{HudApproval, HudInput, HudPanel, HudState};
-use eileen_contracts::ids::Untrusted;
+use eileen_contracts::hud::{Corner, HudApproval, HudInput, HudPanel, HudState, HudTurned};
+use eileen_contracts::ids::{TurnId, Untrusted};
 use eileen_contracts::jobs::Tier;
 
 use super::{
-    Session, asking, at, click, confirm, delete, draft, draws, email, find, frame, reply, say,
-    server, show, state, up, with, words,
+    DESKTOP, Session, asking, at, click, confirm, delete, draft, draws, email, find, frame, reply,
+    say, server, show, state, up, with, words,
 };
 use crate::draw::{Frame, Item, Keep, Rect};
 use crate::layout::Screen;
+use crate::pages::Paged;
+use crate::protocol::{decode_input, encode_state};
 use crate::session::{Click, Does, MIN_SETTLE};
 use crate::text::FixedWidth;
 
@@ -140,6 +142,10 @@ fn a_text_stays_on_its_page_only_while_what_was_read_of_it_holds() {
     let text = steps().repeat(3);
     let more = format!("{text}and more\n");
     let asks = |state: HudState| HudState { approvals: asking(&[email()]).approvals, ..state };
+    let lines = |text: &str| text.lines().map(str::to_owned).collect();
+    let preview =
+        |text: &str| with(HudPanel::ScenarioPreview { files: lines(text), redactions: 3 });
+    let learned = |text: &str| with(HudPanel::Learned { lines: lines(text) });
     let changed = |change: fn(&mut HudApproval)| {
         let mut state = question(&text);
         change(&mut state.approvals[0]);
@@ -156,6 +162,10 @@ fn a_text_stays_on_its_page_only_while_what_was_read_of_it_holds() {
         (confirm(1, &text), confirm(1, &more), false),
         (question(&text), HudState { mic: super::muted().mic, ..question(&text) }, true),
         (question(&text), changed(|asked| asked.seconds_left_voice = None), true),
+        (preview(&text), HudState { mic: super::muted().mic, ..preview(&text) }, true),
+        // Another one, which nobody has read any of.
+        (preview(&text), preview(&more), false),
+        (learned(&text), learned(&more), true),
         (question(&text), question(&more), false),
         (question(&text), changed(|asked| asked.tier = Tier::Reversible), false),
         (question(&text), changed(|asked| asked.id = delete()), false),
@@ -213,7 +223,7 @@ fn a_question_keeps_its_page_while_another_comes_first_and_starts_over_when_it_i
 fn a_page_turns_while_the_display_is_out_of_date_but_not_after_a_drawing_that_failed() {
     let mut session = showing(&draft(&steps(), &[]));
     let next = turn(&session, true).unwrap();
-    session.state_line(b"{", at(900)).unwrap_err();
+    session.state_line(b"{", up(900), at(900)).unwrap_err();
     assert!(turns(&mut session, next, true, 1_000), "the text is the one that the core sent");
     assert_eq!(page(&session).0, 2);
     let back = turn(&session, false).unwrap();
@@ -243,6 +253,238 @@ fn a_page_that_was_open_comes_back_after_the_hud_hid() {
     assert!(turns(&mut session, next, true, 4_500));
 }
 
+/// What the strip says of each text in pages: which one shows, and of how many.
+fn numbers(session: &Session) -> Vec<String> {
+    let texts = words(frame(session)).into_iter().filter(|text| text.starts_with("Page "));
+    texts.map(str::to_owned).collect()
+}
+
+/// The state, with "next page" or "previous page" as the `words` that the user said last, from `ms`
+/// on.
+fn after_words(state: &HudState, words: u32, next: bool, ms: u32) -> HudState {
+    let mut state = state.clone();
+    let turn = TurnId::from_parts(1, words.into());
+    state.indicators.turned = Some(HudTurned { turn, next, said: at(ms) });
+    state
+}
+
+#[test]
+fn words_turn_a_page_once_and_by_the_rules_of_the_user_s_own_click() {
+    let draft = draft(&steps(), &[]);
+    let mut session = showing(&draft);
+    let mut says = |words, next, ms| {
+        show(&mut session, &after_words(&draft, words, next, ms), ms);
+        page(&session).0
+    };
+    assert_eq!(says(1, true, 499), 1, "nobody has read the first page yet");
+    assert_eq!(says(1, true, 600), 1, "every state carries the words until others come");
+    assert_eq!(says(2, true, 610), 2);
+    assert_eq!(says(2, true, 2_000), 2);
+    assert_eq!(says(3, false, 2_010), 1);
+    assert_eq!(says(4, true, 2_509), 1);
+    assert_eq!(says(5, true, 2_510), 2);
+    assert_eq!(says(6, false, 2_520), 1, "back works at once");
+    assert_eq!(says(7, true, 3_020), 2);
+
+    // The core forgot them for a while, or the HUD started again.
+    show(&mut session, &draft, 4_000);
+    show(&mut session, &after_words(&draft, 7, true, 5_000), 5_000);
+    assert_eq!(page(&session).0, 2);
+    let mut again = showing(&after_words(&draft, 5, true, 0));
+    show(&mut again, &after_words(&draft, 5, true, 1_000), 1_000);
+    assert_eq!(page(&again).0, 1);
+    show(&mut again, &after_words(&draft, 6, true, 2_000), 2_000);
+    assert_eq!(page(&again).0, 2);
+}
+
+#[test]
+fn words_turn_only_a_page_that_is_still_on_the_screen() {
+    let (text, next) = (steps(), |state: &HudState| after_words(state, 1, true, 1_000));
+    let first = draft(&text, &[]);
+    for (now, turned) in [
+        (next(&first), 2),
+        (next(&draft(&format!("{text}and more"), &[])), 1),
+        (next(&confirm(1, &text)), 1),
+    ] {
+        let mut session = showing(&first);
+        show(&mut session, &now, 1_000);
+        assert_eq!(page(&session).0, turned, "{now:?}");
+    }
+
+    let mut session = showing(&first);
+    session.move_to(screen(310), at(800));
+    session.draw(|_| Err("the device is lost")).unwrap_err();
+    show(&mut session, &next(&first), 1_000);
+    assert_eq!(page(&session).0, 1, "nobody knows what was there");
+
+    // Another question has taken the place of the one that they were for.
+    let long = text.repeat(4);
+    let mut both = HudState { panel: draft(&long, &[]).panel, ..question(&long) };
+    let mut session = Session::new(screen(1_040), MIN_SETTLE, FixedWidth);
+    show(&mut session, &both, 0);
+    both.approvals[0].id = delete();
+    show(&mut session, &next(&both), 1_000);
+    assert_eq!(numbers(&session), ["Page 1 of 3", "Page 1 of 4"]);
+}
+
+#[test]
+fn words_for_one_text_never_turn_another_that_came_since() {
+    let first = question(&steps());
+    let mut second = first.clone();
+    second.approvals[0].id = delete();
+    // The second shows from 2,000 on, and the core has understood the words at 3,000.
+    for (began, turned) in [(1_900, 1), (2_499, 1), (2_500, 2), (3_100, 2)] {
+        let mut session = showing(&first);
+        show(&mut session, &second, 2_000);
+        show(&mut session, &after_words(&second, 1, true, began), 3_000);
+        assert_eq!(page(&session).0, turned, "said from {began} on");
+    }
+    // Going back passes over nothing, so words in a row all count.
+    let mut session = showing(&first);
+    for (words, next, ms) in [(1, true, 1_000), (2, true, 2_000), (3, false, 3_000)] {
+        show(&mut session, &after_words(&first, words, next, ms), ms);
+    }
+    assert_eq!(page(&session).0, 2);
+    show(&mut session, &after_words(&first, 4, false, 2_900), 3_400);
+    assert_eq!(page(&session).0, 1);
+}
+
+/// Turns the page of `text` with a click at `ms`.
+fn clicks_on(session: &mut Session, text: Paged, next: bool, ms: u32) {
+    let it =
+        |does: &Does| matches!(does, Does::Turn(turn) if turn.text == text && turn.next == next);
+    let Rect { x, y, .. } = session.controls.iter().find(|one| it(&one.does)).unwrap().rect;
+    assert!(turns(session, (x, y), true, ms));
+}
+
+#[test]
+fn words_for_a_question_never_turn_the_panel_when_the_question_no_longer_turns() {
+    let long = steps().repeat(4);
+    let asked = Paged::Question(email());
+    let short = "Send it\n".repeat(21);
+    let mut checked = [0; 5];
+    let corners = [Corner::TopRight, Corner::BottomRight];
+    for (h, corner) in (300..=1_300).step_by(20).flat_map(|h| corners.map(|corner| (h, corner))) {
+        let mut alone = draft(&long, &[]);
+        alone.layout.corner = corner;
+        let beside = |text: &str| HudState { approvals: question(text).approvals, ..alone.clone() };
+        let held = HudState { lease: super::took_over(1).lease, ..beside(&short) };
+        // What happens to the question at 40,000, or a click turns its last page but one, or its
+        // second page back.
+        for (nth, first, then, next) in [
+            (0, beside(&long), Some(alone.clone()), true),
+            (1, beside(&long), Some(alone.clone()), false),
+            (2, beside(&long), None, true),
+            (3, beside(&long), None, false),
+            (4, held, Some(beside(&short)), true),
+        ] {
+            let mut session = Session::new(screen(h), MIN_SETTLE, FixedWidth);
+            show(&mut session, &first, 0);
+            let shows = numbers(&session);
+            let [question, _] = shows.as_slice() else { continue };
+            let pages: u32 = question.rsplit(' ').next().unwrap().parse().unwrap();
+            let read_on = if next { pages - 2 } else { 1 };
+            for page in 0..read_on {
+                clicks_on(&mut session, asked, true, 1_000 + 600 * page);
+            }
+            if !next {
+                clicks_on(&mut session, Paged::Panel, true, 39_000);
+            }
+            match &then {
+                Some(then) => show(&mut session, then, 40_000),
+                None => clicks_on(&mut session, asked, next, 40_000),
+            }
+            let then = then.unwrap_or(first);
+            let before = numbers(&session);
+            if nth == 4 && before.len() == 2 {
+                continue;
+            }
+            // The core has understood the words at 40,900.
+            let case = format!("{nth}: {h} pixels high, {corner:?}");
+            show(&mut session, &after_words(&then, 1, next, 39_900), 40_900);
+            assert_eq!(numbers(&session), before, "{case}");
+            show(&mut session, &after_words(&then, 2, next, 40_500), 41_400);
+            let panel = numbers(&session).pop().unwrap();
+            let expected = if next { "Page 2 " } else { "Page 1 " };
+            assert!(panel.starts_with(expected), "{case}: {panel}");
+            checked[nth] += 1;
+        }
+    }
+    assert!(checked.iter().all(|count| *count > 3), "{checked:?}");
+}
+
+#[test]
+fn words_count_though_the_page_that_they_turn_has_moved_since() {
+    let asked = question(&steps().repeat(4));
+    let mut session = Session::new(DESKTOP, MIN_SETTLE, FixedWidth);
+    show(&mut session, &asked, 0);
+    let place = turn(&session, true);
+    // The first run's row comes above it while the user speaks.
+    let asked = HudState { first_run: super::first_run(false).first_run, ..asked };
+    show(&mut session, &asked, 1_200);
+    assert_ne!(turn(&session, true), place);
+    show(&mut session, &after_words(&asked, 1, true, 1_000), 1_900);
+    assert_eq!(page(&session).0, 2);
+}
+
+#[test]
+fn words_turn_the_question_before_the_panel() {
+    let long = steps().repeat(4);
+    let state = HudState { panel: draft(&long, &[]).panel, ..question(&long) };
+    let mut session = Session::new(screen(1_040), MIN_SETTLE, FixedWidth);
+    show(&mut session, &state, 0);
+    let mut says = |nth, next| {
+        show(&mut session, &after_words(&state, nth, next, nth * 1_000), nth * 1_000);
+        numbers(&session)
+    };
+    assert_eq!(says(1, true), ["Page 2 of 3", "Page 1 of 4"]);
+    assert_eq!(says(2, true), ["Page 3 of 3", "Page 1 of 4"]);
+    assert_eq!(says(3, true), ["Page 3 of 3", "Page 2 of 4"], "the question has no more");
+    assert_eq!(says(4, false), ["Page 2 of 3", "Page 2 of 4"]);
+}
+
+#[test]
+fn the_core_hears_which_ways_the_pages_on_the_screen_turn_when_that_changes() {
+    let mut session = Session::new(screen(300), MIN_SETTLE, FixedWidth);
+    let hears = |session: &mut Session| {
+        let line = decode_input(&session.pages_line()?).unwrap();
+        assert!(!line.physical, "no click sends it");
+        let HudInput::Pages { back, next } = line.input else { panic!("{line:?}") };
+        Some([back, next])
+    };
+    let draft = draft(&steps(), &[]);
+    say(&mut session, &draft, 0);
+    assert_eq!(hears(&mut session), None, "nothing is on the screen yet");
+    draws(&mut session, 0);
+    assert_eq!(hears(&mut session), Some([false, true]));
+    assert_eq!(hears(&mut session), None, "it has heard that");
+
+    let mut reports = Vec::new();
+    let mut ms = 0;
+    while let Some(next) = turn(&session, true) {
+        ms += 1_000;
+        assert!(turns(&mut session, next, true, ms));
+        reports.extend(hears(&mut session));
+    }
+    assert!(page(&session).1 > 2, "{:?}", page(&session));
+    assert_eq!(reports, [[true, true], [true, false]]);
+
+    session.hide(true, at(ms));
+    assert_eq!(hears(&mut session), Some([false, false]));
+    session.hide(false, at(ms));
+    assert_eq!(hears(&mut session), None, "it is not on the screen again yet");
+    draws(&mut session, ms);
+    assert_eq!(hears(&mut session), Some([true, false]));
+
+    session.move_to(screen(310), at(ms));
+    session.draw(|_| Err("the device is lost")).unwrap_err();
+    assert_eq!(hears(&mut session), Some([false, false]), "nobody knows what is there now");
+    draws(&mut session, ms);
+    assert_eq!(hears(&mut session), Some([true, false]), "the user is still on the last page");
+    show(&mut session, &state(), ms);
+    assert_eq!(hears(&mut session), Some([false, false]));
+}
+
 /// What can happen while a long text shows that a click can agree to.
 #[derive(Debug, Clone, Copy)]
 enum Step {
@@ -250,6 +492,8 @@ enum Step {
     Next,
     Back,
     Agree,
+    /// The user says "next page", which the core can send along with something else that changed.
+    Say(Option<Change>),
     /// Something else changes, or is as it was before.
     Changes(Change, Drawn),
 }
@@ -300,12 +544,25 @@ fn lines(frame: &Frame) -> impl Iterator<Item = (u32, u32)> {
 }
 
 /// What the core and the system said last: whether the screen is the lower one, whether the HUD is
-/// the larger one, and whether another question is open.
+/// the larger one, whether another question is open, and how often the user said "next page".
 #[derive(Debug, Clone, Copy, Default)]
 struct Said {
     lower: bool,
     larger: bool,
     other: bool,
+    words: u32,
+}
+
+impl Said {
+    /// This changes, or is as it was before.
+    const fn changes(&mut self, change: Change) {
+        let changed = match change {
+            Change::Room => &mut self.lower,
+            Change::Size => &mut self.larger,
+            Change::Other => &mut self.other,
+        };
+        *changed = !*changed;
+    }
 }
 
 /// A state with a long text, and how the clicks on the button that agrees to it fared.
@@ -340,12 +597,17 @@ impl Walk {
     }
 
     fn says(&self, said: Said) -> HudState {
-        let mut state = self.state.clone();
+        let mut state = after_words(&self.state, said.words, true, 0);
         state.layout.scale_pct = Self::size(said);
         if said.other {
             state.approvals.splice(..0, asking(&[delete()]).approvals);
         }
         state
+    }
+
+    /// The core sends what it says at `ms`. The wall clock stands, so that no countdown moves.
+    fn tell(&self, session: &mut Session, said: Said, ms: u32) {
+        session.state_line(&encode_state(&self.says(said)).unwrap(), up(ms), at(0)).unwrap();
     }
 
     /// Shows what there is to draw at `ms`. Every line before the page has to have been read.
@@ -394,6 +656,17 @@ impl Walk {
                     assert!(!(turned && next) || page, "a page nobody could read: {seen:?}");
                     self.draw(&mut session, &mut seen, Self::size(said), ms);
                 }
+                Step::Say(change) => {
+                    said.words += 1;
+                    if let Some(change) = change {
+                        said.changes(*change);
+                    }
+                    let page = seen.there.keys().all(|line| seen.read.contains(line));
+                    let before = session.pages;
+                    self.tell(&mut session, said, ms);
+                    assert!(session.pages == before || page, "a page nobody could read: {seen:?}");
+                    self.draw(&mut session, &mut seen, Self::size(said), ms);
+                }
                 Step::Agree => {
                     let sends = Does::Send(self.agree.clone());
                     let Some(button) = session.controls.iter().find(|button| button.does == sends)
@@ -409,17 +682,14 @@ impl Walk {
                         self.held += 1;
                     }
                 }
+                // As the last step it would show nothing and do nothing.
+                Step::Changes(_, Drawn::NotYet | Drawn::Failed) if left == 1 => continue,
                 Step::Changes(change, drawn) => {
-                    let changed = match change {
-                        Change::Room => &mut said.lower,
-                        Change::Size => &mut said.larger,
-                        Change::Other => &mut said.other,
-                    };
-                    *changed = !*changed;
+                    said.changes(*change);
                     if matches!(change, Change::Room) {
                         session.move_to(Self::screen(said), at(0));
                     } else {
-                        say(&mut session, &self.says(said), 0);
+                        self.tell(&mut session, said, ms);
                     }
                     match drawn {
                         Drawn::Yes => self.draw(&mut session, &mut seen, Self::size(said), ms),
@@ -442,7 +712,7 @@ impl Walk {
     fn every_order(mut self, steps: &[(u32, Step)], depth: u32) -> [u32; 2] {
         let said = Said::default();
         let mut session = Session::new(Self::screen(said), MIN_SETTLE, FixedWidth);
-        say(&mut session, &self.says(said), 0);
+        self.tell(&mut session, said, 0);
         let mut seen = Seen::default();
         self.draw(&mut session, &mut seen, Self::size(said), 0);
         assert!(page(&session).1 > 1, "one page");
@@ -451,7 +721,8 @@ impl Walk {
     }
 }
 
-/// Four steps of everything that can happen, and six of what counts at once.
+/// Four steps of everything that can happen on the screen, and five of what counts at once, with
+/// what the user says.
 fn agrees_only_to_what_was_there_to_read(state: &HudState, agree: &HudInput) {
     let changes = [Change::Room, Change::Size, Change::Other].into_iter().flat_map(|change| {
         [Drawn::Yes, Drawn::NotYet, Drawn::Failed].map(|drawn| Step::Changes(change, drawn))
@@ -464,9 +735,11 @@ fn agrees_only_to_what_was_there_to_read(state: &HudState, agree: &HudInput) {
     assert!(agreed > 20 && held > 20, "{agreed} and {held}");
 
     let [room, size] = [Change::Room, Change::Size].map(|change| Step::Changes(change, Drawn::Yes));
-    let steps = [Step::Next, Step::Agree, room, size];
+    let words = [None, Some(Change::Size), Some(Change::Other)].map(Step::Say);
+    let steps: Vec<_> = [Step::Next, Step::Agree, room, size].into_iter().chain(words).collect();
     let walk = Walk::new(state.clone(), agree.clone());
-    let [agreed, _] = walk.every_order(&steps.map(|step| (500, step)), 6);
+    let [agreed, _] =
+        walk.every_order(&steps.iter().map(|step| (500, *step)).collect::<Vec<_>>(), 5);
     assert!(agreed > 100, "{agreed}");
 }
 

@@ -197,7 +197,7 @@ fn showing(state: &HudState) -> Session {
 
 /// The core sends `state` at `ms`, and nothing is drawn yet.
 fn say(session: &mut Session, state: &HudState, ms: u32) {
-    session.state_line(&encode_state(state).unwrap(), at(ms)).unwrap();
+    session.state_line(&encode_state(state).unwrap(), up(ms), at(ms)).unwrap();
 }
 
 /// The windows draw what there is to draw, and the user sees it from `ms` on.
@@ -271,7 +271,7 @@ fn how_long_every_input_waits_and_whether_it_counts_while_out_of_date() {
 #[test]
 fn a_line_the_hud_cannot_read_leaves_the_last_state_marked_out_of_date() {
     let mut session = Session::new(DESKTOP, MIN_SETTLE, FixedWidth);
-    assert_eq!(session.state_line(b"  \n", at(0)), Err(LineError::Blank));
+    assert_eq!(session.state_line(b"  \n", up(0), at(0)), Err(LineError::Blank));
     assert_eq!(undrawn(&session), None, "nothing to draw before the core sends a state");
 
     let open = HudState { approvals: asking(&[email()]).approvals, ..muted() };
@@ -283,7 +283,7 @@ fn a_line_the_hud_cannot_read_leaves_the_last_state_marked_out_of_date() {
     );
     assert!(words(&good).contains(&"Muted"));
 
-    let refused = session.state_line(b"{\"v\":2}", at(100));
+    let refused = session.state_line(b"{\"v\":2}", up(100), at(100));
     assert_eq!(refused, Err(LineError::Version { found: 2 }));
     draws(&mut session, 100);
     let stale = words(frame(&session));
@@ -321,7 +321,7 @@ fn while_out_of_date_only_a_click_that_names_all_it_acts_on_counts() {
     ] {
         for drawn in [false, true] {
             let mut session = showing(&shows);
-            session.state_line(b"{", at(900)).unwrap_err();
+            session.state_line(b"{", up(900), at(900)).unwrap_err();
             if drawn {
                 draws(&mut session, 900);
             }

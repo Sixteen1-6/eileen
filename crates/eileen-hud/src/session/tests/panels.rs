@@ -104,7 +104,7 @@ fn panels() -> Vec<[Option<Value>; 3]> {
         ),
         (lines("learned", &["a"]), lines("learned", &["b"]), None),
         (lines("facts", &["a"]), lines("facts", &["b"]), None),
-        (preview(1), preview(2), None),
+        (preview(1), preview(1), Some(preview(2))),
         (confirm(1, "a"), confirm(1, "b"), Some(confirm(2, "a"))),
         (sheet(1, "a"), sheet(1, "b"), Some(sheet(2, "a"))),
         (diff(job, "a"), diff(job, "b"), Some(diff(other_job, "a"))),

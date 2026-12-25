@@ -35,4 +35,5 @@ expression: table
 {"back":{"show":"call_00000000080000000000000005"}}: after 500 ms
 "end_bypass": at once
 "show_bypassed": after 500 ms
+{"pages":{"back":true,"next":false}}: after 500 ms
 {"drop_file":{"path":"C:\\Users\\me\\clip.wav"}}: after 500 ms
