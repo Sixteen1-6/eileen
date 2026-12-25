@@ -4,7 +4,7 @@ use eileen_contracts::tools::ResultBudget;
 use eileen_stdx::rng::CoreRng;
 
 use super::Maker;
-use crate::tools::fit::{name, room, shares, written};
+use crate::tools::fit::{name, room, shares, text, written};
 use crate::tools::trouble::Trouble;
 
 #[test]
@@ -19,10 +19,21 @@ fn the_room_of_a_text_is_what_the_budget_counts_for_it() {
 }
 
 #[test]
-fn a_path_that_is_too_long_keeps_its_start_and_its_end() {
-    assert_eq!(name("/home/me/projects/notes", 23), "/home/me/projects/notes");
-    assert_eq!(name("/home/me/projects/notes", 22), "/home/me/p…ects/notes");
+fn a_text_that_is_too_long_keeps_its_start_and_its_end() {
+    let long = "The plan. ".repeat(30) + "It worked.";
+    assert_eq!(text(&long, room(&long)), long);
+    let cut = text(&long, room(&long) - 1);
+    let (start, rest) = cut.split_once(" [... ").unwrap();
+    let (left_out, end) = rest.split_once(" characters left out ...] ").unwrap();
+    assert!(start.starts_with("The plan. The plan.") && end.ends_with("The plan. It worked."));
+    assert_eq!(start.len() + left_out.parse::<usize>().unwrap() + end.len(), long.len());
+    assert!(start.len().abs_diff(end.len()) <= 1, "{cut}");
     assert_eq!(name("/home/me/projects/notes", 12), "/home…notes");
+    // In little room the text itself says more than how much of it is left out.
+    assert!(text(&long, 70).contains(" characters left out "));
+    assert_eq!(text(&long, 69), name(&long, 69));
+    assert_eq!(text(&long, 30), "The plan. The …an. It worked.");
+    assert_eq!((text(&long, 2).as_str(), text(&long, 1).as_str()), ("…", ""));
 }
 
 #[test]
@@ -31,9 +42,10 @@ fn no_text_takes_more_than_its_room() {
     for _ in 0..200 {
         let words = make.text();
         for most in (0..70).chain([200, 1_000, room(&words)]) {
-            let cut = name(&words, most);
-            assert!(room(&cut) <= most, "{most}: {cut:?}");
-            assert_eq!(cut == words, room(&words) <= most, "{most}: {words:?}");
+            for cut in [text(&words, most), name(&words, most)] {
+                assert!(room(&cut) <= most, "{most}: {cut:?}");
+                assert_eq!(cut == words, room(&words) <= most, "{most}: {words:?}");
+            }
         }
     }
 }

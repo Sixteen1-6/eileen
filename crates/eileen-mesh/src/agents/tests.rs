@@ -478,19 +478,6 @@ fn long_words_are_kept_whole_in_several_entries_and_the_rest_is_cut() {
     assert_eq!((news.len(), read), (2, words));
     assert_eq!(agents.record(id(1), said(""), NOW), [], "nothing was said");
 
-    let used = |input: Value| AgentEvent::ToolUsed {
-        id: Untrusted::new("t".repeat(9999)),
-        tool: Untrusted::new("Write".to_owned()),
-        input: Untrusted::new(input),
-    };
-    let long = agents.record(id(1), used(json!({"text": "x".repeat(MAX_TEXT_BYTES)})), NOW);
-    let AgentEvent::ToolUsed { id: tool_id, input, .. } = &long[0].event else { panic!() };
-    assert!(tool_id.get().len() < 1000);
-    assert_eq!(input.get().as_str().unwrap().len(), MAX_TEXT_BYTES, "its start, as text");
-    let short = agents.record(id(1), used(json!({"text": "x"})), NOW);
-    let AgentEvent::ToolUsed { input, .. } = &short[0].event else { panic!() };
-    assert_eq!(*input.get(), json!({"text": "x"}));
-
     let question = agents.record(id(1), asked(99), NOW);
     let AgentEvent::Asked { parts } = &question[0].event else { panic!() };
     let answers = vec!["yes".to_owned(); parts.len()];
@@ -499,7 +486,32 @@ fn long_words_are_kept_whole_in_several_entries_and_the_rest_is_cut() {
 }
 
 #[test]
-fn a_long_question_shows_its_start_and_a_message_can_carry_it() {
+fn a_text_that_a_node_cuts_keeps_its_start_and_its_end_and_says_so() {
+    let kept = |text: &str| {
+        let input = kept_input(json!(text));
+        let text = Untrusted::new(text.to_owned());
+        let ended = AgentEvent::TurnEnded { failed: false, summary: text.clone() };
+        let kept = started().record(id(1), ended, NOW).remove(0).event;
+        let AgentEvent::TurnEnded { summary, .. } = kept else { panic!("{kept:?}") };
+        let told = started().record(id(1), AgentEvent::Told { input: None, text }, NOW).remove(0);
+        assert_eq!(told.event, AgentEvent::Told { input: None, text: summary.clone() });
+        assert_eq!(input, json!(summary.get()), "what a tool is given may be one text");
+        summary.into_inner()
+    };
+    let whole = "é".repeat(MAX_TEXT_BYTES / 2);
+    assert_eq!(kept(&whole), whole);
+    let report = format!("I begin. {whole} It works.");
+    let cut = kept(&report);
+    assert!((MAX_TEXT_BYTES - 5..=MAX_TEXT_BYTES).contains(&cut.len()), "{}", cut.len());
+    let (start, rest) = cut.split_once(" [... ").unwrap();
+    let (left_out, end) = rest.split_once(" characters left out ...] ").unwrap();
+    assert!(start.starts_with("I begin. é") && end.ends_with("é It works."));
+    let shown = start.chars().count() + end.chars().count();
+    assert_eq!(shown + left_out.parse::<usize>().unwrap(), report.chars().count());
+}
+
+#[test]
+fn a_long_question_is_cut_so_that_a_message_can_carry_it() {
     let mut agents = started();
     let part = |text: String, choices| QuestionPart {
         text: Untrusted::new(text.clone()),
@@ -511,9 +523,67 @@ fn a_long_question_shows_its_start_and_a_message_can_carry_it() {
     let AgentEvent::Asked { parts } = entry.event else { panic!() };
     assert_eq!((parts.len(), parts[0].choices.len()), (16, 16));
     assert_eq!(parts[0].text.get().len(), MAX_TEXT_BYTES, "the first is whole");
+    assert_eq!(parts[15].choices[15].get(), "…", "there is no room for the last");
 
     let usual = AgentEvent::Asked { parts: vec![part("x".repeat(1000), 4); 4] };
     assert_eq!(agents.record(id(1), usual.clone(), NOW)[0].event, usual);
+}
+
+/// What is kept of the input of a tool.
+fn kept_input(input: Value) -> Value {
+    let id_ = Untrusted::new("t".repeat(9999));
+    let tool = Untrusted::new("Write".to_owned());
+    let used = AgentEvent::ToolUsed { id: id_, tool, input: Untrusted::new(input) };
+    let AgentEvent::ToolUsed { id: id_, input, .. } =
+        started().record(id(1), used, NOW).remove(0).event
+    else {
+        panic!("not a tool")
+    };
+    assert!(id_.get().len() < 1000);
+    let input = input.get().clone();
+    let bytes = input.as_str().map_or_else(|| input.to_string().len(), str::len);
+    assert!(bytes <= MAX_TEXT_BYTES, "{bytes}");
+    input
+}
+
+#[test]
+fn a_tools_long_input_still_says_what_the_tool_was_used_on() {
+    let short = json!({"content": "x".repeat(9_000), "file_path": "/home/me/a.md"});
+    assert_eq!(kept_input(short.clone()), short, "all of it, while the whole is short enough");
+
+    let kept = kept_input(json!({"content": "é".repeat(MAX_TEXT_BYTES), "file_path": "/a.md"}));
+    assert_eq!(kept["file_path"], "/a.md");
+    assert_eq!(kept["content"], format!("{}…", "é".repeat(2048)), "as much as is of use");
+
+    // Many texts, each a little long.
+    let edit = json!({"old": "x".repeat(900), "new": "y".repeat(2000)});
+    let kept = kept_input(json!({"edits": vec![edit.clone(); 7], "file_path": "/a.md"}));
+    assert_eq!(kept["file_path"], "/a.md");
+    assert_eq!(kept["edits"][6]["old"], edit["old"], "the short ones whole");
+    assert_eq!(kept["edits"][6]["new"], format!("{}…", "y".repeat(1024)));
+    let kept = kept_input(json!({"edits": vec![edit; 40], "file_path": "/a.md"}));
+    assert_eq!(
+        (&kept["file_path"], kept["edits"].as_array().unwrap().len()),
+        (&json!("/a.md"), 40)
+    );
+
+    // So many that cutting each is not enough.
+    let edit = json!({"old": "x".repeat(60), "new": "y".repeat(60)});
+    let kept = kept_input(json!({"edits": vec![edit.clone(); 120], "file_path": "/a.md"}));
+    assert_eq!(kept["file_path"], "/a.md");
+    let edits = kept["edits"].as_array().unwrap();
+    assert_eq!((edits.len(), &edits[31], &edits[32]), (33, &edit, &json!("…")), "and a mark");
+    let kept = kept_input(json!({"edits": vec![vec![edit; 9]; 120], "file_path": "/a.md"}));
+    assert_eq!((&kept["file_path"], &kept["edits"][4]), (&json!("/a.md"), &json!("…")));
+}
+
+#[test]
+fn a_tools_input_with_nothing_long_in_it_becomes_text_when_it_is_too_long() {
+    let many: Body = (0..4_000).map(|field| (field.to_string(), json!(1))).collect();
+    let text = json!(many).to_string();
+    let Value::String(kept) = kept_input(json!(many)) else { panic!("its text") };
+    let (start, _) = kept.split_once(" [... ").expect("a mark that it is cut");
+    assert!(text.starts_with(start), "{start}");
 }
 
 #[test]
@@ -551,19 +621,9 @@ fn what_was_cut_once_is_not_cut_again_by_its_reader() {
 
 #[test]
 fn a_tools_input_nested_deeper_than_a_reader_takes_becomes_text() {
-    let mut agents = started();
     let nested = |levels| (0..levels).fold(json!("x"), |inner, _| json!({"in": [inner]}));
-    let mut input = |value: &Value| {
-        let [id_, tool] = ["t", "Write"].map(|text| Untrusted::new(text.to_owned()));
-        let used = AgentEvent::ToolUsed { id: id_, tool, input: Untrusted::new(value.clone()) };
-        let AgentEvent::ToolUsed { input, .. } = agents.record(id(1), used, NOW).remove(0).event
-        else {
-            panic!("not a tool")
-        };
-        input.get().clone()
-    };
-    assert_eq!(input(&nested(16)), nested(16), "as it is");
-    assert_eq!(input(&nested(60)), Value::String(nested(60).to_string()));
+    assert_eq!(kept_input(nested(16)), nested(16), "as it is");
+    assert_eq!(kept_input(nested(60)), Value::String(nested(60).to_string()));
 }
 
 #[test]

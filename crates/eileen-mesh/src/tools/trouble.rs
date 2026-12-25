@@ -222,7 +222,8 @@ fn quoted(words: &str) -> String {
     name(&format!("{words:?}"), NAME_ROOM)
 }
 
-fn listed(names: &[String]) -> String {
+/// Several names, each [in quotes](quoted).
+pub(super) fn listed(names: &[String]) -> String {
     let names: Vec<_> = names.iter().map(|name| quoted(name)).collect();
     name(&names.join(", "), NAMES_ROOM)
 }

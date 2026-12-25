@@ -566,7 +566,9 @@ fn what_is_past_the_limits_of_the_contract_is_cut() {
         |event| AgentNews { agent: id(2), entry: AgentEntry { seq: 1, at: WallTime(0), event } };
     let long = body(&news(said("x".repeat(MAX_TEXT_BYTES + 1))));
     let told = state.heard(Heard::Event { name: name::ENTRY.to_owned(), with: long });
-    assert_eq!(told, [Happened::News(news(said("x".repeat(MAX_TEXT_BYTES))))]);
+    let [Happened::News(told)] = told.as_slice() else { panic!("{told:?}") };
+    let AgentEvent::Said { text } = &told.entry.event else { panic!("{told:?}") };
+    assert!(text.get().len() <= MAX_TEXT_BYTES && text.get().contains(" characters left out "));
 }
 
 #[test]
