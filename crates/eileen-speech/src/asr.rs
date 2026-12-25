@@ -51,11 +51,6 @@
 //! **Prior art.** Moshi's server, sherpa-onnx's streaming server and Handy;
 //! docs/wp/WP4-voice.md says what was read, what is the same and what is better here.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the run starts it once a real decoder is there")
-)]
-
 use std::collections::{BTreeMap, VecDeque};
 use std::convert::Infallible;
 use std::io;
@@ -72,7 +67,7 @@ use eileen_trace::names;
 use tokio::sync::{oneshot, watch};
 
 use crate::decoder::{DecodeError, Decoder, Flushed, Item, Work};
-use crate::lane::{Beat, Bell, Unfit};
+use crate::lane::{self, Beat, Bell, LoadFailed, Loading, Unfit};
 use crate::listen::{Final, Heard, Partial, Recognizer};
 use crate::synth::Stop;
 
@@ -114,32 +109,59 @@ struct Thread {
 impl Asr {
     /// Starts the thread on `decoder`, warmed up, whose windows take `cost`. `stop` is set when
     /// the thread has to end: a decoder that hooks its runs on it is not waited for.
+    #[cfg(test)]
     pub(crate) fn start<D: Decoder>(
         decoder: D,
         stop: Stop,
         cost: Option<Duration>,
         clock: Arc<dyn Clock>,
     ) -> io::Result<Self> {
+        let starting = Self::spawn(move || Ok((decoder, cost)), stop, clock)?;
+        starting.wait(Duration::MAX).map_err(|(why, _)| io::Error::other(why))
+    }
+
+    /// Starts the thread, which loads its decoder with `load` and warms it up there, where it will
+    /// run, and gives its cost too. The thread is there when this returns; the decoder is once
+    /// [`Starting::wait`] says so.
+    pub(crate) fn spawn<D: Decoder>(
+        load: impl FnOnce() -> Result<(D, Option<Duration>), String> + Send + 'static,
+        stop: Stop,
+        clock: Arc<dyn Clock>,
+    ) -> io::Result<Starting> {
         let (queue, bell, beat) = (Arc::new(Queue::default()), Bell::default(), Beat::new(clock));
-        let languages = decoder.languages();
-        let worker = Worker {
-            decoder,
-            queue: Arc::clone(&queue),
-            bell: bell.clone(),
-            beat: beat.clone(),
-            turns: BTreeMap::new(),
-            answer: None,
-            failures: 0,
-        };
+        let (loaded, loading) = lane::loading();
         let (last, gone) = oneshot::channel();
+        let worker = (Arc::clone(&queue), bell.clone(), beat.clone());
         let handle = spawn_named("eileen-asr", move || {
-            // Declared before the worker runs, so dropped after it, also by a panic: whoever
-            // sees this close finds the decoder gone.
+            // Declared first, so dropped last, also by a panic: whoever sees this close finds the
+            // decoder gone.
             let _last = last;
+            let (decoder, cost) = match load() {
+                Ok(engine) => engine,
+                Err(why) => return loaded.say(Err(why)),
+            };
+            loaded.say(Ok((decoder.languages(), cost)));
+            let (queue, bell, beat) = worker;
+            let worker = Worker {
+                decoder,
+                queue,
+                bell,
+                beat,
+                turns: BTreeMap::new(),
+                answer: None,
+                failures: 0,
+            };
             worker.run();
         })?;
         let thread = Some(Thread { handle, gone });
-        Ok(Self { queue, bell, beat, stop, languages, cost, thread })
+        let asr =
+            Self { queue, bell, beat, stop, languages: LanguageSupport::Any, cost: None, thread };
+        Ok(Starting { asr, loading })
+    }
+
+    /// What one window took when the decoder was warmed up.
+    pub(crate) const fn cost(&self) -> Option<Duration> {
+        self.cost
     }
 
     /// The recognizer for `source`, once for each.
@@ -194,6 +216,28 @@ impl Asr {
         // First, so that a run the hook cuts short is not taken for a failure.
         self.queue.end("it was stopped");
         self.stop.stop();
+    }
+}
+
+/// The recognizer's thread while its decoder loads.
+pub(crate) struct Starting {
+    asr: Asr,
+    loading: Loading<(LanguageSupport, Option<Duration>)>,
+}
+
+impl Starting {
+    /// Waits for the decoder, for at most `within`. A load that failed, or was late, gives the
+    /// thread back with why, for whoever ends the process to wait for: [`Asr::ended`] stops it,
+    /// and it ends once the load returns.
+    pub(crate) fn wait(self, within: Duration) -> Result<Asr, (LoadFailed, Box<Asr>)> {
+        let Self { mut asr, loading } = self;
+        match loading.wait(within) {
+            Ok(loaded) => {
+                (asr.languages, asr.cost) = loaded;
+                Ok(asr)
+            }
+            Err(why) => Err((why, Box::new(asr))),
+        }
     }
 }
 

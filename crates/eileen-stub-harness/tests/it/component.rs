@@ -4,6 +4,7 @@
 //! inputs, and the fake records each `open` and `close`.
 
 use std::collections::BTreeMap;
+use std::fs;
 use std::path::Path;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -30,9 +31,10 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use super::models::hanging_probe;
+use super::signed_out::{ACCOUNTS, failed_turn};
 use super::worker::{
-    DENIED, HANG, Scratch, VENDOR_SESSION, binding, config, faults, recorded_envs, spec, summary,
-    with_logs,
+    DENIED, HANG, Scratch, VENDOR_SESSION, binding, config, faults, recorded_envs, script, spec,
+    summary, with_logs,
 };
 
 /// The init deadline of the tests that cancel a session while it starts: far past [`HANG`],
@@ -352,6 +354,27 @@ fn a_failed_connection_is_refused_then_exits_and_its_endpoints_close() {
         assert_eq!(harness.stop().await, both);
     });
     assert!(faults(&logs).is_empty(), "a refusal and the cancel after it are no fault");
+}
+
+/// The refusal of a session that had its job passes through as that of a failed start does.
+#[tokio::test]
+async fn a_job_whose_account_is_not_served_is_refused_then_exits() {
+    let dir = Scratch::new();
+    let hold = fs::read_to_string(script("driver-hold.ndjson")).unwrap();
+    let (problem, cause, text) = ACCOUNTS[0];
+    let path = dir.join("failed-turn.ndjson");
+    fs::write(&path, failed_turn(&hold, true, cause, text)).unwrap();
+    let mut harness = Harness::new(&dir, path.to_str().unwrap(), Endpoints::default());
+    harness.send(WorkerCmd::Start(core_spec())).await;
+    assert!(matches!(harness.next().await, WorkerEvent::Ready { .. }));
+    harness.send(WorkerCmd::Bind(binding())).await;
+    assert!(matches!(harness.next().await, WorkerEvent::Init { .. }));
+    let refused = WorkerEvent::Refused { reason: WorkerRefusal::Account(problem) };
+    assert_eq!(harness.next().await, refused);
+    assert!(matches!(harness.next().await, WorkerEvent::Exited { .. }));
+    let both = [format!("open {}", ws()), format!("close {}", ws())];
+    assert_eq!(harness.endpoints.calls(), both, "closed once the process ended");
+    assert_eq!(harness.stop().await, both);
 }
 
 #[tokio::test]

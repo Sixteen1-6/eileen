@@ -1,8 +1,8 @@
 //! The `eileen-speech` command line (BUILD.md sections 3.5 and 6.6): with no subcommand it runs
 //! as the speech process on the pipe the core names; `setup`, `bench` and `voice ...` are what
 //! `eileen setup`, `eileen doctor machine --bench` and `eileen voice` run. WP4 has built `setup`'s
-//! download and the speech process with `--stub` so far; every other form says it is not built
-//! yet.
+//! download and the speech process, on its models or with `--stub`, so far; every other form says
+//! it is not built yet.
 //!
 //! The exit code is 0 when the command did its work, 1 when it failed, 2 for a command line that
 //! does not read, and 3 when `setup` waits for the user's yes.
@@ -158,9 +158,8 @@ pub fn run(cli: SpeechCli) -> Result<(), CliError> {
             not_built("eileen-speech voice")
         }
         SpeechCli { pipe: None, .. } => Err(CliError::NoPipe),
-        SpeechCli { stub: None, .. } => not_built("eileen-speech without --stub"),
-        SpeechCli { pipe: Some(pipe), stub: Some(stub), command: None } => {
-            run::run(pipe, &stub).map_err(|why| CliError::Ended(why.to_string()))
+        SpeechCli { pipe: Some(pipe), stub, command: None } => {
+            run::run(pipe, stub.as_deref()).map_err(|why| CliError::Ended(why.to_string()))
         }
     }
 }

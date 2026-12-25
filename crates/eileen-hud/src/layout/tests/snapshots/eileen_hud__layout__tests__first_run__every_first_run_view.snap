@@ -22,7 +22,7 @@ strip 1584,16 320x270 opacity 90%
   stroke 1592,192 16x16 r4 w2 #f2f2f2ff
   text 1614,176 282x48 12px #f2f2f2ff lines 3 "Let Eileen use my voice to personalise how she sounds and listens. You can delete it any time."
   hit 1592,176 304x48 {"consent_own_voice":{"ticked":true}}
-  text 1592,230 304x48 12px #a0a0a8ff lines 3 "Or say \"take the tour\", \"skip\" or \"show me something cool\". Say \"yes, use my voice\" to tick the box."
+  text 1592,230 304x48 12px #b4b4bcff lines 3 "Or say \"take the tour\", \"skip\" or \"show me something cool\". Say \"yes, use my voice\" to tick the box."
 
 # the box ticked by voice
 overlay 1584,292 320x0 opacity 90%
@@ -45,7 +45,7 @@ strip 1584,16 320x270 opacity 90%
   icon 1594,194 12x12 Tick #101014ff
   text 1614,176 282x48 12px #f2f2f2ff lines 3 "Let Eileen use my voice to personalise how she sounds and listens. You can delete it any time."
   hit 1592,176 304x48 {"consent_own_voice":{"ticked":false}}
-  text 1592,230 304x48 12px #a0a0a8ff lines 3 "Or say \"take the tour\", \"skip\" or \"show me something cool\"."
+  text 1592,230 304x48 12px #b4b4bcff lines 3 "Or say \"take the tour\", \"skip\" or \"show me something cool\"."
 
 # bottom left
 overlay 16,748 320x0 opacity 90%
@@ -67,7 +67,7 @@ strip 16,754 320x270 opacity 90%
   stroke 24,892 16x16 r4 w2 #f2f2f2ff
   text 46,876 282x48 12px #f2f2f2ff lines 3 "Let Eileen use my voice to personalise how she sounds and listens. You can delete it any time."
   hit 24,876 304x48 {"consent_own_voice":{"ticked":true}}
-  text 24,930 304x48 12px #a0a0a8ff lines 3 "Or say \"take the tour\", \"skip\" or \"show me something cool\". Say \"yes, use my voice\" to tick the box."
+  text 24,930 304x48 12px #b4b4bcff lines 3 "Or say \"take the tour\", \"skip\" or \"show me something cool\". Say \"yes, use my voice\" to tick the box."
 
 # the tour alone
 overlay 1584,130 320x0 opacity 90%
@@ -80,7 +80,7 @@ strip 1584,16 320x108 opacity 90%
   fill 1592,62 304x32 r6 #3a3a44ff
   text 1592,62 304x32 12px bold centre #f2f2f2ff lines 1 "Take the tour"
   hit 1592,62 304x32 {"first_run":{"choice":"tour","consent_own_voice":false}}
-  text 1592,100 304x16 12px #a0a0a8ff lines 1 "Or say \"take the tour\"."
+  text 1592,100 304x16 12px #b4b4bcff lines 1 "Or say \"take the tour\"."
 
 # getting ready
 overlay 1584,104 320x0 opacity 90%
@@ -118,6 +118,6 @@ strip 1584,16 320x226 opacity 90%
   text 1832,122 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
   hit 1832,122 64x32 "dismiss_panel"
   text 1592,160 304x18 14px bold #f2f2f2ff lines 1 "Heart"
-  text 1592,178 304x16 12px #a0a0a8ff lines 1 "Say \"use Heart\""
+  text 1592,178 304x16 12px #b4b4bcff lines 1 "Say \"use Heart\""
   text 1592,200 304x18 14px bold #f2f2f2ff lines 1 "Bella"
-  text 1592,218 304x16 12px #a0a0a8ff lines 1 "Say \"use Bella\""
+  text 1592,218 304x16 12px #b4b4bcff lines 1 "Say \"use Bella\""
