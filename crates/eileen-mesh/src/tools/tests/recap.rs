@@ -250,6 +250,8 @@ fn what_one_part_of_a_recap_does_not_want_another_one_gets() {
     let part = QuestionPart { text: words(text), choices: vec![words(choice); 4] };
     let asks = AgentEvent::Asked { parts: vec![part; 4] };
     let asks = recap(&story(0, vec![asks]), spec::WAIT / 12);
+    let unused = usize::from(spec::WAIT / 12) * 2 - written(&asks);
+    assert!(unused < 60, "{unused}");
     for part in asks.question.unwrap().parts {
         assert!(part.text.get().starts_with("Which") && part.text.get().ends_with("state?"));
         assert!(part.choices.iter().all(|one| one.get().starts_with("Postgre")), "{part:?}");
