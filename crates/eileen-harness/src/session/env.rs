@@ -88,15 +88,17 @@ const DENIED_NAMES: [&str; 2] = ["GH_TOKEN", "GITHUB_TOKEN"];
 
 /// What would give a worker's line another meaning than the one Eileen judged, which the denylist
 /// removes too: where a shell's `cd` looks first, the options that `rg` and macOS' `grep` add to
-/// their own, another program for `git diff`, another repository's branches, and what git counts
-/// as one repository's own.
-const MISLEADING: [&str; 19] = [
+/// their own, another program for `git diff`, another repository's branches and contents, and what
+/// git counts as one repository's own.
+const MISLEADING: [&str; 21] = [
     "CDPATH",
     "GREP_OPTIONS",
     "RIPGREP_CONFIG_PATH",
     "GIT_EXTERNAL_DIFF",
-    // New in git 2.54, and not in the list below.
+    // New in git 2.54 and in the versions after it, and not in the list below.
     "GIT_REFERENCE_BACKEND",
+    "GIT_REF_STORAGE_FORMAT",
+    "GIT_OBJECT_STORAGE_FORMAT",
     // `git rev-parse --local-env-vars` of git 2.54, which git unsets before it works in another
     // repository. `GIT_CONFIG_COUNT` is one too, and is set anew.
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
@@ -464,7 +466,9 @@ mod tests {
         let others = [
             "CDPATH",
             "GIT_EXTERNAL_DIFF",
+            "GIT_OBJECT_STORAGE_FORMAT",
             "GIT_REFERENCE_BACKEND",
+            "GIT_REF_STORAGE_FORMAT",
             "GREP_OPTIONS",
             "RIPGREP_CONFIG_PATH",
         ];

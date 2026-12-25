@@ -1165,9 +1165,11 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     repository's own. That list is git's (`environment.c`, `local_repo_env`, read in
     [v2.51.0](https://github.com/git/git/blob/v2.51.0/environment.c)), which git unsets itself
     before it works in another repository. `GIT_REFERENCE_BACKEND` is new in git 2.54 and not in
-    that list: with it `git branch x` made the branch in another repository. What the user chose for
-    all their repositories stays: their name, their settings file, how SSH is started, and
-    `GIT_EXEC_PATH`, which like `PATH` says where their programs are.
+    that list: with it `git branch x` made the branch in another repository. Later versions add
+    `GIT_REF_STORAGE_FORMAT` and `GIT_OBJECT_STORAGE_FORMAT`, which do the same for branches and
+    contents ([`setup.c` of git 2.98][git-setup], not tried). What the user chose for all their
+    repositories stays: their name, their settings file, how SSH is started, and `GIT_EXEC_PATH`,
+    which like `PATH` says where their programs are.
   - On Windows the CLI answers some reading commands itself, and
     `CLAUDE_CODE_DISABLE_IN_PROCESS_SHELL_READS=1` has them run in Git Bash, from 2.1.333 on
     ([its variables](https://code.claude.com/docs/en/env-vars), read on 2026-12-24; the page does
@@ -1179,6 +1181,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     or the file that `BASH_ENV` names, again.
   - Test: `session::env::tests::what_would_give_a_line_another_meaning_does_not_reach_a_worker`.
     Not tried with the real CLI.
+
+  [git-setup]: https://github.com/git/git/blob/dec13ab65fd1479d0d70a320aeac692fd289dcf2/setup.c
 
 ## Surprises
 
