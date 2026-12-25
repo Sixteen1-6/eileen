@@ -190,7 +190,7 @@ impl Node {
     #[must_use]
     pub fn permits(&self, bypass: bool) -> Option<Permits> {
         self.0.answers.set(bypass).ok()?;
-        Some(Permits::new(self.clone(), self.0.events.subscribe()))
+        Some(Permits::new(self.clone()))
     }
 
     /// Forgets the computer that `key` is pinned for, and leaves it at once. Agents it started here
@@ -261,7 +261,7 @@ impl Node {
         let mut left = Vec::new();
         for (_, Known { contact, keeper }) in known.extract_if(.., |key, known| !stays(key, known))
         {
-            contact.leave(self.now());
+            contact.forget(self.now());
             left.extend(keeper.map(|keeper| keeper.task));
         }
         for (key, paired) in paired {

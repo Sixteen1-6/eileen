@@ -107,6 +107,8 @@ fn a_yes_to_less_than_all_of_it_leaves_the_request_open_for_a_no() {
     for none in [by_rule, lasts] {
         assert_eq!(refused(&mut agents, name::PERMIT, &none), BAD_REQUEST, "{none:?}");
     }
+    let by_the_mode = PermitAgent { by: PermitBy::Bypass, ..yes(request, &want) };
+    assert_eq!(refused(&mut agents, name::PERMIT, &by_the_mode), NO_MODE, "nobody here sees it");
     let long = PermitAgent { words: Some("x".repeat(MAX_LABEL_BYTES + 1)), ..yes(request, &want) };
     assert_eq!(refused(&mut agents, name::PERMIT, &long), TOO_LARGE);
     assert_eq!(agent(&mut agents).wants, Some(request));
@@ -158,6 +160,12 @@ fn a_want_ends_with_its_time_its_turn_and_its_agent() {
     assert_eq!(events(agents.record(id(1), expired.clone(), NOW)), [expired]);
     assert_eq!(state(&mut agents, 1), AgentState::Working);
     assert_eq!(refused(&mut agents, name::PERMIT, &yes(request, &want)), NOT_OPEN);
+
+    // Of one that nothing was left to do for, when it asked.
+    agents.record(id(1), turn_ended(), NOW);
+    let (request, _) = wants(&mut agents);
+    agents.record(id(1), settled_as(request, PermitEnd::Expired), NOW);
+    assert_eq!(state(&mut agents, 1), AgentState::Idle);
 
     let ((first, _), (second, _)) = (wants(&mut agents), wants(&mut agents));
     let withdrawn = |request| settled_as(request, PermitEnd::Withdrawn);
