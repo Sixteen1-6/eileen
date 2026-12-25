@@ -2,7 +2,7 @@
 # `long.yml` runs it on demand and for the `sim-30m` label. It runs on Linux and on Windows, each
 # with seeds of its own, since the core has to behave the same on both. A runner takes a seed on
 # each of its processors until every profile has had its minutes of one: with four processors, 30
-# minutes for each of seven profiles take 53. The run's summary has the report `cargo xtask sim`
+# minutes for each of eight profiles take 60. The run's summary has the report `cargo xtask sim`
 # writes on each: how many seeds of each profile passed and, for a failure, how to replay it. What
 # the failed seeds printed and the report are kept as an artifact.
 #
@@ -48,7 +48,7 @@ jobs:
         runner: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.runner }}
     # xtask stops a seed that hangs, so it ends by itself and with a report. These limits are for
-    # when it does not: the longest run takes four hours, and GitHub ends a job after six.
+    # when it does not: the longest run takes five hours, and GitHub ends a job after six.
     timeout-minutes: ${{ inputs.minutes > 30 && 345 || 100 }}
     permissions:
       contents: read
