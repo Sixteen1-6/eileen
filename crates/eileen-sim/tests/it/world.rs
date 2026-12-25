@@ -284,6 +284,33 @@ fn an_answer_that_no_speaker_takes_is_shown_and_the_next_one_is_tried_aloud() {
     assert_eq!((world.speaking().len(), line(&world)), (0, None), "it was heard");
 }
 
+/// As the audio component does: the sound of a clause comes first, and then the word that it is
+/// ready. So the core stops her before it hears of any clause, and none of it was played.
+#[test]
+fn a_lost_speaker_says_so_before_a_clause_is_ready() {
+    let mut world = ready("default");
+    step(&mut world, Input::Playback(PlaybackEvent::Stalled));
+    for (n, answer) in [(1, "Lakes hold it. They are deep."), (2, "Clouds bring it back.")] {
+        let before = world.inputs().len();
+        world.script_brain(BrainReply::text(&[answer]));
+        say(&mut world, n, "Eileen, tell me about rivers");
+        settle(&mut world, 3_000);
+        let mut reports = Vec::new();
+        for record in &world.inputs()[before..] {
+            let ready = matches!(record.input, Input::Voice(VoiceEvent::ClauseReady { .. }));
+            assert!(!ready, "she goes on: {record:?}");
+            if let Input::Playback(report) = &record.input {
+                reports.push(report);
+            }
+        }
+        let once = matches!(
+            reports[..],
+            [PlaybackEvent::Stalled, PlaybackEvent::Stopped { clause: 0, samples_played: 0, .. },]
+        );
+        assert!(once, "answer {n}: {reports:?}");
+    }
+}
+
 /// Each question starts the process again, and is told why it did not start this time.
 #[test]
 fn a_question_that_waits_for_a_brain_that_cannot_start_is_told_why() {

@@ -14,8 +14,10 @@
 //!   240 samples (24 kHz), reports `Played` at most every 50 ms, and honours `Duck`, `Pause`
 //!   (with a `Paused` report), `Resume` and `Stop` (with a `Stopped` report). It reports
 //!   `Drained` when every sample it was given has played. From a `Stalled` on it is lost, as when
-//!   the only headset is gone: it takes and keeps no samples, reports the first of each later
-//!   utterance as `Stalled`, and answers a `Stop` only once a `DeviceChanged` brings another one.
+//!   the only headset is gone: it takes and keeps no samples and reports the first of each later
+//!   utterance as `Stalled`, before their `ClauseReady`, as the audio component does. It answers
+//!   the `Stop` of such an utterance at once, and of one that it played only when a
+//!   `DeviceChanged` has brought another device.
 //! - The brain runs one process per slot, each with its own instance number, which it stamps on
 //!   everything it sends: the primary from the start as instance 1, and each `Start`,
 //!   `Recycle` and `Promote` a new one with the next number and its `Ready`, or its `Exited` when
@@ -146,6 +148,12 @@ impl Due {
     #[must_use]
     pub fn next_at(&self) -> Option<u64> {
         self.items.keys().next().map(|(at, _)| *at)
+    }
+
+    /// The next item due at or before `now_ms`, left where it is.
+    #[must_use]
+    pub fn peek(&self, now_ms: u64) -> Option<&Input> {
+        self.items.iter().next().filter(|((at, _), _)| *at <= now_ms).map(|(_, input)| input)
     }
 
     /// The next item due at or before `now_ms`.
@@ -430,7 +438,7 @@ pub struct Device {
     lost: bool,
     /// The utterance that was last reported `Stalled`.
     stalled: Option<SpeakId>,
-    /// The answer to a `Stop` that came while it was lost.
+    /// The answer to the `Stop` of what it played, which came while it was lost.
     owed: Option<PlaybackEvent>,
 }
 
@@ -482,21 +490,20 @@ impl Device {
         }
     }
 
-    /// A clause's samples arrived (its `ClauseReady` was delivered). While it is lost, the device
-    /// says so to the first of each utterance.
-    pub fn clause_ready(
-        &mut self,
-        speak: SpeakId,
-        clause: u16,
-        samples: u32,
-    ) -> Option<PlaybackEvent> {
+    /// The sound of a clause of `speak` comes, and then the word that the clause is ready. Whether
+    /// the device is lost and has still to say so of this utterance.
+    pub fn stalls(&mut self, speak: SpeakId) -> bool {
+        self.lost && self.stalled.replace(speak) != Some(speak)
+    }
+
+    /// A clause's samples arrived (its `ClauseReady` was delivered). A lost device keeps none.
+    pub fn clause_ready(&mut self, speak: SpeakId, clause: u16, samples: u32) {
         if self.lost {
-            let known = self.stalled.replace(speak) == Some(speak);
-            return (!known).then_some(PlaybackEvent::Stalled);
+            return;
         }
         if let Some(playing) = self.playing.iter_mut().find(|p| p.speak == speak) {
             playing.queued.push_back((clause, samples));
-            return None;
+            return;
         }
         self.playing.push_back(Playing {
             speak,
@@ -506,7 +513,6 @@ impl Device {
             paused: false,
             since_report: 0,
         });
-        None
     }
 
     /// The device forgets an utterance (a `Drained` was delivered).
@@ -542,6 +548,10 @@ impl Device {
                     } else {
                         due.schedule(now_ms, Input::Playback(event));
                     }
+                } else if self.lost && self.stalled == Some(*speak) {
+                    let event =
+                        PlaybackEvent::Stopped { speak: *speak, clause: 0, samples_played: 0 };
+                    due.schedule(now_ms, Input::Playback(event));
                 }
                 self.forget(*speak);
             }
@@ -1466,19 +1476,28 @@ mod tests {
         let (one, two) = (speak(), SpeakId::from_parts(2, 2));
         device.clause_ready(one, 0, 24_000);
         device.callback(10, &mut due);
+        assert!(!device.stalls(one), "it plays");
         device.lose();
         assert_eq!(device.callback(20, &mut due), [], "it takes nothing");
-        assert_eq!(device.clause_ready(one, 1, 24_000), None, "the core knows of this one");
+        assert!(!device.stalls(one), "the core knows of this one");
+        device.clause_ready(one, 1, 24_000);
         device.command(20, &AudioCmd::Stop { speak: one }, &mut due);
-        assert_eq!(drain(&mut due, 20), [], "the stop is not answered");
-        assert_eq!(device.clause_ready(two, 0, 24_000), Some(PlaybackEvent::Stalled), "the next");
+        assert_eq!(drain(&mut due, 20), [], "nothing says yet where it stopped");
+        assert!(device.stalls(two), "the next");
         // The world tells the device of each `Stalled` that the core hears.
         device.lose();
-        assert_eq!(device.clause_ready(two, 1, 24_000), None, "once");
+        device.clause_ready(two, 0, 24_000);
+        assert!(!device.stalls(two), "once");
+        device.clause_ready(two, 1, 24_000);
         assert_eq!(device.speaking(), [], "and none of it is kept");
+        let stopped = |speak, samples_played| {
+            Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played })
+        };
+        device.command(30, &AudioCmd::Stop { speak: two }, &mut due);
+        assert_eq!(drain(&mut due, 30), [stopped(two, 0)], "it never began");
         device.found(40, &mut due);
-        let stopped = PlaybackEvent::Stopped { speak: one, clause: 0, samples_played: 240 };
-        assert_eq!(drain(&mut due, 40), [Input::Playback(stopped)], "now the stop is answered");
+        assert_eq!(drain(&mut due, 40), [stopped(one, 240)], "now it is known where this one did");
+        assert!(!device.stalls(two), "there is a device again");
         device.clause_ready(two, 2, 24_000);
         assert_eq!(device.callback(50, &mut due).len(), 1, "and what comes now plays");
     }

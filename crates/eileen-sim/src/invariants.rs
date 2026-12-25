@@ -72,9 +72,10 @@
 //! - 19, `questions_to_the_brain_end`: a turn the core routes to the brain gives a sign that it was
 //!   taken, is asked within 100 ms and ends. Its end is on its way from the moment it is sent, the
 //!   core waits for it and for no other, and by the time it came the user was told something: some
-//!   of the answer, why there is none, or, for a turn that the core was unsure of and the brain wrote
-//!   no answer to, its words greyed. It is taken back only for something that takes its place
-//!   (`questions`). What no speaker played of her words is on the HUD's line (`speaker`).
+//!   of the answer, why there is none, or, for a turn that the core was unsure of and the brain
+//!   wrote no answer to, its words greyed. It is taken back only for something that takes its place
+//!   (`questions`). While no speaker works, what nobody heard of her words is on the HUD's line,
+//!   and the news of jobs beside it (`speaker`).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;

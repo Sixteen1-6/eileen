@@ -594,7 +594,8 @@ impl World {
     }
 
     /// The earliest timer or part's answer due now; a timer goes first only when it is due
-    /// strictly earlier.
+    /// strictly earlier. The sound of a clause comes before the word that it is ready, so a lost
+    /// device says first that it takes none.
     fn take_due(&mut self) -> Option<Input> {
         let now = self.mono();
         let timer = self
@@ -621,6 +622,12 @@ impl World {
         if timer_first && let Some((id, _)) = timer {
             self.timers.remove(&id);
             return Some(Input::Timer(TimerId(id)));
+        }
+        if let Some(Input::Voice(VoiceEvent::ClauseReady { speak, .. })) =
+            self.due.peek(self.now_ms)
+            && self.device.stalls(*speak)
+        {
+            return Some(Input::Playback(PlaybackEvent::Stalled));
         }
         self.due.pop(self.now_ms)
     }
@@ -656,7 +663,7 @@ impl World {
         self.apply_input(&input);
         self.calls.input(&input);
         self.speeds.input(&input);
-        self.questions.input(&input);
+        self.questions.input(self.now_ms, &input);
         self.note(AudioEvent::Input(input.clone()));
         self.inputs.push(record);
         let envelope = Envelope { seq: self.seq, at, mono, ctx, body: input };
@@ -696,9 +703,7 @@ impl World {
                 self.device.forget(*speak);
             }
             Input::Voice(VoiceEvent::ClauseReady { speak, clause, samples, .. }) => {
-                if let Some(report) = self.device.clause_ready(*speak, *clause, *samples) {
-                    self.due.schedule(self.now_ms, Input::Playback(report));
-                }
+                self.device.clause_ready(*speak, *clause, *samples);
             }
             Input::Playback(PlaybackEvent::Stalled) => self.device.lose(),
             Input::Playback(PlaybackEvent::DeviceChanged) => {

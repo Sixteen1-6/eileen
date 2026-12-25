@@ -15,7 +15,7 @@ use eileen_contracts::speech::SpeechCmd;
 use serde_json::Value;
 
 use super::jobs::{report, saved};
-use super::{hud, in_turn, job, speak, turn};
+use super::{hud, in_job, in_turn, job, speak, turn};
 use crate::invariants::{QuestionWatch, Violation};
 use crate::parts::Due;
 
@@ -52,7 +52,7 @@ impl History {
 
     /// One step: what came, and what the core did about it.
     fn step(&mut self, input: &Input, effects: Vec<(TraceCtx, Effect)>) -> Result<(), Violation> {
-        self.watch.input(input);
+        self.watch.input(self.now_ms, input);
         if let Input::Brain(
             BrainEvent::TurnDone { instance: PROCESS, .. }
             | BrainEvent::Exited { instance: PROCESS, .. },
@@ -638,7 +638,7 @@ fn a_question_has_its_end_on_its_way_from_the_start() {
         (answers(turn(1)), false),
     ] {
         let mut history = History::default();
-        history.watch.input(&other());
+        history.watch.input(0, &other());
         for (ctx, body) in asks(1) {
             let effect = Envelope { seq: 1, at: WallTime(0), mono: MonoTime(0), ctx, body };
             history.watch.effect(0, &effect, Some(PROCESS));
