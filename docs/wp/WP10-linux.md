@@ -5714,8 +5714,8 @@ log's grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   it inherits it; a real-time thread that runs past it without a blocking call ends the process
   with `SIGKILL`. A run's audio threads are registered once each, by their ids
   (`LinuxAudioEndpoints::register_thread`), on threads that do only that while the streams play
-  (`wp10/audio-priority-linux`), and end just before their tickets. `eileen-audio-linux`'s crate
-  doc lists the bound, and that
+  (`wp10/audio-priority-linux`), and end just after their tickets are let go of.
+  `eileen-audio-linux`'s crate doc lists the bound, and that
   real-time comes only through RealtimeKit, under "Do not change without a decision record".
 - Source: LINUX.md sections 4 and 5; rtkit 0.13's and 0.14's `rtkit-daemon.c`; PipeWire 1.0.5's
   `pipewire.conf`; #80, on `main` as d4945f2; #90, on `main` as aac5055; #123, on `main` as

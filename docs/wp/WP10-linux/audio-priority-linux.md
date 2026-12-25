@@ -2,14 +2,18 @@
 
 ## Progress
 
-- `wp10/audio-priority-linux` (feature; it touches WP4's `eileen-audio` in its Linux host and WP2's
-  `eileen-cli` in `wiring::sound`): a Linux run's microphone and speakers have their audio threads
+- `wp10/audio-priority-linux` (amendment to WP4's `eileen-audio`, in its Linux host, and WP2's
+  `eileen-cli`, in `wiring::sound`): a Linux run's microphone and speakers have their audio threads
   registered with RealtimeKit, as Windows' join MMCSS. Before it they ran at normal priority, beside
   speech engines that use four threads at full tilt.
   - `eileen-audio-linux` gains `AudioThreads`. A stream's host gives it the kernel id of the
     stream's thread, and gets back at once a `Raised`, which it keeps beside the stream. A thread of
     its own (`eileen-rt-ask`, one for each open stream) registers that id with the client of #90 and
-    `wp10/audio-thread-by-id`, keeps the ticket, and drops it once the stream has closed.
+    `wp10/audio-thread-by-id`, keeps the ticket, and drops it as the stream closes. The host lets
+    the priority go first and then ends the stream, whose id the kernel may give to another thread,
+    so a registration that has not begun by then never does. Where the server ends the stream, its
+    thread is gone before the host hears of it, and what stands in between is the check that a
+    thread of this process has the id: ids are given out in turn, so that takes a full round of them.
   - `eileen-audio`'s Linux host does so at each open, of the microphone, the speakers and the
     loopback, which no run has yet. So a stream opened again after a lost device or a mute is
     registered again, and the thread that ended is not.
@@ -86,8 +90,9 @@
 ## Findings for other packages
 
 - **No rtkit in the desktop lane** (WP0). `linux-desktop.yml`'s `APT_PACKAGES` have none, so no
-  session test checks a real grant, and none was added. Asked of WP0: `rtkit`, and `polkitd` with a
-  rule for the lane's user, if a real daemon is wanted there. Until then a person checks it.
+  session test checks a real grant, and none was added. Asked of WP0: `rtkit`, if a real daemon is
+  wanted there. `polkitd` is there already. Whether polkit lets the lane's active session have real
+  time with no rule of its own has not been checked. Until then a person checks a grant.
 - `eileen-cli`'s one line that gives the devices the platform's bridge has no test of its own: it
   would take a fake rtkit and a fake audio server in that crate. The compiler sees that an
   `AudioThreads` is given, and the check below sees which.

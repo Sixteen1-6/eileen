@@ -18,8 +18,8 @@
 //! The callbacks run on a thread of the stream's own. Each open hands that thread's id to the
 //! [`AudioThreads`] the composition root gives, which ask `RealtimeKit` for real time as the stream
 //! goes on: neither the callbacks nor the device thread wait for the answer, and a stream whose
-//! thread stays at normal priority plays all the same. The priority is let go of once the stream
-//! has closed, so a mute, a lost device and a stop each end it, and the next open asks again for
+//! thread stays at normal priority plays all the same. The priority is let go of just before the
+//! stream closes, so a mute, a lost device and a stop each end it, and the next open asks again for
 //! the next stream's thread. No other thread is asked for.
 
 use std::path::PathBuf;
@@ -103,15 +103,15 @@ impl Server {
 
     /// `stream`, with a higher priority asked for its thread, `thread`, for as long as it is open.
     fn raised<S>(&self, stream: S, thread: u64) -> Opened<S> {
-        Opened { audio: stream, _raised: self.threads.raise(thread) }
+        Opened { _raised: self.threads.raise(thread), audio: stream }
     }
 }
 
-/// An open stream and what keeps its thread's priority. They drop in this order, so the thread has
-/// ended before its priority is let go of.
+/// An open stream and what keeps its thread's priority. They drop in this order, so the priority is
+/// let go of before the thread ends and the kernel can give its id to another.
 struct Opened<S> {
-    audio: S,
     _raised: Raised,
+    audio: S,
 }
 
 /// The default source on its server; the same for the two below.
@@ -253,6 +253,7 @@ mod tests {
     use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
     use std::thread::{self, JoinHandle};
 
+    use eileen_audio_linux::ThreadId;
     use eileen_contracts::ids::WallTime;
     use eileen_platform::ThreadTicket;
     use eileen_stdx::clock::{Clock, ManualClock};
@@ -529,6 +530,31 @@ mod tests {
         assert_eq!(next(), (None, *second), "{}: a stop lets it go", H::DEVICE);
         server.end();
         assert!(told.try_recv().is_err(), "{}: once each", H::DEVICE);
+    }
+
+    /// A stream that, as it closes, waits to be told that its thread's priority was let go of.
+    struct Closing {
+        told: Receiver<Raise>,
+        first: SyncSender<Option<Raise>>,
+    }
+
+    impl Drop for Closing {
+        fn drop(&mut self) {
+            let told = self.told.recv_timeout(ANSWER_WITHIN.budget()).ok();
+            let _ignored = self.first.send(told);
+        }
+    }
+
+    #[test]
+    fn a_threads_priority_is_let_go_of_before_its_stream_closes() {
+        let (threads, told) = telling();
+        let (first, closed) = sync_channel(1);
+        let id = ThreadId::current().get();
+        let opened = Server { socket: None, threads }.raised(Closing { told, first }, id);
+        let raised = opened.audio.told.recv_timeout(ANSWER_WITHIN.budget()).unwrap();
+        assert!(matches!(raised, (Some(_), raised) if raised == id), "{raised:?}");
+        drop(opened);
+        assert_eq!(closed.recv().unwrap(), Some((None, id)), "while the stream still had its id");
     }
 
     #[test]

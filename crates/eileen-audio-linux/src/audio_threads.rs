@@ -12,8 +12,8 @@
 //!
 //! Only the ids given to `raise` are ever registered, and a host gives those its streams tell it.
 //! An id is asked for only while a thread of this process has it, and not once its `Raised` has
-//! dropped; a host that drops the stream first and then the `Raised` keeps the kernel from giving
-//! the id to another thread before.
+//! dropped. So a host drops the `Raised` first and the stream after it: the kernel may give an ended
+//! thread's id to another, and a registration that has not begun once the stream closes never does.
 //!
 //! Without a priority sound goes on: a refusal, no system bus, no `rtkit-daemon` or a deadline that
 //! passed leaves the thread as it was, and the first is logged, for all the threads of the run. A
@@ -85,8 +85,8 @@ impl AudioThreads {
     }
 }
 
-/// What keeps an audio thread's priority. Dropping it lets the priority go and waits for nothing;
-/// drop the stream first (the module's doc).
+/// What keeps an audio thread's priority. Dropping it lets the priority go and waits for nothing.
+/// Drop it before the stream, whose end frees the thread's id (the module's doc).
 #[derive(Debug)]
 pub struct Raised {
     _kept: SyncSender<Infallible>,

@@ -22,7 +22,7 @@ use tokio::sync::{Notify, mpsc};
 use tokio::time::Instant;
 
 use crate::audio_server::{Client, FakeAudioServer, HEADSET};
-use crate::endpoints::{Fakes, OtherThread, SHORT, endpoints_on, register};
+use crate::endpoints::{Fakes, OtherThread, SHORT, as_the_fake_schedules, endpoints_on, register};
 use crate::rtkit::{Call, DEFAULTS, FakeRtkit, Gate};
 use crate::streams::{Capture, DEADLINE, FIRST, Heard, WAIT, capture, serving, speakers};
 
@@ -107,8 +107,9 @@ fn next(fakes: &Fakes, calls: &mut mpsc::Receiver<Call>, count: usize) -> Vec<Ca
 fn a_runs_microphone_and_speakers_threads_are_registered_once_each_while_they_play() {
     let bus = PrivateBus::start();
     let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
-    let fakes = Fakes::serve(&bus, fake);
-    let threads = AudioThreads::on(Bridge::on_private_bus(&bus).unwrap());
+    let fakes = Fakes::serve(&bus, fake.clone());
+    let endpoints = as_the_fake_schedules(endpoints_on(&bus, DEFAULT_DEADLINE), &fake);
+    let (threads, _told) = telling(endpoints);
     let playing = Playing::start();
     let ids = playing.threads();
     let raised = ids.iter().map(|id| threads.raise(*id)).collect::<Vec<_>>();
@@ -116,11 +117,11 @@ fn a_runs_microphone_and_speakers_threads_are_registered_once_each_while_they_pl
     assert_eq!(asked, ids, "each stream's own thread, at real-time priority 10");
     playing.plays_on("while its thread is registered");
     assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "once each, and no other thread");
-    // As a host closes: each stream, whose thread ends with it, and then what kept its priority.
-    drop(playing);
+    // As a host closes: what keeps each thread's priority, and then its stream.
     drop(raised);
     let reverted: BTreeSet<_> = next(&fakes, &mut calls, 2).into_iter().map(reverted).collect();
-    assert_eq!(reverted, ids, "each let go of");
+    assert_eq!(reverted, ids, "each let go of, while its stream is still there");
+    drop(playing);
 }
 
 /// The thread of a request for real time at the priority Eileen asks for.
@@ -175,8 +176,8 @@ fn a_call_that_rtkit_holds_keeps_neither_the_sound_nor_a_close_waiting() {
     let raised = threads.raise(playing.microphone.0.thread_id());
     let thread = realtime(next(&fakes, &mut calls, 1)[0]);
     playing.plays_on("while rtkit holds its answer");
-    drop(playing);
     drop(raised);
+    drop(playing);
     let took = started.elapsed();
     assert!(took < DEFAULT_DEADLINE.budget() / 2, "nothing here waited for rtkit: {took:?}");
     assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "which still holds it");
@@ -189,8 +190,9 @@ fn a_call_that_rtkit_holds_keeps_neither_the_sound_nor_a_close_waiting() {
 fn a_stream_opened_again_after_its_device_went_is_registered_again_and_the_old_thread_is_not() {
     let bus = PrivateBus::start();
     let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
-    let fakes = Fakes::serve(&bus, fake);
-    let (threads, told) = telling(endpoints_on(&bus, DEFAULT_DEADLINE));
+    let fakes = Fakes::serve(&bus, fake.clone());
+    let endpoints = as_the_fake_schedules(endpoints_on(&bus, DEFAULT_DEADLINE), &fake);
+    let (threads, told) = telling(endpoints);
     let (server, _sent) = serving(HEADSET, |client| client.event(RECORD_STREAM_KILLED, &[]));
     let open = || {
         let (stream, heard) = capture(&server, Capture::Microphone, DEADLINE);
@@ -199,16 +201,15 @@ fn a_stream_opened_again_after_its_device_went_is_registered_again_and_the_old_t
         assert_eq!(told.recv_timeout(2 * WAIT), Ok(Ok("RealtimeKit real-time")));
         stream.start(DEADLINE).unwrap();
         assert_eq!(heard.lost.recv_timeout(WAIT), Ok(Lost::Gone), "its device goes");
-        let id = stream.thread_id();
-        drop(stream);
-        (id, raised)
+        (stream.thread_id(), raised, stream)
     };
-    let (first, raised) = open();
+    let (first, raised, stream) = open();
     assert_eq!(realtime(next(&fakes, &mut calls, 1)[0]), first, "the first stream's thread");
     drop(raised);
     assert_eq!(reverted(next(&fakes, &mut calls, 1)[0]), first, "let go of");
+    drop(stream);
 
-    let (second, _raised) = open();
+    let (second, _raised, _stream) = open();
     assert_eq!(realtime(next(&fakes, &mut calls, 1)[0]), second, "the next stream's, in its turn");
 
     let _raised = threads.raise(first);
