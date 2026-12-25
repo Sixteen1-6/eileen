@@ -2,7 +2,7 @@
 
 use super::{
     LAST_LINES, MOST_BYTES, NAMED, QUOTED, REPORT_CHARS, SAID_LINES, describe, failed, is_heading,
-    main, status,
+    main, status, tests,
 };
 use crate::report::FOLLOWS;
 
@@ -82,6 +82,10 @@ assertion `left == right` failed: the log says that nothing is heard
 ";
     assert_eq!(describe(&log), expected);
     assert_eq!(describe(ON_WINDOWS), expected, "a log that was never on GitHub");
+    let tests: Vec<_> = tests(&log).into_iter().collect();
+    assert_eq!(tests.len(), 1);
+    assert_eq!(tests[0].0, "eileen-cli::it run::e2e::a_capture_alone_hears_nobody");
+    assert_eq!(tests[0].1[0], "panicked at crates\\it\\e2e.rs:370:5:");
 }
 
 /// The nightly profile prints what a try said only when it fails: a test that then passes is
@@ -171,6 +175,9 @@ the first time
     assert!(once.contains("`demo sometimes` failed, and passed when it was tried again:"));
     let round = REPEATED.replace("1200 stress run iterations", "1 stress run iteration");
     assert!(describe(&round).starts_with("3 tests failed in 1 round of the same tests.\n"));
+    // Two runs in one log, as when every test runs once before they are repeated.
+    let runs = format!("{REPEATED}{}", REPEATED.replace("the first time", "in the next run"));
+    assert_eq!(tests(&runs)["demo sometimes"].last().unwrap(), "the first time");
 }
 
 /// nextest does not name the tests again after a summary then.
@@ -196,7 +203,9 @@ fn a_run_that_is_stopped_keeps_what_failed_until_then_and_shows_what_it_was_doin
 ##[error]The operation was canceled.
 Post job cleanup.
 ";
-    let text = describe(&format!("{ON_WINDOWS}{before}{stopped}"));
+    let log = format!("{ON_WINDOWS}{before}{stopped}");
+    assert_eq!(tests(&log).len(), 4);
+    let text = describe(&log);
     assert!(text.starts_with("1 test of 3,071 failed.\n"), "{text}");
     assert!(text.contains("\n3 tests had failed when the run was stopped.\n"), "{text}");
     assert!(text.contains("\n`demo sometimes` failed:\n\n````text\npanicked at"), "{text}");
@@ -452,6 +461,7 @@ fn a_failure_that_no_test_explains_is_quoted_as_well() {
     let docs = step("cargo test --doc", &format!("error: a doctest failed\n{ERROR}"));
     let text = describe(&format!("{}{docs}", step("cargo nextest run", &flaky)));
     assert_eq!(text, format!("`cargo test --doc` {last}"), "what passed failed nothing");
+    assert_eq!((tests(&flaky).len(), tests(&failed).len()), (0, 1));
     // The same step goes on after its tests.
     let ci = |tests: &str, after: &str| {
         describe(&step("cargo xtask ci", &format!("{tests}{after}{ERROR}")))

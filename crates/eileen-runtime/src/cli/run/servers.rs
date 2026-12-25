@@ -276,7 +276,7 @@ fn shim() -> Result<String, ShimUnnamed> {
 
 /// Eileen's executable `name` beside this process's image, as the OS names the image, or why
 /// the OS cannot name it.
-pub(super) fn beside_eileen(name: &str) -> Result<String, String> {
+pub(crate) fn beside_eileen(name: &str) -> Result<String, String> {
     let own = Peer::open(std::process::id(), Moment::now()).and_then(|peer| peer.image());
     match own {
         Ok(Some(image)) => Ok(beside(&image, name)),

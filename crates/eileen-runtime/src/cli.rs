@@ -21,6 +21,9 @@ use std::fmt;
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand, ValueEnum};
+use eileen_supervisor::{ChildSpec, run_in_place};
+
+use crate::speech::BINARY;
 
 /// Why a command of this crate failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -37,6 +40,9 @@ pub enum CliError {
         /// The command as the user typed it, without its arguments.
         command: &'static str,
     },
+    /// A command this crate forwards to `eileen-speech` failed there, which said why.
+    #[error("eileen-speech did not do it")]
+    Speech,
     /// No user data directory can be located.
     #[error("Cannot find Eileen's data directory. Set EILEEN_DATA_DIR.")]
     NoDataDir,
@@ -271,8 +277,21 @@ pub fn doctor(check: Option<DoctorCheck>) -> Result<(), CliError> {
 }
 
 /// Runs `eileen voice ...`, which passes its arguments to `eileen-speech.exe voice`.
-pub fn voice(_args: Vec<String>) -> Result<(), CliError> {
-    Err(CliError::NotBuiltInSpeech { command: "eileen voice" })
+/// `eileen-speech` stands beside this process's image, takes this process's place where the OS can
+/// do that, and says itself what went wrong.
+///
+/// # Errors
+///
+/// [`CliError::Wiring`] when it cannot be started, and [`CliError::Speech`] when it failed and
+/// this process is still there to say so.
+pub fn voice(args: Vec<String>) -> Result<(), CliError> {
+    let speech = run::servers::beside_eileen(BINARY).map_err(CliError::Wiring)?;
+    let spec = ChildSpec::new(BINARY, speech).args(["voice"]).args(args);
+    match run_in_place(&spec) {
+        Ok(status) if status.success() => Ok(()),
+        Ok(_) => Err(CliError::Speech),
+        Err(why) => Err(CliError::Wiring(why.to_string())),
+    }
 }
 
 /// Runs `eileen trace`.

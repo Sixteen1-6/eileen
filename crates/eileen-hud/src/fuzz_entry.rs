@@ -7,12 +7,13 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use eileen_contracts::hud::{HudInput, HudState};
+use eileen_contracts::hud::{HudInput, HudPanel, HudState};
 use eileen_contracts::ids::WallTime;
+use eileen_contracts::record::BlobRef;
 use serde_json::Value;
 
 use crate::draw::{Frame, Item, Rect, Text};
-use crate::layout::Screen;
+use crate::layout::{CONSENT, Screen, blank};
 use crate::protocol::{
     LineError, MAX_JOBS, MAX_LINE_BYTES, MAX_SUGGESTIONS, PROTOCOL_VERSION, decode_input,
     decode_state, encode_input, encode_state,
@@ -40,8 +41,8 @@ pub fn hud_line(data: &[u8]) -> Result<(), &'static str> {
 
 /// A state the HUD accepts is drawn on the monitor and inside its two windows. No point of the
 /// strip has two things to click, so one click never has two meanings, a click on each control
-/// sends that control's input once it has settled, and one that allows an approval or runs a greyed
-/// line is offered only beside all of its text.
+/// sends that control's input once it has settled, and one that agrees to something is offered only
+/// beside everything that says what.
 fn frame_holds(data: &[u8], screen: Screen) -> Result<(), &'static str> {
     let Ok(state) = decode_state(data) else { return Ok(()) };
     let mut session = Session::new(screen, MIN_SETTLE, FixedWidth);
@@ -54,7 +55,7 @@ fn frame_holds(data: &[u8], screen: Screen) -> Result<(), &'static str> {
         let controls = controls(frame, screen)?;
         let seen = Seen::new(frame);
         if !controls.iter().all(|(_, input)| agrees_to_shown(input, &state, &seen)) {
-            return Err("a click agrees to a text that does not show whole");
+            return Err("a click agrees to a text or a picture that does not show whole");
         }
         drawn = Some(controls);
         Ok(at)
@@ -95,38 +96,80 @@ fn controls(frame: &Frame, screen: Screen) -> Result<Vec<(Rect, HudInput)>, &'st
 }
 
 /// Whether the strip shows what a click that sends `input` agrees to, as the core wrote it. A
-/// character that draws nothing counts as shown where it was drawn; the tests of `layout` cover
-/// those.
-fn agrees_to_shown(input: &HudInput, state: &HudState, seen: &Seen) -> bool {
-    if let HudInput::Approve(id) = input {
-        state.approvals.iter().any(|open| open.id == *id && seen.text(&open.summary))
-    } else if let HudInput::RunHeardLine { .. } = input {
-        state.heard.as_ref().is_some_and(|heard| seen.text(heard.text.get()))
-    } else {
-        true
+/// contact sheet's captions may be cut, because the user picks by the image. The words on Eileen's
+/// own buttons are not looked for, and a character that draws nothing counts as shown where it was
+/// drawn; the tests of `layout` cover both.
+fn agrees_to_shown(input: &HudInput, state: &HudState, seen: &Seen<'_>) -> bool {
+    match (input, &state.panel) {
+        (HudInput::Approve(id), _) => {
+            state.approvals.iter().any(|open| open.id == *id && seen.text(&open.summary))
+        }
+        (HudInput::RunHeardLine { .. }, _) => {
+            state.heard.as_ref().is_some_and(|heard| seen.text(heard.text.get()))
+        }
+        (
+            HudInput::ConsentOwnVoice { ticked: true }
+            | HudInput::FirstRun { consent_own_voice: true, .. },
+            _,
+        ) => seen.text(CONSENT),
+        (
+            HudInput::Answer { option, .. },
+            Some(HudPanel::Confirm { image, question, options, .. }),
+        ) => {
+            let option = options.get(usize::from(*option));
+            seen.text(question)
+                && option.is_some_and(|option| seen.text(option))
+                && image.as_ref().is_none_or(|image| seen.images.contains(image))
+        }
+        (HudInput::Answer { option, .. }, Some(HudPanel::ContactSheet { items, .. })) => {
+            let item = items.get(usize::from(*option));
+            item.is_some_and(|item| seen.images.contains(&item.image))
+        }
+        (HudInput::Fix { .. }, Some(HudPanel::Error { sentence, fix_label, .. })) => {
+            let label = fix_label.as_deref().unwrap_or_default();
+            seen.text(sentence) && (blank(label) || seen.text(label))
+        }
+        (HudInput::ApproveDraft { .. }, Some(HudPanel::DraftReview { text, .. })) => {
+            text.get().lines().all(|line| seen.text(line))
+        }
+        (HudInput::ApproveSkillLine { line, .. }, Some(HudPanel::DraftReview { text, .. })) => {
+            let mut lines = text.get().lines().zip(1_u32..);
+            lines.any(|(content, number)| number == *line && seen.text(content))
+        }
+        _ => true,
     }
 }
 
 /// What the user sees on the strip: nothing when it is too faint to read.
-struct Seen {
+#[derive(Default)]
+struct Seen<'f> {
     /// The texts whose boxes have room for all of their lines, each as [`visible`] reads it.
     texts: BTreeSet<String>,
+    /// The images.
+    images: BTreeSet<&'f BlobRef>,
 }
 
-impl Seen {
-    fn new(frame: &Frame) -> Self {
+impl<'f> Seen<'f> {
+    fn new(frame: &'f Frame) -> Self {
+        let mut seen = Self::default();
         let readable = frame.strip.opacity_pct >= READABLE;
-        let texts = frame.strip.items.iter().filter_map(|item| match item {
-            Item::Text(text) if readable && roomy(text) => Some(visible(&text.content)),
-            Item::Text(_)
-            | Item::Fill { .. }
-            | Item::Stroke { .. }
-            | Item::Icon { .. }
-            | Item::Thumbnail { .. }
-            | Item::Image { .. }
-            | Item::Hit { .. } => None,
-        });
-        Self { texts: texts.collect() }
+        for item in frame.strip.items.iter().filter(|_| readable) {
+            match item {
+                Item::Text(text) if roomy(text) => {
+                    seen.texts.insert(visible(&text.content));
+                }
+                Item::Image { blob, .. } => {
+                    seen.images.insert(blob);
+                }
+                Item::Text(_)
+                | Item::Fill { .. }
+                | Item::Stroke { .. }
+                | Item::Icon { .. }
+                | Item::Thumbnail { .. }
+                | Item::Hit { .. } => {}
+            }
+        }
+        seen
     }
 
     /// Whether all of `text` shows.
@@ -252,6 +295,9 @@ fn written_line_holds(line: &[u8]) -> Result<(), &'static str> {
 
 #[cfg(test)]
 mod tests {
+    use eileen_contracts::hud::FirstRunChoice;
+    use eileen_contracts::ids::SkillId;
+
     use super::*;
     use crate::draw::{Align, Keep, Layer, Rgba, Weight};
     use crate::layout::{Standing, layout};
@@ -283,7 +329,7 @@ mod tests {
         assert!(!shown(text("send the file", 2, 36), 84), "it is too faint");
     }
 
-    /// The texts on the strip of the seed `name` that a click on `input` needs to be there.
+    /// What is on the strip of the seed `name` that a click on `input` needs to be there.
     fn needs(name: &str, input: &HudInput) -> Vec<String> {
         let corpus = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fuzz/corpus/hud_line/");
         let state = decode_state(&std::fs::read(format!("{corpus}{name}")).unwrap()).unwrap();
@@ -295,8 +341,15 @@ mod tests {
             let mut without = frame.clone();
             without.strip.items.remove(at);
             if !agrees_to_shown(input, &state, &Seen::new(&without)) {
-                let Item::Text(text) = item else { panic!("{name}: {input:?} needs {item:?}") };
-                needed.push(text.content.clone());
+                needed.push(match item {
+                    Item::Text(text) => text.content.clone(),
+                    Item::Image { .. } => "the picture".to_owned(),
+                    Item::Fill { .. }
+                    | Item::Stroke { .. }
+                    | Item::Icon { .. }
+                    | Item::Thumbnail { .. }
+                    | Item::Hit { .. } => panic!("{name}: {input:?} needs {item:?}"),
+                });
             }
         }
         needed
@@ -311,5 +364,29 @@ mod tests {
         let turn = "turn_01K8ZQ3V2X4Y5Z6A7B8C9D0E1F".parse().unwrap();
         let heard = "do you want coffee before we go to the meeting";
         assert_eq!(needs("state-not-for-me", &HudInput::RunHeardLine { turn }), [heard]);
+
+        let answer = HudInput::Answer { id: 41, option: 1 };
+        let asked = ["the picture", "Sharpen this face?", "No, the other one"];
+        assert_eq!(needs("state-confirm", &answer), asked);
+        assert_eq!(
+            needs("state-contacts", &HudInput::Answer { id: 42, option: 1 }),
+            ["the picture"]
+        );
+        let sentence = "The render failed because the disk is full.";
+        assert_eq!(needs("state-fix", &HudInput::Fix { error: 9 }), [sentence, "Free some space"]);
+
+        let skill: SkillId = "rename-photos".parse().unwrap();
+        let held = HudInput::ApproveSkillLine { skill: skill.clone(), line: 4 };
+        assert_eq!(needs("state-draft-held", &held), ["Open the folder."]);
+        let whole = needs("state-draft-whole", &HudInput::ApproveDraft { skill });
+        let lines =
+            ["name: rename-photos", "Open the folder.", "", "Rename every photo to its day."];
+        assert_eq!(whole, lines, "all but the two lines that say the same, `---`");
+
+        let ticked =
+            HudInput::FirstRun { choice: FirstRunChoice::Surprise, consent_own_voice: true };
+        assert_eq!(needs("state-first-run", &ticked), [CONSENT]);
+        let empty = HudInput::ConsentOwnVoice { ticked: false };
+        assert_eq!(needs("state-first-run", &empty), [""; 0], "consent is taken back at once");
     }
 }
