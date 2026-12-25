@@ -174,7 +174,11 @@ maker. Reading the screen, clicking and typing take a second yes.
   events that a simulated driver can produce, a quarter of a second at a time
   (`eileen-sim::it::handoff::every_state_of_a_handoff_keeps_invariant_17`). Not there yet:
   `crates/eileen-contracts/src/handoff.rs`, `scenarios/handoff`.
-- **An agent you started, all of it**: D105 and BUILD.md sections 2.19 and 6.17.
+- **An agent you started, all of it**: D105 and BUILD.md sections 2.19 and 6.17. The rules for who
+  is let in are written and tested, but nothing in Eileen uses them yet
+  (`eileen-core::guest::tests::connect::only_a_yes_connects_an_agent`,
+  `eileen-core::guest::tests::connect::only_what_can_approve_answers_a_question`). Not there yet:
+  `scenarios/guest`.
 - **Another coding AI, every row**: D104 and BUILD.md section 2.12, and D103 and D106 for your notes.
   Only Claude can take a job (`eileen-harness::tests::only_the_claude_route_has_a_worker_driver`).
 - **2 and 5, asking first**: BUILD.md sections 2.5 and 2.12.
