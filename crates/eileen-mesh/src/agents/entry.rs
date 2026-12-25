@@ -179,10 +179,13 @@ fn cut_id(id: &Untrusted<String>) -> Untrusted<String> {
 
 /// A tool's input as it is. When it is too long, its long texts are cut, and then its long lists,
 /// so that the short ones still say what the tool was used on. When that is not enough, or it is
-/// nested too deeply, it is its JSON text, cut like any other.
+/// nested too deeply, it is its JSON text, cut like any other. So is an input that is one text.
 fn cut_value(input: Untrusted<Value>) -> Untrusted<Value> {
-    // A text counts without its quotes and escapes, so that one that was cut is not cut again.
-    let text = input.get().as_str().map_or_else(|| input.get().to_string(), str::to_owned);
+    // It counts without its quotes and escapes, so that one that was cut is not cut again.
+    if let Value::String(text) = input.get() {
+        return Untrusted::new(Value::String(cut_to(text, MAX_TEXT_BYTES)));
+    }
+    let text = input.get().to_string();
     if fits_in(input.get(), MAX_NESTING) {
         if text.len() <= MAX_TEXT_BYTES {
             return input;

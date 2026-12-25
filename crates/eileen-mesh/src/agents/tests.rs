@@ -488,12 +488,14 @@ fn long_words_are_kept_whole_in_several_entries_and_the_rest_is_cut() {
 #[test]
 fn a_text_that_a_node_cuts_keeps_its_start_and_its_end_and_says_so() {
     let kept = |text: &str| {
+        let input = kept_input(json!(text));
         let text = Untrusted::new(text.to_owned());
         let ended = AgentEvent::TurnEnded { failed: false, summary: text.clone() };
         let kept = started().record(id(1), ended, NOW).remove(0).event;
         let AgentEvent::TurnEnded { summary, .. } = kept else { panic!("{kept:?}") };
         let told = started().record(id(1), AgentEvent::Told { input: None, text }, NOW).remove(0);
         assert_eq!(told.event, AgentEvent::Told { input: None, text: summary.clone() });
+        assert_eq!(input, json!(summary.get()), "what a tool is given may be one text");
         summary.into_inner()
     };
     let whole = "é".repeat(MAX_TEXT_BYTES / 2);
