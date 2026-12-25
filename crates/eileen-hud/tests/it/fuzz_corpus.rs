@@ -102,7 +102,7 @@ fn kind(input: &HudInput) -> &'static str {
         HudInput::CancelJob(_) => "cancel_job",
         HudInput::PauseDesktopJobs => "pause_desktop_jobs",
         HudInput::ContinueDesktopJobs => "continue_desktop_jobs",
-        HudInput::SaveScenario => "save_scenario",
+        HudInput::SaveScenario { .. } => "save_scenario",
         HudInput::DismissPanel => "dismiss_panel",
         HudInput::ApproveSkillLine { .. } => "approve_skill_line",
         HudInput::ApproveDraft { .. } => "approve_draft",
@@ -114,7 +114,7 @@ fn kind(input: &HudInput) -> &'static str {
         HudInput::FirstRun { .. } => "first_run",
         HudInput::StartAnyway(_) => "start_anyway",
         HudInput::Fix { .. } => "fix",
-        HudInput::Back => "back",
+        HudInput::Back { .. } => "back",
         HudInput::DropFile { .. } => "drop_file",
     }
 }

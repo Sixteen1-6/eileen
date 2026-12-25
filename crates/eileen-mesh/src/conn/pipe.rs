@@ -206,25 +206,30 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
         if self.deaf { Err(End::Cut) } else { Ok(()) }
     }
 
-    /// Sends what waits, closes this end's half and waits for the other end to close its own.
+    /// Sends what waits, closes this end's half and waits for the other end to close its own. An
+    /// error if the connection broke instead, so that what was sent last may not have arrived.
     ///
     /// What it says meanwhile counts for nothing and still has to be read. A TCP connection that
     /// is dropped with something unread, or that gets more later, is reset, and a reset takes back
     /// whatever has not reached the other end yet.
-    pub(super) async fn leave(&mut self) {
+    pub(super) async fn leave(&mut self) -> std::io::Result<()> {
         let Self { read, write, buffer, out, .. } = self;
         let sends = async {
             while !out.is_empty() {
-                match write.write(out).await {
-                    Ok(length @ 1..) => drop(out.drain(..length)),
-                    // The other end is gone, which is what this end wants too.
-                    Ok(_) | Err(_) => return,
+                match write.write(out).await? {
+                    0 => return Err(std::io::ErrorKind::WriteZero.into()),
+                    length => drop(out.drain(..length)),
                 }
             }
             drop(write.shutdown().await);
+            Ok(())
         };
-        let reads = async { while matches!(read.read(buffer).await, Ok(1..)) {} };
-        tokio::join!(sends, reads);
+        let reads = async {
+            while read.read(buffer).await? > 0 {}
+            Ok(())
+        };
+        let (sent, heard) = tokio::join!(sends, reads);
+        sent.and(heard)
     }
 
     /// [`Pipe::leave`], for at most [`CLOSE_DEADLINE`].
