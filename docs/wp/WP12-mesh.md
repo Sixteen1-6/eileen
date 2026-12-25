@@ -453,7 +453,8 @@ What the plan left open:
   `jobs.folder` (BUILD.md section 2.15), and for `worker_policy` to name a worker's folder by its path.
   What happens when two agents write in one folder at once is not decided.
 - On macOS a person is asked about each use of a file tool, since Eileen cannot tell there yet where a path
-  leads. No system says yet where the paths in a shell command lead, so a person is asked about every one.
+  leads. No system says yet where the paths in a shell command lead, so a person is asked about every one,
+  each time: a build that waits for that reason too does not run again unasked.
 - After a yes nobody looks up again where the paths of a call lead. A link that was changed while the person
   read the request leads elsewhere by then. That needs a look by the runtime that no hook asks for.
 - A person has half an hour for a request, whatever their `approvals.deadline_min` says, since a node reads
