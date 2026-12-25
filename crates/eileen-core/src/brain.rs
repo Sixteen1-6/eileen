@@ -458,16 +458,15 @@ impl Core {
     /// time, and the rest at the end; a line held back that way is shown by the panel timer once
     /// that time has passed, so a reply that stalls (a tool call mid-reply) still shows it. It
     /// replaces any panel shown before the turn started and any notice still to be spoken about
-    /// one. A deep answer shown since then keeps the panel, unless the screen part turns out to be
-    /// the whole reply: the user asked for that one last. The user asked for the deep answer too,
-    /// so one that she has not told of yet, as she never has while a turn is in flight, stays under
-    /// the reply, and the notice about it is still spoken. A reply that the user closed or stopped
-    /// shows no more.
+    /// one. A deep answer shown since then keeps the panel until the user closes it, unless the
+    /// screen part turns out to be the whole reply: the user asked for that one last. But they
+    /// asked for the deep answer too, so one that she has not told of yet, as she never has while a
+    /// turn is in flight, stays under the reply, and the notice about it is still spoken. A reply
+    /// that the user closed or stopped shows no more.
     pub(crate) fn show_screen(&mut self, cx: &mut Cx<'_>, part: ScreenPart) {
         let now = cx.now;
         let Some(live) = self.brain.live.as_mut().filter(|live| !live.silenced) else { return };
-        let taken =
-            self.hud.answers() != live.answers_at_start && !self.hud.shows_reply_of(live.turn);
+        let taken = self.hud.answers() != live.answers_at_start && self.hud.shows_a_deep_answer();
         let whole = part == ScreenPart::Whole && live.speak.is_none() && !live.on_hud;
         if self.hud.closed_reply_of(live.turn) || (taken && !whole) {
             return;

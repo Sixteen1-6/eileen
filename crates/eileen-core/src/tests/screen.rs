@@ -41,9 +41,12 @@ fn deep_answer(session: WorkerSessionId) -> Input {
     found(session, "Deep result about the sky.")
 }
 
+/// That answer below the name of its job, as it stands under a reply and once that is closed.
+const THE_SKY: &str = "# The sky\nDeep result about the sky.";
+
 /// The panel with `reply` on it and that answer under it.
 fn over_the_sky(reply: &str) -> String {
-    format!("{reply}\n\n# The sky\nDeep result about the sky.")
+    format!("{reply}\n\n{THE_SKY}")
 }
 
 /// The hints beside the panel.
@@ -106,8 +109,8 @@ fn a_reply_shown_only_on_the_panel_is_an_answer() {
     assert_eq!(panel(&h).as_deref(), Some("# Rivers"));
 }
 
-/// Lines that the panel has already leave it as it is while they stream in, so nobody could tell that
-/// the second question was answered if all of them are the same.
+/// Lines that the panel has already leave it as it is while they stream in, so nobody could tell
+/// that the second question was answered if all of them are the same.
 #[test]
 fn a_reply_that_the_panel_shows_already_is_said_to_be_there() {
     let shown = "# Rivers\n- Nile\n- Amazon";
@@ -341,6 +344,12 @@ fn what_stays_under_a_reply_goes_with_it() {
         let left = match next {
             "closed" => {
                 h.step(close());
+                assert_eq!(
+                    panel(&h).as_deref(),
+                    Some(THE_SKY),
+                    "it had no room under a long reply"
+                );
+                h.step(close());
                 None
             }
             "another deep answer" => {
@@ -385,9 +394,26 @@ fn a_deep_answer_that_the_reply_repeats_is_shown_once_and_told_of_once() {
     assert_eq!(at_a_pause(&mut h), Vec::<String>::new(), "she has said so");
 }
 
-/// It was left out while the reply came in, so what the user closed is the reply alone.
+/// What she says for the question after it is about something else.
 #[test]
-fn a_deep_answer_comes_back_when_the_reply_above_it_is_closed_before_its_end() {
+fn a_question_that_gets_no_answer_leaves_the_news_of_a_deep_one() {
+    let mut h = Harness::new();
+    let (_, deep) = start(&mut h, "deep_answer", "the sky");
+    h.step(Input::Worker(deep, worker_ready()));
+    let time = h.say("Eileen, what time is it?");
+    h.step(deep_answer(deep));
+    h.hear(&time);
+    let turn = brain_turn(&h.step(typed("show me the rivers"))).unwrap().0;
+    let sorry = h.step(done(turn));
+    assert_eq!(h.hear(&sorry), ["Sorry, I could not get an answer to that."]);
+    assert_eq!(panel(&h).as_deref(), Some("Deep result about the sky."));
+    assert_eq!(at_a_pause(&mut h), ["The answer is on the HUD."]);
+}
+
+/// It is left out while the reply comes in, and may have no room under one that is whole, so what
+/// the user closes is the reply alone.
+#[test]
+fn a_deep_answer_comes_back_when_the_reply_above_it_is_closed() {
     let mut h = Harness::new();
     let (_, deep) = start(&mut h, "deep_answer", "the sky");
     h.step(Input::Worker(deep, worker_ready()));
@@ -398,18 +424,65 @@ fn a_deep_answer_comes_back_when_the_reply_above_it_is_closed_before_its_end() {
     h.step(delta(turn, "---hud---\n| Nile |\n"));
     assert_eq!(panel(&h).as_deref(), Some("| Nile |"));
     h.step(close());
-    assert_eq!(panel(&h).as_deref(), Some("Deep result about the sky."));
+    assert_eq!(panel(&h).as_deref(), Some(THE_SKY), "by its name: this is not about rivers");
     h.wait(200);
     h.step(delta(turn, "| Amazon |\n"));
     assert!(said(&h.step(done(turn))).is_empty(), "the user closed it");
-    assert_eq!(panel(&h).as_deref(), Some("Deep result about the sky."), "no more of the reply");
+    assert_eq!(panel(&h).as_deref(), Some(THE_SKY), "no more of the reply");
     let turn = brain_turn(&h.step(typed("show me the lakes"))).unwrap().0;
     h.step(delta(turn, "---hud---\n| Baikal |\n"));
     h.step(done(turn));
     assert_eq!(panel(&h), Some(over_the_sky("| Baikal |")), "she has yet to tell of it");
+    h.step(close());
+    assert_eq!(panel(&h).as_deref(), Some(THE_SKY));
     assert_eq!(announcements(&mut h), ["The answer is on the HUD."]);
     h.step(close());
     assert_eq!(panel(&h), None);
+}
+
+/// Two questions in a row, so the panel had it for a moment only, and then under half a reply.
+#[test]
+fn a_deep_answer_stays_when_the_reply_above_it_is_cut_off_by_the_next_question() {
+    for (told, stays) in [(false, true), (true, false)] {
+        let mut h = Harness::new();
+        let (_, deep) = start(&mut h, "deep_answer", "the sky");
+        h.step(Input::Worker(deep, worker_ready()));
+        let time = h.say("Eileen, what time is it?");
+        h.step(deep_answer(deep));
+        h.hear(&time);
+        let turn = brain_turn(&h.step(typed("show me the rivers"))).unwrap().0;
+        h.step(delta(turn, "---hud---\n| Nile |\n"));
+        let stop = h.step(typed("stop"));
+        h.hear(&stop);
+        assert_eq!(panel(&h), Some(over_the_sky("| Nile |")), "told: {told}");
+        if told {
+            assert_eq!(at_a_pause(&mut h), ["The answer is on the HUD."]);
+        }
+        let turn = brain_turn(&h.step(typed("show me the lakes"))).unwrap().0;
+        h.step(delta(turn, "---hud---\n| Baikal |\n"));
+        h.step(done(turn));
+        let lakes = "| Baikal |";
+        let whole = if stays { over_the_sky(lakes) } else { lakes.to_owned() };
+        assert_eq!(panel(&h), Some(whole), "told: {told}");
+    }
+}
+
+/// The deep answer kept the panel from the reply, whose words say that something is there.
+#[test]
+fn a_reply_shows_its_screen_part_once_the_deep_answer_in_its_place_is_closed() {
+    let mut h = Harness::new();
+    let (_, deep) = start(&mut h, "deep_answer", "the sky");
+    h.step(Input::Worker(deep, worker_ready()));
+    let turn = ask_brain(&mut h, "Eileen, show me the rivers");
+    h.step(deep_answer(deep));
+    h.step(delta(turn, "Here they are.\n---hud---\n| Nile |\n"));
+    assert_eq!(panel(&h).as_deref(), Some("Deep result about the sky."), "it keeps the panel");
+    h.step(close());
+    assert_eq!(panel(&h), None);
+    h.wait(200);
+    h.step(delta(turn, "| Amazon |\n"));
+    h.step(done(turn));
+    assert_eq!(panel(&h).as_deref(), Some("| Nile |\n| Amazon |"));
 }
 
 /// The brain writes the next answer, and one lookup that the user asked for finds something while

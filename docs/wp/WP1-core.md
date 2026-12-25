@@ -690,10 +690,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
     with "The answer is on the HUD.": the user may have been asking the question just then. While the
     reply comes in, the panel has its lines alone, so that it only grows at its end: at any other
     change the HUD drops a click on Close that is under way, and the console prints all of the panel
-    again. A reply that the user closes by then gives the panel back to the deep answer, and does not
-    come up again itself; after its end, closing takes both. A reply with spoken words leaves the
-    panel to a deep answer that lands since the question, as before. So does one that breaks off, and
-    she says why it broke off.
+    again. A reply that the user closes gives the panel to the deep answer, with its name, and does
+    not come up again itself: a long reply leaves no room for what is under it, and the HUD does not
+    scroll. A reply with spoken words leaves the panel to a deep answer that lands since the
+    question, as before, but now only until the user closes that one. So does one that breaks off,
+    and she says why it broke off.
   - A question typed while she was muted or without her speech process could leave an older answer
     on the HUD's line, as if it were the new one's, and a muted Eileen sounds no earcon either. Now
     the line says "Thinking...", as it did during a call, and the rest of a reply that was stopped
@@ -744,10 +745,13 @@ Every pull request also meets the rules section 6.1 sets for every package.
   as the core is built to, and a core that restarts lets its question go with its brain. A brain that
   says "Let me check that." before a tool call and nothing after its result counts as having
   answered. A request that the core refused gets the apology, although the brain got a better
-  sentence for it ("I can't find that job."). A deep answer is gone once a second one or a later
-  reply has its place on the panel, since the core keeps no answers yet. A lookup that she started
-  herself, or that found nothing, is still told of with a hint, which the HUD draws in quotes as
-  something to say. "Go on" after an unmute says what was left when she was
+  sentence for it ("I can't find that job."). A deep answer is gone once a second one lands, or once
+  a later reply takes the panel from the whole one above it, since the core keeps no answers yet.
+  For the same reason a reply's part for the screen is gone once a deep answer lands after its end,
+  whatever that one is about. She counts as having told of a deep answer as she begins to, though the
+  next question can cut her off. A lookup that she started herself, or that found nothing, is still
+  told of with a hint, which the HUD draws in quotes as something to say, and which the next deep
+  answer clears. "Go on" after an unmute says what was left when she was
   muted and ends the reply there: what came on the HUD since is not said. While the device still has
   to report where she stopped, the check cannot know whether "go on" will have anything to play, and
   takes it for a command that does something; the core's own tests cover that. And words given to a
@@ -982,14 +986,14 @@ Every pull request also meets the rules section 6.1 sets for every package.
   (a line held back is shown by a timer once that time has passed, so a reply that stalls on a
   tool call still shows it), and the rest at the end, and is never spoken. Its first lines replace
   any panel shown before the turn started, unless that begins with them, and any notice still to be
-  spoken about one. A deep answer that lands after the turn starts keeps the panel, unless the
-  screen part turns out to be the whole reply, which then takes it at its end. That deep answer, or
-  one from before the turn that she has not told of yet, stays under the reply, and the notice about
-  it is still spoken. Once the user closed the panel with the reply's
-  lines on it, no more of that reply comes up. A reply that answered only on the panel
-  counts as an answer while the panel has it: a failed turn after it gets no apology, and the user's
-  next turn does not
-  resend its request. A stopped reply shows nothing more, an ignored one nothing, and a
+  spoken about one. A deep answer that lands after the turn starts keeps the panel until the user
+  closes it, unless the screen part turns out to be the whole reply, which then takes it at its end.
+  That deep answer, or one from before the turn that she has not told of yet, stays under the reply,
+  and the notice about it is still spoken. Once the user closed the panel with the reply's
+  lines on it, no more of that reply comes up, and the deep answer has the panel. A reply that
+  answered only on the panel counts as an answer while the panel has it: a failed turn after it gets
+  no apology, and the user's next turn does not resend its request. A stopped reply shows nothing
+  more, an ignored one nothing, and a
   Markdown rule before the marker ends the speech but keeps the screen part. Before `wp1/hud-part`
   the cutter threw it away. Read first: Pipecat's `utils/text/pattern_pair_aggregator.py` (commit
   a5dc0dd478, BSD-2-Clause; nothing taken), which pulls delimited spans out of the stream to TTS
