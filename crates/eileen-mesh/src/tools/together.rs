@@ -25,22 +25,17 @@ pub(super) async fn all<T: Send>(asked: Vec<Asked<'_, T>>) -> Vec<T> {
     asked.into_iter().filter_map(|(_, answer)| answer).collect()
 }
 
-/// Ends with the first of `asked` that comes to something `enough`, or once all have come to
-/// something. Says whether one was enough.
-pub(super) async fn first<T: Send>(
-    mut asked: Vec<Asked<'_, T>>,
-    enough: impl Fn(&T) -> bool + Send,
-) -> bool {
+/// What the first of `asked` come to: all of them that come to something in the same moment. While
+/// none does, and so of none at all, this does not end.
+pub(super) async fn first<T: Send>(mut asked: Vec<Asked<'_, T>>) -> Vec<T> {
     poll_fn(|cx| {
-        let mut found = false;
-        asked.retain_mut(|one| match one.as_mut().poll(cx) {
-            Poll::Ready(value) => {
-                found |= enough(&value);
-                false
+        let mut came = Vec::new();
+        for one in &mut asked {
+            if let Poll::Ready(value) = one.as_mut().poll(cx) {
+                came.push(value);
             }
-            Poll::Pending => true,
-        });
-        if found || asked.is_empty() { Poll::Ready(found) } else { Poll::Pending }
+        }
+        if came.is_empty() { Poll::Pending } else { Poll::Ready(came) }
     })
     .await
 }

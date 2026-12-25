@@ -1,6 +1,7 @@
 //! The tools over whole hosts, as a model calls them. The agents do what their messages say, and a
 //! computer can go away, keep silent, answer late or lose its answers.
 
+mod slow;
 mod trouble;
 mod wait;
 
@@ -12,13 +13,13 @@ use eileen_contracts::core_io::Content;
 use eileen_contracts::ids::{Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
-    AgentEnd, AgentEvent, QuestionPart, ReadAgent, RouteOffer, StartAgent,
+    AgentEnd, AgentEvent, QuestionPart, ReadAgent, RouteOffer, StartAgent, name,
 };
 use eileen_mesh::backend::{
     Carried, Carry, Happened, Machine, MeshBackend as _, MeshError, MeshEvent, Pending, Reach,
 };
-use eileen_mesh::host::{Host, Running, Session, SessionStarter, Told};
-use eileen_mesh::node::{Body, MachineId};
+use eileen_mesh::host::{Host, NOT_ALLOWED, Running, Session, SessionStarter, Told};
+use eileen_mesh::node::{Body, MachineId, Refusal};
 use eileen_mesh::tools::{MeshTools, specs};
 use eileen_rt::task::spawn;
 use eileen_stdx::clock::ManualClock;
@@ -125,6 +126,8 @@ enum Way {
     Late(u64),
     /// What it says cannot be read.
     Garbled,
+    /// Its owner lets nobody but them run agents there.
+    Refuses,
 }
 
 struct Computer {
@@ -133,6 +136,8 @@ struct Computer {
     host: Host,
     restarted: Host,
     way: Mutex<Way>,
+    /// How the requests of this name fare, when that is another way.
+    only: Mutex<Option<(&'static str, Way)>>,
     /// How many requests were made of it.
     asked: AtomicUsize,
 }
@@ -160,12 +165,17 @@ impl Net {
             });
             // One that was paired and never linked since.
             let id = (!label.starts_with("new")).then_some(machine);
-            let way = Mutex::new(Way::There);
+            let (way, only) = (Mutex::new(Way::There), Mutex::default());
             let (label, asked) = ((*label).to_owned(), AtomicUsize::new(0));
-            Computer { id, label, host, restarted, way, asked }
+            Computer { id, label, host, restarted, way, only, asked }
         };
         let computers = labels.iter().enumerate().map(computer).collect();
         Self { computers, events }
+    }
+
+    /// The requests called `of` fare in another way than all others.
+    fn only(&self, computer: usize, of: &'static str, way: Way) {
+        *self.computers[computer].only.lock().unwrap() = Some((of, way));
     }
 
     fn set(&self, computer: usize, way: Way) {
@@ -195,21 +205,28 @@ impl Carry for Net {
         Box::pin(async { Ok(machines) })
     }
 
-    fn carry<'a>(&'a self, machine: &'a MachineId, name: &'a str, with: Body) -> Pending<'a, Body> {
+    fn carry<'a>(
+        &'a self,
+        machine: &'a MachineId,
+        request: &'a str,
+        with: Body,
+    ) -> Pending<'a, Body> {
         Box::pin(async move {
             let one = self.computers.iter().find(|one| one.id.as_ref() == Some(machine));
             let one = one.ok_or(MeshError::NoMachine)?;
             one.asked.fetch_add(1, Ordering::Relaxed);
-            let way = *one.way.lock().unwrap();
+            let only = one.only.lock().unwrap().filter(|(of, _)| *of == request);
+            let way = only.map_or(*one.way.lock().unwrap(), |(_, way)| way);
             match way {
                 Way::Away => return Err(MeshError::Away("asleep".to_owned())),
                 Way::Forgotten => return Err(MeshError::NoMachine),
+                Way::Refuses => return Err(Refusal::new(NOT_ALLOWED, "no agents here").into()),
                 Way::Silent => std::future::pending().await,
                 Way::Late(seconds) => sleep(SECOND * u32::try_from(seconds).unwrap()).await,
                 Way::There | Way::Restarted | Way::Mute | Way::Garbled => {}
             }
             let host = if way == Way::Restarted { &one.restarted } else { &one.host };
-            let answer = host.ask(name, with)?;
+            let answer = host.ask(request, with)?;
             match way {
                 Way::Mute => std::future::pending().await,
                 Way::Garbled => Err(MeshError::Unreadable),
@@ -218,7 +235,8 @@ impl Carry for Net {
                 | Way::Forgotten
                 | Way::Restarted
                 | Way::Silent
-                | Way::Late(_) => Ok(answer),
+                | Way::Late(_)
+                | Way::Refuses => Ok(answer),
             }
         })
     }

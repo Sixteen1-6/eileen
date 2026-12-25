@@ -9,7 +9,7 @@ use eileen_contracts::tools::mesh::{
     MeshAgent, MeshAway, MeshRecap, MeshWait, MeshWaitOutput, WAIT_MOST_AGENTS, WAIT_MOST_S,
     WAIT_USUAL_S,
 };
-use tokio::time::{Instant, sleep_until, timeout_at};
+use tokio::time::{Instant, sleep, sleep_until, timeout_at};
 
 use super::find::Machines;
 use super::fit::{halves, name, shares, written};
@@ -28,12 +28,17 @@ const FIND: Duration = Duration::from_secs(4);
 /// Each has its own time, so that a computer that keeps silent costs the others nothing.
 const LOOK: Duration = Duration::from_secs(5);
 const RECAPS: Duration = Duration::from_secs(5);
-/// How soon to look again for an agent that may be on a computer that is away.
+/// How soon to look again for an agent that may be on a computer that is away, or at one that could
+/// not be read.
 const AGAIN: Duration = Duration::from_secs(10);
 /// How many agents are shown with all that is usual. Of more, each is shown shorter.
 const FEW: usize = 4;
 
+/// The agents that end a wait, each as it was then, or none when it was lost.
+type Seen = BTreeMap<AgentId, Option<Agent>>;
+
 impl MeshTools {
+    /// Ends with the first agent that is ready or lost, and else when its time is over.
     pub(super) async fn wait(&self, args: MeshWait) -> Result<MeshWaitOutput, Trouble> {
         let agents = named_once(args.agents)?;
         let within = args.within_s.unwrap_or(WAIT_USUAL_S).min(WAIT_MOST_S);
@@ -42,38 +47,53 @@ impl MeshTools {
             let by = Instant::now() + FIND;
             let machines = self.machines(by).await?;
             let found = self.find(&machines, &agents, by).await?;
-            if self.wait_for(&found, ends).await {
-                return Ok(self.sorted(&machines, &agents, found).await);
+            let Some(seen) = self.wait_for(&found, ends).await else { continue };
+            let told = self.sorted(&machines, &agents, found, &seen).await;
+            if !(told.ready.is_empty() && told.lost.is_empty()) || Instant::now() >= ends {
+                return Ok(told);
             }
+            // Whoever was ready was given more to do since.
+            sleep_until(ends.min(Instant::now() + AGAIN)).await;
         }
     }
 
-    /// Waits for those that were found, until `ends` or until it is time to look for the others
-    /// again. Says whether the wait is over. An agent that is ready ends it, and one that is lost,
-    /// since its caller waits for nothing. Whatever else goes wrong may pass, or concerns only one
-    /// of several, so it is told once the wait is over.
-    async fn wait_for(&self, found: &Found, ends: Instant) -> bool {
+    /// Waits for those that were found. Gives those that end the wait, or none once it is over at
+    /// `ends`, and nothing when it is time to look for the others again.
+    async fn wait_for(&self, found: &Found, ends: Instant) -> Option<Seen> {
         if !found.nowhere.is_empty() && found.unasked.is_empty() {
             // Every computer was asked, so these are lost.
-            return true;
+            return Some(Seen::new());
         }
         let now = Instant::now();
         // The next look takes a while too, and is to be over before the wait is.
         let looks_again = !found.nowhere.is_empty() && now + AGAIN + FIND < ends;
         let until = if looks_again { now + AGAIN } else { ends };
-        let within = until.saturating_duration_since(now);
-        let waits = found.on.iter().map(|(agent, on)| self.backend.wait(on, *agent, within));
-        let one_needs_its_caller = first(waits.collect(), |answer| match answer {
-            Ok(agent) => needs_somebody(agent),
-            Err(error) => is_lost(error),
-        });
-        if timeout_at(until, one_needs_its_caller).await == Ok(true) {
-            return true;
+        let mut waits: Vec<Asked<'_, _>> = Vec::new();
+        for (agent, on) in &found.on {
+            waits.push(Box::pin(self.wait_for_one(on, *agent, until)));
         }
-        if looks_again {
-            sleep_until(until).await;
+        match timeout_at(until, first(waits)).await {
+            Ok(seen) => Some(seen.into_iter().collect()),
+            Err(_) => (!looks_again).then(Seen::new),
         }
-        !looks_again
+    }
+
+    /// Waits until an agent is ready, or lost, since its caller waits for nothing then. Whatever
+    /// else goes wrong may pass, so it looks again until it is given up at `until`.
+    async fn wait_for_one(
+        &self,
+        on: &MachineId,
+        agent: AgentId,
+        until: Instant,
+    ) -> (AgentId, Option<Agent>) {
+        loop {
+            let within = until.saturating_duration_since(Instant::now());
+            match self.backend.wait(on, agent, within).await {
+                Ok(one) if needs_somebody(&one) => return (agent, Some(one)),
+                Err(error) if is_lost(&error) => return (agent, None),
+                Ok(_) | Err(_) => sleep(AGAIN).await,
+            }
+        }
     }
 
     /// Looks at every agent once, and gives each its place in the answer.
@@ -82,6 +102,7 @@ impl MeshTools {
         machines: &Machines,
         agents: &[AgentId],
         found: Found,
+        seen: &Seen,
     ) -> MeshWaitOutput {
         let rooms = if agents.len() > FEW { Rooms::MANY } else { Rooms::FEW };
         let on: BTreeMap<_, _> = found.on.iter().map(|(agent, on)| (*agent, on)).collect();
@@ -109,9 +130,12 @@ impl MeshTools {
                     Some(one) => out.working.push(shown(machines, machine, one, now, rooms)),
                     None => out.lost.push(agent),
                 },
-                Some(Err(error)) if !is_lost(error) => {
-                    out.away.push(away(machines, machine, agent, error));
-                }
+                // What ended the wait still holds: such an agent does nothing by itself.
+                Some(Err(error)) if !is_lost(error) => match seen.get(&agent) {
+                    Some(Some(one)) => ready.push((machine, one)),
+                    Some(None) => out.lost.push(agent),
+                    None => out.away.push(away(machines, machine, agent, error)),
+                },
                 Some(Err(_)) | None => out.lost.push(agent),
             }
         }

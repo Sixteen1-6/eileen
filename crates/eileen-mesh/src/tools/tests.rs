@@ -321,8 +321,8 @@ fn reads_back<T: DeserializeOwned + Serialize>(output: &Value) -> T {
     read
 }
 
-/// What must hold of any answer of a tool, beside its size and its time.
-fn holds_together(tool: &str, args: &Value, output: &Value) {
+/// What must hold of any answer of a tool, beside its size and the most time it may take.
+fn holds_together(tool: &str, args: &Value, took: Duration, output: &Value) {
     match tool {
         "mesh_list" => drop(reads_back::<MeshListOutput>(output)),
         "mesh_recap" => {
@@ -334,9 +334,13 @@ fn holds_together(tool: &str, args: &Value, output: &Value) {
             assert!(!read.cut || read.entries.len() == 1, "{read:?}");
             let last = read.entries.last().map(|entry| entry.entry);
             assert!(read.next.is_none() || read.next == last, "{read:?}");
+            let most = args["limit"].as_u64().map_or(usize::MAX, |most| most.max(1) as usize);
+            assert!(read.entries.len() <= most, "{args}: {read:?}");
         }
         "mesh_wait" => {
             let MeshWaitOutput { ready, working, away, lost } = reads_back(output);
+            let tells = !ready.is_empty() || !lost.is_empty();
+            assert!(tells || took >= Duration::from_secs(20), "{took:?} with nothing to tell");
             let ready = ready.iter().map(|one| one.agent.agent);
             let mut told: Vec<_> = ready.chain(working.iter().map(|one| one.agent)).collect();
             told.extend(away.iter().map(|one| one.agent).chain(lost));
@@ -393,7 +397,7 @@ async fn whatever_a_computer_sends_an_answer_fits_and_comes_in_time() {
             let Some(output) = result.output else { continue };
             let read: Value = serde_json::from_str(text.get()).unwrap();
             assert_eq!(read, *output.get());
-            holds_together(name.as_str(), &args, output.get());
+            holds_together(name.as_str(), &args, took, output.get());
             answered += 1;
         }
     }
