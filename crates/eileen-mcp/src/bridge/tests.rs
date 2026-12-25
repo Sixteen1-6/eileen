@@ -13,6 +13,7 @@ use eileen_contracts::tools::{
 use serde_json::{Value, json};
 
 use super::{Bridge, LATE, LOST, Limits, NOT_MADE, NOT_RUNNING, Out};
+use crate::handshake::USER_SESSION;
 
 const LIMITS: Limits = Limits {
     list_within: Duration::from_secs(10),
@@ -151,6 +152,24 @@ fn the_handshake_needs_no_pipe() {
     assert_eq!(replies[1]["result"]["capabilities"]["tools"]["listChanged"], true);
     assert_eq!(replies[2], json!({"jsonrpc": "2.0", "id": 2, "result": {}}));
     assert_eq!(rig.bridge.deadline(), None, "nothing is held");
+}
+
+#[test]
+fn only_a_session_the_user_started_is_told_when_to_look_for_the_tools() {
+    let start = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize"});
+    let mut rig = Rig::new();
+    rig.client(at(0), &start);
+    assert_eq!(rig.client_got()[0]["result"].get("instructions"), None, "Eileen's prompt does");
+
+    rig.bridge = Bridge::new(LIMITS).instructed(USER_SESSION);
+    rig.client(at(0), &start);
+    assert_eq!(rig.client_got()[0]["result"]["instructions"], USER_SESSION);
+    assert!(USER_SESSION.len() < 512, "short enough to be in every session");
+    // All that Codex shows its model until it looks for the tools.
+    let first = USER_SESSION.lines().next().unwrap();
+    assert!(first.chars().count() <= 250 && first.contains("mesh_list"), "{first}");
+    let second = USER_SESSION.lines().nth(1).unwrap();
+    assert!(second.contains("eileen mesh serve"), "what to do when there are none: {second}");
 }
 
 #[test]

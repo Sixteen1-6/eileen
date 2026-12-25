@@ -1734,6 +1734,39 @@ Every pull request also meets the rules section 6.1 sets for every package.
     That only the user can open the file is looked at here on macOS alone, and on Windows by the
     tests of `ipc::write_user_only`.
   - **Still open.** On Linux a path is refused until what outlived an earlier run can be told from
+    the user's own processes (`ipc::refuses_what_other_runs_started`). The shim's `--notify` mode,
+    and `session` tools in `eileen run`.
+- `amend/mesh-command` (amendment, for the command `eileen mesh` of WP12): two things the command
+  needs of these crates. `eileen_supervisor::run_in_place` gives a command's place to another
+  program, for `eileen mesh mcp`, which is the shim under another name. And the shim tells a
+  session of the user's in two lines when to use Mesh's tools
+  (`eileen_mcp::handshake::USER_SESSION`, BUILD.md section 3.3.9), since Claude Code and Codex load
+  a server's tools only when their model looks for them.
+  - **Read.** For the first, Cargo's `exec_replace` (`crates/cargo-util/src/process_builder.rs`,
+    commit [75508e4](https://github.com/rust-lang/cargo/blob/75508e4/crates/cargo-util/src/process_builder.rs))
+    and rustup's `run_command_for_dir` (`src/command.rs`, commit
+    [8a58171](https://github.com/rust-lang/rustup/blob/8a58171/src/command.rs)). For the second,
+    the instructions of Context7's server (`packages/mcp/src/lib/server-instructions.ts`, commit
+    [6bbb0fa](https://github.com/upstash/context7/blob/6bbb0fa/packages/mcp/src/lib/server-instructions.ts)),
+    and what Codex shows of any server's (`codex-rs/core/src/context/world_state/tools.rs`, commit
+    [44a0abc](https://github.com/openai/codex/blob/44a0abc/codex-rs/core/src/context/world_state/tools.rs)).
+    Ideas only; no code was copied.
+  - **Taken.** On Unix the program takes over the process, so that whoever started the command
+    sees its id, its signals and its end; Windows cannot do that, so there the command waits. Of
+    the instructions, the first line alone says when to use the tools, within the 250 characters
+    that Codex shows.
+  - **Better here.** Context7's text is there to make a model call more often, and tells it so in
+    capitals; this one says once what the tools are for, since a person who names another computer
+    is reason enough. Cargo and rustup ignore Ctrl+C on Windows while they wait, for programs that
+    a person runs in a terminal; an MCP server has no terminal and ends when its input closes, so
+    the command keeps the usual meaning of Ctrl+C.
+  - **Tests.** In `eileen-supervisor`,
+    `tests::a_program_run_in_place_is_the_process_to_whoever_started_that` and
+    `tests::a_program_that_cannot_run_in_place_says_so`; in `eileen-mcp`,
+    `bridge::tests::only_a_session_the_user_started_is_told_when_to_look_for_the_tools`; in
+    `eileen-shim`, the two tests of `initialize` in `it::core` and `it::process`.
+  - **Not verified.** On Windows only CI runs it. No real Claude Code or Codex session has read
+    the two lines yet.
     the user's own processes (`ipc::refuses_what_other_runs_started`). On Windows the run that has
     the file does not keep one with another owner's pipe from starting beside it, so every run
     that starts agents must take `OWNER_PIPE` there. The shim's `--notify` mode, which will need
