@@ -10,6 +10,7 @@ use eileen_contracts::record::StubScriptLine;
 use eileen_stdx::clock::{self, Clock as _};
 use serde_json::{Value, json};
 
+use crate::guard::{Call, Guard};
 use crate::{RunError, Script};
 
 /// The longest stdin line read, the same cap the harness puts on the CLI's stdout lines; a
@@ -150,10 +151,12 @@ pub(crate) fn read_input(mut reader: impl BufRead, queue: &SyncSender<Input>) {
 
 /// Plays `script` to `out`, serving `input` as it plays: an interrupt is answered between any
 /// two lines and during a delay or a wait, and ends the delays of a turn that has begun
-/// ([`Turn`]), and a user line is kept for the next `AwaitUser`.
+/// ([`Turn`]), and a user line is kept for the next `AwaitUser`. The `guard` is asked about each
+/// `PermissionRequest`.
 pub(crate) fn play(
     script: &Script,
     input: &Receiver<Input>,
+    guard: Option<&Guard>,
     out: &mut impl Write,
 ) -> Result<Ending, RunError> {
     let servers = script
@@ -168,7 +171,7 @@ pub(crate) fn play(
         .unwrap_or_else(|| json!([]));
     let turn = Turn::Waiting;
     let mut player =
-        Player { input, out, users: 0, closed: false, turn, session_id: None, servers };
+        Player { input, out, users: 0, closed: false, turn, session_id: None, servers, guard };
     for (line, step, event) in script.steps() {
         player.drain()?;
         match step {
@@ -193,8 +196,8 @@ pub(crate) fn play(
                     return Ok(Ending::InputClosed);
                 }
             }
-            StubScriptLine::PermissionRequest { .. } => {
-                return Err(RunError::NotPlayed { line });
+            StubScriptLine::PermissionRequest { tool_name, tool_input } => {
+                player.asks(line, tool_name, tool_input)?;
             }
         }
     }
@@ -230,6 +233,8 @@ struct Player<'a, W> {
     /// The `mcp_servers` of the script's first `system/init`, which `mcp_status` reports
     /// before that init is played, as the CLI reports its servers before its first turn.
     servers: Value,
+    /// Whom the session's settings have the CLI ask before a tool runs.
+    guard: Option<&'a Guard>,
 }
 
 /// Whether `event` is a `system/init`.
@@ -275,6 +280,22 @@ impl<W: Write> Player<'_, W> {
             "session_id": self.session_id,
         });
         self.write(event.to_string().as_bytes())
+    }
+
+    /// Asks the guard about a call before it runs. The script goes on only when that decides
+    /// nothing: the CLI's own rules then let the call run, and the next lines say what it did.
+    fn asks(&mut self, line: usize, tool: &str, input: &Value) -> Result<(), RunError> {
+        let guard = self.guard.ok_or(RunError::NoGuard { line })?;
+        let session = self.session_id.clone();
+        let call = Call { line, session: session.as_deref(), tool, input };
+        if guard.seen {
+            self.write(call.started().to_string().as_bytes())?;
+        }
+        let answer = guard.asks(&call).map_err(|source| RunError::Guard { line, source })?;
+        if guard.seen {
+            self.write(call.response(&answer).to_string().as_bytes())?;
+        }
+        answer.decision.map_or(Ok(()), |decision| Err(RunError::NotPlayed { line, decision }))
     }
 
     /// Acts on one stdin line. Each reply is the `control_response` envelope Eileen sends the

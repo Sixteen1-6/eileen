@@ -316,7 +316,7 @@ fn a_hook_answer_line_names_the_input_it_answers() {
         mono: MonoTime(5),
         reply: HookReply::PreToolUse {
             request: 3,
-            decision: HookDecision::Ask { reason: "tier 2".to_owned() },
+            decision: HookDecision::Ask { reason: "tier 2".to_owned(), words: None },
         },
     });
     round_trip(
@@ -325,10 +325,26 @@ fn a_hook_answer_line_names_the_input_it_answers() {
             "hook_answer": {
                 "input": 12,
                 "mono": 5,
-                "reply": { "pre_tool_use": { "request": 3, "decision": { "ask": { "reason": "tier 2" } } } }
+                "reply": { "pre_tool_use": { "request": 3, "decision": { "ask": { "reason": "tier 2", "words": null } } } }
             }
         }),
     );
+}
+
+/// A record from before an `ask` could bring words reads as one without any.
+#[test]
+fn a_decision_brings_its_words_beside_it() {
+    round_trip(
+        &HookDecision::Tell { words: "for you".to_owned() },
+        &json!({ "tell": { "words": "for you" } }),
+    );
+    let ask = |words| HookDecision::Ask { reason: "tier 2".to_owned(), words };
+    round_trip(
+        &ask(Some("for you".to_owned())),
+        &json!({ "ask": { "reason": "tier 2", "words": "for you" } }),
+    );
+    let old = json!({ "ask": { "reason": "tier 2" } });
+    assert_eq!(serde_json::from_value::<HookDecision>(old).unwrap(), ask(None));
 }
 
 /// The session file of section 3.3.9, as the plan writes it.
