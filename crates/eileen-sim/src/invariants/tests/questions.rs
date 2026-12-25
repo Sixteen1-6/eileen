@@ -356,6 +356,15 @@ fn a_command_that_changes_nothing_takes_no_questions_place() {
             }
         }
     }
+    // The rest was on the HUD's line, with the end of its reply after it.
+    let mut there = History::default();
+    let older = vec![shows(Some("Rivers carry water. They feed lakes."), None)];
+    assert_eq!(there.step(&other(), older), Ok(()), "cut by a mute");
+    assert_eq!(there.step(&other(), asks(1)), Ok(()), "asked");
+    let mut effects = command("go_on");
+    effects.push(shows(Some("Rivers carry water."), None));
+    broken(there.step(&other(), effects), "taken back from the brain for nothing");
+
     let mut effects = command("unmute");
     effects.push(says(2));
     broken(History::asked().step(&other(), effects), "taken back from the brain for nothing");

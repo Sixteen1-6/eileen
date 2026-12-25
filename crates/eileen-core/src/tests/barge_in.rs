@@ -10,7 +10,7 @@ use eileen_contracts::jobs::TurnAuthority;
 use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
 
 use super::{
-    Harness, ask_brain, brain_turn, cli, delta, end_of_turn, events, spoken, timer_set, typed,
+    Harness, ask_brain, brain_turn, cli, delta, done, end_of_turn, events, spoken, timer_set, typed,
 };
 use crate::CoreConfig;
 
@@ -202,6 +202,33 @@ fn go_on_lets_an_answer_that_was_cut_finish_on_the_hud() {
         h.step(delta(turn, "shape valleys. "));
         assert_eq!(h.hud_line(), Some("water to the sea. They shape valleys."));
     }
+}
+
+/// What a mute cut from an answer is on the HUD, with the end of that answer after it. While Eileen is
+/// muted "go on" has nothing to add to that: it takes none of it away, and leaves a question that
+/// waits alone. Once she can speak, it is there to be said.
+#[test]
+fn go_on_leaves_a_rest_that_the_hud_shows_where_it_is() {
+    let mute = |muted| Input::User(UserInput::SetMute(muted));
+    let (mut h, speak) = answering();
+    let turn = h.core.turns().thinking().unwrap();
+    h.step(mute(true));
+    h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 500 }));
+    h.step(delta(turn, "shape valleys. "));
+    h.step(done(turn));
+    let shown = Some("water to the sea. They shape valleys.");
+    h.step(typed("go on"));
+    assert_eq!(h.hud_line(), shown, "its end stays");
+    h.step(mute(false));
+    ask_brain(&mut h, "and streams");
+    h.step(mute(true));
+    let effects = h.step(typed("go on"));
+    assert!(!effects.iter().any(|e| matches!(e, Effect::Brain(_))), "the question: {effects:?}");
+    assert_eq!(h.hud_line(), shown);
+    h.step(mute(false));
+    let effects = h.say("go on");
+    let rest = Some(vec!["water to the sea.".to_owned()]);
+    assert_eq!(spoken(&effects).first().map(|s| s.1.clone()), rest, "said once she can");
 }
 
 /// The user urges Eileen on while her answer is still streaming: with her words paused, and with

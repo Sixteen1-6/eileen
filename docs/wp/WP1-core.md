@@ -682,7 +682,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - "Go on" while she could not speak cut off the answer that was coming on the HUD, for what was
     left of an older one, or for the same words once more when a mute had cut that very answer. Now
     an answer that begins on the HUD ends what was left of the one before, as one that she begins to
-    speak always did, and "go on" lets it finish there.
+    speak always did, and "go on" lets it finish there. An answer that was complete lost its end that
+    way too, and a question that waited was dropped, for words that the HUD's line had already. Now
+    "go on" leaves such a line and the question alone, and says those words once she can speak
+    (found by random runs beyond the seeds: `flaky-sidecars`, seed 609002).
   So that the seeds reach all this, the simulated brain can end a turn with no words
   (`sim.brain.empty`: nothing at all, or only marks), after its tool calls, and fail to start
   (`sim.brain.no_start`: its process exits during a turn, and the next one in place of its `Ready`),
@@ -728,8 +731,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-core::tests::no_answer::*`,
   `eileen-core::tests::ignored::only_a_question_surely_for_eileen_takes_an_older_line_away`,
   `eileen-core::tests::screen::*`, `eileen-core::clauses::tests::marks_go_out_only_with_words`,
-  `eileen-core::tests::barge_in::go_on_plays_no_rest_older_than_the_answer_on_the_hud` and
-  `eileen-core::tests::barge_in::go_on_lets_an_answer_that_was_cut_finish_on_the_hud`.
+  `eileen-core::tests::barge_in::go_on_plays_no_rest_older_than_the_answer_on_the_hud`,
+  `eileen-core::tests::barge_in::go_on_lets_an_answer_that_was_cut_finish_on_the_hud` and
+  `eileen-core::tests::barge_in::go_on_leaves_a_rest_that_the_hud_shows_where_it_is`.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
@@ -901,9 +905,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   that was stopped (BUILD.md section 1, E9: "after a real interruption"). Said while Eileen is
   speaking, pausing or still thinking with no such rest, it lets that reply finish. Before
   `wp1/go-on-keeps-answer` it interrupted the brain first, so the words already synthesized
-  played on and the rest of the answer never came. Two cases still lose part of an answer: "go
-  on" while a call or a mute has moved a streaming answer to the HUD, which drops what is there;
-  and a "go on" that begins with the name and is slow to be recognized, since a partial that has the name but not yet "go on" stops Eileen at the 600 ms decision. Tests: the four `go_on` tests of `tests::barge_in`.
+  played on and the rest of the answer never came. One case still loses part of an answer: a "go
+  on" that begins with the name and is slow to be recognized, since a partial that has the name but
+  not yet "go on" stops Eileen at the 600 ms decision. Tests: the `go_on` tests of
+  `tests::barge_in`.
 - A primary brain process that exits, while starting or once ready, is started again with
   `BrainCmd::Start` after one backoff step, the speech process's own (1 s doubling to 60 s, from
   1 s again once a process stayed up a minute after its `Ready`), or at once when a turn is sent

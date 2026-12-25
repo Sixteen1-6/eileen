@@ -244,6 +244,15 @@ impl Hud {
         }
     }
 
+    /// Whether the line begins with `text`, or with as much of it as a line holds.
+    pub(crate) fn begins_with(&self, text: &str) -> bool {
+        let text = text.trim();
+        self.line.as_deref().is_some_and(|line| {
+            let cut = line.strip_suffix(CUT).filter(|_| self.full);
+            line.starts_with(text) || cut.is_some_and(|kept| text.starts_with(kept))
+        })
+    }
+
     /// Adds `text` after a space, cutting the line at its limit on a character boundary.
     fn push(&mut self, text: &str) {
         if self.full {

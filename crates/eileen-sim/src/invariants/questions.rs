@@ -18,8 +18,8 @@
 //!   no answer in itself: whoever asked for it still wants to hear so.
 //! - It is taken back only for something else: a newer question, a command that does something, or
 //!   its own deep answer, when that came before its reply. "Go on" does something when it plays what
-//!   was left of a reply that was stopped: aloud, or on the HUD's line as long as no answer to the
-//!   question has begun.
+//!   was left of a reply that was stopped: aloud, or on the HUD's line if that did not have it
+//!   already and no answer to the question has begun.
 //!
 //! The rules hold step by step, with no time limit on an answer: how long a brain may be silent is
 //! the harness's own deadline. A core that restarts lets its question go, with its brain. Only the
@@ -99,7 +99,7 @@ struct Step {
     replaced: bool,
     /// "Go on" came, which does something if there is a rest to play.
     goes_on: bool,
-    /// The HUD shows an answer that it did not show before.
+    /// The HUD shows an answer that it did not show before, not even as a part of its line.
     shown: bool,
     /// The question whose deep answer landed, which may take its place too.
     deep_answer_to: Option<TurnId>,
@@ -131,6 +131,12 @@ fn shows_an_answer(new: &HudState, old: Option<&HudState>) -> bool {
     let panel = matches!(&new.panel, Some(HudPanel::Markdown(text)) if says_something(text.get()))
         && old.is_none_or(|old| old.panel != new.panel);
     line || panel
+}
+
+/// Whether the line of `new` was on the HUD in `old`, by itself or as a part of the line there.
+fn had_the_line(new: &HudState, old: Option<&HudState>) -> bool {
+    let old = old.and_then(|old| old.speaking.as_deref());
+    new.speaking.as_deref().is_some_and(|line| old.is_some_and(|old| old.contains(line)))
 }
 
 impl QuestionWatch {
@@ -197,8 +203,9 @@ impl QuestionWatch {
                 self.step.taken_back = self.asked.take();
             }
             Effect::Hud(state) => {
-                if shows_an_answer(state, self.hud.as_ref()) {
-                    self.step.shown = true;
+                let old = self.hud.as_ref();
+                if shows_an_answer(state, old) {
+                    self.step.shown |= !had_the_line(state, old);
                     if self.step.answering {
                         self.begun(self.asked.or(self.step.ended).map(|asked| asked.turn));
                     }

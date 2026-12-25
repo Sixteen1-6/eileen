@@ -182,8 +182,7 @@ impl Utterance {
     /// The heard prefix (the clauses played in full, then the playing clause's characters in
     /// proportion to its samples played) and the rest, from the start of the cut word.
     fn split_heard(&self) -> (String, String) {
-        let mut heard: Vec<String> = Vec::new();
-        let mut rest: Vec<String> = Vec::new();
+        let (mut heard, mut rest): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
         for (index, clause) in self.clauses.iter().enumerate() {
             match index.cmp(&self.clause) {
                 std::cmp::Ordering::Less => heard.push(clause.text.clone()),
@@ -746,13 +745,8 @@ impl Turns {
             interrupted,
             resumed: utterance.resumed,
         });
-        if interrupted {
-            self.heard = Some(heard).filter(|heard| !heard.is_empty());
-            self.rest = Some(rest).filter(|rest| says_something(rest));
-        } else {
-            self.heard = None;
-            self.rest = None;
-        }
+        self.heard = Some(heard).filter(|heard| interrupted && !heard.is_empty());
+        self.rest = Some(rest).filter(|rest| interrupted && says_something(rest));
     }
 
     /// Ends the utterance once it is closed and nothing of it is left to play.
@@ -796,8 +790,7 @@ impl Turns {
         self.rest.take()
     }
 
-    /// A newer reply began on the HUD: "go on" is about that one now, as it is when Eileen starts to
-    /// speak.
+    /// A newer reply began on the HUD, so "go on" is about that one, as when she begins to speak.
     pub fn forget_rest(&mut self) {
         self.rest = None;
     }

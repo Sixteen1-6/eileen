@@ -3,6 +3,9 @@
 
 use eileen_contracts::core_io::{Content, ToolResult};
 use eileen_contracts::ids::{JobId, Untrusted};
+use eileen_contracts::jobs::{Job, JobKind, JobStatus};
+
+use crate::{Core, announce, lifecycle};
 
 /// A request of the brain's that was done.
 pub(crate) struct Done {
@@ -46,4 +49,53 @@ pub(crate) fn text_result(
 /// A refusal holding one sentence.
 pub(crate) fn refusal(text: &str) -> ToolResult {
     text_result(text.to_owned(), true, None)
+}
+
+/// What starts with `job`, as Eileen says it: the job, or a fan-out's workers and what they are on.
+pub(crate) fn what_starts(job: &Job) -> String {
+    if job.spec.fanout <= 1 {
+        return job.name.clone();
+    }
+    let count = lifecycle::ORDINALS.get(usize::from(job.spec.fanout).saturating_sub(1));
+    let count = count.copied().unwrap_or("several");
+    format!("{count} {} workers on {}", job.route.display_name(), job.name)
+}
+
+/// What Eileen says of a job the brain started without a word about it, by what became of the job
+/// since. A deep answer that found something took the reply's place, so one that is completed here
+/// found nothing. How any other job ended is announced after this.
+fn started_since(job: &Job) -> String {
+    match job.status {
+        JobStatus::Cancelled => format!("Cancelled {}.", job.name),
+        JobStatus::Completed if job.spec.kind == JobKind::DeepAnswer => {
+            announce::nothing_found(&job.name)
+        }
+        JobStatus::Queued
+        | JobStatus::Running
+        | JobStatus::Blocked
+        | JobStatus::AwaitingApproval
+        | JobStatus::Completed
+        | JobStatus::Failed
+        | JobStatus::Interrupted => format!("Started {}.", what_starts(job)),
+    }
+}
+
+impl Core {
+    /// What Eileen says of all that the brain `did` in a turn. A job it started that was cancelled
+    /// since goes without saying, unless that is all there is to say.
+    pub(crate) fn what_was_done(&self, did: &[Did]) -> Vec<String> {
+        let (mut told, mut cancelled) = (Vec::new(), Vec::new());
+        for did in did {
+            match did {
+                Did::Changed(said) => told.push(said.clone()),
+                Did::Started(id) => {
+                    let Some(job) = self.jobs.registry.get(*id) else { continue };
+                    let gone = job.status == JobStatus::Cancelled;
+                    let list = if gone { &mut cancelled } else { &mut told };
+                    list.push(started_since(job));
+                }
+            }
+        }
+        if told.is_empty() { cancelled } else { told }
+    }
 }

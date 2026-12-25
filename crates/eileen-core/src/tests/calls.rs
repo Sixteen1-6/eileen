@@ -121,6 +121,9 @@ fn a_go_on_during_a_call_stays_on_the_hud_when_the_stop_report_comes_after_relea
         h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 500 }));
     assert_silent(&effects);
     assert_eq!(h.hud_line(), Some("water to the sea."), "asked during the call, so on screen");
+    let effects = h.say("Eileen, go on");
+    let rest = Some(vec!["water to the sea.".to_owned()]);
+    assert_eq!(spoken(&effects).first().map(|s| s.1.clone()), rest, "asked again, so said");
     assert_eq!(h.core.turns().rest(), None, "the rest was taken once");
 }
 

@@ -367,19 +367,26 @@ impl Core {
     }
 
     /// Whether "go on" has something to play in place of the reply in flight: what the user did not
-    /// hear of a reply that was stopped. Once the reply in flight has begun that is its own, cut by
-    /// a mute or a call, and on the HUD with the rest of it while Eileen cannot speak.
+    /// hear of a reply that was stopped. While Eileen cannot speak it has nothing to add when the
+    /// reply in flight has begun on the HUD, nor when the HUD has that part already, where a mute or
+    /// a call puts it with the end of its reply after it.
     fn has_rest_to_play(&self, during_call: bool) -> bool {
-        let on_hud = self.brain.reply_begun() && (during_call || !self.can_speak());
-        !on_hud && (self.turns.waiting_for_stop() || self.turns.rest().is_some())
+        let rest = self.turns.rest();
+        let on_hud =
+            self.brain.reply_begun() || rest.is_some_and(|rest| self.hud.begins_with(rest));
+        let silent = during_call || !self.can_speak();
+        !(silent && on_hud) && (self.turns.waiting_for_stop() || rest.is_some())
     }
 
     /// "Go on" after a stop: the part the user did not hear is spoken again. Asked during a call,
-    /// the part goes to the HUD even when the stop report arrives after the call has ended.
+    /// the part goes to the HUD even when the stop report arrives after the call has ended. A part
+    /// that is on the HUD already stays there, to be said once Eileen can speak.
     pub(crate) fn go_on(&mut self, cx: &mut Cx<'_>, turn: TurnId, during_call: bool) {
         if self.turns.waiting_for_stop() {
             self.after_stop = Some(AfterStop::GoOn { turn, during_call });
-        } else if let Some(rest) = self.turns.take_rest() {
+        } else if self.has_rest_to_play(during_call)
+            && let Some(rest) = self.turns.take_rest()
+        {
             if during_call {
                 self.hud.show(Owner::turn(turn), &rest);
             } else {
