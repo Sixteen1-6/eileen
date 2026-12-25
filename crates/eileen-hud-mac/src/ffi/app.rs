@@ -213,6 +213,7 @@ impl Until {
 
 /// Where and when the main button went down.
 fn pressed(event: Object) -> Event {
+    fields(event);
     // SAFETY: an `NSEvent` of the mouse, as in the calls below.
     let window = unsafe { GIVES_INTEGER(event, method(c"windowNumber")) };
     // SAFETY: as above.
@@ -305,4 +306,24 @@ fn activity() -> Option<Held> {
     let activity = unsafe { FROM_OPTIONS(process, begin, FOR_THE_USER, why) };
     // SAFETY: an object in the caller's pool, or nil.
     unsafe { Held::keep(activity) }
+}
+
+// TRIAL: every field of the event that is not zero.
+#[expect(clippy::print_stderr, reason = "a trial")]
+fn fields(event: Object) {
+    unsafe extern "C" {
+        fn CGEventGetIntegerValueField(event: Object, field: u32) -> i64;
+    }
+    // SAFETY: an `NSEvent` of the mouse.
+    let event = unsafe { GIVES(event, method(c"CGEvent")) };
+    if event.is_null() {
+        eprintln!("no CGEvent");
+        return;
+    }
+    let value = |field: u32| {
+        // SAFETY: a `CGEvent` and the number of a field.
+        (field, unsafe { CGEventGetIntegerValueField(event, field) })
+    };
+    let fields: Vec<_> = (0..256).map(value).filter(|(_, value)| *value != 0).collect();
+    eprintln!("{fields:?}");
 }

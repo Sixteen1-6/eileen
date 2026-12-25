@@ -82,7 +82,9 @@ impl Panel {
             // SAFETY: an `NSPanel`, each of whose setters here takes a `BOOL`.
             unsafe { TAKES_BOOL(panel, method(set), value) };
         }
+        let trial = std::env::var("EILEEN_HUD_TRIAL").unwrap_or_default();
         for (set, value) in part.places() {
+            let value = if trial == "shared" && set == c"setSharingType:" { 1 } else { value };
             // SAFETY: an `NSPanel`, each of whose setters here takes a number of the header's.
             unsafe { TAKES_INTEGER(panel, method(set), value) };
         }
@@ -93,7 +95,8 @@ impl Panel {
         let layer = hosted(panel)?;
         // SAFETY: an `NSPanel` that was not deferred, so it has a number.
         let number = unsafe { GIVES_INTEGER(panel, method(c"windowNumber")) };
-        Some(Self { window, layer, number, exclusion: Exclusion::find(), size: Cell::default() })
+        let exclusion = if trial.is_empty() { Exclusion::find() } else { None };
+        Some(Self { window, layer, number, exclusion, size: Cell::default() })
     }
 
     /// The number that an event names the window by.
@@ -166,7 +169,8 @@ impl Exclusion {
             return;
         };
         // SAFETY: this process's connection, a window of its own and a region, which it copies.
-        let _error = unsafe { (self.exclude)(self.connection, window, whole.as_ptr()) };
+        let error = unsafe { (self.exclude)(self.connection, window, whole.as_ptr()) };
+        said(error);
     }
 }
 
@@ -261,4 +265,9 @@ fn function(name: &CStr) -> *mut c_void {
     const EVERY_LIBRARY: *mut c_void = std::ptr::without_provenance_mut(usize::MAX - 1);
     // SAFETY: the handle for every library, and a C string.
     unsafe { dlsym(EVERY_LIBRARY, name.as_ptr()) }
+}
+
+#[expect(clippy::print_stderr, reason = "a trial")]
+fn said(error: i32) {
+    eprintln!("exclusion: {error}");
 }
