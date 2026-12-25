@@ -362,6 +362,32 @@ the lock closes the race Tailscale's own comment admits, the token's version is 
 connection rather than read when the check runs, the folder is checked and then used by its
 inode, and nothing is unlinked unchecked as Watchman and Chromium do.
 
+### Each child in a session of its own (`wp1/mac-child-session`)
+
+On Linux every supervised child calls `setsid` before exec; on macOS children stayed in the run's
+session, with its controlling terminal. A child could then put keys into the terminal that a run
+with `--console` reads (`TIOCSTI` on `/dev/tty`), and a console key there is to unmute. Now
+`eileen_supervisor::spawn` starts each child on macOS in a session of its own: `ffi::own_session`
+adds a `setsid` between fork and exec, one call that is async-signal-safe, and the child leads its
+own process group as before. std calls `setpgid` before a `pre_exec` closure, so the
+`ProcessGroup::leader` wrapper gives way to a small `OwnSession` wrapper whose child wrapper is
+`ProcessGroup`'s, which kills and reaps by the group whose id is the child's.
+
+Tests (`tests::macos`): `a_child_leads_a_session_of_its_own_with_no_terminal` failed before the
+change (the helper's session was the test's) and passes after; `killing_a_child_ends_its_whole_group`
+and `dropping_a_child_ends_its_whole_group` fail when the wrapper hands the plain child back, which
+kills only the leader. The caller checks and the job registry place a process by its kernel
+numbers and living parents, never by session or group, so they are unchanged.
+
+Read: process-wrap 10.0.1's `ProcessSession` (`src/tokio/process_session.rs`) and `ProcessGroup`,
+and std's Unix spawn at Rust 1.99.0 (`library/std/src/sys/process/unix/unix.rs`, daa8d75b), whose
+order (`setpgid`, then the unstable `setsid`, then the closures) rules out combining the group
+wrapper with a `setsid`. Taken: `ProcessSession`'s design, one session and its group per child.
+Better here: the `setsid` sits in this crate's `ffi` with its safety argument, as Linux's does, and
+the tests check the terminal itself, not only the ids. Left: std's `CommandExt::setsid`
+(`process_setsid`, unstable) would let the spawn use `posix_spawn` with `POSIX_SPAWN_SETSID`
+again instead of fork and exec; take it once it is stable.
+
 ## Surprises
 
 On macOS 27.2.1 arm64, `cargo xtask pre-push` stopped before formatting with

@@ -1,9 +1,19 @@
-//! Scheduling quality of service (section 2.1 rule 6): every Eileen process opts out of
-//! `EcoQoS` execution-speed throttling at start (without it one Kokoro run took 27.8 s instead
-//! of 2.4 s), and audio threads register with MMCSS.
+//! Scheduling quality of service (section 2.1 rule 6): what Eileen keeps running is opted out of
+//! `EcoQoS` execution-speed throttling (with it one Kokoro run took 27.8 s instead of 2.4 s), and
+//! audio threads register with MMCSS.
+//!
+//! [`spawn`](crate::spawn) opts a sidecar out before its first instruction, and
+//! [`spawn_detached`](crate::spawn_detached) the guard, so neither can forget it. A process that
+//! something else starts calls [`opt_out_of_ecoqos`] itself: the core, a Mesh node, the shim, and
+//! a command a person runs that speaks or listens. Agent sessions and tools are left to Windows.
 
 use std::fmt;
 use std::marker::PhantomData;
+#[cfg(windows)]
+use std::os::windows::io::BorrowedHandle;
+
+#[cfg(windows)]
+use eileen_trace::names;
 
 /// A quality-of-service call failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -32,6 +42,40 @@ pub fn opt_out_of_ecoqos() -> Result<(), QosError> {
     #[cfg(not(windows))]
     {
         Ok(())
+    }
+}
+
+/// Opts the child `name` out, which goes on when Windows refuses it.
+#[cfg(windows)]
+pub(crate) fn opt_child_out(name: &'static str, process: BorrowedHandle<'_>) {
+    if let Err(error) = crate::ffi::opt_out(process) {
+        tracing::warn!(name: names::QOS_REFUSED, child = name, error = %error);
+    }
+}
+
+/// Whether Windows may not slow the process `pid` down as one in the background, because it is
+/// opted out. Off Windows always, since nothing is slowed down that way.
+///
+/// # Errors
+///
+/// When there is no such process, and on a Windows before 11 22H2, which does not say.
+#[cfg_attr(
+    not(windows),
+    expect(
+        unused_variables,
+        clippy::missing_const_for_fn,
+        clippy::unnecessary_wraps,
+        reason = "the signature is the Windows one; off Windows there is nothing to ask"
+    )
+)]
+pub fn is_opted_out(pid: u32) -> Result<bool, QosError> {
+    #[cfg(windows)]
+    {
+        crate::ffi::is_opted_out(pid)
+    }
+    #[cfg(not(windows))]
+    {
+        Ok(true)
     }
 }
 
@@ -89,11 +133,31 @@ pub fn boost_audio_thread() -> Result<AudioBoost, QosError> {
 
 #[cfg(test)]
 mod tests {
-    use super::{boost_audio_thread, opt_out_of_ecoqos};
+    use std::process::id;
 
+    use super::{boost_audio_thread, is_opted_out, opt_out_of_ecoqos};
+
+    /// Each test has a process of its own, so nothing opted this one out before.
     #[test]
-    fn this_process_opts_out_of_ecoqos() {
+    fn a_process_is_opted_out_of_ecoqos_once_it_asked_to_be() {
+        assert_eq!(is_opted_out(id()), Ok(cfg!(not(windows))), "Windows may slow it down");
         opt_out_of_ecoqos().unwrap();
+        assert_eq!(is_opted_out(id()), Ok(true));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_refusal_is_logged_and_changes_nothing() {
+        use std::os::windows::io::AsHandle as _;
+
+        // Who has it may only ask about the process.
+        let asks = crate::ffi::peer::open_process(id()).unwrap();
+        let ((), captured) = eileen_trace::test_support::capture(|| {
+            super::opt_child_out("test.asks", asks.as_handle());
+        });
+        let refused = captured.events_named(eileen_trace::names::QOS_REFUSED);
+        assert_eq!(refused.len(), 1, "it is logged");
+        assert_eq!(is_opted_out(id()), Ok(false), "and it goes on as it was");
     }
 
     #[test]
