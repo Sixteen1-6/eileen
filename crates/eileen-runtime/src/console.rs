@@ -8,7 +8,8 @@
 //!   listens, is muted, stops and starts again, with the reason; the brain is ready, stops, with
 //!   the reason in the core's error, or is still starting, or starting again after it stopped,
 //!   when a question comes for it (the core says nothing at a retry that fails for the same
-//!   reason). A line comes only when one of these changes. A lag notice gives one too, so a
+//!   reason). When a speech model or ONNX Runtime is missing, the reason says what to run, whole,
+//!   and once: not at each start that fails for it. A line comes only when one of these changes. A lag notice gives one too, so a
 //!   console that fell behind says so. A job is shown by the name its `JobAccepted` gave it, and
 //!   by its id when the view never saw that event.
 //! - **An answer** is printed as it grows, each part once: `says` for what is sent to be said
@@ -110,6 +111,8 @@ pub struct Console<W> {
     brain: Brain,
     /// Whether the turn whose words come next was routed to the brain.
     to_brain: bool,
+    /// What the last restart asked of the person, when it asked anything.
+    asked: Option<&'static str>,
 }
 
 impl<W> fmt::Debug for Console<W> {
@@ -123,7 +126,8 @@ impl<W: Write> Console<W> {
     #[must_use]
     pub fn new(out: W) -> Self {
         let told = Told::default();
-        Self { out, names: BTreeMap::new(), told, brain: Brain::Starting, to_brain: false }
+        let brain = Brain::Starting;
+        Self { out, names: BTreeMap::new(), told, brain, to_brain: false, asked: None }
     }
 
     /// Writes the lines `event` gives, if it gives any, and flushes them.
@@ -200,9 +204,7 @@ impl<W: Write> Console<W> {
                 self.brain = Brain::Ready;
                 ("brain", format!("ready: {}", plain(model)))
             }
-            BusEvent::SidecarRestarted { which, reason } => {
-                (part(*which), format!("starting again: {}", why_down(reason)))
-            }
+            BusEvent::SidecarRestarted { which, reason } => return self.restarted(*which, reason),
             BusEvent::JobAccepted { job, name, kind, route, .. } => {
                 let name = self.remember(*job, name);
                 ("job", format!("{name} accepted: {} on {}", kind_words(*kind), route_name(route)))
@@ -289,6 +291,18 @@ impl<W: Write> Console<W> {
             self.brain = Brain::Down;
         }
         wrap("error", &self.error_words(error))
+    }
+
+    /// A part that is started again, and why. What the person can put right is said once: a start
+    /// fails for it until they have, and a process that ran goes down for another reason first.
+    fn restarted(&mut self, which: SidecarId, reason: &str) -> Vec<String> {
+        let ask = to_put_right(reason);
+        let before = std::mem::replace(&mut self.asked, ask);
+        match ask {
+            Some(_) if before == ask => Vec::new(),
+            Some(ask) => wrap(part(which), &format!("starting again: {ask}")),
+            None => vec![fit(part(which), &format!("starting again: {}", why_down(reason)))],
+        }
     }
 
     /// A turn was routed: no line, but whether its words are for the brain, and that the bus
@@ -382,6 +396,24 @@ fn why_down(reason: &str) -> String {
         "not ready within 120 s" => "it was not ready after two minutes".to_owned(),
         "exited" => "it ended by itself".to_owned(),
         other => plain(other),
+    }
+}
+
+/// The reasons of `life.rs` that the person can put right, as what is wrong and what to run, in
+/// rows that keep a command whole. The programs are named without their folder, which can hold the
+/// person's own name.
+fn to_put_right(reason: &str) -> Option<&'static str> {
+    match reason {
+        "speech models missing" => Some(
+            "the speech models are missing.\n\
+             To fetch them, run `eileen-speech setup` (the program is beside eileen).",
+        ),
+        "ONNX Runtime missing" => Some(
+            "the ONNX Runtime library is missing beside eileen-speech.\n\
+             In a development build, run `cargo xtask fetch-native` and copy the file\n\
+             it names there, beside eileen and eileen-speech.",
+        ),
+        _ => None,
     }
 }
 

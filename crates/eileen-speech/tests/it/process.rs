@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+#[cfg(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))]
+use eileen_contracts::speech::{EXIT_LIBRARY_MISSING, EXIT_MODELS_MISSING};
 use eileen_supervisor::{ChildSpec, spawn};
 use tokio::io::AsyncReadExt as _;
 use tokio::time::timeout;
@@ -58,6 +60,36 @@ async fn without_the_stub_it_names_every_missing_model_and_the_command_that_fetc
     assert!(said.contains("`eileen-speech setup`"), "{said}");
     assert!(!said.contains("a-secret"), "{said}");
     assert!(!data.exists(), "nothing was made");
+}
+
+/// The core reads these codes to say what the person can do. With every model file in place, here
+/// empty ones, what is missed next is the library.
+#[cfg(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))]
+#[tokio::test]
+async fn without_a_model_or_without_onnx_runtime_it_ends_with_a_code_of_its_own() {
+    let data = std::env::temp_dir().join(format!("eileen-no-start-{}", std::process::id()));
+    let start = || {
+        let spec = ChildSpec::new("eileen-speech", env!("CARGO_BIN_EXE_eileen-speech"));
+        // A debug build opens the library this names, whether or not one is beside it.
+        ended(spec.args(["--pipe", "any"]).envs([
+            ("EILEEN_SPEECH_TOKEN", "a-secret".into()),
+            ("EILEEN_CORE_PID", std::process::id().to_string().into()),
+            ("EILEEN_DATA_DIR", data.clone().into_os_string()),
+            ("ORT_DYLIB_PATH", data.join("no-library").into_os_string()),
+        ]))
+    };
+    let (code, _, said) = start().await;
+    assert_eq!(code, Some(i32::from(EXIT_MODELS_MISSING)), "{said}");
+    let (_, files) = said.trim_end().split_once("fetches: ").expect("the missing files");
+    for file in files.split(", ").map(std::path::Path::new) {
+        assert!(file.starts_with(&data), "{file:?}");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "").unwrap();
+    }
+    let (code, _, said) = start().await;
+    std::fs::remove_dir_all(&data).unwrap();
+    assert_eq!(code, Some(i32::from(EXIT_LIBRARY_MISSING)), "{said}");
+    assert!(said.contains("no-library"), "it names the file: {said}");
 }
 
 /// The binary's `setup`, started with nobody to ask and with none of the user's folders.

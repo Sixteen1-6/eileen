@@ -142,6 +142,36 @@ fn a_part_that_starts_again_says_why_in_plain_words() {
     );
 }
 
+/// Speech starts again after 1 s, 2 s, 4 s and so on, and fails for the same reason each time until
+/// the person has done what the line asks.
+#[test]
+fn what_speech_lacks_is_said_once_with_what_to_run() {
+    let restarted = |reason: &str| BusEvent::SidecarRestarted {
+        which: SidecarId::Speech,
+        reason: reason.to_owned(),
+    };
+    let output = printed([
+        restarted("speech models missing"),
+        restarted("speech models missing"),
+        restarted("ONNX Runtime missing"),
+        restarted("ONNX Runtime missing"),
+        restarted("exited"),
+        restarted("ONNX Runtime missing"),
+    ]);
+    let models = [
+        "speech starting again: the speech models are missing.",
+        "     | To fetch them, run `eileen-speech setup` (the program is beside eileen).",
+    ];
+    let library = [
+        "speech starting again: the ONNX Runtime library is missing beside eileen-speech.",
+        "     | In a development build, run `cargo xtask fetch-native` and copy the file",
+        "     | it names there, beside eileen and eileen-speech.",
+    ];
+    let ended = ["speech starting again: it ended by itself"];
+    let lines: Vec<&str> = output.lines().collect();
+    assert_eq!(lines, [&models[..], &library, &ended, &library].concat());
+}
+
 #[test]
 fn words_that_did_not_name_her_are_counted_and_never_printed() {
     let greyed = |turn: u64, text: &str, addressed| {

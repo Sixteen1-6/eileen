@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::{env, io};
 
 use eileen_contracts::ids::TurnId;
+use eileen_contracts::speech::{EXIT_LIBRARY_MISSING, EXIT_MODELS_MISSING};
 use eileen_stdx::clock::Clock;
 use eileen_trace::{Console, ProcessKind, TraceConfig, TraceError};
 use tokio::time::Instant;
@@ -50,6 +51,18 @@ pub(crate) enum RunError {
     NoCore(#[from] NoCore),
     #[error("{0}")]
     Pipe(#[from] PipeError),
+}
+
+impl RunError {
+    /// The process's exit code: one of its own for each cause the person can put right, which the
+    /// core reads, and 1 for every other.
+    pub(crate) const fn code(&self) -> u8 {
+        match self {
+            Self::Engines(StartError::Missing(_)) => EXIT_MODELS_MISSING,
+            Self::Engines(StartError::NoLibrary(_)) => EXIT_LIBRARY_MISSING,
+            _ => 1,
+        }
+    }
 }
 
 /// Runs the speech process on the pipe `pipe`, with the script `stub` for its models when there is
