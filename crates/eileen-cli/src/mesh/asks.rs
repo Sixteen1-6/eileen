@@ -747,7 +747,6 @@ impl Asks {
     }
 }
 
-const NOTHING_WAITS: &str = "Nothing waits for your answer.";
 const EARLY: &str = "That was typed before the request above could be read, so it does not count. \
                      Type it again.";
 const NO_WORDS: &str = "The agent hears no words beside a yes, so that does not count. Type `yes` \
