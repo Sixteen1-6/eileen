@@ -54,33 +54,11 @@ fn cut(text: &str, most: usize, mark: impl Fn(usize) -> String) -> String {
     let all = text.chars().count();
     // No mark is longer than the one that says everything is left out.
     let Some(rest) = most.checked_sub(room(&mark(all))) else { return String::new() };
-    let start = within(text.chars(), rest.div_ceil(2));
-    let end = within(text.chars().rev(), rest.saturating_sub(start.room));
-    let head = text.get(..start.bytes).unwrap_or_default();
-    let tail = text.get(text.len().saturating_sub(end.bytes)..).unwrap_or_default();
-    let left_out = all.saturating_sub(start.letters + end.letters);
-    format!("{head}{}{tail}", mark(left_out))
-}
-
-/// So much of a text.
-#[derive(Default, Clone, Copy)]
-struct Part {
-    bytes: usize,
-    letters: usize,
-    room: usize,
-}
-
-/// As many of the next `letters` as take at most `most`.
-fn within(letters: impl Iterator<Item = char>, most: usize) -> Part {
-    let mut part = Part::default();
-    for letter in letters {
-        let room = part.room + room_of(letter);
-        if room > most {
-            break;
-        }
-        part = Part { bytes: part.bytes + letter.len_utf8(), letters: part.letters + 1, room };
-    }
-    part
+    let start = fitting(text.chars(), rest.div_ceil(2), room_of);
+    let took: usize = start.iter().copied().map(room_of).sum();
+    let end = fitting(text.chars().rev(), rest.saturating_sub(took), room_of);
+    let mark = mark(all.saturating_sub(start.len() + end.len()));
+    start.into_iter().chain(mark.chars()).chain(end.into_iter().rev()).collect()
 }
 
 /// Shares `most` out among those that want `wants`: who wants little gets it all, and the others

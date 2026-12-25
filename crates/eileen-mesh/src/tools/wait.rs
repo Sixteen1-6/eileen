@@ -203,7 +203,7 @@ fn recaps(told: Vec<(MeshAgent, Story)>, most: usize) -> Vec<MeshRecap> {
 }
 
 /// Whether nothing brings the agent back that was asked for. It ends with the Eileen that ran it.
-fn is_lost(error: &MeshError) -> bool {
+pub(super) fn is_lost(error: &MeshError) -> bool {
     match error {
         MeshError::NoMachine | MeshError::Restarted => true,
         MeshError::Refused(refusal) => refusal.code == NO_AGENT,
