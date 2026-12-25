@@ -3,12 +3,12 @@
 //! The tests and the list the coverage test compares with `PR_SEEDS` and the profile names come
 //! from one list of seeds (`with_seeds!`) and one of profiles (`profiles!`), so a seed or a
 //! profile cannot be listed without its tests, or the other way round. The same seeds run the
-//! handoffs to screen drivers, which have a world of their own (`eileen_sim::handoff`).
+//! handoffs to screen drivers and the outside agents, which have worlds of their own
+//! (`eileen_sim::handoff`, `eileen_sim::guest`).
 
-use eileen_sim::Profile;
-use eileen_sim::handoff::{self, Fault, TURNS};
 use eileen_sim::profile::names;
 use eileen_sim::run::{PR_SEEDS, doublecheck};
+use eileen_sim::{Profile, guest, handoff};
 
 /// Runs `seed` of `profile` twice; fails on a broken invariant or two traces.
 fn check(profile: &str, seed: u64) {
@@ -33,8 +33,17 @@ fn check(profile: &str, seed: u64) {
 /// Runs the handoffs of `seed` twice; fails on a broken invariant or two traces.
 fn check_handoffs(seed: u64) {
     let run = || {
-        handoff::run_seed(seed, TURNS, Fault::Off)
+        handoff::run_seed(seed, handoff::TURNS, handoff::Fault::Off)
             .unwrap_or_else(|broken| panic!("the handoffs of seed {seed} failed: {broken}"))
+    };
+    assert_eq!(run(), run(), "one seed gives one trace");
+}
+
+/// Runs the outside agents of `seed` twice; fails on a broken invariant or two traces.
+fn check_guests(seed: u64) {
+    let run = || {
+        guest::run_seed(seed, guest::TURNS, guest::Fault::Off)
+            .unwrap_or_else(|broken| panic!("the guests of seed {seed} failed: {broken}"))
     };
     assert_eq!(run(), run(), "one seed gives one trace");
 }
@@ -77,16 +86,16 @@ macro_rules! seed_tests {
     };
 }
 
-/// The tests of the handoffs: one per seed.
-macro_rules! handoff_tests {
-    ($($name:ident = $seed:expr;)*) => {
-        mod handoffs {
-            use super::check_handoffs;
+/// One module of tests for a world apart from the profiles': one test per seed.
+macro_rules! tests_apart {
+    ($module:ident = $check:ident; $($name:ident = $seed:expr;)*) => {
+        mod $module {
+            use super::$check;
 
             $(
                 #[test]
                 fn $name() {
-                    check_handoffs($seed);
+                    $check($seed);
                 }
             )*
         }
@@ -119,7 +128,8 @@ profiles! {
     low_memory = "low-memory";
 }
 
-with_seeds!(handoff_tests!);
+with_seeds!(tests_apart! handoffs = check_handoffs;);
+with_seeds!(tests_apart! guests = check_guests;);
 
 #[test]
 fn every_pull_request_seed_and_profile_has_a_test() {

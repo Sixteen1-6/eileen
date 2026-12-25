@@ -13,8 +13,8 @@ use std::collections::BTreeMap;
 use eileen_contracts::ids::CallId;
 use eileen_contracts::jobs::{Route, Tier, TurnSource};
 use eileen_core::guest::{
-    Act, Answer, Call, Closed, Connection, Facts, Given, KeyDigest, NotAsked, NotJoined, Now,
-    Question, Refusal, Reply, Table,
+    Act, Answer, Call, Closed, Connection, Facts, Given, Guests, KeyDigest, NotAsked, NotJoined,
+    Now, Question, Refusal, Reply, Table,
 };
 
 use super::Violation;
@@ -65,6 +65,19 @@ pub(crate) struct Limits {
 }
 
 impl Limits {
+    /// Section 2.19's.
+    pub(crate) const PLAN: Self = Self {
+        answer: 45_000,
+        question: 30 * 60_000,
+        keep: 5 * 60_000,
+        run: 10 * 60_000,
+        idle: 10 * 60_000,
+        at_work: 60_000,
+        tell: 5_000,
+        unused: 24 * 3_600_000,
+        silent: 90 * 24 * 3_600_000,
+        noted: 24 * 3_600_000,
+    };
     /// Longer than any run: what lasts this long at most is not counted.
     pub(crate) const NEVER: u64 = u64::MAX;
 }
@@ -707,6 +720,11 @@ impl GuestWatch {
             return broken(format!("it wakes in {wakes:?} ms, and something is due in {due:?}"));
         }
         Ok(())
+    }
+
+    /// Everybody is gone for longer than anything lasts, and this is left.
+    pub(crate) fn left_over(guests: &Guests) -> Violation {
+        Violation::new(NUMBER, NAME, format!("{guests:?} is left when all are gone"))
     }
 
     /// How long until something is due, ms.
