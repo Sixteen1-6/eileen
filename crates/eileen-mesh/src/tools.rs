@@ -218,7 +218,7 @@ impl MeshTools {
     async fn recap(&self, args: MeshRecapArgs, by: Instant) -> Result<MeshRecap, Trouble> {
         let MeshRecapArgs { agent, after } = args;
         let (machines, machine) = self.on(agent, by).await?;
-        let story = ask(by, Box::pin(self.reader(&machine, agent).story(after))).await;
+        let story = self.reader(&machine, agent).story(after, by).await;
         let story = story.map_err(|error| machines.trouble(&machine, Of::Look, error))?;
         let agent = shown(&machines, &machine, &story.agent, self.clock.wall(), Rooms::FEW);
         Ok(story.recap(agent, halves(spec::RECAP)))

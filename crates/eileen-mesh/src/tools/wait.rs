@@ -173,8 +173,7 @@ impl MeshTools {
     ) -> Vec<Result<Story, MeshError>> {
         let mut asked: Vec<Asked<'_, _>> = Vec::new();
         for (machine, agent) in agents {
-            let story = self.reader(machine, agent.id).latest(agent.last);
-            asked.push(Box::pin(ask(by, Box::pin(story))));
+            asked.push(Box::pin(self.reader(machine, agent.id).latest(agent.last, by)));
         }
         all(asked).await
     }

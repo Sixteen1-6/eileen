@@ -64,7 +64,9 @@ async fn what_ended_a_wait_is_told_when_the_look_after_it_fails() {
     world.net.set(0, Way::Late(6));
     let (waited, took) = world.wait(&[&agent], 120).await;
     assert_eq!((took, ids(&waited, "ready")), (SECOND * 16, vec![agent.clone()]));
-    assert_eq!(waited["ready"][0]["until"], 0, "nothing of it could be read");
+    let recap = &waited["ready"][0];
+    let nothing = (&json!(0), &recap["agent"]["last"]);
+    assert_eq!((&recap["until"], &recap["older"]), nothing, "it could not be read");
 
     world.net.set(0, Way::There);
     world.net.only(0, name::LIST, Way::Silent);
@@ -109,4 +111,21 @@ async fn a_wait_is_over_fourteen_seconds_after_its_time_whatever_keeps_silent() 
         (ids(&waited, "ready"), ids(&waited, "away")),
         (vec![ready], vec![silent, nobody()])
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn of_a_long_turn_on_a_slow_computer_a_wait_tells_the_end() {
+    let world = World::new(&["Desk"]);
+    let agent = world.start("Desk", "fail edit 450").await;
+    world.later().await;
+    world.net.set(0, Way::Late(2));
+    let (waited, took) = world.wait(&[&agent], 45).await;
+    assert_eq!(took, SECOND * 9, "the look at it, the look at all, and 5 s for its recap");
+    let recap = &waited["ready"][0];
+    assert_eq!((&recap["failed"], &recap["said"]), (&json!(true), &json!("edited 450 files")));
+    // Of its 903 entries, 128 could be read in that time: 63 uses, the end of each, and more.
+    assert_eq!((&recap["until"], &recap["older"]), (&json!(903), &json!(775)));
+    let shown = recap["tools"].as_array().unwrap();
+    assert_eq!(shown[0]["on"], "450.md");
+    assert_eq!(shown.len() as u64 + recap["more_tools"].as_u64().unwrap(), 63);
 }

@@ -1,6 +1,7 @@
 //! The tools over whole hosts, as a model calls them. The agents do what their messages say, and a
 //! computer can go away, keep silent, answer late or lose its answers.
 
+mod recap;
 mod slow;
 mod trouble;
 mod wait;
@@ -48,10 +49,11 @@ impl SessionStarter for Player {
             session.report(AgentEvent::Started { model: None, folder });
             let mut words = start.task;
             loop {
-                let Some(summary) = turn(&words, &mut session).await else {
+                let failed = words.starts_with("fail");
+                let work = words.strip_prefix("fail ").unwrap_or(&words);
+                let Some(summary) = turn(work, &mut session).await else {
                     return AgentEnd::Exited;
                 };
-                let failed = words.starts_with("fail");
                 let summary = Untrusted::new(summary);
                 session.report(AgentEvent::TurnEnded { failed, summary });
                 words = loop {
@@ -94,12 +96,26 @@ async fn turn(words: &str, session: &mut Session) -> Option<String> {
                 ("b", "Bash", json!({"command": "cargo test", "timeout": 5})),
                 ("c", "Read", json!({"file_path": "notes.md"})),
             ] {
-                let id = Untrusted::new(id.to_owned());
-                let (tool, input) = (Untrusted::new(tool.to_owned()), Untrusted::new(input));
-                session.report(AgentEvent::ToolUsed { id: id.clone(), tool, input });
-                session.report(AgentEvent::ToolDone { ok: *id.get() != "b", id });
+                session.report(used(id, tool, input));
+                session.report(done(id, id != "b"));
             }
             Some("used them".to_owned())
+        }
+        // Uses a tool on so many files.
+        "edit" => {
+            for number in 1..=rest.parse::<u32>().unwrap() {
+                let (id, file) = (number.to_string(), format!("{number}.md"));
+                session.report(used(&id, "Edit", json!({"file_path": file})));
+                session.report(done(&id, true));
+            }
+            Some(format!("edited {rest} files"))
+        }
+        // Uses a tool that fails after so many seconds.
+        "break" => {
+            session.report(used("a", "Bash", json!({"command": "cargo test"})));
+            sleep(SECOND * rest.parse::<u32>().unwrap()).await;
+            session.report(done("a", false));
+            Some("broke it".to_owned())
         }
         "leave" => None,
         _ => {
@@ -107,6 +123,15 @@ async fn turn(words: &str, session: &mut Session) -> Option<String> {
             Some(format!("did {words}"))
         }
     }
+}
+
+fn used(id: &str, tool: &str, input: Value) -> AgentEvent {
+    let [id, tool] = [id, tool].map(|text| Untrusted::new(text.to_owned()));
+    AgentEvent::ToolUsed { id, tool, input: Untrusted::new(input) }
+}
+
+fn done(id: &str, ok: bool) -> AgentEvent {
+    AgentEvent::ToolDone { id: Untrusted::new(id.to_owned()), ok }
 }
 
 /// How the requests of a computer fare.

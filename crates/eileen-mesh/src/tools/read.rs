@@ -4,16 +4,18 @@ use eileen_contracts::ids::{AgentId, Untrusted, WallTime};
 use eileen_contracts::mesh::{Agent, AgentEntry, AgentEvent, AgentPage, MAX_ENTRIES, ReadAgent};
 use eileen_contracts::tools::mesh::{MeshAgent, MeshEntry, MeshReadOutput};
 use serde_json::Value;
+use tokio::time::{Instant, timeout_at};
 
+use super::ask;
 use super::fit::{name, room, text, written};
 use super::list::seconds_since;
-use super::recap::{Story, TOOL_ROOM, question};
+use super::recap::{Story, TOOL_ROOM, question, was_told};
 use crate::backend::{MeshBackend, MeshError};
 use crate::node::MachineId;
 
 /// How far back a recap looks, in entries.
 const WINDOW: u64 = 1024;
-/// How many of the newest entries are read when no number is given.
+/// How many of the newest entries are read at first, and when no number is given.
 const USUAL: u64 = 64;
 /// The most pages read for one answer.
 const MOST_PAGES: usize = 12;
@@ -58,24 +60,41 @@ impl Reader<'_> {
         Ok(page)
     }
 
-    /// What a recap of all since it was last told something is made of. `last` is its newest entry
-    /// as far as is known.
-    pub(super) async fn latest(self, last: u64) -> Result<Story, MeshError> {
+    /// What a recap of all since it was last told something is made of, as far back as there is
+    /// time to read until `by`. `last` is its newest entry as far as is known.
+    pub(super) async fn latest(self, last: u64, by: Instant) -> Result<Story, MeshError> {
         // One page shows most turns whole.
-        let near = self.story(Some(last.saturating_sub(USUAL))).await?;
-        if last <= USUAL || near.was_told() {
-            return Ok(near.since_it_was_told());
-        }
-        let far = self.story(Some(last.saturating_sub(WINDOW))).await?;
-        Ok(far.since_it_was_told())
+        let near = ask(by, Box::pin(self.since(Some(last.saturating_sub(USUAL))))).await?;
+        let story = self.and_before(Story { after: 0, ..near }, by, was_told).await;
+        Ok(story.since_it_was_told())
     }
 
-    /// What a recap of all after `after` is made of, or of all it did.
-    pub(super) async fn story(self, after: Option<u64>) -> Result<Story, MeshError> {
+    /// What a recap of all after `after` is made of, or of all it did, as far back as there is time
+    /// to read until `by`.
+    pub(super) async fn story(self, after: Option<u64>, by: Instant) -> Result<Story, MeshError> {
+        let story = ask(by, Box::pin(self.explained(after))).await?;
+        Ok(self.and_before(story, by, |_| false).await)
+    }
+
+    /// The end of all after `after`, and what came before it as far as that explains it.
+    async fn explained(self, after: Option<u64>) -> Result<Story, MeshError> {
+        let mut story = self.since(after).await?;
+        let mut before = Vec::new();
+        let enough = |before: &[AgentEntry]| story.is_explained_by(before);
+        self.back(story.starts_after(), 0, &mut before, enough).await?;
+        story.before = before;
+        Ok(story)
+    }
+
+    /// The end of what a recap of all after `after` is made of: all of it, unless that is long.
+    async fn since(self, after: Option<u64>) -> Result<Story, MeshError> {
         let from = after.unwrap_or(0);
         let page = self.page(from, MAX_ENTRIES).await?;
         let task = if after.is_some() { None } else { first_task(&page.entries) };
-        let page = self.to_the_end(page, from, WINDOW).await?;
+        // A page that does not hold as many as it may shows that they are long. Then there may be
+        // too much to read, and what is read is to be the newest.
+        let short = page.entries.len() == usize::from(MAX_ENTRIES);
+        let page = self.to_the_end(page, from, if short { WINDOW } else { USUAL }).await?;
         let asked = match page.agent.question {
             None => None,
             Some(number) => match page.entries.iter().find(|entry| entry.seq == number) {
@@ -83,7 +102,61 @@ impl Reader<'_> {
                 None => self.entry(number).await?,
             },
         };
-        Ok(Story { agent: page.agent, after: from, task, asked, entries: page.entries })
+        let AgentPage { agent, entries, .. } = page;
+        Ok(Story { agent, after: from, task, asked, entries, before: Vec::new() })
+    }
+
+    /// The story with what its entries leave out before them, until they are `enough` or it is
+    /// `by`. Whatever keeps it from reading more, a recap says how much is still left out.
+    async fn and_before(
+        self,
+        mut story: Story,
+        by: Instant,
+        enough: impl Fn(&[AgentEntry]) -> bool,
+    ) -> Story {
+        let (from, after) = (story.starts_after(), story.after);
+        _ = timeout_at(by, self.back(from, after, &mut story.entries, enough)).await;
+        story
+    }
+
+    /// Reads back from entry `end` until number `after`, or until that is `enough`, and puts it in
+    /// front of `entries` piece by piece, [`WINDOW`] of them at most. A piece that is not read to
+    /// its end stays out, so that none is missing between two of them.
+    async fn back(
+        self,
+        mut end: u64,
+        after: u64,
+        entries: &mut Vec<AgentEntry>,
+        enough: impl Fn(&[AgentEntry]) -> bool,
+    ) -> Result<(), MeshError> {
+        let newest = entries.last().map_or(end, |entry| entry.seq);
+        let oldest = after.max(newest.saturating_sub(WINDOW));
+        // What is looked for is near in most cases, so the first piece is a small one.
+        let (mut many, mut pages) = (USUAL, 0..MOST_PAGES);
+        while end > oldest && !enough(entries) {
+            let from = end.saturating_sub(many).max(oldest);
+            let (mut piece, mut read) = (Vec::new(), from);
+            while read < end {
+                if pages.next().is_none() {
+                    return Ok(());
+                }
+                let limit = u16::try_from(end - read).unwrap_or(MAX_ENTRIES);
+                let page = self.page(read, limit).await?;
+                let Some(last) = page.entries.last() else { break };
+                read = last.seq.max(read + 1);
+                piece.extend(page.entries);
+            }
+            piece.retain(|entry| entry.seq <= end);
+            // If not, its computer has none before these any more.
+            let more = piece.first().is_some_and(|first| first.seq == from + 1);
+            piece.append(entries);
+            *entries = piece;
+            if !more {
+                break;
+            }
+            (end, many) = (from, MAX_ENTRIES.into());
+        }
+        Ok(())
     }
 
     async fn entry(self, number: u64) -> Result<Option<AgentEntry>, MeshError> {

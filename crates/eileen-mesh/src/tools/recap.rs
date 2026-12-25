@@ -17,7 +17,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::iter::once;
 
 use eileen_contracts::ids::Untrusted;
-use eileen_contracts::mesh::{Agent, AgentEnd, AgentEntry, AgentEvent, QuestionPart};
+use eileen_contracts::mesh::{Agent, AgentEnd, AgentEntry, AgentEvent, AgentState, QuestionPart};
 use eileen_contracts::tools::mesh::{MeshAgent, MeshQuestion, MeshRecap, MeshToolUse};
 use serde_json::Value;
 
@@ -60,21 +60,25 @@ pub(super) struct Story {
     pub(super) asked: Option<AgentEntry>,
     /// What it did, oldest first.
     pub(super) entries: Vec<AgentEntry>,
+    /// What it did before that, as far as it was read. A recap does not cover it, but it says which
+    /// tool it was that failed only now, and how the last turn went when none began since.
+    pub(super) before: Vec<AgentEntry>,
 }
 
 impl Story {
     /// What is left to say of an agent that could be seen but not read: that all it did is not
     /// covered.
     pub(super) const fn unread(agent: Agent) -> Self {
-        Self { agent, after: 0, task: None, asked: None, entries: Vec::new() }
+        let entries = Vec::new();
+        Self { agent, after: 0, task: None, asked: None, entries, before: Vec::new() }
     }
 
     /// The same from the last message on that the agent was given. When that is not among the
     /// entries, all before them counts as not covered.
     pub(super) fn since_it_was_told(mut self) -> Self {
-        let told = self.last_told();
+        let told = last_told(&self.entries);
         if let Some(at) = told {
-            self.entries.drain(..at);
+            self.before = self.entries.drain(..at).collect();
         }
         let first = self.entries.first().filter(|_| told.is_some());
         self.after = first.map_or(0, |entry| entry.seq.saturating_sub(1));
@@ -82,23 +86,44 @@ impl Story {
         self
     }
 
-    /// Whether the entries reach back to a message the agent was given.
-    pub(super) fn was_told(&self) -> bool {
-        self.last_told().is_some()
+    /// The number its entries start after.
+    pub(super) fn starts_after(&self) -> u64 {
+        let first = self.entries.first().map(|entry| entry.seq.saturating_sub(1));
+        first.unwrap_or(self.after.min(self.agent.last))
     }
 
-    fn last_told(&self) -> Option<usize> {
-        self.entries.iter().rposition(|entry| matches!(entry.event, AgentEvent::Told { .. }))
+    /// Whether the entries say, with those `before` them, which tools failed and how the last turn
+    /// went.
+    pub(super) fn is_explained_by(&self, before: &[AgentEntry]) -> bool {
+        let begun: BTreeSet<_> = before.iter().filter_map(begun).collect();
+        let turn = Gist::of(&self.entries).failed.or(Gist::of(before).failed);
+        turn.is_some() && self.failed_late().is_subset(&begun)
+    }
+
+    /// The uses of tools that failed among the entries and began before them.
+    fn failed_late(&self) -> BTreeSet<&Untrusted<String>> {
+        let mut late = failures(&self.entries);
+        for id in self.entries.iter().filter_map(begun) {
+            late.remove(id);
+        }
+        late
     }
 
     /// The recap, within `most`. `agent` is this agent as the tools show it.
     pub(super) fn recap(&self, agent: MeshAgent, most: usize) -> MeshRecap {
-        let gist = Gist::of(&self.entries);
+        let (gist, past) = (Gist::of(&self.entries), Gist::of(&self.before));
+        // While no turn began or ended, the last one is still the one before, and so is its error.
+        let failed = gist.failed.or(past.failed).unwrap_or(false);
+        let error = past.said.filter(|_| gist.failed.is_none() && failed);
+        let said = gist.said.or(error);
+        // When it is gone and cannot be read, at least that is known.
+        let gone = (self.agent.state == AgentState::Ended).then_some(AgentEnd::Other);
         // With nothing new, what is covered ends where the caller already was.
         let until = match self.entries.last() {
             Some(entry) => entry.seq,
             None => self.after.min(self.agent.last),
         };
+        let newest = self.entries.last().map_or(self.agent.last, |entry| entry.seq);
         let covered = u64::try_from(self.entries.len()).unwrap_or(u64::MAX);
         let mut recap = MeshRecap {
             agent,
@@ -106,12 +131,12 @@ impl Story {
             told: None,
             question: None,
             said: None,
-            failed: gist.failed,
-            ended: gist.ended,
+            failed,
+            ended: gist.ended.or(past.ended).or(gone),
             tools: Vec::new(),
             more_tools: 0,
             until,
-            older: until.saturating_sub(self.after).saturating_sub(covered),
+            older: newest.saturating_sub(self.after).saturating_sub(covered),
         };
         let whole = most.saturating_sub(written(&recap) + COUNT_ROOM);
         let mut left = Room(whole);
@@ -121,10 +146,57 @@ impl Story {
         left.spend(written(&recap.question));
         recap.task = left.text(self.task.as_ref().or(gist.task), whole / 8);
         recap.told = left.text(gist.told, whole / 8);
-        (recap.tools, recap.more_tools) = left.tools(uses(&self.entries), left.0 / 3);
-        recap.said = left.text(gist.said, left.0);
+        (recap.tools, recap.more_tools) = left.tools(self.uses(), left.0 / 3);
+        recap.said = left.text(said, left.0);
         recap
     }
+
+    /// The tools it used, the latest first, each way of using one counted. One that failed only now
+    /// is among them, though it began before.
+    fn uses(&self) -> Vec<MeshToolUse> {
+        let (failed, late) = (failures(&self.entries), self.failed_late());
+        let is_late = |entry: &&AgentEntry| begun(entry).is_some_and(|id| late.contains(id));
+        let before = self.before.iter().filter(is_late);
+        let mut uses: Vec<MeshToolUse> = Vec::new();
+        let mut places = BTreeMap::new();
+        for entry in before.chain(&self.entries).rev() {
+            let AgentEvent::ToolUsed { id, tool, input } = &entry.event else { continue };
+            let on = subject(input.get());
+            let place = *places.entry((tool, on.clone())).or_insert(uses.len());
+            let broke = u32::from(failed.contains(id));
+            if let Some(used) = uses.get_mut(place) {
+                used.times = used.times.saturating_add(1);
+                used.failed = used.failed.saturating_add(broke);
+            } else {
+                let tool = Untrusted::new(name(tool.get(), TOOL_ROOM));
+                let on = on.map(|on| Untrusted::new(name(&on, SUBJECT_ROOM)));
+                uses.push(MeshToolUse { tool, on, times: 1, failed: broke });
+            }
+        }
+        uses
+    }
+}
+
+/// Whether the agent was given a message among these.
+pub(super) fn was_told(entries: &[AgentEntry]) -> bool {
+    last_told(entries).is_some()
+}
+
+fn last_told(entries: &[AgentEntry]) -> Option<usize> {
+    entries.iter().rposition(|entry| matches!(entry.event, AgentEvent::Told { .. }))
+}
+
+/// The use of a tool that begins with an entry.
+const fn begun(entry: &AgentEntry) -> Option<&Untrusted<String>> {
+    if let AgentEvent::ToolUsed { id, .. } = &entry.event { Some(id) } else { None }
+}
+
+/// The uses of tools that failed among these.
+fn failures(entries: &[AgentEntry]) -> BTreeSet<&Untrusted<String>> {
+    let failed = entries.iter().filter_map(|entry| {
+        if let AgentEvent::ToolDone { id, ok: false } = &entry.event { Some(id) } else { None }
+    });
+    failed.collect()
 }
 
 /// The room that is left.
@@ -171,7 +243,8 @@ struct Gist<'a> {
     task: Option<&'a Untrusted<String>>,
     told: Option<&'a Untrusted<String>>,
     said: Option<&'a Untrusted<String>>,
-    failed: bool,
+    /// Whether the last turn ended in an error, when one began or ended among them.
+    failed: Option<bool>,
     ended: Option<AgentEnd>,
 }
 
@@ -197,59 +270,23 @@ impl<'a> Gist<'a> {
                 | AgentEvent::TurnEnded { .. }
                 | AgentEvent::Other => {}
             }
-            gist.failed = match entry.event {
-                AgentEvent::TurnEnded { failed, .. } => failed,
+            match entry.event {
+                AgentEvent::TurnEnded { failed, .. } => gist.failed = Some(failed),
                 // Another turn has begun.
                 AgentEvent::Told { .. }
                 | AgentEvent::Said { .. }
                 | AgentEvent::ToolUsed { .. }
-                | AgentEvent::ToolDone { .. }
-                | AgentEvent::Asked { .. } => false,
-                AgentEvent::Started { .. }
+                | AgentEvent::Asked { .. } => gist.failed = Some(false),
+                // A tool may outlast the turn that used it.
+                AgentEvent::ToolDone { .. }
+                | AgentEvent::Started { .. }
                 | AgentEvent::Settled { .. }
                 | AgentEvent::Ended { .. }
-                | AgentEvent::Other => gist.failed,
-            };
+                | AgentEvent::Other => {}
+            }
         }
         gist
     }
-}
-
-/// The tools that were used, the latest first, each way of using one counted.
-fn uses(entries: &[AgentEntry]) -> Vec<MeshToolUse> {
-    let failed: BTreeSet<_> = entries
-        .iter()
-        .filter_map(|entry| match &entry.event {
-            AgentEvent::ToolDone { id, ok: false } => Some(id),
-            AgentEvent::ToolDone { ok: true, .. }
-            | AgentEvent::Started { .. }
-            | AgentEvent::Told { .. }
-            | AgentEvent::Said { .. }
-            | AgentEvent::ToolUsed { .. }
-            | AgentEvent::Asked { .. }
-            | AgentEvent::Settled { .. }
-            | AgentEvent::TurnEnded { .. }
-            | AgentEvent::Ended { .. }
-            | AgentEvent::Other => None,
-        })
-        .collect();
-    let mut uses: Vec<MeshToolUse> = Vec::new();
-    let mut places = BTreeMap::new();
-    for entry in entries.iter().rev() {
-        let AgentEvent::ToolUsed { id, tool, input } = &entry.event else { continue };
-        let on = subject(input.get());
-        let place = *places.entry((tool, on.clone())).or_insert(uses.len());
-        let broke = u32::from(failed.contains(id));
-        if let Some(used) = uses.get_mut(place) {
-            used.times = used.times.saturating_add(1);
-            used.failed = used.failed.saturating_add(broke);
-        } else {
-            let tool = Untrusted::new(name(tool.get(), TOOL_ROOM));
-            let on = on.map(|on| Untrusted::new(name(&on, SUBJECT_ROOM)));
-            uses.push(MeshToolUse { tool, on, times: 1, failed: broke });
-        }
-    }
-    uses
 }
 
 /// What a tool was used on, in one line: the argument that tells most, or else its first text.

@@ -1,7 +1,11 @@
 //! Reading an agent's entries page by page, and as many of them as fit in an answer.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use tokio::time::sleep;
+
+use super::recap::{done, turn_ended, used};
 use super::*;
 use crate::backend::{Carried, Carry};
 use crate::node::Body;
@@ -9,44 +13,53 @@ use crate::tools::list::{Rooms, shown};
 use crate::tools::read::{Reader, fit};
 use crate::tools::{Machines, spec};
 
-/// An agent that was told something at some of its entries, and wrote something at the others.
+/// An agent that did something else than to write at some of its entries.
 struct Script {
-    told: Vec<u64>,
-    /// Those that ask something, and the one of them that is open.
-    asked: Vec<u64>,
+    events: BTreeMap<u64, AgentEvent>,
     question: Option<u64>,
     last: AtomicU64,
     /// How many more entries it has after each page that is read.
     writes: u64,
-    /// How many entries its computer sends, when that is not what it is asked for.
-    sends: Option<u64>,
+    /// How many entries a page holds, when that is not how many are asked for.
+    holds: Option<u64>,
+    /// How long it takes to read a page.
+    takes: Duration,
     /// What was read.
     pages: Mutex<Vec<(u64, u16)>>,
 }
 
 impl Script {
+    /// One that was told something at `told`.
     fn new(told: &[u64], last: u64) -> Self {
-        let (told, last) = (told.to_vec(), AtomicU64::new(last));
-        let pages = Mutex::default();
-        Self { told, asked: Vec::new(), question: None, last, writes: 0, sends: None, pages }
+        let told = told.iter().map(|&seq| {
+            let input = (seq > 1).then(|| AgentInputId::from_parts(1, seq.into()));
+            (seq, AgentEvent::Told { input, text: Untrusted::new(seq.to_string()) })
+        });
+        Self {
+            events: told.collect(),
+            question: None,
+            last: AtomicU64::new(last),
+            writes: 0,
+            holds: None,
+            takes: Duration::ZERO,
+            pages: Mutex::default(),
+        }
+    }
+
+    fn asks(&mut self, seq: u64) {
+        let part = QuestionPart { text: Untrusted::new(seq.to_string()), choices: Vec::new() };
+        self.events.insert(seq, AgentEvent::Asked { parts: vec![part] });
     }
 
     fn entry(&self, seq: u64) -> AgentEntry {
-        let text = Untrusted::new(seq.to_string());
-        let event = if self.asked.contains(&seq) {
-            AgentEvent::Asked { parts: vec![QuestionPart { text, choices: Vec::new() }] }
-        } else if self.told.contains(&seq) {
-            let input = (seq > 1).then(|| AgentInputId::from_parts(1, seq.into()));
-            AgentEvent::Told { input, text }
-        } else {
-            AgentEvent::Said { text }
-        };
+        let said = || AgentEvent::Said { text: Untrusted::new(seq.to_string()) };
+        let event = self.events.get(&seq).cloned().unwrap_or_else(said);
         AgentEntry { seq, at: WallTime(0), event }
     }
 
     fn page(&self, read: &ReadAgent) -> AgentPage {
         let last = self.last.fetch_add(self.writes, Ordering::Relaxed);
-        let to = last.min(read.after.saturating_add(self.sends.unwrap_or(read.limit.into())));
+        let to = last.min(read.after.saturating_add(self.holds.unwrap_or(read.limit.into())));
         let entries = (read.after.saturating_add(1)..=to).map(|seq| self.entry(seq)).collect();
         AgentPage { agent: agent(read.agent, self.question, last), first_kept: 1, entries }
     }
@@ -71,7 +84,10 @@ impl Carry for &Script {
         let read: ReadAgent = serde_json::from_value(Value::Object(with)).unwrap();
         self.pages.lock().unwrap().push((read.after, read.limit));
         let Value::Object(page) = json!(self.page(&read)) else { panic!("a page is an object") };
-        Box::pin(async { Ok(page) })
+        Box::pin(async {
+            sleep(self.takes).await;
+            Ok(page)
+        })
     }
 
     fn events(&self) -> Receiver<MeshEvent> {
@@ -122,7 +138,7 @@ async fn no_more_entries_are_read_than_were_asked_for() {
 
     // A computer that sends more than it was asked for.
     let mut script = Script::new(&[1], 1_000);
-    script.sends = Some(9);
+    script.holds = Some(9);
     let page = reader!(script).entries(Some(10), Some(2)).await.unwrap();
     assert_eq!(seqs(&page.entries), [11, 12]);
 }
@@ -134,12 +150,13 @@ async fn what_an_agent_did_since_its_last_message_is_found_with_few_pages() {
         (vec![1, 35], 40, 1, 34, 6),
         (vec![1, 990], 1_000, 1, 989, 11),
         // Further back than the first look goes.
-        (vec![1, 700], 1_000, 5, 699, 301),
+        (vec![1, 900], 1_000, 2, 899, 101),
+        (vec![1, 700], 1_000, 3, 699, 301),
         // Further back than anything looks: the rest counts as not covered.
-        (vec![1], 5_000, 5, 0, 1_024),
+        (vec![1], 5_000, 6, 0, 1_024),
     ] {
         let script = Script::new(&told, last);
-        let story = reader!(script).latest(last).await.unwrap();
+        let story = reader!(script).latest(last, in_time()).await.unwrap();
         let (pages, covered) = (script.pages(), seqs(&story.entries));
         assert_eq!((pages.len(), story.after), (reads, after), "{told:?}: {pages:?}");
         assert_eq!(covered, (last - covers + 1..=last).collect::<Vec<_>>(), "{told:?}");
@@ -147,16 +164,73 @@ async fn what_an_agent_did_since_its_last_message_is_found_with_few_pages() {
 }
 
 #[tokio::test]
+async fn of_long_entries_a_recap_covers_as_many_as_its_pages_hold() {
+    // Its newest 1,024 entries would take 16 pages.
+    let mut script = Script::new(&[1], 1_203);
+    script.holds = Some(64);
+    let covered: Vec<_> = (564..=1_203).collect();
+    let whole = reader!(script).story(None, in_time()).await.unwrap();
+    assert_eq!(whole.task, Some(Untrusted::new("1".to_owned())));
+    assert_eq!((seqs(&whole.entries), script.pages().len()), (covered.clone(), 14));
+    let latest = reader!(script).latest(1_203, in_time()).await.unwrap();
+    assert_eq!((seqs(&latest.entries), script.pages().len()), (covered, 13));
+    // Where all can be read, that is all, and nothing before it.
+    let new = reader!(script).story(Some(800), in_time()).await.unwrap();
+    assert_eq!(seqs(&new.entries), (801..=1_203).collect::<Vec<_>>());
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_was_read_when_the_time_is_over_counts() {
+    let mut script = Script::new(&[1], 903);
+    script.takes = Duration::from_millis(1_300);
+    let asked = Instant::now();
+    let latest = reader!(script).latest(903, in_time()).await.unwrap();
+    assert_eq!(asked.elapsed(), Duration::from_secs(5));
+    assert_eq!(seqs(&latest.entries), (520..=903).collect::<Vec<_>>(), "in three pages");
+    // The next ones take four pages, and a part of them would leave some out.
+    script.holds = Some(64);
+    let story = reader!(script).story(None, in_time()).await.unwrap();
+    assert_eq!(seqs(&story.entries), (776..=903).collect::<Vec<_>>());
+}
+
+#[tokio::test]
+async fn what_explains_the_new_entries_is_looked_for_before_them() {
+    let mut script = Script::new(&[1], 400);
+    script.events.extend([
+        (100, used("a", "Bash", json!({"command": "cargo test"}))),
+        (395, done("a", false)),
+        (399, turn_ended(true, "Out of credit.")),
+        (400, done("b", true)),
+    ]);
+    for (after, reads, begins) in [
+        // The use that failed is among them, or none failed.
+        (99, 2, None),
+        (395, 1, None),
+        // It began 290 entries before.
+        (390, 3, Some(71)),
+        // They do not say how the turn went, and neither does nothing at all.
+        (399, 2, Some(336)),
+        (400, 2, Some(337)),
+        (9_000, 2, Some(337)),
+    ] {
+        let story = reader!(script).story(Some(after), in_time()).await.unwrap();
+        let before = story.before.first().map(|entry| entry.seq);
+        assert_eq!((script.pages().len(), before), (reads, begins), "{after}");
+    }
+}
+
+#[tokio::test]
 async fn a_long_life_is_told_by_its_first_task_its_end_and_its_open_question() {
     let mut script = Script::new(&[1, 2_000], 5_000);
-    (script.asked, script.question) = (vec![5], Some(5));
-    let story = reader!(script).story(None).await.unwrap();
+    script.asks(5);
+    script.question = Some(5);
+    let story = reader!(script).story(None, in_time()).await.unwrap();
     assert_eq!(story.task, Some(Untrusted::new("1".to_owned())));
     assert_eq!(story.asked.map(|asked| asked.seq), Some(5));
     assert_eq!(seqs(&story.entries), (3_977..=5_000).collect::<Vec<_>>());
     assert_eq!(script.pages().len(), 6, "the first, four at the end and the question");
 
-    let since = reader!(script).story(Some(4_990)).await.unwrap();
+    let since = reader!(script).story(Some(4_990), in_time()).await.unwrap();
     assert_eq!((since.task, since.entries.len(), since.asked.is_some()), (None, 10, true));
 }
 
@@ -164,26 +238,32 @@ async fn a_long_life_is_told_by_its_first_task_its_end_and_its_open_question() {
 async fn the_question_that_is_open_is_shown_and_not_another_one() {
     // The first was answered, and the last waits for its turn.
     let mut script = Script::new(&[1], 40);
-    (script.asked, script.question) = (vec![10, 20, 30], Some(20));
+    [10, 20, 30].map(|seq| script.asks(seq));
+    script.question = Some(20);
     for after in [None, Some(5), Some(25)] {
-        let story = reader!(script).story(after).await.unwrap();
+        let story = reader!(script).story(after, in_time()).await.unwrap();
         assert_eq!(story.asked.map(|asked| asked.seq), Some(20), "{after:?}");
     }
     script.question = None;
-    assert_eq!(reader!(script).story(None).await.unwrap().asked, None);
+    assert_eq!(reader!(script).story(None, in_time()).await.unwrap().asked, None);
 }
 
 #[tokio::test]
 async fn an_agent_that_writes_faster_than_it_is_read_is_read_to_an_end() {
     let mut script = Script::new(&[1], 300);
     script.writes = 300;
-    let story = reader!(script).story(None).await.unwrap();
+    let story = reader!(script).story(None, in_time()).await.unwrap();
     let pages = script.pages();
-    assert!(pages.len() <= 12, "{pages:?}");
+    assert!(pages.len() <= 24, "{pages:?}");
     let covered = seqs(&story.entries);
     assert!(covered.windows(2).all(|two| two[0] + 1 == two[1]), "none is missing: {covered:?}");
     let behind = story.agent.last - covered.last().unwrap();
     assert!(behind < 300, "it ends near where the agent was then: {behind}");
+}
+
+/// When the recaps of a wait are to be read.
+fn in_time() -> Instant {
+    Instant::now() + Duration::from_secs(5)
 }
 
 /// What an answer shows of these entries of an agent that has `last`.
