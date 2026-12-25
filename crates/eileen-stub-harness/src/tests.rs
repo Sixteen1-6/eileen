@@ -21,7 +21,7 @@ fn played(script: &str, inputs: Vec<Input>) -> (Vec<String>, Result<Ending, RunE
     }
     drop(queue);
     let mut out = Vec::new();
-    let ending = play::play(&script, &input, &mut out);
+    let ending = play::play(&script, &input, None, &mut out);
     let text = String::from_utf8(out).unwrap();
     (text.lines().map(str::to_owned).collect(), ending)
 }
@@ -204,7 +204,7 @@ fn an_interrupt_before_the_turns_init_ends_none_of_its_delays() {
     let clock = clock::system();
     let start = clock.mono();
     let mut out = Interrupts { at: hook, queue: Some(queue) };
-    play::play(&script, &input, &mut out).unwrap();
+    play::play(&script, &input, None, &mut out).unwrap();
     let waited = clock.mono().0.saturating_sub(start.0);
     assert!(out.queue.is_none(), "it was sent");
     assert!(waited >= 50_000_000, "waited out: {waited} ns");
@@ -255,7 +255,7 @@ fn a_crash_line_ends_the_run_with_its_code_and_plays_nothing_after() {
 }
 
 #[test]
-fn a_permission_request_is_not_played_and_nothing_after_it_is() {
+fn a_permission_request_without_a_guard_ends_the_run_and_nothing_after_it_plays() {
     let script = concat!(
         r#"{"kind":"narration","line":"before"}"#,
         "\n",
@@ -265,7 +265,7 @@ fn a_permission_request_is_not_played_and_nothing_after_it_is() {
     );
     let (lines, ending) = played(script, Vec::new());
     assert_eq!(lines.len(), 1, "only the line before it: {lines:?}");
-    assert!(matches!(ending, Err(RunError::NotPlayed { line: 2 })), "{ending:?}");
+    assert!(matches!(ending, Err(RunError::NoGuard { line: 2 })), "{ending:?}");
 }
 
 #[test]

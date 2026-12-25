@@ -16,6 +16,8 @@ mod first_turn;
 #[cfg(test)]
 mod fuzz_corpus;
 #[cfg(test)]
+mod guard;
+#[cfg(test)]
 mod models;
 #[cfg(test)]
 mod play;

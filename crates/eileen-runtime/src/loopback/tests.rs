@@ -1,7 +1,7 @@
 //! The HTTP parser's grammar, and the hook routes, bodies and replies against the bodies the
 //! real CLI sent in WP3's approval contract test.
 
-use eileen_contracts::harness::{HookDecision, HookRequest};
+use eileen_contracts::harness::{HookDecision, HookRequest, MAX_HOOK_WORDS};
 use eileen_contracts::ids::{Untrusted, WorkerSessionId};
 use serde_json::{Value, json};
 
@@ -280,8 +280,8 @@ fn the_guard_s_replies_are_the_recorded_shapes_and_never_allow() {
         as_json(pre_tool_use_reply(&HookDecision::None)),
         recorded("pre_tool_use_no_decision")["reply"]
     );
-    let ask =
-        HookDecision::Ask { reason: "Eileen: tier 2, asking the user (appr_01TEST)".to_owned() };
+    let reason = "Eileen: tier 2, asking the user (appr_01TEST)".to_owned();
+    let ask = HookDecision::Ask { reason, words: None };
     assert_eq!(as_json(pre_tool_use_reply(&ask)), recorded("pre_tool_use_ask")["reply"]);
     let deny = HookDecision::Deny { reason: "Eileen: tier 3, blocked (test guard)".to_owned() };
     assert_eq!(as_json(pre_tool_use_reply(&deny)), recorded("pre_tool_use_deny")["reply"]);
@@ -296,4 +296,36 @@ fn the_guard_s_replies_are_the_recorded_shapes_and_never_allow() {
     assert_eq!(trip["hookSpecificOutput"]["hookEventName"], "PermissionRequest");
     assert_eq!(trip["hookSpecificOutput"]["decision"]["behavior"], "deny");
     assert_eq!(as_json(acknowledged()), json!({}));
+}
+
+/// The shape is the one that the CLI's documentation gives (`PreToolUse` decision control).
+#[test]
+fn words_for_the_model_stand_beside_the_decision_whole_or_not_at_all() {
+    let answers = |decision| {
+        let mut reply: Value = serde_json::from_slice(&pre_tool_use_reply(&decision)).unwrap();
+        reply["hookSpecificOutput"].take()
+    };
+    let words = "Eileen: the user allows everything until they turn it off.";
+    let tell = |words: &str| HookDecision::Tell { words: words.to_owned() };
+    assert_eq!(
+        answers(tell(words)),
+        json!({ "hookEventName": "PreToolUse", "additionalContext": words }),
+        "no decision"
+    );
+    let ask = |words| HookDecision::Ask { reason: "Eileen: tier 2".to_owned(), words };
+    let asked = json!({
+        "hookEventName": "PreToolUse",
+        "permissionDecision": "ask",
+        "permissionDecisionReason": "Eileen: tier 2",
+    });
+    let mut told = asked.clone();
+    told["additionalContext"] = words.into();
+    assert_eq!(answers(ask(Some(words.to_owned()))), told);
+
+    let longest = "é".repeat(MAX_HOOK_WORDS);
+    assert_eq!(answers(tell(&longest))["additionalContext"], *longest);
+    for left_out in ["", &format!("{longest}é")] {
+        assert_eq!(answers(tell(left_out)), Value::Null);
+        assert_eq!(answers(ask(Some(left_out.to_owned()))), asked);
+    }
 }
