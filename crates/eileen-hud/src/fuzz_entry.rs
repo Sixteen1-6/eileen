@@ -7,8 +7,9 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use eileen_contracts::hud::{HudInput, HudPanel, HudState};
+use eileen_contracts::hud::{HudInput, HudPanel, HudState, RoutePanel};
 use eileen_contracts::ids::WallTime;
+use eileen_contracts::learn::RouteKind;
 use eileen_contracts::record::BlobRef;
 use serde_json::Value;
 
@@ -129,6 +130,12 @@ fn agrees_to_shown(input: &HudInput, state: &HudState, seen: &Seen<'_>) -> bool 
             let label = fix_label.as_deref().unwrap_or_default();
             seen.text(sentence) && (blank(label) || seen.text(label))
         }
+        (HudInput::Answer { option, .. }, Some(HudPanel::VoicePicker { voices, .. })) => {
+            voices.get(usize::from(*option)).is_some_and(|voice| seen.text(voice))
+        }
+        (HudInput::AcceptRoute { .. }, Some(HudPanel::RouteProposal(route))) => {
+            route_shows(route, seen)
+        }
         (HudInput::ApproveDraft { .. }, Some(HudPanel::DraftReview { text, .. })) => {
             text.get().lines().all(|line| seen.text(line))
         }
@@ -183,6 +190,21 @@ fn roomy(text: &Text) -> bool {
     let extent = FixedWidth.measure(&text.content, text.rect.w, text.size, text.weight);
     let lines = extent.map_or(u32::MAX, |extent| extent.lines);
     lines <= u32::from(text.max_lines) && lines.saturating_mul(text.size) <= text.rect.h
+}
+
+/// Whether the strip shows every field of a route proposal that can be accepted: a server has a
+/// package, and a guide has a link. Another field that says nothing may be left out, and so is the
+/// publisher of a route that no registry vouches for.
+fn route_shows(route: &RoutePanel, seen: &Seen<'_>) -> bool {
+    let optional = |text: &str| blank(text) || seen.text(text);
+    let (package, source) = (route.package.as_ref(), route.source_url.get());
+    let package = match package {
+        Some(package) => seen.text(package.get()),
+        None => route.kind != RouteKind::AppMcp,
+    };
+    let publisher = !route.verified || route.publisher.as_deref().is_none_or(optional);
+    let source = optional(source) && (route.kind != RouteKind::AppApi || !blank(source));
+    seen.text(&route.app) && seen.text(route.server.get()) && package && publisher && source
 }
 
 /// A text without its spaces, and without the marks for the direction of Hebrew and Arabic, which
@@ -296,7 +318,7 @@ fn written_line_holds(line: &[u8]) -> Result<(), &'static str> {
 #[cfg(test)]
 mod tests {
     use eileen_contracts::hud::FirstRunChoice;
-    use eileen_contracts::ids::SkillId;
+    use eileen_contracts::ids::{RouteProposalId, SkillId, Untrusted};
 
     use super::*;
     use crate::draw::{Align, Keep, Layer, Rgba, Weight};
@@ -388,5 +410,50 @@ mod tests {
         assert_eq!(needs("state-first-run", &ticked), [CONSENT]);
         let empty = HudInput::ConsentOwnVoice { ticked: false };
         assert_eq!(needs("state-first-run", &empty), [""; 0], "consent is taken back at once");
+
+        let proposal = "route_01K8ZQ3V2X4Y5Z6A7B8C9D0E01".parse().unwrap();
+        let fields = [
+            "io.github.someone/resolve-mcp",
+            "DaVinci Resolve",
+            "GitHub user someone",
+            "@bmd/resolve-mcp@1.2.0 (npm)",
+            "https://github.com/someone/resolve-mcp",
+        ];
+        assert_eq!(needs("state-route", &HudInput::AcceptRoute { proposal }), fields);
+        let voice = needs("state-voices", &HudInput::Answer { id: 12, option: 2 });
+        assert_eq!(voice, ["Ada\n4 Someone else's"]);
+    }
+
+    #[test]
+    fn a_route_is_shown_by_what_accepting_it_uses() {
+        let route = |kind, verified, package: Option<&str>, source_url: &str| RoutePanel {
+            proposal: RouteProposalId::from_parts(8, 4),
+            app: "Resolve".to_owned(),
+            kind,
+            server: Untrusted::new("resolve-mcp".to_owned()),
+            publisher: Some("com.example".to_owned()),
+            from_app_vendor: false,
+            verified,
+            package: package.map(|package| Untrusted::new(package.to_owned())),
+            source_url: Untrusted::new(source_url.to_owned()),
+            note: Untrusted::new("A note.".to_owned()),
+        };
+        let shows = |route: &RoutePanel, said: &[&str]| {
+            let texts = said.iter().map(|text| visible(text)).collect();
+            route_shows(route, &Seen { texts, ..Seen::default() })
+        };
+        let (names, link) = (["Resolve", "resolve-mcp"], "https://example.com");
+        let server = route(RouteKind::AppMcp, true, Some("a@1"), "");
+        assert!(shows(&server, &["Resolve", "resolve-mcp", "com.example", "a@1"]), "no link");
+        assert!(!shows(&server, &["Resolve", "resolve-mcp", "a@1"]), "its publisher");
+        let nameless = RoutePanel { publisher: Some("\u{200b}".to_owned()), ..server };
+        assert!(shows(&nameless, &["Resolve", "resolve-mcp", "a@1"]), "it says nothing");
+        let elsewhere = route(RouteKind::AppMcp, false, None, "");
+        assert!(!shows(&elsewhere, &names), "nothing to install");
+        let guide = route(RouteKind::AppApi, false, None, link);
+        assert!(shows(&guide, &["Resolve", "resolve-mcp", link]), "nobody checked the publisher");
+        assert!(!shows(&guide, &names), "its link");
+        assert!(!shows(&route(RouteKind::AppApi, false, None, " "), &names), "nothing to keep");
+        assert!(shows(&route(RouteKind::DeepLink, false, None, ""), &names));
     }
 }

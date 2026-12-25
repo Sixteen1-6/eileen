@@ -38,7 +38,14 @@ const USUAL: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 463
 pub enum MeshError {
     /// What any command of Eileen's that runs something can fail with.
     #[error(transparent)]
-    Eileen(#[from] CliError),
+    Eileen(CliError),
+    /// The pipe of this computer's person is taken. On Windows there is one for all that Eileen
+    /// runs (`starter::owner_pipe`).
+    #[error(
+        "Eileen runs on this computer already. On Windows `eileen run` and `eileen mesh serve` \
+         cannot run at the same time yet, so end the other one first."
+    )]
+    EileenRuns,
     /// Something with a file, the terminal or the network.
     #[error("Eileen could not {doing} ({why}).")]
     Cannot {
@@ -104,6 +111,12 @@ pub enum MeshError {
     /// A later Eileen paired it in a way of its own.
     #[error("A newer Eileen paired {0:?}. Update this one first.")]
     NoKey(String),
+}
+
+impl From<CliError> for MeshError {
+    fn from(error: CliError) -> Self {
+        if error == CliError::AlreadyRuns { Self::EileenRuns } else { Self::Eileen(error) }
+    }
 }
 
 impl From<NodeError> for MeshError {

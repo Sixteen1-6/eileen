@@ -3,7 +3,7 @@
 //! The two computers may run different releases of Eileen, so a [`Want`] can hold something that
 //! the one where the person reads it does not know and leaves out. So a yes names what was shown
 //! there by its [`digest`], which comes out the same only where nothing was left out, and the
-//! agent's computer takes it only then ([`allows`]).
+//! agent's computer takes it only then (`allows`).
 //!
 //! # Prior art
 //!
