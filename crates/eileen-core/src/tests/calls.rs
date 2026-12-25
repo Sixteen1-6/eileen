@@ -127,6 +127,26 @@ fn a_go_on_during_a_call_stays_on_the_hud_when_the_stop_report_comes_after_relea
     assert_eq!(h.core.turns().rest(), None, "the rest was taken once");
 }
 
+/// Words said in a call are answered on the HUD, also when they reach the core after it. The answer
+/// that the call cut stands there whole, so "go on" has nothing to add to it.
+#[test]
+fn a_go_on_from_a_call_leaves_the_answer_that_the_call_cut_whole_on_the_hud() {
+    let mut h = Harness::new();
+    let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
+    let (speak, _) = spoken(&h.step(delta(turn, "Rivers carry water to the sea. They "))).remove(0);
+    h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 30, samples: 1_000 }));
+    h.step(microphone(true));
+    h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 500 }));
+    h.step(delta(turn, "shape valleys."));
+    h.step(done(turn));
+    let words = TurnId::from_parts(7, 7);
+    let started = VoiceEvent::SpeechStarted { turn: words, source: 0, replayed: false, frame: 0 };
+    h.step(Input::Voice(started));
+    h.step(microphone(false));
+    assert_silent(&h.step(Input::Voice(end_of_turn(words, "Eileen, go on"))));
+    assert_eq!(h.hud_line(), Some("water to the sea. They shape valleys."));
+}
+
 #[test]
 fn a_call_request_waiting_for_a_stop_report_keeps_its_cue_across_release() {
     let mut h = Harness::new();

@@ -1230,7 +1230,7 @@ mod tests {
 
     use super::{
         BRAIN_MODEL, BRAIN_START_MS, Brain, BrainReply, BrainTurn, CALLBACK_MS, CRASH_CODE, Device,
-        Due, HEARTBEAT_MS, LOAD_MS, Process, SLOW_LOAD_MS, Speech, turn_done,
+        Due, HEARTBEAT_MS, LOAD_MS, Process, SLOW_LOAD_MS, Speech, UNSURE, turn_done,
     };
 
     const fn speak() -> SpeakId {
@@ -1577,6 +1577,15 @@ mod tests {
         }
         let texts: Vec<&str> = texts.iter().map(|text| text.get().as_str()).collect();
         assert_eq!(texts, ["...", "\u{1f44d}", "---hud---\n```\n```\n"], "then nothing again");
+    }
+
+    /// The same words are a question when the core is sure that they were for Eileen.
+    #[test]
+    fn room_talk_is_ignored_only_when_the_core_was_unsure_of_it() {
+        let answer = |message: &str| Brain::default_reply(message, false).deltas.concat();
+        assert_eq!(answer(&format!("[heard] Want coffee?\n        {UNSURE}")), "---ignore---");
+        let sure = answer("[heard] Want coffee?");
+        assert!(sure.starts_with("Here is a short answer"), "{sure}");
     }
 
     /// Which instance sent each of `turn`'s text deltas, in time order.

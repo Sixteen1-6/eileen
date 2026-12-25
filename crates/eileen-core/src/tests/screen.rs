@@ -8,8 +8,8 @@ use eileen_contracts::ids::{MonoTime, Untrusted, WorkerSessionId};
 use eileen_contracts::jobs::Cost;
 
 use super::jobs::worker_ready;
-use super::steering::start;
-use super::{Harness, ask_brain, brain_turn, delta, done, spoken, timer_set};
+use super::steering::{announcements, start};
+use super::{Harness, ask_brain, brain_turn, delta, done, spoken, timer_set, typed};
 
 /// The Markdown on the HUD's panel, if any.
 fn panel(h: &Harness) -> Option<String> {
@@ -161,18 +161,22 @@ fn a_run_of_lines_changes_the_panel_at_most_ten_times_a_second() {
     assert_eq!(panel(&h).as_deref(), Some("- Nile\n- Amazon\n- Yangtze"), "and the next at once");
 }
 
+/// The user has an answer in the reply's words, spoken or on the HUD's line.
 #[test]
 fn a_deep_answer_that_lands_before_the_screen_part_keeps_the_panel() {
-    let mut h = Harness::new();
-    let (_, deep) = start(&mut h, "deep_answer", "the sky");
-    h.step(Input::Worker(deep, worker_ready()));
-    let turn = ask_brain(&mut h, "Eileen, why is the sky blue?");
-    h.step(delta(turn, "Rayleigh scattering. "));
-    h.step(deep_answer(deep));
-    assert_eq!(panel(&h).as_deref(), Some("Deep result about the sky."), "the deep answer lands");
-    h.step(delta(turn, "\n---hud---\n| a |\n"));
-    h.step(done(turn));
-    assert_eq!(panel(&h).as_deref(), Some("Deep result about the sky."), "and keeps the panel");
+    for muted in [false, true] {
+        let mut h = Harness::new();
+        let (_, deep) = start(&mut h, "deep_answer", "the sky");
+        h.step(Input::Worker(deep, worker_ready()));
+        h.step(Input::User(UserInput::SetMute(muted)));
+        let turn = brain_turn(&h.step(typed("why is the sky blue?"))).unwrap().0;
+        h.step(delta(turn, "Rayleigh scattering. "));
+        h.step(deep_answer(deep));
+        assert_eq!(panel(&h).as_deref(), Some("Deep result about the sky."), "it lands");
+        h.step(delta(turn, "\n---hud---\n| a |\n"));
+        h.step(done(turn));
+        assert_eq!(panel(&h).as_deref(), Some("Deep result about the sky."), "muted: {muted}");
+    }
 }
 
 /// The user asked for it last, and she would have to say that she has no answer, or leave the user
@@ -194,14 +198,15 @@ fn a_reply_with_nothing_but_a_screen_part_takes_the_panel_from_an_older_deep_ans
         assert!(said(&h.step(done(turn))).is_empty(), "no apology for an answer on screen");
         let whole = if begun { "| River |\n| Nile |" } else { "| Nile |" };
         assert_eq!(panel(&h).as_deref(), Some(whole));
+        assert!(announcements(&mut h).is_empty(), "nothing about the panel that went");
     }
 }
 
 /// The user saw the answer come and closed it, so it does not come back, even over a deep answer
-/// that has the panel since.
+/// that has the panel since, nor once the user has closed that one too.
 #[test]
 fn a_reply_that_the_user_closed_does_not_come_back() {
-    for deep_answer_since in [false, true] {
+    for (deep_answer_since, closed_too) in [(false, false), (true, false), (true, true)] {
         let mut h = Harness::new();
         let (_, deep) = start(&mut h, "deep_answer", "the sky");
         h.step(Input::Worker(deep, worker_ready()));
@@ -211,11 +216,14 @@ fn a_reply_that_the_user_closed_does_not_come_back() {
         if deep_answer_since {
             h.step(deep_answer(deep));
         }
+        if closed_too {
+            h.step(close());
+        }
         let left = panel(&h);
         h.wait(200);
         h.step(delta(turn, "| Nile |\n"));
         assert!(said(&h.step(done(turn))).is_empty(), "it was seen to come");
-        assert_eq!(panel(&h), left, "a deep answer since: {deep_answer_since}");
+        assert_eq!(panel(&h), left, "a deep answer: {deep_answer_since}, closed: {closed_too}");
     }
 }
 

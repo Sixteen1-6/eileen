@@ -326,6 +326,7 @@ fn a_speak_done_with_no_clause_frees_the_floor() {
         out.contains(&Out::Unspoken { speak: speak(1), text: "Hi.".to_owned() }),
         "its text goes to the HUD: {out:?}"
     );
+    assert_eq!(turns.rest(), None, "where \"go on\" leaves it");
     let mut ready = speaking(&["Played."]);
     ready.speak_done(speak(1), &mut out);
     assert_eq!(ready.speaking(), Some(speak(1)), "with its clauses ready it plays on");

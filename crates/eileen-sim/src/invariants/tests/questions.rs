@@ -218,11 +218,15 @@ fn shows_beside(line: &str, notice: &str) -> (TraceCtx, Effect) {
 
 /// The HUD with the words of turn `n` greyed.
 fn greys(n: u64) -> (TraceCtx, Effect) {
+    hears(n, Some(false))
+}
+
+/// The HUD with the words of turn `n`, and whether they were for Eileen, once that is known.
+fn hears(n: u64, addressed: Option<bool>) -> (TraceCtx, Effect) {
     let mut effect = hud(None, None);
     if let Effect::Hud(state) = &mut effect {
         let text = Personal::new("and streams".to_owned());
-        let line = HeardLine { text, is_final: true, addressed: Some(false), turn: turn(n) };
-        state.heard = Some(line);
+        state.heard = Some(HeardLine { text, is_final: true, addressed, turn: turn(n) });
     }
     (TraceCtx::default(), effect)
 }
@@ -329,6 +333,8 @@ fn greyed_words_are_told_on_the_hud_and_only_when_the_core_was_unsure_of_them() 
         (false, Some(greys(1)), true),
         (false, None, false),
         (false, Some(greys(2)), false),
+        (false, Some(hears(1, None)), false),
+        (false, Some(hears(1, Some(true))), false),
         (true, Some(greys(1)), false),
     ] {
         for route in [

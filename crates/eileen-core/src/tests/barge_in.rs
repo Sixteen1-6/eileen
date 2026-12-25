@@ -117,6 +117,8 @@ fn a_pause_with_nothing_addressed_resumes_at_the_deadline() {
         effects.contains(&Effect::Audio(AudioCmd::Resume { speak })),
         "room talk resumes: {effects:?}"
     );
+    let rest = h.step(delta(turn, "shape valleys. "));
+    assert_eq!(spoken(&rest), [(speak, vec!["They shape valleys.".to_owned()])], "to its end");
 }
 
 #[test]
