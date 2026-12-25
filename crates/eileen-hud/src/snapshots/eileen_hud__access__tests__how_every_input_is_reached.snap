@@ -14,6 +14,7 @@ expression: table
 {"approve_skill_line":{"skill":"rename-photos","line":3}}: no way yet
 {"approve_draft":{"skill":"rename-photos"}}: no way yet
 {"answer":{"id":7,"option":1}}: say "the second one"
+{"accept_route":{"proposal":"route_00000000080000000000000004"}}: say "add that server"
 {"run_heard_line":{"turn":"turn_00000000070000000000000003"}}: say "that was for you"
 {"set_setting":{"key":"routing.hot_spare","value":"auto"}}: say "back to automatic for <setting>"
 {"consent_own_voice":{"ticked":true}}: say "yes, use my voice"

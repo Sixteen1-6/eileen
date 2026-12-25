@@ -23,6 +23,7 @@ mod parts;
 mod picks;
 mod readable;
 mod room;
+mod routes;
 mod speech;
 mod whole;
 mod words;
