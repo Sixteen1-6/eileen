@@ -10,8 +10,11 @@
 //!   id it could repeat, so for five minutes, and while this Eileen runs, the tools keep what a
 //!   start, a message or an interrupt asked for. A computer does nothing twice for one id, and what
 //!   was asked before its Eileen started again is not asked of the next one.
+//! - **An end that was not seen is not passed off as one** (`ends`). `mesh_interrupt` and
+//!   `mesh_stop` say so beside the agent, and the same interrupt then asks about the same turn.
 //! - **A computer is named, an agent is not** (`find`). The person's word for a computer is enough
-//!   when it means one. An agent is its id alone, and stays on the computer it was first found on.
+//!   when it means one. An agent is its id alone, and stays on the computer it was started on, or
+//!   was found on when all of them could be asked.
 //! - **An error is Eileen's own words** (`trouble`). It says what was done, or may have been, and
 //!   what to do next. What another computer says stands in it in quotes, and advises nothing.
 //! - An argument that a tool does not take is refused by its name (`args`), not passed over.
@@ -19,7 +22,8 @@
 //! - No tool answers a permission request. Those go to the owner's core.
 //!
 //! Known limit: `eileen_mcp` cannot tell a tool that its caller gave up, so a cancelled call runs
-//! on, and the same call made meanwhile is one of its own.
+//! on. The same call made meanwhile is taken for it, and one made after its answer is a new one,
+//! though nobody heard that answer.
 //!
 //! # Prior art
 //!

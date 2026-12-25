@@ -194,30 +194,52 @@ of the nine are built: `mesh_list`, `mesh_start`, `mesh_tell`, `mesh_answer`, `m
   its end. A computer with hundreds of agents leaves the others their room, and says how many it left out.
 - **An error says what to do next.** A model reads it as it reads an answer, so it names the computer, says
   what was done, what was not and what nobody knows, and which call helps. What the other computer says
-  stands in quotes. The advice is Eileen's own: it goes by the code of a refusal, never by its words.
+  stands in quotes. A text is cut before it is quoted, never after, so no words of another computer end
+  their quotes early and pass for Eileen's. The advice is Eileen's own: it goes by the code of a refusal,
+  never by its words.
 - **A lost call is made again by the same words.** Its caller sees no id it could repeat. So the tools keep
   a start, a message and an interrupt, with the ids they were asked with, for five minutes after the answer
-  was lost, and a computer that has done one already does nothing. It stays kept while nobody knows what
+  was lost, those that this computer slept counted, and a computer that has done one already does nothing.
+  The computer of a start may be named otherwise the next time. The call stays kept while nobody knows what
   came of it, also when the computer cannot be reached the next time, is busy or sends what cannot be read.
-  A call that was answered is not kept: three equal starts make three agents. If that Eileen has started
-  again meanwhile, the call says so and asks nothing, since the next one does not know what the last one did.
+  A call that was answered is not kept: three equal starts, one after the other, make three agents. If that
+  Eileen has started again meanwhile, the call says so and asks nothing, since the next one does not know
+  what the last one did.
+- **Whoever means a lost call twice words it otherwise**, and its error says so. The same words within the
+  five minutes are the lost call, whatever a list showed meanwhile. If the agent of a lost start has ended
+  by then, the call says that it ran, and the next one starts another: one that starts by itself could do
+  the work twice, and the ended one for an answer would read as if none could be started.
+- **A call made again while the first still waits is that one.** `eileen_mcp` cannot tell a tool that its
+  caller gave up, so a cancelled call runs on, and the client makes it again meanwhile. Equal calls made
+  side by side are therefore one too: whoever wants several agents at once names them apart. The other way
+  round, a second agent would work unseen.
 - **An interrupt that is meant anew can be taken for a lost one**, since it names its agent and nothing else.
   It then ends nothing, shows the agent as working, and the next one is new. The other way round, the repeat
   of an old interrupt could end work that was just given.
 - **An interrupt ends one turn.** Its answer waits up to twelve seconds for that turn to end, and not for
-  the next one, with which an agent goes on that has messages waiting.
+  the next one, with which an agent goes on that has messages waiting. If the end was not seen, because it
+  takes longer or the computer went away, words beside the answer say so, and the same call asks about the
+  same turn, also after its end. But only once: the one after that is new, or nobody could end the next
+  turn. The answer of `mesh_stop` says the same of the agent's end. When the agent is gone meanwhile, with
+  its Eileen or with the pairing, both say that, and never show it as working.
 - **An argument that a tool does not take is refused by its name.** An agent that was given `dir` for
   `folder` would otherwise start in an empty folder, and nobody would hear why. Neither Claude nor Codex
   adds arguments of its own: what is theirs travels in `_meta`, beside them
   (`docs/research/fixtures/wp3-approval/mcp-approve.json`; Codex's `core/src/mcp_tool_call.rs`).
-- **An agent stays on the computer it was first found on.** Another one that says it has that agent is not
-  believed, and when two say so of an agent that is new to the tools, neither is asked anything.
+- **An agent stays on the computer it was first known to be on**: the one it was started on, or the one that
+  had it when every paired computer said what it has. Another one that says so later is not believed: calls
+  go to the first, and a list leaves the claim out and says that it did. While a computer cannot be asked,
+  nothing is remembered, since it may have the agent first. If just one of the others has it, that one is
+  asked for this call only. When two say so of an agent that is new to the tools, neither is asked
+  anything, and the error names both.
 - **A computer's name comes before its id.** The person gives the name. The id is the computer's own choice,
   so it could be the name of another one.
 - **One silent computer costs little.** A look at all of them ends after ten seconds, and the answers of
   the others are given.
-- **Known limit: a cancelled call runs on.** `eileen_mcp` cannot tell a tool that its caller gave up. The
-  same call made meanwhile is one of its own, so a start that is cancelled and repeated can make two agents.
+- **Known limit: an answer that nobody heard ends a call.** A cancelled call may be answered before it is
+  made again. It is over then, and the same call after that is a new one: a start that is cancelled,
+  carried out and repeated later makes two agents. Closing this takes a word of the cancellation from
+  `eileen_mcp`.
 
 ## Not covered
 
