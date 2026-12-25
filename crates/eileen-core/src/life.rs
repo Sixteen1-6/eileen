@@ -3,11 +3,11 @@
 //! `Ready` on it expects a `Heartbeat` (the audio component pings every second) and counts the
 //! process hung after 5 s with none. A process that hangs, by either measure, gets
 //! `HangDumpThenKill`; one that exits needs no dump, and its exit code says when a model or ONNX
-//! Runtime was missing, which `SidecarRestarted` then gives as its reason. Either way `Restart` follows one backoff
-//! step, 1 s doubling to 60 s and never more (the audio ring of section 6.6 holds 180 s, which
-//! covers the 120 s load and the longest step), and the steps start again from 1 s once the
-//! process has stayed up for a minute after its `Ready`, so a load that hangs and is killed at
-//! 120 s never resets them.
+//! Runtime was missing, which `SidecarRestarted` then gives as its reason. Either way `Restart`
+//! follows one backoff step, 1 s doubling to 60 s and never more (the audio ring of section 6.6
+//! holds 180 s, which covers the 120 s load and the longest step), and the steps start again from
+//! 1 s once the process has stayed up for a minute after its `Ready`, so a load that hangs and is
+//! killed at 120 s never resets them.
 //!
 //! An `Exited` carries no generation, so the core never sends `Restart` while the process it had
 //! killed may still report its exit: after `HangDumpThenKill` the restart waits for that

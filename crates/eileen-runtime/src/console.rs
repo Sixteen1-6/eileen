@@ -9,9 +9,9 @@
 //!   the reason in the core's error, or is still starting, or starting again after it stopped,
 //!   when a question comes for it (the core says nothing at a retry that fails for the same
 //!   reason). When a speech model or ONNX Runtime is missing, the reason says what to run, whole,
-//!   and once: not at each start that fails for it. A line comes only when one of these changes. A lag notice gives one too, so a
-//!   console that fell behind says so. A job is shown by the name its `JobAccepted` gave it, and
-//!   by its id when the view never saw that event.
+//!   and once: not at each start that fails for it. A line comes only when one of these changes. A
+//!   lag notice gives one too, so a console that fell behind says so. A job is shown by the name
+//!   its `JobAccepted` gave it, and by its id when the view never saw that event.
 //! - **An answer** is printed as it grows, each part once: `says` for what is sent to be said
 //!   aloud, `shows` for what the core sends to the screen instead (muted, in a call, with no
 //!   speech process, the part of a reply that is only for the screen, a deep answer, a lookup's
@@ -441,7 +441,8 @@ fn to_put_right(reason: &str) -> Option<&'static str> {
     match reason {
         "speech models missing" => Some(
             "the speech models are missing.\n\
-             To fetch them, run `eileen-speech setup` (the program is beside eileen).",
+             To fetch them, run `eileen-speech setup` (the program is beside eileen).\n\
+             If you gave this run a data folder, set EILEEN_DATA_DIR to it for setup.",
         ),
         "ONNX Runtime missing" => Some(
             "the ONNX Runtime library is missing beside eileen-speech.\n\

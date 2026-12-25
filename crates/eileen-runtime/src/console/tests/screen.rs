@@ -163,6 +163,7 @@ fn what_speech_lacks_is_said_once_with_what_to_run() {
     let models = [
         "speech starting again: the speech models are missing.",
         "     | To fetch them, run `eileen-speech setup` (the program is beside eileen).",
+        "     | If you gave this run a data folder, set EILEEN_DATA_DIR to it for setup.",
     ];
     let library = [
         "speech starting again: the ONNX Runtime library is missing beside eileen-speech.",
