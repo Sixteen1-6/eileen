@@ -237,6 +237,20 @@ fn invariant_8_fails_on_a_restart_of_a_child_that_was_up() {
     assert!(error.detail.contains("while it was up"), "{error}");
 }
 
+/// The backoff is not in the core's snapshot, so a restarted core begins it again.
+#[test]
+fn invariant_8_counts_the_restarts_of_each_core_apart() {
+    use ChildEvent::{Down, Restarted, Started};
+    let mut events = vec![(0, Started)];
+    let old_core = [(3, 4), (7, 9), (12, 16), (20, 20)];
+    let new_core = [(23, 24), (27, 29), (32, 36), (39, 47)];
+    for (down, up) in old_core.into_iter().chain(new_core) {
+        events.push((down, Down));
+        events.push((up, if down == up { Started } else { Restarted }));
+    }
+    assert_eq!(children_restart_with_bounded_backoff(&life(&events), 47_000), Ok(()));
+}
+
 #[test]
 fn invariant_8_fails_on_too_many_restarts_in_a_minute() {
     use ChildEvent::{Down, Restarted, Started};

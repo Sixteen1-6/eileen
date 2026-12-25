@@ -458,6 +458,18 @@ async fn a_cut_is_no_goodbye_but_what_came_before_it_is_heard() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_computer_that_only_proved_its_key_was_never_there() {
+    let (one, two) = paired();
+    let (near, far) = duplex(4096);
+    let proves = async {
+        let proved = prove(near, one.keys(), two.keys().public(), fresh(3)).await;
+        drop(proved.unwrap());
+    };
+    let (far, ()) = tokio::join!(accept(far, &two, about(), offer, fresh(4)), proves);
+    assert_eq!(far.unwrap_err(), End::TurnedAway, "it hung up before the link was up");
+}
+
+#[tokio::test(start_paused = true)]
 async fn large_messages_cross_each_other_in_a_narrow_pipe() {
     let (mut near, mut far) = linked(7).await;
     let large = body(&"x".repeat(200_000));
