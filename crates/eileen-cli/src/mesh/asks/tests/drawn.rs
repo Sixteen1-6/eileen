@@ -67,6 +67,7 @@ fn step() -> impl Strategy<Value = Step> {
     let line = prop_oneof![
         6 => Just("yes"),
         2 => Just("always"),
+        1 => Just("yes, but only the tests"),
         5 => Just("no"),
         1 => Just("no, use the tests"),
         1 => Just("hm"),
@@ -132,8 +133,8 @@ struct World {
     /// The request on the screen that was shown last, and since when it can be read.
     read: Option<(u64, Duration)>,
     shown: BTreeSet<u64>,
-    /// Those whose answer failed, so that they may be shown once more.
-    failed: BTreeSet<u64>,
+    /// Those whose answer failed or was no whole one, so that they may be shown once more.
+    again: BTreeSet<u64>,
     /// Those with an answer that was lost, and what may count of it now.
     lost: BTreeMap<u64, Said>,
     /// Those whose yes came back since something in them was not shown.
@@ -157,10 +158,10 @@ fn number_in(text: &str, before: &str, end: char) -> Option<u64> {
 }
 
 impl World {
-    /// Whether the person typed `word` for the request of this number, once they could read it.
-    fn typed_for(&self, word: &str, number: u64) -> bool {
-        let Some(((line, at), (read, since))) = self.typed.zip(self.read) else { return false };
-        line.starts_with(word) && read == number && at >= since + READ
+    /// The line that the person typed for the request of this number, once they could read it.
+    fn typed_for(&self, number: u64) -> Option<&'static str> {
+        let ((line, at), (read, since)) = self.typed.zip(self.read)?;
+        (read == number && at >= since + READ).then_some(line)
     }
 
     fn agent_named_in(&self, line: &str) -> Option<AgentId> {
@@ -235,7 +236,7 @@ impl Out for World {
         assert!(self.columns.is_none_or(|columns| columns >= LEAST_COLUMNS), "it has no room");
         let number = number_in(lines, "command        | run ", '\n').unwrap();
         assert!(!self.nobody, "request {number} is shown to nobody");
-        let again = self.failed.remove(&number);
+        let again = self.again.remove(&number);
         assert!(self.shown.insert(number) || again, "request {number} is shown twice");
         assert!(*self.noes_of(number) < MAX_NOES, "the agent of {number} was stopped");
         self.read = Some((number, self.now));
@@ -251,7 +252,7 @@ impl Out for World {
         let number = number_in(words.as_str(), "“run ", '”').unwrap();
         let often = words.as_str().ends_with(" as often as it wants until this agent ends");
         let (word, yes) = if often { ("always", Yes::Always) } else { ("yes", Yes::Once) };
-        assert!(self.typed_for(word, number), "nobody asked for this check of {number}");
+        assert_eq!(self.typed_for(number), Some(word), "nobody asked for this check of {number}");
         let want = &self.all[&number].want;
         assert!(!often || want.covers == WantCovers::SameCall, "{number} is for this once");
         assert_eq!(by == CheckBy::Finger, want.needs.contains(&WantNeed::Finger));
@@ -276,7 +277,8 @@ impl Out for World {
             Answer::No(_) => {
                 let denied = ended
                     .is_some_and(|(of, _, answer)| of == number && answer == CheckAnswer::Denied);
-                assert!(denied || self.typed_for("no", number), "a no of nobody's to {number}");
+                let typed = self.typed_for(number).is_some_and(|line| line.starts_with("no"));
+                assert!(denied || typed, "a no of nobody's to {number}");
             }
             Answer::Rule(_) => {
                 let unknown = Rule::of(&request.want).is_some() || self.unshown.contains(&number);
@@ -324,6 +326,12 @@ impl Run {
             Step::Types(line, ago) if !world.nobody => {
                 let at = world.now.saturating_sub(Duration::from_millis(ago));
                 world.typed = Some((line, at));
+                if line.starts_with("yes,")
+                    && let Some((number, _)) = world.read
+                    && world.typed_for(number).is_some()
+                {
+                    world.again.insert(number);
+                }
                 asks.typed(line, at, world.now, world);
                 world.typed = None;
             }
@@ -386,7 +394,7 @@ impl Run {
             Answer::Rule(_) => None,
         };
         if said.is_some() && matches!(way, Way::Fails | Way::IsLost(_)) {
-            world.failed.insert(number);
+            world.again.insert(number);
         }
         if let (Some(said), Way::IsLost(_)) = (said, way) {
             let lost = world.lost.entry(number).or_insert(said);
