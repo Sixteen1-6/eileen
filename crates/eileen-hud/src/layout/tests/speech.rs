@@ -125,7 +125,7 @@ fn heard_text(frame: &Frame) -> &Text {
 
 #[test]
 fn long_live_words_keep_their_last_lines_and_final_ones_their_first() {
-    let words = "one two three four five six seven eight nine ten eleven twelve ".repeat(3);
+    let words = "one two three four five six seven eight nine ten eleven twelve".repeat(3);
     let mut state = state(Corner::BottomRight);
     let mut shown = |line| {
         state.heard = Some(line);
