@@ -567,9 +567,13 @@ async fn a_yes_can_be_taken_back_until_both_were_said() {
                 ended = one_after_the_other(&home, &node, whose, last) => panic!("{ended:?}"),
                 () = drops => {}
             }
+            let hold = || home.node.paired().len() + node.node.paired().len();
+            assert_eq!(hold(), 0, "{whose:?} {dropped:?}: somebody is paired already");
+            tokio::join!(home.node.settled(), node.node.settled());
+            let stored = |computer: &Computer| computer.disk.stored.lock().unwrap().len();
+            assert_eq!(stored(&home) + stored(&node), paired, "{whose:?} {dropped:?}: settled");
             sleep(10 * SECOND).await;
-            let holds = home.node.paired().len() + node.node.paired().len();
-            assert_eq!(holds, paired, "{whose:?} {dropped:?}");
+            assert_eq!(hold(), paired, "{whose:?} {dropped:?}: later");
         }
     }
 }

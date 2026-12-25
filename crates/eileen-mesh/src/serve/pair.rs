@@ -11,9 +11,10 @@
 //!   at one of them and says nothing holds up nobody. The home answers the right code on only one
 //!   of them ([`crate::link::Line::accept_pairing`]).
 //! - **The last yes cannot be taken back.** From then on the other computer may count this one as
-//!   paired. So the rest is done also when nobody waits for it any more, and what it needs here is
-//!   made sure of before: a computer that cannot be paired is told no. One of the two can still end
-//!   up paired alone ([`crate::conn::Agreed`] says when), and pairing again puts it right.
+//!   paired. So the rest is done also when nobody waits for it any more, for as long as this
+//!   program runs ([`Node::settled`]). What it needs here is made sure of before: a computer that
+//!   cannot be paired is told no. One of the two can still end up paired alone
+//!   ([`crate::conn::Agreed`] says when), and pairing again puts it right.
 //!
 //! # Prior art
 //!
@@ -38,6 +39,7 @@ use std::time::Duration;
 
 use eileen_rt::channel::{self, Receiver, Sender};
 use eileen_rt::task::spawn;
+use tokio::sync::Notify;
 use tokio::time::timeout;
 
 use super::dial::{first_of, ways};
@@ -63,6 +65,8 @@ pub(super) struct Front {
     show: Mutex<Show>,
     /// The computers that are being paired now, each of which has a place kept in the roster.
     seats: Mutex<Vec<PublicKey>>,
+    /// Told whenever one of them is done.
+    done: Notify,
 }
 
 /// The code on show, if there is one.
@@ -76,7 +80,7 @@ struct Show {
 impl Default for Front {
     fn default() -> Self {
         let show = Show { desk: Desk::default(), clock: Elapsed::start(), guests: None };
-        Self { show: Mutex::new(show), seats: Mutex::default() }
+        Self { show: Mutex::new(show), seats: Mutex::default(), done: Notify::new() }
     }
 }
 
@@ -199,7 +203,8 @@ impl Guest {
     ///
     /// It ends early if that computer leaves, or its person says no. A yes that comes later than
     /// [`APPROVAL_DEADLINE`](crate::link::APPROVAL_DEADLINE), as after a sleep, does not count.
-    /// Dropping this turns the other computer away, but only until both have said yes.
+    /// Dropping this turns the other computer away, but only until both have said yes. From then on
+    /// it is finished without this ([`Node::settled`]).
     pub async fn settle(
         self,
         answer: impl Future<Output = Option<String>> + Send,
@@ -252,10 +257,13 @@ impl Seat {
 
 impl Drop for Seat {
     fn drop(&mut self) {
-        let mut seats = self.node.front().seats();
+        let front = self.node.front();
+        let mut seats = front.seats();
         if let Some(at) = seats.iter().position(|key| *key == self.key) {
             seats.swap_remove(at);
         }
+        drop(seats);
+        front.done.notify_waiters();
     }
 }
 
@@ -310,6 +318,20 @@ impl Node {
         let meeting = first_of(tries).await?;
         let answer = ask(Candidate::by(&meeting));
         self.settle(meeting, Some(place), answer).await
+    }
+
+    /// Waits until no pairing goes on to which this computer's person said yes. After the last yes
+    /// one is finished also if its question is dropped, within [`HANDSHAKE_DEADLINE`] and the time
+    /// that storing it takes, but not if the program ends first. So a program that is told to stop
+    /// drops its question and waits for this. [`Node::paired`] then says what became of it.
+    pub async fn settled(&self) {
+        loop {
+            let done = self.front().done.notified();
+            if self.front().seats().is_empty() {
+                return;
+            }
+            done.await;
+        }
     }
 
     /// Pairs with the computer that was met once both people said yes. `home` is where it is

@@ -222,8 +222,9 @@ One computer shows a code (`eileen_mesh::serve::Node::invite`), and it is typed 
   is the one whose person said yes last, and after a silence it is the other one. No exchange of messages
   rules that out. The two cannot talk then. Pairing again puts it right, and they talk at once.
 - **The last yes cannot be taken back**, since the other computer may have heard it. So the rest is done
-  even if the person closes the question then. Before that yes is sent, the computer makes sure that it can
-  pair: it keeps a place for the other one among the 16, so two that pair at once never get the same place.
+  even if the person closes the question then, for as long as the program runs: one that is told to stop waits
+  for it (`Node::settled`). Before that yes is sent, the computer makes sure that it can pair: it keeps a
+  place for the other one among the 16, so two that pair at once never get the same place.
 
 `serve/tests/pairing/drawn.rs` draws pairings from a seed, with a network that cuts, holds, delays, damages
 and doubles messages, slow people, newer codes and others who come with the code or without. It checks that
