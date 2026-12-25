@@ -50,7 +50,7 @@
 //!   `Component` port), `eileen-dbus-linux` (D-Bus, `Bridge`, `bounded`, `keyfile`), `eileen-stdx`
 //!   (the clock, named threads), `zbus`, `tokio` (the portal's deadline, holder tasks, component
 //!   channels), `rustix` (`statvfs`, open flags, `openat2`, `statx`, `readlinkat`, uevent sockets),
-//!   `thiserror`, `tracing`. Only Linux's composition root and `fuzz/` use it. No wire types.
+//!   `thiserror`, `tracing`, `eileen-trace` (event names). Only Linux's root and `fuzz/` use it.
 //!
 //! # Testing
 //!
@@ -71,8 +71,8 @@
 //!
 //! # Logs and tracing
 //!
-//! - Warnings only: why `watch` reports no display changes, or no more, and `watch_input` no
-//!   activity. A keep-awake holder that missed and a refused path's reason belong in a span first.
+//! - `shell.mutes` and `shell.unserved` (`component`'s doc); why `watch` reports no display changes
+//!   and `watch_input` no activity. A missed keep-awake holder and a refused path go unlogged yet.
 //!
 //! # Do not change without a decision record
 //!

@@ -179,7 +179,7 @@ impl Rig {
 
 /// The program an activating bus starts for the portal's name: it says so, and ends well, which
 /// leaves the call that started it waiting for whoever takes the name next.
-struct Starts {
+pub(super) struct Starts {
     said: BufReader<File>,
     _folder: Scratch,
 }
@@ -192,7 +192,7 @@ impl Starts {
 
     /// The program ending with `code`: with one other than 0 the bus answers the call that no
     /// portal could be started.
-    fn exiting(test: &str, code: u8) -> (Self, PrivateBus) {
+    pub(super) fn exiting(test: &str, code: u8) -> (Self, PrivateBus) {
         let folder = Scratch::new(test);
         let path = folder.autostart();
         mkfifoat(CWD, &path, Permissions::RUSR | Permissions::WUSR).unwrap();
@@ -205,7 +205,7 @@ impl Starts {
     }
 
     /// Waits until the bus has started the program once more.
-    fn next(&mut self) {
+    pub(super) fn next(&mut self) {
         let mut line = String::new();
         self.said.read_line(&mut line).unwrap();
         assert_eq!(line, "started\n");
@@ -451,7 +451,7 @@ fn a_portal_that_refuses_the_session_is_not_asked_again() {
 }
 
 /// A component's config on `bus`, whose hotkey is tried again after each of `waits`.
-fn retrying(bus: &PrivateBus, deadline: Deadline, waits: Vec<Duration>) -> ShellConfig {
+pub(super) fn retrying(bus: &PrivateBus, deadline: Deadline, waits: Vec<Duration>) -> ShellConfig {
     ShellConfig { hotkey_retry_after: waits, ..config_on(bus, deadline) }
 }
 

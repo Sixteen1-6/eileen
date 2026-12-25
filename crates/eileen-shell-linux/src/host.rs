@@ -250,7 +250,8 @@
 //!   call made meanwhile passes its own deadline. Its shortcut is not taken then, though the
 //!   session may open after: the caller asks again, as the shell component does.
 //! - A portal that closes the session ends the holder, and the next call starts one that binds
-//!   that call's shortcut alone; `watch_input` hears nothing more, which nothing reports yet.
+//!   that call's shortcut alone. The events sink hears `ShortcutsRefused` with an `Io` error, and
+//!   `watch_input` nothing more.
 //!   A portal that restarts while a bind's dialog is up leaves that dialog to GNOME Settings,
 //!   which stores an accept there, and the new session's bind shows a dialog again for the
 //!   shortcuts not stored yet.
@@ -386,6 +387,8 @@ pub struct LinuxShell {
     unmuting: Arc<Mutex<Unmuting>>,
     /// What the hotkeys' presses are timed by; `eileen_stdx`'s system clock when `None`.
     clock: Option<Arc<dyn Clock>>,
+    /// Who hears whether a tray shows the item ([`LinuxShell::with_tray_told`]), if anyone.
+    tray_told: Option<tray::Told>,
 }
 
 impl fmt::Debug for LinuxShell {
@@ -413,6 +416,7 @@ impl LinuxShell {
             inputs: None,
             unmuting: Arc::default(),
             clock: None,
+            tray_told: None,
         }
     }
 
@@ -535,7 +539,8 @@ impl LinuxShell {
         let (unmuting, clock) = (Arc::clone(&self.unmuting), self.clock());
         let shown = move |mute| settling(&unmuting).shown(mute, clock.mono());
         let shown = tray::Shown(Box::new(shown));
-        (asks, Some(tray::Holder { asks: taken, id, settings, shown, sink: self.sink() }))
+        let (told, sink) = (self.tray_told.clone(), self.sink());
+        (asks, Some(tray::Holder { asks: taken, id, settings, shown, told, sink }))
     }
 }
 
