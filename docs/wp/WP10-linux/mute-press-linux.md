@@ -64,7 +64,7 @@
 
 - The 30 tests of `it::core_mute`, `it::shell_unmute`, `it::shell_inputs` and `host::mute` 20 times
   on this machine, and 20 times more while 36 busy loops ran on its 12 logical cores, on
-  2026-12-25: none failed, and no test took over 2.2 s.
+  2026-12-25: none failed, and no test took over 2.3 s.
 - To be made again: the mute checks a person made on a laptop on 2026-12-24, as WP10's maintainer
   reports, on Ubuntu 26.04.1 LTS, GNOME Shell 50.1 and kernel 7.0.0-56-generic. The hotkey muted and
   unmuted a normal `eileen run`, the tray's item muted it and the hotkey unmuted it after that. They
