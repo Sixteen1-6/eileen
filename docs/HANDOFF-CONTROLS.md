@@ -148,8 +148,9 @@ maker. Reading the screen, clicking and typing take a second yes.
   (`eileen-runtime::paths::tests::the_classes_go_in_section_2_12s_order_on_the_final_path`,
   `eileen-runtime::paths::tests::linux::a_linux_path_takes_the_first_class_of_section_2_12_that_holds_it`).
   Of the variables in your environment, those of AI makers and AWS, GitHub's two tokens and any whose
-  name ends in `_API_KEY`, `_TOKEN` or `_SECRET` do not reach a job. Any other does: a password, or a
-  key named `STRIPE_SECRET_KEY`, for example
+  name ends in `_API_KEY`, `_TOKEN` or `_SECRET` do not reach a job, and neither do a few that would
+  change what a command does, such as `CDPATH` and `GIT_DIR`. Any other does: a password, or a key
+  named `STRIPE_SECRET_KEY`, for example
   (`eileen-harness::session::tests::the_worker_environment_drops_the_denylist_and_keeps_the_pass_through_list`).
 - **5.** What nobody addressed to Eileen, and what a job itself asks for, starts and changes no job
   (`eileen-core::tests::jobs::a_dispatch_from_an_ambient_turn_is_refused_whatever_it_claims`,
