@@ -10,6 +10,7 @@ messages! {
     DOES: fn();
     GIVES: fn() -> Object;
     GIVES_INTEGER: fn() -> isize;
+    GIVES_AREA: fn() -> Area;
     TAKES: fn(Object);
     TAKES_BOOL: fn(u8);
     TAKES_INTEGER: fn(isize);
@@ -39,6 +40,8 @@ pub(crate) struct Panel {
     window: Held,
     layer: Held,
     number: isize,
+    /// Where it was put, unless it is hidden.
+    put: Option<Area>,
 }
 
 impl Panel {
@@ -64,7 +67,7 @@ impl Panel {
         let layer = hosted(panel)?;
         // SAFETY: an `NSPanel` that was not deferred, so it has a number.
         let number = unsafe { GIVES_INTEGER(panel, method(c"windowNumber")) };
-        Some(Self { window, layer, number })
+        Some(Self { window, layer, number, put: None })
     }
 
     /// The number that an event names the window by.
@@ -74,7 +77,7 @@ impl Panel {
 
     /// Shows the picture at `area` of the display, `scale` pixels of it for each point, and as
     /// strong as this much of it, from 0 to 1.
-    pub(crate) fn show(&self, area: Area, picture: &Picture, scale: f64, strength: f64) {
+    pub(crate) fn show(&mut self, area: Area, picture: &Picture, scale: f64, strength: f64) {
         let (window, layer) = (self.window.as_ptr(), self.layer.as_ptr());
         // SAFETY: a `CALayer`, whose contents may be a `CGImage`, which it keeps.
         unsafe { TAKES(layer, method(c"setContents:"), picture.as_ptr().cast_mut()) };
@@ -86,6 +89,20 @@ impl Panel {
         unsafe { TAKES_AREA(window, method(c"setFrame:display:"), area, 0) };
         // SAFETY: an `NSPanel`, which this shows without bringing the app to the front.
         unsafe { DOES(window, method(c"orderFrontRegardless")) };
+        // The system may give it another place than `area`, which is no move of something else's.
+        self.put = Some(self.area());
+    }
+
+    /// Whether something else has moved it since it was shown. Nobody can drag it, but a program that
+    /// the user lets control the computer can move the windows of every app.
+    pub(crate) fn has_moved(&self) -> bool {
+        self.put.is_some_and(|put| put != self.area())
+    }
+
+    /// Where it is.
+    fn area(&self) -> Area {
+        // SAFETY: an `NSPanel`, whose property is a rectangle.
+        unsafe { GIVES_AREA(self.window.as_ptr(), method(c"frame")) }
     }
 
     /// Lets screenshots and screen shares show the window.
@@ -98,9 +115,10 @@ impl Panel {
     }
 
     /// Takes the window off the screen.
-    pub(crate) fn hide(&self) {
+    pub(crate) fn hide(&mut self) {
         // SAFETY: an `NSPanel`; nil is no sender.
         unsafe { TAKES(self.window.as_ptr(), method(c"orderOut:"), null_mut()) };
+        self.put = None;
     }
 }
 

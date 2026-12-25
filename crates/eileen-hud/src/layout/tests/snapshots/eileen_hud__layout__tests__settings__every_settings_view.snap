@@ -5,7 +5,7 @@ expression: "frames(cases.iter().map(|(name, frame)| ((*name).to_owned(), frame)
 # as installed
 overlay 1584,578 320x0 opacity 90%
 strip 1584,584 320x440 opacity 90%
-  fill 1584,584 320x440 r10 #18181ce6
+  fill 1584,584 320x440 r10 #18181cff
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #f2f2f2ff
   hit 1592,984 32x32 "mute"
@@ -68,7 +68,7 @@ strip 1584,584 320x440 opacity 90%
 # top left, small and faint, nothing heard shown
 overlay 12,348 240x0 opacity 30%
 strip 12,12 240x331 opacity 85%
-  fill 12,12 240x331 r8 #18181ce6
+  fill 12,12 240x331 r8 #18181cff
   fill 18,18 24x24 r12 #3a3a44ff
   icon 22,22 15x15 Mic #f2f2f2ff
   hit 18,18 24x24 "mute"
@@ -131,7 +131,7 @@ strip 12,12 240x331 opacity 85%
 # so large that the end is cut
 overlay 912,176 960x0 opacity 90%
 strip 912,194 960x798 opacity 90%
-  fill 912,194 960x798 r30 #18181ce6
+  fill 912,194 960x798 r30 #18181cff
   fill 936,872 96x96 r48 #3a3a44ff
   icon 954,890 60x60 Mic #f2f2f2ff
   hit 936,872 96x96 "mute"

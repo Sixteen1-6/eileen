@@ -61,21 +61,22 @@ jobs:
       - name: Tests of the HUD
         timeout-minutes: 15
         run: cargo nextest run -p eileen-hud -p eileen-hud-mac --locked --profile ci --failure-output immediate
-      - name: What the browsers showed
-        if: always()
-        run: |
-          cd "$RUNNER_TEMP/look" || exit 0
-          for shot in *.png; do
-            name="${shot%.png}"
-            sips -s format jpeg -s formatOptions 60 -Z 1000 "$shot" --out "$name.jpg" > /dev/null
-            base64 -b 3000 -i "$name.jpg" | awk -v name="$name.jpg" '{ print "PICTURE", name, NR - 1, $0 }'
-          done
       - name: The tests on the screen, 10 times
         if: always()
         timeout-minutes: 12
         run: |
           cargo nextest run -p eileen-hud --locked --profile ci --stress-count 10 --no-fail-fast \
             -E 'test(/::desktop::/) - test(/::trial::/)' --failure-output immediate
+      - name: The two that failed now and then, more often
+        if: always()
+        timeout-minutes: 12
+        run: |
+          failed=0
+          cargo nextest run -p eileen-hud --locked --profile ci --stress-count 50 --no-fail-fast \
+            -E 'test(a_program_s_click)' --failure-output immediate || failed=1
+          cargo nextest run -p eileen-hud --locked --profile ci --stress-count 25 --no-fail-fast \
+            -E 'test(one_that_starts_meanwhile)' --failure-output immediate || failed=1
+          exit "$failed"
       - name: The tests on the screen, 8 times on a busy Mac
         if: always()
         timeout-minutes: 18

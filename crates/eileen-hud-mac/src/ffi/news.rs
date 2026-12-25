@@ -1,6 +1,6 @@
-//! What the system tells the HUD by itself: that the displays changed, that an app in full-screen
-//! mode took the first one or left it, and that the app in front hid the menu bar or shows it again.
-//! Each ends a wait, and the HUD then looks at all of them.
+//! What the system tells the HUD by itself: that the displays changed, that a window of the HUD's
+//! moved, that an app in full-screen mode took the first display or left it, and that the app in front
+//! hid the menu bar or shows it again. Each ends a wait, and the HUD then looks at all of them.
 
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr::null_mut;
@@ -19,6 +19,7 @@ messages! {
 // AppKit/NSApplication.h and NSWindow.h, linked by `objc`.
 unsafe extern "C" {
     static NSApplicationDidChangeScreenParametersNotification: Object;
+    static NSWindowDidMoveNotification: Object;
     static NSWindowDidChangeOcclusionStateNotification: Object;
 }
 
@@ -39,9 +40,12 @@ pub(super) fn listen(app: &Held, desktop: &Desktop) -> Option<()> {
     // SAFETY: a constant that the framework sets as it loads.
     let displays = unsafe { NSApplicationDidChangeScreenParametersNotification };
     // SAFETY: as above.
+    let moves = unsafe { NSWindowDidMoveNotification };
+    // SAFETY: as above.
     let shows = unsafe { NSWindowDidChangeOcclusionStateNotification };
     let hear = method(c"addObserver:selector:name:object:");
-    for (name, of) in [(displays, null_mut()), (shows, desktop.as_ptr())] {
+    let news = [(displays, null_mut()), (moves, null_mut()), (shows, desktop.as_ptr())];
+    for (name, of) in news {
         // SAFETY: a centre, an object with that method, and the sender, or nil for any.
         unsafe { HEARS(centre, hear, hears, method(changed), name, of) };
     }

@@ -208,7 +208,13 @@ impl Holding {
             }
             let opening = match served {
                 Ok(next) => self.follow(next).await,
-                Err(ended) => Err(ended),
+                Err(ended) => {
+                    // Off for good, unless the shell has gone, which has nobody left to tell.
+                    if !self.asks.is_closed() {
+                        self.report(LinuxShellEvent::ShortcutsRefused(ended.clone()));
+                    }
+                    Err(ended)
+                }
             };
             next = match opening {
                 Ok(next) => next,

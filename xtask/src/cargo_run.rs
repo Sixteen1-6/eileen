@@ -594,8 +594,9 @@ mod tests {
             "-p eileen-hud -E test(the_strip)",
             "-p eileen-hud -Etest(the_strip)",
             "-p eileen-hud --filterset=test(the_strip)",
-            "-p eileen-hud --filter-expr test(the_strip)",
+            "-p eileen-hud --filter-expr=test(the_strip)",
             "-p eileen-hud -- --exact the_strip",
+            "-p eileen-hud -- --ignored",
         ] {
             let steps = steps(line);
             assert_eq!(steps.len(), 1, "{line}");

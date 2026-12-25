@@ -4,15 +4,15 @@ expression: "frames(cases.iter().map(|(h, f)| (h.clone(), f)))"
 ---
 # a job holds the screen
 overlay 1584,848 320x84 opacity 90%
-  fill 1584,900 320x32 r10 #18181ce6
+  fill 1584,900 320x32 r10 #18181cff
   text 1592,908 304x16 12px #ffb020ff lines 1 "fix the face is using the mouse and keyboard"
-  fill 1584,848 320x46 r10 #18181ce6
+  fill 1584,848 320x46 r10 #18181cff
   fill 1592,854 18x18 r9 #3a3a44ff
   text 1592,854 18x18 12px bold centre #f2f2f2ff lines 1 "1"
   text 1616,854 280x18 14px bold #f2f2f2ff lines 1 "fix the face"
   text 1616,872 280x16 12px #f2f2f2ff lines 1 "Claude, working"
 strip 1584,938 320x86 opacity 90%
-  fill 1584,938 320x86 r10 #18181ce6
+  fill 1584,938 320x86 r10 #18181cff
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #f2f2f2ff
   hit 1592,984 32x32 "mute"
@@ -22,13 +22,13 @@ strip 1584,938 320x86 opacity 90%
 
 # the user took over
 overlay 1584,886 320x46 opacity 90%
-  fill 1584,886 320x46 r10 #18181ce6
+  fill 1584,886 320x46 r10 #18181cff
   fill 1592,892 18x18 r9 #3a3a44ff
   text 1592,892 18x18 12px bold centre #f2f2f2ff lines 1 "1"
   text 1616,892 280x18 14px bold #f2f2f2ff lines 1 "fix the face"
   text 1616,910 280x16 12px #ffb020ff lines 1 "Claude, paused"
 strip 1584,938 320x86 opacity 90%
-  fill 1584,938 320x86 r10 #18181ce6
+  fill 1584,938 320x86 r10 #18181cff
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #f2f2f2ff
   hit 1592,984 32x32 "mute"
@@ -41,17 +41,17 @@ strip 1584,938 320x86 opacity 90%
 
 # watching a window, with suggestions
 overlay 1584,655 320x116 opacity 90%
-  fill 1584,725 320x46 r10 #18181ce6
+  fill 1584,725 320x46 r10 #18181cff
   fill 1592,731 18x18 r9 #3a3a44ff
   text 1592,731 18x18 12px bold centre #f2f2f2ff lines 1 "1"
   text 1616,731 280x18 14px bold #f2f2f2ff lines 1 "fix the face"
   text 1616,749 280x16 12px #f2f2f2ff lines 1 "Claude, working"
-  fill 1584,655 320x64 r10 #18181ce6
+  fill 1584,655 320x64 r10 #18181cff
   text 1592,663 304x16 12px #b4b4bcff lines 1 "Try saying"
   text 1592,679 304x16 12px #f2f2f2ff lines 1 "\"make it brighter\""
   text 1592,695 304x16 12px #f2f2f2ff lines 1 "\"go to 3:20\""
 strip 1584,777 320x247 opacity 90%
-  fill 1584,777 320x247 r10 #18181ce6
+  fill 1584,777 320x247 r10 #18181cff
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #f2f2f2ff
   hit 1592,984 32x32 "mute"
@@ -61,17 +61,17 @@ strip 1584,777 320x247 opacity 90%
 
 # the same at 150% on the laptop
 overlay 4044,692 720x262 opacity 90%
-  fill 4044,850 720x104 r23 #18181ce6
+  fill 4044,850 720x104 r23 #18181cff
   fill 4062,864 41x41 r20 #3a3a44ff
   text 4062,864 41x41 27px bold centre #f2f2f2ff lines 1 "1"
   text 4117,864 629x41 32px bold #f2f2f2ff lines 1 "fix the face"
   text 4117,905 629x35 27px #f2f2f2ff lines 1 "Claude, working"
-  fill 4044,692 720x144 r23 #18181ce6
+  fill 4044,692 720x144 r23 #18181cff
   text 4062,710 684x36 27px #b4b4bcff lines 1 "Try saying"
   text 4062,746 684x36 27px #f2f2f2ff lines 1 "\"make it brighter\""
   text 4062,782 684x36 27px #f2f2f2ff lines 1 "\"go to 3:20\""
 strip 4044,968 720x556 opacity 90%
-  fill 4044,968 720x556 r23 #18181ce6
+  fill 4044,968 720x556 r23 #18181cff
   fill 4062,1434 72x72 r36 #3a3a44ff
   icon 4075,1447 45x45 Mic #f2f2f2ff
   hit 4062,1434 72x72 "mute"

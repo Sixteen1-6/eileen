@@ -5,7 +5,7 @@ expression: "frames(cases.iter().map(|(h, f)| (h.clone(), f)))"
 # the owner's shape
 overlay 1104,948 320x0 opacity 90%
 strip 1104,16 320x926 opacity 90%
-  fill 1104,16 320x926 r10 #18181ce6
+  fill 1104,16 320x926 r10 #18181cff
   fill 1112,24 32x32 r16 #3a3a44ff
   icon 1118,30 20x20 Mic #f2f2f2ff
   hit 1112,24 32x32 "mute"
@@ -53,7 +53,7 @@ strip 1104,16 320x926 opacity 90%
 # a laptop
 overlay 1104,552 320x0 opacity 90%
 strip 1104,16 320x530 opacity 90%
-  fill 1104,16 320x530 r10 #18181ce6
+  fill 1104,16 320x530 r10 #18181cff
   fill 1112,24 32x32 r16 #3a3a44ff
   icon 1118,30 20x20 Mic #f2f2f2ff
   hit 1112,24 32x32 "mute"
@@ -83,7 +83,7 @@ strip 1104,16 320x530 opacity 90%
 # a desktop
 overlay 1104,534 320x0 opacity 90%
 strip 1104,16 320x512 opacity 90%
-  fill 1104,16 320x512 r10 #18181ce6
+  fill 1104,16 320x512 r10 #18181cff
   fill 1112,24 32x32 r16 #3a3a44ff
   icon 1118,30 20x20 Mic #f2f2f2ff
   hit 1112,24 32x32 "mute"

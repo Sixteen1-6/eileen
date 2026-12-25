@@ -30,8 +30,9 @@ The rest, in wave W4:
 - Depends on: WP0 phase A, WP1 and WP2; step 0 depends on nothing.
 - Wave: step 0 in W1, the rest in W4. Desktop: yes.
 - Owns: `crates/eileen-apps` (including `models.toml`), `crates/eileen-apps-win`,
-  `adapters/resolve/`, `scenarios/apps/`, the fuzz targets `resolve_reply` and `registry_reply`
-  with their corpora and regressions, and this file.
+  `adapters/resolve/`, `scenarios/apps/`, the fuzz targets `resolve_reply`, `resolve_settings`,
+  `registry_reply`, `npm_lock`, `pypi_install`, `tool_list` and `media_link` with their corpora and
+  regressions, and this file.
 
 ## Done when
 
@@ -48,11 +49,13 @@ evidence when it holds. The lines below are reminders; the full text in BUILD.md
    PC, and `reuse_playing` opens no second tab or window.
 5. Word selection and Excel's active cell read from test documents, `apps_open_path` opens a
    fixture, and `apps_open_uri` refuses a scheme outside the allowlist.
-6. The fuzz target `resolve_reply` runs clean for 10 minutes (`long.yml`).
+6. The fuzz targets `resolve_reply`, `resolve_settings` and `media_link` run clean for 10 minutes
+   (`long.yml`).
 7. `scenarios/apps/` covers the listed cases, and B1's deterministic phases run end to end with a
    stub worker.
 8. `routes_lookup` parses registry replies as `Untrusted` entries with their namespaces,
-   `registry_reply` fuzzes clean, and the installer refuses scripts, OCI and remote-only entries.
+   `registry_reply`, `npm_lock`, `pypi_install` and `tool_list` fuzz clean, and the installer
+   refuses servers that do not start without their install scripts, OCI and remote-only entries.
 
 Every pull request also meets the rules section 6.1 sets for every package.
 
@@ -157,7 +160,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   can be slow, fall silent or hang, and `it::resolve` follows one render that was asked for and one
   that the user started. Wiring the watch to the sidecar and the scenarios are still open.
 - 2026-12-25: every part that an npm server needs (acceptance 8, in part). npm goes on without an
-  optional package that it cannot have, and a server's own program is often one, so an install
+  optional package that it cannot have, and a server's whole program can be one, so an install
   could end well and leave a server that does not start. `install::platform` now has the question
   which platform the user's Node.js runs on, and reads its answer. `install::lock` goes from the
   server to each package that it needs there. One that npm lost refuses the server, and the
@@ -277,8 +280,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **Next.** A video a worker opens by clicking on a results page has a title and no URL here. The
     browser's address bar, which WP5 is to read, names both without a model, but the URL rule
     (section 2.12) trusts the history's links more than visited ones, so that needs a decision.
-  - **Fuzzed** by `media_link` (a link, the title expected and the title shown), which section
-    4.7's table does not list yet.
+  - **Fuzzed** by `media_link` (a link, the title expected and the title shown).
 - The registry lookup (`wp6/registry-lookup`), after asking the real registry for 40 app names,
   reading how three clients search one and how Homebrew runs curl:
   - **Measured** on 2026-12-24. The registry matches the search term anywhere in a server's whole
@@ -420,8 +422,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
     writes no lockfile the check can read, and the user hears that their npm is too old. A server
     with several scripts, none of them named after the package, is refused, as `npx` refuses it.
     Whether npmjs.org or the publisher's account was broken into cannot be seen in a lockfile.
-  - **Fuzzed** by `npm_lock`, which section 4.7's table does not list yet. Its entry reads the
-    written lockfile again without the check's own helpers.
+  - **Fuzzed** by `npm_lock`. Its entry reads the written lockfile again without the check's own
+    helpers.
 - Every part that an npm server needs (`wp6/npm-parts`), after trying how nine versions of npm go
   on without an optional package, and reading how Yarn and pnpm decide which ones a computer gets:
   - **The gap.** npm goes on without an optional package that it cannot have, whatever the reason,
@@ -591,15 +593,14 @@ Every pull request also meets the rules section 6.1 sets for every package.
     recording, how a talk begins in each of the two protocols. From VS Code, that only a server
     that says it has tools is asked for them. From all of them, that a line that is no message is
     passed over: servers log to stdout.
-  - **Better here: asked as a session asks.** Section 2.5 says `initialize`, then `tools/list`,
-    which an amendment is still to correct. A server can answer each client in its own way, and the
-    list is only of use if it is the one that a session gets. MCP's reference server "everything"
-    lists 20 tools in the older protocols, 23 in the newest, and 16 to a client that says it can
-    neither name folders nor ask the user. The reference server for files, when it was told of no
-    folder, ends if the client cannot name one. So Eileen writes what the claude CLI writes, with
-    the same abilities and the same ids: the first is 0, and a server that takes 0 for none answers
-    most clients, but never that one. A test holds all of it against the recording. Snyk's scan
-    asks in the older protocol, says that it can do nothing, and reads the first page.
+  - **Better here: asked as a session asks.** A server can answer each client in its own way, and
+    the list is only of use if it is the one that a session gets. MCP's reference server
+    "everything" lists 20 tools in the older protocols, 23 in the newest, and 16 to a client that
+    says it can neither name folders nor ask the user. The reference server for files, when it was
+    told of no folder, ends if the client cannot name one. So Eileen writes what the claude CLI
+    writes, with the same abilities and the same ids: the first is 0, and a server that takes 0 for
+    none answers most clients, but never that one. A test holds all of it against the recording.
+    Snyk's scan asks in the older protocol, says that it can do nothing, and reads the first page.
   - **Better here: in both ways.** A session begins in the newest protocol, and goes on in the
     older ones when that is refused, or when there was no answer for about 2.5 s. So on a busy
     computer the same server can give it the other list, which none of the seven says. Here a
@@ -636,15 +637,14 @@ Every pull request also meets the rules section 6.1 sets for every package.
     servers all that it has: behind a proxy one may need that variable to ask for its tools. And a
     `$` in what starts a server is refused, in its folder or in the path of its script, since
     `eileen-harness` starts no session with one.
-  - **Kept by the server's registry id,** which ends in its version. Section 2.5 says by version,
-    which the same amendment is to correct: another server for the same app can have the same one.
-    The names go into the file before the setting names the server, so the file never lacks one
-    that is in use. When Eileen starts, `tidy` drops the names of servers that no setting names, as
-    the folders of such installs go. It also says whose names are not there, since a cache can be
-    deleted at any time, and `install::run::ask` asks those servers again.
-  - **Fuzzed** by `tool_list`, which section 4.7's table does not list yet. Its entry plays both
-    talks with the lines it is given, and checks the names, the ids and what is written back
-    against a reading of its own.
+  - **Kept by the server's registry id,** which ends in its version, since another server for the
+    same app can have the same version. The names go into the file before the setting names the
+    server, so the file never lacks one that is in use. When Eileen starts, `tidy` drops the names
+    of servers that no setting names, as the folders of such installs go. It also says whose names
+    are not there, since a cache can be deleted at any time, and `install::run::ask` asks those
+    servers again.
+  - **Fuzzed** by `tool_list`. Its entry plays both talks with the lines it is given, and checks
+    the names, the ids and what is written back against a reading of its own.
   - **Tried** on 2026-12-25 with servers by the MCP project, Microsoft, Google, Notion, MongoDB,
     Upstash, Sentry, Stripe and Supabase, installed with npm 10.9.9, 11.21.3 and 12.2.3 and started
     in a box without a network. Nine of the 13 named their tools within a second of each start, 1
@@ -678,8 +678,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
     code was copied.
   - **Taken.** From uv and pipx, that each server gets an environment of its own, a folder with its
     packages and the programs that they come with. A plain folder of packages, as shiv makes one
-    and section 2.5 has it, does not do: Python reads no `.pth` file in there, and on Windows the
-    MCP SDK for Python needs one.
+    and `uv pip install --target` too, does not do: Python reads no `.pth` file in there, and on
+    Windows the MCP SDK for Python needs one.
   - **Better here: the list comes first.** `uv pip compile` writes down every package that the
     server needs, with its version and the checksums of its files. Eileen reads that list before
     any of them is installed. It has to have the approved version, and nothing but names, versions
@@ -712,8 +712,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
     for it, so uv is told to read none, and gets only the variables that npm gets. It may not
     download a Python either. Files are copied out of uv's cache, not linked to it, since a file
     that both share changes for the server when it changes in the cache.
-  - **Fuzzed** by `pypi_install`, which section 4.7's table does not list yet: each of uv's answers
-    is read out of whatever stands there, and compared with a reading of its own.
+  - **Fuzzed** by `pypi_install`: each of uv's answers is read out of whatever stands there, and
+    compared with a reading of its own.
   - **Tried** by playing the steps with real uv and PyPI. The MCP project's time server was
     installed with each of the eight versions, and with 0.14 fourteen more from their own makers:
     AWS, ClickHouse, Couchbase, ElevenLabs, Microsoft, MotherDuck, Neo4j, PagerDuty, Qdrant, Redis,
@@ -734,11 +734,13 @@ Every pull request also meets the rules section 6.1 sets for every package.
     by the lowest Python that a package allows, not by the highest. `RegistryPackage` has no fields
     yet for what an entry says of starting its server. About one in five entries on PyPI has
     arguments that are always there, nearly as many have a variable that must be set, and one in 27
-    names an extra of its package, such as `x[mcp]`, without which a part is missing. To say which
-    files a package has, uv starts the environment's Python if its notes on that one are gone or
-    out of date. A package can bring that about, with a program named `python` up to version 0.10
-    and with a `pyvenv.cfg` of its own in 0.14, so code of the packages can run there already, as
-    it does at each start of the server, which comes next.
+    names an extra of its package, such as `x[mcp]`, without which a part is missing. On 2026-12-25
+    the registry had 24,074 packages on npm, of which 32 percent had one of the first two, and
+    7,179 on PyPI, of which 37 percent did. To say which files a package has, uv starts the
+    environment's Python if its notes on that one are gone or out of date. A package can bring that
+    about, with a program named `python` up to version 0.10 and with a `pyvenv.cfg` of its own in
+    0.14, so code of the packages can run there already, as it does at each start of the server,
+    which comes next.
 - Reaching Resolve (`wp6/resolve-gate`), after reading how six projects connect to it:
   - **Read.** [davinci-resolve-mcp 11.12.0](https://www.npmjs.com/package/davinci-resolve-mcp/v/11.12.0)
     (`resolve_acquire.py`, `resolve_runtime.py`, `project_switch.py`, and `api_truth.py`, its notes
@@ -792,15 +794,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
     on only when Resolve answers True, and leave a never-saved project alone unless it is empty,
     since no script can save that one. Nor can Resolve say which projects are recent: 21.1's
     `GetProjectLastModifiedTime` was seen to give nothing for saved ones.
-  - **Fuzzed** by `resolve_settings`, which section 4.7's table does not list yet.
+  - **Fuzzed** by `resolve_settings`.
   - **Limits.** What `config.dat` holds was measured on macOS only, by davinci-resolve-mcp. On
     Windows and Linux the path is the documented one, and no file there reads as unknown. What a
     file without the line means was not measured there. So it ends a call early only when Resolve
     has been open for three minutes, and the sentence names a waiting window first and the setting
-    second. `AppHost::running` cannot say yet how long that is: an amendment adds it to
-    `AppProcess` before the sidecar is wired. Without it the first call waits for its whole minute,
-    and the next ones ask once each. The three minutes are a first choice. The free edition stays
-    out: external scripting [needs
+    second. `AppHost::running` cannot say yet how long that is: `AppProcess` gets it with the
+    wiring of the gate (section 3.4). Without it the first call waits for its whole minute, and the
+    next ones ask once each. The three minutes are a first choice. The free edition stays out:
+    external scripting [needs
     Studio](https://digitalproduction.com/2026/09/08/resolve-21-1-adds-mcp-and-finally-gets-presets/),
     and the two servers read here reach the free one through a script that the user starts from
     Resolve's own menu.
@@ -840,8 +842,6 @@ Every pull request also meets the rules section 6.1 sets for every package.
     says that nothing has changed. So the script first takes back what it did before the no, such
     as a composition that was imported and then could not be renamed, and answers `other` when it
     cannot. A list may come as `{}`, which is how Lua writes an empty one.
-  - **Other than section 2.7 says**, which an amendment is to change: the first line, errors with a
-    code, and one request at a time.
   - **For the script**, from what davinci-resolve-mcp's users measured:
     - It flushes each line, writes a request's id back as a number, and NaN and infinity as null.
     - A change of timeline during a render can hang the render, and closing the project hangs all
@@ -894,19 +894,25 @@ Every pull request also meets the rules section 6.1 sets for every package.
     use. Its result is empty, and `false` in its place is no success. What a grade or a composition
     does to the picture shows in a still only, and whoever asked for the still looks whether its
     file is there.
-  - **Other than section 2.7 says**, for the same amendment: the clip's id; the version of a grade;
-    no `export_stills`, since one `export_still` after another does the same, "stop" ends it
-    between two of them, and each has its own 10 s; and `fusion_comps` names the current
-    composition only when there is just one, as Resolve cannot say which of several it is. So the
-    recipe for a sharper face has to look for the new name in `/names`, and not in `/current`. The
-    undo of an import knows which composition to go back to only when there was one before, and
-    otherwise the import is asked about first. A second `apply_drx` takes the place of the first,
-    where section 2.10 says that it adds a node.
-  - **For the contract.** `LoadVersion`, `LoadFusionComp` and `DeleteFusionComp` need the clip's id
-    to undo an edit, and `timeline_info` a page and a playhead that may be missing: Resolve 21 has
-    a page that Eileen does not know, and the Media and Fusion pages give no playhead.
-  - **For the undo of a grade.** It first asks for `versions`. When another version than Eileen's
+  - **No `export_stills`.** One `export_still` after another does the same, "stop" ends it between
+    two of them, and each has its own 10 s. The tool puts the playhead back afterwards.
+  - **Which composition is in use** Resolve can say only when there is just one. So the recipe for
+    a sharper face looks for the new name in `/names`, and not in `/current`. The undo of an import
+    knows which one to go back to only when there was a single one before. Whether there is has to
+    be known before the call, for its tier. So the job reads `fusion_comps` first, and without
+    that, or with several, the user is asked.
+  - **In the contract.** All eight ops about a clip take its id, `ApplyDrx` names the version too,
+    and `ExportStill` can name the time. Between the question "This face, on the right?" and the
+    edit the user may have moved the playhead, and the edit still goes to the clip that they said
+    yes to. The page and the playhead of `timeline_info` may be missing: Resolve 21 has a page that
+    Eileen does not know, and the Media and Fusion pages give no playhead. What `projects_recent`
+    gives says which of the user's projects is open. When none is, loading one can lose nothing, so
+    it needs no question.
+  - **For the undo.** That of a grade first asks for `versions`. When another version than Eileen's
     is current by then, the user has moved on, and loading the one before would undo that instead.
+    That of an import deletes Eileen's composition, and loads the one before it only when no other
+    is left, since the user may have added one that they use now. The version of a grade that was
+    undone stays on the clip, so a second try adds `eileen-<job>-2`.
   - **For the script**, from what davinci-resolve-mcp's users measured:
     - It looks for a clip in the current timeline first and then in the project's others, since the
       user may have opened another by the time an edit is undone. For an edit there it opens the
@@ -974,15 +980,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **Better here: no render replaces a file unasked.** Resolve does so without a word.
     davinci-resolve-mcp notes which file was there before, to tell the two apart afterwards. Here
     `render_start` answers `exists` and renders nothing, until it is sent again with `overwrite`.
-  - **Other than section 2.7 says**, for the same amendment: what `render_start` takes and answers
-    about a file that is there.
   - **For the contract.** `RenderDone` can say that a render was done or that it was not, and the
     core calls the second failed. One that the user stopped did not fail, and what became of one
     whose job is gone nobody knows, so `AppEvent` needs an end for these. Until it has one, the
-    watch says of each that it was not done. `RenderStart` needs the `overwrite`. The core
-    remembers a render's job once it has ended and does not open another for it. So it does not
-    follow a job that the user has rendered again, nor one that shows a sign of life after it was
-    given up.
+    watch says of each that it was not done. The core remembers a render's job once it has ended
+    and does not open another for it. So it does not follow a job that the user has rendered again,
+    nor one that shows a sign of life after it was given up.
   - **For the script**, from what davinci-resolve-mcp's users measured:
     - `render_start` answers `rendering` when a render runs. It loads the preset, sets the name and
       queues the job, and then reads the job's entry in the list, which is the only place that says
@@ -1016,6 +1019,37 @@ Every pull request also meets the rules section 6.1 sets for every package.
     has. In a Resolve that never shows a time, a render ends as not done when its percentage stands
     for 10 minutes, and one that is stopped at 100 percent counts as done; no such version is
     known. A Quick Export may not be in the list of jobs, and is not followed then.
+
+- What a time on a Resolve timeline means (section 2.7), settled before a tool takes one:
+  - **Read.** [davinci-resolve-mcp
+    11.12.0](https://www.npmjs.com/package/davinci-resolve-mcp/v/11.12.0) (`server.py`,
+    `api_truth.py`, its change log; MIT), and why [tapes for television started at
+    00:58:30:00](https://larryjordan.com/articles/why-did-timecode-use-to-start-at-1000000-and-should-it-today/).
+    Ideas only.
+  - **Taken.** A timecode that the timeline has is that place, and one before its first is a time
+    from the start. Where a number of frames can be meant in two ways, davinci-resolve-mcp names
+    both and refuses it.
+  - **Better here: "15:30" is a time.** davinci-resolve-mcp takes no seconds for the playhead, so
+    the model has to write the timecode. Seconds that it takes elsewhere it turns into frames as a
+    clock would, and after fifteen and a half minutes at 23.976 that is 22 frames off. Here every
+    time in seconds is the timecode's, since the user reads times off Resolve's window.
+  - **Better here: a leader does not count.** Tapes had bars, a slate and a countdown before the
+    programme, which began at 01:00:00:00. Film work still has one: a cut that davinci-resolve-mcp
+    was tried with starts at 00:59:50:00, and a second reel at 01:59:52:00. It counts from the
+    first frame, so its own example `00:00:21:03` ends at 01:00:11:03 on the first of them. Here it
+    ends at 01:00:21:03, which is what the window shows. Ten minutes is a choice, longer than any
+    leader that was read about.
+  - **Better here: "1:15:30" on a long timeline.** On two hours that start at one hour it can be
+    01:15:30:00 or 02:15:30:00. Someone who looks at Resolve means the first, and someone who
+    watched the finished film the second. Going there changes nothing, so Eileen goes to the one in
+    the window and names the other, and does not stop to ask. Only a time that is said as the
+    window shows it is read this way (`as_shown`). "An hour in" counts from the start, and what one
+    op gives and another takes has to lead back to the same frame.
+  - **Limits.** On a timeline that starts at no whole hour the window shows another time than the
+    one that was said: after a start at 14:23:17:00, "15:30" is 14:38:47:00. One that starts in the
+    ten minutes before an hour, but not with a leader, counts from that hour too. Eileen names the
+    timecode where a time ended. A replayed recipe does not name the second place, but it shows the
+    face and asks before it changes anything.
 
 ## Outcome
 

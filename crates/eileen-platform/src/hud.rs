@@ -84,6 +84,9 @@ pub enum HudEvent {
     /// The monitor changed its size, its scale or its place, or the HUD is on another one. What
     /// shows is drawn again then, because the system may have moved the windows.
     Screen(Screen),
+    /// Something else moved a window, such as a program that arranges those of every app. What shows
+    /// is drawn again in its place, and the user has not seen it there yet.
+    Moved,
     /// Whether an app fills the screen or presents, which hides the HUD (BUILD.md section 2.9).
     FullScreen(bool),
     /// Nothing to act on: the time is up, or a waker was called.

@@ -49,7 +49,7 @@ use crate::shortcuts::{FakeShortcuts, Mode, Modes, Report, listed, press, respon
 use crate::tray::{ITEM, ITEM_PATH, Registration, Rig};
 
 /// The title the fake refuses.
-const REFUSED: &str = "Refused";
+pub(super) const REFUSED: &str = "Refused";
 /// The title the fake never answers.
 const SILENT: &str = "Silent";
 /// The title the fake answers once the test lets it.
@@ -223,15 +223,15 @@ impl InputSink for Inputs {
 }
 
 /// A started component: its run, and what the test drives it with.
-struct Started {
-    run: Pin<Box<dyn Future<Output = Result<(), ComponentError>> + Send>>,
-    effects: mpsc::Sender<Envelope<Effect>>,
-    shutdown: watch::Sender<bool>,
+pub(super) struct Started {
+    pub(super) run: Pin<Box<dyn Future<Output = Result<(), ComponentError>> + Send>>,
+    pub(super) effects: mpsc::Sender<Envelope<Effect>>,
+    pub(super) shutdown: watch::Sender<bool>,
     inputs: Inputs,
 }
 
 /// The component of `config`, started, with a queue that takes every input.
-fn start(config: ShellConfig) -> Started {
+pub(super) fn start(config: ShellConfig) -> Started {
     start_with(config, Inputs::refusing(0).0)
 }
 

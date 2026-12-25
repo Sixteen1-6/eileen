@@ -2970,9 +2970,9 @@ the user's later changes, on 2026-12-13. Still open:
   does not register the mute hotkey again once the desktop has taken it, so a shortcuts session the
   portal closes, or a portal that goes soon after each bind until the holder opens no more, leaves
   the hotkey off until the next run, each later try of a hotkey no portal
-  answered for can hold the toasts for a deadline (`wp10/shortcuts-portal-returns`), and the
-  hotkey's and the tray's answers go unlogged; and its
-  tray's icon would keep the microphone-on state shown at start without `follow_hud`, which has
+  answered for can hold the toasts for a deadline (`wp10/shortcuts-portal-returns`), while the log
+  says which of the hotkey and the tray are there ([shell-mute-lines.md](WP10-linux/shell-mute-lines.md));
+  and its tray's icon would keep the microphone-on state shown at start without `follow_hud`, which has
   it claim `Hud` in place of a HUD (`wp10/shell-follows-mute`, point 34), and a Linux HUD, once
   wired, takes that claim back.
 - The AT-SPI2 client (#87): the first reads of a just-launched app get 800 ms where libatspi

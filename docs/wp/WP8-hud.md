@@ -203,13 +203,14 @@ is still open. The platform-neutral parts that need no window are built ahead of
 - The HUD process's loop (`eileen_hud::process`): it reads the core's state lines from one pipe,
   draws each new frame on any `HudSurface`, waits for the next event or for the next step of a
   countdown, and writes the clicks that count to another pipe. A monitor that changed gets the frame
-  again even when it stays the same, because the system may have moved the windows. Windows that
-  fail to draw are hidden and tried again, and after five failures in a row, each a second or more
-  after the last, the process ends, so that the core starts another. A frame that the surface has no
-  way to draw ends nothing, since another process could not draw it either.
-  It is tested on a surface that a test plays. On a Mac the binary runs it in the windows of
-  `eileen-hud-mac` ([WP13-macos.md](WP13-macos.md), "The HUD's program on a Mac"); elsewhere it
-  says that it is not built yet.
+  again even when it stays the same, because the system may have moved the windows. When something
+  else has moved one, all that shows counts as new too, because a click finds its button by the
+  place that the frame gave it. Windows that fail to draw are hidden and tried again, and after five
+  failures in a row, each a second or more after the last, the process ends, so that the core starts
+  another. A frame that the surface has no way to draw ends nothing, since another process could not
+  draw it either. It is tested on a surface that a test plays. On a Mac the binary runs it in the
+  windows of `eileen-hud-mac` ([WP13-macos.md](WP13-macos.md), "The HUD's program on a Mac");
+  elsewhere it says that it is not built yet.
 
 ## Surprises
 
@@ -758,6 +759,11 @@ is still open. The platform-neutral parts that need no window are built ahead of
     on the strip has a contrast of at least 4.5:1 with its background, whatever is behind the HUD
     and in both themes (`every_text_on_a_strip_that_asks_stands_out_on_any_background`). Secondary
     text had 3.8:1 there and the hint under a greyed line 3.6:1, so both are lighter now.
+- `hud.opacity` alone says how much shows through the HUD: its boxes are opaque. They let a tenth
+  through themselves at first, and the window's opacity came on top. So the HUD was translucent at
+  100 percent too, and at the default of 90 percent the line of a failed job had a contrast of 3.5:1
+  over a white page. Now every text of both windows has at least 4.5:1 at the default, whatever is
+  behind the HUD (`every_text_stands_out_on_any_background_at_the_default_opacity`).
 
 ## Outcome
 

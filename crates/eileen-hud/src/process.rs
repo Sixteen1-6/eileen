@@ -143,6 +143,7 @@ impl<'a, S: HudSurface> Hud<'a, S> {
         match self.surface.wait(wait)? {
             HudEvent::Click(click) => self.click(click),
             HudEvent::Screen(screen) => self.session.move_to(screen, self.clock.wall()),
+            HudEvent::Moved => self.session.unsettle(),
             HudEvent::FullScreen(full) => {
                 self.session.hide(full);
                 if full {
