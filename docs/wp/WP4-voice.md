@@ -731,10 +731,11 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   of 2026-12-23 (decision D101, whose amendment this waits for), through `ptts` =0.8.2, with `xn`
   held at 0.2.15 in the lock until 2026-12-28, on the CPU in pure Rust.
   - **Files.** The four files it reads (config, tokenizer, default voice, q8 GGUF) are checked
-    against pins in `phonon`, written as `models.toml` entries at Hugging Face revision a924866d
-    (each `file` under the models folder, `tts/phonon-31m-en/...`), by `Model::check_file`, which
-    hashes as it streams and returns the path `ptts` opens. They move into `models.toml` as they
-    are with D101, when `eileen-speech setup` should fetch them; no hub, no network.
+    against their `models.toml` rows at Hugging Face revision a924866d (each `file` under the
+    models folder, `tts/phonon-31m-en/...`), by `Model::check_file`, which hashes as it streams
+    and returns the path `ptts` opens; no hub, no network. Since `wp4/one-model-list` `phonon`
+    keeps only the rows' names: #1002 put the rows in `models.toml`, and `eileen-speech setup`
+    fetches them.
   - **Streaming.** One `ptts` session per voice, kept; each item `ptts` yields (one 80 ms frame,
     or up to 16 when its decoder finds several queued) one `Beat::call`, with `Stop` read before
     each item and each piece. Pieces grow from one frame less 10 ms to one second however the
@@ -774,10 +775,10 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   the recognizer's `Decoder` (`nemotron`), joining `nemo_mel`, `transducer` and the three graphs
   on `ort` (`nemotron::session`), crate-private until the recognizer's thread and the join part
   load it.
-  - **Files.** The four files of section 4.2 are pinned in `nemotron` as `models.toml` entries
-    (under `asr/nemotron-speech-streaming-en-0.6b-560ms`), with `tokens.txt`'s SHA-256 taken from
-    the file, `dc0b4584...88ff`; they move into `models.toml` as they are, by the amendment that
-    lets setup fetch them. The encoder is hashed as a stream and opened by path
+  - **Files.** The four files of section 4.2 are the `models.toml` rows `nemotron-*` (under
+    `asr/nemotron-speech-streaming-en-0.6b-560ms`), with `tokens.txt`'s SHA-256 taken from the
+    file, `dc0b4584...88ff`. #1002 put them there; since `wp4/one-model-list` `nemotron` keeps
+    only their names and no copy of its own. The encoder is hashed as a stream and opened by path
     (`onnx::open_file`); the decoder and the joiner, a few megabytes, are handed over as the bytes
     that were hashed.
   - **Checked at load.** Every input and output of the three graphs, by name, order, element type
@@ -1122,6 +1123,10 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     Runtime is not in CI.
   - **Still to come.** Ruling 16 of the engines design (a replay waits for the slow engines while
     a question on a replayed frame is open): not built here, so a replayed pause still never ends
+    a turn on Smart Turn's vote. (Done since: #1002 listed Nemotron's and Phonon's files in
+    `models.toml`, so `setup` fetches all of them, and `wp4/one-model-list` made the engines read
+    those rows alone.) `Stop::hook` is not tied to `RunOptions::terminate`. The process returns
+    from `main` after an engine's thread is left behind; returning does not wait for that thread, so the process exits
     a turn on Smart Turn's vote. `setup` cannot fetch Nemotron and Phonon yet: their pins live in
     `nemotron.rs` and `phonon.rs` until the `models.toml` rows pass section 4.2's byte-for-byte
     comparison, so the missing-model message names a command that fetches only two of them.
@@ -1130,6 +1135,24 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     while it is still in its model and the exit handlers run, which is what ruling 2 wanted to
     avoid. Its exit without exit handlers needs `process::exit`, which clippy forbids, so the
     ruling needs an amendment.
+
+- `wp4/one-model-list` (2026-12-24, on `wp4/s1-speech`): one list of model pins. `phonon` and
+  `nemotron` each kept a `PINS` copy of the rows #1002 put in `models.toml`, and Phonon's had
+  drifted: its config and tokenizer named `/resolve/` addresses, which Hugging Face sends on to an
+  address with no host that setup refuses, where `models.toml` rightly names `/raw/` (the same
+  bytes), and its weights and voice named one CDN host of the four. Both copies and their parsing
+  are gone: each engine keeps the names of its rows (`FILES`) and reads them with
+  `models::listed`, so what setup fetches is what the engine checks. Every check is the same
+  (size, SHA-256, the file under the models folder), and so is every error.
+  - **Tests.** `models::tests::the_engines_read_the_rows_of_this_list` failed before the change
+    (`phonon-config`'s `/resolve/` address against the list's `/raw/` one) and passes after it; it
+    also asks that every recognizer and voice row is one an engine reads.
+    `phonon::tests::the_pins_are_models_toml_rows_under_the_models_folder` replaces the two tests
+    that parsed Phonon's copy.
+  - **Design.** The same way Silero and Smart Turn already took theirs (`models::listed` by a
+    name constant in `models`), so all eight speech files and the two listening ones now come
+    from one place. No outside project was read for this change: it removes a copy, and the
+    rows themselves are #1002's.
 
 ## Surprises
 

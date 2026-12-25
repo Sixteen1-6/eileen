@@ -25,6 +25,9 @@ use super::{
 };
 use crate::draw::{Item, Rect, Rgba};
 
+/// The least height of an open panel: its title with Close, and the line that counts the rows that
+/// did not fit.
+pub(super) const LEAST: u32 = CONTROL + GAP + SMALL_LINE;
 /// The most lines a list row's detail takes.
 const DETAIL_LINES: u8 = 4;
 /// An image across the panel: 16 by 9 of its width.
@@ -185,10 +188,10 @@ impl Panel {
         if self.height() <= room {
             return Some(self);
         }
-        let count_line = GAP + SMALL_LINE;
-        if CONTROL.saturating_add(count_line) > room {
+        if LEAST > room {
             return None;
         }
+        let count_line = LEAST - CONTROL;
         let mut used = CONTROL;
         let mut kept = 0;
         for block in &self.blocks {

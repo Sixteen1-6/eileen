@@ -1,0 +1,52 @@
+ Nextest run ID bc73 with nextest profile: ci
+        FAIL [   0.1s] ( 1/60) demo t01
+        FAIL [   0.1s] ( 2/60) demo t02
+        FAIL [   0.1s] ( 3/60) demo t03
+        FAIL [   0.1s] ( 4/60) demo t04
+        FAIL [   0.1s] ( 5/60) demo t05
+        FAIL [   0.1s] ( 6/60) demo t06
+        FAIL [   0.1s] ( 7/60) demo t07
+        FAIL [   0.1s] ( 8/60) demo t08
+        FAIL [   0.1s] ( 9/60) demo t09
+        FAIL [   0.1s] (10/60) demo t10
+        FAIL [   0.1s] (11/60) demo t11
+        FAIL [   0.1s] (12/60) demo t12
+        FAIL [   0.1s] (13/60) demo t13
+        FAIL [   0.1s] (14/60) demo t14
+        FAIL [   0.1s] (15/60) demo t15
+        FAIL [   0.1s] (16/60) demo t16
+        FAIL [   0.1s] (17/60) demo t17
+        FAIL [   0.1s] (18/60) demo t18
+        FAIL [   0.1s] (19/60) demo t19
+        FAIL [   0.1s] (20/60) demo t20
+        FAIL [   0.1s] (21/60) demo t21
+        FAIL [   0.1s] (22/60) demo t22
+        FAIL [   0.1s] (23/60) demo t23
+        FAIL [   0.1s] (24/60) demo t24
+        FAIL [   0.1s] (25/60) demo t25
+        FAIL [   0.1s] (26/60) demo t26
+        FAIL [   0.1s] (27/60) demo t27
+        FAIL [   0.1s] (28/60) demo t28
+        FAIL [   0.1s] (29/60) demo t29
+        FAIL [   0.1s] (30/60) demo t30
+        FAIL [   0.1s] (31/60) demo t31
+        FAIL [   0.1s] (32/60) demo t32
+        FAIL [   0.1s] (33/60) demo t33
+        FAIL [   0.1s] (34/60) demo t34
+        FAIL [   0.1s] (35/60) demo t35
+        FAIL [   0.1s] (36/60) demo t36
+        FAIL [   0.1s] (37/60) demo t37
+        FAIL [   0.1s] (38/60) demo t38
+        FAIL [   0.1s] (39/60) demo t39
+        FAIL [   0.1s] (40/60) demo t40
+        FAIL [   0.1s] (41/60) demo t41
+        FAIL [   0.1s] (42/60) demo t42
+        FAIL [   0.1s] (43/60) demo t43
+        FAIL [   0.1s] (44/60) demo t44
+        FAIL [   0.1s] (45/60) demo t45
+        FAIL [   0.1s] (46/60) demo t46
+        FAIL [   0.1s] (47/60) demo t47
+        FAIL [   0.1s] (48/60) demo t48
+        FAIL [   0.1s] (49/60) demo t49
+        FAIL [   0.1s] (50/60) demo t50
+##[error]The operation was canceled.

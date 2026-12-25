@@ -6,7 +6,9 @@
 //! nothing but a `HOST:PORT` on the command line.
 
 pub mod agent;
+pub mod hub;
 mod question;
+pub mod starter;
 
 use clap::Subcommand;
 
