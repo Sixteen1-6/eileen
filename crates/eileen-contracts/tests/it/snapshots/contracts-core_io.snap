@@ -1008,6 +1008,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "job_repo": {
           "description": "Whether it is the job's own repository.",
           "type": "boolean"
+        },
+        "names_programs": {
+          "default": true,
+          "description": "Whether its settings name, or may name, a program that git starts while it reads or writes\nfiles (`filter.<name>`, `diff.external`, `merge.<name>.driver`, a file they include).\nMissing reads as true, so that a runtime that does not look is not taken for one that found\nnone.",
+          "type": "boolean"
         }
       },
       "required": [

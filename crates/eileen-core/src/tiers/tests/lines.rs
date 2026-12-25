@@ -273,6 +273,7 @@ fn git_is_judged_by_the_repository_it_finds() {
         git_dir: Personal::new("/.git".to_owned()),
         job_repo: false,
         has_hooks: false,
+        names_programs: false,
     };
     assert_eq!(show(&with("git log -1", &[around])), "2* OtherRepository");
     // One command's does not stand in for another's, nor one folder's for both.

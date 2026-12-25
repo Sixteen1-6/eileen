@@ -42,6 +42,17 @@ pub struct GitFact {
     pub job_repo: bool,
     /// Whether it has hooks.
     pub has_hooks: bool,
+    /// Whether its settings name, or may name, a program that git starts while it reads or writes
+    /// files (`filter.<name>`, `diff.external`, `merge.<name>.driver`, a file they include).
+    /// Missing reads as true, so that a runtime that does not look is not taken for one that found
+    /// none.
+    #[serde(default = "may_name")]
+    pub names_programs: bool,
+}
+
+/// What a fact without a word on `names_programs` says.
+const fn may_name() -> bool {
+    true
 }
 
 /// Built by the runtime for each URL in a call, the way it builds `PathFact`s, so the URL rule

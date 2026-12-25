@@ -109,6 +109,7 @@ fn repository(command: u16, folder: &str, hooks: bool) -> Option<GitFact> {
         git_dir: Personal::new(format!("{root}/.git")),
         job_repo: *root == "/job",
         has_hooks: hooks,
+        names_programs: false,
     })
 }
 
