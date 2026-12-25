@@ -1,5 +1,6 @@
 //! What a recap makes of an agent's entries.
 
+use super::needs::wants;
 use super::*;
 use crate::tools::fit::written;
 use crate::tools::list::{Rooms, shown};
@@ -312,4 +313,17 @@ fn a_story_begins_again_with_the_last_message() {
     // The message came before what could be read, so all before that is not covered.
     let since = story(4, vec![said("did two")]).since_it_was_told();
     assert_eq!((since.after, since.entries.len()), (0, 1));
+}
+
+#[test]
+fn what_the_agent_wants_takes_a_quarter_of_its_recap_at_most() {
+    let long = "word ".repeat(9_000);
+    let wants = wants(&long, "It writes outside.").event;
+    let story = story(0, vec![told(&long), wants, said(&long)]);
+    for tokens in [spec::RECAP, 300] {
+        let recap = recap(&story, tokens);
+        let (all, room) = (usize::from(tokens) * 2, written(&recap.wants));
+        assert!(room <= all / 4 && room > all / 8, "{room} of {all}");
+        assert!(written(&recap.said) > room, "what it reports has more: {recap:?}");
+    }
 }

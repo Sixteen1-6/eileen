@@ -23,6 +23,13 @@ impl Home {
         call(&self.tools, "mesh_start", args).await.unwrap()["agent"].clone()
     }
 
+    /// Starts an agent whose name and folder take all the room there is.
+    async fn start_long(&self, task: &str) -> Value {
+        let [name, folder] = ["n".repeat(1_000), format!("/{}", "f".repeat(1_000))];
+        let args = json!({"machine": "two", "name": name, "folder": folder, "task": task});
+        call(&self.tools, "mesh_start", args).await.unwrap()["agent"].clone()
+    }
+
     async fn tell(&self, agent: &Value, text: &str) {
         call(&self.tools, "mesh_tell", json!({"agent": agent, "text": text})).await.unwrap();
     }
@@ -149,17 +156,13 @@ async fn of_two_waits_side_by_side_each_tells_its_caller() {
 #[tokio::test(start_paused = true)]
 async fn what_the_person_is_asked_for_comes_before_long_reports() {
     Box::pin(at_home(async |home| {
-        let [name, folder] = ["n".repeat(1_000), format!("/{}", "f".repeat(1_000))];
         // This network carries ten thousand characters in a second, and all of these are not read in
         // time.
         let (command, report) = ("make everything ".repeat(50), "tell everything ".repeat(500));
         let mut agents = Vec::new();
         for number in 0..16 {
             let wants = format!("want 0 600 {command}");
-            let task = if number % 2 == 0 { &wants } else { &report };
-            let args = json!({"machine": "two", "name": name, "folder": folder, "task": task});
-            let started = call(&home.tools, "mesh_start", args).await.unwrap();
-            agents.push(started["agent"].clone());
+            agents.push(home.start_long(if number % 2 == 0 { &wants } else { &report }).await);
         }
         sleep(SECOND).await;
         let (waited, _) = home.wait(&agents).await;
@@ -171,6 +174,29 @@ async fn what_the_person_is_asked_for_comes_before_long_reports() {
             let on = need["wants"]["on"].as_str().unwrap();
             assert!(on.starts_with("make everything") && on.len() > 100, "{need}");
         }
+    }))
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_sixteen_agents_want_fits_one_answer() {
+    Box::pin(at_home(async |home| {
+        let wants = format!("want 0 600 {}", "make everything ".repeat(50));
+        let mut agents = Vec::new();
+        for _ in 0..16 {
+            agents.push(home.start_long(&wants).await);
+        }
+        sleep(SECOND).await;
+        // Each call checks that the answer keeps to its room.
+        let (waited, _) = home.wait(&agents).await;
+        assert_eq!(ids(&waited, "needs_permission"), agents);
+        for need in waited["needs_permission"].as_array().unwrap() {
+            assert!(need["wants"]["on"].as_str().unwrap().len() > 100, "{need}");
+        }
+        let alone = home.start_long(&wants).await;
+        let (waited, _) = home.wait(from_ref(&alone)).await;
+        let on = &waited["needs_permission"][0]["wants"]["on"];
+        assert_eq!(on, "make everything ".repeat(50).trim_end(), "one alone has more room");
     }))
     .await;
 }
