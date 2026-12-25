@@ -75,6 +75,9 @@ proptest.workspace = true
 rustix = { workspace = true, features = ["process"] }
 # ExposeSecret, through which the SecretStore suite reads back the values it stores.
 secrecy.workspace = true
+# What the claude CLI's stand-in in the job's test reads as the CLI does: a session's settings and
+# MCP files, its own stream, and the answers of its hook and its shim (tests/it/run_job.rs).
+serde_json.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 
 [lints]
