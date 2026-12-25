@@ -27,6 +27,13 @@
 //! writer writes, so an array within [`HELLO_BODY_MAX`] could hold a token too long to write
 //! back. Refusing it keeps every `Hello` the reader accepts writable within the limit.
 //!
+//! A command, event or PCM body is read only if the form the writer would write for it fits its
+//! kind's limit, a PCM body's header, newline and samples together. Checking the first byte is
+//! not enough there: serde reads a struct from an array at any depth, not only at the top, and
+//! an `f32` read from `0` or `1e12` is written as `0.0` or `1000000000000.0`, so an embedding's
+//! vector grows. The reader counts the written bytes without keeping them and refuses the frame
+//! with [`FrameError::BadLength`], so every frame the reader accepts is one the writer can write.
+//!
 //! [`Frame`] is a whole frame as a value and [`Frame::encode_into`] writes one;
 //! [`Frame::encode_audio_into`] writes an audio frame straight from a borrowed window of samples.
 //! [`FrameReader`] reads frames from bytes as they arrive and reserves a body only after its
@@ -269,7 +276,9 @@ pub enum FrameError {
     BadLength {
         /// The kind.
         kind: FrameKind,
-        /// The length the header claims, or the body's length when writing.
+        /// The length the header claims; the body's length when writing; or, for a command,
+        /// event or PCM body that was read, the length the writer would give it (see the module
+        /// doc).
         len: u32,
     },
     /// Flags on a kind other than audio, or a bit no flag uses.
