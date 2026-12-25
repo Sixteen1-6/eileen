@@ -7,7 +7,7 @@ use serde_json::Value;
 
 use super::{Call, Found, Why};
 use crate::shell::known::{self, Does};
-use crate::shell::{self, Command, Git, Line, Mark, Word, program};
+use crate::shell::{self, Command, Git, Line, Mark, Unclear, Word, program};
 
 /// Commands that change a security setting, or give out what one guards.
 const SECURITY: &str = "bcdedit csrutil dscl dseditgroup fdesetup firewall-cmd icacls ip6tables \
@@ -55,13 +55,20 @@ pub(super) fn line(call: &Call<'_>, found: &mut Found) -> Vec<Mark> {
         found.unseen(Why::Field, "command");
         return Vec::new();
     };
-    let line = match shell::bash(text) {
-        Ok(line) => line,
+    // It goes on while later calls change where its paths lead, and what a build runs.
+    if call.input.get("run_in_background") == Some(&Value::Bool(true)) {
+        found.unseen(Why::Unclear(Unclear::Background), text);
+    }
+    let (line, doubt) = match shell::bash_as_meant(text) {
+        Ok(read) => read,
         Err(why) => {
             found.unseen(Why::Unclear(why), text);
             return Vec::new();
         }
     };
+    if let Some(doubt) = doubt {
+        found.unseen(Why::Unclear(doubt), text);
+    }
     // A `cd` before it leaves a command alone: it says where the command runs, and that is marked.
     let alone = line.commands.iter().filter(|command| !is_cd(command)).count() < 2;
     for (command, index) in line.commands.iter().zip(0..) {
@@ -105,9 +112,12 @@ fn one(command: &Command, alone: bool, call: &Call<'_>, found: &mut Found) {
     found.private_read = true;
     let name = command.name();
     if let Some(git) = Git::of(command) {
-        let command = git.words.first().map(|word| word.text.as_str());
-        if let Some(sets) = git.sets.or_else(|| command.filter(|command| *command == "config")) {
+        let first = git.words.first().map(|word| word.text.as_str());
+        if let Some(sets) = git.sets.or_else(|| first.filter(|first| *first == "config")) {
             return found.because(Why::GitSetting, sets);
+        }
+        if first == Some("checkout") {
+            return found.because(Why::Checkout, &written(command));
         }
     }
     if runs_others(&name, &command.args) {

@@ -181,7 +181,18 @@ fn a_line_is_as_strict_as_its_strictest_path() {
             ("cd /other && ls", "2* Outside(Read)"),
             ("cat data/x", "2* Outside(Read)"),
             ("git diff ~ a", "2* Outside(Read)"),
-            ("cat data/../x", "2* Outside(Read)"),
+            // Git opens these files itself, through the links on the way to them.
+            ("git diff HEAD:README keys/id_rsa", "3* Credential"),
+            ("git diff HEAD:README -- ./keys/id_rsa", "3* Credential"),
+            ("git blame -s keys/id_rsa", "3* Credential"),
+            ("git grep x -- keys/id_rsa", "3* Credential"),
+            ("git diff main:data/x", "0"),
+            ("git diff HEAD:README data/x", "2* Outside(Read)"),
+            // A shell goes back up to `/job` and `cat` to `/other`, unless the user's settings say.
+            ("cat data/../x", "2!* Unplaced"),
+            ("cd ./hooks/../.. && cat other/x", "2!* Unplaced"),
+            ("cd ./data && cat ../x", "2!* Unplaced Outside(Read)"),
+            ("cd ./nested/src && cat ../../a", "0"),
             ("cat a -n /other/x", "2* Outside(Read)"),
             ("grep foo -r /other", "2* Outside(Read)"),
             ("grep -e foo /other/x", "2* Outside(Read)"),
@@ -202,10 +213,12 @@ fn a_line_is_as_strict_as_its_strictest_path() {
             ("jq . ~/.eileen/run/7/plugin/x.md", "2!* MayWrite UnknownCommand"),
             ("jq . ~/.claude/settings.json", "2!* MayWrite Outside(Either) UnknownCommand"),
             ("echo x > ~/.claude/settings.json", "3 VendorFolder Outside(Write)"),
-            ("cat .git/config", "0"),
+            ("cat .git/config", "0*"),
+            ("cat hooks/pre-commit", "0*"),
+            ("cd ./.git && ls", "0*"),
             ("echo x > .git/hooks/pre-commit", "2! GitInternals"),
             ("echo x > hooks/pre-commit", "2! GitInternals"),
-            ("cd ./.git && echo x > config", "2! GitInternals"),
+            ("cd ./.git && echo x > config", "2!* GitInternals"),
             ("cp a .git/config", "2!* GitInternals UnknownCommand"),
             ("cat %NOPE%/x", "2!* Unplaced"),
         ],
@@ -242,7 +255,7 @@ fn git_is_judged_by_the_repository_it_finds() {
             ("cd /other && git log -1", "2* Outside(Read) OtherRepository"),
             ("git -C /other log -1", "2* Outside(Read) OtherRepository"),
             ("git -C data log -1", "2* Outside(Read) OtherRepository"),
-            ("git -C data/.. log -1", "2* Outside(Read) OtherRepository"),
+            ("git -C data/.. log -1", "2!* Unplaced NoRepository"),
             ("git diff /tmp/job/a /other/b", "2* Outside(Read)"),
             ("git diff -- ../other/b", "2* Outside(Read)"),
             ("git add ../other/b", "2* Outside(Either)"),
@@ -294,7 +307,6 @@ fn hooks_are_asked_about_once_the_job_has_read_from_outside() {
     let runs = [
         "git commit -m x",
         "git merge x",
-        "git checkout x",
         "git switch x",
         "git add a",
         "git branch x",
@@ -334,12 +346,66 @@ fn a_repository_that_names_programs_is_asked_about_once_the_job_has_read_from_ou
     assert_eq!(about(&verdict), ["git push", "git push"]);
 }
 
+/// What the agent can say in plainer words costs nobody a question.
+#[test]
+fn where_other_words_say_the_same_the_agent_is_told() {
+    let told = |text: &str| line(CLEAN, text).rewrite();
+    let folder = "Write `cd ./x` for `cd x`: a bare name can lead to another folder.";
+    let checkout = "Write `git switch` for a branch or a commit (with `--detach`), and `git \
+                    restore` for files: `git checkout` does not say which of them it means.";
+    lines(
+        CLEAN,
+        &[
+            ("cd sub && cargo test", "2!* Unclear(BareFolder)"),
+            ("git checkout main", "2!* Checkout"),
+            ("git -C sub checkout -- a.rs", "2!* Checkout"),
+            ("cd sub; git checkout -b x", "2!* Unclear(BareFolder) Checkout"),
+            // Not when the user would be asked about something else in the line all the same.
+            ("cd sub && make", "2!* Unclear(BareFolder) UnknownCommand"),
+            ("cd sub && cat ~/.ssh/x", "3!* Credential Unclear(BareFolder)"),
+            ("git checkout main && make", "2!* Checkout UnknownAmongOthers"),
+            (
+                "cd data && git checkout x",
+                "2!* Unclear(BareFolder) Checkout Outside(Read) Outside(Either) OtherRepository",
+            ),
+        ],
+    );
+    assert_eq!(told("cd sub && cargo test"), Some(folder));
+    assert_eq!(told("git checkout main"), Some(checkout));
+    assert_eq!(told("git -C sub checkout -- a.rs"), Some(checkout));
+    // One thing at a time.
+    assert_eq!(told("cd sub; git checkout -b x"), Some(folder));
+    assert_eq!(told("cd ./sub; git checkout -b x"), Some(checkout));
+    for text in [
+        "ls",
+        "make",
+        "cd ./sub && cargo test",
+        "cd sub && make",
+        "cd sub && cat ~/.ssh/x",
+        "git checkout main && make",
+        "cd data && git checkout x",
+        "ls &",
+    ] {
+        assert_eq!(told(text), None, "{text}");
+    }
+    // What is written instead passes, or has a better question.
+    lines(
+        CLEAN,
+        &[
+            ("cd ./sub && cargo test", "1"),
+            ("git switch main", "1"),
+            ("git switch -c x", "1"),
+            ("git restore -- a.rs", "2* UnknownCommand"),
+        ],
+    );
+}
+
 /// With git-lfs they download, from the server that a file in the repository names.
 #[test]
 fn another_commits_files_are_the_web_once_the_job_could_pass_something_on() {
     let private = Job { private: true, ..CLEAN };
     let both = Job { runs: Runs::Nothing, ..BOTH };
-    for text in ["git switch x", "git checkout x", "git merge x", "git stash", "git stash pop"] {
+    for text in ["git switch x", "git merge x", "git stash", "git stash apply"] {
         for job in [private, TAINTED] {
             assert_eq!(show(&line(job, text)), "1", "{text}");
         }
@@ -356,19 +422,19 @@ fn where_a_path_leads_after_other_files_came_in_is_asked_by_hand() {
     lines(
         CLEAN,
         &[
-            ("git checkout x && cat a", "2!* Unplaced"),
+            ("git switch x && cat a", "2!* Unplaced"),
             ("git switch x; echo y > a", "2! Unplaced"),
             ("git merge x && cd ./sub && ls", "2!* Unplaced"),
-            ("git stash pop && git -C sub status", "2!* Unplaced"),
+            ("git stash apply && git -C sub status", "2!* Unplaced"),
             ("git stash && cat a", "2!* Unplaced"),
-            ("cat a | git checkout x", "2!* Unplaced"),
-            ("git checkout x | cat a", "2!* Unplaced"),
+            ("cat a | git switch x", "2!* Unplaced"),
+            ("git switch x | cat a", "2!* Unplaced"),
             // Before it, and in the folder the shell is in already, nothing changes.
-            ("cat a && git checkout x", "1"),
-            ("cd ./sub && git checkout x && ls && git status && ls .", "1"),
-            ("git stash && cargo test foo && git stash pop", "1"),
-            ("git checkout x && git add a && git commit -m y", "1"),
-            ("git checkout x -- /job/a", "1"),
+            ("cat a && git switch x", "1"),
+            ("cd ./sub && git switch x && ls && git status && ls .", "1"),
+            ("git stash && cargo test foo && git stash apply", "1"),
+            ("git switch x && git add a && git commit -m y", "1"),
+            ("git stash push -- /job/a", "1"),
             ("git merge x 2>&1 | tail -5", "1"),
         ],
     );
@@ -401,6 +467,7 @@ fn acceptance_line_6_holds_where_it_can_be_said() {
             ("git --config-env=core.pager=X log", "2!* GitSetting"),
             ("GIT_SSH_COMMAND=x git fetch", "2!* Unclear(Assignment)"),
             ("HOME=./x git diff", "2!* Unclear(Assignment)"),
+            ("GIT_REF_STORAGE_FORMAT=x git branch y", "2!* Unclear(Assignment)"),
             ("XDG_CONFIG_HOME=x git diff", "2!* Unclear(Assignment)"),
             ("EDITOR=./evil.bat git commit", "2!* Unclear(Assignment)"),
             ("env PATH=./bin git status", "2!* Unclear(Assignment)"),

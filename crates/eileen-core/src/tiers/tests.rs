@@ -1,7 +1,8 @@
 //! The rule, case by case, on a small computer that places paths as the runtime does: the job's
 //! folder is `/job`, a git repository, with `/job/nested`, a repository of its own, and three links:
 //! `/job/keys` to `~/.ssh`, `/job/data` to `/other/data` and `/job/hooks` to its own `.git/hooks`.
-//! A path with a `%` in it cannot be placed.
+//! A path with a `%` in it cannot be placed, nor one whose `..` a shell and the disk may follow to
+//! two folders.
 
 mod known;
 mod lines;
@@ -62,25 +63,39 @@ const TAINTED_HOOKS: Job = Job { runs: Runs::Hooks, ..TAINTED };
 const TAINTED_PROGRAMS: Job = Job { runs: Runs::Programs, ..TAINTED };
 const BOTH: Job = Job { private: true, ..TAINTED_HOOKS };
 
-/// Where `path` leads from `folder`, part by part, each link followed before the next.
-fn full(folder: &str, path: &Word) -> String {
-    let from = match path {
-        Word { home: true, text } => format!("{HOME}{text}"),
-        Word { text, .. } if text.starts_with('/') => text.clone(),
-        Word { text, .. } => format!("{folder}/{text}"),
+/// Where the full path `path` leads on the disk, each link followed before the next part.
+fn on_the_disk(path: &str) -> String {
+    let step = |at: String, part: &str| {
+        let at = at + "/" + part;
+        let link = LINKS.iter().find(|(link, _)| *link == at);
+        link.map_or(at, |(_, to)| (*to).to_owned())
     };
-    let mut at = String::new();
-    for part in from.split('/').filter(|part| !matches!(*part, "" | ".")) {
-        if part == ".." {
-            at.truncate(at.rfind('/').unwrap_or(0));
-        } else {
-            at = at + "/" + part;
+    path.split('/').filter(|part| !part.is_empty()).fold(String::new(), step)
+}
+
+/// Where the one way that `words` make leads from the job's folder, those of `cd` and `git -C` and
+/// then a path. `%` when a `..` in it goes up to one folder by the text and to another on the disk.
+fn leads<'a>(words: impl IntoIterator<Item = &'a Word>) -> String {
+    let above = |path: &str| path.rsplit_once('/').map_or("", |(above, _)| above).to_owned();
+    let mut at = "/job".to_owned();
+    for word in words {
+        if word.home {
+            at = HOME.to_owned();
+        } else if word.text.starts_with('/') {
+            at.clear();
         }
-        if let Some((_, to)) = LINKS.iter().find(|(link, _)| *link == at) {
-            at = (*to).to_owned();
+        for part in word.text.split('/').filter(|part| !matches!(*part, "" | ".")) {
+            if part != ".." {
+                at = at + "/" + part;
+            } else if on_the_disk(&above(&at)) == above(&on_the_disk(&at)) {
+                at = above(&at);
+            } else {
+                return "%".to_owned();
+            }
         }
     }
-    if at.is_empty() { "/".to_owned() } else { at }
+    let there = on_the_disk(&at);
+    if there.is_empty() { "/".to_owned() } else { there }
 }
 
 /// The fact that the runtime gives about the full path `path`.
@@ -148,17 +163,17 @@ fn judge(
 
 /// A shell line, with every fact the runtime would add.
 fn line(job: Job, text: &str) -> Verdict {
-    let read = shell::bash(text).ok();
-    let chain =
-        |folder: &[Word]| folder.iter().fold("/job".to_owned(), |folder, next| full(&folder, next));
+    let read = shell::bash_as_meant(text).ok().map(|(line, _)| line);
     let marks = read.iter().flat_map(shell::Line::marks);
     // The runtime cannot say `Either`; the rule goes by the mark.
     let paths: Vec<_> = marks
-        .map(|mark| placed(&mark.name, &full(&chain(&mark.folder), &mark.path), PathAccess::Read))
+        .map(|mark| {
+            placed(&mark.name, &leads(mark.folder.iter().chain([&mark.path])), PathAccess::Read)
+        })
         .collect();
     let folders = read.iter().flat_map(shell::Line::git_folders);
     let repositories: Vec<_> =
-        folders.filter_map(|git| repository(job, &git, &chain(&git.folder))).collect();
+        folders.filter_map(|git| repository(job, &git, &leads(&git.folder))).collect();
     judge(job, "Bash", &json!({ "command": text }), &paths, &repositories)
 }
 
@@ -170,7 +185,7 @@ fn file(job: Job, tool: &str, input: &Value) -> Verdict {
     let word = Word { home: home.is_some(), text: home.unwrap_or(text) };
     let access =
         if matches!(tool, "Edit" | "Write") { PathAccess::Write } else { PathAccess::Read };
-    judge(job, tool, input, &[placed(arg, &full("/job", &word), access)], &[])
+    judge(job, tool, input, &[placed(arg, &leads([&word]), access)], &[])
 }
 
 /// A verdict as the tables write it: the tier, `!` when only a yes by hand counts, `*` when it
@@ -213,10 +228,11 @@ fn a_file_tool_is_what_its_path_is() {
         ("a.rs", "0", "1"),
         ("/job/sub/new.rs", "0", "1"),
         ("/tmp/job/x", "0", "1"),
-        ("/job/.git/hooks/pre-commit", "0", "2! GitInternals"),
-        (".git/config", "0", "2! GitInternals"),
-        ("nested/.git/config", "0", "2! GitInternals"),
-        ("hooks/pre-commit", "0", "2! GitInternals"),
+        // An address in a repository's settings may hold a token.
+        ("/job/.git/hooks/pre-commit", "0*", "2! GitInternals"),
+        (".git/config", "0*", "2! GitInternals"),
+        ("nested/.git/config", "0*", "2! GitInternals"),
+        ("hooks/pre-commit", "0*", "2! GitInternals"),
         ("~/.eileen/run/7/plugin/skills/x.md", "0", "3 Snapshot"),
         ("~/.cargo/registry/src/x.rs", "0*", "2 Toolchain"),
         ("~/.eileen/run/bus.json", "3* EileenData", "3 EileenData"),
@@ -362,12 +378,14 @@ fn a_field_that_is_not_known_is_asked_by_hand() {
         show(&judge(CLEAN, "Bash", &input, &facts, &[]))
     };
     let all = json!({
-        "command": "ls", "description": "x", "timeout": 1, "run_in_background": true,
+        "command": "ls", "description": "x", "timeout": 1, "run_in_background": false,
         "dangerouslyDisableSandbox": false
     });
     assert_eq!(bash(all), "0");
     for (input, expected) in [
         (json!({ "command": "ls", "dangerouslyDisableSandbox": true }), "2! SandboxOff"),
+        // While it runs, later calls change where its paths lead and what a build runs.
+        (json!({ "command": "ls", "run_in_background": true }), "2!* Unclear(Background)"),
         (json!({ "command": "ls", "extra": { "command": "ls" } }), "2!* Field"),
         (json!({ "command": "ls", "timeout": "1" }), "2!* Field"),
         (json!({ "command": "ls", "description": null }), "2!* Field"),

@@ -49,12 +49,14 @@ fn looking_passes_in_silence() {
         "git status",
         "git status --porcelain=v2 -uno",
         "git diff --stat HEAD~3..HEAD -- src",
+        "git diff origin/main...HEAD -- src/a.rs ':!src/b.rs' ':(exclude)c/*'",
+        "git diff HEAD:src/a.rs src/a.rs",
         "git diff -U10 --cached",
         "git log --oneline -20",
         "git log -n 5 --format='%H %s' --since '2 days ago' main..HEAD",
         "git --no-pager log -p -S foo -- a.rs",
         "git show HEAD:src/a.rs",
-        "git blame -L 1,20 a.rs",
+        "git blame -L 1,20 src/a.rs",
         "git grep -n '/// x' -- src",
         "git grep -3 -e '../x' main -- src",
         "git ls-tree -r --name-only HEAD src",
@@ -98,11 +100,12 @@ fn changes_that_are_easy_to_undo_pass() {
             ("git branch new", "1"),
             ("git branch -d old", "1"),
             ("git switch -c new", "1"),
-            ("git checkout main", "1"),
-            ("git checkout -- a.rs", "1"),
+            ("git switch main", "1"),
+            ("git switch --detach HEAD~1", "1"),
+            ("git switch --orphan new", "1"),
             ("git stash", "1"),
             ("git stash push -m x -- a", "1"),
-            ("git stash pop", "1"),
+            ("git stash apply", "1"),
             ("git merge --no-ff main -m x", "1"),
             ("mkdir -p a/b", "1"),
             ("mkdir /tmp/job/x", "1"),
@@ -154,6 +157,25 @@ fn a_build_passes_until_the_job_has_read_from_outside() {
 #[test]
 fn every_known_command_has_its_files_looked_up() {
     let only_text = ["echo", "true", "false", "printf", "sleep", "tr"];
+    // Of these none follows a link on the way to a file of the repository's (tried with git 2.54):
+    // they look at what git has stored, or refuse.
+    let behind_no_link = [
+        "git status",
+        "git log",
+        "git show",
+        "git stash list",
+        "git stash show",
+        "git ls-files",
+        "git ls-tree",
+        "git merge-base",
+        "git rev-parse",
+        "git branch",
+        "git add",
+        "git switch",
+        "git stash push",
+        "git stash apply",
+        "git merge",
+    ];
     for name in names().filter(|name| !only_text.contains(name)) {
         // The words that some want before their files.
         let first = match name {
@@ -167,6 +189,9 @@ fn every_known_command_has_its_files_looked_up() {
         for file in [" /other/x", " ~", " a/../../x"] {
             assert_eq!(is(file), Tier::Consequential, "{name}{first}{file}");
         }
+        // The link `keys` leads to the user's own.
+        let refused = is(" keys/id_rsa") == Tier::Blocked;
+        assert_eq!(refused, !behind_no_link.contains(&name), "{name}{first} keys/id_rsa");
     }
 }
 
@@ -291,6 +316,10 @@ fn a_known_command_with_anything_else_is_asked() {
 
 /// The same for git.
 const OTHER_GIT_OPTIONS: &[&str] = &[
+    "git diff HEAD:a ':(top)keys/id_rsa'",
+    "git diff HEAD:a :/keys/id_rsa",
+    "git diff HEAD:a ':(literal)keys/id_rsa'",
+    "git grep x ':(glob)keys/*'",
     "git diff --output=a",
     "git diff --output a",
     "git diff --outp=a",
@@ -327,6 +356,11 @@ const OTHER_GIT_OPTIONS: &[&str] = &[
     "git commit -F a",
     "git commit -t a",
     "git commit -S -m x",
+    // The file that it takes in may stand behind a link.
+    "git commit -m x a",
+    "git commit -m x -- a",
+    "git commit -am x .",
+    "git commit --amend --no-edit a",
     "git add -p",
     "git add -i",
     "git add -e",
@@ -336,9 +370,8 @@ const OTHER_GIT_OPTIONS: &[&str] = &[
     "git merge --strategy=x y",
     "git merge -e x",
     "git merge --no-verify x",
-    "git checkout -f x",
-    "git checkout -B x",
-    "git checkout -p",
+    "git switch -f x",
+    "git switch -m x",
     "git switch -C x",
     "git switch --discard-changes x",
     "git branch -D x",
@@ -348,6 +381,9 @@ const OTHER_GIT_OPTIONS: &[&str] = &[
     "git branch -u o/x",
     "git stash drop",
     "git stash clear",
+    // With nothing to stash before it, it takes one of the user's.
+    "git stash pop",
+    "git stash branch x",
     "git blame --contents a b",
     "git ls-files -X a",
     "git rev-parse --parseopt",

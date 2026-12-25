@@ -37,7 +37,7 @@ pub struct GitFact {
     /// The index of the git command within the command line.
     pub command: u16,
     /// Which of the folders that the command may run in it was found from, counted from 0:
-    /// `cd x; git log` has two. Each needs a fact of its own, also when they lead to one
+    /// `cd ./x; git log` has two. Each needs a fact of its own, also when they lead to one
     /// repository.
     #[serde(default)]
     pub folder: u16,
@@ -47,8 +47,8 @@ pub struct GitFact {
     pub job_repo: bool,
     /// Whether it has hooks.
     pub has_hooks: bool,
-    /// Whether its own settings name, or may name, a program that git runs while it reads or
-    /// writes files, such as a filter that is not git-lfs's own. True when nobody says.
+    /// Whether its own settings name, or may name, a program that git or git-lfs runs, such as a
+    /// filter that is not git-lfs's own. True when nobody says.
     #[serde(default = "it_may")]
     pub names_programs: bool,
 }

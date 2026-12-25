@@ -16,7 +16,8 @@ pub struct GitFolder {
     /// Which of the folders that command may run in, by its place in [`Command::folders`].
     pub number: u16,
     /// The `cd` words from the shell's own folder to it, as in [`Command::folders`], and those of
-    /// `git -C`.
+    /// `git -C`. They are followed as those of a [`Mark`](super::Mark) are, and no fact is given
+    /// for a folder that nobody can be sure of.
     pub folder: Vec<Word>,
 }
 

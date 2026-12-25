@@ -11,9 +11,12 @@
 //!   `git log --format=%G?`, for which git starts `gpg`;
 //! - write a file, or read one, that nothing here would look up: `sort -o` and `-T`, `sed -i`,
 //!   `find -delete` and `-fprint`, `git diff --output` and `--no-index`, `grep -f`;
-//! - walk out of the folder through a link: `rg -L`, `grep -R`, `find -L`;
+//! - walk out of the folder through a link: `rg -L`, `grep -R`, `find -L`, and `git commit` with a
+//!   path, which takes in the file that stands there, behind a link too;
 //! - open an editor or never end: `git commit` without a message, `tail -f`;
-//! - only throw work away: `git checkout -f`, `git branch -D`, `git stash drop`.
+//! - throw work away: `git branch -D`, `git stash drop`, `git stash pop`, which takes one of the
+//!   user's when there was nothing to stash, and `git checkout`, whose words do not say whether it
+//!   goes to another branch or writes over a file.
 //!
 //! **One meaning everywhere.** An option is here only if every version of the tool takes a value
 //! for it, or every version takes none: GNU's, the BSDs' that a Mac has, and the `ugrep` and `bfs`
@@ -77,10 +80,14 @@ enum Operands {
     Format,
     /// `find`: folders to read, then tests that only look.
     Tests,
-    /// git's: names in the repository and paths. Git keeps to its repository, but `git diff` of a
-    /// path outside it reads that, so what may lead out of the folder is looked up.
+    /// git's: names in the repository and paths. Git looks at what it has stored, or follows no link
+    /// on the way to a file, so only what may lead out of the folder is looked up.
     Git,
-    /// `git grep`: a pattern, unless an option gives it, then the same.
+    /// The same for a command that opens the files it names, through a link on the way as well.
+    GitFiles,
+    /// `git grep`: a pattern, unless an option gives it, then the same. Without a path it goes through
+    /// a link too, but only where one has taken the place of a folder that git still has in its
+    /// index, and no known command leaves one there (tried with git 2.54).
     GitPattern,
     /// Words for the project's own program, any of which may name a file.
     Own,
@@ -269,6 +276,7 @@ const KNOWN: &[Known] = &[
         flags: &[DIFF],
         values: &[DIFF_VALUES],
         joined: &[DIFF_JOINED],
+        operands: Operands::GitFiles,
         ..GIT
     },
     Known {
@@ -298,6 +306,7 @@ const KNOWN: &[Known] = &[
                   --show-name --show-number"],
         values: &["-L"],
         joined: &["-C -M --abbrev --date --since"],
+        operands: Operands::GitFiles,
         ..GIT
     },
     Known {
@@ -364,6 +373,7 @@ const KNOWN: &[Known] = &[
                   --verbose"],
         values: &["-m --message"],
         needs: "-m --message --no-edit",
+        operands: Operands::None,
         ..GIT
     },
     Known {
@@ -375,15 +385,7 @@ const KNOWN: &[Known] = &[
         ..GIT
     },
     Known {
-        names: &["git checkout"],
-        does: Does::Swap,
-        flags: &["-d -q -t --detach --guess --no-guess --no-track --ours --quiet --theirs --track"],
-        values: &["-b --orphan"],
-        joined: &["--track"],
-        ..GIT
-    },
-    Known {
-        names: &["git stash push", "git stash pop", "git stash apply"],
+        names: &["git stash push", "git stash apply"],
         does: Does::Swap,
         flags: &["-a -k -q -S -u --all --include-untracked --index --keep-index --no-keep-index \
                   --quiet --staged"],
@@ -607,13 +609,33 @@ impl Known {
             Operands::Tests => tests(words).map(|folders| files(folders, Access::Read)),
             Operands::Git if self.does != Does::Look => Some(leaving(words, Access::Either)),
             Operands::Git => Some(leaving(words, Access::Read)),
-            Operands::GitPattern => Some(leaving(after, Access::Read)),
+            Operands::GitFiles => opened(words),
+            Operands::GitPattern => opened(after),
             Operands::Own => {
                 let named = any_of(words).into_iter();
                 Some(named.map(|(access, word)| (access, file_of(&word))).collect())
             }
         }
     }
+}
+
+/// The files that git may open for `words`: every word with a `/`, since `main:a/b` can be a path
+/// as well. None when one says by a `:` how git is to read it, `:(top)a/b`, unless it leaves a path
+/// out.
+fn opened(words: &[Word]) -> Option<Vec<(Access, Word)>> {
+    let mut paths = Vec::new();
+    for word in words {
+        if [":!", ":^", ":(exclude)"].iter().any(|leaves_out| word.text.starts_with(leaves_out)) {
+            continue;
+        }
+        if word.text.starts_with(':') {
+            return None;
+        }
+        if word.home || word.text.contains('/') || leaves(&word.text) {
+            paths.push((Access::Read, word.clone()));
+        }
+    }
+    Some(paths)
 }
 
 /// The options by which git is told what to show of a commit or a branch.
