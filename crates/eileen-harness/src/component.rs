@@ -5,7 +5,8 @@
 //! - Each `Start` runs the session through [`run_worker`], so its endpoints are opened before
 //!   every spawn and closed after every end, and a recycle opens fresh ones under the same `ws_`
 //!   id. The session's `Ready` carries the new process's id; a start that had no process to
-//!   drive gives the inputs [`StartError::events`] names.
+//!   drive gives the inputs [`StartError::events`] names, and a model that was not looked up in
+//!   time those of a missed deadline.
 //! - `Cancel` does not queue behind other commands: it sets the session's flag. A process that
 //!   has reached `Ready` is cancelled through its driver, and the commands still queued behind
 //!   the cancel, a `Recycle` among them, are ignored until its exit; a session still starting,
@@ -40,7 +41,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use eileen_contracts::core_io::{Effect, EffectFamily, Input};
-use eileen_contracts::harness::{SessionSpec, WorkerCmd, WorkerEvent};
+use eileen_contracts::harness::{SessionSpec, WorkerCmd, WorkerEvent, WorkerRefusal};
 use eileen_contracts::ids::{Envelope, MonoTime, TraceCtx, WallTime, WorkerSessionId};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::ports::{Component, ComponentCtx, ComponentError, InputSink};
@@ -326,6 +327,9 @@ async fn drive(
         Some(Ok(model)) => Box::new(SessionSpec { model, ..*spec }),
         Some(Err(error)) => {
             unresolved(spec.session, error);
+            if let ModelError::Deadline { .. } = error {
+                out.deliver(WorkerEvent::Refused { reason: WorkerRefusal::TimedOut }).await;
+            }
             out.deliver(WorkerEvent::Exited { code: None }).await;
             return;
         }
