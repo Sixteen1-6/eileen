@@ -1640,8 +1640,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
     a_session_file_that_names_another_process_gets_it_no_token,
     the_shim_tells_a_server_that_is_not_the_core_nothing,
     the_log_stays_calm_with_no_eileen_and_never_has_the_file_s_token}`; here
-    `cli::run::servers::tests::session_file`; in `eileen-supervisor`, `tests::ipc::read`; in
-    `eileen-mcp`,
+    `cli::run::servers::tests::session_file`; in `eileen-supervisor`, `tests::ipc::read` and, for
+    the bound, `ipc::read::tests`, which counts what is taken; in `eileen-mcp`,
     `bridge::tests::with_no_eileen_running_a_list_waits_for_nothing_and_a_call_is_told_so`; in
     `eileen-contracts`, the file's own in `tools::tests` and `it::wire`.
   - **That a worker's shim is refused** is the dispatcher's rule, so `eileen-shim`'s
@@ -1653,7 +1653,13 @@ Every pull request also meets the rules section 6.1 sets for every package.
     whose owner's caller now has the pipe and the token from the file, and on Linux by
     `it::run_callers::each_server_takes_a_caller_by_its_place_in_jobs_by_proven_parents` of
     `eileen-shell-linux`. No test does that on Windows.
-  - **Undone to check.** UNDONE
+  - **Undone to check.** On a Mac a line of this change was undone or altered 56 times, one at a
+    time, and a test notices 53 of them. That `make` asks for the rule can show only on Windows
+    and Linux, and that the rule asks the supervisor only on Linux, both in
+    `a_run_beside_another_is_refused_a_file_and_told_why`. No test holds the bound that the shim
+    and the end of a run each give to `read_at_most`: `SessionFile::read` refuses a longer file
+    with the same answer, so only one that fills the computer's memory would show it. None holds
+    `O_NOCTTY` either, which would take a terminal that belongs to no one.
   - **Not verified.** The fuzz target `session_file` replayed its corpus; the fuzzer did not run.
     That only the user can open the file is looked at here on macOS alone, and on Windows by the
     tests of `ipc::write_user_only`.

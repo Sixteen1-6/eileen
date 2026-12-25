@@ -163,25 +163,7 @@ fn helper_entry() {
             let guard = crate::spawn_detached(&helper("block", &dir)).unwrap();
             write_pids(&dir, &guard.pid.to_string());
         }
-        // One whose place a program takes. Only Windows comes back, and ends as the program did.
-        "in-place" => {
-            let program = helper("in-place-program", &dir);
-            let spec = ChildSpec { cwd: Some(dir), env_clear: cfg!(unix), ..program };
-            let ended = crate::run_in_place(&spec).unwrap();
-            #[cfg(windows)]
-            crate::ffi::process::exit_now(ended.code().unwrap().try_into().unwrap());
-            #[cfg(not(windows))]
-            panic!("it came back: {ended}");
-        }
-        // That program, which says what it was given, and fails.
-        "in-place-program" => {
-            let mut typed = String::new();
-            std::io::stdin().read_line(&mut typed).unwrap();
-            let here = Path::new("here").exists();
-            let theirs = std::env::var_os("EILEEN_SV_THEIRS").is_some();
-            say_ready(&format!("{} {here} {theirs} {typed}", std::process::id()));
-            panic!("the program fails on purpose");
-        }
+        name @ ("in-place" | "in-place-program") => helper_in_place(name, &dir),
         #[cfg(target_os = "linux")]
         name @ ("session" | "parent" | "parent-exits" | "core" | "echo" | "nice" | "ioprio"
         | "tree" | "tree-below" | "tree-unreaped" | "tree-left-in-group" | "tree-forks"
@@ -459,6 +441,26 @@ fn a_quiet_child_leaves_the_blocking_pool_free() {
         forwarded(child.forward_stderr().unwrap()).await;
     });
     drop(block);
+}
+
+/// One whose place a program takes, and that program, which says what it was given and fails.
+fn helper_in_place(mode: &str, dir: &Path) {
+    if mode == "in-place" {
+        let program = helper("in-place-program", dir);
+        let spec = ChildSpec { cwd: Some(dir.into()), env_clear: cfg!(unix), ..program };
+        let ended = crate::run_in_place(&spec).unwrap();
+        // Only Windows comes back, and ends as the program did.
+        #[cfg(windows)]
+        crate::ffi::process::exit_now(ended.code().unwrap().try_into().unwrap());
+        #[cfg(not(windows))]
+        panic!("it came back: {ended}");
+    }
+    let mut typed = String::new();
+    std::io::stdin().read_line(&mut typed).unwrap();
+    let here = Path::new("here").exists();
+    let theirs = std::env::var_os("EILEEN_SV_THEIRS").is_some();
+    say_ready(&format!("{} {here} {theirs} {typed}", std::process::id()));
+    panic!("the program fails on purpose");
 }
 
 #[test]

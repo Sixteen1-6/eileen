@@ -6,7 +6,7 @@
 //!   contract event yet: the HUD line and the job's end on the last attempt wait for the event WP3
 //!   proposes with a recorded line, and until then the brain counts it as the CLI being at work.
 //! - An `assistant` message of its own, marked with the cause: it gave up, and the turn's failed
-//!   `result` follows. The mark is the vendor's Agent SDK's (`AssistantMessageError`).
+//!   `result` follows. The mark is the vendor's Agent SDK's (`SDKAssistantMessageError`).
 
 use eileen_contracts::ids::Untrusted;
 use serde_json::Value;
@@ -40,9 +40,9 @@ pub struct CallFailed {
     pub text: Untrusted<String>,
 }
 
-/// Why a call to the model failed: the categories the documentation lists, and any other, cut to
-/// [`MAX_KIND_BYTES`]. The CLI gives one for each retry, and marks the message it writes when it
-/// gives up with one.
+/// Why a call to the model failed: the categories the documentation or the Agent SDK's types
+/// list, and any other, cut to [`MAX_KIND_BYTES`]. The CLI gives one for each retry, and marks the
+/// message it writes when it gives up with one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RetryCause {
     /// `authentication_failed`.
@@ -53,6 +53,8 @@ pub enum RetryCause {
     AccountOnHold,
     /// `billing_error`.
     BillingError,
+    /// `verification_required`, which only the Agent SDK's types list (0.3.358).
+    VerificationRequired,
     /// `rate_limit`.
     RateLimit,
     /// `overloaded`.
@@ -69,16 +71,17 @@ pub enum RetryCause {
     CloudCredentialError,
     /// `unknown`, or no category at all.
     Unknown,
-    /// A category the documentation does not list, cut to [`MAX_KIND_BYTES`].
+    /// A category that neither lists, cut to [`MAX_KIND_BYTES`].
     Other(String),
 }
 
-/// The categories the documentation lists, by the CLI's names for them.
-static NAMED: [(&str, RetryCause); 12] = [
+/// The listed categories, by the CLI's names for them.
+static NAMED: [(&str, RetryCause); 13] = [
     ("authentication_failed", RetryCause::AuthenticationFailed),
     ("oauth_org_not_allowed", RetryCause::OauthOrgNotAllowed),
     ("account_on_hold", RetryCause::AccountOnHold),
     ("billing_error", RetryCause::BillingError),
+    ("verification_required", RetryCause::VerificationRequired),
     ("rate_limit", RetryCause::RateLimit),
     ("overloaded", RetryCause::Overloaded),
     ("invalid_request", RetryCause::InvalidRequest),

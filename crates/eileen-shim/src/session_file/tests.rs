@@ -84,16 +84,6 @@ fn a_missing_file_is_told_apart_from_one_that_does_not_read() {
     }
 }
 
-/// Read whole, one of this length would need more memory than there is. Both systems keep such a
-/// file without room for it on the disk.
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-#[test]
-fn a_file_of_any_length_is_read_no_further_than_the_bound() {
-    let folder = Folder::new("long");
-    fs::File::create(folder.file()).unwrap().set_len(1 << 43).unwrap();
-    assert_eq!(read(&folder.file()), Err(NoFile::Refused(SessionFileError::TooLong)));
-}
-
 /// The reason goes to the log, which others may be shown.
 #[test]
 fn no_reason_shows_the_path_or_what_the_file_says() {

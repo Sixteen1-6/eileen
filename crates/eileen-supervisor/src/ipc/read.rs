@@ -2,7 +2,7 @@
 //! else (`tests::ipc::read`).
 
 use std::fs::File;
-use std::io::{self, Read as _};
+use std::io::{self, Read};
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::os::unix::fs::OpenOptionsExt as _;
 #[cfg(windows)]
@@ -56,10 +56,33 @@ pub fn read_at_most(path: &Path, longest: usize) -> Result<Vec<u8>, NotRead> {
     #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     options.custom_flags(OPEN_FLAGS);
     let file = options.open(path)?;
-    if !file.metadata()?.is_file() {
-        return Err(NotRead::NotAFile);
-    }
+    if file.metadata()?.is_file() { whole(file, longest) } else { Err(NotRead::NotAFile) }
+}
+
+/// All that `from` has, when that is at most `longest` bytes; of more, one byte more is taken. It
+/// is apart from the file so that a test can count, since a file long enough to show a lost bound
+/// would take the memory of the computer that runs the test.
+fn whole(from: impl Read, longest: usize) -> Result<Vec<u8>, NotRead> {
     let mut bytes = Vec::new();
-    file.take((longest as u64).saturating_add(1)).read_to_end(&mut bytes)?;
+    from.take((longest as u64).saturating_add(1)).read_to_end(&mut bytes)?;
     if bytes.len() > longest { Err(NotRead::TooLong) } else { Ok(bytes) }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Read as _, repeat};
+
+    use super::{NotRead, whole};
+
+    /// What is read has far more than the bound and yet an end, so that a reader that takes all of
+    /// it fails this test and does no harm.
+    #[test]
+    fn of_what_is_too_long_no_more_than_one_byte_past_the_bound_is_taken() {
+        const HAS: u64 = 1 << 16;
+        for (longest, taken) in [(0, 1), (8, 9), (1024, 1025)] {
+            let mut from = repeat(b' ').take(HAS);
+            assert_eq!(whole(&mut from, longest), Err(NotRead::TooLong));
+            assert_eq!(HAS - from.limit(), taken, "with a bound of {longest}");
+        }
+    }
 }
