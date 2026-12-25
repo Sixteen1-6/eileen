@@ -101,7 +101,8 @@ shell can read. So write plain lines:\n\
 `git commit -m \"Fix the parser\" -m \"It read one word too many.\"`.\n\
 - `git switch main` for a branch and `git restore a.rs` for a file, never `git checkout`.\n\
 - No `$` outside single quotes, not even `$?`, no backquotes, loops or variables, and no here \
-documents: write a file with the Write tool.";
+documents: write a file with the Write tool.\n\
+- In the background only what takes long: the user is asked about that too.";
 
 /// A command line, read.
 #[derive(Debug, Clone, PartialEq, Eq)]
