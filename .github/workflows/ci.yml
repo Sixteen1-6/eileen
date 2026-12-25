@@ -1,6 +1,6 @@
 # The pull request lane of BUILD.md section 4.6. `all-green` is the one required check from this
 # workflow: it fails unless every blocking job succeeded or was skipped. Jobs whose inputs do not
-# exist yet are absent; later work packages add them (scenarios, claude-plugin, mutants-diff).
+# exist yet are absent; later work packages add them (scenarios, claude-plugin).
 name: CI
 
 on:

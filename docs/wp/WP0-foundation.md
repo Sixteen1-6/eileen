@@ -1382,8 +1382,9 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
     line back when it is interrupted, has no time to. With `--foreground` it waits. A job puts back
     what is left all the same.
   - Read for this: Google's [Practical Mutation Testing at Scale](https://arxiv.org/pdf/2102.11378),
-    which changes only the lines of a diff, at most one change for each, and shows no more than
-    seven for a file, since people stop reading longer lists; Bitcoin Core's [weekly
+    which changes only the lines of a diff, at most one change for each, and shows at most seven
+    times as many as the diff has files, since people stop using what takes too long to read;
+    Bitcoin Core's [weekly
     run](https://delvingbitcoin.org/t/incremental-mutation-testing-in-the-bitcoin-core/2197), which
     takes over 30 hours for the files somebody chose;
     [rbitcoin's](https://github.com/reardencode/rbitcoin/pull/609), which runs cargo-mutants over
