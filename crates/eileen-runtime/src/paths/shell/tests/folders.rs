@@ -276,7 +276,7 @@ fn a_repository_of_plain_files_is_not_the_job_s_own() {
     scratch.write("job/x/objects/a", "").write("job/x/refs/a", "");
     scratch.write("job/x/config", "[diff]\n\texternal = ./y\n");
     // Git uses none that it merely finds, and this one where a `.git` leads to it.
-    assert!(scratch.repositories("git -C x diff", &["job/.git"]).is_empty());
+    assert_eq!(scratch.repositories("git -C x diff", &["job/.git"]), [""; 0]);
     scratch.write("job/sub/.git", "gitdir: ../x\n");
     let expected = ["0.0 job/x programs"];
     assert_eq!(scratch.repositories("git -C sub diff", &["job/.git"]), expected);
