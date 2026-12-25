@@ -15,10 +15,10 @@ use eileen_contracts::mesh::{
     Want, WantCovers, WantNeed, WantText,
 };
 use eileen_mesh::agents::{ENDED, NOT_OPEN};
-use eileen_mesh::backend::{Carried, MeshBackend as _, MeshError};
+use eileen_mesh::backend::{Carried, Carry as _, MeshBackend as _, MeshError};
 use eileen_mesh::host::{Host, Running, Session, SessionStarter, Told};
 use eileen_mesh::node::MachineId;
-use eileen_mesh::serve::Permits;
+use eileen_mesh::serve::Node;
 use eileen_stdx::clock::ManualClock;
 use tokio::time::{Instant, sleep, timeout, timeout_at};
 
@@ -70,18 +70,19 @@ impl SessionStarter for Asker {
                 };
                 let request = session.want(want).unwrap();
                 let until = Instant::now() + waits_s * SECOND;
-                if let Ok(told) = timeout_at(until, session.next()).await {
-                    let Some(Told::Permit { request: number, allowed, by, words }) = told else {
-                        panic!("{told:?}")
-                    };
-                    assert_eq!((number, by), (request, PermitBy::Person));
-                    assert_eq!(words, Some(format!("about make {call}")));
-                    let first = heard.lock().unwrap().insert((agent, request), allowed.is_some());
-                    assert_eq!(first, None, "it hears of each once");
-                } else {
-                    let how = PermitEnd::Expired;
-                    session.report(AgentEvent::Permitted { request, how });
-                }
+                let told = match timeout_at(until, session.next()).await {
+                    Ok(told) => told,
+                    Err(_) if session.give_up(request, PermitEnd::Expired) => continue,
+                    // It was answered just now.
+                    Err(_) => session.next().await,
+                };
+                let Some(Told::Permit { request: number, allowed, by, words }) = told else {
+                    panic!("{told:?}")
+                };
+                assert_eq!((number, by), (request, PermitBy::Person));
+                assert_eq!(words, Some(format!("about make {call}")));
+                let first = heard.lock().unwrap().insert((agent, request), allowed.is_some());
+                assert_eq!(first, None, "it hears of each once");
             }
             AgentEnd::Exited
         })
@@ -89,7 +90,9 @@ impl SessionStarter for Asker {
 }
 
 /// Answers whatever is open, for as long as it is polled, and writes down what was taken.
-async fn answers(mut permits: Permits, mut draw: Draw, taken: &Mutex<Said>, open: &Mutex<usize>) {
+async fn answers(node: &Node, mut draw: Draw, taken: &Mutex<Said>, open: &Mutex<usize>) {
+    let permits = node.permits(false).unwrap();
+    let mut events = node.events();
     loop {
         let all = permits.open();
         *open.lock().unwrap() = all.len();
@@ -117,7 +120,7 @@ async fn answers(mut permits: Permits, mut draw: Draw, taken: &Mutex<Said>, open
             }
         }
         // Also when nothing changes, to look whether what is open is right.
-        drop(timeout(10 * SECOND, permits.changed()).await);
+        drop(timeout(10 * SECOND, events.recv()).await);
     }
 }
 
@@ -136,7 +139,7 @@ fn ends(host: &Host, agent: AgentId) -> BTreeMap<(AgentId, u64), PermitEnd> {
 }
 
 /// Runs one agent until it has ended.
-async fn runs(home: &Carried<eileen_mesh::serve::Node>, machine: &MachineId, number: u128) {
+async fn runs(home: &Carried<Node>, machine: &MachineId, number: u128) {
     let agent = AgentId::from_parts(1, number);
     let start = StartAgent {
         agent,
@@ -166,9 +169,9 @@ async fn what_the_person_says_reaches_the_agent_once_over_a_bad_network() {
         let there = host(Arc::clone(&heard));
         let (home, serves) = node(one, host(Arc::default()), dials(), Draw(draw.next()));
         let (_, works) = node(two, there.clone(), dials(), Draw(draw.next()));
-        let permits = home.permits(false).unwrap();
         let (taken, open) = (Mutex::new(Said::new()), Mutex::new(0));
-        let home = Carried(home);
+        let answers = answers(&home, Draw(draw.next()), &taken, &open);
+        let home = Carried(home.clone());
         let person = async {
             while home.machines().await.unwrap()[0].id.is_none() {
                 sleep(SECOND).await;
@@ -187,7 +190,7 @@ async fn what_the_person_says_reaches_the_agent_once_over_a_bad_network() {
         };
         tokio::select! {
             () = person => {}
-            () = answers(permits, Draw(draw.next()), &taken, &open) => {}
+            () = answers => {}
             ((), ()) = async {
                 tokio::join!(serves.run(Some(listener), pending()), works.run(None, pending()))
             } => panic!("a node ended"),

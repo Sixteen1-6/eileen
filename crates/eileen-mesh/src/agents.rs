@@ -11,7 +11,8 @@
 //!   want is kept until it is settled, however much comes after it.
 //! - **An answer needs its question open.** It is never kept for a later one.
 //! - **What an agent wants is permitted by its home alone**, the computer that started it, and a
-//!   yes counts only for what was shown there ([`crate::permit`]).
+//!   yes counts only for what was shown there ([`crate::permit`]). None counts by the bypass mode,
+//!   which this computer cannot show yet ([`NO_MODE`]).
 //! - An order means "accepted", not "done": what comes of it arrives as entries. A session that
 //!   fails to start is recorded as [`AgentEvent::Ended`].
 //!
@@ -34,8 +35,8 @@ use eileen_contracts::ids::{AgentId, AgentInputId, Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
     Agent, AgentEntry, AgentEvent, AgentList, AgentPage, AgentState, AnswerAgent, InterruptAgent,
-    MAX_ENTRIES, OneAgent, PermitAgent, PermitEnd, ReadAgent, RouteOffer, StartAgent, TellAgent,
-    name,
+    MAX_ENTRIES, OneAgent, PermitAgent, PermitBy, PermitEnd, ReadAgent, RouteOffer, StartAgent,
+    TellAgent, name,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -102,6 +103,8 @@ pub const NOT_YOURS: &str = "not_yours";
 /// Refused: the yes is not for all that the agent wants. The Eileen that shows it may be older, and
 /// left out what it does not know.
 pub const NOT_SHOWN: &str = "not_shown";
+/// Refused: the yes is one by the bypass mode, which this computer does not show for that agent.
+pub const NO_MODE: &str = "no_mode";
 
 /// What the caller must now do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -234,6 +237,9 @@ impl Agents {
             name::ANSWER => read(with.clone()).is_ok_and(|answer: AnswerAgent| {
                 record.answered.iter().any(|(question, _)| *question == answer.question)
             }),
+            name::PERMIT => read(with.clone()).is_ok_and(|permit: PermitAgent| {
+                record.answered.iter().any(|(request, _)| *request == permit.request)
+            }),
             name::INTERRUPT => read(with.clone())
                 .is_ok_and(|asked: InterruptAgent| record.interrupted.contains(&asked.input)),
             name::STOP => record.takes_words().is_err(),
@@ -352,6 +358,10 @@ impl Agents {
             return Err(Refusal::new(NOT_OPEN, "that request is not open"));
         };
         let allowed = permit::allows(want, &permit)?;
+        // FIXME(BUILD.md 3.3.18, rule 5): it counts while the mode is shown here.
+        if allowed && permit.by == PermitBy::Bypass {
+            return Err(Refusal::new(NO_MODE, "the bypass mode is not on for that agent here"));
+        }
         record.takes_words()?;
         fits(permit.words.as_deref().unwrap_or_default(), MAX_LABEL_BYTES)?;
         remember(&mut record.answered, given);
@@ -526,6 +536,12 @@ impl Record {
         self.open.values().filter(|open| is_want(open) == wants).count()
     }
 
+    /// What it does once nothing is open any more or a turn is over. One told meanwhile is next, so
+    /// it is not idle yet.
+    const fn goes_on(&self) -> AgentState {
+        if self.owed == 0 { AgentState::Idle } else { AgentState::Working }
+    }
+
     /// Takes a want, or a question, off what is open, and says whether it was there.
     fn close(&mut self, number: u64, wants: bool) -> bool {
         self.open.get(&number).is_some_and(|open| is_want(open) == wants)
@@ -561,7 +577,7 @@ impl Record {
             AgentEvent::Settled { question, .. } if !self.close(*question, false) => return news,
             AgentEvent::Permitted { request, .. } if !self.close(*request, true) => return news,
             AgentEvent::Settled { .. } | AgentEvent::Permitted { .. } if self.open.is_empty() => {
-                self.state = AgentState::Working;
+                self.state = self.goes_on();
             }
             AgentEvent::Told { .. } => {
                 self.owed = self.owed.saturating_add(1);
@@ -578,9 +594,8 @@ impl Record {
             }
             AgentEvent::Asked { .. } | AgentEvent::Wants(_) => self.state = AgentState::Waiting,
             AgentEvent::TurnEnded { .. } => {
-                // One told meanwhile is next, so it is not idle yet.
                 self.owed = self.owed.saturating_sub(1);
-                self.state = if self.owed == 0 { AgentState::Idle } else { AgentState::Working };
+                self.state = self.goes_on();
             }
             AgentEvent::Ended { .. } => self.state = AgentState::Ended,
             AgentEvent::Settled { .. }
