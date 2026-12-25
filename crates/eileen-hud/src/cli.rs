@@ -47,7 +47,7 @@ pub fn run(_cli: HudCli) -> Result<(), CliError> {
     // The core's supervisor takes what a child says on stderr into the core's own log.
     let config = TraceConfig {
         console: Console::Always,
-        console_filter: "info".to_owned(),
+        console_filter: "debug".to_owned(),
         ..TraceConfig::new(None)
     };
     let _trace = eileen_trace::init(ProcessKind::Hud, &config)?;
