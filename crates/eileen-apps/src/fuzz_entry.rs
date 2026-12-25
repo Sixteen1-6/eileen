@@ -1,13 +1,15 @@
 //! The entry points of the fuzz targets this crate owns (BUILD.md section 4.7): `resolve_reply`
 //! (what the Resolve bridge writes), `resolve_settings` (Resolve's settings file),
 //! `registry_reply` (MCP registry replies for `routes_lookup`), `media_link` (a link Eileen opens
-//! and the titles of its video) and `npm_lock` (what npm writes while it installs an approved
-//! server: its lockfile, its record of the folder and its errors).
+//! and the titles of its video), `npm_lock` (what npm writes while it installs an approved
+//! server: its lockfile, its record of the folder and its errors) and `tool_list` (what that server
+//! writes when it is asked for its tools).
 //! Each returns `Err` naming the invariant an input broke, and its seed corpus replays in
 //! `it::fuzz_corpus`.
 
 mod lock;
 mod said;
+mod tools;
 
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
@@ -303,6 +305,14 @@ pub fn registry_reply(data: &[u8]) -> Result<(), &'static str> {
 pub fn npm_lock(data: &[u8]) -> Result<(), &'static str> {
     said::holds(data)?;
     lock::holds(data)
+}
+
+/// What a server writes when it is asked for its tools, in the older protocols and in the newest.
+/// It must mean the same whatever pieces it comes in and whatever is logged between two lines, and
+/// a server that begins at last, or lists its tools at last, must be heard. Eileen may ask only so
+/// often, and answer only what the server asked, and may keep only names that the server gave.
+pub fn tool_list(data: &[u8]) -> Result<(), &'static str> {
+    tools::holds(data)
 }
 
 /// A link, the title expected of it and the title a session showed, one a line. Only a link to

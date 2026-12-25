@@ -421,6 +421,8 @@ traits, contracts, guidance and workflows go through their owners by amendment.
     `CGEvent`), whether Eileen's own desktop control would, and which of two programs' windows a
     finger answers. By the framework's code the later one closes the earlier. If a program can type
     there, ask for the finger alone where a sensor is in reach.
+  - What `can_ask` and `ask` say while another program's question is open, a password manager's and
+    Apple Pay's. By the framework's code neither cancels the look.
   - No window: the reply with the screen locked, another user in front and the keyboard with Touch ID
     switched off, both before the question and while it is open. By the framework's code a locked
     screen refuses at once, and `can_ask` does not see it. Also whether the finger that unlocks the

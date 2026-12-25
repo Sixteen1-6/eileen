@@ -3,8 +3,8 @@
 //! Office, Explorer, recent work, face picking and sharpness on images, and `routes_lookup`, run
 //! as the `eileen-apps` sidecar. A lib and a binary. WP6 is building it: the registry half of
 //! `routes_lookup` ([`routes`]), the open rules ([`open`]), face geometry ([`faces`]), recent-work
-//! ranking ([`recent`]), install plans ([`install`]), the render watch ([`render`]), the media
-//! history ([`media`]) and the way to Resolve ([`resolve`]) exist; the binary is not built yet.
+//! ranking ([`recent`]), the steps of an install ([`install`]), the render watch ([`render`]), the
+//! media history ([`media`]) and the way to Resolve ([`resolve`]) exist; the binary does not yet.
 //!
 //! # Owns
 //!
@@ -17,15 +17,16 @@
 //! - `routes_lookup` ([`routes`]: the registry query page by page, the reply parser, which entries
 //!   are about the app, the day's cache, verified namespaces and `app-vendors.toml`, the only
 //!   source of `from_app_vendor`) and the installer for approved MCP servers ([`install`]: from
-//!   the plan through npm's lockfile to the setting, with a sentence for each way it can fail);
-//!   `models.toml` for the face model and `eileen-apps setup` and `doctor` ([`cli`]).
-//! - The `resolve_reply`, `resolve_settings`, `registry_reply`, `media_link` and `npm_lock` fuzz
-//!   targets' entries (`fuzz_entry`).
+//!   the plan to the setting and the names of the server's tools, with a sentence for each way it
+//!   can fail); `models.toml` for the face model and `eileen-apps setup` and `doctor` ([`cli`]).
+//! - The `resolve_reply`, `resolve_settings`, `registry_reply`, `media_link`, `npm_lock` and
+//!   `tool_list` fuzz targets' entries (`fuzz_entry`).
 //!
 //! # Does not own
 //!
 //! - The Windows implementations of `AppHost`, `Apps`, `MediaSessions` and `RecentSources`
-//!   (`eileen-apps-win`), the Lua bridge itself (`adapters/resolve/`), or MCP (`eileen-mcp`).
+//!   (`eileen-apps-win`), the Lua bridge itself (`adapters/resolve/`), or MCP (`eileen-mcp`),
+//!   but for the talk with a server that was just installed ([`install::tools`]).
 //!
 //! # Invariants
 //!
@@ -47,7 +48,7 @@
 //! - Must not depend on `eileen-core`, `eileen-runtime`, another sidecar's crate or rmcp (only
 //!   through `eileen-mcp`), nor know vendor CLI flags (section 3.1); nor on any other `-win` or
 //!   `-linux` crate, or on `ort` outside the Windows target table (check 15).
-//! - Wire types: the `apps` toolset's arguments and results (`eileen-contracts::tools::apps`).
+//! - Wire types: the `apps` toolset's and `cache\mcp-tools.json` (`eileen-contracts::tools::apps`).
 //!
 //! # Testing
 //!
@@ -70,8 +71,7 @@
 //!
 //! # Logs and tracing
 //!
-//! - None yet. WP6's span is `apps.call` from `eileen_trace::names`, taking its remote parent
-//!   from the call.
+//! - None yet. WP6's span is `apps.call` (`eileen_trace::names`), its remote parent the call's.
 //!
 //! # Do not change without a decision record
 //!
