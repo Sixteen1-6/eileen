@@ -28,7 +28,7 @@
 //! # Prior art
 //!
 //! Read on 2026-12-24: Syncthing `lib/connections` (3875bc4), Tailscale `control/controlhttp` and
-//! `derp/derphttp/mesh_client.go` (71dd0c8), and rust-libp2p `swarm/src/connection` (d1d9a59).
+//! `derp/derphttp/mesh_client.go` (71dd0c84d), and rust-libp2p `swarm/src/connection` (d1d9a59).
 //!
 //! - Taken: all places are dialled at once, each a little after the one before, and the first on
 //!   which the computer proves itself wins (all three).

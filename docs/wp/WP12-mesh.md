@@ -87,9 +87,9 @@ Read in their code on 2026-12-23.
 | Paseo ([bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2), read on 2026-12-24) | `docs/timeline-sync.md`, `packages/client/src/daemon-client-core.ts` | a gap is read page by page until nothing newer is left; a request that comes to nothing says whether it may have been carried out | a request outlives its connection and is made again on the next, under the ids that make it safe |
 | Syncthing ([3875bc4](https://github.com/syncthing/syncthing/tree/3875bc4), read on 2026-12-24) | `lib/protocol/protocol.go` | nothing: a request ends with its connection there | the same as above |
 | rust-libp2p ([d1d9a59](https://github.com/libp2p/rust-libp2p/tree/d1d9a59), read on 2026-12-24) | `swarm/src/connection`, `protocols/request-response` | nothing: a request ends with its connection there too | the same as above |
-| Tailscale ([71dd0c8](https://github.com/tailscale/tailscale/tree/71dd0c8), read on 2026-12-24) | `derp/derphttp/mesh_client.go` | a new connection starts with all there is, then only news follows | a computer that returns tells only what is new, and nothing known is taken back |
+| Tailscale ([71dd0c84d](https://github.com/tailscale/tailscale/tree/71dd0c84df5ff1b85cbe07bf5bdcef1a51b48238), read on 2026-12-24) | `derp/derphttp/mesh_client.go` | a new connection starts with all there is, then only news follows | a computer that returns tells only what is new, and nothing known is taken back |
 | Syncthing (3875bc4, read on 2026-12-24) | `lib/connections` | all addresses of a computer are dialled side by side, each a little after the one before | the newest connection takes the place of the older. There it is refused until the old one has been silent for five minutes |
-| Tailscale (71dd0c8, read on 2026-12-24) | `control/controlhttp`, `derp/derphttp/mesh_client.go` | the first address on which the computer proves itself wins | a quiet connection is replaced before it is given up. There and in Syncthing its end comes first |
+| Tailscale (71dd0c84d, read on 2026-12-24) | `control/controlhttp`, `derp/derphttp/mesh_client.go` | the first address on which the computer proves itself wins | a quiet connection is replaced before it is given up. There and in Syncthing its end comes first |
 | rust-libp2p (d1d9a59, read on 2026-12-24) | `swarm/src/connection/pool/concurrent_dial.rs` | either a limit on how many addresses are dialled at once, or a short delay before each | both together |
 
 ## What nodes say to each other
@@ -176,7 +176,9 @@ answer.
   is dialled beside after 9 s and goes on until the new one is up. With 12 s, as planned at first, an outage
   of one second cost 11.
 - **A computer is back within 10 s of the network**, also when the network goes once more during a dial. So
-  each step of a dial has 5 s: finding the addresses, opening a connection, the proof and the greeting.
+  each step of a dial has 5 s: finding the addresses, opening a connection, the proof and the greeting. Only
+  a home that is known by a name can take longer: while the network is gone the system may need a minute to
+  give up on a name, and no more than 8 are looked up at once.
 - **A stranger elsewhere keeps no computer out.** 128 connections may be unproven at once, for 10 s each,
   and a newcomer gets the oldest place of whoever holds the most. Somebody at the computer's own address,
   behind the same router for one, or with an address for each place, has to take all of them while it
