@@ -8,10 +8,11 @@ the rules that judge Claude's.
 - Section 3.3.8 has a block on the Codex driver: the guard and how long it waits, what Codex asks by
   itself, the second look at whatever starts, its sandbox, the settings of a session, which Codex
   counts and the trial it has to pass on each computer. It says how a session makes sure that the
-  hook is on, and why a project's own Codex settings count for nothing there. The table's column on
-  Codex follows it. Steering interrupts and starts a new turn, approvals go through the guard, and
-  the messages are written by hand and compared with the schema a Codex prints, where the plan had
-  them generated.
+  hook and its other settings hold, what a command gets of the environment, why a project's own
+  Codex settings count for nothing there, and how a repository's `AGENTS.md` still reaches the
+  model. The table's column on Codex follows it. Steering interrupts and starts a new turn,
+  approvals go through the guard, and the messages are written by hand and compared with the schema
+  a Codex prints, where the plan had them generated.
 - Section 3.3.9 has the tool with its arguments, and `tool_use_id` in a call's `_meta` can now come
   from Codex, which is how a model's own call of `guard` is told apart and refused.
 - Section 2.5 says which drivers are built. Section 2.10 hands the person view to Codex with each
