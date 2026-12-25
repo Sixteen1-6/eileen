@@ -12,6 +12,7 @@ use std::io::{self, Write};
 use std::process::ExitCode;
 
 use crate::cli::PrMetaOptions;
+use crate::lint_repo::annotates;
 use crate::repo::{Change, ChangeKind, GitRepo, Repo, RepoError};
 use body::{Description, Evidence, PrType, Problem};
 use classes::Classes;
@@ -138,7 +139,7 @@ pub(crate) fn main(options: &PrMetaOptions, out: &mut dyn Write) -> io::Result<E
         });
     match outcome {
         Ok((outcome, repo)) => {
-            let annotate = std::env::var_os("GITHUB_ACTIONS").is_some_and(|value| value == "true");
+            let annotate = annotates(std::env::var_os("GITHUB_ACTIONS").as_deref());
             let reproduce = reproduce_command(options, repo.base(), repo.head());
             render(&outcome, &options.body_file.display().to_string(), &reproduce, annotate, out)?;
             Ok(if outcome.findings.is_empty() {

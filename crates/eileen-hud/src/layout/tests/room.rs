@@ -7,7 +7,7 @@ use eileen_contracts::jobs::JobStatus;
 
 use super::parts::texts;
 use super::whole::whole;
-use super::{DESKTOP, approval, click_only, job, lay, state};
+use super::{DESKTOP, approval, click_only, job, lay, read, state};
 use crate::draw::{Frame, Rect};
 use crate::layout::Screen;
 
@@ -53,21 +53,25 @@ fn busy(lines: &[usize]) -> HudState {
 }
 
 #[test]
-fn an_approval_without_room_for_its_whole_summary_can_only_be_denied() {
+fn an_approval_that_shows_at_all_can_be_read_to_its_end_and_allowed() {
     let summary = "word ".repeat(100);
     let mut state = state(Corner::BottomRight);
     state.approvals = vec![click_only(1, &summary)];
-    let mut seen = [false; 3];
+    let (mut hidden, mut in_pages, mut at_once) = (0, 0, 0);
     for h in 100..500 {
-        let frame = lay(&state, &screen(1366, h, 100));
-        let drawn = usize::from(whole(&frame, summary.trim()).is_some());
-        assert_eq!(allows(&frame), drawn, "{h} pixels high");
-        let cut = texts(&frame.strip.items).contains(&"Too long to show");
-        assert_eq!(cut, denies(&frame) > drawn, "{h} pixels high");
+        let screen = screen(1366, h, 100);
+        let frame = lay(&state, &screen);
+        let all = usize::from(whole(&frame, summary.trim()).is_some());
+        assert_eq!(allows(&frame), all, "{h} pixels high");
         assert!(denies(&frame) + counted(&frame) == 1 || h < 110, "{h}: shown or counted");
-        seen[allows(&frame) + denies(&frame)] = true;
+        let pages = read(&state, &screen);
+        assert_eq!(allows(&pages[pages.len() - 1]), denies(&frame), "{h} pixels high");
+        assert_eq!(pages.len() > 1, denies(&frame) > all, "{h} pixels high");
+        hidden += 1 - denies(&frame);
+        in_pages += denies(&frame) - all;
+        at_once += all;
     }
-    assert_eq!(seen, [true; 3], "the heights cover no room, room for a part and room for all");
+    assert!(hidden > 50 && in_pages > 100 && at_once > 50, "{hidden}, {in_pages}, {at_once}");
 }
 
 #[test]
@@ -134,9 +138,9 @@ fn one_question_shows_whole_before_the_next_takes_more_than_its_start() {
     assert_eq!(clicks(&[24, 24, 24], 600), ("allow 1, deny 1".to_owned(), 2));
     let first_two = "allow 1, deny 1, allow 2, deny 2, deny 3";
     assert_eq!(clicks(&[24, 24, 24], 1160), (first_two.to_owned(), 0));
-    // One that no room is enough for leaves it to the next.
-    let next = "deny 1, allow 2, deny 2";
-    assert_eq!(clicks(&[25, 20, 24], 650), (next.to_owned(), 1));
+    // One that never shows whole has pages, beside the others where there is room for them.
+    assert_eq!(clicks(&[25, 20, 1], 650), ("deny 1, deny 2, allow 3, deny 3".to_owned(), 0));
+    assert_eq!(clicks(&[25, 20, 1], 430), ("deny 1".to_owned(), 2));
     assert_eq!(clicks(&[3, 24, 24], 450), ("allow 1, deny 1, deny 2, deny 3".to_owned(), 0));
 }
 

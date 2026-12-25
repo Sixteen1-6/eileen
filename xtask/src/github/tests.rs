@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use serde_json::{Value, json};
 
-use super::{GitHub, conclude, number, text};
+use super::{GitHub, conclude, number, text, until_answered};
 use crate::nightly::{ALL_GREEN, BOT};
 
 pub(crate) const WEB: &str = "https://github.com/owner/eileen";
@@ -180,6 +180,23 @@ impl GitHub for Fake {
         self.comment(issue, BOT, text(body, "body"));
         Ok(())
     }
+}
+
+/// One answer that is lost must not cost a night's report, nor may GitHub be asked for ever.
+#[test]
+fn github_is_asked_three_times_with_pauses_in_between() {
+    let answered = |by_try: u8| {
+        let (mut tries, mut pauses) = (0, 0);
+        let ask = || {
+            tries += 1;
+            if tries < by_try { Err(format!("no {tries}")) } else { Ok(vec![by_try]) }
+        };
+        let answer = until_answered(ask, || pauses += 1);
+        (answer, tries, pauses)
+    };
+    assert_eq!(answered(1), (Ok(vec![1]), 1, 0), "at once");
+    assert_eq!(answered(3), (Ok(vec![3]), 3, 2), "at the last try");
+    assert_eq!(answered(4), (Err("no 3".to_owned()), 3, 2), "too late");
 }
 
 /// The job would be green otherwise, and nobody would know that a report is missing.

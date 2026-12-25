@@ -24,12 +24,14 @@ builds the medium-integrity helper the hosted desktop lane needs.
 
 - Branch: `wp5/<topic>`.
 - Depends on: WP0 phase A, WP1 and WP2, and so on slice S1 having passed. Wave: W3. Desktop: yes.
+- Its first part, the ten tools that need no mouse, no keyboard and no picture of the screen,
+  depends on WP0 phase A alone and comes ahead of S1 (decision D112).
 - Owns: `crates/eileen-desktop`, `crates/eileen-desktop-win` (including the `testpad` fixture as
   an example binary), `scenarios/desktop/`, and this file.
 
 ## Done when
 
-The acceptance list of BUILD.md section 6.7, items 1 to 13, each recorded under Progress with its
+The acceptance list of BUILD.md section 6.7, items 1 to 14, each recorded under Progress with its
 evidence when it holds. The lines below are reminders; the full text in BUILD.md is the bar.
 
 1. On owned fixtures: background Invoke and SetValue, the unsaved-state check, the refusals,
@@ -57,6 +59,9 @@ evidence when it holds. The lines below are reminders; the full text in BUILD.md
     restarts, and the session-role shim rule holds.
 13. The address bar gives `WindowInfo.url_host` and the focus-change URL in normal and private
     windows, and an unknown host when the bar cannot be read.
+14. The first part on GitHub's Macs and Windows computers, with windows that the test opened: each
+    tool's effect shown by the window itself, the refusals, a hang, and macOS without its
+    permission.
 
 Every pull request also meets the rules section 6.1 sets for every package.
 

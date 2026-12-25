@@ -47,6 +47,7 @@ pub(crate) use fuzz::Entry as FuzzEntry;
 pub(crate) use style::{MAX_PHRASE, entry_hash, word_count};
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -248,7 +249,7 @@ pub(crate) fn main(root: &Path, out: &mut dyn Write) -> io::Result<ExitCode> {
     });
     match outcome {
         Ok((files, sorted)) => {
-            let annotate = std::env::var_os("GITHUB_ACTIONS").is_some_and(|value| value == "true");
+            let annotate = annotates(std::env::var_os("GITHUB_ACTIONS").as_deref());
             render(files, &sorted, annotate, out)?;
             Ok(if sorted.new.is_empty() && sorted.fixed.is_empty() {
                 ExitCode::SUCCESS
@@ -328,6 +329,12 @@ fn render(
     }
 }
 
+/// Whether each finding is also an error annotation, by what `GITHUB_ACTIONS` holds: only a step
+/// there can show them.
+pub(crate) fn annotates(github_actions: Option<&OsStr>) -> bool {
+    github_actions.is_some_and(|value| value == "true")
+}
+
 fn escape_annotation(text: &str) -> String {
     text.replace('%', "%25").replace('\r', "%0D").replace('\n', "%0A")
 }
@@ -354,7 +361,7 @@ pub(crate) fn under(path: &str, dir: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::mem::MemTree;
-    use super::{Check, FsTree, Tree, baseline, render, run, under};
+    use super::{Check, FsTree, Tree, annotates, baseline, render, run, under};
 
     #[test]
     fn the_clean_fixture_passes_every_check() {
@@ -379,6 +386,13 @@ mod tests {
             "an annotation: {report}"
         );
         assert!(report.contains("reproduce: cargo xtask lint-repo"), "the command: {report}");
+    }
+
+    #[test]
+    fn findings_are_annotated_on_github_only() {
+        let annotated =
+            [None, Some("false"), Some("true")].map(|v| annotates(v.map(AsRef::as_ref)));
+        assert_eq!(annotated, [false, false, true], "without the variable, `false` and `true`");
     }
 
     #[test]

@@ -157,7 +157,7 @@ fn a_choice_and_the_box_show_only_with_the_whole_consent_sentence() {
         assert_eq!(clicks, if sentence.is_some() { 4 } else { 0 }, "{h} pixels high");
         if let Some(text) = sentence {
             assert!(super::shows_whole(text), "{h}: none of it is cut");
-            assert!(text.rect.h >= u32::from(text.max_lines) * SMALL_LINE, "{h}: room for it");
+            assert!(text.rect.h >= text.max_lines * SMALL_LINE, "{h}: room for it");
         }
         shown[usize::from(sentence.is_some())] = true;
     }

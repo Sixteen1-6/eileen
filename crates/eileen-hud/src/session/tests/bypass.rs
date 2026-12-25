@@ -39,7 +39,7 @@ fn the_bar_stays_while_the_rest_of_the_hud_hides() {
     let alone = while_hidden(&open, Standing::Latest, &DESKTOP, at(1_000), &FixedWidth);
     assert_eq!(undrawn(&session), alone);
     assert_eq!(click(&mut session, button, 1_010), Some(END), "where it still shows");
-    assert_eq!(session.click(answer.0, answer.1, true, up(2_000)), Click::Nothing);
+    assert_eq!(session.click(answer.0, answer.1, true, up(2_000), at(0)), Click::Nothing);
     draws(&mut session, 2_000);
     assert_eq!(words(frame(&session)), BAR);
     let button = find(&session, &END);
@@ -89,7 +89,7 @@ fn a_click_ends_the_mode_at_once_whoever_made_it() {
             show(&mut session, &allowed(state()), 0);
             let ends = |session: &mut Session, ms: u32| {
                 let (x, y) = find(session, &END);
-                matches!(session.click(x, y, physical, up(ms)), Click::Send(_))
+                matches!(session.click(x, y, physical, up(ms), at(0)), Click::Send(_))
             };
             assert!(ends(&mut session, 0), "as soon as it shows");
             assert!(ends(&mut session, 10), "right after another click");

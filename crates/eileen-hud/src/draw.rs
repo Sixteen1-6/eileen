@@ -20,6 +20,8 @@ pub use eileen_contracts::desktop::Rect;
 use eileen_contracts::hud::HudInput;
 use eileen_contracts::record::BlobRef;
 
+use crate::pages::Turn;
+
 /// One frame of the HUD: both windows' contents.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Frame {
@@ -99,6 +101,13 @@ pub enum Item {
         /// What a click sends.
         input: HudInput,
     },
+    /// A place on the strip that turns the page of a long text when clicked, and sends nothing.
+    Turn {
+        /// Where.
+        rect: Rect,
+        /// What a click turns to.
+        turn: Turn,
+    },
 }
 
 /// Text fitted into a box: centred vertically in it, and drawn from its left edge or centred
@@ -126,7 +135,7 @@ pub struct Text {
     /// The colour.
     pub colour: Rgba,
     /// The lines the box has room for.
-    pub max_lines: u8,
+    pub max_lines: u32,
     /// Which lines show when the text takes more.
     pub keep: Keep,
     /// Where the lines sit across the box.
@@ -156,6 +165,10 @@ pub enum Keep {
     /// The last ones, as live captions show them: a word that streams in joins the last line, and
     /// no word that shows moves until a new line begins.
     Last,
+    /// As many as the box has room for from this one on, counted from 0, with no ellipsis: a page
+    /// of the text, whose other lines are on other pages. The whole text is laid out all the same,
+    /// so its lines break where they do on every other page.
+    From(u32),
 }
 
 /// Where text sits across its box.
@@ -228,7 +241,22 @@ impl Layer {
             | Item::Text(_)
             | Item::Icon { .. }
             | Item::Image { .. }
-            | Item::Thumbnail { .. } => None,
+            | Item::Thumbnail { .. }
+            | Item::Turn { .. } => None,
+        })
+    }
+
+    /// Every place where a click turns a page.
+    pub fn turns(&self) -> impl Iterator<Item = (&Rect, &Turn)> {
+        self.items.iter().filter_map(|item| match item {
+            Item::Turn { rect, turn } => Some((rect, turn)),
+            Item::Fill { .. }
+            | Item::Stroke { .. }
+            | Item::Text(_)
+            | Item::Icon { .. }
+            | Item::Image { .. }
+            | Item::Thumbnail { .. }
+            | Item::Hit { .. } => None,
         })
     }
 }
@@ -244,6 +272,7 @@ impl Item {
             | Self::Image { rect, .. }
             | Self::Thumbnail { rect, .. }
             | Self::Hit { rect, .. }
+            | Self::Turn { rect, .. }
             | Self::Text(Text { rect, .. }) => rect,
         }
     }

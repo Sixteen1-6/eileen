@@ -17,10 +17,11 @@
 //! takes ([`crate::text`]), and gives the text that many up to a limit of its own.
 //!
 //! A click that allows, answers, fixes, approves or runs something shows only when the user sees
-//! all that says what it does: every text whole, with no hidden characters and not too faint, and
-//! the picture that a question asks about. Where it is missing, the strip says why. Three clicks
-//! stand beside a text that may be cut: one on a contact sheet's image, which is itself the answer,
-//! and "Start anyway" and "Continue", which let a job go on that the user asked for.
+//! all that says what it does, or saw it on the pages before ([`crate::pages`]): every text whole,
+//! with no hidden characters and not too faint, and the picture that a question asks about. Where
+//! it is missing, the strip says why. Three clicks stand beside a text that may be cut: one on a
+//! contact sheet's image, which is itself the answer, and "Start anyway" and "Continue", which let
+//! a job go on that the user asked for.
 //!
 //! The open panel sits on the strip too, after the controls, because every panel has one. The
 //! intent outline goes on the overlay around a target on the HUD's work area, and the overlay
@@ -30,6 +31,7 @@ mod bypass;
 mod first_run;
 mod intent;
 mod overlay;
+mod pager;
 mod panel;
 mod strip;
 mod unseen;
@@ -41,8 +43,10 @@ use eileen_contracts::ids::WallTime;
 
 use self::bypass::Bypass;
 pub(crate) use self::first_run::CONSENT;
+pub(crate) use self::panel::asks;
 pub(crate) use self::unseen::blank;
 use crate::draw::{Align, Frame, Item, Keep, Layer, Rect, Rgba, Text, Weight};
+use crate::pages::Pages;
 use crate::text::TextMeasure;
 
 /// The monitor the HUD is drawn on.
@@ -105,7 +109,8 @@ pub enum Standing {
 }
 
 /// Lays out one frame. `now` is the HUD's own wall clock, for the countdown to each approval's
-/// deadline between the core's updates. `text` is the engine that then draws the frame.
+/// deadline between the core's updates. `text` is the engine that then draws the frame. `pages`
+/// says where the user reads in a text that shows in pages.
 #[must_use]
 pub fn layout(
     state: &HudState,
@@ -113,6 +118,7 @@ pub fn layout(
     screen: &Screen,
     now: WallTime,
     text: &dyn TextMeasure,
+    pages: Pages,
 ) -> Frame {
     let (theme, opacity_pct) = look(state.layout);
     // While the first run's lines render, the voice indicator would say what "getting ready"
@@ -126,7 +132,7 @@ pub fn layout(
         &state.indicators
     };
     let at = |scale| {
-        let ctx = Ctx { scale, theme, standing, now, text };
+        let ctx = Ctx { scale, theme, standing, now, text, pages };
         let place = Place::new(state.layout.corner, screen, scale);
         let room = place.room().saturating_sub(overlay::indicators_room(indicators, ctx));
         (ctx, place, strip::rows(state, room, ctx))
@@ -189,7 +195,7 @@ pub fn while_hidden(
     let mode = state.indicators.bypass.as_ref()?;
     let (theme, opacity_pct) = look(state.layout);
     let scale = Scale::new(state.layout.scale_pct, screen, always(&state.indicators));
-    let ctx = Ctx { scale, theme, standing, now, text };
+    let ctx = Ctx { scale, theme, standing, now, text, pages: Pages::default() };
     let place = Place::new(state.layout.corner, screen, scale);
     let rows = [strip::Row::Bypass(Bypass::new(mode, standing).by_itself())];
     let strip = strip_of(&rows, &place, opacity_pct, ctx);
@@ -221,8 +227,8 @@ const fn always(indicators: &Indicators) -> u32 {
     if indicators.bypass.is_some() { BUTTON + GAP + bypass::HEIGHT } else { BUTTON }
 }
 
-/// What every part needs: the scale, the colours, whether the state still holds, the HUD's clock
-/// and the engine that draws the text.
+/// What every part needs: the scale, the colours, whether the state still holds, the HUD's clock,
+/// the engine that draws the text, and the page of it that shows.
 #[derive(Debug, Clone, Copy)]
 struct Ctx<'a> {
     scale: Scale,
@@ -230,6 +236,7 @@ struct Ctx<'a> {
     standing: Standing,
     now: WallTime,
     text: &'a dyn TextMeasure,
+    pages: Pages,
 }
 
 impl Ctx<'_> {
@@ -400,6 +407,11 @@ const fn text(rect: Rect, content: String, size: u32, colour: Rgba) -> Item {
 /// Bold text on one line from the box's left edge.
 const fn bold(rect: Rect, content: String, size: u32, colour: Rgba) -> Item {
     one_line(rect, content, size, Weight::Bold, colour, Align::Start)
+}
+
+/// Text on one line in the middle of the box.
+const fn centred_line(rect: Rect, content: String, size: u32, colour: Rgba) -> Item {
+    one_line(rect, content, size, Weight::Regular, colour, Align::Centre)
 }
 
 /// Bold text on one line in the middle of the box, as on a button.

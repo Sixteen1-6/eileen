@@ -29,13 +29,13 @@ strip 1584,16 320x442 opacity 90%
   text 1592,250 304x16 12px bold #b4b4bcff lines 1 "Let through"
   fill 1592,272 3x48 r1 #ff5c5cff
   text 1601,272 295x16 12px #f2f2f2ff lines 1 "Open the sign-in page of the bank"
-  text 1601,288 295x32 12px #b4b4bcff lines 2 "fix the build, just now. I would have refused."
+  text 1601,288 295x32 12px #b4b4bcff lines 2 "I would have refused. Just now, by fix the build"
   fill 1592,326 3x48 r1 #ffb020ff
   text 1601,326 295x16 12px #f2f2f2ff lines 1 "Send the email to Sam: \"See you at 9\""
-  text 1601,342 295x32 12px #b4b4bcff lines 2 "fix the build, 2 min ago. I would have asked."
+  text 1601,342 295x32 12px #b4b4bcff lines 2 "I would have asked. 2 min ago, by fix the build"
   fill 1592,380 3x48 r1 #4ea1ffff
   text 1601,380 295x16 12px #f2f2f2ff lines 1 "Move 212 files from Downloads to Videos"
-  text 1601,396 295x32 12px #b4b4bcff lines 2 "fix the build, 2 h ago. I would have asked."
+  text 1601,396 295x32 12px #b4b4bcff lines 2 "I would have asked. 2 h ago, by fix the build"
   text 1592,434 304x16 12px #b4b4bcff lines 1 "9 older calls are not listed."
 
 # the same out of date
@@ -59,13 +59,13 @@ strip 1584,16 320x354 opacity 90%
   hit 1832,146 64x32 "dismiss_panel"
   fill 1592,184 3x48 r1 #ff5c5cff
   text 1601,184 295x16 12px #f2f2f2ff lines 1 "Open the sign-in page of the bank"
-  text 1601,200 295x32 12px #b4b4bcff lines 2 "fix the build, just now. I would have refused."
+  text 1601,200 295x32 12px #b4b4bcff lines 2 "I would have refused. Just now, by fix the build"
   fill 1592,238 3x48 r1 #ffb020ff
   text 1601,238 295x16 12px #f2f2f2ff lines 1 "Send the email to Sam: \"See you at 9\""
-  text 1601,254 295x32 12px #b4b4bcff lines 2 "fix the build, 2 min ago. I would have asked."
+  text 1601,254 295x32 12px #b4b4bcff lines 2 "I would have asked. 2 min ago, by fix the build"
   fill 1592,292 3x48 r1 #4ea1ffff
   text 1601,292 295x16 12px #f2f2f2ff lines 1 "Move 212 files from Downloads to Videos"
-  text 1601,308 295x32 12px #b4b4bcff lines 2 "fix the build, 2 h ago. I would have asked."
+  text 1601,308 295x32 12px #b4b4bcff lines 2 "I would have asked. 2 h ago, by fix the build"
   text 1592,346 304x16 12px #b4b4bcff lines 1 "9 older calls are not listed."
 
 # before the first call

@@ -24,7 +24,8 @@ fn marker(name: &str) -> Marker {
 /// What `timeline_info` gives for a timeline, with some of it changed.
 fn info(changed: &[(&str, Value)]) -> Value {
     let mut info = json!({
-        "timeline": "Party", "start_frame": 107_892, "start_tc": "01:00:00:00", "fps": 24,
+        "timeline": "Party", "start_frame": 86_400, "end_frame": 144_000, "fps": 24,
+        "start_tc": "01:00:00:00",
         "drop_frame": "0", "page": "color", "playhead_tc": "01:15:30:00", "new": "ignored",
     });
     for (field, value) in changed {
@@ -80,7 +81,8 @@ fn what_is_no_timecode_is_not_sent_as_one() {
 fn a_timeline_is_read() {
     let timeline = Timeline {
         name: "Party".to_owned(),
-        start_frame: 107_892,
+        start_frame: 86_400,
+        end_frame: 144_000,
         start_tc: "01:00:00:00".to_owned(),
         fps: 24.0,
         drop_frame: false,
@@ -99,27 +101,41 @@ fn a_timeline_is_read() {
 
 #[test]
 fn drop_frame_is_known_whichever_way_resolve_says_it() {
-    let start = |tc: &str| ("start_tc", json!(tc));
-    let (colon, semicolon) = (start("01:00:00:00"), start("01:00:00;00"));
+    // At one hour the count of the first frame can say it. At zero it says nothing.
+    let (hour, zero) = ("01:00:00:00", "00:00:00:00");
     let cases = [
-        // The rate, the setting, the start, and what they say together.
-        (json!("29.97 DF"), json!("0"), &colon, 29.97, true),
-        (json!("29.97"), json!("1"), &colon, 29.97, true),
-        (json!(29.97), json!(1), &colon, 29.97, true),
-        (json!(29.97), json!(true), &colon, 29.97, true),
-        (json!(29.97), json!(null), &semicolon, 29.97, true),
-        (json!("59.94"), json!("1"), &colon, 59.94, true),
-        (json!("119.88 DF"), json!(null), &colon, 119.88, true),
-        (json!("29.97"), json!("0"), &colon, 29.97, false),
-        (json!(29.97), json!(null), &colon, 29.97, false),
-        (json!(" 29,97 fps "), json!(false), &colon, 29.97, false),
-        (json!("30"), json!(0), &colon, 30.0, false),
-        // The setting stands in such a project too, and means nothing there.
-        (json!("23.976"), json!("1"), &colon, 23.976, false),
-        (json!(25), json!("1"), &semicolon, 25.0, false),
+        // The rate, the setting, the first timecode and frame, and what they say together.
+        (json!("29.97 DF"), json!("0"), zero, 0, 29.97, true),
+        (json!("119.88 DF"), json!(null), zero, 0, 119.88, true),
+        (json!(29.97), json!(null), "00:00:00;00", 0, 29.97, true),
+        (json!("29.97"), json!("0"), hour, 107_892, 29.97, true),
+        (json!("59.94"), json!(null), hour, 215_784, 59.94, true),
+        (json!("29.97"), json!("1"), zero, 0, 29.97, true),
+        (json!(29.97), json!(1), zero, 0, 29.97, true),
+        (json!(29.97), json!(true), zero, 0, 29.97, true),
+        (json!("29.97"), json!("0"), zero, 0, 29.97, false),
+        (json!(29.97), json!(null), zero, 0, 29.97, false),
+        (json!(" 29,97 fps "), json!(false), zero, 0, 29.97, false),
+        (json!("30"), json!(0), hour, 108_000, 30.0, false),
+        // How Resolve counts the first frame there was never measured, so it is no sign against it.
+        (json!("29.97"), json!("1"), hour, 108_000, 29.97, true),
+        (json!("29.97 DF"), json!("0"), hour, 108_000, 29.97, true),
+        // Drop-frame timecode has no 00:01:00:00.
+        (json!("29.97"), json!("1"), "00:01:00:00", 1_800, 29.97, false),
+        (json!("29.97"), json!("0"), "00:01:00;00", 1_800, 29.97, true),
+        // At other rates the setting means nothing, and there is no such timecode at 24 or 25.
+        (json!("30"), json!("1"), zero, 0, 30.0, false),
+        (json!("30 DF"), json!("0"), zero, 0, 30.0, true),
+        (json!("23.976"), json!("1"), hour, 86_400, 23.976, false),
+        (json!(25), json!("1"), "01:00:00;00", 90_000, 25.0, false),
     ];
-    for (rate, setting, start, fps, drop_frame) in cases {
-        let shown = [("fps", rate), ("drop_frame", setting), start.clone()];
+    for (rate, setting, start_tc, start_frame, fps, drop_frame) in cases {
+        let shown = [
+            ("fps", rate),
+            ("drop_frame", setting),
+            ("start_tc", json!(start_tc)),
+            ("start_frame", json!(start_frame)),
+        ];
         let timeline = read(&TimelineInfo, info(&shown)).unwrap();
         assert_eq!((timeline.fps, timeline.drop_frame), (fps, drop_frame), "{shown:?}");
     }

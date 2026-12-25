@@ -24,7 +24,7 @@ const JOB: u32 = 2 * JOB_PAD + LINE + SMALL_LINE;
 /// A job's progress bar.
 const PROGRESS: u32 = 2;
 /// The most lines of what Eileen is saying.
-const SPEAKING_LINES: u8 = 3;
+const SPEAKING_LINES: u32 = 3;
 
 /// The height the indicators row and the machine chip take on the overlay with the gap before
 /// each, or zero when neither shows. The strip leaves this much of the column free, so

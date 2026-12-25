@@ -7,8 +7,8 @@
 //! lease, queued jobs, every panel, Back and "Save a test", heard line, live thumbnail) and overlay
 //! (indicators, machine chip, the input lock, what Eileen says, jobs, suggestions, the intent
 //! outline) ([`layout`]). The process's logic ([`session`]) reads state lines, keeps the frame to
-//! draw and turns the clicks that count into input lines; the binary that runs it on the pipe is
-//! not built and says so.
+//! draw and the page of a long text that shows ([`pages`]), and turns the clicks that count into
+//! input lines; the binary that runs it on the pipe is not built and says so.
 //!
 //! # Owns
 //!
@@ -28,10 +28,11 @@
 //!
 //! - Only physical clicks count: every `HudInput` carries the `physical` flag of BUILD.md section
 //!   2.9's check (WP8 acceptance 2: a synthetic click on Allow is ignored).
-//! - The core holds everything the HUD shows, the first run's consent box included: a click asks,
-//!   and the next state answers.
+//! - The core holds everything the HUD shows, the first run's consent box included, but for which
+//!   page of a long text that is: a click asks, and the next state answers.
 //! - A click allows, answers or starts something only on a control that the user had time to see
-//!   there ([`session`]), and what a click sends names what it asks for, never a flip.
+//!   there ([`session`]), after every page of what it agrees to ([`pages`]), and what a click sends
+//!   names what it asks for, never a flip.
 //! - While the bypass mode is on, its bar shows, also while everything else hides, and one click
 //!   that need not be physical ends it (section 2.20).
 //! - Every clickable `HudInput` maps to a grammar phrase or a hotkey ([`access::reach`]); the
@@ -82,6 +83,7 @@ pub mod draw;
 #[doc(hidden)]
 pub mod fuzz_entry;
 pub mod layout;
+pub mod pages;
 pub mod protocol;
 pub mod session;
 pub mod text;

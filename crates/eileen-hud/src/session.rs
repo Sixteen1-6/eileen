@@ -31,6 +31,13 @@
 //! was on. What only stops or takes something back (muting, pausing the desktop jobs, emptying the
 //! consent box, ending the bypass mode) works at once, and sent twice it changes nothing more.
 //!
+//! **A long text shows in pages, and which one shows is the HUD's own** ([`crate::pages`]). It
+//! turns at a click, sends nothing, and starts over when another panel opens, or when a question or
+//! a panel that a click can agree to says anything else. "Back" works at once. "Next" waits until
+//! its page has shown for as long as a control has to settle, however quick the clicks are, so a
+//! double click turns one page, and where a click can agree to what the pages say, only the user's
+//! own turns it.
+//!
 //! **The bypass mode is always seen** (BUILD.md section 2.20). While the HUD hides, as for a film,
 //! the mode's bar stays, or comes when the mode begins, and its button works throughout.
 //!
@@ -46,7 +53,8 @@ use eileen_contracts::ids::{ApprovalId, TurnId, WallTime};
 use eileen_contracts::jobs::Tier;
 
 use crate::draw::{Frame, Rect};
-use crate::layout::{Screen, Standing, layout, while_hidden};
+use crate::layout::{Screen, Standing, asks, layout, while_hidden};
+use crate::pages::{Paged, Pages, Turn};
 use crate::protocol::{LineError, decode_state, encode_input};
 use crate::text::TextMeasure;
 
@@ -78,6 +86,8 @@ pub struct Session<T> {
     on_screen: bool,
     /// Whether the HUD hides, all but the bypass mode's bar.
     hidden: bool,
+    /// Which page shows of a long text.
+    pages: Pages,
     /// The strip's controls in the frame that was drawn last, in drawing order.
     controls: Vec<Control>,
     /// When it was drawn.
@@ -93,8 +103,8 @@ pub struct Session<T> {
 struct Control {
     /// Where.
     rect: Rect,
-    /// What a click sends.
-    input: HudInput,
+    /// What a click does.
+    does: Does,
     /// Since when it has shown in this place with this meaning.
     since: Duration,
     /// Whether a click still does what the user read there, by all the core has said since, and no
@@ -102,14 +112,25 @@ struct Control {
     still: bool,
 }
 
+/// What a click on a control does.
+#[derive(Debug, Clone, PartialEq)]
+enum Does {
+    /// It sends this.
+    Send(HudInput),
+    /// It turns the page of a long text.
+    Turn(Turn),
+}
+
 /// What a click on the strip did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Click {
     /// Send this line to the core: the input the click asks for, with its `physical` flag.
     Send(Vec<u8>),
+    /// It turned the page of a long text, which [`Session::draw`] now has.
+    Turned,
     /// Nothing: no control shows there.
     Nothing,
-    /// Nothing: the control has not settled.
+    /// Nothing: the control has not settled, or takes only a physical click.
     Held,
     /// The input would not fit in one line, so nothing was sent.
     Refused(LineError),
@@ -130,6 +151,7 @@ impl<T: TextMeasure> Session<T> {
             frame: None,
             on_screen: false,
             hidden: false,
+            pages: Pages::default(),
             controls: Vec::new(),
             drawn_at: Duration::ZERO,
             clicked: None,
@@ -148,7 +170,7 @@ impl<T: TextMeasure> Session<T> {
         if let Some(last) = &self.state {
             let next = read.as_ref().ok();
             for control in &mut self.controls {
-                if control.still && !means_the_same(&control.input, last, next) {
+                if control.still && !control.does.means_the_same(last, next) {
                     control.still = false;
                     // It settles anew once it is drawn again, even when the frame looks the same.
                     self.on_screen = false;
@@ -157,6 +179,8 @@ impl<T: TextMeasure> Session<T> {
         }
         let accepted = match read {
             Ok(state) => {
+                let last = self.state.as_ref();
+                self.pages.keep(|text| last.is_some_and(|last| reads_on(text, last, &state)));
                 (self.state, self.standing) = (Some(state), Standing::Latest);
                 Ok(())
             }
@@ -181,7 +205,7 @@ impl<T: TextMeasure> Session<T> {
         let frame = if self.hidden {
             while_hidden(state, self.standing, &self.screen, now, &self.text)
         } else {
-            Some(layout(state, self.standing, &self.screen, now, &self.text))
+            Some(layout(state, self.standing, &self.screen, now, &self.text, self.pages))
         };
         self.on_screen &= self.frame == frame;
         self.frame = frame;
@@ -193,7 +217,7 @@ impl<T: TextMeasure> Session<T> {
     pub fn hide(&mut self, hidden: bool, now: WallTime) {
         if hidden != self.hidden {
             self.hidden = hidden;
-            self.controls.retain(|control| control.input == HudInput::EndBypass);
+            self.controls.retain(|control| control.does == Does::Send(HudInput::EndBypass));
             self.tick(now);
         }
     }
@@ -226,24 +250,26 @@ impl<T: TextMeasure> Session<T> {
         };
         let known = (self.standing == Standing::Latest).then_some(state);
         let last = take(&mut self.controls);
-        let control = |(rect, input): (&Rect, &HudInput)| {
-            let clear = |old: &Control| old.input == *input || !overlap(&old.rect, rect);
-            let moves = *input == HudInput::DismissPanel && last.iter().all(clear);
+        let control = |(rect, does): (&Rect, Does)| {
+            let clear = |old: &Control| old.does == does || !overlap(&old.rect, rect);
+            let moves = does == Does::Send(HudInput::DismissPanel) && last.iter().all(clear);
             let stayed =
-                |old: &&Control| old.still && old.input == *input && (old.rect == *rect || moves);
+                |old: &&Control| old.still && old.does == does && (old.rect == *rect || moves);
             let since = last.iter().find(stayed).map_or(up, |old| old.since);
-            let still = means_the_same(input, state, known);
-            Control { rect: *rect, input: input.clone(), since, still }
+            let still = does.means_the_same(state, known);
+            Control { rect: *rect, does, since, still }
         };
-        self.controls = frame.strip.hits().map(control).collect();
+        let sends = frame.strip.hits().map(|(rect, input)| (rect, Does::Send(input.clone())));
+        let turns = frame.strip.turns().map(|(rect, turn)| (rect, Does::Turn(*turn)));
+        self.controls = sends.chain(turns).map(control).collect();
         (self.on_screen, self.drawn_at) = (true, up);
         Ok(())
     }
 
     /// A click at `(x, y)` in physical pixels of the virtual screen, on the strip. `physical`
     /// says whether it passed the check of BUILD.md section 2.9. `at` is when the button went
-    /// down, by the event's own time.
-    pub fn click(&mut self, x: i32, y: i32, physical: bool, at: Duration) -> Click {
+    /// down, by the event's own time, and `now` lays out the page that the click turns to.
+    pub fn click(&mut self, x: i32, y: i32, physical: bool, at: Duration, now: WallTime) -> Click {
         let hit = self.controls.iter_mut().rev().find(|control| holds(&control.rect, x, y));
         let Some(control) = hit else { return Click::Nothing };
         let before = if physical { self.clicked_by_hand } else { self.clicked };
@@ -253,13 +279,25 @@ impl<T: TextMeasure> Session<T> {
         }
 
         let past = |then: Duration, wait: Duration| at >= then.saturating_add(wait);
-        let settled = settles_in(&control.input, self.settle).is_none_or(|wait| {
+        let input = match &control.does {
+            Does::Send(input) => input,
+            Does::Turn(turn) => {
+                let read = past(control.since, self.settle) && (physical || !turn.by_hand);
+                if !control.still || (turn.next && !read) {
+                    return Click::Held;
+                }
+                self.pages.turn(*turn);
+                self.tick(now);
+                return Click::Turned;
+            }
+        };
+        let settled = settles_in(input, self.settle).is_none_or(|wait| {
             let alone = before.is_none_or(|before| past(before, self.settle));
             control.still && past(control.since, wait) && alone
         });
         let input = if settled {
-            &control.input
-        } else if matches!(control.input, HudInput::Unmute { .. }) {
+            input
+        } else if matches!(input, HudInput::Unmute { .. }) {
             &HudInput::Mute
         } else {
             return Click::Held;
@@ -299,6 +337,29 @@ fn settles_in(input: &HudInput, settle: Duration) -> Option<Duration> {
         | HudInput::Back { .. }
         | HudInput::ShowBypassed
         | HudInput::DropFile { .. } => Some(settle),
+    }
+}
+
+impl Does {
+    /// Whether a click still does what it did in the `last` state, now that the core has sent `now`,
+    /// or a line the HUD could not read (`None`), which leaves the panel on the screen as it was.
+    fn means_the_same(&self, last: &HudState, now: Option<&HudState>) -> bool {
+        match self {
+            Self::Send(input) => means_the_same(input, last, now),
+            Self::Turn(turn) => now.is_none_or(|now| reads_on(turn.text, last, now)),
+        }
+    }
+}
+
+/// Whether what the user has read of a text in pages still holds. A question, and a panel that a
+/// click can agree to, have to say exactly what they did.
+fn reads_on(text: Paged, last: &HudState, now: &HudState) -> bool {
+    match text {
+        Paged::Panel => {
+            let (last, now) = (last.panel.as_ref(), now.panel.as_ref());
+            if last.is_some_and(asks) { last == now } else { same_panel(last, now) }
+        }
+        Paged::Question(id) => question(last, id) == question(now, id),
     }
 }
 
