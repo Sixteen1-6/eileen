@@ -20,6 +20,12 @@
   server that a file in the repository names, and ask it for names the job can choose (seen with
   git-lfs 3.8). With `GIT_LFS_SKIP_SMUDGE=1` in every worker's environment they ask nobody, and the
   question can go; that is for WP3 too.
+- `GitFact` has two new fields. `names_programs` says that the repository's own settings name, or
+  may name, a program that git runs while it reads or writes files; after taint every git command
+  there is asked, `git status` too. The usual filter of nbstripout is `python3 -m nbstripout`, and
+  a worker can write an `nbstripout.py` into its folder (tried with git 2.54). `folder` says which
+  of the folders a command may run in the fact is about, so that two facts about one folder no
+  longer stand in for one about the other.
 
 Acceptance 6 in section 6.3 now says that after taint `git diff` in the job's own repository stays
 tier 0 when that has no hook.

@@ -242,7 +242,9 @@ fn line_looked_up(data: &[u8], form: PathForm) -> Result<Facts, &'static str> {
     }
     let mut folders = line.as_ref().map(shell::Line::git_folders).unwrap_or_default();
     for fact in &facts.git {
-        let Some(at) = folders.iter().position(|there| there.command == fact.command) else {
+        let its =
+            |there: &shell::GitFolder| (there.command, there.number) == (fact.command, fact.folder);
+        let Some(at) = folders.iter().position(its) else {
             return Err("a repository that no git command looks for");
         };
         folders.swap_remove(at);

@@ -38,19 +38,29 @@ const LINKS: &[(&str, &str)] = &[
     ("/job/hooks", "/job/.git/hooks"),
 ];
 
-/// What the job has read, and whether its repository has hooks.
+/// What git may run of the job's repository: its hooks, programs its settings name, or both.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Runs {
+    Nothing,
+    Hooks,
+    Programs,
+    Both,
+}
+
+/// What the job has read, and what its repository runs.
 #[derive(Clone, Copy)]
 struct Job {
     kind: JobKind,
     tainted: bool,
     private: bool,
-    hooks: bool,
+    runs: Runs,
 }
 
-const CLEAN: Job = Job { kind: JobKind::Coding, tainted: false, private: false, hooks: true };
-const TAINTED: Job = Job { tainted: true, hooks: false, ..CLEAN };
-const TAINTED_HOOKS: Job = Job { tainted: true, ..CLEAN };
-const BOTH: Job = Job { tainted: true, private: true, ..CLEAN };
+const CLEAN: Job = Job { kind: JobKind::Coding, tainted: false, private: false, runs: Runs::Both };
+const TAINTED: Job = Job { tainted: true, runs: Runs::Nothing, ..CLEAN };
+const TAINTED_HOOKS: Job = Job { runs: Runs::Hooks, ..TAINTED };
+const TAINTED_PROGRAMS: Job = Job { runs: Runs::Programs, ..TAINTED };
+const BOTH: Job = Job { private: true, ..TAINTED_HOOKS };
 
 /// Where `path` leads from `folder`, part by part, each link followed before the next.
 fn full(folder: &str, path: &Word) -> String {
@@ -100,16 +110,17 @@ fn at_a_part(rest: &str) -> bool {
     rest.is_empty() || rest.starts_with('/')
 }
 
-/// The repository found from `folder`, when there is one.
-fn repository(command: u16, folder: &str, hooks: bool) -> Option<GitFact> {
+/// The repository of `git`, found from `folder`, when there is one.
+fn repository(job: Job, git: &shell::GitFolder, folder: &str) -> Option<GitFact> {
     let roots = ["/job/nested", "/job", "/jobs", "/other"];
     let root = roots.iter().find(|root| folder.strip_prefix(*root).is_some_and(at_a_part))?;
     Some(GitFact {
-        command,
+        command: git.command,
+        folder: git.number,
         git_dir: Personal::new(format!("{root}/.git")),
         job_repo: *root == "/job",
-        has_hooks: hooks,
-        names_programs: false,
+        has_hooks: matches!(job.runs, Runs::Hooks | Runs::Both),
+        names_programs: matches!(job.runs, Runs::Programs | Runs::Both),
     })
 }
 
@@ -147,7 +158,7 @@ fn line(job: Job, text: &str) -> Verdict {
         .collect();
     let folders = read.iter().flat_map(shell::Line::git_folders);
     let repositories: Vec<_> =
-        folders.filter_map(|git| repository(git.command, &chain(&git.folder), job.hooks)).collect();
+        folders.filter_map(|git| repository(job, &git, &chain(&git.folder))).collect();
     judge(job, "Bash", &json!({ "command": text }), &paths, &repositories)
 }
 

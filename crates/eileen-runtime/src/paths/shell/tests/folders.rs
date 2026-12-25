@@ -158,25 +158,25 @@ fn the_paths_of_a_line_and_the_job_s_own_repository_are_found() {
         "Read JobFolder job/sub",
     ];
     assert_eq!(paths, expected);
-    assert_eq!(repositories, ["2 job/.git job"]);
+    assert_eq!(repositories, ["2.0 job/.git job"]);
     let (paths, _) = scratch.facts("echo x > .git/hooks/post-commit", &["job/.git"]);
     let hook = "Write GitInternals job/.git/hooks/post-commit git";
     assert_eq!(paths, ["Read JobFolder job", hook]);
-    assert_eq!(scratch.repositories("git status", &[]), ["0 job/.git"], "one it was not told of");
+    assert_eq!(scratch.repositories("git status", &[]), ["0.0 job/.git"], "one it was not told of");
 }
 
 #[test]
 fn a_repository_above_the_job_s_folder_is_found_and_is_not_the_job_s() {
     let scratch = Scratch::new("above");
     scratch.repository(".git").write("job/sub/a", "x");
-    assert_eq!(scratch.repositories("git status", &[]), ["0 .git"]);
-    assert_eq!(scratch.repositories("cd ./sub && git status", &[]), ["1 .git"]);
+    assert_eq!(scratch.repositories("git status", &[]), ["0.0 .git"]);
+    assert_eq!(scratch.repositories("cd ./sub && git status", &[]), ["1.0 .git"]);
     // A folder of that name with nothing in it is no repository, so git goes on upward.
     fs::create_dir_all(scratch.at("job/.git")).unwrap();
-    assert_eq!(scratch.repositories("git status", &[]), ["0 .git"]);
+    assert_eq!(scratch.repositories("git status", &[]), ["0.0 .git"]);
     scratch.repository("job/sub/.git");
-    assert_eq!(scratch.repositories("git -C sub status", &[]), ["0 job/sub/.git"]);
-    assert_eq!(scratch.repositories("git -C .. status", &[".git"]), ["0 .git job"]);
+    assert_eq!(scratch.repositories("git -C sub status", &[]), ["0.0 job/sub/.git"]);
+    assert_eq!(scratch.repositories("git -C .. status", &[".git"]), ["0.0 .git job"]);
 }
 
 #[test]
@@ -191,13 +191,13 @@ fn the_git_files_of_a_worktree_and_of_a_submodule_are_followed() {
         .write(&format!("{worktree}/HEAD"), "ref: refs/heads/job\n")
         .write(&format!("{worktree}/commondir"), "../..\n")
         .write(&format!("{worktree}/gitdir"), &format!("{}\n", slashes("job/.git")));
-    let fact = |more: &str| vec![format!("0 {worktree}{more} hooks")];
+    let fact = |more: &str| vec![format!("0.0 {worktree}{more} hooks")];
     assert_eq!(scratch.repositories("git status", &[]), fact(""));
     assert_eq!(scratch.repositories("git status", &[worktree, "main/.git"]), fact(" job"));
     assert_eq!(scratch.repositories("git status", &[worktree]), fact(""), "half of it");
     // As `git submodule add` writes it, but for the name of the folder.
     scratch.repository("job/modules/sub").write("job/sub/.git", "gitdir: ../modules/sub\n");
-    assert_eq!(scratch.repositories("git -C sub status", &[]), ["0 job/modules/sub"]);
+    assert_eq!(scratch.repositories("git -C sub status", &[]), ["0.0 job/modules/sub"]);
     // Git stops with an error where such a file leads nowhere, and so does the search.
     scratch.write("job/sub/.git", "gitdir: ../gone\n");
     assert_eq!(scratch.repositories("git -C sub status", &[]), [""; 0]);
@@ -210,8 +210,8 @@ fn what_git_starts_by_itself_is_found_in_its_folders_and_in_its_settings() {
         scratch.repository("job/.git").write(path, text);
         scratch.repositories("git status", &["job/.git"])
     };
-    let (none, some) = (["0 job/.git job"], ["0 job/.git job hooks"]);
-    let (program, both) = (["0 job/.git job programs"], ["0 job/.git job hooks programs"]);
+    let (none, some) = (["0.0 job/.git job"], ["0.0 job/.git job hooks"]);
+    let (program, both) = (["0.0 job/.git job programs"], ["0.0 job/.git job hooks programs"]);
     assert_eq!(with("sample", "job/.git/hooks/post-commit.sample", "x"), none);
     assert_eq!(with("hook", "job/.git/hooks/post-commit", "x"), some);
     let config = "job/.git/config";
@@ -234,7 +234,7 @@ fn a_repository_of_plain_files_is_not_the_job_s_own() {
     scratch.repository("job/.git").write("job/x/HEAD", "ref: refs/heads/main\n");
     scratch.write("job/x/objects/a", "").write("job/x/refs/a", "");
     scratch.write("job/x/config", "[diff]\n\texternal = ./y\n");
-    let expected = ["0 job/x programs"];
+    let expected = ["0.0 job/x programs"];
     assert_eq!(scratch.repositories("git -C x diff", &["job/.git"]), expected);
 }
 
@@ -250,7 +250,7 @@ fn a_link_is_followed_to_where_it_leads() {
     let (paths, repositories) = scratch.facts("cd ./out && cat a && git log", &["job/.git"]);
     let there = "Read Elsewhere other";
     assert_eq!(paths, ["Read JobFolder job", there, there, "Read Elsewhere other/a", there]);
-    assert_eq!(repositories, ["2 other/.git"]);
+    assert_eq!(repositories, ["2.0 other/.git"]);
     let (paths, _) = scratch.facts("cat .git/a out/../a", &["job/.git"]);
     let expected = ["Read JobFolder job", "Read Elsewhere other/a git", "Read Unknown out/../a"];
     assert_eq!(paths, expected);
@@ -262,8 +262,8 @@ fn a_link_is_followed_to_where_it_leads() {
     // Hooks that lie where the worker may write are no samples that git laid out.
     let hooks = scratch.at("job/.git/hooks");
     fs::remove_dir_all(&hooks).unwrap();
-    assert_eq!(scratch.repositories("git log", &["job/.git"]), ["0 job/.git job"]);
+    assert_eq!(scratch.repositories("git log", &["job/.git"]), ["0.0 job/.git job"]);
     fs::create_dir_all(scratch.at("job/hooks")).unwrap();
     symlink("../hooks", hooks).unwrap();
-    assert_eq!(scratch.repositories("git log", &["job/.git"]), ["0 job/.git job hooks"]);
+    assert_eq!(scratch.repositories("git log", &["job/.git"]), ["0.0 job/.git job hooks"]);
 }

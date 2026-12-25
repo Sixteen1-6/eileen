@@ -115,8 +115,8 @@ struct There {
 }
 
 /// The fact about the repository that git uses in `folder`, the final path of a folder that exists.
-/// Its `command` is 0, for the caller to fill in. None when there is no repository, or when nobody
-/// can say which it is.
+/// Its `command` and its `folder` are 0, for the caller to fill in. None when there is no
+/// repository, or when nobody can say which it is.
 pub(super) fn used_in(folder: &str, look: Look<'_>) -> Option<GitFact> {
     let (scope, form) = (look.ask.at.scope, look.ask.at.form);
     if NAMES_ONE.iter().any(|name| look.ask.at.env.contains_key(*name)) {
@@ -136,6 +136,7 @@ pub(super) fn used_in(folder: &str, look: Look<'_>) -> Option<GitFact> {
     let starts = look.starts(&found);
     Some(GitFact {
         command: 0,
+        folder: 0,
         git_dir: Personal::new(found.git_dir),
         job_repo,
         has_hooks: starts.hooks,

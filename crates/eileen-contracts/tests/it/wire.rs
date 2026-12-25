@@ -2,9 +2,10 @@
 //! tool arguments, the shim's pipe lines and its session file (section 3.3.9), the `approve` call
 //! and reply as the real CLI sent and accepted them and its `PermissionRequest` hook body (2.5),
 //! the HUD's lines (3.3.6), a speech command frame (3.3.7), an enveloped input, a worker's
-//! readiness and refusal events and why a brain ended (3.3.3), and a recording line (3.3.16).
+//! readiness and refusal events and why a brain ended (3.3.3), and a recording line (3.3.16). And
+//! what a fact about a git repository is taken to say when it leaves something out (2.12).
 
-use eileen_contracts::core_io::{Content, Input, ShimRole, UserInput};
+use eileen_contracts::core_io::{Content, GitFact, Input, ShimRole, UserInput};
 use eileen_contracts::desktop::{
     DesktopChange, DesktopDelta, DesktopState, PresentationState, Rect, WindowInfo,
 };
@@ -107,6 +108,13 @@ fn a_brain_s_exit_says_why_and_one_from_before_reasons_still_reads() {
     }
     let before = json!({ "exited": { "which": "primary", "instance": 7, "code": 1 } });
     assert_eq!(serde_json::from_value::<BrainEvent>(before).unwrap(), exited(BrainExit::Other));
+}
+
+#[test]
+fn a_repository_that_nobody_vouches_for_may_name_a_program() {
+    let fact = json!({ "command": 1, "git_dir": "/r/.git", "job_repo": true, "has_hooks": false });
+    let fact: GitFact = serde_json::from_value(fact).unwrap();
+    assert_eq!((fact.folder, fact.names_programs), (0, true));
 }
 
 #[test]

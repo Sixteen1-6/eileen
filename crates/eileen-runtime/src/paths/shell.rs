@@ -107,8 +107,8 @@ pub(crate) fn line_facts(
         let fact = known
             .entry(joined(&folder, at.form))
             .or_insert_with_key(|folder| used_in(folder, Look { ask, files }));
-        let fact = fact.clone().map(|fact| GitFact { command: there.command, ..fact });
-        facts.git.extend(fact);
+        let (command, folder) = (there.command, there.number);
+        facts.git.extend(fact.clone().map(|fact| GitFact { command, folder, ..fact }));
     }
     facts
 }

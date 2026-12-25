@@ -40,7 +40,8 @@ fn repositories_of(facts: &Facts, form: PathForm) -> Vec<String> {
         let job = if fact.job_repo { " job" } else { "" };
         let hooks = if fact.has_hooks { " hooks" } else { "" };
         let programs = if fact.names_programs { " programs" } else { "" };
-        format!("{} {}{job}{hooks}{programs}", fact.command, shown(form, fact.git_dir.get()))
+        let git_dir = shown(form, fact.git_dir.get());
+        format!("{}.{} {git_dir}{job}{hooks}{programs}", fact.command, fact.folder)
     };
     facts.git.iter().map(one).collect()
 }
@@ -469,14 +470,17 @@ fn the_home_is_the_one_that_the_shell_takes() {
 #[test]
 fn each_git_command_has_the_repository_of_every_folder_it_may_run_in() {
     let (job, other) = ("~/job/.git job", "~/other/.git hooks");
-    let rows: &[(&str, &[(u16, &str)])] = &[
-        ("git status", &[(0, job)]),
-        ("cd ./sub/deep && git log", &[(1, job)]),
-        ("git -C ../other status", &[(0, other)]),
-        ("git -C out status", &[(0, other)]),
-        ("cd ./out; git status", &[(1, other), (1, job)]),
-        ("git log && git -C ../other log", &[(0, job), (1, other)]),
-        ("git -C .git/objects log", &[(0, job)]),
+    let rows: &[(&str, &[(&str, &str)])] = &[
+        ("git status", &[("0.0", job)]),
+        ("cd ./sub/deep && git log", &[("1.0", job)]),
+        ("git -C ../other status", &[("0.0", other)]),
+        ("git -C out status", &[("0.0", other)]),
+        ("cd ./out; git status", &[("1.0", other), ("1.1", job)]),
+        ("cd ./sub; git status", &[("1.0", job), ("1.1", job)]),
+        // The first of the two folders has no repository.
+        ("cd ../temp; git status", &[("1.1", job)]),
+        ("git log && git -C ../other log", &[("0.0", job), ("1.0", other)]),
+        ("git -C .git/objects log", &[("0.0", job)]),
         // No repository, a folder that is not there yet, and one that nobody can say.
         ("git -C ../temp status", &[]),
         ("git -C new status", &[]),
@@ -487,7 +491,7 @@ fn each_git_command_has_the_repository_of_every_folder_it_may_run_in() {
         let computer = Computer::new(form);
         for (line, expected) in rows {
             let expected: Vec<_> =
-                expected.iter().map(|(command, there)| format!("{command} {there}")).collect();
+                expected.iter().map(|(folder, there)| format!("{folder} {there}")).collect();
             assert_eq!(computer.repositories(line), expected, "{line:?} in {form:?}");
         }
     }
