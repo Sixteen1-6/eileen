@@ -4,9 +4,10 @@
 //! The `mesh_daemon_line` target: one frame from the Mesh daemon's local socket through
 //! [`wire::parse`], and the same bytes as text inside a request through [`wire::request`], with
 //! the seed corpus under `fuzz/corpus/mesh_daemon_line/`. The `mesh_websocket` target reads the
-//! WebSocket under those frames ([`mesh_websocket`]), and `mesh_link` the encrypted link between
-//! two computers ([`mesh_link`]), and `mesh_node` what their nodes say over it ([`mesh_node`]);
-//! their oracles have modules of their own.
+//! WebSocket under those frames ([`mesh_websocket`]), `mesh_link` the encrypted link between two
+//! computers ([`mesh_link`]), `mesh_node` what their nodes say over it ([`mesh_node`]), and
+//! `mesh_agents` what that says about agents ([`mesh_agents`]); their oracles have modules of
+//! their own.
 //!
 //! The oracle reads the JSON itself, with its own rules for ids, states and cut messages, and
 //! asks of every frame the parser kept that it has the type, the fields and the values the JSON
@@ -14,6 +15,7 @@
 
 use serde_json::{Map, Value};
 
+mod agents;
 mod link;
 mod node;
 mod websocket;
@@ -54,6 +56,12 @@ pub fn mesh_link(data: &[u8]) -> Result<(), &'static str> {
 /// Read each line of `data` as a message from the other node.
 pub fn mesh_node(data: &[u8]) -> Result<(), &'static str> {
     node::holds(data)
+}
+
+/// Read each line of `data` as what somebody asks for, what an agent did or what another computer
+/// says, and have a computer's book of agents and a home settle it.
+pub fn mesh_agents(data: &[u8]) -> Result<(), &'static str> {
+    agents::holds(data)
 }
 
 /// Parse `data` as a daemon frame and check what was kept against the JSON itself; then send

@@ -17,13 +17,16 @@ strip 1584,16 320x401 opacity 90%
   image 1592,100 304x171 b3:0101010101010101010101010101010101010101010101010101010101010101
   text 1592,277 304x18 14px #f2f2f2ff lines 1 "Sharpen this face?"
   fill 1592,301 304x32 r6 #3a3a44ff
-  text 1598,301 292x32 12px bold #f2f2f2ff lines 1 "Yes"
+  text 1598,301 26x32 12px bold #f2f2f2ff lines 1 "1"
+  text 1624,301 266x32 12px bold #f2f2f2ff lines 1 "Yes"
   hit 1592,301 304x32 {"answer":{"id":41,"option":0}}
   fill 1592,339 304x32 r6 #3a3a44ff
-  text 1598,339 292x32 12px bold #f2f2f2ff lines 1 "No, the other one"
+  text 1598,339 26x32 12px bold #f2f2f2ff lines 1 "2"
+  text 1624,339 266x32 12px bold #f2f2f2ff lines 1 "No, the other one"
   hit 1592,339 304x32 {"answer":{"id":41,"option":1}}
   fill 1592,377 304x32 r6 #3a3a44ff
-  text 1598,377 292x32 12px bold #f2f2f2ff lines 1 "Cancel"
+  text 1598,377 26x32 12px bold #f2f2f2ff lines 1 "3"
+  text 1624,377 266x32 12px bold #f2f2f2ff lines 1 "Cancel"
   hit 1592,377 304x32 {"answer":{"id":41,"option":2}}
 
 # confirm without one
@@ -40,10 +43,12 @@ strip 1584,16 320x186 opacity 90%
   hit 1832,62 64x32 "dismiss_panel"
   text 1592,100 304x18 14px #f2f2f2ff lines 1 "Sharpen this face?"
   fill 1592,124 304x32 r6 #3a3a44ff
-  text 1598,124 292x32 12px bold #f2f2f2ff lines 1 "Yes"
+  text 1598,124 26x32 12px bold #f2f2f2ff lines 1 "1"
+  text 1624,124 266x32 12px bold #f2f2f2ff lines 1 "Yes"
   hit 1592,124 304x32 {"answer":{"id":41,"option":0}}
   fill 1592,162 304x32 r6 #3a3a44ff
-  text 1598,162 292x32 12px bold #f2f2f2ff lines 1 "No, the other one"
+  text 1598,162 26x32 12px bold #f2f2f2ff lines 1 "2"
+  text 1624,162 266x32 12px bold #f2f2f2ff lines 1 "No, the other one"
   hit 1592,162 304x32 {"answer":{"id":41,"option":1}}
 
 # contact sheet of five
@@ -73,7 +78,7 @@ strip 1584,16 320x296 opacity 90%
   image 1695,194 97x72 b3:0505050505050505050505050505050505050505050505050505050505050505
   text 1695,266 97x16 12px #f2f2f2ff lines 1 "5. IMG_4405.psd"
   hit 1695,194 97x88 {"answer":{"id":42,"option":4}}
-  text 1592,288 304x16 12px #b4b4bcff lines 1 "Click the one you mean."
+  text 1592,288 304x16 12px #b4b4bcff lines 1 "Click one, or say \"the second one\"."
 
 # a draft held line by line
 overlay 1584,316 320x0 opacity 90%
@@ -133,73 +138,128 @@ strip 1584,16 320x294 opacity 90%
   text 1592,270 304x32 12px bold centre #f2f2f2ff lines 1 "Approve the draft"
   hit 1592,270 304x32 {"approve_draft":{"skill":"resolve-goto-15"}}
 
-# a verified route proposal
-overlay 1584,328 320x0 opacity 90%
-strip 1584,16 320x306 opacity 90%
-  fill 1584,16 320x306 r10 #18181ce6
+# a server from the app's maker
+overlay 1584,430 320x0 opacity 90%
+strip 1584,16 320x408 opacity 90%
+  fill 1584,16 320x408 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
-  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "A server for DaVinci Resolve"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "A server to add"
   fill 1832,62 64x32 r6 #3a3a44ff
   text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
   hit 1832,62 64x32 "dismiss_panel"
-  text 1592,100 304x18 14px bold #f2f2f2ff lines 1 "resolve-mcp"
-  text 1592,118 304x16 12px #b4b4bcff lines 1 "Package @bmd/resolve-mcp@1.2.0"
-  text 1592,140 304x32 12px #f2f2f2ff lines 2 "Published by blackmagicdesign.com, the app's maker"
-  text 1592,178 304x16 12px #f2f2f2ff lines 1 "Matched to a registry entry"
-  text 1592,200 304x32 12px #f2f2f2ff lines 2 "Source: https://github.com/example/resolve-mcp"
-  text 1592,238 304x16 12px bold #b4b4bcff lines 1 "Claude's note, not checked"
-  text 1592,260 304x32 12px #b4b4bcff lines 2 "Use this server; approve every call it makes."
-  text 1592,298 304x16 12px #f2f2f2ff lines 1 "Say \"add that server\" to start adding it."
+  text 1592,100 304x16 12px #f2f2f2ff lines 1 "Published by the app's maker"
+  text 1592,122 304x16 12px #f2f2f2ff lines 1 "Matched to a registry entry"
+  text 1592,144 70x16 12px #b4b4bcff lines 1 "Name"
+  text 1668,144 228x32 12px #f2f2f2ff lines 2 "com.blackmagicdesign/resolve-mcp"
+  text 1592,182 70x16 12px #b4b4bcff lines 1 "App"
+  text 1668,182 228x16 12px #f2f2f2ff lines 1 "DaVinci Resolve"
+  text 1592,204 70x16 12px #b4b4bcff lines 1 "Publisher"
+  text 1668,204 228x16 12px #f2f2f2ff lines 1 "blackmagicdesign.com"
+  text 1592,226 70x16 12px #b4b4bcff lines 1 "Package"
+  text 1668,226 228x16 12px #f2f2f2ff lines 1 "@bmd/resolve-mcp@1.2.0 (npm)"
+  text 1592,248 70x16 12px #b4b4bcff lines 1 "Source"
+  text 1668,248 228x32 12px #f2f2f2ff lines 2 "https://github.com/someone/resolve-mcp"
+  text 1592,286 304x32 12px #f2f2f2ff lines 2 "Say \"add that server\" or click Accept. Adding it then needs your approval."
+  fill 1592,324 96x32 r6 #3a3a44ff
+  text 1592,324 96x32 12px bold centre #f2f2f2ff lines 1 "Accept"
+  hit 1592,324 96x32 {"accept_route":{"proposal":"route_01K8ZQ3V2X4Y5Z6A7B8C9D0E01"}}
+  text 1592,362 304x16 12px bold #b4b4bcff lines 1 "Claude's note, not checked"
+  fill 1592,384 3x32 r1 #3a3a44ff
+  text 1601,384 295x32 12px #b4b4bcff lines 2 "Use this server; approve every call it makes."
 
-# an unverified route proposal
-overlay 1584,312 320x0 opacity 90%
-strip 1584,16 320x290 opacity 90%
-  fill 1584,16 320x290 r10 #18181ce6
+# a server from someone else
+overlay 1584,414 320x0 opacity 90%
+strip 1584,16 320x392 opacity 90%
+  fill 1584,16 320x392 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
-  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "A server for DaVinci Resolve"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "A server to add"
   fill 1832,62 64x32 r6 #3a3a44ff
   text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
   hit 1832,62 64x32 "dismiss_panel"
-  text 1592,100 304x18 14px bold #f2f2f2ff lines 1 "resolve-mcp"
-  text 1592,118 304x16 12px #b4b4bcff lines 1 "No package"
-  text 1592,140 304x16 12px #ffb020ff lines 1 "The publisher is not verified"
-  text 1592,162 304x16 12px #ffb020ff lines 1 "Not matched to a registry entry"
-  text 1592,184 304x32 12px #f2f2f2ff lines 2 "Source: https://github.com/example/resolve-mcp"
-  text 1592,222 304x16 12px bold #b4b4bcff lines 1 "Claude's note, not checked"
-  text 1592,244 304x32 12px #b4b4bcff lines 2 "Use this server; approve every call it makes."
-  text 1592,282 304x16 12px #f2f2f2ff lines 1 "Say \"add that server\" to start adding it."
+  text 1592,100 304x16 12px #ffb020ff lines 1 "Not published by the app's maker"
+  text 1592,122 304x16 12px #f2f2f2ff lines 1 "Matched to a registry entry"
+  text 1592,144 70x16 12px #b4b4bcff lines 1 "Name"
+  text 1668,144 228x16 12px #f2f2f2ff lines 1 "io.github.someone/resolve-mcp"
+  text 1592,166 70x16 12px #b4b4bcff lines 1 "App"
+  text 1668,166 228x16 12px #f2f2f2ff lines 1 "DaVinci Resolve"
+  text 1592,188 70x16 12px #b4b4bcff lines 1 "Publisher"
+  text 1668,188 228x16 12px #f2f2f2ff lines 1 "GitHub user someone"
+  text 1592,210 70x16 12px #b4b4bcff lines 1 "Package"
+  text 1668,210 228x16 12px #f2f2f2ff lines 1 "@bmd/resolve-mcp@1.2.0 (npm)"
+  text 1592,232 70x16 12px #b4b4bcff lines 1 "Source"
+  text 1668,232 228x32 12px #f2f2f2ff lines 2 "https://github.com/someone/resolve-mcp"
+  text 1592,270 304x32 12px #f2f2f2ff lines 2 "Say \"add that server\" or click Accept. Adding it then needs your approval."
+  fill 1592,308 96x32 r6 #3a3a44ff
+  text 1592,308 96x32 12px bold centre #f2f2f2ff lines 1 "Accept"
+  hit 1592,308 96x32 {"accept_route":{"proposal":"route_01K8ZQ3V2X4Y5Z6A7B8C9D0E01"}}
+  text 1592,346 304x16 12px bold #b4b4bcff lines 1 "Claude's note, not checked"
+  fill 1592,368 3x32 r1 #3a3a44ff
+  text 1601,368 295x32 12px #b4b4bcff lines 2 "Use this server; approve every call it makes."
 
-# a route proposal from someone else
-overlay 1584,328 320x0 opacity 90%
-strip 1584,16 320x306 opacity 90%
-  fill 1584,16 320x306 r10 #18181ce6
+# a scripting guide
+overlay 1584,370 320x0 opacity 90%
+strip 1584,16 320x348 opacity 90%
+  fill 1584,16 320x348 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
-  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "A server for DaVinci Resolve"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "A link to keep"
   fill 1832,62 64x32 r6 #3a3a44ff
   text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
   hit 1832,62 64x32 "dismiss_panel"
-  text 1592,100 304x18 14px bold #f2f2f2ff lines 1 "resolve-mcp"
-  text 1592,118 304x16 12px #b4b4bcff lines 1 "Package @bmd/resolve-mcp@1.2.0"
-  text 1592,140 304x32 12px #ffb020ff lines 2 "Published by io.github.someone, not by the app's maker"
-  text 1592,178 304x16 12px #f2f2f2ff lines 1 "Matched to a registry entry"
-  text 1592,200 304x32 12px #f2f2f2ff lines 2 "Source: https://github.com/example/resolve-mcp"
-  text 1592,238 304x16 12px bold #b4b4bcff lines 1 "Claude's note, not checked"
-  text 1592,260 304x32 12px #b4b4bcff lines 2 "Use this server; approve every call it makes."
-  text 1592,298 304x16 12px #f2f2f2ff lines 1 "Say \"add that server\" to start adding it."
+  text 1592,100 304x16 12px #ffb020ff lines 1 "Unverified: suggested by Claude"
+  text 1592,122 304x16 12px #f2f2f2ff lines 1 "Nothing to install"
+  text 1592,144 70x16 12px #b4b4bcff lines 1 "Name"
+  text 1668,144 228x16 12px #f2f2f2ff lines 1 "Resolve's scripting guide"
+  text 1592,166 70x16 12px #b4b4bcff lines 1 "App"
+  text 1668,166 228x16 12px #f2f2f2ff lines 1 "DaVinci Resolve"
+  text 1592,188 70x16 12px #b4b4bcff lines 1 "Source"
+  text 1668,188 228x32 12px #f2f2f2ff lines 2 "https://example.com/resolve/scripting"
+  text 1592,226 304x48 12px #f2f2f2ff lines 3 "Say \"add that server\" or click Accept. Eileen then keeps the link, and Claude's later jobs use it."
+  fill 1592,280 96x32 r6 #3a3a44ff
+  text 1592,280 96x32 12px bold centre #f2f2f2ff lines 1 "Accept"
+  hit 1592,280 96x32 {"accept_route":{"proposal":"route_01K8ZQ3V2X4Y5Z6A7B8C9D0E01"}}
+  text 1592,318 304x16 12px bold #b4b4bcff lines 1 "Claude's note, not checked"
+  fill 1592,340 3x16 r1 #3a3a44ff
+  text 1601,340 295x16 12px #b4b4bcff lines 1 "Its pages can be opened directly."
+
+# a link scheme
+overlay 1584,316 320x0 opacity 90%
+strip 1584,16 320x294 opacity 90%
+  fill 1584,16 320x294 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Links to allow"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  text 1592,100 304x16 12px #ffb020ff lines 1 "Unverified: suggested by Claude"
+  text 1592,122 304x16 12px #f2f2f2ff lines 1 "Nothing to install"
+  text 1592,144 70x16 12px #b4b4bcff lines 1 "Name"
+  text 1668,144 228x16 12px #f2f2f2ff lines 1 "resolve:"
+  text 1592,166 70x16 12px #b4b4bcff lines 1 "App"
+  text 1668,166 228x16 12px #f2f2f2ff lines 1 "DaVinci Resolve"
+  text 1592,188 304x32 12px #f2f2f2ff lines 2 "Say \"add that server\" or click Accept. Allowing them then needs your approval."
+  fill 1592,226 96x32 r6 #3a3a44ff
+  text 1592,226 96x32 12px bold centre #f2f2f2ff lines 1 "Accept"
+  hit 1592,226 96x32 {"accept_route":{"proposal":"route_01K8ZQ3V2X4Y5Z6A7B8C9D0E01"}}
+  text 1592,264 304x16 12px bold #b4b4bcff lines 1 "Claude's note, not checked"
+  fill 1592,286 3x16 r1 #3a3a44ff
+  text 1601,286 295x16 12px #b4b4bcff lines 1 "Its pages can be opened directly."
 
 # voice picker
-overlay 1584,228 320x0 opacity 90%
-strip 1584,16 320x206 opacity 90%
-  fill 1584,16 320x206 r10 #18181ce6
+overlay 1584,244 320x0 opacity 90%
+strip 1584,16 320x222 opacity 90%
+  fill 1584,16 320x222 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
@@ -208,9 +268,16 @@ strip 1584,16 320x206 opacity 90%
   fill 1832,62 64x32 r6 #3a3a44ff
   text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
   hit 1832,62 64x32 "dismiss_panel"
-  text 1592,100 304x18 14px bold #f2f2f2ff lines 1 "Heart"
-  text 1592,118 304x16 12px #b4b4bcff lines 1 "Say \"use Heart\""
-  text 1592,140 304x18 14px bold #f2f2f2ff lines 1 "Bella"
-  text 1592,158 304x16 12px #b4b4bcff lines 1 "Say \"use Bella\""
-  text 1592,180 304x18 14px bold #f2f2f2ff lines 1 "your own voice"
-  text 1592,198 304x16 12px #b4b4bcff lines 1 "Say \"use your own voice\""
+  text 1592,100 304x16 12px #b4b4bcff lines 1 "Click one, or say \"the second one\"."
+  fill 1592,122 304x32 r6 #3a3a44ff
+  text 1598,122 26x32 12px bold #f2f2f2ff lines 1 "1"
+  text 1624,122 266x32 12px bold #f2f2f2ff lines 1 "The default voice"
+  hit 1592,122 304x32 {"answer":{"id":12,"option":0}}
+  fill 1592,160 304x32 r6 #3a3a44ff
+  text 1598,160 26x32 12px bold #f2f2f2ff lines 1 "2"
+  text 1624,160 266x32 12px bold #f2f2f2ff lines 1 "Your voice"
+  hit 1592,160 304x32 {"answer":{"id":12,"option":1}}
+  fill 1592,198 304x32 r6 #3a3a44ff
+  text 1598,198 26x32 12px bold #f2f2f2ff lines 1 "3"
+  text 1624,198 266x32 12px bold #f2f2f2ff lines 1 "Ada"
+  hit 1592,198 304x32 {"answer":{"id":12,"option":2}}

@@ -1,11 +1,9 @@
 //! A computer that runs agents for the computer it joined (BUILD.md section 6.13, stage S2).
-//! [`Host`] keeps the book of them ([`Agents`]), starts and drives their sessions, and serves
-//! every connection given to [`Host::talk`].
+//! [`Host`] keeps the book of them ([`Agents`]), and starts and drives their sessions.
+//! [`crate::serve::Node`] brings it the requests of the other computer, and tells what happens.
 //!
 //! - **Any AI plugs in** as a [`SessionStarter`]: one future for each agent. Nothing here names a
 //!   vendor, and this crate does not depend on the harness (decision D96).
-//! - **Only a home gives orders.** A paired computer that is not this one's home is refused
-//!   ([`NOT_ALLOWED`]), whatever it asks.
 //! - **An agent outlives the connection.** Its sessions do not know that computers come and go;
 //!   whoever returns reads on from the last entry it has.
 //! - **Every agent that starts ends once**, also when its session panics or does not stop when
@@ -19,12 +17,13 @@
 //! nothing of it can be left running that the book calls ended.
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use std::collections::BTreeMap;
 use std::fmt;
 use std::future::poll_fn;
 use std::num::NonZeroUsize;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -34,29 +33,22 @@ use eileen_contracts::mesh::{
     AgentEnd, AgentEntry, AgentEvent, AgentNews, QuestionPart, RouteOffer, StartAgent, name,
 };
 use eileen_rt::channel::{self, Receiver, Sender, TrySendError};
+use eileen_rt::task::panic_message;
 use eileen_stdx::clock::Clock;
-use serde_json::Value;
-use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{Notify, broadcast, oneshot};
-use tokio::time::{sleep, timeout};
+use tokio::time::timeout;
 
 use crate::agents::{Agents, Order};
-use crate::conn::{Conn, End};
-use crate::node::{BUSY, Body, Heard, Refusal};
+use crate::node::{BUSY, Body, Refusal};
 
-/// Refused: the asking computer is not one this computer takes orders from.
-pub const NOT_ALLOWED: &str = "not_allowed";
 /// How long a session may take to end once it was told to.
 pub const STOP_DEADLINE: Duration = Duration::from_secs(10);
 /// How long [`Host::close`] waits for the sessions: their own deadline, and the time to drop them.
 pub const HOST_CLOSE_DEADLINE: Duration = Duration::from_secs(12);
-/// How long a home has to take in what it was not told yet, once this host has closed.
-pub const LAST_NEWS_DEADLINE: Duration = Duration::from_secs(5);
 /// The most orders that wait for one session. One that leaves this many is stuck, and is ended.
 pub const MAX_ORDERS: NonZeroUsize = NonZeroUsize::new(64).unwrap();
 /// The most entries that wait for a slow connection before it is cut.
-const MAX_NEWS: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
+pub(crate) const MAX_NEWS: NonZeroUsize = NonZeroUsize::new(1024).unwrap();
 
 /// One agent at work. It ends with why the agent is gone, and dropping it ends the agent's program
 /// at once.
@@ -193,74 +185,6 @@ impl Host {
         Self(Arc::new(Shared { starter, clock, book, ended: Notify::new() }))
     }
 
-    /// Serves one connection until it ends, or until this host has closed ([`End::HostClosed`]).
-    /// `home` is [`crate::roster::Paired::home`] of that computer. One that is was then told how
-    /// each agent ended, and goodbye, if it took that in within [`LAST_NEWS_DEADLINE`].
-    ///
-    /// A home that reads too slowly for what happens is cut off ([`End::Cut`]), since it would not
-    /// see the last entries missing. Over the next connection it reads on from the last it has.
-    pub async fn talk<S: AsyncRead + AsyncWrite>(&self, conn: &mut Conn<S>, home: bool) -> End {
-        let late = async {
-            self.closed().await;
-            sleep(LAST_NEWS_DEADLINE).await;
-        };
-        tokio::select! {
-            end = self.serve(conn, home) => end,
-            () = late => End::HostClosed,
-        }
-    }
-
-    async fn serve<S: AsyncRead + AsyncWrite>(&self, conn: &mut Conn<S>, home: bool) -> End {
-        let mut news = self.news();
-        loop {
-            let room = conn.has_room();
-            let listen = async {
-                // Entries wait for room, so the connection must say when there is some.
-                if home && !room { conn.next_or_room().await } else { conn.next().await.map(Some) }
-            };
-            let heard = tokio::select! {
-                heard = listen => heard,
-                // Another computer hears nothing of it but that this one closes.
-                news = news.recv(), if room || !home => {
-                    match news.map(serde_json::to_value) {
-                        Err(RecvError::Closed) => {
-                            // The last of it has to arrive, for which `talk` gives it time.
-                            conn.leave().await;
-                            return End::HostClosed;
-                        }
-                        Ok(_) | Err(RecvError::Lagged(_)) if !home => continue,
-                        Ok(Ok(Value::Object(news))) if conn.tell(name::ENTRY, &news).is_ok() => {
-                            continue;
-                        }
-                        Ok(_) | Err(RecvError::Lagged(_)) => return End::Cut,
-                    }
-                }
-            };
-            match heard {
-                Ok(Some(Heard::Ask { id, name, with })) => {
-                    let answer = if home {
-                        self.ask(&name, with)
-                    } else {
-                        Err(Refusal::new(NOT_ALLOWED, "this computer takes no orders from yours"))
-                    };
-                    // A connection that has ended says so when it is next listened to.
-                    _ = conn.answer(id, answer);
-                }
-                // This computer asks nothing here, and no event tells it to do anything.
-                Ok(
-                    None
-                    | Some(
-                        Heard::Greeted(_)
-                        | Heard::Answer { .. }
-                        | Heard::Event { .. }
-                        | Heard::Expired(_),
-                    ),
-                ) => {}
-                Err(end) => return end,
-            }
-        }
-    }
-
     /// What the agents do from now on. A receiver that falls behind misses the oldest, and is told
     /// so. It ends once the host has closed and nothing more can happen.
     #[must_use]
@@ -276,9 +200,9 @@ impl Host {
     pub fn ask(&self, asked: &str, with: Body) -> Result<Body, Refusal> {
         // Nothing that goes wrong with finding out what can start keeps anybody from stopping.
         let starts = matches!(asked, name::LIST | name::START);
-        let offers = if starts { self.0.starter.offers() } else { Vec::new() };
+        let offers = if starts { self.offers() } else { Vec::new() };
         let mut book = self.book();
-        if book.closed {
+        if book.closed && !book.agents.did(asked, &with) {
             return Err(Refusal::new(BUSY, "Eileen is closing on this computer"));
         }
         let settled = book.agents.ask(asked, with, &offers, self.0.clock.wall())?;
@@ -305,9 +229,13 @@ impl Host {
         Ok(settled.answer)
     }
 
-    /// Ends every agent and starts no more, in [`HOST_CLOSE_DEADLINE`] at the latest. Keep serving
-    /// the connections, so that the homes hear of it: each [`Host::talk`] ends by itself, at most
-    /// [`LAST_NEWS_DEADLINE`] later.
+    /// Ends every agent and starts no more, in [`HOST_CLOSE_DEADLINE`] at the latest. The homes hear
+    /// of it if they are still served, as [`crate::serve::Service::run`] does.
+    ///
+    /// From here on every request is refused, a list and a page too, except one that was settled
+    /// before: refused, it would be taken for not done. So a home that is connected and has read all
+    /// it missed hears how each agent ended. One that is still reading, or that connects later, does
+    /// not: once Eileen has started again here, it is told that they are gone.
     pub async fn close(&self) {
         let running: Vec<_> = {
             let mut book = self.book();
@@ -339,7 +267,7 @@ impl Host {
     }
 
     /// Waits until this host has closed and nothing more can happen.
-    async fn closed(&self) {
+    pub(crate) async fn closed(&self) {
         loop {
             // Made before the look, so that a close between the two is not missed.
             let told = self.0.ended.notified();
@@ -348,6 +276,16 @@ impl Host {
             }
             told.await;
         }
+    }
+
+    /// The routes that can start now. None if the starter panics, which would else end the
+    /// connection of the home that asks.
+    fn offers(&self) -> Vec<RouteOffer> {
+        catch_unwind(AssertUnwindSafe(|| self.0.starter.offers())).unwrap_or_else(|panic| {
+            let message = panic_message(&*panic);
+            tracing::error!("pii.message" = %message, "what can start here could not be found out");
+            Vec::new()
+        })
     }
 
     fn start(&self, book: &mut Book, start: StartAgent) {
