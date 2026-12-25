@@ -23,8 +23,8 @@
 //!   restarts the core from its snapshot, with its children gone.
 //! - The profiles `default`, `barge-in-heavy`, `many-jobs`, `flaky-sidecars`, `media-playing`
 //!   and `low-memory` (`heavy-app` and `roomy` follow with the machine's facts).
-//! - Outside agents (section 2.19) on a bench of their own: every state of a few scenes
-//!   ([`guest`]). They join the world once the core serves them.
+//! - Outside agents (section 2.19) on a bench of their own: every state of a few scenes, and
+//!   seeded runs over years ([`guest`]). They join the world once the core serves them.
 //! - The `eileen-sim` binary ([`cli`]) and the `sim` fuzz target's entry (`fuzz_entry`).
 //!
 //! # Does not own
@@ -75,7 +75,7 @@
 //!   the world's own check (`it::barge_in`), and
 //!   `it::turn::exhaustive` to depth 6, or to the depth in `EILEEN_EXHAUSTIVE_DEPTH` (8 nightly);
 //!   invariant 17 over handoffs (`it::handoff`, `it::pr_seeds::handoffs`), and invariant 18 over
-//!   outside agents (`it::guest`).
+//!   outside agents (`it::guest`, `it::pr_seeds::guests`).
 //! - A bug here starts as a seed that fails only on one OS.
 //!
 //! # Traps

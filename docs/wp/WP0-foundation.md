@@ -409,14 +409,14 @@ file at the commit the run is for; zizmor asks for it, and check 20 now accepts 
 (`xtask/src/sim.rs`); without `--minutes`, `sim` hands its arguments to `eileen-sim`. It builds the
 simulator optimized, with its assertions still in, and runs as many seeds at once as the guard gives
 compile jobs, each a process of its own. The next seed is always of the profile that has had a
-processor for the shortest time, until each has had its minutes. The handoffs to screen drivers
-count as a profile here too, so the seven of them take 53 minutes at 30 minutes each with four seeds
-at once. One seed of a profile in ten runs twice and has to give the same trace. A seed that still
-runs after 5 minutes hangs and has failed, and ten failures end a profile. The guard looks at memory
-every 10 s, and no seed starts while there is too little. The run ends with a report, also in
-`target/sim-report.md`: how many seeds of each profile passed and, where one failed, the seed that
-did so in the fewest steps, what it printed last and the command that replays it. What every failed
-seed printed stays in `target/sim-logs/` until the next run.
+processor for the shortest time, until each has had its minutes. The handoffs to screen drivers and
+the outside agents each count as a profile here too, so the eight of them take 60 minutes at 30
+minutes each with four seeds at once. One seed of a profile in ten runs twice and has to give the
+same trace. A seed that still runs after 5 minutes hangs and has failed, and ten failures end a
+profile. The guard looks at memory every 10 s, and no seed starts while there is too little. The run
+ends with a report, also in `target/sim-report.md`: how many seeds of each profile passed and, where
+one failed, the seed that did so in the fewest steps, what it printed last and the command that
+replays it. What every failed seed printed stays in `target/sim-logs/` until the next run.
 
 `simulator.yml` is called by other workflows, as `fuzz.yml` is, and like it has a token that can
 only read, uses no cache and shows xtask's report on the page of the run. It runs on Linux and on
@@ -887,6 +887,15 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   the array leaves out the field names, so a body read within its kind's limit can outgrow it
   when written back (#227). The speech codec reads a `Hello` only as the object section 3.3.7
   gives (`eileen-contracts::speech::codec::tests::a_hello_is_read_only_from_a_token_object`).
+- The same gap was open for command and event bodies and for a PCM frame's JSON header, and an
+  object check of the first byte cannot close it there: serde reads a struct from an array at
+  any depth, and an `f32` read from `0` or `1e12` is written back as `0.0` or `1000000000000.0`,
+  so an `Embedding` vector of zeros nearly doubles when written back (#260). The codec now
+  counts the bytes the writer would write for each decoded command, event and PCM header,
+  without allocating, and refuses the frame with `BadLength` when that form is over its kind's
+  limit. The tests are
+  `eileen-contracts::speech::codec::tests::an_event_whose_embedding_would_outgrow_its_limit_is_refused`
+  and the two beside it.
 - On Windows the build guard's clock (`Instant`) goes on while the computer sleeps, as it does not
   on Linux and macOS, so a step beside others that sleeps past its limit counts as hung and is
   stopped: a simulator seed after 5 minutes. Keep a Windows PC awake for a long run.
