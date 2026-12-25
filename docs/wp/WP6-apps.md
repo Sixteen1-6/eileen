@@ -194,6 +194,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   frame that shows 15:30, on a timeline with a leader too, and "1:15:30" on the one that shows
   1:15:30. `it::resolve` plays it against the made-up Resolve, from a page that has no playhead.
   The tool handler that uses it is still open.
+- 2026-12-25: how sharp a face is (acceptance 3, in part). `eileen_apps::image` measures it on the
+  brightness of a still's pixels, as section 2.7 says. In its tests a sharpen filter raises the
+  number by more than 15 percent, also when half the contrast went with it or the light changed.
+  Other changes, such as more contrast, light from one side, more grain or sharper grain alone,
+  raise it by less. Reading the still from its file, YuNet on the committed synthetic image and the
+  tool handler are still open.
 - 2026-12-25: the 10-minute fuzz runs, with `cargo xtask fuzz`: `registry_reply` over 7,807,237
   inputs, `media_link` over 9,578,561, `npm_lock` over 2,647,908, `resolve_settings` over
   20,192,403, `resolve_reply` over 4,931,230, `tool_list` over 131,023 and `pypi_install` over
