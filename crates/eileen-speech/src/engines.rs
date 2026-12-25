@@ -11,9 +11,9 @@
 //!
 //! **Missing models** are named all at once, with the command that fetches them, before anything
 //! loads. A missing listening model ends the start; a missing voice does not, and replies are then
-//! only shown, as for a voice that fails to load. A missing ONNX Runtime ends the start next. Each
-//! of the two has an exit code of its own, by which the core can say what to do
-//! (`run::RunError::code`).
+//! only shown, as for a voice that fails to load, and the core is told why. A missing ONNX Runtime
+//! ends the start next. Each of the two has an exit code of its own, by which the core can say what
+//! to do (`run::RunError::code`).
 //!
 //! **The limit.** Loading may take [`LOAD_WITHIN`], 100 s, of the 120 s the core allows a start.
 //! A wait for a thread's engine ends there, and the start gives up with the engine's name. A load
@@ -46,6 +46,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use eileen_contracts::speech::VoiceLoss;
 use eileen_stdx::clock::Clock;
 use tokio::time::{Instant, timeout_at};
 
@@ -155,8 +156,8 @@ impl<F> Ears<F> {
 pub(crate) struct Loaded<F, D> {
     pub(crate) ears: Ears<F>,
     pub(crate) detector: D,
-    /// `None` without a voice: replies are then only shown.
-    pub(crate) voice: Option<Voice>,
+    /// Or why there is none: replies are then only shown.
+    pub(crate) voice: Result<Voice, VoiceLoss>,
     /// The threads that hold a model, also a voice's that did not load, for the end to wait for.
     pub(crate) threads: Vec<EngineThread>,
 }
@@ -230,7 +231,7 @@ pub(crate) fn stub(
         }
     };
     let ears = Ears { vad: || Loud, asr };
-    Ok(Loaded { ears, detector: OnlySilence, voice: Some(voice), threads: vec![thread] })
+    Ok(Loaded { ears, detector: OnlySilence, voice: Ok(voice), threads: vec![thread] })
 }
 
 /// The engines as the log names them.

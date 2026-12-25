@@ -31,8 +31,8 @@
 //!   cloneable: the key and the level of each, what becomes of its calls, and how a stop closes
 //!   the tools to it and tells it to stop. `Core::step` does not use it yet.
 //! - The `UserError`s the core builds, with their sentences (`user_error`), put on the bus: the
-//!   primary brain process stopped by itself, and `JobKindUnavailable`, the refusal of an
-//!   `ml_project` dispatch before routing and admission, its sentence also the call's result.
+//!   primary brain stopped by itself, speech has no voice, and `JobKindUnavailable`, the refusal of
+//!   an `ml_project` dispatch before routing and admission, its sentence also the call's result.
 //! - [`CorePorts`] and [`CoreConfig`]: what the runtime hands the core at start, with
 //!   [`LocalTime`], the PC's offsets from UTC and when they change.
 //! - [`shell`], pure, not used yet: a worker's command line read as every shell reads it, with
@@ -670,6 +670,10 @@ impl Core {
                 let mut out = Vec::new();
                 self.turns.speak_done(speak, &mut out);
                 self.apply(cx, out);
+            }
+            VoiceEvent::VoiceLost { why } => {
+                let error = user_error::voice_lost(why);
+                cx.emit(TraceCtx::default(), BusEvent::UserError(error));
             }
             VoiceEvent::SpeechEnded { .. }
             | VoiceEvent::Embedding { .. }

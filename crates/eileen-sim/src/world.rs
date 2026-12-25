@@ -965,6 +965,7 @@ const fn turn_of(input: &Input) -> Option<eileen_contracts::ids::TurnId> {
         | VoiceEvent::CheckResult { .. }
         | VoiceEvent::SpeakerMatch { .. }
         | VoiceEvent::Health { .. }
+        | VoiceEvent::VoiceLost { .. }
         | VoiceEvent::MicElsewhereAt { .. } => None,
     }
 }
