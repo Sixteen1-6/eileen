@@ -14,11 +14,12 @@
 # lists neither yet), `linux_proc_stat` and
 # `linux_sock_diag`, which WP10 adds for the Linux caller checks in `eileen-supervisor`, whose
 # Linux `ipc` forms decision D86 gives it, `audioserver_packet`, which WP10 adds for the
-# audio-server client's packets in `eileen-audioserver-linux`, and `download_head`, which WP4 adds
-# for the answers to `eileen-speech setup`'s downloads. Each target calls `fuzz_entry::<target>` in
-# a crate that builds on Linux, owned by the package section 4.7's table names (`speech_frame`'s is
-# in `eileen-speech`, its parser in `eileen-contracts`); that crate's corpus replay test runs the
-# same function on every OS (on Linux only for the Linux targets).
+# audio-server client's packets in `eileen-audioserver-linux`, `download_head`, which WP4 adds
+# for the answers to `eileen-speech setup`'s downloads, and `job_log`, which WP0 adds for the logs
+# that `cargo xtask failures` reads (nor is that one in the table yet). Each target calls
+# `fuzz_entry::<target>` in a crate that builds on Linux, owned by the package section 4.7's table
+# names (`speech_frame`'s is in `eileen-speech`, its parser in `eileen-contracts`); that crate's
+# corpus replay test runs the same function on every OS (on Linux only for the Linux targets).
 
 [package]
 name = "eileen-fuzz"
@@ -63,6 +64,7 @@ eileen-skills = { path = "../crates/eileen-skills" }
 eileen-speech = { path = "../crates/eileen-speech" }
 eileen-stub-harness = { path = "../crates/eileen-stub-harness" }
 eileen-supervisor = { path = "../crates/eileen-supervisor" }
+xtask = { path = "../xtask" }
 
 [[bin]]
 name = "audioserver_packet"
@@ -165,6 +167,13 @@ bench = false
 [[bin]]
 name = "incident_bundle"
 path = "fuzz_targets/incident_bundle.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "job_log"
+path = "fuzz_targets/job_log.rs"
 test = false
 doc = false
 bench = false
