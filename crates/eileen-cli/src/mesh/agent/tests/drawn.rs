@@ -328,6 +328,8 @@ impl World {
                 | AgentEvent::Said { .. }
                 | AgentEvent::ToolUsed { .. }
                 | AgentEvent::ToolDone { .. }
+                | AgentEvent::Wants(_)
+                | AgentEvent::Permitted { .. }
                 | AgentEvent::Ended { .. }
                 | AgentEvent::Other => {}
             }
