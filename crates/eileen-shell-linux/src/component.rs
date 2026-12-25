@@ -68,7 +68,8 @@
 //!   once the desktop has answered for both, a WARN unless both are, and another when one of them
 //!   changes: a later try that worked, a watcher or a portal that came or went. A try that fails
 //!   as the last did is no change. The hotkey's answer is the desktop's to the bind, so while its
-//!   dialog waits for the user there is no line, for up to [`CONSENT_WAIT`](crate::CONSENT_WAIT).
+//!   dialog waits for the user there is no line, for up to [`CONSENT_WAIT`](crate::CONSENT_WAIT),
+//!   and then one that says nobody answered it.
 //!   `shell.unserved` says that the shell did not start, or that a toast was not shown, the latter
 //!   again only after one was. The end of the run says nothing.
 //! - **The end.** At shutdown, or once the effect source closes, the component stops the toast
