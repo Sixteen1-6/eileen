@@ -2533,7 +2533,7 @@ streams, and `Unavailable` to opting back in (`eileen-audio-linux`'s `endpoints.
 
 | Trait (methods counted) | Windows | Linux |
 |---|---|---|
-| `ShellHost` (8) | 2: `set_tray`, and `register_hotkey` for the mute hotkey alone, once `WinShell::start` runs (#586, #590) | 8, `LinuxShell` (#64, #107, #110, #514), whose mute hotkey and tray's mute item reach a sink as mutes (`with_inputs`, #625), a press as a toggle when it may unmute (`wp10/portal-press-unmutes`), and whose `register_hotkey` reads #588's grammar (#623); `register_hotkey` and `watch_input` need the portal's `GlobalShortcuts`, which Ubuntu 24.04's GNOME 46 lacks, and `set_tray` a tray watcher |
+| `ShellHost` (8) | 2: `set_tray`, and `register_hotkey` for the mute hotkey alone, once `WinShell::start` runs (#586, #590) | 8, `LinuxShell` (#64, #107, #110, #514), whose mute hotkey and tray's mute item reach a sink as mutes (`with_inputs`, #625), a press as a `MutePress` when it may unmute (`wp10/mute-press-linux`), and whose `register_hotkey` reads #588's grammar (#623); `register_hotkey` and `watch_input` need the portal's `GlobalShortcuts`, which Ubuntu 24.04's GNOME 46 lacks, and `set_tray` a tray watcher |
 | `PathProbe` (7) | 5: all but `shortcut_target` and `handler` (#445) | 7, `LinuxPathProbe` (#298, #449, #460) |
 | `SystemMemory` (1) | 0 | 1, `LinuxSystemMemory` (#64) |
 | `MachineIdentity` (1) | 0 | 1, `FileMachineIdentity` |

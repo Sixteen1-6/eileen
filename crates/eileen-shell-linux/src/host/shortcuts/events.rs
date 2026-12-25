@@ -66,7 +66,7 @@ pub enum LinuxShellEvent {
     /// click came from a device (BUILD.md section 3.3, beside `UserInput`). The shell itself maps a
     /// choice of [`MUTE_ITEM`](crate::MUTE_ITEM) to `SetMute(true)` alone
     /// ([`LinuxShell::with_inputs`](crate::LinuxShell::with_inputs)), and a root must never map one
-    /// to them.
+    /// to `Approve`, `Deny` or any input that can unmute.
     TrayChoice(String),
 }
 

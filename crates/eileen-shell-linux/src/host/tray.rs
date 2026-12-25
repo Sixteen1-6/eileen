@@ -297,10 +297,69 @@ async fn ready<F: Future + Unpin>(slot: &mut Option<F>) -> F::Output {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::mpsc;
+    use std::path::PathBuf;
+    use std::sync::{Arc, mpsc};
     use std::time::Duration;
 
-    use super::{Shown, wait_after};
+    use eileen_contracts::core_io::UserInput;
+    use eileen_contracts::hud::{MuteMark, MuteSeen};
+    use eileen_contracts::ids::PressId;
+    use eileen_dbus_linux::Bridge;
+    use eileen_platform::{Deadline, PlatformError, TrayState};
+    use eileen_stdx::clock::{Clock, ManualClock};
+
+    use super::super::{MUTE_HOTKEY, settling};
+    use super::{Shown, TRAY, wait_after};
+    use crate::{
+        LinuxShell, LinuxShellEvent, LinuxShellSettings, NotifierSettings, ShortcutNames,
+        TraySettings,
+    };
+
+    /// A shell whose calls end soon, on a bridge to a bus that is not there.
+    fn shell(clock: Arc<ManualClock>) -> LinuxShell {
+        let nowhere = "unix:path=/nonexistent/eileen-bus";
+        let settings = LinuxShellSettings {
+            notifier: NotifierSettings::default(),
+            autostart_dir: None,
+            autostart_id: String::new(),
+            program: PathBuf::new(),
+            arguments: Vec::new(),
+            deadline: Deadline::after(Duration::from_millis(20)),
+            shortcut_names: ShortcutNames::default(),
+            portal_retry_after: Vec::new(),
+            tray: TraySettings::default(),
+        };
+        LinuxShell::new(Bridge::on_addresses(nowhere, nowhere).unwrap(), settings).with_clock(clock)
+    }
+
+    /// The test is the holder: it leaves the ask for the new mute where it is, as a slow one does,
+    /// then tells what the item has drawn, as the real one does.
+    #[test]
+    fn a_press_names_the_mute_the_holder_drew_not_the_one_the_shell_was_given() {
+        let clock = Arc::new(ManualClock::default());
+        let shell = shell(Arc::<ManualClock>::clone(&clock));
+        let (_asks, holder) = shell.tray();
+        let holder = holder.unwrap();
+        // Each press comes 2 s after the last mute, past any doubt about who asked for it.
+        let press = || {
+            clock.advance(Duration::from_secs(2));
+            let made = Some(clock.mono());
+            let press = LinuxShellEvent::Hotkey { id: MUTE_HOTKEY, made };
+            settling(&shell.unmuting).settle(&press, clock.mono())
+        };
+        let unmute = |press: u64, epoch: u64| {
+            let seen = Some(MuteSeen { muted: true, epoch });
+            Some(UserInput::MutePress { press: PressId(press), seen })
+        };
+        (holder.shown.0)(Some(1));
+        let anew = MuteMark { epoch: 3, answers: None };
+        let muted = TrayState { muted: true, ..TrayState::default() };
+        let late = Err(PlatformError::DeadlineExceeded { call: TRAY });
+        assert_eq!(shell.set_tray_for(muted, anew), late, "the holder has yet to take it");
+        assert_eq!(press(), unmute(0, 1), "the mute the tray shows, not the new one");
+        (holder.shown.0)(Some(3));
+        assert_eq!(press(), unmute(1, 3), "the new one, once it is drawn");
+    }
 
     #[test]
     fn a_holder_that_ends_tells_that_the_tray_shows_no_mute() {

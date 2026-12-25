@@ -293,7 +293,8 @@ struct Mic {
 enum Job {
     /// A toast to show.
     Toast(Toast),
-    /// The mute changed: the thread shows what [`ShellThread::mic`] holds by then.
+    /// The mute, its number or the last press answered changed: the thread shows what
+    /// [`ShellThread::mic`] holds by then.
     Tray,
     /// The mute hotkey's next try is due.
     Hotkey,
@@ -311,8 +312,8 @@ async fn take_effects(effects: &mut dyn EffectSource, thread: &ShellThread, foll
             && follow_hud
         {
             let now = Mic { muted: state.mic == MicState::Muted, mark: state.mute };
-            // The latest wins, and a snapshot that leaves the mute as it was, such as a new
-            // `Hearing` level, hands the thread nothing.
+            // The latest wins, and a snapshot that leaves the mute, its number and the last press
+            // answered as they were, such as a new `Hearing` level, hands the thread nothing.
             let changed = |shown: &mut Mic| std::mem::replace(shown, now) != now;
             if !thread.mic.send_if_modified(changed) {
                 continue;
