@@ -161,13 +161,15 @@ mod fake {
     impl FakePersonCheck {
         /// Answers the open question, and says whether there was one. An answer is never kept for a
         /// question that opens later, since no implementation may do that.
+        #[must_use]
         pub fn answer(&self, answer: CheckAnswer) -> bool {
             let mut state = lock(&self.desk.state);
             let answers = state.open && state.answer.is_none();
             if answers {
                 state.answer = Some(answer);
-                self.desk.changed.notify_all();
             }
+            drop(state);
+            self.desk.changed.notify_all();
             answers
         }
 
@@ -178,6 +180,7 @@ mod fake {
             if state.open {
                 state.takes_it_up();
             }
+            drop(state);
             self.desk.changed.notify_all();
         }
 
@@ -264,7 +267,9 @@ mod fake {
                 .unwrap_or_else(PoisonError::into_inner);
             state.open = false;
             let answer = state.answer.take();
-            if self.over.swap(true, Ordering::SeqCst) {
+            let taken_back = self.over.swap(true, Ordering::SeqCst);
+            drop(state);
+            if taken_back {
                 return Ok(CheckAnswer::Closed);
             }
             answer.ok_or(PlatformError::DeadlineExceeded { call: "ask" })
@@ -354,12 +359,14 @@ mod tests {
             let question = person.question(words("run git push"));
             let asking = shown(&person, &question);
             assert!(person.is_open(), "it stays open");
-            if answered {
-                person.answer(CheckAnswer::Denied);
+            let taken = if answered {
+                person.answer(CheckAnswer::Denied)
             } else {
                 question.take_back();
-                person.answer(CheckAnswer::Allowed);
-            }
+                // It may be open for a moment longer. This answer counts for nothing either way.
+                person.answer(CheckAnswer::Allowed)
+            };
+            assert!(taken || !answered, "it was open");
             assert_eq!(asking.join().unwrap(), Ok(expected), "how it ended");
             assert!(!person.is_open(), "it is closed");
         }
@@ -372,8 +379,8 @@ mod tests {
         let asking = shown(&person, &first);
         assert_eq!(second.ask(MINUTE), Ok(CheckAnswer::Busy), "one at a time");
         assert_eq!(person.asked().len(), 1, "it was not shown");
-        person.answer(CheckAnswer::Denied);
-        assert_eq!(asking.join().unwrap(), Ok(CheckAnswer::Denied), "the first goes on as it was");
+        assert!(person.answer(CheckAnswer::Denied), "the first is still open");
+        assert_eq!(asking.join().unwrap(), Ok(CheckAnswer::Denied), "it goes on as it was");
 
         person.set_person(FakePerson::Answers(CheckAnswer::Busy));
         assert_eq!(second.ask(MINUTE), Ok(CheckAnswer::Busy), "the sensor is in use");
