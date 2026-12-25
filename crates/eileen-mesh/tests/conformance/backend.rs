@@ -414,14 +414,15 @@ impl Bench<'_> {
         assert_eq!(state, AgentState::Idle, "the wait outlasted it, and the agent worked on");
     }
 
-    /// Looks until `wanted` is so, again each time something happens.
+    /// Looks until `wanted` is so, again when something happens and each second.
     async fn until(&self, wanted: impl AsyncFn() -> bool) {
         // Before the first look, so that nothing happens unseen between the two.
         let mut events = self.backend.events();
         let looks = async {
             while !wanted().await {
-                // Whoever falls behind looks too.
-                assert_ne!(events.recv().await, Err(RecvError::Closed), "nothing is told any more");
+                // An event only says when to look, and may come before what it is about.
+                let heard = timeout(Duration::from_secs(1), events.recv()).await;
+                assert_ne!(heard, Ok(Err(RecvError::Closed)), "nothing is told any more");
             }
         };
         timeout(PATIENCE, looks).await.unwrap();
