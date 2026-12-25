@@ -5,7 +5,7 @@ use eileen_contracts::hud::{
     Corner, HeardLine, HudApproval, HudInput, HudJob, HudLayout, HudLease, HudPanel, HudState,
     HudWatch, Indicators, MicState, MuteMark,
 };
-use eileen_contracts::ids::{Personal, TurnId, Untrusted, WallTime};
+use eileen_contracts::ids::{CallId, Personal, TurnId, Untrusted, WallTime};
 use eileen_contracts::jobs::{JobStatus, Tier};
 
 use super::{Ctx, NORMAL, OPACITY_RANGE, SCALE_RANGE, Scale, Screen, Standing, layout};
@@ -26,6 +26,7 @@ mod room;
 mod routes;
 mod settings;
 mod speech;
+mod strip_buttons;
 mod whole;
 mod words;
 
@@ -173,6 +174,8 @@ fn all_on() -> Indicators {
         rendering_voice: true,
         desktop_jobs_paused: true,
         machine: None,
+        go_back: None,
+        save_test: None,
     }
 }
 
@@ -282,8 +285,12 @@ fn everything_stays_on_its_window_and_the_screen() {
                     state.layout.scale_pct = scale_pct;
                     state.layout.high_contrast = high_contrast;
                     state.mic = mic;
-                    state.indicators =
-                        Indicators { machine: state.indicators.machine.take(), ..all_on() };
+                    state.indicators = Indicators {
+                        machine: state.indicators.machine.take(),
+                        go_back: busy.then(|| CallId::from_parts(8, 5)),
+                        save_test: busy.then(|| TurnId::from_parts(9, 4)),
+                        ..all_on()
+                    };
                     let frame = lay(&state, &screen);
                     let case = format!("{corner:?} {scale_pct}% {high_contrast} on {screen:?}");
                     all_in_place(&frame, &screen, &case);
