@@ -1,13 +1,17 @@
 //! No speaker takes Eileen's sound, through `Core::step`: what was not heard is on the HUD with the
-//! rest of the reply, each utterance is tried aloud, and a question shows that it was taken.
+//! rest of the reply, each reply is tried aloud, a question shows that it was taken, and news of
+//! jobs waits for a speaker with a place of its own on the HUD.
 
-use eileen_contracts::core_io::{AudioCmd, Effect, Input, PlaybackEvent};
-use eileen_contracts::ids::{SpeakId, TurnId};
+use eileen_contracts::core_io::{ActivityEvent, AudioCmd, Effect, Input, PlaybackEvent, UserInput};
+use eileen_contracts::ids::{JobId, SpeakId, TurnId, WorkerSessionId};
 use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
 
+use super::calls::microphone;
 use super::jobs::{finished, worker_ready};
+use super::screen::{at_a_pause, deep_answer};
 use super::steering::start;
-use super::{Harness, ask_brain, brain_turn, delta, done, spoken, timer_set, typed};
+use super::{Harness, ask_brain, brain_turn, cli, delta, done, spoken, timer_set, typed};
+use crate::CoreConfig;
 
 const fn clause_ready(speak: SpeakId) -> Input {
     Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 30, samples: 1_000 })
@@ -69,26 +73,39 @@ fn an_answer_that_no_speaker_took_is_shown_whole_and_the_next_is_tried_aloud() {
     }
 }
 
-/// The HUD's line has the end of the answer too. "Go on" could only put the words from before that
-/// in its place, so it waits for a speaker.
+/// The end of the answer was only shown, and "go on" says that too. It tries whether or not the core
+/// heard of a speaker: a device that is back unreported takes it, and with none the words return.
 #[test]
-fn what_was_not_heard_when_the_speaker_went_is_shown_and_said_once_one_is_back() {
+fn go_on_says_all_that_the_hud_has_of_an_answer_whose_speaker_went() {
     let (mut h, _, turn) = answering(500);
     lose(&mut h);
     assert_eq!(h.hud_line(), Some("water to the sea."), "from the word that was cut");
     h.step(delta(turn, "shape valleys."));
     h.step(done(turn));
-    let line = Some("water to the sea. They shape valleys.");
-    assert_eq!(h.hud_line(), line);
+    let line = "water to the sea. They shape valleys.";
+    assert_eq!(h.hud_line(), Some(line));
+    for back in [false, false, true] {
+        if back {
+            h.step(BACK);
+        }
+        let said = spoken(&h.say("Eileen, go on"));
+        assert_eq!(said.first().map(|(_, words)| words.join(" ")).as_deref(), Some(line));
+        lose(&mut h);
+        assert_eq!(h.hud_line(), Some(line), "nobody heard it");
+    }
+}
+
+/// What is left of it follows on the HUD, and "go on" would cut it off there.
+#[test]
+fn go_on_with_no_speaker_leaves_an_answer_that_still_comes_alone() {
+    let (mut h, _, turn) = answering(500);
+    lose(&mut h);
     let effects = h.say("Eileen, go on");
+    assert!(!effects.iter().any(|e| matches!(e, Effect::Brain(_))), "{effects:?}");
     assert!(spoken(&effects).is_empty(), "{effects:?}");
-    assert_eq!(h.hud_line(), line);
-    h.step(BACK);
-    let said = spoken(&h.say("Eileen, go on"));
-    assert_eq!(
-        said.first().map(|(_, words)| words.join(" ")).as_deref(),
-        Some("water to the sea.")
-    );
+    h.step(delta(turn, "shape valleys."));
+    h.step(done(turn));
+    assert_eq!(h.hud_line(), Some("water to the sea. They shape valleys."));
 }
 
 #[test]
@@ -125,20 +142,190 @@ fn a_reply_that_the_user_stopped_is_not_shown_when_the_speaker_goes() {
     assert_eq!(h.core.turns().rest(), Some("water to the sea."));
 }
 
+/// Talk in the room that may not be for her leaves the line where it is, also while the core waits
+/// for the position of a device that is gone.
 #[test]
-fn a_fast_reply_and_an_announcement_that_no_speaker_took_are_shown() {
-    let mut h = Harness::new();
-    let (_, session) = start(&mut h, "general", "the report");
+fn talk_in_the_room_right_after_the_loss_leaves_the_rest_on_the_hud() {
+    let mut h = Harness::with(CoreConfig::default(), vec!["and we could take the bikes"]);
+    let turn = ask_brain(&mut h, "Eileen, how far is the sea?");
+    let speak = spoken(&h.step(delta(turn, "It is two miles away. "))).remove(0).0;
+    h.step(done(turn));
+    h.step(clause_ready(speak));
+    h.step(played(speak, 500));
+    let effects = h.step(Input::Playback(PlaybackEvent::Stalled));
+    let (timer, _) = timer_set(&effects).expect("the wait has an end");
+    h.say("and we could take the bikes");
+    let (talk, message) = brain_turn(&h.step(Input::Timer(timer))).expect("asked");
+    assert!(message.contains("[addressee: unsure]"), "{message}");
+    assert_eq!(h.hud_line(), Some("miles away."));
+    h.step(delta(talk, "---ignore---"));
+    h.step(done(talk));
+    assert_eq!(h.hud_line(), Some("miles away."));
+}
+
+const REPORT: &str = "The report is done. Claude says: Done.";
+const LETTER: &str = "The letter is done. Claude says: Done.";
+
+/// The news that has a row of its own on the HUD, with the job it is about.
+fn rows(h: &Harness) -> Vec<(JobId, &str)> {
+    let jobs = &h.hud.as_ref().expect("a HUD state").jobs;
+    jobs.iter().filter_map(|job| Some((job.id, job.line.as_ref()?.get().as_str()))).collect()
+}
+
+/// A job called `title`, with its worker at work.
+fn working(h: &mut Harness, title: &str) -> (JobId, WorkerSessionId) {
+    let (job, session) = start(h, "general", title);
     h.step(Input::Worker(session, worker_ready()));
-    assert_eq!(spoken(&h.say("Eileen, what time is it?")).len(), 1);
+    (job, session)
+}
+
+/// The brain says `answer`, and no speaker takes it.
+fn answered_unheard(h: &mut Harness, question: &str, answer: &str) {
+    let turn = ask_brain(h, question);
+    assert_eq!(spoken(&h.step(delta(turn, answer))).len(), 1, "tried aloud");
+    lose(h);
+    h.step(done(turn));
+}
+
+/// News waits for a speaker as it does for an unmute, and until then it is on the HUD. No piece of
+/// it takes the place of an answer that nobody heard, nor that of another.
+#[test]
+fn news_waits_for_a_speaker_in_a_place_of_its_own_on_the_hud() {
+    let mut h = Harness::new();
+    let (report, session) = working(&mut h, "the report");
+    let (letter, other) = working(&mut h, "the letter");
+    answered_unheard(&mut h, "Eileen, how far is the sea?", "It is two miles away. ");
+    h.step(Input::Worker(session, finished()));
+    h.step(Input::Worker(other, finished()));
+    for _ in 0..3 {
+        assert_eq!(h.hud_line(), Some("It is two miles away."));
+        assert_eq!(rows(&h), [(report, REPORT), (letter, LETTER)]);
+        assert!(at_a_pause(&mut h).is_empty(), "nobody would hear it");
+    }
+    h.step(BACK);
+    assert_eq!(at_a_pause(&mut h).join(" "), REPORT);
+    assert_eq!(at_a_pause(&mut h).join(" "), LETTER);
+    assert!(at_a_pause(&mut h).is_empty() && rows(&h).is_empty(), "each is told once");
+}
+
+/// Its first words found no speaker, or it was cut off halfway.
+#[test]
+fn news_that_the_lost_speaker_cut_off_is_told_again_whole() {
+    for heard in [0, 500] {
+        let mut h = Harness::new();
+        let (_, session) = working(&mut h, "the report");
+        h.step(Input::Worker(session, finished()));
+        h.wait(1_000);
+        let told = h.step(Input::Activity(ActivityEvent::PhysicalInput));
+        let speak = spoken(&told).remove(0).0;
+        if heard > 0 {
+            h.step(clause_ready(speak));
+            h.step(played(speak, heard));
+        }
+        lose(&mut h);
+        assert_eq!(h.hud_line(), Some(REPORT), "the line is free");
+        assert!(rows(&h).is_empty(), "it is there once");
+        let effects = h.say("Eileen, go on");
+        assert!(spoken(&effects).is_empty(), "no reply was cut off: {effects:?}");
+        assert_eq!(h.hud_line(), Some(REPORT));
+        h.step(BACK);
+        assert_eq!(at_a_pause(&mut h).join(" "), REPORT);
+    }
+}
+
+/// On a PC without a speaker nothing says that the user read it. It stays through the answer to
+/// what they ask next, since that is when they look, and it does not pile up.
+#[test]
+fn news_that_nobody_can_hear_leaves_with_the_question_after_an_answer_beside_it() {
+    let mut h = Harness::new();
+    let (report, session) = working(&mut h, "the report");
+    let (letter, other) = working(&mut h, "the letter");
     lose(&mut h);
-    assert_eq!(h.hud_line(), Some("It's 3:05 pm."));
-    let effects = h.step(Input::Worker(session, finished()));
-    let (timer, at) = timer_set(&effects).expect("a second of quiet");
-    h.now_ms = at.0 / 1_000_000;
-    assert_eq!(spoken(&h.step(Input::Timer(timer))).len(), 1, "announced");
+    h.step(Input::Worker(session, finished()));
+    assert_eq!(h.hud_line(), Some(REPORT), "nothing else is there");
+    let turn = brain_turn(&h.step(cli("how far is the sun?"))).expect("asked").0;
+    h.step(delta(turn, "It is far. "));
+    assert_eq!((h.hud_line(), rows(&h)), (Some("Thinking..."), vec![(report, REPORT)]));
     lose(&mut h);
-    assert_eq!(h.hud_line(), Some("The report is done. Claude says: Done."));
+    h.step(done(turn));
+    h.say("so I told him");
+    ask_brain(&mut h, "Eileen, how far is the sea");
+    assert_eq!(rows(&h), [(report, REPORT)], "no answer that the user asked for came yet");
+    answered_unheard(&mut h, "Eileen, from here?", "It is two miles away. ");
+    assert_eq!(rows(&h), [(report, REPORT)], "beside the answer");
+    h.step(Input::Worker(other, finished()));
+    assert_eq!(rows(&h), [(report, REPORT), (letter, LETTER)]);
+    h.step(typed("what time is it"));
+    assert_eq!((h.hud_line(), rows(&h)), (None, vec![(letter, LETTER)]), "a command counts too");
+    lose(&mut h);
+    assert_eq!(h.hud_line(), Some("It's 3:05 pm."), "nor did a speaker take that");
+    ask_brain(&mut h, "Eileen, and the lake?");
+    assert_eq!(rows(&h), []);
+    h.step(typed("stop"));
+    h.step(BACK);
+    assert!(at_a_pause(&mut h).is_empty(), "it is old news by now");
+}
+
+/// It is about no single job, so without room on the line it stands after what is there.
+#[test]
+fn what_came_of_a_calls_jobs_is_on_the_hud_while_no_speaker_works() {
+    let summary = "During the call, 1 job completed.";
+    for answer in [None, Some("It is two miles away. ")] {
+        let mut h = Harness::new();
+        let (_, session) = working(&mut h, "the report");
+        lose(&mut h);
+        if let Some(answer) = answer {
+            answered_unheard(&mut h, "Eileen, how far is the sea?", answer);
+        }
+        h.step(microphone(true));
+        h.step(Input::Worker(session, finished()));
+        h.step(microphone(false));
+        assert_eq!(h.hud_line(), Some(format!("{}{summary}", answer.unwrap_or("")).as_str()));
+        assert!(rows(&h).is_empty(), "the call's own notice goes with the call");
+        assert!(at_a_pause(&mut h).is_empty(), "nobody would hear it");
+        h.step(BACK);
+        assert_eq!(at_a_pause(&mut h).join(" "), summary);
+    }
+}
+
+/// The panel has all of it. Neither its first sentences nor the word that it is there may take the
+/// place of an answer to another question.
+#[test]
+fn a_deep_answer_that_comes_while_no_speaker_works_is_on_the_panel_alone() {
+    for asked_since in [false, true] {
+        let mut h = Harness::new();
+        let (_, session) = start(&mut h, "deep_answer", "the sky");
+        h.step(Input::Worker(session, worker_ready()));
+        lose(&mut h);
+        if asked_since {
+            answered_unheard(&mut h, "Eileen, how far is the sea?", "It is two miles away. ");
+        }
+        let line = h.hud_line().map(str::to_owned);
+        assert!(spoken(&h.step(deep_answer(session))).is_empty(), "asked since: {asked_since}");
+        assert!(h.hud.as_ref().unwrap().panel.is_some());
+        for back in [false, true] {
+            if back {
+                h.step(BACK);
+            }
+            assert!(at_a_pause(&mut h).is_empty(), "back: {back}, asked since: {asked_since}");
+            assert_eq!(h.hud_line(), line.as_deref());
+        }
+    }
+}
+
+/// She is silent on purpose then, and has nothing of it to tell while the news can be read.
+#[test]
+fn a_mute_does_not_take_the_news_off_the_hud() {
+    let mut h = Harness::new();
+    let (_, session) = working(&mut h, "the report");
+    lose(&mut h);
+    h.step(Input::User(UserInput::SetMute(true)));
+    h.step(Input::Worker(session, finished()));
+    assert_eq!(h.hud_line(), Some(REPORT));
+    h.step(BACK);
+    assert_eq!(h.hud_line(), None, "a mute alone keeps it for later");
+    h.step(Input::User(UserInput::SetMute(false)));
+    assert_eq!(at_a_pause(&mut h).join(" "), REPORT);
 }
 
 /// The earcon says that a question was taken, and nobody hears it. Only sound that a device takes,

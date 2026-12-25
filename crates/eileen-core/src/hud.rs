@@ -1,10 +1,11 @@
 //! The HUD state the minimal core assembles (BUILD.md sections 2.3, 3.3.6 and 6.3): the
-//! microphone, the line Eileen shows during a call, while speech is down or the microphone is
-//! muted, or when the speech process made no clause of what she was saying, a job notice
-//! during a call, a lookup hint, the answer panel, which a reply and a deep answer can share, and
-//! for 30 s the greyed words not taken as meant for Eileen. While a question waits for an answer
-//! that can not be spoken, the line says that she is thinking. Speech and a new question clear only
-//! the line. The full core fills the rest of `HudState`. The state goes out only when it changed.
+//! microphone, the line Eileen shows during a call, while speech is down, the microphone is
+//! muted or no speaker works, or when the speech process made no clause of what she was saying, a
+//! job notice during a call, the news that waits for a speaker, a lookup hint, the answer panel,
+//! which a reply and a deep answer can share, and for 30 s the greyed words not taken as meant for
+//! Eileen. While a question waits for an answer that can not be spoken, the line says that she is
+//! thinking. Speech and a new question clear only the line. The full core fills the rest of
+//! `HudState`. The state goes out only when it changed.
 
 use std::borrow::Cow;
 
@@ -17,6 +18,7 @@ use eileen_contracts::ids::{JobId, MonoTime, Personal, TraceCtx, TurnId, Untrust
 use eileen_contracts::jobs::Job;
 
 use crate::speech::Owner;
+use crate::turn::Phase;
 use crate::{Core, Cx, announce};
 
 /// The HUD state's own version (section 3.3.6): 2 since `MuteMark`.
@@ -28,13 +30,20 @@ const STATE_VERSION: u16 = 2;
 pub(crate) const LINE_MAX_BYTES: usize = 4 * 1024;
 
 /// Reserve half the pipe line for the rest of the state, including up to 24 KiB for the
-/// reply line and 2 KiB for a call's job notice after JSON escaping.
+/// reply line, 2 KiB for a call's job notice and the news that waits, after JSON escaping.
 const ANSWER_MAX_BYTES: usize = MAX_LINE_BYTES / 2;
 
 /// A call's job notice is one sentence about one job, but its name and a failure's reason
 /// have no bound. Its cut keeps the rest of the state inside its half of the pipe line, beside
 /// a full reply line, even when JSON escapes every character at six bytes.
 const NOTICE_MAX_BYTES: usize = 2 * 1024;
+
+/// The most of each piece of news that waits for a speaker, after JSON escaping: more than a job's
+/// row shows, and few enough for as many as wait (`announce::CAPACITY`) beside all the rest.
+const NEWS_MAX_BYTES: usize = 384;
+
+/// The most of a job's name in its row, after JSON escaping.
+const NAME_MAX_BYTES: usize = 160;
 
 /// The most of a greyed heard line sent, after JSON escaping: more than its two lines show.
 const HEARD_MAX_BYTES: usize = 1024;
@@ -307,18 +316,7 @@ impl Hud {
 
     /// Keep the reply's owner and all its clauses when a job ends mid-answer.
     pub(crate) fn job_notice(&mut self, job: &Job, text: &str) {
-        let text = escaped_within(text, NOTICE_MAX_BYTES);
-        self.notice = Some(HudJob {
-            id: job.id,
-            name: crate::job::cut(&job.name, 160),
-            ordinal: job.ordinal,
-            route: job.route.display_name().to_owned(),
-            status: job.status,
-            line: Some(Untrusted::new(text)),
-            pct: job.progress_pct,
-            focus: false,
-            paused: false,
-        });
+        self.notice = Some(row(job, escaped_within(text, NOTICE_MAX_BYTES)));
     }
 
     /// Shows `text` as a new line belonging to `owner`; empty text changes nothing.
@@ -369,13 +367,27 @@ impl Hud {
         }
     }
 
+    /// Whether the line has an answer to what the user asked last.
+    pub(crate) fn answered(&self) -> bool {
+        let asked = self.request.map(|request| Owner::turn(request.turn));
+        self.line.is_some() && asked == Some(self.owner)
+    }
+
+    /// The words of the line, without the mark of a cut.
+    fn words(&self) -> Option<&str> {
+        let line = self.line.as_deref()?;
+        line.strip_suffix(CUT).filter(|_| self.full).or(Some(line))
+    }
+
     /// Whether the line has `text` in it, or begins with as much of it as a line holds.
     pub(crate) fn line_has(&self, text: &str) -> bool {
         let text = text.trim();
-        self.line.as_deref().is_some_and(|line| {
-            let cut = line.strip_suffix(CUT).filter(|_| self.full);
-            line.contains(text) || cut.is_some_and(|kept| text.starts_with(kept))
-        })
+        self.words().is_some_and(|line| line.contains(text) || self.full && text.starts_with(line))
+    }
+
+    /// The words of the line, when all of `text` is among them.
+    pub(crate) fn line_with(&self, text: &str) -> Option<&str> {
+        self.words().filter(|line| line.contains(text.trim()))
     }
 
     /// Adds `text` after a space, cutting the line at its limit on a character boundary.
@@ -450,6 +462,21 @@ fn fences_closed(text: &str) -> Cow<'_, str> {
     open.map_or(Cow::Borrowed(text), |mark| Cow::Owned(format!("{text}\n{mark}")))
 }
 
+/// The row of `job` with news of it.
+fn row(job: &Job, news: String) -> HudJob {
+    HudJob {
+        id: job.id,
+        name: escaped_within(&job.name, NAME_MAX_BYTES),
+        ordinal: job.ordinal,
+        route: job.route.display_name().to_owned(),
+        status: job.status,
+        line: Some(Untrusted::new(news)),
+        pct: job.progress_pct,
+        focus: false,
+        paused: false,
+    }
+}
+
 /// Where and how the HUD is drawn, from settings.
 const fn layout(config: HudConfig) -> HudLayout {
     HudLayout {
@@ -462,27 +489,48 @@ const fn layout(config: HudConfig) -> HudLayout {
 }
 
 impl Core {
+    /// What the line shows, and the rows of jobs beside it. News hides no words of a reply and no
+    /// other news, since the HUD may be all that the user gets of either. It takes the line, which
+    /// shows more of it than a row does, only when that is free and not about to have an answer.
+    fn line_and_rows(&self) -> (Option<String>, Vec<HudJob>) {
+        // The visual routing cue lasts until the first clause, even across release. It is all that
+        // says that a question was taken when neither an earcon nor her voice can.
+        let quiet = !self.can_be_heard() || self.brain_during_call();
+        let mut line = self.hud.line.clone().or_else(|| {
+            (quiet && self.turns.thinking().is_some() && self.brain.may_answer())
+                .then(|| "Thinking...".to_owned())
+        });
+        let mut rows = Vec::new();
+        if let Some(notice) = &self.hud.notice {
+            if line.is_some() {
+                rows.push(notice.clone());
+            } else {
+                line = notice.line.as_ref().map(|line| line.get().clone());
+            }
+        }
+        let answering = matches!(self.turns.phase(), Phase::Thinking | Phase::Speaking)
+            || self.turns.waiting_for_stop();
+        for news in self.announcements.lines().filter(|_| self.no_speaker) {
+            let text = escaped_within(&news.text, NEWS_MAX_BYTES);
+            let job = news.job.and_then(|job| self.jobs.registry.get(job));
+            match (&mut line, job) {
+                (Some(_), Some(job)) => rows.push(row(job, text)),
+                (None, Some(job)) if answering => rows.push(row(job, text)),
+                (None, _) => line = Some(text),
+                // No single job has a row for it.
+                (Some(line), None) => line.extend([" ", &text]),
+            }
+        }
+        (line, rows)
+    }
+
     /// After every step: sends the HUD state when it changed.
     pub(crate) fn refresh_hud(&mut self, cx: &mut Cx<'_>) {
         let in_call = self.turns.mic_in_use_elsewhere();
         if !in_call {
             self.hud.notice = None;
         }
-        // The visual routing cue lasts until the first clause, even across release. It is all that
-        // says that a question was taken when neither an earcon nor her voice can.
-        let quiet = !self.can_speak() || self.brain_during_call() || self.no_speaker;
-        let mut speaking = self.hud.line.clone().or_else(|| {
-            (quiet && self.turns.thinking().is_some() && self.brain.may_answer())
-                .then(|| "Thinking...".to_owned())
-        });
-        let mut jobs = Vec::new();
-        if let Some(notice) = &self.hud.notice {
-            if speaking.is_some() {
-                jobs.push(notice.clone());
-            } else {
-                speaking = notice.line.as_ref().map(|line| line.get().clone());
-            }
-        }
+        let (speaking, jobs) = self.line_and_rows();
         let mut state = HudState {
             v: STATE_VERSION,
             layout: layout(self.config.config.hud),

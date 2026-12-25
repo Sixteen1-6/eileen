@@ -37,7 +37,7 @@ fn found(session: WorkerSessionId, summary: &str) -> Input {
 }
 
 /// The worker `session` found out more about the sky.
-fn deep_answer(session: WorkerSessionId) -> Input {
+pub(super) fn deep_answer(session: WorkerSessionId) -> Input {
     found(session, "Deep result about the sky.")
 }
 
@@ -61,7 +61,7 @@ fn signed_out() -> Input {
 }
 
 /// What she says at the next pause, heard to its end.
-fn at_a_pause(h: &mut Harness) -> Vec<String> {
+pub(super) fn at_a_pause(h: &mut Harness) -> Vec<String> {
     h.wait(1_000);
     let paused = h.step(Input::Activity(ActivityEvent::PhysicalInput));
     h.hear(&paused)

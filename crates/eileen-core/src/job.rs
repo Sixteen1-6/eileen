@@ -607,7 +607,7 @@ impl Core {
             return Delivery::Count(Outcome::Completed);
         }
         let relevant = self.hud.relevant(job, cx.now);
-        let brief = if relevant && self.turns.quiet() && self.can_speak() {
+        let brief = if relevant && self.turns.quiet() && self.can_be_heard() {
             announce::better_answer(summary)
         } else {
             None
@@ -616,7 +616,7 @@ impl Core {
         // talking while the request is current keeps the floor, and the answer stays on the HUD
         // alone (acceptance 7).
         let talking = relevant && self.turns.hearing().is_some();
-        let notice = brief.is_none() && !talking && self.can_speak();
+        let notice = brief.is_none() && !talking && self.can_be_heard();
         self.announcements.panel_notice(notice.then_some(job.id));
         if brief.is_some() {
             self.hud.told_of_answer();
@@ -698,7 +698,7 @@ impl Core {
                     self.hud.job_notice(&job, &text);
                     self.announcements.hold(outcome);
                 } else {
-                    self.announcements.push(Announcement { job: id, text });
+                    self.announcements.push(Announcement { job: Some(id), text });
                 }
             }
             Delivery::Count(outcome) => self.announcements.hold(outcome),

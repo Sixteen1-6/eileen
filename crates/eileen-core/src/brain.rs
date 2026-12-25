@@ -105,6 +105,11 @@ pub(crate) struct Live {
 }
 
 impl Live {
+    /// Whether nobody knows yet that the turn is for Eileen.
+    pub(crate) const fn unsure(&self) -> bool {
+        matches!(self.addressee, Addressee::Unsure { .. })
+    }
+
     /// Whether any of the reply was said or shown.
     const fn begun(&self) -> bool {
         self.speak.is_some() || self.on_hud || self.panel_at.is_some()
@@ -209,9 +214,9 @@ impl Core {
         // cannot cancel keeps the merged turn from cancelling, as the weaker authority wins.
         let mut known = text.to_owned();
         let (words, authority, by, depth, announced) = if let Some(old) = unanswered
-            && let Transcript::Words(first) = old.transcript
+            && let Transcript::Words(first) = &old.transcript
         {
-            let was_unsure = matches!(old.addressee, Addressee::Unsure { .. });
+            let was_unsure = old.unsure();
             if let Some(sure) = old.known.filter(|_| !was_unsure) {
                 known = if unsure { sure } else { format!("{sure} {text}") };
                 if unsure {
@@ -275,7 +280,7 @@ impl Core {
     /// Only now is the prefix final and the turn allowed to receive text or request a job.
     pub(crate) fn start_brain_turn(&mut self, cx: &mut Cx<'_>, mut next: Live) {
         let heard = self.turns.take_heard();
-        let unsure = matches!(next.addressee, Addressee::Unsure { .. });
+        let unsure = next.unsure();
         let message = match &mut next.transcript {
             Transcript::Words(words) => self.message(words, heard.as_deref(), unsure),
             // Sent once, then forgotten.
@@ -448,8 +453,7 @@ impl Core {
             return done;
         }
         let there = self.hud.shows_all_of(turn).then_some(STILL_THERE);
-        let sure = !matches!(live.addressee, Addressee::Unsure { .. });
-        let why = there.or(failed).or_else(|| sure.then_some(NO_ANSWER));
+        let why = there.or(failed).or_else(|| (!live.unsure()).then_some(NO_ANSWER));
         why.map(str::to_owned).into_iter().collect()
     }
 

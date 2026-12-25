@@ -226,7 +226,7 @@ pub mod worker_policy;
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 
-use eileen_contracts::bus::{BusEvent, CancelSource};
+use eileen_contracts::bus::{BusEvent, CancelSource, SpeakCause};
 use eileen_contracts::config::Config;
 use eileen_contracts::connectors::{ConnectorEvent, SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent, TimerId, UserInput};
@@ -409,6 +409,7 @@ const fn job_ctx(job: JobId) -> TraceCtx {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Current {
     speak: SpeakId,
+    cause: SpeakCause,
     turn: Option<TurnId>,
     job: Option<JobId>,
     /// A mute, a call or a lost device stopped this reply, so its unheard part belongs on the HUD.
@@ -450,7 +451,7 @@ pub struct Core {
     /// The speech process's life.
     life: SpeechLife,
     /// No device took her sound the last time one was tried, so nobody hears an earcon either. The
-    /// HUD shows more then, and she is never kept from speaking: a device may be back unreported.
+    /// HUD shows more then, and only news waits (`can_be_heard`).
     no_speaker: bool,
     /// The HUD's reply, lookup hint, answer panel and the state last sent.
     hud: Hud,

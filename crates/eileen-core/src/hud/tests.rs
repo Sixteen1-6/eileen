@@ -117,6 +117,9 @@ fn a_line_has_a_text_or_as_much_of_it_as_it_holds() {
     hud.show(reply(), &long);
     assert!(hud.line_has(&long), "as much as fits");
     assert!(!hud.line_has(&long.replace("water", "rain")), "another text");
+    assert!(hud.line_with(&long).is_none(), "not all of it");
+    let words = hud.line_with("Rivers carry water.").unwrap_or_default();
+    assert!(long.starts_with(words) && !words.is_empty(), "to be said, so without the mark");
 }
 
 #[test]
