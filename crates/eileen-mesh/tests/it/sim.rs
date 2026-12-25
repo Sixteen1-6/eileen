@@ -27,10 +27,10 @@ const SECOND: Duration = Duration::from_secs(1);
 const BACK_WITHIN: Duration = Duration::from_secs(10);
 
 /// `SplitMix64`, so that a seed means the same on every OS and in every release.
-struct Draw(u64);
+pub(super) struct Draw(pub(super) u64);
 
 impl Draw {
-    fn next(&mut self) -> u64 {
+    pub(super) fn next(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = self.0;
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -38,21 +38,21 @@ impl Draw {
         z ^ (z >> 31)
     }
 
-    fn below(&mut self, limit: u64) -> u64 {
+    pub(super) fn below(&mut self, limit: u64) -> u64 {
         self.next() % limit
     }
 
-    fn byte(&mut self) -> u8 {
+    pub(super) fn byte(&mut self) -> u8 {
         self.next().to_le_bytes()[0]
     }
 
-    fn fresh(&mut self) -> Fresh {
+    pub(super) fn fresh(&mut self) -> Fresh {
         Fresh::new(std::array::from_fn(|_| self.byte()))
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Fault {
+pub(super) enum Fault {
     None,
     /// Both ends see the connection close.
     Cut,
@@ -100,15 +100,15 @@ async fn carry(
 }
 
 /// A network between two streams. It ends when either direction does, which closes both.
-struct Net {
-    near: DuplexStream,
-    far: DuplexStream,
-    run: std::pin::Pin<Box<dyn Future<Output = ()>>>,
+pub(super) struct Net {
+    pub(super) near: DuplexStream,
+    pub(super) far: DuplexStream,
+    pub(super) run: std::pin::Pin<Box<dyn Future<Output = ()>>>,
     /// What the dialer sent.
     seen: Arc<Mutex<Vec<u8>>>,
 }
 
-fn net(draw: &mut Draw, fault: Fault, within: u64) -> Net {
+pub(super) fn net(draw: &mut Draw, fault: Fault, within: u64) -> Net {
     let (near, inner_near) = duplex(1024);
     let (inner_far, far) = duplex(1024);
     let ((near_read, near_write), (far_read, far_write)) = (split(inner_near), split(inner_far));
@@ -131,14 +131,14 @@ fn roster(seed: u8) -> Roster {
     Roster::new([seed; 16], [seed; 32]).unwrap()
 }
 
-fn paired() -> (Roster, Roster) {
+pub(super) fn paired() -> (Roster, Roster) {
     let (mut one, mut two) = (roster(1), roster(2));
     one.pair(two.keys().public(), "two", None).unwrap();
     two.pair(one.keys().public(), "one", None).unwrap();
     (one, two)
 }
 
-fn about() -> About {
+pub(super) fn about() -> About {
     About {
         machine: MachineId::from_random([0; 16]),
         run: RunId::from_random([5; 16]),
@@ -149,7 +149,7 @@ fn about() -> About {
     }
 }
 
-fn fault(draw: &mut Draw) -> Fault {
+pub(super) fn fault(draw: &mut Draw) -> Fault {
     [Fault::None, Fault::Cut, Fault::Silence, Fault::Damage]
         [usize::try_from(draw.below(4)).unwrap()]
 }

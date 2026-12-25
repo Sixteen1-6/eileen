@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use eileen_contracts::hud::{FirstRunChoice, HudInput};
-use eileen_contracts::ids::{ApprovalId, JobId, Personal, SkillId, TurnId};
+use eileen_contracts::ids::{ApprovalId, JobId, Personal, RouteProposalId, SkillId, TurnId};
 use eileen_contracts::schema::catalogue;
 use serde_json::json;
 
@@ -26,6 +26,7 @@ pub(crate) fn every_input() -> Vec<HudInput> {
         HudInput::ApproveSkillLine { skill: skill.clone(), line: 3 },
         HudInput::ApproveDraft { skill },
         HudInput::Answer { id: 7, option: 1 },
+        HudInput::AcceptRoute { proposal: RouteProposalId::from_parts(8, 4) },
         HudInput::RunHeardLine { turn: TurnId::from_parts(7, 3) },
         HudInput::SetSetting {
             key: "routing.hot_spare".to_owned(),
