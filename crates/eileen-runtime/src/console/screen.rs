@@ -9,8 +9,8 @@ use std::collections::VecDeque;
 use std::fmt;
 
 use eileen_contracts::core_io::Effect;
-use eileen_contracts::hud::{HudPanel, HudState, MicState};
-use eileen_contracts::ids::{SpeakId, TurnId};
+use eileen_contracts::hud::{HudPanel, HudState, MicState, MuteSeen};
+use eileen_contracts::ids::{PressId, SpeakId, TurnId};
 use eileen_contracts::speech::SpeechCmd;
 
 use super::text::{fit, wrap};
@@ -20,6 +20,9 @@ const MAX_SAID: usize = 64 * 1024;
 
 /// The most routed turns kept, far more than are greyed within the HUD's 30 s.
 const MAX_ROUTED: usize = 16;
+
+/// The muted line when a key in this terminal unmutes: it names the key.
+pub(crate) const MUTED_KEYS: &str = "muted: she hears nothing until you press m here";
 
 /// How the core marks words it cut on the HUD (`hud.rs`).
 const HUD_CUT: &str = " ...";
@@ -60,6 +63,15 @@ impl Screen {
         }
         true
     }
+
+    /// The core's mute as its last state shows it, with its number and the last press it took;
+    /// `None` before the first state.
+    pub(crate) fn mute(&self) -> Option<(MuteSeen, Option<PressId>)> {
+        self.state.as_ref().map(|state| {
+            let muted = state.mic == MicState::Muted;
+            (MuteSeen { muted, epoch: state.mute.epoch }, state.mute.answers)
+        })
+    }
 }
 
 /// What of the screen has been printed.
@@ -79,6 +91,8 @@ pub(super) struct Told {
     line: Grown,
     panel: Grown,
     hint: Grown,
+    /// Whether a key in this terminal mutes and unmutes, so the muted line names it.
+    pub(super) keys: bool,
 }
 
 impl Told {
@@ -129,7 +143,7 @@ impl Told {
         let Some(state) = &screen.state else { return lines };
         let mic = Mic::of(&state.mic);
         if self.mic.replace(mic) != Some(mic) {
-            let (label, text) = mic.words();
+            let (label, text) = mic.words(self.keys);
             lines.push(fit(label, text));
         }
         if let Some(heard) = state.heard.as_ref().filter(|heard| heard.addressed == Some(false))
@@ -239,8 +253,10 @@ impl Mic {
         }
     }
 
-    const fn words(self) -> (&'static str, &'static str) {
+    /// The line's label and words; `keys` is whether a key in this terminal unmutes.
+    const fn words(self, keys: bool) -> (&'static str, &'static str) {
         match self {
+            Self::Muted if keys => ("mic", MUTED_KEYS),
             Self::Loading => ("speech", "loading: she hears nothing until it is ready"),
             Self::Listening => ("mic", "listening: say her name, then what you want"),
             Self::Muted => ("mic", "muted: she hears nothing until you unmute her"),

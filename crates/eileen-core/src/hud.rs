@@ -1,9 +1,12 @@
 //! The HUD state the minimal core assembles (BUILD.md sections 2.3, 3.3.6 and 6.3): the
 //! microphone, the line Eileen shows during a call, while speech is down or the microphone is
 //! muted, or when the speech process made no clause of what she was saying, a job notice
-//! during a call, a lookup hint, the deep answer panel, and for 30 s the greyed words
-//! not taken as meant for Eileen. Speech clears only the line. The full core fills the
-//! rest of `HudState`. The state goes out only when it changed.
+//! during a call, a lookup hint, the answer panel, which a reply and a deep answer can share, and
+//! for 30 s the greyed words not taken as meant for Eileen. While a question waits for an answer
+//! that can not be spoken, the line says that she is thinking. Speech and a new question clear only
+//! the line. The full core fills the rest of `HudState`. The state goes out only when it changed.
+
+use std::borrow::Cow;
 
 use eileen_contracts::config::HudConfig;
 use eileen_contracts::core_io::Effect;
@@ -14,7 +17,7 @@ use eileen_contracts::ids::{JobId, MonoTime, Personal, TraceCtx, TurnId, Untrust
 use eileen_contracts::jobs::Job;
 
 use crate::speech::Owner;
-use crate::{Core, Cx};
+use crate::{Core, Cx, announce};
 
 /// The HUD state's own version (section 3.3.6): 2 since `MuteMark`.
 const STATE_VERSION: u16 = 2;
@@ -54,6 +57,38 @@ struct Request {
     job: Option<JobId>,
 }
 
+/// Whose text the panel shows.
+#[derive(Debug, Clone, PartialEq)]
+enum PanelOf {
+    /// The screen part of this turn's reply, and whether it is all there: more of it may come, or
+    /// it broke off.
+    Reply { turn: TurnId, whole: bool },
+    /// The deep answer of the job with this name, whether Eileen has told of it, and whether its
+    /// name stands above it, as it does once the reply that it was under is closed.
+    Job { name: String, told: bool, named: bool },
+}
+
+/// A deep answer that stays under the reply on the panel.
+#[derive(Debug, Clone, PartialEq)]
+struct Under {
+    /// The name of its job.
+    name: String,
+    text: Untrusted<String>,
+    /// Whether Eileen has told of it.
+    told: bool,
+}
+
+/// How much of a reply's screen part there is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScreenPart {
+    /// Its whole lines so far.
+    Lines,
+    /// All that comes of it, since the turn failed.
+    CutShort,
+    /// All of it.
+    Whole,
+}
+
 /// What the core keeps for the HUD.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Hud {
@@ -67,8 +102,12 @@ pub(crate) struct Hud {
     request: Option<Request>,
     /// The panel is independent of the fallback line for speech.
     answer: Option<Untrusted<String>>,
-    /// The turn whose reply's screen part the panel shows, while it shows one.
-    answer_by: Option<TurnId>,
+    /// Whose text the panel shows, while there is one.
+    answer_by: Option<PanelOf>,
+    /// The deep answer that stays under the reply on the panel.
+    under: Option<Under>,
+    /// The last turn whose reply the user closed: no more of that one comes up.
+    closed: Option<TurnId>,
     /// How many deep answers the panel has shown, so a reply knows whether one came after it
     /// started.
     answers: u64,
@@ -80,6 +119,8 @@ pub(crate) struct Hud {
     notice: Option<HudJob>,
     /// The state last sent without the panel. A panel change invalidates it.
     sent: Option<HudState>,
+    /// Whether the panel last sent had the deep answer under the reply.
+    sent_both: bool,
 }
 
 impl Hud {
@@ -131,49 +172,137 @@ impl Hud {
         self.hint = Some(if found {
             format!("Also looked up {name}.")
         } else {
-            format!("I couldn't find an answer for {name}.")
+            announce::nothing_found(&name)
         });
     }
 
+    /// Closes the panel, and tells whether it is empty now. A deep answer under the reply there
+    /// comes up in its place: a long reply leaves no room for it on the HUD, which does not scroll.
     /// The panel is left out of the cached state, so closing it must force a refresh.
-    pub(crate) fn dismiss_panel(&mut self) {
-        self.answer_by = None;
+    pub(crate) fn dismiss_panel(&mut self) -> bool {
+        if let Some(PanelOf::Reply { turn, .. }) = self.answer_by.take() {
+            self.closed = Some(turn);
+        }
         if self.answer.take().is_some() {
             self.sent = None;
         }
+        if let Some(Under { name, text, told }) = self.under.take() {
+            self.answer = Some(text);
+            self.answer_by = Some(PanelOf::Job { name, told, named: true });
+        }
+        self.answer.is_none()
     }
 
-    /// Keep the original Markdown, counting the bytes each character can take on the wire.
-    pub(crate) fn show_answer(&mut self, text: &str) {
+    /// Shows the deep answer of the job `name`: the original Markdown, counting the bytes each
+    /// character can take on the wire.
+    pub(crate) fn show_answer(&mut self, name: &str, text: &str) {
         self.hint = None;
-        self.answer_by = None;
+        self.under = None;
+        let name = crate::job::cut(name, 80);
+        self.answer_by = Some(PanelOf::Job { name, told: false, named: false });
         self.answers = self.answers.wrapping_add(1);
         self.set_answer(text);
     }
 
-    /// Shows the screen part of `turn`'s reply on the panel. The lookup hint stays beside it.
-    pub(crate) fn show_reply_part(&mut self, turn: TurnId, text: &str) {
-        self.answer_by = Some(turn);
-        self.set_answer(text);
+    /// Eileen has said what the deep answer on the panel tells, or that it is there.
+    pub(crate) const fn told_of_answer(&mut self) {
+        if let Some(PanelOf::Job { told, .. }) = &mut self.answer_by {
+            *told = true;
+        } else if let Some(under) = &mut self.under {
+            under.told = true;
+        }
+    }
+
+    /// Shows the screen part of `turn`'s reply on the panel, and tells whether the panel changed.
+    /// Unless that is the whole of it, a panel that begins with it and has more stays: a table
+    /// shown twice would shrink to its first line and grow again, or stay so. A deep answer that
+    /// Eileen has not told of stays under the reply: the user asked for it too and may not have
+    /// seen it. So does one under a reply that was cut off, but not one under a whole reply: the
+    /// user had time to see it there, or to close that reply.
+    pub(crate) fn show_reply_part(&mut self, turn: TurnId, text: &str, part: ScreenPart) -> bool {
+        let panel = self.answer.as_ref().map_or("", |panel| panel.get());
+        let stays = match part {
+            ScreenPart::Lines => panel.starts_with(text),
+            ScreenPart::CutShort => panel.starts_with(text) && panel != text,
+            ScreenPart::Whole => false,
+        };
+        if stays {
+            return false;
+        }
+        let same = panel == text;
+        let mut whole = part == ScreenPart::Whole;
+        self.under = match self.answer_by.take() {
+            Some(PanelOf::Job { name, told, .. }) => {
+                whole |= same;
+                let kept = self.answer.clone().filter(|_| !same && !told);
+                kept.map(|text| Under { name, text, told })
+            }
+            Some(PanelOf::Reply { turn: by, whole: all }) => {
+                whole |= same && all;
+                self.under.take().filter(|under| same || by == turn || !(all || under.told))
+            }
+            None => None,
+        };
+        self.answer_by = Some(PanelOf::Reply { turn, whole });
+        self.set_answer(text)
     }
 
     /// How many deep answers the panel has shown: a reply that started before the latest leaves
-    /// it in place.
+    /// it in place, unless it is all for the screen.
     pub(crate) const fn answers(&self) -> u64 {
         self.answers
     }
 
-    /// Whether the panel still shows `turn`'s reply, not closed or taken by another answer.
-    pub(crate) fn shows_reply_of(&self, turn: TurnId) -> bool {
-        self.answer_by == Some(turn)
+    /// Whether the panel shows a deep answer, and no reply above it.
+    pub(crate) const fn shows_a_deep_answer(&self) -> bool {
+        matches!(self.answer_by, Some(PanelOf::Job { .. }))
     }
 
-    fn set_answer(&mut self, text: &str) {
+    /// Whether the panel still shows `turn`'s reply, not closed or taken by another answer.
+    pub(crate) fn shows_reply_of(&self, turn: TurnId) -> bool {
+        matches!(self.answer_by, Some(PanelOf::Reply { turn: by, .. }) if by == turn)
+    }
+
+    /// Whether it does, and has all of the reply.
+    pub(crate) fn shows_all_of(&self, turn: TurnId) -> bool {
+        matches!(self.answer_by, Some(PanelOf::Reply { turn: by, whole: true }) if by == turn)
+    }
+
+    /// Whether a deep answer stays on the panel under the reply there.
+    pub(crate) const fn keeps_a_deep_answer(&self) -> bool {
+        self.under.is_some()
+    }
+
+    /// Whether the user closed the panel with `turn`'s reply on it.
+    pub(crate) fn closed_reply_of(&self, turn: TurnId) -> bool {
+        self.closed == Some(turn)
+    }
+
+    fn set_answer(&mut self, text: &str) -> bool {
         let panel = Some(Untrusted::new(escaped_within(text, ANSWER_MAX_BYTES)));
-        if self.answer != panel {
+        let changed = self.answer != panel;
+        if changed {
             self.answer = panel;
             self.sent = None;
         }
+        changed
+    }
+
+    /// What the panel shows: the answer there and, for `both`, the one under it, below its name.
+    fn panel(&self, both: bool) -> Option<Untrusted<String>> {
+        let answer = self.answer.as_ref()?;
+        let named = |name: &str, text: &Untrusted<String>| {
+            format!("# {}\n{}", announce::capitalised(name), text.get())
+        };
+        let text = if let Some(under) = self.under.as_ref().filter(|_| both) {
+            let above = fences_closed(answer.get());
+            format!("{above}\n\n{}", named(&under.name, &under.text))
+        } else if let Some(PanelOf::Job { name, named: true, .. }) = &self.answer_by {
+            named(name, answer)
+        } else {
+            return Some(answer.clone());
+        };
+        Some(Untrusted::new(escaped_within(&text, ANSWER_MAX_BYTES)))
     }
 
     /// Keep the reply's owner and all its clauses when a job ends mid-answer.
@@ -240,6 +369,15 @@ impl Hud {
         }
     }
 
+    /// Whether the line has `text` in it, or begins with as much of it as a line holds.
+    pub(crate) fn line_has(&self, text: &str) -> bool {
+        let text = text.trim();
+        self.line.as_deref().is_some_and(|line| {
+            let cut = line.strip_suffix(CUT).filter(|_| self.full);
+            line.contains(text) || cut.is_some_and(|kept| text.starts_with(kept))
+        })
+    }
+
     /// Adds `text` after a space, cutting the line at its limit on a character boundary.
     fn push(&mut self, text: &str) {
         if self.full {
@@ -304,6 +442,14 @@ fn escaped_within(text: &str, max: usize) -> String {
     kept
 }
 
+/// `text` with its last code fence closed, or the HUD would take what follows for code. As there,
+/// each fence opens or closes one, whichever its marks are.
+fn fences_closed(text: &str) -> Cow<'_, str> {
+    let fence = |line: &str| ["```", "~~~"].into_iter().find(|mark| line.trim().starts_with(mark));
+    let open = text.lines().filter_map(fence).fold(None, |open, mark| open.xor(Some(mark)));
+    open.map_or(Cow::Borrowed(text), |mark| Cow::Owned(format!("{text}\n{mark}")))
+}
+
 /// Where and how the HUD is drawn, from settings.
 const fn layout(config: HudConfig) -> HudLayout {
     HudLayout {
@@ -322,9 +468,11 @@ impl Core {
         if !in_call {
             self.hud.notice = None;
         }
-        // The visual routing cue lasts until the first clause, even across release.
+        // The visual routing cue lasts until the first clause, even across release. It is all that
+        // says that a question was taken when neither an earcon nor her voice can.
+        let quiet = !self.can_speak() || self.brain_during_call();
         let mut speaking = self.hud.line.clone().or_else(|| {
-            (self.turns.thinking().is_some() && (in_call || self.brain_during_call()))
+            (quiet && self.turns.thinking().is_some() && self.brain.may_answer())
                 .then(|| "Thinking...".to_owned())
         });
         let mut jobs = Vec::new();
@@ -360,12 +508,16 @@ impl Core {
             first_run: None,
             indicators: Indicators::default(),
         };
-        if self.hud.sent.as_ref() == Some(&state) {
+        // While a reply comes in, the panel only grows at its end. At any other change the HUD
+        // drops a click on Close that is under way, and the console prints all of the panel again.
+        let coming = self.brain.live_turn().is_some_and(|(turn, _)| self.hud.shows_reply_of(turn));
+        let both = self.hud.keeps_a_deep_answer() && !coming;
+        if self.hud.sent.as_ref() == Some(&state) && self.hud.sent_both == both {
             return;
         }
         // Clone the larger panel only when there is a state to send.
-        self.hud.sent = Some(state.clone());
-        state.panel = self.hud.answer.clone().map(HudPanel::Markdown);
+        (self.hud.sent, self.hud.sent_both) = (Some(state.clone()), both);
+        state.panel = self.hud.panel(both).map(HudPanel::Markdown);
         cx.push(TraceCtx::default(), Effect::Hud(Box::new(state)));
     }
 }

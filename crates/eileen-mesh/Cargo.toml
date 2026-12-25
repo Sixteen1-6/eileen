@@ -18,9 +18,11 @@ unsafe = "forbid"
 blake3.workspace = true
 # What two computers ask each other about agents, and the ids and texts in it.
 eileen-contracts.workspace = true
+# Checks what the tools say of themselves, and makes their specs.
+eileen-mcp.workspace = true
 # Named bounded queues and tasks, for the sessions a host runs.
 eileen-rt.workspace = true
-# When an entry was made.
+# When an entry was made, and the ids the tools give.
 eileen-stdx.workspace = true
 # Opens and accepts connections so that no agent started meanwhile inherits them.
 eileen-supervisor.workspace = true

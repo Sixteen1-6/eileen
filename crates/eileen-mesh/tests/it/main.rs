@@ -8,3 +8,5 @@ mod fuzz_corpus;
 mod jobs;
 #[cfg(test)]
 mod sim;
+#[cfg(test)]
+mod tools;

@@ -100,11 +100,13 @@ pub(super) fn job_args(kind: &str, title: &str) -> Value {
     json!({ "kind": kind, "task": format!("do {title}"), "title_hint": title })
 }
 
-/// Dispatches one job of `kind` named `title` in a new brain turn; returns it and its session.
+/// Dispatches one job of `kind` named `title` in a new brain turn, and lets Eileen say so; returns
+/// it and its session.
 pub(super) fn start(h: &mut Harness, kind: &str, title: &str) -> (JobId, WorkerSessionId) {
     let turn = ask_brain(h, "Eileen, start a job");
     let effects = h.step(dispatch_from(BRAIN, addressed(turn), job_args(kind, title)));
-    h.step(done(turn));
+    let said = h.step(done(turn));
+    h.hear(&said);
     let (job, _, _) = accepted_all(&effects).first().cloned().expect("accepted");
     let (session, _) = starts(&effects).first().cloned().expect("a session");
     (job, session)

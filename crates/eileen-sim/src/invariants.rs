@@ -1,8 +1,8 @@
 //! The invariants of BUILD.md section 4.7, each a named function over the events and effects
 //! the run has produced so far. Their numbers are the section's, which regressions and
-//! acceptance lines cite. The world checks 2, 3, 4, 5, 6, 8, 9, 10, 11, 12 and 13 after every
-//! step ([`CHECKED`]); 2, 3 and 9's watches follow each input, effect and playback callback as
-//! it comes, so no trace is kept, and a replay runs the callbacks between its inputs as the run
+//! acceptance lines cite. The world checks 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13 and 19 after
+//! every step ([`CHECKED`]); 2, 3 and 9's watches follow each input, effect and playback callback
+//! as it comes, so no trace is kept, and a replay runs the callbacks between its inputs as the run
 //! did. `turn::exhaustive` checks 2, 3, 9 and 10 after every input it enumerates
 //! ([`EXHAUSTIVE`]), and [`crate::handoff`] checks 17. WP1 adds the others.
 //!
@@ -68,6 +68,12 @@
 //!   is answered once, in time and in truth, unless its client took it back; and one stop of the
 //!   user's own reaches each agent in its step. The world has no outside agents yet, so
 //!   [`crate::guest`] checks it, on a bench of its own.
+//! - 19, `questions_to_the_brain_end`: a turn the core routes to the brain gives a sign that it was
+//!   taken, is asked within 100 ms and ends. Its end is on its way from the moment it is sent, the
+//!   core waits for it and for no other, and by the time it came the user was told something: some
+//!   of the answer, why there is none, or, for a turn that the core was unsure of and the brain wrote
+//!   no answer to, its words greyed. It is taken back only for something that takes its place
+//!   (`questions`).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
@@ -85,6 +91,7 @@ mod brain;
 mod guests;
 mod handoffs;
 mod jobs;
+mod questions;
 mod rows;
 mod speeds;
 
@@ -100,6 +107,7 @@ pub(crate) use guests::{GuestWatch, Limits};
 pub use handoffs::{ENDED_AFTER_MS, HandoffWatch, STOP_BOUND_MS, Truth};
 pub use jobs::{JOB_DEADLINE_MS, KILL_BOUND_MS};
 pub(crate) use jobs::{JobWatch, jobs_end_on_time};
+pub(crate) use questions::QuestionWatch;
 pub(crate) use rows::{
     RowWatch, job_states_follow_the_graph, restarts_interrupt_jobs_and_repeat_no_id,
 };
@@ -120,6 +128,7 @@ pub const CHECKED: &[(u8, &str)] = &[
     (11, SpeedsWatch::NAME),
     (12, "restarts_interrupt_jobs_and_repeat_no_id"),
     (13, "spans_follow_the_table"),
+    (19, QuestionWatch::NAME),
 ];
 
 /// The invariants `turn::exhaustive` checks after every input, by number and name (section
@@ -499,6 +508,12 @@ fn tag_of(event: &BusEvent) -> String {
 fn job_of(event: &BusEvent) -> Option<String> {
     let Ok(Value::Object(map)) = serde_json::to_value(event) else { return None };
     map.values().next()?.get("job")?.as_str().map(str::to_owned)
+}
+
+/// Whether `text` tells the user anything: it has a letter or a digit. The voice makes no sound of
+/// anything less.
+fn says_something(text: &str) -> bool {
+    text.contains(char::is_alphanumeric)
 }
 
 /// Events that belong to a turn and must carry its id.
