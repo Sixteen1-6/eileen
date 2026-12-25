@@ -62,6 +62,12 @@ pub(super) enum Trouble {
         quoted(&.on.1)
     )]
     TwoHaveIt { agent: AgentId, on: (String, String) },
+    #[error(
+        "The call before this one started the agent {agent} on {}, and it has ended since. \
+         mesh_recap shows what it did. Call again to start another.",
+        quoted(.machine)
+    )]
+    EndedSince { agent: AgentId, machine: String },
     #[error("{}", came_of(.machine, *.of, .error))]
     Asked { machine: String, of: Of, error: MeshError },
 }
@@ -108,12 +114,14 @@ impl Of {
             Self::Start { .. } => Some((
                 "started the agent",
                 "Eileen remembers this call for five minutes: make it again word for word, and no \
-                 second one starts. Later, look in mesh_list first.",
+                 second one starts. For a second one, give it another name. Later, look in \
+                 mesh_list first.",
             )),
             Self::Tell { .. } => Some((
                 "given the agent the message",
                 "Eileen remembers this call for five minutes: make it again word for word, and the \
-                 agent hears it once. Later, look in mesh_recap first.",
+                 agent hears it once. To say it twice, word it otherwise. Later, look in mesh_recap \
+                 first.",
             )),
             Self::Answer => Some((
                 "given the agent the answer",

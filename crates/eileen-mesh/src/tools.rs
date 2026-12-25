@@ -55,7 +55,7 @@ use eileen_contracts::mesh::{
     Agent, AgentList, AgentState, AnswerAgent, InterruptAgent, StartAgent, TellAgent,
 };
 use eileen_contracts::tools::mesh::{
-    MeshAgent, MeshAnswer, MeshList, MeshListOutput, MeshOne, MeshStart, MeshTell,
+    MeshAgent, MeshAnswer, MeshList, MeshListOutput, MeshOne, MeshStart, MeshState, MeshTell,
 };
 use eileen_stdx::clock::Clock;
 use eileen_stdx::ids::Ids;
@@ -177,12 +177,18 @@ impl MeshTools {
             let start = self.new_start(&machines, &machine, &asked.1, by).await?;
             self.starts.open(asked, start)
         };
-        let (start, of) = (open.request.clone(), Of::Start { again: open.again });
+        let (start, again) = (open.request.clone(), open.again);
         let agent = start.agent;
         // It is there or nowhere, also when nobody hears whether it was started.
         self.known().learn(agent, &machine);
         let answer = open.answered(ask(by, self.backend.start(&machine, start)).await);
-        self.agent(&machines, &machine, of, answer)
+        let answer = self.agent(&machines, &machine, Of::Start { again }, answer)?;
+        // It may have done all of its work. Another one that starts by itself would do it twice, and
+        // an ended agent for an answer reads as if none could be started.
+        if again && answer.state == MeshState::Ended {
+            return Err(Trouble::EndedSince { agent, machine: answer.machine });
+        }
+        Ok(answer)
     }
 
     async fn new_start(

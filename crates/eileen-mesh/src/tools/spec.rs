@@ -71,11 +71,13 @@ const START_SAYS: &str = "Starts an AI agent on one of the person's other comput
     once. The agent has that computer's files, programs and sign-ins, and works on its own. It \
     knows nothing of this conversation: put all it needs into task, and what it is to report. \
     Without a folder it gets a new, empty one. Then call mesh_wait to hear when it is done or asks \
-    something. Start several, on one computer or on many, for work that can be done side by side.";
+    something. Start several, on one computer or on many, for work that can be done side by side, \
+    each with a name of its own: the same call made again can stand for the one before.";
 
 const TELL_SAYS: &str = "Gives an agent its next message: more work, or a correction. It remembers \
     all it did before. One sent while it works waits until its turn is over; to be heard at once, \
-    call mesh_interrupt first. An agent that asks something takes only mesh_answer.";
+    call mesh_interrupt first. An agent that asks something takes only mesh_answer. The same call \
+    made again can stand for the one before: to say something twice, word it otherwise.";
 
 const ANSWER_SAYS: &str = "Answers the question an agent asks, with one answer for each of its \
     parts, in order. Ask the person when the question is theirs to decide. It cannot give a \

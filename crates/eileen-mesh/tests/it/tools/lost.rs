@@ -159,6 +159,53 @@ async fn a_lost_start_is_the_same_call_however_its_computer_is_named_the_next_ti
 }
 
 #[tokio::test(start_paused = true)]
+async fn whoever_means_a_lost_call_twice_words_it_otherwise() {
+    let world = World::new(&["Desk"]);
+    world.net.set(0, Way::Mute);
+    let words = world.call("mesh_start", start("Desk")).await.unwrap_err();
+    assert!(words.contains("For a second one, give it another name."), "{words}");
+    world.net.set(0, Way::There);
+    let named = json!({"machine": "Desk", "route": "claude", "name": "second", "task": "one"});
+    let second = world.call("mesh_start", named).await.unwrap();
+    assert_eq!(world.count().await, [2]);
+
+    let agent = &second["agent"];
+    let tell =
+        async |text: &str| world.call("mesh_tell", json!({"agent": agent, "text": text})).await;
+    world.net.set(0, Way::Mute);
+    let words = tell("go on").await.unwrap_err();
+    assert!(words.contains("To say it twice, word it otherwise."), "{words}");
+    world.net.set(0, Way::There);
+    tell("go on, once more").await.unwrap();
+    tell("go on").await.unwrap();
+    world.later().await;
+    let heard = world.heard_and_said(agent).await;
+    let heard: Vec<_> = heard.iter().filter(|words| words.starts_with("go on")).collect();
+    assert_eq!(heard, ["go on", "go on, once more"], "the lost one was heard, and once");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lost_start_whose_agent_has_ended_since_is_not_shown_as_a_new_agent() {
+    let world = World::new(&["Desk"]);
+    world.net.set(0, Way::Mute);
+    world.call("mesh_start", start("Desk")).await.unwrap_err();
+    world.net.set(0, Way::There);
+    let first = world.later().await["agent"].clone();
+    world.call("mesh_stop", json!({"agent": first})).await.unwrap();
+    let words = world.call("mesh_start", start("Desk")).await.unwrap_err();
+    let expected = format!(
+        "The call before this one started the agent {} on \"Desk\", and it has ended since. \
+         mesh_recap shows what it did. Call again to start another.",
+        first.as_str().unwrap()
+    );
+    assert_eq!(words, expected);
+    let second = world.call("mesh_start", start("Desk")).await.unwrap();
+    assert_eq!(second["state"], "starting");
+    assert_ne!(second["agent"], first);
+    assert_eq!(world.count().await, [2]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_call_made_again_while_the_first_still_waits_is_the_same_one() {
     // Nobody tells a tool that its caller gave up, so the first of the two runs on.
     let world = World::new(&["Desk"]);

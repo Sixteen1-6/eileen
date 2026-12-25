@@ -33,7 +33,8 @@ fn away() -> MeshError {
 #[test]
 fn a_model_reads_what_was_done_and_what_to_do_next() {
     const KEPT: &str = "Eileen remembers this call for five minutes: make it again word for word, \
-                        and no second one starts. Later, look in mesh_list first.";
+                        and no second one starts. For a second one, give it another name. Later, \
+                        look in mesh_list first.";
     let start = |again, error| said(&error, Of::Start { again });
     for (words, expected) in [
         (
@@ -187,6 +188,7 @@ fn quoting(text: &str) -> Vec<Trouble> {
     let agent = AgentId::from_parts(1, 1);
     let mut errors = vec![
         Trouble::TwoHaveIt { agent, on: (text(), text()) },
+        Trouble::EndedSince { agent, machine: text() },
         Trouble::Unknown { given: some(), takes: &["task"] },
         Trouble::Arguments(text()),
         Trouble::NotAnAgent(text()),
