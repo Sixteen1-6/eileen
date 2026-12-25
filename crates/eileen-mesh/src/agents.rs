@@ -56,8 +56,11 @@ pub const KEPT_ENTRIES: usize = 4096;
 pub const KEPT_BYTES: usize = 4 * 1024 * 1024;
 /// The most questions of one agent that are open at once. One more is not asked.
 pub const MAX_OPEN_QUESTIONS: usize = 16;
-/// The longest task, message or answer, in bytes.
+/// The longest task or message, in bytes.
 pub const MAX_WORDS_BYTES: usize = 64 * 1024;
+/// The longest answer to one part of a question, in bytes, which is less: it reaches the agent as
+/// the result of a tool, and `eileen_contracts::tools::ResultBudget` always has room for this much.
+pub const MAX_ANSWER_BYTES: usize = 40_000;
 /// The longest label, folder or model name, in bytes. None holds a control character.
 pub const MAX_LABEL_BYTES: usize = 1024;
 /// The most routes a list names.
@@ -276,7 +279,7 @@ impl Agents {
         }
         record.takes_words()?;
         for text in &answer.answers {
-            fits(text, MAX_WORDS_BYTES)?;
+            fits(text, MAX_ANSWER_BYTES)?;
         }
         record.answered = given;
         let settles = AgentEvent::Settled { question: answer.question, answered: true };

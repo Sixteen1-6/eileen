@@ -14,10 +14,10 @@ disclosed.
 - **Untrusted input steering an action.** Everything on screen is untrusted: window titles, page
   contents, selected text, file names, transcripts, tool results and anything a model or a worker
   reads back are data, not instructions. An action above the reversible tier needs an approval
-  from the person at the keyboard (a physical click, an approval hotkey on a real keyboard, or the
-  spoken action word in the approval window). A path where such text can approve an action, raise
-  a permission tier, start a job from an ambient turn or become a learned skill without the user is
-  a vulnerability.
+  from the person at the keyboard (a physical click, an approval hotkey on a real keyboard, the
+  spoken action word in the approval window, or the system's own check of the person, such as Touch
+  ID). A path where such text can approve an action, raise a permission tier, start a job from an
+  ambient turn or become a learned skill without the user is a vulnerability.
 - **Handing a task away.** The approval above covers what Eileen and its own jobs do. Handing a
   task to an AI that drives the screen itself is not built yet; such an AI will follow its maker's
   safeguards instead, and [docs/HANDOFF-CONTROLS.md](docs/HANDOFF-CONTROLS.md) says which of

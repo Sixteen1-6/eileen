@@ -187,10 +187,10 @@ names! {
     /// text.
     WORKER_REFUSED = "worker.refused", Event, "core", parents: [Any], outlives: false, fields: ["ws_id", "reason"];
     /// A fault in a worker or brain session: a start that failed other than by refusal, before
-    /// its process existed too, a write that failed, a brain turn gone silent, a call to the model
-    /// that the CLI gave up on, with its cause, a control reply that matched nothing or carried an
-    /// error, requests left unanswered, a kill whose exit was not seen. The fault is the driver's
-    /// own text, never the CLI's.
+    /// its process existed too, a write that failed, a turn gone silent, a call to the model that
+    /// the CLI gave up on, with its cause, a control reply that matched nothing or carried an error,
+    /// requests left unanswered, a kill whose exit was not seen. The fault is the driver's own text,
+    /// never the CLI's.
     WORKER_FAULT = "worker.fault", Event, "core", parents: [Any], outlives: false, fields: ["ws_id", "fault"];
     /// The CLI started a session without one of its plugins or MCP servers. The name and the
     /// type are the CLI's, kept only when each is a plain identifier; its message is not logged.
