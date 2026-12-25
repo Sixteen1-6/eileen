@@ -84,7 +84,7 @@ strip 1030,26 320x258 opacity 90%
   text 1047,72 295x128 12px #f2f2f2ff from 0 lines 8 "Open the Edit page, and ask which timeline to use for the rough cut today. Open the Edit page, and ask which timeline to use for the rough cut today. Open the Edit page, and ask which timeline to use for the rough cut today. Open the Edit page, and ask which timeline to use for the rough cut today. Open the Edit page, and ask which timeline to use for the rough cut today. "
   fill 1278,206 64x32 r6 #3a3a44ff
   text 1278,206 64x32 12px bold centre #f2f2f2ff lines 1 "Next"
-  turn 1278,206 64x32 next to block 0 line 8
+  turn 1278,206 64x32 next to block 11 line 8
   text 1102,206 176x32 12px centre #b4b4bcff lines 1 "Page 1 of 3"
 
 # calls, 2
@@ -101,16 +101,16 @@ strip 1030,26 320x258 opacity 90%
   hit 1278,34 64x32 "dismiss_panel"
   fill 1038,72 3x64 r1 #ffb020ff
   text 1047,72 295x32 12px #f2f2f2ff from 8 lines 2 "Open the Edit page, and ask which timeline to use for the rough cut today. Open the Edit page, and ask which timeline to use for the rough cut today. Open the Edit page, and ask which timeline to use for the rough cut today. Open the Edit page, and ask which timeline to use for the rough cut today. Open the Edit page, and ask which timeline to use for the rough cut today. "
-  text 1047,104 295x32 12px #b4b4bcff lines 2 "fix the build, just now. I would have asked."
+  text 1047,104 295x32 12px #b4b4bcff lines 2 "I would have asked. Just now, by fix the build"
   fill 1038,142 3x48 r1 #ff5c5cff
   text 1047,142 295x16 12px #f2f2f2ff lines 1 "Open the sign-in page of the bank"
-  text 1047,158 295x32 12px #b4b4bcff lines 2 "fix the build, 2 min ago. I would have refused."
+  text 1047,158 295x32 12px #b4b4bcff lines 2 "I would have refused. 2 min ago, by fix the build"
   fill 1038,206 64x32 r6 #3a3a44ff
   text 1038,206 64x32 12px bold centre #f2f2f2ff lines 1 "Back"
   turn 1038,206 64x32 back to block 0 line 0
   fill 1278,206 64x32 r6 #3a3a44ff
   text 1278,206 64x32 12px bold centre #f2f2f2ff lines 1 "Next"
-  turn 1278,206 64x32 next to block 2 line 0
+  turn 1278,206 64x32 next to block 9 line 0
   text 1102,206 176x32 12px centre #b4b4bcff lines 1 "Page 2 of 3"
 
 # calls, 3
@@ -128,5 +128,5 @@ strip 1030,26 320x258 opacity 90%
   text 1038,72 304x16 12px #b4b4bcff lines 1 "9 older calls are not listed."
   fill 1038,206 64x32 r6 #3a3a44ff
   text 1038,206 64x32 12px bold centre #f2f2f2ff lines 1 "Back"
-  turn 1038,206 64x32 back to block 0 line 8
+  turn 1038,206 64x32 back to block 11 line 8
   text 1102,206 176x32 12px centre #b4b4bcff lines 1 "Page 3 of 3"

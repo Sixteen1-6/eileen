@@ -9,7 +9,8 @@
 //! **What comes before the page that shows has been on the screen.** A page is left for the next
 //! one only after it has shown for as long as a control has to settle, and where a click agrees to
 //! what the pages say, only at a click that a device made. So a button on a later page can agree to
-//! what the earlier ones said.
+//! what the earlier ones said. Such a text starts over when any of its lines breaks elsewhere: at
+//! another size, in another font, or when the engine could not lay it out for a moment.
 
 /// The place that the user turned each text to. A text whose place is the default one shows its
 /// first page.
@@ -22,9 +23,11 @@ pub struct Pages {
 /// Where the user reads: the first line of the page that they turned to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Place {
-    /// The size that the text was laid out at. Its lines break elsewhere at another one.
-    pub(crate) scale: u64,
-    /// That line.
+    /// Where a click agrees to what the panel says, all that the engine had answered about its
+    /// texts, as one number ([`crate::text::Answers`]).
+    pub(crate) answers: Option<u64>,
+    /// That line. Where rows come and go at the top of a panel, its block is counted from the end
+    /// instead, from 1 on, so that it stays the same row.
     pub(crate) line: Line,
 }
 
