@@ -26,8 +26,8 @@ use std::time::Duration;
 
 use eileen_contracts::ids::{AgentId, Untrusted, WallTime};
 use eileen_contracts::mesh::{
-    Agent, AgentList, AgentNews, AgentPage, AgentState, AnswerAgent, InterruptAgent, OneAgent,
-    QuestionPart, ReadAgent, StartAgent, TellAgent, name,
+    Agent, AgentEntry, AgentList, AgentNews, AgentPage, AgentState, AnswerAgent, InterruptAgent,
+    MAX_ENTRIES, OneAgent, QuestionPart, ReadAgent, StartAgent, TellAgent, name,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -36,6 +36,7 @@ use thiserror::Error;
 use tokio::sync::broadcast;
 
 pub(crate) use self::wait::turn_over;
+use crate::agents::within;
 use crate::node::{BUSY, Body, MachineId, Refusal};
 
 /// An answer on its way. Dropping it gives up the wait, not what was asked.
@@ -99,8 +100,8 @@ pub enum Happened {
         /// The last number that is gone.
         until: u64,
     },
-    /// Its computer no longer has this agent, whose end was not told: Eileen started again there.
-    /// Nothing more comes of it.
+    /// Its computer no longer has this agent, and how it ended was not told. In most cases Eileen
+    /// started again there. Nothing more comes of it.
     Gone {
         /// The agent.
         agent: AgentId,
@@ -125,8 +126,8 @@ pub enum MeshError {
     /// asked again: whoever wants it done all the same makes a new request, with a new id.
     #[error("that computer's Eileen started again; it may have done what it was asked")]
     Restarted,
-    /// It answered no, and did not do it. Or too many requests wait for it already, and it was not
-    /// asked ([`BUSY`]).
+    /// It answered no, and did nothing for this. Or too many requests wait for it already, so that
+    /// it was not asked ([`BUSY`]).
     #[error(transparent)]
     Refused(#[from] Refusal),
     /// Its answer is not one this Eileen can read.
@@ -175,7 +176,9 @@ pub const fn needs_somebody(agent: &Agent) -> bool {
 /// - A refusal's code is one of [`crate::agents`] wherever one of them says why, whatever the
 ///   backend is made of. By [`NO_AGENT`](crate::agents::NO_AGENT) a caller knows that an agent is
 ///   lost.
-/// - An answer about an agent is about the one that was asked for.
+/// - An answer about an agent is about the one that was asked for. Its entries are the next ones, in
+///   order, no more than were asked for and within the limits of the contract. No backend takes a
+///   computer's word for that.
 /// - There is no recap here, since every backend would make the same one: it is made above them, of
 ///   what [`Self::read`] gives.
 pub trait MeshBackend: Send + Sync {
@@ -191,6 +194,11 @@ pub trait MeshBackend: Send + Sync {
     /// Answers an agent's open question.
     fn answer<'a>(&'a self, machine: &'a MachineId, answer: AnswerAgent) -> Pending<'a, Agent>;
     /// Reads what an agent did. With `after` at [`u64::MAX`] it gives the agent alone.
+    ///
+    /// A page may bring fewer entries than were asked for, over a slow connection down to one: read
+    /// on from its last while the agent's `last` is past it. Only a few pages come at once, so that
+    /// orders are answered meanwhile. Others wait for their turn, and end as [`BUSY`] if it does
+    /// not come in time.
     fn read<'a>(&'a self, machine: &'a MachineId, read: ReadAgent) -> Pending<'a, AgentPage>;
     /// Ends an agent's turn, not the agent, also when its first one is yet to begin. Asked again
     /// under its id, it ends nothing that the agent was given since.
@@ -297,7 +305,8 @@ impl<C: Carry> MeshBackend for Carried<C> {
     }
 
     fn read<'a>(&'a self, machine: &'a MachineId, read: ReadAgent) -> Pending<'a, AgentPage> {
-        about(read.agent, self.ask(machine, name::READ, &read))
+        let page = about(read.agent, self.ask(machine, name::READ, &read));
+        Box::pin(async move { Ok(bounded(page.await?, read)) })
     }
 
     fn interrupt<'a>(
@@ -332,6 +341,21 @@ impl About for AgentPage {
     fn agent(&self) -> AgentId {
         self.agent.id
     }
+}
+
+/// What `read` asked for of a page, whatever its computer put there.
+fn bounded(page: AgentPage, read: ReadAgent) -> AgentPage {
+    let mut last = read.after;
+    let next = page.entries.into_iter().filter(|entry| {
+        let next = entry.seq > last;
+        last = last.max(entry.seq);
+        next
+    });
+    let entries = next
+        .take(read.limit.clamp(1, MAX_ENTRIES).into())
+        .map(|entry| AgentEntry { event: within(entry.event), ..entry })
+        .collect();
+    AgentPage { entries, ..page }
 }
 
 /// `answer`, unless it is about another agent than the one asked for. Its reader would take that
