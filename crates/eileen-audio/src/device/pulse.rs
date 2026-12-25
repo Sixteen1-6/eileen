@@ -15,15 +15,19 @@
 //! device is counted once it plays, a slow one is not taken for a quiet one and opened again, and
 //! one that never plays takes nothing of a reply.
 //!
-//! The callbacks run on a thread of the stream's own, at normal priority. Real time comes from
-//! `RealtimeKit`, over a D-Bus bridge that nothing gives the component yet.
+//! The callbacks run on a thread of the stream's own. Each open hands that thread's id to the
+//! [`AudioThreads`] the composition root gives, which ask `RealtimeKit` for real time as the stream
+//! goes on: neither the callbacks nor the device thread wait for the answer, and a stream whose
+//! thread stays at normal priority plays all the same. The priority is let go of once the stream
+//! has closed, so a mute, a lost device and a stop each end it, and the next open asks again for
+//! the next stream's thread. No other thread is asked for.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use std::{io, mem};
 
-use eileen_audio_linux::{CaptureStream, Lost, RenderStream};
+use eileen_audio_linux::{AudioThreads, CaptureStream, Lost, Raised, RenderStream};
 use eileen_platform::{Deadline, PlatformError};
 use eileen_stdx::clock::SystemClock;
 
@@ -49,95 +53,131 @@ type OnAudio = Box<dyn FnMut(&[f32]) + Send>;
 type OnFill = Box<dyn FnMut(&mut [f32]) + Send>;
 type OnLost = Box<dyn FnMut(Lost) + Send>;
 
-/// The default microphone, for [`AudioConfig::capture`](crate::AudioConfig::capture). It is opened
-/// when its stream starts, not here. A machine whose default source is a sink's monitor, as both
-/// servers have it with no microphone, has none.
+/// The default microphone, for [`AudioConfig::capture`](crate::AudioConfig::capture), its streams'
+/// threads raised by `threads`. It is opened when its stream starts, not here. A machine whose
+/// default source is a sink's monitor, as both servers have it with no microphone, has none.
 #[must_use]
-pub fn microphone() -> SharedSource {
-    Arc::new(Mutex::new(Device::new(Microphone::default(), Arc::new(SystemClock::new()))))
+pub fn microphone(threads: &AudioThreads) -> SharedSource {
+    let host = Microphone(Server::of_this_session(threads));
+    Arc::new(Mutex::new(Device::new(host, Arc::new(SystemClock::new()))))
 }
 
 /// What the default speakers play, Eileen included: echo cancellation's far-end reference, from
-/// the default sink's monitor. It gives buffers, of silence, while nothing plays.
+/// the default sink's monitor, its streams' threads raised by `threads`. It gives buffers, of
+/// silence, while nothing plays.
 ///
 /// Whether an open one follows a new default sink is up to the server. On Ubuntu's
 /// `pipewire-pulse` it is moved to the new sink's monitor, and opened again there. On `PulseAudio`
 /// it stays on the old sink's while there is a microphone, and hears silence that no report or
 /// [`health`](crate::AudioStream::health) tells from a quiet room, until it is started again.
 #[must_use]
-pub fn loopback() -> SharedSource {
-    Arc::new(Mutex::new(Device::new(Loopback::default(), Arc::new(SystemClock::new()))))
+pub fn loopback(threads: &AudioThreads) -> SharedSource {
+    let host = Loopback(Server::of_this_session(threads));
+    Arc::new(Mutex::new(Device::new(host, Arc::new(SystemClock::new()))))
 }
 
-/// The default speakers, for [`AudioConfig::playback`](crate::AudioConfig::playback).
+/// The default speakers, for [`AudioConfig::playback`](crate::AudioConfig::playback), their
+/// streams' threads raised by `threads`.
 ///
 /// A machine with no output device has none, nor a [`loopback`]: its server then has a placeholder
 /// for a default sink, which plays into nothing and which `eileen-audio-linux` refuses. A device
 /// that comes back is opened by the next try, at most 4 s later.
 #[must_use]
-pub fn speakers() -> SharedSink {
-    Arc::new(Mutex::new(Device::new(Speakers::default(), Arc::new(SystemClock::new()))))
+pub fn speakers(threads: &AudioThreads) -> SharedSink {
+    let host = Speakers(Server::of_this_session(threads));
+    Arc::new(Mutex::new(Device::new(host, Arc::new(SystemClock::new()))))
 }
 
-/// The default source, on the server at a socket, or with none on this session's; the same for the
-/// two below.
-#[derive(Clone, Default)]
-struct Microphone(Option<PathBuf>);
+/// The server a host opens its streams on: at a socket, or with none this session's; and what
+/// raises their threads.
+#[derive(Clone)]
+struct Server {
+    socket: Option<PathBuf>,
+    threads: AudioThreads,
+}
+
+impl Server {
+    fn of_this_session(threads: &AudioThreads) -> Self {
+        Self { socket: None, threads: threads.clone() }
+    }
+
+    /// `stream`, with a higher priority asked for its thread, `thread`, for as long as it is open.
+    fn raised<S>(&self, stream: S, thread: u64) -> Opened<S> {
+        Opened { audio: stream, _raised: self.threads.raise(thread) }
+    }
+}
+
+/// An open stream and what keeps its thread's priority. They drop in this order, so the thread has
+/// ended before its priority is let go of.
+struct Opened<S> {
+    audio: S,
+    _raised: Raised,
+}
+
+/// The default source on its server; the same for the two below.
+#[derive(Clone)]
+struct Microphone(Server);
 
 impl Host for Microphone {
     const DEVICE: &'static str = "microphone";
     type Callback = CaptureCallback;
-    type Stream = CaptureStream;
+    type Stream = Opened<CaptureStream>;
 
-    fn open(&mut self, feed: Feed<CaptureCallback>) -> Result<CaptureStream, AudioError> {
-        capture(feed, |within, on_audio, on_lost| match &self.0 {
+    fn open(&mut self, feed: Feed<CaptureCallback>) -> Result<Self::Stream, AudioError> {
+        let stream = capture(feed, |within, on_audio, on_lost| match &self.0.socket {
             Some(socket) => CaptureStream::microphone_at(socket, within, on_audio, on_lost),
             None => CaptureStream::microphone(within, on_audio, on_lost),
-        })
+        })?;
+        let thread = stream.thread_id();
+        Ok(self.0.raised(stream, thread))
     }
 
-    fn play(stream: &CaptureStream) -> Result<(), AudioError> {
-        stream.start(ANSWER_WITHIN).map_err(refused)
+    fn play(stream: &Self::Stream) -> Result<(), AudioError> {
+        stream.audio.start(ANSWER_WITHIN).map_err(refused)
     }
 }
 
-#[derive(Clone, Default)]
-struct Loopback(Option<PathBuf>);
+#[derive(Clone)]
+struct Loopback(Server);
 
 impl Host for Loopback {
     const DEVICE: &'static str = "loopback";
     type Callback = CaptureCallback;
-    type Stream = CaptureStream;
+    type Stream = Opened<CaptureStream>;
 
-    fn open(&mut self, feed: Feed<CaptureCallback>) -> Result<CaptureStream, AudioError> {
-        capture(feed, |within, on_audio, on_lost| match &self.0 {
+    fn open(&mut self, feed: Feed<CaptureCallback>) -> Result<Self::Stream, AudioError> {
+        let stream = capture(feed, |within, on_audio, on_lost| match &self.0.socket {
             Some(socket) => CaptureStream::loopback_at(socket, within, on_audio, on_lost),
             None => CaptureStream::loopback(within, on_audio, on_lost),
-        })
+        })?;
+        let thread = stream.thread_id();
+        Ok(self.0.raised(stream, thread))
     }
 
-    fn play(stream: &CaptureStream) -> Result<(), AudioError> {
-        stream.start(ANSWER_WITHIN).map_err(refused)
+    fn play(stream: &Self::Stream) -> Result<(), AudioError> {
+        stream.audio.start(ANSWER_WITHIN).map_err(refused)
     }
 }
 
-#[derive(Clone, Default)]
-struct Speakers(Option<PathBuf>);
+#[derive(Clone)]
+struct Speakers(Server);
 
 impl Host for Speakers {
     const DEVICE: &'static str = "speakers";
     type Callback = RenderCallback;
-    type Stream = RenderStream;
+    type Stream = Opened<RenderStream>;
 
-    fn open(&mut self, feed: Feed<RenderCallback>) -> Result<RenderStream, AudioError> {
-        render(feed, |within, on_fill, on_lost| match &self.0 {
+    fn open(&mut self, feed: Feed<RenderCallback>) -> Result<Self::Stream, AudioError> {
+        let stream = render(feed, |within, on_fill, on_lost| match &self.0.socket {
             Some(socket) => RenderStream::speakers_at(socket, within, on_fill, on_lost),
             None => RenderStream::speakers(within, on_fill, on_lost),
-        })
+        })?;
+        let thread = stream.thread_id();
+        Ok(self.0.raised(stream, thread))
     }
 
-    fn play(stream: &RenderStream) -> Result<(), AudioError> {
-        stream.start(ANSWER_WITHIN).map_err(refused)
+    fn play(stream: &Self::Stream) -> Result<(), AudioError> {
+        stream.audio.start(ANSWER_WITHIN).map_err(refused)
     }
 }
 
@@ -214,6 +254,7 @@ mod tests {
     use std::thread::{self, JoinHandle};
 
     use eileen_contracts::ids::WallTime;
+    use eileen_platform::ThreadTicket;
     use eileen_stdx::clock::{Clock, ManualClock};
     use eileen_stdx::thread::spawn_named;
     use eileen_trace::test_support::capture;
@@ -243,9 +284,11 @@ mod tests {
     const CHANNEL: u32 = 3;
     const NONE: u32 = u32::MAX;
 
-    /// The stand-in's default sink where it has a device, that sink's monitor, its default source,
-    /// a microphone, and its default sink where it has no device.
+    /// The stand-in's default sink where it has a device, and the same where the server ends a
+    /// stream once the test says so; the first's monitor, its default source, a microphone, and its
+    /// default sink where it has no device.
     const SINK: &str = "speakers";
+    const GOING: &str = "unplugged";
     const MONITOR: &str = "speakers.monitor";
     const SOURCE: &str = "headset";
     const PLACEHOLDER: &str = "auto_null";
@@ -302,8 +345,14 @@ mod tests {
     }
 
     /// Answers one client's packets until it closes, with `sink` for the default sink, handing
-    /// each to `heard` before its answer.
-    fn serve(mut client: UnixStream, sink: &str, heard: &SyncSender<Request>) {
+    /// each to `heard` before its answer. On [`GOING`], it hangs up on a stream that plays, at the
+    /// next word from `unplug`.
+    fn serve(
+        mut client: UnixStream,
+        sink: &str,
+        heard: &SyncSender<Request>,
+        unplug: &Receiver<()>,
+    ) {
         client.set_read_timeout(Some(ANSWER_WITHIN.budget())).unwrap();
         let word = |bytes: &[u8]| u32::from_be_bytes(bytes.try_into().unwrap());
         let mut descriptor = [0; 20];
@@ -319,6 +368,10 @@ mod tests {
             let descriptor = words.map(u32::to_be_bytes).concat();
             // Unread by a client that has closed.
             let _ignored = client.write_all(&[descriptor, reply].concat());
+            if sink == GOING && matches!(command, CORK_PLAYBACK | CORK_RECORD) {
+                let _word = unplug.recv();
+                return;
+            }
         }
     }
 
@@ -326,6 +379,7 @@ mod tests {
     struct StandIn {
         scratch: Scratch,
         heard: Receiver<Request>,
+        unplug: SyncSender<()>,
         server: JoinHandle<()>,
     }
 
@@ -335,12 +389,13 @@ mod tests {
             let scratch = Scratch::new("stand-in");
             let listener = UnixListener::bind(scratch.join("native")).unwrap();
             let (hearing, heard) = sync_channel(64);
+            let (unplug, unplugged) = sync_channel(1);
             let server = spawn_named("stand-in-audio-server", move || {
                 for (sink, client) in sinks.into_iter().zip(listener.incoming()) {
-                    serve(client.unwrap(), sink, &hearing);
+                    serve(client.unwrap(), sink, &hearing, &unplugged);
                 }
             });
-            Self { scratch, heard, server: server.unwrap() }
+            Self { scratch, heard, unplug, server: server.unwrap() }
         }
 
         fn socket(&self) -> PathBuf {
@@ -359,15 +414,22 @@ mod tests {
         }
     }
 
-    /// What a stand-in audio server hears as the host that `on` gives for its socket opens its
-    /// device, by a lookup and a stream with a connection each, and then as it plays.
-    fn asked<H: Host>(on: impl FnOnce(PathBuf) -> H, callback: H::Callback) -> [Vec<Request>; 2] {
+    /// The server at `socket`, for a host whose streams' threads nothing raises: each is refused.
+    fn at(socket: PathBuf) -> Server {
+        let refused = PlatformError::Unavailable { what: "RealtimeKit" };
+        let threads = AudioThreads::raised_by(move |_| Err(refused.clone()));
+        Server { socket: Some(socket), threads }
+    }
+
+    /// What a stand-in audio server hears as the host that `on` gives for it opens its device, by a
+    /// lookup and a stream with a connection each, and then as it plays.
+    fn asked<H: Host>(on: impl FnOnce(Server) -> H, callback: H::Callback) -> [Vec<Request>; 2] {
         let server = StandIn::start([SINK; 2]);
         let home: Home<H::Callback> = Arc::new(Mutex::new(Some(callback)));
         let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
         let trouble = Arc::new(Trouble::new(thread::current()));
         let feed = Feed::take(&home, &Arc::new(Run::default()), &clock, &trouble).unwrap();
-        let stream = on(server.socket()).open(feed).unwrap();
+        let stream = on(at(server.socket())).open(feed).unwrap();
         let opened = server.heard();
         H::play(&stream).unwrap();
         let played = server.heard();
@@ -387,24 +449,94 @@ mod tests {
         &opened.last().unwrap().1[7 + 2 + channels + 5..]
     }
 
+    /// Each at normal priority too, since [`at`]'s threads are refused.
     #[test]
     fn each_host_opens_its_own_device_and_only_its_play_starts_it() {
         let uncork = [number(CHANNEL), b"0".to_vec()].concat();
-        let [opened, played] = asked(|socket| Microphone(Some(socket)), recorder().0);
+        let [opened, played] = asked(Microphone, recorder().0);
         assert_eq!(commands(&opened), [SERVER_INFO, SOURCE_INFO, CREATE_RECORD], "the microphone");
         assert_eq!(from_the_name(&opened, 1)[0], b'N', "no name: whatever source is the default");
         assert_eq!(played, [(CORK_RECORD, uncork.clone())], "the microphone starts");
 
-        let [opened, played] = asked(|socket| Loopback(Some(socket)), recorder().0);
+        let [opened, played] = asked(Loopback, recorder().0);
         assert_eq!(commands(&opened), [SERVER_INFO, SINK_INFO, CREATE_RECORD], "the loopback");
         assert!(from_the_name(&opened, 1).starts_with(&text(MONITOR)), "what the speakers play");
         assert_eq!(played, [(CORK_RECORD, uncork.clone())], "the loopback starts");
 
         let silence: RenderCallback = Box::new(|out, _| out.fill(0.0));
-        let [opened, played] = asked(|socket| Speakers(Some(socket)), silence);
+        let [opened, played] = asked(Speakers, silence);
         assert_eq!(commands(&opened), [SERVER_INFO, CREATE_PLAYBACK], "the speakers");
         assert_eq!(from_the_name(&opened, 2)[0], b'N', "no name: whatever sink is the default");
         assert_eq!(played, [(CORK_PLAYBACK, uncork)], "the speakers start");
+    }
+
+    /// What a stream's thread went through: raised, by its name, or let go of; and its id.
+    type Raise = (Option<String>, u64);
+
+    /// Threads raised as the test's channel tells, each with a ticket that says when it drops.
+    fn telling() -> (AudioThreads, Receiver<Raise>) {
+        let (tell, told) = sync_channel(16);
+        let threads = AudioThreads::raised_by(move |id| {
+            let name = std::fs::read_to_string(format!("/proc/self/task/{id}/comm")).unwrap();
+            tell.send((Some(name.trim_end().to_owned()), id)).unwrap();
+            let tell = tell.clone();
+            Ok(ThreadTicket::new("a test's", move || {
+                let _ignored = tell.send((None, id));
+            }))
+        });
+        (threads, told)
+    }
+
+    /// Runs the host that `on` gives as the device thread does, through a device that goes while it
+    /// plays, one in its place and a stop, and expects each of its streams' threads, `named` so,
+    /// to be raised once and let go of once.
+    fn raises_each_stream<H: Host>(
+        on: impl FnOnce(Server) -> H,
+        callback: H::Callback,
+        named: &str,
+    ) {
+        // Two clients for each open: the lookup's and the stream's.
+        let server = StandIn::start([GOING, GOING, SINK, SINK]);
+        let (threads, told) = telling();
+        let next = || told.recv_timeout(ANSWER_WITHIN.budget()).unwrap();
+        let host = on(Server { socket: Some(server.socket()), threads });
+        let (orders, run) = (Arc::new(Orders::default()), Arc::new(Run::default()));
+        orders.place(Order { run: Arc::clone(&run), callback });
+        let mut keeper = Keeper::new(host, orders, Arc::new(SystemClock::new()));
+
+        let _next = settle(&mut keeper);
+        let (name, first) = next();
+        assert_eq!(name.as_deref(), Some(named), "{}: the stream's own thread", H::DEVICE);
+        assert!(!commands(&server.heard()).is_empty(), "{}: it plays", H::DEVICE);
+
+        server.unplug.send(()).unwrap();
+        let mut again = Vec::new();
+        while !again.iter().any(|command| matches!(*command, CORK_PLAYBACK | CORK_RECORD)) {
+            // The stream's end wakes the device thread, this one here.
+            thread::park_timeout(Duration::from_millis(100));
+            let _next = settle(&mut keeper);
+            again.extend(commands(&server.heard()));
+        }
+        // Each on a thread of its own, so in either order.
+        let mut both = [next(), next()];
+        both.sort();
+        let [(None, gone), (Some(name), second)] = &both else { panic!("{both:?}") };
+        assert_eq!((name.as_str(), *gone), (named, first), "{}: the next is raised", H::DEVICE);
+        assert_ne!(*second, first, "{}: a stream's thread of its own", H::DEVICE);
+
+        run.stop();
+        let _next = settle(&mut keeper);
+        assert_eq!(next(), (None, *second), "{}: a stop lets it go", H::DEVICE);
+        server.end();
+        assert!(told.try_recv().is_err(), "{}: once each", H::DEVICE);
+    }
+
+    #[test]
+    fn each_stream_has_its_own_thread_raised_once_and_the_one_after_a_lost_device_again() {
+        raises_each_stream(Microphone, recorder().0, "eileen-record");
+        raises_each_stream(Loopback, recorder().0, "eileen-record");
+        let silence: RenderCallback = Box::new(|out, _| out.fill(0.0));
+        raises_each_stream(Speakers, silence, "eileen-playback");
     }
 
     /// Opens `host`'s device with a feed over `callback`, as the device thread does, and expects
@@ -428,9 +560,9 @@ mod tests {
         // A socket whose server has gone, as one that crashed leaves it.
         let socket = scratch.join("native");
         drop(UnixListener::bind(&socket).unwrap());
-        finds_no_device(Microphone(Some(socket.clone())), recorder().0);
-        finds_no_device(Loopback(Some(socket.clone())), recorder().0);
-        finds_no_device(Speakers(Some(socket)), Box::new(|out, _| out.fill(0.0)));
+        finds_no_device(Microphone(at(socket.clone())), recorder().0);
+        finds_no_device(Loopback(at(socket.clone())), recorder().0);
+        finds_no_device(Speakers(at(socket)), Box::new(|out, _| out.fill(0.0)));
     }
 
     #[test]
@@ -439,7 +571,7 @@ mod tests {
         let server = StandIn::start([PLACEHOLDER, SINK, SINK]);
         let clock = Arc::new(ManualClock::new(WallTime(0)));
         let orders = Arc::new(Orders::default());
-        let (host, time) = (Speakers(Some(server.socket())), Arc::<ManualClock>::clone(&clock));
+        let (host, time) = (Speakers(at(server.socket())), Arc::<ManualClock>::clone(&clock));
         let mut keeper = Keeper::new(host, Arc::clone(&orders), time);
         let run = Arc::new(Run::default());
         let callback: RenderCallback = Box::new(|out, _| out.fill(0.0));

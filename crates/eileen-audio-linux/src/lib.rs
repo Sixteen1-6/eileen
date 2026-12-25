@@ -8,7 +8,8 @@
 //!   promoting a thread to real-time or high priority ([`RealtimePolicy`], [`Promoted`],
 //!   [`Promotion`]) and the revert, which leaves a thread changed since ([`Changed`]), with
 //!   [`ThreadId`], its [`Scheduling`] and the bound on the process's `RLIMIT_RTTIME`.
-//! - [`LinuxAudioEndpoints`]: `AudioEndpoints`, on the D-Bus bridge and the audio server's client.
+//! - [`LinuxAudioEndpoints`]: `AudioEndpoints`, on the D-Bus bridge and the audio server's client;
+//!   and [`AudioThreads`], which registers a host's audio threads while the host goes on.
 //! - [`CaptureStream`] and [`RenderStream`]: the default microphone, loopback and speakers as a
 //!   host opens, starts and drops them, with [`Lost`], why it is to open one again.
 //!
@@ -27,7 +28,7 @@
 //!   `MinNiceLevel`, the revert's included. The fallback never asks for a nice level above the
 //!   thread's own, which would lower it, and a thread already real-time is asked nothing.
 //! - Real-time comes only through `RealtimeKit`. It starts no process (a call may let the bus
-//!   start `rtkit-daemon`), needs no elevation, and changes only the threads that register.
+//!   start `rtkit-daemon`), needs no elevation, and changes only the threads registered.
 //! - A request that rtkit may still grant after its call gave up, past the bridge's deadline or
 //!   the method timeout, or over a failed connection, is reverted behind it (after a failed
 //!   connection, over a new one), and a ticket reverts its thread when it drops.
@@ -48,15 +49,14 @@
 //!   `tests/it/` against a fake `RealtimeKit` on the private bus, which serves in order, checks the
 //!   caller's `RLIMIT_RTTIME` and keeps rtkit 0.14's record of a thread, and a fake audio server;
 //!   the `AudioEndpoints` suite (`tests/conformance/`) on both; the streams on the desktop lane's
-//!   (`tests/session/`). Live tests read a thread's policy. WSL2 has no rtkit: see `chrt -p`.
+//!   (`tests/session/`). Neither the lane nor WSL2 has rtkit: `chrt -p` on a desktop.
 //!
 //! # Traps
 //!
-//! - Registration blocks its caller for a few system-bus round trips, and on first use for
-//!   rtkit's D-Bus activation: register once per thread, before its first period.
+//! - A registration blocks its caller for seconds at worst: a host leaves it to [`AudioThreads`].
 //! - An open loopback may stay on its sink after a new default, and nothing says so (`streams`).
-//! - The `RLIMIT_RTTIME` bound is process-wide and permanent, processes started after it inherit
-//!   it, and a real-time thread that runs `RTTimeUSecMax` without blocking kills the process.
+//! - The `RLIMIT_RTTIME` bound is process-wide and permanent, and children inherit it. A real-time
+//!   thread that runs `RTTimeUSecMax` without blocking kills the process: a record stream rests.
 //! - rtkit refuses calls past its per-user limits (25 threads; 25 calls in 20 s), a revert
 //!   included, and so does rtkit 0.14 while a suspend is under way, after which it makes the
 //!   thread real-time again. So does a suspend between a revert's two calls, or once a ticket
@@ -72,8 +72,8 @@
 //!
 //! # Logs and tracing
 //!
-//! - A revert that leaves its thread logs why at INFO ([`RealtimeKit::leave`]). A fallback to high
-//!   priority ([`Promotion::HighPriority`]) is the first thing a span should carry.
+//! - INFO: each thread [`AudioThreads`] raised and its priority, and why a revert left its thread
+//!   ([`RealtimeKit::leave`]). WARN: the first of a process left at normal priority.
 //!
 //! # Do not change without a decision record
 //!

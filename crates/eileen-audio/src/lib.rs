@@ -117,9 +117,10 @@
 //!   WP2's transport; WP2's tests use `fake`. Cross-crate items: [`SpeechTransport`],
 //!   [`SpeechConnection`] and its halves and byte traits, [`AudioSource`], [`AudioSink`],
 //!   [`AudioStream`] with its [`StreamHealth`] and [`Refusal`], `microphone` and `speakers`
-//!   (Windows, Linux and macOS), `loopback` (Windows and Linux), [`AudioConfig`] with its
-//!   [`SharedSource`] and [`SharedSink`], [`SetupError`], and the test audio `eileen run
-//!   --audio-source wav:<file> --audio-sink capture:<file>` selects and other crates' tests use:
+//!   (Windows, Linux and macOS; on Linux with `AudioThreads`, which raise their threads),
+//!   `loopback` (Windows and Linux), [`AudioConfig`] with its [`SharedSource`] and [`SharedSink`],
+//!   [`SetupError`], and the test audio `eileen run --audio-source wav:<file> --audio-sink
+//!   capture:<file>` selects and other crates' tests use:
 //!   [`WavClip`], [`WavSource`], [`CaptureSink`], [`RoomMixer`] with its speaker, microphone and
 //!   loopback, [`RoomConfig`], [`Bed`] and [`BedSource`], [`Pace`], and `fake::played`, what
 //!   playback hands a device for given synthesized samples. The component never names the pipe,
@@ -163,7 +164,7 @@
 //!   a mute and unmute, and the callbacks inside `allocation_counter::measure`), while of
 //!   `device::wasapi`, the thin layer over cpal on Windows, only how it takes cpal's errors is
 //!   tested yet, and of `device::pulse`, the one over the audio server's streams on Linux, how it
-//!   takes their errors, losses and prebuffer, and no server or output device, while
+//!   raises their threads and takes their errors, losses and prebuffer, and no server, while
 //!   `device::coreaudio`, as thin over Core Audio, also runs on a Mac's own devices in its
 //!   `owner_pc` tests; unit tests for
 //!   the capture framing (`capture::tests`, a buffer that ends inside a device frame among them,
@@ -383,6 +384,8 @@ pub mod wav;
 pub use device::loopback;
 #[cfg(any(windows, target_os = "linux", all(target_os = "macos", target_arch = "aarch64")))]
 pub use device::{microphone, speakers};
+#[cfg(target_os = "linux")]
+pub use eileen_audio_linux::AudioThreads;
 pub use pace::Pace;
 pub use room::{Bed, BedSource, RoomConfig, RoomLoopback, RoomMixer, RoomSink, RoomSource};
 pub use stream::{

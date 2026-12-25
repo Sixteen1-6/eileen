@@ -211,8 +211,8 @@ fn a_stream_opened_again_after_its_device_went_is_registered_again_and_the_old_t
     assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "which rtkit is not asked for");
 }
 
-/// Prints the shell's own limit on real-time CPU time, then its CPU time so far, in hundredths of a
-/// second, and its scheduling policy, once it has used more than the bound, 0.25 s, without a call that blocks:
+/// Prints the shell's own limit on real-time CPU time, then, once it has used more CPU time than
+/// that without a call that blocks, how much, in hundredths of a second, and its scheduling policy:
 /// fields 14 and 15, user and system time, and 41 of `proc_pid_stat(5)`.
 const BUSY: &str = r#"
 while read -r line; do
