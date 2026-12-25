@@ -5,24 +5,24 @@
 //! sits against the corner's edge and holds every control and the live thumbnail: the mic row
 //! nearest the corner (with a ring while the conversation window is open), the first run's row
 //! while it shows, the open approvals with Allow and Deny, the foreground lease, a "start it
-//! anyway" row per queued job, the open panel, what was heard, then the window a job works in. The
-//! rest stacks away from the strip on the overlay, nearest first, until the work area runs out: the
-//! indicators and the machine chip, who holds the input lock, what Eileen is saying, the jobs, then
-//! the suggestions. Sizes are written in device-independent pixels at 100 percent and scaled by the
-//! monitor's DPI and the user's `hud.scale` together.
+//! anyway" row per queued job, the open panel, Back and "Save a test", what was heard, then the
+//! window a job works in. The rest stacks away from the strip on the overlay, nearest first, until
+//! the work area runs out: the indicators and the machine chip, who holds the input lock, what
+//! Eileen is saying, the jobs, then the suggestions. Sizes are written in device-independent pixels
+//! at 100 percent and scaled by the monitor's DPI and the user's `hud.scale` together.
 //!
 //! The layout has no fonts, so it asks the engine that draws how many lines each text that may wrap
 //! takes ([`crate::text`]), and gives the text that many up to a limit of its own.
 //!
-//! "Allow" and a click that runs a greyed line show only when the user sees all of the text that
-//! says what they do: whole, with no hidden characters and not too faint. Where one is missing, the
-//! strip says why. "Start anyway" and "Continue" stand beside a job's name that may be cut, because
-//! they let a job go on that the user asked for.
+//! A click that allows, answers, fixes, approves or runs something shows only when the user sees
+//! all that says what it does: every text whole, with no hidden characters and not too faint, and
+//! the picture that a question asks about. Where it is missing, the strip says why. Three clicks
+//! stand beside a text that may be cut: one on a contact sheet's image, which is itself the answer,
+//! and "Start anyway" and "Continue", which let a job go on that the user asked for.
 //!
 //! The open panel sits on the strip too, after the controls, because every panel has one. The
 //! intent outline goes on the overlay around a target on the HUD's work area, and the overlay
-//! grows to hold it. The Back button after a `Show` is not drawn: the state does not say when a
-//! window was shown.
+//! grows to hold it.
 
 mod first_run;
 mod intent;
@@ -33,10 +33,11 @@ mod unseen;
 mod words;
 
 use eileen_contracts::desktop::sanitize;
-use eileen_contracts::hud::{Corner, HudState, Indicators};
+use eileen_contracts::hud::{Corner, HudPanel, HudState, Indicators};
 use eileen_contracts::ids::WallTime;
 
-use self::unseen::blank;
+pub(crate) use self::first_run::CONSENT;
+pub(crate) use self::unseen::blank;
 use crate::draw::{Align, Frame, Item, Keep, Layer, Rect, Rgba, Text, Weight};
 use crate::text::TextMeasure;
 
@@ -109,15 +110,11 @@ pub fn layout(
     now: WallTime,
     text: &dyn TextMeasure,
 ) -> Frame {
-    let scale = Scale::new(state.layout.scale_pct, screen);
     let (theme, opacity_pct) = if state.layout.high_contrast {
         (&HIGH_CONTRAST, OPACITY_RANGE.1)
     } else {
         (&NORMAL, state.layout.opacity_pct.clamp(OPACITY_RANGE.0, OPACITY_RANGE.1))
     };
-    let ctx = Ctx { scale, theme, standing, now, text };
-    let place = Place::new(state.layout.corner, screen, scale);
-
     // While the first run's lines render, the voice indicator would say what "getting ready"
     // prepares, so it stays off (BUILD.md section 2.8: never what is being prepared).
     let getting_ready = state.first_run.as_ref().is_some_and(|view| view.progress_pct.is_some());
@@ -128,15 +125,28 @@ pub fn layout(
     } else {
         &state.indicators
     };
-    let room = place.room().saturating_sub(overlay::indicators_room(indicators, ctx));
-    let rows = strip::rows(state, room, ctx);
+    let at = |scale| {
+        let ctx = Ctx { scale, theme, standing, now, text };
+        let place = Place::new(state.layout.corner, screen, scale);
+        let room = place.room().saturating_sub(overlay::indicators_room(indicators, ctx));
+        (ctx, place, strip::rows(state, room, ctx))
+    };
+    let mut fitted = at(Scale::new(state.layout.scale_pct, screen));
+    if state.panel == Some(HudPanel::CommonSettings) && !strip::offers_sizes(&fitted.2) {
+        // Draws it at another size on offer that has room for them, or a click on a size could take
+        // away the click that takes it back.
+        let mut others = panel::sizes_instead_of(state.layout.scale_pct)
+            .map(|pct| at(Scale { fitted: true, ..Scale::new(pct, screen) }));
+        fitted = others.find(|(.., rows)| strip::offers_sizes(rows)).unwrap_or(fitted);
+    }
+    let (ctx, place, rows) = fitted;
     let strip_rect = place.strip(strip::height(&rows, ctx));
     let least = if rows.iter().any(strip::Row::asks) { ASKING_OPACITY } else { 0 };
     let mut strip =
         Layer { bounds: strip_rect, opacity_pct: opacity_pct.max(least), items: Vec::new() };
     strip::draw(&mut strip, &rows, place.up, ctx);
 
-    let gap = scale.px(GAP);
+    let gap = ctx.px(GAP);
     let start = if place.up {
         strip_rect.y.saturating_sub(signed(gap))
     } else {
@@ -201,9 +211,14 @@ impl Ctx<'_> {
     }
 }
 
-/// The DPI and the user's scale together, as a product of percents.
+/// The DPI and the user's scale together.
 #[derive(Debug, Clone, Copy)]
-struct Scale(u64);
+struct Scale {
+    /// As a product of percents.
+    product: u64,
+    /// Whether it is another than the user set, because there is no room for that one.
+    fitted: bool,
+}
 
 impl Scale {
     /// The user's scale times the monitor's, each held to its range, and lowered further when
@@ -215,18 +230,19 @@ impl Scale {
         let area = screen.work_area;
         let wide = u64::from(area.w) * 10_000 / u64::from(WIDTH + 2 * MARGIN);
         let tall = u64::from(area.h) * 10_000 / u64::from(BUTTON + 2 * PAD + 2 * MARGIN);
-        Self((scale * dpi).min(wide).min(tall))
+        let product = (scale * dpi).min(wide).min(tall);
+        Self { product, fitted: product < scale * dpi }
     }
 
     /// Device-independent pixels at 100 percent to physical pixels, rounded to nearest.
     fn px(self, dips: u32) -> u32 {
-        let px = (u64::from(dips) * self.0 + 5_000) / 10_000;
+        let px = (u64::from(dips) * self.product + 5_000) / 10_000;
         u32::try_from(px).unwrap_or(u32::MAX)
     }
 
     /// The most device-independent pixels whose [`Scale::px`] stays within `px`.
     fn dips(self, px: u32) -> u32 {
-        let dips = (u64::from(px) * 10_000 + 4_999) / self.0.max(1);
+        let dips = (u64::from(px) * 10_000 + 4_999) / self.product.max(1);
         u32::try_from(dips).unwrap_or(u32::MAX)
     }
 }

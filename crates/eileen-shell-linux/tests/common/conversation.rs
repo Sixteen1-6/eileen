@@ -3,22 +3,25 @@
 //! `tests/it` and the desktop lane's `linux_session::conversation` share. Each test binary that
 //! runs it includes this file by `#[path]`, with `on_bus.rs` beside it. It is `eileen-cli`'s
 //! `run::e2e` (`crates/eileen-cli/tests/it/run/e2e.rs`) with the same inputs, run from a folder
-//! outside any `.claude` folder and stopped with a check of what the run leaves.
+//! outside any `.claude` folder and stopped with a check of what the run leaves. `run_job::e2e` in
+//! `tests/it` starts and stops the same programs from the same folder for a job, with words,
+//! scripts and a stand-in for `claude` of its own.
 //!
 //! - **The programs** are found in this test binary's target folder, the parent of its `deps`
 //!   folder, where cargo puts them once their crates' tests are built: `cargo xtask test -p
-//!   eileen-cli -p eileen-speech -p eileen-stub-harness -p eileen-shell-linux`, or a workspace
-//!   run as CI's. A run of this crate's tests alone builds none of them. A program that is missing
-//!   fails the test under `CI` or in the desktop lane (`EILEEN_SESSION_STEP`) and skips it
-//!   elsewhere, saying what to build. So outside those, a run of this crate alone, as `pre-push`
+//!   eileen-cli -p eileen-speech -p eileen-stub-harness -p eileen-shim -p eileen-shell-linux`, or a
+//!   workspace run as CI's. A run of this crate's tests alone builds none of them. A program that
+//!   is missing fails the test under `CI` or in the desktop lane (`EILEEN_SESSION_STEP`) and skips
+//!   it elsewhere, saying what to build. So outside those, a run of this crate alone, as `pre-push`
 //!   makes for a change to it, tests whatever programs were built last, maybe from another branch:
 //!   to test a change to their crates (`eileen-runtime`, `eileen-supervisor` and the rest), build
-//!   them with the command above. One older than this test binary is named on stdout, which
-//!   nextest shows when the test fails; in one workspace build cargo can link this binary after
-//!   the programs, so that alone fails nothing.
+//!   them with the command above. One older than this test binary is named on stdout, which nextest
+//!   shows when the test fails; in one workspace build cargo can link this binary after the
+//!   programs, so that alone fails nothing.
 //! - **Its own folder.** Each program is hard-linked, or copied where a link fails, into a folder
 //!   of the test's own under the OS's temporary folder, beside the run's home, data, recording and
-//!   script: `eileen` finds the other two beside its own image, and `eileen-harness`'s model probe
+//!   script: `eileen` finds the other three beside its own image, `eileen-shim` for a session's CLI
+//!   to start, which the stub does not, and `eileen-harness`'s model probe
 //!   refuses a `claude` under any `.claude` folder (#295), where the stub is in a worktree under
 //!   `.claude/worktrees/`.
 //! - **The run** is `eileen run --no-hud --console` with a recording for the microphone, a file
@@ -91,7 +94,7 @@ use std::time::Duration;
 use eileen_audio::{StreamFormat, WavClip};
 use eileen_contracts::harness::SessionToken;
 use eileen_contracts::ids::SessionId;
-use eileen_runtime::cli::{OWNER_PIPE, sessions_pipe};
+use eileen_runtime::cli::{CliError, OWNER_PIPE, sessions_pipe};
 use eileen_runtime::speech::pipe_name;
 use eileen_supervisor::{Child, ChildSpec, spawn};
 use rustix::process::{Pid, Signal, getpid, kill_process, set_child_subreaper};
@@ -103,7 +106,9 @@ use tokio::time::{Instant, timeout, timeout_at};
 use super::on_bus::on_bus;
 
 /// The programs the run needs, `eileen` first.
-const PROGRAMS: [&str; 3] = ["eileen", "eileen-speech", "eileen-stub-harness"];
+const PROGRAMS: [&str; 4] = ["eileen", "eileen-speech", "eileen-shim", STUB];
+/// The program that `eileen` starts for `claude`, beside it.
+pub(super) const STUB: &str = "eileen-stub-harness";
 /// The longest any one step may take: a guard against a hang, never a measurement.
 pub(super) const HANG: Duration = Duration::from_secs(40);
 /// How long the run has to reap what a job left, which has exited by then.
@@ -114,12 +119,13 @@ const RATE: u32 = 16_000;
 const HEARD: [&str; 2] = ["Eileen, what time is it?", "Eileen, when is my next meeting?"];
 /// The first answer of the brain's script.
 const BRAIN_SAYS: &str = "It is half past three.";
-const SCRIPT: &str = include_str!("../../../../tests/harness-scripts/brain-two-turns.ndjson");
+pub(super) const SCRIPT: &str =
+    include_str!("../../../../tests/harness-scripts/brain-two-turns.ndjson");
 /// The `comm` of the speech process, its executable's name.
 const SPEECH: &str = "eileen-speech";
 /// The name beside `eileen` of the stub itself, for [`LEAVES`] to become, and so the `comm` of the
 /// brain. Linux keeps 15 bytes of one.
-const BRAIN: &str = "eileen-brain";
+pub(super) const BRAIN: &str = "eileen-brain";
 /// Where each process [`LEAVES`] leaves writes its id, on a line of its own.
 const LEFT: &str = "bin/left";
 /// Stands beside `eileen` for the stub (the module doc).
@@ -187,16 +193,17 @@ pub(super) async fn answered(mut next: impl AsyncFnMut() -> Line) -> Result<(), 
 }
 
 /// Whether the console prints `line` for what is heard or what Eileen says.
-fn is_talk(line: &str) -> bool {
+pub(super) fn is_talk(line: &str) -> bool {
     TALK.iter().any(|label| line.starts_with(label))
 }
 
-/// What a run wrote to stderr that ended before any talk naming the owner's pipe, which another
-/// Eileen holds, from the lines [`answered`] read; `None` when they fail otherwise.
+/// What a run wrote to stderr that ended before any talk because another Eileen runs, from the
+/// lines [`answered`] read; `None` when they fail otherwise.
 pub(super) fn refused(lines: &[Line]) -> Option<&str> {
     let (Err(complaint), before) = lines.split_last()? else { return None };
     let at_start = !before.iter().flatten().any(|line| is_talk(line));
-    (at_start && complaint.contains(OWNER_PIPE)).then_some(complaint)
+    let runs = CliError::AlreadyRuns.to_string();
+    (at_start && complaint.contains(&runs)).then_some(complaint)
 }
 
 /// The folder the programs are in, or `None`, saying what to build, where one is missing outside
@@ -206,7 +213,7 @@ pub(super) fn programs() -> Option<PathBuf> {
     let folder = exe.parent().and_then(Path::parent).unwrap().to_path_buf();
     let missing: Vec<&str> = PROGRAMS.into_iter().filter(|p| !folder.join(p).is_file()).collect();
     let build = "build them with their crates' tests: cargo xtask test -p eileen-cli -p \
-                 eileen-speech -p eileen-stub-harness -p eileen-shell-linux";
+                 eileen-speech -p eileen-stub-harness -p eileen-shim -p eileen-shell-linux";
     let strict = var_os("CI").or_else(|| var_os("EILEEN_SESSION_STEP"));
     assert!(
         missing.is_empty() || strict.is_none(),
@@ -248,25 +255,34 @@ impl Folder {
             fs::create_dir_all(part).unwrap();
         }
         fs::set_permissions(dir.join("run"), fs::Permissions::from_mode(0o700)).unwrap();
-        let [eileen, speech, stub] = PROGRAMS;
-        for (program, name) in [(eileen, eileen), (speech, speech), (stub, BRAIN)] {
+        for program in PROGRAMS {
+            let name = if program == STUB { BRAIN } else { program };
             let (from, to) = (programs.join(program), bin.join(name));
             if fs::hard_link(&from, &to).is_err() {
                 fs::copy(&from, &to).unwrap();
             }
         }
-        fs::write(bin.join(stub), LEAVES).unwrap();
-        fs::set_permissions(bin.join(stub), fs::Permissions::from_mode(0o700)).unwrap();
-        fs::write(dir.join("said.txt"), HEARD.join("\n")).unwrap();
+        fs::write(bin.join(STUB), LEAVES).unwrap();
+        fs::set_permissions(bin.join(STUB), fs::Permissions::from_mode(0o700)).unwrap();
         fs::write(dir.join("script.ndjson"), SCRIPT).unwrap();
+        let folder = Self(dir);
+        folder.hears(&HEARD);
+        folder
+    }
+
+    /// Has the speech process of a run not yet started hear `lines`, one for each sound.
+    pub(super) fn hears(&self, lines: &[&str]) {
+        fs::write(self.file("said.txt"), lines.join("\n")).unwrap();
         // Quiet while the processes start, then a sound, time for its answer, and the next sound.
         let mut samples = Vec::new();
-        for (seconds, level) in [(3, 0.0), (1, 0.25), (6, 0.0), (1, 0.25)] {
-            samples.extend((0..seconds * RATE).map(|at| if at % 32 < 16 { level } else { -level }));
+        for quiet in std::iter::once(3).chain(std::iter::repeat(6)).take(lines.len()) {
+            for (seconds, level) in [(quiet, 0.0), (1, 0.25)] {
+                let wave = |at| if at % 32 < 16 { level } else { -level };
+                samples.extend((0..seconds * RATE).map(wave));
+            }
         }
         let format = StreamFormat { sample_rate_hz: RATE, channels: 1 };
-        WavClip::new(format, samples).unwrap().write(&dir.join("said.wav")).unwrap();
-        Self(dir)
+        WavClip::new(format, samples).unwrap().write(&self.file("said.wav")).unwrap();
     }
 
     /// The path of `name` in the folder.
@@ -284,8 +300,8 @@ impl Folder {
         assert!(voiced > least, "the time was spoken: {voiced} samples");
     }
 
-    /// Expects the log of a run that has stopped, which completes it, to say of `hooks` callers that
-    /// each was outside the session's job, and of none that it cannot be shown.
+    /// Expects the log of a run that has stopped, which completes it, to say of `hooks` callers
+    /// that each was outside the session's job, and of none that it cannot be shown.
     pub(super) fn knew_outsiders(&self, hooks: usize) {
         let logs = fs::read_dir(self.file("data").join("logs")).unwrap();
         let log: String =
@@ -346,7 +362,7 @@ impl Run {
     }
 
     /// The next line the console view prints, or why there is none.
-    async fn line(&mut self) -> Line {
+    pub(super) async fn line(&mut self) -> Line {
         match self.lines.next_line().await.unwrap() {
             Some(line) => Ok(line),
             None => Err(format!("eileen ended: {}", self.complaint().await)),
@@ -366,14 +382,15 @@ impl Run {
         on_bus(bus, self.pid, Instant::now() + HANG).await;
     }
 
-    /// The run's `eileen-speech` children, each with the session its `--pipe` names, once it has one.
+    /// The run's `eileen-speech` children, each with the session its `--pipe` names, once it has
+    /// one.
     pub(super) async fn speech(&self) -> Vec<Process> {
         self.children_given(SPEECH, "--pipe").await
     }
 
-    /// The run's children that have become the stub, the brain's process among them, once it has one:
-    /// the harness's model probe, which can come first, is given no `--settings`. Expects each to
-    /// lead a session of its own, as every child of the supervisor's does (the module doc).
+    /// The run's children that have become the stub, the brain's process among them, once it has
+    /// one: the harness's model probe, which can come first, is given no `--settings`. Expects each
+    /// to lead a session of its own, as every child of the supervisor's does (the module doc).
     pub(super) async fn brains(&self) -> Vec<Process> {
         let brains = self.children_given(BRAIN, "--settings").await;
         for Process { pid, leader, .. } in &brains {
@@ -438,14 +455,19 @@ impl Run {
     }
 
     /// Stops it as Ctrl+C in its terminal does, and expects it to end well: exit 0 with nothing
-    /// on stderr.
-    pub(super) async fn stops(mut self) {
+    /// on stderr. Answers the console's lines that nobody had read.
+    pub(super) async fn stops(mut self) -> Vec<String> {
         let pid = Pid::from_raw(i32::try_from(self.pid).unwrap()).unwrap();
         kill_process(pid, Signal::INT).unwrap();
         let complaint = self.complaint().await;
         let ended = timeout(HANG, self.child.wait()).await;
         let status = ended.unwrap_or_else(|_| panic!("eileen did not end in {HANG:?}")).unwrap();
         assert!(status.success() && complaint.is_empty(), "{status:?}: {complaint}");
+        let mut lines = Vec::new();
+        while let Some(line) = self.lines.next_line().await.unwrap() {
+            lines.push(line);
+        }
+        lines
     }
 }
 
@@ -530,8 +552,7 @@ impl StopHook {
         let data = fs::canonicalize(folder.file("data")).unwrap();
         assert!(settings.starts_with(&data), "{named} is not in {}", data.display());
         let text = fs::read_to_string(&settings).unwrap();
-        // By its text, since this crate has no JSON reader: the URL is one string, with nothing
-        // to escape.
+        // By its text: the URL is one string, with nothing to escape.
         let url = text.split('"').find(|text| text.starts_with(HOOKS) && text.ends_with("/stop"));
         let url = url.unwrap_or_else(|| panic!("{named} has no Stop hook: {text}"));
         let (host, path) = url.trim_start_matches("http://").split_once('/').unwrap();

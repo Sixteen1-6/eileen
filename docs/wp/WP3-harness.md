@@ -300,8 +300,9 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   dropped reply never fills the four the session may hold, while a reply written after its
   turn's `result` still settles. `next_event` is cancel-safe: a partly read line stays
   buffered, and a session being ended stays in the driver until its exit is seen. Its stdout
-  read has no deadline, since a tool call can run for minutes in silence; the core's cancel
-  ends a stalled session. `worker.fault` also logs failed writes, unmatched or failed control
+  read has no deadline once the job has begun (`wp3/worker-deadline` gave it one until then),
+  since a tool call can run for minutes in silence; the core's cancel ends a stalled session.
+  `worker.fault` also logs failed writes, unmatched or failed control
   replies, abandoned requests and a kill whose exit was not seen. `worker_for(Route::CLAUDE)`
   returns it; other routes stay `RouteUnavailable`; `languages()` is `Any`. The stub answers
   `initialize` (with an empty response) and `mcp_status` (with its script's first init's
@@ -504,8 +505,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
 - `wp3/worker-ready` covers the worker readiness and refusal parts of acceptance 2 and the
   guard hold and memory-off cases of acceptance 8 (sections 3.3.3 and 3.3.8). The worker
   command `Start` gives one `Ready { pid }` before the first user line. A failed connection
-  gives `Refused { reason: EileenNotConnected }` then `Exited`. A deadline gives only
-  `Exited`; `StartError::events` maps a failed start for both that command and
+  gives `Refused { reason: EileenNotConnected }` then `Exited`. A deadline gave only `Exited`
+  until `wp3/worker-deadline`. `StartError::events` maps a failed start for both that command and
   `session::endpoints::run_worker`, so the two give the same inputs. The direct `start` call
   still returns its result without queuing a second copy.
   Only the first checked init reaches the core. A failed init on any turn gives the
@@ -872,8 +873,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     started after it finds the sign-in.
   - **Left.** The mark on that turn's message, and a worker with no sign-in, are
     `wp3/worker-signed-out`'s. A question that the user goes on with before the process's first init
-    was still apologised for, until `wp3/question-while-starting`. The simulator's brain ends only
-    with `Ordered` or `Other`, and no invariant says yet that a question sent to the brain must end.
+    was still apologised for, until `wp3/question-while-starting`. That a question sent to the brain
+    ends, whatever ends its process, is the simulator's invariant 19 since `wp1/question-ends`.
   - Tests: `eileen-stub-harness::it::brain::a_signed_out_cli_ends_the_brain_with_that_reason`,
     `it::brain::a_cli_that_is_not_there_is_the_reason_and_is_logged_once`,
     `it::brain::a_brain_not_ready_by_its_deadline_took_too_long`,
@@ -927,8 +928,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     many of Eileen's now go out. Such a turn ends the brain after its 30 s of silence, as it did
     before. So this is the first thing for that owner-run check to look at: if the CLI does it to
     Eileen, an interrupted turn needs a shorter limit of its own. A worker takes no interrupt before
-    its first init either. The simulator's brain still gives a `TurnDone` for a question taken back
-    before it was asked, which the component does not; the core drops it.
+    its first init either.
   - Tests:
     `eileen-stub-harness::it::component_brain::of_the_questions_asked_while_the_brain_starts_only_the_newest_reaches_it`,
     `it::component_brain::a_question_taken_back_while_the_brain_starts_is_never_asked`,
@@ -977,8 +977,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   - **Not recorded yet**: a signed-out CLI in Eileen's own session, as for the brain.
   - **Left.** The causes that are about the account, and not about a sign-in, are
     `wp3/account-reasons`'. A worker whose CLI writes nothing for its first prompt, or no `result`
-    after such a message, waits until the user cancels the job: a worker has no deadline, and the
-    brain has one. And a marked message of a helper agent would count as the session's own: no
+    after such a message, had no deadline, as the brain has one: that is `wp3/worker-deadline`'s.
+    And a marked message of a helper agent would count as the session's own: no
     session has helper agents in v0.1, and whoever gives it some has to tell their messages apart
     anyway.
   - Tests: `eileen-stub-harness::it::signed_out::a_signed_out_cli_fails_the_job_with_that_reason`,
@@ -1041,6 +1041,54 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     `worker::claude::tests::failed_turn::a_failed_turn_is_judged_by_the_cause_of_the_message_before_its_result`
     and `worker::claude::tests::a_refusal_survives_a_dropped_wait_for_the_process_to_end`.
 
+- `wp3/worker-deadline` (feature, the code behind `amend/account-reasons`): a job that Claude never
+  begins is ended, and the user hears that the worker took too long to start.
+  - **What was wrong.** A worker had a deadline until it was ready and none after it. When its CLI
+    took the job and wrote nothing, the job ran until the user cancelled it. A worker that was not
+    ready in time failed its job with "the worker stopped before it finished". And jobs that start
+    together take turns at the lookup of their model, so with a CLI that hangs each was told only
+    after the one before it.
+  - **Now.** A job has the init deadline (120 s) from its line to its first init, which the CLI
+    writes before it calls the model. Past it the session is killed and gives `Refused` with
+    `TimedOut`, then `Exited`. So does a start that is not ready in time, and one whose model was
+    not looked up in time, with no more than the deadline spent on waiting for its turn. Once a job
+    has begun it may be silent while its tools work, and a session may wait for its job for as long
+    as it is kept. A failed `result` with no init does not end the wait: the core still waits for a
+    turn that the user added, and ends the session if there is none.
+  - **Read**, on 2026-12-24: OpenClaw (`openclaw/openclaw` at 6fbc7b6a:
+    `src/agents/cli-watchdog-defaults.ts`, and `execute-plugin-watchdog.ts` and `reliability.ts` in
+    `src/agents/cli-runner`), Archon (`coleam00/Archon` at a578c9e7,
+    `packages/providers/src/claude/provider.ts`), OpenResearch (`alphaXiv/OpenResearch` at d2979371,
+    `crates/agents-claude/src/driver.rs`), rabbithole (`shlokkhemani/rabbithole` at 5633597a,
+    `src/node/bridge/agents/claude.js`) and cli-agent-mcp (`shiharuharu/cli-agent-mcp` at b988ccbb,
+    `src/cli_agent_mcp/shared/invokers/base.py`). goose (`block/goose` at 250d77de,
+    `crates/goose/src/providers/claude_code.rs`) has no deadline there, and the vendor's own Python
+    SDK (`anthropics/claude-agent-sdk-python` at 6194733e, `_internal/query.py`) has some for its
+    control requests, `initialize` among them, and none for a turn.
+  - **Taken**: a deadline of its own for the first sign of a turn, apart from any limit on silence
+    later, as in Archon (60 s) and OpenResearch (120 s).
+  - **Better than.** In all of them a hook's line or a notice ends that wait, and in cli-agent-mcp
+    the init does not. Here only the init does, which says that this session took the job, with the
+    tools and the servers that it should have. OpenClaw's one limit runs through a whole job, so it
+    has to know of every tool and background task to tell work from silence.
+  - **Not recorded yet**: a real CLI that hangs there. The stand-in plays one.
+  - **Left.** A job that never began has changed nothing, so a fresh session could try it before it
+    fails, as cli-agent-mcp and OpenClaw do. And on Windows the clock runs on while the computer
+    sleeps, so a long sleep right after a job was given ends that job with this reason, as it does
+    a question to the brain, also when the CLI wrote its init before and nobody read it. OpenClaw
+    gives that time back.
+  - Tests:
+    `eileen-stub-harness::it::first_turn::a_worker_that_takes_its_job_and_writes_nothing_took_too_long_to_start`,
+    `it::first_turn::only_a_job_that_has_not_begun_has_a_deadline`,
+    `it::first_turn::a_first_turn_that_failed_with_no_init_leaves_the_next_its_deadline`,
+    `it::first_turn::a_deadline_that_one_session_missed_is_not_the_next_ones`,
+    `it::worker::a_failed_connection_or_a_missed_deadline_is_told_before_the_exit`,
+    `it::component::a_start_that_fails_with_a_reason_is_refused_then_exits_and_its_endpoints_close`,
+    `it::component::a_model_lookup_that_never_ends_took_too_long_to_start`,
+    `eileen-harness::component::model_ids::tests::a_name_waits_no_longer_for_other_resolutions_than_for_one_of_its_own`
+    and
+    `eileen-harness::session::endpoints::tests::a_start_error_the_user_can_be_told_is_refused_before_its_exit_and_others_only_exit`.
+
 - `amend/session-input` (`type: amendment`): two ways into a session that went past Eileen, found
   while an agent on a Mesh node was reviewed.
   - The CLI gives a session under `dontAsk` what the user's other Claude sessions send it, as a turn
@@ -1052,6 +1100,115 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   - Tests: `session::tests::no_session_takes_messages_from_the_users_other_sessions`,
     `worker::claude::tests::a_user_line_has_the_shape_the_contract_test_wrote` and the three
     snapshots of the settings.
+
+- `amend/gone-flag` (`type: amendment`): a session could outlive the component that started it.
+  Found while a Mesh node, which can drop its component, was reviewed.
+  - **What was wrong.** Every session runs on a task of its own, and tokio lets the task of a
+    dropped handle run on. A component that is told to end aborts them all first. One whose own task
+    was aborted or panicked left them running. The CLI of a session that was still starting then ran
+    until the start's own deadline. A ready one ended by itself, but not while it had an event for
+    the core's queue and the queue took none, and that wait has no deadline.
+  - **Now** the component holds each task in an `AbortOnDropHandle`, whose drop aborts it, so its
+    sessions end with it however it goes. A shutdown still aborts them all and then waits for them.
+    It goes through one list for both, and the channels to the sessions stay open until they have
+    ended. The brain's slots go as soon as their tasks are aborted, as before, so that a process
+    which ends by itself in that moment still tells the core nothing.
+  - **Read**, on 2026-12-24: tokio-util's type of that name (`tokio-rs/tokio` at 1aa0232a:
+    `tokio-util/src/task/abort_on_drop.rs`), Codex, which holds the task of a turn in it
+    (`openai/codex` at e5704dc1: `codex-rs/core/src/state/active_turn.rs`), and Zed, where a tokio
+    task ends with the task that waits for it (`zed-industries/zed` at 51241d45:
+    `crates/gpui_tokio/src/gpui_tokio.rs`).
+  - **Taken**: the type and its name. It is five lines here, because no crate uses `tokio-util` yet.
+    tokio's own `JoinSet` would end its tasks too, but it starts them itself, so `clippy.toml` bans
+    it.
+  - Tests, each with the component's own task aborted:
+    `eileen-stub-harness::it::component::a_component_whose_task_is_aborted_leaves_no_session_that_is_still_starting`,
+    `it::component::a_component_whose_task_is_aborted_leaves_nothing_that_waits_for_the_cores_queue`,
+    `it::component_brain::a_component_whose_task_is_aborted_leaves_no_brain_that_is_still_starting` and
+    `it::component_brain::a_component_whose_task_is_aborted_leaves_no_brain_that_waits_for_the_cores_queue`.
+    For the slots at a shutdown, `eileen-harness`'s
+    `component::brains::tests::as_the_component_stops_the_slots_go_and_their_tasks_are_still_waited_for`.
+
+- `amend/worker-shell-env` (`type: amendment`): a worker's command runs in the folder it was judged
+  in. Found while the shell commands of agents on another computer were built.
+  - **What was wrong.** The runtime looks every path of a call up from the session's own folder. The
+    CLI lets a `cd` carry over: a foreground `Bash` command that ends well inside the working
+    folders leaves its folder to the commands after it
+    ([its tools reference](https://code.claude.com/docs/en/tools-reference), read on 2026-12-24).
+    No worker has a shell yet. With one, a `cat x` after `cd sub` would open `sub/x` while `x` was
+    judged. Following the folder would not be enough, since two calls can be judged at once before
+    either has run.
+  - **Now** every worker gets `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1`, the CLI's own switch for
+    going back after each command. `cd sub && cat x` in one call works as before.
+  - `git status` and `git diff` are to run without asking. Both write the repository's index as
+    they end, and git then runs its `post-index-change` hook. `GIT_OPTIONAL_LOCKS=0` stops the
+    first. The second asks for its lock without looking at that (git v2.51.0, `builtin/diff.c`,
+    `refresh_index_quietly`), and `diff.autoRefreshIndex=false` stops it. Tried with git 2.54 in a
+    repository with such a hook: each ran it once before, and neither does now.
+  - The price of the last one, tried there too: a file that was written again with the same contents
+    is listed by `git diff --name-only`, `--name-status` and `--raw`, and `git diff --quiet
+    --no-ext-diff` ends with 1, until the next `git add` or commit. Before git 2.46 `--quiet` and
+    `--exit-code` do so by themselves (read in v2.43.0, `diff.c`). `git status` and the text of
+    `git diff` stay right.
+  - Test: `session::env::tests::a_worker_s_command_runs_where_it_was_judged_and_git_writes_nothing_beside_it`.
+    Not tried with the real CLI.
+
+- `amend/worker-own-variables` (`type: amendment`): the user's own variables change no line of a
+  worker. Found by the last review of the rule that lets some lines run without asking.
+  - **What was wrong**, tried with git 2.54, zsh 5.9, ripgrep and macOS' own `grep`: `CDPATH` sends
+    `cd Documents` to the home folder's; `RIPGREP_CONFIG_PATH` can name a file that says
+    `--follow`, and then `rg x` leaves the folder through links; with `GREP_OPTIONS=-r` a `grep`
+    that names a folder reads all of it; `GIT_DIR` makes git use another repository than the one
+    the runtime finds.
+  - **Now** the denylist removes them, `GIT_EXTERNAL_DIFF` too, and what git counts as one
+    repository's own. That list is git's (`environment.c`, `local_repo_env`, read in
+    [v2.51.0](https://github.com/git/git/blob/v2.51.0/environment.c)), which git unsets itself
+    before it works in another repository. `GIT_REFERENCE_BACKEND` is new in git 2.54 and not in
+    that list: with it `git branch x` made the branch in another repository. Later versions add
+    `GIT_REF_STORAGE_FORMAT` and `GIT_OBJECT_STORAGE_FORMAT`, which do the same for branches and
+    contents ([`setup.c` of git 2.98][git-setup], not tried). What the user chose for all their
+    repositories stays: their name, their settings file, how SSH is started, and `GIT_EXEC_PATH`,
+    which like `PATH` says where their programs are.
+  - On Windows the CLI answers some reading commands itself, and
+    `CLAUDE_CODE_DISABLE_IN_PROCESS_SHELL_READS=1` has them run in Git Bash, from 2.1.333 on
+    ([its variables](https://code.claude.com/docs/en/env-vars), read on 2026-12-24; the page does
+    not say since when it answers them itself). Eileen reads a line as Git Bash does, and nothing
+    says how the CLI reads it, so with an older one there every line has to be asked. The price is
+    a shell's start for each `cat`.
+  - Not covered: what the user's own shell files set. The CLI takes aliases, functions and options
+    from `.zshrc` or `.bashrc` once, when it starts, and the shell of each command reads `.zshenv`,
+    or the file that `BASH_ENV` names, again.
+  - Test: `session::env::tests::what_would_give_a_line_another_meaning_does_not_reach_a_worker`.
+    Not tried with the real CLI.
+
+  [git-setup]: https://github.com/git/git/blob/dec13ab65fd1479d0d70a320aeac692fd289dcf2/setup.c
+
+- `amend/worker-locale` (`type: amendment`): a worker's shell reads its line as UTF-8.
+  - **What was wrong**, tried on macOS 27.2: `/bin/bash` in the locale `zh_CN.eucCN` (`ja_JP.eucJP`
+    and `ko_KR.eucKR` do the same) runs the second `echo` of `echo "中" "; echo RAN; " "中"`, which
+    stands in quotes. A character there has two bytes and `中` has three in UTF-8, so the third and
+    the quote after it count as one character. In `zh_CN.GBK` macOS' C library did the same until it
+    began to look at the second byte ([its `gbk.c`][gbk]). GitHub's macOS 15 still does, which is
+    how two tests of the shell parser found it, and in 27.2 a backslash still counts as that byte:
+    `echo "中\"; echo RAN; #"` runs the second `echo`. zsh does not. Eileen reads every line as UTF-8.
+  - **Now** `LC_ALL`, `LC_CTYPE` and `LANG` reach a worker in UTF-8 and in the user's language:
+    `zh_CN.eucCN` is `zh_CN.UTF-8` for it. A name without a set gets one too, since it says nothing:
+    `zh_CN` is GB2312 in glibc and `en_IN` UTF-8 ([its `SUPPORTED`][glibc-locales]), and on macOS all
+    are UTF-8. glibc's `@euro` names a set too, and goes. `C`, `POSIX` and macOS' bare `UTF-8` stay:
+    in `C`, which a shell also falls back to where the computer lacks a locale, every byte stands
+    alone, so no quote is lost. A value that is no single name (a list with one for each category, or
+    a path) is left out.
+  - The price falls on whoever still uses an old set such as `de_DE.ISO8859-1`: a program that a
+    worker runs reads and writes UTF-8, so Python's `open()` fails on a file in that set. Where the
+    computer has their language in that old set alone, the program falls back to `C`, and some say
+    so (Perl warns, Python's `locale.setlocale` raises).
+  - Not covered: a `.zshenv`, or the file that `BASH_ENV` names, that sets such a locale; and a
+    `PATH_LOCALE` (macOS) whose folder keeps another set under a name with UTF-8, which nobody has
+    by accident. glibc refuses such a one.
+  - Test: `session::env::tests::a_worker_s_shell_reads_its_line_as_utf_8_and_keeps_the_user_s_language`.
+
+  [glibc-locales]: https://github.com/bminor/glibc/blob/a6eb8285d9bfb7ec0875b85ca356e833ff964d4f/localedata/SUPPORTED
+  [gbk]: https://github.com/apple-oss-distributions/Libc/blob/71bbe350ab79eef58113991d817ccc6165061a64/locale/FreeBSD/gbk.c
 
 ## Surprises
 

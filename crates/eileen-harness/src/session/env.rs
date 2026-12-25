@@ -3,9 +3,10 @@
 //! Whether two names are one variable is the host's rule ([`HostEnv::names_ignore_case`]):
 //! Windows treats `Path` and `PATH` as one variable, so there a session variable replaces every
 //! spelling of its name, while Linux keeps `http_proxy` and `HTTP_PROXY` apart and so does this
-//! module. A denylisted name is caught in any case on every host, because removing a variable
-//! named like a secret is never the wrong side to err on. The same rule picks the brain's
-//! allowlist: Windows' variables where names ignore case, the Unix ones where they keep it.
+//! module. A denylisted name is caught in any case on every host: it is named like a secret or
+//! gives a worker's line another meaning, and one too many removed is the better side to err on.
+//! The same rule picks the brain's allowlist: Windows' variables where names ignore case, the
+//! Unix ones where they keep it.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -85,15 +86,83 @@ const DENIED_SUFFIXES: [&str; 3] = ["_API_KEY", "_TOKEN", "_SECRET"];
 /// The names the worker denylist removes on their own.
 const DENIED_NAMES: [&str; 2] = ["GH_TOKEN", "GITHUB_TOKEN"];
 
+/// What would give a worker's line another meaning than the one Eileen judged, which the denylist
+/// removes too: where a shell's `cd` looks first, the options that `rg` and macOS' `grep` add to
+/// their own, another program for `git diff`, another repository's branches and contents, and what
+/// git counts as one repository's own.
+const MISLEADING: [&str; 21] = [
+    "CDPATH",
+    "GREP_OPTIONS",
+    "RIPGREP_CONFIG_PATH",
+    "GIT_EXTERNAL_DIFF",
+    // New in git 2.54 and in the versions after it, and not in the list below.
+    "GIT_REFERENCE_BACKEND",
+    "GIT_REF_STORAGE_FORMAT",
+    "GIT_OBJECT_STORAGE_FORMAT",
+    // `git rev-parse --local-env-vars` of git 2.54, which git unsets before it works in another
+    // repository. `GIT_CONFIG_COUNT` is one too, and is set anew.
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_DIR",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
+    "GIT_WORK_TREE",
+];
+
+/// What says in which character set a program reads and writes.
+const LOCALE: [&str; 3] = ["LC_ALL", "LC_CTYPE", "LANG"];
+
+/// The locale `value` in UTF-8, as which Eileen reads a line, so that a shell splits it where
+/// Eileen did. In a set whose characters have two bytes, such as EUC or GBK, a shell can take the
+/// quote after a letter of UTF-8 for a part of that letter, and then what stood in quotes runs. A
+/// name without a set can stand for such a one, so it gets UTF-8 too. The language and what follows
+/// an `@` stay, but for glibc's `@euro`, which names a set. So do C and POSIX, where every byte
+/// stands alone, and macOS' bare `UTF-8`. `None` for what is no single name, but one for each
+/// category, or a path.
+fn in_utf8(value: &str) -> Option<String> {
+    if !value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-.@".contains(&byte)) {
+        return None;
+    }
+    if ["", "C", "POSIX"].contains(&value) || value.eq_ignore_ascii_case("UTF-8") {
+        return Some(value.to_owned());
+    }
+    let (name, variant) = value.split_at(value.find('@').unwrap_or(value.len()));
+    let language = name.split_once('.').map_or(name, |(language, _set)| language);
+    let variant = if variant == "@euro" { "" } else { variant };
+    Some(format!("{language}.UTF-8{variant}"))
+}
+
 /// Git configuration every worker gets, at command scope, which outranks the repository's: no
-/// fsmonitor hook runs, and git never adopts a bare repository it finds (section 2.12, "Git
-/// runs code too").
-const GIT_CONFIG: [(&str, &str); 5] = [
-    ("GIT_CONFIG_COUNT", "2"),
+/// fsmonitor hook runs, git never adopts a bare repository it finds, and `git diff` leaves the
+/// index as it was (section 2.12, "Git runs code too").
+const GIT_CONFIG: [(&str, &str); 7] = [
+    ("GIT_CONFIG_COUNT", "3"),
     ("GIT_CONFIG_KEY_0", "core.fsmonitor"),
     ("GIT_CONFIG_VALUE_0", "false"),
     ("GIT_CONFIG_KEY_1", "safe.bareRepository"),
     ("GIT_CONFIG_VALUE_1", "explicit"),
+    ("GIT_CONFIG_KEY_2", "diff.autoRefreshIndex"),
+    ("GIT_CONFIG_VALUE_2", "false"),
+];
+
+/// What else makes a worker's command do what Eileen judged and no more (section 2.12).
+const AS_JUDGED: [(&str, &str); 3] = [
+    // `git status` leaves the index as it was.
+    ("GIT_OPTIONAL_LOCKS", "0"),
+    // Else a `cd` carries over to later calls, also to one that was judged before it ran. The
+    // runtime looks every path up from the session's own folder.
+    ("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR", "1"),
+    // Else the CLI on Windows answers some reading commands itself, by its own reading of the
+    // line. Eileen reads it as Git Bash does.
+    ("CLAUDE_CODE_DISABLE_IN_PROCESS_SHELL_READS", "1"),
 ];
 
 /// The separator between folders in `PATH`.
@@ -197,6 +266,7 @@ pub fn is_denylisted(name: &str) -> bool {
         return false;
     }
     DENIED_NAMES.contains(&upper.as_str())
+        || MISLEADING.contains(&upper.as_str())
         || DENIED_PREFIXES.iter().any(|prefix| upper.starts_with(prefix))
         || DENIED_SUFFIXES.iter().any(|suffix| upper.ends_with(suffix))
 }
@@ -236,15 +306,17 @@ pub(super) fn grounds_env(
 }
 
 /// A worker's environment for a job of `kind`, before the session's own variables: the user's
-/// without the denylist, `PATH` from the registry when the runtime read it, with the toolchain
-/// folders it lacks for a coding job ([`with_toolchains`]), and the git configuration. `eileen
-/// doctor claude` checks the CLI and the toolchains in this same environment, so the two cannot
-/// drift apart.
+/// without the denylist and with its locale in UTF-8 ([`in_utf8`]), `PATH` from the registry when
+/// the runtime read it, with the toolchain folders it lacks for a coding job ([`with_toolchains`]),
+/// the git configuration and what keeps its commands to what was judged. `eileen doctor claude`
+/// checks the CLI and the toolchains in this same environment, so the two cannot drift apart.
 pub(crate) fn worker_env(kind: JobKind, host: &HostEnv) -> SessionEnv {
     let mut env = SessionEnv::new(host.names_ignore_case);
     for (name, value) in &host.vars {
-        if !is_denylisted(name) {
-            env.set(name, value.clone());
+        let locale = LOCALE.iter().any(|one| same_name(name, one, host.names_ignore_case));
+        let value = if locale { in_utf8(value) } else { Some(value.clone()) };
+        if let Some(value) = value.filter(|_| !is_denylisted(name)) {
+            env.set(name, value);
         }
     }
     if let Some(path) = &host.registry_path {
@@ -266,7 +338,7 @@ pub(crate) fn worker_env(kind: JobKind, host: &HostEnv) -> SessionEnv {
             env.set("PATH", path);
         }
     }
-    for (name, value) in GIT_CONFIG {
+    for (name, value) in GIT_CONFIG.into_iter().chain(AS_JUDGED) {
         env.set(name, value.to_owned());
     }
     env
@@ -369,5 +441,116 @@ fn add_session_vars(env: &mut SessionEnv, spec: &SessionSpec, cfg: &HarnessConfi
     }
     if let Some(slot) = spec.build_slot {
         env.set("CARGO_BUILD_JOBS", slot.cargo_jobs.to_string());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_worker_s_command_runs_where_it_was_judged_and_git_writes_nothing_beside_it() {
+        let pinned = [
+            ("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR", "1"),
+            ("GIT_OPTIONAL_LOCKS", "0"),
+            ("GIT_CONFIG_COUNT", "3"),
+            ("GIT_CONFIG_KEY_2", "diff.autoRefreshIndex"),
+            ("GIT_CONFIG_VALUE_2", "false"),
+        ];
+        // What the user set for their own sessions and their own git does not count here.
+        let theirs = pinned.map(|(name, _)| (name.to_owned(), "their own".to_owned()));
+        let host = HostEnv { vars: theirs.into(), ..HostEnv::default() };
+        for kind in [JobKind::Coding, JobKind::Research] {
+            let env = worker_env(kind, &host);
+            for (name, value) in pinned {
+                assert_eq!(env.get(name), Some(value), "{name}");
+            }
+        }
+    }
+
+    #[test]
+    fn what_would_give_a_line_another_meaning_does_not_reach_a_worker() {
+        // `git rev-parse --local-env-vars` of git 2.54, but for the count of settings, which every
+        // worker gets anew.
+        let of_one_repository = [
+            "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+            "GIT_COMMON_DIR",
+            "GIT_CONFIG",
+            "GIT_CONFIG_PARAMETERS",
+            "GIT_DIR",
+            "GIT_GRAFT_FILE",
+            "GIT_IMPLICIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_NO_REPLACE_OBJECTS",
+            "GIT_OBJECT_DIRECTORY",
+            "GIT_PREFIX",
+            "GIT_REPLACE_REF_BASE",
+            "GIT_SHALLOW_FILE",
+            "GIT_WORK_TREE",
+        ];
+        let others = [
+            "CDPATH",
+            "GIT_EXTERNAL_DIFF",
+            "GIT_OBJECT_STORAGE_FORMAT",
+            "GIT_REFERENCE_BACKEND",
+            "GIT_REF_STORAGE_FORMAT",
+            "GREP_OPTIONS",
+            "RIPGREP_CONFIG_PATH",
+        ];
+        // What the user chose for all their repositories is theirs to choose.
+        let kept = ["GIT_AUTHOR_NAME", "GIT_CONFIG_GLOBAL", "GIT_SSH_COMMAND"];
+        let theirs = of_one_repository.iter().chain(&others).chain(&kept);
+        let vars = theirs.map(|name| ((*name).to_owned(), "their own".to_owned())).collect();
+        let env = worker_env(JobKind::Coding, &HostEnv { vars, ..HostEnv::default() });
+        for name in of_one_repository.into_iter().chain(others) {
+            assert_eq!(env.get(name), None, "{name}");
+        }
+        for name in kept {
+            assert_eq!(env.get(name), Some("their own"), "{name}");
+        }
+        // On Windows the CLI would else answer `cat x` itself, not as the shell reads the line.
+        assert_eq!(env.get("CLAUDE_CODE_DISABLE_IN_PROCESS_SHELL_READS"), Some("1"));
+    }
+
+    /// macOS' bash in the locale `zh_CN.eucCN` runs what stands in quotes in the line
+    /// `echo "\u{4e2d}" "; rm x; " "\u{4e2d}"`.
+    #[test]
+    fn a_worker_s_shell_reads_its_line_as_utf_8_and_keeps_the_user_s_language() {
+        let of = |name: &str, value: &str, names_ignore_case: bool| {
+            let vars = vec![(name.to_owned(), value.to_owned())];
+            let host = HostEnv { vars, names_ignore_case, ..HostEnv::default() };
+            worker_env(JobKind::Coding, &host).get(name).map(str::to_owned)
+        };
+        let bare = ["", "C", "POSIX", "UTF-8", "utf-8"];
+        let named = ["C.UTF-8", "en_US.UTF-8", "ca_ES.UTF-8@valencia"];
+        let changed = [
+            ("zh_CN.eucCN", "zh_CN.UTF-8"),
+            ("zh_CN.GBK", "zh_CN.UTF-8"),
+            ("ja_JP.utf8", "ja_JP.UTF-8"),
+            ("ko_KR", "ko_KR.UTF-8"),
+            ("sr_RS@latin", "sr_RS.UTF-8@latin"),
+            ("de_DE@euro", "de_DE.UTF-8"),
+            ("x.UTF-8.GBK", "x.UTF-8"),
+            ("de_DE.UTF-8@euro.GBK", "de_DE.UTF-8@euro.GBK"),
+        ];
+        // One name for each category, as macOS and as Linux write them, and a folder.
+        let none = [
+            "sr_RS.UTF-8@latin/zh_CN.eucCN/C/C/C/C",
+            "LC_NUMERIC=C.UTF-8@x;LC_CTYPE=zh_CN.GBK",
+            "/usr/lib/locale/zh_CN.gbk",
+        ];
+        let kept = bare.into_iter().chain(named).map(|value| (value, Some(value)));
+        let changed = changed.map(|(value, now)| (value, Some(now)));
+        let cases = kept.chain(changed).chain(none.map(|value| (value, None)));
+        for (value, now) in cases {
+            for name in ["LC_ALL", "LC_CTYPE", "LANG"] {
+                assert_eq!(of(name, value, false).as_deref(), now, "{name}={value}");
+            }
+        }
+        // Another variable where names keep their case, and the same one where they do not.
+        assert_eq!(of("lang", "zh_CN.GBK", false).as_deref(), Some("zh_CN.GBK"));
+        assert_eq!(of("lang", "zh_CN.GBK", true).as_deref(), Some("zh_CN.UTF-8"));
+        // It has the language of messages only.
+        assert_eq!(of("LC_MESSAGES", "zh_CN.GBK", false).as_deref(), Some("zh_CN.GBK"));
     }
 }

@@ -25,15 +25,15 @@ on the owner's Mac" need a test with the signed processes that will use them.
 
 The [platform contracts](BUILD.md#34-platform-traits) already specify the platform UUID.
 The [connector type](../crates/eileen-contracts/src/connectors.rs) includes `Platform::MacOs`.
-The [platform crate](../crates/eileen-platform/src/lib.rs) has 16 of the 18 planned traits.
+The [platform crate](../crates/eileen-platform/src/lib.rs) has the 19 planned traits.
 WP0 supplies `MachineProbe` with `wp0/machine-contracts`. WP2 supplies `PathProbe` and its fake.
 
 WP13 adds five crates, each gated by `#![cfg(all(target_os = "macos", target_arch = "aarch64"))]`.
 A `-mac` crate links macOS' own frameworks itself, with `#[link]` in its private `ffi` module, and
 needs no crate for them: `eileen-audio-mac` links CoreAudio, AudioToolbox, AVFoundation and the
-Objective-C runtime. Any other native dependency goes only in a macOS target table, and the first
-one still needs an amendment to [BUILD.md section 4.1](BUILD.md#41-dependency-pins), which
-AGENTS.md rule 11 follows.
+Objective-C runtime, and `eileen-shell-mac` LocalAuthentication and that runtime. Any other native
+dependency goes only in a macOS target table, and the first one still needs an amendment to
+[BUILD.md section 4.1](BUILD.md#41-dependency-pins), which AGENTS.md rule 11 follows.
 No framework type enters the core. Only `eileen-contracts` types cross a process boundary.
 
 One native library reaches macOS before those crates: ONNX Runtime 1.28.2, which the speech process
@@ -69,7 +69,8 @@ explain any required restart and never replay a refused action automatically.
 | Automation | Before sending Apple events, name the target and operation. Call [AEDeterminePermissionToAutomateTarget][ae] with prompting off first. Ask for that target only after the user agrees. Explain why in `NSAppleEventsUsageDescription`. | Stop scripting that app. Other apps' grants and ordinary launches still work. Do not retry the refused operation through simulated clicks. |
 
 The `Automation` trait uses Accessibility. The Automation permission in Settings concerns
-Apple events. A system grant never supplies Eileen's approval for an action.
+Apple events. A system grant never supplies Eileen's approval for an action. The person's own finger or
+password, asked for by Eileen for one question, does (`PersonCheck` in section 4).
 
 For the general pasteboard, `.default` and `.ask` can prompt on a programmatic read.
 In either case, attempt the snapshot only after the user explicitly chooses paste
@@ -96,6 +97,7 @@ implementation as the apps sidecar. App scripting and media stay in the apps sid
 | `MachineIdentity` | `eileen-shell-mac` | Read the [platform UUID][uuid] (`IOPlatformUUID`) through IOKit. Return `None` when there is no usable ID. Only the neutral [machine hash](../crates/eileen-platform/src/machine.rs) combines it with the salt and random install ID. Never persist or log the raw UUID. |
 | `MachineProbe` | `eileen-shell-mac` | [sysctlbyname][cpu] for CPU classes, memory and OS build, Mach tick deltas for load, IOKit for power, Metal for the GPU, `statfs` for the data volume and Core Graphics for displays. Watch power and display changes. |
 | `SecretStore` | `eileen-shell-mac` | Security framework [Keychain Services][keychain] for Eileen's own named items. Distinguish a missing item from a denied read. Vendor sign-ins stay with the user. |
+| `PersonCheck` | `eileen-shell-mac` | LocalAuthentication, built in [its module](../crates/eileen-shell-mac/src/person_check.rs), which says how a question runs. An [LAContext][la] for each question, with the policy `deviceOwnerAuthentication`, which takes a finger, an Apple Watch or the account's password, or `deviceOwnerAuthenticationWithBiometrics` for the finger alone. A used context lets the next question pass unasked, so each is invalidated after its one answer, which also closes the window. `canEvaluatePolicy` says whether the person can be asked, and shows nothing. It and most other calls wait for a system service without a limit, so they run on a thread that is given up at a deadline, two at most. The window puts `"Eileen" is trying to` before the words. |
 | `PathProbe` | `eileen-shell-mac` | Darwin `openat`, `fstatat` and `readlinkat` for a component walk without following unchecked links. Use Foundation for file URLs and [Launch Services][ls] for handlers. Refuse ambiguous aliases, mounts or hard links. |
 | `AppHost` | `eileen-apps-mac` | [NSWorkspace][workspace] and `NSRunningApplication` for running apps. Prefer the app's API or MCP server, then its documented Apple events for supported operations. Keep the Resolve process check here. |
 | `Grounding` | `eileen-desktop-mac` | AppKit screens, NSWorkspace focus and the [Accessibility API][ax] (`AXUIElement`, `AXObserver`) for windows, hit tests, selection, focus and changes. Check for other microphone users through Core Audio. |
@@ -160,7 +162,15 @@ when it is absent. No serial number, account or raw hardware ID belongs in the f
 keep the old binding and offer another. Retain only dictation key presses and releases, activity times
 and the physical match needed for a protected action. Never store typed keys or positions.
 The menu can mute and can never approve. Require evidence of a real device for unmute,
-approval hotkeys and protected HUD clicks. Until that check works, refuse those inputs.
+approval hotkeys and protected HUD clicks. Until that check works, refuse those inputs, with
+one exception for unmute: until the menu bar and its hotkey run, a run with `--console` in a
+terminal takes the key `m` there as a press of the mute hotkey, by
+[BUILD.md section 2.9](BUILD.md#29-the-hud-and-the-claude-app)'s rules. It unmutes only a mute
+the console has shown for a second, and counts only from the run's own foreground terminal,
+never from piped input. Eileen's children start in sessions of their own, with no controlling
+terminal, so none of them can type into that terminal.
+`PersonCheck` needs no such evidence for a finger, which the system itself takes. Whether a program can
+type the password there is one of the risks of section 9.
 Keep the desktop input lock and block Eileen's own hotkeys and windows as in
 [BUILD.md section 2.6](BUILD.md#26-computer-use-eileens-own-desktop-server).
 
@@ -255,9 +265,11 @@ Every cross-process wait has a deadline, including startup, permission checks, f
 access on mounted homes, shutdown and reaping. Use bounded queues. Set the
 [Accessibility messaging timeout][timeout] within the caller's remaining budget.
 Return `DeadlineExceeded` on expiry, ignore late replies and check state before retrying
-a write. Replace a stuck Accessibility thread first. After three abandoned threads in
-ten minutes or a missed heartbeat, collect diagnostics, kill the sidecar and let the
-core restart it with bounded backoff. The menu and mute must keep working throughout.
+a write. Replace a stuck Accessibility thread first, and leave its app alone for a while.
+After a missed heartbeat, or when calls to three apps or 32 calls never came back
+([BUILD.md](BUILD.md) section 2.1, rule 2), collect diagnostics, kill the sidecar and
+let the core restart it with bounded backoff. The menu and mute must keep working
+throughout.
 
 ### Signing and notarization
 
@@ -293,7 +305,8 @@ holder's record and removes an abandoned one. These tests stay enabled.
 
 **Pull requests.** `ci.yml`'s `logic-macos` job runs on the [`macos-15` arm64 runner][ci],
 added by a separate amendment to WP0's [CI workflow](../.github/workflows/ci.yml). It uses
-the existing Rust path selection and `all-green` waits for it. Its first step fails unless
+the existing Rust path selection and `all-green` waits for it. A draft runs it only with the
+label `macos` ([BUILD.md](BUILD.md) section 4.6). Its first step fails unless
 the host is arm64 and writes the runner image and macOS build to the run's summary. It uses
 the pinned Rust toolchain and lockfile, saves the `macos` cache key on `main` and runs the
 following over the neutral crates and every `-mac` crate as it lands.
@@ -391,6 +404,31 @@ traits, contracts, guidance and workflows go through their owners by amendment.
   event posting rights, and lock detection and locking through public session APIs are
   **to verify on the owner's Mac**. Test real and injected events separately. Keep
   unattended runs off if the session cannot be checked and locked reliably.
+- **The check of the person.** It is built, and its window was never shown: the tests run the real
+  framework without one, and nothing that nextest starts can show it. These are **to verify on the
+  owner's Mac**, by hand and outside a test:
+  - The window: how much of a sentence of 200 characters it shows, whether its button says Deny,
+    which name it gives a program without a bundle (its file's, by the framework's code), whether it
+    comes to the front from a terminal, whether `can_ask` leaves an open one alone, and whether it
+    has gone when `ask` returns after a deadline or a `take_back`.
+  - The finger alone: whether that window ever takes the password, after five wrong fingers too, and
+    what the reply then says. Apple's headers contradict each other there. With the lid closed that
+    question has to be refused with words about the lid, and the usual one has to come up.
+  - Before anything relies on the finger alone on a desktop Mac: what the framework says once its
+    keyboard with Touch ID was removed in the Bluetooth settings, and whether a program can remove
+    it. -12 makes it the usual question, which takes the password, and -13 refuses.
+  - Who else can answer: whether a program can type into the password field (System Events,
+    `CGEvent`), whether Eileen's own desktop control would, and which of two programs' windows a
+    finger answers. By the framework's code the later one closes the earlier. If a program can type
+    there, ask for the finger alone where a sensor is in reach.
+  - What `can_ask` and `ask` say while another program's question is open, a password manager's and
+    Apple Pay's. By the framework's code neither cancels the look.
+  - No window: the reply with the screen locked, another user in front and the keyboard with Touch ID
+    switched off, both before the question and while it is open. By the framework's code a locked
+    screen refuses at once, and `can_ask` does not see it. Also whether the finger that unlocks the
+    screen can answer a question that was open behind the lock.
+  - A Mac that sleeps with a question open, whose two minutes are time awake, a session over SSH,
+    which is refused by its audit session, and an Apple Watch.
 - **Audio and displays.** Tap coverage after changing outputs, distinguishing other
   microphone users from Eileen, indicator timing, presentation detection, matching
   Accessibility windows to capture targets and converting points to physical pixels
@@ -421,6 +459,7 @@ traits, contracts, guidance and workflows go through their owners by amendment.
 [uuid]: https://developer.apple.com/documentation/iokit/kioplatformuuidkey
 [cpu]: https://developer.apple.com/documentation/kernel/1387446-sysctlbyname/determining_system_capabilities
 [keychain]: https://developer.apple.com/documentation/security/keychain-services
+[la]: https://developer.apple.com/documentation/localauthentication/lacontext
 [ls]: https://developer.apple.com/documentation/coreservices/launch_services
 [workspace]: https://developer.apple.com/documentation/AppKit/NSWorkspace
 [ax]: https://developer.apple.com/documentation/applicationservices/axuielement_h

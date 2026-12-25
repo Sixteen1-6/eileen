@@ -7,9 +7,11 @@ use eileen_contracts::config::SettingChange;
 use eileen_contracts::connectors::SidecarId;
 use eileen_contracts::core_io::Effect;
 use eileen_contracts::hud::{
-    Corner, HeardLine, HudLayout, HudPanel, HudState, Indicators, MicState, MuteMark,
+    Corner, HeardLine, HudLayout, HudPanel, HudState, Indicators, MicState, MuteMark, MuteSeen,
 };
-use eileen_contracts::ids::{Envelope, IncidentId, Personal, SpeakId, TraceCtx, TurnId, Untrusted};
+use eileen_contracts::ids::{
+    Envelope, IncidentId, Personal, PressId, SpeakId, TraceCtx, TurnId, Untrusted,
+};
 use eileen_contracts::jobs::JobKind;
 use eileen_contracts::speech::SpeechCmd;
 use tokio::sync::watch;
@@ -17,7 +19,7 @@ use tokio::sync::watch;
 use super::{accepted, columns, envelope, heard, job, printed, says};
 use crate::bus;
 use crate::console::text::{MAX_ROWS, reorders};
-use crate::console::{Console, MAX_COLUMNS, Screen};
+use crate::console::{Console, MAX_COLUMNS, MUTED_KEYS, Printed, Screen};
 
 /// The state the core sends for the HUD, with nothing on it but the microphone.
 pub(crate) fn state(mic: MicState) -> HudState {
@@ -140,6 +142,37 @@ fn a_part_that_starts_again_says_why_in_plain_words() {
             "apps   starting again: a reason\\nnobody\\u{1b}[2J wrote words for",
         ]
     );
+}
+
+/// Speech starts again after 1 s, 2 s, 4 s and so on, and fails for the same reason each time until
+/// the person has done what the line asks.
+#[test]
+fn what_speech_lacks_is_said_once_with_what_to_run() {
+    let restarted = |reason: &str| BusEvent::SidecarRestarted {
+        which: SidecarId::Speech,
+        reason: reason.to_owned(),
+    };
+    let output = printed([
+        restarted("speech models missing"),
+        restarted("speech models missing"),
+        restarted("ONNX Runtime missing"),
+        restarted("ONNX Runtime missing"),
+        restarted("exited"),
+        restarted("ONNX Runtime missing"),
+    ]);
+    let models = [
+        "speech starting again: the speech models are missing.",
+        "     | To fetch them, run `eileen-speech setup` (the program is beside eileen).",
+        "     | If you gave this run a data folder, set EILEEN_DATA_DIR to it for setup.",
+    ];
+    let library = [
+        "speech starting again: the ONNX Runtime library is missing beside eileen-speech.",
+        "     | In a development build, run `cargo xtask fetch-native` and copy the file",
+        "     | it names there, beside eileen and eileen-speech.",
+    ];
+    let ended = ["speech starting again: it ended by itself"];
+    let lines: Vec<&str> = output.lines().collect();
+    assert_eq!(lines, [&models[..], &library, &ended, &library].concat());
 }
 
 #[test]
@@ -582,4 +615,40 @@ async fn following_ends_with_the_bus_and_tells_the_last_of_the_screen() {
     let lines: Vec<&str> = output.lines().skip(1).collect();
     let muted = "mic    muted: she hears nothing until you unmute her";
     assert_eq!(lines, ["heard  Eileen, mute", muted], "what the event did comes after it");
+}
+
+/// A terminal that says whether the console's mute was published before it took the line.
+struct Watched(watch::Receiver<Option<Printed>>, Vec<Option<Printed>>, Vec<u8>);
+
+impl std::io::Write for Watched {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.1.push(*self.0.borrow());
+        self.2.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn with_the_key_the_muted_line_names_it_and_the_mute_counts_as_printed_only_after_it() {
+    let (bus, handle) = bus::bounded(bus::CAPACITY);
+    let mut events = handle.subscribe();
+    let (sender, mut screen) = watch::channel(Screen::default());
+    let mut muted = state(MicState::Muted);
+    muted.mute = MuteMark { epoch: 3, answers: Some(PressId(2)) };
+    sender.send_modify(|screen| assert!(screen.see(&shown(muted))));
+    drop((sender, bus));
+    let (printed, seen) = watch::channel(None);
+    let terminal = Watched(seen.clone(), Vec::new(), Vec::new());
+    let mut console = Console::new(terminal).with_keys(printed);
+    console.follow(&mut events, &mut screen).await.unwrap();
+    let Watched(_, before, output) = console.into_inner();
+    let output = String::from_utf8(output).unwrap();
+    assert_eq!(output.lines().nth(1), Some(format!("mic    {MUTED_KEYS}").as_str()));
+    assert!(before.iter().all(Option::is_none), "nothing counts as printed while it is written");
+    let mark = MuteSeen { muted: true, epoch: 3 };
+    assert_eq!(*seen.borrow(), Some(Printed { mark, answers: Some(PressId(2)) }), "then it does");
 }

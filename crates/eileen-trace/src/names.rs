@@ -179,6 +179,9 @@ names! {
     CHILD_STDERR = "child.stderr", Event, "all", parents: [Any], outlives: false, fields: ["child", "pii.line"];
     /// A child exited.
     CHILD_EXITED = "child.exited", Event, "all", parents: [Any], outlives: false, fields: ["child", "code"];
+    /// Windows would not opt a process out of being slowed down as one in the background: `child`,
+    /// or without one the process that says so.
+    QOS_REFUSED = "qos.refused", Event, "all", parents: [Any], outlives: false, fields: ["child", "error"];
     /// A child missed its heartbeat.
     HEARTBEAT_MISSED = "heartbeat.missed", Event, "all", parents: [Any], outlives: false, fields: ["child", "silent_ms"];
     /// The harness killed a worker or brain session for what its CLI reported: `eileen` not
@@ -187,10 +190,10 @@ names! {
     /// text.
     WORKER_REFUSED = "worker.refused", Event, "core", parents: [Any], outlives: false, fields: ["ws_id", "reason"];
     /// A fault in a worker or brain session: a start that failed other than by refusal, before
-    /// its process existed too, a write that failed, a brain turn gone silent, a call to the model
-    /// that the CLI gave up on, with its cause, a control reply that matched nothing or carried an
-    /// error, requests left unanswered, a kill whose exit was not seen. The fault is the driver's
-    /// own text, never the CLI's.
+    /// its process existed too, a write that failed, a turn gone silent, a call to the model that
+    /// the CLI gave up on, with its cause, a control reply that matched nothing or carried an error,
+    /// requests left unanswered, a kill whose exit was not seen. The fault is the driver's own text,
+    /// never the CLI's.
     WORKER_FAULT = "worker.fault", Event, "core", parents: [Any], outlives: false, fields: ["ws_id", "fault"];
     /// The CLI started a session without one of its plugins or MCP servers. The name and the
     /// type are the CLI's, kept only when each is a plain identifier; its message is not logged.
@@ -210,14 +213,17 @@ names! {
     /// The time zone's rules could not be read at start, so "what time is it" speaks UTC until
     /// the next start.
     LOCAL_TIME_UNREAD = "local_time.unread", Event, "core", parents: [Any], outlives: false, fields: ["error"];
+    /// The OS would not let the process have more files open, so a connection or a child that
+    /// needs one past what it may have fails.
+    FILES_FEW = "files.few", Event, "core", parents: [Any], outlives: false, fields: ["error"];
     /// The OS would not deliver the stop signal `signal` names, so the run does not stop at it:
     /// another stop signal, a component's failure or a kill from outside still ends it.
     SIGNAL_UNHEARD = "signal.unheard", Event, "core", parents: [Any], outlives: false, fields: ["signal", "error"];
     /// The run heard a stop signal: `sigint`, `sigterm` or `sighup` on Unix, `ctrl_c` elsewhere.
     /// The first asks the components to stop; then a second Ctrl+C drops the run at once.
     SIGNAL_RECEIVED = "signal.received", Event, "core", parents: [Any], outlives: false, fields: ["signal"];
-    /// The OS has no pipes for Eileen, so the run serves no dispatcher and no session's shim
-    /// can connect.
+    /// The run serves no dispatcher, so no session's shim can connect: the OS has no pipes for
+    /// Eileen, or the owner's pipe is taken, by another Eileen or by something else at its name.
     DISPATCHER_UNSERVED = "dispatcher.unserved", Event, "core", parents: [Any], outlives: false, fields: ["reason"];
     /// The OS has no pipes for Eileen, so the run starts no speech process, hears nothing and
     /// speaks nothing.

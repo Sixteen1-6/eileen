@@ -21,22 +21,22 @@
 //!   snapshot's counters, and the compare and set of a `UserInput::MutePress`: it unmutes only
 //!   the mute whose number it names, every other press mutes, and the HUD state names the last
 //!   press taken (`HudState::mute`, `docs/wp/WP2-runtime.md`, `wp2/press-answer`).
-//! - [`handoff`]: the pure, cloneable machine of handoffs to screen drivers (section 2.18), which
-//!   `Core::step` does not use yet.
+//! - [`handoff`], pure and cloneable: handoffs to screen drivers (section 2.18), not used yet.
 //! - [`lifecycle`], pure and cloneable: the job registry `Core::step` keeps, with the job states
 //!   and their one legal graph, names, slugs and fan-out ordinals given at accept, the approval
 //!   deadline, which job a request names (names, ordinals, kind and route words, pronouns), the
 //!   focus job, a restart, and a coding job's checkout, which the core does not send yet. And
 //!   [`worker_policy`], pure: what a worker may do, here and on a Mesh node (section 6.13).
 //! - [`guest`]: the agents outside Eileen that the user connected (section 2.19), pure and
-//!   cloneable: so far the key and the level of each. What comes of its calls and of a stop is to
-//!   follow, and `Core::step` does not use it yet.
+//!   cloneable: the key and the level of each, what becomes of its calls, and how a stop closes
+//!   the tools to it and tells it to stop. `Core::step` does not use it yet.
 //! - The `UserError`s the core builds, with their sentences (`user_error`), put on the bus: the
 //!   primary brain process stopped by itself, and `JobKindUnavailable`, the refusal of an
 //!   `ml_project` dispatch before routing and admission, its sentence also the call's result.
 //! - [`CorePorts`] and [`CoreConfig`]: what the runtime hands the core at start, with
 //!   [`LocalTime`], the PC's offsets from UTC and when they change.
-//! - The `shell_command` fuzz target's entry (`fuzz_entry`).
+//! - [`shell`], pure, not used yet: a worker's command line read as every shell reads it, with
+//!   its folders and paths (section 2.12), and the `shell_command` fuzz target (`fuzz_entry`).
 //!
 //! # Does not own
 //!
@@ -62,6 +62,9 @@
 //!   where the user's own click runs them. A marker that comes after the answer began only stops
 //!   it: the window and the topic have moved. The words of an unsure turn that ended, failed or
 //!   was cut off by a command with nothing said show the same way.
+//! - Every question to the brain ends, and by then something was said or shown for it: the answer,
+//!   what the brain did, why there is none, or the words of an unsure turn greyed (invariant 19).
+//!   Text without a letter or a digit counts as nothing, since the voice is silent on it.
 //! - Barge-in ducks at the first window, pauses at the third consecutive one and resolves within
 //!   600 ms of the pause (invariant 2); the brain is told exactly the heard prefix (invariant 3).
 //! - Mute and calls silence speech and earcons (invariant 9). During a call only speech that
@@ -113,6 +116,9 @@
 //!   2 s later unless it was seen to stop, and 3 s after that the user is told unless they were
 //!   seen to go. Once the driver has its task, only looks at it that agree for half a second end
 //!   the handoff, never a deadline (invariant 17).
+//! - What an outside agent calls for runs only if its level has it, the user allowed it and a call
+//!   waits for it, and every call is answered within 45 s. A stop closes the tools to it in its
+//!   step (invariant 18).
 //! - The brain's text never picks a job's folder: a repository it names is untrusted, and only
 //!   an absolute path with no `.` or `..` part can become a checkout.
 //! - Unmuting is for the user's hands: an `eileen say` turn never unmutes.
@@ -132,10 +138,12 @@
 //!
 //! - Fast command: `cargo xtask test -p eileen-core`.
 //! - Layers: unit tests per module with a scripted resolver (`tests`), exhaustive turn-taking
-//!   (`eileen-sim::it::turn::exhaustive`), every state of a handoff (`it::handoff`), the
-//!   simulator's slice and barge-in tests (`it::slice`, `it::barge_in`), seeds and regressions,
-//!   and scenario replay. The job registry is checked against a proptest-state-machine reference
-//!   model on random command sequences (`tests/it/job_model.rs`).
+//!   (`eileen-sim::it::turn::exhaustive`), every state of a handoff (`it::handoff`) and of a few
+//!   scenes with outside agents (`it::guest`), the simulator's slice and barge-in tests
+//!   (`it::slice`, `it::barge_in`), seeds and regressions, and scenario replay. The job registry
+//!   is checked against a proptest-state-machine reference model on random command sequences
+//!   (`tests/it/job_model.rs`), and one stop goes through the machines of the handoffs and the
+//!   outside agents at once (`tests/it/one_stop.rs`).
 //! - A bug here starts as a failing simulator seed or a scenario whose expectation broke.
 //!
 //! # Traps
@@ -206,8 +214,10 @@ pub mod lifecycle;
 mod mute;
 mod route;
 mod router;
+pub mod shell;
 mod spans;
 mod speech;
+mod tool_answer;
 pub mod turn;
 mod user_error;
 mod worker;
@@ -237,7 +247,7 @@ use crate::addressee::Window;
 use crate::announce::Queue;
 use crate::brain::Brain;
 use crate::call_frames::CallFrames;
-use crate::hud::Hud;
+use crate::hud::{Hud, ScreenPart};
 use crate::job::Jobs;
 use crate::life::SpeechLife;
 use crate::mute::MuteEpoch;
@@ -699,8 +709,9 @@ impl Core {
             UserInput::Cli { text } => self.typed(cx, text.get(), TurnSource::Cli),
             UserInput::CancelJob(id) => self.cancel(cx, id, CancelSource::Hud),
             UserInput::Hud { input: HudInput::DismissPanel, .. } => {
-                self.hud.dismiss_panel();
-                self.announcements.panel_notice(None);
+                if self.hud.dismiss_panel() {
+                    self.announcements.panel_notice(None);
+                }
             }
             // The user's own click on the greyed words: they run as if they had been addressed.
             UserInput::Hud { input: HudInput::RunHeardLine { turn }, physical: true } => {
@@ -731,7 +742,7 @@ impl Core {
             Some(TimerKind::Speech) => self.speech_timer(cx),
             Some(TimerKind::Brain) => self.brain_timer(cx),
             Some(TimerKind::Greyed) => self.hud.ungrey(),
-            Some(TimerKind::Panel) => self.show_screen(cx, false),
+            Some(TimerKind::Panel) => self.show_screen(cx, ScreenPart::Lines),
             Some(TimerKind::Announce | TimerKind::WorkerHooks) | None => {}
         }
     }

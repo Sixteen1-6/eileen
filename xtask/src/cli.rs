@@ -40,6 +40,8 @@ commands:
              builds every target; --list and --touched name the ones to fuzz
   failures   say which tests failed and why, or what else went wrong, in a few lines: from the
              log of a job on GitHub or of a test run
+  nightly-report
+             tell in issues what failed in a nightly run and in CI on main
   deps-age   fail on a crates.io version Cargo.lock gains that is under 14 days old or yanked,
              unless it is the fix a RustSec advisory against the version it replaces lists, or
              decision D93's way out of a yanked version (check 13)
@@ -64,9 +66,10 @@ cargo xtask pr-meta --body-file <file> [--title <title>] [--base <rev>] [--head 
 cargo xtask pre-push [--base <rev>]
   --base       what the changed crates are counted from (default origin/main)
 
-cargo xtask fuzz <target>... [--minutes <n>] | --build | --list | --touched [--base <rev>]
+cargo xtask fuzz <target>... [--minutes <n> | --prune] | --build | --list | --touched [--base <rev>]
   --minutes    how long to fuzz each target, 1 to 300 (default 10); a run takes every slot and
                fuzzes as many targets at once as it has compile jobs
+  --prune      drop those of the inputs found that add nothing to the others; takes every slot too
   --build      build every target without optimizing it, on Linux only, since some call Linux code
   --list       print the targets whose entry reads its input, one per line (no slot)
   --touched    print those of them the commits since --base touch (no slot)
@@ -80,6 +83,11 @@ cargo xtask sim --minutes <n> [--profile <name>]...
 cargo xtask failures <log>
   a job's log comes from `gh api repos/<owner>/<name>/actions/jobs/<id>/logs`, which from gh 2.97
   on needs the option `--allow-escape-sequences`, since the log has colors
+
+cargo xtask nightly-report --repo <owner>/<name> --run <id> [--dry-run]
+  --repo       the repository on GitHub, which `gh` has to be signed in to
+  --run        the nightly run
+  --dry-run    print what it would post
 
 cargo xtask deps-age [--base <rev>]
   --base       the commit whose Cargo.lock the working tree's is compared with (default origin/main)
@@ -115,6 +123,7 @@ pub(crate) const COMMANDS: &[&str] = &[
     "fetch-native",
     "lock",
     "failures",
+    "nightly-report",
     "deps-age",
     "symbolicate",
     "triage",
@@ -182,6 +191,8 @@ pub(crate) enum Command {
         /// The file that holds it.
         log: PathBuf,
     },
+    /// Issues on what failed at night.
+    NightlyReport(NightlyReport),
     /// The cooling-off period of the crate versions the lock gains since `base`.
     DepsAge {
         /// The commit whose lock the working tree's is compared with.
@@ -209,6 +220,13 @@ pub(crate) enum FuzzCommand {
         targets: Vec<String>,
         /// How long each one runs.
         minutes: u32,
+    },
+    /// Drop from what runs of the targets have found the inputs that add nothing.
+    Prune {
+        /// The guard's options.
+        guard: GuardOptions,
+        /// The targets, in the order given.
+        targets: Vec<String>,
     },
     /// Build every target.
     Build(GuardOptions),
@@ -345,6 +363,17 @@ pub(crate) struct DesktopLockOptions {
     pub(crate) wait_max: Duration,
 }
 
+/// Options of `cargo xtask nightly-report`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NightlyReport {
+    /// The repository, as `<owner>/<name>`.
+    pub(crate) repo: String,
+    /// The id of the nightly run.
+    pub(crate) run: u64,
+    /// Print what it would post.
+    pub(crate) dry_run: bool,
+}
+
 /// Options of `cargo xtask fetch-native`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct FetchNativeOptions {
@@ -402,6 +431,7 @@ where
             [log] if !log.starts_with('-') => Ok(Command::Failures { log: PathBuf::from(log) }),
             _ => Err("failures takes the file that holds the log".to_owned()),
         },
+        "nightly-report" => parse_nightly_report(rest).map(Command::NightlyReport),
         "deps-age" => parse_base(&command, rest).map(|base| Command::DepsAge { base }),
         "tidy" => parse_tidy(&rest),
         other => match LATER.iter().find(|(name, _)| *name == other) {
@@ -575,7 +605,7 @@ fn parse_fuzz(rest: Vec<String>) -> Result<FuzzCommand, String> {
                 twice(base.is_some())?;
                 base = Some(value_of(&flag, inline, &mut args)?);
             }
-            "--build" | "--list" | "--touched" if inline.is_none() => {
+            "--prune" | "--build" | "--list" | "--touched" if inline.is_none() => {
                 twice(form.as_ref() == Some(&flag))?;
                 if let Some(other) = form.replace(flag.clone()) {
                     return Err(format!("fuzz takes `{other}` or `{flag}`, not both"));
@@ -600,15 +630,43 @@ fn parse_fuzz(rest: Vec<String>) -> Result<FuzzCommand, String> {
         None if base.is_none() => {
             Ok(FuzzCommand::Run { guard, targets, minutes: minutes.unwrap_or(10) })
         }
+        Some("--prune") if !targets.is_empty() && minutes.is_none() && base.is_none() => {
+            Ok(FuzzCommand::Prune { guard, targets })
+        }
         Some("--build") if alone && base.is_none() => Ok(FuzzCommand::Build(guard)),
         Some("--list") if alone && base.is_none() && unguarded => Ok(FuzzCommand::List),
         Some("--touched") if alone && unguarded => {
             Ok(FuzzCommand::Touched { base: base.unwrap_or_else(|| "origin/main".to_owned()) })
         }
-        _ => Err("fuzz takes targets with `--minutes`, `--build` or `--list` alone, or \
-                  `--touched` with `--base`"
+        _ => Err("fuzz takes targets with `--minutes` or `--prune`, `--build` or `--list` \
+                  alone, or `--touched` with `--base`"
             .to_owned()),
     }
+}
+
+fn parse_nightly_report(rest: Vec<String>) -> Result<NightlyReport, String> {
+    let (mut repo, mut run, mut dry_run) = (None, None, false);
+    let mut args = rest.into_iter();
+    while let Some(arg) = args.next() {
+        let (flag, inline) = split_flag(arg);
+        let slot = match flag.as_str() {
+            "--repo" => &mut repo,
+            "--run" => &mut run,
+            "--dry-run" if inline.is_none() && !dry_run => {
+                dry_run = true;
+                continue;
+            }
+            _ => return Err(format!("nightly-report does not take `{flag}`")),
+        };
+        if slot.is_some() {
+            return Err(format!("`{flag}` is given twice"));
+        }
+        *slot = Some(value_of(&flag, inline, &mut args)?);
+    }
+    let repo = repo.ok_or("nightly-report needs `--repo <owner>/<name>`")?;
+    let run = run.ok_or("nightly-report needs `--run <id>`")?;
+    let run = run.parse().map_err(|_| format!("`--run` needs a run's id, not `{run}`"))?;
+    Ok(NightlyReport { repo, run, dry_run })
 }
 
 /// A command whose one option is `--base <rev>`, by default `origin/main`.

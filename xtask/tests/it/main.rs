@@ -3,6 +3,8 @@
 #[cfg(test)]
 mod fuzz_corpus;
 #[cfg(test)]
+mod lint_baseline;
+#[cfg(test)]
 mod public_docs;
 #[cfg(test)]
 mod wp_notes_merge;

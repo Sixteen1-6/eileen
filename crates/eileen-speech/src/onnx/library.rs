@@ -61,6 +61,10 @@ pub(crate) enum LibraryError {
          for a development build)"
     )]
     Missing(PathBuf),
+    /// Apart from [`Missing`](Self::Missing), since a file put beside the program does not help
+    /// while the variable names another.
+    #[error("ONNX Runtime is missing: there is no file {0}, which {NAMED} names")]
+    NamedMissing(PathBuf),
     #[error("ONNX Runtime did not open: {0}{why}", why = loader(.0))]
     NotOpened(#[from] ort::LoadDynamicError),
     #[error("{path} is not the ONNX Runtime 1.28.2 that Eileen ships, but another build: {build}")]
@@ -99,13 +103,14 @@ fn once(find: impl FnOnce() -> Result<PathBuf, LibraryError>) -> Result<(), &'st
 /// path that is not full, because it searches for one without a folder.
 fn library(named: Option<OsString>, beside: PathBuf) -> Result<PathBuf, LibraryError> {
     let named = named.filter(|path| !path.is_empty()).map(PathBuf::from);
+    let missing = if named.is_some() { LibraryError::NamedMissing } else { LibraryError::Missing };
     let path = named.unwrap_or(beside);
     if !path.is_absolute() {
         Err(LibraryError::NotFull(path))
     } else if path.is_file() {
         Ok(path)
     } else {
-        Err(LibraryError::Missing(path))
+        Err(missing(path))
     }
 }
 

@@ -5,15 +5,19 @@ name: CI
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review] # the first three are the default
   push:
     branches: [main]
 
 permissions:
   contents: read
 
+# A push to a pull request ends the run of the one before. On `main` a run goes on to its end, and
+# only the newest of those that wait stays: the merge queue has tested most of these commits just
+# before, and the newest saves the caches for all of them.
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: true
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   CARGO_INCREMENTAL: 0
@@ -32,11 +36,14 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
-      pull-requests: read # paths-filter lists a pull request's files through the API
+      pull-requests: read # paths-filter lists a pull request's files, and `lanes` its state
+      checks: read # `lanes` asks what has passed on the commit
     outputs:
       docs_only: ${{ steps.classes.outputs.docs_only }}
       scenarios_only: ${{ steps.classes.outputs.scenarios_only }}
-      rust: ${{ steps.classes.outputs.rust }}
+      rust: ${{ steps.lanes.outputs.rust }}
+      macos: ${{ steps.lanes.outputs.macos }}
+      check: ${{ steps.lanes.outputs.check }}
     steps:
       # The path classes of BUILD.md section 4.6. `cargo xtask pr-meta` reads the same classes;
       # the xtask test `ci_filters_match_the_classifier` fails if these filters drift from it.
@@ -95,6 +102,54 @@ jobs:
             echo "rust=$rust"
           } >> "$GITHUB_OUTPUT"
           echo "docs-only: $docs_only; scenarios-only: $scenarios_only; Rust lanes: $rust"
+      - name: Decide what waits and what has passed already
+        # GitHub runs at most five macOS jobs at once for the account, and with a draft open for
+        # each piece of work a pull request waited up to a quarter of an hour for one. So a draft
+        # waits for the macOS lane until it is ready or has the label `macos`. Its run then ends
+        # with `draft-green` and not with `all-green`, which `main` and the merge queue require: a
+        # passed `all-green` would still count once the draft is ready, until the next run starts.
+        #
+        # This asks for the pull request as it is now, since the event of a new one does not have
+        # the label it was made with yet. Without an answer, everything runs.
+        id: lanes
+        env:
+          RUST: ${{ steps.classes.outputs.rust }}
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_ACTION: ${{ github.event.action }}
+          # As in pr-meta.yml: the merge queue's own draft, whose checks decide what it merges.
+          QUEUE_DRAFT: ${{ github.event.pull_request.user.login == 'mergify[bot]' && startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.head.repo.full_name == github.repository }}
+          PULL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
+          CHECKS: repos/${{ github.repository }}/commits/${{ github.event.pull_request.head.sha }}/check-runs?per_page=100
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rust="$RUST"
+          macos="$RUST"
+          check=all-green
+          if [ "$RUST" = true ] && [ "$EVENT_NAME" = pull_request ] && [ "$QUEUE_DRAFT" != true ]; then
+            waits="$(gh api "$PULL" --jq '.draft and all(.labels[].name; . != "macos")')" || waits=false
+            if [ "$waits" = true ]; then
+              macos=false
+              check=draft-green
+              echo "::notice title=Not tested on macOS::A draft waits for that lane until it is ready or has the label macos (CONTRIBUTING.md)."
+            fi
+            # Marking a pull request ready changes no commit, so what passed on this one stands: the
+            # newest run of a lane counts. A run that left a lane out leaves a skipped check of it,
+            # which says nothing about the lane.
+            if [ "$EVENT_ACTION" = ready_for_review ]; then
+              passed="$(gh api "$CHECKS" --jq '[.check_runs[] | select(.app.slug == "github-actions" and .conclusion != "skipped")] | group_by(.name)[] | max_by(.started_at) | select(.conclusion == "success") | .name')" || passed=""
+              if grep -qx logic-macos <<< "$passed"; then macos=false; fi
+              rust=false
+              for lane in logic-linux windows-clippy windows-test fuzz-build; do
+                if ! grep -qx "$lane" <<< "$passed"; then rust=true; fi
+              done
+            fi
+          fi
+          {
+            echo "rust=$rust"
+            echo "macos=$macos"
+            echo "check=$check"
+          } >> "$GITHUB_OUTPUT"
+          echo "Rust lanes: $rust; macOS lane: $macos; the run ends with $check"
 
   hygiene:
     name: hygiene
@@ -147,6 +202,11 @@ jobs:
             echo "::error::Remove the pending snapshot files listed above: move a .snap.new over its .snap, or write a .pending-snap's new value into its inline literal (AGENTS.md, Testing)."
             exit 1
           fi
+      - name: Repository checks (cargo xtask lint-repo)
+        # The fast checks of BUILD.md section 4b.3. The problems main had when this step joined are
+        # listed in xtask/tidy/baseline.toml: a new one fails, and so does a listed one that is
+        # fixed, until its entry is removed (xtask test `hygiene_runs_the_repository_checks`).
+        run: cargo --locked xtask lint-repo
 
   logic-linux:
     name: logic-linux
@@ -265,7 +325,7 @@ jobs:
   logic-macos:
     name: logic-macos
     needs: plan
-    if: needs.plan.outputs.rust == 'true'
+    if: needs.plan.outputs.macos == 'true'
     # WP13's lane on Apple silicon (MACOS.md section 6): the neutral crates and every `-mac`
     # crate, built, linted and tested as logic-linux does, without the simulator's seeds, which
     # run the core against simulated parts and no OS service. `macos-15` is an arm64 image; the
@@ -587,7 +647,7 @@ jobs:
               continue
             fi
             while read -r id key; do
-              # A concurrent push to main may have deleted it first.
+              # GitHub may have evicted it since it was listed.
               if gh cache delete "$id"; then
                 echo "$shared: deleted $key"
               else
@@ -597,7 +657,7 @@ jobs:
           done
 
   all-green:
-    name: all-green
+    name: ${{ needs.plan.outputs.check || 'all-green' }} # `draft-green` if macOS was left out
     needs: [plan, hygiene, logic-linux, logic-macos, windows-clippy, windows-test, fuzz-build]
     if: always()
     runs-on: ubuntu-latest

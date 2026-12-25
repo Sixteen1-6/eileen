@@ -27,6 +27,13 @@
 //! writer writes, so an array within [`HELLO_BODY_MAX`] could hold a token too long to write
 //! back. Refusing it keeps every `Hello` the reader accepts writable within the limit.
 //!
+//! A command, event or PCM body is read only if the form the writer would write for it fits its
+//! kind's limit, a PCM body's header, newline and samples together. Checking the first byte is
+//! not enough there: serde reads a struct from an array at any depth, not only at the top, and
+//! an `f32` read from `0` or `1e12` is written as `0.0` or `1000000000000.0`, so an embedding's
+//! vector grows. The reader counts the written bytes without keeping them and refuses the frame
+//! with [`FrameError::BadLength`], so every frame the reader accepts is one the writer can write.
+//!
 //! [`Frame`] is a whole frame as a value and [`Frame::encode_into`] writes one;
 //! [`Frame::encode_audio_into`] writes an audio frame straight from a borrowed window of samples.
 //! [`FrameReader`] reads frames from bytes as they arrive and reserves a body only after its
@@ -198,6 +205,17 @@ pub const PCM_HEADER_MAX: usize = 256;
 /// The largest hello body.
 pub const HELLO_BODY_MAX: u32 = 256;
 
+/// The speech process's exit code when a listening model is not in the data folder, which
+/// `eileen-speech setup` fetches. This code and the next are the process's word on why it could
+/// not start, for the core that reads it; its other ends have the codes `eileen-speech`'s command
+/// line gives them (1, 2 and 3). A process that a signal ended has no code, and a kill on Windows
+/// gives 1.
+pub const EXIT_MODELS_MISSING: u8 = 4;
+
+/// The speech process's exit code when the ONNX Runtime library, which runs the models, is not
+/// beside its program.
+pub const EXIT_LIBRARY_MISSING: u8 = 5;
+
 /// The flags of an audio frame (decision D81), each one true of its frame. Only audio frames
 /// carry flags; [`FrameHeader::flags`] gives their bits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -269,7 +287,9 @@ pub enum FrameError {
     BadLength {
         /// The kind.
         kind: FrameKind,
-        /// The length the header claims, or the body's length when writing.
+        /// The length the header claims; the body's length when writing; or, for a command,
+        /// event or PCM body that was read, the length the writer would give it (see the module
+        /// doc).
         len: u32,
     },
     /// Flags on a kind other than audio, or a bit no flag uses.

@@ -7,12 +7,14 @@
 use std::collections::BTreeSet;
 use std::time::Duration;
 
-use eileen_contracts::hud::{HudInput, HudState};
+use eileen_contracts::hud::{HudInput, HudPanel, HudState, RoutePanel};
 use eileen_contracts::ids::WallTime;
+use eileen_contracts::learn::RouteKind;
+use eileen_contracts::record::BlobRef;
 use serde_json::Value;
 
 use crate::draw::{Frame, Item, Rect, Text};
-use crate::layout::Screen;
+use crate::layout::{CONSENT, Screen, blank};
 use crate::protocol::{
     LineError, MAX_JOBS, MAX_LINE_BYTES, MAX_SUGGESTIONS, PROTOCOL_VERSION, decode_input,
     decode_state, encode_input, encode_state,
@@ -40,8 +42,8 @@ pub fn hud_line(data: &[u8]) -> Result<(), &'static str> {
 
 /// A state the HUD accepts is drawn on the monitor and inside its two windows. No point of the
 /// strip has two things to click, so one click never has two meanings, a click on each control
-/// sends that control's input once it has settled, and one that allows an approval or runs a greyed
-/// line is offered only beside all of its text.
+/// sends that control's input once it has settled, and one that agrees to something is offered only
+/// beside everything that says what.
 fn frame_holds(data: &[u8], screen: Screen) -> Result<(), &'static str> {
     let Ok(state) = decode_state(data) else { return Ok(()) };
     let mut session = Session::new(screen, MIN_SETTLE, FixedWidth);
@@ -54,7 +56,7 @@ fn frame_holds(data: &[u8], screen: Screen) -> Result<(), &'static str> {
         let controls = controls(frame, screen)?;
         let seen = Seen::new(frame);
         if !controls.iter().all(|(_, input)| agrees_to_shown(input, &state, &seen)) {
-            return Err("a click agrees to a text that does not show whole");
+            return Err("a click agrees to a text or a picture that does not show whole");
         }
         drawn = Some(controls);
         Ok(at)
@@ -95,38 +97,86 @@ fn controls(frame: &Frame, screen: Screen) -> Result<Vec<(Rect, HudInput)>, &'st
 }
 
 /// Whether the strip shows what a click that sends `input` agrees to, as the core wrote it. A
-/// character that draws nothing counts as shown where it was drawn; the tests of `layout` cover
-/// those.
-fn agrees_to_shown(input: &HudInput, state: &HudState, seen: &Seen) -> bool {
-    if let HudInput::Approve(id) = input {
-        state.approvals.iter().any(|open| open.id == *id && seen.text(&open.summary))
-    } else if let HudInput::RunHeardLine { .. } = input {
-        state.heard.as_ref().is_some_and(|heard| seen.text(heard.text.get()))
-    } else {
-        true
+/// contact sheet's captions may be cut, because the user picks by the image. The words on Eileen's
+/// own buttons are not looked for, and a character that draws nothing counts as shown where it was
+/// drawn; the tests of `layout` cover both.
+fn agrees_to_shown(input: &HudInput, state: &HudState, seen: &Seen<'_>) -> bool {
+    match (input, &state.panel) {
+        (HudInput::Approve(id), _) => {
+            state.approvals.iter().any(|open| open.id == *id && seen.text(&open.summary))
+        }
+        (HudInput::RunHeardLine { .. }, _) => {
+            state.heard.as_ref().is_some_and(|heard| seen.text(heard.text.get()))
+        }
+        (
+            HudInput::ConsentOwnVoice { ticked: true }
+            | HudInput::FirstRun { consent_own_voice: true, .. },
+            _,
+        ) => seen.text(CONSENT),
+        (
+            HudInput::Answer { option, .. },
+            Some(HudPanel::Confirm { image, question, options, .. }),
+        ) => {
+            let option = options.get(usize::from(*option));
+            seen.text(question)
+                && option.is_some_and(|option| seen.text(option))
+                && image.as_ref().is_none_or(|image| seen.images.contains(image))
+        }
+        (HudInput::Answer { option, .. }, Some(HudPanel::ContactSheet { items, .. })) => {
+            let item = items.get(usize::from(*option));
+            item.is_some_and(|item| seen.images.contains(&item.image))
+        }
+        (HudInput::Fix { .. }, Some(HudPanel::Error { sentence, fix_label, .. })) => {
+            let label = fix_label.as_deref().unwrap_or_default();
+            seen.text(sentence) && (blank(label) || seen.text(label))
+        }
+        (HudInput::Answer { option, .. }, Some(HudPanel::VoicePicker { voices, .. })) => {
+            voices.get(usize::from(*option)).is_some_and(|voice| seen.text(voice))
+        }
+        (HudInput::AcceptRoute { .. }, Some(HudPanel::RouteProposal(route))) => {
+            route_shows(route, seen)
+        }
+        (HudInput::ApproveDraft { .. }, Some(HudPanel::DraftReview { text, .. })) => {
+            text.get().lines().all(|line| seen.text(line))
+        }
+        (HudInput::ApproveSkillLine { line, .. }, Some(HudPanel::DraftReview { text, .. })) => {
+            let mut lines = text.get().lines().zip(1_u32..);
+            lines.any(|(content, number)| number == *line && seen.text(content))
+        }
+        _ => true,
     }
 }
 
 /// What the user sees on the strip: nothing when it is too faint to read.
-struct Seen {
+#[derive(Default)]
+struct Seen<'f> {
     /// The texts whose boxes have room for all of their lines, each as [`visible`] reads it.
     texts: BTreeSet<String>,
+    /// The images.
+    images: BTreeSet<&'f BlobRef>,
 }
 
-impl Seen {
-    fn new(frame: &Frame) -> Self {
+impl<'f> Seen<'f> {
+    fn new(frame: &'f Frame) -> Self {
+        let mut seen = Self::default();
         let readable = frame.strip.opacity_pct >= READABLE;
-        let texts = frame.strip.items.iter().filter_map(|item| match item {
-            Item::Text(text) if readable && roomy(text) => Some(visible(&text.content)),
-            Item::Text(_)
-            | Item::Fill { .. }
-            | Item::Stroke { .. }
-            | Item::Icon { .. }
-            | Item::Thumbnail { .. }
-            | Item::Image { .. }
-            | Item::Hit { .. } => None,
-        });
-        Self { texts: texts.collect() }
+        for item in frame.strip.items.iter().filter(|_| readable) {
+            match item {
+                Item::Text(text) if roomy(text) => {
+                    seen.texts.insert(visible(&text.content));
+                }
+                Item::Image { blob, .. } => {
+                    seen.images.insert(blob);
+                }
+                Item::Text(_)
+                | Item::Fill { .. }
+                | Item::Stroke { .. }
+                | Item::Icon { .. }
+                | Item::Thumbnail { .. }
+                | Item::Hit { .. } => {}
+            }
+        }
+        seen
     }
 
     /// Whether all of `text` shows.
@@ -140,6 +190,21 @@ fn roomy(text: &Text) -> bool {
     let extent = FixedWidth.measure(&text.content, text.rect.w, text.size, text.weight);
     let lines = extent.map_or(u32::MAX, |extent| extent.lines);
     lines <= u32::from(text.max_lines) && lines.saturating_mul(text.size) <= text.rect.h
+}
+
+/// Whether the strip shows every field of a route proposal that can be accepted: a server has a
+/// package, and a guide has a link. Another field that says nothing may be left out, and so is the
+/// publisher of a route that no registry vouches for.
+fn route_shows(route: &RoutePanel, seen: &Seen<'_>) -> bool {
+    let optional = |text: &str| blank(text) || seen.text(text);
+    let (package, source) = (route.package.as_ref(), route.source_url.get());
+    let package = match package {
+        Some(package) => seen.text(package.get()),
+        None => route.kind != RouteKind::AppMcp,
+    };
+    let publisher = !route.verified || route.publisher.as_deref().is_none_or(optional);
+    let source = optional(source) && (route.kind != RouteKind::AppApi || !blank(source));
+    seen.text(&route.app) && seen.text(route.server.get()) && package && publisher && source
 }
 
 /// A text without its spaces, and without the marks for the direction of Hebrew and Arabic, which
@@ -252,6 +317,9 @@ fn written_line_holds(line: &[u8]) -> Result<(), &'static str> {
 
 #[cfg(test)]
 mod tests {
+    use eileen_contracts::hud::FirstRunChoice;
+    use eileen_contracts::ids::{RouteProposalId, SkillId, Untrusted};
+
     use super::*;
     use crate::draw::{Align, Keep, Layer, Rgba, Weight};
     use crate::layout::{Standing, layout};
@@ -283,7 +351,7 @@ mod tests {
         assert!(!shown(text("send the file", 2, 36), 84), "it is too faint");
     }
 
-    /// The texts on the strip of the seed `name` that a click on `input` needs to be there.
+    /// What is on the strip of the seed `name` that a click on `input` needs to be there.
     fn needs(name: &str, input: &HudInput) -> Vec<String> {
         let corpus = concat!(env!("CARGO_MANIFEST_DIR"), "/../../fuzz/corpus/hud_line/");
         let state = decode_state(&std::fs::read(format!("{corpus}{name}")).unwrap()).unwrap();
@@ -295,8 +363,15 @@ mod tests {
             let mut without = frame.clone();
             without.strip.items.remove(at);
             if !agrees_to_shown(input, &state, &Seen::new(&without)) {
-                let Item::Text(text) = item else { panic!("{name}: {input:?} needs {item:?}") };
-                needed.push(text.content.clone());
+                needed.push(match item {
+                    Item::Text(text) => text.content.clone(),
+                    Item::Image { .. } => "the picture".to_owned(),
+                    Item::Fill { .. }
+                    | Item::Stroke { .. }
+                    | Item::Icon { .. }
+                    | Item::Thumbnail { .. }
+                    | Item::Hit { .. } => panic!("{name}: {input:?} needs {item:?}"),
+                });
             }
         }
         needed
@@ -311,5 +386,74 @@ mod tests {
         let turn = "turn_01K8ZQ3V2X4Y5Z6A7B8C9D0E1F".parse().unwrap();
         let heard = "do you want coffee before we go to the meeting";
         assert_eq!(needs("state-not-for-me", &HudInput::RunHeardLine { turn }), [heard]);
+
+        let answer = HudInput::Answer { id: 41, option: 1 };
+        let asked = ["the picture", "Sharpen this face?", "No, the other one"];
+        assert_eq!(needs("state-confirm", &answer), asked);
+        assert_eq!(
+            needs("state-contacts", &HudInput::Answer { id: 42, option: 1 }),
+            ["the picture"]
+        );
+        let sentence = "The render failed because the disk is full.";
+        assert_eq!(needs("state-fix", &HudInput::Fix { error: 9 }), [sentence, "Free some space"]);
+
+        let skill: SkillId = "rename-photos".parse().unwrap();
+        let held = HudInput::ApproveSkillLine { skill: skill.clone(), line: 4 };
+        assert_eq!(needs("state-draft-held", &held), ["Open the folder."]);
+        let whole = needs("state-draft-whole", &HudInput::ApproveDraft { skill });
+        let lines =
+            ["name: rename-photos", "Open the folder.", "", "Rename every photo to its day."];
+        assert_eq!(whole, lines, "all but the two lines that say the same, `---`");
+
+        let ticked =
+            HudInput::FirstRun { choice: FirstRunChoice::Surprise, consent_own_voice: true };
+        assert_eq!(needs("state-first-run", &ticked), [CONSENT]);
+        let empty = HudInput::ConsentOwnVoice { ticked: false };
+        assert_eq!(needs("state-first-run", &empty), [""; 0], "consent is taken back at once");
+
+        let proposal = "route_01K8ZQ3V2X4Y5Z6A7B8C9D0E01".parse().unwrap();
+        let fields = [
+            "io.github.someone/resolve-mcp",
+            "DaVinci Resolve",
+            "GitHub user someone",
+            "@bmd/resolve-mcp@1.2.0 (npm)",
+            "https://github.com/someone/resolve-mcp",
+        ];
+        assert_eq!(needs("state-route", &HudInput::AcceptRoute { proposal }), fields);
+        let voice = needs("state-voices", &HudInput::Answer { id: 12, option: 2 });
+        assert_eq!(voice, ["Ada\n4 Someone else's"]);
+    }
+
+    #[test]
+    fn a_route_is_shown_by_what_accepting_it_uses() {
+        let route = |kind, verified, package: Option<&str>, source_url: &str| RoutePanel {
+            proposal: RouteProposalId::from_parts(8, 4),
+            app: "Resolve".to_owned(),
+            kind,
+            server: Untrusted::new("resolve-mcp".to_owned()),
+            publisher: Some("com.example".to_owned()),
+            from_app_vendor: false,
+            verified,
+            package: package.map(|package| Untrusted::new(package.to_owned())),
+            source_url: Untrusted::new(source_url.to_owned()),
+            note: Untrusted::new("A note.".to_owned()),
+        };
+        let shows = |route: &RoutePanel, said: &[&str]| {
+            let texts = said.iter().map(|text| visible(text)).collect();
+            route_shows(route, &Seen { texts, ..Seen::default() })
+        };
+        let (names, link) = (["Resolve", "resolve-mcp"], "https://example.com");
+        let server = route(RouteKind::AppMcp, true, Some("a@1"), "");
+        assert!(shows(&server, &["Resolve", "resolve-mcp", "com.example", "a@1"]), "no link");
+        assert!(!shows(&server, &["Resolve", "resolve-mcp", "a@1"]), "its publisher");
+        let nameless = RoutePanel { publisher: Some("\u{200b}".to_owned()), ..server };
+        assert!(shows(&nameless, &["Resolve", "resolve-mcp", "a@1"]), "it says nothing");
+        let elsewhere = route(RouteKind::AppMcp, false, None, "");
+        assert!(!shows(&elsewhere, &names), "nothing to install");
+        let guide = route(RouteKind::AppApi, false, None, link);
+        assert!(shows(&guide, &["Resolve", "resolve-mcp", link]), "nobody checked the publisher");
+        assert!(!shows(&guide, &names), "its link");
+        assert!(!shows(&route(RouteKind::AppApi, false, None, " "), &names), "nothing to keep");
+        assert!(shows(&route(RouteKind::DeepLink, false, None, ""), &names));
     }
 }

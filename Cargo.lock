@@ -1089,6 +1089,7 @@ dependencies = [
  "eileen-fleet",
  "eileen-harness",
  "eileen-learn",
+ "eileen-mcp",
  "eileen-mesh",
  "eileen-platform",
  "eileen-record",
@@ -1305,8 +1306,11 @@ version = "0.0.0"
 dependencies = [
  "blake3",
  "eileen-contracts",
+ "eileen-mcp",
  "eileen-rt",
  "eileen-stdx",
+ "eileen-supervisor",
+ "eileen-trace",
  "rustix",
  "serde",
  "serde_json",
@@ -1314,6 +1318,7 @@ dependencies = [
  "snow",
  "thiserror 2.0.21",
  "tokio",
+ "tracing",
 ]
 
 [[package]]
@@ -1420,6 +1425,7 @@ dependencies = [
  "proptest",
  "rustix",
  "secrecy",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
  "tracing",

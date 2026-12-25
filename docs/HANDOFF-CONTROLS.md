@@ -14,8 +14,8 @@ else.
 
 - **Eileen cannot hand a task to another AI yet.** Every control on a handoff below is a plan.
 - **"Built" means code on `main` that a named test holds.** Nobody can use it yet: a normal run
-  now hears speech, but `eileen run` on a Mac has no microphone yet and nothing takes typed
-  requests, so only tests start or cancel a job.
+  now hears speech, on a Mac too (started in a terminal, it asks macOS for the microphone
+  once), but nothing takes typed requests yet, so only tests start or cancel a job.
 - **In Eileen's own Claude jobs, every action is checked before it happens.** Today a job reads and
   changes files in a new folder of its own, and every other action is refused. The check works
   because the claude CLI asks each time and takes no answer as a no. Nothing in the operating
@@ -61,6 +61,16 @@ your okay is asked for here. Starting one is to ask nobody: pairing the two comp
 (BUILD.md section 6.13). On a computer you switch to OpenHarness, somebody else's program runs the
 agents, so do not count on the first column there.
 
+**When you allow everything for a while.** This is planned (decision
+[D109](DECISIONS.md#d109-for-a-while-the-user-can-allow-everything), BUILD.md section 2.20): a mode that
+only your finger or your computer's password turns on, that you always see, and that ends after an hour
+unless you say otherwise.
+While it is on, rows 1 to 4 hold back nothing in Eileen's own jobs: they may send, pay, delete and type
+a password unasked. Two things stay. No agent reaches the mode's own switch or its log, and wiping your
+home folder or a whole disk asks for your finger again. Both are rules, not walls: a program that an
+agent writes and runs has your rights. The mode changes nothing for a screen driver, which follows its
+maker's safeguards either way.
+
 ## What to know about Skydive
 
 What it sees, its safeguards and its own stop are from OpenAI's pages, read on 2026-12-24:
@@ -102,14 +112,14 @@ arrange your windows, and it sees your windows' titles and the sites open in the
 maker. Reading the screen, clicking and typing take a second yes.
 
 - **What it does with Eileen's tools** is to be checked, asked about and recorded as Eileen's own
-  actions are.
+  actions are. When you allow everything for a while, that covers this agent only if you name it.
 - **What it does by its own means**, such as its own commands and file changes, Eileen neither sees
   nor stops.
-- **"Stop" is to reach it as well**, in two steps. Eileen closes its tools to every agent that used
-  them in the last ten minutes, at once. Then it tells the agent itself, as you would: it presses Stop
-  in its window or writes "stop" in its chat. A plain "stop" tells only an agent that used the tools
-  in the last minute and, while something else is playing, only if you also say Eileen's name. "Stop
-  Codex" always does both.
+- **"Stop" is to reach it as well**, in two steps. Eileen closes its tools at once to every agent
+  that called for one in the last ten minutes, a call it refused included. Then it tells the agent
+  itself, as you would: it presses Stop in its window or writes "stop" in its chat. A plain "stop"
+  tells only an agent that has a call running or made one in the last minute and, while something
+  else is playing, only if you also say Eileen's name. "Stop Codex" always does both.
 - **It may still go on.** Eileen never types in a terminal, so an agent there learns of the stop only
   when its next call is refused. Eileen never ends the agent's program, and tells you when it could
   not reach it.
@@ -138,8 +148,9 @@ maker. Reading the screen, clicking and typing take a second yes.
   (`eileen-runtime::paths::tests::the_classes_go_in_section_2_12s_order_on_the_final_path`,
   `eileen-runtime::paths::tests::linux::a_linux_path_takes_the_first_class_of_section_2_12_that_holds_it`).
   Of the variables in your environment, those of AI makers and AWS, GitHub's two tokens and any whose
-  name ends in `_API_KEY`, `_TOKEN` or `_SECRET` do not reach a job. Any other does: a password, or a
-  key named `STRIPE_SECRET_KEY`, for example
+  name ends in `_API_KEY`, `_TOKEN` or `_SECRET` do not reach a job, and neither do a few that would
+  change what a command does, such as `CDPATH` and `GIT_DIR`. Any other does: a password, or a key
+  named `STRIPE_SECRET_KEY`, for example
   (`eileen-harness::session::tests::the_worker_environment_drops_the_denylist_and_keeps_the_pass_through_list`).
 - **5.** What nobody addressed to Eileen, and what a job itself asks for, starts and changes no job
   (`eileen-core::tests::jobs::a_dispatch_from_an_ambient_turn_is_refused_whatever_it_claims`,
@@ -163,8 +174,10 @@ maker. Reading the screen, clicking and typing take a second yes.
 
 - **Asking Eileen for anything**, without which nobody can use the rest: a normal run now runs
   the real speech engines (`eileen-speech::it::core::the_speech_process_hears_and_speaks_for_the_core_that_started_it`),
-  but `eileen run` on a Mac does not open its microphone yet, and `eileen say` answers that it is
-  not built yet (`eileen-cli::it::commands::every_command_of_section_3_5_says_not_built_yet`).
+  and hears speech, on a Mac too, where a run started in a terminal asks macOS for the microphone
+  once (`eileen-cli::wiring::sound::tests::a_run_started_at_a_terminal_asks_once_before_the_microphone_opens_and_says_why`),
+  but `eileen say` answers that it is not built yet
+  (`eileen-cli::it::commands::every_command_of_section_3_5_says_not_built_yet`).
 - **A screen driver, every row**: D97 and [BUILD.md](BUILD.md) sections 2.18 and 6.16. The rules for
   its stop and its end are written and tested, but nothing in Eileen uses them yet
   (`eileen-core::handoff::tests::a_stop_reaches_every_handoff_in_its_step`,
@@ -175,10 +188,19 @@ maker. Reading the screen, clicking and typing take a second yes.
   (`eileen-sim::it::handoff::every_state_of_a_handoff_keeps_invariant_17`). Not there yet:
   `crates/eileen-contracts/src/handoff.rs`, `scenarios/handoff`.
 - **An agent you started, all of it**: D105 and BUILD.md sections 2.19 and 6.17. The rules for who
-  is let in are written and tested, but nothing in Eileen uses them yet
-  (`eileen-core::guest::tests::connect::only_a_yes_connects_an_agent`,
-  `eileen-core::guest::tests::connect::only_what_can_approve_answers_a_question`). Not there yet:
-  `scenarios/guest`.
+  is let in, what waits for your yes and what a stop does are written and tested, but nothing in
+  Eileen uses them yet (`eileen-core::guest::tests::connect::only_a_yes_connects_an_agent`,
+  `eileen-core::guest::tests::connect::only_what_can_approve_answers_a_question`,
+  `eileen-core::guest::tests::calls::a_consequential_action_is_asked_about_each_time`,
+  `eileen-core::guest::tests::stop::a_stop_reaches_the_agents_whose_job_is_open`,
+  `eileen-core::guest::tests::stop::a_stop_reaches_an_agent_of_which_every_call_was_refused`,
+  `eileen-core::guest::tests::stop::a_stop_reaches_a_call_that_the_core_is_still_finding_out_about`,
+  `eileen-core::guest::tests::stop::a_stop_that_names_no_agent_tells_those_at_work`,
+  `eileen-core::it::one_stop::one_stop_reaches_a_screen_driver_and_an_outside_agent_in_its_step`).
+  They also hold in every order of events that one or two simulated agents and their user can
+  produce in thirteen scenes, such as a stop in the middle of a call
+  (`eileen-sim::it::guest::a_stop_closes_the_tools_and_tells_the_agent_once`), and in long random
+  runs. Not there yet: `scenarios/guest`.
 - **Another coding AI, every row**: D104 and BUILD.md section 2.12, and D103 and D106 for your notes.
   Only Claude can take a job (`eileen-harness::tests::only_the_claude_route_has_a_worker_driver`).
 - **2 and 5, asking first**: BUILD.md sections 2.5 and 2.12.

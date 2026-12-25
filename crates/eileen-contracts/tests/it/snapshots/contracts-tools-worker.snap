@@ -66,6 +66,61 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         }
       ]
     },
+    "Guard": {
+      "description": "`guard`: a call that Codex is about to run (decision D110). Codex's own hook sends it. Codex\nfills in every field but `shell`, which Eileen writes into the hook. All five are required: a\ncall that lacks one is answered with an error, and Codex then stops the tool, since Eileen's\nhook is set to block when it fails.\n\nThe input names its paths as the model wrote them, and a relative one starts from `cwd`. No\nfield carries `x-eileen-path`: the runtime reads the paths of the call that is judged by that\ncall's own rules, as it does for Claude's `PreToolUse`.",
+      "properties": {
+        "cwd": {
+          "description": "The folder the call runs in. Its input does not say it, so whoever judges, shows or\nremembers the call has to take the folder with it.",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        },
+        "shell": {
+          "$ref": "#/$defs/GuardShell",
+          "description": "The language of a command."
+        },
+        "tool_input": {
+          "description": "Its input, as Codex shows it to a hook.",
+          "x-eileen-text": "untrusted"
+        },
+        "tool_name": {
+          "description": "The tool, by the name Codex gives its hooks, where every shell is `Bash`.",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        },
+        "tool_use_id": {
+          "description": "Codex's id for the call. Its own question about the same call names it too.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool_name",
+        "tool_input",
+        "tool_use_id",
+        "cwd",
+        "shell"
+      ],
+      "type": "object"
+    },
+    "GuardShell": {
+      "description": "The language that Codex's shell tool reads a command in. Codex calls every shell `Bash`, on\nWindows too, where it runs PowerShell, so the tool's name does not say it. Eileen writes it\ninto the hook when it starts the session, by the system it runs on.",
+      "oneOf": [
+        {
+          "const": "posix",
+          "description": "`sh`, `bash` or `zsh`: macOS and Linux.",
+          "type": "string"
+        },
+        {
+          "const": "powershell",
+          "description": "PowerShell: Windows.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "A shell this release does not know, whose commands it cannot read.",
+          "type": "string"
+        }
+      ]
+    },
     "RegistryPackage": {
       "description": "One package of a registry entry.",
       "properties": {
@@ -291,6 +346,65 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "tool_use_id"
       ],
       "title": "Approve",
+      "type": "object"
+    },
+    "guard": {
+      "$defs": {
+        "GuardShell": {
+          "description": "The language that Codex's shell tool reads a command in. Codex calls every shell `Bash`, on\nWindows too, where it runs PowerShell, so the tool's name does not say it. Eileen writes it\ninto the hook when it starts the session, by the system it runs on.",
+          "oneOf": [
+            {
+              "const": "posix",
+              "description": "`sh`, `bash` or `zsh`: macOS and Linux.",
+              "type": "string"
+            },
+            {
+              "const": "powershell",
+              "description": "PowerShell: Windows.",
+              "type": "string"
+            },
+            {
+              "const": "other",
+              "description": "A shell this release does not know, whose commands it cannot read.",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "description": "`guard`: a call that Codex is about to run (decision D110). Codex's own hook sends it. Codex\nfills in every field but `shell`, which Eileen writes into the hook. All five are required: a\ncall that lacks one is answered with an error, and Codex then stops the tool, since Eileen's\nhook is set to block when it fails.\n\nThe input names its paths as the model wrote them, and a relative one starts from `cwd`. No\nfield carries `x-eileen-path`: the runtime reads the paths of the call that is judged by that\ncall's own rules, as it does for Claude's `PreToolUse`.",
+      "properties": {
+        "cwd": {
+          "description": "The folder the call runs in. Its input does not say it, so whoever judges, shows or\nremembers the call has to take the folder with it.",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        },
+        "shell": {
+          "$ref": "#/$defs/GuardShell",
+          "description": "The language of a command."
+        },
+        "tool_input": {
+          "description": "Its input, as Codex shows it to a hook.",
+          "x-eileen-text": "untrusted"
+        },
+        "tool_name": {
+          "description": "The tool, by the name Codex gives its hooks, where every shell is `Bash`.",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        },
+        "tool_use_id": {
+          "description": "Codex's id for the call. Its own question about the same call names it too.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool_name",
+        "tool_input",
+        "tool_use_id",
+        "cwd",
+        "shell"
+      ],
+      "title": "Guard",
       "type": "object"
     },
     "report": {

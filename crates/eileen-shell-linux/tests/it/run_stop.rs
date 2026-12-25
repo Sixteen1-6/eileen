@@ -22,14 +22,10 @@ use std::fs;
 
 use eileen_dbus_linux::testing::PrivateBus;
 
-use crate::core_ports;
+use crate::{core_ports, on_bus};
 
-#[path = "../common/conversation.rs"]
-mod conversation;
 #[path = "../common/eileen_run.rs"]
 mod eileen_run;
-#[path = "../common/on_bus.rs"]
-mod on_bus;
 
 use eileen_run::{Home, Running};
 
@@ -60,10 +56,10 @@ mod console_lines {
     use std::future::pending;
     use std::time::Duration;
 
-    use eileen_runtime::cli::OWNER_PIPE;
+    use eileen_runtime::cli::CliError;
     use tokio::time::{Instant, advance};
 
-    use super::conversation::{HANG, Line, answered, refused};
+    use crate::conversation::{HANG, Line, answered, refused};
 
     /// Lines of a console that also says what Eileen is doing, as #900 has it.
     const STARTING: &str = "eileen starting: speech and the brain load first, up to a minute";
@@ -163,7 +159,7 @@ mod console_lines {
 
     #[tokio::test(start_paused = true)]
     async fn a_run_refused_the_owners_pipe_is_told_from_one_that_ended_otherwise() {
-        let held = format!("eileen ended: cannot serve {OWNER_PIPE}: it is in use");
+        let held = format!("eileen ended: {}", CliError::AlreadyRuns);
         let ended = async |lines: &[&str], why: &str| {
             let mut lines = lines.iter().map(|line| Ok((*line).to_owned())).collect::<Vec<Line>>();
             lines.push(Err(why.to_owned()));
@@ -188,7 +184,7 @@ mod e2e {
     use tokio::sync::mpsc;
     use tokio::time::timeout;
 
-    use super::conversation::{Folder, HANG, Process, Run, Sockets, programs};
+    use crate::conversation::{Folder, HANG, Process, Run, Sockets, programs};
     use crate::shell_component::{MUTED, shown};
     use crate::shortcuts::{Bind, FakeShortcuts, Modes, Report, listed, press_at, serve_portal};
     use crate::tray::{ITEM, ITEM_PATH, Registration, Rig};

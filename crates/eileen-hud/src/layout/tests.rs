@@ -5,7 +5,7 @@ use eileen_contracts::hud::{
     Corner, HeardLine, HudApproval, HudInput, HudJob, HudLayout, HudLease, HudPanel, HudState,
     HudWatch, Indicators, MicState, MuteMark,
 };
-use eileen_contracts::ids::{Personal, TurnId, Untrusted, WallTime};
+use eileen_contracts::ids::{CallId, Personal, TurnId, Untrusted, WallTime};
 use eileen_contracts::jobs::{JobStatus, Tier};
 
 use super::{Ctx, NORMAL, OPACITY_RANGE, SCALE_RANGE, Scale, Screen, Standing, layout};
@@ -14,6 +14,7 @@ use crate::draw::{Frame, Item, Keep, Rect, Text, Weight};
 use crate::text::{FixedWidth, TextMeasure};
 
 mod access;
+mod answers;
 mod first_run;
 mod intent;
 mod machine;
@@ -22,7 +23,10 @@ mod parts;
 mod picks;
 mod readable;
 mod room;
+mod routes;
+mod settings;
 mod speech;
+mod strip_buttons;
 mod whole;
 mod words;
 
@@ -36,7 +40,8 @@ fn lay(state: &HudState, screen: &Screen) -> Frame {
 
 /// What the parts of a frame are built with, at 100 percent.
 fn ctx(text: &dyn TextMeasure) -> Ctx<'_> {
-    Ctx { scale: Scale(10_000), theme: &NORMAL, standing: Standing::Latest, now: NOW, text }
+    let scale = Scale::new(100, &DESKTOP);
+    Ctx { scale, theme: &NORMAL, standing: Standing::Latest, now: NOW, text }
 }
 
 /// Whether the box has room for every line of the text, by the engine that [`lay`] asks.
@@ -169,6 +174,8 @@ fn all_on() -> Indicators {
         rendering_voice: true,
         desktop_jobs_paused: true,
         machine: None,
+        go_back: None,
+        save_test: None,
     }
 }
 
@@ -278,8 +285,12 @@ fn everything_stays_on_its_window_and_the_screen() {
                     state.layout.scale_pct = scale_pct;
                     state.layout.high_contrast = high_contrast;
                     state.mic = mic;
-                    state.indicators =
-                        Indicators { machine: state.indicators.machine.take(), ..all_on() };
+                    state.indicators = Indicators {
+                        machine: state.indicators.machine.take(),
+                        go_back: busy.then(|| CallId::from_parts(8, 5)),
+                        save_test: busy.then(|| TurnId::from_parts(9, 4)),
+                        ..all_on()
+                    };
                     let frame = lay(&state, &screen);
                     let case = format!("{corner:?} {scale_pct}% {high_contrast} on {screen:?}");
                     all_in_place(&frame, &screen, &case);
@@ -414,8 +425,8 @@ fn a_narrow_work_area_gets_a_smaller_hud_with_everything_on_it() {
 
 #[test]
 fn dips_are_the_most_that_fit_in_the_pixels() {
-    for scale in [5_000, 10_000, 12_500, 15_000, 26_250, 150_000] {
-        let scale = Scale(scale);
+    for product in [5_000, 10_000, 12_500, 15_000, 26_250, 150_000] {
+        let scale = Scale { product, fitted: false };
         for px in 0..400 {
             let dips = scale.dips(px);
             assert!(scale.px(dips) <= px, "{scale:?} {px}");

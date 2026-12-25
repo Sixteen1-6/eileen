@@ -1,11 +1,13 @@
 //! The `eileen-speech` command line (BUILD.md sections 3.5 and 6.6): with no subcommand it runs
 //! as the speech process on the pipe the core names; `setup`, `bench` and `voice ...` are what
 //! `eileen setup`, `eileen doctor machine --bench` and `eileen voice` run. WP4 has built `setup`'s
-//! download and the speech process, on its models or with `--stub`, so far; every other form says
-//! it is not built yet.
+//! download, `voice render` and the speech process, on its models or with `--stub`, so far; every
+//! other form says it is not built yet.
 //!
 //! The exit code is 0 when the command did its work, 1 when it failed, 2 for a command line that
-//! does not read, and 3 when `setup` waits for the user's yes.
+//! does not read, and 3 when `setup` waits for the user's yes. The speech process alone also ends
+//! with 4 when a listening model is missing and 5 when ONNX Runtime is not
+//! beside it (`eileen_contracts::speech`), so that the core can say which.
 
 use std::convert::Infallible;
 use std::fmt;
@@ -16,7 +18,7 @@ use std::str::FromStr;
 
 use clap::{Args, Parser, Subcommand};
 
-use crate::{run, setup};
+use crate::{render, run, setup};
 
 /// Why a command of this crate failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -31,21 +33,30 @@ pub enum CliError {
     #[error("Eileen starts this process and gives it a pipe (`--pipe`)")]
     NoPipe,
     /// The speech process ended, and not because the core closed its connection.
-    #[error("{0}")]
-    Ended(String),
+    #[error("{why}")]
+    Ended {
+        /// What it says of it.
+        why: String,
+        /// The process's exit code.
+        code: u8,
+    },
     /// Setup could not put every model in place.
     #[error("{0}")]
     Setup(String),
     /// Setup left models out because the user has not said yes to them.
     #[error("{0}")]
     NeedsYes(String),
+    /// A text was not rendered, or not played.
+    #[error("{0}")]
+    Render(String),
 }
 
 impl CliError {
     /// The process's exit code.
     const fn code(&self) -> u8 {
         match self {
-            Self::NotBuilt { .. } | Self::NoPipe | Self::Ended(_) | Self::Setup(_) => 1,
+            Self::NotBuilt { .. } | Self::NoPipe | Self::Setup(_) | Self::Render(_) => 1,
+            Self::Ended { code, .. } => *code,
             Self::NeedsYes(_) => 3,
         }
     }
@@ -125,22 +136,30 @@ pub enum VoiceCommand {
     },
     /// Delete a voice and every file it left.
     Delete,
-    /// Render text in a voice to a file.
-    Render {
-        /// The text.
-        text: RenderText,
-        /// The voice.
-        #[arg(long, value_name = "NAME")]
-        voice: String,
-        /// The file to write.
-        #[arg(long, value_name = "FILE")]
-        out: PathBuf,
-    },
+    /// Say a text in a voice, into a WAV file, out loud, or both.
+    Render(RenderArgs),
     /// Check a file for Eileen's watermark.
     CheckMark {
         /// The file.
         file: PathBuf,
     },
+}
+
+/// What `eileen-speech voice render` says, and where to.
+#[derive(Debug, Clone, PartialEq, Eq, Args)]
+#[command(group = clap::ArgGroup::new("to").args(["out", "play"]).required(true).multiple(true))]
+pub struct RenderArgs {
+    /// The text.
+    pub text: RenderText,
+    /// The voice; Eileen's own without it.
+    #[arg(long, value_name = "NAME")]
+    pub voice: Option<String>,
+    /// The WAV file to write, in place of one that is there.
+    #[arg(long, value_name = "FILE")]
+    pub out: Option<PathBuf>,
+    /// Play it straight away.
+    #[arg(long)]
+    pub play: bool,
 }
 
 /// Runs `eileen-speech`.
@@ -154,13 +173,18 @@ pub fn run(cli: SpeechCli) -> Result<(), CliError> {
             })
         }
         SpeechCli { command: Some(SpeechCommand::Bench), .. } => not_built("eileen-speech bench"),
+        SpeechCli { command: Some(SpeechCommand::Voice(VoiceCommand::Render(args))), .. } => {
+            render::run(&args).map_err(|why| CliError::Render(why.to_string()))
+        }
         SpeechCli { command: Some(SpeechCommand::Voice(_)), .. } => {
             not_built("eileen-speech voice")
         }
         SpeechCli { pipe: None, .. } => Err(CliError::NoPipe),
-        SpeechCli { pipe: Some(pipe), stub, command: None } => {
-            run::run(pipe, stub.as_deref()).map_err(|why| CliError::Ended(why.to_string()))
-        }
+        SpeechCli { pipe: Some(pipe), stub, command: None } => run::run(pipe, stub.as_deref())
+            .map_err(|why| {
+                let code = why.code();
+                CliError::Ended { why: why.to_string(), code }
+            }),
     }
 }
 

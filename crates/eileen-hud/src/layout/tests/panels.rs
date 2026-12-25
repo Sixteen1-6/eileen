@@ -163,24 +163,22 @@ fn an_error_s_fix_button_sends_its_id_under_a_plain_label() {
     let fix = frame.strip.hits().find(|(_, input)| matches!(input, HudInput::Fix { .. }));
     let (rect, input) = fix.expect("an error with a fix has a Fix button");
     assert_eq!(input, &HudInput::Fix { error: 7 });
-    assert_eq!(label_in(&frame, *rect).as_deref(), Some("Open Resolve"), "the fix's label");
-    // A label from elsewhere is shown on one line, without hidden characters, at most 60 of them.
-    let long = format!("Open\nRes\u{202e}olve {}", "again ".repeat(20));
-    state.panel =
-        Some(HudPanel::Error { id: 9, sentence: "No.".to_owned(), fix_label: Some(long) });
+    assert_eq!(said_in(&frame, *rect), ["Open Resolve"], "the fix's label");
+    // A label from elsewhere is shown whole, on the lines it needs.
+    let long = format!("Open\nResolve{}", " again".repeat(20));
+    let fix_label = Some(long.clone());
+    state.panel = Some(HudPanel::Error { id: 9, sentence: "No.".to_owned(), fix_label });
     let frame = lay(&state, &DESKTOP);
     let (rect, input) =
         frame.strip.hits().find(|(_, i)| matches!(i, HudInput::Fix { .. })).unwrap();
     assert_eq!(input, &HudInput::Fix { error: 9 });
-    let label = label_in(&frame, *rect).unwrap();
-    assert!(label.starts_with("Open Resolve again"), "{label}");
-    assert!(label.chars().count() <= 60 && !label.contains('\n') && !label.contains('\u{202e}'));
+    assert_eq!(said_in(&frame, *rect), [long]);
     // A label with nothing to show still names the button.
-    let blank = Some("\u{202e}\u{200b}\u{2800} ".to_owned());
+    let blank = Some("\u{200b}\u{2800} ".to_owned());
     state.panel = Some(HudPanel::Error { id: 9, sentence: "No.".to_owned(), fix_label: blank });
     let frame = lay(&state, &DESKTOP);
     let (rect, _) = frame.strip.hits().find(|(_, i)| matches!(i, HudInput::Fix { .. })).unwrap();
-    assert_eq!(label_in(&frame, *rect).as_deref(), Some("Fix"));
+    assert_eq!(said_in(&frame, *rect), ["Fix"]);
 }
 
 #[test]
@@ -188,23 +186,26 @@ fn a_short_work_area_keeps_the_fix_phrase_longer_than_the_button() {
     let mut state = state(Corner::TopLeft);
     state.panel = Some(error());
     let mut phrase_alone = false;
-    for h in (80..400).step_by(2) {
+    for h in 80..400 {
         let screen = Screen { work_area: Rect { x: 0, y: 0, w: 1920, h }, dpi_pct: 100 };
         let frame = lay(&state, &screen);
-        let phrase = texts(&frame).contains(&"Say \"fix it\" to run the fix.");
+        let said = texts(&frame);
+        let phrase = said.iter().any(|text| text.ends_with("ay \"fix it\" to run the fix."));
         let button = frame.strip.hits().any(|(_, input)| matches!(input, HudInput::Fix { .. }));
         assert!(phrase || !button, "{h}: the button never shows without the phrase");
         phrase_alone |= phrase && !button;
     }
-    assert!(phrase_alone, "some work area shows the phrase and cuts the button");
+    assert!(phrase_alone, "some work area shows the phrase and not the button");
 }
 
-/// The text drawn inside `button` on the strip.
-fn label_in(frame: &Frame, button: Rect) -> Option<String> {
-    frame.strip.items.iter().find_map(|item| {
-        let Item::Text(text) = item else { return None };
-        within(&text.rect, &button).then(|| text.content.clone())
-    })
+/// The texts drawn inside `button` on the strip, in the order they are drawn.
+pub(super) fn said_in(frame: &Frame, button: Rect) -> Vec<&str> {
+    let items = frame.strip.items.iter().filter(|item| within(item.rect(), &button));
+    items
+        .filter_map(
+            |item| if let Item::Text(text) = item { Some(text.content.as_str()) } else { None },
+        )
+        .collect()
 }
 
 #[test]
@@ -310,7 +311,8 @@ fn errors_and_questions_say_how_to_answer_by_voice() {
 #[test]
 fn a_panel_debug_leaves_its_text_out() {
     for open in [facts(), HudPanel::Machine(super::machine::owners_shape()), session_question()] {
-        let built = panel::build(&open, &[], 10_000, ctx(&FixedWidth)).unwrap();
+        let layout = state(Corner::TopLeft).layout;
+        let built = panel::build(&open, &[], layout, 10_000, ctx(&FixedWidth)).unwrap();
         let debug = format!("{built:?}");
         for personal in ["Ana", "Sam's headphones", "eileen", "config format"] {
             assert!(!debug.contains(personal), "{debug}");

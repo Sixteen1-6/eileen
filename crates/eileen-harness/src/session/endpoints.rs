@@ -146,17 +146,19 @@ impl StartError {
         BrainEnd { code: self.exit_code(), reason }
     }
 
-    /// The core's inputs for it (section 3.3.8): a failed connection gives `Refused` then
-    /// `Exited`, anything else only `Exited` with the code [`Self::exit_code`] gives.
+    /// The core's inputs for it (section 3.3.8): a failed connection and a missed deadline give
+    /// `Refused` then `Exited`, anything else only `Exited` with the code [`Self::exit_code`] gives.
     #[must_use]
     pub fn events(self) -> Vec<WorkerEvent> {
+        let refused = match self {
+            Self::Driver(DriverError::EileenNotConnected) => {
+                Some(WorkerRefusal::EileenNotConnected)
+            }
+            Self::Driver(DriverError::ReadyDeadline { .. }) => Some(WorkerRefusal::TimedOut),
+            Self::SpecKind | Self::Endpoints(_) | Self::Driver(_) => None,
+        };
         let exited = WorkerEvent::Exited { code: self.exit_code() };
-        if self == Self::Driver(DriverError::EileenNotConnected) {
-            let refused = WorkerEvent::Refused { reason: WorkerRefusal::EileenNotConnected };
-            vec![refused, exited]
-        } else {
-            vec![exited]
-        }
+        refused.map(|reason| WorkerEvent::Refused { reason }).into_iter().chain([exited]).collect()
     }
 }
 

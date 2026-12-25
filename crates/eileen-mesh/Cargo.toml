@@ -18,10 +18,14 @@ unsafe = "forbid"
 blake3.workspace = true
 # What two computers ask each other about agents, and the ids and texts in it.
 eileen-contracts.workspace = true
+# Checks what the tools say of themselves, and makes their specs.
+eileen-mcp.workspace = true
 # Named bounded queues and tasks, for the sessions a host runs.
 eileen-rt.workspace = true
-# When an entry was made.
+# When an entry was made, and the ids the tools give.
 eileen-stdx.workspace = true
+# Opens and accepts connections so that no agent started meanwhile inherits them.
+eileen-supervisor.workspace = true
 # The daemon's frames are JSON objects; an answer stays JSON until a tool types it.
 serde_json.workspace = true
 # Reads and writes the bodies of the requests.
@@ -31,8 +35,10 @@ sha1.workspace = true
 # The Noise handshakes and ciphers of the link; only `link` names it.
 snow.workspace = true
 thiserror.workspace = true
-# The one part with IO, `conn`: TCP, the reads and writes of a link, and their deadlines.
+# The parts with IO, `conn` and `serve`: TCP, the reads and writes of a link, and their deadlines.
 tokio.workspace = true
+# When a paired computer came and went, and why one was refused.
+tracing.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 # rustix's time feature reads the clock that goes on while the computer sleeps, so that an order
@@ -40,6 +46,8 @@ tokio.workspace = true
 rustix = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
+# What a test wrote to the log.
+eileen-trace = { workspace = true, features = ["testing"] }
 # Paused time, so that a silent computer is waited for at once.
 tokio = { workspace = true, features = ["test-util"] }
 

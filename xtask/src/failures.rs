@@ -1,6 +1,6 @@
 //! `cargo xtask failures <log>`: what went wrong, read from the log of a job on GitHub or of a run
-//! of the tests, in a few lines to read in place of thousands. For each step that failed it is the
-//! first of these that the step printed:
+//! of the tests, in a few lines to read in place of thousands. `nightly-report` tells of each job
+//! that failed this way. For each step that failed it is the first of these that the step printed:
 //!
 //! - the report that a long run of xtask ends with;
 //! - the tests that failed, in how many rounds when they were repeated, and what each said the
@@ -104,6 +104,19 @@ pub(crate) fn describe(log: &str) -> String {
         return "The log is empty.\n".to_owned();
     }
     cut(parts.join("\n"), MOST_BYTES)
+}
+
+/// The tests that failed according to the log, each with what it said the first time.
+pub(crate) fn tests(log: &str) -> BTreeMap<String, Vec<String>> {
+    let lines: Vec<String> = log.lines().map(plain).collect();
+    let mut tests = BTreeMap::new();
+    for run in runs(&lines).0.iter().filter(|run| run.failed()) {
+        for (name, test) in &run.tests {
+            let said = || test.said.iter().map(|&line| line.to_owned()).collect();
+            tests.entry((*name).to_owned()).or_insert_with(said);
+        }
+    }
+    tests
 }
 
 /// A line as it was printed, without the date that GitHub puts before it and without colors.
@@ -502,11 +515,11 @@ impl Run<'_> {
 }
 
 /// A sentence on a test and what the test said.
-fn quote(sentence: &str, said: &[&str]) -> String {
+pub(crate) fn quote<T: AsRef<str>>(sentence: &str, said: &[T]) -> String {
     if said.is_empty() {
         return format!("{sentence}. The log does not show what it said.\n");
     }
-    format!("{sentence}:\n\n{}", code_block(said.iter().copied(), QUOTED_CHARS))
+    format!("{sentence}:\n\n{}", code_block(said.iter().map(AsRef::as_ref), QUOTED_CHARS))
 }
 
 #[cfg(test)]

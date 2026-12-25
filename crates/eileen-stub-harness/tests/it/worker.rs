@@ -44,7 +44,7 @@ pub(super) const HANG: Duration = Duration::from_secs(20);
 /// whole seconds, which the error names. It is a real wait. Paused tokio time cannot stand in
 /// for it, since on Windows tokio reads a child's pipes on blocking threads, which hold a
 /// paused clock still.
-const SHORT_DEADLINE: Duration = Duration::from_secs(1);
+pub(super) const SHORT_DEADLINE: Duration = Duration::from_secs(1);
 
 /// The vendor session id every script's `system/init` carries.
 pub(super) const VENDOR_SESSION: &str = "a3b57c79-73b3-485d-8511-c5ae9b1cdac5";
@@ -60,21 +60,24 @@ pub(super) const USER_PATH: &str =
     if cfg!(windows) { r"C:\eileen-test\bin" } else { "/eileen-test/bin" };
 
 /// Variables the user's environment holds that the worker denylist removes (section 2.12).
-pub(super) const DENIED: [(&str, &str); 6] = [
+pub(super) const DENIED: [(&str, &str); 7] = [
     ("ANTHROPIC_API_KEY", "not-a-real-key"),
     ("CLAUDE_CONFIG_DIR", "/nowhere/claude-config"),
     ("GH_TOKEN", "not-a-real-token"),
     ("AWS_PROFILE", "not-a-real-profile"),
     ("STRIPE_API_KEY", "not-a-real-key"),
     ("SERVICE_SECRET", "not-a-real-secret"),
+    ("GIT_DIR", "/nowhere/.git"),
 ];
 
-/// The variables Eileen sets in every session after the policy has run, whatever the user's
-/// environment held (`eileen_harness::session`).
-const SESSION_VARS: [&str; 13] = [
+/// The variables Eileen sets in a worker's session, whatever the user's environment held
+/// (`eileen_harness::session`).
+const SESSION_VARS: [&str; 15] = [
     "ENABLE_CLAUDEAI_MCP_SERVERS",
+    "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
     "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING",
+    "CLAUDE_CODE_DISABLE_IN_PROCESS_SHELL_READS",
     "CLAUDE_CODE_DISABLE_WORKFLOWS",
     "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
     "MAX_MCP_OUTPUT_TOKENS",
@@ -126,7 +129,7 @@ impl Drop for Scratch {
 /// A worker whose `claude` is the stub playing `name`, with the denylisted variables, a
 /// pass-through proxy, a `PATH` and the user's own attempt to turn vendor memory on in its
 /// environment. The stub appends its environment to `<dir>/env.ndjson`.
-fn worker(dir: &Path, name: &str) -> ClaudeWorker {
+pub(super) fn worker(dir: &Path, name: &str) -> ClaudeWorker {
     worker_within(dir, name, HANG)
 }
 
@@ -217,17 +220,28 @@ pub(super) fn binding() -> JobBinding {
     }
 }
 
-/// Starts a session of `worker` through `Start` and binds the job on its `Ready`; the CLI's
-/// process id. The stub writes nothing before the first user line, so readiness comes from
-/// `initialize` and `mcp_status` alone.
-async fn start_and_bind(worker: &mut ClaudeWorker) -> u32 {
+/// Starts a session of `worker` through `Start`, up to its `Ready`; the CLI's process id. The stub
+/// writes nothing before the first user line, so readiness comes from `initialize` and
+/// `mcp_status` alone.
+pub(super) async fn start(worker: &mut ClaudeWorker) -> u32 {
     let start = WorkerCmd::Start(Box::new(spec()));
     timeout(HANG, worker.send(start)).await.unwrap().unwrap();
     let Some(WorkerEvent::Ready { pid }) = next(worker).await else {
         panic!("expected readiness before the first user line");
     };
     assert_ne!(pid, 0, "the CLI's process id");
+    pid
+}
+
+/// Gives the session its job.
+pub(super) async fn bind(worker: &mut ClaudeWorker) {
     timeout(HANG, worker.send(WorkerCmd::Bind(binding()))).await.unwrap().unwrap();
+}
+
+/// [`start`], then [`bind`].
+async fn start_and_bind(worker: &mut ClaudeWorker) -> u32 {
+    let pid = start(worker).await;
+    bind(worker).await;
     pid
 }
 
@@ -521,19 +535,16 @@ async fn a_later_turn_and_an_interrupt_reach_the_session() {
 }
 
 #[tokio::test]
-async fn start_reports_a_failed_connection_but_a_deadline_only_exits() {
+async fn a_failed_connection_or_a_missed_deadline_is_told_before_the_exit() {
     let dir = Scratch::new();
-    for (name, deadline, refused) in
-        [("driver-no-eileen.ndjson", HANG, true), ("driver-pending.ndjson", SHORT_DEADLINE, false)]
-    {
+    for (name, deadline, reason) in [
+        ("driver-no-eileen.ndjson", HANG, WorkerRefusal::EileenNotConnected),
+        ("driver-pending.ndjson", SHORT_DEADLINE, WorkerRefusal::TimedOut),
+    ] {
         let mut worker = worker_within(&dir, name, deadline);
         let start = WorkerCmd::Start(Box::new(spec()));
         timeout(HANG, worker.send(start)).await.unwrap().unwrap();
-        let mut expected = Vec::new();
-        if refused {
-            expected.push(WorkerEvent::Refused { reason: WorkerRefusal::EileenNotConnected });
-        }
-        expected.push(WorkerEvent::Exited { code: None });
+        let expected = [WorkerEvent::Refused { reason }, WorkerEvent::Exited { code: None }];
         assert_eq!(rest(&mut worker).await, expected, "{name}");
         assert_eq!(worker.bind(binding()).await, Err(DriverError::NoSession), "{name}");
     }
@@ -622,7 +633,7 @@ fn a_later_init_that_reports_a_memory_path_kills_the_session() {
     assert!(!quotes_the_memory_folder(&logs), "no log quotes the folder the CLI reported");
 }
 
-fn assert_refused(events: &[WorkerEvent], expected: WorkerRefusal) {
+pub(super) fn assert_refused(events: &[WorkerEvent], expected: WorkerRefusal) {
     let [WorkerEvent::Refused { reason }, WorkerEvent::Exited { .. }] = events else {
         panic!("only the refusal and exit may reach the core: {events:?}");
     };
@@ -765,6 +776,8 @@ async fn the_session_starts_in_its_folder_with_the_denylist_applied_and_memory_o
     assert_eq!(get("CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING"), Some("1"), "checkpointing off");
     assert_eq!(get("CLAUDE_CODE_DISABLE_WORKFLOWS"), Some("1"), "workflows off over the user's 0");
     assert_eq!(get("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"), Some("1"), "background tasks off");
+    let folder = get("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR");
+    assert_eq!(folder, Some("1"), "each command starts in the session's folder");
     assert_eq!(get("MAX_MCP_OUTPUT_TOKENS"), Some("25000"), "the spill line over the user's 5000");
     assert_eq!(get("ENABLE_CLAUDEAI_MCP_SERVERS"), Some("false"), "connectors off");
     assert_eq!(get("HTTPS_PROXY"), Some("http://127.0.0.1:3128"), "the pass-through list");

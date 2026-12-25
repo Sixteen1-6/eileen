@@ -129,18 +129,18 @@ aplay asked.wav
   time, then "It is half past three." Ctrl+C ends it.
 - In step 5, wait for `mic    listening`, then ask "Eileen, what time is it?". The time needs no
   Claude; other questions need Claude Code installed and signed in.
-- If the console repeats `speech starting again: it ended by itself`, the library (step 2) or a
-  model (step 3) is missing. `~/eileen/target/debug/eileen-speech setup --yes` says whether the
+- If the library (step 2) or a listening model (step 3) is missing, the console says which one and
+  what to run, since `wp10/speech-start-reason`; before it, only `speech starting again: it ended by
+  itself`, again and again. `~/eileen/target/debug/eileen-speech setup --yes` says whether the
   models are there and fetches what is not.
 - For the record: the versions of Ubuntu, GNOME Shell and the kernel, the headset's kind, and what
   the console showed; no user, host or serial number.
 
 ## Findings for other packages
 
-- **The console and the log never say why speech cannot start** (WP2, WP4; every OS). Without ONNX
-  Runtime or without the models the console repeats `speech starting again: it ended by itself`, and
-  the log keeps only the length and hash of the line in which `eileen-speech` names the missing file
-  and its fix. An exit code for each of the two causes would let the console say it.
+- **The console and the log never said why speech cannot start** (WP2, WP4; every OS), when ONNX
+  Runtime or the models were missing. The console says it, with the fix, since
+  `wp10/speech-start-reason` ([speech-start-reason.md](speech-start-reason.md)).
 - **Nemotron's settle misses its bar on this machine** (WP4). It is 470 ms at the median against
   the 304 ms of `SETTLE_BAR`, in release as in debug, and only the test that needs the corpus holds
   the bar, so nothing failed. It is one x86-64 machine under WSL2, so measure the owner's PC first.
@@ -156,10 +156,9 @@ aplay asked.wav
 - **Echo cancellation and the loopback are joined to no device** (WP4, WP2). `eileen-audio`'s `aec`
   is unused outside tests, `loopback()` has no caller and `AudioConfig` no field for it, and no pull
   request is open for it, so until then a talk needs headphones on every OS.
-- **Lines that #1005, #1108, #888, #930, #982 and #1028 made false** (their owners).
-  `docs/HANDOFF.md` calls #930 a draft and #888 open; the crate doc of
-  `crates/eileen-cli/src/wiring/sound.rs` says nothing listens to the microphone yet; that of
-  `crates/eileen-runtime/src/cli/run/speech.rs` says only setup reads the data folder's variable;
-  and in `docs/progress/status.json` the note on WP10's item 3 counts the sound devices and the
-  speech models as left, and the note on its item 4 says that `long.yml` does not exist and that no
-  workflow builds the fuzz targets.
+- **Lines that #1005, #1108, #888, #930, #982, #1028 and #1287 made false** (their owners). The
+  crate doc of `crates/eileen-cli/src/wiring/sound.rs` says nothing listens to the microphone yet;
+  that of `crates/eileen-runtime/src/cli/run/speech.rs` says only setup reads the data folder's
+  variable; and in `docs/progress/status.json` the note on WP10's item 3 counts the sound devices,
+  the speech models and the Claude job as left, and the note on its item 4 says that `long.yml` does
+  not exist and that no workflow builds the fuzz targets.

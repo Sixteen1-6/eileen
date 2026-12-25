@@ -44,7 +44,11 @@ records when they exist.
 | 21 | `claude/project-thread-wpn092` | Fuzzing on GitHub on demand, from 2026-12-24: `fuzz.yml`, a workflow others call, gives each runner an hour's worth of targets. `long.yml` calls it for the targets a maintainer names in the Actions tab and, for the `fuzz-10m` label, for those a pull request touches (`cargo xtask fuzz --touched`), 10 minutes each on its head, so a package can link the run for a "clean for 10 minutes" line. Tests in `xtask::fuzz::touched::tests` and `workflows::tests::fuzz`, which runs the steps that plan and fuzz with a stand-in cargo. Still to come: `long.yml`'s soak input |
 | 22 | `claude/project-thread-wpn092` | The fuzz targets build before a pull request merges, from 2026-12-24: `ci.yml`'s `fuzz-build` job, which `all-green` needs, runs `cargo xtask fuzz --build` on every pull request that changes code, so one that breaks a target, a stub too, cannot merge. It installs its tools through `.github/actions/cargo-fuzz`, which `fuzz.yml` uses too. Tests in `workflows::tests::fuzz` and `xtask::fuzz::tests` |
 | 23 | `claude/project-thread-wpn092` | Random simulator seeds, from 2026-12-24: `cargo xtask sim --minutes <n>` runs them, as many at once as the guard gives compile jobs, until each profile, and the handoffs to screen drivers, has had its minutes, and ends with a report of how many passed and, for a failure, the command that replays it. `simulator.yml` runs it on Linux and Windows for other workflows. `long.yml` calls it for the profiles a maintainer names and, for the `sim-30m` label, for every profile at 30 minutes each on the pull request's head, the run WP1's acceptance asks for. Tests in `xtask::sim::tests`, `guard::side_by_side::tests`, `workflows::tests::simulator` and `workflows::tests::long` |
-| 24 | `claude/project-thread-wpn092` | Reading a failed job, from 2026-12-24: `cargo xtask failures <log>` says in a few lines which tests failed and what each said, or what else went wrong, from the log of a job on GitHub or of a test run. The nightly lane's issues will quote it, so all that comes from the log stands in code, which the fuzz target `job_log` checks. Tests in `xtask::failures::tests` and `report::tests` |
+| 24 | `claude/project-thread-wpn092` | Reading a failed job, from 2026-12-24: `cargo xtask failures <log>` says in a few lines which tests failed and what each said, or what else went wrong, from the log of a job on GitHub or of a test run. The nightly lane's issues quote it, so all that comes from the log stands in code, which the fuzz target `job_log` checks. Tests in `xtask::failures::tests` and `report::tests` |
+| 25 | `claude/project-thread-wpn092` | The nightly lane, from 2026-12-24: `nightly.yml` runs on `main` each night every test once and then the same tests again and again, on Linux, Windows and macOS, the audio ring's loom models, random simulator seeds, every fuzz target and cargo-deny with every feature. Its last job, `cargo xtask nightly-report`, opens an issue for each part that failed, or adds to it, and one for what failed in CI on `main`, with what each test said. Tests in `xtask::nightly::tests` and `workflows::tests::nightly`. Still to come: what the top of `nightly.yml` lists, and the weekly lane |
+| 26 | `amend/macos-when-ready` | The macOS lane waits until a pull request is ready, from 2026-12-24: GitHub runs five macOS jobs at once for the account, and drafts took them. On a draft without the label `macos`, `ci.yml` leaves `logic-macos` out and ends with `draft-green` in place of `all-green`; marking it ready runs what has not passed on its commit yet. Tests in `workflows::tests::lanes`, which run the step that decides with a stand-in for `gh`, and in `workflows::tests::mergify` |
+| 27 | `claude/project-thread-wpn092` | A fuzz corpus that grows, from 2026-12-25: every run of `fuzz.yml` starts from what the nights on `main` have found so far, and each night hands on what it has then, in the artifact `fuzz-corpus`, without the inputs that add nothing (`cargo xtask fuzz --prune`). Tests in `xtask::fuzz::prune::tests` and `workflows::tests::corpus`, which runs the steps that find, take up and replace it with a stand-in for `gh` |
+| 28 | `claude/project-thread-wpn092` | The merge queue's drafts without `pr-meta`, from 2026-12-25, in two steps, since Mergify reads `.mergify.yml` from `main` only: first the queue takes a skipped `pr-meta` on its draft, then the job leaves these drafts out. A pull request still enters the queue only with a `pr-meta` that passed. Test: `workflows::tests::mergify::a_skipped_pr_meta_counts_only_on_the_queues_draft` |
 
 `wp0/ci-bootstrap` holds the workspace root with the pins of section 4.1, the configuration of
 section 4b, `ci.yml` (`plan`, `hygiene`, `logic-linux`, `windows-clippy`, `windows-test`,
@@ -403,24 +407,47 @@ checksum). `long.yml` calls `fuzz.yml` through GitHub's `$/` syntax, which names
 file at the commit the run is for; zizmor asks for it, and check 20 now accepts it beside `./`. The
 `fuzz-10m` label has to exist in the repository for maintainers to add it, and so does `sim-30m`.
 
+The inputs that fuzzing finds outlive the night, in an artifact of `main`'s nights, `fuzz-corpus`,
+with a folder for each target. Every run of `fuzz.yml` starts from the newest one, so a change to a
+parser meets all that the nights have found. Only a night of `main` on itself adds to it: each
+runner prunes the inputs of its targets and hands them on, and the `corpus` job puts them in the
+place of what these targets had. The others keep what they have. `.github/actions/fuzz-corpus` finds
+the newest once in `plan`, so that all runners of a run start from the same, and once more in
+`corpus`. If another run has kept one in the meantime, or somebody starts a night again, `corpus`
+takes nothing away, and the prune of the next night drops what is then too much.
+
+A night gives every target 20 minutes, where the plan has 10 and, once a week, an hour for the hot
+ones. Nights that go on from each other do as much as one long run, so this is more time than both
+for every target. It tells of a find the next morning, and nobody has to say which targets are hot.
+
+`cargo xtask fuzz --prune` is libFuzzer's merge (`xtask/src/fuzz/prune.rs`): from the smallest input
+to the largest, it keeps each one that reaches something new. libFuzzer leaves out an input that
+fails and still says the merge went well. While a parser is broken, that would lose what it fails
+on, which can be every input there is. So if one fails, all of them stay and the prune fails, and
+the nights stay red until the parser is repaired. All of them stay as well if libFuzzer says that it
+has kept more than it has written, which it does when the disk is full. The merge reads only what
+was found: with the committed inputs in it, which runs find again, libFuzzer counted some twice and
+wrote them once. That looked like a full disk for 33 of 39 targets when their inputs were pruned a
+second time, and for none without.
+
 `cargo xtask sim --minutes <n> [--profile <name>]` runs random seeds of the simulator
 (`xtask/src/sim.rs`); without `--minutes`, `sim` hands its arguments to `eileen-sim`. It builds the
 simulator optimized, with its assertions still in, and runs as many seeds at once as the guard gives
 compile jobs, each a process of its own. The next seed is always of the profile that has had a
-processor for the shortest time, until each has had its minutes. The handoffs to screen drivers
-count as a profile here too, so the seven of them take 53 minutes at 30 minutes each with four seeds
-at once. One seed of a profile in ten runs twice and has to give the same trace. A seed that still
-runs after 5 minutes hangs and has failed, and ten failures end a profile. The guard looks at memory
-every 10 s, and no seed starts while there is too little. The run ends with a report, also in
-`target/sim-report.md`: how many seeds of each profile passed and, where one failed, the seed that
-did so in the fewest steps, what it printed last and the command that replays it. What every failed
-seed printed stays in `target/sim-logs/` until the next run.
+processor for the shortest time, until each has had its minutes. The handoffs to screen drivers and
+the outside agents each count as a profile here too, so the eight of them take 60 minutes at 30
+minutes each with four seeds at once. One seed of a profile in ten runs twice and has to give the
+same trace. A seed that still runs after 5 minutes hangs and has failed, and ten failures end a
+profile. The guard looks at memory every 10 s, and no seed starts while there is too little. The run
+ends with a report, also in `target/sim-report.md`: how many seeds of each profile passed and, where
+one failed, the seed that did so in the fewest steps, what it printed last and the command that
+replays it. What every failed seed printed stays in `target/sim-logs/` until the next run.
 
 `simulator.yml` is called by other workflows, as `fuzz.yml` is, and like it has a token that can
 only read, uses no cache and shows xtask's report on the page of the run. It runs on Linux and on
-Windows, each with seeds of its own. `long.yml` calls it. Its first run with every profile at 30
-minutes, on 2026-12-24 at `0d854d27`, ran 71,563 seeds on Linux in 55 minutes and 30,881 on Windows
-in 59, and none failed.
+Windows, each with seeds of its own. `long.yml` and `nightly.yml` call it. Its first run with every
+profile at 30 minutes, on 2026-12-24 at `0d854d27`, ran 71,563 seeds on Linux in 55 minutes and
+30,881 on Windows in 59, and none failed.
 
 `cargo xtask failures <log>` (`xtask/src/failures.rs`) prints what went wrong according to a job's
 log from GitHub or the saved output of a test run. For each step that failed it is the first of
@@ -431,6 +458,26 @@ the step went on after them. The text is Markdown for an issue, of 20 kB at most
 be printed to a log. So all that comes from the log is in code, where GitHub looks for no person,
 link or issue, and it is printable ASCII without what would end that code. The fuzz target `job_log`
 holds the reader to that (`xtask/src/fuzz_entry.rs`).
+
+`nightly.yml` is the nightly lane. On Linux, Windows and macOS it runs every test once, with the
+exhaustive turn-taking search at depth 12 where a pull request's stops at 6, and then the same
+tests again and again for 25 minutes, twice as many at once as the runner has processors. The
+simulator's tests and the echo canceller's are not repeated, since they give the same result each
+time. A test that fails is tried twice more, and one that then passes fails the run all the same.
+The other parts are the audio ring's loom models, `simulator.yml`, `fuzz.yml` over every target and
+cargo-deny with every feature on. No job restores a cache, so each night also builds everything
+from nothing, which no other lane does.
+
+The lane's last job tells of what failed, with `cargo xtask nightly-report`
+(`xtask/src/nightly.rs`). Each part of the night that failed has an issue labelled `nightly`, and
+one that fails again adds a comment to it. One issue labelled `flake` tells of what failed in CI on
+`main`, test by test. Most of what `main` gets passed these checks in the merge queue just before,
+so a test that fails there mostly fails only now and then, and has nothing to do with the pull
+request it hits next. One that fails every time is broken: for a change of docs alone the queue
+skips the tests. A run of CI is new until the report links to it in a `flake` issue, open or closed,
+so a night that is missed loses none and one that runs twice repeats none; what anyone else writes
+there does not count. A run that passes when somebody starts it again is not seen. No issue is
+closed for a night that passes. Both labels have to exist in the repository.
 
 `wp12/remove-node-lane` takes out of WP0's workflow and xtask what an import of OpenHarness's
 code needed, since decision D96 leaves that import unmerged: the Node lane, `lint-repo`'s host
@@ -865,6 +912,15 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   the array leaves out the field names, so a body read within its kind's limit can outgrow it
   when written back (#227). The speech codec reads a `Hello` only as the object section 3.3.7
   gives (`eileen-contracts::speech::codec::tests::a_hello_is_read_only_from_a_token_object`).
+- The same gap was open for command and event bodies and for a PCM frame's JSON header, and an
+  object check of the first byte cannot close it there: serde reads a struct from an array at
+  any depth, and an `f32` read from `0` or `1e12` is written back as `0.0` or `1000000000000.0`,
+  so an `Embedding` vector of zeros nearly doubles when written back (#260). The codec now
+  counts the bytes the writer would write for each decoded command, event and PCM header,
+  without allocating, and refuses the frame with `BadLength` when that form is over its kind's
+  limit. The tests are
+  `eileen-contracts::speech::codec::tests::an_event_whose_embedding_would_outgrow_its_limit_is_refused`
+  and the two beside it.
 - On Windows the build guard's clock (`Instant`) goes on while the computer sleeps, as it does not
   on Linux and macOS, so a step beside others that sleeps past its limit counts as hung and is
   stopped: a simulator seed after 5 minutes. Keep a Windows PC awake for a long run.
@@ -1160,8 +1216,8 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   tables drawn, after a check that it holds only words, tables and code. What GitHub makes live is
   not told from the text alone, since runs of backticks pair by their length and a table's cells end
   inside of code; a code block whose text cannot end it needs no such check. Its fence has four
-  backticks, and four or more in a row become quotes in its text. A fence longer than any in the text
-  would have kept those, but GitHub counts no more than 255 backticks of a fence, so a line of 255
+  backticks, and four or more in a row become quotes in its text. A fence longer than any in the
+  text would keep those, but GitHub counts no more than 255 backticks of a fence, so a line of 255
   ends every longer one. Read for this: nextest-runner 0.126.0, the library of cargo-nextest 0.9.148
   (`src/reporter/displayer/imp.rs`, `formatters.rs` and `src/helpers.rs`), and Go's watchflakes,
   whose issues give the test, the lines that say why and a link to the log. Better here: a test's
@@ -1169,6 +1225,66 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   was not by a panic, and how many of the repeated rounds it failed in. 60,000 made-up logs full of
   mentions, links, tables, HTML and backticks, drawn with GitHub's own library for Markdown
   (cmark-gfm), left nothing outside of code but this command's own words.
+- The nightly lane, 2026-12-24: each system runs every test once and then the same tests again and
+  again for 25 minutes, since a test that fails only now and then passes the merge queue and stops
+  somebody else's pull request later. Most such tests wait for something or depend on what runs
+  beside them (in Rust projects 34% are asynchronous waits and 25% concurrency, arXiv 2502.02760;
+  283 of 608 in other languages fail by the processors and memory they get, arXiv 2310.12132). So
+  twice as many run at once as there are processors, which is faster too: on 4 processors a round of
+  4,950 tests took 82 s with 4 at once, 59 s with 8 and 52 s with 16. In a trial of the workflow
+  Linux came to 28 rounds, Windows to 31 and macOS to 29, and no test failed in some of them only.
+  Not repeated are the simulator's tests, which depend on their seeds alone, and the echo
+  canceller's, which compute the same each time and take a fifth of the time of the rest. The
+  exhaustive search goes to depth 12, which takes 23 s, where the plan asks for 8. The loom models
+  get `--cfg loom` from a wrapper of rustc that cargo uses for this repository's crates alone: in
+  `RUSTFLAGS` it reaches tokio, which then has no `net`, and zbus does not build. GitHub starts a
+  scheduled run when it has room for one: the first 58 in this repository began 1 to 23 hours after
+  their time, half of them 7 to 10 hours after it, and the time in the file allows for that. What
+  failed is told of in issues, one for each part of the night, so that whoever fixes a part closes
+  its issue. What failed on `main` is told of test by test in one issue, and the links that the
+  report puts into its issues are the only record of what has been told: nobody has to keep a list,
+  and a link in somebody's comment hides nothing. Judged and not chosen: an issue for each test, as
+  Go's watchflakes keeps, which pays with hundreds of them and needs rules to group what fails for
+  one reason; and to close an issue after a night that passes, since a fault that shows in one night
+  of five would be closed four times. Read for this: Go's watchflakes
+  (https://go.dev/wiki/Watchflakes), matklad's "Catch Flakes On Main"
+  (https://matklad.github.io/2026/05/14/catch-flakes-on-main.html), CockroachDB's nightly stress
+  runs, nextest's stress tests (https://nexte.st/docs/features/stress-tests/), and sections 2.6,
+  3.10 and 6.2 to 6.5 of `docs/research/2026-10-engineering-practice.md`. Better here: an issue
+  quotes why each test failed and says in how many of the rounds it did, the failures that `main`
+  had in CI and those of the night are told of the same way, and nothing runs outside of GitHub for
+  it.
+- The fuzz corpus, 2026-12-25: each night starts from what the nights before have found, since a
+  target then gets further than in as many separate runs. Of five runs of one minute, each from the
+  pruned corpus of the one before, the last reached 3,287 edges of `dispatch_line`, 4,965 of
+  `hud_line` and 4,255 of `stream_json_line`. The best of five from the committed inputs alone
+  reached 2,932, 4,541 and 3,991. `uia_text` came to the same 193 every time. Without pruning the
+  corpus would grow with every run: of 12,788 inputs that a few short runs had found for five
+  targets, a prune kept 5,399, in 1 to 7 s each. It is an artifact, because that takes no more than
+  a token that can read, keeps for 90 days and costs a public repository nothing. A cache would
+  share the 10 GB of the pull requests' lanes and go after a week without use, and a branch or a
+  repository of its own needs a token that can write and grows by a commit each night. What a target
+  has now takes the place of what it had: a union of both would bring back what was pruned.
+  - What the nights have found must not get lost, since nothing would show it. So nothing is taken
+    away for an input that fails, for a merge that did not write all it kept, for a run that another
+    one has overtaken or for a night that is started again, and only what a night on `main` kept
+    counts: anybody's pull request can keep an artifact by this name, and so can a commit that a
+    maintainer lets `long.yml` fuzz. What remains is a parser that by mistake refuses most inputs
+    early: they reach nothing new then, and the prune drops them. Each night's corpus is kept for 90
+    days, so once the artifacts since are deleted, the nights go on from an earlier one.
+  - Judged and not chosen: `cargo fuzz cmin`, which ends well when the merge fails;
+    `-set_cover_merge=1`, with which Bitcoin Core got a corpus of 1.9 GB down to 1.6 (its pull
+    request [28650](https://github.com/bitcoin/bitcoin/pull/28650)), too little to gain at this
+    size; and to leave out the inputs that fail and go on with the others, since the nights would
+    then turn green while a parser on `main` still fails on them.
+  - Read for this: [ClusterFuzzLite](https://google.github.io/clusterfuzzlite/), which keeps corpora
+    in artifacts or in a repository of their own and prunes them once a day,
+    [ubpf's workflow](https://github.com/iovisor/ubpf/blob/45aefaa4b9176c16831b5b8bff052dee2a56dae0/.github/workflows/fuzzing.yml),
+    which merges what is new into a branch each night and never prunes what is there,
+    [cargo-fuzz 0.13.2](https://docs.rs/crate/cargo-fuzz/0.13.2/source/src/project.rs) and
+    [libFuzzer's merge](https://docs.rs/crate/libfuzzer-sys/0.4.13/source/libfuzzer/FuzzerMerge.cpp).
+    Better here: a pull request's run starts from the same corpus, and neither a target that fails
+    nor a parser that fails for a week costs a single input.
 - Base crates, buildguard: `spawn_cargo` creates cargo suspended, puts it in a fresh
   kill-on-close Job Object, then resumes its threads (process-wrap's technique), so nothing it
   starts escapes the job; the guard's process holds the only handle. Its process tests run the
@@ -1243,6 +1359,70 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   `opt_out_of_ecoqos` and `boost_audio_thread` are constants, so they carry a `cfg_attr` `expect` of
   `missing_const_for_fn` and `unnecessary_wraps` there; `free_disk_gb` keeps one body and splits the
   platform into a helper.
+
+- The macOS lane waits until a pull request is ready (`amend/macos-when-ready`, 2026-12-24). That
+  evening more than ten branches were pushed to within 20 minutes, and `logic-macos` waited for one of
+  the account's five macOS machines, for the merge queue's draft too: 7 minutes in the median and 17
+  at most, over the 46 jobs that started between 02:30 and 03:40 UTC. Read in code that day:
+
+  | Project | What it does | What is taken, and what is better here |
+  |---|---|---|
+  | uv ([`plan.yml`](https://github.com/astral-sh/uv/blob/26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d/.github/workflows/plan.yml), [`test.yml`](https://github.com/astral-sh/uv/blob/26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d/.github/workflows/test.yml)) | macOS tests run on `main`, for a release, and on a pull request only with the label `test:macos` or `test:extended` | One job decides, by labels. There a pull request merges without them, and `main` finds the failure. Here none merges untested |
+  | Servo ([`try-label.yml`](https://github.com/servo/servo/blob/a44025b7dcb55fc536470f6af7d6f1857d69889f/.github/workflows/try-label.yml)) | A label such as `T-macos` starts a run on that system and is taken off again; the merge queue runs them all | The label as a wish for one system. Here it stays on, so that the next push counts too, and no workflow needs a token that may write |
+
+  Declined: a run for each label. GitHub cannot start a workflow for one label only, and the skipped
+  jobs of the other labels' runs [count as passed](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions),
+  `all-green` among them. Declined for the same reason: an `all-green` that is skipped or passes on
+  such a draft, since it would let the pull request merge from the moment it is ready until the next
+  run starts. Hence the other name.
+- The merge queue's drafts without `pr-meta`, 2026-12-25. Mergify writes the state of each check
+  into the description of its draft. That edit starts `pr-meta` again, which takes the state of the
+  check back to "waiting", so Mergify edits the description again, and once more when the check has
+  passed. When a runner comes at once, that is over before Mergify looks. While runners were scarce
+  it went on for up to 11 minutes: 356 runs for 80 drafts in 9 hours, up to 11 for one. 254 of them
+  took a runner to do nothing, and one that still waits for its runner when the other checks have
+  passed would hold up the merge.
+  - A job that its condition leaves out takes no runner and has no state in between. Its conclusion
+    is `skipped`, which `check-success` does not match, so the queue has to take that on its draft.
+    Mergify's page on [how conditions read checks](https://docs.mergify.com/configuration/conditions/checks)
+    has this `or`. For a pull request that wants to enter the queue a skipped check still does not
+    count, although GitHub's branch protection would let it pass, and so would the conditions that
+    Mergify adds for that.
+  - Judged and not chosen: another name for the job when Mergify edits, as `ci.yml` ends with
+    `draft-green`, so that the first run's pass stays the newest. It needs the condition in three
+    places, one of them so that the edit does not cancel the first run. Nor a queue without drafts,
+    which is a setting in Mergify's dashboard and needs every lane to run on pushes to the queue's
+    [branches](https://docs.mergify.com/merge-queue/batches/ci).
+
+- `lint-repo` joins the pull request lane with a baseline (`wp0/lint-repo-in-ci`, 2026-12-25).
+  Section 4.6 lists it for every push, but no workflow ran it, and `main` held 21 problems, so new
+  ones came in unseen. Waiting for a clean tree had not worked since phase A. `hygiene` now runs it
+  (and `all-green` waits for `hygiene`), and `xtask/tidy/baseline.toml` lists the 21: each entry is
+  the check's number, the file and the problem's text with its digits masked, so a line move or a
+  module that grows stays the same entry. A new problem fails; so does an entry whose problem is
+  gone, until it is removed, so the list only shrinks. `cargo xtask pre-push` now blocks on it too,
+  as the phase A note above planned. Read in code that day:
+
+  | Project | What it does | What is taken, and what is better here |
+  |---|---|---|
+  | rust-lang/rust tidy ([`ui_tests.rs`](https://github.com/rust-lang/rust/blob/97295bf56883f5f56efdd9bedc613510ef349a2b/src/tools/tidy/src/ui_tests.rs), [`deps.rs`](https://github.com/rust-lang/rust/blob/97295bf56883f5f56efdd9bedc613510ef349a2b/src/tools/tidy/src/deps.rs)) | `issues.txt` lists test files allowed an old name; an entry whose file is gone is an error until removed, and `deps.rs` does the same for an unused license exception | Taken: one checked-in list and the error on a stale entry. Better: tidy keys by file alone, so a second problem in a listed file passes; here the key holds the check and the problem, counted |
+  | ruff ([`checkers/noqa.rs`](https://github.com/astral-sh/ruff/blob/c43b2afd786a3169a2dae50238f41932bfa81474/crates/ruff_linter/src/checkers/noqa.rs)) | `# noqa` comments excuse a finding on their line, and RUF100 reports one that excuses nothing | Taken: an excuse that matches nothing is itself reported. Declined: comments in the code, since several checks find problems in Markdown and TOML, and a list in one place shows the whole debt |
+
+  Declined: a `--bless` option that writes the file. Adding a problem to the list should be a
+  deliberate edit a reviewer sees, and removing one is a one-line deletion the report names.
+- Of `main`'s runs that wait, only the newest stays (`amend/main-runs`, 2026-12-25). Each merge
+  started a whole run on `main`, in most cases of a commit that the merge queue had tested minutes
+  before (of 197 merges since December 23, 33 went in before the queue's own test of them had
+  passed, since a later one that held them had). In five hours of that night 35 of these runs took
+  301 minutes of the 1,500 that the account's five macOS machines had, and the macOS job of each
+  waited 16 minutes on average and 41 at most. GitHub keeps
+  [one waiting run for a group][ci-concurrency] and drops the older, so merges that come one after
+  another share a run. The price: fewer runs find fewer tests that fail only now and then. Of that
+  night's four failed runs on `main` two would not have run. The nightly lane, which repeats every
+  test for 25 minutes, looks for such tests. Declined: leaving the macOS lane out on `main`, since
+  only `main` saves the cache that every pull request starts from.
+
+[ci-concurrency]: https://docs.github.com/en/actions/concepts/workflows-and-actions/concurrency
 
 ## Measurements
 

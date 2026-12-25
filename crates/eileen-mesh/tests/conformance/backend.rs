@@ -12,14 +12,15 @@ use std::time::Duration;
 use eileen_contracts::ids::{AgentId, AgentInputId, Untrusted};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
-    Agent, AgentEnd, AgentEntry, AgentEvent, AgentNews, AgentState, AnswerAgent, QuestionPart,
-    ReadAgent, RouteOffer, StartAgent, TellAgent,
+    Agent, AgentEnd, AgentEntry, AgentEvent, AgentNews, AgentState, AnswerAgent, InterruptAgent,
+    QuestionPart, ReadAgent, RouteOffer, StartAgent, TellAgent,
 };
 use eileen_mesh::agents::{CONFLICT, ENDED, NO_AGENT, NOT_OPEN, WAITING};
 use eileen_mesh::backend::{Happened, MeshBackend, MeshError, MeshEvent, Reach, needs_somebody};
 use eileen_mesh::host::{Running, Session, SessionStarter, Told};
 use eileen_mesh::node::{BAD_REQUEST, MachineId};
-use tokio::time::{Instant, sleep, timeout};
+use tokio::sync::broadcast::error::RecvError;
+use tokio::time::{Instant, timeout};
 
 /// The longest any one step of a case may take, on a backend that is slow.
 const PATIENCE: Duration = Duration::from_secs(20);
@@ -128,6 +129,11 @@ fn tell(number: u128, input: u128, text: &str) -> TellAgent {
     TellAgent { agent: agent(number), input, text: text.to_owned() }
 }
 
+fn interrupt(number: u128, input: u128) -> InterruptAgent {
+    let input = AgentInputId::from_parts(7, number * 1000 + input);
+    InterruptAgent { agent: agent(number), input }
+}
+
 /// A backend and the computer it is tried on. Each case takes agent ids of its own, so all of them
 /// can run on one computer.
 pub(super) struct Bench<'a> {
@@ -145,6 +151,7 @@ pub(super) async fn every_case(bench: &Bench<'_>) {
     bench.a_question_is_found_and_answered_once().await;
     bench.the_older_of_two_questions_comes_first().await;
     bench.an_interrupt_ends_the_turn_and_withdraws_its_question().await;
+    bench.an_interrupt_made_twice_ends_nothing_that_was_given_after_it().await;
     bench.an_agent_that_is_gone_is_still_read_but_told_nothing().await;
     bench.an_agent_that_is_stopped_waits_for_nobody().await;
     bench.a_wait_ends_with_its_time().await;
@@ -255,7 +262,7 @@ impl Bench<'_> {
                 agent.state == if task == "ask" { AgentState::Waiting } else { AgentState::Working }
             })
             .await;
-            self.backend.interrupt(&self.machine, agent).await.unwrap();
+            self.backend.interrupt(&self.machine, interrupt(number, 2)).await.unwrap();
             assert_eq!(self.settled(number).await, AgentState::Idle, "{task}");
             assert_eq!(self.backend.question(&self.machine, agent).await.unwrap(), None);
             // It stays, and takes the next message.
@@ -264,6 +271,23 @@ impl Bench<'_> {
             let words: Vec<_> = self.all(number).await.into_iter().filter_map(words_of).collect();
             assert_eq!(words, ["on"]);
         }
+    }
+
+    async fn an_interrupt_made_twice_ends_nothing_that_was_given_after_it(&self) {
+        let agent = self.start(15, "one").await;
+        assert_eq!(self.settled(15).await, AgentState::Idle);
+        // The first finds nothing to end, and the second ends a turn.
+        for input in [1, 2] {
+            let interrupt = interrupt(15, input);
+            self.backend.interrupt(&self.machine, interrupt).await.unwrap();
+            assert_eq!(self.settled(15).await, AgentState::Idle);
+            self.backend.tell(&self.machine, tell(15, 10 + input, "work")).await.unwrap();
+            self.backend.interrupt(&self.machine, interrupt).await.unwrap();
+            let second = Duration::from_secs(1);
+            let seen = self.backend.wait(&self.machine, agent, second).await.unwrap();
+            assert_eq!(seen.state, AgentState::Working, "it was given this after the interrupt");
+        }
+        self.backend.stop(&self.machine, agent).await.unwrap();
     }
 
     async fn an_agent_that_is_gone_is_still_read_but_told_nothing(&self) {
@@ -380,28 +404,38 @@ impl Bench<'_> {
         assert!(matches!(asked, MeshError::Away(_)), "{asked:?}");
 
         let returns = async {
-            sleep(second).await;
+            // A shorter wait ends with its time.
+            self.backend.wait(&self.machine, agent, second).await.unwrap_err();
             reach(true);
             self.is_there(true).await;
-            self.backend.interrupt(&self.machine, agent).await.unwrap();
+            self.backend.interrupt(&self.machine, interrupt(14, 1)).await.unwrap();
         };
         let (state, ()) = tokio::join!(self.settled(14), returns);
         assert_eq!(state, AgentState::Idle, "the wait outlasted it, and the agent worked on");
     }
 
-    /// Looks until the computer is there, or is not.
-    async fn is_there(&self, wanted: bool) {
+    /// Looks until `wanted` is so, again when something happens and each second.
+    async fn until(&self, wanted: impl AsyncFn() -> bool) {
+        // Before the first look, so that nothing happens unseen between the two.
+        let mut events = self.backend.events();
         let looks = async {
-            loop {
-                let machines = self.backend.machines().await.unwrap();
-                let one = machines.iter().find(|one| one.id.as_ref() == Some(&self.machine));
-                if matches!(one.unwrap().reach, Reach::Up { .. }) == wanted {
-                    return;
-                }
-                sleep(Duration::from_millis(5)).await;
+            while !wanted().await {
+                // An event only says when to look, and may come before what it is about.
+                let heard = timeout(Duration::from_secs(1), events.recv()).await;
+                assert_ne!(heard, Ok(Err(RecvError::Closed)), "nothing is told any more");
             }
         };
         timeout(PATIENCE, looks).await.unwrap();
+    }
+
+    /// Waits until the computer is there, or is not.
+    async fn is_there(&self, wanted: bool) {
+        self.until(async || {
+            let machines = self.backend.machines().await.unwrap();
+            let one = machines.iter().find(|one| one.id.as_ref() == Some(&self.machine));
+            matches!(one.unwrap().reach, Reach::Up { .. }) == wanted
+        })
+        .await;
     }
 
     async fn start(&self, number: u128, task: &str) -> AgentId {
@@ -416,15 +450,11 @@ impl Bench<'_> {
         agent.state
     }
 
-    /// Looks until the agent is as it is wanted.
+    /// Waits until the agent is as it is wanted.
     async fn reaches(&self, number: u128, wanted: impl Fn(&Agent) -> bool) {
-        let looks = async {
-            let read = ReadAgent { agent: agent(number), after: 0, limit: 1 };
-            while !wanted(&self.backend.read(&self.machine, read).await.unwrap().agent) {
-                sleep(Duration::from_millis(5)).await;
-            }
-        };
-        timeout(PATIENCE, looks).await.unwrap();
+        let read = ReadAgent { agent: agent(number), after: 0, limit: 1 };
+        self.until(async || wanted(&self.backend.read(&self.machine, read).await.unwrap().agent))
+            .await;
     }
 
     /// Everything an agent did, read three entries at a time.

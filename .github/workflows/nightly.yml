@@ -1,0 +1,196 @@
+# The nightly lane of BUILD.md section 4.6: what takes too long for every pull request, on `main`
+# each night and from the Actions tab.
+#
+# - `tests`, on each system: every test once, with the exhaustive turn-taking search deeper than on
+#   a pull request, and then the same tests again and again for 25 minutes. A test that fails only
+#   now and then costs whichever pull request it hits an hour, so it is looked for here.
+# - `loom`: every order in which the audio ring's two threads can meet.
+# - `simulator` and `fuzz`: 30 minutes of random seeds for each simulator profile, on Linux and on
+#   Windows, and 20 minutes for each fuzz target, from what the nights before have found. That is
+#   more in a week than the hour more that the plan gives only the hot targets.
+# - `deny`: cargo-deny over every feature, which also finds what became known of the versions in
+#   use since they were taken.
+# - `report`: an issue for each of these that failed, with what its logs say, and one for what
+#   failed in CI on `main`.
+#
+# Every job builds from nothing, which finds a build that works only because of a cache. Still to
+# come from section 4.6, most of it once what it runs exists: the end-to-end set, a soak, shuttle,
+# coverage, the external link check, build timings, the models, the real speech process, CLI drift,
+# fleet results, the Pages build and the prebuilt zip.
+name: nightly
+
+on:
+  schedule:
+    # Meant for 05:00 to 08:00 UTC. GitHub starts a scheduled run when it has room for one: half of
+    # the first 58 in this repository began 7 to 10 hours after their time, one 23 hours after it.
+    - cron: "43 21 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+cache-mode: none
+
+# One night waits for another that started late.
+concurrency:
+  group: nightly-${{ github.ref }}
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_RETRY: 10
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+defaults:
+  run:
+    shell: bash
+
+# `report` finds the logs of a job that failed by its name, whose first word is the job's key here.
+jobs:
+  tests:
+    name: tests on ${{ matrix.runner }}
+    strategy:
+      fail-fast: false # what fails on one system says nothing about the others
+      matrix:
+        # The runners have 4 processors, and on macOS 3.
+        include:
+          - { runner: ubuntu-latest, at_once: 8 }
+          - { runner: windows-latest, at_once: 8 }
+          - { runner: macos-15, at_once: 6 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the toolchain rust-toolchain.toml pins
+        timeout-minutes: 10
+        run: rustup toolchain install --no-self-update && rustup show active-toolchain
+      - uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+        with:
+          tool: cargo-nextest@0.9.148
+      - name: Fetch the pinned ONNX Runtime and check it (cargo xtask fetch-native)
+        run: cargo --locked xtask fetch-native --print-env >> "$GITHUB_ENV"
+      - name: Every test once
+        id: once
+        # The nightly profile tries a test that fails twice more, and one that then passes fails
+        # the run all the same.
+        env:
+          EILEEN_EXHAUSTIVE_DEPTH: 12 # `turn::exhaustive`: 6 on a pull request, half a minute here
+        run: cargo nextest run --workspace --locked --profile nightly
+      - name: The same tests again and again
+        # Also after a failure, since how often a test fails tells a flaky one from a broken one.
+        # Twice as many run at once as there are processors: most wait rather than compute, so a
+        # round takes about 70% of the time, and tests that compete show more of their races. The
+        # simulator and the echo canceller are left out, which give the same result each time.
+        if: ${{ !cancelled() && steps.once.outcome != 'skipped' }}
+        env:
+          AT_ONCE: ${{ matrix.at_once }}
+          MINUTES: 25
+          SAME_EACH_TIME: package(eileen-sim) | (package(eileen-audio) & test(/^aec::/))
+        run: |
+          cargo nextest run --workspace --locked --profile nightly \
+            --stress-duration "${MINUTES}m" --test-threads "$AT_ONCE" --status-level retry \
+            -E "not ($SAME_EACH_TIME)"
+
+  loom:
+    name: loom
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the toolchain rust-toolchain.toml pins
+        timeout-minutes: 10
+        run: rustup toolchain install --no-self-update && rustup show active-toolchain
+      - uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+        with:
+          tool: cargo-nextest@0.9.148
+      - name: Every order the audio ring's threads can meet in
+        # `--cfg loom` in RUSTFLAGS reaches every crate, and tokio then leaves out `net`, which
+        # zbus needs. A workspace wrapper gives the flag to this repository's crates alone. Cargo
+        # asks the wrapper for the target's configuration too, so it takes the `cfg(loom)`
+        # dependency as well.
+        env:
+          LOOM_LOG: loom::model=info
+        run: |
+          export RUSTC_WORKSPACE_WRAPPER="$RUNNER_TEMP/rustc-with-loom"
+          printf '#!/bin/sh\nexec "$@" --cfg loom\n' > "$RUSTC_WORKSPACE_WRAPPER"
+          chmod +x "$RUSTC_WORKSPACE_WRAPPER"
+          cargo nextest run --locked -p eileen-audio --lib --success-output immediate \
+            ring::concurrency 2>&1 | tee "$RUNNER_TEMP/loom.log"
+          # Without the flag these tests pass as well, each after one order.
+          if ! grep --quiet "Completed in [0-9]* iterations" "$RUNNER_TEMP/loom.log"; then
+            echo "::error::The tests ran without loom, so they tried one order each"
+            exit 1
+          fi
+
+  simulator:
+    name: simulator
+    permissions:
+      contents: read
+    uses: $/.github/workflows/simulator.yml
+    with:
+      minutes: "30"
+
+  fuzz:
+    name: fuzz
+    permissions:
+      actions: read # the corpus of the nights before
+      contents: read
+    uses: $/.github/workflows/fuzz.yml
+    with:
+      targets: every
+      minutes: "20"
+      keep: true
+
+  deny:
+    name: deny
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the toolchain rust-toolchain.toml pins
+        timeout-minutes: 10
+        run: rustup toolchain install --no-self-update && rustup show active-toolchain
+      - uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+        with:
+          tool: cargo-deny@0.20.2
+      - name: Licenses, advisories, bans and sources with every feature on (cargo-deny)
+        run: cargo deny --locked --all-features check
+
+  report:
+    name: report
+    needs: [tests, loom, simulator, fuzz, deny]
+    # Whoever starts a run on another branch reads it there, and one that somebody cancels is not
+    # told of. A job that runs past its time limit is cancelled too, but not the run.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read # the jobs that failed and their logs
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the toolchain rust-toolchain.toml pins and build xtask
+        # Apart from the step below, so that no crate is built beside its token.
+        timeout-minutes: 15
+        run: |
+          rustup toolchain install --no-self-update
+          cargo --locked xtask help > /dev/null
+      - name: Tell in issues what failed (cargo xtask nightly-report)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cargo --locked xtask nightly-report --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID"

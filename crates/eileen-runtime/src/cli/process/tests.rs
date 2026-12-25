@@ -13,6 +13,7 @@ use eileen_contracts::ports::ShutdownSignal;
 use eileen_rt::task::{spawn, spawn_blocking};
 use eileen_stdx::clock::Clock;
 use eileen_supervisor::ipc::IpcError;
+use eileen_supervisor::qos::is_opted_out;
 use eileen_trace::names;
 #[cfg(unix)]
 use eileen_trace::test_support::{Captured, capture};
@@ -360,6 +361,32 @@ fn a_thread_has_a_moment_to_end_after_the_work_and_to_say_so() {
     let logged = folder.logged();
     assert!(logged.contains("test.soon") && !logged.contains("test.never"), "{logged}");
     drop(never);
+}
+
+/// Windows slows a process in the background down until it opts out, which made speech ten times
+/// slower.
+#[test]
+fn a_process_is_not_slowed_down_while_it_works() {
+    let folder = Folder::new();
+    let during =
+        Process::scope(&folder.0, |_process| Ok::<_, CliError>(is_opted_out(std::process::id())));
+    assert_eq!(during, Ok(Ok(true)));
+}
+
+/// macOS gives a program 256, too few for all that its servers and its children may take.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_process_lets_itself_have_enough_files_open() {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+
+    let folder = Folder::new();
+    let before = getrlimit(Resource::Nofile);
+    setrlimit(Resource::Nofile, Rlimit { current: Some(256), ..before }).unwrap();
+    let during = Process::scope(&folder.0, |_process| {
+        Ok::<_, CliError>(getrlimit(Resource::Nofile).current)
+    });
+    let most = before.maximum.map_or(1024, |maximum| maximum.min(1024));
+    assert_eq!(during, Ok(Some(most)));
 }
 
 /// Neither its own caller checks nor a later run's could tell what it starts without that.

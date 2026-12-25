@@ -124,8 +124,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   SHA-512 checksum. From what it checked it writes a lockfile of its own, which `npm ci` then
   installs from, and gives its digest, the `node` command that starts the server and the packages
   whose install scripts will not run. Of 199 real servers it accepts 197, and the other two name no
-  script to start. Writing the files, running the commands and refusing a server that does not work
-  without its scripts are still open.
+  script to start.
 - 2026-12-24: reaching Resolve (acceptance 2, in part). Every `apps_resolve` call goes through
   `resolve::ResolveGate` before the bridge. With Resolve closed it ends at once. While one that
   runs has not answered, the gate asks it with `hello` again and again for up to a minute, and the
@@ -157,9 +156,35 @@ Every pull request also meets the rules section 6.1 sets for every package.
   starts over. A property test plays all of that in a random order against a made-up Resolve that
   can be slow, fall silent or hang, and `it::resolve` follows one render that was asked for and one
   that the user started. Wiring the watch to the sidecar and the scenarios are still open.
-- 2026-12-24: the 10-minute fuzz runs, with `cargo xtask fuzz`: `registry_reply` over 7,807,237
-  inputs, `media_link` over 9,578,561, `npm_lock` over 7,820,281, `resolve_settings` over
-  20,192,403 and `resolve_reply` over 4,838,482, no failure.
+- 2026-12-25: every part that an npm server needs (acceptance 8, in part). npm goes on without an
+  optional package that it cannot have, and a server's own program is often one, so an install
+  could end well and leave a server that does not start. `install::platform` now has the question
+  which platform the user's Node.js runs on, and reads its answer. `install::lock` goes from the
+  server to each package that it needs there. One that npm lost refuses the server, and the
+  lockfile for `npm ci` calls none optional.
+- 2026-12-25: the steps of an npm install (acceptance 8, in part). `install::run` takes an approved
+  server from its plan to its setting. Each step says what to run and for how long, which file to
+  read or what to write, and is told how that went. The setting comes only once npm's own record of
+  the folder holds every package of the checked lockfile, and starts the script that the server's
+  own `package.json` names. `install::said` reads npm's errors by the code that npm gives, never by
+  its texts, and `install::failure` has a sentence for each. The steps were played with real files
+  through six versions of npm, 7 to 12. The runner that does what they say and installs from PyPI
+  are still open.
+- 2026-12-25: the names of a server's tools (acceptance 8, in part). The last step of an install
+  starts the server and asks it for its tools, as a session of the claude CLI does:
+  `install::tools` has Eileen's side of that talk, once in the older protocols of MCP and once in
+  the newest. What a server names in either counts, and one that names none is not installed.
+  `McpToolsCache` is what `cache\mcp-tools.json` holds, per app and server, and `McpToolName` is
+  what MCP allows as a name. When that file was lost, `install::run::ask` asks the servers again.
+  Thirteen servers from npmjs.org were asked in this way, and 92 made-up ones, most with one
+  mistake each, by Eileen and by a session of the claude CLI. The linter that reads the file is
+  WP7's.
+- 2026-12-25: the 10-minute fuzz runs, with `cargo xtask fuzz`: `registry_reply` over 7,807,237
+  inputs, `media_link` over 9,578,561, `npm_lock` over 2,647,908, `resolve_settings` over
+  20,192,403, `resolve_reply` over 4,838,482 and `tool_list` over 131,023, no failure. The run of
+  `tool_list` before that one stopped at a line with a raw tab in a field's name, which JSON does
+  not allow and `serde_json` passes where a name is read as bytes. Now each line is checked as a
+  whole first, and the line is in `fuzz/regressions/tool_list/`.
 
 ## Surprises
 
@@ -311,9 +336,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
     Ideas only; no code was copied.
   - **Taken.** From lockfile-lint, what to ask of a lockfile: the registry's host over https, the
     package's own name in the address and a full SHA-512 checksum. From arborist, that a package is
-    what its address says and not what its entry claims, and that npm does without an optional
-    package. From libnpmexec, which script `npx` starts: the only one, also under several names, or
-    else the one named after the package.
+    what its address says and not what its entry claims. From libnpmexec, which script `npx` starts:
+    the only one, also under several names, or else the one named after the package.
   - **Better here: the whole address.** lockfile-lint skips an entry without an address, does not
     compare names outside the public registries or for an alias, and takes an address it cannot
     read as right. Here all of it is compared with the one npmjs.org has for the name and version,
@@ -335,10 +359,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
     lockfile need not show. A dependency asked for by a URL replaces a package whose own entry is
     right. Behind them stands one rule: npm takes an entry for the package's whole manifest, so
     each field of one counts, and each version of npm adds some. So `npm ci` gets a new lockfile
-    with only the twelve fields Eileen knows and has checked: a package's name, version, address
-    and checksum, whether it is optional and for which node and npm then, its platforms, its
-    commands, and the packages in its own folder at their exact versions, which stand in for
-    whatever it asked for itself.
+    with only the six fields Eileen knows and has checked: a package's name, version, address and
+    checksum, its commands, and the packages in its own folder at their exact versions, which stand
+    in for whatever it asked for itself.
   - **The checksum is not enough.** npm takes whatever its cache holds under a checksum before it
     asks for the address. A made-up server whose dependency's shrinkwrap gave zod the checksum of
     another tarball got that one as its zod, from npm 10 and 11. With `--prefer-online` npm asks
@@ -356,15 +379,15 @@ Every pull request also meets the rules section 6.1 sets for every package.
     third npm says its own two files disagree. The files on disk are the same for 213 servers with
     npm 10 and 103 with npm 11, and differ for the rest in three things. The commands of a bundled
     package get no link in `.bin`. The development tools in the shrinkwrap of two servers are left
-    out. And some small optional packages stay that npm drops: those only a package for another
-    platform needs, and one that is an optional peer.
+    out. And some small optional packages stayed that npm drops, which are left out since (see the
+    next decision).
   - **Untrusted, although npm writes it.** The lockfile repeats what the packages say of
     themselves, and npm 11 and older copy a package's own `npm-shrinkwrap.json` into it, so a
     publisher can put any address, checksum or name there. npm 12 no longer does. Eileen uses the
     npm the user has.
-  - **Left out** of the new lockfile are the packages npm does not download by themselves: those
-    bundled in another's tarball, which that one's checksum covers, and those npm marks as
-    extraneous, such as the development tools a server's own shrinkwrap lists.
+  - **Left out** of the new lockfile are the packages bundled in another's tarball, which that one's
+    checksum covers, and those that nothing asks for, such as the development tools a server's own
+    shrinkwrap lists.
   - **Install scripts refuse nothing here.** 14 of the 197 accepted servers hold a package that npm
     marks as having some and that is not optional. By reading those scripts, 11 of the 14 work
     without them, one of them short of a single tool: the package already holds what the script
@@ -388,11 +411,256 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **Limits.** On a computer that reaches the internet only through a proxy an npm install fails,
     since npm takes one proxy for all addresses. A small proxy of Eileen's own, which passes on
     only what goes to npmjs.org, would lift that, and could close the network for uv as well. npm 6
-    writes no lockfile the check can read. A server with several scripts, none of them named after
-    the package, is refused, as `npx` refuses it. Whether npmjs.org or the publisher's account was
-    broken into cannot be seen in a lockfile.
+    writes no lockfile the check can read, and the user hears that their npm is too old. A server
+    with several scripts, none of them named after the package, is refused, as `npx` refuses it.
+    Whether npmjs.org or the publisher's account was broken into cannot be seen in a lockfile.
   - **Fuzzed** by `npm_lock`, which section 4.7's table does not list yet. Its entry reads the
     written lockfile again without the check's own helpers.
+- Every part that an npm server needs (`wp6/npm-parts`), after trying how nine versions of npm go
+  on without an optional package, and reading how Yarn and pnpm decide which ones a computer gets:
+  - **The gap.** npm goes on without an optional package that it cannot have, whatever the reason,
+    and only its verbose log says so. But a server's own program is often one: there is a package
+    with it for each OS and processor, and the server names them all as optional. Of the 223 real
+    servers tried here 28 have optional packages, and 5 have their whole program in one, such as
+    Microsoft's for Azure and for Fabric. Without it three of these end as soon as they start.
+    Microsoft's two run `npm install` for it then themselves, with the user's npm settings, with
+    install scripts, and with nobody to check what comes.
+  - **Measured** on 2026-12-25 with npm 7.24.2, 8.19.4, 9.9.4, 10.9.9, 11.3.0, 11.6.2, 11.14.1,
+    11.21.3 and 12.2.3 and made-up servers. The optional package was gone, had no such version, or
+    npmjs.org answered with an error or not at all; or that was so for something it needs. All nine
+    end with code 0. npm 7 to 10 write no word of the optional package into the lockfile. 11.3 to
+    11.14.1 write an entry for the lost one that says only `"optional": true`. 11.21.3 and 12.2.3
+    leave out the lost one alone, so an optional package that needs it looks whole. `npm ci` is as
+    quiet about one whose file is gone or has the wrong checksum.
+  - **Read.** npm's installer in those nine versions (`@npmcli/arborist`, ISC), its
+    [npm-install-checks 9.0.0](https://www.npmjs.com/package/npm-install-checks/v/9.0.0)
+    (BSD-2-Clause) and its [semver 7.8.6](https://www.npmjs.com/package/semver/v/7.8.6) (ISC),
+    [Yarn's core 4.9.3](https://www.npmjs.com/package/@yarnpkg/core/v/4.9.3) (BSD-2-Clause), and
+    pnpm's [graph builder
+    1101.1.12](https://www.npmjs.com/package/@pnpm/deps.graph-builder/v/1101.1.12) and [platform
+    check 1100.2.8](https://www.npmjs.com/package/@pnpm/config.package-is-installable/v/1100.2.8)
+    (MIT). Ideas only; no code was copied.
+  - **Taken.** From Yarn, that only what a package says of its platforms decides whether it is left
+    out, and that one for this platform which cannot be had ends the install. From
+    npm-install-checks, how npm reads `os`, `cpu` and `libc`, and how it learns the C library from
+    Node.js without waiting for the network. From arborist, which package answers a request: the
+    first one of that name where Node.js looks, if its version is one that was asked for. From
+    pnpm, that a package's name can say what it is for.
+  - **Better here: a server gets all its parts, or is not installed.** npm and pnpm install it
+    without them and say nothing. Eileen starts at the server and goes on to each package that is
+    asked for, where Node.js will look for it: its dependencies, the peers that it must have, and
+    the optional ones for this platform. One that is not there got lost, and the user hears that it
+    may work later. The lockfile for `npm ci` calls none optional, so npm installs them all or
+    fails, and `NpmInstall::is_there` reads in npm's own record whether each is there.
+  - **Another version is not the one.** When npm loses an optional package, Node.js can still find
+    another version of it, which is there for some other package. So an optional package is held
+    against the versions that were asked for, and so is what only an optional one asks for. Without
+    any other package npm fails, so another version of one is npm's own choice and will do. That is
+    how it settles a peer on which two packages do not agree. `install::range` reads npm's ranges
+    for that, in about 100 lines without a new dependency. Held against npm's own semver, it says
+    the same for the 2,116 ranges that real packages use, except that it takes more versions from
+    before a release. In 580,000 pairs of made-up ranges and versions it refuses none that npm
+    takes.
+  - **The platform is that of the user's Node.js.** It is not always the computer's: Windows for
+    ARM runs a Node.js for x64 too, and that needs the packages for x64. npm, Yarn and pnpm run on
+    Node.js and know. Eileen asks it, in one short command. A package that says no platform is for
+    all of them, as it is for npm. Only of one that is not there does the name count: npm 7 to 10
+    write no word of an optional package that they did not get, and `@esbuild/aix-ppc64` is no loss
+    on Windows. The name has to say both an OS and a processor, as real ones do, since one word can
+    mean something else: `@azure/arm-resources` is for every computer.
+  - **`engines` refuse nothing.** npm also passes over an optional package whose `engines` leave
+    out the user's Node.js. The programs of Microsoft's two servers ask for Node.js 22 there, and
+    need none at all. So Eileen installs them, and the server works.
+  - **Better here: only what is needed.** npm 10 also installs what nothing on this computer asks
+    for, such as `@img/sharp-wasm32`, which `sharp` has for FreeBSD and for browsers.
+  - **Tried** on 2026-12-25 with the lockfiles that npm 10.9.9 and 11.21.3 wrote for the 223
+    servers. For Windows, a Mac, and Linux with either C library, 220 are accepted, and the other 3
+    name no script to start. Their packages make 75,863 requests, and each gets a version that it
+    asks for but one: the list that Salesforce's server brings of its own has an older `nock` than
+    one of its packages asks for. The 28 servers with optional packages were then installed from
+    npm's own lockfile and from Eileen's, with both versions. All 56 installs from Eileen's worked,
+    and every package was there. In 50 pairs the packages are the same. In four npm 10 has up to
+    three more, which nothing asks for. With Salesforce's server npm 10 fails on its own lockfile,
+    and npm 11 also installs its development tools.
+  - **Limits.** With npm 7 to 11.15 the list that a dependency brings of its own
+    (`npm-shrinkwrap.json`) can replace what the lockfile says of any other package, the server
+    among them: what it asks for, and which script starts it. Checksums and addresses hold all the
+    same, and a needed package that such a list marks as needed by nobody refuses the server. The
+    script comes from the server's own `package.json` (see `wp6/npm-install`), but what a package
+    asks for is taken from npm. Of 3,581 real packages only Snyk's says something else of that in
+    its own file, which leaves two packages out. npm 10 and older write no `libc` into a lockfile,
+    and nor does 11.6, so with them a server on Linux gets the packages for both C libraries, as it
+    does from npm. A package that an optional one needs is installed with it, also when it is for
+    other platforms. A server is refused although it would work when an optional package was
+    withdrawn whose name does not say what it is for, or is there only in a version that
+    `acceptDependencies` allows, or when the list that the server brings of its own leaves out a
+    peer or has the optional packages of one platform only, or when a package that is bundled in
+    another's tarball has an optional one that was left out there. Whether a server has a program
+    for this platform at all shows only when it starts.
+- Installing from npm step by step (`wp6/npm-install`), after reading how four programs install
+  tools and MCP servers, and trying what npm 7, 8, 9, 10, 11 and 12 do when something goes wrong:
+  - **Read.** [mise 2026.12.17](https://crates.io/crates/mise/2026.12.17) and [pipx
+    1.22.0](https://pypi.org/project/pipx/1.22.0/), which install tools (MIT), [ToolHive
+    0.82.0](https://pkg.go.dev/github.com/stacklok/toolhive@v0.82.0) (Apache-2.0) and [mcpm
+    2.15.0](https://pypi.org/project/mcpm/2.15.0/) (MIT), which install MCP servers, npm 12.2.3's
+    own list of errors (Artistic-2.0), and what the [MCP SDK for Python
+    2.4.1](https://pypi.org/project/mcp/2.4.1/) starts a server with (MIT). Ideas only; no code was
+    copied.
+  - **Taken.** From mise and pipx, that an install counts for nothing until its last step: both
+    mark a folder as unfinished before they begin. From the SDK, that a program gets only the
+    variables that Eileen names. npm, uv and Node.js take settings from variables, and
+    `NODE_OPTIONS` can name a file for Node.js to run first. Eileen names the SDK's own, the other
+    names of the folder for temporary files, and the certificates that a company had the user add.
+  - **Better here: npm's exit code is not enough.** On a full disk `npm ci` says that it added all
+    packages and ends with code 0, in each of the six versions, while files are cut off or empty.
+    It only warns, once per file, and never writes `node_modules/.package-lock.json`, the record
+    that it otherwise writes last. mise goes by the exit code, and ToolHive too, which also turns
+    npm's warnings off. Here an install counts only once that record lists every package of the
+    lockfile Eileen wrote, with the same version, address and checksum.
+  - **Better here: installed once, and checked.** mcpm keeps `npx -y <package>` as the server's
+    command, so each start may fetch something new.
+  - **Better here: the server's own file says how it starts.** What npmjs.org says of a package,
+    its publisher sends apart from the package's files. Since September 2023 [npm refuses to
+    publish
+    one](https://github.blog/changelog/2023-09-27-block-npm-package-publishes-when-names-and-versions-dont-match-between-manifest-and-tarball-package-json/)
+    whose name or version differs, and nothing else is compared. `npx` starts what npmjs.org says,
+    and with npm 11.15 and older a dependency's own list can say something else again. So Eileen
+    takes the script from the server's own `package.json`, which the checksum covers, once it is
+    there. It chooses among several as `npx` does, and reads names and paths as npm does, which
+    cleans them up only in its own list. By that rule both say the same for all 393 real packages
+    with a command that were tried here, and for 194 of 196 servers sampled from the registry of
+    MCP servers. The other two have no command.
+  - **Better here: a reason that the user can act on, and that no publisher can choose.** npm
+    begins an error with its code, on a line of its own, and names on the next one the call to the
+    OS that failed, or the file. Eileen reads these two lines and says one fixed sentence for them:
+    no network, a certificate that npm does not trust, a full disk, a package that is gone, one
+    that comes from elsewhere, and so on. A line further down can be a publisher's from its first
+    word: npm 7 to 12 print a dependency's version with the line breaks that are in it, and put
+    `npm error` before each piece. With the names of files tar does the same to its warnings. So
+    nothing else that npm says is taken for a reason. A warning that a file was left out ends the
+    install as incomplete, and the sentence for that names the disk only as a guess.
+  - **A firewall is told from a file.** Both give the code `EACCES`. The second line tells them
+    apart: Node.js 20 and later try every address of npmjs.org and then name no call at all, while
+    an error about a file names the call or the file.
+  - **What npm writes is read as it comes.** Only what decides is kept, so no amount of it pushes
+    the code out, and all of it goes to the log. npm 10.5 and older write `npm ERR!` where later
+    ones write `npm error`.
+  - **No step can be told twice or out of turn.** Each step carries what comes after it and is used
+    up by the answer, so a mistake of that kind in the runner does not compile.
+  - **A new folder for each install,** never the one of a setting. A server that runs from it keeps
+    its files while a new version is installed, and a broken install takes nothing with it. The
+    setting is written last, so a folder that no setting names is left over from an install that
+    was broken off, and Eileen removes it when it starts, unless it could not read the settings
+    then. That needs no mark in the folder.
+  - **Tried** on 2026-12-25 against a made-up registry, with a small program in the runner's place
+    and npm 7.24.2, 8.19.4, 9.9.4, 10.9.9, 11.21.3 and 12.2.3: 59 servers and troubles with each,
+    354 installs in all. Nine kinds of servers were installed, each with its script in its place.
+    Every other install ended early with the reason that fits. Three servers tried to put a reason
+    into npm's mouth, by a dependency's version or by the name of a file. Two of them ended as they
+    would have without it, and the third as incomplete. Where npm gives no code, Eileen can only
+    say that the reason is in the log: npm 7 gives none for a package from git or from another
+    address, and none of the six does for an address with a line break in it.
+  - **Limits.** An entry of the registry can be withdrawn between its lookup and the user's yes;
+    asking for it once more right before the install would show that. mise holds back every version
+    that is less than a day old, in case it was published by someone who broke in, and npm can be
+    told to. Here the server's own version is the one that the user approved, and what it needs is
+    the newest that fits. When npmjs.org does not answer at all, npm waits for minutes, and the
+    user hears only that npm took too long: a shorter wait of npm's own would also end the
+    downloads of someone whose connection is slow. A server whose `package.json` gives its commands
+    as a list, or only names a folder of them, is refused, though `npx` could start it. None of the
+    packages above does that.
+- Asking a server for its tools (`wp6/tool-names`), after reading how seven programs do it, letting
+  the claude CLI ask 92 made-up servers, and asking 13 real ones:
+  - **Read.** The MCP SDKs: [TypeScript, client
+    2.6.0](https://www.npmjs.com/package/@modelcontextprotocol/client/v/2.6.0) (Apache-2.0) and
+    [1.32.3](https://www.npmjs.com/package/@modelcontextprotocol/sdk/v/1.32.3) (MIT), [Python
+    2.4.1](https://pypi.org/project/mcp/2.4.1/) (MIT) and [rmcp
+    3.17.0](https://crates.io/crates/rmcp/3.17.0) (Apache-2.0). VS Code's client, as [packed for
+    Monaco](https://www.npmjs.com/package/@codingame/monaco-vscode-mcp-service-override/v/41.0.0)
+    (MIT). [Snyk Agent Scan 0.7.5](https://pypi.org/project/snyk-agent-scan/0.7.5/) (Apache-2.0),
+    which starts each server on a computer to see what its tools say. [mcpm
+    2.15.0](https://pypi.org/project/mcpm/2.15.0/) (MIT). And WP3's recording of the claude CLI
+    with a server (`docs/research/fixtures/wp3-approval/`). Ideas only; no code was copied.
+  - **Taken.** From the TypeScript client, which the claude CLI is built on by the ids in that
+    recording, how a talk begins in each of the two protocols. From VS Code, that only a server
+    that says it has tools is asked for them. From all of them, that a line that is no message is
+    passed over: servers log to stdout.
+  - **Better here: asked as a session asks.** Section 2.5 says `initialize`, then `tools/list`,
+    which an amendment is still to correct. A server can answer each client in its own way, and the
+    list is only of use if it is the one that a session gets. MCP's reference server "everything"
+    lists 20 tools in the older protocols, 23 in the newest, and 16 to a client that says it can
+    neither name folders nor ask the user. The reference server for files, when it was told of no
+    folder, ends if the client cannot name one. So Eileen writes what the claude CLI writes, with
+    the same abilities and the same ids: the first is 0, and a server that takes 0 for none answers
+    most clients, but never that one. A test holds all of it against the recording. Snyk's scan
+    asks in the older protocol, says that it can do nothing, and reads the first page.
+  - **Better here: in both ways.** A session begins in the newest protocol, and goes on in the
+    older ones when that is refused, or when there was no answer for about 2.5 s. So on a busy
+    computer the same server can give it the other list, which none of the seven says. Here a
+    server is started twice and asked in both ways, and what it names in either counts: 25 tools
+    for "everything". The older way comes first, with more time, since the first start on a
+    computer is the slowest.
+  - **Better here: heard as a session hears.** What the claude CLI makes of a server that breaks a
+    rule is written down nowhere, and it is not what its SDK does. So a session of the real CLI
+    (2.1.358) was started with 92 made-up servers, most with one mistake each, and a stand-in for
+    the model, in a box without a network. A tool without a schema for its input is left out and
+    the others stay, where the SDK and rmcp refuse the list. A list that fails on a later page has
+    no tools at all. It ends after 20 pages, or at a cursor that was sent before. `install::tools`
+    does the same, and for 74 of the 92 it names the tools that the session had. The other 18 are
+    under "Limits". So the talk is not `eileen-mcp`'s: rmcp, which that crate wraps, also reads a
+    line of any length.
+  - **Better here: only what counts is read.** A server written in JavaScript that cuts a long
+    description short can leave one half of an emoji. JSON can say that and a text in Rust cannot,
+    so serde_json refuses the line, and with it a server that works in every session. It does the
+    same with a number that is too large and with 128 levels of nesting. A line of 8 MiB can also
+    take a hundred times that in memory. `install::tools::message` knows which fields count, by
+    where they stand, and passes over all others without keeping them or looking at what they say.
+  - **Better here: names, and nothing else.** MCP allows 1 to 128 ASCII letters, digits,
+    underscores, hyphens and dots. The SDKs only warn of another name, and VS Code and the claude
+    CLI change the letters. Here the names are data that a skill may use without the user's yes
+    (section 2.10), and a stranger wrote them. One that MCP does not allow is left out, and the
+    file does not read with one in it. What is left can still say something (`delete_everything`),
+    so the linter may only take it whole, and only where a tool is named. A session shows the dots
+    as underscores, so a name out of a session is compared in that spelling.
+  - **Better here: a server that does not work is not installed.** mcpm reports a server as
+    installed once its command is written down. Here one that ends, says nothing or has no tools
+    gets no setting, and the user hears what it may need: its app, a setting that Eileen cannot
+    give it yet, or an install script. What it wrote is in the log. The server is started with the
+    variables of a worker's session, not with the few that npm gets, because a session gives its
+    servers all that it has: behind a proxy one may need that variable to ask for its tools. And a
+    `$` in what starts a server is refused, in its folder or in the path of its script, since
+    `eileen-harness` starts no session with one.
+  - **Kept by the server's registry id,** which ends in its version. Section 2.5 says by version,
+    which the same amendment is to correct: another server for the same app can have the same one.
+    The names go into the file before the setting names the server, so the file never lacks one
+    that is in use. When Eileen starts, `tidy` drops the names of servers that no setting names, as
+    the folders of such installs go. It also says whose names are not there, since a cache can be
+    deleted at any time, and `install::run::ask` asks those servers again.
+  - **Fuzzed** by `tool_list`, which section 4.7's table does not list yet. Its entry plays both
+    talks with the lines it is given, and checks the names, the ids and what is written back
+    against a reading of its own.
+  - **Tried** on 2026-12-25 with servers by the MCP project, Microsoft, Google, Notion, MongoDB,
+    Upstash, Sentry, Stripe and Supabase, installed with npm 10.9.9, 11.21.3 and 12.2.3 and started
+    in a box without a network. Nine of the 13 named their tools within a second of each start, 1
+    to 38 of them. Notion's, Playwright's and Chrome DevTools' know only the older protocols.
+    Sentry's, Stripe's and Supabase's ended at once because they need a key, and Azure's because it
+    needs to be told what to do (`server start`).
+  - **Limits.** Those four cannot be installed until an entry's required arguments and variables
+    reach the plan, for which `RegistryPackage` has no fields. A server can ask the network which
+    tools it has, or tell a session later that they changed: a name that is not in the file is then
+    refused in a skill, and its calls still need the user's yes. It can also go by the name of who
+    asks, which is `eileen` here and `claude-code` in a session. A server that keeps its data in
+    its own folder, as the reference server for memory does, loses it with the next version.
+
+    The 18 made-up servers that came out otherwise: three had names that MCP does not allow, which
+    a session shows with underscores. Six had a wrong value in something that can be left out, such
+    as `null` for the server's instructions or a number for a tool's title: a session refuses the
+    server for it, or the tool, and Eileen takes it. One had a number that is too large, for which
+    a session refuses the list. One had tools in the older protocols only, but answered in the
+    newest. One failed when it was first asked, and a session asks up to four times. One had no
+    tools at first and told of one later. Two had half of an emoji in a name or a cursor, which
+    Eileen cannot say. And Eileen reads no more than 1,000 names and 8 MiB, which three of them
+    went over.
 - Reaching Resolve (`wp6/resolve-gate`), after reading how six projects connect to it:
   - **Read.** [davinci-resolve-mcp 11.12.0](https://www.npmjs.com/package/davinci-resolve-mcp/v/11.12.0)
     (`resolve_acquire.py`, `resolve_runtime.py`, `project_switch.py`, and `api_truth.py`, its notes

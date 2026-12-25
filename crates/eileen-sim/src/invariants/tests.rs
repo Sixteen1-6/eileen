@@ -5,6 +5,10 @@ use std::collections::BTreeMap;
 
 use eileen_contracts::bus::{BusEvent, SpeakCause, TurnRoute};
 use eileen_contracts::connectors::SidecarId;
+use eileen_contracts::core_io::Effect;
+use eileen_contracts::hud::{
+    Corner, HudLayout, HudPanel, HudState, Indicators, MicState, MuteMark,
+};
 use eileen_contracts::ids::{
     Envelope, JobId, MonoTime, Personal, SpeakId, TraceCtx, TurnId, Untrusted, WallTime,
 };
@@ -40,6 +44,35 @@ fn in_turn(t: TurnId) -> TraceCtx {
 
 fn in_job(j: JobId) -> TraceCtx {
     TraceCtx { job: Some(j), ..TraceCtx::default() }
+}
+
+/// The HUD with this line and this panel.
+fn hud(line: Option<&str>, panel: Option<&str>) -> Effect {
+    Effect::Hud(Box::new(HudState {
+        v: 1,
+        layout: HudLayout {
+            corner: Corner::TopRight,
+            scale_pct: 100,
+            opacity_pct: 90,
+            show_transcript: true,
+            high_contrast: false,
+        },
+        mic: MicState::Muted,
+        mute: MuteMark::default(),
+        conversation: None,
+        heard: None,
+        speaking: line.map(str::to_owned),
+        jobs: Vec::new(),
+        approvals: Vec::new(),
+        intent: None,
+        input_lock: None,
+        lease: None,
+        watch: None,
+        panel: panel.map(|text| HudPanel::Markdown(Untrusted::new(text.to_owned()))),
+        suggestions: Vec::new(),
+        first_run: None,
+        indicators: Indicators::default(),
+    }))
 }
 
 fn started(seq: u64, t: TurnId) -> Envelope<BusEvent> {
@@ -204,6 +237,20 @@ fn invariant_8_fails_on_a_restart_of_a_child_that_was_up() {
     assert!(error.detail.contains("while it was up"), "{error}");
 }
 
+/// The backoff is not in the core's snapshot, so a restarted core begins it again.
+#[test]
+fn invariant_8_counts_the_restarts_of_each_core_apart() {
+    use ChildEvent::{Down, Restarted, Started};
+    let mut events = vec![(0, Started)];
+    let old_core = [(3, 4), (7, 9), (12, 16), (20, 20)];
+    let new_core = [(23, 24), (27, 29), (32, 36), (39, 47)];
+    for (down, up) in old_core.into_iter().chain(new_core) {
+        events.push((down, Down));
+        events.push((up, if down == up { Started } else { Restarted }));
+    }
+    assert_eq!(children_restart_with_bounded_backoff(&life(&events), 47_000), Ok(()));
+}
+
 #[test]
 fn invariant_8_fails_on_too_many_restarts_in_a_minute() {
     use ChildEvent::{Down, Restarted, Started};
@@ -325,5 +372,6 @@ fn invariant_13_fails_on_a_turn_without_its_id() {
 mod audio;
 mod handoffs;
 mod jobs;
+mod questions;
 mod rows;
 mod speeds;

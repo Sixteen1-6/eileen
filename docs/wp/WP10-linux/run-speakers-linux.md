@@ -19,10 +19,10 @@
     or the tone of `--stub-speech`, which sounded nowhere without a sink before. Between replies the
     run holds an open, silent stream from its start to its stop, muted or not (Findings for other
     packages).
-  - The stream's thread, `eileen-playback`, runs at normal priority, so on a loaded machine the
-    sound can drop out. Nothing registers it for real time yet: that is asked of WP4 in point 22 of
-    [the record](../WP10-linux.md)'s Findings for other packages, and needs the D-Bus bridge, which
-    nothing gives the audio component.
+  - The stream's thread, `eileen-playback`, ran at normal priority until
+    `wp10/audio-priority-linux`, which registers it with RealtimeKit over the platform's bridge
+    ([audio-priority-linux.md](audio-priority-linux.md)). A thread that rtkit does not raise still
+    runs so, and on a loaded machine its sound can drop out.
   - The choice, that Linux's run has its speakers ahead of `wp2/s1-live`, is WP10's, merged under
     the owner's word of 2026-12-20 that an amendment may merge once its checks pass; not an owner
     decision, and open to the owner's word. BUILD.md section 6.4 has `wp2/s1-live` wire the real

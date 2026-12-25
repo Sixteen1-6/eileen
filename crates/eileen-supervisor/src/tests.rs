@@ -15,13 +15,16 @@ use eileen_trace::{names, test_support};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::time::timeout;
 
-use crate::{ChildSpec, MAX_STDERR_LINE, spawn};
+use crate::qos::is_opted_out;
+use crate::{ChildClass, ChildSpec, MAX_STDERR_LINE, spawn};
 
 mod callers;
 mod ipc;
 mod jobs;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 
 /// The longest a test waits for a helper that writes a megabyte to stderr to exit, far above
 /// what one whose stderr is drained needs.
@@ -164,6 +167,8 @@ fn helper_entry() {
             write_pids(&dir, &guard.pid.to_string());
         }
         name @ ("in-place" | "in-place-program") => helper_in_place(name, &dir),
+        // Whether Windows may slow it down, which it asks first of all.
+        "opted-out" => say_ready(&is_opted_out(std::process::id()).unwrap().to_string()),
         #[cfg(target_os = "linux")]
         name @ ("session" | "parent" | "parent-exits" | "core" | "echo" | "nice" | "ioprio"
         | "tree" | "tree-below" | "tree-unreaped" | "tree-left-in-group" | "tree-forks"
@@ -223,6 +228,9 @@ fn helper_entry() {
         | "run-session" | "run-judges" | "run-ends") => {
             jobs::macos::helper_entry(name, &dir);
         }
+        // The macOS session tests' helpers: one that says its session, one with a grandchild.
+        #[cfg(target_os = "macos")]
+        name @ ("mac-session" | "mac-parent") => macos::helper_entry(name, &dir),
         other => panic!("unknown helper {other}"),
     }
 }
@@ -443,6 +451,27 @@ fn a_quiet_child_leaves_the_blocking_pool_free() {
     drop(block);
 }
 
+/// Windows slows down what works in the background, a voice ten times.
+#[test]
+fn a_sidecar_is_opted_out_of_being_slowed_down_before_it_starts() {
+    // As the core is, which starts them.
+    crate::qos::opt_out_of_ecoqos().unwrap();
+    let dir = TempDir::new("opted-out");
+    let others = cfg!(not(windows));
+    current_thread().block_on(async {
+        for (class, opted_out) in [
+            (ChildClass::Sidecar, true),
+            (ChildClass::Tool, others),
+            (ChildClass::ClaudeSession, others),
+        ] {
+            let mut child = spawn(&helper("opted-out", &dir.0).class(class)).unwrap();
+            let (said, _stdout) = read_ready(&mut child).await;
+            assert_eq!(said, opted_out.to_string(), "{class:?}");
+            timeout(EXITS_WITHIN, child.wait()).await.expect("it exited").unwrap();
+        }
+    });
+}
+
 /// One whose place a program takes, and that program, which says what it was given and fails.
 fn helper_in_place(mode: &str, dir: &Path) {
     if mode == "in-place" {
@@ -601,6 +630,7 @@ fn the_guard_spawn_outlives_its_parent() {
     let pids = std::fs::read_to_string(dir.0.join("pids")).unwrap();
     let guard: u32 = pids.trim().parse().unwrap();
     assert!(alive(guard), "the guard-style child outlived its parent");
+    assert_eq!(is_opted_out(guard), Ok(true), "Windows may not slow it down");
     let guard_handle = open_for_wait(guard).unwrap();
     assert!(terminate(guard), "killed at the end of the test");
     assert!(wait_exit(&guard_handle, Duration::from_secs(10)), "gone");

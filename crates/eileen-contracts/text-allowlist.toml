@@ -60,13 +60,17 @@
 "AppEvent.version_changed.version" = "the app's version string, read from the app itself"
 
 # The desktop: operating-system facts, not page or document text.
-"Monitor.device_path" = "the display's device path from the OS, for example \\\\.\\DISPLAY1"
+"Monitor.device_path" = "the display's device path from the OS, for example \\\\?\\DISPLAY#GSM5B09#..."
 "Monitor.friendly_name" = "the display's model name from its EDID, through the OS"
 "WindowInfo.process" = "the window's executable name"
 "WindowInfo.class" = "the window class name"
 "WindowInfo.exe_version" = "the executable's file version"
 "ElementInfo.control_type" = "a UI Automation control type name, enum-like"
 "ElementInfo.patterns[]" = "UI Automation pattern names, enum-like"
+"Selector.process" = "the window's executable name"
+"Selector.window_class" = "the window class name"
+"Selector.control_type" = "a UI Automation control type name, enum-like"
+"SelectorStep.control_type" = "a UI Automation control type name, enum-like"
 "DesktopState.degraded[]" = "names of DesktopState fields that timed out"
 "MediaState.session" = "the media session's id from the OS"
 "MediaState.app" = "the app id that owns the media session"

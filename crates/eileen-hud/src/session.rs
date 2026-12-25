@@ -267,18 +267,19 @@ fn settles_in(input: &HudInput, settle: Duration) -> Option<Duration> {
         | HudInput::Deny(_)
         | HudInput::CancelJob(_)
         | HudInput::ContinueDesktopJobs
-        | HudInput::SaveScenario
+        | HudInput::SaveScenario { .. }
         | HudInput::DismissPanel
         | HudInput::ApproveSkillLine { .. }
         | HudInput::ApproveDraft { .. }
         | HudInput::Answer { .. }
+        | HudInput::AcceptRoute { .. }
         | HudInput::RunHeardLine { .. }
         | HudInput::SetSetting { .. }
         | HudInput::ConsentOwnVoice { ticked: true }
         | HudInput::FirstRun { .. }
         | HudInput::StartAnyway(_)
         | HudInput::Fix { .. }
-        | HudInput::Back
+        | HudInput::Back { .. }
         | HudInput::DropFile { .. } => Some(settle),
     }
 }
@@ -286,8 +287,8 @@ fn settles_in(input: &HudInput, settle: Duration) -> Option<Duration> {
 /// Whether `input` still does what it did in the `last` state, now that the core has sent `now`, or
 /// a line the HUD could not read (`None`). Most inputs name all they act on, and the core gives an
 /// id to nothing else; what the user read of it is compared where the state has it. The others act
-/// on what is open or came last. An answer to a panel names its id and a line or a place in it, not
-/// what that says, so it holds only while the panel stays exactly as it was.
+/// on what is open. An answer to a panel names its id and a line or a place in it, not what that
+/// says, so it holds only while the panel stays exactly as it was.
 fn means_the_same(input: &HudInput, last: &HudState, now: Option<&HudState>) -> bool {
     match input {
         HudInput::Approve(id) | HudInput::Deny(id) => {
@@ -306,15 +307,17 @@ fn means_the_same(input: &HudInput, last: &HudState, now: Option<&HudState>) -> 
         HudInput::ApproveSkillLine { .. }
         | HudInput::ApproveDraft { .. }
         | HudInput::Answer { .. }
+        | HudInput::AcceptRoute { .. }
         | HudInput::Fix { .. } => now.is_some_and(|now| last.panel == now.panel),
-        HudInput::SaveScenario | HudInput::Back => now.is_some(),
         HudInput::Mute
         | HudInput::CancelJob(_)
         | HudInput::PauseDesktopJobs
+        | HudInput::SaveScenario { .. }
         | HudInput::SetSetting { .. }
         | HudInput::ConsentOwnVoice { .. }
         | HudInput::FirstRun { .. }
         | HudInput::StartAnyway(_)
+        | HudInput::Back { .. }
         | HudInput::DropFile { .. } => true,
     }
 }
@@ -340,18 +343,18 @@ fn same_panel(last: Option<&HudPanel>, now: Option<&HudPanel>) -> bool {
         (HudPanel::Error { id: last, .. }, HudPanel::Error { id: now, .. })
         | (HudPanel::Confirm { id: last, .. }, HudPanel::Confirm { id: now, .. })
         | (HudPanel::ContactSheet { id: last, .. }, HudPanel::ContactSheet { id: now, .. })
+        | (HudPanel::VoicePicker { id: last, .. }, HudPanel::VoicePicker { id: now, .. })
         | (HudPanel::SessionQuestion { id: last, .. }, HudPanel::SessionQuestion { id: now, .. }) => {
             last == now
         }
         (HudPanel::Diff { job: last, .. }, HudPanel::Diff { job: now, .. }) => last == now,
         (HudPanel::Settings(last), HudPanel::Settings(now)) => last.proposal == now.proposal,
+        (HudPanel::RouteProposal(last), HudPanel::RouteProposal(now)) => {
+            last.proposal == now.proposal
+        }
         (HudPanel::DraftReview { skill: last, .. }, HudPanel::DraftReview { skill: now, .. }) => {
             last == now
         }
-        (
-            HudPanel::RouteProposal { proposal: last, .. },
-            HudPanel::RouteProposal { proposal: now, .. },
-        ) => last == now,
         _ => discriminant(last) == discriminant(now),
     }
 }

@@ -32,14 +32,15 @@ use blake3::{Hash, Hasher};
 use eileen_contracts::ids::{AgentId, AgentInputId, Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
-    Agent, AgentEntry, AgentEvent, AgentList, AgentPage, AgentState, AnswerAgent, MAX_ENTRIES,
-    OneAgent, ReadAgent, RouteOffer, StartAgent, TellAgent, name,
+    Agent, AgentEntry, AgentEvent, AgentList, AgentPage, AgentState, AnswerAgent, InterruptAgent,
+    MAX_ENTRIES, OneAgent, ReadAgent, RouteOffer, StartAgent, TellAgent, name,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use self::entry::Journal;
+pub(crate) use self::entry::within;
 use crate::node::{BAD_REQUEST, BUSY, Body, NOT_SUPPORTED, Refusal, TOO_LARGE};
 
 /// The requests this module settles: a node's [`crate::node::About::serves`].
@@ -56,16 +57,19 @@ pub const KEPT_ENTRIES: usize = 4096;
 pub const KEPT_BYTES: usize = 4 * 1024 * 1024;
 /// The most questions of one agent that are open at once. One more is not asked.
 pub const MAX_OPEN_QUESTIONS: usize = 16;
-/// The longest task, message or answer, in bytes.
+/// The longest task or message, in bytes.
 pub const MAX_WORDS_BYTES: usize = 64 * 1024;
+/// The longest answer to one part of a question, in bytes, which is less: it reaches the agent as
+/// the result of a tool, and `eileen_contracts::tools::ResultBudget` always has room for this much.
+pub const MAX_ANSWER_BYTES: usize = 40_000;
 /// The longest label, folder or model name, in bytes. None holds a control character.
 pub const MAX_LABEL_BYTES: usize = 1024;
 /// The most routes a list names.
 pub const MAX_ROUTES: usize = 64;
 /// The most of a program's version that a list gives, in bytes.
 pub const MAX_VERSION_BYTES: usize = 64;
-/// How many of an agent's latest message ids, and of the ids of agents that are no longer kept,
-/// are remembered.
+/// How many of an agent's latest messages, answers and interrupts, and of the ids of agents that are
+/// no longer kept, are remembered.
 const REMEMBERED: usize = 1024;
 
 /// Refused: the id was used before, for something else.
@@ -131,10 +135,12 @@ struct Record {
     journal: Journal,
     /// The open questions by number, since the journal may drop theirs before the answer.
     open: BTreeMap<u64, AgentEntry>,
-    /// The question answered last and its answers, for one that comes again.
-    answered: Option<(u64, Hash)>,
+    /// The latest questions answered and their answers, for one that comes again.
+    answered: VecDeque<(u64, Hash)>,
     /// The latest messages given.
     told: VecDeque<(AgentInputId, Hash)>,
+    /// The latest interrupts, those that found nothing to end among them.
+    interrupted: VecDeque<AgentInputId>,
     /// How many messages, its first task among them, still wait for their turn to end.
     owed: usize,
     /// It was told to end, and takes no more words.
@@ -145,8 +151,10 @@ struct Record {
 #[derive(Debug, Default)]
 pub struct Agents {
     records: BTreeMap<AgentId, Record>,
-    /// In the order they started, for dropping the oldest ended one.
+    /// In the order they started.
     order: VecDeque<AgentId>,
+    /// Those that have ended, in the order they did.
+    ended: VecDeque<AgentId>,
     /// Agents that are no longer kept, so that a late request does not start one again.
     gone: VecDeque<AgentId>,
 }
@@ -173,17 +181,7 @@ impl Agents {
             name::TELL => self.tell(read(with)?, now),
             name::ANSWER => self.answer(read(with)?, now),
             name::READ => self.page(read(with)?),
-            name::INTERRUPT => {
-                let OneAgent { agent } = read(with)?;
-                let record = self.record_of(agent)?;
-                let idle = matches!(record.state, AgentState::Idle | AgentState::Ended);
-                if idle || record.ending {
-                    return record.settle(None, Vec::new());
-                }
-                // Nobody waits for an answer in a turn that is to end.
-                let news = record.withdraw(now);
-                record.settle(Some(Order::Interrupt(agent)), news)
-            }
+            name::INTERRUPT => self.interrupt(read(with)?, now),
             name::STOP => {
                 let OneAgent { agent } = read(with)?;
                 let record = self.record_of(agent)?;
@@ -192,6 +190,28 @@ impl Agents {
                 record.settle(runs.then_some(Order::Stop(agent)), Vec::new())
             }
             _ => Err(Refusal::new(NOT_SUPPORTED, "this computer does not know that request")),
+        }
+    }
+
+    /// Whether this request was settled before, so that [`Agents::ask`] has nothing new to order
+    /// for it.
+    pub(crate) fn did(&self, asked: &str, with: &Body) -> bool {
+        let named = read(with.clone()).ok();
+        let Some(record) = named.and_then(|named: OneAgent| self.records.get(&named.agent)) else {
+            return false;
+        };
+        match asked {
+            name::START => true,
+            name::TELL => read(with.clone()).is_ok_and(|tell: TellAgent| {
+                record.told.iter().any(|(input, _)| *input == tell.input)
+            }),
+            name::ANSWER => read(with.clone()).is_ok_and(|answer: AnswerAgent| {
+                record.answered.iter().any(|(question, _)| *question == answer.question)
+            }),
+            name::INTERRUPT => read(with.clone())
+                .is_ok_and(|asked: InterruptAgent| record.interrupted.contains(&asked.input)),
+            name::STOP => record.takes_words().is_err(),
+            _ => false,
         }
     }
 
@@ -262,8 +282,8 @@ impl Agents {
             // Each on its own, so that no two lists of answers read as one text.
             words.update(blake3::hash(text.as_bytes()).as_bytes());
         }
-        let given = Some((answer.question, words.finalize()));
-        if record.answered == given {
+        let given = (answer.question, words.finalize());
+        if record.answered.contains(&given) {
             return record.settle(None, Vec::new());
         }
         let open = record.open.get(&answer.question).map(|asked| &asked.event);
@@ -276,12 +296,29 @@ impl Agents {
         }
         record.takes_words()?;
         for text in &answer.answers {
-            fits(text, MAX_WORDS_BYTES)?;
+            fits(text, MAX_ANSWER_BYTES)?;
         }
-        record.answered = given;
+        remember(&mut record.answered, given);
         let settles = AgentEvent::Settled { question: answer.question, answered: true };
         let news = record.add(settles, now);
         record.settle(Some(Order::Answer(answer)), news)
+    }
+
+    fn interrupt(&mut self, asked: InterruptAgent, now: WallTime) -> Result<Settled, Refusal> {
+        let InterruptAgent { agent, input } = asked;
+        let record = self.record_of(agent)?;
+        let again = record.interrupted.contains(&input);
+        if !again {
+            // Whatever it finds to end. When it comes again, the agent may have been given more.
+            remember(&mut record.interrupted, input);
+        }
+        let idle = matches!(record.state, AgentState::Idle | AgentState::Ended);
+        if again || idle || record.ending {
+            return record.settle(None, Vec::new());
+        }
+        // Nobody waits for an answer in a turn that is to end.
+        let news = record.withdraw(now);
+        record.settle(Some(Order::Interrupt(agent)), news)
     }
 
     fn page(&mut self, wanted: ReadAgent) -> Result<Settled, Refusal> {
@@ -303,7 +340,11 @@ impl Agents {
         if record.state == AgentState::Ended || asks && record.open.len() >= MAX_OPEN_QUESTIONS {
             return Vec::new();
         }
-        record.add(event, now)
+        let news = record.add(event, now);
+        if record.state == AgentState::Ended {
+            self.ended.push_back(agent);
+        }
+        news
     }
 
     /// The caller ends `agent` by itself, so it takes no more words.
@@ -332,19 +373,16 @@ impl Agents {
             .ok_or_else(|| Refusal::new(NO_AGENT, "this computer has no such agent"))
     }
 
-    /// Drops the agent that ended first of those that started first, when all places are taken.
-    /// There is one, since fewer than [`MAX_AGENTS`] run.
+    /// Drops the agent that ended first, when all places are taken. There is one, since fewer than
+    /// [`MAX_AGENTS`] run. At most [`MAX_RUNNING`] end while nobody starts others, so a home that was
+    /// away still finds how each of its agents ended.
     fn make_room(&mut self) {
         if self.records.len() < MAX_AGENTS {
             return;
         }
-        let ended = |id: &AgentId| {
-            self.records.get(id).is_some_and(|record| record.state == AgentState::Ended)
-        };
-        if let Some(at) = self.order.iter().position(ended)
-            && let Some(id) = self.order.remove(at)
-        {
+        if let Some(id) = self.ended.pop_front() {
             self.records.remove(&id);
+            self.order.retain(|kept| *kept != id);
             remember(&mut self.gone, id);
         }
     }
@@ -359,8 +397,9 @@ impl Record {
             since: now,
             journal: Journal::default(),
             open: BTreeMap::new(),
-            answered: None,
+            answered: VecDeque::new(),
             told: VecDeque::new(),
+            interrupted: VecDeque::new(),
             owed: 0,
             ending: false,
         }
@@ -498,7 +537,11 @@ fn listed(folder: &Untrusted<String>) -> Untrusted<String> {
 }
 
 fn fits(text: &str, limit: usize) -> Result<(), Refusal> {
-    if text.len() <= limit { Ok(()) } else { Err(Refusal::new(TOO_LARGE, "a text is too long")) }
+    let long = text.len();
+    if long <= limit {
+        return Ok(());
+    }
+    Err(Refusal::new(TOO_LARGE, &format!("a text has {long} bytes, and {limit} is the most")))
 }
 
 fn remember<T>(latest: &mut VecDeque<T>, item: T) {
