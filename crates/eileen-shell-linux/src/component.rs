@@ -47,18 +47,18 @@
 //!   every 20 ms, as the harness does a refused input, until the queue takes it or the run ends,
 //!   but as `SetMute(true)`: a doubt leaves the microphone off.
 //! - **The mute on the tray**, with [`ShellConfig::follow_hud`]. The task reads each snapshot's
-//!   `HudState::mic` and `HudState::mute`, the mute's number and the last press the core answered,
-//!   and ignores every other field: `MicState::Muted` makes the tray muted, its
-//!   muted icon with the tooltip "Microphone off" and the mute item alone, and any other state
-//!   the microphone on, as at start. It keeps the latest in a watch channel, so the latest wins,
-//!   and hands the thread a job only when it changed, so a new `Hearing` level draws nothing, while
-//!   a new mute in place of the one shown is drawn, for its number alone.
-//!   The thread reads the channel before each job and at start, and calls `set_tray` within the
-//!   config's deadline when it changed: a change that finds the queue full shows once the job
-//!   under way ends, and a core that starts muted, as `eileen run --muted`'s does, shows muted
-//!   from its first snapshot. The claim is opt-in because the driver refuses a family two
-//!   components claim, and no HUD runs on Linux yet: a root sets it only while nothing else it
-//!   starts claims `Hud` (WP10's record, point 34).
+//!   `HudState::mic`, and `HudState::mute` for the mute's number and the last press the core
+//!   answered, and ignores every other field: `MicState::Muted` makes the tray muted, its muted
+//!   icon with the tooltip "Microphone off" and the mute item alone, and any other state the
+//!   microphone on, as at start. It keeps the latest in a watch channel, so the latest wins, and
+//!   hands the thread a job only when it changed, so a new `Hearing` level draws nothing, while a
+//!   new mute in place of the one shown is drawn, for its number alone. The thread reads the
+//!   channel before each job and at start, and calls `set_tray_for` within the config's deadline
+//!   when it changed: a change that finds the queue full shows once the job under way ends, and a
+//!   core that starts muted, as `eileen run --muted`'s does, shows muted from its first snapshot.
+//!   The claim is opt-in because the driver refuses a family two components claim, and no HUD runs
+//!   on Linux yet: a root sets it only while nothing else it starts claims `Hud` (WP10's record,
+//!   point 34).
 //! - **Each toast** is one bridge call within the config's deadline: a [`Notifier`] made on the
 //!   bridge's thread from the session connection, as `LinuxShell`'s `toast` makes one, so the
 //!   server's capabilities are read for each toast. `Effect::Notify` asks for nothing back, and

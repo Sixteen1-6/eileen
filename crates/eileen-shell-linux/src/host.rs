@@ -190,8 +190,9 @@
 //! otherwise. A `MutePress` names the mute that the tray showed, by the number the core gave it
 //! ([`LinuxShell::set_tray_for`]), and the core unmutes only while that is still its mute: one the
 //! tray had yet to show stays. Its own number is above every press before it, whichever session of
-//! the portal's heard them, and above the last the core answered. No event approves or denies. Only the portal's `Activated`, from
-//! the connection that answered the session's `CreateSession`, is a press (BUILD.md section 2.9).
+//! the portal's heard them, and above the last the core answered. No event approves or denies.
+//! Only the portal's `Activated`, from the connection that answered the session's
+//! `CreateSession`, is a press (BUILD.md section 2.9).
 //! Every doubt leaves the microphone off, so a press unmutes only when:
 //!
 //! - the tray showed the core muted before it was made, and no press may have unmuted since without

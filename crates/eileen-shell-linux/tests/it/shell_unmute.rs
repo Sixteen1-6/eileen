@@ -2,15 +2,15 @@
 //! the component as `shell_component` runs it, against the `GlobalShortcuts` portal fake and the
 //! tray watcher fake of `shortcuts` and `tray`, with the HUD's snapshots the test sends as the
 //! core's word on the mute. A press the portal's times vouch for asks to unmute the very mute the
-//! tray shows, by its number, and nothing else does: not a press before the snapshot, nor one while no
-//! watcher has the tray's item, one the shell cannot tell the core's mute for, one from another
-//! connection or session, a late or replayed one, a held key's repeat, a doubled one, one within a
-//! second of a mute no press asked for, or the first of a new session, and nothing at all comes of
-//! a session that has closed. The presses, the mutes and the portal's times go by a `ManualClock`
-//! the test moves, so nothing waits in real time but two tests of a tray whose first call left no
-//! item on the bus, which the component asks for again after a wait of milliseconds, one of them
-//! past a deadline of a second. `host/mute.rs` and `host/shortcuts/times.rs` hold the rules' own
-//! tests.
+//! tray shows, by its number, and nothing else does: not a press before the snapshot, nor one
+//! while no watcher has the tray's item, one the shell cannot tell the core's mute for, one from
+//! another connection or session, a late or replayed one, a held key's repeat, a doubled one, one
+//! within a second of a mute no press asked for, or the first of a new session, and nothing at all
+//! comes of a session that has closed. The presses, the mutes and the portal's times go by a
+//! `ManualClock` the test moves, so nothing waits in real time but two tests of a tray whose first
+//! call left no item on the bus, which the component asks for again after a wait of milliseconds,
+//! one of them past a deadline of a second. `host/mute.rs` and `host/shortcuts/times.rs` hold the
+//! rules' own tests.
 
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::PathBuf;

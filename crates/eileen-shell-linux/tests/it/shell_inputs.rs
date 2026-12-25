@@ -1,8 +1,9 @@
 //! The inputs `LinuxShell::with_inputs` hands the core: the mute hotkey's press and the tray's
-//! mute item, each a mute and nothing more while the tray does not show the core muted, as it may
-//! from its first state on (`shell_unmute` has the other presses that unmute), through a bridge on the private bus, against the
-//! `GlobalShortcuts` portal fake and the tray watcher fake, with `shell_host`'s, `shell_shortcuts`'
-//! and `tray`'s rigs. The hotkeys' presses are timed by a `ManualClock` the test moves.
+//! mute item, each a mute and nothing more while the tray does not show a mute of the core's by
+//! its number, as it may from its first state on (`shell_unmute` has the other presses that
+//! unmute), through a bridge on the private bus, against the `GlobalShortcuts` portal fake and the
+//! tray watcher fake, with `shell_host`'s, `shell_shortcuts`' and `tray`'s rigs. The hotkeys'
+//! presses are timed by a `ManualClock` the test moves.
 
 use std::sync::Arc;
 use std::time::Duration;

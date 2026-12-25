@@ -2,16 +2,17 @@
 //! `eileen-runtime`'s driver runs `eileen-core`'s core, with the stand-in ports of `core_ports`
 //! (each panics when called), the shell `component` with `follow_hud` on a bridge to the private
 //! bus, a stand-in for the audio component that claims `Audio` and passes each command on, and a
-//! component that hands the core an input that changes nothing whenever the test asks (a mark).
+//! component that hands the core each input the test gives it, one that changes nothing among them
+//! (a mark).
 //! The `GlobalShortcuts` portal fake and the tray watcher fake of `shortcuts` and `tray` play the
 //! desktop. A press of the mute hotkey, or a choice of the tray's mute item, reaches the core as
 //! one mute; the core sends audio its earcon and capture off, and the tray shows the mute from the
 //! core's HUD snapshot, waited for through the item's change signals, so the driver's hold on
 //! snapshots (`HUD_EVERY`) costs no timer here; a second press then reaches the core as one
-//! `MutePress` that names that mute, which turns capture on again, but leaves the core muted when it
-//! has muted anew since the tray last drew, while a second choice reaches it as a mute too and asks audio for
-//! nothing more, which the test counts once the core has stepped a mark sent after it and the run
-//! has ended; and a shutdown ends the run with `Ok`, the shell's connection leaving
+//! `MutePress` that names that mute, which turns capture on again, or leaves the core muted when
+//! it has muted anew since the tray last drew, while a second choice reaches it as a mute too and
+//! asks audio for nothing more, which the test counts once the core has stepped a mark sent after
+//! it and the run has ended; and a shutdown ends the run with `Ok`, the shell's connection leaving
 //! the bus. The driver runs on a thread of the test's own, in real time, since the shell's thread
 //! and the bridge's wait in real time, while the test's thread plays the desktop.
 

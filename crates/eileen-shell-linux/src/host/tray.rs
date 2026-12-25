@@ -12,8 +12,8 @@
 //! registration under way at most.
 //!
 //! The holder tells the mute hotkey which of the core's mutes the tray shows ([`Shown`]): the one
-//! the item has drawn, by its number, while a watcher has the item. A watcher comes and goes between
-//! the calls, so no call's answer says it.
+//! the item has drawn, by its number, while a watcher has the item. A watcher comes and goes
+//! between the calls, so no call's answer says it.
 
 use std::future::Future;
 use std::pin::Pin;
