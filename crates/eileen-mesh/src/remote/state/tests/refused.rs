@@ -40,7 +40,7 @@ fn a_no_that_is_certain_is_told_as_it_is() {
     let (mut state, mut wire) = (State::default(), Wire::default());
     wire.link(&mut state, Ok(listed([])));
     // A new order would hear the same, and reading does nothing.
-    for (asked, code) in [(ORDER, NO_AGENT), (name::LIST, BUSY)] {
+    for (asked, code) in [(ORDER, NO_AGENT), (name::LIST, BUSY), (name::READ, BUSY)] {
         let mut answer = order(&mut state, asked);
         let late = wire.made(&mut state)[0].0;
         state.heard(Heard::Expired(late));

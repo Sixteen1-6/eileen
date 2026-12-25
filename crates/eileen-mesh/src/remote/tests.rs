@@ -219,7 +219,7 @@ async fn after_a_page_that_took_long_the_next_asks_for_less() {
     let wanted = ReadAgent { agent: AgentId::from_parts(1, 1), after: 0, limit: 100 };
     let page = json!({ "entries": [0, 0, 0, 0] }).as_object().unwrap().clone();
     let mut limits = Vec::new();
-    for _ in 0..2 {
+    for _ in 0..3 {
         let connection = async {
             remote.state().make(|_, with| {
                 limits.push(with["limit"].clone());
@@ -231,7 +231,7 @@ async fn after_a_page_that_took_long_the_next_asks_for_less() {
         let (came, ()) = tokio::join!(remote.carry(name::READ, body(&wanted)), connection);
         assert_eq!(came, Ok(page.clone()));
     }
-    assert_eq!(limits, [100, 2], "as many as come in five seconds");
+    assert_eq!(limits, [100, 2, 2], "as many as come in five seconds");
 }
 
 #[tokio::test(start_paused = true)]
