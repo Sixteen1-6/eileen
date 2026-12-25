@@ -11,9 +11,10 @@
 //!   before. A blank that nobody would see at the end of a row is a dot, and so is each of a few in
 //!   a row.
 //!
-//! What it does not cover: a letter that looks like another one, as a Cyrillic a does, the order
-//! that some terminals give to letters written from right to left, and a window that is made
-//! narrower once the rows stand in it.
+//! What it does not cover: a letter that looks like another one, as a Cyrillic a does, and a window
+//! that is made narrower once the rows stand in it. Whatever shows letters that are written from
+//! right to left may turn the rest of their row around, so who asks says where there are any
+//! ([`runs_from_right`]).
 //!
 //! # Prior art
 //!
@@ -123,6 +124,24 @@ pub(super) fn is_word(text: &str) -> bool {
 /// Whether `text` is one line that a person can read as it is.
 pub(super) fn is_plain(text: &str) -> bool {
     Rows::of(text, usize::MAX).concat() == text
+}
+
+/// Whether `text` has letters that are written from right to left. What stands between two of them
+/// is then shown the other way around, so `cat A > B` can read as `cat B > A`.
+pub(super) fn runs_from_right(text: &str) -> bool {
+    // Every block that Unicode keeps for such letters. What draws nothing there is told, as the
+    // marks that turn a text are.
+    let is_one = |c| {
+        matches!(
+            c,
+            '\u{590}'..='\u{8ff}'
+                | '\u{fb1d}'..='\u{fdff}'
+                | '\u{fe70}'..='\u{feff}'
+                | '\u{10800}'..='\u{10fff}'
+                | '\u{1e800}'..='\u{1efff}'
+        )
+    };
+    text.chars().any(|c| is_one(c) && draws(c))
 }
 
 /// The columns that a terminal gives `text`, at most. To which characters it gives two differs from
@@ -320,6 +339,23 @@ mod tests {
         let tower = format!("a{}", "\u{301}".repeat(500));
         assert_eq!(shown(&tower), "a\u{301}\u{301}«U+0301, 498 times»");
         assert_eq!(shown(""), "«nothing»");
+    }
+
+    #[test]
+    fn letters_from_right_to_left_are_known() {
+        // Hebrew, Arabic, Syriac, N'Ko, their other forms, and scripts of old and of late.
+        for letter in ["א", "ع", "ܐ", "ߊ", "\u{fb2e}", "\u{fef5}", "𐤀", "𐡀", "𞤀", "𞸀"]
+        {
+            assert!(runs_from_right(&format!("cat {letter} > b")), "{letter}");
+        }
+        for text in ["", "cargo test 2>&1", "Grüße, 東京, नमस्ते, Привет, ภาษา, 한국 🎬"]
+        {
+            assert!(!runs_from_right(text), "{text}");
+        }
+        for mark in "\u{61c}\u{200e}\u{200f}\u{202a}\u{202e}\u{2066}\u{2069}\u{feff}".chars() {
+            assert!(!draws(mark) && !is_accent(mark), "U+{:04X} is told", u32::from(mark));
+            assert!(!runs_from_right(&format!("cat {mark} > b")), "and is no letter");
+        }
     }
 
     #[test]

@@ -6,6 +6,8 @@
 //!   must not wait for that, nor an answer that is on its way.
 //! - **It waits for nobody.** The system's check blocks a thread of its own, and an answer goes in
 //!   a task of its own. How each ended comes back as [`Done`].
+//! - **A sleep of this computer counts.** Its timers stand still meanwhile and ring late, so what
+//!   is due is done before anything else is heard.
 //! - **No check outlives this program.** The end takes an open one back before anything else and
 //!   waits for its window. So does whoever drops this.
 
@@ -18,8 +20,9 @@ use std::time::Duration;
 
 use eileen_contracts::mesh::{PermitAnswer, PermitBy};
 use eileen_mesh::backend::{MeshError, MeshEvent};
+use eileen_mesh::elapsed::Elapsed;
 use eileen_mesh::serve::{Permits, Request};
-use eileen_platform::{CheckAnswer, CheckBy, CheckWords};
+use eileen_platform::{CheckAnswer, CheckBy, CheckWords, PlatformError};
 use eileen_rt::channel::{self, Receiver, Sender};
 use eileen_rt::task::{spawn, spawn_blocking};
 use tokio::runtime::Handle;
@@ -118,13 +121,15 @@ fn permit_of(answer: Answer) -> (PermitAnswer, PermitBy, Option<String>) {
         Answer::Yes(Yes::Once) => (PermitAnswer::AllowOnce, PermitBy::Person, None),
         Answer::Yes(Yes::Always) => (PermitAnswer::AllowSame, PermitBy::Person, None),
         Answer::No(words) => (PermitAnswer::Deny, PermitBy::Person, words),
-        Answer::Rule(why) => (PermitAnswer::Deny, PermitBy::Rule, Some(why.to_owned())),
+        Answer::Rule(rule) => (PermitAnswer::Deny, PermitBy::Rule, Some(rule.for_the_agent())),
     }
 }
 
 /// What came to its end elsewhere.
 #[derive(Debug)]
 enum Done {
+    /// The look at whether the system can ask the person.
+    Looked(Result<(), PlatformError>),
     /// The system's check.
     Checked(Result<CheckAnswer, Unasked>),
     /// The way of an answer.
@@ -140,8 +145,8 @@ struct Terminal<W, S> {
 impl<W: Write, S: Source> Terminal<W, S> {
     fn new(talk: Talk<W>, source: S, person: Person) -> Self {
         let (tells, done) = channel::bounded("mesh.asks", MAX_DONE);
-        let (source, start) = (Arc::new(source), Instant::now());
-        let hands = Hands { talk, start, source, person, tells, check: None };
+        let (source, elapsed) = (Arc::new(source), Elapsed::start());
+        let hands = Hands { talk, elapsed, source, person, tells, check: None };
         Self { asks: Asks::default(), hands, done }
     }
 
@@ -157,27 +162,25 @@ impl<W: Write, S: Source> Terminal<W, S> {
         // What was open before this program started.
         self.looks();
         loop {
-            let now = self.hands.now();
-            if self.asks.due().is_some_and(|due| due <= now) {
-                self.asks.tick(now, &mut self.hands);
-            }
-            let due = self.asks.due().map(|due| self.hands.start + due);
+            self.catches_up();
+            let due = self.asks.due().map(|due| self.hands.elapsed.instant(due));
             tokio::select! {
                 biased;
                 () = &mut over => break,
                 typed = self.hands.talk.typed(), if listens => {
                     listens = typed.is_some();
-                    let now = self.hands.now();
+                    let now = self.catches_up();
                     if let Some(Typed { line, at }) = typed {
-                        let at = at.saturating_duration_since(self.hands.start);
+                        let at = self.hands.time_of(at);
                         self.asks.typed(&line, at, now, &mut self.hands);
                     } else {
                         self.asks.leave(now, &mut self.hands);
                     }
                 }
                 Some(done) = self.done.recv() => {
-                    let now = self.hands.now();
+                    let now = self.catches_up();
                     match done {
+                        Done::Looked(says) => self.asks.can_ask(&says, now, &mut self.hands),
                         Done::Checked(ended) => self.asks.checked(ended, now, &mut self.hands),
                         Done::Settled(key, went) => {
                             self.asks.settled(&key, went, now, &mut self.hands);
@@ -197,8 +200,17 @@ impl<W: Write, S: Source> Terminal<W, S> {
         }
     }
 
+    /// Does what is due, and gives the time.
+    fn catches_up(&mut self) -> Duration {
+        let now = self.hands.elapsed.now();
+        if self.asks.due().is_some_and(|due| due <= now) {
+            self.asks.tick(now, &mut self.hands);
+        }
+        self.hands.elapsed.now()
+    }
+
     fn looks(&mut self) {
-        let (open, now) = (self.hands.source.open(), self.hands.now());
+        let (now, open) = (self.catches_up(), self.hands.source.open());
         self.asks.look(open, now, &mut self.hands);
     }
 }
@@ -206,7 +218,7 @@ impl<W: Write, S: Source> Terminal<W, S> {
 /// Does what [`Asks`] says.
 struct Hands<W, S> {
     talk: Talk<W>,
-    start: Instant,
+    elapsed: Elapsed,
     source: Arc<S>,
     person: Person,
     tells: Sender<Done>,
@@ -215,8 +227,10 @@ struct Hands<W, S> {
 }
 
 impl<W, S> Hands<W, S> {
-    fn now(&self) -> Duration {
-        self.start.elapsed()
+    /// When `at` was, as the time is told here.
+    fn time_of(&mut self, at: Instant) -> Duration {
+        let (time, now) = (self.elapsed.now(), Instant::now());
+        (time + at.saturating_duration_since(now)).saturating_sub(now.saturating_duration_since(at))
     }
 }
 
@@ -225,17 +239,29 @@ impl<W: Write, S: Source> Out for Hands<W, S> {
         self.talk.columns()
     }
 
+    fn rows(&self) -> Option<usize> {
+        self.talk.rows()
+    }
+
     fn show(&mut self, lines: &str) -> bool {
         self.talk.say(lines).is_ok()
     }
 
     fn pose(&mut self, lines: &str) -> Option<Duration> {
         let since = self.talk.pose(lines).ok()?;
-        Some(since.saturating_duration_since(self.start))
+        Some(self.time_of(since))
     }
 
     fn ring(&mut self) {
         self.talk.ring();
+    }
+
+    fn can_ask(&mut self) {
+        let (person, tells) = (self.person.clone(), self.tells.clone());
+        spawn("mesh.can_ask", async move {
+            let says = person.can_ask().await;
+            drop(tells.send(Done::Looked(says)).await);
+        });
     }
 
     fn check(&mut self, words: CheckWords, by: CheckBy) {

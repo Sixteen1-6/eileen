@@ -1,8 +1,13 @@
 //! What the tests of [`Asks`] play: the person's computer with what is open there. `requests` takes
-//! one rule at a time, and `drawn` runs everything in any order.
+//! one rule at a time, `gone` what follows from a request that left by itself, `system` what the
+//! system says when one comes, and `many` agents that have one name or never stop. `drawn` runs
+//! everything in any order.
 
 mod drawn;
+mod gone;
+mod many;
 mod requests;
+mod system;
 
 use std::io::ErrorKind;
 
@@ -11,7 +16,7 @@ use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{Want, WantCovers, WantText};
 use eileen_mesh::agents::{ENDED, NO_AGENT, NOT_OPEN, NOT_YOURS};
 use eileen_mesh::node::Refusal;
-use eileen_platform::PlatformError;
+use eileen_platform::CheckWords;
 
 use super::*;
 
@@ -56,6 +61,12 @@ fn run(number: u64) -> Request {
     wanted(1, number, bash(&format!("run {number}")))
 }
 
+/// The same `request` of an agent on another computer.
+fn from_laptop(mut request: Request) -> Request {
+    (request.machine, request.computer) = (MachineId::from_random([8; 16]), "laptop".to_owned());
+    request
+}
+
 /// The same of another agent, whose name is its own.
 fn run_of(agent: u8, number: u64) -> Request {
     let mut request = wanted(agent, number, bash(&format!("run {number}")));
@@ -87,11 +98,21 @@ struct Did {
     stands_still: Duration,
     /// How wide it is, if it says so.
     columns: Option<usize>,
+    /// Whether the system was asked if it can ask the person, and has not said so.
+    looks: bool,
+    /// Why it cannot, if it says so.
+    cannot: Option<PlatformError>,
+    /// The whole of the request that was shown last.
+    posed: String,
 }
 
 impl Out for Did {
     fn columns(&self) -> Option<usize> {
         self.columns
+    }
+
+    fn rows(&self) -> Option<usize> {
+        None
     }
 
     fn show(&mut self, lines: &str) -> bool {
@@ -104,12 +125,17 @@ impl Out for Did {
         let mut commands =
             lines.lines().filter_map(|line| line.strip_prefix("  command        | run "));
         self.all.push(format!("asks {}", commands.next().unwrap()));
+        lines.clone_into(&mut self.posed);
         self.now += mem::take(&mut self.stands_still);
         (!self.torn).then_some(self.now)
     }
 
     fn ring(&mut self) {
         self.all.push("rings".to_owned());
+    }
+
+    fn can_ask(&mut self) {
+        assert!(!mem::replace(&mut self.looks, true), "one look is under way");
     }
 
     fn check(&mut self, words: CheckWords, by: CheckBy) {
@@ -127,13 +153,18 @@ impl Out for Did {
             Answer::Yes(Yes::Always) => format!("always to {number}"),
             Answer::No(None) => format!("no to {number}"),
             Answer::No(Some(words)) => format!("no to {number}: {words}"),
-            Answer::Rule(why) => format!("rule for {number}: {why}"),
+            Answer::Rule(rule) => format!("rule for {number}: {}", rule.for_the_agent()),
         });
     }
 }
 
 impl Home {
+    /// What it did by now. If the system is asked whether it can ask the person, it says so at once.
     fn did(&mut self) -> Vec<String> {
+        if mem::take(&mut self.did.looks) {
+            let says = self.did.cannot.clone().map_or(Ok(()), Err);
+            self.asks.can_ask(&says, self.did.now, &mut self.did);
+        }
         mem::take(&mut self.did.all)
     }
 
@@ -158,6 +189,21 @@ impl Home {
     fn types(&mut self, line: &str) -> Vec<String> {
         self.later(READ);
         self.types_at_once(line)
+    }
+
+    /// The person answers what stands, a second time where the first one may have been meant for a
+    /// request that is gone.
+    fn answers(&mut self, line: &str) -> Vec<String> {
+        if self.asks.gone.is_some() {
+            assert_eq!(self.types(line).first().map(String::as_str), Some(FOR_GONE));
+        }
+        self.types(line)
+    }
+
+    /// Whether a `yes` opens the system's window for what stands.
+    fn yes_opens(&mut self) -> bool {
+        let did = self.types("yes");
+        matches!(did.as_slice(), [line, opened] if line == OPENS && opened.starts_with("Person: let "))
     }
 
     fn types_at_once(&mut self, line: &str) -> Vec<String> {

@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, SyncSender, sync_channel};
 use std::sync::{Mutex, PoisonError};
 
+use eileen_contracts::mesh::WantNeed;
 use eileen_mesh::backend::Happened;
 use eileen_mesh::node::MachineId;
 use eileen_platform::{
@@ -29,6 +30,9 @@ use crate::wiring::person::tests::Asked;
 /// Long past any wait here: a test that gets there hangs.
 pub(in crate::mesh) const HANG: Duration = Duration::from_secs(3_600);
 pub(in crate::mesh) const ROOM: NonZeroUsize = NonZeroUsize::new(16).unwrap();
+
+const LOCKED: PlatformError =
+    PlatformError::Refused { what: "the check of the person", reason: "the screen is locked" };
 
 /// What the person sees.
 #[derive(Clone, Default)]
@@ -87,6 +91,8 @@ struct Agents {
     told: Mutex<Vec<Answer>>,
     /// How the next answers go. Without one they get there.
     ways: Mutex<VecDeque<MeshError>>,
+    /// Ends the terminal with the answer that makes so many.
+    ends: Mutex<Option<(usize, oneshot::Sender<()>)>>,
 }
 
 impl Agents {
@@ -105,7 +111,15 @@ impl Source for Arc<Agents> {
         request: &Request,
         answer: Answer,
     ) -> impl Future<Output = Result<(), MeshError>> + Send {
-        self.told.lock().unwrap().push(answer);
+        let count = {
+            let mut told = self.told.lock().unwrap();
+            told.push(answer);
+            told.len()
+        };
+        let over = self.ends.lock().unwrap().take_if(|(last, _)| *last == count);
+        if let Some((_, over)) = over {
+            over.send(()).unwrap();
+        }
         let fails = self.ways.lock().unwrap().pop_front();
         if fails.is_none() {
             self.open.lock().unwrap().retain(|open| open != request);
@@ -282,9 +296,8 @@ async fn no_check_stays_open_without_its_terminal() {
 #[tokio::test(start_paused = true)]
 async fn a_check_that_the_system_does_not_open_leaves_the_request_standing() {
     let mut table = Table::new(vec![run(1)]);
-    let why = PlatformError::Refused { what: "the check", reason: "the screen is locked" };
-    table.asked.check.set_cannot_ask(Some(why));
     table.until("asks for your yes.").await;
+    table.asked.check.set_cannot_ask(Some(LOCKED));
     table.types("yes").await;
     table.until("the screen is locked.").await;
     table.asked.check.set_cannot_ask(None);
@@ -292,6 +305,25 @@ async fn a_check_that_the_system_does_not_open_leaves_the_request_standing() {
     table.types("yes").await;
     table.until("was told yes.").await;
     assert_eq!(table.agents.told(), [Answer::Yes(Yes::Once)]);
+}
+
+/// Nobody stands in front of a locked screen, so the agent is to go on without.
+#[tokio::test(start_paused = true)]
+async fn an_agent_that_asks_while_the_system_cannot_ask_hears_so_at_once() {
+    let mut table = Table::new(Vec::new());
+    table.until("Mesh runs.\n").await;
+    table.asked.check.set_cannot_ask(Some(LOCKED));
+    let begins = Instant::now();
+    table.wants(run(1));
+    let read = table.until("So it is told no.\n").await.replace('\n', " ");
+    assert!(read.contains("cannot check that it is you: the screen is locked."), "{read}");
+    table.asked.check.set_cannot_ask(None);
+    table.wants(run(2));
+    table.until("run 2").await;
+    assert!(begins.elapsed() < READ, "it waits for nothing");
+    let (agents, asked) = table.ends().await;
+    assert_eq!(agents.told(), [Answer::Rule(Rule::NoCheck("the screen is locked"))]);
+    assert_eq!(asked.check.asked(), [], "no window opens for that");
 }
 
 /// The reader's thread takes lines while this terminal stands still, and gives them on later.
@@ -313,13 +345,33 @@ async fn a_line_counts_from_when_it_was_typed_and_not_from_when_it_comes() {
     assert_eq!(table.agents.told(), []);
 }
 
-/// A terminal that says how many columns it has.
+/// The timers of a computer that slept ring late, so the first that this hears may be what was typed
+/// after the sleep.
+#[tokio::test(start_paused = true)]
+async fn what_ran_out_in_a_sleep_is_over_before_anything_typed_after_it_counts() {
+    let mut table = Table::new(vec![run(1)]);
+    table.until("a few words for the agent.").await;
+    let slept = Duration::from_mins(31);
+    let typed = Typed { line: "yes".to_owned(), at: Instant::now() + slept };
+    table.keys.as_ref().unwrap().try_send(typed).unwrap();
+    advance(slept).await;
+    table.until("in time, which is a no.").await;
+    table.until("Nothing waits for your answer.").await;
+    let (_, asked) = table.ends().await;
+    assert_eq!(asked.check.asked(), []);
+}
+
+/// A terminal that says how many columns it has. It shows few rows of them at once.
 #[derive(Debug)]
 struct Wide(Arc<AtomicUsize>);
 
 impl Tty for Wide {
     fn columns(&self) -> Option<usize> {
         Some(self.0.load(Ordering::Relaxed))
+    }
+
+    fn rows(&self) -> Option<usize> {
+        Some(8)
     }
 
     fn settles(&self) -> io::Result<()> {
@@ -338,6 +390,7 @@ async fn a_request_waits_for_a_window_that_has_room_and_then_fits_it() {
     table.types("").await;
     let read = table.until("for the agent.\n").await;
     assert!(read.contains("run 1"), "{read}");
+    assert!(read.contains("That is all of it, in "), "its first rows have left: {read}");
     assert!(read.lines().all(|line| visible::columns(line) <= LEAST_COLUMNS), "{read}");
 }
 
@@ -407,6 +460,28 @@ async fn the_end_waits_for_a_window_that_is_slow_to_go_but_not_for_ever() {
     }
 }
 
+/// More answers come back than the terminal can hold, just as it ends, and with them the window.
+#[tokio::test(start_paused = true)]
+async fn the_end_waits_for_none_of_what_nobody_hears_any_more() {
+    let mut table = Table::new(vec![run(1)]);
+    table.says_yes().await;
+    let count = MAX_DONE.get() + 4;
+    *table.agents.ends.lock().unwrap() = Some((count, table.over));
+    let blocked = (2..).take(count).map(|number| {
+        let mut request = run(number);
+        request.want.needs = vec![WantNeed::Bypass];
+        request
+    });
+    table.agents.open.lock().unwrap().extend(blocked);
+    let machine = MachineId::from_random([7; 16]);
+    assert!(table.events.send(MeshEvent { machine, what: Happened::Up }).is_ok());
+    let begins = Instant::now();
+    timeout(HANG, table.runs).await.unwrap().unwrap();
+    assert!(begins.elapsed() < WINDOW_GOES, "its window had gone");
+    assert_eq!(table.agents.told().len(), count);
+    assert!(!table.asked.check.is_open());
+}
+
 /// Whether it ends without any more time.
 async fn has_ended(runs: &JoinHandle<()>) -> bool {
     for _ in 0..100 {
@@ -473,7 +548,7 @@ async fn once_the_input_ends_an_agent_hears_a_no_at_once() {
     };
     timeout(HANG, told).await.unwrap();
     let (agents, _) = table.ends().await;
-    assert_eq!(agents.told(), [Answer::Rule(Rule::Nobody.for_the_agent())]);
+    assert_eq!(agents.told(), [Answer::Rule(Rule::Nobody)]);
 }
 
 #[test]
@@ -484,5 +559,6 @@ fn only_a_yes_allows_and_each_answer_says_whose_it_is() {
     assert_eq!(permit_of(Answer::Yes(Yes::Always)), (same, PermitBy::Person, None));
     assert_eq!(permit_of(Answer::No(None)), (no, PermitBy::Person, None));
     assert_eq!(permit_of(Answer::No(Some(words()))), (no, PermitBy::Person, Some(words())));
-    assert_eq!(permit_of(Answer::Rule("use the tests")), (no, PermitBy::Rule, Some(words())));
+    let why = Some(Rule::Stopped.for_the_agent());
+    assert_eq!(permit_of(Answer::Rule(Rule::Stopped)), (no, PermitBy::Rule, why));
 }

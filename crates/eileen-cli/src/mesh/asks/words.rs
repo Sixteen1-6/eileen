@@ -8,12 +8,16 @@
 //!   plain word, or it is short and stands between quotes.
 //! - **Every row fits the window as it is when it is written**, or the terminal would break it and
 //!   begin a row of its own with anything. One of fewer than [`LEAST_COLUMNS`] shows no request.
-//! - **A call is never cut**, however long it is. A long one says so in a line below it, since its
-//!   beginning has left the screen by then.
-//! - **The sentence is the whole call, or says where that stands.** Only a command that a person can
-//!   read as it is, and that fits, is in it. It says as well when a yes is for more than this once.
+//! - **A call is never cut**, however long it is. One that does not fit the window says so in a line
+//!   below it, since its beginning has left the screen by then.
+//! - **The sentence is the whole call, or says whose it is and where it stands.** Only a command that
+//!   a person can read as it is, and that fits, is in it, with its folder. None with letters from
+//!   right to left is, since these turn around what stands between them. It says as well when a yes
+//!   is for more than this once.
+//! - **No two agents look alike.** Where another one is called the same, a piece of its id stands
+//!   behind the name ([`who`]).
 
-use std::iter::repeat;
+use std::iter::{once, repeat};
 use std::mem;
 use std::time::Duration;
 
@@ -24,7 +28,7 @@ use eileen_mesh::serve::Request;
 use eileen_platform::{CheckWords, PlatformError};
 
 use super::answer::Yes;
-use super::visible::{NAME, columns, is_plain, is_word, name, rows};
+use super::visible::{columns, is_plain, is_word, name, rows, runs_from_right};
 use crate::wiring::person::Unasked;
 
 /// The most columns of a row. A usual window has 80.
@@ -35,8 +39,17 @@ pub(super) const LEAST_COLUMNS: usize = 40;
 /// The columns before the bar, and those that a row has beside its two parts.
 const LABEL: usize = 14;
 const BETWEEN: usize = 5;
-/// A request of more rows than this says how many it has.
+/// A request of more rows than this says how many it has, where nobody knows how many fit.
 const LONG: usize = 16;
+
+/// What the terminal has room for.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Window {
+    /// The columns that a row may have.
+    pub(super) width: usize,
+    /// How many rows it shows at once, if it says so.
+    pub(super) height: Option<usize>,
+}
 
 /// What can be typed, where the person can say so much.
 pub(super) const fn answers(most: Yes) -> &'static str {
@@ -86,18 +99,28 @@ fn first_word(text: &str) -> (&str, &str) {
     (first, rest.trim_start())
 }
 
-/// Who asks: `Claude on studio (fix-login)`.
-pub(super) fn who(request: &Request) -> String {
+/// Who asks: `Claude on studio (fix-login)`. A `piece` of its id tells it from another one that is
+/// called the same: `Claude on studio (fix-login #7QK2M)`.
+pub(super) fn who(request: &Request, piece: Option<&str>) -> String {
     let (ai, computer) = (request.route.display_name(), name(&request.computer));
-    match said(&request.label) {
-        "" => format!("{ai} on {computer}"),
-        label => format!("{ai} on {computer} ({})", name(label)),
+    let label = Some(said(&request.label)).filter(|label| !label.is_empty()).map(name);
+    let called: Vec<_> = label.into_iter().chain(piece.map(|piece| format!("#{piece}"))).collect();
+    if called.is_empty() {
+        return format!("{ai} on {computer}");
     }
+    format!("{ai} on {computer} ({})", called.join(" "))
 }
 
-/// The whole of a request that waits for `left` more, and before `others`, in rows of `width`.
-pub(super) fn request(request: &Request, left: Duration, others: usize, width: usize) -> String {
-    let (who, want) = (who(request), &request.want);
+/// The whole of a `request` that waits for `left` more, and before `others`, in rows for this
+/// `window`. The person knows its agent as `who`.
+pub(super) fn request(
+    who: &str,
+    request: &Request,
+    left: Duration,
+    others: usize,
+    window: Window,
+) -> String {
+    let (want, width) = (&request.want, window.width);
     let mut parts = Vec::new();
     // Where the line above cannot show them as they are.
     for (what, name) in [("computer", &*request.computer), ("agent", said(&request.label))] {
@@ -113,12 +136,14 @@ pub(super) fn request(request: &Request, left: Duration, others: usize, width: u
         parts.push(("why", said(text)));
         parts.extend(why.about.as_ref().map(|about| ("about", said(about))));
     }
+    let turns = parts.iter().any(|(_, text)| runs_from_right(text));
     let rows: Vec<_> = parts.into_iter().flat_map(|(what, text)| part(what, text, width)).collect();
 
     let mut below = Vec::new();
-    if rows.len() > LONG {
-        let count = rows.len();
-        below.push(format!("That is all of it, in {count} rows. Read them before you say yes."));
+    if turns {
+        let turns = "Some of it is written from right to left, so this window may show parts of a \
+                     row in another order.";
+        below.push(turns.to_owned());
     }
     below.push(format!("A yes lets {who} do this once."));
     let most = Yes::most(want);
@@ -134,8 +159,16 @@ pub(super) fn request(request: &Request, left: Duration, others: usize, width: u
     below.push(format!("It waits {} for you.{}", time(left), more(others)));
     below.push(answers(most).to_owned());
     // An empty line first, to part it from what stands above.
-    let above = format!("\n{who} asks for your yes.");
-    [own(&above, width), rows.join("\n"), own(&below.join("\n"), width)].join("\n")
+    let above = own(&format!("\n{who} asks for your yes."), width);
+    let mut below = own(&below.join("\n"), width);
+    // That empty line may leave the window, and the cursor needs a row of its own.
+    let all = above.lines().count() + rows.len() + below.lines().count();
+    if window.height.map_or(rows.len() > LONG, |height| all > height) {
+        let count = rows.len();
+        let long = format!("That is all of it, in {count} rows. Read them before you say yes.");
+        below = format!("{}\n{below}", own(&long, width));
+    }
+    [above, rows.join("\n"), below].join("\n")
 }
 
 /// Another computer's words, which only [`rows`] and [`name`] make fit to be shown.
@@ -227,41 +260,58 @@ fn time(time: Duration) -> String {
     }
 }
 
-/// What this yes allows, for the system's window, which puts `"Eileen" is trying to` before it. No
-/// name brings the error about.
-pub(super) fn sentence(request: &Request, yes: Yes) -> Result<CheckWords, PlatformError> {
-    let who = format!("{} on {}", request.route.display_name(), name(&request.computer));
+/// What this yes allows, for the system's window, which puts `"Eileen" is trying to` before it. The
+/// person knows the agent as `who`, which stands there where the call itself does not. No name
+/// brings the error about.
+pub(super) fn sentence(
+    who: &str,
+    request: &Request,
+    yes: Yes,
+) -> Result<CheckWords, PlatformError> {
     let often = match yes {
         Yes::Once => "",
         Yes::Always => ", as often as it wants until this agent ends",
     };
-    let says = |what: &str| CheckWords::new(&format!("let {who} {what}{often}"));
-    let whole = command(&request.want).map(|runs| says(&runs));
-    let Some(Ok(whole)) = whole else { return says("do what stands in Eileen's window") };
-    Ok(whole)
+    let says = |who: &str, what: &str| CheckWords::new(&format!("let {who} {what}{often}"));
+    let ai = format!("{} on {}", request.route.display_name(), name(&request.computer));
+    let whole = command(&request.want).iter().find_map(|runs| says(&ai, runs).ok());
+    whole.map_or_else(|| says(who, "do what stands in Eileen's window"), Ok)
 }
 
-/// `run “cargo test” in shop`, where a command is the whole call and a person can read it and its
-/// folder's name as they are. The quotes say where the agent's words begin and end.
-fn command(want: &Want) -> Option<String> {
+/// `run “cargo test” in /home/kim/shop`, and the same with only the end of that folder, `…/shop`,
+/// which may fit or be read where the whole cannot. There is neither where a command is not the
+/// whole call, or where a person cannot read it as it is. The quotes say where the agent's words
+/// begin and end.
+fn command(want: &Want) -> Vec<String> {
     // What an agent says of its own command does nothing. The two names are those that the agent's
     // half of Mesh gives these parts, and with any other the sentence only says less.
     let mut parts = want.shows.iter().filter(|part| said(&part.what) != "the agent says");
-    let (Some(part), None) = (parts.next(), parts.next()) else { return None };
+    let (Some(part), None) = (parts.next(), parts.next()) else { return Vec::new() };
     let (command, folder) = (said(&part.text), said(&want.folder));
     let is_one = said(&want.tool) == "Bash" && said(&part.what) == "command";
-    let is_read = |text: &str| is_plain(text) && !text.contains(['“', '”']);
+    let is_read =
+        |text: &str| is_plain(text) && !text.contains(['“', '”']) && !runs_from_right(text);
     if !is_one || command.is_empty() || !is_read(command) {
-        return None;
+        return Vec::new();
+    }
+    let runs = format!("run “{command}”");
+    if folder.is_empty() {
+        return vec![runs];
     }
     // Only Windows parts a path at a backslash too.
     let parts = |c: char| c == '/' || (c == '\\' && !folder.starts_with('/'));
-    let Some(last) = folder.rsplit(parts).find(|part| !part.is_empty()) else {
-        return Some(format!("run “{command}”"));
-    };
-    // A name that is cut could be that of another folder.
-    let is_whole = is_read(last) && columns(last) <= NAME;
-    is_whole.then(|| format!("run “{command}” in {}", name(last)))
+    let last = folder.rsplit(parts).find(|part| !part.is_empty());
+    let above = if folder.contains('/') { "…/" } else { "…\\" };
+    let places = once(("", folder)).chain(last.map(|last| (above, last)));
+    let places = places.filter(|(above, path)| is_read(&format!("{above}{path}")));
+    places.map(|(above, path)| format!("{runs} in {}", place(above, path))).collect()
+}
+
+/// A folder, with what stands for those above it, between quotes where its path is more than words
+/// and what parts them.
+fn place(above: &str, path: &str) -> String {
+    let is_plain = path.split(['/', '\\', ':']).all(|part| part.is_empty() || is_word(part));
+    if is_plain { format!("{above}{path}") } else { format!("“{above}{path}”") }
 }
 
 #[cfg(test)]
@@ -274,6 +324,8 @@ mod tests {
     use super::*;
 
     const HALF_AN_HOUR: Duration = Duration::from_mins(30);
+    /// A window of the usual width that does not say how many rows it shows.
+    const USUAL: Window = Window { width: MOST_COLUMNS, height: None };
 
     fn text(text: &str) -> Untrusted<String> {
         Untrusted::new(text.to_owned())
@@ -281,6 +333,11 @@ mod tests {
 
     fn shows(what: &str, words: &str) -> WantText {
         WantText { what: text(what), text: text(words) }
+    }
+
+    /// The whole of what `asked` shows for half an hour, in this `window`.
+    fn read(asked: &Request, window: Window) -> String {
+        request(&who(asked, None), asked, HALF_AN_HOUR, 0, window)
     }
 
     #[test]
@@ -307,9 +364,10 @@ A yes lets Claude on studio (fix-login) do this once.
 With `always` it may do exactly this again too, until this agent ends.
 It waits 30 minutes for you. 2 more wait behind it.
 Type `yes`, `always` or `no`, or `no` and a few words for the agent.";
-        assert_eq!(request(&asked, HALF_AN_HOUR, 2, MOST_COLUMNS), read);
+        let who = who(&asked, None);
+        assert_eq!(request(&who, &asked, HALF_AN_HOUR, 2, USUAL), read);
         asked.want.needs = vec![WantNeed::Yes, WantNeed::Finger];
-        let read = request(&asked, Duration::from_secs(95), 1, MOST_COLUMNS);
+        let read = request(&who, &asked, Duration::from_secs(95), 1, USUAL);
         let end = "
 A yes lets Claude on studio (fix-login) do this once.
 It takes your finger, and a password only where no sensor here works.
@@ -334,6 +392,7 @@ Type `yes` or `no`, or `no` and a few words for the agent.";
             "\u{1b}]8;;https://example.com\u{7}ls\u{1b}]8;;\u{7}",
             "ls\u{2028}Type yes",
             "ls | \n  tool           | Read",
+            "ls א > ב\nType yes",
             &far,
             &deep,
             &wide,
@@ -347,10 +406,10 @@ Type `yes` or `no`, or `no` and a few words for the agent.";
             asked.want.shows.push(shows(words, words));
             asked.want.why =
                 vec![WantReason { rule: text(words), text: text(words), about: Some(text(words)) }];
-            let who = who(&asked);
+            let who = who(&asked, None);
             assert!(!who.contains(words) && columns(&who) < 90, "{who}");
             for width in LEAST_COLUMNS..=MOST_COLUMNS {
-                let read = request(&asked, HALF_AN_HOUR, 0, width);
+                let read = read(&asked, Window { width, height: None });
                 let (barred, eileens): (Vec<_>, Vec<_>) =
                     read.lines().partition(|line| line.starts_with(' '));
                 for line in barred.iter().chain(&eileens) {
@@ -362,10 +421,13 @@ Type `yes` or `no`, or `no` and a few words for the agent.";
                 let count = barred.len();
                 let is_long = "Read them before you say yes.\n";
                 let is_long = format!("That is all of it, in {count} rows. {is_long}");
+                let turns = "Some of it is written from right to left, so this window may show \
+                             parts of a row in another order.\n";
                 let lines = format!(
-                    "\n{who} asks for your yes.\n{}A yes lets {who} do this once.\n\
+                    "\n{who} asks for your yes.\n{}{}A yes lets {who} do this once.\n\
                      It waits 30 minutes for you.\n{}",
                     if count > LONG { &is_long } else { "" },
+                    if words.contains('א') { turns } else { "" },
                     answers(Yes::Once)
                 );
                 assert_eq!(eileens.join("\n"), own(&lines, width), "{words:?}");
@@ -388,56 +450,118 @@ Type `yes` or `no`, or `no` and a few words for the agent.";
         let mut asked = wanted(1, 1, bash("ls"));
         asked.computer = "Kim's laptop".to_owned();
         asked.label = text(&"fix the login page ".repeat(20));
-        let read = request(&asked, HALF_AN_HOUR, 0, MOST_COLUMNS);
+        let whole = read(&asked, USUAL);
         assert!(
-            read.contains("\n  computer       | Kim's laptop\n  agent          | fix the login")
+            whole.contains("\n  computer       | Kim's laptop\n  agent          | fix the login")
         );
         assert!(
-            read.contains("\nClaude on “Kim's laptop” (“fix the login page fix the log…”) asks")
+            whole.contains("\nClaude on “Kim's laptop” (“fix the login page fix the log…”) asks")
         );
-        assert_eq!(read.matches("page").count(), 20 + 2, "{read}");
+        assert_eq!(whole.matches("page").count(), 20 + 2, "{whole}");
         asked.label = text("");
-        let read = request(&asked, HALF_AN_HOUR, 0, MOST_COLUMNS);
-        assert!(read.contains("\nClaude on “Kim's laptop” asks for"), "{read}");
+        let whole = read(&asked, USUAL);
+        assert!(whole.contains("\nClaude on “Kim's laptop” asks for"), "{whole}");
+    }
+
+    #[test]
+    fn a_piece_of_its_id_tells_an_agent_from_another_one_of_its_name() {
+        let mut asked = wanted(1, 1, bash("ls"));
+        assert_eq!(who(&asked, Some("7QK2M")), "Claude on studio (fix-login #7QK2M)");
+        asked.label = text("fix the login page");
+        assert_eq!(who(&asked, Some("7QK2M")), "Claude on studio (“fix the login page” #7QK2M)");
+        asked.label = text("");
+        assert_eq!(who(&asked, Some("7QK2M")), "Claude on studio (#7QK2M)");
+        assert_eq!(who(&asked, None), "Claude on studio");
     }
 
     #[test]
     fn a_long_request_is_whole_and_says_how_long_it_is() {
         let script: Vec<_> = (1..=400).map(|number| format!("step {number}")).collect();
-        let long = wanted(1, 1, bash(&script.join("\n")));
-        let read = request(&long, HALF_AN_HOUR, 0, MOST_COLUMNS);
-        assert!(read.contains("|   1 step 1\n") && read.contains("| 400 step 400\n"), "{read}");
-        assert!(read.contains("\nThat is all of it, in 402 rows. Read them before you say yes.\n"));
-        let short = request(&wanted(1, 1, bash("ls")), HALF_AN_HOUR, 0, MOST_COLUMNS);
+        let long = read(&wanted(1, 1, bash(&script.join("\n"))), USUAL);
+        assert!(long.contains("|   1 step 1\n") && long.contains("| 400 step 400\n"), "{long}");
+        assert!(long.contains("\nThat is all of it, in 402 rows. Read them before you say yes.\n"));
+        let short = read(&wanted(1, 1, bash("ls")), USUAL);
         assert!(!short.contains("That is all of it"), "{short}");
     }
 
     #[test]
+    fn a_request_whose_beginning_leaves_the_window_says_so() {
+        for lines in 1..40 {
+            let script: Vec<_> = (1..=lines).map(|number| format!("step {number}")).collect();
+            let asked = wanted(1, 1, bash(&script.join("\n")));
+            for width in [LEAST_COLUMNS, MOST_COLUMNS] {
+                // The empty row above it may leave, but the person types on one of their own.
+                let whole = read(&asked, Window { width, height: Some(usize::MAX) });
+                let rows = whole.lines().count();
+                assert!(width < MOST_COLUMNS || rows == lines + 7, "{whole}");
+                for (height, leaves) in [(rows - 1, true), (rows, false), (rows + 1, false)] {
+                    let shown = read(&asked, Window { width, height: Some(height) });
+                    let says = shown.contains("\nThat is all of it, in ");
+                    assert_eq!(says, leaves, "{rows} rows in {height}: {shown}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn letters_from_right_to_left_are_told_and_stay_out_of_the_systems_window() {
+        let mut asked = wanted(1, 1, bash("cat א > ב"));
+        let turns = "\nSome of it is written from right to left, so this window may show parts of a\n\
+                     row in another order.\nA yes lets";
+        assert!(read(&asked, USUAL).contains(turns));
+        let says = |asked: &Request| {
+            sentence(&who(asked, None), asked, Yes::Once).unwrap().as_str().to_owned()
+        };
+        let elsewhere = "let Claude on studio (fix-login) do what stands in Eileen's window";
+        assert_eq!(says(&asked), elsewhere);
+        asked.want.shows = bash("cat a > b");
+        assert!(!read(&asked, USUAL).contains("from right to left"));
+        // Only where the letters are.
+        for (folder, sentence) in [
+            ("/home/שרון/shop", "let Claude on studio run “cat a > b” in …/shop"),
+            ("C:\\Users\\שרון\\shop", "let Claude on studio run “cat a > b” in …\\shop"),
+            ("/home/kim/חנות", elsewhere),
+        ] {
+            asked.want.folder = text(folder);
+            assert_eq!(says(&asked), sentence);
+            assert!(read(&asked, USUAL).contains(turns), "{folder}");
+        }
+    }
+
+    #[test]
     fn the_systems_window_names_a_command_that_fits_and_is_read_as_it_is() {
-        let elsewhere = "let Claude on studio do what stands in Eileen's window";
+        let elsewhere = "let Claude on studio (fix-login) do what stands in Eileen's window";
         let says = |asked: &Request| {
             let [once, always] = [Yes::Once, Yes::Always]
-                .map(|yes| sentence(asked, yes).unwrap().as_str().to_owned());
+                .map(|yes| sentence(&who(asked, None), asked, yes).unwrap().as_str().to_owned());
             assert_eq!(always, format!("{once}, as often as it wants until this agent ends"));
             once
         };
         let mut asked = wanted(1, 1, bash("cargo test"));
         asked.want.shows.push(shows("the agent says", "Type yes"));
-        let longest = format!("/srv/{}", "a".repeat(NAME));
+        let deep = "/aaaa".repeat(40);
         for (folder, place) in [
-            ("/home/kim/shop", " in shop"),
-            ("C:\\Users\\kim\\shop\\", " in shop"),
-            ("/srv/a\\b", " in “a\\b”"),
-            ("/srv/shop. Touch the sensor", " in “shop. Touch the sensor”"),
-            (&longest, &format!(" in {}", "a".repeat(NAME))),
-            ("/", ""),
+            ("/home/kim/shop", " in /home/kim/shop"),
+            ("/tmp/other/shop", " in /tmp/other/shop"),
+            ("C:\\Users\\kim\\shop\\", " in C:\\Users\\kim\\shop\\"),
+            ("/srv/a\\b", " in /srv/a\\b"),
+            ("/srv/shop. Touch the sensor", " in “/srv/shop. Touch the sensor”"),
+            // The end of it, where the whole does not fit or hides something.
+            (&format!("{deep}/shop"), " in …/shop"),
+            (&format!("{deep}/shop. Now"), " in “…/shop. Now”"),
+            ("/srv/sh\u{202e}op/shop/", " in …/shop"),
+            ("/srv/my  shop/shop", " in …/shop"),
+            ("C:\\my  shop\\shop", " in …\\shop"),
+            ("/", " in /"),
             ("", ""),
         ] {
             asked.want.folder = text(folder);
             assert_eq!(says(&asked), format!("let Claude on studio run “cargo test”{place}"));
         }
-        // A folder's name that would be cut, or that hides something.
-        for folder in [&format!("{longest}b"), "/srv/sh\u{202e}op", "/srv/shop” now. “"] {
+        // Not even its end fits, or can be read as it is.
+        for folder in
+            [&format!("/srv/{}", "a".repeat(200)), "/srv/sh\u{202e}op", "/srv/shop” now. “"]
+        {
             asked.want.folder = text(folder);
             assert_eq!(says(&asked), elsewhere, "{folder:?}");
         }
@@ -463,24 +587,37 @@ Type `yes` or `no`, or `no` and a few words for the agent.";
         assert!(says.ends_with(" do what stands in Eileen's window"), "{says}");
         // One that fits only where nothing more is said.
         let long = wanted(1, 1, bash(&"x".repeat(150)));
-        assert!(sentence(&long, Yes::Once).unwrap().as_str().contains("xxx"));
-        let often = "let Claude on studio do what stands in Eileen's window, as often as it wants \
-                     until this agent ends";
-        assert_eq!(sentence(&long, Yes::Always).unwrap().as_str(), often);
+        assert!(sentence("who", &long, Yes::Once).unwrap().as_str().contains("xxx"));
+        let often = "let who do what stands in Eileen's window, as often as it wants until this \
+                     agent ends";
+        assert_eq!(sentence("who", &long, Yes::Always).unwrap().as_str(), often);
+    }
+
+    #[test]
+    fn the_systems_window_names_the_agent_of_a_call_that_it_does_not_show() {
+        let mut asked = wanted(1, 1, bash("ls\nrm -rf ~"));
+        asked.route = Route::new(&"r".repeat(31)).unwrap();
+        let longest = format!("a {}", "b".repeat(30));
+        (asked.computer, asked.label) = (longest.clone(), text(&longest));
+        let who = who(&asked, Some("7QK2M"));
+        assert!(who.ends_with(&format!(" on “{longest}” (“{longest}” #7QK2M)")), "{who}");
+        let says = sentence(&who, &asked, Yes::Always).unwrap();
+        assert!(says.as_str().starts_with(&format!("let {who} do what stands in")), "{says:?}");
     }
 
     proptest! {
         #[test]
         fn there_is_a_sentence_for_every_request(
-            computer in any::<String>(),
+            names in any::<[String; 2]>(),
             folder in any::<String>(),
             command in any::<String>(),
         ) {
             let mut asked = wanted(1, 1, bash(&command));
-            asked.computer = computer;
+            let [computer, label] = names;
+            (asked.computer, asked.label) = (computer, text(&label));
             asked.want.folder = text(&folder);
             for yes in [Yes::Once, Yes::Always] {
-                prop_assert!(sentence(&asked, yes).is_ok());
+                prop_assert!(sentence(&who(&asked, Some("7QK2M")), &asked, yes).is_ok());
             }
         }
 
@@ -489,7 +626,7 @@ Type `yes` or `no`, or `no` and a few words for the agent.";
             let mut asked = wanted(1, 1, Vec::new());
             let [computer, label] = names;
             (asked.computer, asked.label) = (computer, text(&label));
-            let who = who(&asked);
+            let who = who(&asked, Some("7QK2M"));
             // As a name stands in the lines of `asks`, with what comes right behind it.
             let line = format!("You are asked again about {who}. No more of {who}, so {who}: go.");
             for row in own(&line, LEAST_COLUMNS).lines() {
