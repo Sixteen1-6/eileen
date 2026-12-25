@@ -134,7 +134,7 @@ const fn resonance(hz: f32, formant: f32) -> f32 {
 /// two pitches in `pitch`, shaped by a vowel's formants and rising and falling, two in five
 /// opened by a 40 ms burst of noise. AEC3's delay estimate, noise suppression and the energy
 /// detector all treat steady tones differently from speech, so the tests use this instead.
-fn voice(seed: u64, pitch: (f32, f32), seconds: f32, rms: f32) -> Vec<f32> {
+pub(crate) fn voice(seed: u64, pitch: (f32, f32), seconds: f32, rms: f32) -> Vec<f32> {
     let len = samples_in(seconds);
     let mut rng = Rng::new(seed);
     let mut out = Vec::with_capacity(len + samples_in(2.0));
@@ -227,11 +227,11 @@ fn scaled(mut samples: Vec<f32>, rms: f32) -> Vec<f32> {
     samples
 }
 
-fn mean_square(samples: &[f32]) -> f32 {
+pub(crate) fn mean_square(samples: &[f32]) -> f32 {
     samples.iter().map(|sample| sample * sample).sum::<f32>() / float(samples.len())
 }
 
-fn db(ratio: f32) -> f32 {
+pub(crate) fn db(ratio: f32) -> f32 {
     10.0 * ratio.log10()
 }
 
@@ -244,12 +244,12 @@ fn starting_at(mut samples: Vec<f32>, seconds: u64) -> Vec<f32> {
 
 /// Eileen's voice from the speakers: a minute, looped, at -26 dBFS, so that with a bed under it
 /// the speakers' mix peaks near -6 dBFS and never clips, as a device's mix cannot.
-fn eileen() -> Vec<f32> {
+pub(crate) fn eileen() -> Vec<f32> {
     voice(1, (170.0, 250.0), 60.0, 0.05)
 }
 
 /// A spoken command, two seconds, at -22 dBFS at the microphone.
-fn command() -> Vec<f32> {
+pub(crate) fn command() -> Vec<f32> {
     voice(7, (110.0, 160.0), 2.0, 0.08)
 }
 

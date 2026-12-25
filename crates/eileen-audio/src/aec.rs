@@ -367,4 +367,4 @@ fn finite_into(from: &[f32; CHUNK], to: &mut [f32; CHUNK]) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

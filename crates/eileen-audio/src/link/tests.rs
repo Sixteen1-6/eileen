@@ -12,6 +12,7 @@ use eileen_contracts::speech::VoiceEvent;
 
 use super::Link;
 use super::playback::Speakers;
+use crate::capture::Capture;
 
 /// An input queue that refuses its first `refusals` sends and takes every later one.
 struct Scripted {
@@ -50,7 +51,9 @@ fn envelope<T>(body: T) -> Envelope<T> {
 fn link(refusals: usize) -> (Link, Arc<Mutex<Vec<Input>>>) {
     let taken = Arc::new(Mutex::new(Vec::new()));
     let inputs = Scripted { refusals: AtomicUsize::new(refusals), taken: Arc::clone(&taken) };
-    let link = Link::new(Box::new(inputs), Box::new(NoEffects), None, None, Speakers::start(None));
+    let (speakers, _) = Speakers::start(None, false);
+    let capture = Capture::new(None, None, None);
+    let link = Link::new(Box::new(inputs), Box::new(NoEffects), None, capture, speakers);
     (link, taken)
 }
 

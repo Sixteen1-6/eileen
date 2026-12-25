@@ -1189,6 +1189,68 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     talk, teach a gain as loud as the command and hold its onset back 350 ms; it rises 1 dB a
     window instead. Judging the microphone alone broke a command's run in a syllable gap where
     the output, a few samples behind, still carried it, so the louder of the two is judged.
+- `wp4/aec-in-run`: echo cancellation runs in a run's capture path. What the speech process hears
+  has what the speakers played taken out: against the system's loopback where `eileen run` has
+  one (Windows and Linux), and against Eileen's own PCM, the render callback's buffers, where it
+  has none (macOS, BUILD.md section 2.8 and docs/MACOS.md section 3). The canceller runs where it
+  hears and speaks; a component with a microphone and no speakers, as most of this crate's
+  tests, passes its frames as before. `eileen run`'s first line says what is taken out
+  (`sound::heard_line`): with a loopback, her voice and whatever the computer plays; without one,
+  her voice, and it still suggests headphones while music or a video plays. The new `echo`
+  module: a `Tap` in the render (or loopback) callback converts each buffer to 16 kHz mono and
+  queues it with its time; a `Line` on the reader's side places those samples on a 16 kHz
+  timeline by their stamps; `Echo` sits between the ring's handoff and its store, cuts each frame
+  into 10 ms chunks, runs `EchoCanceller` against the lines at the same time, and puts the frame
+  back with its number, time and capture flags. Logic about 330 lines.
+  - **Tests.** `echo::tests`: `her_reply_heard_by_the_microphone_is_taken_out_past_the_erle_floor`
+    (her reply as the microphone hears it 30 ms later at -10 dB, with that reply as the reference:
+    ERLE past 20 dB from 4 s, the playback flag on each frame she sounds in),
+    `a_voice_over_her_reply_keeps_its_energy` (a command over her reply keeps -6 to +1 dB of its
+    energy), `every_frame_comes_out_in_order_with_its_number_and_time_at_most_one_frame_late`,
+    `a_frame_after_a_gap_completes_the_one_before_it`,
+    `a_reference_is_placed_by_its_time_and_silence_fills_where_none_came`,
+    `stamps_within_5_ms_run_on_and_further_ones_move_the_line`, `a_tap_allocates_nothing`,
+    `a_running_loopback_is_the_reference_and_her_pcm_once_it_stops` and
+    `a_tap_that_falls_behind_counts_what_it_lost`; in `eileen-cli`,
+    `sound::tests::the_loopback_goes_with_the_real_microphone_alone_and_the_first_line_says_what_it_takes_out`.
+  - **Prior art, read in the code.** `PulseAudio`'s echo canceller
+    (`src/modules/echo-cancel/module-echo-cancel.c`, commit `5ec2aec56abe`): the playback and
+    the capture each go into a queue, and `do_push` takes a block of each in step, with silence
+    when playback has run dry; `calc_diff` works out from the two latencies how far apart they
+    are, and `apply_diff_time` drops samples from one side to line them up, but only at a resync
+    (after a playback underrun, or past a 5 ms tolerance with drift compensation). `PipeWire`'s
+    (`src/modules/module-echo-cancel.c`, commit `318141257335`): ring buffers for the record and
+    the play side, a second "delayed" play ring a fixed delay behind, and the play side's
+    excess over what was recorded this cycle dropped as too old. Zed
+    (`crates/audio/src/audio_pipeline.rs` and `audio_pipeline/echo_canceller.rs`, commit
+    `51241d4560e9`): WebRTC's APM behind a mutex, `process_reverse_stream` in the output path
+    and `process_stream` in the input callback, lined up by nothing but the order the two
+    threads call in, and AEC3's delay estimate for the rest.
+  - **Taken.** A queue from each reference into the canceller with silence where none came
+    (`PulseAudio`, `PipeWire`), and `PulseAudio`'s 5 ms tolerance before a timeline takes a stamp
+    again. AEC3's own delay estimate for the acoustic delay, as all three leave to WebRTC.
+  - **Better here.** Every 10 ms of reference is placed by its device stamp on a timeline, and the
+    canceller asks for the reference of the microphone chunk's own time, so a reader that runs
+    late (a write waited 2 s) or a render thread that runs early pairs nothing wrongly; Zed's
+    call order pairs whatever came last, and `PulseAudio` lines the two up only at a resync.
+    Each side keeps its own sample count between stamps, so a late wakeup moves nothing, and a
+    stamp further off than 5 ms moves the timeline at once, not only after an underrun. No lock
+    is shared with an audio thread (Zed's mutex sits in both callbacks); the callbacks only
+    convert and queue, allocating nothing, and AEC3, which allocates, runs on the reader. The
+    reference stops being given while she is muted, so the loopback records nothing then.
+  - **Costs and limits.** A frame is 512 samples and a chunk 160, so four frames in five wait
+    32 ms for the next frame's first samples before they leave: about 26 ms more from a word to
+    the speech process on average, which barge-in's 150 ms budget (acceptance 2) must now carry.
+    Carrying 10 ms chunks through the handoff instead of frames would remove it, at the cost of
+    changing the ring's capture side and its loom models; left for a later part. Noise
+    suppression and the high-pass filter run on every frame of a run that hears and speaks, a
+    test's recording included, as section 2.2 step 1 asks, so a recording's DC or steady tone
+    reaches the speech process changed. Not verified: the Windows and Linux lines (the loopback in
+    `sound::devices`), which this Mac cannot compile, and any real device: the lag of the
+    loopback behind her PCM (acceptance 2) and the ERLE on open speakers are measured on the
+    owner's PC, not here. Left: the energy fallback while no speech connection is up; the
+    loopback on macOS (a Core Audio tap, which needs System Audio Recording); the HUD notice
+    and the first-run calibration's echo figures.
 
 ## Surprises
 

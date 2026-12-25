@@ -179,8 +179,8 @@ pub fn components(
     speech: Speech,
     sound: Sound,
 ) -> Vec<Box<dyn Component>> {
-    let Sound { capture, playback } = sound;
-    let audio = AudioConfig { speech: speech.transport, capture, playback };
+    let Sound { capture, playback, loopback } = sound;
+    let audio = AudioConfig { speech: speech.transport, capture, loopback, playback };
     let mut components =
         vec![models, eileen_audio::component(&audio), eileen_learn::component(&LearnConfig)];
     components.extend(speech.sidecars);

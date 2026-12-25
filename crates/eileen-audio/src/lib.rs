@@ -1,7 +1,7 @@
 //! Eileen's audio (BUILD.md sections 2.8 and 4.7): capture, playback and loopback, on Windows
 //! through cpal at the endpoint's own rate (see Traps), on Linux through Eileen's client of the
-//! audio server and on macOS through Core Audio, with no loopback there yet, echo cancellation with
-//! the loopback as the far-end reference, the 16 kHz frames into the speech ring buffer and the
+//! audio server and on macOS through Core Audio, with no loopback there yet, echo cancellation in
+//! the capture path with the loopback or Eileen's own PCM as the far-end reference, the 16 kHz frames into the speech ring buffer and the
 //! core end of the speech pipe (decision D81), mute, duck, pause and playback accounting, and the
 //! test sources and sinks. WP4 builds it in parts.
 //!
@@ -107,6 +107,14 @@
 //!   alone, so the next reply is cancelled from its first words (`aec::tests`). sonora allocates
 //!   as it runs AEC3, so echo cancellation runs off the audio callbacks (`aec::tests` pins it).
 //!   No NaN or infinite sample from a device reaches sonora (`aec::tests`).
+//! - A component that both captures and plays takes the echo out of every frame before the ring
+//!   stores it (`echo`): against the loopback while one is given and runs, and Eileen's own PCM,
+//!   what the render callback handed the device, always; each reference placed by its device
+//!   stamps on a 16 kHz timeline, so a chunk of microphone audio meets the reference of its own
+//!   time however late the reader runs. A frame keeps its number and capture time and gains the
+//!   capture flags, and leaves at most one frame (32 ms) late. The render and loopback callbacks
+//!   only convert and queue it, allocating nothing (`echo::tests`). The loopback's stream runs
+//!   only while capture does.
 //! - The energy barge-in fallback counts no speech while AEC3 learns the room (its first 3 s of
 //!   sounding reference, and again after its reference changes), reports one onset per run of
 //!   speech windows, at the third (`energy::tests`), and allocates nothing.
@@ -340,13 +348,6 @@ use std::sync::{Arc, Mutex};
 
 use eileen_contracts::ports::Component;
 
-// The component cancels the echo in its capture path with this, and runs the energy fallback
-// while the speech process is not connected, in a later part; until then only their tests use
-// them.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the component wires echo cancellation in a later part")
-)]
 mod aec;
 mod capture;
 #[cfg_attr(
@@ -359,6 +360,7 @@ mod capture;
     expect(dead_code, reason = "this OS has no devices behind it yet")
 )]
 mod device;
+mod echo;
 #[cfg_attr(
     not(test),
     expect(dead_code, reason = "the component wires the energy fallback in a later part")
@@ -403,8 +405,7 @@ pub type SharedSource = Arc<Mutex<dyn AudioSource>>;
 /// test keeps a handle to the same sink to read back what was played.
 pub type SharedSink = Arc<Mutex<dyn AudioSink>>;
 
-/// What the audio component reads at start. A later part of WP4's audio series adds the
-/// loopback.
+/// What the audio component reads at start.
 #[derive(Clone, Default)]
 pub struct AudioConfig {
     /// The speech process's connections; `None` runs without the speech pipe, as the stub and
@@ -413,6 +414,11 @@ pub struct AudioConfig {
     /// Where the microphone's audio comes from: the endpoint (`microphone`, on Windows, Linux and
     /// macOS), or a test's [`WavSource`] or [`RoomMixer`] microphone. `None` captures nothing.
     pub capture: Option<SharedSource>,
+    /// What the speakers play, everything this computer sounds: echo cancellation's far-end
+    /// reference while it carries Eileen (`loopback`, on Windows and Linux, or a test's
+    /// [`RoomMixer`] loopback). `None`, as on macOS, cancels against her own PCM alone, so other
+    /// audio the computer plays is heard. Opened only while capture runs and she also speaks.
+    pub loopback: Option<SharedSource>,
     /// Where Eileen's speech plays: the endpoint (`speakers`, on Windows, Linux and macOS), or a test's
     /// [`CaptureSink`] or [`RoomMixer`] speaker. `None` plays nothing, and the speech process's
     /// PCM is dropped.
@@ -424,6 +430,7 @@ impl fmt::Debug for AudioConfig {
         f.debug_struct("AudioConfig")
             .field("speech", &self.speech.is_some())
             .field("capture", &self.capture.is_some())
+            .field("loopback", &self.loopback.is_some())
             .field("playback", &self.playback.is_some())
             .finish()
     }
@@ -437,6 +444,7 @@ pub fn component(cfg: &AudioConfig) -> Box<dyn Component> {
     Box::new(link::AudioComponent::new(
         cfg.speech.clone(),
         cfg.capture.clone(),
+        cfg.loopback.clone(),
         cfg.playback.clone(),
     ))
 }

@@ -10,20 +10,23 @@
 //! source's clock: the buffer's time plus the samples before it, so the ring's replayed flag needs
 //! no clock of its own.
 //!
-//! Echo cancellation is not here: sonora allocates as it runs AEC3 (`aec`'s module doc), so a
-//! later part of the audio series hands these 16 kHz chunks to the component's side and cancels
-//! the echo there, and the capture flags come from it. Until then every frame carries no capture
-//! flag.
+//! Echo cancellation is not here: sonora allocates as it runs AEC3 (`aec`'s module doc), so the
+//! ring's reader takes the echo out of these frames (`echo`), and the capture flags come from it.
+//! The framer gives every frame no capture flag.
 //!
 //! [`Capture`] is the component's side: it starts the source's stream with a framer in its
-//! callback, and stops it on a mute, which empties the ring.
+//! callback, and stops it on a mute, which empties the ring. When the component cancels echo and
+//! was given a loopback, the loopback's stream starts and stops with the microphone's, so nothing
+//! the speakers play is captured while Eileen is muted.
 
 use std::sync::PoisonError;
 use std::time::Duration;
 
 use eileen_contracts::speech::AUDIO_FRAME_SAMPLES;
+use eileen_trace::names;
 
 use crate::SharedSource;
+use crate::echo::{self, Counts, Echo, Line};
 use crate::resample::{ResampleError, Resampler, downmix};
 use crate::ring::{CaptureFlags, CaptureWriter, HANDOFF_FRAMES, STORE_FRAMES, SpeechRing};
 use crate::stream::{AudioStream, CaptureCallback, CaptureInfo, StreamFormat, StreamHealth};
@@ -163,7 +166,7 @@ impl Framer {
 }
 
 /// The time `samples` take at `rate_hz`.
-fn offset(samples: usize, rate_hz: u32) -> Duration {
+pub(crate) fn offset(samples: usize, rate_hz: u32) -> Duration {
     let samples = u64::try_from(samples).unwrap_or(u64::MAX);
     Duration::from_nanos(samples.saturating_mul(1_000_000_000) / u64::from(rate_hz.max(1)))
 }
@@ -173,7 +176,7 @@ fn offset(samples: usize, rate_hz: u32) -> Duration {
     clippy::cast_possible_truncation,
     reason = "the value is clamped to full scale first, and a NaN casts to zero"
 )]
-fn to_i16(sample: f32) -> i16 {
+pub(crate) fn to_i16(sample: f32) -> i16 {
     (sample.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16
 }
 
@@ -184,6 +187,12 @@ pub(crate) struct Capture {
     pub(crate) ring: SpeechRing,
     source: Option<SharedSource>,
     stream: Option<Box<dyn AudioStream>>,
+    /// The loopback, echo cancellation's reference of everything the speakers play, and its
+    /// stream while capture runs.
+    loopback: Option<SharedSource>,
+    loopback_stream: Option<Box<dyn AudioStream>>,
+    /// Reference pieces lost to a full queue so far.
+    reference_lost: u64,
     /// Mutes so far, so a write of audio can tell that one came while it waited.
     mutes: u64,
     /// What the last look found.
@@ -217,9 +226,27 @@ impl From<StreamHealth> for Hears {
 
 impl Capture {
     /// Capture from `source`, into an empty ring; nothing runs until [`Self::set`] starts it.
-    pub(crate) fn new(source: Option<SharedSource>) -> Self {
-        let ring = SpeechRing::new(STORE_FRAMES, HANDOFF_FRAMES);
-        Self { ring, source, stream: None, mutes: 0, hears: Hears::Audio }
+    /// Capture from `source`. With `own`, the reader's end of Eileen's own PCM, the echo is
+    /// taken out of every frame, against the `loopback` too when one is given.
+    pub(crate) fn new(
+        source: Option<SharedSource>,
+        loopback: Option<SharedSource>,
+        own: Option<Line>,
+    ) -> Self {
+        let mut ring = SpeechRing::new(STORE_FRAMES, HANDOFF_FRAMES);
+        ring.echo = own.map(Echo::new);
+        let loopback = loopback.filter(|_| ring.echo.is_some());
+        let (stream, loopback_stream) = (None, None);
+        Self {
+            ring,
+            source,
+            stream,
+            loopback,
+            loopback_stream,
+            reference_lost: 0,
+            mutes: 0,
+            hears: Hears::Audio,
+        }
     }
 
     /// Whether the capture stream runs.
@@ -239,6 +266,7 @@ impl Capture {
             if let Some(stream) = self.stream.take() {
                 stream.stop();
             }
+            self.stop_loopback();
             self.ring.capture_stopped();
             self.mutes = self.mutes.wrapping_add(1);
             return;
@@ -263,8 +291,45 @@ impl Capture {
             Ok(stream) => {
                 self.stream = Some(stream);
                 self.hears = Hears::Audio;
+                self.start_loopback();
             }
             Err(error) => tracing::warn!(%error, "capture did not start"),
+        }
+    }
+
+    /// Starts the loopback's stream, with a tap of echo cancellation's reference in its callback.
+    fn start_loopback(&mut self) {
+        let (Some(source), Some(echo)) = (self.loopback.as_ref(), self.ring.echo.as_mut()) else {
+            return;
+        };
+        let mut source = source.lock().unwrap_or_else(PoisonError::into_inner);
+        let format = source.format();
+        let (mut tap, line) = match echo::reference(format) {
+            Ok(halves) => halves,
+            Err(error) => {
+                tracing::warn!(%error, ?format, "the loopback did not start");
+                return;
+            }
+        };
+        let started = source.start(Box::new(move |buffer: &[f32], info: CaptureInfo| {
+            tap.push(buffer, info.captured_at);
+        }));
+        drop(source);
+        match started {
+            Ok(stream) => {
+                self.loopback_stream = Some(stream);
+                echo.set_loopback(Some(line));
+            }
+            Err(error) => tracing::warn!(%error, "the loopback did not start"),
+        }
+    }
+
+    fn stop_loopback(&mut self) {
+        if let Some(stream) = self.loopback_stream.take() {
+            stream.stop();
+        }
+        if let Some(echo) = self.ring.echo.as_mut() {
+            echo.set_loopback(None);
         }
     }
 
@@ -272,6 +337,7 @@ impl Capture {
     /// one that is back: a device thread stuck in the driver logs nothing itself, and zeros are no
     /// trouble to it.
     pub(crate) fn look(&mut self) {
+        self.look_at_echo();
         let Some(stream) = self.stream.as_mut() else { return };
         let hears = Hears::from(stream.health());
         let before = std::mem::replace(&mut self.hears, hears);
@@ -293,6 +359,38 @@ impl Capture {
     pub(crate) fn finish(&mut self) {
         if let Some(stream) = self.stream.take() {
             stream.stop();
+        }
+        self.stop_loopback();
+    }
+
+    /// Tells the echo canceller whether the loopback gives buffers, and logs what it counted.
+    fn look_at_echo(&mut self) {
+        let runs = self.loopback_stream.as_mut().is_some_and(|stream| !stream.health().stalled);
+        let Some(echo) = self.ring.echo.as_mut() else { return };
+        echo.loopback_runs(runs);
+        let Counts { repaired, refused, lost } = echo.take_counts();
+        if repaired > 0 {
+            tracing::warn!(
+                chunks = repaired,
+                "echo cancellation made samples that are not sound silence: the microphone, the \
+                 loopback or Eileen's own audio gave them"
+            );
+        }
+        if refused > 0 {
+            tracing::warn!(
+                chunks = refused,
+                "echo cancellation refused chunks, which went on as heard"
+            );
+        }
+        if lost > 0 {
+            self.reference_lost = self.reference_lost.saturating_add(lost);
+            tracing::warn!(
+                name: names::CHANNEL_FULL,
+                channel = "audio.echo.reference",
+                capacity = echo::QUEUE_PIECES,
+                times = self.reference_lost,
+                "echo cancellation's reference lost audio to a full queue"
+            );
         }
     }
 }
@@ -338,7 +436,7 @@ mod tests {
     fn a_microphone_that_gives_nothing_is_logged_once_and_once_more_when_it_is_back() {
         let source = Told::default();
         let health = Arc::clone(&source.0);
-        let mut microphone = Capture::new(Some(Arc::new(Mutex::new(source))));
+        let mut microphone = Capture::new(Some(Arc::new(Mutex::new(source))), None, None);
         let runs = StreamHealth { devices: 1, ..StreamHealth::default() };
         let stalled = StreamHealth { stalled: true, ..runs };
         let blank = StreamHealth { blank: true, ..runs };
