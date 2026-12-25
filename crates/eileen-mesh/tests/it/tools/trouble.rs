@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use super::*;
 
 /// Lets the second computer say that it has an agent of the first.
-async fn claim(world: &World, agent: &Value) {
+pub(super) async fn claim(world: &World, agent: &Value) {
     let agent: AgentId = serde_json::from_value(agent.clone()).unwrap();
     let (route, laptop) = (Route::CLAUDE, MachineId::from_random([1; 16]));
     let [label, folder, task] = ["claimed", "", "two"].map(str::to_owned);
@@ -24,14 +24,20 @@ async fn an_agent_is_found_on_the_computer_that_has_it() {
     let agent = world.start("Laptop", "one").await;
     // Another Eileen, which started nothing.
     let after = world.another();
+    let tell = async |text: &str| {
+        let asked = Instant::now();
+        let told = after.call("mesh_tell", json!({"agent": agent, "text": text})).await.unwrap();
+        assert_eq!(told["machine"], "Laptop");
+        asked.elapsed()
+    };
     after.net.set(0, Way::Silent);
-    let asked = Instant::now();
-    let told = after.call("mesh_tell", json!({"agent": agent, "text": "two"})).await.unwrap();
-    assert_eq!(told["machine"], "Laptop");
-    assert_eq!(asked.elapsed(), SECOND * 10, "one that keeps silent does not take all the time");
-    let asked = Instant::now();
-    after.call("mesh_stop", json!({"agent": agent})).await.unwrap();
-    assert_eq!(asked.elapsed(), Duration::ZERO, "it is known now where the agent is");
+    let takes = tell("two").await;
+    assert_eq!(takes, SECOND * 10, "one that keeps silent does not take all the time");
+    assert_eq!(tell("three").await, SECOND * 10, "it may have the agent too, so it is asked again");
+    after.net.set(0, Way::There);
+    tell("four").await;
+    after.net.set(0, Way::Silent);
+    assert_eq!(tell("five").await, Duration::ZERO, "it is known now where the agent is");
 
     let lost = after.call("mesh_stop", json!({"agent": nobody()})).await.unwrap_err();
     assert!(lost.contains("It may be on one that could not: \"Desk\"."), "{lost}");
@@ -58,23 +64,22 @@ async fn a_computer_cannot_pass_off_an_agent_of_another_ones_as_its_own() {
 async fn of_two_calls_that_look_for_an_agent_at_once_both_ask_one_computer() {
     let world = World::new(&["Desk", "Laptop"]);
     let agent = world.start("Desk", "one").await;
-    claim(&world, &agent).await;
     let after = world.another();
     let tell = |text: &str| after.call("mesh_tell", json!({"agent": agent, "text": text}));
-    // The first look sees it on Desk alone, and the second on Laptop alone.
-    after.net.set(1, Way::Silent);
+    // The first look sees it on Desk alone. The second begins before that one is over, ends after
+    // it, and sees the agent on Laptop alone.
+    after.net.set(0, Way::Late(2));
     let second = async {
         sleep(SECOND).await;
-        after.net.set(0, Way::Silent);
-        after.net.set(1, Way::There);
-        let ((), told) = tokio::join!(
-            async {
-                sleep(SECOND).await;
-                after.net.set(0, Way::There);
-            },
-            tell("three")
-        );
-        told
+        claim(&after, &agent).await;
+        after.net.set(0, Way::Restarted);
+        after.net.set(1, Way::Late(2));
+        let there = async {
+            sleep(SECOND / 2).await;
+            after.net.set(0, Way::There);
+            after.net.set(1, Way::There);
+        };
+        tokio::join!(tell("three"), there).0
     };
     let (first, second) = tokio::join!(tell("two"), second);
     for told in [first, second] {

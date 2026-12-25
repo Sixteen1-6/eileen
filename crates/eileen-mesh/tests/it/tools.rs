@@ -1,6 +1,7 @@
 //! The tools over whole hosts, as a model calls them. The agents do what their messages say, and a
 //! computer can go away, keep silent, answer late or lose its answers.
 
+mod claims;
 mod lost;
 mod restart;
 mod trouble;

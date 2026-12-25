@@ -186,6 +186,7 @@ fn quoting(text: &str) -> Vec<Trouble> {
     let (text, some) = (|| text.to_owned(), || vec![text.to_owned(); 3]);
     let agent = AgentId::from_parts(1, 1);
     let mut errors = vec![
+        Trouble::TwoHaveIt { agent, on: (text(), text()) },
         Trouble::Unknown { given: some(), takes: &["task"] },
         Trouble::Arguments(text()),
         Trouble::NotAnAgent(text()),

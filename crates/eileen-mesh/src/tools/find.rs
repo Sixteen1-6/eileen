@@ -4,11 +4,12 @@ use std::collections::{BTreeMap, VecDeque};
 
 use eileen_contracts::ids::AgentId;
 
+use super::list::Listed;
 use super::trouble::{Of, Trouble};
 use crate::backend::{Machine, MeshError};
 use crate::node::MachineId;
 
-/// How many agents' computers are remembered.
+/// How many agents of each computer are remembered.
 const REMEMBERED: usize = 1024;
 
 /// The paired computers, by the names the person gave them.
@@ -72,13 +73,15 @@ fn same_name(one: &str, other: &str) -> bool {
     one.trim().to_lowercase() == other.trim().to_lowercase()
 }
 
-/// Which computer each agent is on, as far as it was asked for since this Eileen started. An agent
-/// stays where it was first found, so no other computer can take it over later by its id.
+/// Which computer each agent is on, as far as this Eileen knows for sure: it started the agent
+/// there, or found it there when it asked every computer. An agent stays on the first one, so no
+/// other can take it over later by its id.
 #[derive(Debug, Default)]
 pub(super) struct Known {
     on: BTreeMap<AgentId, MachineId>,
-    /// The oldest first.
-    order: VecDeque<AgentId>,
+    /// The agents of each computer, the oldest first. So one that says it has thousands makes
+    /// nobody forget those of another.
+    order: BTreeMap<MachineId, VecDeque<AgentId>>,
 }
 
 impl Known {
@@ -86,18 +89,44 @@ impl Known {
         self.on.get(&agent).cloned()
     }
 
-    /// Remembers where an agent was found, and gives the computer it is held to: the first.
-    pub(super) fn learn(&mut self, agent: AgentId, machine: &MachineId) -> MachineId {
-        if let Some(first) = self.on.get(&agent) {
-            return first.clone();
+    /// Whether an agent is on another computer than `machine`.
+    pub(super) fn elsewhere(&self, agent: AgentId, machine: &MachineId) -> bool {
+        self.on.get(&agent).is_some_and(|on| on != machine)
+    }
+
+    /// Remembers where an agent is, unless that is known.
+    pub(super) fn learn(&mut self, agent: AgentId, machine: &MachineId) {
+        if self.on.contains_key(&agent) {
+            return;
         }
-        if self.order.len() >= REMEMBERED
-            && let Some(oldest) = self.order.pop_front()
+        let order = self.order.entry(machine.clone()).or_default();
+        if order.len() >= REMEMBERED
+            && let Some(oldest) = order.pop_front()
         {
             self.on.remove(&oldest);
         }
+        order.push_back(agent);
         self.on.insert(agent, machine.clone());
-        self.order.push_back(agent);
-        machine.clone()
+    }
+
+    /// Learns from what every paired computer said that it has. Nothing, if one of them could not
+    /// be asked: it may have had an agent first that another now says is its own. An agent that two
+    /// of them have is on neither for sure.
+    pub(super) fn learn_from(&mut self, lists: &[(&Machine, Listed)]) {
+        let mut on: BTreeMap<AgentId, Option<&MachineId>> = BTreeMap::new();
+        for (one, list) in lists {
+            // One that was never linked was given no agent.
+            let Some(id) = &one.id else { continue };
+            let Some(Ok(list)) = list else { return };
+            for agent in &list.agents {
+                let on = on.entry(agent.id).or_insert(Some(id));
+                *on = on.filter(|first| *first == id);
+            }
+        }
+        for (agent, machine) in on {
+            if let Some(machine) = machine {
+                self.learn(agent, machine);
+            }
+        }
     }
 }

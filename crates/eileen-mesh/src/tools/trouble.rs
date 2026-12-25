@@ -56,10 +56,12 @@ pub(super) enum Trouble {
     #[error("{}", lost(*.agent, .unasked))]
     NoAgent { agent: AgentId, unasked: Vec<String> },
     #[error(
-        "Two computers say that they have the agent {0}, so nothing was asked of either. Tell the \
-         person: one of them says what is not so."
+        "Two computers say that they have the agent {agent}, {} and {}, so nothing was asked of \
+         either. Tell the person: one of them says what is not so.",
+        quoted(&.on.0),
+        quoted(&.on.1)
     )]
-    TwoHaveIt(AgentId),
+    TwoHaveIt { agent: AgentId, on: (String, String) },
     #[error("{}", came_of(.machine, *.of, .error))]
     Asked { machine: String, of: Of, error: MeshError },
 }

@@ -152,7 +152,11 @@ impl MeshTools {
             None => machines.0.iter().collect(),
         };
         let lists = self.lists(wanted, by).await;
-        Ok(list::list(&machines, lists, self.clock.wall(), halves(spec::LIST)))
+        let all_were_asked = lists.len() == machines.0.len();
+        if all_were_asked {
+            self.known().learn_from(&lists);
+        }
+        Ok(list::list(&machines, &self.known(), lists, self.clock.wall(), halves(spec::LIST)))
     }
 
     async fn start(&self, args: MeshStart, by: Instant) -> Result<MeshAgent, Trouble> {
@@ -169,10 +173,10 @@ impl MeshTools {
         };
         let (start, of) = (open.request.clone(), Of::Start { again: open.again });
         let agent = start.agent;
-        let answer = open.answered(ask(by, self.backend.start(&machine, start)).await);
-        let answer = self.agent(&machines, &machine, of, answer)?;
+        // It is there or nowhere, also when nobody hears whether it was started.
         self.known().learn(agent, &machine);
-        Ok(answer)
+        let answer = open.answered(ask(by, self.backend.start(&machine, start)).await);
+        self.agent(&machines, &machine, of, answer)
     }
 
     async fn new_start(
@@ -328,23 +332,26 @@ impl MeshTools {
             return Ok(found);
         }
         let lists = self.lists(machines.0.iter().collect(), by).await;
+        let mut known = self.known();
+        known.learn_from(&lists);
         for agent in std::mem::take(&mut found.nowhere) {
             let has = |list: &AgentList| list.agents.iter().any(|one| one.id == agent);
-            let on: Vec<_> = lists
-                .iter()
-                .filter(|(_, list)| matches!(list, Some(Ok(list)) if has(list)))
-                .filter_map(|(one, _)| one.id.as_ref())
-                .collect();
-            match on.as_slice() {
-                [] => found.nowhere.push(agent),
-                [machine] => {
-                    // Another call may have found it meanwhile, and on another computer.
-                    let machine = self.known().learn(agent, machine);
-                    found.on.push((agent, machine));
+            let on = lists.iter().filter(|(_, list)| matches!(list, Some(Ok(list)) if has(list)));
+            let on: Vec<_> = on.filter_map(|(one, _)| one.id.as_ref()).collect();
+            // Another call may have found out meanwhile, and that it is on another computer.
+            match (known.of(agent), on.as_slice()) {
+                (Some(machine), _) => found.on.push((agent, machine)),
+                (None, []) => found.nowhere.push(agent),
+                // One that could not be asked may have it too. So this one has it for this call and
+                // is not remembered: the next call asks all of them again.
+                (None, [machine]) => found.on.push((agent, (*machine).clone())),
+                (None, [one, other, ..]) => {
+                    let on = (machines.name_of(one), machines.name_of(other));
+                    return Err(Trouble::TwoHaveIt { agent, on });
                 }
-                [..] => return Err(Trouble::TwoHaveIt(agent)),
             }
         }
+        drop(known);
         let unasked = lists.iter().filter(|(_, list)| !matches!(list, Some(Ok(_))));
         // One that was never linked was given no agent.
         let unasked = unasked.filter_map(|(one, _)| one.id.as_ref());
