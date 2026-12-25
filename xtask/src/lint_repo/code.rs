@@ -8,13 +8,13 @@
 //!   outer, under any depth of `cfg_attr`) only in a `-mac` crate's `ffi` module, the crate
 //!   directly under `crates/`, and only for one of `MAC_LINKS` (its `name` and `kind` in any order
 //!   and spacing, no other key): Apple's `CoreAudio`, `AudioToolbox` or `AVFoundation` framework,
-//!   `LocalAuthentication` in `eileen-shell-mac` alone, or the Objective-C runtime (BUILD.md
-//!   sections 3.1 and 4.1). No build script may print `rustc-link-lib`, `rustc-link-arg` or
-//!   `rustc-flags`, and no `.cargo/config` may pass `-l` or a `link-arg` in `rustflags` or set a
-//!   build script's link output. Any other native library needs a crate and a row in section 4.1's
-//!   table (check 15, not built yet). Not seen: a `link` that a macro pastes into an attribute
-//!   (`#[$($t)*]` called with `link(...)`), and flags that come from the `RUSTFLAGS` environment of
-//!   a workflow.
+//!   `LocalAuthentication` in `eileen-shell-mac` alone, the frameworks of the HUD's windows in
+//!   `eileen-hud-mac` alone, or the Objective-C runtime (BUILD.md sections 3.1 and 4.1). No build
+//!   script may print `rustc-link-lib`, `rustc-link-arg` or `rustc-flags`, and no `.cargo/config`
+//!   may pass `-l` or a `link-arg` in `rustflags` or set a build script's link output. Any other
+//!   native library needs a crate and a row in section 4.1's table (check 15, not built yet). Not
+//!   seen: a `link` that a macro pastes into an attribute (`#[$($t)*]` called with `link(...)`), and
+//!   flags that come from the `RUSTFLAGS` environment of a workflow.
 //! - Check 14: no source names a vendor credential path or the persistent MCP registration
 //!   command; `Command::new` and `#[expect(clippy::disallowed_methods)]` only at the sites
 //!   `xtask/tidy/disallowed-methods.toml` lists (section 4b.2's exemptions).
@@ -128,11 +128,17 @@ fn check_unsafe(path: &str, code: &str, findings: &mut Vec<Finding>) {
 
 /// The native libraries a `-mac` crate's `ffi` module may link: a `name`, its `kind`, and the one
 /// crate that may, or `None` for each of them.
-const MAC_LINKS: [(&str, Option<&str>, Option<&str>); 5] = [
+const MAC_LINKS: [(&str, Option<&str>, Option<&str>); 11] = [
     ("\"CoreAudio\"", Some("\"framework\""), None),
     ("\"AudioToolbox\"", Some("\"framework\""), None),
     ("\"AVFoundation\"", Some("\"framework\""), None),
     ("\"LocalAuthentication\"", Some("\"framework\""), Some("eileen-shell-mac")),
+    ("\"AppKit\"", Some("\"framework\""), Some("eileen-hud-mac")),
+    ("\"CoreFoundation\"", Some("\"framework\""), Some("eileen-hud-mac")),
+    ("\"CoreGraphics\"", Some("\"framework\""), Some("eileen-hud-mac")),
+    ("\"CoreText\"", Some("\"framework\""), Some("eileen-hud-mac")),
+    ("\"IOKit\"", Some("\"framework\""), Some("eileen-hud-mac")),
+    ("\"QuartzCore\"", Some("\"framework\""), Some("eileen-hud-mac")),
     ("\"objc\"", None, None),
 ];
 
@@ -226,9 +232,10 @@ fn check_links(path: &str, text: &str, code: &str, findings: &mut Vec<Finding>) 
                     args.join(", ")
                 ),
                 "link only CoreAudio, AudioToolbox or AVFoundation with `kind = \"framework\"`, \
-                 LocalAuthentication so in `eileen-shell-mac` alone, or `name = \"objc\"`; any \
-                 other native library needs a crate and a row in BUILD.md section 4.1's native \
-                 table",
+                 LocalAuthentication so in `eileen-shell-mac` alone, AppKit, CoreFoundation, \
+                 CoreGraphics, CoreText, IOKit and QuartzCore so in `eileen-hud-mac` alone, or \
+                 `name = \"objc\"`; any other native library needs a crate and a row in BUILD.md \
+                 section 4.1's native table",
             ));
         }
     }
