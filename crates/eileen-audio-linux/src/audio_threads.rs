@@ -126,8 +126,10 @@ impl Asks {
 mod tests {
     use std::sync::Mutex;
     use std::sync::atomic::AtomicU32;
+    use std::time::Duration;
 
     use eileen_trace::test_support::capture;
+    use tokio::time::Instant;
 
     use super::*;
 
@@ -138,9 +140,16 @@ mod tests {
         ThreadId::current().get()
     }
 
-    /// The id of a thread that has ended.
+    /// The id of a thread that has ended. `join` returns a little before the kernel takes the
+    /// thread out of `/proc/self/task`, so this waits until its id names no thread, for 5 s at most.
     fn ended_thread() -> u64 {
-        spawn_named("ended", this_thread).unwrap().join().unwrap()
+        let id = spawn_named("ended", this_thread).unwrap().join().unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while ThreadId::of_this_process(id).is_ok() {
+            assert!(Instant::now() < until, "thread {id} is still listed 5 s after its join");
+            std::thread::yield_now();
+        }
+        id
     }
 
     #[test]
