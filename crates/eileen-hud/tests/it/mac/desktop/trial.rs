@@ -190,7 +190,7 @@ async fn captures() {
 /// What tells an app in full-screen mode, a film in it, slides and a hidden menu bar apart.
 #[tokio::test]
 async fn signs_of_an_app_that_has_the_screen() {
-    let watches = watch("24").await;
+    let watches = watch("30").await;
     let app = OtherApp::open("Signs").await;
     for (what, on) in [("full", true), ("film", true), ("film", false), ("full", false)] {
         println!("TRIAL now {what} {on}");
@@ -202,14 +202,68 @@ async fn signs_of_an_app_that_has_the_screen() {
         app.set(what, on);
         sleep(Duration::from_secs(1)).await;
     }
-    for hides in ["true", "false"] {
-        let bar = format!(
-            "tell application \"System Events\" to tell dock preferences to set autohide menu bar to {hides}"
+    for (what, hides) in [
+        ("autohide menu bar", true),
+        ("autohide", true),
+        ("autohide menu bar", false),
+        ("autohide", false),
+    ] {
+        let set = format!(
+            "tell application \"System Events\" to tell dock preferences to set {what} to {hides}"
         );
-        tried(&bar, run("/usr/bin/osascript", &["-e", &bar])).await;
+        tried(&set, run("/usr/bin/osascript", &["-e", &set])).await;
         sleep(Duration::from_secs(2)).await;
     }
     app.quit().await;
+    watches.await.unwrap();
+    panic!("the trial's notes");
+}
+
+/// How many windows the HUD shows now.
+async fn shown(hud: &Hud) -> String {
+    let list = "
+        ObjC.import('Cocoa');
+        function run([pid]) {
+            const list = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0);
+            const all = ObjC.deepUnwrap(ObjC.castRefToObject(list));
+            return `${all.filter(window => window.kCGWindowOwnerPID == pid).length} windows`;
+        }";
+    script(list, &[&hud.child.id().unwrap().to_string()]).await
+}
+
+/// Who keeps the display awake while a real player shows a film, and what the HUD does then.
+#[tokio::test]
+async fn a_film_in_a_player() {
+    let frameworks = ["AVFoundation", "CoreMedia", "CoreVideo", "Foundation"];
+    let frameworks = frameworks.map(|name| ["-framework", name]).concat();
+    let makes = compiled("makes-a-film", include_str!("trial_film.m"), &frameworks).await;
+    let film = format!("{}/Film.mov", programs());
+    tried("a film", run(makes, &[&film])).await;
+    let watches = watch("60").await;
+    let mut hud = Hud::start();
+    hud.say(busy()).await;
+    tried("open", run("/usr/bin/open", &["-a", "QuickTime Player", &film])).await;
+    sleep(Duration::from_secs(4)).await;
+    let player = "tell application \"QuickTime Player\" to";
+    let keys = "tell application \"System Events\" to keystroke";
+    for line in [
+        format!("{player} play front document"),
+        format!("{player} present front document"),
+        format!("{player} pause front document"),
+        format!("{player} play front document"),
+        format!("{keys} \"f\" using {{control down, command down}}"),
+        format!("{keys} space"),
+        format!("{keys} space"),
+        format!("{player} quit"),
+    ] {
+        let tries = tried(&line, run("/usr/bin/osascript", &["-e", &line]));
+        if timeout(Duration::from_secs(8), tries).await.is_err() {
+            println!("TRIAL {line}: no answer");
+        }
+        sleep(Duration::from_secs(3)).await;
+        println!("TRIAL after {line}: {} show, {} in front", shown(&hud).await, front().await);
+    }
+    hud.end().await;
     watches.await.unwrap();
     panic!("the trial's notes");
 }

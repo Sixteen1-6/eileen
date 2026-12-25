@@ -3,6 +3,7 @@
 #import <AppKit/AppKit.h>
 #import <IOKit/pwr_mgt/IOPMLib.h>
 #include <dlfcn.h>
+#include <libproc.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -44,11 +45,22 @@ static NSString *covers(NSRunningApplication *front) {
     return @"none";
 }
 
+// Every process that keeps the display awake, and for whom.
 static NSString *awake(void) {
-    CFDictionaryRef status = NULL;
-    IOPMCopyAssertionsStatus(&status);
-    NSDictionary *is = CFBridgingRelease(status);
-    return [NSString stringWithFormat:@"%@", is[@"PreventUserIdleDisplaySleep"]];
+    CFDictionaryRef by_process = NULL;
+    IOPMCopyAssertionsByProcess(&by_process);
+    NSDictionary *all = CFBridgingRelease(by_process);
+    NSMutableArray *who = [NSMutableArray array];
+    for (NSNumber *pid in all) {
+        char name[256] = "";
+        proc_name(pid.intValue, name, sizeof name);
+        for (NSDictionary *asks in all[pid]) {
+            NSString *kind = asks[@"AssertType"];
+            if (![kind containsString:@"Display"]) continue;
+            [who addObject:[NSString stringWithFormat:@"%s %@ '%@' for %@", name, kind, asks[@"AssertName"], asks[@"AssertionOnBehalfOfPID"] ?: @"itself"]];
+        }
+    }
+    return [[who sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@" + "];
 }
 
 int main(int count, const char **args) {
@@ -92,6 +104,15 @@ int main(int count, const char **args) {
                 }
             }
         }
+        NSRunningApplication *front = NSWorkspace.sharedWorkspace.frontmostApplication;
+        NSDate *before_looks = NSDate.date;
+        for (int look = 0; look < 20; look++) {
+            @autoreleasepool {
+                covers(front);
+                awake();
+            }
+        }
+        printf("WATCH a look takes %.3f ms\n", -before_looks.timeIntervalSinceNow * 1000 / 20);
     }
     return 0;
 }
