@@ -455,8 +455,8 @@ panels (`NSPanel`) that have neither a frame nor a shadow: the overlay, which le
 through, and above it the strip, which takes them. Both stand on every space, above every app's
 windows, the Dock and the menu bar, and leave the keyboard and the front to the user's app. A panel
 holds a finished picture, and gets a new one only when its layer changed, so nothing is drawn while
-the HUD stands still. The clicks and the news of the display come next, and then the program, whose
-tests show the windows: they need the first thread of a process, which a test does not have.
+the HUD stands still. The tests of the program show the windows, once there is one on a Mac: they
+need the first thread of a process, which a test does not have.
 
 - **Read.** Handy 0.10.3, whose overlay shows while the user dictates
   ([overlay.rs](https://github.com/cjpais/Handy/blob/v0.10.3/src-tauri/src/overlay.rs), MIT); the
@@ -488,6 +488,30 @@ tests show the windows: they need the first thread of a process, which a test do
     Apache-2.0), and Firefox gave it to its helper processes
     ([bug 1812567](https://bugzilla.mozilla.org/show_bug.cgi?id=1812567)). Here it stays for good, so
     the HUD cannot come to the front later either.
+
+### The HUD's clicks and wakes (`claude/project-thread-4aet1j`)
+
+`MacHudSurface` waits for the next event as `HudSurface` has it: a press of the main button on the
+strip, a change to the display, a call of the waker from another thread, or the end of the time. A
+wait costs nothing until one of them comes. Every click says `physical: false`, because nothing here
+can yet tell a press of the user's hand from one that a program made.
+
+- **Read.** GLFW 3.4
+  ([cocoa_window.m](https://github.com/glfw/glfw/blob/3.4/src/cocoa_window.m), zlib) and SDL 3.2.0
+  ([SDL_cocoaevents.m](https://github.com/libsdl-org/SDL/blob/release-3.2.0/src/video/cocoa/SDL_cocoaevents.m),
+  zlib). Ideas only; no code was copied.
+- **The same.** The app waits in `nextEventMatchingMask` until a date, and another thread ends that
+  with an event of the program's own, which it posts before all others.
+- **Better here.**
+  - GLFW posts an event for every call. Here one is on its way at a time, however often the core's
+    lines wake the HUD before it looks.
+  - Both hand every event on to `AppKit`. Here a press of the main button goes no further than the
+    HUD, so it can make no window the one with the keyboard.
+  - A click is where and when the button went down, as the event has it, and not where the pointer is
+    by the time the HUD looks. The pixel it hits is worked out from the rectangle that the window
+    shows (`every_pixel_of_a_window_comes_back`), so a button never answers beside itself.
+  - After every change to the displays the frame is drawn again, also when the display is as it was:
+    the system may have moved the windows meanwhile, and a click would hit what is no longer there.
 
 ## Surprises
 
