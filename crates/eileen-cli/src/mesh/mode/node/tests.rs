@@ -154,7 +154,7 @@ fn the_log_says_when_each_begins_and_ends() {
         let said =
             log.events.iter().map(|line| ["message", "id", "home"].map(|it| &line.fields[it]));
         let says = says.map(|(says, one)| [says.clone(), one.id.to_string(), one.home.to_string()]);
-        assert!(said.eq(says.iter().map(|says| says.each_ref())), "{log:?}");
+        assert!(said.eq(says.iter().map(<[_; 3]>::each_ref)), "{log:?}");
         let names = ["desk", "fix-login"];
         assert!(!names.iter().any(|name| format!("{log:?}").contains(name)), "{log:?}");
     }
