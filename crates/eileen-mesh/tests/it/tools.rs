@@ -581,3 +581,15 @@ async fn an_interrupt_ends_the_turn_and_keeps_the_agent() {
     assert_eq!(interrupted.unwrap()["state"], "working", "as it was last");
     assert_eq!(asked.elapsed(), SECOND * 14);
 }
+
+#[tokio::test(start_paused = true)]
+async fn the_longest_folder_there_is_comes_back_whole() {
+    let world = World::new(&["Desk"]);
+    let path = r"C:\".to_owned() + &r"a\".repeat(510);
+    // JSON writes each `\` as two characters, so none takes more room than the second.
+    for folder in [path, r"\".repeat(1_024)] {
+        let args = json!({"machine": "Desk", "name": "a", "folder": folder, "task": "one"});
+        let started = world.call("mesh_start", args).await.unwrap();
+        assert_eq!(started["folder"], json!(folder));
+    }
+}
