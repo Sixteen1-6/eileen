@@ -379,7 +379,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ]
     },
     "Content": {
-      "description": "One block of a tool result. Never structured content beside an image: models see `output`\nas one JSON text block.",
+      "description": "One block of a tool result. Never structured content beside an image: models see `output`\nas one JSON text block, unless the content has a text of its own, as `desktop_tree`'s has.",
       "oneOf": [
         {
           "additionalProperties": false,

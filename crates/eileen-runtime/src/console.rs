@@ -50,6 +50,9 @@
 //!   does). So the composition root gives the view its own subscriber and runs
 //!   [`Console::follow`] on a thread of its own, never on a runtime worker: a stalled terminal
 //!   then holds that thread only, the bus goes on, and the view says how much it missed.
+//! - **The mute key.** A view [`Console::with_keys`] names the key on the muted line and says what
+//!   of the mute it has printed ([`Printed`]) only after the write and its flush, so a press of the
+//!   key never names a mute the terminal did not show (`cli::run::view::keys`).
 //!
 //! Prior art, read in its source. Codex CLI (`openai/codex` at `e22a98b1`,
 //! `codex-rs/exec/src/event_processor_with_human_output.rs` and `utils/cli/src/terminal_text.rs`)
@@ -72,7 +75,8 @@ use eileen_contracts::bus::{
     BusEvent, CancelSource, FixAction, QueueReason, TurnRoute, UserError, UserErrorKind,
 };
 use eileen_contracts::connectors::SidecarId;
-use eileen_contracts::ids::{Envelope, JobId, TurnId};
+use eileen_contracts::hud::MuteSeen;
+use eileen_contracts::ids::{Envelope, JobId, PressId, TurnId};
 use eileen_contracts::jobs::{JobKind, Route};
 use tokio::sync::watch;
 
@@ -83,6 +87,8 @@ use crate::bus::Subscriber;
 mod screen;
 mod text;
 
+#[cfg(test)]
+pub(crate) use self::screen::MUTED_KEYS;
 pub use self::screen::Screen;
 pub use self::text::{MAX_COLUMNS, MAX_ROWS};
 
@@ -100,9 +106,21 @@ pub enum ConsoleError {
     Write(#[source] io::Error),
 }
 
+/// The core's mute as the console has printed it: the mute and its number, and the last press the
+/// core took. A key in the terminal says what the person saw from this.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Printed {
+    /// The mute the microphone's line shows, by its number.
+    pub mark: MuteSeen,
+    /// The last press the core took (`MuteMark::answers`).
+    pub answers: Option<PressId>,
+}
+
 /// The console view over an output.
 pub struct Console<W> {
     out: W,
+    /// Where it says what of the mute it has printed, when a key in the terminal unmutes.
+    printed: Option<watch::Sender<Option<Printed>>>,
     /// Each unfinished job's name, already made safe to print.
     names: BTreeMap<JobId, String>,
     /// What of the screen has been printed.
@@ -126,8 +144,17 @@ impl<W: Write> Console<W> {
     #[must_use]
     pub fn new(out: W) -> Self {
         let told = Told::default();
-        let brain = Brain::Starting;
-        Self { out, names: BTreeMap::new(), told, brain, to_brain: false, asked: None }
+        let (names, brain) = (BTreeMap::new(), Brain::Starting);
+        Self { out, printed: None, names, told, brain, to_brain: false, asked: None }
+    }
+
+    /// The view where a key in the terminal mutes and unmutes: the muted line names the key, and
+    /// `printed` gets the mute once its line is written and flushed, never before.
+    #[must_use]
+    pub fn with_keys(mut self, printed: watch::Sender<Option<Printed>>) -> Self {
+        self.told.keys = true;
+        self.printed = Some(printed);
+        self
     }
 
     /// Writes the lines `event` gives, if it gives any, and flushes them.
@@ -160,8 +187,16 @@ impl<W: Write> Console<W> {
                 Ok(()) = screen.changed() => true,
             };
             // The senders wait for this borrow, so it ends before anything is written.
-            let news = self.told.news(&screen.borrow_and_update());
+            let (news, mute) = {
+                let screen = screen.borrow_and_update();
+                (self.told.news(&screen), screen.mute())
+            };
             self.write(&news)?;
+            // Written and flushed: the terminal shows this mute now.
+            if let (Some(printed), Some((mark, answers))) = (&self.printed, mute) {
+                let now = Some(Printed { mark, answers });
+                printed.send_if_modified(|old| std::mem::replace(old, now) != now);
+            }
             if !running {
                 return Ok(());
             }
