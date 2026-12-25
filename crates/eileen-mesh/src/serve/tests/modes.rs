@@ -2,12 +2,14 @@
 //! by either of them.
 
 use eileen_contracts::ids::BypassId;
-use eileen_contracts::mesh::{AgentEvent, Bypass, ModeNow, PermitBy};
+use eileen_contracts::mesh::{AgentEvent, Bypass, ModeNow, PermitAnswer, PermitBy};
 
 use super::world::{Fault, roster};
 use super::*;
 use crate::agents::NO_MODE;
-use crate::host::tests::{body, events, id as agent};
+use crate::host::tests::{body, events, id as agent, tell};
+use crate::mode::tests::{after, all, mode, one};
+use crate::node::BAD_REQUEST;
 
 /// Home, and the computer of its agents with what shows the mode there.
 struct Two {
@@ -42,15 +44,6 @@ async fn two() -> Two {
     Two { wires, home, permits, node, modes }
 }
 
-fn mode(number: u128) -> BypassId {
-    BypassId::from_parts(1, number)
-}
-
-/// The mode for all agents there.
-fn all(number: u128, left_s: impl Into<Option<u32>>) -> Bypass {
-    Bypass { id: mode(number), agent: None, left_s: left_s.into() }
-}
-
 impl Two {
     /// The user has these on at home.
     async fn on(&self, these: &[Bypass]) {
@@ -77,7 +70,8 @@ impl Two {
     /// Home says yes by the mode to what agent 1 wants.
     async fn yes(&self) -> Result<(), MeshError> {
         let request = self.permits.open().remove(0);
-        let yes = self.permits.settle(&request, true, PermitBy::Bypass, None).await;
+        let (yes, by) = (PermitAnswer::AllowOnce, PermitBy::Bypass);
+        let yes = self.permits.settle(&request, yes, by, None).await;
         settle().await;
         yes.map(drop)
     }
@@ -109,16 +103,15 @@ impl Two {
 }
 
 fn heard(node: &Computer) -> Vec<String> {
-    let said = |event| match event {
-        AgentEvent::Said { text } => Some(text.get().clone()),
-        _ => None,
+    let said = |event| {
+        if let AgentEvent::Said { text } = event { Some(text.get().clone()) } else { None }
     };
     events(&node.host, 1).into_iter().filter_map(said).collect()
 }
 
 const ON: &str = "everything is allowed";
 const OVER: &str = "it is over";
-const YES: &str = "true by Bypass: None";
+const YES: &str = "Some(ThisCall) by Bypass: None";
 
 fn is_no_mode(answer: &Result<(), MeshError>) -> bool {
     matches!(answer, Err(MeshError::Refused(refusal)) if refusal.code == NO_MODE)
@@ -132,7 +125,7 @@ async fn home_turns_it_on_and_the_other_computer_shows_it_until_somebody_there_e
     assert_eq!(two.knows(1), Shows::No, "nobody has turned it on");
     assert!(is_no_mode(&two.yes().await));
 
-    let of_one = Bypass { agent: Some(agent(1)), ..all(1, 600) };
+    let of_one = Bypass { ends: after(600), ..one(1, 1) };
     two.permits.mode(&id(2), vec![of_one]);
     assert_eq!(two.knows(1), Shows::NotYet);
     two.modes.changed().await;
@@ -170,6 +163,41 @@ async fn home_turns_it_on_and_the_other_computer_shows_it_until_somebody_there_e
 
 fn words(words: &[&str]) -> Vec<String> {
     words.iter().map(|&word| word.to_owned()).collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn one_for_an_agent_that_is_not_there_yet_waits_for_it() {
+    let two = two().await;
+    two.on(&[one(1, 1), all(2, 600)]).await;
+    assert_eq!([two.knows(1), two.knows(2)], [Shows::NotYet, Shows::Yes]);
+    assert_eq!(two.shown(), [mode(2)]);
+    two.starts("want the mode").await;
+    assert_eq!([two.knows(1), two.knows(2)], [Shows::Yes; 2]);
+    assert_eq!(two.shown(), [mode(1), mode(2)]);
+}
+
+/// What the mode allows is one call, and only the person's own yes can be for more.
+#[tokio::test(start_paused = true)]
+async fn the_same_build_asks_again_once_the_mode_is_off() {
+    let two = two().await;
+    two.starts("want to repeat").await;
+    two.on(&[all(1, None)]).await;
+    let build = two.permits.open().remove(0);
+    let (lasts, by) = (PermitAnswer::AllowSame, PermitBy::Bypass);
+    let lasts = two.permits.settle(&build, lasts, by, None).await;
+    let Err(MeshError::Refused(refusal)) = lasts else { panic!("it was taken: {lasts:?}") };
+    assert_eq!(refusal.code, BAD_REQUEST);
+    two.yes().await.unwrap();
+    assert_eq!(two.heard(), [ON, YES]);
+
+    two.on(&[]).await;
+    let again = tell(1, 1, "want to repeat");
+    two.home.node.carry(&id(2), name::TELL, again).await.unwrap();
+    settle().await;
+    let again = two.permits.open();
+    assert_eq!(again.iter().map(|request| &request.want).collect::<Vec<_>>(), [&build.want]);
+    assert!(is_no_mode(&two.yes().await));
+    assert_eq!((two.permits.open(), two.heard()), (again, words(&[ON, YES, OVER])));
 }
 
 #[tokio::test(start_paused = true)]

@@ -131,6 +131,11 @@ impl Follow {
         !self.agents.contains_key(&agent) && self.left.contains(&agent)
     }
 
+    /// Whether this agent is on that computer, or was.
+    pub(super) fn knows(&self, agent: AgentId) -> bool {
+        self.agents.contains_key(&agent) || self.left.contains(&agent)
+    }
+
     /// Takes an entry that came by itself. One that is further on than the next is told once those
     /// before it were read. So is one of an agent that wants something and of which nothing else is
     /// known: who it is comes with the page.

@@ -21,12 +21,12 @@
 //!   among them. The rest wait, and orders go ahead of them. After a page that took long the next
 //!   ones ask for less, so a connection too slow for whole pages brings everything all the same.
 //! - **It starts with a list.** Agents that are there when this computer first asks are followed
-//!   from now on, and any it finds later from their first entry. Nothing else is asked before, so a
-//!   request to a computer that never lists its agents ends as [`MeshError::Away`].
+//!   from now on, and any it finds later from their first entry. No request is made before, so one
+//!   to a computer that never lists its agents ends as [`MeshError::Away`].
 //! - **An interrupt ends one turn.** It has an id, as a message has, so one that is made again ends
 //!   nothing that the agent was given after it.
-//! - **The bypass mode is no request that waits**, but what is on now. It is said ahead of orders,
-//!   and again on each connection, and it counts there once the computer has answered ([`Shows`]).
+//! - **The bypass mode is no request that waits**, but what is on now. It is said when it changes,
+//!   and ahead of all else on each connection. It counts once the computer has answered ([`Shows`]).
 //!
 //! # Prior art
 //!

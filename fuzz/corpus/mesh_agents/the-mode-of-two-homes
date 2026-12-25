@@ -1,25 +1,25 @@
 up 1
 ok 0 {"routes":[{"route":"claude","version":null}],"agents":[]}
 agent.start {"agent":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","model":null,"task":"fix it"}
-ok 0 {"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"wants":null,"home":null,"last":1}
+ok 0 {}
 else agent.start {"agent":"agent_00000000010000000000000002","route":"claude","label":"fixer","folder":"~/work","model":null,"task":"fix it"}
 shows
-else agent.mode {"bypass":[{"id":"bypass_00000000010000000000000001","agent":null,"left_s":null}]}
+else agent.mode {"bypass":[{"id":"bypass_00000000010000000000000001","covers":{"kind":"all"},"ends":{"kind":"turned_off"}}]}
 did {"agent":"agent_00000000010000000000000001","event":{"kind":"wants","tool":"Bash","folder":"/home/dana/site","shows":[{"what":"command","text":"echo \"né\"\n\t\\ \u0001 "}],"needs":["yes"],"covers":"this_call","why":[],"waits_s":1800}}
 did {"agent":"agent_00000000010000000000000002","event":{"kind":"wants","tool":"Bash","folder":"/home/dana/site","shows":[{"what":"command","text":"echo \"né\"\n\t\\ \u0001 "}],"needs":["yes"],"covers":"this_call","why":[],"waits_s":1800}}
-agent.permit {"agent":"agent_00000000010000000000000001","request":3,"shown":"07971339aee7d798e9ec8e5bf3dbaba68422905f00411adc5b19ce7d47dac953","answer":"allow","by":"bypass","words":null}
+agent.permit {"agent":"agent_00000000010000000000000001","request":3,"shown":"5df8bb5a460b9597fddb1474689d0e322ca2dd12e0427f6a084a4f529fa0146a","answer":"allow_once","by":"bypass","words":null}
 no 0 no_mode
-else agent.permit {"agent":"agent_00000000010000000000000001","request":3,"shown":"07971339aee7d798e9ec8e5bf3dbaba68422905f00411adc5b19ce7d47dac953","answer":"allow","by":"bypass","words":null}
-agent.permit {"agent":"agent_00000000010000000000000002","request":3,"shown":"07971339aee7d798e9ec8e5bf3dbaba68422905f00411adc5b19ce7d47dac953","answer":"allow","by":"bypass","words":null}
+else agent.permit {"agent":"agent_00000000010000000000000001","request":3,"shown":"5df8bb5a460b9597fddb1474689d0e322ca2dd12e0427f6a084a4f529fa0146a","answer":"allow_once","by":"bypass","words":null}
+agent.permit {"agent":"agent_00000000010000000000000002","request":3,"shown":"5df8bb5a460b9597fddb1474689d0e322ca2dd12e0427f6a084a4f529fa0146a","answer":"allow_once","by":"bypass","words":null}
 no 0 not_yours
-agent.mode {"bypass":[{"id":"bypass_00000000010000000000000001","agent":null,"left_s":30},{"id":"bypass_00000000010000000000000002","agent":"agent_00000000010000000000000002","left_s":null}]}
-ok 0 {"bypass":[{"id":"bypass_00000000010000000000000001","agent":null,"left_s":30}]}
-agent.permit {"agent":"agent_00000000010000000000000001","request":3,"shown":"07971339aee7d798e9ec8e5bf3dbaba68422905f00411adc5b19ce7d47dac953","answer":"allow","by":"bypass","words":null}
+agent.mode {"bypass":[{"id":"bypass_00000000010000000000000001","covers":{"kind":"all"},"ends":{"kind":"after","seconds":30}},{"id":"bypass_00000000010000000000000002","covers":{"kind":"one","agent":"agent_00000000010000000000000002"},"ends":{"kind":"turned_off"}}]}
+ok 0 {"bypass":[{"id":"bypass_00000000010000000000000001","covers":{"kind":"all"},"ends":{"kind":"after","seconds":30}}]}
+agent.permit {"agent":"agent_00000000010000000000000001","request":3,"shown":"5df8bb5a460b9597fddb1474689d0e322ca2dd12e0427f6a084a4f529fa0146a","answer":"allow_once","by":"bypass","words":null}
 ok 0 {}
 off 1
 hears
-else agent.permit {"agent":"agent_00000000010000000000000002","request":3,"shown":"07971339aee7d798e9ec8e5bf3dbaba68422905f00411adc5b19ce7d47dac953","answer":"allow","by":"bypass","words":null}
-else agent.mode {"bypass":[{"id":"bypass_00000000010000000000000002","agent":null,"left_s":null}]}
-else agent.permit {"agent":"agent_00000000010000000000000002","request":3,"shown":"07971339aee7d798e9ec8e5bf3dbaba68422905f00411adc5b19ce7d47dac953","answer":"allow","by":"bypass","words":null}
+else agent.permit {"agent":"agent_00000000010000000000000002","request":3,"shown":"5df8bb5a460b9597fddb1474689d0e322ca2dd12e0427f6a084a4f529fa0146a","answer":"allow_once","by":"bypass","words":null}
+else agent.mode {"bypass":[{"id":"bypass_00000000010000000000000002","covers":{"kind":"all"},"ends":{"kind":"turned_off"}}]}
+else agent.permit {"agent":"agent_00000000010000000000000002","request":3,"shown":"5df8bb5a460b9597fddb1474689d0e322ca2dd12e0427f6a084a4f529fa0146a","answer":"allow_once","by":"bypass","words":null}
 agent.mode {"bypass":[]}
 ok 0 {"bypass":[]}

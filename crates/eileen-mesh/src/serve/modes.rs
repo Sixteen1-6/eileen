@@ -10,6 +10,7 @@
 use std::time::Duration;
 
 use eileen_contracts::ids::{AgentId, BypassId, Untrusted};
+use eileen_contracts::mesh::{BypassCovers, BypassEnds};
 use tokio::time::sleep;
 
 use super::Node;
@@ -41,7 +42,7 @@ pub struct Shown {
 pub struct Modes {
     node: Node,
     /// What was on when [`Modes::changed`] ended last.
-    seen: Vec<(MachineId, BypassId, Option<AgentId>)>,
+    seen: Vec<(MachineId, BypassId, BypassCovers)>,
 }
 
 impl Modes {
@@ -55,14 +56,17 @@ impl Modes {
     #[must_use]
     pub fn now(&self) -> Vec<Shown> {
         let (shown, roster) = (self.node.host().shown(), self.node.roster());
-        let shown = shown.into_iter().map(|(home, mode, label)| {
+        let shown = shown.into_iter().map(|(home, mode, agent)| {
             let paired = roster.paired().iter().find(|one| one.machine() == Some(&home));
             Shown {
                 computer: paired.map(|paired| paired.label().to_owned()).unwrap_or_default(),
                 home,
                 id: mode.id,
-                agent: mode.agent.zip(label),
-                left: mode.left_s.map(|left| Duration::from_secs(left.into())),
+                agent,
+                left: match mode.ends {
+                    BypassEnds::After { seconds } => Some(Duration::from_secs(seconds.into())),
+                    BypassEnds::TurnedOff | BypassEnds::Other => None,
+                },
             }
         });
         shown.collect()
@@ -76,9 +80,9 @@ impl Modes {
             // Made before the look, so that a change between the two is not missed.
             let changed = self.node.host().changed();
             let shown = self.node.host().shown();
-            let ends = shown.iter().any(|(_, mode, _)| mode.left_s.is_some());
+            let ends = shown.iter().any(|(_, mode, _)| mode.ends != BypassEnds::TurnedOff);
             let now: Vec<_> =
-                shown.into_iter().map(|(home, mode, _)| (home, mode.id, mode.agent)).collect();
+                shown.into_iter().map(|(home, mode, _)| (home, mode.id, mode.covers)).collect();
             if now != self.seen {
                 self.seen = now;
                 return;

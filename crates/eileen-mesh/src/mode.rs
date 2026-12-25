@@ -11,6 +11,8 @@
 //! - **Each side counts the time by itself**, on a clock that counts sleep and that nobody can set
 //!   ([`crate::elapsed`]). They tell each other how many seconds are left. A part of one counts as a
 //!   whole, so it is home that stops first.
+//! - **What says something unknown is over from the start.** A later release may narrow the mode in
+//!   a way that this one could not keep to.
 //!
 //! # Prior art
 //!
@@ -30,7 +32,7 @@
 use std::time::Duration;
 
 use eileen_contracts::ids::{AgentId, BypassId};
-use eileen_contracts::mesh::Bypass;
+use eileen_contracts::mesh::{Bypass, BypassCovers, BypassEnds};
 
 /// Whether the bypass mode covers an agent, and for how long yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -47,17 +49,23 @@ pub enum Covered {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Mode {
     pub(crate) id: BypassId,
-    /// The only agent it covers; `None` for all that home started there, later ones too.
-    pub(crate) agent: Option<AgentId>,
+    /// The agents that it is for.
+    pub(crate) covers: BypassCovers,
     /// When it is over, by the clock of whoever holds this.
     until: Option<Duration>,
 }
 
 impl Mode {
-    /// Counts what is left from `now` on.
-    pub(crate) fn begin(Bypass { id, agent, left_s }: Bypass, now: Duration) -> Self {
-        let until = left_s.map(|left| now.saturating_add(Duration::from_secs(left.into())));
-        Self { id, agent, until }
+    /// Counts what is left from `now` on. Nothing is, if it says something this release cannot read.
+    pub(crate) fn begin(Bypass { id, covers, ends }: Bypass, now: Duration) -> Self {
+        let until = match (covers, ends) {
+            (BypassCovers::Other, _) | (_, BypassEnds::Other) => Some(Duration::ZERO),
+            (_, BypassEnds::TurnedOff) => None,
+            (_, BypassEnds::After { seconds }) => {
+                Some(now.saturating_add(Duration::from_secs(seconds.into())))
+            }
+        };
+        Self { id, covers, until }
     }
 
     pub(crate) fn is_over(&self, now: Duration) -> bool {
@@ -71,48 +79,89 @@ impl Mode {
 
     /// Whether `agent` is among those it is for.
     pub(crate) fn is_for(&self, agent: AgentId) -> bool {
-        self.agent.is_none_or(|one| one == agent)
+        match self.covers {
+            BypassCovers::All => true,
+            BypassCovers::One { agent: one } => one == agent,
+            BypassCovers::Other => false,
+        }
     }
 
     /// As it is told to the other computer.
     pub(crate) fn say(&self, now: Duration) -> Bypass {
         let whole = |left: Duration| left.as_secs() + u64::from(left.subsec_nanos() > 0);
-        let left_s = self.left(now).map(|left| u32::try_from(whole(left)).unwrap_or(u32::MAX));
-        Bypass { id: self.id, agent: self.agent, left_s }
+        let after =
+            |left| BypassEnds::After { seconds: u32::try_from(whole(left)).unwrap_or(u32::MAX) };
+        let ends = self.left(now).map_or(BypassEnds::TurnedOff, after);
+        Bypass { id: self.id, covers: self.covers, ends }
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     const SECOND: Duration = Duration::from_secs(1);
 
-    fn begin(left_s: Option<u32>, now: Duration) -> Mode {
-        Mode::begin(Bypass { id: BypassId::from_parts(1, 1), agent: None, left_s }, now)
+    pub(crate) fn mode(number: u128) -> BypassId {
+        BypassId::from_parts(1, number)
+    }
+
+    /// The mode for all agents of whoever says it, for so many seconds or until it is turned off.
+    pub(crate) fn all(number: u128, seconds: impl Into<Option<u32>>) -> Bypass {
+        let ends = seconds.into().map_or(BypassEnds::TurnedOff, after);
+        Bypass { id: mode(number), covers: BypassCovers::All, ends }
+    }
+
+    /// The mode for one agent, until it is turned off.
+    pub(crate) fn one(number: u128, agent: u128) -> Bypass {
+        let agent = AgentId::from_parts(1, agent);
+        Bypass { covers: BypassCovers::One { agent }, ..all(number, None) }
+    }
+
+    pub(crate) const fn after(seconds: u32) -> BypassEnds {
+        BypassEnds::After { seconds }
     }
 
     #[test]
     fn the_time_runs_down_and_a_part_of_a_second_counts_as_a_whole_one() {
-        let mode = begin(Some(10), 100 * SECOND);
-        let at = |now| (mode.is_over(now), mode.left(now), mode.say(now).left_s);
-        assert_eq!(at(100 * SECOND), (false, Some(10 * SECOND), Some(10)));
+        let mode = Mode::begin(all(1, 10), 100 * SECOND);
+        let at = |now| (mode.is_over(now), mode.left(now), mode.say(now).ends);
+        assert_eq!(at(100 * SECOND), (false, Some(10 * SECOND), after(10)));
         let millis = Duration::from_millis;
-        assert_eq!(at(millis(100_999)), (false, Some(millis(9001)), Some(10)));
-        assert_eq!(at(millis(109_999)), (false, Some(millis(1)), Some(1)));
-        assert_eq!(at(110 * SECOND), (true, Some(Duration::ZERO), Some(0)));
-        assert_eq!(at(Duration::MAX), (true, Some(Duration::ZERO), Some(0)));
+        assert_eq!(at(millis(100_999)), (false, Some(millis(9001)), after(10)));
+        assert_eq!(at(millis(109_999)), (false, Some(millis(1)), after(1)));
+        assert_eq!(at(110 * SECOND), (true, Some(Duration::ZERO), after(0)));
+        assert_eq!(at(Duration::MAX), (true, Some(Duration::ZERO), after(0)));
     }
 
     #[test]
     fn one_without_an_end_lasts_and_the_longest_time_fits() {
-        let mode = begin(None, SECOND);
+        let mode = Mode::begin(all(1, None), SECOND);
         assert!(!mode.is_over(Duration::MAX));
-        assert_eq!((mode.left(SECOND), mode.say(SECOND).left_s), (None, None));
-        let mode = begin(Some(u32::MAX), SECOND);
-        assert_eq!(mode.say(SECOND).left_s, Some(u32::MAX));
+        assert_eq!((mode.left(SECOND), mode.say(SECOND).ends), (None, BypassEnds::TurnedOff));
+        let mode = Mode::begin(all(1, u32::MAX), SECOND);
+        assert_eq!(mode.say(SECOND).ends, after(u32::MAX));
         // Whoever holds it may have asked a clock that is behind.
-        assert_eq!(mode.say(Duration::ZERO).left_s, Some(u32::MAX));
+        assert_eq!(mode.say(Duration::ZERO).ends, after(u32::MAX));
+    }
+
+    /// Taken without that word, each of these would be a wider mode than the one that is on.
+    #[test]
+    fn one_that_says_something_unknown_is_over_from_the_start() {
+        let first = AgentId::from_parts(1, 1);
+        for said in [
+            Bypass { covers: BypassCovers::Other, ..all(1, None) },
+            Bypass { covers: BypassCovers::Other, ..all(1, 9) },
+            Bypass { ends: BypassEnds::Other, ..all(1, None) },
+            Bypass { ends: BypassEnds::Other, ..one(1, 1) },
+        ] {
+            let mode = Mode::begin(said, Duration::ZERO);
+            assert!(mode.is_over(Duration::ZERO), "{said:?}");
+            assert_eq!(mode.is_for(first), said.covers != BypassCovers::Other, "{said:?}");
+        }
+        let mode = Mode::begin(one(1, 1), Duration::ZERO);
+        assert!(!mode.is_over(Duration::ZERO) && mode.is_for(first));
+        assert!(!mode.is_for(AgentId::from_parts(1, 2)));
     }
 
     #[test]

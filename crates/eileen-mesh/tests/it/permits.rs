@@ -11,8 +11,8 @@ use std::time::Duration;
 use eileen_contracts::ids::{AgentId, Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
-    AgentEnd, AgentEvent, AgentState, PermitBy, PermitEnd, RouteOffer, StartAgent, Want,
-    WantCovers, WantNeed, WantText,
+    AgentEnd, AgentEvent, AgentState, PermitAnswer, PermitBy, PermitEnd, RouteOffer, StartAgent,
+    Want, WantCovers, WantNeed, WantText,
 };
 use eileen_mesh::agents::{ENDED, NOT_OPEN};
 use eileen_mesh::backend::{Carried, MeshBackend as _, MeshError};
@@ -76,7 +76,7 @@ impl SessionStarter for Asker {
                     };
                     assert_eq!((number, by), (request, PermitBy::Person));
                     assert_eq!(words, Some(format!("about make {call}")));
-                    let first = heard.lock().unwrap().insert((agent, request), allowed);
+                    let first = heard.lock().unwrap().insert((agent, request), allowed.is_some());
                     assert_eq!(first, None, "it hears of each once");
                 } else {
                     let how = PermitEnd::Expired;
@@ -96,9 +96,10 @@ async fn answers(mut permits: Permits, mut draw: Draw, taken: &Mutex<Said>, open
         for request in all {
             sleep(Duration::from_millis(draw.below(15_000))).await;
             let allow = draw.below(3) > 0;
+            let answer = if allow { PermitAnswer::AllowOnce } else { PermitAnswer::Deny };
             let words = Some(format!("about {}", request.want.shows[0].text.get()));
             loop {
-                let given = permits.settle(&request, allow, PermitBy::Person, words.clone()).await;
+                let given = permits.settle(&request, answer, PermitBy::Person, words.clone()).await;
                 match given {
                     Ok(_) => {
                         let key = (request.agent, request.number);

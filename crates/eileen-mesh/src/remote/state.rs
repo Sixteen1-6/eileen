@@ -95,7 +95,7 @@ struct Open {
     page: Option<Duration>,
 }
 
-/// The list of agents, which each connection starts with.
+/// The list of agents, which is asked for over each connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Listing {
     #[default]
@@ -193,7 +193,7 @@ impl State {
         self.number = self.number.wrapping_add(1);
         let permit = (name == name::PERMIT).then(|| read::<PermitAgent>(with.clone())).flatten();
         let by_mode = |permit: &PermitAgent| {
-            permit.by == PermitBy::Bypass && permit.answer == PermitAnswer::Allow
+            permit.by == PermitBy::Bypass && permit.answer != PermitAnswer::Deny
         };
         let by_mode = permit.filter(by_mode).map(|permit| permit.agent);
         let name = name.to_owned();
@@ -213,22 +213,23 @@ impl State {
         !self.follow.listed() && self.list != Listing::Done
     }
 
-    /// Makes what is wanted and not on its way, for as long as `ask` takes it: the list first, then
-    /// what changed of the bypass mode, then the pages that are missing, then what people asked.
-    /// Orders go ahead of a page that has to wait for its place ([`MAX_READS`]).
+    /// Makes what is wanted and not on its way, for as long as `ask` takes it: what is to be said
+    /// of the bypass mode first, so that nothing comes to a computer that does not know it, then the
+    /// list, then the pages that are missing, then what people asked. Orders go ahead of a page that
+    /// has to wait for its place ([`MAX_READS`]).
     ///
     /// What an earlier run may have done is not asked of this one, neither when it was on its way
     /// nor when somebody asks the same again.
     pub(crate) fn make(&mut self, mut ask: impl FnMut(&str, &Body) -> Result<u64, ConnError>) {
+        if let Some(now) = self.modes.next(self.now, |agent| self.follow.knows(agent)) {
+            let Ok(id) = ask(name::MODE, &body(&now)) else { return };
+            self.open.insert(id, Open { what: Asked::Mode, page: None });
+            self.modes.says(&now);
+        }
         if self.list == Listing::Wanted {
             let Ok(id) = ask(name::LIST, &Body::new()) else { return };
             self.open.insert(id, Open { what: Asked::List, page: None });
             self.list = Listing::Asked;
-        }
-        if let Some(now) = self.modes.next(self.now) {
-            let Ok(id) = ask(name::MODE, &body(&now)) else { return };
-            self.open.insert(id, Open { what: Asked::Mode, page: None });
-            self.modes.says(&now);
         }
         self.drop_unwanted();
         while let Some(read) = self.next_page() {
@@ -359,7 +360,7 @@ impl State {
                 Vec::new()
             }
             (Asked::Mode, answer) => {
-                self.modes.answered(answer);
+                self.modes.answered(answer, self.now);
                 Vec::new()
             }
             (Asked::Page(agent), Some(Ok(page))) => self.follow.page(agent, read(page)),

@@ -246,8 +246,12 @@ building it settled:
   says of an agent names the oldest thing that it waits for. A question that ended while the home was away
   is gone here too with the next word about its agent. Whoever asks the person looks at all that is open.
 - **A yes names what was shown.** It carries the BLAKE3 digest of the call as this Eileen read it, without
-  the reasons and the time. A release that leaves out a field which it does not know comes to another
-  digest, and its yes is refused, so nobody says yes to a part of a command. A no needs no digest.
+  the reasons, the time and what more a yes could be for. A release that leaves out a field which it does
+  not know comes to another digest, and its yes is refused, so nobody says yes to a part of a command. A no
+  needs no digest.
+- **A yes says what it is for**: this one call, or the same call again until its agent ends. Only the person
+  gives the second, and only where the request offers it. At first the request alone said that. Then a build
+  that the bypass mode had allowed could run again without a question once the mode was over.
 - **Who may answer is settled at both ends.** The agent's computer takes an answer only from the computer
   that started the agent, and only to something the agent still waits for. The home sends none that came by
   way of a tool, so no model can answer for the person.
@@ -270,9 +274,11 @@ of the user. What building it settled:
 - **Each time the mode is on has an id, and the id is used up.** It ends at either computer, with its time
   or with its agent. After that no message that comes late or twice brings it back, nor does the home that
   names it again. So neither side has to tell an old message from a new one.
-- **Home says all of it, as it is now.** One such request is on its way at a time, ahead of whatever else
-  waits, and what changes meanwhile goes out once, the newest alone. It is said again after each greeting,
-  with the seconds that are left by then.
+- **Home says all of it, as it is now.** One such request is on its way at a time, and what changes meanwhile
+  goes out once, the newest alone. After each greeting it goes ahead of everything else, the list of agents
+  too, with the seconds that are left by then. So a yes that a cut held up comes to a node that knows what is on.
+- **One for a single agent waits for that agent.** Home names it once it has heard of the agent there. Named
+  too early it would be left out of the answer, and that counts for good.
 - **The node's answer counts for one connection.** After a cut the home knows nothing until the next answer.
   A yes by the mode that waited is looked at again and goes out only behind an answer that covers its agent.
   The node looks too. What it refuses stays open for the person.
@@ -281,6 +287,11 @@ of the user. What building it settled:
   starts again has none on, and with its first greeting the node drops what the run before had said.
 - **What ends by itself is told as well**: by its time, with its agent, or since nothing shows it any more.
   Home hears of each once, or finds it missing in the next answer.
+- **A word that is unknown turns nothing on.** A later release may narrow the mode in a way that an older one
+  could not keep to. So either side takes a mode for over when it cannot read all of it: the node leaves it
+  out, and home does not count an answer with such a word.
+- **What the mode allows is one call.** The same build asks again once the mode is off, also where the request
+  offers a yes that lasts.
 - **Both count the time, on clocks that count sleep.** Each says what is left in whole seconds, rounded up,
   so it is home that stops first.
 - **An agent knows until when.** A session looks (`Session::covered`), and is told when that has changed
@@ -288,7 +299,7 @@ of the user. What building it settled:
   each yes comes from home.
 
 `remote::modes::tests::drawn` sets the two books against each other over 1,000 drawn orders of messages, cuts
-and restarts. `tests/it/modes.rs` runs two whole nodes over 20 drawn bad networks, and once all is quiet both
+and restarts. `tests/it/modes.rs` runs two whole nodes over 12 drawn bad networks, and once all is quiet both
 say the same and so do the agents. The fuzz target `mesh_agents` holds both against a simpler model.
 
 ## Claude on a node, as built

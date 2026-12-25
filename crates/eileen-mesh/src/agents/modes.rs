@@ -5,6 +5,7 @@
 //!   that, nothing a home says of it is kept.
 //! - **What has ended here stays ended** for as long as its home names it, whether somebody here
 //!   ended it, its time or its agent did, or nothing shows it any more. Its home hears so once.
+//!   One that says something this release does not know is over from the start.
 //! - **Each home has its own.** What one says changes nothing of another's, and it is gone when
 //!   that home comes back as another run or was forgotten.
 
@@ -12,7 +13,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use eileen_contracts::ids::{AgentId, BypassId};
-use eileen_contracts::mesh::{Bypass, MAX_BYPASSES};
+use eileen_contracts::mesh::{Bypass, BypassCovers, MAX_BYPASSES};
 
 use crate::mode::{Covered, Mode};
 use crate::node::{BAD_REQUEST, MachineId, Refusal};
@@ -97,7 +98,8 @@ impl Modes {
             |id| before.iter().any(|named| named.mode.id == id && named.stage != Stage::Shown);
         let named = said.into_iter().map(|one| {
             let mode = Mode::begin(one, self.now);
-            let over = ended(one.id) || mode.is_over(self.now) || !one.agent.is_none_or(&has);
+            let gone = matches!(one.covers, BypassCovers::One { agent } if !has(agent));
+            let over = gone || ended(one.id) || mode.is_over(self.now);
             // The answer says that it is over.
             Named { mode, stage: if over { Stage::Told } else { Stage::Shown } }
         });

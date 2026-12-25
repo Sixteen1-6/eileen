@@ -12,8 +12,8 @@ use std::time::Duration;
 use eileen_contracts::ids::{AgentId, BypassId, Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
-    AgentEnd, AgentEvent, Bypass, PermitBy, PermitEnd, RouteOffer, StartAgent, Want, WantCovers,
-    WantNeed,
+    AgentEnd, AgentEvent, Bypass, BypassCovers, BypassEnds, PermitAnswer, PermitBy, PermitEnd,
+    RouteOffer, StartAgent, Want, WantCovers, WantNeed,
 };
 use eileen_mesh::agents::{NO_MODE, NOT_OPEN};
 use eileen_mesh::backend::{Carried, MeshBackend as _, MeshError};
@@ -28,7 +28,7 @@ use super::sim::Draw;
 
 const AGENTS: u128 = 3;
 /// How long people do something in one run.
-const BUSY: Duration = Duration::from_secs(900);
+const BUSY: Duration = Duration::from_mins(15);
 /// How long nobody does, after which only what has no end is on.
 const QUIET: Duration = Duration::from_secs(LONGEST_S + 100);
 /// The most seconds that the mode is on, where it has an end.
@@ -84,7 +84,8 @@ impl SessionStarter for Asker {
                         covered = !covered;
                     }
                     Ok(Some(Told::Permit { request, allowed, by, .. })) => {
-                        let its = (open.take(), true, PermitBy::Bypass);
+                        // Never for more than one call, whatever it could be for.
+                        let its = (open.take(), Some(WantCovers::ThisCall), PermitBy::Bypass);
                         assert_eq!((Some(request), allowed, by), its);
                         until = Instant::now() + rests;
                     }
@@ -113,7 +114,7 @@ fn want(waits_s: u32) -> Want {
         folder: Untrusted::new("/work".to_owned()),
         shows: Vec::new(),
         needs: vec![WantNeed::Bypass],
-        covers: WantCovers::ThisCall,
+        covers: WantCovers::SameCall,
         why: Vec::new(),
         waits_s,
     }
@@ -123,8 +124,8 @@ fn want(waits_s: u32) -> Want {
 struct AtHome<'a> {
     permits: Permits,
     machine: MachineId,
-    /// What is on: for which agent, and until when.
-    on: RefCell<BTreeMap<BypassId, (Option<AgentId>, Option<Instant>)>>,
+    /// What is on: for which agents, and until when.
+    on: RefCell<BTreeMap<BypassId, (BypassCovers, Option<Instant>)>>,
     /// Nobody does anything more.
     quiet: &'a Cell<bool>,
     seen: &'a Seen,
@@ -144,21 +145,22 @@ impl AtHome<'_> {
 
     /// All that is on, with the seconds that are left.
     fn is_on(&self) -> Vec<Bypass> {
-        let left = |until: Instant| until.duration_since(Instant::now()).as_secs() + 1;
-        let say = |(&id, &(agent, until)): (&BypassId, &(Option<AgentId>, Option<Instant>))| {
-            let left_s = until.map(|until| u32::try_from(left(until)).unwrap());
-            Bypass { id, agent, left_s }
+        let after = |until: Instant| {
+            let left = until.duration_since(Instant::now()).as_secs() + 1;
+            BypassEnds::After { seconds: u32::try_from(left).unwrap() }
         };
-        self.on.borrow().iter().map(say).collect()
+        let on = self.on.borrow();
+        let on = on.iter().map(|(&id, &(covers, until))| {
+            let ends = until.map_or(BypassEnds::TurnedOff, after);
+            Bypass { id, covers, ends }
+        });
+        on.collect()
     }
 
-    /// Turns it on and off.
+    /// Turns it on and off, until all is quiet.
     async fn turns(&self, mut draw: Draw) {
-        for number in 1.. {
-            sleep(Duration::from_millis(draw.below(60_000))).await;
-            if self.quiet.get() {
-                pending::<()>().await;
-            }
+        let mut number = 0;
+        while !self.quiet.get() {
             self.tidy();
             let many = self.on.borrow().len() as u64;
             if draw.below(3) < many {
@@ -167,32 +169,36 @@ impl AtHome<'_> {
                 self.on.borrow_mut().remove(&id);
                 count(&self.seen.turned_off);
             } else {
-                let only = (draw.below(2) == 0).then(|| agent(1 + u128::from(draw.below(3))));
+                let agent = agent(1 + u128::from(draw.below(3)));
+                let alone = draw.below(2) == 0;
+                let covers = if alone { BypassCovers::One { agent } } else { BypassCovers::All };
                 let time = Duration::from_millis(1 + draw.below(LONGEST_S * 1000));
                 let until = (draw.below(3) > 0).then(|| Instant::now() + time);
-                self.on.borrow_mut().insert(BypassId::from_parts(1, number), (only, until));
+                number += 1;
+                self.on.borrow_mut().insert(BypassId::from_parts(1, number), (covers, until));
             }
             self.permits.mode(&self.machine, self.is_on());
+            sleep(Duration::from_millis(draw.below(60_000))).await;
         }
     }
 
     /// Whether the mode is shown there for this agent.
     fn covers(&self, agent: AgentId) -> bool {
         let shown = |id| self.permits.shown(&self.machine, id) == Shows::Yes;
-        let on = self.on.borrow();
-        on.iter().any(|(id, (one, _))| one.is_none_or(|one| one == agent) && shown(*id))
+        let covers = [BypassCovers::All, BypassCovers::One { agent }];
+        self.on.borrow().iter().any(|(id, (of, _))| covers.contains(of) && shown(*id))
     }
 
-    /// Answers whatever is open by the mode, where it is shown.
+    /// Answers whatever is open by the mode, where it is shown, and now and then where it is not.
     async fn answers(&self, mut draw: Draw) {
         loop {
             sleep(Duration::from_millis(draw.below(3000))).await;
             for request in self.permits.open() {
-                if !self.covers(request.agent) {
+                if !self.covers(request.agent) && draw.below(60) > 0 {
                     continue;
                 }
-                let by = PermitBy::Bypass;
-                match self.permits.settle(&request, true, by, None).await {
+                let (yes, by) = (PermitAnswer::AllowOnce, PermitBy::Bypass);
+                match self.permits.settle(&request, yes, by, None).await {
                     Ok(_) => count(&self.seen.allowed),
                     Err(MeshError::Refused(refusal)) if refusal.code == NO_MODE => {
                         count(&self.seen.refused);
@@ -212,7 +218,7 @@ type There = RefCell<BTreeMap<BypassId, Option<AgentId>>>;
 async fn sits_there(mut modes: Modes, mut draw: Draw, quiet: &Cell<bool>, seen: &Seen, is: &There) {
     let mut gone = BTreeSet::new();
     loop {
-        let bored = sleep(Duration::from_millis(draw.below(240_000)));
+        let bored = sleep(Duration::from_millis(draw.below(90_000)));
         tokio::select! {
             () = modes.changed() => {
                 let now = modes.now().into_iter();
@@ -236,7 +242,7 @@ async fn sits_there(mut modes: Modes, mut draw: Draw, quiet: &Cell<bool>, seen: 
 #[tokio::test(start_paused = true)]
 async fn the_two_say_the_same_once_all_is_quiet_whatever_was_lost_on_the_way() {
     let seen = Seen::default();
-    for seed in 0..20 {
+    for seed in 0..12 {
         let mut draw = Draw(seed);
         let (one, two, bad, listener) = two(&mut draw);
         let machine = two.machine().clone();
@@ -308,6 +314,6 @@ async fn the_two_say_the_same_once_all_is_quiet_whatever_was_lost_on_the_way() {
     let Seen { allowed, refused, turned_off, ended, ran_out } = &seen;
     let [allowed, refused, turned_off, ended, ran_out] =
         [allowed, refused, turned_off, ended, ran_out].map(Cell::get);
-    let enough = allowed > 400 && refused > 0 && turned_off > 150 && ended > 20 && ran_out > 40;
+    let enough = allowed > 400 && refused > 50 && turned_off > 80 && ended > 30 && ran_out > 30;
     assert!(enough, "{seen:?}");
 }

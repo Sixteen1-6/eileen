@@ -5,40 +5,39 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use eileen_contracts::ids::{AgentId, BypassId, WallTime};
-use eileen_contracts::mesh::{Bypass, MAX_BYPASSES, ModeNow, name};
+use eileen_contracts::mesh::{Bypass, BypassCovers, BypassEnds, MAX_BYPASSES, ModeNow, name};
 
 use super::{Book, Broken, ELSE, HOME, machine, read};
 use crate::mode::Covered;
 use crate::node::{Body, MachineId, NOT_SUPPORTED, Refusal};
 use crate::remote::{Shows, State};
 
-/// One that is on: for which agent, and until when.
+/// One that is on: what was said of it, and when.
 #[derive(Clone, Copy)]
-struct On {
-    agent: Option<AgentId>,
-    until: Option<Duration>,
-}
+struct On(Bypass, Duration);
 
 impl On {
-    fn new(said: &Bypass, now: Duration) -> Self {
-        let until = said.left_s.map(|left| now + Duration::from_secs(left.into()));
-        Self { agent: said.agent, until }
+    /// As it is `now`, and nothing once it is over. One that says something unknown never is on.
+    /// Here all times are whole seconds.
+    fn say(&self, now: Duration) -> Option<Bypass> {
+        let Self(said, at) = *self;
+        let ends = match said.ends {
+            BypassEnds::TurnedOff => BypassEnds::TurnedOff,
+            BypassEnds::After { seconds } => {
+                let gone = u32::try_from(now.saturating_sub(at).as_secs()).unwrap_or(u32::MAX);
+                BypassEnds::After { seconds: seconds.checked_sub(gone).filter(|left| *left > 0)? }
+            }
+            BypassEnds::Other => return None,
+        };
+        (said.covers != BypassCovers::Other).then_some(Bypass { ends, ..said })
     }
 
     fn lasts(&self, now: Duration) -> bool {
-        self.until.is_none_or(|until| until > now)
+        self.say(now).is_some()
     }
 
     fn is_for(&self, agent: AgentId) -> bool {
-        self.agent.is_none_or(|one| one == agent)
-    }
-
-    /// As it is said. Here all times are whole seconds.
-    fn say(&self, id: BypassId, now: Duration) -> Bypass {
-        let left = |until: Duration| {
-            u32::try_from(until.saturating_sub(now).as_secs()).unwrap_or(u32::MAX)
-        };
-        Bypass { id, agent: self.agent, left_s: self.until.map(left) }
+        [BypassCovers::All, BypassCovers::One { agent }].contains(&self.0.covers)
     }
 }
 
@@ -79,7 +78,7 @@ impl There {
 
     /// Ends those that are for this agent alone.
     pub(super) fn gone(&mut self, agent: AgentId) {
-        self.ends(|_, on| on.agent == Some(agent));
+        self.ends(|_, on| on.0.covers == BypassCovers::One { agent });
     }
 
     fn ends(&mut self, which: impl Fn(BypassId, &On) -> bool) {
@@ -107,8 +106,9 @@ impl There {
         self.over.retain(|(home, id), _| *home != from || ids.contains(id));
         let mut shown = Vec::new();
         for one in said {
-            let (key, on) = ((from, one.id), On::new(one, now));
-            if self.over.contains_key(&key) || !on.lasts(now) || !one.agent.is_none_or(&has) {
+            let (key, on) = ((from, one.id), On(*one, now));
+            let gone = matches!(one.covers, BypassCovers::One { agent } if !has(agent));
+            if gone || self.over.contains_key(&key) || !on.lasts(now) {
                 // The answer says so.
                 self.over.insert(key, true);
             } else {
@@ -126,7 +126,7 @@ impl There {
 
     /// Those that are shown, by home and id.
     pub(super) fn shown(&self, now: Duration) -> BTreeMap<(u8, BypassId), Bypass> {
-        self.on.iter().map(|(key, on)| (*key, on.say(key.1, now))).collect()
+        self.on.iter().filter_map(|(key, on)| Some((*key, on.say(now)?))).collect()
     }
 
     /// `from` hears that this one has ended there. Gives whether that is true, and news.
@@ -222,55 +222,101 @@ pub(super) struct Here {
     shown: BTreeSet<BypassId>,
     /// Those that it never will.
     over: BTreeSet<BypassId>,
-    /// Those that this run of it may have heard of.
+    /// Those that this run of it may have heard of, and those that were said over this connection.
     told: BTreeSet<BypassId>,
+    said: BTreeSet<BypassId>,
     /// The request on its way, and which it names.
     asked: Option<(u64, Vec<BypassId>)>,
 }
 
+/// Whether the home must name one that is on, or must not; `None` where it may do either. `knows`
+/// says the same of the agents that it has heard of.
+fn must_name(one: &Bypass, knows: impl Fn(AgentId) -> Option<bool>) -> Option<bool> {
+    match one.covers {
+        BypassCovers::One { agent } => knows(agent),
+        BypassCovers::All | BypassCovers::Other => Some(true),
+    }
+}
+
 impl Here {
     pub(super) fn set(&mut self, on: &[Bypass], now: Duration) {
-        let on = on.iter().take(MAX_BYPASSES).map(|one| (one.id, On::new(one, now))).collect();
+        let on = on.iter().take(MAX_BYPASSES).map(|one| (one.id, On(*one, now))).collect();
         let before = std::mem::replace(&mut self.on, on);
         let on = &self.on;
-        self.shown.retain(|id| on.get(id).is_some_and(|on| on.agent == before[id].agent));
+        let covers = |on: &On| on.0.covers;
+        self.shown.retain(|id| on.get(id).map(covers) == before.get(id).map(covers));
         self.over.retain(|id| on.contains_key(id));
         self.told.retain(|id| on.contains_key(id));
+        self.said.clear();
     }
 
     /// Another connection is there, perhaps to another run.
     pub(super) fn up(&mut self, other_run: bool) {
-        (self.shown, self.asked) = (BTreeSet::new(), None);
+        (self.shown, self.said, self.asked) = (BTreeSet::new(), BTreeSet::new(), None);
         if other_run {
             self.over.append(&mut self.told);
         }
     }
 
+    /// All that is on, as far as the home knows, with the seconds that are left.
+    fn on(&self, now: Duration) -> Vec<Bypass> {
+        let on = self.on.iter().filter(|(id, _)| !self.over.contains(id));
+        on.filter_map(|(_, on)| on.say(now)).collect()
+    }
+
     /// It is said: all that is on, once at a time.
-    pub(super) fn made(&mut self, id: u64, with: &Body, now: Duration) -> Result<(), Broken> {
-        let on = self.on.iter().filter(|(id, on)| !self.over.contains(id) && on.lasts(now));
-        let on = ModeNow { bypass: on.map(|(id, on)| on.say(*id, now)).collect() };
-        if self.asked.is_some() || read(with).as_ref() != Some(&on) {
+    pub(super) fn made(
+        &mut self,
+        id: u64,
+        with: &Body,
+        now: Duration,
+        knows: impl Fn(AgentId) -> Option<bool>,
+    ) -> Result<(), Broken> {
+        let said = read(with).map_or_else(Vec::new, |ModeNow { bypass }| bypass);
+        let on = self.on(now);
+        let is_right =
+            |one: &Bypass| must_name(one, &knows).is_none_or(|must| must == said.contains(one));
+        let twice = !said.is_sorted_by(|one, next| one.id < next.id);
+        let more = twice || !said.iter().all(|one| on.contains(one));
+        if self.asked.is_some() || more || !on.iter().all(is_right) {
             return Err("a home said something else of the bypass mode than what is on");
         }
-        let ids: Vec<_> = on.bypass.iter().map(|one| one.id).collect();
+        let ids: Vec<_> = said.iter().map(|one| one.id).collect();
         self.told.extend(&ids);
+        self.said.extend(&ids);
         self.asked = Some((id, ids));
         Ok(())
     }
 
+    /// Whether something is on that is to be said before anything else.
+    pub(super) fn goes_first(
+        &self,
+        now: Duration,
+        knows: impl Fn(AgentId) -> Option<bool>,
+    ) -> bool {
+        let unsaid =
+            |one: &Bypass| !self.said.contains(&one.id) && must_name(one, &knows) == Some(true);
+        self.asked.is_none() && self.on(now).iter().any(unsaid)
+    }
+
     /// That request has an answer, or `None` in time.
-    pub(super) fn answered(&mut self, id: u64, answer: Option<&Result<Body, Refusal>>) {
+    pub(super) fn answered(
+        &mut self,
+        id: u64,
+        answer: Option<&Result<Body, Refusal>>,
+        now: Duration,
+    ) {
         let Some((_, ids)) = self.asked.take_if(|(asked, _)| *asked == id) else { return };
-        let (now, old) = match answer {
-            Some(Ok(answer)) => (read::<ModeNow>(answer).map(|now| now.bypass), false),
+        let (shows, old) = match answer {
+            Some(Ok(answer)) => (read::<ModeNow>(answer).map(|shows| shows.bypass), false),
             Some(Err(refusal)) => (None, refusal.code == NOT_SUPPORTED),
-            None => return,
+            None => return self.said.clear(),
         };
-        let now = now.unwrap_or_default();
+        let shows = shows.unwrap_or_default();
         for id in ids {
             let Some(on) = self.on.get(&id).filter(|_| !self.over.contains(&id)) else { continue };
-            if now.iter().any(|one| (one.id, one.agent) == (id, on.agent)) {
+            let is = |one: &Bypass| (one.id, one.covers) == (id, on.0.covers);
+            if shows.iter().any(|one| is(one) && On(*one, now).lasts(now)) {
                 self.shown.insert(id);
             } else {
                 self.shown.remove(&id);
@@ -305,15 +351,23 @@ impl Here {
     }
 
     /// Whether the home counts as shown what is, and says what nothing is known of, if it `can`.
-    /// Gives how many are shown.
-    pub(super) fn is_right(&self, state: &State, now: Duration, can: bool) -> Result<u32, Broken> {
-        let mut shown = 0;
+    /// Gives how many are shown, and how many wait for their only agent.
+    pub(super) fn is_right(
+        &self,
+        state: &State,
+        now: Duration,
+        can: bool,
+        knows: impl Fn(AgentId) -> Option<bool>,
+    ) -> Result<(u32, u32), Broken> {
+        let (mut shown, mut wait) = (0, 0);
         for (id, on) in &self.on {
+            let must = must_name(&on.0, &knows);
             let is_right = match state.shows(*id) {
                 Shows::Yes => self.is_shown(*id, now),
                 Shows::No => self.over.contains(id) || !on.lasts(now),
-                Shows::NotYet if can && !self.is_asked() => false,
+                Shows::NotYet if can && !self.is_asked() && must == Some(true) => false,
                 Shows::NotYet | Shows::TooOld => {
+                    wait += u32::from(must == Some(false));
                     !self.is_shown(*id, now) && !self.over.contains(id) && on.lasts(now)
                 }
             };
@@ -322,6 +376,6 @@ impl Here {
             }
             shown += u32::from(self.is_shown(*id, now));
         }
-        Ok(shown)
+        Ok((shown, wait))
     }
 }

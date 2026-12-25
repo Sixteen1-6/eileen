@@ -36,8 +36,8 @@ use eileen_contracts::ids::{AgentId, AgentInputId, Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
     Agent, AgentEntry, AgentEvent, AgentList, AgentPage, AgentState, AnswerAgent, Bypass,
-    InterruptAgent, MAX_ENTRIES, ModeNow, OneAgent, PermitAgent, PermitBy, PermitEnd, ReadAgent,
-    RouteOffer, StartAgent, TellAgent, name,
+    BypassCovers, InterruptAgent, MAX_ENTRIES, ModeNow, OneAgent, PermitAgent, PermitBy, PermitEnd,
+    ReadAgent, RouteOffer, StartAgent, TellAgent, name,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -110,6 +110,9 @@ pub const NOT_SHOWN: &str = "not_shown";
 /// Refused: the yes is one by the bypass mode, which that agent's home does not have on for it, as
 /// far as this computer shows it.
 pub const NO_MODE: &str = "no_mode";
+
+/// An agent, and what whoever started it calls it.
+pub(crate) type Labelled = (AgentId, Untrusted<String>);
 
 /// What the caller must now do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -386,11 +389,16 @@ impl Agents {
         settled(&ModeNow { bypass })
     }
 
-    /// The bypass modes that are shown here: whose each is, and what its only agent is called.
-    pub(crate) fn shown(&self) -> Vec<(MachineId, Bypass, Option<Untrusted<String>>)> {
-        let label = |agent| Untrusted::new(self.records.get(&agent)?.start.label.clone()).into();
-        let shown =
-            |(home, mode): (&MachineId, Bypass)| (home.clone(), mode, mode.agent.and_then(label));
+    /// The bypass modes that are shown here: whose each is, and its only agent.
+    pub(crate) fn shown(&self) -> Vec<(MachineId, Bypass, Option<Labelled>)> {
+        let only = |covers| match covers {
+            BypassCovers::One { agent } => {
+                let label = self.records.get(&agent)?.start.label.clone();
+                Some((agent, Untrusted::new(label)))
+            }
+            BypassCovers::All | BypassCovers::Other => None,
+        };
+        let shown = |(home, mode): (&MachineId, Bypass)| (home.clone(), mode, only(mode.covers));
         self.modes.shown().map(shown).collect()
     }
 
@@ -453,7 +461,7 @@ impl Agents {
         let news = record.add(event, now);
         if record.state == AgentState::Ended {
             self.ended.push_back(agent);
-            self.modes.end(|mode| mode.agent == Some(agent));
+            self.modes.end(|mode| mode.covers == BypassCovers::One { agent });
         }
         news
     }

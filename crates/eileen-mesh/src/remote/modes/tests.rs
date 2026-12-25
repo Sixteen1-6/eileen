@@ -3,35 +3,27 @@
 
 mod drawn;
 
-use eileen_contracts::mesh::{AgentList, ModeEnded, PermitAgent, PermitAnswer, PermitBy, name};
+use eileen_contracts::ids::WallTime;
+use eileen_contracts::mesh::{
+    AgentEntry, AgentEvent, AgentList, AgentNews, BypassEnds, ModeEnded, PermitAgent, PermitAnswer,
+    PermitBy, name,
+};
 use serde::Serialize;
+use serde_json::json;
 use tokio::sync::oneshot::{Receiver, channel};
 
 use super::super::state::{Answer, State};
 use super::*;
 use crate::agents::NO_MODE;
 use crate::backend::MeshError;
+use crate::mode::tests::{all, mode, one};
 use crate::node::{BUSY, Heard, RunId};
 
 const START: Duration = Duration::ZERO;
 const SECOND: Duration = Duration::from_secs(1);
 
-fn mode(number: u128) -> BypassId {
-    BypassId::from_parts(1, number)
-}
-
 fn agent(number: u128) -> AgentId {
     AgentId::from_parts(1, number)
-}
-
-/// The mode for all agents there.
-fn all(number: u128, left_s: impl Into<Option<u32>>) -> Bypass {
-    Bypass { id: mode(number), agent: None, left_s: left_s.into() }
-}
-
-/// The mode for one agent.
-fn one(number: u128, of: u128) -> Bypass {
-    Bypass { agent: Some(agent(of)), ..all(number, None) }
 }
 
 fn body(request: &impl Serialize) -> Body {
@@ -43,11 +35,16 @@ fn shows(these: &[Bypass]) -> Body {
     body(&ModeNow { bypass: these.to_vec() })
 }
 
-/// What goes out at `now`, if anything does.
+/// What goes out at `now`, if anything does. All agents are known to be there.
 fn say(modes: &mut Modes, now: Duration) -> Option<Vec<Bypass>> {
-    let said = modes.next(now)?;
+    let said = modes.next(now, |_| true)?;
     modes.says(&said);
     Some(said.bypass)
+}
+
+/// That computer answers that it shows these.
+fn answers(modes: &mut Modes, these: &[Bypass]) {
+    modes.answered(Some(Ok(shows(these))), START);
 }
 
 /// What is known of the first `N` at `now`.
@@ -60,7 +57,7 @@ fn shown(these: &[Bypass]) -> Modes {
     let mut modes = Modes::default();
     modes.set(these.to_vec(), START);
     assert_eq!(say(&mut modes, START).as_deref(), Some(these));
-    modes.answered(Some(Ok(shows(these))));
+    answers(&mut modes, these);
     assert!(modes.turned() && !modes.turned());
     modes
 }
@@ -73,7 +70,7 @@ fn a_yes_counts_for_the_connection_that_it_came_over() {
     assert_eq!(say(&mut modes, 10 * SECOND), Some(vec![all(1, 590), all(2, None)]));
     assert_eq!(say(&mut modes, 10 * SECOND), None, "it is on its way");
     assert_eq!(known(&modes, START), [Shows::NotYet; 2], "and may never come");
-    modes.answered(Some(Ok(shows(&[all(1, 590), all(2, None)]))));
+    answers(&mut modes, &[all(1, 590), all(2, None)]);
     assert_eq!((known(&modes, START), modes.turned()), ([Shows::Yes; 2], true));
     assert_eq!(say(&mut modes, 10 * SECOND), None, "it is said once");
 
@@ -84,7 +81,7 @@ fn a_yes_counts_for_the_connection_that_it_came_over() {
     // This one is lost with its connection too.
     modes.lost(false);
     assert_eq!(say(&mut modes, 200 * SECOND), Some(vec![all(1, 400), all(2, None)]));
-    modes.answered(Some(Ok(shows(&[all(1, 400), all(2, None)]))));
+    answers(&mut modes, &[all(1, 400), all(2, None)]);
     assert_eq!(known(&modes, START), [Shows::Yes; 2]);
 }
 
@@ -95,7 +92,7 @@ fn what_is_not_shown_there_is_never_named_again() {
     modes.ended(mode(1));
     modes.lost(false);
     assert_eq!(say(&mut modes, START), Some(vec![all(2, None), one(3, 1), all(4, None)]));
-    modes.answered(Some(Ok(shows(&[one(3, 2), all(4, None), all(5, None)]))));
+    answers(&mut modes, &[one(3, 2), all(4, None), all(5, None)]);
     let now = [Shows::No, Shows::No, Shows::No, Shows::Yes, Shows::No];
     assert_eq!(known(&modes, START), now);
     // It stays so while the user has them on here, also over the next connection.
@@ -104,7 +101,7 @@ fn what_is_not_shown_there_is_never_named_again() {
     modes.lost(false);
     assert_eq!(say(&mut modes, START), Some(vec![all(4, None)]));
     // That one ended comes late, or twice, and ends no other.
-    modes.answered(Some(Ok(shows(&[all(4, None)]))));
+    answers(&mut modes, &[all(4, None)]);
     assert!(modes.turned());
     modes.ended(mode(1));
     assert_eq!((known(&modes, START), modes.turned()), (now, false));
@@ -136,11 +133,11 @@ fn the_newest_alone_is_said_and_one_at_a_time() {
         assert_eq!(say(&mut modes, START), None);
     }
     // The answer is to what was asked, which home has turned off meanwhile.
-    modes.answered(Some(Ok(shows(&[all(1, None)]))));
+    answers(&mut modes, &[all(1, None)]);
     assert_eq!(known(&modes, START), [Shows::No, Shows::No, Shows::NotYet]);
     assert_eq!(say(&mut modes, START), Some(vec![all(3, None)]));
     // Without an answer it is said again.
-    modes.answered(None);
+    modes.answered(None, START);
     assert_eq!(known(&modes, START), [Shows::No, Shows::No, Shows::NotYet]);
     assert_eq!(say(&mut modes, START), Some(vec![all(3, None)]));
 }
@@ -155,7 +152,7 @@ fn off_is_said_until_that_computer_has_answered() {
         modes.lost(false);
     }
     assert_eq!(say(&mut modes, START), Some(vec![]));
-    modes.answered(Some(Ok(shows(&[]))));
+    answers(&mut modes, &[]);
     modes.lost(false);
     assert_eq!(say(&mut modes, START), None, "it has nothing any more");
     // Nor is one asked for nothing, which may be too old for it.
@@ -181,7 +178,7 @@ fn a_computer_that_does_not_know_the_mode_or_refuses_it_shows_none() {
     modes.set(vec![all(1, None)], START);
     for _ in 0..2 {
         assert_eq!(say(&mut modes, START), Some(vec![all(1, None)]));
-        modes.answered(Some(Err(Refusal::new(NOT_SUPPORTED, "what mode?"))));
+        modes.answered(Some(Err(Refusal::new(NOT_SUPPORTED, "what mode?"))), START);
         assert_eq!((known(&modes, START), modes.turned()), ([Shows::TooOld], true));
         assert_eq!(say(&mut modes, START), None);
         // Its Eileen may be a newer one by now.
@@ -197,17 +194,42 @@ fn a_computer_that_does_not_know_the_mode_or_refuses_it_shows_none() {
     modes.set(vec![all(1, None), all(2, None)], START);
     let refused = || Some(Err(Refusal::new(BUSY, "not now")));
     assert_eq!(say(&mut modes, START), Some(vec![all(1, None), all(2, None)]));
-    modes.answered(refused());
+    modes.answered(refused(), START);
     assert_eq!(known(&modes, START), [Shows::No; 2]);
     assert_eq!(say(&mut modes, START), Some(vec![]));
-    modes.answered(refused());
+    modes.answered(refused(), START);
     assert_eq!(say(&mut modes, START), None, "it is not asked without an end");
     // What makes no sense shows nothing either.
     let mut modes = Modes::default();
     modes.set(vec![all(1, None)], START);
     say(&mut modes, START);
-    modes.answered(Some(Ok(Body::new())));
+    modes.answered(Some(Ok(Body::new())), START);
     assert_eq!(known(&modes, START), [Shows::No]);
+}
+
+/// Without that word each of these would be a wider mode than the other computer shows.
+#[test]
+fn an_answer_with_something_unknown_in_it_shows_nothing() {
+    let (all_of_them, off) = (json!({"kind": "all"}), json!({"kind": "turned_off"}));
+    for (covers, ends) in [
+        (json!({"kind": "folder", "folder": "~/site"}), &off),
+        (all_of_them, &json!({"kind": "calls", "count": 3})),
+    ] {
+        let mut modes = Modes::default();
+        modes.set(vec![all(1, None), all(2, None)], START);
+        say(&mut modes, START);
+        let later = json!({"id": mode(1), "covers": covers, "ends": ends});
+        let answer = json!({"bypass": [later, all(2, None)]});
+        modes.answered(Some(Ok(answer.as_object().unwrap().clone())), START);
+        assert_eq!(known(&modes, START), [Shows::No, Shows::Yes], "{later}");
+    }
+    // Nor does this computer say such a word itself.
+    let mut modes = Modes::default();
+    let covers = Bypass { covers: BypassCovers::Other, ..all(1, None) };
+    let ends = Bypass { ends: BypassEnds::Other, ..all(2, None) };
+    modes.set(vec![covers, ends, all(3, None)], START);
+    assert_eq!(say(&mut modes, START), Some(vec![all(3, None)]));
+    assert_eq!(known(&modes, START), [Shows::No, Shows::No, Shows::NotYet]);
 }
 
 #[test]
@@ -223,33 +245,46 @@ fn only_so_many_are_on_for_one_computer() {
 struct Asks {
     state: State,
     id: u64,
+    /// What it said last of the mode.
+    said: Vec<Bypass>,
 }
 
 impl Asks {
     fn new() -> Self {
-        let mut asks = Self { state: State::default(), id: 0 };
-        assert_eq!(asks.link(), []);
+        let mut asks = Self { state: State::default(), id: 0, said: Vec::new() };
+        assert_eq!(names(&asks.link(1)), [name::LIST]);
         asks
     }
 
-    /// Another connection to the same run. Gives what goes out beside the list, which is answered.
-    fn link(&mut self) -> Vec<(u64, String)> {
-        self.state.up(&RunId::from_random([1; 16]), START);
-        let mut made = self.made();
-        let (id, name) = made.remove(0);
-        assert_eq!(name, name::LIST);
-        self.answer(id, body(&AgentList { routes: Vec::new(), agents: Vec::new() }));
+    /// Another connection, to this run. Gives what goes out, of which the list is answered.
+    fn link(&mut self, run: u8) -> Vec<(u64, String)> {
+        self.state.up(&RunId::from_random([run; 16]), START);
+        let made = self.made();
+        let (id, _) = made.iter().find(|(_, name)| name == name::LIST).unwrap();
+        self.answer(*id, body(&AgentList { routes: Vec::new(), agents: Vec::new() }));
         made
     }
 
     fn made(&mut self) -> Vec<(u64, String)> {
         let mut made = Vec::new();
-        self.state.make(|name, _| {
+        self.state.make(|name, with| {
             self.id += 1;
             made.push((self.id, name.to_owned()));
+            if let Some(now) = read::<ModeNow>(with.clone()) {
+                self.said = now.bypass;
+            }
             Ok(self.id)
         });
         made
+    }
+
+    /// That computer tells the first entry of agent `number`, which has just started there.
+    fn starts(&mut self, number: u128) {
+        let event = AgentEvent::Started { model: None, folder: None };
+        let entry = AgentEntry { seq: 1, at: WallTime(0), event };
+        let with = body(&AgentNews { agent: agent(number), entry });
+        let told = self.state.heard(Heard::Event { name: name::ENTRY.to_owned(), with });
+        assert_eq!(told.len(), 1);
     }
 
     fn answer(&mut self, id: u64, answer: Body) {
@@ -274,7 +309,7 @@ impl Asks {
     }
 
     fn yes(&mut self, of: u128) -> Receiver<Answer> {
-        self.permit(of, PermitAnswer::Allow, PermitBy::Bypass)
+        self.permit(of, PermitAnswer::AllowOnce, PermitBy::Bypass)
     }
 }
 
@@ -291,21 +326,48 @@ fn is_refused(answer: &mut Receiver<Answer>) -> bool {
     }
 }
 
+/// That computer would leave it out, and home would take that for its end.
+#[test]
+fn one_for_an_agent_is_named_once_that_agent_is_known_to_be_there() {
+    let mut asks = Asks::new();
+    asks.state.mode(vec![one(1, 1), all(2, None)]);
+    let made = asks.made();
+    assert_eq!((names(&made), &*asks.said), (vec![name::MODE], &[all(2, None)][..]));
+    asks.answer(made[0].0, shows(&[all(2, None)]));
+    let knows = |asks: &Asks| [1, 2, 3].map(|number| asks.state.shows(mode(number)));
+    assert_eq!(knows(&asks), [Shows::NotYet, Shows::Yes, Shows::No]);
+    assert!(asks.made().is_empty(), "nothing is new");
+    asks.starts(1);
+    let made = asks.made();
+    assert_eq!((names(&made), &*asks.said), (vec![name::MODE], &[one(1, 1), all(2, None)][..]));
+    asks.answer(made[0].0, shows(&asks.said));
+    assert_eq!(knows(&asks), [Shows::Yes, Shows::Yes, Shows::No]);
+    assert_eq!(names(&asks.made()), [""; 0]);
+
+    // One that was there once is known too, so that home hears that it is over.
+    asks.state.mode(vec![one(3, 1)]);
+    assert_eq!(names(&asks.link(2)), [name::MODE, name::LIST]);
+    assert_eq!(asks.said, [one(3, 1)]);
+}
+
 #[test]
 fn a_yes_by_the_mode_waits_until_its_agent_is_covered_there() {
     let mut asks = Asks::new();
+    asks.starts(1);
     let mut early = asks.yes(1);
     asks.state.mode(vec![one(1, 1)]);
     let mut other = asks.yes(2);
+    // One that lasts is none, and waits all the same.
+    let mut lasts = asks.permit(1, PermitAnswer::AllowSame, PermitBy::Bypass);
     // A no by the mode and whatever the person says themself wait for nothing but the mode.
     let _no = asks.permit(1, PermitAnswer::Deny, PermitBy::Bypass);
-    let _person = asks.permit(1, PermitAnswer::Allow, PermitBy::Person);
+    let _person = asks.permit(1, PermitAnswer::AllowOnce, PermitBy::Person);
     let made = asks.made();
     assert_eq!(names(&made), [name::MODE, name::PERMIT, name::PERMIT]);
-    assert!(!is_refused(&mut early) && !is_refused(&mut other));
+    assert!(!is_refused(&mut early) && !is_refused(&mut other) && !is_refused(&mut lasts));
     asks.answer(made[0].0, shows(&[one(1, 1)]));
     let made = asks.made();
-    assert_eq!(names(&made), [name::PERMIT]);
+    assert_eq!(names(&made), [name::PERMIT; 2]);
     asks.answer(made[0].0, Body::new());
     assert_eq!(early.try_recv().unwrap(), Ok(Body::new()));
     assert!(is_refused(&mut other), "it is not for that one");
@@ -358,7 +420,7 @@ fn a_yes_that_went_out_goes_out_again_behind_the_mode() {
     asks.state.away();
     assert_eq!(asks.state.shows(mode(1)), Shows::NotYet);
     asks.state.mode(Vec::new());
-    // That computer may have taken it, and is told first that the mode is off.
-    assert_eq!(names(&asks.link()), [name::MODE, name::PERMIT]);
+    // That computer may have taken it, and is told before all else that the mode is off.
+    assert_eq!(names(&asks.link(1)), [name::MODE, name::LIST, name::PERMIT]);
     assert!(!is_refused(&mut yes));
 }

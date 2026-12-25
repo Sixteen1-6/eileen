@@ -1,9 +1,11 @@
 //! For which agents on another computer the user has the bypass mode on, and whether that computer
 //! shows it. [`crate::mode`] says how the two sides agree.
 //!
-//! - **It is said as it is when it is said**, ahead of what people asked: each time it changes and
-//!   after each greeting. One such request is on its way at a time, so what changes meanwhile waits
-//!   here, and the newest alone.
+//! - **It is said as it is when it is said**, ahead of all else: each time it changes and after each
+//!   greeting. One such request is on its way at a time, so what changes meanwhile waits here, and
+//!   the newest alone.
+//! - **One for a single agent waits for that agent.** Before it is known to be there that computer
+//!   would leave it out, and that counts for good.
 //! - **A yes counts for the connection it came over.** It is asked for again on the next one.
 //! - **What was left out once is not named again.** Nor is, to another run of that computer, what
 //!   was said to the one before: somebody may have ended it there, and it has forgotten that.
@@ -13,7 +15,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use eileen_contracts::ids::{AgentId, BypassId};
-use eileen_contracts::mesh::{Bypass, MAX_BYPASSES, ModeNow};
+use eileen_contracts::mesh::{Bypass, BypassCovers, MAX_BYPASSES, ModeNow};
 
 use super::state::read;
 use crate::mode::Mode;
@@ -29,9 +31,11 @@ pub enum Shows {
     /// It does.
     Yes,
     /// It does not, and never will: it was ended there, nothing there shows it, its agent has
-    /// ended, or its time is over. Turned on once more it has another id.
+    /// ended, its time is over, or it says something that is unknown there. Turned on once more it
+    /// has another id.
     No,
-    /// It has not said so over the connection that is there now, or there is none.
+    /// It has not said so over the connection that is there now, there is none, or the only agent
+    /// that this one is for is not known to be there yet.
     NotYet,
     /// Its Eileen does not know the bypass mode.
     TooOld,
@@ -68,7 +72,7 @@ impl Modes {
         for mode in modes.into_iter().take(MAX_BYPASSES) {
             let known = before.get(&mode.id);
             // For another agent it is another one, but for that it has ended there.
-            let same = |on: &&On| on.mode.agent == mode.agent || on.shows == Shows::No;
+            let same = |on: &&On| on.mode.covers == mode.covers || on.shows == Shows::No;
             let shows = known.filter(same).map_or(Shows::NotYet, |on| on.shows);
             let said = known.is_some_and(|on| on.said);
             self.on.insert(mode.id, On { mode: Mode::begin(mode, now), shows, said });
@@ -87,11 +91,20 @@ impl Modes {
         self.due = self.holds || self.on.values().any(|on| on.shows != Shows::No);
     }
 
-    /// What is to be said now, if anything is. Call [`Modes::says`] once it is on its way.
-    pub(super) fn next(&self, now: Duration) -> Option<ModeNow> {
-        let named = self.on.values().filter(|on| on.shows != Shows::No && !on.mode.is_over(now));
-        let bypass = || named.map(|on| on.mode.say(now)).collect();
-        (self.due && self.asked.is_none()).then(|| ModeNow { bypass: bypass() })
+    /// What is to be said now, if anything is. Call [`Modes::says`] once it is on its way. `knows`
+    /// says whether an agent is known to be there, or to have been.
+    pub(super) fn next(&self, now: Duration, knows: impl Fn(AgentId) -> bool) -> Option<ModeNow> {
+        let waits =
+            |mode: &Mode| matches!(mode.covers, BypassCovers::One { agent } if !knows(agent));
+        let named: Vec<_> = self
+            .on
+            .values()
+            .filter(|on| on.shows != Shows::No && !on.mode.is_over(now) && !waits(&on.mode))
+            .collect();
+        // One that waited is all that can be left out of what was said and answered.
+        let due = self.due || named.iter().any(|on| on.shows == Shows::NotYet);
+        let bypass = || named.iter().map(|on| on.mode.say(now)).collect();
+        (due && self.asked.is_none()).then(|| ModeNow { bypass: bypass() })
     }
 
     /// This is on its way.
@@ -106,14 +119,14 @@ impl Modes {
         (self.due, self.asked) = (false, Some(ids));
     }
 
-    /// Takes that computer's answer; `None` when it is late.
-    pub(super) fn answered(&mut self, answer: Option<Result<Body, Refusal>>) {
+    /// Takes that computer's answer, which comes `now`; `None` when it is late.
+    pub(super) fn answered(&mut self, answer: Option<Result<Body, Refusal>>, now: Duration) {
         let Some(asked) = self.asked.take() else { return };
         let mut old = false;
         let shown = match answer {
             Some(Ok(answer)) => {
                 self.holds = !asked.is_empty();
-                read::<ModeNow>(answer).map(|now| now.bypass).unwrap_or_default()
+                read::<ModeNow>(answer).map(|shown| shown.bypass).unwrap_or_default()
             }
             Some(Err(refusal)) => {
                 old = refusal.code == NOT_SUPPORTED;
@@ -127,11 +140,13 @@ impl Modes {
                 return;
             }
         };
+        let shown: Vec<_> = shown.into_iter().map(|one| Mode::begin(one, now)).collect();
         for id in asked {
             let Some(on) = self.on.get_mut(&id).filter(|on| on.shows != Shows::No) else {
                 continue;
             };
-            let yes = shown.iter().any(|one| (one.id, one.agent) == (id, on.mode.agent));
+            let is = |one: &Mode| (one.id, one.covers) == (id, on.mode.covers) && !one.is_over(now);
+            let yes = shown.iter().any(is);
             let no = if old { Shows::TooOld } else { Shows::No };
             // It cannot have been ended where nobody knew of it.
             on.said &= !old;

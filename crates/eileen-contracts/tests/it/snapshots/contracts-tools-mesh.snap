@@ -1991,11 +1991,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "type": "string"
           },
           "Want": {
-            "description": "A call that an agent may make only with a permission, as a person is to read it. A field that a\nlater release adds here counts in [`PermitAgent::shown`] too, so an Eileen that does not know it\ncannot say yes to it.",
+            "description": "A call that an agent may make only with a permission, as a person is to read it.\n\nA field that a later release adds here counts in [`PermitAgent::shown`] too, so an Eileen that\ndoes not know it cannot say yes to it. Such a field is an `Option`, and null where it says\nnothing. A word that a later release adds carries no data, or an older Eileen could not read the\npage that it is on.",
             "properties": {
               "covers": {
                 "$ref": "#/$defs/WantCovers",
-                "description": "What a yes is for."
+                "description": "The most that a yes can be for. The answer says what it is for."
               },
               "folder": {
                 "description": "The folder the call works in.",
@@ -2003,7 +2003,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "x-eileen-text": "untrusted"
               },
               "needs": {
-                "description": "What it takes, all of it.",
+                "description": "What it takes, all of it. Nobody can say yes where this is empty.",
                 "items": {
                   "$ref": "#/$defs/WantNeed"
                 },
@@ -2047,7 +2047,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "type": "object"
           },
           "WantCovers": {
-            "description": "What a yes is for.",
+            "description": "What a yes can be for.",
             "oneOf": [
               {
                 "const": "this_call",
@@ -2056,12 +2056,12 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               },
               {
                 "const": "same_call",
-                "description": "This call, and the same one again, to the letter and in the same folder, until the agent\nends.",
+                "description": "This call, and the same one again, to the letter and in the same folder, until the agent\nends. What an agent only says about its call, as the description of a command, may differ.",
                 "type": "string"
               },
               {
                 "const": "other",
-                "description": "More than this release knows of, so nobody can say yes to it here.",
+                "description": "Something that this release does not know. A yes for this one call can still be given.",
                 "type": "string"
               }
             ]
@@ -2076,7 +2076,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               },
               {
                 "const": "finger",
-                "description": "The person's finger, each time, in the bypass mode too: it wipes a home folder or a disk.",
+                "description": "The person's finger, each time, in the bypass mode too: it wipes a home folder or a disk.\nIt is a yes as well.",
                 "type": "string"
               },
               {

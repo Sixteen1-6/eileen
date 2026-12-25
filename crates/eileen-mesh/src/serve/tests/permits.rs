@@ -73,15 +73,18 @@ async fn what_an_agent_there_wants_is_shown_and_answered_here() {
     assert_eq!(request, shown);
 
     let words = Some("only now".to_owned());
-    let given = permits.settle(&request, true, PermitBy::Person, words.clone()).await.unwrap();
+    let given = permits
+        .settle(&request, PermitAnswer::AllowOnce, PermitBy::Person, words.clone())
+        .await
+        .unwrap();
     assert_eq!((given.state, given.wants), (AgentState::Working, None));
     assert_eq!(permits.open(), [], "the answer says so");
     settle().await;
-    let hears = vec![said("true by Person: Some(\"only now\")")];
+    let hears = vec![said("Some(ThisCall) by Person: Some(\"only now\")")];
     assert_eq!(heard(&node), (1, hears.clone()));
     // The same answer again is the same, and another one is too late.
-    permits.settle(&request, true, PermitBy::Person, words).await.unwrap();
-    let late = permits.settle(&request, false, PermitBy::Person, None).await;
+    permits.settle(&request, PermitAnswer::AllowOnce, PermitBy::Person, words).await.unwrap();
+    let late = permits.settle(&request, PermitAnswer::Deny, PermitBy::Person, None).await;
     assert!(matches!(late, Err(MeshError::Refused(refusal)) if refusal.code == NOT_OPEN));
     assert_eq!(heard(&node), (1, hears));
 }
@@ -127,11 +130,12 @@ async fn a_computer_answers_only_the_agents_that_it_started() {
     let request = wants(&desk, &mut desk_permits).await;
     settle().await;
     assert_eq!(laptop_permits.open(), [], "it hears of it, and it is not its to answer");
-    let yes = laptop_permits.settle(&request, true, PermitBy::Person, None).await;
+    let yes =
+        laptop_permits.settle(&request, PermitAnswer::AllowOnce, PermitBy::Person, None).await;
     let Err(MeshError::Refused(refusal)) = yes else { panic!("it was taken: {yes:?}") };
     assert_eq!(refusal.code, crate::agents::NOT_YOURS);
     assert_eq!(heard(&node), (0, Vec::new()));
-    desk_permits.settle(&request, false, PermitBy::Person, None).await.unwrap();
+    desk_permits.settle(&request, PermitAnswer::Deny, PermitBy::Person, None).await.unwrap();
 }
 
 #[tokio::test(start_paused = true)]
@@ -139,7 +143,7 @@ async fn what_a_tool_can_send_permits_nothing() {
     let wires = Wires::default();
     let (home, node, mut permits) = answers(&wires).await;
     let request = wants(&home, &mut permits).await;
-    let yes = permit(&request.want, PermitAnswer::Allow, PermitBy::Person);
+    let yes = permit(&request.want, PermitAnswer::AllowOnce, PermitBy::Person);
     let yes = PermitAgent { agent: request.agent, request: request.number, ..yes };
     let sent = home.node.carry(&id(2), name::PERMIT, body(&yes)).await;
     let Err(MeshError::Refused(refusal)) = sent else { panic!("it was taken: {sent:?}") };
@@ -160,9 +164,9 @@ async fn what_was_open_is_found_when_eileen_starts_again_here() {
     assert_eq!(permits.open(), []);
     let found = timeout(30 * SECOND, asked(&mut permits)).await.unwrap();
     assert_eq!(found, request);
-    permits.settle(&found, true, PermitBy::Person, None).await.unwrap();
+    permits.settle(&found, PermitAnswer::AllowOnce, PermitBy::Person, None).await.unwrap();
     settle().await;
-    assert_eq!(heard(&node), (1, vec![said("true by Person: None")]));
+    assert_eq!(heard(&node), (1, vec![said("Some(ThisCall) by Person: None")]));
 }
 
 #[tokio::test(start_paused = true)]
@@ -176,11 +180,18 @@ async fn an_answer_counts_once_wherever_the_connection_is_lost() {
             let request = wants(&home, &mut permits).await;
             let strike = wires.strike(HOME, before, fault);
             wires.all(HOME, Line::Cut);
-            let given = permits.settle(&request, true, PermitBy::Person, None).await.unwrap();
+            let given = permits
+                .settle(&request, PermitAnswer::AllowOnce, PermitBy::Person, None)
+                .await
+                .unwrap();
             assert_eq!(given.wants, None, "{before} {fault:?}");
             sleep(100 * SECOND).await;
             assert!(strike.when().is_some(), "{before} {fault:?}");
-            assert_eq!(heard(&node), (1, vec![said("true by Person: None")]), "{before} {fault:?}");
+            assert_eq!(
+                heard(&node),
+                (1, vec![said("Some(ThisCall) by Person: None")]),
+                "{before} {fault:?}"
+            );
             assert_eq!(permits.open(), [], "{before} {fault:?}");
         }
     }
@@ -193,12 +204,12 @@ async fn an_answer_to_a_computer_that_is_away_can_be_given_again() {
     let request = wants(&home, &mut permits).await;
     wires.dark(HOME, true);
     wires.all(HOME, Line::Cut);
-    let given = permits.settle(&request, true, PermitBy::Person, None).await;
+    let given = permits.settle(&request, PermitAnswer::AllowOnce, PermitBy::Person, None).await;
     assert!(matches!(given, Err(MeshError::Away(_))), "{given:?}");
     assert_eq!(permits.open(), std::slice::from_ref(&request), "it may still be waited for");
     wires.dark(HOME, false);
     home.is_up().await;
-    permits.settle(&request, false, PermitBy::Person, None).await.unwrap();
+    permits.settle(&request, PermitAnswer::Deny, PermitBy::Person, None).await.unwrap();
     let denied = AgentEvent::Permitted { request: request.number, how: PermitEnd::Denied };
     assert!(events(&node.host, 1).contains(&denied));
 }

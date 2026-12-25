@@ -6,8 +6,8 @@ use std::path::Path;
 
 use eileen_contracts::ids::{AgentInputId, BypassId, Untrusted};
 use eileen_contracts::mesh::{
-    Agent, AgentState, AnswerAgent, Bypass, InterruptAgent, MAX_BYPASSES, PermitEnd, QuestionPart,
-    ReadAgent, StartAgent, TellAgent,
+    Agent, AgentState, AnswerAgent, Bypass, BypassCovers, BypassEnds, InterruptAgent, MAX_BYPASSES,
+    PermitEnd, QuestionPart, ReadAgent, StartAgent, TellAgent,
 };
 use serde::Serialize;
 
@@ -78,7 +78,9 @@ impl Draw {
     fn want(&mut self) -> Want {
         let all = [WantNeed::Yes, WantNeed::Finger, WantNeed::Bypass, WantNeed::Other];
         let needs = [all[self.pick(9) % 4], all[self.pick(9) % 4]];
-        if self.one_in(3) { want(&needs) } else { want(&needs[..1]) }
+        let covers = if self.one_in(2) { WantCovers::SameCall } else { WantCovers::ThisCall };
+        let count = if self.one_in(3) { 2 } else { 1 };
+        Want { covers, ..want(&needs[..count]) }
     }
 
     /// An answer to what an agent of `book` waits for, or now and then to anything.
@@ -88,7 +90,11 @@ impl Draw {
             Some((at, want)) if !self.one_in(8) => (*at, want.clone()),
             _ => ((self.agent(), self.below(9)), self.want()),
         };
-        let answer = if self.one_in(4) { PermitAnswer::Deny } else { PermitAnswer::Allow };
+        let answer = match self.below(8) {
+            0 | 1 => PermitAnswer::Deny,
+            2 | 3 => PermitAnswer::AllowSame,
+            _ => PermitAnswer::AllowOnce,
+        };
         let by = match self.below(8) {
             0 => PermitBy::Rule,
             1 => PermitBy::Person,
@@ -116,9 +122,18 @@ impl Draw {
                 self.turned_on += 1;
                 let back = if self.one_in(8) { self.below(self.turned_on.min(4)) } else { 0 };
                 let id = BypassId::from_parts(1, u128::from(self.turned_on - back));
-                let agent = if self.one_in(2) { Some(self.agent()) } else { None };
-                let left_s = u32::try_from(self.below(600)).ok().filter(|_| !self.one_in(3));
-                self.on.push(Bypass { id, agent, left_s });
+                let covers = match self.below(12) {
+                    0 => BypassCovers::Other,
+                    1..=5 => BypassCovers::One { agent: self.agent() },
+                    _ => BypassCovers::All,
+                };
+                let seconds = u32::try_from(self.below(600)).unwrap();
+                let ends = match self.below(12) {
+                    0 => BypassEnds::Other,
+                    1..=7 => BypassEnds::After { seconds },
+                    _ => BypassEnds::TurnedOff,
+                };
+                self.on.push(Bypass { id, covers, ends });
             }
         }
         let line = line(name::MODE, &ModeNow { bypass: self.on.clone() });
@@ -240,6 +255,13 @@ impl Draw {
             if self.one_in(4) {
                 now.bypass.pop();
             }
+            if let Some(one) = now.bypass.first_mut().filter(|_| self.one_in(8)) {
+                *one = match self.below(3) {
+                    0 => Bypass { covers: BypassCovers::Other, ..*one },
+                    1 => Bypass { ends: BypassEnds::Other, ..*one },
+                    _ => Bypass { covers: BypassCovers::One { agent: self.agent() }, ..*one },
+                };
+            }
             return serde_json::to_string(&now).unwrap();
         }
         self.answers += 1;
@@ -292,12 +314,12 @@ fn start(agent: AgentId) -> StartAgent {
 
 /// How often each thing happened: what is counted in [`Seen`] in its order, but that somebody was
 /// turned away last, and before that what became of answers to what agents wanted.
-fn add(all: &mut [u32; 16], Both { book, home }: &Both) {
+fn add(all: &mut [u32; 17], Both { book, home }: &Both) {
     let Seen { news, wants, settled, lost, gone, .. } = home.seen;
     let Seen { answered, refused, restarted, given_up, turned_away, .. } = home.seen;
-    let Seen { shown, kept_back, .. } = home.seen;
+    let Seen { shown, early, kept_back, .. } = home.seen;
     let seen = [news, wants, settled, lost, gone, answered, refused, restarted, given_up];
-    let seen = seen.into_iter().chain([shown, kept_back]);
+    let seen = seen.into_iter().chain([shown, early, kept_back]);
     let permits = [book.allowed, book.by_mode, book.no_mode, book.not_yours];
     let seen = seen.chain(permits).chain([turned_away]);
     all.iter_mut().zip(seen).for_each(|(all, more)| *all += more);
@@ -305,7 +327,7 @@ fn add(all: &mut [u32; 16], Both { book, home }: &Both) {
 
 #[test]
 fn whatever_two_computers_say_about_agents_every_rule_holds() {
-    let (mut all, mut most) = ([0; 16], 0);
+    let (mut all, mut most) = ([0; 17], 0);
     for seed in SEEDS {
         let mut draw = Draw { state: seed, crowds: seed % 4 == 0, ..Draw::default() };
         let mut both = Both::default();
@@ -327,7 +349,7 @@ fn whatever_two_computers_say_about_agents_every_rule_holds() {
 #[test]
 fn the_seeds_of_the_target_get_far() {
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/mesh_agents");
-    let mut all = [0; 16];
+    let mut all = [0; 17];
     for seed in std::fs::read_dir(corpus).unwrap() {
         let mut both = Both::default();
         for line in std::fs::read(seed.unwrap().path()).unwrap().split(|byte| *byte == b'\n') {
@@ -336,5 +358,5 @@ fn the_seeds_of_the_target_get_far() {
         add(&mut all, &both);
     }
     // None is long enough for somebody to be turned away.
-    assert!(all[..15].iter().all(|times| *times > 0), "{all:?}");
+    assert!(all[..16].iter().all(|times| *times > 0), "{all:?}");
 }

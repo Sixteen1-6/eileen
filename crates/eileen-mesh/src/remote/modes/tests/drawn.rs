@@ -6,14 +6,14 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::ops::Range;
 
-use eileen_contracts::ids::WallTime;
 use eileen_contracts::jobs::Route;
-use eileen_contracts::mesh::{AgentEnd, AgentEvent, RouteOffer, StartAgent, WantNeed};
+use eileen_contracts::mesh::{AgentEnd, RouteOffer, StartAgent, WantNeed};
 
 use super::*;
 use crate::agents::Agents;
 use crate::conn::{ConnError, SILENT_AFTER};
 use crate::mode::Covered;
+use crate::mode::tests::after;
 use crate::node::{ASK_DEADLINE, MachineId};
 use crate::permit::tests::{permit, want};
 
@@ -64,7 +64,7 @@ struct Seen {
 
 /// One that the user has on.
 struct On {
-    agent: Option<AgentId>,
+    covers: BypassCovers,
     until: Option<Duration>,
     /// The same as home said it last, in whole seconds from then on.
     said: Option<Duration>,
@@ -83,8 +83,10 @@ struct World {
     /// The requests on their way, and when each was made.
     there: VecDeque<(Duration, u64, String, Body)>,
     back: VecDeque<Heard>,
-    /// The requests that wait for an answer: when each was made, and whether it says the mode.
-    open: BTreeMap<u64, (Duration, bool)>,
+    /// The requests that wait for an answer: when each was made, and its name.
+    open: BTreeMap<u64, (Duration, String)>,
+    /// What was made first over this connection, of what is not the mode.
+    first: Option<String>,
     /// What the user has on.
     on: BTreeMap<BypassId, On>,
     /// What the node has said over this connection that it shows.
@@ -93,6 +95,9 @@ struct World {
     shown: BTreeSet<BypassId>,
     gone: BTreeSet<BypassId>,
     agents: Vec<AgentId>,
+    /// The agents that home has heard of, and whether it ever had a list of them.
+    known: BTreeSet<AgentId>,
+    listed: bool,
     /// The yeses by the mode that have gone out.
     out: BTreeSet<(AgentId, u64)>,
     waits: Vec<Receiver<Answer>>,
@@ -116,6 +121,14 @@ impl World {
         self.cut();
         (self.node, self.runs.1) = (Agents::default(), self.runs.1.wrapping_add(1));
         self.agents.clear();
+        // Nobody has it on for an agent that home never heard of, and never will.
+        let known =
+            |covers| !matches!(covers, BypassCovers::One { agent } if !self.known.contains(&agent));
+        let on = self.on.len();
+        self.on.retain(|_, on| known(on.covers));
+        if self.on.len() < on {
+            self.turn();
+        }
         assert!(self.node.modes.show());
         let its = body(&ModeNow { bypass: vec![all(0, None)] });
         self.node.ask(Some(&laptop()), name::MODE, its, &[], AT).unwrap();
@@ -141,16 +154,18 @@ impl World {
             self.node.modes.keep(|home| *home != desk());
         }
         self.home.up(&RunId::from_random([self.runs.1; 16]), START);
+        self.first = None;
     }
 
     fn step(&mut self, draw: &mut Draw) {
         match draw.below(24) {
             0 | 1 if self.on.len() < 4 => {
                 let agent = if draw.below(2) == 0 { None } else { draw.one(&self.agents) };
+                let covers = agent.map_or(BypassCovers::All, |agent| BypassCovers::One { agent });
                 let left = Duration::from_secs(1 + draw.below(90));
                 let until = (draw.below(3) > 0).then(|| self.now + left);
                 let id = mode(self.next_number());
-                self.on.insert(id, On { agent, until, said: until });
+                self.on.insert(id, On { covers, until, said: until });
                 self.turn();
             }
             2 => {
@@ -181,6 +196,8 @@ impl World {
                 self.cut();
                 (self.home, self.runs.0) = (State::default(), self.runs.0.wrapping_add(1));
                 self.on.clear();
+                self.known.clear();
+                self.listed = false;
                 self.waits.clear();
             }
             11 | 12 => self.passes(Duration::from_millis(draw.below(4000))),
@@ -206,9 +223,10 @@ impl World {
         let mut said = Vec::new();
         for (&id, on) in &mut self.on {
             let left = on.until.map(|until| until.saturating_sub(self.now).as_millis());
-            let left_s = left.map(|left| u32::try_from(left.div_ceil(1000)).unwrap());
-            on.said = left_s.map(|left| self.now + Duration::from_secs(left.into()));
-            said.push(Bypass { id, agent: on.agent, left_s });
+            let seconds = left.map(|left| u32::try_from(left.div_ceil(1000)).unwrap());
+            on.said = seconds.map(|left| self.now + Duration::from_secs(left.into()));
+            let ends = seconds.map_or(BypassEnds::TurnedOff, after);
+            said.push(Bypass { id, covers: on.covers, ends });
         }
         self.home.mode(said);
     }
@@ -235,6 +253,13 @@ impl World {
             let offers = [RouteOffer { route: Route::CLAUDE, version: None }];
             self.node.ask(Some(&desk()), name::START, body(&start), &offers, AT).unwrap();
             self.agents.push(agent);
+            let started = AgentEvent::Started { model: None, folder: None };
+            for entry in self.node.record(agent, started, AT) {
+                if self.up {
+                    let with = body(&AgentNews { agent, entry });
+                    self.back.push_back(Heard::Event { name: name::ENTRY.to_owned(), with });
+                }
+            }
         }
     }
 
@@ -245,7 +270,7 @@ impl World {
         let want = want(&[WantNeed::Bypass]);
         let news = self.node.record(agent, AgentEvent::Wants(want.clone()), AT);
         let Some(request) = news.first().map(|entry| entry.seq) else { return };
-        let yes = permit(&want, PermitAnswer::Allow, PermitBy::Bypass);
+        let yes = permit(&want, PermitAnswer::AllowOnce, PermitBy::Bypass);
         let (asker, answer) = channel();
         let yes = body(&PermitAgent { agent, request, ..yes });
         if self.home.ask(name::PERMIT, yes, asker, self.now).is_some() {
@@ -283,17 +308,42 @@ impl World {
             Ok(self.id)
         });
         for (id, name, with) in made {
-            self.open.insert(id, (self.now, name == name::MODE));
+            self.open.insert(id, (self.now, name.clone()));
             if name == name::PERMIT {
                 let yes: PermitAgent = read(with.clone()).unwrap();
                 if self.out.insert((yes.agent, yes.request)) {
-                    let covers = self.on.iter().any(|(id, on)| {
-                        self.is_said(*id) && on.agent.is_none_or(|agent| agent == yes.agent)
-                    });
+                    let is_for = |on: &On| match on.covers {
+                        BypassCovers::All => true,
+                        BypassCovers::One { agent } => agent == yes.agent,
+                        BypassCovers::Other => false,
+                    };
+                    let covers = self.on.iter().any(|(id, on)| self.is_said(*id) && is_for(on));
                     assert!(covers, "a yes went out that nothing covers there");
                 }
             }
+            if name == name::MODE {
+                self.names(&read::<ModeNow>(with.clone()).unwrap());
+            } else {
+                assert_eq!(self.first.get_or_insert_with(|| name.clone()), name::LIST);
+                let unsaid = |(id, on): (&BypassId, &On)| {
+                    self.home.shows(*id) == Shows::NotYet && !self.waits_for_its_agent(on)
+                };
+                let says = self.open.values().any(|(_, name)| name == name::MODE);
+                assert!(says || !self.on.iter().any(unsaid), "{name} went ahead of the mode");
+            }
             self.there.push_back((self.now, id, name, with));
+        }
+    }
+
+    fn waits_for_its_agent(&self, on: &On) -> bool {
+        matches!(on.covers, BypassCovers::One { agent } if !self.known.contains(&agent))
+    }
+
+    /// Home names these to the node.
+    fn names(&self, now: &ModeNow) {
+        for one in &now.bypass {
+            let on = &self.on[&one.id];
+            assert!(!self.waits_for_its_agent(on), "it names an agent of which it has not heard");
         }
     }
 
@@ -334,15 +384,22 @@ impl World {
         let Some(heard) = self.back.pop_front() else { return false };
         match &heard {
             Heard::Answer { id, answer } => {
-                let Some((_, is_mode)) = self.open.remove(id) else { return true };
-                if is_mode {
+                let Some((_, name)) = self.open.remove(id) else { return true };
+                if name == name::MODE {
                     let now: ModeNow = read(answer.clone().unwrap()).unwrap();
                     self.said = now.bypass.iter().map(|one| one.id).collect();
+                } else if name == name::LIST {
+                    let list: AgentList = read(answer.clone().unwrap()).unwrap();
+                    self.known.extend(list.agents.iter().map(|agent| agent.id));
+                    self.listed = true;
                 }
             }
             Heard::Event { with, .. } => {
-                let ended: ModeEnded = read(with.clone()).unwrap();
-                self.said.remove(&ended.bypass);
+                if let Some(ended) = read::<ModeEnded>(with.clone()) {
+                    self.said.remove(&ended.bypass);
+                } else if self.listed {
+                    self.known.insert(read::<AgentNews>(with.clone()).unwrap().agent);
+                }
             }
             Heard::Expired(_) | Heard::Greeted(_) | Heard::Ask { .. } => panic!("{heard:?}"),
         }
@@ -370,7 +427,8 @@ impl World {
         for (_, one, _) in its {
             // Both began to count within the time that a request can take, in whole seconds.
             if let Some(until) = self.on.get(&one.id).and_then(|on| on.until) {
-                let ends = self.now + Duration::from_secs(one.left_s.unwrap().into());
+                let BypassEnds::After { seconds } = one.ends else { panic!("{one:?}") };
+                let ends = self.now + Duration::from_secs(seconds.into());
                 assert!(ends <= until + SILENT_AFTER + 3 * SECOND);
             }
         }

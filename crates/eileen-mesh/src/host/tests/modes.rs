@@ -3,6 +3,7 @@
 use eileen_contracts::mesh::ModeNow;
 
 use super::*;
+use crate::mode::tests::all;
 
 const SECOND: Duration = Duration::from_secs(1);
 
@@ -13,11 +14,6 @@ fn shows(task: &str) -> (Host, MachineId) {
     assert!(host.modes(Modes::show));
     host.ask_by(Some(&desk), name::START, start(1, task)).unwrap();
     (host, desk)
-}
-
-/// The mode for all agents of whoever says it.
-fn all(number: u128, left_s: impl Into<Option<u32>>) -> Bypass {
-    Bypass { id: BypassId::from_parts(1, number), agent: None, left_s: left_s.into() }
 }
 
 /// `desk` has these on. Gives how many are shown.

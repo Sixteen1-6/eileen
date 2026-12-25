@@ -25,7 +25,8 @@ use eileen_contracts::ids::{AgentId, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
     AgentEnd, AgentEntry, AgentEvent, AgentList, AgentNews, AgentPage, MAX_TEXT_BYTES, ModeEnded,
-    ModeNow, OneAgent, PermitAgent, PermitAnswer, PermitBy, RouteOffer, Want, WantNeed, name,
+    ModeNow, OneAgent, PermitAgent, PermitAnswer, PermitBy, RouteOffer, Want, WantCovers, WantNeed,
+    name,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -212,7 +213,14 @@ impl Book {
             (PermitBy::Person, true) | (PermitBy::Rule | PermitBy::Other, _) => false,
         };
         let whole = permit::digest(want).is_some_and(|digest| digest == permit.shown);
-        if permit.answer != PermitAnswer::Allow || !enough || needs(WantNeed::Other) || !whole {
+        let offered = match permit.answer {
+            PermitAnswer::AllowOnce => true,
+            PermitAnswer::AllowSame => {
+                permit.by == PermitBy::Person && !finger && want.covers == WantCovers::SameCall
+            }
+            PermitAnswer::Deny | PermitAnswer::Other => false,
+        };
+        if !offered || !enough || needs(WantNeed::Other) || !whole {
             return Err("an agent heard a yes that is none");
         }
         let by_mode = permit.by == PermitBy::Bypass;
@@ -312,7 +320,9 @@ struct Home {
     now: Duration,
     run: Option<u8>,
     connected: bool,
-    /// Whether the other computer ever listed its agents. Nobody's request is made before.
+    /// The home's own request for a list over this connection, and whether the other computer ever
+    /// answered one. Nobody's request is made before.
+    list: Option<u64>,
     listed: bool,
     /// The requests of this connection, by their ids.
     open: BTreeMap<u64, Open>,
@@ -343,9 +353,10 @@ struct Seen {
     refused: u32,
     restarted: u32,
     given_up: u32,
-    /// How often a mode was shown by the other computer, line by line, and how many yeses by one
-    /// that was not were kept back.
+    /// How often a mode was shown by the other computer, and how often one waited for its only
+    /// agent, line by line, and how many yeses by one that was not shown were kept back.
     shown: u32,
+    early: u32,
     kept_back: u32,
     turned_away: u32,
 }
@@ -428,7 +439,7 @@ impl Home {
             ("no", Some(id)) => self.answers(id, Err(Refusal::new(rest, ""))),
             ("late", Some(id)) => {
                 self.open.remove(&id);
-                self.modes.answered(id, None);
+                self.modes.answered(id, None, self.now);
                 self.state.heard(Heard::Expired(id))
             }
             _ => Vec::new(),
@@ -438,7 +449,7 @@ impl Home {
 
     fn links(&mut self, run: u8) -> Vec<Happened> {
         self.open.clear();
-        (self.id, self.connected) = (0, true);
+        (self.id, self.list, self.connected) = (0, None, true);
         let other_run = self.run.replace(run).is_some_and(|before| before != run);
         self.modes.up(other_run);
         if other_run {
@@ -455,15 +466,14 @@ impl Home {
         if let Ok(answer) = &answer {
             if let Some(AgentList { agents, .. }) = read(answer) {
                 self.named.extend(agents.iter().map(|agent| agent.id));
-                // The first request of a connection.
-                self.listed |= id == 1;
+                self.listed |= self.list == Some(id);
             }
             if let Some(AgentPage { agent, entries, .. }) = read(answer) {
                 self.named.insert(agent.id);
                 self.given.extend(entries.iter().map(|entry| (agent.id, entry.seq)));
             }
         }
-        self.modes.answered(id, Some(&answer));
+        self.modes.answered(id, Some(&answer), self.now);
         if let Some(Open { key, .. }) = self.open.remove(&id) {
             let became = self.became.entry(key).or_default();
             became.refused_now += u32::from(answer.is_err());
@@ -499,7 +509,10 @@ impl Home {
             return Err("somebody waits for a request that is not on its way");
         }
         let can = self.connected && self.open.len() < MAX_OPEN;
-        self.seen.shown += self.modes.is_right(&self.state, self.now, can)?;
+        let knows = |agent| knows(&self.named, &self.told, &self.gone, agent);
+        let (shown, early) = self.modes.is_right(&self.state, self.now, can, knows)?;
+        self.seen.shown += shown;
+        self.seen.early += early;
         self.asks_for_what_is_open()
     }
 
@@ -597,17 +610,22 @@ impl Home {
             made.push((*id, name.to_owned(), with.clone()));
             Ok(*id)
         });
+        let knows = |agent| knows(&self.named, &self.told, &self.gone, agent);
         for (id, name, with) in made {
             let key = key(&name, &with);
             let wanted = self.callers.iter().any(|caller| caller.key == key);
-            if id == 1 && name != name::LIST {
-                return Err("a connection that does not start with the list");
-            }
             if name == name::MODE {
-                self.modes.made(id, &with, self.now)?;
+                self.modes.made(id, &with, self.now, knows)?;
                 self.open.insert(id, Open { key, page: false });
                 continue;
             }
+            if self.modes.goes_first(self.now, knows) {
+                return Err("something was asked before the bypass mode was said");
+            }
+            if name != name::LIST && self.list.is_none() {
+                return Err("something was asked before the list");
+            }
+            self.list.get_or_insert(id);
             if !wanted && !reads(&name) {
                 return Err("a request was made that nobody waits for");
             }
@@ -681,6 +699,23 @@ impl Home {
     }
 }
 
+/// Whether the home has heard of an agent, by which ones the other computer ever `named`, and of
+/// which something was `told`, if only that it is `gone`. `None` where that does not say it: what
+/// comes before the first list is passed over, and so are the oldest of many that are gone.
+fn knows(
+    named: &BTreeSet<AgentId>,
+    told: &BTreeMap<AgentId, u64>,
+    gone: &BTreeSet<AgentId>,
+    agent: AgentId,
+) -> Option<bool> {
+    let told = told.contains_key(&agent) || gone.contains(&agent);
+    match named.contains(&agent) {
+        true if told && named.len() <= MAX_LEFT => Some(true),
+        true => None,
+        false => Some(false),
+    }
+}
+
 /// Tells a request from every other. How much a page brings is up to the home.
 fn key(name: &str, with: &Body) -> String {
     let mut with = with.clone();
@@ -701,7 +736,7 @@ fn permitted(key: &str) -> Option<PermitAgent> {
 /// The agent, if this request is a yes by the bypass mode.
 fn by_mode(key: &str) -> Option<AgentId> {
     let permit = permitted(key)?;
-    let by_mode = permit.by == PermitBy::Bypass && permit.answer == PermitAnswer::Allow;
+    let by_mode = permit.by == PermitBy::Bypass && permit.answer != PermitAnswer::Deny;
     by_mode.then_some(permit.agent)
 }
 

@@ -110,10 +110,11 @@ impl Permits {
     ///
     /// A yes is refused as [`NOT_SHOWN`](crate::agents::NOT_SHOWN) when the request holds something
     /// that this Eileen could not read. Say no then, so that the agent does not wait for nothing.
+    /// One that lasts counts only where the request offers that, and only by the person.
     pub async fn settle(
         &self,
         request: &Request,
-        allow: bool,
+        answer: PermitAnswer,
         by: PermitBy,
         words: Option<String>,
     ) -> Result<Agent, MeshError> {
@@ -122,7 +123,7 @@ impl Permits {
             request: request.number,
             // Without one a yes is refused, and a no needs none.
             shown: digest(&request.want).unwrap_or_default(),
-            answer: if allow { PermitAnswer::Allow } else { PermitAnswer::Deny },
+            answer,
             by,
             words,
         };
@@ -132,11 +133,11 @@ impl Permits {
     /// The bypass mode is on, from now on, for these agents that this computer started on
     /// `machine`, and for no others there. Say it each time that this changes, all of it. That
     /// computer hears it at once, ahead of what else it is asked, and again after each time it was
-    /// away, with the seconds that are left by then.
+    /// away, with the seconds that are left by then. One for a single agent waits here until that
+    /// agent is known to be there.
     ///
     /// Each time that the user turns the mode on takes an id of its own, and at most
-    /// [`MAX_BYPASSES`](eileen_contracts::mesh::MAX_BYPASSES) count for one computer. Name an agent
-    /// only once its start was answered: one that is not there yet counts as ended, for good.
+    /// [`MAX_BYPASSES`](eileen_contracts::mesh::MAX_BYPASSES) count for one computer.
     pub fn mode(&self, machine: &MachineId, modes: Vec<Bypass>) {
         // One that was forgotten has no agents to allow anything.
         if let Ok(remote) = self.node.remote(machine) {
