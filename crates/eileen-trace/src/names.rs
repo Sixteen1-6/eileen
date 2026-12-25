@@ -253,6 +253,15 @@ names! {
     /// The run-wide folders were read in part: variables that could not be used, and folders
     /// whose final path could not be read.
     PATHS_PARTIAL = "paths.partial", Event, "core", parents: [Any], outlives: false, fields: ["unread", "unresolved"];
+    /// The HUD could not read a state of the core's, so it says that what it shows may be old.
+    HUD_STATE_REFUSED = "hud.state_refused", Event, "hud", parents: [Any], outlives: false, fields: ["error"];
+    /// The HUD's windows could not be drawn and are hidden: once, until they are drawn again or
+    /// the reason is another.
+    HUD_UNDRAWN = "hud.undrawn", Event, "hud", parents: [Any], outlives: false, fields: ["error"];
+    /// A click that counted did not get to the core.
+    HUD_CLICK_LOST = "hud.click_lost", Event, "hud", parents: [Any], outlives: false, fields: ["error"];
+    /// The core's states can no longer be read, so the HUD's process ends.
+    HUD_PIPE_BROKEN = "hud.pipe_broken", Event, "hud", parents: [Any], outlives: false, fields: ["error"];
 }
 
 /// The row for `name`, if it is declared.

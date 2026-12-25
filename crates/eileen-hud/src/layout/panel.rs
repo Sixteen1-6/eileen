@@ -19,6 +19,7 @@ use std::fmt;
 use eileen_contracts::hud::{HudInput, HudJob, HudLayout, HudPanel};
 use eileen_contracts::record::BlobRef;
 
+pub(super) use self::machine::paused_for;
 pub(super) use self::settings::sizes_instead_of;
 use super::strip::{CONTROL, CONTROL_WIDTH, button, plate};
 use super::words::{BODY, FINE, Face, READ, START_LINES, Shows, WHOLE_LINES, Words};
