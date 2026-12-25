@@ -7,7 +7,7 @@ pub(crate) mod mem;
 
 use std::fmt;
 use std::fs::File;
-use std::io::{self, Read, Seek};
+use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -195,13 +195,27 @@ fn git_output(command: &mut Command) -> io::Result<Output> {
 /// blocks on a write or on a helper holding a pipe open. Portable where `timeout(1)` is not:
 /// the macOS runner has none.
 pub(crate) fn bounded_output(command: &mut Command, timeout_ms: u64) -> io::Result<Output> {
+    captured_output(command, Stdio::null(), timeout_ms)
+}
+
+/// As [`bounded_output`], with this on the command's standard input. It comes from a file too, so
+/// a command that does not read it blocks nothing.
+pub(crate) fn bounded_answer(
+    command: &mut Command,
+    input: &[u8],
+    timeout_ms: u64,
+) -> io::Result<Output> {
+    let mut stdin = capture_file()?;
+    stdin.write_all(input)?;
+    stdin.rewind()?;
+    captured_output(command, stdin.into(), timeout_ms)
+}
+
+fn captured_output(command: &mut Command, stdin: Stdio, timeout_ms: u64) -> io::Result<Output> {
     let stdout = capture_file()?;
     let stderr = capture_file()?;
-    let mut child = command
-        .stdin(Stdio::null())
-        .stdout(stdout.try_clone()?)
-        .stderr(stderr.try_clone()?)
-        .spawn()?;
+    let mut child =
+        command.stdin(stdin).stdout(stdout.try_clone()?).stderr(stderr.try_clone()?).spawn()?;
     let status = wait_for_git(&mut child, &RealClock, timeout_ms)?;
     Ok(Output { status, stdout: captured(stdout)?, stderr: captured(stderr)? })
 }
@@ -503,6 +517,20 @@ mod tests {
         let diff = repo.file_diff("docs/PLAYBOOK.md").expect("the full patch is available");
         assert_eq!(diff.lines.len(), 20_001);
         assert_eq!(diff.added_at.last(), Some(&20_000));
+    }
+
+    #[test]
+    fn an_input_larger_than_a_pipe_reaches_the_command_and_need_not_be_read() {
+        let input = "A line of an issue.\n".repeat(20_000);
+        let answer = |subcommand| {
+            let output =
+                bounded_answer(Command::new("git").arg(subcommand), input.as_bytes(), 20_000)
+                    .expect("git ends in time");
+            assert!(output.status.success(), "{output:?}");
+            String::from_utf8(output.stdout).expect("text")
+        };
+        assert!(answer("stripspace") == input, "git gives back what it reads");
+        assert!(answer("version").starts_with("git version"), "git reads nothing");
     }
 
     #[test]

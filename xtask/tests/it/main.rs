@@ -7,4 +7,7 @@ mod lint_baseline;
 #[cfg(test)]
 mod public_docs;
 #[cfg(test)]
+#[cfg(unix)]
+mod reports;
+#[cfg(test)]
 mod wp_notes_merge;

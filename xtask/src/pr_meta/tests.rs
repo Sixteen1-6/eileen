@@ -701,6 +701,23 @@ fn reproduce_command_quotes_the_title() {
     );
 }
 
+/// A pull request may merge once this exits with 0, so a check that could not run must not.
+#[test]
+fn a_description_that_cannot_be_read_is_an_error() {
+    let options = PrMetaOptions {
+        body_file: "no-such-folder/body.md".into(),
+        title: None,
+        base: "HEAD".to_owned(),
+        head: "HEAD".to_owned(),
+        author: String::new(),
+    };
+    let mut out = Vec::new();
+    let code = main(&options, &mut out).expect("writing to memory cannot fail");
+    let report = String::from_utf8(out).expect("the report is UTF-8");
+    assert_eq!(code, ExitCode::from(crate::EXIT_ERROR), "{report}");
+    assert!(report.starts_with("pr-meta: cannot read no-such-folder/body.md: "), "{report}");
+}
+
 #[test]
 fn git_backed_run_reads_the_branch() {
     let git = ScratchGit::new("pr-meta");
