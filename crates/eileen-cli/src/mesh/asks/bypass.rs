@@ -40,10 +40,10 @@ const NOTHING_CHANGED: &str = "So nothing changed.";
 pub(super) const TRY_AGAIN: &str = "Nothing changed. Type it again to be asked again.";
 pub(super) const IS_OFF: &str = "Nothing is allowed without you now.";
 pub(super) const ARE_GONE: &str = "Whoever that was for is not there any more, so nothing changed.";
-pub(super) const TOO_NARROW: &str = "This window is too narrow to show you what that allows. Make it wider and \
-                          type it again.";
-pub(super) const TOO_MANY: &str = "Eileen cannot count so many agents of one computer one by one. Name the \
-                        computer instead: `allow everything on` and its name.";
+pub(super) const TOO_NARROW: &str = "This window is too narrow to show you what that allows. Make \
+                                     it wider and type it again.";
+pub(super) const TOO_MANY: &str = "Eileen cannot count so many agents of one computer one by one. \
+                                   Name the computer instead: `allow everything on` and its name.";
 
 /// The mode, as far as this terminal turned it on.
 #[derive(Debug, Default)]
@@ -356,8 +356,8 @@ impl Asks {
         if !late.is_empty() {
             let whom = whom(&late.iter().collect::<Vec<_>>());
             let says = format!(
-                "It has not begun {whom} yet, since nothing answers there. It does \
-                                once something answers."
+                "It has not begun {whom} yet, since nothing answers there. It does once something \
+                 answers."
             );
             self.say(&says, out);
         }

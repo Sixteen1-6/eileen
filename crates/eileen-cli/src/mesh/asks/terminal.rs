@@ -6,11 +6,10 @@
 //!   must not wait for that, nor an answer that is on its way.
 //! - **It waits for nobody.** The system's check blocks a thread of its own, and an answer goes in
 //!   a task of its own. How each ended comes back as [`Done`].
-//! - **No check outlives this program**, and nothing is allowed without the person any longer. The end
-//!   takes an open check back before anything else and waits for its window. So does whoever drops
-//!   this.
-//! - **Every time here counts a sleep of this computer** ([`Elapsed`]). A timer does not, so the clock
-//!   is looked at whenever something happens.
+//! - **No check outlives this program**, nor does the mode in which nobody is asked. The end takes
+//!   an open check back before anything else, and waits for its window. So does whoever drops this.
+//! - **Every time here counts a sleep of this computer** ([`Elapsed`]). A timer does not, so the
+//!   clock is looked at whenever something happens.
 
 use std::future::{Future, pending};
 use std::io::{self, Write};
