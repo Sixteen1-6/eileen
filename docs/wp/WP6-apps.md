@@ -1195,25 +1195,27 @@ Every pull request also meets the rules section 6.1 sets for every package.
     gave 20 percent more light inside a smaller one with a hard edge, of 60 or 75 percent of the
     box, the number rose by 15 percent in 42 to 75 of 100 pictures, depending on the size and the
     blur of the face, and with one as large as the box in at most 1. And the sharpening needs a
-    radius that goes with the face. An unsharp mask of 3 percent of the box's width, at full
-    strength, passes the check in 96 to 100 of 100. A filter of 3 by 3 pixels does on 5 to 7 of 100
-    faces of 200 pixels or more, since it sharpens hardly more than their grain. Fusion's [Sharpen
+    size that goes with the face. A filter of 3 by 3 pixels passes the check on 5 to 7 of 100 faces
+    of 200 pixels or more, since it sharpens hardly more than their grain. Fusion's [Sharpen
     node](https://jayaretv.com/fusion/sharpen-node/) has an amount but no size, so the edit takes
-    its [unsharp mask](https://jayaretv.com/fusion/unsharp-mask-node/), which has both. What that
-    size is in pixels is still to be measured on the owner's PC.
+    its [unsharp mask](https://jayaretv.com/fusion/unsharp-mask-node/), which has both. With a blur
+    of 3 percent of the box's width, one passes on 95 to 100 of 100 pictures when it adds all that
+    the blur would take away, and on 89 to 100 with half of that. With 30 percent it does on only
+    67 of 100 faces below 64 pixels (2,678 pictures), so half is what `subtle` means. What size and
+    gain stand for in Fusion is still to be measured on the owner's PC.
   - **Limits.** Grain that is soft itself looks like detail, and so do the edges of what clips.
     When an edit takes such grain away as well, that can hide its sharpening, which then counts on
     about 90 of 100 pictures, and after a strong blur on about 40. A blur of less than a third of a
     small cell, which is 1.7 pixels on a face of 400, can be too slight for the number to rise by
     15 percent when it is taken away. A close-up can be too soft for a number: of 121 faces of 480
-    pixels or more with a blur of 1.5 to 3 percent of the width, 23 had none. And the number tells
-    less about a blur of more than 3 percent of the width. On 1,436 pictures with one of up to 8
-    percent, 56 of 100 faces below 200 pixels counted as sharper when hardly more than their grain
-    was sharpened, and 17 of 100 bigger ones when they were smoothed. With a slighter blur those
-    are 16 and 1. Everything with detail counts, also an error message across the frame. None of
-    the pictures was a real face, so benchmark B1 is the first check on one, and there the owner
-    has to agree as well. An op that takes both stills could compare them pixel by pixel and see
-    more, but the contract has none.
+    pixels or more with a blur of 1.5 to 3 percent of the width, 23 had none, and of 317 of 220 to
+    430 pixels with a blur of 3 to 8 percent, 63. After such a strong blur the number also tells
+    less, as 1,436 more pictures showed. A filter that made the face without its grain at most 3
+    percent steeper counted on 56 of 100 faces below 200 pixels, and smoothing on 17 of 100 bigger
+    ones. Everything with detail counts, also an error message across the frame. None of the
+    pictures was a real face, so benchmark B1 is the first check on one, and there the owner has to
+    agree as well. An op that takes both stills could compare them pixel by pixel and see more, but
+    the contract has none.
 
 ## Outcome
 
