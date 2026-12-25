@@ -404,8 +404,8 @@ fn only_prints(format: &str) -> bool {
     // An empty piece is a `%%`, and what follows it is text again.
     while let Some(piece) = pieces.next() {
         let kind = piece.trim_start_matches(|c: char| c.is_ascii_digit() || "-.".contains(c));
-        let only_a_word = kind.starts_with(['s', 'b', 'c', 'q']);
-        if !only_a_word && !(piece.is_empty() && pieces.next().is_some()) {
+        let is_word = kind.starts_with(['s', 'b', 'c', 'q']);
+        if !(is_word || piece.is_empty() && pieces.next().is_some()) {
             return false;
         }
     }
