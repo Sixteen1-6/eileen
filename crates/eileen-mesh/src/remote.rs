@@ -1,6 +1,6 @@
 //! One of the person's other computers, for the one that gives it orders (decision D96, BUILD.md
-//! section 6.13, stage S2). A [`Remote`] outlives every connection to it: [`crate::serve::talk`]
-//! runs one connection at a time, and what the last one lost is made good on the next.
+//! section 6.13, stage S2). A [`Remote`] outlives every connection to it: [`crate::serve`] runs one
+//! connection at a time, and what the last one lost is made good on the next.
 //!
 //! - **A request ends once.** It waits while the computer is away, and is made again when a
 //!   connection is lost before the answer or the answer is late, in its order and unchanged; each
@@ -72,10 +72,11 @@ pub const MAX_CARRIED: usize = 256;
 /// Why a request ends that was never made, of a computer that does not say what agents it has.
 const UNLISTED: &str = "it did not list its agents";
 
-/// Since when the computer is away, and why.
+/// The computer is away.
 #[derive(Debug, Clone)]
 struct Away {
-    since: Instant,
+    /// How long requests wait for it.
+    until: Instant,
     why: String,
 }
 
@@ -105,7 +106,8 @@ impl Remote {
     /// is told to `events`.
     #[must_use]
     pub fn new(machine: MachineId, events: broadcast::Sender<MeshEvent>) -> Self {
-        let away = Away { since: Instant::now(), why: "it was not seen yet".to_owned() };
+        let until = Instant::now() + AWAY_DEADLINE;
+        let away = Away { until, why: "it was not seen yet".to_owned() };
         Self(Arc::new(Shared {
             machine,
             events,
@@ -128,7 +130,7 @@ impl Remote {
         loop {
             // Past already when it has been away for that long.
             let until = match &*away.borrow_and_update() {
-                Some(Away { since, .. }) => latest.min(*since + AWAY_DEADLINE),
+                Some(Away { until, .. }) => latest.min(*until),
                 None => latest,
             };
             tokio::select! {
@@ -160,10 +162,10 @@ impl Remote {
         if self.state().waits_for_list() { MeshError::Away(UNLISTED.to_owned()) } else { busy() }
     }
 
-    /// A connection to `run` of the computer is there. Whoever runs it uses no other to this
-    /// computer meanwhile, since an answer over one would be taken for an answer over the other.
-    /// Once it is gone, however it went, [`Remote::away`] must say so: until then requests wait
-    /// for it.
+    /// A connection to `run` of the computer is there, perhaps in the place of another. The task
+    /// that keeps the computer ([`crate::serve`]) runs one at a time, since an answer over another
+    /// would be taken for an answer over this one. Once none is left, however the last one went,
+    /// it must say so with [`Remote::away`]: until then requests wait for it.
     pub(crate) fn up(&self, run: &RunId) {
         let since = self.clock().now().saturating_sub(CARRY_DEADLINE);
         let happened = self.state().up(run, since);
@@ -171,9 +173,11 @@ impl Remote {
         self.tell(happened);
     }
 
-    /// The connection was lost.
-    pub(crate) fn away(&self, why: &str) {
-        self.0.away.send_replace(Some(Away { since: Instant::now(), why: why.to_owned() }));
+    /// The connection is lost, and requests wait up to `wait` for another: [`AWAY_DEADLINE`], or
+    /// nothing if there will be none.
+    pub(crate) fn away(&self, why: &str, wait: Duration) {
+        let until = Instant::now() + wait;
+        self.0.away.send_replace(Some(Away { until, why: why.to_owned() }));
     }
 
     /// Makes what is wanted, for as long as `conn` is quick. The rest waits here, where its time to

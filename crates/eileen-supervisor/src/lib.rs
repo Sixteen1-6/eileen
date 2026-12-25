@@ -9,7 +9,7 @@
 //!   Linux, LINUX.md section 5: own session, parent-death signal, tree and group kills).
 //! - [`spawn_detached`] for `eileen-guard.exe`: `CREATE_BREAKAWAY_FROM_JOB`, null handles; and
 //!   [`run_in_place`], for a command that is only another program's name.
-//! - [`watch`] (deadlines, heartbeats, backoff), [`qos`] (`EcoQoS`, MMCSS), [`ipc`] (pipes).
+//! - [`watch`] (deadlines, heartbeats, backoff), [`qos`] (`EcoQoS`, MMCSS), [`files`], [`ipc`].
 //!
 //! # Does not own
 //!
@@ -95,6 +95,7 @@ mod ffi;
 #[expect(unsafe_code, reason = "the libSystem calls that say who is at a connection's end")]
 #[path = "ffi/macos.rs"]
 mod ffi;
+pub mod files;
 #[cfg(target_os = "linux")]
 #[doc(hidden)]
 pub mod fuzz_entry;

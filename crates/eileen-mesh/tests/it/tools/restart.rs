@@ -1,122 +1,103 @@
-//! A computer whose Eileen starts again after a call whose answer was lost, over a real link.
+//! A computer whose Eileen starts again, and whose link is cut, while the person's Claude waits for its
+//! agents or asked it something. The person's computer is a whole node, and the test plays the other
+//! one over a real link.
+
+use std::future::pending;
 
 use eileen_mesh::agents::SERVES;
-use eileen_mesh::conn::{Accepted, accept, dial};
+use eileen_mesh::conn::dial;
+use eileen_mesh::link::PublicKey;
 use eileen_mesh::node::{About, Heard, RunId};
-use eileen_mesh::remote::Remote;
 use eileen_mesh::roster::Roster;
-use eileen_mesh::serve::talk;
+use eileen_mesh::serve::{Tcp, Wire};
 use tokio::io::duplex;
+use tokio::sync::mpsc;
 
+use super::super::jobs::{Listens, node};
 use super::super::sim::{Draw, about, paired};
 use super::*;
 
-/// The person's side of the link.
+/// What the other computer needs to reach the person's.
 struct Home {
-    machine: Machine,
-    remote: Remote,
-    events: Sender<MeshEvent>,
+    events: Receiver<MeshEvent>,
+    door: mpsc::Sender<Wire>,
+    key: PublicKey,
+    other: Roster,
+    draw: Draw,
 }
 
-impl Carry for Home {
-    fn machines(&self) -> Pending<'_, Vec<Machine>> {
-        Box::pin(async { Ok(vec![self.machine.clone()]) })
+impl Home {
+    fn new() -> (MeshTools, Self) {
+        let (one, other) = paired();
+        let (door, dialled) = mpsc::channel(1);
+        let key = one.keys().public();
+        let (home, serves) = node(one, host(), Box::new(Tcp::default()), Draw(1));
+        spawn("test.home", serves.run(Some(Box::new(Listens(dialled))), pending()));
+        let (events, clock) = (home.events(), Arc::new(ManualClock::new(WallTime(0))));
+        let ids = Arc::new(SeqIds::new(STAMP));
+        let tools = MeshTools::new(Arc::new(Carried(home)), clock, ids);
+        (tools, Self { events, door, key, other, draw: Draw(2) })
     }
 
-    fn carry<'a>(&'a self, _: &'a MachineId, name: &'a str, with: Body) -> Pending<'a, Body> {
-        Box::pin(self.remote.carry(name, with))
-    }
-
-    fn events(&self) -> Receiver<MeshEvent> {
-        self.events.subscribe()
+    /// Links `run` with the person's computer until `done` is. It does what it is asked, and when it
+    /// is `mute`, only its lists arrive.
+    async fn linked<T>(&mut self, run: &Run, mute: bool, done: impl Future<Output = T>) -> T {
+        let Self { events, door, key, other, draw } = self;
+        let (near, far) = duplex(1 << 16);
+        door.try_send(Box::new(near)).unwrap();
+        let id = RunId::from_random([run.number; 16]);
+        let about = About { serves: SERVES, run: id, ..about() };
+        let mut conn = dial(far, other, *key, about, draw.fresh()).await.unwrap();
+        let serves = async {
+            loop {
+                let Heard::Ask { id, name, with } = conn.next().await.unwrap() else { continue };
+                let answer = run.host.ask(&name, with);
+                if !mute || name == name::LIST {
+                    conn.answer(id, answer).unwrap();
+                }
+            }
+        };
+        let done = async {
+            while events.recv().await.unwrap().what != Happened::Up {}
+            done.await
+        };
+        tokio::select! { given = done => given, never = serves => match never {} }
     }
 }
 
-/// The computer's side: one run of its Eileen.
-struct Node {
-    run: u8,
+/// One run of the other computer's Eileen.
+struct Run {
+    number: u8,
     host: Host,
 }
 
-impl Node {
-    fn new(run: u8) -> Self {
-        Self { run, host: Host::new(Box::new(Player), Arc::new(ManualClock::new(WallTime(0)))) }
+impl Run {
+    fn new(number: u8) -> Self {
+        Self { number, host: host() }
     }
 
     fn agents(&self) -> usize {
         self.host.ask(name::LIST, Body::new()).unwrap()["agents"].as_array().unwrap().len()
     }
-
-    /// Links with it until `call` has its answer. It does what it is asked, and when it is `mute`,
-    /// only its lists arrive.
-    async fn linked<T>(
-        &self,
-        remote: &Remote,
-        (home, node): &(Roster, Roster),
-        mute: bool,
-        call: impl Future<Output = T>,
-    ) -> T {
-        let (near, far) = duplex(1 << 16);
-        let mut draw = Draw(self.run.into());
-        let (fresh_near, fresh_far) = (draw.fresh(), draw.fresh());
-        let about = |run| About { serves: SERVES, run: RunId::from_random([run; 16]), ..about() };
-        // With both ends of a link in it, a future is too large for the stack.
-        let dials = Box::pin(async {
-            let peer = node.keys().public();
-            let mut conn = dial(near, home, peer, about(0), fresh_near).await.unwrap();
-            talk(&mut conn, None, Some(remote)).await
-        });
-        let listens = async {
-            let linked = accept(far, node, about(self.run), || None, fresh_far).await.unwrap();
-            let Accepted::Linked(mut conn) = linked else { panic!("it asked to link") };
-            if !mute {
-                return talk(&mut conn, Some(&self.host), None).await;
-            }
-            loop {
-                let Heard::Ask { id, name, with } = conn.next().await.unwrap() else { continue };
-                let answer = self.host.ask(&name, with);
-                if name == name::LIST {
-                    conn.answer(id, answer).unwrap();
-                }
-            }
-        };
-        // The answer ends the link, and the person's side runs until it has seen that.
-        let listens = async {
-            tokio::select! {
-                answer = call => answer,
-                end = listens => panic!("{end}"),
-            }
-        };
-        tokio::join!(dials, listens).1
-    }
 }
 
-/// The computer as the person's side has it, and the tools over that.
-fn home((_, node): &(Roster, Roster)) -> (Remote, MeshTools) {
-    let (events, _) = broadcast::channel(64);
-    let id = node.machine().clone();
-    let remote = Remote::new(id.clone(), events.clone());
-    let reach = Reach::Up { since: WallTime(0), release: Untrusted::new("0.1.0".to_owned()) };
-    let machine = Machine { id: Some(id), label: "Desk".to_owned(), reach };
-    let home = Carried(Home { machine, remote: remote.clone(), events });
-    let clock = Arc::new(ManualClock::new(WallTime(0)));
-    (remote, MeshTools::new(Arc::new(home), clock, Arc::new(SeqIds::new(STAMP))))
+fn host() -> Host {
+    Host::new(Box::new(Player), Arc::new(ManualClock::new(WallTime(0))))
 }
 
 #[tokio::test(start_paused = true)]
 async fn a_wait_goes_on_over_a_cut_link_until_the_eileen_there_starts_again() {
-    let rosters = paired();
-    let (remote, tools) = home(&rosters);
-    let first = Node::new(1);
-    let started = first.linked(&remote, &rosters, false, async {
+    let (tools, mut home) = Home::new();
+    let first = Run::new(1);
+    let started = async {
         let mut agents = Vec::new();
         for task in ["take 30", "work"] {
-            let start = json!({"machine": "Desk", "route": "claude", "name": "a", "task": task});
+            let start = json!({"machine": "two", "route": "claude", "name": "a", "task": task});
             agents.push(call(&tools, "mesh_start", start).await.unwrap()["agent"].clone());
         }
         agents
-    });
-    let agents = started.await;
+    };
+    let agents = home.linked(&first, false, started).await;
     let wait = async |agents: &[Value]| {
         let asked = Instant::now();
         let args = json!({"agents": agents, "within_s": 300});
@@ -126,10 +107,10 @@ async fn a_wait_goes_on_over_a_cut_link_until_the_eileen_there_starts_again() {
     let links = async {
         for _ in 0..2 {
             sleep(SECOND * 10).await;
-            first.linked(&remote, &rosters, false, sleep(SECOND * 30)).await;
+            home.linked(&first, false, sleep(SECOND * 30)).await;
         }
         sleep(SECOND * 10).await;
-        Node::new(2).linked(&remote, &rosters, false, sleep(SECOND * 30)).await;
+        home.linked(&Run::new(2), false, sleep(SECOND * 30)).await;
     };
     let (((ready, after), (lost, later)), ()) = tokio::join!(waits, links);
     assert_eq!((after, ids(&ready, "ready")), (SECOND * 30, vec![agents[0].clone()]));
@@ -139,18 +120,16 @@ async fn a_wait_goes_on_over_a_cut_link_until_the_eileen_there_starts_again() {
 
 #[tokio::test(start_paused = true)]
 async fn nothing_is_carried_out_again_by_an_eileen_that_started_since() {
-    let rosters = paired();
-    let (remote, tools) = home(&rosters);
-    let over = async |node: &Node, mute, tool: &str, args: &Value| {
-        node.linked(&remote, &rosters, mute, call(&tools, tool, args.clone())).await
+    let (tools, mut home) = Home::new();
+    let mut over = async |run: &Run, mute, tool: &str, args: &Value| {
+        home.linked(run, mute, call(&tools, tool, args.clone())).await
     };
-
-    let start = json!({"machine": "Desk", "route": "claude", "name": "player", "task": "work"});
-    let first = Node::new(1);
+    let start = json!({"machine": "two", "route": "claude", "name": "player", "task": "work"});
+    let first = Run::new(1);
     let lost = over(&first, true, "mesh_start", &start).await.unwrap_err();
     assert!(lost.contains("may have started the agent"), "{lost}");
     assert_eq!(first.agents(), 1);
-    let second = Node::new(2);
+    let second = Run::new(2);
     let words = over(&second, false, "mesh_start", &start).await.unwrap_err();
     assert!(words.contains("started again since it was asked this"), "{words}");
     assert!(words.contains("that agent has ended. Call again to start one"), "{words}");
@@ -167,7 +146,7 @@ async fn nothing_is_carried_out_again_by_an_eileen_that_started_since() {
     for (tool, args) in &calls {
         over(&second, true, tool, args).await.unwrap_err();
     }
-    let third = Node::new(3);
+    let third = Run::new(3);
     for (tool, args) in &calls {
         let words = over(&third, false, tool, args).await.unwrap_err();
         assert!(words.contains("started again since it was asked this"), "{tool}: {words}");

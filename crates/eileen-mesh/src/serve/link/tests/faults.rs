@@ -13,6 +13,7 @@ use super::*;
 use crate::agents::MAX_AGENTS;
 use crate::backend::{Carried, Carry, Machine, Pending, Reach};
 use crate::host::tests::{interrupt, said};
+use crate::remote::AWAY_DEADLINE;
 use crate::tools::MeshTools;
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -25,16 +26,16 @@ fn remote() -> Remote {
 
 /// Runs both ends of a connection until `until` is over. Then it is cut.
 async fn during<T>(
-    (mut home, mut here): Ends,
+    (home, here): Ends,
     (remote, host): (&Remote, &Host),
     until: impl Future<Output = T>,
 ) -> T {
     let done = tokio::select! {
-        end = talk(&mut home, None, Some(remote)) => panic!("{end}"),
-        end = talk(&mut here, Some(host), None) => panic!("{end}"),
+        (end, _) = talk(home, None, Some(remote)) => panic!("{end}"),
+        (end, _) = talk(here, Some(host), None) => panic!("{end}"),
         done = until => done,
     };
-    remote.away("it was cut");
+    remote.away("it was cut", AWAY_DEADLINE);
     done
 }
 
@@ -59,11 +60,11 @@ fn turns(host: &Host) -> (usize, AgentState) {
 async fn an_interrupt_made_again_after_a_pause_ends_nothing_that_was_given_after_it() {
     let (remote, host) = (remote(), host());
     host.ask(name::START, start(1, "work")).unwrap();
-    let (mut home, mut here) = linked(1 << 16).await;
+    let (home, here) = linked(1 << 16).await;
     let pauses = async {
-        let mut talks = pin!(talk(&mut here, Some(&host), None));
+        let mut talks = pin!(talk(here, Some(&host), None));
         tokio::select! {
-            end = &mut talks => panic!("{end}"),
+            (end, _) = &mut talks => panic!("{end}"),
             () = sleep(SECOND) => {}
         }
         // Longer than an answer may take, and too short to be given up for.
@@ -77,8 +78,8 @@ async fn an_interrupt_made_again_after_a_pause_ends_nothing_that_was_given_after
         assert!(asked.elapsed() > 20 * SECOND, "both were asked twice: {:?}", asked.elapsed());
     };
     tokio::select! {
-        end = talk(&mut home, None, Some(&remote)) => panic!("{end}"),
-        end = pauses => panic!("{end}"),
+        (end, _) = talk(home, None, Some(&remote)) => panic!("{end}"),
+        (end, _) = pauses => panic!("{end}"),
         () = orders => {}
     }
     assert_eq!(turns(&host), (1, AgentState::Working), "it does what it was told instead");
@@ -316,10 +317,10 @@ async fn a_computer_that_is_being_read_gives_its_own_orders_in_time() {
             sleep(10 * SECOND).await;
         }
     };
-    let (mut far, mut near) = linked_over(slow(20 * 1024)).await;
+    let (far, near) = linked_over(slow(20 * 1024)).await;
     tokio::select! {
-        end = talk(&mut near, Some(&ours), Some(&them)) => panic!("{end}"),
-        end = talk(&mut far, Some(&theirs), Some(&us)) => panic!("{end}"),
+        (end, _) = talk(near, Some(&ours), Some(&them)) => panic!("{end}"),
+        (end, _) = talk(far, Some(&theirs), Some(&us)) => panic!("{end}"),
         () = orders => {}
     }
     let read = std::iter::from_fn(|| told.try_recv().ok());

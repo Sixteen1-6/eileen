@@ -1,8 +1,8 @@
 //! Mesh: Claude on one of a person's computers starts and drives coding agents on another
 //! (BUILD.md section 6.13, decision D96). Built so far: the encrypted link between two computers
-//! ([`link`]), what their nodes say over it ([`node`]), the agents a node runs ([`host`]), what
-//! their home asks and hears of them ([`remote`]), what everything above talks to ([`backend`]),
-//! the tools over it ([`tools`]), and the client of an `OpenHarness` daemon ([`session`]).
+//! ([`link`]), what their nodes say over it ([`node`]), the node that keeps the links ([`serve`]),
+//! the agents it runs ([`host`]), what their home asks and hears ([`remote`]), the trait above them
+//! ([`backend`]), the tools ([`tools`]), and the client of an `OpenHarness` daemon ([`session`]).
 //!
 //! # Owns
 //!
@@ -59,7 +59,7 @@
 //!
 //! - Fast command: `cargo xtask test -p eileen-mesh`.
 //! - Layers: unit tests; every byte prefix of each fuzz seed (`it::fuzz_corpus`); two computers on
-//!   a bad network (`it::sim`); every [`backend::MeshBackend`] passes `tests/conformance`.
+//!   a bad network (`it::{sim, jobs}`); every [`backend::MeshBackend`] passes `tests/conformance`.
 //!
 //! # Traps
 //!
@@ -73,7 +73,7 @@
 //!
 //! # Logs and tracing
 //!
-//! - None yet; S2 logs each connection, refusal and reconnect, never a frame's text.
+//! - [`serve`]: which computer came, went or was let go, by id or key, and why. No frame, no label.
 //!
 //! # Do not change without a decision record
 //!
@@ -90,6 +90,7 @@ pub mod host;
 pub mod link;
 pub mod node;
 pub mod ops;
+pub mod plain;
 pub mod redial;
 pub mod remote;
 pub mod roster;
