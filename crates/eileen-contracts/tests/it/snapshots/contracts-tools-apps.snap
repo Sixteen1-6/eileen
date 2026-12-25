@@ -556,7 +556,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
-          "description": "Measure sharpness.",
+          "description": "Measure how sharp a face is. Its box has to be at least 32 pixels wide and high.",
           "properties": {
             "sharpness": {
               "properties": {
@@ -567,7 +567,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 },
                 "rect": {
                   "$ref": "#/$defs/Rect",
-                  "description": "Where."
+                  "description": "The face's box."
                 }
               },
               "required": [
@@ -1774,7 +1774,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "What `sharpness` returns.",
       "properties": {
         "sharpness": {
-          "description": "The variance of the Laplacian.",
+          "description": "How much fine detail the face has for its coarse detail: the higher, the sharper. Use it to\ncompare one box on two stills of the same frame. It says little about two different faces.",
           "format": "double",
           "type": "number"
         }
@@ -2027,7 +2027,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             },
             {
               "additionalProperties": false,
-              "description": "Measure sharpness.",
+              "description": "Measure how sharp a face is. Its box has to be at least 32 pixels wide and high.",
               "properties": {
                 "sharpness": {
                   "properties": {
@@ -2038,7 +2038,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                     },
                     "rect": {
                       "$ref": "#/$defs/Rect",
-                      "description": "Where."
+                      "description": "The face's box."
                     }
                   },
                   "required": [
