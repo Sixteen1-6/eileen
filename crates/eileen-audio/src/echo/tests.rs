@@ -63,6 +63,12 @@ impl Out {
 /// Runs the stage over `mic`, with `her` given to the tap 10 ms at a time at its own time, as
 /// the render callback gives it, and `loopback` given to a loopback's tap the same way.
 fn run(her: &[f32], mic: &[f32], loopback: Option<&[f32]>) -> Out {
+    run_late(her, mic, loopback, 0)
+}
+
+/// [`run`] with each 10 ms of the loopback handed over `lag` ms after it ends, as a loopback
+/// delivers a buffer once it has captured it: what came by a frame's end goes before the frame.
+fn run_late(her: &[f32], mic: &[f32], loopback: Option<&[f32]>, lag: u64) -> Out {
     let (mut tap, own) = reference(MONO_16K).unwrap();
     let mut echo = Echo::new(own);
     let mut loopback_tap = loopback.map(|_| {
@@ -73,16 +79,22 @@ fn run(her: &[f32], mic: &[f32], loopback: Option<&[f32]>) -> Out {
     let mut out = Out { samples: Vec::new(), frames: Vec::new(), references: Vec::new() };
     let mut pending = Vec::new();
     let mut seq = 0_u64;
+    let mut delivered = 0_u64;
     for (k, chunk) in mic.chunks(CHUNK).enumerate() {
         let at = ms(u64::try_from(k).unwrap() * 10);
         tap.push(&her[k * CHUNK..(k + 1) * CHUNK], at);
-        if let (Some(tap), Some(loopback)) = (loopback_tap.as_mut(), loopback) {
-            tap.push(&loopback[k * CHUNK..(k + 1) * CHUNK], at);
-        }
         pending.extend_from_slice(chunk);
         if pending.len() >= AUDIO_FRAME_SAMPLES {
             let samples: Vec<i16> = pending.drain(..AUDIO_FRAME_SAMPLES).map(to_i16).collect();
             seq += 1;
+            if let (Some(tap), Some(loopback)) = (loopback_tap.as_mut(), loopback) {
+                while (delivered + 1) * 10 + lag <= seq * 32 {
+                    let from = usize::try_from(delivered).unwrap() * CHUNK;
+                    let Some(piece) = loopback.get(from..from + CHUNK) else { break };
+                    tap.push(piece, ms(delivered * 10));
+                    delivered += 1;
+                }
+            }
             let at = ms((seq - 1) * 32);
             echo.push(&frame(seq, 1, at, &samples));
             out.references.push(echo.last_reference());
@@ -246,9 +258,91 @@ fn a_running_loopback_is_the_reference_and_her_pcm_once_it_stops() {
 fn a_tap_that_falls_behind_counts_what_it_lost() {
     let (mut tap, own): (Tap, Line) = reference(MONO_16K).unwrap();
     let mut echo = Echo::new(own);
+    // The microphone gives a frame, then the reader falls behind.
+    echo.push(&frame(1, 1, ms(0), &[0; AUDIO_FRAME_SAMPLES]));
     for n in 0..600_u64 {
         tap.push(&[0.1; CHUNK], ms(n * 10));
     }
     assert_eq!(echo.take_counts().lost, 88, "600 pieces into a queue of 512");
     assert_eq!(echo.take_counts().lost, 0, "counted once");
+}
+
+/// A 440 Hz tone at -10 dBFS, `len` samples at 16 kHz from sample `from`.
+fn tone(from: usize, len: usize) -> Vec<f32> {
+    (from..from + len)
+        .map(|n| {
+            // The phase of a 440 Hz tone repeats every 400 samples at 16 kHz.
+            let phase = f32::from(u16::try_from(n % 400).unwrap()) / 400.0;
+            0.3 * (std::f32::consts::TAU * 11.0 * phase).sin()
+        })
+        .collect()
+}
+
+#[test]
+fn while_no_frame_comes_her_reference_is_thrown_away_uncounted_and_found_after() {
+    let (mut tap, own) = reference(MONO_16K).unwrap();
+    let mut echo = Echo::new(own);
+    echo.restart();
+    // Ten seconds muted: the render callback goes on, nothing reads her line, and the component
+    // looks once a second.
+    for second in 0..10_usize {
+        for k in 0..100_usize {
+            let n = (second * 100 + k) * CHUNK;
+            tap.push(&tone(n, CHUNK), ms(u64::try_from(n / 16).unwrap()));
+        }
+        assert_eq!(echo.take_counts().lost, 0, "second {second}: nothing lost is counted");
+    }
+    // Unmuted: the first frame's time is 10 s, and her reference of it is there.
+    let at = 10 * RATE;
+    for k in 0..4_usize {
+        let n = at + k * CHUNK;
+        tap.push(&tone(n, CHUNK), ms(u64::try_from(n / 16).unwrap()));
+    }
+    let found = read(&mut echo.own, u64::try_from(at).unwrap());
+    assert_eq!(found.to_vec(), tone(at, CHUNK), "her reference of the first frame");
+}
+
+#[test]
+fn a_late_loopback_is_waited_for_and_stays_the_reference() {
+    let her = sized(eileen(), 10 * RATE);
+    let mic = heard(&her, &[]);
+    for lag in [10, 20, 30] {
+        let out = run_late(&her, &mic, Some(&her), lag);
+        let erle = db(Out::energy(&mic, 4, 9) / Out::energy(&out.samples, 4, 9));
+        assert!(erle >= ERLE_FLOOR_DB, "{lag} ms late: ERLE {erle:.1} dB");
+        assert_eq!(ran_against(&out), [Reference::Loopback], "{lag} ms late");
+    }
+}
+
+#[test]
+fn a_loopback_that_gives_nothing_holds_a_frame_one_frame_at_most() {
+    let (_tap, own) = reference(MONO_16K).unwrap();
+    let mut echo = Echo::new(own);
+    let (_loopback_tap, line) = reference(MONO_16K).unwrap();
+    echo.set_loopback(Some(line));
+    let quiet = [100_i16; AUDIO_FRAME_SAMPLES];
+    let mut out = 0_u64;
+    for n in 1..=20_u64 {
+        echo.push(&frame(n, 1, ms((n - 1) * 32), &quiet));
+        while echo.pop().is_some() {
+            out += 1;
+        }
+        assert!(n - out <= 2, "frame {n}: {} held", n - out);
+    }
+}
+
+#[test]
+fn four_seconds_of_512_frame_buffers_fit_the_queue() {
+    // Core Audio's usual buffer: 512 frames of 48 kHz stereo, 10.7 ms.
+    let format = StreamFormat { sample_rate_hz: 48_000, channels: 2 };
+    let (mut tap, mut line) = reference(format).unwrap();
+    let buffers = 4 * 48_000 / 512;
+    for n in 0..buffers {
+        let buffer: Vec<f32> = (0..512).flat_map(|_| [0.25, 0.25]).collect();
+        tap.push(&buffer, Duration::from_nanos(n * 512 * 1_000_000_000 / 48_000));
+    }
+    // The reader stalled the whole 4 s and now reads.
+    assert_eq!(line.take_lost(), 0, "nothing lost");
+    let late = read(&mut line, 3 * 16_000 + 15_000);
+    assert!(late.iter().all(|s| (s - 0.25).abs() < 0.01), "the reference near 4 s: {late:?}");
 }

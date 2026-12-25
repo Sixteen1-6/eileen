@@ -7,15 +7,17 @@
 //! - A [`Tap`] runs on an audio thread and takes a far-end reference as it goes by: in the render
 //!   callback, every buffer Eileen's playback hands the speakers, her own PCM; in the loopback's
 //!   capture callback, what the speakers play, other programs included. It converts the buffer to
-//!   16 kHz mono and hands it, with its time, over an SPSC queue (`rtrb`). Like every audio
-//!   callback it allocates, frees, blocks and logs nothing (`tests`).
+//!   16 kHz mono and hands it, with its time, over an SPSC queue (`rtrb`), packed into pieces of
+//!   10 ms whatever the device's buffer size, so the queue holds a fixed length of audio. Like
+//!   every audio callback it allocates, frees, blocks and logs nothing (`tests`).
 //! - A [`Line`] is the reader's end of one reference: the samples placed by their time on a
 //!   16 kHz timeline, so the canceller can ask for the 10 ms that played while a given 10 ms of
 //!   microphone audio was captured. Where nothing was given for a time, the line holds silence.
 //! - [`Echo`] sits between the ring's handoff and its store: it takes each frame the microphone
 //!   gave, cuts it into the canceller's 10 ms chunks, runs each against the lines at the same
 //!   time, and puts the frame back together with the echo taken out and the chunks' capture
-//!   flags, with its number and capture time unchanged.
+//!   flags, with its number and capture time unchanged. A chunk whose loopback has not all come
+//!   waits for it, at most [`LOOPBACK_WAIT`] of the microphone's time.
 //!
 //! Times: a buffer's time is the device's stamp, `plays_at` for the speakers and `captured_at`
 //! for the microphone and the loopback, all on the process's monotonic clock (each device's own
@@ -32,6 +34,16 @@
 //! four frames in five: such a frame leaves [`Echo`] when the next one comes, 32 ms later. A
 //! frame after a gap in the microphone's timeline (a new stream, a lost frame) first completes
 //! the chunk the earlier one began with silence.
+//!
+//! A loopback hands a buffer over once it has captured it, so its last samples come about one
+//! device period after their time, the same order as the microphone's frame: the chunk is held
+//! until the loopback's line holds its end, or until the microphone has run [`LOOPBACK_WAIT`]
+//! past it. Her own PCM is stamped before it sounds, so it never waits.
+//!
+//! While no frame comes (a mute, or a microphone that failed or was refused), nothing reads the
+//! lines, and the render callback goes on queueing her PCM: each look of the component throws
+//! what was queued away, uncounted, so the queue never fills and the first frame after finds
+//! the reference of its own time.
 //!
 //! Prior art, read in the code: `PulseAudio`'s `module-echo-cancel.c` (commit `5ec2aec56abe`:
 //! `calc_diff`, `apply_diff_time`, `do_resync`, `do_push`), `PipeWire`'s
@@ -57,9 +69,18 @@ use crate::stream::StreamFormat;
 /// Samples a piece of reference carries at most: one chunk.
 const PIECE: usize = CHUNK;
 
-/// Pieces a reference's queue holds: 5.12 s, past the 4 s the ring's handoff holds, so a
-/// reader that waited out a write and a read still finds the reference of every frame it takes.
+/// Pieces a reference's queue holds. The tap fills every piece but the one before a break in the
+/// stamps, so this is 5.12 s of audio whatever size of buffer the device gives: past the 4 s
+/// the ring's handoff holds, so a reader that waited out a write and a read still finds the
+/// reference of every frame it takes.
 pub(crate) const QUEUE_PIECES: usize = 512;
+
+/// How long of the microphone's time a chunk waits for its loopback: one frame, 32 ms. A chunk
+/// is looked at again as each frame comes, so a loopback up to one frame late is waited for, and
+/// one later than that is read as silence where it has not come. A guess from the loopback's
+/// design (it hands a buffer over one device period after its time): it must be measured on the
+/// PC, with the real loopback and microphone, before it is trusted.
+pub(crate) const LOOPBACK_WAIT: u64 = FRAME_SAMPLES;
 
 /// Samples a line keeps: 2.048 s, a power of two.
 const LINE_SAMPLES: usize = 1 << 15;
@@ -89,7 +110,8 @@ pub(crate) fn reference(format: StreamFormat) -> Result<(Tap, Line), ResampleErr
     let input = ToSpeech::new(format)?;
     let (queue, from) = RingBuffer::new(QUEUE_PIECES);
     let lost = Arc::new(AtomicU64::new(0));
-    let tap = Tap { input, queue, lost: Arc::clone(&lost) };
+    let piece = Piece { at: Duration::ZERO, len: 0, samples: [0.0; PIECE] };
+    let tap = Tap { input, queue, lost: Arc::clone(&lost), piece };
     let line = Line {
         queue: from,
         lost,
@@ -106,31 +128,48 @@ pub(crate) struct Tap {
     queue: Producer<Piece>,
     /// Pieces lost to a full queue.
     lost: Arc<AtomicU64>,
+    /// The piece being filled.
+    piece: Piece,
 }
 
 impl Tap {
     /// Takes one buffer of interleaved samples whose first sample is at `at`. Allocates, frees,
     /// blocks and logs nothing.
     pub(crate) fn push(&mut self, buffer: &[f32], at: Duration) {
-        let Self { input, queue, lost } = self;
+        let Self { input, queue, lost, piece } = self;
         input.convert(buffer, at, |samples, at| {
+            // A stamp past the tolerance from where the piece runs on: what it holds goes first,
+            // so the line takes the new stamp.
+            let runs_to = index(piece.at.saturating_add(offset(piece.len, RATE_HZ)));
+            if piece.len > 0 && runs_to.abs_diff(index(at)) > TOLERANCE {
+                send(queue, lost, piece);
+            }
             let mut done = 0_usize;
-            for part in samples.chunks(PIECE) {
-                let mut piece = Piece {
-                    at: at.saturating_add(offset(done, RATE_HZ)),
-                    len: part.len(),
-                    samples: [0.0; PIECE],
-                };
-                if let Some(into) = piece.samples.get_mut(..part.len()) {
-                    into.copy_from_slice(part);
+            while let Some(rest) = samples.get(done..).filter(|rest| !rest.is_empty()) {
+                if piece.len == 0 {
+                    piece.at = at.saturating_add(offset(done, RATE_HZ));
                 }
-                done = done.saturating_add(part.len());
-                if queue.push(piece).is_err() {
-                    lost.fetch_add(1, Ordering::Relaxed);
+                let take = rest.len().min(PIECE.saturating_sub(piece.len));
+                let into = piece.samples.get_mut(piece.len..piece.len.saturating_add(take));
+                if let (Some(into), Some(from)) = (into, rest.get(..take)) {
+                    into.copy_from_slice(from);
+                }
+                piece.len = piece.len.saturating_add(take);
+                done = done.saturating_add(take.max(1));
+                if piece.len >= PIECE {
+                    send(queue, lost, piece);
                 }
             }
         });
     }
+}
+
+/// Queues `piece`, or counts it lost to a full queue, and empties it.
+fn send(queue: &mut Producer<Piece>, lost: &AtomicU64, piece: &mut Piece) {
+    if queue.push(*piece).is_err() {
+        lost.fetch_add(1, Ordering::Relaxed);
+    }
+    piece.len = 0;
 }
 
 /// A reference's reader end: its samples by their place on the 16 kHz timeline. See the module
@@ -182,10 +221,33 @@ impl Line {
         self.next = Some(start.saturating_add(u64::try_from(piece.len).unwrap_or(u64::MAX)));
     }
 
+    /// Whether the line holds samples up to sample `end`, or never will: a piece stamped at or
+    /// after it has come.
+    fn covers(&mut self, end: u64) -> bool {
+        self.take_until(end);
+        self.next.is_some_and(|next| next >= end) || self.queue.peek().is_ok()
+    }
+
+    /// Throws away every piece queued and the count of those lost, as nothing reads the line.
+    fn discard(&mut self) {
+        while self.queue.pop().is_ok() {}
+        self.lost.store(0, Ordering::Relaxed);
+    }
+
     /// Pieces lost to a full queue since the count was last taken.
     fn take_lost(&self) -> u64 {
         self.lost.swap(0, Ordering::Relaxed)
     }
+}
+
+/// A full chunk of microphone audio that waits to be run.
+#[derive(Clone, Copy)]
+struct Held {
+    samples: [f32; CHUNK],
+    /// Where it starts on the microphone's timeline.
+    at: u64,
+    /// How many of its samples are the microphone's; the rest completed it with silence.
+    keep: usize,
 }
 
 /// A frame whose echo-cancelled samples are not all in.
@@ -219,13 +281,17 @@ pub(crate) struct Echo {
     chunk: [f32; CHUNK],
     filled: usize,
     chunk_at: u64,
+    /// Full chunks that wait for their loopback, oldest first: at most four.
+    held: VecDeque<Held>,
     own_chunk: [f32; CHUNK],
     loopback_chunk: [f32; CHUNK],
     out: [f32; CHUNK],
-    /// Frames taken whose samples are not all back, oldest first: at most two.
+    /// Frames taken whose samples are not all back, oldest first: at most three.
     waiting: VecDeque<Waiting>,
-    /// Frames done, for the store, oldest first: at most two.
+    /// Frames done, for the store, oldest first: at most three.
     ready: VecDeque<RingFrame>,
+    /// A frame came since the counts were last taken.
+    heard: bool,
     counts: Counts,
     /// The reference of the last chunk, which the tests read.
     last: Option<Reference>,
@@ -243,11 +309,13 @@ impl Echo {
             chunk: [0.0; CHUNK],
             filled: 0,
             chunk_at: 0,
+            held: VecDeque::with_capacity(8),
             own_chunk: [0.0; CHUNK],
             loopback_chunk: [0.0; CHUNK],
             out: [0.0; CHUNK],
-            waiting: VecDeque::with_capacity(3),
-            ready: VecDeque::with_capacity(3),
+            waiting: VecDeque::with_capacity(4),
+            ready: VecDeque::with_capacity(4),
+            heard: false,
             counts: Counts::default(),
             last: None,
         }
@@ -277,6 +345,7 @@ impl Echo {
             self.chunk_at = start;
         }
         self.next = Some((frame.stream, start.saturating_add(FRAME_SAMPLES)));
+        self.heard = true;
         let samples = frame.samples;
         self.waiting.push_back(Waiting { frame: *frame, done: 0 });
         for sample in samples {
@@ -285,9 +354,10 @@ impl Echo {
             }
             self.filled += 1;
             if self.filled == CHUNK {
-                self.run(CHUNK);
+                self.hold(CHUNK);
             }
         }
+        self.drain(false);
     }
 
     /// The oldest frame done.
@@ -300,12 +370,18 @@ impl Echo {
     pub(crate) fn restart(&mut self) {
         self.waiting.clear();
         self.ready.clear();
+        self.held.clear();
         self.filled = 0;
         self.next = None;
+        self.discard();
     }
 
-    /// What was counted since the last call.
+    /// What was counted since the last call. When no frame came since then, nothing read the
+    /// lines: what they queued is thrown away first, and what they lost is not counted.
     pub(crate) fn take_counts(&mut self) -> Counts {
+        if !std::mem::take(&mut self.heard) {
+            self.discard();
+        }
         let lost =
             self.own.take_lost().saturating_add(self.loopback.as_ref().map_or(0, Line::take_lost));
         let counts = Counts { lost, ..self.counts };
@@ -313,30 +389,67 @@ impl Echo {
         counts
     }
 
-    /// Completes the chunk begun, if any, with silence, so every frame taken comes out.
-    fn flush(&mut self) {
-        if self.filled == 0 {
-            return;
+    /// Throws away what both lines queued, uncounted.
+    fn discard(&mut self) {
+        self.own.discard();
+        if let Some(line) = self.loopback.as_mut() {
+            line.discard();
         }
-        let filled = self.filled;
-        for slot in self.chunk.iter_mut().skip(filled) {
-            *slot = 0.0;
-        }
-        self.run(filled);
     }
 
-    /// Runs the full chunk and writes its first `keep` samples back into the waiting frames.
-    fn run(&mut self, keep: usize) {
-        self.own.read(self.chunk_at, &mut self.own_chunk);
+    /// Completes the chunk begun, if any, with silence, and runs every chunk held, so every
+    /// frame taken comes out.
+    fn flush(&mut self) {
+        if self.filled > 0 {
+            let filled = self.filled;
+            for slot in self.chunk.iter_mut().skip(filled) {
+                *slot = 0.0;
+            }
+            self.hold(filled);
+        }
+        self.drain(true);
+    }
+
+    /// Holds the full chunk, of which the first `keep` samples are the microphone's, and starts
+    /// the next.
+    fn hold(&mut self, keep: usize) {
+        self.held.push_back(Held { samples: self.chunk, at: self.chunk_at, keep });
+        self.chunk_at = self.chunk_at.saturating_add(CHUNK_SAMPLES);
+        self.filled = 0;
+    }
+
+    /// Runs the chunks held, oldest first, while their loopback is in, or does not run, or has
+    /// been waited for [`LOOPBACK_WAIT`]; all of them when `all`.
+    fn drain(&mut self, all: bool) {
+        let heard_to = self.next.map_or(0, |(_, next)| next);
+        while let Some(held) = self.held.front().copied() {
+            let end = held.at.saturating_add(CHUNK_SAMPLES);
+            let ready = all
+                || heard_to >= end.saturating_add(LOOPBACK_WAIT)
+                || match self.loopback.as_mut() {
+                    Some(line) if self.loopback_runs => line.covers(end),
+                    Some(_) | None => true,
+                };
+            if !ready {
+                return;
+            }
+            self.held.pop_front();
+            self.run(&held);
+        }
+    }
+
+    /// Runs one chunk and writes its first `keep` samples back into the waiting frames.
+    fn run(&mut self, held: &Held) {
+        let Held { samples, at, keep } = *held;
+        self.own.read(at, &mut self.own_chunk);
         let loopback = match self.loopback.as_mut() {
             Some(line) if self.loopback_runs => {
-                line.read(self.chunk_at, &mut self.loopback_chunk);
+                line.read(at, &mut self.loopback_chunk);
                 Some(&self.loopback_chunk)
             }
             Some(_) | None => None,
         };
-        let processed =
-            self.canceller.process(&self.chunk, loopback, &self.own_chunk, &mut self.out);
+        let processed = self.canceller.process(&samples, loopback, &self.own_chunk, &mut self.out);
         let flags = if let Ok(report) = processed {
             self.counts.repaired = self.counts.repaired.saturating_add(u64::from(report.repaired));
             self.last = Some(report.reference);
@@ -346,8 +459,6 @@ impl Echo {
             self.counts.refused = self.counts.refused.saturating_add(1);
             CaptureFlags::default()
         };
-        self.chunk_at = self.chunk_at.saturating_add(CHUNK_SAMPLES);
-        self.filled = 0;
         let mut samples = self.out.get(..keep).unwrap_or_default().iter();
         while let Some(waiting) = self.waiting.front_mut() {
             waiting.frame.flags.playback |= flags.playback;

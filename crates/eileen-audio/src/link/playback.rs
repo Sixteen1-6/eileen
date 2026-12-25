@@ -41,6 +41,7 @@ use eileen_contracts::core_io::{AudioCmd, PlaybackEvent};
 use eileen_contracts::ids::SpeakId;
 use eileen_contracts::speech::PcmHeader;
 use eileen_stdx::num;
+use eileen_trace::names;
 use tokio::time::Instant;
 
 use crate::SharedSink;
@@ -226,7 +227,15 @@ impl Playback {
         let (mut tap, own) = match echo.then(|| echo::reference(format)) {
             Some(Ok((tap, own))) => (Some(tap), Some(own)),
             Some(Err(error)) => {
-                tracing::warn!(%error, ?format, "echo cancellation did not start");
+                tracing::warn!(
+                    name: names::SOUND_DEVICE,
+                    device = "speakers",
+                    state = "no_echo_cancellation",
+                    %error,
+                    ?format,
+                    "Eileen cannot take her own voice out of what she hears: echo cancellation did \
+                     not start. Wear headphones, or she may hear and answer herself."
+                );
                 (None, None)
             }
             None => (None, None),

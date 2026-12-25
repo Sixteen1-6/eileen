@@ -1,9 +1,9 @@
 //! Eileen's audio (BUILD.md sections 2.8 and 4.7): capture, playback and loopback, on Windows
 //! through cpal at the endpoint's own rate (see Traps), on Linux through Eileen's client of the
 //! audio server and on macOS through Core Audio, with no loopback there yet, echo cancellation in
-//! the capture path with the loopback or Eileen's own PCM as the far-end reference, the 16 kHz frames into the speech ring buffer and the
-//! core end of the speech pipe (decision D81), mute, duck, pause and playback accounting, and the
-//! test sources and sinks. WP4 builds it in parts.
+//! the capture path with the loopback or Eileen's own PCM as the far-end reference, the 16 kHz
+//! frames into the speech ring buffer and the core end of the speech pipe (decision D81), mute,
+//! duck, pause and playback accounting, and the test sources and sinks. WP4 builds it in parts.
 //!
 //! # Owns
 //!

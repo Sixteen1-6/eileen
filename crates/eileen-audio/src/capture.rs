@@ -197,6 +197,8 @@ pub(crate) struct Capture {
     mutes: u64,
     /// What the last look found.
     hears: Hears,
+    /// The person was told that the loopback did not start.
+    told_loopback: bool,
 }
 
 /// What a microphone's stream gives.
@@ -226,7 +228,7 @@ impl From<StreamHealth> for Hears {
 
 impl Capture {
     /// Capture from `source`, into an empty ring; nothing runs until [`Self::set`] starts it.
-    /// Capture from `source`. With `own`, the reader's end of Eileen's own PCM, the echo is
+    /// With `own`, the reader's end of Eileen's own PCM, the echo is
     /// taken out of every frame, against the `loopback` too when one is given.
     pub(crate) fn new(
         source: Option<SharedSource>,
@@ -246,6 +248,7 @@ impl Capture {
             reference_lost: 0,
             mutes: 0,
             hears: Hears::Audio,
+            told_loopback: false,
         }
     }
 
@@ -291,16 +294,26 @@ impl Capture {
             Ok(stream) => {
                 self.stream = Some(stream);
                 self.hears = Hears::Audio;
-                self.start_loopback();
+                if !self.start_loopback() && !std::mem::replace(&mut self.told_loopback, true) {
+                    tracing::warn!(
+                        name: names::SOUND_DEVICE,
+                        device = "loopback",
+                        state = "not_started",
+                        "Eileen cannot take what this computer plays out of what she hears: its \
+                         sound did not open for her. She still takes her own voice out; wear \
+                         headphones while music or a video plays."
+                    );
+                }
             }
             Err(error) => tracing::warn!(%error, "capture did not start"),
         }
     }
 
-    /// Starts the loopback's stream, with a tap of echo cancellation's reference in its callback.
-    fn start_loopback(&mut self) {
+    /// Starts the loopback's stream, with a tap of echo cancellation's reference in its callback;
+    /// `false` when there is one to start and it did not, which it has logged.
+    fn start_loopback(&mut self) -> bool {
         let (Some(source), Some(echo)) = (self.loopback.as_ref(), self.ring.echo.as_mut()) else {
-            return;
+            return true;
         };
         let mut source = source.lock().unwrap_or_else(PoisonError::into_inner);
         let format = source.format();
@@ -308,7 +321,7 @@ impl Capture {
             Ok(halves) => halves,
             Err(error) => {
                 tracing::warn!(%error, ?format, "the loopback did not start");
-                return;
+                return false;
             }
         };
         let started = source.start(Box::new(move |buffer: &[f32], info: CaptureInfo| {
@@ -319,8 +332,12 @@ impl Capture {
             Ok(stream) => {
                 self.loopback_stream = Some(stream);
                 echo.set_loopback(Some(line));
+                true
             }
-            Err(error) => tracing::warn!(%error, "the loopback did not start"),
+            Err(error) => {
+                tracing::warn!(%error, "the loopback did not start");
+                false
+            }
         }
     }
 
@@ -401,9 +418,10 @@ mod tests {
     use std::time::Duration;
 
     use allocation_counter::AllocationInfo;
+    use eileen_trace::names;
     use eileen_trace::test_support::capture;
 
-    use super::{Capture, Framer, to_i16};
+    use super::{Capture, Framer, echo, to_i16};
     use crate::ring::SpeechRing;
     use crate::stream::{
         AudioError, AudioSource, AudioStream, CaptureCallback, CaptureInfo, Refusal, StreamFormat,
@@ -475,6 +493,61 @@ mod tests {
             ("WARN", nothing),
         ];
         assert_eq!(told, expected, "zeros are not taken for a quiet room, nor for no audio");
+    }
+
+    /// A loopback whose stream never starts.
+    struct Broken;
+
+    impl AudioSource for Broken {
+        fn format(&self) -> StreamFormat {
+            StreamFormat { sample_rate_hz: 48_000, channels: 2 }
+        }
+
+        fn start(&mut self, _: CaptureCallback) -> Result<Box<dyn AudioStream>, AudioError> {
+            Err(AudioError::NoDevice)
+        }
+    }
+
+    #[test]
+    fn a_muted_run_logs_no_full_reference_queue() {
+        let (mut tap, own) =
+            echo::reference(StreamFormat { sample_rate_hz: 16_000, channels: 1 }).unwrap();
+        let source = Arc::new(Mutex::new(Told::default()));
+        let mut microphone = Capture::new(Some(source), None, Some(own));
+        let ((), captured) = capture(|| {
+            microphone.set(true);
+            microphone.set(false);
+            // Ten seconds muted, while the render callback goes on and the component looks once
+            // a second.
+            for second in 0..10_u64 {
+                for k in 0..100_u64 {
+                    tap.push(&[0.1; 160], Duration::from_millis(second * 1_000 + k * 10));
+                }
+                microphone.look();
+            }
+        });
+        let full = captured.events_named(names::CHANNEL_FULL);
+        assert!(full.is_empty(), "{full:?}");
+    }
+
+    #[test]
+    fn a_loopback_that_does_not_start_says_once_to_wear_headphones() {
+        let (_tap, own) =
+            echo::reference(StreamFormat { sample_rate_hz: 16_000, channels: 1 }).unwrap();
+        let source = Arc::new(Mutex::new(Told::default()));
+        let loopback: crate::SharedSource = Arc::new(Mutex::new(Broken));
+        let mut microphone = Capture::new(Some(source), Some(loopback), Some(own));
+        let ((), captured) = capture(|| {
+            for _ in 0..3 {
+                microphone.set(true);
+                microphone.set(false);
+            }
+        });
+        let said = captured.events_named(names::SOUND_DEVICE);
+        assert_eq!(said.len(), 1, "once, over three unmutes: {said:?}");
+        assert_eq!(said[0].level.as_str(), "WARN");
+        let message = said[0].fields["message"].as_str().unwrap();
+        assert!(message.contains("headphones"), "{message}");
     }
 
     fn at(ms: u64) -> CaptureInfo {

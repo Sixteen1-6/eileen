@@ -1237,7 +1237,8 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     stamp further off than 5 ms moves the timeline at once, not only after an underrun. No lock
     is shared with an audio thread (Zed's mutex sits in both callbacks); the callbacks only
     convert and queue, allocating nothing, and AEC3, which allocates, runs on the reader. The
-    reference stops being given while she is muted, so the loopback records nothing then.
+    loopback stops while she is muted, so it records nothing then; her own PCM goes on being
+    queued, and each second with no microphone frame throws it away uncounted.
   - **Costs and limits.** A frame is 512 samples and a chunk 160, so four frames in five wait
     32 ms for the next frame's first samples before they leave: about 26 ms more from a word to
     the speech process on average, which barge-in's 150 ms budget (acceptance 2) must now carry.
@@ -1251,6 +1252,29 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     owner's PC, not here. Left: the energy fallback while no speech connection is up; the
     loopback on macOS (a Core Audio tap, which needs System Audio Recording); the HUD notice
     and the first-run calibration's echo figures.
+  - **Review answered (2026-12-25).** Four findings of the review of #1288. (1) While capture
+    is stopped nothing read her line, so the queue filled, `channel.full` was logged every second
+    of a mute, and the first reference after it was lost: `Echo::take_counts` now throws the
+    lines' queues away, uncounted, when no frame came since the last look (a mute, a failed or
+    refused microphone). (2) A loopback buffer that came after its microphone chunk was read was
+    dropped (at 30 ms late, ERLE 18.9 dB and the reference fell back to her PCM): a chunk now
+    waits until the loopback's line holds its end, or until the microphone has run
+    `echo::LOOPBACK_WAIT` (one frame, 32 ms, a guess to be measured on the PC) past it. At most
+    one frame more wait in `Echo`. (3) `QUEUE_PIECES` held 5.12 s only for 480-frame buffers
+    (2.7 s for Core Audio's 512): the tap now packs every piece full across buffers, breaking
+    only where the stamps jump past the 5 ms tolerance, so the queue holds 5.12 s whatever the
+    buffer size. (5) A loopback that does not start is said once at warn under `sound.device`
+    with headphones (`device = "loopback"`), and so is echo cancellation that does not start
+    (`device = "speakers"`, a format the tap cannot convert: no test reaches it, since every
+    rate playback takes the tap takes too). Tests:
+    `echo::tests::while_no_frame_comes_her_reference_is_thrown_away_uncounted_and_found_after`,
+    `capture::tests::a_muted_run_logs_no_full_reference_queue`,
+    `echo::tests::a_late_loopback_is_waited_for_and_stays_the_reference` (10, 20 and 30 ms
+    late: ERLE past 20 dB, the loopback the reference),
+    `echo::tests::a_loopback_that_gives_nothing_holds_a_frame_one_frame_at_most`,
+    `echo::tests::four_seconds_of_512_frame_buffers_fit_the_queue` and
+    `capture::tests::a_loopback_that_does_not_start_says_once_to_wear_headphones`. The real
+    loopback's lag still has to be measured on the PC before `LOOPBACK_WAIT` is trusted.
 
 ## Surprises
 
