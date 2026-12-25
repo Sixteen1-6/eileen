@@ -4,7 +4,7 @@
 //! `eileen-dbus-linux`'s [`Bridge`]; it binds the mute hotkey, shows the tray, and hands the
 //! core `SetMute(true)` for each press of the one and each choice of the other's mute item. With
 //! [`ShellConfig::follow_hud`] it claims `EffectFamily::Hud` too, the tray shows the mute, and a
-//! press while the tray shows it asks `ToggleMute` instead, which unmutes.
+//! press while the tray shows it asks to unmute that very mute instead (`MutePress`).
 //!
 //! - **A thread of its own.** A bridge call blocks its caller until the job answers or passes
 //!   its deadline, so no runtime worker makes one: the component starts the named thread
@@ -40,17 +40,19 @@
 //!   out. Then only a change of the mute asks for the tray again, which the hotkey, only muting,
 //!   cannot bring to a core that is muted.
 //! - **The inputs.** The shell hands each to a sink on the bridge's thread, which never blocks: it
-//!   leaves one waiting and wakes the component's task. It is `SetMute(true)`, or `ToggleMute` for
+//!   leaves one waiting and wakes the component's task. It is `SetMute(true)`, or `MutePress` for
 //!   a press that may unmute (`host`'s doc, "Inputs"), and one that finds another waiting makes it
-//!   `SetMute(true)`, so no mute is lost to a toggle beside it. The task sends it to the core's
+//!   `SetMute(true)`, so no mute is lost to an unmute beside it. The task sends it to the core's
 //!   input queue (`ComponentCtx::inputs`). One the queue refuses (`Backpressure`) it offers again
 //!   every 20 ms, as the harness does a refused input, until the queue takes it or the run ends,
-//!   but as `SetMute(true)`: a toggle offered late could undo a mute that overtook it.
+//!   but as `SetMute(true)`: a doubt leaves the microphone off.
 //! - **The mute on the tray**, with [`ShellConfig::follow_hud`]. The task reads each snapshot's
-//!   `HudState::mic`, and ignores every other field: `MicState::Muted` makes the tray muted, its
+//!   `HudState::mic` and `HudState::mute`, the mute's number and the last press the core answered,
+//!   and ignores every other field: `MicState::Muted` makes the tray muted, its
 //!   muted icon with the tooltip "Microphone off" and the mute item alone, and any other state
 //!   the microphone on, as at start. It keeps the latest in a watch channel, so the latest wins,
-//!   and hands the thread a job only when it changed, so a new `Hearing` level draws nothing.
+//!   and hands the thread a job only when it changed, so a new `Hearing` level draws nothing, while
+//!   a new mute in place of the one shown is drawn, for its number alone.
 //!   The thread reads the channel before each job and at start, and calls `set_tray` within the
 //!   config's deadline when it changed: a change that finds the queue full shows once the job
 //!   under way ends, and a core that starts muted, as `eileen run --muted`'s does, shows muted
@@ -122,7 +124,7 @@ use std::time::Duration;
 
 use eileen_contracts::config::HotkeysConfig;
 use eileen_contracts::core_io::{Effect, EffectFamily, Toast};
-use eileen_contracts::hud::MicState;
+use eileen_contracts::hud::{MicState, MuteMark};
 use eileen_contracts::ports::{Component, ComponentCtx, ComponentError, EffectSource};
 use eileen_dbus_linux::{Bridge, Buses, DEFAULT_DEADLINE};
 use eileen_platform::{Deadline, PlatformError, ShellHost, TrayItem, TrayState};
@@ -278,6 +280,15 @@ async fn run(
     Ok(())
 }
 
+/// What the latest snapshot said of the core's mute: the microphone on, as at start, until one
+/// says otherwise.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Mic {
+    muted: bool,
+    /// The number of that mute, and the last press the core has answered.
+    mark: MuteMark,
+}
+
 /// What the component hands its thread.
 enum Job {
     /// A toast to show.
@@ -299,10 +310,10 @@ async fn take_effects(effects: &mut dyn EffectSource, thread: &ShellThread, foll
         } else if let Effect::Hud(state) = effect.body
             && follow_hud
         {
-            let muted = state.mic == MicState::Muted;
+            let now = Mic { muted: state.mic == MicState::Muted, mark: state.mute };
             // The latest wins, and a snapshot that leaves the mute as it was, such as a new
             // `Hearing` level, hands the thread nothing.
-            let changed = |shown: &mut bool| std::mem::replace(shown, muted) != muted;
+            let changed = |shown: &mut Mic| std::mem::replace(shown, now) != now;
             if !thread.mic.send_if_modified(changed) {
                 continue;
             }
@@ -362,9 +373,9 @@ struct Given {
 struct ShellThread {
     /// Where jobs go; closed once the thread has ended, or never started.
     queue: mpsc::Sender<Job>,
-    /// Whether the latest snapshot had the microphone muted: `false`, as at start, until one
+    /// The core's mute as the latest snapshot had it: the microphone on, as at start, until one
     /// says so, and always without [`ShellConfig::follow_hud`].
-    mic: watch::Sender<bool>,
+    mic: watch::Sender<Mic>,
     /// Dropped at the end, which stops the call under way.
     stop: watch::Sender<()>,
     /// Closed once the thread has ended.
@@ -376,7 +387,7 @@ impl ShellThread {
     /// its ends of the channels, as one that has ended does, so the component runs on idle.
     fn start(config: ShellConfig, given: Given) -> Self {
         let (queue, jobs) = mpsc::channel(QUEUE);
-        let (mic, shown) = watch::channel(false);
+        let (mic, shown) = watch::channel(Mic::default());
         let (stop, stopped) = watch::channel(());
         let (ending, ended) = oneshot::channel::<()>();
         let _ignored = eileen_stdx::thread::spawn_named(THREAD, move || {
@@ -414,7 +425,7 @@ fn serve(
     config: ShellConfig,
     given: Given,
     mut jobs: mpsc::Receiver<Job>,
-    mut mic: watch::Receiver<bool>,
+    mut mic: watch::Receiver<Mic>,
     stop: &watch::Receiver<()>,
 ) {
     let ShellConfig { bridge, notifier, deadline, mute_chord, shortcut_names, tray, .. } = config;
@@ -515,11 +526,11 @@ const fn worth_another_try(error: &PlatformError) -> bool {
 /// bus, to register by itself once a watcher comes; if not, it leaves a miss in `missed`. An
 /// `Unavailable` can mean either, so the tray's holder tells. Past the deadline a holder still
 /// starting may be about to end, so that is a miss: to ask one that did start again is harmless.
-fn redraw(shell: &LinuxShell, mic: &mut watch::Receiver<bool>, missed: &mpsc::Sender<()>) -> bool {
+fn redraw(shell: &LinuxShell, mic: &mut watch::Receiver<Mic>, missed: &mpsc::Sender<()>) -> bool {
     // Read on its own, so the channel is not held through the call: the task's send would wait.
-    let muted = *mic.borrow_and_update();
-    let late =
-        matches!(shell.set_tray(tray_state(muted)), Err(PlatformError::DeadlineExceeded { .. }));
+    let Mic { muted, mark } = *mic.borrow_and_update();
+    let answer = shell.set_tray_for(tray_state(muted), mark);
+    let late = matches!(answer, Err(PlatformError::DeadlineExceeded { .. }));
     let on_bus = !late && shell.holds_tray();
     if !on_bus {
         // Full or closed, another try is to come already, or none is.
@@ -558,7 +569,7 @@ async fn unless_ended(
 mod tests {
     use std::task::{Context, Waker};
 
-    use eileen_contracts::hud::{Corner, HudLayout, HudState, Indicators, MuteMark};
+    use eileen_contracts::hud::{Corner, HudLayout, HudState, Indicators};
     use eileen_contracts::ids::{Envelope, MonoTime, TraceCtx, WallTime};
     use eileen_dbus_linux::{Names, owner_changes, testing::PrivateBus};
     use eileen_stdx::soft_assert::{self, Mode};
@@ -610,7 +621,7 @@ mod tests {
     /// assertions failed.
     fn take_muted(follow_hud: bool) -> (bool, bool, u64) {
         let (queue, mut jobs) = mpsc::channel(QUEUE);
-        let (mic, shown) = watch::channel(false);
+        let (mic, shown) = watch::channel(Mic::default());
         let (stop, _stopped) = watch::channel(());
         let (_ending, ended) = oneshot::channel();
         let thread = ShellThread { queue, mic, stop, ended };
@@ -622,7 +633,7 @@ mod tests {
         });
         assert!(taken.is_ready(), "the source closes after its one snapshot");
         let failed = soft_assert::failures().saturating_sub(before);
-        (*shown.borrow(), jobs.try_recv().is_ok(), failed)
+        (shown.borrow().muted, jobs.try_recv().is_ok(), failed)
     }
 
     /// Each miss is followed by its wait, then the next try; with no miss there is none, and after
@@ -682,7 +693,7 @@ mod tests {
         let mut items = owner_changes(&conn, Names::Namespace("org.kde")).await.unwrap();
         let bridge = Some(Bridge::on_private_bus(&bus).unwrap());
         let config = ShellConfig { bridge, mute_chord: None, ..ShellConfig::default() };
-        let ((_, jobs), (_mic, shown)) = (mpsc::channel(1), watch::channel(false));
+        let ((_, jobs), (_mic, shown)) = (mpsc::channel(1), watch::channel(Mic::default()));
         let (_stop, stopped) = watch::channel(());
         let ((missed, _unbound), (tray_missed, mut no_item)) = (mpsc::channel(1), mpsc::channel(1));
         let clock = Arc::new(*eileen_stdx::clock::system());

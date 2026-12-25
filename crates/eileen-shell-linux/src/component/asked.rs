@@ -13,8 +13,8 @@ use tokio::sync::Notify;
 const RETRY: Duration = Duration::from_millis(20);
 
 /// The input the shell last asked of the core, until the core's queue is offered it: a mute, or
-/// the toggle of a press that may unmute. One that finds another waiting makes it a mute, since
-/// a toggle is right only for the state its press was made in.
+/// the `MutePress` of a press that may unmute. One that finds another waiting makes it a mute, so
+/// that no mute is lost to an unmute beside it.
 #[derive(Default)]
 pub(super) struct Asked {
     waiting: Mutex<Option<UserInput>>,
@@ -37,8 +37,8 @@ impl Asked {
 }
 
 /// Sends `inputs` what `asked` brings, for the driver to stamp. One the queue refuses waits
-/// [`RETRY`] and is offered again as a mute, whatever it was: a toggle offered late could meet a
-/// mute that overtook it. It never ends: once the thread has, nothing more is asked.
+/// [`RETRY`] and is offered again as a mute, whatever it was, as every doubt leaves the microphone
+/// off. It never ends: once the thread has, nothing more is asked.
 pub(super) async fn send_asked(inputs: &dyn InputSink, asked: &Asked) -> ! {
     loop {
         asked.come.notified().await;
@@ -54,10 +54,10 @@ pub(super) async fn send_asked(inputs: &dyn InputSink, asked: &Asked) -> ! {
 }
 
 /// The shell's sink for its inputs, on the bridge's thread, so it never blocks: it leaves each in
-/// `asked`. `mute_input` makes no input but these two, and another would not be sent.
+/// `asked`. `host/mute.rs` makes no input but these two, and another would not be sent.
 pub(super) fn input_sink(asked: Arc<Asked>) -> Arc<dyn Fn(UserInput) + Send + Sync> {
     Arc::new(move |input| {
-        if matches!(input, UserInput::SetMute(true) | UserInput::ToggleMute) {
+        if matches!(input, UserInput::SetMute(true) | UserInput::MutePress { .. }) {
             asked.ask(input);
         }
     })
@@ -65,19 +65,27 @@ pub(super) fn input_sink(asked: Arc<Asked>) -> Arc<dyn Fn(UserInput) + Send + Sy
 
 #[cfg(test)]
 mod tests {
+    use eileen_contracts::hud::MuteSeen;
+    use eileen_contracts::ids::PressId;
     use eileen_contracts::ports::Backpressure;
 
     use super::*;
 
+    /// A press that may unmute the core's first mute.
+    fn press() -> UserInput {
+        let seen = Some(MuteSeen { muted: true, epoch: 1 });
+        UserInput::MutePress { press: PressId(0), seen }
+    }
+
     #[test]
     fn an_input_that_finds_another_waiting_makes_it_a_mute() {
-        let (toggle, mute) = (UserInput::ToggleMute, UserInput::SetMute(true));
+        let (press, mute) = (press(), UserInput::SetMute(true));
         for (asks, sent) in [
-            (vec![toggle.clone()], toggle.clone()),
+            (vec![press.clone()], press.clone()),
             (vec![mute.clone()], mute.clone()),
-            (vec![toggle.clone(), mute.clone()], mute.clone()),
-            (vec![mute.clone(), toggle.clone()], mute.clone()),
-            (vec![toggle.clone(), toggle], mute),
+            (vec![press.clone(), mute.clone()], mute.clone()),
+            (vec![mute.clone(), press.clone()], mute.clone()),
+            (vec![press.clone(), press], mute),
         ] {
             let asked = Asked::default();
             for input in asks.clone() {
@@ -101,9 +109,9 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn a_toggle_the_core_refuses_is_offered_again_as_a_mute() {
+    async fn a_press_the_core_refuses_is_offered_again_as_a_mute() {
         let (inputs, asked) = (Refusing::default(), Asked::default());
-        asked.ask(UserInput::ToggleMute);
+        asked.ask(press());
         tokio::select! {
             biased;
             never = send_asked(&inputs, &asked) => never,
@@ -113,8 +121,8 @@ mod tests {
         let user = |input| Input::User(input);
         assert_eq!(
             offered,
-            [user(UserInput::ToggleMute), user(UserInput::SetMute(true))],
-            "refused once, then a mute, which cannot meet a mute that overtook it"
+            [user(press()), user(UserInput::SetMute(true))],
+            "refused once, then a mute"
         );
     }
 }
