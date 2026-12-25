@@ -1066,11 +1066,16 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "description": "Held for build-heavy coding jobs; carries the memory-scaled cargo job count."
         },
         "builtin_tools": {
-          "description": "`--tools`: the kind's built-in tools; nothing else exists in the session.",
+          "description": "`--tools`: the kind's built-in tools; nothing else exists in the session, but for one that\nstarts under the bypass mode ([`Self::bypass`]).",
           "items": {
             "type": "string"
           },
           "type": "array"
+        },
+        "bypass": {
+          "default": false,
+          "description": "Whether it starts under the user's bypass mode (section 2.20): then with every built-in\ntool but those that start agents or go on in the background, and in the CLI's own bypass\nwhen it says [`WorkerEvent::Ready`]. A session that starts without it cannot enter that\nbypass later. The brain and the librarian start without it, whatever this says.",
+          "type": "boolean"
         },
         "chrome": {
           "description": "Whether Claude in Chrome is on for it.",
@@ -1306,6 +1311,28 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "const": "interrupt",
           "description": "Interrupt the turn in progress.",
           "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Put the session into the CLI's own bypass or take it out of it, as the user's bypass mode\nbegins or ends for it (section 2.20). [`WorkerEvent::Bypass`] says what came of it, or\n[`WorkerEvent::Refused`] ends the session when that is not known.",
+          "properties": {
+            "set_bypass": {
+              "properties": {
+                "on": {
+                  "description": "Whether the session is to be in it.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "on"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "set_bypass"
+          ],
+          "type": "object"
         },
         {
           "const": "cancel",
@@ -1734,6 +1761,28 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "refused"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "What came of a [`WorkerCmd::SetBypass`]: whether the session is in the CLI's own bypass\nnow, as the CLI confirmed it. `on: false` after a command to enter it says that the\nsession could not, and stays as it was. A command that another one follows before the CLI\nhas answered gives no event of its own.",
+          "properties": {
+            "bypass": {
+              "properties": {
+                "on": {
+                  "description": "Whether it is in it.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "on"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "bypass"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -1771,6 +1820,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         {
           "const": "timed_out",
           "description": "It was not ready within the init deadline, or did not begin its job within it.",
+          "type": "string"
+        },
+        {
+          "const": "permission_mode",
+          "description": "The CLI is not in the permission mode the session was to be in, or did not say in time\nwhich one it is in. It may still be in its bypass, so the session is not left running.",
           "type": "string"
         }
       ]

@@ -76,6 +76,7 @@ fn base_spec(session: WorkerSessionId, kind: JobKind, toolsets: Vec<Toolset>) ->
         snapshot: None,
         resume_session: None,
         chrome: false,
+        bypass: false,
         env: EnvPolicy::WorkerDenylist,
         build_slot: None,
         memory_limit_mb: None,
@@ -417,7 +418,6 @@ fn the_worker_environment_drops_the_denylist_and_keeps_the_pass_through_list() {
         for name in PASS_THROUGH {
             assert!(KEPT.contains(&name), "{name} is pinned as kept");
         }
-        assert_eq!(files.env.get("GIT_CONFIG_COUNT"), Some("2"), "git's fsmonitor and bare rules");
         assert_eq!(files.env.get("GIT_CONFIG_KEY_1"), Some("safe.bareRepository"), "bare rule");
         assert_eq!(files.env.get("EDITOR"), Some("notepad"), "the user's own variables stay");
     }
@@ -790,6 +790,7 @@ fn the_denylist_matches_any_case_and_spares_the_pass_through_list() {
 }
 
 mod brain_env;
+mod bypass;
 mod grounds;
 mod off_switches;
 mod worker_path;

@@ -103,6 +103,7 @@ impl Core {
             | WorkerEvent::ToolUse { .. }
             | WorkerEvent::ToolResult { .. }
             | WorkerEvent::SkillInvoked { .. }
+            | WorkerEvent::Bypass { .. }
             | WorkerEvent::Malformed { .. } => return,
         };
         self.end_job(cx, id, end);

@@ -28,8 +28,8 @@
 //!   focus job, a restart, and a coding job's checkout, which the core does not send yet. And
 //!   [`worker_policy`], pure: what a worker may do, here and on a Mesh node (section 6.13).
 //! - [`guest`]: the agents outside Eileen that the user connected (section 2.19), pure and
-//!   cloneable: the key and the level of each, what becomes of its calls, and what the user is asked
-//!   about them. A stop is to follow, and `Core::step` does not use it yet.
+//!   cloneable: the key and the level of each, what becomes of its calls, and how a stop closes
+//!   the tools to it and tells it to stop. `Core::step` does not use it yet.
 //! - The `UserError`s the core builds, with their sentences (`user_error`), put on the bus: the
 //!   primary brain process stopped by itself, and `JobKindUnavailable`, the refusal of an
 //!   `ml_project` dispatch before routing and admission, its sentence also the call's result.
@@ -114,6 +114,9 @@
 //!   2 s later unless it was seen to stop, and 3 s after that the user is told unless they were
 //!   seen to go. Once the driver has its task, only looks at it that agree for half a second end
 //!   the handoff, never a deadline (invariant 17).
+//! - What an outside agent calls for runs only if its level has it, the user allowed it and a call
+//!   waits for it, and every call is answered within 45 s. A stop closes the tools to it in its
+//!   step (invariant 18).
 //! - The brain's text never picks a job's folder: a repository it names is untrusted, and only
 //!   an absolute path with no `.` or `..` part can become a checkout.
 //! - Unmuting is for the user's hands: an `eileen say` turn never unmutes.
@@ -136,7 +139,8 @@
 //!   (`eileen-sim::it::turn::exhaustive`), every state of a handoff (`it::handoff`), the
 //!   simulator's slice and barge-in tests (`it::slice`, `it::barge_in`), seeds and regressions,
 //!   and scenario replay. The job registry is checked against a proptest-state-machine reference
-//!   model on random command sequences (`tests/it/job_model.rs`).
+//!   model on random command sequences (`tests/it/job_model.rs`), and one stop goes through the
+//!   machines of the handoffs and the outside agents at once (`tests/it/one_stop.rs`).
 //! - A bug here starts as a failing simulator seed or a scenario whose expectation broke.
 //!
 //! # Traps

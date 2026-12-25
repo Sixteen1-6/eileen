@@ -1130,6 +1130,142 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     For the slots at a shutdown, `eileen-harness`'s
     `component::brains::tests::as_the_component_stops_the_slots_go_and_their_tasks_are_still_waited_for`.
 
+- `amend/worker-shell-env` (`type: amendment`): a worker's command runs in the folder it was judged
+  in. Found while the shell commands of agents on another computer were built.
+  - **What was wrong.** The runtime looks every path of a call up from the session's own folder. The
+    CLI lets a `cd` carry over: a foreground `Bash` command that ends well inside the working
+    folders leaves its folder to the commands after it
+    ([its tools reference](https://code.claude.com/docs/en/tools-reference), read on 2026-12-24).
+    No worker has a shell yet. With one, a `cat x` after `cd sub` would open `sub/x` while `x` was
+    judged. Following the folder would not be enough, since two calls can be judged at once before
+    either has run.
+  - **Now** every worker gets `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1`, the CLI's own switch for
+    going back after each command. `cd sub && cat x` in one call works as before.
+  - `git status` and `git diff` are to run without asking. Both write the repository's index as
+    they end, and git then runs its `post-index-change` hook. `GIT_OPTIONAL_LOCKS=0` stops the
+    first. The second asks for its lock without looking at that (git v2.51.0, `builtin/diff.c`,
+    `refresh_index_quietly`), and `diff.autoRefreshIndex=false` stops it. Tried with git 2.54 in a
+    repository with such a hook: each ran it once before, and neither does now.
+  - The price of the last one, tried there too: a file that was written again with the same contents
+    is listed by `git diff --name-only`, `--name-status` and `--raw`, and `git diff --quiet
+    --no-ext-diff` ends with 1, until the next `git add` or commit. Before git 2.46 `--quiet` and
+    `--exit-code` do so by themselves (read in v2.43.0, `diff.c`). `git status` and the text of
+    `git diff` stay right.
+  - Test: `session::env::tests::a_worker_s_command_runs_where_it_was_judged_and_git_writes_nothing_beside_it`.
+    Not tried with the real CLI.
+
+- `amend/bypass-session` (`type: amendment`): a worker's session goes into the CLI's own bypass
+  while the user's bypass mode covers it, and back (sections 2.5, 2.20 and 3.3.8, decision D109).
+  Nothing starts such a session yet: the Mesh node does so in a pull request of its own.
+  - **What was missing.** Eileen pins `dontAsk`, in which the CLI denies by itself what no yes of
+    Eileen's reaches: writes to paths it protects and the deletions it holds critical ([permission
+    modes](https://code.claude.com/docs/en/permission-modes)).
+  - **Now** `SessionSpec.bypass` says that a session starts under the mode. Every spec made today
+    says no, and snapshots of the arguments, the settings, the MCP config and the environment show
+    that such a session starts with what it did before. One that says yes gets every built-in tool
+    but those kept out, and the flag that allows the CLI's bypass. The driver asks for that bypass
+    as the last step of readiness, so before the job's first line. The guard, the prompt tool and
+    `dontAsk` at the start stay as they are. The brain and the librarian never get any of it.
+  - `WorkerCmd::SetBypass { on }` moves a running session, and `WorkerEvent::Bypass { on }` says
+    what came of it. What counts is the mode that the CLI's reply names. A refusal to enter leaves
+    the session at work in `dontAsk`. A session that was to go back is ended when its CLI refuses,
+    names another mode or none, or says nothing for 30 s. Asking again would leave it in the bypass
+    meanwhile, and a warning would leave the caller to end it. So whoever hears `on: false` can rely
+    on it.
+  - Each `system/init` is checked for the mode too. Only a later turn of a session in the bypass may
+    name another one, since its agent can go into plan mode by itself.
+  - **Which tools are kept out** is a rule and not only a list. `tools.rs` has every tool of the
+    CLI's [reference](https://code.claude.com/docs/en/tools-reference) on one of two lists. Kept out
+    are those that start agents, go on in the background or move the session to another folder. The
+    runtime looks every path up from the folder a session started in, so after `EnterWorktree` the
+    guard would judge another file than the one that is opened. A tool of a later CLI is on neither
+    list: the driver logs that a session has one, and `real_claude::bypass` fails and names it.
+  - **Read**, on 2026-12-24. Anthropic's SDK for Python
+    ([`_internal/query.py`](https://github.com/anthropics/claude-agent-sdk-python/blob/6194733ee06e0a032d1c34afaafe0363d23aeb1e/src/claude_agent_sdk/_internal/query.py#L1024),
+    [`client.py`](https://github.com/anthropics/claude-agent-sdk-python/blob/6194733ee06e0a032d1c34afaafe0363d23aeb1e/src/claude_agent_sdk/client.py#L334)):
+    a request waits 60 s, a refusal or a missed deadline is an exception for the caller, and the
+    mode in the reply is given back because it can differ from the one asked for. The one for
+    TypeScript says the same in its
+    [changelog](https://github.com/anthropics/claude-agent-sdk-typescript/blob/d4a2192f785bdfd1b2e7a0f561ce1ed2b4986b1f/CHANGELOG.md)
+    (0.3.332). Happy
+    ([`permissionHandler.ts`](https://github.com/slopus/happy/blob/ec72c10f565fe8bfbb703b9dd8f93fa2b55c1a33/packages/happy-cli/src/claude/utils/permissionHandler.ts#L60))
+    takes the new mode for its own, then tells the CLI, and a refusal is a debug line that its user
+    never sees. Paseo
+    ([`agent.ts`](https://github.com/getpaseo/paseo/blob/c8c62e4a473a4837f983235cde49113ef47071d5/packages/server/src/server/agent/providers/claude/agent.ts#L3314))
+    waits for the reply and passes a refusal on, has no deadline, takes the mode it asked for
+    whatever the reply names, and starts every session with the flag that allows the bypass.
+  - **Taken**: the SDK's rule that the reply's mode is the truth, its deadline, and Paseo's order,
+    the CLI's answer before one's own state.
+  - **Better than.** Only a session that starts under the user's mode can enter the bypass at all.
+    What follows a refusal or a silence is decided here and not left to the caller, and no caller
+    holds a session for one that asks while it may not.
+  - **Found on the way.** With every built-in tool a worker has the CLI's tool search, which would
+    hide Eileen's tools, so they load up front. The CLI puts a question of its own to the
+    `PermissionRequest` hook and to the prompt tool at once, and the hook, a tripwire that always
+    says no, could win, so it is left out. Some bundled skills start agents, so those are off. For a
+    signed-in account the CLI reads web pages through an agent; denied by its name, it gives
+    `WebFetch` back.
+  - **What the CLI still asks in its bypass**, for whoever answers `approve` there. An `approve`
+    call about one of these can come with no `ask` of the guard before it. From the section "Actions
+    no mode auto-approves" of its page on [permission
+    modes](https://code.claude.com/docs/en/permission-modes#actions-no-mode-auto-approves), read on
+    2026-12-24:
+    - a Bash command that removes a [critical
+      path](https://code.claude.com/docs/en/permission-modes#critical-paths) with `rm` or `rmdir`:
+      the root and what lies directly in it, the home folder, a drive's root and its top folders,
+      the session's folder and its parents, all that is in one of its added folders, and with a
+      recursive `rm` a mounted drive and what lies directly in it;
+    - such a command whose target the CLI cannot read ahead: a glob, a slash or the name of a top
+      folder right behind a variable, a variable set from `$(pwd)` or its like in the same command,
+      a recursive target that is only a command's output, some that end in `/*` or `/*/` (`rm -rf
+      logs/*/`), and an `rm` in an `sh -c` script that it could not check;
+    - a Bash command that the shell may read otherwise than the CLI did, even with no `rm` in it;
+    - a PowerShell command that the CLI could not check in full against its permission rules;
+    - a tool that its MCP server marks as one that needs the person
+      (`anthropic/requiresUserInteraction`);
+    - `AskUserQuestion`. A yes with the stored input holds no answer to its question, so the guard
+      does better to deny it and to name `ask_user`;
+    - what an organization's managed settings add: `ask` rules, and reads outside the session's
+      folders where those are blocked.
+
+    No `allow` of a hook or a rule settles the deletions. In a `-p` run the prompt tool does, with no
+    time limit of the CLI's own. The [hooks
+    page](https://code.claude.com/docs/en/hooks#tools-that-require-user-interaction) adds
+    `ExitPlanMode`: an agent can go into plan mode by itself and needs a yes, with its input, to
+    leave it. The section's other cases cannot come up in Eileen's sessions: connectors are off,
+    messages between sessions are refused, and `SendMessage` and `McpEvents` are kept out. What the
+    CLI does not ask but deny in every mode is PowerShell's
+    [`Remove-Item`](https://code.claude.com/docs/en/permission-modes#remove-item-in-powershell) on a
+    system folder or on a target that ends in a wildcard.
+  - **Not recorded yet**: all of it with the real CLI. Its documentation gives the request, the flag
+    and the tools, and the approval contract test showed on 2.1.304 that the guard's `ask` and
+    `deny` hold in `bypassPermissions`. `real_claude::bypass` has two tests, which the owner runs:
+    the four calls of section 2.20 in the bypass and after the way back, and the list of tools. The
+    guard that they put in front of the CLI refuses every other call, so the model does nothing else.
+  - **Left.** No job of CI compares the CLI's tools with the two lists, because only a signed-in CLI
+    names them, so a new one is noticed by the log and by the owner's run. The CLI tells of a mode
+    that it changed by itself with `system/status`, which is not read: the next init shows it. As
+    root the CLI ends at once with this flag, which the caller hears as an exit before `Ready`.
+    Which mode the CLI goes to after plan mode in a `-p` run, and whether a skill can still start an
+    agent when `Agent` is denied, its documentation does not say.
+  - Tests: `session::tests::bypass::a_session_outside_the_mode_starts_with_what_it_always_did`,
+    `a_worker_under_the_mode_gets_every_tool_and_may_enter_the_bypass_behind_the_same_guard`,
+    `neither_the_brain_nor_the_librarian_ever_starts_under_the_mode`,
+    `tools::tests::each_tool_of_the_cli_is_sorted_once`,
+    `stream::control::tests::a_request_for_a_mode_names_it_and_is_settled_by_what_the_cli_says`,
+    `worker::claude::tests::bypass::a_session_under_the_mode_is_ready_only_once_the_cli_says_it_is_in_its_bypass`,
+    `a_running_session_leaves_the_bypass_and_enters_it_again_as_the_cli_says`,
+    `a_session_that_is_not_known_to_be_back_is_ended_and_never_said_to_be`,
+    `a_cli_that_does_not_answer_for_its_mode_in_time_is_ended`,
+    `an_init_in_another_mode_than_the_session_is_to_be_in_ends_it`,
+    `tools_that_nobody_has_sorted_are_logged_once_by_their_number`, and with the scripted CLI
+    `eileen-stub-harness::it::bypass::a_session_under_the_mode_works_in_the_bypass_and_goes_back_when_the_mode_is_over`,
+    `a_mode_that_is_over_before_the_job_comes_is_over_for_its_first_turn`,
+    `a_session_that_started_outside_the_mode_never_enters_the_bypass`.
+    With the real CLI, not run yet:
+    `it::real_claude::bypass::a_session_goes_into_the_bypass_and_back_to_a_mode_that_refuses_what_it_let_through`,
+    `every_tool_the_cli_gives_such_a_session_is_sorted`.
+
 ## Surprises
 
 - CLI 2.1.316 writes nothing on stdout, not even `system/init`, until the first user line

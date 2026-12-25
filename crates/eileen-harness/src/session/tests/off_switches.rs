@@ -2,30 +2,27 @@
 //! "Claude CLI 2.1.346").
 
 use super::{all_three, brain, files, flag_value, librarian};
-use crate::SUBAGENT_TOOLS;
+use crate::tools::{KEPT_OUT_TOOLS, is_kept_out};
 
 /// The variables only the brain sets.
 pub(super) const BRAIN_VARS: [&str; 1] = ["DISABLE_AUTO_COMPACT"];
 
 #[test]
 fn no_session_gets_a_subagent_tool_or_a_workflow() {
-    assert_eq!(SUBAGENT_TOOLS, ["Task", "Agent", "Workflow"], "the subagent tools");
+    let kept_out = KEPT_OUT_TOOLS.map(|(tool, _)| tool.to_owned());
     for (kind, mut spec) in all_three() {
-        spec.builtin_tools.extend(["Task".to_owned(), "Agent".to_owned(), "Workflow".to_owned()]);
-        spec.allowed_tools.extend(["Agent".to_owned(), "Workflow".to_owned()]);
-        spec.disallowed_tools = vec!["Task".to_owned(), "WebSearch".to_owned()];
+        spec.builtin_tools.extend(kept_out.clone());
+        spec.allowed_tools.extend(kept_out.clone());
+        spec.disallowed_tools = ["Task", "WebSearch", "Monitor"].map(str::to_owned).into();
         let files = files(&spec);
         assert_eq!(
             flag_value(&files, "--disallowedTools"),
-            Some("Task,Agent,Workflow,WebSearch"),
-            "{kind}: the subagent tools first, each once"
+            Some("Task,Agent,Workflow,WebSearch,Monitor"),
+            "{kind}: the subagent tools first, each once, then the spec's own"
         );
         for flag in ["--tools", "--allowedTools"] {
             let listed = flag_value(&files, flag).unwrap_or_default();
-            assert!(
-                !listed.split(',').any(|tool| SUBAGENT_TOOLS.contains(&tool)),
-                "{kind}: {flag} lists a subagent tool"
-            );
+            assert!(!listed.split(',').any(is_kept_out), "{kind}: {flag} lists one: {listed}");
         }
         assert_eq!(files.env.get("CLAUDE_CODE_DISABLE_WORKFLOWS"), Some("1"), "{kind}: off");
     }
