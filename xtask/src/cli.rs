@@ -43,7 +43,8 @@ commands:
   nightly-report
              tell in issues what failed in a nightly run and in CI on main
   weekly-report
-             tell in an issue when pull requests wait too long for their checks
+             tell in issues what failed in a weekly run, which changes to the code no test
+             notices, and when pull requests wait too long for their checks
   deps-age   fail on a crates.io version Cargo.lock gains that is under 14 days old or yanked,
              unless it is the fix a RustSec advisory against the version it replaces lists, or
              decision D93's way out of a yanked version (check 13)
@@ -96,8 +97,8 @@ cargo xtask deps-age [--base <rev>]
   --base       the commit whose Cargo.lock the working tree's is compared with (default origin/main)
 ";
 
-/// Every command BUILD.md section 4b.5 names, built or not, and `failures`, which it does not name
-/// yet. Check 4 of `lint-repo` reads this list: a guidance file may name any of them.
+/// Every command BUILD.md section 4b.5 names, built or not. Check 4 of `lint-repo` reads this list:
+/// a guidance file may name any of them.
 pub(crate) const COMMANDS: &[&str] = &[
     "setup",
     "slots",

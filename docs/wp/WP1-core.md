@@ -42,7 +42,7 @@ evidence when it holds. The lines below are reminders; the full text in BUILD.md
 
 1. All 16 invariants hold on the PR seed set and on 30 minutes of random seeds per profile, each
    proved by a hand-written scenario that breaks a fake.
-2. `turn::exhaustive` passes at depth 6 within the PR budget, and at depth 8 nightly.
+2. `turn::exhaustive` passes at depth 6 within the PR budget, and at depth 12 nightly.
 3. A proptest-state-machine reference model of the job lifecycle agrees with the core
    (`tests/it/job_model.rs`).
 4. Barge-in in simulation: onset to pause within 96 ms of virtual time plus one callback, the
@@ -156,10 +156,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   2, 3 and 9 holding over each trace. The two gaps it first asserted with a `FIXME`, a stop
   with no pause first telling a prefix a character short (#151) and Eileen speaking on while
   another app uses the microphone (#152), are both closed below. The nightly hook:
-  `nightly.yml` is not on `main` yet, so WP0 phase B's nightly job runs
-  `EILEEN_EXHAUSTIVE_DEPTH=8 cargo nextest run -p eileen-sim --profile nightly -E 'test(/turn::exhaustive/)'`;
-  the test reads the variable (`eileen_sim::exhaustive::DEPTH_ENV`) and runs depth 6 without
-  it.
+  `nightly.yml` runs every test with `EILEEN_EXHAUSTIVE_DEPTH=12`; the test reads the variable
+  (`eileen_sim::exhaustive::DEPTH_ENV`) and runs depth 6 without it.
 - `wp1/record` (#155, merged): `eileen-record`'s formats, store, reader, writer and trim
   (section 3.3.16). `line::encode` and `line::decode` write any contract value as one line of JSON with each
   string over 1 KiB in the blob store, through `record::stub_blobs` and `resolve_blobs`;
