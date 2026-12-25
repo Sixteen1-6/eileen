@@ -18,8 +18,9 @@ pub(super) fn read<A: DeserializeOwned>(args: &Value) -> Result<A, Trouble> {
         return Err(Trouble::Unknown { given, takes });
     }
     A::deserialize(args).map_err(|error| {
-        let agent = args.get("agent").filter(|agent| AgentId::deserialize(*agent).is_err());
-        agent.map_or_else(
+        let several = args.get("agents").and_then(Value::as_array);
+        let mut agents = args.get("agent").into_iter().chain(several.into_iter().flatten());
+        agents.find(|agent| AgentId::deserialize(*agent).is_err()).map_or_else(
             || Trouble::Arguments(error.to_string()),
             |agent| {
                 let agent = agent.as_str().map_or_else(|| agent.to_string(), str::to_owned);
