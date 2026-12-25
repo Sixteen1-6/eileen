@@ -34,8 +34,10 @@
 //! in the framework and is still to be tried (docs/MACOS.md section 9). A session without a screen,
 //! as over SSH, is known from the process's audit session.
 //!
-//! While another program's question is open, the framework cancels the look (read, not tried). The
-//! person can be asked after that one, so `can_ask` says yes, and `ask` that it is busy.
+//! A look that the framework cancels gives no lasting reason, so `can_ask` says yes then, and `ask`
+//! that it is busy, or refuses where it has to be a finger. Whether a question of another program's
+//! that is open does that is still to be tried: by the framework's code it does not, and the later
+//! of two questions closes the earlier (read in macOS 27.2.1).
 //!
 //! # The finger alone
 //!
@@ -45,10 +47,10 @@
 //! have brought it about to make the password the way in: the sensor is locked after too many
 //! tries, its keyboard is disconnected, or the lid is closed.
 //!
-//! Under a closed lid the framework cancels the look. It does not say whether a keyboard with a
-//! sensor is paired and only disconnected, and another program's question that goes first has the
-//! same code (read, not tried). So the refusal says what to do about either, the lid or the other
-//! program.
+//! Under a closed lid the framework cancels the look for a finger. It does not say whether a
+//! keyboard with a sensor is paired and only disconnected, and a question of the system's that goes
+//! first, such as Apple Pay's, would have the same code (read, not tried). So the refusal says what
+//! to do about either, the lid or the other question.
 //!
 //! One way round it stays: whoever knows the password can remove the fingers first, as
 //! `bioutil -p` does once it has it (read, not tried), and then gets the usual question. Whether
@@ -267,7 +269,7 @@ impl PersonCheck for MacPersonCheck {
         let late = PlatformError::DeadlineExceeded { call: "can_ask" };
         let place = desk.look.take(limit).ok_or(late)?;
         within("can_ask", limit, place, move || match desk.context(CheckBy::Person) {
-            // Another program's question is open, and this one can be asked after it.
+            // Cancelled is no lasting reason, so the person can be asked later.
             Ok(_) | Err(Fault::Check(code::SYSTEM_CANCEL)) => Ok(()),
             Err(fault) => Err(why(fault)),
         })
@@ -435,8 +437,8 @@ impl Question {
         let (desk, line) = (&self.desk, &self.line);
         let context = match desk.context(self.by) {
             Ok(context) => context,
-            // Another program's question goes first. The look for the finger also fails like this
-            // under a closed lid, so that question is refused, with what to do.
+            // Something that passes goes first. The look for the finger also fails like this under
+            // a closed lid, so that question is refused, with what to do.
             Err(Fault::Check(code::SYSTEM_CANCEL)) if self.by == CheckBy::Person => {
                 return Ok(CheckAnswer::Busy);
             }
