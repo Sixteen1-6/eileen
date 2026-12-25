@@ -59,7 +59,7 @@ use tokio::time::{Instant, sleep_until};
 pub(crate) use self::follow::MAX_LEFT;
 pub(crate) use self::pages::MAX_READS;
 pub(crate) use self::state::{Answer, State};
-pub(crate) use self::wants::Wanted;
+pub(crate) use self::wants::{MAX_WANTS, Wanted};
 use crate::agents::{ENDED, NO_AGENT, NOT_OPEN, NOT_YOURS};
 use crate::backend::{Happened, MeshError, MeshEvent};
 use crate::conn::{Conn, ConnError};
