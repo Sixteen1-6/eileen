@@ -405,7 +405,7 @@ The design is in [BUILD §4.6](BUILD.md#46-what-runs-where) and [BUILD §4b.3](B
 | Weekly | Full mutation run in four shards, a 4-hour soak, an hour per hot fuzz target, Dependabot's grouped updates, and an issue if the pull request lane's p50 passes 15 minutes | hours |
 | Release (tag `v*`) | Everything on the tagged commit, a fat-LTO build in CI, symbols, checksums, a licence listing that fails on any GPL component, end-to-end smoke from the built artifacts, a draft release the owner publishes | owner signs off |
 
-The source for the table is [BUILD §4.6](BUILD.md#46-what-runs-where). Unlike the engineering-practice report's first proposal, the merge to `main` does not repeat the pull request lane, because the merge queue has just tested the same change on top of `main` ([§4.4](#44-branch-protection-and-a-merge-queue); [engineering-practice §3.10](research/2026-10-engineering-practice.md#310-what-runs-when)).
+The source for the table is [BUILD §4.6](BUILD.md#46-what-runs-where). The merge to `main` still repeats the pull request lane, as the engineering-practice report first proposed ([§3.10](research/2026-10-engineering-practice.md#310-what-runs-when)), although the merge queue has tested most changes just before on top of `main` ([§4.4](#44-branch-protection-and-a-merge-queue)): only a run on `main` saves the caches that every pull request starts from. Of the runs that wait there, only the newest stays.
 
 **Sources.** [BUILD §4.6](BUILD.md#46-what-runs-where), [§4b.3](BUILD.md#4b3-cargo-deny-nextest-and-ci); [engineering-practice §2.6](research/2026-10-engineering-practice.md#26-how-the-best-projects-split-pr-checks-from-slow-suites), [§6.5](research/2026-10-engineering-practice.md#65-nightly-and-weekly-lanes).
 
