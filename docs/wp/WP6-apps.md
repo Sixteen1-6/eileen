@@ -44,7 +44,7 @@ evidence when it holds. The lines below are reminders; the full text in BUILD.md
 2. With Resolve closed no call stalls: the gate answers in under 50 ms, and after a launch `hello`
    is polled until ready.
 3. YuNet finds, picks, crops and tracks faces in committed synthetic images, and sharpness rises
-   after a known sharpen filter.
+   after a known sharpen filter and not after another change.
 4. SMTC pause, play and seek are confirmed by events, YouTube play-at and seek work on the owner's
    PC, and `reuse_playing` opens no second tab or window.
 5. Word selection and Excel's active cell read from test documents, `apps_open_path` opens a
@@ -1104,6 +1104,116 @@ Every pull request also meets the rules section 6.1 sets for every package.
     100. Until then it is taken to start again at 00:00:00:00, and a timecode has as many digits as
     the timeline's first one, and the same mark before the frame. A timeline longer than a day is
     known for its first day only, since later timecodes would name two frames.
+- What counts as a sharper face (section 2.7), settled before the op that measures it, after
+  reading how eight programs look for blur and one for grain:
+  - **Read.** [sharp-frames 0.4.0](https://pypi.org/project/sharp-frames/0.4.0/)
+    (`focus_scoring.py`), [Katna 0.9.2](https://pypi.org/project/katna/0.9.2/)
+    (`image_selector.py`), [stellarsort_core
+    0.1.0](https://crates.io/crates/stellarsort_core/0.1.0) (`image_analysis.rs`; all three MIT),
+    [facecore 0.3.5](https://crates.io/crates/facecore/0.3.5) (`engine.rs`; MIT or Apache-2.0),
+    [oximedia-quality 0.2.1](https://crates.io/crates/oximedia-quality/0.2.1)
+    (`sharpness_score.rs`, `blur_detector.rs`) and [oximedia-analysis
+    0.2.1](https://crates.io/crates/oximedia-analysis/0.2.1) (`facial_analysis.rs`; both
+    Apache-2.0). These six take the variance of the Laplacian. [scikit-image
+    0.26.0](https://pypi.org/project/scikit-image/0.26.0/) (`_blur_effect.py`; BSD-3-Clause) and
+    [FFmpeg 8.0](https://ffmpeg.org/doxygen/8.0/vf__blurdetect_8c_source.html) (`vf_blurdetect.c`;
+    LGPL) go other ways. For the grain, [av1-grain 0.5.0](https://crates.io/crates/av1-grain/0.5.0)
+    (`estimate.rs`; BSD-2-Clause). Ideas only; no code was copied.
+  - **Taken.** The variance of the Laplacian. facecore and oximedia-analysis measure the face and
+    not the whole picture. sharp-frames and facecore first bring every picture to one size, and
+    sharp-frames and stellarsort_core smooth it, against grain. scikit-image compares a picture
+    with a blurrier copy of itself, so its contrast drops out. That is the idea behind comparing a
+    face's fine detail with its coarse detail. av1-grain tells how much grain a frame has by the
+    second differences along its rows of those down its columns, after
+    [Immerkær](https://doi.org/10.1006/cviu.1996.0060).
+  - **Better here: contrast and light do not count.** The six tell a blurry picture from a sharp
+    one. Eileen asks whether an edit made a face sharper, and a grade changes contrast and light
+    too. In none of the six does the contrast drop out of that variance: with a tenth more of it,
+    the variance is a fifth higher. Here it is divided by the same variance for cells of a tenth of
+    the face. The variance of the brightness was tried first. Contrast drops out with it too, but
+    not light: when the light that came from one side was taken away, 90 of 100 pictures counted as
+    sharper, and when it was added to a sharpened one, 78 of 100 did not.
+  - **Better here: most grain does not count.** On a soft face most of the finest detail is grain,
+    and a filter that is too fine for the blur sharpens nothing else. Here the face is averaged
+    down to cells, and what grain still adds, as far as it differs from cell to cell, is worked out
+    from the face itself and taken off. Left in, it made 67 of 100 pictures count as sharper that
+    only got more of it, and without it 13 do. av1-grain leaves out the edges when it looks for
+    grain, by a fixed threshold. With one, the number would go by contrast again, so here the edges
+    stay in. To take the plainest parts of the face for its grain was tried too, and was no better.
+  - **Better here: one mark for every size.** The shorter side of a face has 4 times the square
+    root of its pixels in small cells. With 32 for every face, 99 of 100 sharpened faces below 64
+    pixels count as sharper, but only 83 of 100 that are 200 pixels wide or more. With 64, 10 of
+    100 other changes count on faces between those sizes and not 5, and 11 of 100 small faces have
+    no number. With the square root, 97 of 100 sharpened faces count at either size. A sum over
+    several sizes of cells was tried as well. It was hardly better, and lost some of the sharpened
+    big faces.
+  - **Better here: only the middle of the face.** Behind a soft face the background is often sharp,
+    so the corners of its box must not count. And an edit inside a mask can make an edge where the
+    mask ends. With the whole oval in the box, 29 of 100 other changes inside a mask with a hard
+    edge counted as sharper, and with the middle of it 2 of 100 do.
+  - **Better here: no detail is no number.** facecore, sharp-frames and oximedia-quality give a
+    black frame a 0. As a baseline that would let every later number pass, so here it is an error.
+    So is an even gradient, or a face so faint that the rounding to whole tones decides. By that
+    rounding alone 67 of 100 even gradients had a number, and 41 of 100 one above 1, while 95 of
+    100 blurry faces are below 0.5. So the fine and the coarse detail each have to be above 1, the
+    square of one tone. After the edit such an error means that the edit has taken the detail away,
+    and it is taken back. A face of fewer than 32 pixels is an error too: on those of 20 to 27 only
+    67 of 100 sharpened ones counted as sharper. A small cell is half as wide as a coarse one
+    there, so sharpening raises the detail of both.
+  - **Tried** on 1,566 pictures from 36 to 900 pixels wide, 933 of them drawn faces and the others
+    parts of ten photographs without people that come with scikit-image. Each was blurred, as by a
+    lens out of focus, a moving camera or a filter, by a pixel or more and up to 3 percent of its
+    width. Most got grain, some of it softer or compressed as in footage. Then each was sharpened
+    in 19 ways and changed in 41 others, or in 42 where the grain is finer than the blur. 29 faces
+    were so soft that they had no number to begin with. Of 100 others, so many rise by 15 percent:
+
+    | | Edits | The usual measure | Here |
+    |---|---|---|---|
+    | Sharpened by the blur's own radius or more | 7,685 | 93 | 98 |
+    | Sharpened by half of it | 1,537 | 100 | 81 |
+    | Sharpened, with other light or contrast | 6,148 | 100 | 98 |
+    | Sharpened inside an oval mask | 13,833 | 100 | 98 |
+    | Other contrast, brightness or curve | 10,759 | 47 | 1 |
+    | The same inside an oval mask | 21,518 | 43 | 1 |
+    | So much more exposure that it clips | 3,074 | 97 | 10 |
+    | Light from one side, a vignette, softer light | 7,685 | 4 | 2 |
+    | Only the grain sharpened | 643 | 99 | 3 |
+    | More grain that differs from pixel to pixel | 3,074 | 100 | 13 |
+    | More grain that is softer, compressed or coarse | 4,611 | 61 | 36 |
+    | Smoothed | 7,685 | 1 | 2 |
+    | Compressed again, moved half a pixel, or 3 percent bigger | 4,611 | 11 | 9 |
+
+    The mark of 15 percent stays, since it fits: 95 of 100 that were sharpened rise by 22 percent
+    or more. A second trial, on 1,522 such pictures, had the other programs' measures as well. At
+    the mark that 95 of 100 sharpened pictures reach, 3 of 100 others do too with the number here.
+    With the usual measure they are 18, with facecore's 19, stellarsort_core's 31, sharp-frames'
+    40, and scikit-image's 33 to 37, by how its value is made into a gain. oximedia-quality has a
+    second measure, which divides by the contrast around each pixel, and there they are 16. With
+    FFmpeg's filter they are 73. That one was run itself, in version 6.1, and the others were
+    written again from their code.
+  - **What follows for the edit.** Its mask has to be at least as large as the face's box. When it
+    gave 20 percent more light inside a smaller one with a hard edge, of 60 or 75 percent of the
+    box, the number rose by 15 percent in 42 to 75 of 100 pictures, depending on the size and the
+    blur of the face, and with one as large as the box in at most 1. And the sharpening needs a
+    radius that goes with the face. An unsharp mask of 3 percent of the box's width, at full
+    strength, passes the check in 96 to 100 of 100. A filter of 3 by 3 pixels does on 5 to 7 of 100
+    faces of 200 pixels or more, since it sharpens hardly more than their grain. Fusion's [Sharpen
+    node](https://jayaretv.com/fusion/sharpen-node/) has an amount but no size, so the edit takes
+    its [unsharp mask](https://jayaretv.com/fusion/unsharp-mask-node/), which has both. What that
+    size is in pixels is still to be measured on the owner's PC.
+  - **Limits.** Grain that is soft itself looks like detail, and so do the edges of what clips.
+    When an edit takes such grain away as well, that can hide its sharpening, which then counts on
+    about 90 of 100 pictures, and after a strong blur on about 40. A blur of less than a third of a
+    small cell, which is 1.7 pixels on a face of 400, can be too slight for the number to rise by
+    15 percent when it is taken away. A close-up can be too soft for a number: of 121 faces of 480
+    pixels or more with a blur of 1.5 to 3 percent of the width, 23 had none. And the number tells
+    less about a blur of more than 3 percent of the width. On 1,436 pictures with one of up to 8
+    percent, 56 of 100 faces below 200 pixels counted as sharper when hardly more than their grain
+    was sharpened, and 17 of 100 bigger ones when they were smoothed. With a slighter blur those
+    are 16 and 1. Everything with detail counts, also an error message across the frame. None of
+    the pictures was a real face, so benchmark B1 is the first check on one, and there the owner
+    has to agree as well. An op that takes both stills could compare them pixel by pixel and see
+    more, but the contract has none.
 
 ## Outcome
 
