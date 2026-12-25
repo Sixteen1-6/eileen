@@ -1,9 +1,10 @@
 //! The open panel. Every panel has at least one control (Close, which sends `DismissPanel`), so
 //! it sits on the strip, after the other controls and before the heard words. A panel is a title
 //! row and a list of blocks, read top to bottom in every corner. When the work area is too short
-//! for all of them it shows one page of them at a time ([`pages`]). So only what has a line of its
-//! own, a title, the head of a row or the label of an image, can end in an ellipsis. The text of a
-//! block may be personal (an audio endpoint's name), so its `Debug` gives only lengths.
+//! for all of them it shows one page of them at a time ([`pages`]). So an ellipsis ends only what
+//! has a line of its own (a title, the head of a row, the label of an image), a name that takes more
+//! than four lines, and a text that is longer than the HUD reads. The text of a block may be
+//! personal (an audio endpoint's name), so its `Debug` gives only lengths.
 //!
 //! Every panel is drawn: the machine panel ([`machine`]), the panels made mostly of text
 //! ([`text`]), the panels that ask for a pick or an approval ([`pick`]), the common settings
@@ -25,14 +26,13 @@ use eileen_contracts::record::BlobRef;
 use self::pages::{Lines, Pager};
 pub(super) use self::settings::sizes_instead_of;
 use super::strip::{CONTROL, CONTROL_WIDTH, button, indent, plate, stripe};
-use super::words::{
-    BODY, FINE, Face, ON_PAGES, READ_ON_PAGES, START_LINES, Shows, WHOLE_LINES, Words,
-};
+use super::words::{BODY, FINE, Face, ON_PAGES, START_LINES, Shows, WHOLE_LINES, Words};
 use super::{
     Column, Ctx, GAP, INNER, LINE, SMALL, SMALL_LINE, TEXT, bold, bold_centred, offset, right,
     shown, signed, span, text,
 };
 use crate::draw::{Item, Rect, Rgba};
+use crate::text::Answers;
 
 /// The least height of a panel: its title with Close, and a line that says there is no room for
 /// more.
@@ -62,6 +62,9 @@ pub(super) struct Panel {
     blocks: Vec<Block>,
     /// Which page that is, when there is no room for all of them.
     pager: Option<Pager>,
+    /// Where rows come and go at its top, how many it has beyond its last block. They are then
+    /// counted from the end, so that a page stays at the same rows.
+    unlisted: Option<usize>,
 }
 
 /// One block of a panel.
@@ -228,9 +231,14 @@ pub(super) enum Tone {
 }
 
 impl Block {
-    /// A section heading, on at most [`START_LINES`] lines.
+    /// A section heading, or a small text when it needs more than [`START_LINES`] lines, because no
+    /// page cuts a heading.
     fn heading(content: &str, ctx: Ctx<'_>) -> Self {
-        Self::Heading(Words::new(content, ctx.inner(), FINE.bold(), START_LINES, ctx))
+        let words = Words::new(content, ctx.inner(), FINE.bold(), START_LINES, ctx);
+        match words.shows() {
+            Shows::Cut => Self::line(content, Tone::Plain, ctx),
+            Shows::Whole | Shows::Hidden | Shows::Blank => Self::Heading(words),
+        }
     }
 
     /// A body text.
@@ -252,8 +260,7 @@ impl Block {
     /// Someone else's words, which no click agrees to.
     fn quote(content: &str, face: Face, tone: Tone, ctx: Ctx<'_>) -> Self {
         let width = ctx.inner().saturating_sub(beside_bar(ctx));
-        let words = Words::new(&shown(content, READ_ON_PAGES), width, face, ON_PAGES, ctx);
-        Self::Quote { words, tone }
+        Self::Quote { words: Words::quoted(content, width, face, ON_PAGES, ctx), tone }
     }
 
     /// A list row.
@@ -307,7 +314,7 @@ fn beside_bar(ctx: Ctx<'_>) -> u32 {
 impl Panel {
     /// A panel with room for all of its blocks, until [`Panel::fit`] sees how much there is.
     fn new(title: impl Into<String>, blocks: Vec<Block>) -> Self {
-        Self { title: title.into(), blocks, pager: None }
+        Self { title: title.into(), blocks, pager: None, unlisted: None }
     }
 
     /// Whether it is the settings panel, with room for its first setting, which is the HUD's size.
@@ -336,10 +343,10 @@ pub(super) fn least(panel: &HudPanel) -> u32 {
 /// all themselves.
 pub(crate) const fn asks(panel: &HudPanel) -> bool {
     match panel {
-        HudPanel::Confirm { .. }
-        | HudPanel::DraftReview { .. }
-        | HudPanel::RouteProposal(_)
-        | HudPanel::Error { .. } => true,
+        HudPanel::Confirm { .. } | HudPanel::DraftReview { .. } | HudPanel::RouteProposal(_) => {
+            true
+        }
+        HudPanel::Error { fix_label, .. } => fix_label.is_some(),
         HudPanel::ContactSheet { .. }
         | HudPanel::VoicePicker { .. }
         | HudPanel::Markdown(_)
@@ -359,6 +366,8 @@ pub(crate) const fn asks(panel: &HudPanel) -> bool {
 /// The panel to draw for `open` in `room` device-independent pixels. The `state` names the job a
 /// diff belongs to, and has the settings' values and what the bypass mode is on for.
 pub(super) fn build(open: &HudPanel, state: &HudState, room: u32, ctx: Ctx<'_>) -> Panel {
+    let answers = Answers::of(ctx.text);
+    let ctx = Ctx { text: &answers, ..ctx };
     let panel = match open {
         HudPanel::Machine(view) => machine::panel(view, ctx),
         HudPanel::Markdown(source) => text::markdown(source.get(), ctx),
@@ -392,7 +401,7 @@ pub(super) fn build(open: &HudPanel, state: &HudState, room: u32, ctx: Ctx<'_>) 
             bypassed::panel(calls, *older, state.indicators.bypass.as_ref(), ctx)
         }
     };
-    panel.fit(room, asks(open), ctx)
+    panel.fit(room, asks(open).then(|| answers.number()), ctx)
 }
 
 /// Draws the panel in `row`. Each block's top and height come from the running total in

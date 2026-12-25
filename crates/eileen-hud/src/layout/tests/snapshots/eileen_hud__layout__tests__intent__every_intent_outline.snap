@@ -91,7 +91,7 @@ strip 1584,88 320x936 opacity 90%
   text 1592,602 304x16 12px #b4b4bcff lines 1 "Automatic. Runs while idle."
   fill 1832,624 64x32 r6 #3a3a44ff
   text 1832,624 64x32 12px bold centre #f2f2f2ff lines 1 "Next"
-  turn 1832,624 64x32 next to block 10 line 0
+  turn 1832,624 64x32 next to block 13 line 0
   text 1656,624 176x32 12px centre #b4b4bcff lines 1 "Page 1 of 2"
 
 # at the top edge, the label below
@@ -183,7 +183,7 @@ strip 1584,88 320x936 opacity 90%
   text 1592,602 304x16 12px #b4b4bcff lines 1 "Automatic. Runs while idle."
   fill 1832,624 64x32 r6 #3a3a44ff
   text 1832,624 64x32 12px bold centre #f2f2f2ff lines 1 "Next"
-  turn 1832,624 64x32 next to block 10 line 0
+  turn 1832,624 64x32 next to block 13 line 0
   text 1656,624 176x32 12px centre #b4b4bcff lines 1 "Page 1 of 2"
 
 # at the right edge, the label kept on screen
@@ -275,7 +275,7 @@ strip 16,88 320x936 opacity 90%
   text 24,602 304x16 12px #b4b4bcff lines 1 "Automatic. Runs while idle."
   fill 264,624 64x32 r6 #3a3a44ff
   text 264,624 64x32 12px bold centre #f2f2f2ff lines 1 "Next"
-  turn 264,624 64x32 next to block 10 line 0
+  turn 264,624 64x32 next to block 13 line 0
   text 88,624 176x32 12px centre #b4b4bcff lines 1 "Page 1 of 2"
 
 # a long label, capped
@@ -367,5 +367,5 @@ strip 16,16 320x936 opacity 90%
   text 24,890 304x16 12px #b4b4bcff lines 1 "Automatic. Runs while idle."
   fill 264,912 64x32 r6 #3a3a44ff
   text 264,912 64x32 12px bold centre #f2f2f2ff lines 1 "Next"
-  turn 264,912 64x32 next to block 10 line 0
+  turn 264,912 64x32 next to block 13 line 0
   text 88,912 176x32 12px centre #b4b4bcff lines 1 "Page 1 of 2"

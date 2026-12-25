@@ -206,8 +206,8 @@ is still open. The platform-neutral parts that need no window are built ahead of
   phrase "ask me again", and the menu bar or tray icon.
 - The list of what the bypass mode let through (`HudPanel::Bypassed`), which a click on the bar's
   count asks for (`HudInput::ShowBypassed`). It has every call that would have asked or been
-  refused, the newest first: what it did, whose it was, how long ago, and which of the two Eileen
-  would have done, beside the stripe of its tier. While the mode is on, each thing that it is on for
+  refused, the newest first: what it did, which of the two Eileen would have done, how long ago and
+  whose it was, beside the stripe of its tier. While the mode is on, each thing that it is on for
   comes first, with its own time. The list can stay or be opened once the mode has ended, and it
   counts the older calls that the state line had no room for. Still to come from the core: the panel
   itself, from the rows of the approvals table that the mode wrote, at a click or at "what did you
@@ -309,6 +309,12 @@ is still open. The platform-neutral parts that need no window are built ahead of
   strip has room for, can only be denied by a click (Decisions). Nor can the user turn a page by
   voice yet. "Next page" is a phrase for WP7's grammar, and the core has to pass it on in
   `HudState`, because it does not know which page shows.
+
+- Where no click counts as physical, as on Linux, "Next" does not turn the pages of a panel that a
+  click could agree to, because the session does not know that nobody can click there. The user reads
+  such a panel only as far as its first page until pages turn by voice, or until whoever runs
+  [`eileen_hud::session`] tells it that no click agrees to anything there. Every other panel turns
+  at any click.
 
 - Only a click goes through the HUD. "Yes, send" and the approve hotkey still answer an approval
   whose summary the strip could not show whole, and BUILD.md section 2.12 leaves a command that
@@ -731,6 +737,10 @@ is still open. The platform-neutral parts that need no window are built ahead of
     who turned it on. Codex keeps the last ten and drops the others without a word, and here the
     list says how many older ones are missing. Each call has its age and its owner, because the user
     comes back to it later, with several tasks behind them.
+  - Eileen's own words come before the name of whoever made the call ("I would have refused. 2 min
+    ago, by fix the build"). The name is someone else's, so a long one or one that reads like a
+    sentence could otherwise hide or answer what she says
+    (`no_name_keeps_the_user_from_reading_what_would_have_become_of_a_call`).
   - The bar's count is a button only while the display is up to date and the rest of the HUD shows:
     out of date there is no count to click on, and an audience is not to see the list.
 - An open panel takes the room it needs on the strip before the row of Back and "Save a test", the
@@ -774,8 +784,19 @@ is still open. The platform-neutral parts that need no window are built ahead of
     last (`a_reply_that_streams_in_changes_only_its_last_page`).
   - Which page shows is the HUD's own, and turning one sends nothing: only the engine that draws the
     text knows where a line ends. The pages start over when another panel opens, and for a panel
-    that a click can agree to also when it says anything else, or is drawn at another size, where
-    its lines end elsewhere. "Back" works at once, whoever clicks it.
+    that a click can agree to also when it says anything else, or when any of its lines ends
+    elsewhere than when it was read: at another size, in another font, or once the engine can lay
+    out a text that it could not lay out for a moment. For that, each layout adds up all that the
+    engine was asked and answered about the panel, and a place counts only where the sum is the same
+    (`a_panel_that_asks_starts_over_when_the_engine_breaks_its_lines_elsewhere`). "Back" works at
+    once, whoever clicks it.
+  - The list of what the bypass mode let through gets its new calls at its top. So the place in it
+    is counted from its end, and a page stays at the calls that the user reads, while the first page
+    always has the newest ones
+    (`a_page_of_a_list_stays_at_its_rows_when_others_come_and_go_at_its_top`). The machine panel,
+    where what is paused comes and goes at the top, counts the same way. Browsers do as much for a
+    text that grows above what the reader sees
+    ([scroll anchoring](https://www.w3.org/TR/css-scroll-anchoring-1/)).
 - The machine chip gets its own overlay row rather than a place in the indicators row: its
   words ("spare paused: Resolve, 6 GB") need most of the column's width.
 - With `hud.show_transcript` off the heard line is not drawn at all, greyed lines included;

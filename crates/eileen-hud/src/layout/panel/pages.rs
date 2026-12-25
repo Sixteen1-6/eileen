@@ -41,8 +41,9 @@ pub(super) struct Pager {
 impl Panel {
     /// The panel in `room` device-independent pixels: all of its blocks, or the page of them where
     /// the user reads. Where there is no room for a page it only says so, and may be too high even
-    /// then. `asks` tells whether a click agrees to what it says.
-    pub(super) fn fit(mut self, room: u32, asks: bool, ctx: Ctx<'_>) -> Self {
+    /// then. Where a click agrees to what it says, `answers` is the number of all that the engine
+    /// answered about it.
+    pub(super) fn fit(mut self, room: u32, answers: Option<u64>, ctx: Ctx<'_>) -> Self {
         self.lower_picture(room);
         if self.height() <= room {
             return self;
@@ -65,13 +66,23 @@ impl Panel {
             starts.push(next);
         }
 
-        // At another size its lines break elsewhere, so nobody knows what the user has seen of it.
-        let (scale, place) = (ctx.scale.product, ctx.pages.panel);
-        let read = if asks && place.scale != scale { Line::default() } else { place.line };
+        // Where rows come and go at the top, the place of every page but the first is counted from
+        // the end. Counted once more, that is the line again.
+        let end = self.unlisted.map(|more| more.saturating_add(blocks.len()));
+        let counted = |line: Line| match end {
+            Some(end) if line != Line::default() => {
+                Line { block: end.saturating_sub(line.block), ..line }
+            }
+            _ => line,
+        };
+        // Where its lines break elsewhere, nobody knows what the user has seen of them.
+        let place = ctx.pages.panel;
+        let same = place.answers == answers;
+        let read = if same { counted(place.line) } else { Line::default() };
         let shows = starts.iter().rposition(|start| *start <= read).unwrap_or(0);
         let turn = |page: Option<usize>, next| {
-            let line = *starts.get(page?)?;
-            Some(Turn { to: Place { scale, line }, next, by_hand: next && asks })
+            let line = counted(*starts.get(page?)?);
+            Some(Turn { to: Place { answers, line }, next, by_hand: next && answers.is_some() })
         };
         let pager = Pager {
             number: shows + 1,
@@ -82,7 +93,7 @@ impl Panel {
         };
         let start = starts.get(shows).copied().unwrap_or_default();
         let blocks = between(blocks, start, starts.get(shows + 1).copied());
-        Self { title: self.title, blocks, pager: Some(pager) }
+        Self { blocks, pager: Some(pager), ..self }
     }
 
     /// Makes its picture as low as it must be for the panel to fit in `room`, unless that is too

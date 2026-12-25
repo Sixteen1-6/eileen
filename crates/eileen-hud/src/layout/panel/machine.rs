@@ -47,7 +47,8 @@ pub(super) fn panel(view: &MachineView, ctx: Ctx<'_>) -> Panel {
         let line = |bench| Block::line(&measured(bench), Tone::Plain, ctx);
         blocks.extend(view.benches.iter().map(line));
     }
-    Panel::new(format!("This PC: {}", class(view.class)), blocks)
+    // The rows of what is paused come and go at any time.
+    Panel { unlisted: Some(0), ..Panel::new(format!("This PC: {}", class(view.class)), blocks) }
 }
 
 /// The class in words.

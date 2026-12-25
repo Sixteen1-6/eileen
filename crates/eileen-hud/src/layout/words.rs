@@ -6,7 +6,7 @@ use std::fmt;
 use eileen_contracts::desktop::sanitize;
 
 use super::unseen::{blank, hides};
-use super::{Ctx, LINE, SMALL, SMALL_LINE, TEXT};
+use super::{Ctx, LINE, SMALL, SMALL_LINE, TEXT, shown};
 use crate::draw::{Align, Item, Keep, Rect, Rgba, Text, Weight};
 
 /// The most characters that are read of a text with a box of its own. A state line can carry one
@@ -98,6 +98,12 @@ impl Words {
         let read = end.map_or_else(|| content.to_owned(), |start| format!("{start}\u{2026}"));
         let words = Self::laid_out(read, width, face, most, ctx);
         Self { shows: if end.is_none() { words.shows } else { Shows::Cut }, ..words }
+    }
+
+    /// Someone else's words that no click agrees to, on at most `most` lines of `width` pixels.
+    pub(super) fn quoted(content: &str, width: u32, face: Face, most: u32, ctx: Ctx<'_>) -> Self {
+        // One character more than a text may have, so a longer one still ends in an ellipsis.
+        Self::new(&shown(content, reads(most) + 1), width, face, most, ctx)
     }
 
     /// Someone else's words that a click agrees to, on at most `most` lines of `width` pixels,

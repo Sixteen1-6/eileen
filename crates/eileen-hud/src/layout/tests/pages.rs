@@ -9,10 +9,14 @@ use eileen_contracts::record::BlobRef;
 
 use super::parts::texts;
 use super::whole::{screen, whole};
-use super::{all_in_place, bypass, frames, lay, lay_at, machine, panels, picks, read, state, turn};
+use super::{
+    NOW, all_in_place, bypass, frames, lay, lay_at, machine, panels, picks, read, state, turn,
+};
 use crate::draw::{Frame, Item, Keep, Weight};
 use crate::layout::strip::CONTROL;
-use crate::layout::{GAP, LINE, NORMAL, SMALL, Screen, bottom, span};
+use crate::layout::{GAP, LINE, NORMAL, SMALL, Screen, Standing, bottom, layout, span};
+use crate::pages::{Pages, Place};
+use crate::text::{Extent, FixedWidth, TextMeasure};
 
 /// The lowest work area that has room for the answers of every question here on one page.
 const LOW: u32 = 270;
@@ -337,11 +341,89 @@ fn at_another_size_a_panel_that_asks_starts_over_and_any_other_stays_about_where
         let pages = read(&state, &screen);
         let [.., before, last] = &pages[..] else { panic!("one page") };
         let place = turn(before, true).unwrap().to;
-        let mut larger = state.clone();
-        larger.layout.scale_pct = 110;
-        let first = turn(&lay_at(&larger, &screen, place), false).is_none();
-        assert_eq!(first, starts_over, "its lines break elsewhere at that size");
+        // At one percent less, this font is as large as before and only the column is narrower.
+        for scale_pct in [99, 110] {
+            let mut other = state.clone();
+            other.layout.scale_pct = scale_pct;
+            let first = turn(&lay_at(&other, &screen, place), false).is_none();
+            assert_eq!(first, starts_over, "its lines may break elsewhere at {scale_pct}%");
+        }
         assert_eq!(lay_at(&state, &screen, place), *last, "back at the size that it was read at");
+    }
+}
+
+/// An engine that cannot lay out one line of a draft, as for a moment without memory.
+#[derive(Debug)]
+struct Fails;
+
+impl TextMeasure for Fails {
+    fn measure(&self, content: &str, width: u32, size: u32, weight: Weight) -> Option<Extent> {
+        let extent = FixedWidth.measure(content, width, size, weight);
+        extent.filter(|_| !content.starts_with("It finished"))
+    }
+}
+
+/// One with a font that is wider by a pixel in twenty, so that some lines break elsewhere.
+#[derive(Debug)]
+struct Wider;
+
+impl TextMeasure for Wider {
+    fn measure(&self, content: &str, width: u32, size: u32, weight: Weight) -> Option<Extent> {
+        let extent = FixedWidth.measure(content, width - width / 20, size, weight)?;
+        Some(Extent { width: extent.width + extent.width / 20, ..extent })
+    }
+}
+
+#[test]
+fn a_panel_that_asks_starts_over_when_the_engine_breaks_its_lines_elsewhere() {
+    let asks = with(picks::with_line(&REPLY.repeat(4), Vec::new()), Corner::TopRight);
+    let engines: [&dyn TextMeasure; 2] = [&Fails, &Wider];
+    for (state, starts_over) in [(asks, true), (reply(&REPLY.repeat(4)), false)] {
+        for engine in engines {
+            let lay = |engine: &dyn TextMeasure, panel| {
+                layout(&state, Standing::Latest, &screen(400), NOW, engine, Pages { panel })
+            };
+            let mut place = Place::default();
+            while let Some(next) = turn(&lay(engine, place), true) {
+                place = next.to;
+            }
+            let first = turn(&lay(&FixedWidth, place), false).is_none();
+            assert_eq!(first, starts_over, "{engine:?}: nobody has read these lines");
+            assert!(turn(&lay(engine, place), false).is_some(), "{engine:?}: as they were read");
+        }
+    }
+}
+
+#[test]
+fn a_page_of_a_list_stays_at_its_rows_when_others_come_and_go_at_its_top() {
+    let call = |n: u32| bypass::call(0, Tier::Consequential, &format!("Call {n}"));
+    let list = |calls: std::ops::RangeInclusive<u32>, on: bool| {
+        let older = *calls.start() - 1;
+        let calls = calls.rev().map(call).collect();
+        let mut state = with(HudPanel::Bypassed { calls, older }, Corner::TopRight);
+        state.indicators.bypass = on.then(bypass::for_a_task);
+        state
+    };
+    let screen = screen(500);
+    let reads = |state: &HudState, place: Place| {
+        let frame = lay_at(state, &screen, place);
+        let calls = texts(&frame.strip.items).into_iter();
+        let calls = calls.filter(|text| text.starts_with("Call ")).map(str::to_owned);
+        calls.collect::<Vec<_>>()
+    };
+    for older in [0, 1, 7] {
+        let before = list(older + 1..=older + 40, true);
+        let next = turn(&lay(&before, &screen), true).unwrap();
+        let first = reads(&before, next.to)[0].clone();
+        for (now, says) in [
+            (list(older + 1..=older + 40, false), "the mode ended"),
+            (list(older + 1..=older + 43, true), "it let more through"),
+            (list(older + 4..=older + 43, true), "and the oldest left the line"),
+        ] {
+            assert!(reads(&now, next.to).contains(&first), "{older} older: {says}");
+            let Some(HudPanel::Bypassed { calls, .. }) = &now.panel else { panic!() };
+            assert_eq!(reads(&now, Place::default())[0], calls[0].summary, "the newest");
+        }
     }
 }
 

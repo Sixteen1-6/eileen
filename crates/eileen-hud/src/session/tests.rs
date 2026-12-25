@@ -614,13 +614,13 @@ fn a_click_meant_for_what_a_control_said_before_does_not_count() {
 
 #[test]
 fn a_change_the_user_could_not_see_makes_a_control_new_all_the_same() {
-    // The draft's held line is the same, and the part that changed is cut from the panel.
+    // The draft's held line is the same, and what changed is on its last page.
     let long = |last: &str| draft(&format!("Open it\n{}{last}", "and wait\n".repeat(300)), &[1]);
     let input = HudInput::ApproveSkillLine { skill: "open-report".parse().unwrap(), line: 1 };
     let mut session = showing(&long("then close it"));
     let seen = frame(&session).clone();
     let button = find(&session, &input);
-    say(&mut session, &long("then send it"), 1_000);
+    say(&mut session, &long("then start it"), 1_000);
     assert_eq!(frame(&session), &seen, "it looks the same");
     assert!(undrawn(&session).is_some(), "it is drawn again all the same");
     draws(&mut session, 1_000);
