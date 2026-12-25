@@ -4,6 +4,7 @@
 
 use std::ffi::{CStr, c_char, c_void};
 use std::ptr::null_mut;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::app::wake;
 use super::objc::{Method, Object, Selector, class, messages, method, new_class};
@@ -23,6 +24,14 @@ unsafe extern "C" {
     static NSApplicationDidBecomeActiveNotification: Object;
 }
 
+/// Whether the system said that the displays changed, and nobody asked since.
+static DISPLAYS: AtomicBool = AtomicBool::new(false);
+
+/// Whether the displays changed since this was asked last.
+pub(crate) fn displays_changed() -> bool {
+    DISPLAYS.swap(false, Ordering::AcqRel)
+}
+
 /// Has the system tell this process of each until it ends, or `None` when it cannot. The app is
 /// this process's own.
 pub(super) fn listen(app: Object) -> Option<()> {
@@ -31,10 +40,11 @@ pub(super) fn listen(app: Object) -> Option<()> {
     if class(NAME).is_some() {
         return Some(());
     }
-    let changed = c"changed:";
+    let (moved, changed) = (c"displaysChanged:", c"changed:");
     // TRIAL
     let active = c"active:";
     let methods = [
+        Method::of_one(moved, displays_did_change),
         Method::of_one(changed, something_changed),
         Method::of_one(active, became_active),
         Method::of_four(c"observeValueForKeyPath:ofObject:change:context:", app_changed),
@@ -52,9 +62,9 @@ pub(super) fn listen(app: Object) -> Option<()> {
     // SAFETY: as above.
     let space = unsafe { NSWorkspaceActiveSpaceDidChangeNotification };
     let hear = method(c"addObserver:selector:name:object:");
-    for (centre, name) in [(centre, displays), (spaces, space)] {
+    for (centre, call, name) in [(centre, moved, displays), (spaces, changed, space)] {
         // SAFETY: a centre, an object with that method, and nil for any sender.
-        unsafe { HEARS(centre, hear, hears, method(changed), name, null_mut()) };
+        unsafe { HEARS(centre, hear, hears, method(call), name, null_mut()) };
     }
     // TRIAL
     // SAFETY: as above.
@@ -69,6 +79,11 @@ pub(super) fn listen(app: Object) -> Option<()> {
     // SAFETY: the app, whose property this is, and an object with the method that it calls.
     unsafe { WATCHES(app, watch, hears, path, 0, null_mut()) };
     Some(())
+}
+
+unsafe extern "C" fn displays_did_change(_this: Object, _method: Selector, _notification: Object) {
+    DISPLAYS.store(true, Ordering::Release);
+    wake();
 }
 
 unsafe extern "C" fn something_changed(_this: Object, _method: Selector, _notification: Object) {

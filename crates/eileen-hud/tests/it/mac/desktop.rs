@@ -180,12 +180,12 @@ impl OtherApp {
                         ? process.beginActivityWithOptionsReason(2 ** 40 + 0xffffff, 'a film')
                         : null;
                 }
-                const state = `${app.active} ${isFull()} ${film != null}`;
-                says('state', state);
+                const shows = (window.occlusionState & 1 << 1) != 0;
+                says('state', `${app.active && shows} ${isFull()} ${film != null}`);
             }
         }";
 
-    /// Opens it, and waits until it is in front.
+    /// Opens it, and waits until its window shows in front.
     async fn open(name: &'static str) -> Self {
         let folder = std::env::temp_dir().join(format!("eileen-hud-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
@@ -211,7 +211,8 @@ impl OtherApp {
         std::fs::read_to_string(self.folder.join(what)).unwrap_or_default()
     }
 
-    /// Waits until it says that it is in front, in full-screen mode and playing a film, or not.
+    /// Waits until it says whether its window shows in front, is in full-screen mode, and plays a
+    /// film.
     async fn until(&self, state: &str) {
         let same = async {
             while self.reads("state") != state {

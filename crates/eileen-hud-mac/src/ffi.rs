@@ -16,7 +16,8 @@ mod text;
 
 pub(crate) use app::{App, Display, Event, Until, display, double_click, waker};
 pub(crate) use canvas::{Area, Canvas};
-pub(crate) use front::display_is_kept_awake;
+pub(crate) use front::wide_app_keeps_awake;
+pub(crate) use news::displays_changed;
 pub(crate) use panel::{Panel, Part, at_once};
 pub(crate) use symbol::symbol;
 pub(crate) use text::{Font, Line, Paragraph};

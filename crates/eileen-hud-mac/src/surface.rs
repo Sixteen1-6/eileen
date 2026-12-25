@@ -11,8 +11,8 @@ use eileen_platform::hud::{
 };
 
 use crate::ffi::{
-    App, Area, Canvas, Display, Event, Panel, Part, Until, at_once, display, display_is_kept_awake,
-    double_click, waker,
+    App, Area, Canvas, Display, Event, Panel, Part, Until, at_once, display, displays_changed,
+    double_click, waker, wide_app_keeps_awake,
 };
 use crate::paint::paint;
 use crate::text::CoreText;
@@ -21,7 +21,7 @@ use crate::text::CoreText;
 const DOUBLE_CLICK: Duration = Duration::from_millis(500);
 
 /// How often the HUD looks for a film while an app is in full-screen mode. The system tells nobody
-/// of one that starts or ends.
+/// when one starts or ends.
 const LOOKS: Duration = Duration::from_secs(2);
 
 /// The overlay and the strip on macOS.
@@ -31,6 +31,9 @@ pub struct MacHudSurface {
     display: Display,
     overlay: Window,
     strip: Window,
+    /// Whether an app in full-screen mode shows a film, and when to look again. `None` while no app
+    /// is in full-screen mode.
+    film: Option<(bool, Until)>,
     /// Whether the HUD was told that an app has the screen for itself.
     covered: bool,
 }
@@ -67,6 +70,7 @@ impl MacHudSurface {
             display,
             overlay: Window::new(Part::Overlay)?,
             strip: Window::new(Part::Strip)?,
+            film: None,
             covered: false,
         })
     }
@@ -74,14 +78,16 @@ impl MacHudSurface {
     /// What changed about the display, or in front of the HUD, since it was last told: one thing at
     /// a time, and the next one when it asks again.
     fn change(&mut self) -> Option<HudEvent> {
+        let told = displays_changed();
         // With no display at all, as while a laptop's lid is closed, the last one is as good.
         let display = display().unwrap_or(self.display);
-        if display != self.display {
+        if told || display != self.display {
             if (display.scale - self.display.scale).abs() > f64::EPSILON {
                 self.text.rescale(display.scale);
             }
             self.display = display;
-            // What the windows show is where the last one had it.
+            // What the windows show is where the last display had it, or where the system moved it
+            // meanwhile, though the display is as it was again.
             (self.overlay.shows, self.strip.shows) = (None, None);
             return Some(HudEvent::Screen(self.screen()));
         }
@@ -93,10 +99,16 @@ impl MacHudSurface {
     }
 
     /// Whether an app has the screen for itself: it hides the menu bar, or it is in full-screen
-    /// mode while something keeps the display awake, as a film or a call does. Full-screen mode
-    /// alone is where many people work all day.
-    fn is_covered(&self) -> bool {
-        self.app.hides_the_menu_bar() || self.app.full_screen() && display_is_kept_awake()
+    /// mode and keeps the display awake, as for a film or a call. Full-screen mode alone is where
+    /// many people work all day.
+    fn is_covered(&mut self) -> bool {
+        if !self.app.full_screen() {
+            self.film = None;
+        } else if self.film.as_ref().is_none_or(|(_, look)| look.is_over()) {
+            let film = wide_app_keeps_awake(self.display.whole.w);
+            self.film = Until::after(Some(LOOKS)).map(|look| (film, look));
+        }
+        self.app.hides_the_menu_bar() || matches!(self.film, Some((true, _)))
     }
 }
 
@@ -140,8 +152,8 @@ impl HudSurface for MacHudSurface {
             if let Some(event) = self.change() {
                 return Ok(event);
             }
-            let look = if self.app.full_screen() { Until::after(Some(LOOKS)) } else { None };
-            match self.app.next(look.as_ref().map_or(&until, |look| until.or_sooner(look))) {
+            let look = self.film.as_ref().map(|(_, look)| look);
+            match self.app.next(look.map_or(&until, |look| until.or_sooner(look))) {
                 None if !until.is_over() => {}
                 None | Some(Event::Woken) => return Ok(HudEvent::Nothing),
                 Some(Event::Down { window, at, age }) if window == self.strip.panel.number() => {
