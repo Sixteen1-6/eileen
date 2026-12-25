@@ -123,10 +123,11 @@ async fn question(call: Call, probe: Arc<dyn PathProbe>) -> (WorkerSessionId, Ho
     let (door, inputs, mut core) = door(probe, 8, 8);
     tokio::select! {
         decision = door.decide(call, Instant::now() + PATIENCE, &inputs) => panic!("{decision:?}"),
-        input = core.recv() => match input.unwrap().body {
-            Input::Hook(session, request) => (session, request),
-            other => panic!("{other:?}"),
-        },
+        input = core.recv() => {
+            let body = input.unwrap().body;
+            let Input::Hook(session, request) = body else { panic!("{body:?}") };
+            (session, request)
+        }
     }
 }
 
