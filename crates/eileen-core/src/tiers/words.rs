@@ -47,6 +47,10 @@ impl Why {
             Self::Subagent => ("subagent", "It starts another agent."),
             Self::NotItsTool => ("not_its_tool", "It is a tool that the agent does not have."),
             Self::Unclear(what) => ("unclear", unclear(what)),
+            Self::OldCli => (
+                "old_cli",
+                "This Claude Code is too old to be sure that the line runs as Eileen read it.",
+            ),
             Self::PowerShell => ("powershell", "Eileen cannot read PowerShell."),
             Self::Field => ("field", "It has a part that Eileen does not know."),
             Self::SandboxOff => ("sandbox_off", "It asks to run outside the sandbox."),

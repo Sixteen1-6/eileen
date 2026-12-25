@@ -45,6 +45,7 @@ fn windows(text: &str) -> Verdict {
         data: &[r"C:\Users\u\AppData\Local\eileen".to_owned()],
         work: &[r"C:\Users\u\AppData\Local\eileen\run".to_owned()],
         program: &[r"C:\Program Files\Eileen".to_owned()],
+        reads_as_judged: true,
     };
     claude_tool_tier(&Call {
         kind: JobKind::Coding,

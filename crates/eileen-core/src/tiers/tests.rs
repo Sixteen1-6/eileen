@@ -55,16 +55,20 @@ enum Runs {
     Both,
 }
 
-/// What the job has read, and what its repository runs.
+/// What the job has read, what its repository runs, and whether its claude CLI may be one that reads
+/// some lines itself.
 #[derive(Clone, Copy)]
 struct Job {
     kind: JobKind,
     tainted: bool,
     private: bool,
     runs: Runs,
+    old_cli: bool,
 }
 
-const CLEAN: Job = Job { kind: JobKind::Coding, tainted: false, private: false, runs: Runs::Both };
+const CLEAN: Job =
+    Job { kind: JobKind::Coding, tainted: false, private: false, runs: Runs::Both, old_cli: false };
+const OLD_CLI: Job = Job { old_cli: true, ..CLEAN };
 const TAINTED: Job = Job { tainted: true, runs: Runs::Nothing, ..CLEAN };
 const TAINTED_HOOKS: Job = Job { runs: Runs::Hooks, ..TAINTED };
 const TAINTED_PROGRAMS: Job = Job { runs: Runs::Programs, ..TAINTED };
@@ -168,6 +172,7 @@ fn judge(
         data: &data,
         work: &work,
         program: &program,
+        reads_as_judged: !job.old_cli,
     };
     claude_tool_tier(&Call {
         kind: job.kind,
@@ -502,6 +507,7 @@ const REASONS: &[Why] = &[
     Why::Subagent,
     Why::NotItsTool,
     Why::Unclear(Unclear::NoCommand),
+    Why::OldCli,
     Why::PowerShell,
     Why::Field,
     Why::SandboxOff,

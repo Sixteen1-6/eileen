@@ -77,6 +77,7 @@ fn verdict(tool: &str, text: &str) -> Verdict {
         data: &data,
         work: &work,
         program: &program,
+        reads_as_judged: true,
     };
     claude_tool_tier(&Call {
         kind: JobKind::Coding,

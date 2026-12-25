@@ -8,10 +8,10 @@
 //!   person, beside the whole call, and never the voice.
 //! - **Tier 3**: refused unless the user has allowed everything (section 2.12).
 //!
-//! [`claude_tool_tier`] says what a call is and no more: whoever reads the [`Verdict`] lets it run,
-//! asks or refuses. What the function is not told, it does not guess: a path or a repository
-//! without a fact, a field that no rule here knows and a line that only a shell can read are
-//! tier 2 by hand.
+//! [`claude_tool_tier`] says what a call is and no more. What becomes of it is a table of its own,
+//! [`takes`] and [`decide`], for whoever lets it run, asks or refuses. What the function is not
+//! told, it does not guess: a path or a repository without a fact, a field that no rule here knows
+//! and a line that only a shell can read are tier 2 by hand.
 //!
 //! **What the facts cannot show yet**, and what is taken for true meanwhile:
 //!
@@ -170,6 +170,8 @@ pub enum Why {
 
     /// A line that only a shell can read, or that goes on in the background.
     Unclear(Unclear),
+    /// A line that the claude CLI may not run as it was read here, because it is too old.
+    OldCli,
     /// Whatever `PowerShell` runs.
     PowerShell,
     /// A field of the input that no rule here knows, or one of the wrong type.
@@ -236,6 +238,7 @@ impl Why {
             | Self::Subagent
             | Self::NotItsTool => (Tier::Blocked, false),
             Self::Unclear(_)
+            | Self::OldCli
             | Self::PowerShell
             | Self::Field
             | Self::SandboxOff

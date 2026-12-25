@@ -161,7 +161,7 @@ const MAX_WORK: usize = 1 << 22;
 /// A name that fits no pattern but one for all names.
 const SOMETHING: &str = "\u{2}";
 
-/// Where a call runs, and what no agent may touch there in any mode.
+/// Where a call runs, what no agent may touch there in any mode, and who reads its line.
 #[derive(Clone, Copy)]
 pub struct Here<'a> {
     /// The home folder of the user that the agent runs as. Where it is empty, nobody knows it, and
@@ -178,6 +178,9 @@ pub struct Here<'a> {
     /// Eileen's program files, or the folders that hold them, which no agent may change. A build of
     /// Eileen in a folder that the agent works in is not among them.
     pub program: &'a [String],
+    /// Whether the claude CLI gives every line to a shell as it stands. One before 2.1.333 does not
+    /// on Windows: it answers some commands that only read by its own reading of the line.
+    pub reads_as_judged: bool,
 }
 
 /// Shows nothing, since all of it is personal.

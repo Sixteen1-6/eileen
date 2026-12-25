@@ -37,7 +37,8 @@
 //!   [`LocalTime`], the PC's offsets from UTC and when they change.
 //! - [`shell`], pure, not used yet: a worker's command line read as every shell reads it, with
 //!   its folders and paths (section 2.12), and the `shell_command` fuzz target (`fuzz_entry`).
-//! - [`tiers`], pure, not used yet: what a worker's tool call is, its tier and why (section 2.12).
+//! - [`tiers`], pure, not used yet: what a worker's tool call is, its tier and why (section 2.12),
+//!   what it takes to run, and whether it meets a limit that holds in every mode (section 2.20).
 //!
 //! # Does not own
 //!

@@ -55,6 +55,9 @@ pub(super) fn line(call: &Call<'_>, found: &mut Found) -> Vec<Mark> {
         found.unseen(Why::Field, "command");
         return Vec::new();
     };
+    if !call.here.reads_as_judged {
+        found.unseen(Why::OldCli, text);
+    }
     // It goes on while later calls change where its paths lead, and what a build runs.
     if call.input.get("run_in_background") == Some(&Value::Bool(true)) {
         found.unseen(Why::Unclear(Unclear::Background), text);

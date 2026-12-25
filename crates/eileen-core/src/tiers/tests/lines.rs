@@ -1,8 +1,8 @@
 //! The rule for shell lines, but for the table of known commands (`known.rs`).
 
 use super::{
-    BOTH, CLEAN, Job, Runs, TAINTED, TAINTED_HOOKS, TAINTED_PROGRAMS, about, judge, line, lines,
-    none_passes, placed, show,
+    BOTH, CLEAN, Job, OLD_CLI, Runs, TAINTED, TAINTED_HOOKS, TAINTED_PROGRAMS, about, file, judge,
+    line, lines, none_passes, placed, show,
 };
 use crate::shell;
 use eileen_contracts::core_io::{GitFact, PathAccess};
@@ -357,6 +357,23 @@ fn what_agents_are_told_to_write_can_be_read() {
         ("git checkout", "2!* Checkout"),
     ];
     assert_eq!(is, expected.map(|(piece, shown)| (piece, shown.to_owned())));
+}
+
+/// A claude CLI that may read a line itself does what the line says, but nobody knows of which file.
+#[test]
+fn every_line_is_asked_by_hand_when_the_cli_may_read_it_itself() {
+    lines(
+        OLD_CLI,
+        &[
+            ("ls", "2!* OldCli"),
+            ("cargo test", "2!* OldCli"),
+            ("cat ~/.ssh/x", "3!* Credential OldCli"),
+            // No other words help then.
+            ("cd sub && ls", "2!* Unclear(BareFolder) OldCli"),
+        ],
+    );
+    assert_eq!(line(OLD_CLI, "cd sub && ls").rewrite(), None);
+    assert_eq!(show(&file(OLD_CLI, "Read", &json!({ "file_path": "a.rs" }))), "0");
 }
 
 /// What the agent can say in plainer words costs nobody a question.
