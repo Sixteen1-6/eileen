@@ -10,9 +10,10 @@
 //! [`Untrusted`].
 //!
 //! The tools make the ids of [`crate::mesh`]'s requests, so the caller never sees one it could
-//! repeat. When the answer to a `mesh_start` or `mesh_tell` did not reach the caller, because the
-//! other computer gave none in time or the call was given up, the same call within five minutes
-//! picks up where the first was: nothing starts or is told twice. The error of the first says so.
+//! repeat. When the other computer did not answer a `mesh_start` or `mesh_tell` in time, the same
+//! call within five minutes picks up where the first was: nothing starts or is told twice. The
+//! error of the first says so. A caller that gave up a call which is still under way picks it up by
+//! the same call too. After its answer was given a call is over, also when nobody heard that.
 
 use std::collections::BTreeMap;
 

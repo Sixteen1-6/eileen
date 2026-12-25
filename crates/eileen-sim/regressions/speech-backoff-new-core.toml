@@ -1,0 +1,81 @@
+profile = "flaky-sidecars"
+seed = "281355232805612551"
+found_at_commit = "1d0a388"
+inputs = [
+    '{"seq":1,"mono":2000000000,"at":1767225602000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech",{"ready":{"manifest":{"id":"pc.speech","version":"0.1.0","runs":{"sidecar":{"binary":"eileen-speech"}},"platforms":["windows","linux"],"tools":[],"events":[],"checks":[],"senses_room":false,"requires_opt_in":false}}}]}}',
+    '{"seq":2,"mono":3000000000,"at":1767225603000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech","heartbeat"]}}',
+    '{"seq":3,"mono":3000000000,"at":1767225603000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech",{"exited":{"code":1}}]}}',
+    '{"seq":4,"mono":4000000000,"at":1767225604000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"timer":3}}',
+    '{"seq":5,"mono":6000000000,"at":1767225606000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech",{"ready":{"manifest":{"id":"pc.speech","version":"0.1.0","runs":{"sidecar":{"binary":"eileen-speech"}},"platforms":["windows","linux"],"tools":[],"events":[],"checks":[],"senses_room":false,"requires_opt_in":false}}}]}}',
+    '{"seq":6,"mono":7000000000,"at":1767225607000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech","heartbeat"]}}',
+    '{"seq":7,"mono":7000000000,"at":1767225607000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech",{"exited":{"code":1}}]}}',
+    '{"seq":8,"mono":9000000000,"at":1767225609000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"timer":6}}',
+    '{"seq":9,"mono":12000000000,"at":1767225612000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech","heartbeat"]}}',
+    '{"seq":10,"mono":12000000000,"at":1767225612000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech",{"exited":{"code":1}}]}}',
+    '{"seq":11,"mono":16000000000,"at":1767225616000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"timer":8}}',
+    '{"seq":12,"mono":18000000000,"at":1767225618000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech",{"ready":{"manifest":{"id":"pc.speech","version":"0.1.0","runs":{"sidecar":{"binary":"eileen-speech"}},"platforms":["windows","linux"],"tools":[],"events":[],"checks":[],"senses_room":false,"requires_opt_in":false}}}]}}',
+    '{"seq":13,"mono":19000000000,"at":1767225619000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech","heartbeat"]}}',
+    '{"seq":14,"mono":19000000000,"at":1767225619000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech",{"exited":{"code":1}}]}}',
+    '{"seq":15,"mono":20000000000,"at":1767225620000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"memory":{"available_mb":7924,"commit_headroom_mb":15116,"paging_kb_s":0,"paging_limit_kb_s":4000,"largest_process":["browser",2500]}}}',
+    '{"seq":16,"mono":22000000000,"at":1767225622000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech",{"ready":{"manifest":{"id":"pc.speech","version":"0.1.0","runs":{"sidecar":{"binary":"eileen-speech"}},"platforms":["windows","linux"],"tools":[],"events":[],"checks":[],"senses_room":false,"requires_opt_in":false}}}]}}',
+    '{"seq":17,"mono":23000000000,"at":1767225623000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech","heartbeat"]}}',
+    '{"seq":18,"mono":23000000000,"at":1767225623000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech",{"exited":{"code":1}}]}}',
+    '{"seq":19,"mono":24000000000,"at":1767225624000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"timer":14}}',
+    '{"seq":20,"mono":26000000000,"at":1767225626000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech",{"ready":{"manifest":{"id":"pc.speech","version":"0.1.0","runs":{"sidecar":{"binary":"eileen-speech"}},"platforms":["windows","linux"],"tools":[],"events":[],"checks":[],"senses_room":false,"requires_opt_in":false}}}]}}',
+    '{"seq":21,"mono":27000000000,"at":1767225627000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech","heartbeat"]}}',
+    '{"seq":22,"mono":27000000000,"at":1767225627000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech",{"exited":{"code":1}}]}}',
+    '{"seq":23,"mono":29000000000,"at":1767225629000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"timer":17}}',
+    '{"seq":24,"mono":32000000000,"at":1767225632000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech","heartbeat"]}}',
+    '{"seq":25,"mono":32000000000,"at":1767225632000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech",{"exited":{"code":1}}]}}',
+    '{"seq":26,"mono":36000000000,"at":1767225636000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"timer":19}}',
+    '{"seq":27,"mono":38000000000,"at":1767225638000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech",{"ready":{"manifest":{"id":"pc.speech","version":"0.1.0","runs":{"sidecar":{"binary":"eileen-speech"}},"platforms":["windows","linux"],"tools":[],"events":[],"checks":[],"senses_room":false,"requires_opt_in":false}}}]}}',
+    '{"seq":28,"mono":39000000000,"at":1767225639000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech","heartbeat"]}}',
+    '{"seq":29,"mono":39000000000,"at":1767225639000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"sidecar":["speech",{"exited":{"code":1}}]}}',
+    '{"seq":30,"mono":47000000000,"at":1767225647000000,"ctx":{"turn":null,"job":null,"call":null},"input":{"timer":22}}',
+]
+invariant = "children_restart_with_bounded_backoff"
+
+[[faults]]
+seq = 2
+site = "sim.speech.crash"
+fault = "the speech process crashed"
+
+[[faults]]
+seq = 6
+site = "sim.speech.crash"
+fault = "the speech process crashed"
+
+[[faults]]
+seq = 9
+site = "sim.speech.crash"
+fault = "the speech process crashed"
+
+[[faults]]
+seq = 13
+site = "sim.speech.crash"
+fault = "the speech process crashed"
+
+[[faults]]
+seq = 15
+site = "sim.core.restart"
+fault = "the core restarted from its snapshot"
+
+[[faults]]
+seq = 17
+site = "sim.speech.crash"
+fault = "the speech process crashed"
+
+[[faults]]
+seq = 21
+site = "sim.speech.crash"
+fault = "the speech process crashed"
+
+[[faults]]
+seq = 24
+site = "sim.speech.crash"
+fault = "the speech process crashed"
+
+[[faults]]
+seq = 28
+site = "sim.speech.crash"
+fault = "the speech process crashed"

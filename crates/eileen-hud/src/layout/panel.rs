@@ -6,17 +6,20 @@
 //! personal (an audio endpoint's name), so its `Debug` gives only lengths.
 //!
 //! Every panel is drawn: the machine panel ([`machine`]), the panels made mostly of text
-//! ([`text`]) and the panels that ask for a pick or an approval ([`pick`]).
+//! ([`text`]), the panels that ask for a pick or an approval ([`pick`]) and the common settings
+//! ([`settings`]).
 
 mod machine;
 mod pick;
+mod settings;
 mod text;
 
 use std::fmt;
 
-use eileen_contracts::hud::{HudInput, HudJob, HudPanel};
+use eileen_contracts::hud::{HudInput, HudJob, HudLayout, HudPanel};
 use eileen_contracts::record::BlobRef;
 
+pub(super) use self::settings::sizes_instead_of;
 use super::strip::{CONTROL, CONTROL_WIDTH, button, plate};
 use super::words::{BODY, FINE, Face, READ, START_LINES, Shows, WHOLE_LINES, Words};
 use super::{
@@ -25,9 +28,9 @@ use super::{
 };
 use crate::draw::{Item, Rect, Rgba};
 
-/// The least height of an open panel: its title with Close, and the line that counts the rows that
-/// did not fit.
-pub(super) const LEAST: u32 = CONTROL + GAP + SMALL_LINE;
+/// The least height of a panel: its title with Close, and the line that counts the rows that did
+/// not fit.
+const LEAST: u32 = CONTROL + GAP + SMALL_LINE;
 /// The most lines a list row's detail takes.
 const DETAIL_LINES: u8 = 4;
 /// An image across the panel: 16 by 9 of its width.
@@ -84,6 +87,8 @@ pub(super) enum Block {
     /// A contact sheet's images in rows of three, each with its label and the input a click on
     /// it sends, kept or cut together like [`Block::Choices`].
     Cells(Vec<Cell>),
+    /// A setting's caption, then its choices, `columns` to a row, all kept or cut together.
+    Setting { caption: String, choices: Vec<Choice>, columns: u32 },
 }
 
 /// One image on a contact sheet. Its label can be a file name, so it has no `Debug`; a block's
@@ -96,6 +101,18 @@ pub(super) struct Cell {
     label: String,
     /// What a click on the image or its label sends.
     input: HudInput,
+}
+
+/// One of the values a setting can take, as a button.
+#[derive(PartialEq)]
+pub(super) struct Choice {
+    /// What it says.
+    label: String,
+    /// What a click on it sends.
+    input: HudInput,
+    /// Whether the setting has this value now. Such a choice is drawn in the accent colour and
+    /// takes no click.
+    now: bool,
 }
 
 impl fmt::Debug for Panel {
@@ -125,6 +142,10 @@ impl fmt::Debug for Block {
             Self::Cells(cells) => {
                 let inputs: Vec<_> = cells.iter().map(|cell| &cell.input).collect();
                 write!(f, "Cells({inputs:?})")
+            }
+            Self::Setting { caption, choices, columns } => {
+                let inputs: Vec<_> = choices.iter().map(|choice| &choice.input).collect();
+                write!(f, "Setting(chars: {}, {inputs:?}, columns: {columns})", chars(caption))
             }
         }
     }
@@ -252,8 +273,17 @@ impl Block {
                 let rows = u32::try_from(cells.len().div_ceil(CELLS as usize)).unwrap_or(u32::MAX);
                 rows.saturating_mul(CELL_IMAGE + SMALL_LINE + GAP).saturating_sub(GAP)
             }
+            Self::Setting { choices, columns, .. } => {
+                let rows = choices.chunks(*columns as usize).len();
+                setting_height(u32::try_from(rows).unwrap_or(u32::MAX))
+            }
         }
     }
+}
+
+/// The height of a setting's caption with `rows` rows of choices under it.
+const fn setting_height(rows: u32) -> u32 {
+    SMALL_LINE.saturating_add(rows.saturating_mul(GAP + CONTROL))
 }
 
 /// How far quoted words are from the left edge of their block, which is where their bar is.
@@ -297,6 +327,11 @@ impl Panel {
         Some(self)
     }
 
+    /// Whether it is the settings panel, with room for its first setting, which is the HUD's size.
+    pub(super) fn offers_sizes(&self) -> bool {
+        self.blocks.iter().any(|block| matches!(block, Block::Setting { .. }))
+    }
+
     /// The panel's height in device-independent pixels.
     pub(super) fn height(&self) -> u32 {
         self.blocks
@@ -305,9 +340,21 @@ impl Panel {
     }
 }
 
+/// The least height that the strip keeps for `panel` while it is open, in device-independent
+/// pixels.
+pub(super) fn least(panel: &HudPanel) -> u32 {
+    if *panel == HudPanel::CommonSettings { settings::LEAST } else { LEAST }
+}
+
 /// The panel to draw for `panel` in at most `room` device-independent pixels, or `None` when
-/// it does not fit. `jobs` names the job a diff belongs to.
-pub(super) fn build(panel: &HudPanel, jobs: &[HudJob], room: u32, ctx: Ctx<'_>) -> Option<Panel> {
+/// it does not fit. `jobs` names the job a diff belongs to, and `layout` has the settings' values.
+pub(super) fn build(
+    panel: &HudPanel,
+    jobs: &[HudJob],
+    layout: HudLayout,
+    room: u32,
+    ctx: Ctx<'_>,
+) -> Option<Panel> {
     let panel = match panel {
         HudPanel::Machine(view) => machine::panel(view, ctx),
         HudPanel::Markdown(source) => text::markdown(source.get(), ctx),
@@ -318,6 +365,7 @@ pub(super) fn build(panel: &HudPanel, jobs: &[HudJob], room: u32, ctx: Ctx<'_>) 
         }
         HudPanel::Diff { job, stat, tests } => text::diff(job, stat, tests, jobs, ctx),
         HudPanel::Settings(settings) => text::settings(settings, ctx),
+        HudPanel::CommonSettings => settings::panel(layout, ctx),
         HudPanel::Error { id, sentence, fix_label } => {
             text::error(*id, sentence, fix_label.as_deref(), room, ctx)
         }
@@ -424,6 +472,9 @@ fn block(items: &mut Vec<Item>, block: &Block, rect: Rect, ctx: Ctx<'_>) {
             }
         }
         Block::Cells(cells) => self::cells(items, cells, rect, ctx),
+        Block::Setting { caption, choices, columns } => {
+            setting(items, caption, choices, *columns, rect, ctx);
+        }
     }
 }
 
@@ -435,14 +486,7 @@ fn cells(items: &mut Vec<Item>, cells: &[Cell], rect: Rect, ctx: Ctx<'_>) {
             rows.next(GAP);
         }
         let band = Rect { x: rect.x, w: rect.w, ..rows.next(CELL_IMAGE + SMALL_LINE) };
-        let mut across = 0;
-        for cell in row {
-            // Each cell's left edge and width come from the running total across the row, like the
-            // blocks down the panel, so rounding never closes the gaps.
-            let x = offset(band.x, ctx.px(across));
-            let w = ctx.px(across + CELL_WIDTH) - ctx.px(across);
-            across += CELL_WIDTH + GAP;
-            let column = Rect { x, w, ..band };
+        for (cell, column) in row.iter().zip(along(band, CELL_WIDTH, ctx)) {
             let image_h = ctx.px(CELL_IMAGE).min(band.h);
             items.push(Item::Image {
                 rect: Rect { h: image_h, ..column },
@@ -454,6 +498,48 @@ fn cells(items: &mut Vec<Item>, cells: &[Cell], rect: Rect, ctx: Ctx<'_>) {
             items.push(Item::Hit { rect: column, input: cell.input.clone() });
         }
     }
+}
+
+/// A setting's caption and its choices, `columns` to a row.
+fn setting(
+    items: &mut Vec<Item>,
+    caption: &str,
+    choices: &[Choice],
+    columns: u32,
+    rect: Rect,
+    ctx: Ctx<'_>,
+) {
+    let theme = ctx.theme;
+    let mut rows = Column { top: rect.y, dips: 0, ctx };
+    let line = Rect { x: rect.x, w: rect.w, ..rows.next(SMALL_LINE) };
+    items.push(text(line, caption.to_owned(), ctx.px(SMALL), theme.text));
+    let width = (INNER + GAP) / columns - GAP;
+    for row in choices.chunks(columns as usize) {
+        rows.next(GAP);
+        let band = Rect { x: rect.x, w: rect.w, ..rows.next(CONTROL) };
+        for (choice, at) in row.iter().zip(along(band, width, ctx)) {
+            if choice.now {
+                plate(items, at, theme.accent, ctx);
+                let label = choice.label.clone();
+                items.push(bold_centred(at, label, ctx.px(SMALL), theme.on_accent));
+            } else {
+                let colours = (theme.track, theme.text);
+                button(items, at, &choice.label, colours, choice.input.clone(), ctx);
+            }
+        }
+    }
+}
+
+/// Places `width` device-independent pixels wide along a band, a gap between each two. Their
+/// edges come from the running total across the band, like the blocks down the panel, so
+/// rounding neither closes a gap nor puts the last place past the band's end.
+fn along(band: Rect, width: u32, ctx: Ctx<'_>) -> impl Iterator<Item = Rect> {
+    let edge = move |dips: u32| offset(band.x, ctx.px(dips).min(band.w));
+    let starts = (0_u32..).step_by((width + GAP) as usize);
+    starts.map(move |start| {
+        let x = edge(start);
+        Rect { x, w: span(x, edge(start + width)), ..band }
+    })
 }
 
 /// A panel's button at the left of `row` and as high as that.
