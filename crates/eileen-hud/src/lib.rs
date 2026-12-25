@@ -12,17 +12,18 @@
 //!
 //! # Owns
 //!
-//! - The layout and its draw list, with insta snapshots of the draw lists at each corner, at
-//!   several scales and in high contrast, and the question it asks whatever draws the text: how
-//!   many lines a text takes ([`text`]).
+//! - The layout, with insta snapshots of the frames that it makes at each corner, at several
+//!   scales and in high contrast, and what it asks the engine that draws a text: how many lines
+//!   the text takes ([`text`]).
 //! - The HUD protocol's reader and writer with the `physical` flag on every input
 //!   ([`protocol`]), and the process's command line ([`cli`]).
 //! - The `hud_line` fuzz target's entry (`fuzz_entry`).
 //!
 //! # Does not own
 //!
-//! - The overlay window, Raw Input and DWM thumbnails (`eileen-hud-win`), what the HUD shows
-//!   (`eileen-core` assembles `HudState`), or the settings flow its controls feed.
+//! - The frame's types and the trait of the windows that draw it (`eileen_platform::hud`), the
+//!   windows, Raw Input and DWM thumbnails (`eileen-hud-win`), what the HUD shows (`eileen-core`
+//!   assembles `HudState`), or the settings flow its controls feed.
 //!
 //! # Invariants
 //!
@@ -44,8 +45,8 @@
 //! # Boundaries
 //!
 //! - Started by `eileen-runtime` through the supervisor; fed over the HUD pipe.
-//! - May depend on `eileen-rt`, `eileen-contracts`, `eileen-stdx` and `eileen-trace`;
-//!   `eileen-hud-win` under the Windows target table.
+//! - May depend on `eileen-rt`, `eileen-contracts`, `eileen-platform`, `eileen-stdx` and
+//!   `eileen-trace`; `eileen-hud-win` under the Windows target table.
 //! - Must not depend on `eileen-core` or `eileen-runtime` (it is fed over the pipe) or rmcp, nor
 //!   know vendor CLI flags (section 3.1); nor on any other `-win` or `-linux` crate, or on
 //!   `eileen-hud-win` outside the Windows target table (check 15).
