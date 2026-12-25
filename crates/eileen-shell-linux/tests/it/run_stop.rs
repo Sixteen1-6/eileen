@@ -60,7 +60,7 @@ mod console_lines {
     use std::future::pending;
     use std::time::Duration;
 
-    use eileen_runtime::cli::OWNER_PIPE;
+    use eileen_runtime::cli::CliError;
     use tokio::time::{Instant, advance};
 
     use super::conversation::{HANG, Line, answered, refused};
@@ -163,7 +163,7 @@ mod console_lines {
 
     #[tokio::test(start_paused = true)]
     async fn a_run_refused_the_owners_pipe_is_told_from_one_that_ended_otherwise() {
-        let held = format!("eileen ended: cannot serve {OWNER_PIPE}: it is in use");
+        let held = format!("eileen ended: {}", CliError::AlreadyRuns);
         let ended = async |lines: &[&str], why: &str| {
             let mut lines = lines.iter().map(|line| Ok((*line).to_owned())).collect::<Vec<Line>>();
             lines.push(Err(why.to_owned()));
