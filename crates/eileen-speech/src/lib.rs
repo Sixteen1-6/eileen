@@ -5,8 +5,7 @@
 //! (`engines`, `stub`) and its pipe (`connect`, `pipe`), listening and speaking (`stages`, `listen`,
 //! `outbox`, `silero`, `speaking`), the end of a turn (`turn`, `smart_turn`, `mel`), the models
 //! (`models`, `setup`), slow engines' threads (`lane`, `asr`, `voice`, `decoder`, `synth`), the
-//! recognizer (`nemo_mel`, `transducer`, `nemotron`), the voice `phonon`, a text said by command
-//! (`render`), and plans.
+//! recognizer (`nemo_mel`, `transducer`, `nemotron`), the voice `phonon`, `render`, and plans.
 //!
 //! # Owns
 //!
