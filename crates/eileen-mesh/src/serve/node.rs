@@ -151,7 +151,9 @@ impl Node {
         Ok((node.clone(), Service(node)))
     }
 
-    /// What this computer's person compares with what another computer shows.
+    /// The fingerprint of this computer's own key. Another one can be told to expect it
+    /// ([`Node::invite`], [`Node::join`]), and a list of paired computers shows it. Two people who
+    /// pair their computers compare [`Candidate::comparison`](super::Candidate::comparison).
     #[must_use]
     pub fn fingerprint(&self) -> Fingerprint {
         self.roster().keys().public().fingerprint()

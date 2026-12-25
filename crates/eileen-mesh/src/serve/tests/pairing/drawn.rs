@@ -12,6 +12,7 @@ use tokio::io::AsyncWriteExt as _;
 
 use super::super::world::{Fault, Strike};
 use super::*;
+use crate::link::PublicKey;
 
 const SEEDS: Range<u64> = 0..200;
 /// Where the computer that joins dials the home. Nobody else does.
@@ -164,12 +165,13 @@ impl Run {
         self.began.elapsed()
     }
 
-    /// The person of the computer `asks` thinks about whether to pair with `whom`.
-    async fn asked(&self, asks: u8, person: Person, whom: PublicKey) -> Option<String> {
+    /// The person of the computer `asks` thinks about whether to pair with the one that was `met`.
+    async fn asked(&self, asks: u8, person: Person, met: Candidate) -> Option<String> {
+        assert_eq!(met.comparison(), Comparison::of(key(asks), met.key()), "what is shown");
         let asked = Instant::now();
         sleep(person.thinks).await;
         if person.says_yes && asked.elapsed() < APPROVAL_DEADLINE {
-            self.yes.lock().unwrap().insert((asks, whom), self.now());
+            self.yes.lock().unwrap().insert((asks, met.key()), self.now());
         }
         person.says_yes.then(|| "other".to_owned())
     }
@@ -183,10 +185,10 @@ impl Run {
             codes.len() - 1
         };
         let guest = invite.guest().await?;
-        let whom = guest.key();
-        self.came.lock().unwrap().insert(whom, (number, self.now()));
-        let says_yes = self.plan.home.says_yes && (self.plan.careless || whom == key(NODES));
-        let answer = self.asked(HOMES, Person { says_yes, ..self.plan.home }, whom);
+        let met = guest.candidate();
+        self.came.lock().unwrap().insert(met.key(), (number, self.now()));
+        let says_yes = self.plan.home.says_yes && (self.plan.careless || met.key() == key(NODES));
+        let answer = self.asked(HOMES, Person { says_yes, ..self.plan.home }, met);
         Some(if self.plan.watched {
             guest.settle(answer).await
         } else {
@@ -220,7 +222,7 @@ impl Run {
             *self.typed.lock().unwrap() = Some(number);
             codes[number].0.clone()
         };
-        let asks = |whom| self.asked(NODES, self.plan.node, whom);
+        let asks = |met| self.asked(NODES, self.plan.node, met);
         let joins = self.node.node.join(MIDDLE, &code, None, asks);
         match self.plan.gives_up {
             Some(after) => timeout(after, joins).await.ok(),
@@ -233,7 +235,7 @@ impl Run {
         sleep(at).await;
         let code = self.codes.lock().unwrap().last().unwrap().0.clone();
         let at_once = Person { thinks: Duration::ZERO, says_yes: true };
-        let asks = |whom| self.asked(THIEFS, at_once, whom);
+        let asks = |met| self.asked(THIEFS, at_once, met);
         drop(self.thief.node.join(HOME, &code, None, asks).await);
     }
 
@@ -400,7 +402,7 @@ async fn check(seed: u64, kinds: &mut BTreeMap<&'static str, usize>) {
 async fn only_computers_whose_people_both_said_yes_are_ever_paired() {
     let mut kinds = BTreeMap::new();
     for seed in SEEDS {
-        check(seed, &mut kinds).await;
+        Box::pin(check(seed, &mut kinds)).await;
     }
     println!("{kinds:?}");
     assert_eq!(kinds.len(), 5, "not every kind of run happened: {kinds:?}");

@@ -229,6 +229,20 @@ fn a_fingerprint_reads_back_and_differs_between_machines() {
 }
 
 #[test]
+fn two_machines_show_one_value_that_takes_both_keys() {
+    let [one, two, three] = [1, 2, 3].map(|seed| keys(seed).public());
+    let shown = Comparison::of(one, two);
+    assert_eq!(shown, Comparison::of(two, one), "each of the two makes the same");
+    // Another release has to show it too.
+    assert_eq!(shown.to_string(), "PDHBC-CXVDA-XC3WZ-ZQX59-S4TJH");
+    for (here, there) in [(one, three), (three, two), (one, one), (two, two)] {
+        assert_ne!(Comparison::of(here, there), shown, "one of the keys alone does not give it");
+    }
+    let own = [one, two].map(|key| key.fingerprint().to_string());
+    assert!(!own.contains(&shown.to_string()), "it is nobody's fingerprint");
+}
+
+#[test]
 fn nothing_secret_is_printed() {
     let shown = format!("{:?} {:?} {:?}", keys(7), code(), offer(code(), None));
     assert!(!shown.contains(&code().text()), "the code: {shown}");

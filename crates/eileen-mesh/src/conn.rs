@@ -60,7 +60,7 @@ use tokio::time::timeout;
 use self::pipe::Pipe;
 use self::signs::Signs;
 use crate::link::{
-    Event, Fingerprint, Fresh, HANDSHAKE_DEADLINE, Line, LinkError, MachineKeys, Offer,
+    Comparison, Event, Fingerprint, Fresh, HANDSHAKE_DEADLINE, Line, LinkError, MachineKeys, Offer,
     PairingCode, PublicKey, Purpose, SendError,
 };
 use crate::node::{About, AskError, Body, Heard, MAX_OPEN, Peer, Refusal, Talk, TalkError};
@@ -187,7 +187,7 @@ pub async fn dial_pairing<S: AsyncRead + AsyncWrite>(
     let mut pipe = Pipe::new(stream);
     let (line, hello) = Line::dial_pairing(keys, code, expected, fresh, pipe.now());
     pipe.queue(&hello);
-    meet(pipe, line).await
+    meet(pipe, line, keys.public()).await
 }
 
 /// What a computer that connected wants.
@@ -195,7 +195,7 @@ pub async fn dial_pairing<S: AsyncRead + AsyncWrite>(
 pub enum Accepted<S> {
     /// A paired computer, linked and greeted.
     Linked(Box<Conn<S>>),
-    /// A computer that holds the code. Show its fingerprint.
+    /// A computer that holds the code. Show [`Meeting::comparison`].
     Meeting(Box<Meeting<S>>),
 }
 
@@ -235,7 +235,7 @@ pub async fn accept<S: AsyncRead + AsyncWrite>(
         let conn = up(pipe, line).await?.greet(roster, about).await?;
         return Ok(Accepted::Linked(Box::new(conn)));
     };
-    let mut meeting = meet(pipe, line).await?;
+    let mut meeting = meet(pipe, line, roster.keys().public()).await?;
     // Before the other end hears that the code was right.
     if !offer.claim() {
         return Err(End::NoOffer);
@@ -297,13 +297,15 @@ impl<S: AsyncRead + AsyncWrite> Proved<S> {
 async fn meet<S: AsyncRead + AsyncWrite>(
     mut pipe: Pipe<S>,
     mut line: Line,
+    own: PublicKey,
 ) -> Result<Meeting<S>, End> {
     let mut events = VecDeque::new();
     loop {
         pipe.first(&mut line, &mut events).await?;
         match events.pop_front() {
             Some(Event::Found { machine, expected }) => {
-                return Ok(Meeting { pipe, line, events, machine, expected });
+                let comparison = Comparison::of(own, machine);
+                return Ok(Meeting { pipe, line, events, machine, comparison, expected });
             }
             Some(_) => return Err(LinkError::Protocol("an event before the code matched").into()),
             None => {}
@@ -318,11 +320,20 @@ pub struct Meeting<S> {
     line: Line,
     events: VecDeque<Event>,
     machine: PublicKey,
+    comparison: Comparison,
     expected: bool,
 }
 
 impl<S: AsyncRead + AsyncWrite> Meeting<S> {
-    /// The other computer's key. Show its fingerprint; pin nothing yet.
+    /// What to show this computer's person. The other computer shows the same, unless somebody sits
+    /// between the two.
+    #[must_use]
+    pub const fn comparison(&self) -> Comparison {
+        self.comparison
+    }
+
+    /// The other computer's key. Pin nothing yet. Its fingerprint is not what to show: somebody
+    /// between the two has the same one shown on both.
     #[must_use]
     pub const fn machine(&self) -> PublicKey {
         self.machine

@@ -15,6 +15,7 @@ async fn met() -> (Meets, Meets) {
         accept(far, &two, about(), offer, fresh(4)),
     );
     let (Ok(near), Ok(Accepted::Meeting(far))) = (near, far) else { panic!("they did not meet") };
+    assert_eq!(near.comparison(), far.comparison(), "what their people compare");
     (near, *far)
 }
 

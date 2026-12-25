@@ -17,8 +17,9 @@
 //!   place, has to take all places while it proves itself. Where what is sent takes 50 ms that is
 //!   about 500 connections a second.
 //! - **Pairing takes a code and two yeses.** One computer shows a code ([`Node::invite`]), which is
-//!   typed on the other ([`Node::join`]). On both a person then compares the fingerprints and says
-//!   yes. The one that showed the code is the other's home from then on.
+//!   typed on the other ([`Node::join`]). Then both show one value ([`Candidate::comparison`]), and
+//!   at each a person says yes if it is the same on both. The one that showed the code is the
+//!   other's home from then on.
 //! - **Only a home gives orders.** Any other computer is refused ([`NOT_ALLOWED`]) whatever it asks.
 //! - **Orders come first.** What the other computer asks is settled before it is told more news, so
 //!   an agent that never stops writing can still be stopped.
@@ -55,7 +56,7 @@ use std::time::Duration;
 pub use self::listen::MAX_STRANGERS;
 pub use self::net::{Later, Listener, Network, Stream, Tcp, Way, Wire};
 pub use self::node::{Keep, Node, NodeError, Parts, Random, Service};
-pub use self::pair::{Guest, Invite};
+pub use self::pair::{Candidate, Guest, Invite};
 #[cfg(doc)]
 use crate::conn::End;
 
