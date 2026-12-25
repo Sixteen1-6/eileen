@@ -341,6 +341,8 @@ fn a_field_that_is_not_known_is_asked_by_hand() {
             assert_eq!(about(&verdict), [field.as_str()]);
         }
     }
+    let list = judge(CLEAN, "WebSearch", &json!(["query"]), &[], &[]);
+    assert_eq!(show(&list), "2!* Field");
     let bash = |input: Value| {
         let verdict = line(CLEAN, "ls");
         assert_eq!(verdict.tier, Tier::Observe);
@@ -394,7 +396,8 @@ fn a_tool_is_one_of_its_kinds() {
             assert!(missing(tool), "{kind:?} {tool}");
         }
         for tool in ["Task", "Agent"] {
-            assert_eq!(is(tool)[0].why, Why::Subagent, "{kind:?} {tool}");
+            let whys: Vec<_> = is(tool).iter().map(|reason| reason.why).collect();
+            assert_eq!(whys, [Why::Subagent, Why::NotItsTool], "{kind:?} {tool}");
         }
     }
     let research = Job { kind: JobKind::Research, ..CLEAN };

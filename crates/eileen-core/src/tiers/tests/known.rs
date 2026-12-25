@@ -149,7 +149,7 @@ fn a_build_passes_until_the_job_has_read_from_outside() {
 }
 
 /// Each would run a program, write or read a file nobody looked up, leave the folder through a
-/// link, wait for ever or throw work away, or does not mean the same everywhere.
+/// link, wait for ever or throw work away, or does not mean the same everywhere, if anything.
 const OTHER_OPTIONS: &[&str] = &[
     "ls --hyperlink",
     "ls -T 3 x",
@@ -160,6 +160,7 @@ const OTHER_OPTIONS: &[&str] = &[
     "tail --follow a",
     "tail --fol a",
     "wc --files0-from=a",
+    "wc --lines=a b",
     "wc --f=-",
     "rg --pre=cat x",
     "rg --pre cat x",

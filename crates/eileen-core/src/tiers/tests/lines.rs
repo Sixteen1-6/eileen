@@ -181,6 +181,7 @@ fn a_line_is_as_strict_as_its_strictest_path() {
             ("rg secret /other", "2* Outside(Read)"),
             ("cd /other && ls", "2* Outside(Read)"),
             ("cat data/x", "2* Outside(Read)"),
+            ("git diff ~ a", "2* Outside(Read)"),
             ("cat data/../x", "2* Outside(Read)"),
             ("cat a -n /other/x", "2* Outside(Read)"),
             ("grep foo -r /other", "2* Outside(Read)"),

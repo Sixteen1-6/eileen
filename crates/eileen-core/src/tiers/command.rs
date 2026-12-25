@@ -3,7 +3,6 @@
 //! command; and where a path may lead once another commit's files are in place.
 
 use eileen_contracts::core_io::{GitFact, PathClass};
-use eileen_contracts::jobs::Tier;
 use serde_json::Value;
 
 use super::{Call, Found, Why};
@@ -92,15 +91,9 @@ fn one(command: &Command, alone: bool, call: &Call<'_>, found: &mut Found) {
         found.because(*why, name);
     }
     if let Some(usage) = known::usage(command) {
-        match usage.does {
-            Does::Look => {}
-            Does::Change | Does::Swap => found.at_least(Tier::Reversible),
-            Does::Build => {
-                found.at_least(Tier::Reversible);
-                if call.taint.untrusted_seen() {
-                    found.because(Why::RunsProject, &written(command));
-                }
-            }
+        // That it changes the folder it works in, the mark of that folder says.
+        if usage.does == Does::Build && call.taint.untrusted_seen() {
+            found.because(Why::RunsProject, &written(command));
         }
         return;
     }
