@@ -9,7 +9,7 @@ session gets there and back, and what the caller hears of it. What counts is the
 reply names. A session that was to go back and is not known to have done so is ended, so a caller
 never takes one for a session in `dontAsk` that may still be in the bypass. Section 2.20 also names
 three things it left out: no session has `--restricted` yet, none gets the CLI's worktree tools, and
-the CLI denies some PowerShell deletions in its bypass too. A session outside the mode starts with
-what it always did.
+the CLI denies some calls in its bypass too. A session outside the mode starts with what it always
+did.
 Contract change: `SessionSpec.bypass`, `WorkerCmd::SetBypass`, `WorkerEvent::Bypass` and
 `WorkerRefusal::PermissionMode`, with the code that carries them out in the same pull request.

@@ -5,6 +5,7 @@
 use std::io;
 use std::sync::Arc;
 
+use eileen_cli::mesh::MeshError;
 use eileen_cli::mesh::folder::Held;
 use eileen_cli::mesh::pairing::{Nobody, listen};
 use eileen_contracts::ids::BypassId;
@@ -13,7 +14,7 @@ use eileen_contracts::mesh::{
     Bypass, BypassCovers, BypassEnds, PermitAnswer, PermitBy, StartAgent, WantNeed,
 };
 use eileen_contracts::ports::ShutdownSignal as _;
-use eileen_mesh::backend::{Carried, MeshBackend as _, Reach};
+use eileen_mesh::backend::{Carried, Carry as _, MeshBackend as _, MeshEvent, Reach};
 use eileen_mesh::host::Host;
 use eileen_mesh::node::MachineId;
 use eileen_mesh::serve::{self, Listener, Modes, Parts, Permits, Request, Service, Shows, Tcp};
@@ -22,6 +23,7 @@ use eileen_runtime::driver::Shutdown;
 use eileen_runtime::sessions::{OsRandom, TOKEN_BYTES, TokenSource as _};
 use eileen_stdx::clock::{Clock, SystemClock};
 use serde_json::{Value, json};
+use tokio::sync::broadcast::Receiver;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
@@ -32,6 +34,7 @@ use super::{HANG, HOLD, MODEL, Node, Shim, agent, called, place};
 struct Home {
     node: serve::Node,
     permits: Permits,
+    events: Receiver<MeshEvent>,
     /// What shows the bypass mode at the agent's computer.
     modes: Modes,
     shutdown: Shutdown,
@@ -49,9 +52,9 @@ impl Home {
         let (there, agents) = made(&laptop, Some(&node.host));
         let modes = there.modes().unwrap();
         let shutdown = Shutdown::new();
-        let listener = Some(listen(at).unwrap());
+        let listener = Some(listen(at, MeshError::TheirPortTaken).unwrap());
         let runs = [run(service, listener, &shutdown), run(agents, None, &shutdown)];
-        let mut home = Self { node: home, permits, modes, shutdown, runs };
+        let mut home = Self { events: home.events(), node: home, permits, modes, shutdown, runs };
         home.once(|home| matches!(home.node.paired()[0].1, Reach::Up { .. }).then_some(())).await;
         home
     }
@@ -68,7 +71,11 @@ impl Home {
                 if let Some(there) = there(self) {
                     return there;
                 }
-                self.permits.changed().await;
+                tokio::select! {
+                    // That some events were missed is an event too.
+                    _ = self.events.recv() => {}
+                    () = self.permits.turned() => {}
+                }
             }
         };
         timeout(HANG, wait).await.expect("a hang")

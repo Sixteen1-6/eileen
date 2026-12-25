@@ -2,9 +2,11 @@
 //! the CLI's own bypass, and what becomes of a call that only the mode allows. The words themselves
 //! are tested beside them.
 
-use eileen_contracts::mesh::{MAX_WANT_BYTES, PermitBy, WantCovers, WantNeed, WantReason};
+use eileen_contracts::mesh::{
+    MAX_WANT_BYTES, MAX_WANT_ITEMS, PermitBy, PermitEnd, WantCovers, WantNeed, WantReason,
+};
 
-use super::permits::{GO_ON, MODE_WITHIN, UNKNOWN, asks_for, permission, shell_use};
+use super::permits::{GO_ON, MODE_WITHIN, SPLIT, UNKNOWN, asks_for, permission, sends, shell_use};
 use super::*;
 use crate::mesh::agent::permits::{MAX_ASKS, MAX_PASSED};
 
@@ -34,14 +36,13 @@ impl Bench {
         self.hook(number, "Write");
         assert_eq!(self.acts(), [Act::Hook(number, true)]);
         if ends {
-            self.result(number);
+            self.result(number, true);
         }
         self.out.beside.take().unwrap_or_default()
     }
 
-    fn result(&mut self, number: u64) {
-        let tool_use_id = used(number);
-        self.did(WorkerEvent::ToolResult { tool_use_id, ok: true, observed: None });
+    fn result(&mut self, number: u64, ok: bool) {
+        self.did(result(number, ok));
         self.acts();
     }
 }
@@ -91,7 +92,7 @@ fn the_model_hears_of_the_mode_beside_its_next_call_whatever_becomes_of_that() {
     assert_eq!(bench.acts(), [Act::Asks(1)]);
     assert!(bench.out.beside.take().unwrap().contains(BEGINS));
     assert!(!bench.out.why.contains("bypass"), "nor does the CLI show it as a reason");
-    bench.result(1);
+    bench.result(1, false);
     assert_eq!(bench.hears(2, true), "");
 
     bench.mode(Covered::No);
@@ -119,7 +120,7 @@ fn what_an_interrupt_may_have_lost_is_said_again() {
     assert!(bench.hears(1, false).contains(BEGINS));
     bench.told(Told::Interrupt);
     // The CLI still gives the use a result, which says that it was interrupted.
-    bench.result(1);
+    bench.result(1, false);
     bench.did(done(true, "[a diagnostic]"));
     bench.message("more");
     let Some(Act::Command(WorkerCmd::Prompt { text })) = bench.acts().pop() else { panic!() };
@@ -182,6 +183,7 @@ fn what_the_cli_asks_for_by_itself_in_its_bypass_is_for_the_mode_alone() {
     assert_eq!(bench.answer(1).as_ref(), Ok(&input));
     bench.call(1, APPROVE, asks_for(1, "Bash", &input));
     assert!(bench.denial(1).starts_with("Nobody was asked about this call"), "a use asks once");
+    bench.result(1, true);
 
     // The mode is over by then.
     ask(&mut bench, 2);
@@ -194,7 +196,7 @@ fn what_the_cli_asks_for_by_itself_in_its_bypass_is_for_the_mode_alone() {
     bench.acts();
     bench.approve(3, "ls -a");
     assert!(bench.denial(3).starts_with("Nobody was asked about this call"));
-    bench.result(3);
+    bench.result(3, true);
     bench.approve(3, "ls");
     assert!(bench.denial(3).starts_with("Nobody was asked about this call"));
 
@@ -229,6 +231,23 @@ fn only_the_latest_calls_wait_for_what_the_cli_may_ask_and_not_too_many_at_once(
     assert!(bench.denial(1).starts_with("Nobody was asked about this call"));
 }
 
+/// Nobody judges by its reasons there, of which a request cannot hold all.
+#[test]
+fn what_is_too_much_for_a_person_is_for_the_mode_alone() {
+    let input = sends(MAX_WANT_ITEMS);
+    let mut bench = Bench::working();
+    bench.mode(HOUR);
+    bench.uses(use_of(1, "Bash", input.clone(), vec![]));
+    bench.call(1, APPROVE, asks_for(1, "Bash", &input));
+    let acts = bench.acts();
+    let [Act::Asks(1), Act::Want(want, 1)] = acts.as_slice() else { panic!("{acts:?}") };
+    assert_eq!((&*want.needs, want.waits_s), (&[WantNeed::Bypass][..], 20));
+    assert_eq!(want.shows[0].text, words(input["command"].as_str().unwrap()), "the whole call");
+    // The mode is over by then, and the agent can still do it in smaller steps.
+    bench.permit(1, None, PermitBy::Bypass);
+    assert_eq!(bench.denial(1), SPLIT);
+}
+
 /// A yes to it would hold no answer, and nobody would see the question.
 #[test]
 fn the_clis_own_question_is_refused_and_the_model_hears_of_ask_user() {
@@ -253,7 +272,8 @@ fn a_call_that_the_mode_allows_and_that_does_not_run_says_what_stood_in_its_way(
         bench.acts();
         bench.pass(MODE_WITHIN);
         let acts = bench.acts();
-        let [Act::Reply(_, reply, true), Act::Report(_)] = acts.as_slice() else {
+        let [Act::GivesUp(1, PermitEnd::Expired), Act::Reply(_, reply, true)] = acts.as_slice()
+        else {
             panic!("{acts:?}")
         };
         permission(reply).unwrap_err()

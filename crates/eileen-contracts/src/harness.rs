@@ -521,9 +521,9 @@ pub struct SessionSpec {
     /// Whether Claude in Chrome is on for it.
     pub chrome: bool,
     /// Whether it starts under the user's bypass mode (section 2.20): then with every built-in
-    /// tool but those that start agents or go on in the background, and in the CLI's own bypass
-    /// when it says [`WorkerEvent::Ready`]. A session that starts without it cannot enter that
-    /// bypass later. The brain and the librarian start without it, whatever this says.
+    /// tool but those that no session gets, and in the CLI's own bypass when it says
+    /// [`WorkerEvent::Ready`]. A session that starts without it cannot enter that bypass later.
+    /// The brain and the librarian start without it, whatever this says.
     #[serde(default)]
     pub bypass: bool,
     /// How its environment is built (section 2.12).

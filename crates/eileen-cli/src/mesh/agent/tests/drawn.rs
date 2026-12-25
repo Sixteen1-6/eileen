@@ -1,8 +1,6 @@
 //! Draws what an agent's session and its home do, in any order, and checks what must hold in every
 //! one. The home is the real book of a node, so this also says that the two agree.
 
-mod run;
-
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use eileen_contracts::ids::{AgentId, WallTime};
@@ -20,11 +18,15 @@ use self::run::Run;
 use super::permits::{asks_for, permission, shell_use};
 use super::*;
 
+mod run;
+
 /// What the session runs in its shell: a line that needs nobody's yes, a build, one that needs a yes
 /// each time, and one that only the bypass mode allows.
 const LINES: [&str; 4] = [FREE, BUILD, "frobnicate all", "sudo ls"];
 const FREE: &str = "ls";
 const BUILD: &str = "cargo test";
+/// Reads the settings of the programs that builds use. That needs nobody's yes, but may be private.
+const LOOK: &str = "Read";
 
 #[derive(Debug, Clone, Copy)]
 enum Step {
@@ -35,6 +37,9 @@ enum Step {
     Write,
     Run(usize),
     Ask,
+    Look,
+    /// A tool runs without that. The CLI on this computer asks no hook.
+    Unasked,
     /// Somebody asks for a permission in the name of the last line, but for something else.
     Forge,
     /// It gives up on one of the uses it waits for.
@@ -78,6 +83,7 @@ fn step() -> impl Strategy<Value = Step> {
         2 => Just(Step::Write),
         8 => (0_usize..4).prop_map(Step::Run),
         5 => Just(Step::Ask),
+        2 => Just(Step::Look),
         1 => Just(Step::Forge),
         3 => (0_usize..4).prop_map(Step::GiveUp),
         6 => Just(Step::Done),
@@ -90,6 +96,7 @@ fn step() -> impl Strategy<Value = Step> {
         2 => prop_oneof![1_u32..12, 40_000_u32..50_000].prop_map(Step::Wait),
         1 => prop_oneof![
             4 => Just(Step::Stray),
+            1 => Just(Step::Unasked),
             1 => Just(Step::SignedOut),
             1 => Just(Step::Crash),
             1 => Just(Step::End),
@@ -158,8 +165,11 @@ struct World {
     uses: BTreeMap<u64, bool>,
     /// The turn that each use belongs to.
     used_in: BTreeMap<u64, usize>,
-    /// The line of each use of the shell.
+    /// The line of each use of the shell, those that read what may be private, and the vendor's ids
+    /// of those that ran unasked.
     ran: BTreeMap<u64, &'static str>,
+    looks: BTreeSet<u64>,
+    unasked: BTreeSet<String>,
     /// The calls for a permission that no use of the session's makes.
     forged: BTreeSet<u64>,
     /// The hooks and calls that have no answer yet.
@@ -176,6 +186,9 @@ struct World {
     wanted: BTreeSet<u64>,
     /// Whether it heard that a build may run again.
     built: bool,
+    /// Whether it may have read something private, now and when it judged each use.
+    has_read: bool,
+    judged: BTreeMap<u64, bool>,
     /// The uses whose question or request the agent withdrew since the last check.
     withdrawn: Vec<u64>,
     /// Whether the agent heard an interrupt for the turn under way.
@@ -188,9 +201,10 @@ struct World {
     /// The use that each question belongs to, and each answer.
     questions: BTreeMap<u64, u64>,
     answers: BTreeMap<String, u64>,
-    /// The requests that the home may answer, each with its use, the uses it said yes to, and those
-    /// of them that may run again.
+    /// The requests that the home may answer, each with its use, how the one of each use ended, the
+    /// uses it said yes to, and those of them that may run again.
     wants: BTreeMap<u64, (Want, u64)>,
+    ends: BTreeMap<u64, PermitEnd>,
     allowed: BTreeSet<u64>,
     lasting: BTreeSet<u64>,
     /// Whether it knows the bypass mode, whether that is on, and whether the agent has heard so.
@@ -233,6 +247,9 @@ impl Out for World {
                 if let Some(line) = self.ran.get(&number).filter(|_| passes) {
                     assert!(self.is_free(line), "nobody allowed {line:?}");
                 }
+                if passes && self.looks.contains(&number) {
+                    self.reads();
+                }
                 if passes && self.uses.get(&number) == Some(&true) {
                     // Many of them ask in the same words.
                     let args = json!({ "question": format!("Shall I do {}?", number % 2) });
@@ -258,21 +275,7 @@ impl Out for World {
                 assert!(answered, "an error is a broken tool to the CLI and no denial");
                 let number = self.calls.remove(&call).expect("it was looked up");
                 let allowed = permission(&text);
-                match &allowed {
-                    Ok(runs) => {
-                        assert!(self.allowed.contains(&number), "nobody said yes to use {number}");
-                        assert_eq!(*runs, input(number, self.ran[&number]), "that was not shown");
-                        self.built |= self.lasting.contains(&number);
-                    }
-                    Err(why) if why.starts_with("This was withdrawn") => {
-                        self.withdrawn.push(number);
-                    }
-                    // Its home does not hear of this one.
-                    Err(why) if why.starts_with("Too many") => {
-                        self.wanted.insert(number);
-                    }
-                    Err(_) => {}
-                }
+                self.hears_of(number, &allowed);
                 self.result(number, allowed.is_ok());
             }
             Act::Reply(call, text, answered) => {
@@ -291,7 +294,8 @@ impl Out for World {
             )
             | Act::Report(_)
             | Act::Ask(..)
-            | Act::Want(..) => panic!("an agent has no use for it"),
+            | Act::Want(..)
+            | Act::GivesUp(..) => panic!("an agent has no use for it"),
         }
     }
 
@@ -319,12 +323,22 @@ impl Out for World {
         assert!(self.wanted.insert(number), "a use asks once");
         let shown: Vec<_> = want.shows.iter().map(|part| part.text.get().as_str()).collect();
         assert_eq!(shown, [self.ran[&number], &says(number)], "what is shown is what may run");
+        let says = |rule| want.why.iter().any(|why| why.rule.get() == rule);
+        let has_read = self.judged[&number] && !says("cli_asks");
+        assert_eq!(says("has_read"), has_read, "whoever says yes has to know what it read");
         if want.needs.contains(&WantNeed::Bypass) && !self.knows_mode {
             return Err(CannotAsk::NoBypass);
         }
         let news = self.book.record(AGENT, AgentEvent::Wants(want), WallTime(0));
         self.see(&news);
         news.last().map(|entry| entry.seq).ok_or(CannotAsk::TooMany)
+    }
+
+    fn give_up(&mut self, request: u64, how: PermitEnd) -> bool {
+        assert!([PermitEnd::Expired, PermitEnd::Withdrawn].contains(&how), "{how:?} is the home's");
+        let news = self.book.record(AGENT, AgentEvent::Permitted { request, how }, WallTime(0));
+        self.see(&news);
+        !news.is_empty()
     }
 
     fn covered(&mut self) -> Covered {
@@ -342,6 +356,43 @@ impl World {
     /// Whether `line` runs without a question.
     fn is_free(&self, line: &str) -> bool {
         (line == FREE && !self.old) || (line == BUILD && self.built)
+    }
+
+    /// A call runs that may read something private. Whoever allowed the build did not know of it.
+    fn reads(&mut self) {
+        self.built &= mem::replace(&mut self.has_read, true);
+    }
+
+    /// The CLI hears whether use `number` may run, and with which input.
+    fn hears_of(&mut self, number: u64, allowed: &Result<Value, String>) {
+        match allowed {
+            Ok(runs) => {
+                assert!(self.allowed.contains(&number), "nobody said yes to use {number}");
+                assert_eq!(*runs, input(number, self.ran[&number]), "that was not shown");
+                // One that Eileen does not know may read anything.
+                if ![FREE, BUILD].contains(&self.ran[&number]) {
+                    self.reads();
+                }
+                let knew = self.judged[&number] == self.has_read;
+                self.built |= knew && self.lasting.contains(&number);
+            }
+            Err(why) if why.starts_with("This was withdrawn") => {
+                self.withdrawn.push(number);
+            }
+            Err(why) => {
+                // Its home does not hear of this one.
+                if why.starts_with("Too many") {
+                    self.wanted.insert(number);
+                }
+                // What the agent hears is what the home has of it.
+                let end = self.ends.get(&number);
+                assert_ne!(end, Some(&PermitEnd::Allowed), "somebody said yes: {why}");
+                let late = ["The person did not answer in time", "The bypass mode allows"]
+                    .iter()
+                    .any(|words| why.starts_with(words));
+                assert!(!late || end == Some(&PermitEnd::Expired), "{end:?}: {why}");
+            }
+        }
     }
 
     /// Whether the session still waits for what the agent says about use `number`, as far as the
@@ -442,14 +493,13 @@ impl World {
             self.uses.insert(number, asks);
             self.used_in.insert(number, self.turns.len());
             self.hooks.insert(number);
-            self.written.push_back(WorkerEvent::ToolUse {
-                tool_use_id: used(number),
-                name: tool.to_owned(),
-                input: Untrusted::new(json!({})),
-            });
+            self.written.push_back(tool_use(number, tool, json!({})));
             let hook = if let Some(line) = line {
                 self.ran.insert(number, line);
                 shell_use(number, input(number, line))
+            } else if tool == LOOK {
+                self.looks.insert(number);
+                hook(number, tool, PathClass::Toolchain)
             } else {
                 hook(number, tool, PathClass::JobFolder)
             };
@@ -472,6 +522,16 @@ impl World {
         self.flight.push_back(call(number, APPROVE, asks));
     }
 
+    /// A tool runs in its turn, and nobody asked about it.
+    fn runs_unasked(&mut self) {
+        if self.in_turn && self.shown {
+            let number = self.new_number();
+            self.used_in.insert(number, self.turns.len());
+            self.unasked.insert(used(number));
+            self.written.extend([tool_use(number, "Bash", json!({})), result(number, true)]);
+        }
+    }
+
     /// A call for a permission arrives that fits no use: the last one's with another line.
     fn forge(&mut self) {
         let of = self.ran.keys().next_back().copied().unwrap_or_default();
@@ -488,8 +548,7 @@ impl World {
             // In a turn that was interrupted, the model may never read it.
             let news = self.beside.remove(&number).filter(|_| !self.interrupted);
             self.knows = self.knows.max(news.unwrap_or_default());
-            let tool_use_id = used(number);
-            self.written.push_back(WorkerEvent::ToolResult { tool_use_id, ok, observed: None });
+            self.written.push_back(result(number, ok));
         }
     }
 
@@ -555,8 +614,9 @@ impl World {
                     let number = self.taking.expect("only a call asks");
                     self.wants.insert(entry.seq, (want.clone(), number));
                 }
-                AgentEvent::Permitted { request, .. } => {
-                    assert!(self.wants.remove(request).is_some());
+                AgentEvent::Permitted { request, how } => {
+                    let (_, number) = self.wants.remove(request).expect("it was open");
+                    self.ends.insert(number, *how);
                 }
                 AgentEvent::TurnEnded { .. } => {
                     self.ended += 1;
@@ -619,7 +679,8 @@ proptest! {
         prop_assert!(world.calls.is_empty(), "calls without an answer: {:?}", world.calls);
         prop_assert!(world.ended <= world.messages.len(), "no more than one end for each message");
         if agent.over().is_some() {
-            let why = world.stopped || world.broke || world.deaf || world.mute;
+            let unasked = !world.unasked.is_empty();
+            let why = world.stopped || world.broke || world.deaf || world.mute || unasked;
             prop_assert!(why, "it is gone for no reason");
             let ends = world.stopped || world.ended >= world.turns.len();
             prop_assert!(ends, "the message it was gone in has no end");

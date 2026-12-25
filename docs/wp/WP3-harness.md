@@ -1239,8 +1239,13 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     signed-in account the CLI reads web pages through an agent; denied by its name, it gives
     `WebFetch` back.
   - **What the CLI still asks in its bypass**, for whoever answers `approve` there. An `approve`
-    call about one of these can come with no `ask` of the guard before it. From the section "Actions
-    no mode auto-approves" of its page on [permission
+    call about one of these can come with no `ask` of the guard before it; what the guard denied
+    never comes. No list of them is whole: the
+    [changelog](https://code.claude.com/docs/en/changelog) of 2.1.326 says that some more calls ask
+    or are refused there, PowerShell commands among them, and does not name them. So while the mode
+    covers a session, `approve` has to go by the mode for whatever comes, and only a wipe and a
+    question to the person go another way. Named in the section "Actions no mode auto-approves" of
+    the page on [permission
     modes](https://code.claude.com/docs/en/permission-modes#actions-no-mode-auto-approves), read on
     2026-12-24:
     - a Bash command that removes a [critical
@@ -1259,7 +1264,9 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     - `AskUserQuestion`. A yes with the stored input holds no answer to its question, so the guard
       does better to deny it and to name `ask_user`;
     - what an organization's managed settings add: `ask` rules, and reads outside the session's
-      folders where those are blocked.
+      folders where those are blocked;
+    - and from the changelog of 2.1.323, the tool with which an agent finishes the sign-in to an MCP
+      server.
 
     No `allow` of a hook or a rule settles the deletions. In a `-p` run the prompt tool does, with no
     time limit of the CLI's own. The [hooks
@@ -1267,9 +1274,10 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     `ExitPlanMode`: an agent can go into plan mode by itself and needs a yes, with its input, to
     leave it. The section's other cases cannot come up in Eileen's sessions: connectors are off,
     messages between sessions are refused, and `SendMessage` and `McpEvents` are kept out. What the
-    CLI does not ask but deny in every mode is PowerShell's
+    CLI does not ask but deny is PowerShell's
     [`Remove-Item`](https://code.claude.com/docs/en/permission-modes#remove-item-in-powershell) on a
-    system folder or on a target that ends in a wildcard.
+    system folder or on a target that ends in a wildcard, and since 2.1.326 a write to its own
+    sign-in files with its file tools.
   - **Not recorded yet**: all of it with the real CLI. Its documentation gives the request, the flag
     and the tools, and the approval contract test showed on 2.1.304 that the guard's `ask` and
     `deny` hold in `bypassPermissions`. `real_claude::bypass` has two tests, which the owner runs:

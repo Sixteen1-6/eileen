@@ -38,6 +38,8 @@ impl Run {
             Step::Write => self.world.uses("Write", None),
             Step::Run(which) => self.world.uses("Bash", LINES.get(which).copied()),
             Step::Ask => self.world.uses(ASK_USER_THERE, None),
+            Step::Look => self.world.uses(LOOK, None),
+            Step::Unasked => self.world.runs_unasked(),
             Step::Forge => self.world.forge(),
             Step::GiveUp(which) => {
                 let number = self.world.uses.keys().cycle().nth(which).copied();
@@ -110,7 +112,7 @@ impl Run {
         let (request, number) = (*request, *number);
         let by = if want.needs.contains(&WantNeed::Bypass) { PermitBy::Bypass } else { by };
         if by == PermitBy::Bypass && self.world.mode && answer != PermitAnswer::Deny {
-            // No part of Eileen shows the mode to this book, so it takes no yes by it.
+            // Nothing shows the mode to this book, so it takes no yes by it.
             let event = AgentEvent::Permitted { request, how: PermitEnd::Allowed };
             let news = self.world.book.record(AGENT, event, WallTime(0));
             self.world.see(&news);
@@ -119,13 +121,17 @@ impl Run {
             self.world.orders.push_back(Told::Permit { request, allowed, by, words: None });
             return;
         }
-        let answer = if by == PermitBy::Bypass { PermitAnswer::Deny } else { answer };
         let may_last = want.covers == WantCovers::SameCall && by == PermitBy::Person;
         let lasts = answer == PermitAnswer::AllowSame;
         let answer = if lasts && !may_last { PermitAnswer::AllowOnce } else { answer };
         let shown = digest(want).unwrap();
         let permit = PermitAgent { agent: AGENT, request, shown, answer, by, words: None };
-        assert!(self.world.order(name::PERMIT, to_value(permit).unwrap()), "it was open");
+        let counts = answer == PermitAnswer::Deny || by != PermitBy::Bypass;
+        let ordered = self.world.order(name::PERMIT, to_value(permit).unwrap());
+        assert_eq!(ordered, counts, "it was open, and nobody can say yes by a mode that is off");
+        if !counts {
+            return;
+        }
         if answer != PermitAnswer::Deny {
             self.world.allowed.insert(number);
         }
@@ -137,17 +143,26 @@ impl Run {
     fn read(&mut self) {
         if let Some(event) = self.world.written.pop_front() {
             self.world.seen |= matches!(event, WorkerEvent::Init { .. });
-            if let WorkerEvent::ToolResult { tool_use_id, .. } = &event {
+            let unasked = if let WorkerEvent::ToolResult { tool_use_id, .. } = &event {
                 self.world.settled.insert(tool_use_id.clone());
-            }
+                self.world.unasked.contains(tool_use_id)
+            } else {
+                false
+            };
             self.heard(Heard::Did(event));
+            let ends = self.agent.ending.is_some() || self.is_over();
+            assert!(ends || !unasked, "a tool ran unasked, and the agent works on");
         }
     }
 
     fn arrive(&mut self) {
         if let Some(heard) = self.world.flight.pop_front() {
-            if let Heard::Call(id, _) = &heard {
-                self.world.taking = self.world.calls.get(id).copied();
+            match &heard {
+                Heard::Call(id, _) => self.world.taking = self.world.calls.get(id).copied(),
+                Heard::Hook(HookRequest::PreToolUse { request, .. }) => {
+                    self.world.judged.insert(*request, self.world.has_read);
+                }
+                Heard::Hook(_) | Heard::Did(_) => {}
             }
             self.heard(heard);
             if let Some(number) = self.world.taking.take()
@@ -183,6 +198,7 @@ impl Run {
             if self.is_over() {
                 return;
             }
+            assert!(self.agent.due().is_none_or(|next| next > due), "it would never come to rest");
         }
         self.now = until;
     }

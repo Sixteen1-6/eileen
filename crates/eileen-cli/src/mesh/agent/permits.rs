@@ -12,7 +12,10 @@
 //!   second call or one from another computer.
 //! - **A yes says what it is for.** Most are for one call. A person may let one that only runs the
 //!   project's own code, such as a build, run again until the agent ends, and then only what the
-//!   agent says about it may differ. Nothing that the bypass mode allowed runs again after it.
+//!   agent says about it may differ. That is over as well once the agent may have read what is not
+//!   its own, which a build could pass on: the person did not know of it. Each request says so from
+//!   then on, so a yes to it can last again. Nothing that the bypass mode allowed runs again after
+//!   it.
 //! - **What no yes allows** goes to the home too, since the person may have switched on the bypass
 //!   mode there. If not, the agent hears why it may not. Nothing opens Eileen's own files. What the
 //!   agent hears of the mode itself is in `permits/mode.rs`.
@@ -24,6 +27,8 @@
 //! - **Every request closes**: with its answer, once its time is over, with its use, with the turn
 //!   and with the agent. Whatever closes it, the CLI's call gets one answer and never an error,
 //!   which would be a broken tool to the CLI and no denial.
+//! - **An answer that came just before the time was over counts**, also if it is heard after that.
+//!   The home has it as given, so the agent does not hear that nobody answered.
 //!
 //! # Prior art
 //!
@@ -41,13 +46,14 @@ use std::time::Duration;
 use eileen_contracts::harness::{HookDecision, HookRequest};
 use eileen_contracts::ids::WorkerSessionId;
 use eileen_contracts::jobs::{JobKind, ObservedSource, Taint, Tier};
-use eileen_contracts::mesh::{AgentEvent, PermitBy, PermitEnd, Want, WantCovers, WantNeed};
+use eileen_contracts::mesh::{PermitBy, PermitEnd, Want, WantCovers, WantNeed};
 use eileen_contracts::tools::worker::{Approve, ApproveReply, PendingAsk};
 use eileen_core::tiers::{self, Why, claude_tool_tier};
 use eileen_mesh::host::{CannotAsk, Covered};
 use serde_json::Value;
 
 use self::mode::Mode;
+use self::want::Known;
 pub(in crate::mesh) use self::want::{ANSWER_WITHIN_S, LEAVES_LINES};
 use super::{ASK_USER, Call, NO_TOOL, Out};
 
@@ -68,6 +74,8 @@ const GO_ON: &str = "Do not try the same in another way. Go on without it, or as
 const TOO_LONG: &str = "This needs a person's yes and is too long for a person to read, so nobody \
                         was asked. Do it in smaller steps, or write it to a file in your folder \
                         first.";
+const TOO_MUCH: &str = "This needs a person's yes and does too many things at once for a person to \
+                        judge, so nobody was asked. Split it into several calls.";
 /// The same in the bypass mode, which has no limit but this.
 const TOO_LONG_TO_SEND: &str = "This is too long for the computer you work for, which has to allow \
                                 it in the bypass mode too, so it did not run. Do it in smaller \
@@ -112,6 +120,8 @@ pub(super) struct Ask {
     pending: PendingAsk,
     want: Want,
     private_read: bool,
+    /// Whether the request says that the agent may have read before what is not its own.
+    has_read: bool,
     /// What the agent hears when nobody can say yes.
     refusal: String,
 }
@@ -123,7 +133,7 @@ impl Ask {
         let pending = PendingAsk::from_guard_ask(hook)?;
         let want = want::of_the_cli(pending.tool_name(), pending.input().get(), folder)?;
         let refusal = format!("{NEVER} {} {GO_ON}", want::CLI_ASKS);
-        Some(Self { pending, want, private_read: false, refusal })
+        Some(Self { pending, want, private_read: false, has_read: false, refusal })
     }
 
     /// Whether no yes is enough for it.
@@ -148,7 +158,8 @@ pub(super) struct Open {
     /// The CLI's call for the permission.
     call: Call,
     ask: Ask,
-    until: Duration,
+    /// When its time is over; `None` once it was answered and that is on its way.
+    until: Option<Duration>,
 }
 
 /// The permissions of one agent.
@@ -187,7 +198,7 @@ impl Permits {
 
     /// When to call [`Permits::tick`] at the latest.
     pub(super) fn due(&self) -> Option<Duration> {
-        self.open.values().map(|open| open.until).min()
+        self.open.values().filter_map(|open| open.until).min()
     }
 
     /// What is to become of the use that `hook` asks about. The agent does work of `kind` in
@@ -233,10 +244,15 @@ impl Permits {
         if is_for(Why::EileenData) {
             return Judged::Refused(refusal);
         }
-        let asks = want::want(tool, input, folder, &verdict, itself)
-            .and_then(|want| Some((want, PendingAsk::from_guard_ask(hook)?)));
-        let Some((want, pending)) = asks else {
-            return Judged::Refused(self.too_long(never).map_or(refusal, str::to_owned));
+        let has_read = self.taint.private_read;
+        let known = Known { verdict: &verdict, itself, has_read, under_mode: self.mode.is_on() };
+        let asks = want::want(tool, input, folder, known)
+            .and_then(|want| Ok((want, PendingAsk::from_guard_ask(hook).ok_or(TOO_LONG)?)));
+        let (want, pending) = match asks {
+            Ok(asks) => asks,
+            Err(why) => {
+                return Judged::Refused(self.too_much(why, never).map_or(refusal, str::to_owned));
+            }
         };
         // The same line can do more than it did, as when a path of it leads elsewhere by now.
         if want.covers == WantCovers::SameCall
@@ -244,13 +260,18 @@ impl Permits {
         {
             return free();
         }
-        Judged::Asks(Box::new(Ask { pending, want, private_read, refusal }))
+        // One that the mode alone allows since it is too much for a person: once the mode is over,
+        // the agent can still split it.
+        let too_much = !never && want.needs == [WantNeed::Bypass];
+        let refusal = if too_much { TOO_MUCH.to_owned() } else { refusal };
+        Judged::Asks(Box::new(Ask { pending, want, private_read, has_read, refusal }))
     }
 
-    /// What the agent hears of a call that is too long to ask for, unless the reason is that `never`
-    /// a yes allows it.
-    fn too_long(&self, never: bool) -> Option<&'static str> {
-        if self.mode.is_on() { Some(TOO_LONG_TO_SEND) } else { (!never).then_some(TOO_LONG) }
+    /// What the agent hears of a call that is too much to ask for, as `why` says, unless the reason
+    /// is that `never` a yes allows it.
+    fn too_much(&self, why: &'static str, never: bool) -> Option<&'static str> {
+        // In the mode only the length is a limit.
+        if self.mode.is_on() { Some(TOO_LONG_TO_SEND) } else { (!never).then_some(why) }
     }
 
     /// The answer for a use that was `judged`, in a turn that goes on.
@@ -258,7 +279,7 @@ impl Permits {
         let deny = |reason: &str| HookDecision::Deny { reason: reason.to_owned() };
         match judged {
             Judged::Free { private_read, cli_asks } => {
-                self.taint.private_read |= private_read;
+                self.reads(private_read);
                 if let Some(ask) = cli_asks {
                     if self.passed.len() >= MAX_PASSED {
                         self.passed.remove(0);
@@ -276,6 +297,15 @@ impl Permits {
                 self.held.push(*ask);
                 HookDecision::Ask { reason, words: None }
             }
+        }
+    }
+
+    /// A call runs, and `private` says whether it may read what is not the agent's. The first one
+    /// that may ends each yes that was to last.
+    fn reads(&mut self, private: bool) {
+        if private && !self.taint.private_read {
+            self.taint.private_read = true;
+            self.again.clear();
         }
     }
 
@@ -316,13 +346,13 @@ impl Permits {
                 let tool = logged(ask.pending.tool_name());
                 tracing::info!(ws_id = %self.session, number, tool, "an agent asks for a permission");
                 let until = now.saturating_add(Duration::from_secs(ask.want.waits_s.into()));
-                self.open.insert(number, Open { call, ask, until });
+                self.open.insert(number, Open { call, ask, until: Some(until) });
             }
             Err(why) => {
                 let words: &str = match why {
                     CannotAsk::Nobody | CannotAsk::NoBypass => &ask.refusal,
                     CannotAsk::TooLong => {
-                        self.too_long(ask.needs_the_mode()).unwrap_or(&ask.refusal)
+                        self.too_much(TOO_LONG, ask.needs_the_mode()).unwrap_or(&ask.refusal)
                     }
                     CannotAsk::TooMany => TOO_MANY,
                     CannotAsk::Ended => WITHDRAWN,
@@ -332,36 +362,43 @@ impl Permits {
         }
     }
 
-    /// Settles the request `number` as the agent's home says.
+    /// Settles the request `number` as the agent's home says. Gives the vendor's id of the use that
+    /// may run now, if one may.
     pub(super) fn answered(
         &mut self,
         number: u64,
         answer: Answer,
         now: Duration,
         out: &mut impl Out,
-    ) {
+    ) -> Option<String> {
         // One that closed while its answer was on its way has had its own.
-        let Some(Open { call, ask, until: _ }) = self.open.remove(&number) else { return };
+        let Open { call, ask, until: _ } = self.open.remove(&number)?;
         let Answer { allowed, by, words } = answer;
         tracing::info!(ws_id = %self.session, number, ?allowed, ?by, "a permission was answered");
         let Some(allowed) = allowed else {
-            return deny(call, refused(&ask, by, words.as_deref()), now, out);
+            deny(call, refused(&ask, by, words.as_deref()), now, out);
+            return None;
         };
         // FIXME(BUILD.md 6.13, S2): look the paths up again first, and refuse when one leads
         // elsewhere by now, since a link may have changed while the person read. Only the runtime
         // can look, and it does so for a hook alone. It needs a way to place the paths of a call
         // again when the core or a node asks for that.
-        self.taint.private_read |= ask.private_read;
-        // The answer says so, and never the request, which only says what may be answered.
-        if allowed == WantCovers::SameCall && self.again.len() < MAX_AGAIN {
+        self.reads(ask.private_read);
+        // The answer says so, and never the request, which only says what may be answered. Whoever
+        // gave it did not know of what the agent may have read since it asked.
+        let knew = ask.has_read == self.taint.private_read;
+        if allowed == WantCovers::SameCall && knew && self.again.len() < MAX_AGAIN {
             self.again.extend(want::known_by(&ask.want));
         }
+        let used = ask.pending.tool_use_id().to_owned();
         call.answer(ApproveReply::allow(ask.pending).text(), false, now, out);
+        Some(used)
     }
 
     /// Closes what nobody answered in time.
     pub(super) fn tick(&mut self, now: Duration, out: &mut impl Out) {
-        self.close(|open| open.until <= now, PermitEnd::Expired, now, out);
+        let is_over = |open: &Open| open.until.is_some_and(|until| until <= now);
+        self.close(is_over, PermitEnd::Expired, now, out);
     }
 
     /// The use with the vendor's id `used` has a result, so the session waits for nothing about it
@@ -382,7 +419,7 @@ impl Permits {
         self.close(|_| true, PermitEnd::Withdrawn, now, out);
     }
 
-    /// Closes each request that is `such` a one, for the session and for the home.
+    /// Closes each request that is `such` a one, for the home and for the session.
     fn close(
         &mut self,
         such: impl Fn(&Open) -> bool,
@@ -390,8 +427,14 @@ impl Permits {
         now: Duration,
         out: &mut impl Out,
     ) {
-        let closed = self.open.extract_if(.., |_, open| such(open));
-        for (request, Open { call, ask, until: _ }) in closed {
+        let mut answered = BTreeMap::new();
+        for (request, open) in self.open.extract_if(.., |_, open| such(open)) {
+            let counts = out.give_up(request, how);
+            if how == PermitEnd::Expired && !counts {
+                answered.insert(request, Open { until: None, ..open });
+                continue;
+            }
+            let Open { call, ask, until: _ } = open;
             let words = if how != PermitEnd::Expired {
                 WITHDRAWN
             } else if !ask.needs_the_mode() {
@@ -403,8 +446,8 @@ impl Permits {
                 &ask.refusal
             };
             deny(call, words, now, out);
-            out.report(AgentEvent::Permitted { request, how });
         }
+        self.open.append(&mut answered);
     }
 }
 
@@ -436,6 +479,6 @@ fn refused(ask: &Ask, by: PermitBy, words: Option<&str>) -> String {
 }
 
 /// The name of a tool for the log.
-fn logged(tool: &str) -> &str {
+pub(super) fn logged(tool: &str) -> &str {
     tool.get(..tool.floor_char_boundary(MAX_LOGGED)).unwrap_or_default()
 }

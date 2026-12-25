@@ -34,7 +34,9 @@ use eileen_contracts::config::RoutingConfig;
 use eileen_contracts::core_io::{Effect, Rung};
 use eileen_contracts::ids::{ConnectorId, JobId, SessionId, TraceCtx, Untrusted, WorkerSessionId};
 use eileen_contracts::jobs::{JobKind, Route, Tier};
-use eileen_contracts::mesh::{AgentEnd, AgentEvent, QuestionPart, RouteOffer, StartAgent, Want};
+use eileen_contracts::mesh::{
+    AgentEnd, AgentEvent, PermitEnd, QuestionPart, RouteOffer, StartAgent, Want,
+};
 use eileen_contracts::tools::{ObservesRule, ResultBudget, TierRule, ToolSpec};
 use eileen_core::worker_policy::{Worker, session_spec};
 use eileen_harness::HarnessConfig;
@@ -411,6 +413,10 @@ impl Out for Says {
 
     fn want(&mut self, want: Want) -> Result<u64, CannotAsk> {
         self.home.want(want)
+    }
+
+    fn give_up(&mut self, request: u64, how: PermitEnd) -> bool {
+        self.home.give_up(request, how)
     }
 
     fn covered(&mut self) -> Covered {

@@ -1103,7 +1103,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         "bypass": {
           "default": false,
-          "description": "Whether it starts under the user's bypass mode (section 2.20): then with every built-in\ntool but those that start agents or go on in the background, and in the CLI's own bypass\nwhen it says [`WorkerEvent::Ready`]. A session that starts without it cannot enter that\nbypass later. The brain and the librarian start without it, whatever this says.",
+          "description": "Whether it starts under the user's bypass mode (section 2.20): then with every built-in\ntool but those that no session gets, and in the CLI's own bypass when it says\n[`WorkerEvent::Ready`]. A session that starts without it cannot enter that bypass later.\nThe brain and the librarian start without it, whatever this says.",
           "type": "boolean"
         },
         "chrome": {

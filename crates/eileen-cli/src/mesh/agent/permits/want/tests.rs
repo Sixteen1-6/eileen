@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
 
 use eileen_contracts::ids::Personal;
-use eileen_contracts::mesh::MAX_WANT_ITEMS;
 use eileen_core::shell::Unclear;
 use proptest::prelude::*;
 use serde_json::{Map, json};
@@ -136,6 +135,9 @@ fn the_main_parts_of_a_call_have_names_and_stand_in_the_order_to_read_them() {
         ("Bash", json!({"description": "Lists", "command": "ls"}), {
             vec![("command", "ls"), ("the agent says", "Lists")]
         }),
+        ("PowerShell", json!({"description": "Lists", "command": "ls"}), {
+            vec![("command", "ls"), ("the agent says", "Lists")]
+        }),
         ("Write", json!({"content": "a\nb", "file_path": "/a"}), {
             vec![("file", "/a"), ("content", "a\nb")]
         }),
@@ -187,21 +189,67 @@ fn each_rule_has_a_name_and_a_sentence_of_its_own() {
     assert!(words.iter().all(|words| words.ends_with('.')), "{words:?}");
 }
 
-#[test]
-fn a_request_names_the_strongest_reasons_and_counts_the_rest() {
-    let many = |count| -> Vec<_> {
-        (0..count).map(|n| reason(Why::UnknownAmongOthers, &format!("tool{n}"))).collect()
-    };
-    let all = why(&many(MAX_WHY), false);
-    assert_eq!((all.len(), &all[MAX_WHY - 1].about), (MAX_WHY, &Some(text("tool7"))));
-    let more = why(&many(MAX_WHY + 2), false);
-    let rest = "There are more reasons like these (2).";
-    let rest = WantReason { rule: text("more"), text: text(rest), about: None };
-    assert_eq!((more.len(), &more[..MAX_WHY], &more[MAX_WHY]), (MAX_WHY + 1, &all[..], &rest));
-    assert!(why(&many(MAX_WHY + 2), true).len() <= MAX_WANT_ITEMS);
+/// So many reasons, each about another command.
+fn many(count: usize) -> Vec<Reason> {
+    (1..=count).map(|n| reason(Why::UnknownAmongOthers, &format!("tool{n}"))).collect()
+}
 
-    // The agent reads the same. What it is about is quoted, so that it is no sentence of Eileen's.
+/// What a person is asked about a shell command of this `length`.
+fn asks(
+    length: usize,
+    reasons: Vec<Reason>,
+    [itself, has_read, under_mode]: [bool; 3],
+) -> Result<Want, &'static str> {
+    let input = json!({ "command": "x".repeat(length) });
+    let (tier, by_hand) = (Tier::Consequential, false);
+    let verdict = &Verdict { tier, by_hand, private_read: false, reasons };
+    want("Bash", &input, "/there", Known { verdict, itself, has_read, under_mode })
+}
+
+#[test]
+fn a_request_has_all_reasons_or_nobody_is_asked() {
+    // That the CLI may read the line itself is one of them, and that the agent has read something.
+    for (itself, has_read) in [(false, false), (true, false), (false, true), (true, true)] {
+        let most = MAX_WANT_ITEMS - usize::from(itself) - usize::from(has_read);
+        let all = asks(1, many(most), [itself, has_read, false]).unwrap().why;
+        let about: Vec<_> = all.iter().filter_map(|why| why.about.as_ref()).collect();
+        assert_eq!((all.len(), about.len()), (MAX_WANT_ITEMS, most));
+        assert_eq!(about.last(), Some(&&text(&format!("tool{most}"))));
+        assert_eq!(asks(1, many(most + 1), [itself, has_read, false]), Err(TOO_MUCH));
+    }
+}
+
+/// Nobody judges by its reasons there. Some are missing, so no person may see it after the mode.
+#[test]
+fn in_the_bypass_mode_a_call_can_have_more_reasons_and_is_for_the_mode_alone() {
+    let asks = |count| {
+        let want = asks(1, many(count), [false, false, true]).unwrap();
+        (want.why.len(), want.needs, want.waits_s)
+    };
+    let most = MAX_WANT_ITEMS;
+    assert_eq!(asks(most), (most, vec![WantNeed::Yes], ANSWER_WITHIN_S));
+    assert_eq!(asks(most + 1), (most, vec![WantNeed::Bypass], MODE_WITHIN_S));
+}
+
+#[test]
+fn a_request_holds_as_much_as_the_contract_takes() {
+    let around = r#"Bash{"command":""}"#.len();
+    let most = MAX_WANT_BYTES - around;
+    for under_mode in [false, true] {
+        assert!(asks(most, many(1), [false, false, under_mode]).is_ok());
+        assert_eq!(asks(most + 1, many(1), [false, false, under_mode]), Err(TOO_LONG));
+    }
+}
+
+/// What a reason is about is quoted, so that it is no sentence of Eileen's.
+#[test]
+fn an_agent_reads_the_same_reasons_and_how_many_there_are_more() {
     let reasons = [reason(Why::PowerShell, ""), reason(Why::Network, "curl \"x\"\ny")];
     let read = "Eileen cannot read PowerShell. It uses the network: \"curl \\\"x\\\"\\ny\".";
     assert_eq!(because(&reasons, false), read);
+
+    let all = because(&many(MAX_WANT_ITEMS), false);
+    let last = format!("Eileen does not know this one of its commands: \"tool{MAX_WANT_ITEMS}\".");
+    assert!(all.ends_with(&last), "{all}");
+    assert_eq!(because(&many(MAX_WANT_ITEMS + 2), false), format!("{all} And 2 more."));
 }
