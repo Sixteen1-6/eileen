@@ -5,7 +5,7 @@ expression: "frames(cases.iter().map(|(name, frame)| ((*name).to_owned(), frame)
 # a summary on several lines
 overlay 1584,854 320x0 opacity 90%
 strip 1584,860 320x164 opacity 90%
-  fill 1584,860 320x164 r10 #18181ce6
+  fill 1584,860 320x164 r10 #18181cff
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #f2f2f2ff
   hit 1592,984 32x32 "mute"
@@ -24,7 +24,7 @@ strip 1584,860 320x164 opacity 90%
 # a summary that needs pages
 overlay 1584,456 320x0 opacity 90%
 strip 1584,462 320x562 opacity 90%
-  fill 1584,462 320x562 r10 #18181ce6
+  fill 1584,462 320x562 r10 #18181cff
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #f2f2f2ff
   hit 1592,984 32x32 "mute"
@@ -44,7 +44,7 @@ strip 1584,462 320x562 opacity 90%
 # a summary with hidden characters
 overlay 1584,908 320x0 opacity 90%
 strip 1584,914 320x110 opacity 90%
-  fill 1584,914 320x110 r10 #18181ce6
+  fill 1584,914 320x110 r10 #18181cff
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #f2f2f2ff
   hit 1592,984 32x32 "mute"
@@ -60,7 +60,7 @@ strip 1584,914 320x110 opacity 90%
 # a summary that says nothing
 overlay 1584,908 320x0 opacity 90%
 strip 1584,914 320x110 opacity 90%
-  fill 1584,914 320x110 r10 #18181ce6
+  fill 1584,914 320x110 r10 #18181cff
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #f2f2f2ff
   hit 1592,984 32x32 "mute"
@@ -76,7 +76,7 @@ strip 1584,914 320x110 opacity 90%
 # a greyed line to click on
 overlay 1584,128 320x0 opacity 90%
 strip 1584,16 320x106 opacity 90%
-  fill 1584,16 320x106 r10 #18181ce6
+  fill 1584,16 320x106 r10 #18181cff
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
@@ -88,7 +88,7 @@ strip 1584,16 320x106 opacity 90%
 # one that is too long for a click
 overlay 1584,128 320x0 opacity 90%
 strip 1584,16 320x106 opacity 90%
-  fill 1584,16 320x106 r10 #18181ce6
+  fill 1584,16 320x106 r10 #18181cff
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"

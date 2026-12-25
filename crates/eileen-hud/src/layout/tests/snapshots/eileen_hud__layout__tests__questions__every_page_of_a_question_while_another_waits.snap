@@ -5,7 +5,7 @@ expression: frames(cases)
 # page 1
 overlay 1030,26 320x0 opacity 90%
 strip 1030,32 320x372 opacity 90%
-  fill 1030,32 320x372 r10 #18181ce6
+  fill 1030,32 320x372 r10 #18181cff
   fill 1038,364 32x32 r16 #3a3a44ff
   icon 1044,370 20x20 Mic #f2f2f2ff
   hit 1038,364 32x32 "mute"
@@ -35,7 +35,7 @@ strip 1030,32 320x372 opacity 90%
 # page 2
 overlay 1030,26 320x0 opacity 90%
 strip 1030,32 320x372 opacity 90%
-  fill 1030,32 320x372 r10 #18181ce6
+  fill 1030,32 320x372 r10 #18181cff
   fill 1038,364 32x32 r16 #3a3a44ff
   icon 1044,370 20x20 Mic #f2f2f2ff
   hit 1038,364 32x32 "mute"
@@ -68,7 +68,7 @@ strip 1030,32 320x372 opacity 90%
 # page 3
 overlay 1030,26 320x0 opacity 90%
 strip 1030,32 320x372 opacity 90%
-  fill 1030,32 320x372 r10 #18181ce6
+  fill 1030,32 320x372 r10 #18181cff
   fill 1038,364 32x32 r16 #3a3a44ff
   icon 1044,370 20x20 Mic #f2f2f2ff
   hit 1038,364 32x32 "mute"

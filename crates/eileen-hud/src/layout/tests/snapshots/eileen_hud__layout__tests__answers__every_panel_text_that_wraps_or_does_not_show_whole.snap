@@ -5,7 +5,7 @@ expression: "frames(cases.iter().map(|(name, frame)| ((*name).to_owned(), frame)
 # an answer on two lines
 overlay 1584,224 320x0 opacity 90%
 strip 1584,16 320x202 opacity 90%
-  fill 1584,16 320x202 r10 #18181ce6
+  fill 1584,16 320x202 r10 #18181cff
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
@@ -27,7 +27,7 @@ strip 1584,16 320x202 opacity 90%
 # an answer too long to show
 overlay 1584,764 320x0 opacity 90%
 strip 1584,16 320x742 opacity 90%
-  fill 1584,16 320x742 r10 #18181ce6
+  fill 1584,16 320x742 r10 #18181cff
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
@@ -48,7 +48,7 @@ strip 1584,16 320x742 opacity 90%
 # a smaller picture
 overlay 1030,320 320x0 opacity 90%
 strip 1030,16 320x298 opacity 90%
-  fill 1030,16 320x298 r10 #18181ce6
+  fill 1030,16 320x298 r10 #18181cff
   fill 1038,24 32x32 r16 #3a3a44ff
   icon 1044,30 20x20 Mic #f2f2f2ff
   hit 1038,24 32x32 "mute"
@@ -67,7 +67,7 @@ strip 1030,16 320x298 opacity 90%
 # a picture on a page of its own
 overlay 1030,320 320x0 opacity 90%
 strip 1030,16 320x298 opacity 90%
-  fill 1030,16 320x298 r10 #18181ce6
+  fill 1030,16 320x298 r10 #18181cff
   fill 1038,24 32x32 r16 #3a3a44ff
   icon 1044,30 20x20 Mic #f2f2f2ff
   hit 1038,24 32x32 "mute"
@@ -85,7 +85,7 @@ strip 1030,16 320x298 opacity 90%
 # what it is asked about on the next one
 overlay 1030,320 320x0 opacity 90%
 strip 1030,16 320x298 opacity 90%
-  fill 1030,16 320x298 r10 #18181ce6
+  fill 1030,16 320x298 r10 #18181cff
   fill 1038,24 32x32 r16 #3a3a44ff
   icon 1044,30 20x20 Mic #f2f2f2ff
   hit 1038,24 32x32 "mute"
@@ -115,7 +115,7 @@ strip 1030,16 320x298 opacity 90%
 # a fix on two lines
 overlay 1584,208 320x0 opacity 90%
 strip 1584,16 320x186 opacity 90%
-  fill 1584,16 320x186 r10 #18181ce6
+  fill 1584,16 320x186 r10 #18181cff
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
@@ -133,7 +133,7 @@ strip 1584,16 320x186 opacity 90%
 # a fix with hidden characters
 overlay 1584,170 320x0 opacity 90%
 strip 1584,16 320x148 opacity 90%
-  fill 1584,16 320x148 r10 #18181ce6
+  fill 1584,16 320x148 r10 #18181cff
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
@@ -148,7 +148,7 @@ strip 1584,16 320x148 opacity 90%
 # a line with hidden characters
 overlay 1584,190 320x0 opacity 90%
 strip 1584,16 320x168 opacity 90%
-  fill 1584,16 320x168 r10 #18181ce6
+  fill 1584,16 320x168 r10 #18181cff
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"

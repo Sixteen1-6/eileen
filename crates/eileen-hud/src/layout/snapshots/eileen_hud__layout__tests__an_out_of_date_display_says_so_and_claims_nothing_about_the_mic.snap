@@ -4,7 +4,7 @@ expression: "render(&frames[0])"
 ---
 overlay 1584,970 320x0 opacity 90%
 strip 1584,976 320x48 opacity 90%
-  fill 1584,976 320x48 r10 #18181ce6
+  fill 1584,976 320x48 r10 #18181cff
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Hourglass #ffb020ff
   hit 1592,984 32x32 "mute"

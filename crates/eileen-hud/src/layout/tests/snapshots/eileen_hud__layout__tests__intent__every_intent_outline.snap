@@ -4,17 +4,17 @@ expression: "frames(cases.iter().map(|(name, frame)| ((*name).to_owned(), frame)
 ---
 # a button mid-screen
 overlay 894,18 1010x516 opacity 90%
-  fill 1584,56 320x26 r10 #18181ce6
+  fill 1584,56 320x26 r10 #18181cff
   icon 1592,60 18x18 Machine #ffb020ff
   text 1616,60 280x18 12px #f2f2f2ff lines 1 "spare paused: Resolve, 6 GB"
-  fill 1584,18 320x32 r10 #18181ce6
+  fill 1584,18 320x32 r10 #18181cff
   text 1592,26 304x16 12px #ffb020ff lines 1 "a job is using the mouse and keyboard"
   stroke 894,494 92x40 r4 w2 #000000ff
   stroke 896,496 88x36 r2 w2 #ffffffff
   fill 894,464 37x24 r4 #000000ff
   text 898,464 29x24 12px bold #ffffffff lines 1 "Save"
 strip 1584,88 320x936 opacity 90%
-  fill 1584,88 320x936 r10 #18181ce6
+  fill 1584,88 320x936 r10 #18181cff
   fill 1592,984 32x32 r16 #3a3a44ff
   stroke 1592,984 32x32 r16 w2 #4ea1ffff
   icon 1598,990 20x20 Mic #f2f2f2ff
@@ -96,17 +96,17 @@ strip 1584,88 320x936 opacity 90%
 
 # at the top edge, the label below
 overlay 0,0 1904x82 opacity 90%
-  fill 1584,56 320x26 r10 #18181ce6
+  fill 1584,56 320x26 r10 #18181cff
   icon 1592,60 18x18 Machine #ffb020ff
   text 1616,60 280x18 12px #f2f2f2ff lines 1 "spare paused: Resolve, 6 GB"
-  fill 1584,18 320x32 r10 #18181ce6
+  fill 1584,18 320x32 r10 #18181cff
   text 1592,26 304x16 12px #ffb020ff lines 1 "a job is using the mouse and keyboard"
   stroke 0,0 52x36 r4 w2 #000000ff
   stroke 2,2 48x32 r2 w2 #ffffffff
   fill 0,42 37x24 r4 #000000ff
   text 4,42 29x24 12px bold #ffffffff lines 1 "File"
 strip 1584,88 320x936 opacity 90%
-  fill 1584,88 320x936 r10 #18181ce6
+  fill 1584,88 320x936 r10 #18181cff
   fill 1592,984 32x32 r16 #3a3a44ff
   stroke 1592,984 32x32 r16 w2 #4ea1ffff
   icon 1598,990 20x20 Mic #f2f2f2ff
@@ -188,17 +188,17 @@ strip 1584,88 320x936 opacity 90%
 
 # at the right edge, the label kept on screen
 overlay 16,18 1904x412 opacity 90%
-  fill 16,56 320x26 r10 #18181ce6
+  fill 16,56 320x26 r10 #18181cff
   icon 24,60 18x18 Machine #ffb020ff
   text 48,60 280x18 12px #f2f2f2ff lines 1 "spare paused: Resolve, 6 GB"
-  fill 16,18 320x32 r10 #18181ce6
+  fill 16,18 320x32 r10 #18181cff
   text 24,26 304x16 12px #ffb020ff lines 1 "a job is using the mouse and keyboard"
   stroke 1874,394 46x36 r4 w2 #000000ff
   stroke 1876,396 42x32 r2 w2 #ffffffff
   fill 1847,364 73x24 r4 #000000ff
   text 1851,364 65x24 12px bold #ffffffff lines 1 "Close tab"
 strip 16,88 320x936 opacity 90%
-  fill 16,88 320x936 r10 #18181ce6
+  fill 16,88 320x936 r10 #18181cff
   fill 24,984 32x32 r16 #3a3a44ff
   stroke 24,984 32x32 r16 w2 #4ea1ffff
   icon 30,990 20x20 Mic #f2f2f2ff
@@ -280,17 +280,17 @@ strip 16,88 320x936 opacity 90%
 
 # a long label, capped
 overlay 16,464 1190x558 opacity 90%
-  fill 16,958 320x26 r10 #18181ce6
+  fill 16,958 320x26 r10 #18181cff
   icon 24,962 18x18 Machine #ffb020ff
   text 48,962 280x18 12px #f2f2f2ff lines 1 "spare paused: Resolve, 6 GB"
-  fill 16,990 320x32 r10 #18181ce6
+  fill 16,990 320x32 r10 #18181cff
   text 24,998 304x16 12px #ffb020ff lines 1 "a job is using the mouse and keyboard"
   stroke 894,494 92x40 r4 w2 #000000ff
   stroke 896,496 88x36 r2 w2 #ffffffff
   fill 894,464 312x24 r4 #000000ff
   text 898,464 304x24 12px bold #ffffffff lines 1 "Render queue item Render queue item Render queue item Render queue item Render queue item Render queue item Render queue item Render queue item Render queue item Render queue item "
 strip 16,16 320x936 opacity 90%
-  fill 16,16 320x936 r10 #18181ce6
+  fill 16,16 320x936 r10 #18181cff
   fill 24,24 32x32 r16 #3a3a44ff
   stroke 24,24 32x32 r16 w2 #4ea1ffff
   icon 30,30 20x20 Mic #f2f2f2ff
