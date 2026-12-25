@@ -200,6 +200,7 @@ answer.
   without end: a computer that says it is another one, connections that cannot be taken, and faults.
 - **Closing takes 18 s at the most.** The agents end within 12 s, the homes hear how and goodbye within 5,
   and who is paired is stored within 1.
+
 ## Claude on a node, as built
 
 `eileen-cli`'s `mesh::agent` decides for one agent, without IO. What the plan left open:
