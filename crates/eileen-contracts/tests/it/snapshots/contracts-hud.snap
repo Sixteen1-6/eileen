@@ -203,9 +203,34 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "What a HUD click or text box sends. Every variant a click can send has a grammar entry or a\nhotkey; spoken first-run choices and consent are recognised by the core from the microphone,\nnever accepted from a HUD line. Unknown fields are refused.",
       "oneOf": [
         {
-          "const": "toggle_mute",
-          "description": "Toggle mute.",
+          "const": "mute",
+          "description": "Mute the microphone. It is what the user asked for, not a flip: a click made to mute can\nreach the core after another mute, a spoken one say, and a flip would then open the\nmicrophone.",
           "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "End the mute the user saw and let the microphone listen again. The core ignores it once\nthat mute has ended, so it never ends one that came after the user aimed.",
+          "properties": {
+            "unmute": {
+              "additionalProperties": false,
+              "properties": {
+                "epoch": {
+                  "description": "The `MuteMark::epoch` of the mute the HUD showed.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "epoch"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "unmute"
+          ],
+          "type": "object"
         },
         {
           "additionalProperties": false,
@@ -1108,12 +1133,19 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                     "null"
                   ]
                 },
+                "id": {
+                  "description": "The error's id, which the Fix button sends back as `HudInput::Fix`.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "sentence": {
                   "description": "The sentence.",
                   "type": "string"
                 }
               },
               "required": [
+                "id",
                 "sentence"
               ],
               "type": "object"

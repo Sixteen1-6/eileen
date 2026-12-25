@@ -339,7 +339,8 @@ impl Core {
             v: STATE_VERSION,
             layout: layout(self.config.config.hud),
             mic: self.mic_state(),
-            mute: MuteMark::default(),
+            // A taken press always changes `answers`, so a press that moved nothing is answered.
+            mute: MuteMark { epoch: self.mute_epoch.0, answers: self.mute_answers },
             conversation: None,
             heard: self.hud.greyed.as_ref().map(|(turn, words)| HeardLine {
                 text: Personal::new(escaped_within(words, HEARD_MAX_BYTES)),

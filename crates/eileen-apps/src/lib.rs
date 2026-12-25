@@ -3,14 +3,16 @@
 //! Office, Explorer, recent work, face picking and sharpness on images, and `routes_lookup`, run
 //! as the `eileen-apps` sidecar. A lib and a binary. WP6 is building it: the registry half of
 //! `routes_lookup` ([`routes`]), the open rules ([`open`]), face geometry ([`faces`]),
-//! recent-work ranking ([`recent`]), install plans ([`install`]), the render watch ([`render`])
-//! and the media history ([`media`]) exist; the binary still says it is not built yet.
+//! recent-work ranking ([`recent`]), install plans ([`install`]), the render watch ([`render`]),
+//! the media history ([`media`]), the Resolve gate ([`resolve`]) and the lines of its bridge
+//! ([`resolve::bridge`]) exist; the binary still says it is not built yet.
 //!
 //! # Owns
 //!
 //! - The tool handlers and their `ToolSpec`s with per-op tiers (`apps_open_path`'s per-call tier
-//!   and `apps_open_uri`'s allowlist in [`open`]), `observes` rules and `preview_before`; the
-//!   bridge line protocol, drop-frame-aware timecode math and the render events ([`render`]);
+//!   and `apps_open_uri`'s allowlist in [`open`]), `observes` rules and `preview_before`;
+//!   waiting for Resolve and asking which project ([`resolve`]), the bridge line protocol
+//!   ([`resolve::bridge`]), drop-frame-aware timecode math and the render events ([`render`]);
 //!   the media history, a session's position and video links ([`media`]); recent-work ranking
 //!   ([`recent`]); face picking, crops and tracking ([`faces`]).
 //! - `routes_lookup` ([`routes`]: the registry query page by page, the reply parser, which entries
@@ -18,8 +20,8 @@
 //!   source of `from_app_vendor`) and the installer for approved MCP servers ([`install`]: the
 //!   plan, the check of npm's lockfile, the one Eileen writes from it, and their refusals);
 //!   `models.toml` for the face model and `eileen-apps setup` and `doctor` ([`cli`]).
-//! - The `resolve_reply`, `registry_reply`, `media_link` and `npm_lock` fuzz targets' entries
-//!   (`fuzz_entry`).
+//! - The `resolve_reply`, `resolve_settings`, `registry_reply`, `media_link` and `npm_lock` fuzz
+//!   targets' entries (`fuzz_entry`).
 //!
 //! # Does not own
 //!
@@ -29,7 +31,8 @@
 //! # Invariants
 //!
 //! - Bridge replies are parsed as JSON, never compared as strings (the fuzzed `resolve_reply`
-//!   parser; WP6 acceptance 6).
+//!   parser; WP6 acceptance 6). A request is sent at most once and names the clip it changes, and
+//!   that counts only once Resolve shows it, where Resolve can (see [`resolve::bridge::methods`]).
 //! - "Official" is never said of a route: the publisher's verified namespace is shown, and
 //!   `from_app_vendor` comes only from `app-vendors.toml` (WP6 acceptance 8; see [`routes`]).
 //! - Code, shells and unclassified paths open at tier 2 on the HUD only, protected paths at
@@ -87,4 +90,5 @@ pub mod media;
 pub mod open;
 pub mod recent;
 pub mod render;
+pub mod resolve;
 pub mod routes;

@@ -13,7 +13,7 @@ strip 1584,16 320x256 opacity 90%
   fill 1584,16 320x256 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "From Eileen"
   fill 1832,62 64x32 r6 #3a3a44ff
@@ -38,7 +38,7 @@ strip 1584,16 320x162 opacity 90%
   fill 1584,16 320x162 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "What I learned"
   fill 1832,62 64x32 r6 #3a3a44ff
@@ -58,7 +58,7 @@ strip 1584,16 320x130 opacity 90%
   fill 1584,16 320x130 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "What I know about you"
   fill 1832,62 64x32 r6 #3a3a44ff
@@ -78,7 +78,7 @@ strip 1584,16 320x174 opacity 90%
   fill 1584,16 320x174 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "What a shared test would send"
   fill 1832,62 64x32 r6 #3a3a44ff
@@ -100,7 +100,7 @@ strip 1584,16 320x190 opacity 90%
   fill 1584,16 320x190 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Changes: fix the build"
   fill 1832,62 64x32 r6 #3a3a44ff
@@ -122,7 +122,7 @@ strip 1584,16 320x230 opacity 90%
   fill 1584,16 320x230 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Change settings"
   fill 1832,62 64x32 r6 #3a3a44ff
@@ -136,24 +136,27 @@ strip 1584,16 320x230 opacity 90%
   text 1592,222 304x16 12px #ffb020ff lines 1 "Say yes to apply it."
 
 # error
-overlay 1584,172 320x46 opacity 90%
-  fill 1584,172 320x46 r10 #18181ce6
-  fill 1592,178 18x18 r9 #3a3a44ff
-  text 1592,178 18x18 12px bold centre #f2f2f2ff lines 1 "1"
-  text 1616,178 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
-  text 1616,196 280x16 12px #3ddc84ff lines 1 "Claude, done"
-strip 1584,16 320x150 opacity 90%
-  fill 1584,16 320x150 r10 #18181ce6
+overlay 1584,210 320x46 opacity 90%
+  fill 1584,210 320x46 r10 #18181ce6
+  fill 1592,216 18x18 r9 #3a3a44ff
+  text 1592,216 18x18 12px bold centre #f2f2f2ff lines 1 "1"
+  text 1616,216 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
+  text 1616,234 280x16 12px #3ddc84ff lines 1 "Claude, done"
+strip 1584,16 320x188 opacity 90%
+  fill 1584,16 320x188 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Something went wrong"
   fill 1832,62 64x32 r6 #3a3a44ff
   text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
   hit 1832,62 64x32 "dismiss_panel"
   text 1592,100 304x36 14px #f2f2f2ff lines 2 "Resolve is not running, so I could not add the marker."
-  text 1592,142 304x16 12px #f2f2f2ff lines 1 "Fix: Open Resolve. Say \"fix it\"."
+  text 1592,142 304x16 12px #a0a0a8ff lines 1 "Say \"fix it\" to run the fix."
+  fill 1592,164 304x32 r6 #3a3a44ff
+  text 1592,164 304x32 12px bold centre #f2f2f2ff lines 1 "Open Resolve"
+  hit 1592,164 304x32 {"fix":{"error":7}}
 
 # about
 overlay 1584,288 320x46 opacity 90%
@@ -166,7 +169,7 @@ strip 1584,16 320x266 opacity 90%
   fill 1584,16 320x266 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "About Eileen"
   fill 1832,62 64x32 r6 #3a3a44ff
@@ -192,7 +195,7 @@ strip 1584,16 320x172 opacity 90%
   fill 1584,16 320x172 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
-  hit 1592,24 32x32 "toggle_mute"
+  hit 1592,24 32x32 "mute"
   text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
   text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Your Claude session asks"
   fill 1832,62 64x32 r6 #3a3a44ff

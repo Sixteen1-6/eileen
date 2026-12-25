@@ -41,7 +41,10 @@ pub(crate) fn session(
     expected(quiet(threads)?.commit_from_memory(model.bytes())?, inputs, outputs)
 }
 
-/// [`session`] for a model too large to be in memory twice: ONNX Runtime reads the file itself.
+/// [`session`] for a model too large to be in memory twice: ONNX Runtime reads the file itself,
+/// and keeps its weights as they are. Left to itself it also packs a copy of each weight for its
+/// matrix kernels, which for Nemotron's encoder doubled the process to 1.95 GB on an Apple
+/// silicon Mac, against 0.99 to 1.01 GB without, for runs about a third slower.
 ///
 /// Its bytes are then not the ones that were hashed but those the path has a moment later. What
 /// that leaves open is written at [`CheckedFile`]. A graph may also keep its weights in files
@@ -59,7 +62,7 @@ pub(crate) fn open_file(
     outputs: &[&str],
 ) -> Result<Session, LoadError> {
     library::open()?;
-    expected(quiet(threads)?.commit_from_file(model.path())?, inputs, outputs)
+    expected(unpacked(threads)?.commit_from_file(model.path())?, inputs, outputs)
 }
 
 /// The session, when its model takes `inputs` and gives `outputs`.
@@ -80,6 +83,11 @@ fn quiet(threads: usize) -> ort::Result<SessionBuilder> {
         .with_inter_threads(1)?
         .with_intra_op_spinning(false)?
         .with_inter_op_spinning(false)?)
+}
+
+/// [`quiet`], with each weight kept once.
+fn unpacked(threads: usize) -> ort::Result<SessionBuilder> {
+    Ok(quiet(threads)?.with_config_entry("session.disable_prepacking", "1")?)
 }
 
 /// The values of the output `name`.

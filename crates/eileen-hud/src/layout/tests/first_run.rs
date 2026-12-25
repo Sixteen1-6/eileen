@@ -5,12 +5,12 @@ use eileen_contracts::record::BlobRef;
 
 use super::{CORNERS, DESKTOP, LAPTOP, approval, frames, lay, state};
 use crate::draw::{Frame, Icon, Item, Rect};
-use crate::layout::{NORMAL, SMALL_LINE, Screen, lines_needed};
+use crate::layout::{NORMAL, SMALL_LINE, Screen};
 
-const ALL: [FirstRunChoice; 3] =
+pub(super) const ALL: [FirstRunChoice; 3] =
     [FirstRunChoice::Tour, FirstRunChoice::Skip, FirstRunChoice::Surprise];
 
-fn view(choices: &[FirstRunChoice], ticked: bool) -> FirstRunView {
+pub(super) fn view(choices: &[FirstRunChoice], ticked: bool) -> FirstRunView {
     FirstRunView {
         choices: choices.to_vec(),
         consent_own_voice: ticked,
@@ -23,7 +23,7 @@ fn ready(pct: u8) -> FirstRunView {
     FirstRunView { progress_pct: Some(pct), ..view(&[], false) }
 }
 
-fn reveal() -> FirstRunView {
+pub(super) fn reveal() -> FirstRunView {
     FirstRunView { reveal: true, ..view(&[], true) }
 }
 
@@ -155,8 +155,7 @@ fn a_choice_and_the_box_show_only_with_the_whole_consent_sentence() {
         let clicks = first_run_inputs(&frame).len() + box_clicks(&frame).len();
         assert_eq!(clicks, if sentence.is_some() { 4 } else { 0 }, "{h} pixels high");
         if let Some(text) = sentence {
-            let needed = lines_needed(&text.content, text.rect.w, text.size);
-            assert!(needed <= usize::from(text.max_lines), "{h}: none of it is cut");
+            assert!(super::shows_whole(text), "{h}: none of it is cut");
             assert!(text.rect.h >= u32::from(text.max_lines) * SMALL_LINE, "{h}: room for it");
         }
         shown[usize::from(sentence.is_some())] = true;

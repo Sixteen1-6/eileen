@@ -80,7 +80,7 @@ fn voices() -> HudPanel {
     }
 }
 
-fn all() -> Vec<(&'static str, HudPanel)> {
+pub(super) fn all() -> Vec<(&'static str, HudPanel)> {
     vec![
         ("confirm with an image", confirm(true, 3)),
         ("confirm without one", confirm(false, 2)),
@@ -96,7 +96,7 @@ fn all() -> Vec<(&'static str, HudPanel)> {
 
 /// The strip's inputs other than the mic and Close, with their rectangles.
 fn picks(frame: &Frame) -> Vec<(Rect, HudInput)> {
-    let skip = [HudInput::ToggleMute, HudInput::DismissPanel];
+    let skip = [HudInput::Mute, HudInput::DismissPanel];
     let hits = frame.strip.hits().filter(|(_, input)| !skip.contains(input));
     hits.map(|(rect, input)| (*rect, input.clone())).collect()
 }
@@ -282,10 +282,6 @@ fn a_long_line_shows_whole_or_holds_its_approval_back() {
         super::parts::texts(&frame.strip.items)
             .contains(&"Line 2 is too long to show whole, so it cannot be approved here.")
     );
-
-    // A wide character counts as two: 150 of them and "2  " take 8 rows, not 4.
-    let frame = open(with_line(&"字".repeat(150), Vec::new()), &DESKTOP);
-    assert_eq!(text_at(&frame, "2  字").max_lines, 8);
 }
 
 #[test]

@@ -835,8 +835,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     has to choose its reason. The shared session keeps the error it is ended for until its exit,
     and `AnyBrain::stop` marks the exit as ordered before the kill. A turn's `result` that reports
     a sign-in failure ends the brain, with an init before it or none, since the CLI can stay up
-    after one. It says so in a message first, so before a turn's init a message of words alone is
-    passed over; anything that acts or answers still ends the process.
+    after one. It says so in a message first, which `wp3/worker-signed-out` tells from the model's.
   - **Put right on the way.** A start that failed before its process existed (no CLI, a refused
     spec) left no line in the log, for a worker either; now each one is logged once. And a turn
     still queued when its process ended, or sent to one already ending, got an error `TurnDone`
@@ -871,14 +870,10 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     recorded elsewhere. Whether that CLI gets ready and stays up, and whether a process that was up
     before a new sign-in finds it, is not known; at worst one more question fails, and the process
     started after it finds the sign-in.
-  - **Left.** The CLI also marks that turn's message with `error: "authentication_failed"`, which
-    would still hold when the words of the `result` change again. The parser does not read it yet.
-    A question that the user goes on with before the process's first init was still apologised for,
-    until `wp3/question-while-starting`. The simulator's brain ends only with `Ordered` or `Other`,
-    and no invariant says yet that a question sent to the brain must end. A worker is still ended
-    at a message of words alone before its init, so the failed `result` that says its sign-in is
-    missing is not read then. And section 2.5's rule on output before an init does not name the
-    brain's exception yet: that is an amendment to the plan.
+  - **Left.** The mark on that turn's message, and a worker with no sign-in, are
+    `wp3/worker-signed-out`'s. A question that the user goes on with before the process's first init
+    was still apologised for, until `wp3/question-while-starting`. The simulator's brain ends only
+    with `Ordered` or `Other`, and no invariant says yet that a question sent to the brain must end.
   - Tests: `eileen-stub-harness::it::brain::a_signed_out_cli_ends_the_brain_with_that_reason`,
     `it::brain::a_cli_that_is_not_there_is_the_reason_and_is_logged_once`,
     `it::brain::a_brain_not_ready_by_its_deadline_took_too_long`,
@@ -886,7 +881,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     `it::component_brain::a_brain_that_cannot_start_says_why_and_logs_it_once`,
     `component::brains::tests::a_question_that_finds_the_process_ending_is_left_to_the_exit_that_says_why`,
     `component::brains::tests::a_process_that_ends_as_the_component_stops_tells_the_core_nothing`,
-    `brain::tests::before_its_init_a_turn_passes_over_a_message_of_words_alone`,
+    `brain::tests::before_its_init_a_turn_takes_nothing_of_the_models`,
     `brain::tests::a_stop_while_it_is_being_killed_for_a_fault_makes_the_exit_an_ordered_one` and
     `cli::doctor::tests::a_signed_in_report_says_what_to_do_when_eileen_finds_no_sign_in`.
 - `wp3/question-while-starting` (fix): a question that someone goes on with while the brain is
@@ -946,6 +941,71 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     `eileen-harness::brain::tests::a_turn_begins_once_at_its_own_init`,
     `eileen-harness::component::brains::tests::a_question_not_wanted_any_more_has_no_calls_and_one_taken_back_is_never_due` and
     `component::brains::tests::a_question_that_finds_the_process_ending_is_left_to_the_exit_that_says_why`.
+- `wp3/worker-signed-out` (fix): when nobody is signed in to the CLI, a job says so, and neither it
+  nor the brain depends on the words the CLI has for it.
+  - **What was wrong.** Before its first init, a worker was ended at the first thing the CLI wrote.
+    A CLI with no sign-in may write a message and a failed `result` there, and no init. So the
+    `result` was not read, and Eileen said that "the worker stopped before it finished". Where the
+    `result` was read, for the brain too, only its words and a status of 401 told a missing sign-in,
+    and those words have changed with the CLI's version before.
+  - **Now.** The CLI marks the message it writes when a call to the model fails with the cause
+    (`error` on the `assistant` line). The parser gives such a message as `Line::CallFailed`, with
+    the cause and its words, so it is no narration, and it ends no session before the init. The
+    shared session logs the cause and keeps both until the turn's `result`, or until the turn goes
+    on, and `stream::sign_in` judges that `result` by the cause, the HTTP status and the words, in
+    one place for the brain and workers.
+  - **What must not pass for it.** A mark alone does not make a message the CLI's own: it has to be
+    text and nothing else, under `<synthetic>` where a model's name stands. Anything else is the
+    model's, and ends a session that gave no init, as does a message that the CLI did not mark,
+    which the brain let through before. And only the CLI's own words tell a missing sign-in: the
+    `errors` that a `result` can list instead quote other programs, and `gh` says "not logged in"
+    too. Before its init, any failed `result` ends a worker's job. It ends a brain's process too,
+    but only one for a missing sign-in is told as the reason.
+  - **Read**, on 2026-12-24: claude-agent-acp (`agentclientprotocol/claude-agent-acp` at 05afa93d:
+    `src/result-end.ts`, `src/message-filters.ts` and `src/session-failure-extension.ts`) and the
+    vendor's Agent SDK, which names the mark (`AssistantMessageError` in
+    `src/claude_agent_sdk/types.py`, `anthropics/claude-agent-sdk-python` at 6194733e, with six
+    values; the TypeScript SDK's reference lists more, `oauth_org_not_allowed` among them).
+  - **Taken**, from claude-agent-acp, how a message of the CLI's own is told, and the cases in which
+    the mark alone is wrong. A 403 is marked as a missing sign-in, but a firewall or an access rule
+    gives one too, and a new sign-in helps only with a revoked one, which the words name. An expired
+    sign-in can be marked `invalid_request`, and then "run /login" tells it. And the words of a
+    usage limit can name `/login` as well, which their opening ("You've hit your") tells.
+  - **Better than.** There the words, the mark and the status are read in three files, each for a
+    purpose of its own, and one of them goes by the words alone. Here one function gives one answer,
+    and its table of cases is its test.
+  - **Not recorded yet**: a signed-out CLI in Eileen's own session, as for the brain.
+  - **Left.** Section 3.3.8 wants `billing_error` and `account_on_hold` said with their own reason.
+    The harness knows both causes now and logs them, but neither `WorkerEvent` nor `BrainExit` can
+    carry them, so such a job still says that the worker reported an error; that is an amendment
+    first. `oauth_org_not_allowed` needs one of its own too: it counts as a missing sign-in, where
+    another account helps, but it is the organization that takes no subscription sign-in. A worker
+    whose CLI writes nothing for its first prompt, or no `result` after such a message, waits until
+    the user cancels the job: a worker has no deadline, and the brain has one. And a marked message
+    of a helper agent would count as the session's own: no session has helper agents in v0.1, and
+    whoever gives it some has to tell their messages apart anyway.
+  - Tests: `eileen-stub-harness::it::signed_out::a_signed_out_cli_fails_the_job_with_that_reason`,
+    `it::brain::a_signed_out_cli_ends_the_brain_with_that_reason`,
+    `it::brain::a_failed_call_that_is_no_missing_sign_in_is_not_told_as_one`,
+    `eileen-core::tests::jobs::a_signed_out_worker_fails_its_job_once_and_eileen_says_so`,
+    `eileen-harness::stream::sign_in::tests::only_a_missing_sign_in_is_one`,
+    `stream::retry::tests::a_message_marked_with_a_failed_call_is_the_clis_own`,
+    `stream::tests::an_auth_failure_in_the_result_becomes_auth_failed`,
+    `worker::claude::tests::a_failed_turn_is_judged_by_the_cause_of_the_message_before_its_result`,
+    `brain::tests::before_its_init_a_turn_takes_nothing_of_the_models` and five seeds of the
+    `stream_json_line` corpus.
+
+- `amend/session-input` (`type: amendment`): two ways into a session that went past Eileen, found
+  while an agent on a Mesh node was reviewed.
+  - The CLI gives a session under `dontAsk` what the user's other Claude sessions send it, as a turn
+    of its own. Every session's settings refuse that (`crossSessionInbound`).
+  - The CLI reads `@path` and a leading `/` in a user line. Every line says `client_composed` now, so
+    a text that holds one is only text. The path guard would not have seen the read.
+  - Not tried against the real CLI. Its documentation gives both, for versions older than the oldest
+    one that Eileen accepts.
+  - Tests: `session::tests::no_session_takes_messages_from_the_users_other_sessions`,
+    `worker::claude::tests::a_user_line_has_the_shape_the_contract_test_wrote` and the three
+    snapshots of the settings.
 
 ## Surprises
 
@@ -1055,10 +1115,9 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `Vec<String>` for "the MCP servers and their status".
 - A `Skill` call without a skill name stays a `ToolUse`, so it is never a `SkillInvoked` with an
   empty name.
-- A failed sign-in is an errored `result` with HTTP status 401 or one of the texts the
-  subscription-harnesses report recorded ("Not logged in", "Failed to authenticate",
-  "Please run /login", and the API's `authentication_error`); it gives `AuthFailed` and then
-  `TurnDone`, so the turn still ends.
+- A failed sign-in is an errored `result` that `stream::sign_in` judges by the cause the CLI marked
+  on its message before it, by the HTTP status and by the CLI's own words, never by what it quotes
+  (`wp3/worker-signed-out`); it gives `AuthFailed` and then `TurnDone`, so the turn still ends.
 - `serde` is not a dependency: the parser walks `serde_json::Value`, which tolerates the fields
   a CLI release adds, and an unused `serde` would fail cargo-machete.
 

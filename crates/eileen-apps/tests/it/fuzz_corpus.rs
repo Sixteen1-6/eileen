@@ -1,11 +1,13 @@
-//! Replay the `registry_reply`, `media_link` and `npm_lock` seeds and any minimised crashes on
-//! every OS (BUILD.md section 4.7), and read the recorded replies and lockfiles the way
-//! `routes_lookup` and the installer will (WP6 acceptance 8).
+//! Replay the `registry_reply`, `media_link`, `npm_lock`, `resolve_reply` and `resolve_settings`
+//! seeds and any minimised crashes on every OS (BUILD.md section 4.7), and read the recorded
+//! replies, lockfiles and settings the way `routes_lookup`, the installer (WP6 acceptance 8) and
+//! the Resolve gate will.
 
 use std::path::{Path, PathBuf};
 
 use eileen_apps::fuzz_entry;
 use eileen_apps::install::lock::{LockRefusal, NpmInstall, check_lock};
+use eileen_apps::resolve::settings::{Scripting, scripting};
 use eileen_apps::routes::{AppVendors, Lookup, Namespace, Search};
 use eileen_contracts::learn::PublisherKind;
 
@@ -65,6 +67,29 @@ fn media_link_corpus_replays() {
 #[test]
 fn npm_lock_corpus_replays() {
     replay("npm_lock", fuzz_entry::npm_lock);
+}
+
+#[test]
+fn resolve_reply_corpus_replays() {
+    replay("resolve_reply", fuzz_entry::resolve_reply);
+}
+
+#[test]
+fn resolve_settings_corpus_replays() {
+    replay("resolve_settings", fuzz_entry::resolve_settings);
+}
+
+#[test]
+fn the_settings_files_say_whether_scripting_is_local() {
+    let says = |name: &str| scripting(&seed("resolve_settings", name));
+    for local in ["local", "no-spaces-and-crlf", "invalid-utf8"] {
+        assert_eq!(says(local), Scripting::Local, "{local}");
+    }
+    for other in ["set-twice", "other-value", "key-without-value"] {
+        assert_eq!(says(other), Scripting::NotLocal, "{other}");
+    }
+    assert_eq!(says("longer-key"), says("fresh"), "another key");
+    assert_eq!(says("not-settings"), Scripting::Unknown);
 }
 
 #[test]

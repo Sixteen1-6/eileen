@@ -7,9 +7,10 @@
 # `linux_mime_database`, `linux_mimeapps` and `linux_desktop_target`, which WP10 adds for
 # `/etc/localtime`, the kernel's uevent messages, the thumbnail cache's PNG text, the recent
 # files' `recently-used.xbel`, shared-mime-info's database, the `mimeapps.list` files and a
-# desktop entry's target, `mesh_daemon_line`, `mesh_websocket`, `mesh_link` and `mesh_node`, which
-# WP12 adds for the Mesh daemon's local socket frames, the WebSocket under them, the encrypted link
-# between two computers and what their nodes say over it, `key_chord` and `address_bar`, which WP5
+# desktop entry's target, `mesh_daemon_line`, `mesh_websocket`, `mesh_link`, `mesh_node` and
+# `mesh_agents`, which WP12 adds for the Mesh daemon's local socket frames, the WebSocket under them,
+# the encrypted link between two computers, what their nodes say over it and what that says about
+# agents, `key_chord` and `address_bar`, which WP5
 # adds for the chord text of `desktop_press_keys` and a browser's address bar (section 4.7's table
 # lists neither yet), `linux_proc_stat` and
 # `linux_sock_diag`, which WP10 adds for the Linux caller checks in `eileen-supervisor`, whose
@@ -275,6 +276,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "mesh_agents"
+path = "fuzz_targets/mesh_agents.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "mesh_daemon_line"
 path = "fuzz_targets/mesh_daemon_line.rs"
 test = false
@@ -333,6 +341,13 @@ bench = false
 [[bin]]
 name = "resolve_reply"
 path = "fuzz_targets/resolve_reply.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "resolve_settings"
+path = "fuzz_targets/resolve_settings.rs"
 test = false
 doc = false
 bench = false

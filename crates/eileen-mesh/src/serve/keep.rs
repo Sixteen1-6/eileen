@@ -190,7 +190,8 @@ pub(super) async fn keep(node: Node, contact: Arc<Contact>, newer: Receiver<Conn
     }
 }
 
-/// [`keep`], up to a fault. A home is dialled. The newest connection is the one that counts.
+/// [`keep`], up to a fault. A home is dialled. The newest connection is the one that counts, and the
+/// only one that runs. Whoever waits for an answer is told when it has ended ([`Contact::away`]).
 async fn keep_until(
     node: Node,
     contact: Arc<Contact>,

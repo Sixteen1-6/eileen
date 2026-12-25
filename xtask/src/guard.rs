@@ -2,7 +2,7 @@
 //! `eileen-buildguard` for a whole command, the re-check before each cargo invocation, the
 //! reason and holders printed every 30 s while a slot is refused, exit code 75 after
 //! `--wait-max`, and the guard's log. A command's cargo invocations run one after another, or
-//! side by side when each keeps one processor busy, as fuzz runs do.
+//! side by side when each keeps one processor busy, as fuzz runs and simulator seeds do.
 //!
 //! The log is one JSON object per line in `<machine root>/buildguard-log.jsonl`: one line per
 //! admission (with how long the command waited), per report while it waits (every 30 s, with the
@@ -26,6 +26,8 @@ use eileen_buildguard::{
     CargoChild, CargoInvocation, Env, Reason, Refusal, Request, SLOT_HELD_ENV, Slots, Store,
     SystemMemory, Ticket, acquire, acquire_desktop, admission, disk, spawn_cargo,
 };
+
+pub(crate) use side_by_side::Source;
 
 use crate::cli::GuardOptions;
 
@@ -76,16 +78,18 @@ impl Ran {
     }
 }
 
+#[cfg(all(test, unix))]
+pub(crate) use side_by_side::tests::{NONE, RoomForTwo, run_from};
+
 /// How a command's steps run.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Order {
+enum Order<'a> {
     /// One after another, until one fails.
     UntilOneFails,
     /// One after another, all of them.
     All,
-    /// Side by side, as many at once as the ticket has compile jobs, all of them, each for at
-    /// most this long.
-    SideBySide(Duration),
+    /// One after another until one fails, and if none does, then those of the source: side by
+    /// side, as many at once as the ticket has compile jobs, each for at most this long.
+    ThenSideBySide(&'a mut dyn Source, Duration),
 }
 
 /// Runs `steps` one after another under one slot of this machine: its samples, its memory and
@@ -101,18 +105,21 @@ pub(crate) fn run(
     run_here(command, options, steps, order, out)
 }
 
-/// Runs `steps` side by side under one slot of this machine, as many at once as the memory it
-/// was admitted with gives compile jobs, and all of them whatever fails. One that still runs
-/// after `limit` is stopped and has failed. For steps that keep one processor busy each and
-/// write to a log of their own ([`CargoInvocation::logged_to`]), such as fuzz runs.
+/// Runs the steps of `source` side by side under one slot of this machine, as many at once as
+/// the memory it was admitted with gives compile jobs, and all of them whatever fails. One that
+/// still runs after `limit` is stopped and has failed. For steps that keep one processor busy
+/// each and write to a log of their own ([`CargoInvocation::logged_to`]), such as fuzz runs.
+/// `first` runs before them under the same slot, one after another, and if one of those fails
+/// nothing else runs.
 pub(crate) fn run_side_by_side(
     command: &str,
     options: GuardOptions,
-    steps: Vec<Step>,
+    first: Vec<Step>,
+    source: &mut dyn Source,
     limit: Duration,
     out: &mut dyn Write,
 ) -> io::Result<Ran> {
-    run_here(command, options, steps, Order::SideBySide(limit), out)
+    run_here(command, options, first, Order::ThenSideBySide(source, limit), out)
 }
 
 /// Runs `steps` in `order` under one slot of this machine.
@@ -120,7 +127,7 @@ fn run_here(
     command: &str,
     options: GuardOptions,
     steps: Vec<Step>,
-    order: Order,
+    order: Order<'_>,
     out: &mut dyn Write,
 ) -> io::Result<Ran> {
     let store = Store::machine()?;
@@ -155,7 +162,7 @@ fn run_in(
     request: &Request,
     env: &mut Env<'_>,
     steps: Vec<Step>,
-    order: Order,
+    order: Order<'_>,
     out: &mut dyn Write,
 ) -> io::Result<Ran> {
     let started_ms = env.clock.now_ms();
@@ -204,9 +211,6 @@ fn run_in(
     };
     log_to(env.store, env.clock, &entry);
     writeln!(out, "xtask: {} with {} compile jobs", slots_text(ticket.slots()), ticket.jobs())?;
-    if let Order::SideBySide(limit) = order {
-        return side_by_side::run(request, steps, limit, &mut ticket, env, out);
-    }
     let mut ran = Vec::new();
     for step in steps {
         if !still_admitted(request, &mut ticket, env, out)? {
@@ -214,11 +218,16 @@ fn run_in(
         }
         let passed = run_step(&step, &mut ticket, env, request.wait_max, out)?;
         ran.push((step.label, passed));
-        if !passed && order == Order::UntilOneFails {
-            break;
+        if !passed && !matches!(order, Order::All) {
+            return Ok(Ran::Steps(ran));
         }
     }
-    Ok(Ran::Steps(ran))
+    match order {
+        Order::ThenSideBySide(source, limit) => {
+            side_by_side::run(request, source, limit, &mut ticket, env, out)
+        }
+        Order::UntilOneFails | Order::All => Ok(Ran::Steps(ran)),
+    }
 }
 
 /// The re-check before a cargo invocation: waits while memory is too tight, then says whether
@@ -442,7 +451,7 @@ mod tests {
         memory: &mut dyn MemorySource,
         request: &Request,
         steps: Vec<Step>,
-        order: Order,
+        order: Order<'_>,
     ) -> (Ran, String, String) {
         let scratch = ScratchGit::new(label);
         let store = Store::at(scratch.path().join("machine"));
@@ -534,14 +543,18 @@ mod tests {
                 Step::cargo("good", ["--version"]),
             ]
         };
-        for (order, expected) in [
-            (Order::UntilOneFails, vec![("bad".to_owned(), false)]),
-            (Order::All, vec![("bad".to_owned(), false), ("good".to_owned(), true)]),
+        let mut beside = vec![Step::cargo("beside", ["--version"])].into_iter();
+        let bad = ("bad".to_owned(), false);
+        for (name, order, expected) in [
+            ("one fails", Order::UntilOneFails, vec![bad.clone()]),
+            ("all", Order::All, vec![bad.clone(), ("good".to_owned(), true)]),
+            ("side by side", Order::ThenSideBySide(&mut beside, Duration::MAX), vec![bad]),
         ] {
             let mut memory = FakeMemory::steady(8_000, 16_000, 100);
             let request = Request::new("cargo xtask ci", "worktree");
             let (ran, _, _) = run_scratch("guard-steps", &mut memory, &request, steps(), order);
-            assert_eq!(ran, Ran::Steps(expected), "{order:?}");
+            assert_eq!(ran, Ran::Steps(expected), "{name}");
         }
+        assert_eq!(beside.len(), 1, "what runs side by side waits for the steps before it");
     }
 }

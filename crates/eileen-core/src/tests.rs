@@ -1,7 +1,8 @@
 //! The minimal core through `Core::step`, with a scripted resolver: the gate, the fast path,
 //! one brain turn and mute. Barge-in is in `barge_in`, one job in `jobs`, many jobs in
 //! `steering`, `fan_out`, `router`, `apps` and `refusals`, who a cancel is recorded as in
-//! `cancels`, turns that may not be for Eileen in `ignored`, and the speech process in `life`.
+//! `cancels`, turns that may not be for Eileen in `ignored`, the speech process in `life`, and a
+//! mute press that names what it saw in `mute`.
 
 use eileen_contracts::bus::{BusEvent, TurnRoute};
 use eileen_contracts::connectors::{ConnectorManifest, Platform, RunsIn, SidecarEvent, SidecarId};
@@ -659,8 +660,26 @@ mod fan_out;
 mod ignored;
 mod jobs;
 mod life;
+mod mute;
 mod refusals;
 mod router;
 mod screen;
 mod scripted;
 mod steering;
+
+#[test]
+fn every_change_of_the_mute_is_numbered_and_kept_in_the_snapshot() {
+    let mut h = Harness::new();
+    let start = h.core.mute_epoch;
+    h.step(Input::User(UserInput::SetMute(true)));
+    h.step(Input::User(UserInput::SetMute(true)));
+    assert_eq!(h.core.mute_epoch, start.next(), "a mute that changes nothing keeps its number");
+    h.step(Input::User(UserInput::ToggleMute));
+    assert!(!h.core.turns().muted(), "a toggle still undoes the mute the core holds");
+    let two = start.next().next();
+    assert_eq!(h.core.mute_epoch, two, "the unmute is a change too");
+    let snapshot = h.core.snapshot();
+    assert_eq!(snapshot.counters.get("mute_epoch"), Some(&two.0), "kept in the snapshot");
+    let (h, _) = Harness::resumed(snapshot);
+    assert_eq!(h.core.mute_epoch, two, "a core resumed from it goes on from that number");
+}

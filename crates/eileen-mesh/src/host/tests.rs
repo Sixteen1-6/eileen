@@ -3,8 +3,8 @@ use std::task::{Context, Poll};
 use eileen_contracts::ids::{Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
-    AgentPage, AgentState, AnswerAgent, MAX_TEXT_BYTES, OneAgent, QuestionPart, ReadAgent,
-    TellAgent, name,
+    AgentPage, AgentState, AnswerAgent, InterruptAgent, MAX_TEXT_BYTES, OneAgent, QuestionPart,
+    ReadAgent, TellAgent, name,
 };
 use eileen_stdx::clock::ManualClock;
 use serde::Serialize;
@@ -165,6 +165,11 @@ pub(crate) fn tell(number: u128, input: u128, text: &str) -> Body {
     body(&TellAgent { agent: id(number), input, text: text.to_owned() })
 }
 
+pub(crate) fn interrupt(number: u128, input: u128) -> Body {
+    let input = AgentInputId::from_parts(1, input);
+    body(&InterruptAgent { agent: id(number), input })
+}
+
 pub(crate) fn one(number: u128) -> Body {
     body(&OneAgent { agent: id(number) })
 }
@@ -203,7 +208,7 @@ async fn an_agent_starts_is_told_and_stops() {
         [AgentEvent::Started { model: None, folder: None }, said("more")]
     );
 
-    host.ask(name::INTERRUPT, one(1)).unwrap();
+    host.ask(name::INTERRUPT, interrupt(1, 1)).unwrap();
     settle().await;
     assert!(matches!(events(&host, 1).last(), Some(AgentEvent::TurnEnded { .. })));
     // It ends at once, and each time for the reason it was given, not its own.
@@ -237,7 +242,7 @@ async fn an_interrupt_tells_that_its_question_is_withdrawn() {
     host.ask(name::START, start(1, "wonder")).unwrap();
     settle().await;
     let question = page(&host, 1).agent.question.unwrap();
-    host.ask(name::INTERRUPT, one(1)).unwrap();
+    host.ask(name::INTERRUPT, interrupt(1, 1)).unwrap();
     settle().await;
     let page = page(&host, 1);
     let mut told = Vec::new();
@@ -419,7 +424,7 @@ async fn what_can_start_is_looked_up_only_to_list_or_to_start() {
     host.ask(name::START, start(1, "work")).unwrap();
     settle().await;
     host.ask(name::TELL, tell(1, 1, "more")).unwrap();
-    host.ask(name::INTERRUPT, one(1)).unwrap();
+    host.ask(name::INTERRUPT, interrupt(1, 1)).unwrap();
     host.ask(name::STOP, one(1)).unwrap();
     settle().await;
     assert_eq!(events(&host, 1).last(), Some(&ended(AgentEnd::Stopped)));

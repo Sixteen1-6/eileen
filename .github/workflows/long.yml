@@ -1,8 +1,10 @@
-# Long runs on demand (BUILD.md section 4.6): fuzzing for longer than any pull request lane, on
-# a chosen commit, so a package can link a run as the evidence for a "clean for 10 minutes"
-# acceptance line. A maintainer starts it from the Actions tab with the targets and minutes, or
-# adds the `fuzz-10m` label to a pull request, which fuzzes the targets the pull request touches
-# for 10 minutes each on its head. The simulator and soak inputs join when those lanes exist.
+# Long runs on demand (BUILD.md section 4.6): fuzzing and random simulator seeds for longer than
+# any pull request lane, on a chosen commit, so a package can link a run as the evidence for a
+# "clean for 10 minutes" or "30 minutes of random seeds" acceptance line. A maintainer starts it
+# from the Actions tab with the fuzz targets, the simulator's profiles or both, and the minutes.
+# On a pull request two labels start it on its head: `fuzz-10m` fuzzes the targets the pull request
+# touches for 10 minutes each, and `sim-30m` runs random seeds of every profile for 30 minutes
+# each. The soak input joins when that lane exists.
 name: long
 
 on:
@@ -14,9 +16,14 @@ on:
         default: ""
       fuzz_targets:
         description: Fuzz targets separated by spaces, or "every"
-        required: true
+        required: false
+        default: ""
+      simulator_profiles:
+        description: Simulator profiles separated by spaces, or "every"
+        required: false
+        default: ""
       minutes:
-        description: Minutes per fuzz target (1 to 300)
+        description: Minutes per fuzz target (1 to 300) and simulator profile (1 to 150)
         required: false
         default: "10"
   pull_request:
@@ -28,16 +35,41 @@ concurrency:
   group: long-${{ github.event.pull_request.number || github.run_id }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
+# Any label starts the workflow, and each job runs only for its own or for what was asked by hand.
+# What was not asked by hand has the value that the label stands for.
 jobs:
+  nothing:
+    name: nothing to run
+    if: github.event_name == 'workflow_dispatch' && !inputs.fuzz_targets && !inputs.simulator_profiles
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Say what is missing
+        run: |
+          echo "::error::Name fuzz targets, simulator profiles or both"
+          exit 1
+
   fuzz:
     name: fuzz
-    # Any label starts the workflow; only `fuzz-10m` runs it.
-    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'fuzz-10m'
+    if: inputs.fuzz_targets || github.event.label.name == 'fuzz-10m'
     permissions:
       contents: read
     uses: $/.github/workflows/fuzz.yml
     with:
       ref: ${{ github.event.pull_request.head.sha || inputs.ref }}
       base: ${{ github.event.pull_request.base.sha }}
-      targets: ${{ github.event_name == 'pull_request' && 'touched' || inputs.fuzz_targets }}
-      minutes: ${{ github.event_name == 'pull_request' && '10' || inputs.minutes }}
+      targets: ${{ inputs.fuzz_targets || 'touched' }}
+      minutes: ${{ inputs.minutes || '10' }}
+
+  simulator:
+    name: simulator
+    if: inputs.simulator_profiles || github.event.label.name == 'sim-30m'
+    permissions:
+      contents: read
+    uses: $/.github/workflows/simulator.yml
+    with:
+      ref: ${{ github.event.pull_request.head.sha || inputs.ref }}
+      profiles: ${{ inputs.simulator_profiles || 'every' }}
+      minutes: ${{ inputs.minutes || '30' }}

@@ -231,6 +231,10 @@ impl Host {
 
     /// Ends every agent and starts no more, in [`HOST_CLOSE_DEADLINE`] at the latest. The homes hear
     /// of it if they are still served, as [`crate::serve::Service::run`] does.
+    ///
+    /// From here on every request is refused, a list and a page too. So a home that is connected
+    /// and has read all it missed hears how each agent ended. One that is still reading, or that
+    /// connects later, does not: once Eileen has started again here, it is told that they are gone.
     pub async fn close(&self) {
         let running: Vec<_> = {
             let mut book = self.book();

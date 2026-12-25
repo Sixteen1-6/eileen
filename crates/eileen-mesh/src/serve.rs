@@ -5,8 +5,9 @@
 //! - **One task keeps each paired computer**, whichever of the two dials. The computer that joined
 //!   dials, since it knows where its home is. A fault in this program ends that task, which begins
 //!   again a few seconds later.
-//! - **The newest connection counts**, once it has greeted. A computer that returns with another
-//!   address is taken at once, however long the old connection seems to live.
+//! - **The newest connection counts**, once it has greeted, and no other one to that computer runs. A
+//!   computer that returns with another address is taken at once, however long the old connection
+//!   seems to live.
 //! - **A quiet connection is doubted.** The home is dialled again beside it, and the old connection
 //!   goes on until the new one has greeted.
 //! - **Strangers wait outside.** Whoever connects has a few seconds to prove who it is, in one of
@@ -20,9 +21,9 @@
 //!   an agent that never stops writing can still be stopped.
 //! - A home that reads too slowly for what happens is cut off ([`End::Cut`]), since it would not
 //!   see the last entries missing. It dials again and reads on from the last it has.
-//! - A home hears how each agent ended before a computer that closes says goodbye, if it takes
-//!   that in within [`LAST_NEWS_DEADLINE`] and was not more than 1024 entries behind. Else it hears
-//!   from the computer's next run that those agents are gone.
+//! - A home that has read all it missed hears how each agent ended before a computer that closes
+//!   says goodbye, if it takes that in within [`LAST_NEWS_DEADLINE`] and was not more than 1024
+//!   entries behind. Any other hears from the computer's next run that those agents are gone.
 //!
 //! # Prior art
 //!

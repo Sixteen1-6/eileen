@@ -1,0 +1,27 @@
+---
+source: crates/eileen-hud/src/access.rs
+expression: table
+---
+"mute": say "mute", or press Mute
+{"unmute":{"epoch":7}}: press Mute
+{"approve":"appr_00000000060000000000000002"}: say "the approval's action word", or press Approve
+{"deny":"appr_00000000060000000000000002"}: say "no", or press Deny
+{"cancel_job":"job_00000000050000000000000001"}: say "cancel <job>"
+"pause_desktop_jobs": say "pause the agents", or press HandsOff
+"continue_desktop_jobs": say "continue"
+"save_scenario": say "save that as a test"
+"dismiss_panel": no way yet
+{"approve_skill_line":{"skill":"rename-photos","line":3}}: no way yet
+{"approve_draft":{"skill":"rename-photos"}}: no way yet
+{"answer":{"id":7,"option":1}}: say "the second one"
+{"run_heard_line":{"turn":"turn_00000000070000000000000003"}}: say "that was for you"
+{"set_setting":{"key":"routing.hot_spare","value":"auto"}}: say "back to automatic for <setting>"
+{"consent_own_voice":{"ticked":true}}: say "yes, use my voice"
+{"consent_own_voice":{"ticked":false}}: no way yet
+{"first_run":{"choice":"tour","consent_own_voice":true}}: say "take the tour"
+{"first_run":{"choice":"skip","consent_own_voice":true}}: say "skip"
+{"first_run":{"choice":"surprise","consent_own_voice":true}}: say "show me something cool"
+{"start_anyway":"job_00000000050000000000000001"}: say "start it anyway"
+{"fix":{"error":2}}: say "fix it"
+"back": say "back", or press HandsOff
+{"drop_file":{"path":"C:\\Users\\me\\clip.wav"}}: no click sends it

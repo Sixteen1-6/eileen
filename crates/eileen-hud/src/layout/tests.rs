@@ -8,10 +8,12 @@ use eileen_contracts::hud::{
 use eileen_contracts::ids::{Personal, TurnId, Untrusted, WallTime};
 use eileen_contracts::jobs::{JobStatus, Tier};
 
-use super::{OPACITY_RANGE, SCALE_RANGE, Screen, layout};
+use super::{Ctx, NORMAL, OPACITY_RANGE, SCALE_RANGE, Scale, Screen, Standing, layout};
 use crate::draw::snapshot::render;
-use crate::draw::{Frame, Item, Rect, Text, Weight};
+use crate::draw::{Frame, Item, Keep, Rect, Text, Weight};
+use crate::text::{FixedWidth, TextMeasure};
 
+mod access;
 mod first_run;
 mod intent;
 mod machine;
@@ -19,13 +21,25 @@ mod panels;
 mod parts;
 mod picks;
 mod speech;
+mod words;
 
 /// The HUD's clock in every test.
 const NOW: WallTime = WallTime(1_765_000_000_000_000);
 
-/// Lays out a frame at [`NOW`].
+/// Lays out a frame at [`NOW`], from the last state the core sent.
 fn lay(state: &HudState, screen: &Screen) -> Frame {
-    layout(state, screen, NOW)
+    layout(state, Standing::Latest, screen, NOW, &FixedWidth)
+}
+
+/// What the parts of a frame are built with, at 100 percent.
+fn ctx(text: &dyn TextMeasure) -> Ctx<'_> {
+    Ctx { scale: Scale(10_000), theme: &NORMAL, standing: Standing::Latest, now: NOW, text }
+}
+
+/// Whether the box has room for every line of the text, by the engine that [`lay`] asks.
+fn shows_whole(text: &Text) -> bool {
+    let extent = FixedWidth.measure(&text.content, text.rect.w, text.size, text.weight).unwrap();
+    extent.lines <= u32::from(text.max_lines)
 }
 
 /// An approval answered by its action word, 12 s left to say it, declining 40 s from [`NOW`].
@@ -200,10 +214,23 @@ fn every_mic_state_has_its_icon_label_and_colour() {
         .map(|mic| {
             let mut state = state(Corner::BottomRight);
             state.mic = mic.clone();
+            state.mute.epoch = 7;
             (format!("{mic:?}"), lay(&state, &DESKTOP))
         })
         .collect();
     insta::assert_snapshot!(frames(cases.iter().map(|(h, f)| (h.clone(), f))));
+}
+
+#[test]
+fn an_out_of_date_display_says_so_and_claims_nothing_about_the_mic() {
+    let mut frames = Vec::new();
+    for mic in mic_states() {
+        let state = HudState { mic, conversation: Some(20), ..state(Corner::BottomRight) };
+        frames.push(layout(&state, Standing::OutOfDate, &DESKTOP, NOW, &FixedWidth));
+        assert_ne!(frames.last(), Some(&lay(&state, &DESKTOP)), "{:?}", state.mic);
+    }
+    assert!(frames.iter().all(|frame| *frame == frames[0]), "the same whatever the mic was doing");
+    insta::assert_snapshot!(render(&frames[0]));
 }
 
 #[test]
@@ -252,22 +279,28 @@ fn everything_stays_on_its_window_and_the_screen() {
                         Indicators { machine: state.indicators.machine.take(), ..all_on() };
                     let frame = lay(&state, &screen);
                     let case = format!("{corner:?} {scale_pct}% {high_contrast} on {screen:?}");
-                    for layer in [&frame.overlay, &frame.strip] {
-                        assert!(within(&layer.bounds, &screen.work_area), "{case}: {layer:?}");
-                        for item in &layer.items {
-                            assert!(within(item.rect(), &layer.bounds), "{case}: {item:?}");
-                        }
-                    }
-                    assert!(!overlaps(&frame.overlay.bounds, &frame.strip.bounds), "{case}");
-                    assert_eq!(frame.overlay.hits().count(), 0, "{case}: click-through");
-                    let hits: Vec<_> = frame.strip.hits().map(|(rect, _)| rect).collect();
-                    for (i, a) in hits.iter().enumerate() {
-                        for b in &hits[i + 1..] {
-                            assert!(!overlaps(a, b), "{case}: one click, two inputs");
-                        }
-                    }
+                    all_in_place(&frame, &screen, &case);
                 }
             }
+        }
+    }
+}
+
+/// Everything is on its window and the windows on the screen, side by side, and no point has two
+/// things to click.
+fn all_in_place(frame: &Frame, screen: &Screen, case: &str) {
+    for layer in [&frame.overlay, &frame.strip] {
+        assert!(within(&layer.bounds, &screen.work_area), "{case}: {layer:?}");
+        for item in &layer.items {
+            assert!(within(item.rect(), &layer.bounds), "{case}: {item:?}");
+        }
+    }
+    assert!(!overlaps(&frame.overlay.bounds, &frame.strip.bounds), "{case}");
+    assert_eq!(frame.overlay.hits().count(), 0, "{case}: click-through");
+    let hits: Vec<_> = frame.strip.hits().map(|(rect, _)| rect).collect();
+    for (i, a) in hits.iter().enumerate() {
+        for b in &hits[i + 1..] {
+            assert!(!overlaps(a, b), "{case}: one click, two inputs");
         }
     }
 }
@@ -277,13 +310,16 @@ fn with_nothing_to_answer_only_the_mic_button_takes_a_click() {
     for mic in mic_states() {
         let mut state = state(Corner::TopRight);
         state.mic = mic;
+        state.mute.epoch = 7;
         state.indicators = all_on();
         let frame = lay(&state, &DESKTOP);
         assert_eq!(frame.overlay.hits().count(), 0, "the overlay is click-through");
         let hits: Vec<_> = frame.strip.hits().collect();
         assert_eq!(hits.len(), 1);
         let (rect, input) = hits[0];
-        assert_eq!(input, &HudInput::ToggleMute);
+        let muted = state.mic == MicState::Muted;
+        let asks = if muted { HudInput::Unmute { epoch: 7 } } else { HudInput::Mute };
+        assert_eq!(input, &asks, "{:?}", state.mic);
         let button = frame.strip.items.iter().find_map(|item| match item {
             Item::Fill { rect, radius, .. } if *radius == rect.w / 2 => Some(*rect),
             Item::Fill { .. }
@@ -334,6 +370,7 @@ fn text_debug_leaves_the_text_out() {
         weight: Weight::Regular,
         colour: crate::draw::Rgba([0, 0, 0, 255]),
         max_lines: 1,
+        keep: Keep::First,
         align: crate::draw::Align::Start,
     };
     let debug = format!("{text:?}");
@@ -375,7 +412,7 @@ fn a_narrow_work_area_gets_a_smaller_hud_with_everything_on_it() {
 #[test]
 fn dips_are_the_most_that_fit_in_the_pixels() {
     for scale in [5_000, 10_000, 12_500, 15_000, 26_250, 150_000] {
-        let scale = super::Scale(scale);
+        let scale = Scale(scale);
         for px in 0..400 {
             let dips = scale.dips(px);
             assert!(scale.px(dips) <= px, "{scale:?} {px}");
