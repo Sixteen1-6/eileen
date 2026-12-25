@@ -94,8 +94,8 @@ const LONG_PIECES: &[&str] = &[
     "'$a `p` \"\\'",
     "\"*?[p]{a,p}(a)!#;&|<>\"",
     "\"\\\"a\\\\p\\$a\\`\\|\\!\\*\"",
-    "\"$(cat <<'EOF'\np a\n\n a | p & # ; < > * \u{e9}\nEOF\n)\"",
 ];
+const MESSAGE: &str = "\"$(cat <<'EOF'\np a\n\n a | p & # ; < > * \u{e9}\nEOF\n)\"";
 
 /// A shell of this computer.
 struct Shell {
@@ -103,16 +103,21 @@ struct Shell {
     /// What it says its version is.
     version: String,
     zsh: bool,
+    /// The options that a user's own set-up sets in it.
+    options: &'static str,
 }
 
 impl Shell {
-    /// Whether a command of that name is a function here. A path has one only with a `p` in it:
-    /// the rest (`..`, `/`, `~`) are folders, which a shell might move to (`autocd`).
+    /// Whether a command of that name is a function here: in zsh any name can be one, in bash not
+    /// every one, and since 5.3 none with a `/` once `posix` is set. Two folders have none, since a
+    /// shell might move there (`autocd`), but only two: a name without a function costs a process,
+    /// which is what takes the time here.
     fn has(&self, name: &str) -> bool {
         let plain = |c: char| c.is_ascii_alphanumeric() || "_.,:@%+-/".contains(c);
         let digits = name.chars().all(|c| c.is_ascii_digit());
-        let path = name.contains('/') && !name.contains('p');
-        name.chars().all(plain) && name != "." && !path && (self.zsh || !digits)
+        let path = name.contains('/') && !self.options.is_empty() && self.version.as_str() >= "5.3";
+        let folder = matches!(name, "." | ".." | "/");
+        !folder && (self.zsh || name.chars().all(plain) && !digits && !path)
     }
 
     /// Whether something writes down a command of that name: its function, or the one that the
@@ -123,8 +128,8 @@ impl Shell {
     }
 }
 
-/// Every shell of that name on this computer.
-async fn shells(name: &str, root: &Path) -> Vec<Shell> {
+/// Every shell of that name on this computer, to run with these options.
+async fn shells(name: &str, options: &'static str, root: &Path) -> Vec<Shell> {
     let mut seen = BTreeSet::new();
     let mut shells = Vec::new();
     for place in PLACES {
@@ -133,7 +138,7 @@ async fn shells(name: &str, root: &Path) -> Vec<Shell> {
         if seen.insert(real) {
             let ask = "echo \"$BASH_VERSION$ZSH_VERSION\"";
             let version = output(&program, &["-c", ask], root).await.trim().to_owned();
-            shells.push(Shell { program, version, zsh: name == "zsh" });
+            shells.push(Shell { program, version, zsh: name == "zsh", options });
         }
     }
     shells
@@ -198,7 +203,12 @@ fn lines() -> Vec<(String, Line)> {
     let mut random = Random(20_261_224);
     for _ in 0..60_000 {
         let count = 1 + random.below(12);
-        texts.insert((0..count).map(|_| pieces[random.below(pieces.len())]).collect());
+        let mut line: Vec<_> = (0..count).map(|_| pieces[random.below(pieces.len())]).collect();
+        // Now and then only, since each costs the shell a process.
+        if random.below(50) == 0 {
+            line[random.below(count)] = MESSAGE;
+        }
+        texts.insert(line.concat());
     }
     texts.into_iter().filter_map(|text| bash(&text).ok().map(|line| (text, line))).collect()
 }
@@ -391,7 +401,6 @@ fn cases<'a>(lines: &'a [(String, Line)], shell: &Shell, flip: bool, root: &Path
 /// Runs `cases` in `shell` and returns what it wrote down for each.
 async fn run(
     shell: &Shell,
-    options: &str,
     flip: bool,
     cases: &[Case<'_>],
     root: &Path,
@@ -400,9 +409,11 @@ async fn run(
         .iter()
         .flat_map(|case| case.line.commands.iter().map(|command| case.word(&command.program)));
     let names: BTreeSet<_> = names.filter(|name| shell.has(name) && name != "cd").collect();
-    let functions = names
-        .iter()
-        .map(|name| format!("function {name} {{ record {name} \"$@\"; ends {name}; }}\n"));
+    let functions = names.iter().map(|name| {
+        let quote = if shell.zsh { "'" } else { "" };
+        let name = format!("{quote}{}{quote}", name.replace('\'', r"'\''"));
+        format!("function {name} {{ record {name} \"$@\"; ends {name}; }}\n")
+    });
     let script = root.join("run.sh");
     fs::write(&script, functions.collect::<String>() + RUN).unwrap();
     let data = cases.iter().enumerate().map(|(number, case)| {
@@ -413,7 +424,7 @@ async fn run(
     fs::write(&file, data.collect::<String>()).unwrap();
     let mut args = if shell.zsh { vec!["-f"] } else { vec!["--norc", "--noprofile"] };
     let flip = if flip { "1" } else { "0" };
-    args.extend([script.to_str().unwrap(), file.to_str().unwrap(), flip, options]);
+    args.extend([script.to_str().unwrap(), file.to_str().unwrap(), flip, shell.options]);
     let said = output(&shell.program, &args, &root.join("shared")).await;
     let mut ran: BTreeMap<_, Vec<Vec<String>>> = BTreeMap::new();
     let mut number = usize::MAX;
@@ -432,9 +443,9 @@ async fn run(
 
 /// Compares every shell of that name, with these options set, with what `eileen_core::shell` says;
 /// how many shells.
-async fn compare(name: &str, options: &str) -> usize {
+async fn compare(name: &str, options: &'static str) -> usize {
     let root = folder(if options.is_empty() { name.to_owned() } else { format!("{name}-options") });
-    let shells = shells(name, &root).await;
+    let shells = shells(name, options, &root).await;
     let lines = lines();
     for (number, shell) in shells.iter().enumerate() {
         let (mut wrong, mut count) = (Vec::new(), 0);
@@ -446,7 +457,7 @@ async fn compare(name: &str, options: &str) -> usize {
                 if case.own { files_under(&case.start) } else { BTreeSet::new() }
             };
             let before: Vec<_> = cases.iter().map(own).collect();
-            let ran = run(shell, options, flip, &cases, &root).await;
+            let ran = run(shell, flip, &cases, &root).await;
             let differ = cases.iter().zip(&before).enumerate();
             wrong.extend(differ.filter_map(|(number, (case, before))| {
                 case.differs(shell, flip, ran.get(&number), before)
@@ -495,7 +506,7 @@ async fn no_word_of_a_shells_own_grammar_begins_a_command() {
         ("bash", "compgen -k"),
         ("zsh", "zmodload zsh/parameter; print -rl -- ${(k)reswords} noglob -"),
     ] {
-        for shell in shells(name, &root).await {
+        for shell in shells(name, "", &root).await {
             let words = output(&shell.program, &["-c", ask], &root).await;
             assert!(words.lines().count() > 10, "{}: {words:?}", shell.version);
             for word in words.lines() {
@@ -514,7 +525,7 @@ async fn bash_3_2_ends_a_message_early() {
     let line = "p \"$(cat <<'EOF'\nx) $(printf RAN >&7) (\nEOF\n)\"";
     assert_eq!(bash(line), Err(Unclear::Dollar), "so it is not read");
     let script = format!("exec 7>&1 1>/dev/null 2>/dev/null; p() {{ :; }}; cat() {{ :; }}\n{line}");
-    for shell in shells("bash", &root).await {
+    for shell in shells("bash", "", &root).await {
         let said = output(&shell.program, &["-c", &script], &root).await;
         assert_eq!(said.contains("RAN"), shell.version.starts_with("3.2"), "{}", shell.version);
     }
