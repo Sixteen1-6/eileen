@@ -440,6 +440,29 @@ fn a_deep_answer_comes_back_when_the_reply_above_it_is_closed() {
     assert_eq!(panel(&h), None);
 }
 
+/// She tells of it while it stands under a reply, so once it is back on the panel the next reply
+/// takes its place, as it does with any older answer.
+#[test]
+fn a_deep_answer_that_she_told_of_under_a_reply_is_not_kept_under_the_next() {
+    let mut h = Harness::new();
+    let (_, deep) = start(&mut h, "deep_answer", "the sky");
+    h.step(Input::Worker(deep, worker_ready()));
+    let time = h.say("Eileen, what time is it?");
+    h.step(deep_answer(deep));
+    h.hear(&time);
+    let turn = brain_turn(&h.step(typed("show me the rivers"))).unwrap().0;
+    h.step(delta(turn, "---hud---\n| Nile |\n"));
+    h.step(done(turn));
+    assert_eq!(panel(&h), Some(over_the_sky("| Nile |")));
+    assert_eq!(at_a_pause(&mut h), ["The answer is on the HUD."]);
+    h.step(close());
+    assert_eq!(panel(&h).as_deref(), Some(THE_SKY));
+    let turn = brain_turn(&h.step(typed("show me the lakes"))).unwrap().0;
+    h.step(delta(turn, "---hud---\n| Baikal |\n"));
+    h.step(done(turn));
+    assert_eq!(panel(&h).as_deref(), Some("| Baikal |"));
+}
+
 /// Two questions in a row, so the panel had it for a moment only, and then under half a reply.
 #[test]
 fn a_deep_answer_stays_when_the_reply_above_it_is_cut_off_by_the_next_question() {

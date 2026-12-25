@@ -814,6 +814,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   A question that may not be for Eileen gets no sign when an older line is there, since talk in the
   room must not take away what the user reads. An announcement takes the line from an older answer,
   as on a mute. And "go on" says what was left when the speaker went, not what came on the HUD since.
+  A device that takes the sound and plays nothing, such as a screen without speakers or a PC that is
+  turned down to 0, passes for one that works: the core gets no word of the volume.
   Tests: `eileen-core::tests::no_speaker::*`,
   `eileen-sim::invariants::tests::questions::speaker::*`,
   `eileen-sim::invariants::tests::audio::invariant_3_takes_what_a_lost_device_reported_last`,
