@@ -1042,12 +1042,14 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **Better here: "1:15:30" on a long timeline.** On two hours that start at one hour it can be
     01:15:30:00 or 02:15:30:00. Someone who looks at Resolve means the first, and someone who
     watched the finished film the second. Going there changes nothing, so Eileen goes to the one in
-    the window and names the other, and does not stop to ask. Only a time that the user said is
-    read this way (`said`). What one op gives and another takes has to lead back to the same frame.
+    the window and names the other, and does not stop to ask. Only a time that is said as the
+    window shows it is read this way (`as_shown`). "An hour in" counts from the start, and what one
+    op gives and another takes has to lead back to the same frame.
   - **Limits.** On a timeline that starts at no whole hour the window shows another time than the
     one that was said: after a start at 14:23:17:00, "15:30" is 14:38:47:00. One that starts in the
     ten minutes before an hour, but not with a leader, counts from that hour too. Eileen names the
-    timecode where a time ended.
+    timecode where a time ended. A replayed recipe does not name the second place, but it shows the
+    face and asks before it changes anything.
 
 ## Outcome
 

@@ -683,7 +683,7 @@ The tool's `ExportStills` is one `export_still` after another, every 4th frame u
 
 **What a time means.** A time in seconds, `offset_s` in an op or in what one gives, counts the seconds of the timeline's timecode and not a clock's. A timecode counts whole frames in a second, 24 at 23.976, and so 930 is 22 frames later there than by a clock. Times count from the timeline's first frame, which is mostly at a whole hour. When it is less than ten minutes before one that the timeline reaches, they count from that hour instead. What comes before it is the leader, such as the bars and the slate that a programme for television has from 00:58:30:00, and its times are negative. A time that is not on the timeline is refused, and the answer says where the timeline starts and ends. Drop-frame timecode leaves out some numbers, and one of them stands for the first frame after it.
 
-**What the user says is what Resolve's window shows.** "Go to 15:30" is 930 by that count, and ends at 01:15:30:00 on a timeline that starts at one hour. "1:15:30" can be two places there: the one that the window shows as 01:15:30:00, and the one at 02:15:30:00 when the timeline is that long. So `goto` takes `said` with a time that the user said. One of an hour or more is then the timecode itself when the timeline has it, and goes by the count otherwise. A shorter one is tried the other way round. When the timeline has both places, the answer names the second one too, so that Eileen can offer it. The answer also gives the time by the count, and the ops that follow take that one. `goto_timecode` takes a whole timecode. It is the frame that shows it, and when the timeline has none, as with `00:15:30:00` there, it is a time by the count. On a timeline that starts at no whole hour, as at the time of day, the window shows another time than the one that was said, so Eileen says the timecode.
+**What the user says is what Resolve's window shows.** "Go to 15:30" is 930 by that count, and ends at 01:15:30:00 on a timeline that starts at one hour. "1:15:30" can be two places there: the one that the window shows as 01:15:30:00, and the one at 02:15:30:00 when the timeline is that long. So `goto` and `marker_add` take `as_shown` with a time that is said as the window shows it. One of an hour or more is then the timecode itself when the timeline has it, and goes by the count otherwise. A shorter one is tried the other way round. "An hour in" goes by the count, and so does a time that another op gave. When the timeline has both places, the answer names the second one too, so that Eileen can offer it. The answer also gives the time by the count, and the ops that follow take that one: a still of a time that the user said comes after `goto`, as in the recipe of section 2.10. `goto_timecode` takes a whole timecode. It is the frame that shows it, and when the timeline has none, as with `00:15:30:00` there, it is a time by the count. On a timeline that starts at no whole hour, as at the time of day, the window shows another time than the one that was said, so Eileen says the timecode.
 
 **Resolve's own MCP server comes first once present** (owner answer 9: the owner runs Resolve Studio and will move to 21.1 or later). When `ResolveMCP.exe` is installed, the apps sidecar connects to it as an MCP client (through `eileen-mcp`, started by the supervisor) and serves each `apps_resolve` op through it where it covers the op with all that this section asks of the bridge's method, falling back to the Lua bridge per op for anything it lacks and for 21.0.x; the tool contract and recipes stay the same, and each step records rung `AppMcp` or `AppApi`. WP6 maps which ops ResolveMCP covers on the owner's PC and records it; workers may also get ResolveMCP as an approved MCP server. The bridge stays a tested route after the owner's upgrade: `eileen doctor resolve --route bridge` (or `--route mcp`) runs the Resolve checks through one route only, and WP6's acceptance runs every op through the bridge as well as through ResolveMCP once both exist, so the fallback for 21.0.x and for ops ResolveMCP lacks never goes stale.
 
@@ -1003,7 +1003,7 @@ Pointers are written `$step <id> <pointer>`, slots `$slot <name>` and lengths `$
 
 1. `hello`: `call apps_resolve hello` (post: `/version` exists).
 2. `info`: `call apps_resolve timeline_info` (post: `/timeline` exists). Fallback when no timeline is current: `recent`: `call apps_resolve projects_recent` (post: `/projects` count at least 1, and `/open` equals null: with a project of the user's open, loading another is tier 2, so the replay hands off); `which_project`: `ask` "Which project?" with options from `$step recent /projects`, into the asked slot `project` (a pointer to an earlier step of the same fallback, which the scope rule allows); `load`: `call apps_resolve load_project {name: $slot project}` (post: `/open` equals `$slot project`); then `info` runs again, and a second failure hands off.
-3. `page`: `call apps_resolve open_page {page: "edit"}` (post: `/page` equals `"edit"`); `goto`: `call apps_resolve goto {offset_s: $slot t, said: true}` (post: check `apps_resolve timeline_info`, `/playhead_frame` within 1 of `$step goto /target_frame`, the frame Rust computed from the timeline's start and rate).
+3. `page`: `call apps_resolve open_page {page: "edit"}` (post: `/page` equals `"edit"`); `goto`: `call apps_resolve goto {offset_s: $slot t, as_shown: true}` (post: check `apps_resolve timeline_info`, `/playhead_frame` within 1 of `$step goto /target_frame`, the frame Rust computed from the timeline's start and rate).
 4. `clip`: `call apps_resolve current_item` (post: `/item` exists), before the user is asked, so that a playhead that moves meanwhile changes nothing; `still`: `call apps_resolve export_still {offset_s: $step goto /offset_s}` (post: `/path` exists); `faces`: `call apps_image faces {path: $step still /path}` (post: `/faces` count at least 1); `pick`: `call apps_image pick_face {path: $step still /path, which: $slot which}` (post: `/rect` exists); `before`: `call apps_image sharpness {path: $step still /path, rect: $step pick /rect}` (post: `/sharpness` exists), the baseline.
 5. `confirm` "This face, on the right?" showing `$step pick /crop` (implicit postcondition: the user's yes).
 6. `stills`: `call apps_resolve export_stills {from_offset_s: $step clip /start_offset_s, to_offset_s: $step clip /end_offset_s}` (post: `/stills` count at least 2); `track`: `call apps_image track_face {stills: $step stills /stills, start: $step pick /rect}` (post: `/boxes` count at least and at most `$len $step stills /stills`).
@@ -2750,13 +2750,15 @@ pub struct AppsOpenPath { pub path: String, pub with_app: Option<String> }
 pub struct AppsResolve { pub op: ResolveOp }
     // item: the clip's id, which CurrentItem gives. Every op about a clip takes it: the playhead may be on another clip
     //   by the time that it runs, and surely is when an edit is undone
-    // offset_s: seconds of the timeline's timecode from where its times count; said: the user said it (section 2.7)
+    // offset_s: seconds of the timeline's timecode from where its times count; as_shown: a time as the window shows
+    //   it, which is what a user says (section 2.7)
     // tier 0: Hello | TimelineInfo | ProjectsRecent | Timelines | CurrentItem | Versions { item } | FusionComps { item }
     //         | Markers | RenderStatus { render_job: Option<String> } (none: the one that Resolve is at) | IsRendering
-    // tier 1: OpenPage { page: ResolvePage } | Goto { offset_s: f64, said: bool } | GotoTimecode { tc } | SetTimeline { name }
+    // tier 1: OpenPage { page: ResolvePage } | Goto { offset_s: f64, as_shown: bool } | GotoTimecode { tc }
+    //         | SetTimeline { name }
     //         | ExportStill { offset_s: Option<f64> } (none: the frame under the playhead; it goes back after another)
     //         | ExportStills { from_offset_s: f64, to_offset_s: f64, every_n_frames: Option<u16> }
-    //         | AddVersion { item, name: Option<String> } | MarkerAdd { offset_s, name, color }
+    //         | AddVersion { item, name: Option<String> } | MarkerAdd { offset_s, as_shown, name, color }
     // ByArgs, and by what the same job has read or done before:
     //         LoadVersion { item, name } (1 when it has read with Versions which one is current, else 2)
     //         | LoadFusionComp { item, name } (2, since Resolve cannot say which one was in use before)
@@ -2773,10 +2775,11 @@ pub struct AppsResolve { pub op: ResolveOp }
     //           else 2; preview_before)
     // outputs (examples): Hello -> { version }; ProjectsRecent -> { projects, open } (open: none while only the empty
     //   project is, which Resolve keeps behind its Project Manager); LoadProject -> { open }; OpenPage -> { page };
-    //   Goto -> { target_tc, target_frame, offset_s, other_tc } (other_tc: the other place that the user may have
-    //   meant, when there are two); TimelineInfo -> { timeline, start_tc, start_offset_s, end_offset_s, fps,
-    //   drop_frame, page, playhead_frame, playhead_tc } (the last three only when Resolve gives them: the Media and
-    //   Fusion pages show no playhead); ExportStill -> { path, offset_s, frame }; ExportStills -> { stills: [...] };
+    //   Goto, GotoTimecode, MarkerAdd -> { target_tc, target_frame, offset_s, other_tc } (other_tc: the other place
+    //   that the user may have meant, when there are two); TimelineInfo -> { timeline, start_tc, start_offset_s,
+    //   end_offset_s, fps, drop_frame, page, playhead_frame, playhead_tc } (the last three only when Resolve gives
+    //   them: the Media and Fusion pages show no playhead); ExportStill -> { path, tc, offset_s, frame };
+    //   ExportStills -> { stills: [...] };
     //   CurrentItem -> { item, name, start_offset_s, end_offset_s }; ImportFusionComp -> { item, name, before };
     //   Timelines, Versions, FusionComps, DeleteFusionComp -> { names, current } (of compositions, current only when
     //   there is just one); AddVersion, LoadVersion -> { item, name, previous }; ApplyDrx -> { applied };

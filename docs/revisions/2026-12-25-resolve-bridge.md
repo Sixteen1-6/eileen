@@ -54,8 +54,9 @@ of it is in a file of its own now.
 - `ImportFusionCompOutput` lists all the compositions that were there before, in place of one.
   `AddVersionOutput` always has the version before. The page and the playhead of
   `TimelineInfoOutput` may be missing, and it has the times of the timeline's start and end.
-- `Goto` has `said`, for a time that the user said. `GotoOutput` has the time that was reached, and
-  the other place that the user may have meant when there are two.
+- `Goto` and `MarkerAdd` have `as_shown`, for a time that is said as the window shows it. Both
+  answer with the place, its time, and the other one that the user may have meant when there are
+  two. `ExportStillOutput` has the timecode.
 - `Hello`, `ProjectsRecent`, `LoadProject`, `OpenPage` and `LoadVersion` have result types now,
   since the recipe or an undo reads them.
 

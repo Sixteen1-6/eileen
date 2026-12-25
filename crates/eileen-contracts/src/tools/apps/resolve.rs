@@ -78,10 +78,11 @@ pub enum ResolveOp {
     Goto {
         /// The time, such as 930 for "15:30".
         offset_s: f64,
-        /// Whether the user said it. One of an hour or more is then the timecode itself, when the
-        /// timeline has it: "1:15:30" is 01:15:30:00, also on two hours that start at one hour. A
-        /// time that another op gave is not said.
-        said: bool,
+        /// Whether it is said as Resolve's window shows it, such as "1:15:30". One of an hour or
+        /// more is then the timecode itself, when the timeline has it: 01:15:30:00, also on two
+        /// hours that start at one hour. "An hour in" counts from the start, and so does a time
+        /// that another op gave.
+        as_shown: bool,
     },
     /// Move the playhead to a whole timecode, as Resolve shows it.
     GotoTimecode {
@@ -95,7 +96,8 @@ pub enum ResolveOp {
     },
     /// Export a frame into the job's temp folder. The playhead goes back to where it was.
     ExportStill {
-        /// The time, or none for the frame under the playhead.
+        /// The time, or none for the frame under the playhead. For one that the user said, `Goto`
+        /// comes first and gives it.
         offset_s: Option<f64>,
     },
     /// Export frames over a range. The playhead goes back to where it was.
@@ -139,6 +141,8 @@ pub enum ResolveOp {
     MarkerAdd {
         /// The time that it marks.
         offset_s: f64,
+        /// Whether it is said as Resolve's window shows it, as in `Goto`.
+        as_shown: bool,
         /// Its name.
         name: String,
         /// Its colour, as Resolve names it.
@@ -271,14 +275,14 @@ pub struct OpenPageOutput {
     pub page: ResolvePage,
 }
 
-/// What `goto` and `goto_timecode` return.
+/// What `goto`, `goto_timecode` and `marker_add` return.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
-pub struct GotoOutput {
-    /// The timecode reached.
+pub struct PlaceOutput {
+    /// The timecode of the place.
     pub target_tc: String,
-    /// The frame reached.
+    /// Its frame.
     pub target_frame: u64,
-    /// The time reached, which other ops take.
+    /// Its time, which other ops take.
     pub offset_s: f64,
     /// The other place that the user may have meant, when the timeline has both.
     pub other_tc: Option<String>,
@@ -312,6 +316,8 @@ pub struct TimelineInfoOutput {
 pub struct ExportStillOutput {
     /// The file, in the job's temp folder.
     pub path: String,
+    /// The timecode of its frame.
+    pub tc: String,
     /// The time of its frame.
     pub offset_s: f64,
     /// The frame.
@@ -408,7 +414,7 @@ pub(super) fn register(r: &mut Registry) {
     r.add::<ProjectsOutput>();
     r.add::<LoadProjectOutput>();
     r.add::<OpenPageOutput>();
-    r.add::<GotoOutput>();
+    r.add::<PlaceOutput>();
     r.add::<TimelineInfoOutput>();
     r.add::<ExportStillOutput>();
     r.add::<ExportStillsOutput>();

@@ -21,9 +21,9 @@ mod resolve;
 
 pub use resolve::{
     AddVersionOutput, ApplyDrxOutput, AppsResolve, Choice, CurrentItemOutput, DrxTemplate,
-    ExportStillOutput, ExportStillsOutput, FusionTemplate, GotoOutput, HelloOutput,
-    ImportFusionCompOutput, LoadProjectOutput, LoadVersionOutput, NamesOutput, OpenPageOutput,
-    ProjectsOutput, RenderStartOutput, ResolveOp, ResolvePage, TimelineInfoOutput,
+    ExportStillOutput, ExportStillsOutput, FusionTemplate, HelloOutput, ImportFusionCompOutput,
+    LoadProjectOutput, LoadVersionOutput, NamesOutput, OpenPageOutput, PlaceOutput, ProjectsOutput,
+    RenderStartOutput, ResolveOp, ResolvePage, TimelineInfoOutput,
 };
 
 const MODULE: &str = "tools/apps";
