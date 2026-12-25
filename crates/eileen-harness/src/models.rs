@@ -53,11 +53,12 @@ use tokio::io::{
 };
 use tokio::process::{ChildStdin, ChildStdout};
 
+use crate::HarnessConfig;
 use crate::locate::ClaudeVersion;
 use crate::session::{probe_env, under_claude_folder};
 use crate::stream::{self, Line};
+use crate::tools::denied_tools;
 use crate::worker::claude::reply_to;
-use crate::{HarnessConfig, denied_tools};
 
 /// The resolved aliases' file in the data folder's `run` folder (section 2.15).
 pub const MODELS_FILE: &str = "models.json";

@@ -70,7 +70,7 @@ use crate::stream::{self, CallFailed, Init, Line};
 use crate::{DriverError, HarnessConfig};
 
 use self::control::{Modes, abandon_interrupts, check_mode, mode_due};
-use self::init::{check_init, log_compaction, log_load_errors};
+use self::init::{check_init, log_compaction, log_load_errors, log_unsorted_tools};
 use self::lines::Lines;
 
 /// How long one write to the session's stdin may take. A CLI that stops reading its stdin
@@ -216,7 +216,9 @@ impl ClaudeSession {
                     self.refuse_as(refusal).await;
                     return None;
                 }
-                session.init = Some((*init).clone());
+                if session.init.replace((*init).clone()).is_none() {
+                    log_unsorted_tools(session.id, &init);
+                }
                 session.failed = None;
                 Some(Output::Line(Line::Init(init)))
             }

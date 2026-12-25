@@ -318,6 +318,27 @@ fn a_session_that_went_back_is_ended_by_an_init_that_does_not_say_so() {
     });
 }
 
+/// Such a session has every tool of the CLI, so one that a later CLI brings is in it at once.
+#[test]
+fn tools_that_nobody_has_sorted_are_logged_once_by_their_number() {
+    let ((), captured) = capture(|| {
+        runtime().block_on(async {
+            let mut cli = in_bypass();
+            let tools = ["Bash", "MoveSession", "mcp__eileen__approve", "StartHelper", "Skill"];
+            let init = Init { tools: tools.map(str::to_owned).into(), ..init_in(Some(BYPASS)) };
+            for turn in 1..=2 {
+                let given = cli.on_line(Line::Init(Box::new(init.clone()))).await;
+                assert!(given.is_some(), "turn {turn}: the session goes on");
+            }
+            cli.kill().await;
+        });
+    });
+    let logged = format!("{captured:?}");
+    let said = "the CLI gave the session 2 tools that Eileen does not know";
+    assert_eq!(logged.matches(said).count(), 1, "at its first init: {logged}");
+    assert!(!logged.contains("MoveSession"), "in none of the CLI's words");
+}
+
 #[test]
 fn a_session_started_outside_the_mode_is_told_at_once_that_it_cannot_enter_the_bypass() {
     runtime().block_on(async {

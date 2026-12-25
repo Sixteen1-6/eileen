@@ -12,14 +12,14 @@
 //! - The brain's prompt replaces the CLI's default one (`--system-prompt`, section 2.3); a
 //!   worker's is appended to it (`--append-system-prompt`, section 2.5).
 //! - `--tools` names the kind's built-in tools (none for the brain), `--disallowedTools` names
-//!   the subagent tools of [`SUBAGENT_TOOLS`], and neither `--tools` nor `--allowedTools` ever
-//!   lists one of those.
+//!   those that start subagents, and neither `--tools` nor `--allowedTools` ever lists a tool that
+//!   no session gets ([`crate::tools`]).
 //! - Permissions run under `--permission-mode dontAsk` with `--permission-prompt-tool
 //!   mcp__eileen__approve`, the route WP3's approval contract test picked.
 //! - A session that starts under the user's bypass mode ([`starts_in_bypass`], section 2.20)
-//!   gets every built-in tool but [`SUBAGENT_TOOLS`], and the flag that lets the driver put it
-//!   into the CLI's own bypass. It starts in `dontAsk` like any other, so a driver that fails to
-//!   put it there leaves it in the narrower mode. Its settings leave out the
+//!   gets every built-in tool but those of [`crate::tools::KEPT_OUT_TOOLS`], and the flag that lets
+//!   the driver put it into the CLI's own bypass. It starts in `dontAsk` like any other, so a driver
+//!   that fails to put it there leaves it in the narrower mode. Its settings leave out the
 //!   `PermissionRequest` tripwire: in its bypass the CLI still asks about a deletion it holds
 //!   critical, runs that hook beside the prompt tool and takes whichever answers first
 //!   (<https://code.claude.com/docs/en/hooks#permissionrequest>), and the tripwire's answer is
@@ -63,9 +63,10 @@ pub use self::env::{
     mcp_tool_timeout_ms,
 };
 pub(crate) use self::env::{probe_env, worker_env};
+use crate::HarnessConfig;
 use crate::models::is_full_id;
 use crate::stream::control::Mode;
-use crate::{HarnessConfig, SUBAGENT_TOOLS, denied_tools};
+use crate::tools::{denied_tools, is_kept_out};
 
 /// Every flag Eileen passes to `claude` that `claude --help` lists. The nightly CLI drift job
 /// (section 4.6) checks each against the help of the pinned and the latest CLI; a test checks
@@ -474,10 +475,10 @@ fn disallowed(spec: &SessionSpec, bypass: bool) -> String {
     [tools, own].concat().join(",")
 }
 
-/// The tools comma-separated, without any of [`SUBAGENT_TOOLS`]: a spec that lists one still
+/// The tools comma-separated, without those that no session gets: a spec that lists one still
 /// never gets it.
 fn tool_list(tools: &[String]) -> String {
-    let given = tools.iter().filter(|tool| !SUBAGENT_TOOLS.contains(&tool.as_str()));
+    let given = tools.iter().filter(|tool| !is_kept_out(tool));
     given.cloned().collect::<Vec<_>>().join(",")
 }
 

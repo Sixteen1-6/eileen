@@ -10,8 +10,8 @@ use super::{
     all_three, brain, coding_worker, computer_use_worker, files, flag_value, librarian,
     portable_argv,
 };
-use crate::SUBAGENT_TOOLS;
 use crate::session::{SessionFiles, starts_in_bypass};
+use crate::tools::{KEPT_OUT_TOOLS, OTHER_TOOLS};
 
 /// One session of each kind that is started today.
 fn every_kind() -> Vec<(&'static str, SessionSpec)> {
@@ -61,7 +61,7 @@ fn a_worker_under_the_mode_gets_every_tool_and_may_enter_the_bypass_behind_the_s
             &mut argv,
             "--disallowedTools",
             "Task,Agent,Workflow,SendMessage,RemoteTrigger,Monitor,CronCreate,ScheduleWakeup,\
-             McpEvents,Agent(web-fetch)",
+             McpEvents,REPL,EnterWorktree,ExitWorktree,Agent(web-fetch)",
         );
         let approvals = argv.iter().position(|arg| arg == "mcp__eileen__approve").unwrap();
         argv.insert(approvals + 1, "--allow-dangerously-skip-permissions".to_owned());
@@ -98,15 +98,23 @@ fn neither_the_brain_nor_the_librarian_ever_starts_under_the_mode() {
 }
 
 #[test]
-fn no_spec_brings_a_tool_that_starts_agents_into_a_session_under_the_mode() {
+fn a_tool_that_starts_agents_goes_on_or_moves_the_folder_stays_out_whatever_a_spec_says() {
+    let kept_out = KEPT_OUT_TOOLS.map(|(tool, _)| tool);
     let mut spec = under(&coding_worker());
-    spec.builtin_tools.extend(SUBAGENT_TOOLS.map(str::to_owned));
-    spec.allowed_tools.extend(SUBAGENT_TOOLS.map(str::to_owned));
-    spec.disallowed_tools = ["Monitor", "WebSearch"].map(str::to_owned).into();
+    spec.builtin_tools.extend(kept_out.map(str::to_owned));
+    spec.allowed_tools.extend(kept_out.map(str::to_owned));
+    let named = |spec: &SessionSpec| {
+        let files = files(spec);
+        let denied = flag_value(&files, "--disallowedTools").unwrap().split(',');
+        denied.map(str::to_owned).collect::<Vec<_>>()
+    };
+    let denied = named(&spec);
+    assert_eq!(denied[..12], kept_out, "each of them, since such a session has every other tool");
+    assert_eq!(denied[12..], ["Agent(web-fetch)"], "and this agent, for the tool it stands for");
+    assert!(!denied.iter().any(|tool| OTHER_TOOLS.contains(&tool.as_str())), "none but them");
     let files = files(&spec);
     let allowed = flag_value(&files, "--allowedTools").unwrap();
     assert_eq!(allowed, "Bash,PowerShell,Read,Edit,Write,Glob,Grep,mcp__eileen__*", "none of them");
-    let denied: Vec<&str> = flag_value(&files, "--disallowedTools").unwrap().split(',').collect();
-    assert_eq!(denied[..9], SUBAGENT_TOOLS, "all of them, since every other tool is there");
-    assert_eq!(denied[9..], ["Agent(web-fetch)", "WebSearch"], "then the spec's own, each once");
+    spec.disallowed_tools = ["Monitor", "WebSearch"].map(str::to_owned).into();
+    assert_eq!(named(&spec)[13..], ["WebSearch"], "then the spec's own, each once");
 }

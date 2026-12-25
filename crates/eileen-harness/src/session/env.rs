@@ -345,7 +345,7 @@ fn add_off_switches(env: &mut SessionEnv) {
     // D77: vendor memory stays off in every session until the memory gate passes.
     env.set("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1".to_owned());
     env.set("CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING", "1".to_owned());
-    // Workflows start subagents, which no session gets in v0.1 (`SUBAGENT_TOOLS`).
+    // Workflows start subagents, which no session gets in v0.1 (`tools::KEPT_OUT_TOOLS`).
     env.set("CLAUDE_CODE_DISABLE_WORKFLOWS", "1".to_owned());
     // A `result` must stay the end of the work the core counts it as, so nothing runs on in the
     // background after it (section 3.3.8, "Claude CLI 2.1.346").

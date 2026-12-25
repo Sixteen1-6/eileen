@@ -17,8 +17,8 @@
 //!   ([`stream`]), the stdio control protocol's lines with the interrupt and the request for a
 //!   permission mode that Eileen writes ([`stream::control`]), and the lines' shapes
 //!   `cargo xtask contract-claude` compares ([`contract`]).
-//! - [`SUBAGENT_TOOLS`], the tools that start agents or go on in the background, which no session
-//!   gets in v0.1.
+//! - The CLI's built-in tools ([`tools`]), and which of them no session gets: those that start
+//!   agents, go on in the background or move the session to another folder.
 //! - What each Claude session spawns with ([`session`]): its command line, settings file, MCP
 //!   config and environment, the flag constants the nightly CLI drift job reads
 //!   ([`session::CLAUDE_FLAGS`], [`session::CLAUDE_UNLISTED_FLAGS`]), and its endpoints'
@@ -298,6 +298,7 @@ pub mod locate;
 pub mod models;
 pub mod session;
 pub mod stream;
+pub mod tools;
 mod worker;
 
 use std::collections::BTreeMap;
@@ -322,39 +323,6 @@ pub use session::endpoints::{EndpointError, SessionEndpoints, SessionGrounds};
 pub use worker::{
     AcpWorker, AnyWorker, ClaudeWorker, CodexWorker, WorkerDriver, WorkerSession, worker_for,
 };
-
-/// The CLI's tools that start agents or go on in the background, which no session gets in v0.1
-/// (sections 2.5 and 2.20): `--tools` never lists them, and `--disallowedTools` names those that
-/// a session would have otherwise.
-///
-/// The first three start subagents. `Task` and `Agent` are one tool, because `system/init`
-/// lists it as `Task` and the model calls it `Agent` (WP3's approval contract test, section
-/// 2.5). `Workflow` runs a script that starts subagents of its own, and every session also turns
-/// workflows off by the environment.
-///
-/// Of the others, `SendMessage` resumes an agent or speaks to another session, `RemoteTrigger`
-/// starts agents on the vendor's computers, and `Monitor`, `CronCreate`, `ScheduleWakeup` and
-/// `McpEvents` start a turn after the one they were called in has ended
-/// (<https://code.claude.com/docs/en/tools-reference>).
-pub const SUBAGENT_TOOLS: [&str; 9] = [
-    "Task",
-    "Agent",
-    "Workflow",
-    "SendMessage",
-    "RemoteTrigger",
-    "Monitor",
-    "CronCreate",
-    "ScheduleWakeup",
-    "McpEvents",
-];
-
-/// Those of [`SUBAGENT_TOOLS`] that `--disallowedTools` names: all of them where `--tools` is
-/// the CLI's own whole set (`every_tool`), and otherwise the three that start subagents, though
-/// a session has no tool then that `--tools` does not list.
-pub(crate) fn denied_tools(every_tool: bool) -> Vec<&'static str> {
-    let named = if every_tool { SUBAGENT_TOOLS.len() } else { 3 };
-    SUBAGENT_TOOLS.into_iter().take(named).collect()
-}
 
 /// How long a Claude session may take by default from its spawn to being ready for its job, and
 /// then a worker from its job's line to that job's first init. A worker's cold start under load took
