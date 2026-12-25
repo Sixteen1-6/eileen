@@ -196,6 +196,16 @@ Every pull request also meets the rules section 6.1 sets for every package.
   answer. A restart takes three apps whose calls never came back, or 32 such calls, and does not
   come within three minutes of the start. Abandoning the worker, saying that its call came back, and
   the heartbeat need the backend and the server.
+- `eileen_desktop::recheck` says after the last wait whether the element that a call names by its
+  index is still the one its caller saw. `Chosen` holds all that the caller can have chosen it by;
+  `witnesses` and `is_unchanged` tell from at most 64 elements that nothing of that has changed,
+  `find` decides from a second read of the window, and `look_again` gives the caller of a refused
+  action what is there now. `deciding-words.toml` adds the words of controls that answer what a
+  window shows (`Approve`, `Yes`, `Remove`) to the send-like ones, in the same 13 languages: for
+  these all of the window counts, and they raise no tier. In the contract a call names an element
+  by the read and its index (`ElementRef`), or, in a replay only, by its selector (`named`).
+  Reading a few elements again needs a port method, which the amendment proposes, and calling all
+  this needs the server.
 
 ## Surprises
 
@@ -716,6 +726,68 @@ Every pull request also meets the rules section 6.1 sets for every package.
     for an answer), so that most hangs cost no worker. Ask `IsHungAppWindow` before each call. NVDA
     looks after half a second whether the window in front is still the same and has a focus, and
     gives up then. That is worth trying, because 5 s are long for someone who speaks.
+- An element that changed after it was read (`wp5/recheck`), after reading how five projects tell:
+  - **Read.** cua
+    ([a row number counts only while its caller has read the window once](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/snapshot_store.rs#L319-L369),
+    [what it compares before a repeated step](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/fast_path/fingerprint.rs#L71-L118),
+    MIT), NOCA
+    ([a state id that any action on the window makes stale](https://github.com/NVIDIA/NOCA/blob/0807956d52a0da2664259973ceb5d1e9122dd00f/controllers/computer_controller/core/reconciler.py#L501-L700),
+    Apache-2.0), Playwright
+    ([a reference belongs to an element with its role and name](https://github.com/microsoft/playwright/blob/2f0ecd695e14ee0ea228030fe382326150d27805/packages/injected/src/ariaSnapshot.ts#L249-L254),
+    [and is only checked to be still there](https://github.com/microsoft/playwright/blob/2f0ecd695e14ee0ea228030fe382326150d27805/packages/injected/src/injectedScript.ts#L774-L780),
+    Apache-2.0), chrome-devtools-mcp
+    ([the same](https://github.com/ChromeDevTools/chrome-devtools-mcp/blob/264c4c889c22aea63ea6f0b068f6f547ca756e43/src/McpPage.ts#L1399-L1428),
+    Apache-2.0) and Windows-MCP
+    ([it clicks where the element was](https://github.com/CursorTouch/Windows-MCP/blob/0490ca950105391a52e158a189b4563be161d3d2/src/windows_mcp/desktop/service.py#L1184-L1199),
+    MIT). Ideas only; no code was copied.
+  - **Taken.** From cua, that an index says which read it is from, and that type, name, id and what
+    holds an element are compared with it. From NOCA, that a caller acts on the state it saw. From
+    Playwright, that an element is what its type and name say, not which object it is.
+  - **Better here.** None of them looks at what stands around the element. But a caller chooses
+    `Approve` by the request above it and a message box by the name over the chat, and apps keep
+    these controls and change only what is around them. NOCA's states go stale through its own
+    actions, and on Windows it does not compare what an element is called, so what the user or the
+    app changed goes unnoticed. cua refuses every element that the app built anew and every changed
+    name, a clock's too. Here one rule decides: everything that the caller can have chosen the
+    element by still stands there, in the same order. That is what the element and all that hold it
+    are called, the names nearest to it in its row or its part of the window, what heads each larger
+    part, and for an item the one next to it. For one that sends, deletes or decides it is all that
+    the window shows, on buttons, in fields and in lists of up to 10 items too. A new name costs
+    nothing, so a list or a chat may go on. An element that was built anew is found when it is the
+    only one with all of that and with nothing new between. A clock may go on by the time that has
+    passed, and a percentage may move, unless that is all that tells two rows apart. A refusal shows
+    the part of the window where the element was, so that the next call needs no read of its own.
+    What had changed there may do so again, a number after one refusal and a word after two. Only in
+    the name of a row, and beside what sends, deletes or decides, a word never may.
+  - **When one could be wrong.** A property test changes lists of rows in the three shapes that apps
+    give them, with elements that stay with their item, with their place, or are new each time,
+    under a heading that may change too. In 80,000 of them a button was never taken for that of an
+    item with another name or under another heading. It leaves out three cases: a row whose name was
+    not there yet at the first read, numbers that the caller has seen change, and, for a button that
+    does not decide, a row that stands alone, is no item, and is named by neither its first text nor
+    one of the 16 nearest.
+  - **Stays open: a change that goes unnoticed.** What no element shows, such as which row is marked
+    behind a toolbar's `Delete`, or the record in a form whose heading and labels stay the same. The
+    contract's `ElementInfo` has neither state nor value, and three open pull requests for Linux
+    build it field by field, so these two wait for them. That the elements that count only changed
+    places, all of them still there and with the same names. For what decides: what stands in a
+    longer list, in a tree or on a tab, and a number beside it after two refusals. For all else:
+    what only a button or a short list says, such as the month over a calendar or the device over a
+    volume, and column heads that are a plain row. A copy whose title only adds ` - Copy`, a picture
+    in a title, an item with the same three before it in a tree without levels, and an appointment
+    that moves by just the time that has passed.
+  - **Stays open: a refusal that nobody needs.** Words beside what sends or decides that change at
+    every look, such as `online` and `typing` over a chat's `Send`, and a title that does. An item
+    whose only neighbour changes, and rows that the app gives to other items each time that it sorts
+    them. A clock near what decides stops it once. When either read was cut short, an element that
+    was built anew is not found. A key or a click at a point has to do there. The latter has its own
+    check, `guard`, which does not compare what is drawn, as cua and NOCA can.
+  - For the server: after the last wait, right before the action, read the `witnesses` again. When
+    there are none or `is_unchanged` is false, read the window whole, keep that read with
+    `Refused::moving` as its `Read::moving`, and act on what `find` gives or answer with
+    `look_again`. Put each field that the caller writes into on the `Read::typed` of its read, or
+    its own text stops it. The port's `TextInsertion::insert` takes an `InsertTarget`, whose
+    `ElementRef` only the server can look up, so it needs the element's handle beside it.
 
 ## Outcome
 

@@ -1,0 +1,114 @@
+# Words of controls that answer or act on what a window shows, besides the send-like ones in
+# `send-like-words.toml`. A click on one is refused when something has gone or changed that the
+# window showed when the caller chose it (`eileen_desktop::recheck`). They raise no tier.
+#
+# The format and the matching rules are those of `send-like-words.toml`, and so are the languages.
+# Words that only move on or go back (`Next` and German `Weiter`, `Cancel`, `Close`) and switches
+# (`Mute`, `Pause`) are left out, because a counter beside them must not stop them. Nor are
+# there words that some apps give to something harmless, such as `Clear` and `Undo`.
+
+en = [
+    "agree", "admit", "apply", "approve", "archive", "ban", "block", "book", "call", "cancel order",
+    "cancel subscription", "clear all", "comment", "continue", "deactivate", "decline", "deny",
+    "deploy", "discard", "donate", "don't save", "empty", "end task", "erase", "forward", "invite",
+    "join", "junk", "kick", "merge", "move to bin", "move to trash", "ok", "okay", "order",
+    "overwrite", "proceed", "push", "reboot", "refund", "reject", "remove", "replace", "reply",
+    "reset", "restart", "restore", "revert", "revoke", "shut down", "sign", "spam", "suspend",
+    "terminate", "trash", "unsubscribe", "vote", "withdraw", "yes",
+]
+de = [
+    "ja", "ok", "genehmigen", "zustimmen", "fortfahren", "anwenden", "übernehmen", "ersetzen",
+    "überschreiben", "entfernen", "leeren", "zurücksetzen", "zusammenführen", "buchen",
+    "unterschreiben", "antworten", "kommentieren", "einladen", "ablehnen", "verwerfen",
+    "nicht speichern", "blockieren", "abbestellen", "in den papierkorb", "weiterleiten",
+    "archivieren", "spam", "anrufen", "beitreten", "neu starten", "neustart", "herunterfahren",
+    "wiederherstellen", "task beenden", "sperren", "deaktivieren", "widerrufen", "erstatten",
+    "stornieren", "kündigen", "abstimmen", "spenden", "teilnehmen",
+]
+fr = [
+    "oui", "ok", "approuver", "continuer", "poursuivre", "appliquer", "remplacer", "écraser",
+    "retirer", "enlever", "vider", "réinitialiser", "fusionner", "réserver", "signer", "répondre",
+    "commenter", "inviter", "admettre", "refuser", "rejeter", "ne pas enregistrer", "bloquer",
+    "se désabonner", "mettre à la corbeille", "archiver", "indésirable", "spam", "appeler",
+    "rejoindre", "redémarrer", "éteindre", "restaurer", "fin de tâche", "suspendre", "désactiver",
+    "révoquer", "rembourser", "annuler la commande", "résilier", "voter", "faire un don",
+    "arrêter le système",
+]
+es = [
+    "sí", "ok", "aprobar", "continuar", "aplicar", "reemplazar", "sobrescribir", "quitar", "vaciar",
+    "restablecer", "combinar", "fusionar", "reservar", "firmar", "responder", "comentar", "invitar",
+    "admitir", "rechazar", "denegar", "descartar", "no guardar", "bloquear", "cancelar suscripción",
+    "mover a la papelera", "reenviar", "archivar", "no deseado", "spam", "llamar", "unirse",
+    "reiniciar", "apagar", "restaurar", "finalizar tarea", "suspender", "desactivar", "revocar",
+    "reembolsar", "cancelar pedido", "votar", "donar",
+]
+it = [
+    "sì", "ok", "approva", "continua", "applica", "sostituisci", "sovrascrivi", "rimuovi", "svuota",
+    "reimposta", "unisci", "prenota", "firma", "rispondi", "commenta", "invita", "ammetti",
+    "rifiuta", "nega", "scarta", "non salvare", "blocca", "annulla iscrizione",
+    "sposta nel cestino", "inoltra", "archivia", "indesiderata", "spam", "chiama", "partecipa",
+    "riavvia", "ripristina", "termina attività", "sospendi", "disattiva", "revoca", "rimborsa",
+    "annulla ordine", "vota", "dona", "arresta il sistema",
+]
+pt = [
+    "sim", "ok", "aprovar", "continuar", "prosseguir", "aplicar", "substituir", "remover",
+    "esvaziar", "redefinir", "mesclar", "reservar", "assinar", "responder", "comentar", "convidar",
+    "admitir", "recusar", "rejeitar", "negar", "descartar", "não salvar", "não guardar", "bloquear",
+    "cancelar inscrição", "mover para a lixeira", "encaminhar", "reencaminhar", "arquivar", "spam",
+    "participar", "reiniciar", "desligar", "restaurar", "finalizar tarefa", "suspender",
+    "desativar", "revogar", "reembolsar", "cancelar pedido", "votar", "doar", "telefonar",
+]
+nl = [
+    "ja", "ok", "goedkeuren", "akkoord", "doorgaan", "toepassen", "vervangen", "overschrijven",
+    "leegmaken", "opnieuw instellen", "samenvoegen", "boeken", "ondertekenen", "beantwoorden",
+    "reageren", "uitnodigen", "toelaten", "weigeren", "afwijzen", "niet opslaan", "blokkeren",
+    "afmelden", "naar prullenbak", "doorsturen", "archiveren", "ongewenst", "spam", "bellen",
+    "deelnemen", "opnieuw opstarten", "opnieuw starten", "herstellen", "taak beëindigen",
+    "opschorten", "deactiveren", "intrekken", "terugbetalen", "bestelling annuleren", "opzeggen",
+    "stemmen", "doneren",
+]
+pl = [
+    "tak", "ok", "zatwierdź", "kontynuuj", "zastosuj", "zastąp", "zamień", "nadpisz", "opróżnij",
+    "resetuj", "scal", "zarezerwuj", "podpisz", "odpowiedz", "skomentuj", "zaproś", "wpuść",
+    "odrzuć", "odmów", "nie zapisuj", "zablokuj", "anuluj subskrypcję", "przenieś do kosza",
+    "przekaż dalej", "prześlij dalej", "archiwizuj", "spam", "zadzwoń", "dołącz",
+    "uruchom ponownie", "zamknij system", "przywróć", "zakończ zadanie", "zawieś", "dezaktywuj",
+    "unieważnij", "zwróć", "anuluj zamówienie", "głosuj", "wesprzyj",
+]
+ru = [
+    "да", "ок", "ok", "одобрить", "утвердить", "продолжить", "применить", "заменить",
+    "перезаписать", "убрать", "очистить", "сбросить", "объединить", "забронировать", "подписать",
+    "ответить", "комментировать", "пригласить", "впустить", "отклонить", "отказать", "не сохранять",
+    "заблокировать", "отписаться", "в корзину", "переслать", "архивировать", "в архив", "спам",
+    "позвонить", "присоединиться", "перезагрузить", "перезагрузка", "перезапустить",
+    "завершение работы", "выключить", "восстановить", "снять задачу", "приостановить",
+    "деактивировать", "отозвать", "отменить заказ", "проголосовать", "пожертвовать",
+    "вернуть деньги",
+]
+ja = [
+    "はい", "ok", "続行", "続ける", "適用", "置換", "置き換え", "上書き", "空にする", "リセット",
+    "結合", "マージ", "予約", "署名", "返信", "コメント", "招待", "拒否", "却下", "破棄",
+    "保存しない", "ブロック", "登録解除", "ゴミ箱", "転送", "アーカイブ", "迷惑メール",
+    "電話をかける", "発信", "参加", "再起動", "シャットダウン", "復元", "タスクの終了", "無効化",
+    "返金", "注文をキャンセル", "解約", "投票", "寄付",
+]
+zh-hans = [
+    "是", "ok", "确定", "批准", "同意", "继续", "应用", "替换", "覆盖", "移除", "清空", "重置",
+    "合并", "预订", "预约", "签署", "签名", "回复", "评论", "邀请", "准许", "拒绝", "放弃",
+    "不保存", "屏蔽", "退订", "回收站", "转发", "归档", "存档", "垃圾邮件", "呼叫", "拨打", "重启",
+    "重新启动", "关机", "还原", "恢复", "结束任务", "停用", "吊销", "退款", "取消订单", "投票",
+    "捐赠",
+]
+zh-hant = [
+    "是", "ok", "確定", "核准", "批准", "同意", "繼續", "套用", "取代", "覆寫", "移除", "清空",
+    "重設", "合併", "預訂", "預約", "簽署", "簽名", "回覆", "留言", "邀請", "准許", "拒絕", "捨棄",
+    "不儲存", "封鎖", "取消訂閱", "垃圾桶", "資源回收筒", "轉寄", "封存", "垃圾郵件", "撥打",
+    "重新啟動", "重新開機", "關機", "還原", "結束工作", "停用", "撤銷", "退款", "取消訂單", "投票",
+    "捐款",
+]
+ko = [
+    "예", "ok", "확인", "계속", "적용", "바꾸기", "덮어쓰기", "비우기", "초기화", "재설정", "병합",
+    "예약", "서명", "답장", "댓글", "초대", "거부", "거절", "저장 안 함", "차단", "구독 취소",
+    "휴지통", "전달", "보관", "스팸", "전화 걸기", "참가", "다시 시작", "재시작", "시스템 종료",
+    "복원", "작업 끝내기", "비활성화", "철회", "환불", "주문 취소", "해지", "투표", "기부",
+]
