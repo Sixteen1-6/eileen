@@ -433,12 +433,19 @@ async fn a_server_whose_check_hangs_is_not_taken_for_none() {
     let (folder, pipes) = (Folder::new("hangs"), Pipes::default());
     folder.says("one", CORE, "a-token");
     let (release, wait) = std::sync::mpsc::sync_channel::<()>(1);
+    let (hanging, hangs_now) = tokio::sync::oneshot::channel();
     let hangs: Look = Box::new(move || {
+        hanging.send(()).unwrap();
         let _released = wait.recv();
         Ok(server(CORE, EILEEN))
     });
     let _far = pipes.serve_as(hangs, 1024);
     let mut pipe = pipes.pipe_by(&folder);
+    // Before that the file is read, for as long as the disk takes: no time passes meanwhile.
+    tokio::select! {
+        event = pipe.next() => panic!("{event:?} before the check"),
+        hangs = hangs_now => hangs.unwrap(),
+    }
     for _ in 0..3 {
         assert_eq!(next_while_held(&mut pipe).await, Event::Lost);
     }

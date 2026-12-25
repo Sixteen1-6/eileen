@@ -83,7 +83,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
   `eileen_hud::layout` (the column in each corner, scaled by DPI and `hud.scale` together, with
   the strip's mic button, state and level, the indicators row, and both themes), pinned by insta
   snapshots and checked to stay on its window and the work area at each corner, in both themes,
-  at scales from 50 to 300 percent and DPI from 100 to 250 percent, on work areas down to 200
+  at scales from 75 to 300 percent and DPI from 100 to 250 percent, on work areas down to 200
   pixels wide, where the whole column scales down to fit.
 - Approvals and jobs: the strip holds every control, so it grows from the mic row with up to
   three approvals (tier stripe, summary, Allow and Deny, the voice hint and the countdown to the
@@ -459,10 +459,26 @@ is still open. The platform-neutral parts that need no window are built ahead of
   "that was for you" still runs a greyed line by voice.
 - The live thumbnail sits in the strip, where BUILD.md puts the DWM thumbnail, at the strip's
   far end so a new thumbnail never moves the controls.
-- `hud.scale` is held to 50 to 300 percent and `hud.opacity` to 20 to 100 percent in the
+- `hud.scale` is held to 75 to 300 percent and `hud.opacity` to 20 to 100 percent in the
   layout, whatever value arrives, so a typed setting can neither hide the HUD nor push it off the
-  screen. On a work area too small for the column the scale drops further until it fits. High
+  screen. The smallest text is then 9 pixels high on a monitor at 100 percent, where half size would
+  make it 6. On a work area too small for the column the scale drops further until it fits. High
   contrast draws at full opacity.
+- While the strip asks something or has a panel open, it is drawn at no less than 85 percent, so a
+  faint `hud.opacity` cannot hide what a click agrees to. With nothing asked it is as faint as the
+  user set it.
+  - **Read.** Chromium's Live Caption,
+    [caption_bubble.cc](https://github.com/chromium/chromium/blob/ae4226d0da90d148cc5798dd41bcd6da7b2cb2fb/components/live_caption/views/caption_bubble.cc)
+    (BSD-3-Clause), and WCAG 2.2 on the
+    [contrast of text](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html). Ideas
+    only; no code was copied.
+  - **The same.** The user's opacity counts, but not where it would hide the words: in place of a
+    colour that is fully transparent Chromium draws its own.
+  - **Better here.** In Chromium one percent of opacity passes, except on macOS, where a fault in
+    drawing holds it higher. Here the least follows from what can be read: at 85 percent every text
+    on the strip has a contrast of at least 4.5:1 with its background, whatever is behind the HUD
+    and in both themes (`every_text_on_a_strip_that_asks_stands_out_on_any_background`). Secondary
+    text had 3.8:1 there and the hint under a greyed line 3.6:1, so both are lighter now.
 
 ## Outcome
 

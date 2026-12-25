@@ -70,9 +70,7 @@ impl Ballot {
 pub(crate) trait TurnDetector {
     /// Returns at once: it is called between two reads of the pipe, whose heartbeat waits.
     fn vote(&mut self, audio: &[i16], partial: &str) -> Ballot;
-    #[cfg_attr(not(test), expect(dead_code, reason = "the core asks once engines report"))]
     fn languages(&self) -> LanguageSupport;
-    #[cfg_attr(not(test), expect(dead_code, reason = "the core asks once engines report"))]
     fn measured_cost(&self) -> Option<Duration>;
 }
 

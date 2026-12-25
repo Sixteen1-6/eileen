@@ -40,6 +40,7 @@ pub(super) fn dispatch_from(caller: Caller, origin: CallOrigin, args: Value) -> 
         paths: Vec::new(),
         urls: Vec::new(),
         traceparent: None,
+        tool_use_id: None,
     })
 }
 
