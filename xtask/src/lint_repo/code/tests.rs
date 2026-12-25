@@ -75,12 +75,30 @@ fn a_native_link_outside_a_mac_crates_ffi_module_or_list_fails() {
     let check = "#[link(name = \"LocalAuthentication\", kind = \"framework\")]\n";
     tree.set("crates/demo-mac/src/ffi/check.rs", check);
     tree.set("crates/eileen-shell-mac/src/ffi/check.rs", check);
+    let desktop = ["ApplicationServices", "AppKit", "CoreFoundation", "CoreGraphics"]
+        .map(|name| format!("#[link(name = \"{name}\", kind = \"framework\")]\n"))
+        .concat();
+    tree.set("crates/demo-mac/src/ffi/desktop.rs", &desktop);
+    tree.set(
+        "crates/eileen-shell-mac/src/ffi/desktop.rs",
+        "#[link(name = \"AppKit\", kind = \"framework\")]\n",
+    );
+    tree.set("crates/eileen-desktop-mac/src/ffi/desktop.rs", &desktop);
+    tree.set("crates/eileen-desktop-mac/src/ffi/check.rs", check);
     let found: Vec<String> =
         found(&tree, Check::Unsafe).into_iter().filter(|f| f.contains("link")).collect();
     assert_eq!(
         found,
         [
             "crates/demo-mac/src/ffi/check.rs:1 links `name = \"LocalAuthentication\", kind = \
+             \"framework\"`, not one of the libraries a `-mac` crate may link",
+            "crates/demo-mac/src/ffi/desktop.rs:1 links `name = \"ApplicationServices\", kind = \
+             \"framework\"`, not one of the libraries a `-mac` crate may link",
+            "crates/demo-mac/src/ffi/desktop.rs:2 links `name = \"AppKit\", kind = \
+             \"framework\"`, not one of the libraries a `-mac` crate may link",
+            "crates/demo-mac/src/ffi/desktop.rs:3 links `name = \"CoreFoundation\", kind = \
+             \"framework\"`, not one of the libraries a `-mac` crate may link",
+            "crates/demo-mac/src/ffi/desktop.rs:4 links `name = \"CoreGraphics\", kind = \
              \"framework\"`, not one of the libraries a `-mac` crate may link",
             "crates/demo-mac/src/ffi/gl.rs:1 links `name = \"OpenGL\", kind = \"framework\"`, \
              not one of the libraries a `-mac` crate may link",
@@ -100,6 +118,10 @@ fn a_native_link_outside_a_mac_crates_ffi_module_or_list_fails() {
             "crates/demo/src/b.rs:1 a `#[link]` outside a `-mac` crate's `ffi` module",
             "crates/demo/src/e.rs:1 a `#[link]` outside a `-mac` crate's `ffi` module",
             "crates/demo/src/e.rs:2 a `#[link]` outside a `-mac` crate's `ffi` module",
+            "crates/eileen-desktop-mac/src/ffi/check.rs:1 links `name = \"LocalAuthentication\", \
+             kind = \"framework\"`, not one of the libraries a `-mac` crate may link",
+            "crates/eileen-shell-mac/src/ffi/desktop.rs:1 links `name = \"AppKit\", kind = \
+             \"framework\"`, not one of the libraries a `-mac` crate may link",
         ],
         "{found:?}"
     );

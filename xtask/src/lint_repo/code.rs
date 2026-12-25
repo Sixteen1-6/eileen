@@ -8,7 +8,7 @@
 //!   outer, under any depth of `cfg_attr`) only in a `-mac` crate's `ffi` module, the crate
 //!   directly under `crates/`, and only for one of `MAC_LINKS` (its `name` and `kind` in any order
 //!   and spacing, no other key): Apple's `CoreAudio`, `AudioToolbox` or `AVFoundation` framework,
-//!   `LocalAuthentication` in `eileen-shell-mac` alone, or the Objective-C runtime (BUILD.md
+//!   one that the table keeps for certain crates, or the Objective-C runtime (BUILD.md
 //!   sections 3.1 and 4.1). No build script may print `rustc-link-lib`, `rustc-link-arg` or
 //!   `rustc-flags`, and no `.cargo/config` may pass `-l` or a `link-arg` in `rustflags` or set a
 //!   build script's link output. Any other native library needs a crate and a row in section 4.1's
@@ -127,12 +127,16 @@ fn check_unsafe(path: &str, code: &str, findings: &mut Vec<Finding>) {
 }
 
 /// The native libraries a `-mac` crate's `ffi` module may link: a `name`, its `kind`, and the one
-/// crate that may, or `None` for each of them.
-const MAC_LINKS: [(&str, Option<&str>, Option<&str>); 5] = [
+/// crate that may, or `None` for each of them. A library that two crates may link has two rows.
+const MAC_LINKS: [(&str, Option<&str>, Option<&str>); 9] = [
     ("\"CoreAudio\"", Some("\"framework\""), None),
     ("\"AudioToolbox\"", Some("\"framework\""), None),
     ("\"AVFoundation\"", Some("\"framework\""), None),
     ("\"LocalAuthentication\"", Some("\"framework\""), Some("eileen-shell-mac")),
+    ("\"ApplicationServices\"", Some("\"framework\""), Some("eileen-desktop-mac")),
+    ("\"AppKit\"", Some("\"framework\""), Some("eileen-desktop-mac")),
+    ("\"CoreFoundation\"", Some("\"framework\""), Some("eileen-desktop-mac")),
+    ("\"CoreGraphics\"", Some("\"framework\""), Some("eileen-desktop-mac")),
     ("\"objc\"", None, None),
 ];
 
@@ -226,9 +230,10 @@ fn check_links(path: &str, text: &str, code: &str, findings: &mut Vec<Finding>) 
                     args.join(", ")
                 ),
                 "link only CoreAudio, AudioToolbox or AVFoundation with `kind = \"framework\"`, \
-                 LocalAuthentication so in `eileen-shell-mac` alone, or `name = \"objc\"`; any \
-                 other native library needs a crate and a row in BUILD.md section 4.1's native \
-                 table",
+                 LocalAuthentication so in `eileen-shell-mac` alone and ApplicationServices, \
+                 AppKit, CoreFoundation or CoreGraphics in `eileen-desktop-mac` alone, or \
+                 `name = \"objc\"`; any other native library needs a crate and a row in BUILD.md \
+                 section 4.1's native table",
             ));
         }
     }
