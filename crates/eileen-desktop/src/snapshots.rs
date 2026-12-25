@@ -13,7 +13,7 @@ use std::sync::Arc;
 use eileen_contracts::ids::JobId;
 use eileen_contracts::jobs::{CallOrigin, ObservedSource};
 use eileen_contracts::tools::desktop::SnapshotId;
-use eileen_platform::ElementTree;
+use eileen_platform::{ElementHandle, ElementTree};
 
 /// The most reads kept for one caller.
 pub const MAX_PER_CALLER: usize = 4;
@@ -44,6 +44,33 @@ pub struct Read {
     pub tree: Arc<ElementTree>,
     /// What an answer from it counts as having seen.
     pub source: ObservedSource,
+    /// What had changed when a call was refused, if this read was made for that
+    /// ([`crate::recheck::Refused::moving`]).
+    pub moving: Moving,
+    /// The fields that the caller has written into since.
+    pub typed: Vec<ElementHandle>,
+}
+
+/// The elements that the refusals of a call have shown to change.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Moving {
+    /// Those that had changed at one of them.
+    pub changed: Vec<ElementHandle>,
+    /// Those that had changed at two.
+    pub restless: Vec<ElementHandle>,
+}
+
+impl Moving {
+    /// Nothing has changed at a refusal.
+    pub const NONE: Self = Self { changed: Vec::new(), restless: Vec::new() };
+}
+
+impl Read {
+    /// A read as it was made.
+    #[must_use]
+    pub const fn new(tree: Arc<ElementTree>, source: ObservedSource) -> Self {
+        Self { tree, source, moving: Moving::NONE, typed: Vec::new() }
+    }
 }
 
 /// The reads kept, the oldest first.

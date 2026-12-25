@@ -1166,6 +1166,29 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     name constant in `models`), so all eight speech files and the two listening ones now come
     from one place. No outside project was read for this change: it removes a copy, and the
     rows themselves are #1002's.
+- #1157 (`wp4/aec-arm64-music-onset`): the energy detector no longer takes echo AEC3 let
+  through for a voice (#316). It learns the echo's gain from windows a converged AEC3 took 20 dB
+  or more from, and counts a window as speech only if the microphone or the canceller's output
+  stands 3 dB over the echo the reference explains. `ChunkReport` carries the reference's power
+  for it. The music bed alone now runs on every architecture, and the arm64 `FIXME(#316)` test is
+  gone.
+  - **Tests.** `energy::tests::a_window_the_reference_explains_is_not_speech_however_little_the_canceller_took`
+    failed before the change (the windows AEC3 took 2 dB from counted as speech, 4 dB over the
+    thresholds) and passes after it; `the_echo_gain_falls_three_decibels_a_second_and_rises_one_decibel_a_window`
+    and `the_echo_gain_is_learned_again_with_the_room` pin how the gain moves. With sonora 0.3.0,
+    which loses the room at the same moment on `x86_64`, the music bed alone comes no closer than
+    2.5 dB to an onset (it fired at -4.6 dB before), and every command test still fires in time;
+    with 0.2.0 the closest approach is 11.7 dB, as before.
+  - **Design.** WebRTC's residual echo detector (`residual_echo_detector.cc`, ported in sonora
+    0.2.0 as `ResidualEchoDetector`) judges echo by the normalized covariance of the render's and
+    the capture's power over 650 lags, smoothed over about 10 s: right for a call's statistics,
+    too slow for a 96 ms onset. The detector keeps its idea, the capture's power against the
+    render's at the echo's delay, but needs only two windows of lookback, since the canceller
+    already lines the reference up with the microphone. A gain that rose at once let the first
+    windows of a command over Eileen, which AEC3 took 22.8 dB from before it noticed the double
+    talk, teach a gain as loud as the command and hold its onset back 350 ms; it rises 1 dB a
+    window instead. Judging the microphone alone broke a command's run in a syllable gap where
+    the output, a few samples behind, still carried it, so the louder of the two is judged.
 
 ## Surprises
 
@@ -1302,6 +1325,16 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   panic there as a failed open.
 - cpal raises its audio threads' priority only with its `realtime` feature, which brings another
   dependency. Joining MMCSS from the first callback needs neither.
+- The false onset over the music bed alone on arm64 (#316) was not the NEON kernels. sonora
+  0.2.0's NEON matched filter performs the operations of WebRTC's `MatchedFilterCore_NEON`, and
+  AEC3's delay estimate is the same on both architectures, chunk for chunk. At 17.5 s a chord
+  change meets the hi-hat's burst; the linear filters' error then reaches 1.3 to 2.3 times the
+  capture's energy while AEC3 still counts the linear estimate usable, and the suppressor opens
+  the bins of the chords' fundamentals (250, 375 and 500 Hz) to gains of 0.6 to 0.8 for about
+  1.4 s, so the output tracks the microphone 1.5 to 2 dB under it. Floating-point order decides
+  whether a run tips over: 0.2.0 on `x86_64` does not, 0.2.0 on arm64 and 0.3.0 on `x86_64` do.
+  Moving to 0.3.0 is no fix, though it stops allocating per chunk, which
+  `aec::tests::a_chunk_allocates_so_the_canceller_stays_out_of_the_callbacks` will show.
 
 ## Decisions
 
