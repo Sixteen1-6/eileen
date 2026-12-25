@@ -120,7 +120,7 @@ fn pr_meta_passes_merge_queue_drafts_at_once() {
     passes_queue_drafts(PR_META, prefix()).unwrap_or_else(|problem| panic!("{problem}"));
 }
 
-/// Nothing reaches `main` but through that draft, so there every lane runs, the macOS lane too.
+/// The queue merges what passes on that draft, so every lane runs there, the macOS lane too.
 #[test]
 fn ci_knows_a_merge_queue_draft_as_pr_meta_does() {
     let known = |workflow: &str, name| {

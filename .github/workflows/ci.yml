@@ -101,10 +101,10 @@ jobs:
           echo "docs-only: $docs_only; scenarios-only: $scenarios_only; Rust lanes: $rust"
       - name: Decide what waits and what has passed already
         # GitHub runs at most five macOS jobs at once for the account, and with a draft open for
-        # each piece of work every pull request waited a quarter of an hour for one. So a draft
+        # each piece of work a pull request waited up to a quarter of an hour for one. So a draft
         # waits for the macOS lane until it is ready or has the label `macos`. Its run then ends
         # with `draft-green` and not with `all-green`, which `main` and the merge queue require: a
-        # passed `all-green` would still count once the draft is ready, until the next run ends.
+        # passed `all-green` would still count once the draft is ready, until the next run starts.
         #
         # This asks for the pull request as it is now, since the event of a new one does not have
         # the label it was made with yet. Without an answer, everything runs.
@@ -113,7 +113,7 @@ jobs:
           RUST: ${{ steps.classes.outputs.rust }}
           EVENT_NAME: ${{ github.event_name }}
           EVENT_ACTION: ${{ github.event.action }}
-          # As in pr-meta.yml: the merge queue's own draft, which tests all that `main` gets.
+          # As in pr-meta.yml: the merge queue's own draft, whose checks decide what it merges.
           QUEUE_DRAFT: ${{ github.event.pull_request.user.login == 'mergify[bot]' && startsWith(github.head_ref, 'mergify/merge-queue/') && github.event.pull_request.head.repo.full_name == github.repository }}
           PULL: repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}
           CHECKS: repos/${{ github.repository }}/commits/${{ github.event.pull_request.head.sha }}/check-runs?per_page=100
@@ -130,9 +130,10 @@ jobs:
               echo "::notice title=Not tested on macOS::A draft waits for that lane until it is ready or has the label macos (CONTRIBUTING.md)."
             fi
             # Marking a pull request ready changes no commit, so what passed on this one stands: the
-            # newest run of a lane counts.
+            # newest run of a lane counts. A run that left a lane out leaves a skipped check of it,
+            # which says nothing about the lane.
             if [ "$EVENT_ACTION" = ready_for_review ]; then
-              passed="$(gh api "$CHECKS" --jq '[.check_runs[] | select(.app.slug == "github-actions")] | group_by(.name)[] | max_by(.started_at) | select(.conclusion == "success") | .name')" || passed=""
+              passed="$(gh api "$CHECKS" --jq '[.check_runs[] | select(.app.slug == "github-actions" and .conclusion != "skipped")] | group_by(.name)[] | max_by(.started_at) | select(.conclusion == "success") | .name')" || passed=""
               if grep -qx logic-macos <<< "$passed"; then macos=false; fi
               rust=false
               for lane in logic-linux windows-clippy windows-test fuzz-build; do

@@ -36,6 +36,17 @@ fn the_jobs_use_the_lane_decisions() {
         let binding = format!("{key}: ${{{{ {input} }}}}");
         assert!(plan.lines().any(|line| line.trim() == binding), "plan reads {binding}");
     }
+    let asks = "repos/${{ github.repository }}";
+    for asked in [
+        format!("PULL: {asks}/pulls/${{{{ github.event.pull_request.number }}}}"),
+        format!(
+            "CHECKS: {asks}/commits/${{{{ github.event.pull_request.head.sha }}}}/check-runs\
+             ?per_page=100"
+        ),
+        "checks: read # `lanes` asks what has passed on the commit".to_owned(),
+    ] {
+        assert!(plan.lines().any(|line| line.trim() == asked), "plan asks GitHub: {asked}");
+    }
     for name in RUST_LANES {
         let code = CODE.replace("rust", if name == "logic-macos" { "macos" } else { "rust" });
         let condition = format!("if: {code}");
@@ -149,6 +160,9 @@ fn a_draft_that_is_ready_runs_what_has_not_passed_on_its_commit() {
     assert_eq!(ready(&passed), "false true all-green", "the macOS lane alone");
     let all = [passed.clone(), vec![("logic-macos", "success", 10)]].concat();
     assert_eq!(ready(&all), "false false all-green", "it had the label, so nothing is left");
+    let left_out = lanes.iter().map(|name| (*name, "skipped", 20));
+    let again: Vec<_> = all.iter().copied().chain(left_out).collect();
+    assert_eq!(ready(&again), "false false all-green", "left out later, since it had passed");
     for (at, name) in lanes.iter().enumerate() {
         let mut other = passed.clone();
         other.remove(at);

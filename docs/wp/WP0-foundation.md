@@ -1296,20 +1296,20 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   platform into a helper.
 
 - The macOS lane waits until a pull request is ready (`amend/macos-when-ready`, 2026-12-24). That
-  evening more than ten branches were pushed to within 20 minutes, and `logic-macos` waited 13 to 17
-  minutes for one of the account's five macOS machines, for the merge queue's draft too. Read in
-  code that day:
+  evening more than ten branches were pushed to within 20 minutes, and `logic-macos` waited for one of
+  the account's five macOS machines, for the merge queue's draft too: 7 minutes in the median and 17
+  at most, over the 46 jobs that started between 02:30 and 03:40 UTC. Read in code that day:
 
   | Project | What it does | What is taken, and what is better here |
   |---|---|---|
-  | uv ([`plan.yml`](https://github.com/astral-sh/uv/blob/26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d/.github/workflows/plan.yml), [`test.yml`](https://github.com/astral-sh/uv/blob/26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d/.github/workflows/test.yml)) | macOS tests run on `main`, and on a pull request only with the label `test:macos` | One job decides, by labels. There a pull request merges without them, and `main` finds the failure. Here none merges untested |
+  | uv ([`plan.yml`](https://github.com/astral-sh/uv/blob/26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d/.github/workflows/plan.yml), [`test.yml`](https://github.com/astral-sh/uv/blob/26bb5c78b06c26b55bf29f766eeb5ab703ad0f1d/.github/workflows/test.yml)) | macOS tests run on `main`, for a release, and on a pull request only with the label `test:macos` or `test:extended` | One job decides, by labels. There a pull request merges without them, and `main` finds the failure. Here none merges untested |
   | Servo ([`try-label.yml`](https://github.com/servo/servo/blob/a44025b7dcb55fc536470f6af7d6f1857d69889f/.github/workflows/try-label.yml)) | A label such as `T-macos` starts a run on that system and is taken off again; the merge queue runs them all | The label as a wish for one system. Here it stays on, so that the next push counts too, and no workflow needs a token that may write |
 
   Declined: a run for each label. GitHub cannot start a workflow for one label only, and the skipped
   jobs of the other labels' runs [count as passed](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-jobs-with-conditions),
   `all-green` among them. Declined for the same reason: an `all-green` that is skipped or passes on
   such a draft, since it would let the pull request merge from the moment it is ready until the next
-  run ends. Hence the other name.
+  run starts. Hence the other name.
 
 ## Measurements
 
