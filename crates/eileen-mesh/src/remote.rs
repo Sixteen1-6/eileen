@@ -25,6 +25,8 @@
 //!   request to a computer that never lists its agents ends as [`MeshError::Away`].
 //! - **An interrupt ends one turn.** It has an id, as a message has, so one that is made again ends
 //!   nothing that the agent was given after it.
+//! - **The bypass mode is no request that waits**, but what is on now. It is said ahead of orders,
+//!   and again on each connection, and it counts there once the computer has answered ([`Shows`]).
 //!
 //! # Prior art
 //!
@@ -40,6 +42,7 @@
 //!   what is new, where Tailscale's watcher takes back all it knew and is told it again.
 
 mod follow;
+mod modes;
 mod pages;
 mod state;
 #[cfg(test)]
@@ -50,13 +53,15 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use eileen_contracts::mesh::{Agent, PermitAgent, name};
+use eileen_contracts::ids::BypassId;
+use eileen_contracts::mesh::{Agent, Bypass, PermitAgent, name};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::{Notify, broadcast, oneshot, watch};
 use tokio::time::{Instant, sleep_until};
 
 pub(crate) use self::follow::MAX_LEFT;
+pub use self::modes::Shows;
 pub(crate) use self::pages::MAX_READS;
 pub(crate) use self::state::{Answer, State};
 pub(crate) use self::wants::Wanted;
@@ -92,6 +97,8 @@ struct Shared {
     clock: Mutex<Elapsed>,
     /// Told of each new request.
     asked: Notify,
+    /// Told when another answer may come from [`Remote::shows`].
+    turned: Arc<Notify>,
     /// `None` while there is a connection.
     away: watch::Sender<Option<Away>>,
 }
@@ -111,6 +118,15 @@ impl Remote {
     /// is told to `events`.
     #[must_use]
     pub fn new(machine: MachineId, events: broadcast::Sender<MeshEvent>) -> Self {
+        Self::turning(machine, events, Arc::default())
+    }
+
+    /// The same, which tells `turned` when another answer may come from [`Remote::shows`].
+    pub(crate) fn turning(
+        machine: MachineId,
+        events: broadcast::Sender<MeshEvent>,
+        turned: Arc<Notify>,
+    ) -> Self {
         let until = Instant::now() + AWAY_DEADLINE;
         let away = Away { until, why: "it was not seen yet".to_owned() };
         Self(Arc::new(Shared {
@@ -119,6 +135,7 @@ impl Remote {
             state: Mutex::default(),
             clock: Mutex::new(Elapsed::start()),
             asked: Notify::new(),
+            turned,
             away: watch::Sender::new(Some(away)),
         }))
     }
@@ -188,6 +205,17 @@ impl Remote {
         serde_json::from_value(Value::Object(answer?)).map_err(|_| MeshError::Unreadable)
     }
 
+    /// The bypass mode is on for these agents there, and for no others.
+    pub(crate) fn mode(&self, modes: Vec<Bypass>) {
+        self.state().mode(modes);
+        self.0.asked.notify_one();
+    }
+
+    /// Whether that computer shows this bypass mode.
+    pub(crate) fn shows(&self, id: BypassId) -> Shows {
+        self.state().shows(id)
+    }
+
     /// Why a request was not made in all its time, although there is a connection.
     fn not_made(&self) -> MeshError {
         if self.state().waits_for_list() { MeshError::Away(UNLISTED.to_owned()) } else { busy() }
@@ -199,7 +227,7 @@ impl Remote {
     /// it must say so with [`Remote::away`]: until then requests wait for it.
     pub(crate) fn up(&self, run: &RunId) {
         let since = self.clock().now().saturating_sub(CARRY_DEADLINE);
-        let happened = self.state().up(run, since);
+        let happened = self.with(|state| state.up(run, since));
         self.0.away.send_replace(None);
         self.tell(happened);
     }
@@ -207,6 +235,7 @@ impl Remote {
     /// The connection is lost, and requests wait up to `wait` for another: [`AWAY_DEADLINE`], or
     /// nothing if there will be none.
     pub(crate) fn away(&self, why: &str, wait: Duration) {
+        self.with(State::away);
         let until = Instant::now() + wait;
         self.0.away.send_replace(Some(Away { until, why: why.to_owned() }));
     }
@@ -226,8 +255,20 @@ impl Remote {
 
     /// Takes what the connection brought, and tells what happened.
     pub(crate) fn heard(&self, heard: Heard) {
-        let happened = self.state().heard(heard);
+        let happened = self.with(|state| state.heard(heard));
         self.tell(happened);
+    }
+
+    /// Does this with the state, and has whoever allows something by the bypass mode look again if
+    /// that turned.
+    fn with<T>(&self, act: impl FnOnce(&mut State) -> T) -> T {
+        let mut state = self.state();
+        let (done, turned) = (act(&mut state), state.turned());
+        drop(state);
+        if turned {
+            self.0.turned.notify_one();
+        }
+        done
     }
 
     fn tell(&self, happened: Vec<Happened>) {

@@ -332,8 +332,9 @@ impl Agent {
             Told::Message(_, text) if self.turn.is_some() => self.waiting.push_back(text),
             Told::Message(_, text) => self.give(text, now, out),
             Told::Answer(number, answers) => self.answered(number, &answers.join("\n"), now, out),
-            // FIXME(BUILD.md 6.13, S2): nothing here wants a permission yet, so none comes.
-            Told::Permit { .. } => {}
+            // FIXME(BUILD.md 6.13, S2): nothing here wants a permission yet, so none comes, and
+            // nothing shows the bypass mode, so it is never on.
+            Told::Permit { .. } | Told::Mode(_) => {}
             Told::Interrupt => {
                 let Some(turn) = &mut self.turn else { return };
                 turn.interrupted.get_or_insert_with(|| (1, now.saturating_add(AGAIN_AFTER)));

@@ -41,6 +41,9 @@ impl SessionStarter for Player {
         }
         Box::pin(async move {
             session.report(AgentEvent::Started { model: None, folder: None });
+            if session.covered() != Covered::No {
+                session.report(hears(session.covered()));
+            }
             match start.task.as_str() {
                 "panic" => panic!("a session that panics"),
                 "stopped as it leaves" => {
@@ -105,6 +108,7 @@ impl SessionStarter for Player {
                         failed: false,
                         summary: Untrusted::new(String::new()),
                     }),
+                    Told::Mode(covered) => session.report(hears(covered)),
                     Told::Answer(..) | Told::Permit { .. } => {}
                 }
             }
@@ -121,10 +125,21 @@ async fn wants(session: &mut Session, need: WantNeed) {
         Ok(number) => number,
         Err(why) => return session.report(said(&why.to_string())),
     };
-    if let Some(Told::Permit { request, allowed, by, words }) = session.next().await {
-        assert_eq!(request, number);
-        session.report(said(&format!("{allowed} by {by:?}: {words:?}")));
+    while let Some(told) = session.next().await {
+        match told {
+            Told::Permit { request, allowed, by, words } => {
+                assert_eq!(request, number);
+                return session.report(said(&format!("{allowed} by {by:?}: {words:?}")));
+            }
+            Told::Mode(covered) => session.report(hears(covered)),
+            Told::Message(..) | Told::Answer(..) | Told::Interrupt => return,
+        }
     }
+}
+
+/// What an agent hears of the bypass mode, as it says it.
+pub(crate) fn hears(covered: Covered) -> AgentEvent {
+    said(if covered == Covered::No { "it is over" } else { "everything is allowed" })
 }
 
 /// A session that ends by itself, and is told to stop after that.
@@ -292,7 +307,7 @@ async fn every_agent_ends_once_however_its_session_does() {
             let asked = Instant::now();
             host.ask(name::STOP, one(number)).unwrap();
             host.ask(name::STOP, one(number)).unwrap();
-            host.0.ended.notified().await;
+            host.changed().await;
             assert_eq!(asked.elapsed(), STOP_DEADLINE);
         }
         let events = events(&host, number);
@@ -375,7 +390,7 @@ async fn a_session_cannot_record_what_is_the_hosts_to_say() {
     settle().await;
     let before = page(&host, 1).agent.last;
     let (_, told) = channel::bounded("test", MAX_ORDERS);
-    let session = Session { host: host.clone(), agent: id(1), told };
+    let session = Session { host: host.clone(), agent: id(1), told, covered: false };
     let settled = AgentEvent::Settled { question: before, answered: true };
     let told = AgentEvent::Told { input: None, text: Untrusted::new("x".to_owned()) };
     // Nobody would hear that it wants something.
@@ -451,7 +466,7 @@ async fn a_session_is_told_why_it_cannot_ask() {
     host.ask_by(Some(&desk), name::START, start(1, "work")).unwrap();
     settle().await;
     let (_, told) = channel::bounded("test", MAX_ORDERS);
-    let session = Session { host: host.clone(), agent: id(1), told };
+    let session = Session { host: host.clone(), agent: id(1), told, covered: false };
     let small = want(&[WantNeed::Yes]);
     let long = Want { needs: vec![WantNeed::Yes; 17], ..small.clone() };
     assert_eq!(session.want(long), Err(CannotAsk::TooLong));

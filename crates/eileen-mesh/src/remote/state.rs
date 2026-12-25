@@ -6,8 +6,10 @@ use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
 use blake3::Hash;
-use eileen_contracts::ids::AgentId;
-use eileen_contracts::mesh::{AgentList, ReadAgent, name};
+use eileen_contracts::ids::{AgentId, BypassId};
+use eileen_contracts::mesh::{
+    AgentList, Bypass, ModeEnded, PermitAgent, PermitAnswer, PermitBy, ReadAgent, name,
+};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -15,9 +17,10 @@ use tokio::sync::oneshot;
 
 use super::MAX_CARRIED;
 use super::follow::Follow;
+use super::modes::{Modes, Shows};
 use super::pages::{Limit, MAX_READS};
 use super::wants::Wanted;
-use crate::agents::NO_AGENT;
+use crate::agents::{NO_AGENT, NO_MODE};
 use crate::backend::{Happened, MeshError};
 use crate::conn::ConnError;
 use crate::node::{AskError, BAD_REQUEST, BUSY, Body, Heard, Refusal, RunId, TOO_LARGE};
@@ -46,6 +49,8 @@ struct Order {
     open: bool,
     /// How often it was, over any. Once it was, the computer may have done it.
     made: u32,
+    /// The agent, if it is a yes by the bypass mode.
+    by_mode: Option<AgentId>,
 }
 
 impl Order {
@@ -60,6 +65,11 @@ impl Order {
         self.name == name::READ && after != Some(u64::MAX)
     }
 
+    /// Whether it may go out now, as far as the bypass mode goes ([`Modes::lets`]).
+    fn is_let(&self, modes: &Modes, now: Duration) -> Option<bool> {
+        self.by_mode.map_or(Some(true), |agent| modes.lets(agent, self.made > 0, now))
+    }
+
     /// Tells it from every other.
     fn hash(&self) -> Hash {
         // Quoted, so that no two read the same.
@@ -71,6 +81,7 @@ impl Order {
 #[derive(Debug, Clone, Copy)]
 enum Asked {
     List,
+    Mode,
     /// What is missing here of an agent.
     Page(AgentId),
     Order(u64),
@@ -96,6 +107,7 @@ enum Listing {
 #[derive(Debug, Default)]
 pub(crate) struct State {
     follow: Follow,
+    modes: Modes,
     /// In the order they were asked.
     orders: BTreeMap<u64, Order>,
     number: u64,
@@ -135,12 +147,34 @@ impl State {
         for order in self.orders.values_mut() {
             order.open = false;
         }
-        if self.run.replace(run.clone()).is_none_or(|before| before == *run) {
+        let other_run = self.run.replace(run.clone()).is_some_and(|before| before != *run);
+        self.modes.lost(other_run);
+        if !other_run {
             return Vec::new();
         }
         self.asked_before.append(&mut self.asked);
         keep_latest(&mut self.asked_before);
         self.follow.start_over()
+    }
+
+    /// The connection is lost.
+    pub(super) fn away(&mut self) {
+        self.modes.lost(false);
+    }
+
+    /// The bypass mode is on for these agents there, and for no others.
+    pub(super) fn mode(&mut self, modes: Vec<Bypass>) {
+        self.modes.set(modes, self.now);
+    }
+
+    /// Whether the computer shows this bypass mode.
+    pub(super) fn shows(&self, id: BypassId) -> Shows {
+        self.modes.shown(id, self.now)
+    }
+
+    /// Whether that may have changed since this was asked last.
+    pub(super) const fn turned(&mut self) -> bool {
+        self.modes.turned()
     }
 
     /// Takes a request that is asked `now`, and gives its number. `None` when [`MAX_CARRIED`] wait
@@ -157,8 +191,13 @@ impl State {
             return None;
         }
         self.number = self.number.wrapping_add(1);
+        let permit = (name == name::PERMIT).then(|| read::<PermitAgent>(with.clone())).flatten();
+        let by_mode = |permit: &PermitAgent| {
+            permit.by == PermitBy::Bypass && permit.answer == PermitAnswer::Allow
+        };
+        let by_mode = permit.filter(by_mode).map(|permit| permit.agent);
         let name = name.to_owned();
-        let order = Order { name, with, asker, asked: now, open: false, made: 0 };
+        let order = Order { name, with, asker, asked: now, open: false, made: 0, by_mode };
         self.orders.insert(self.number, order);
         Some(self.number)
     }
@@ -175,8 +214,8 @@ impl State {
     }
 
     /// Makes what is wanted and not on its way, for as long as `ask` takes it: the list first, then
-    /// the pages that are missing, then what people asked. Orders go ahead of a page that has to
-    /// wait for its place ([`MAX_READS`]).
+    /// what changed of the bypass mode, then the pages that are missing, then what people asked.
+    /// Orders go ahead of a page that has to wait for its place ([`MAX_READS`]).
     ///
     /// What an earlier run may have done is not asked of this one, neither when it was on its way
     /// nor when somebody asks the same again.
@@ -185,6 +224,11 @@ impl State {
             let Ok(id) = ask(name::LIST, &Body::new()) else { return };
             self.open.insert(id, Open { what: Asked::List, page: None });
             self.list = Listing::Asked;
+        }
+        if let Some(now) = self.modes.next(self.now) {
+            let Ok(id) = ask(name::MODE, &body(&now)) else { return };
+            self.open.insert(id, Open { what: Asked::Mode, page: None });
+            self.modes.says(&now);
         }
         self.drop_unwanted();
         while let Some(read) = self.next_page() {
@@ -197,9 +241,11 @@ impl State {
         if self.waits_for_list() {
             return;
         }
+        self.refuse_uncovered();
         loop {
             let place = self.pages() < MAX_READS;
-            let waits = |order: &Order| !order.open && (place || !order.is_page());
+            let lets = |order: &Order| order.is_let(&self.modes, self.now) == Some(true);
+            let waits = |order: &Order| !order.open && (place || !order.is_page()) && lets(order);
             let next = self.orders.iter_mut().find(|(_, order)| waits(order));
             let Some((&number, order)) = next else { return };
             let hash = order.hash();
@@ -235,6 +281,17 @@ impl State {
         }
     }
 
+    /// Ends the yeses by the bypass mode which that computer would not take: nothing it shows covers
+    /// their agent, and they were never made.
+    fn refuse_uncovered(&mut self) {
+        let uncovered = |order: &Order| order.is_let(&self.modes, self.now) == Some(false);
+        for (_, order) in self.orders.extract_if(.., |_, order| uncovered(order)) {
+            let why = "that computer does not show the bypass mode for that agent";
+            // Nobody may wait for it any more.
+            drop(order.asker.send(Err(Refusal::new(NO_MODE, why).into())));
+        }
+    }
+
     /// What the agents want and nobody has settled.
     pub(crate) fn wants(&self) -> Vec<Wanted> {
         self.follow.wants()
@@ -267,6 +324,12 @@ impl State {
                 let news = read(with).and_then(|news| self.follow.news(news));
                 return news.into_iter().collect();
             }
+            Heard::Event { name, with } if name == name::MODE_ENDED => {
+                if let Some(ModeEnded { bypass }) = read(with) {
+                    self.modes.ended(bypass);
+                }
+                return Vec::new();
+            }
             Heard::Event { .. } | Heard::Greeted(_) | Heard::Ask { .. } => return Vec::new(),
         };
         let Some(Open { what, page }) = self.open.remove(&id) else { return Vec::new() };
@@ -293,6 +356,10 @@ impl State {
             }
             (Asked::List, None) => {
                 self.list = Listing::Wanted;
+                Vec::new()
+            }
+            (Asked::Mode, answer) => {
+                self.modes.answered(answer);
                 Vec::new()
             }
             (Asked::Page(agent), Some(Ok(page))) => self.follow.page(agent, read(page)),
@@ -341,7 +408,7 @@ fn keep_latest(requests: &mut VecDeque<Hash>) {
     requests.drain(..requests.len().saturating_sub(REMEMBERED));
 }
 
-fn read<T: DeserializeOwned>(body: Body) -> Option<T> {
+pub(super) fn read<T: DeserializeOwned>(body: Body) -> Option<T> {
     serde_json::from_value(Value::Object(body)).ok()
 }
 

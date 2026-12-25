@@ -12,6 +12,9 @@
 //! - **An agent asks for a permission only where somebody can give it.** The computer that started
 //!   it says in its greeting whether it does ([`can`]). One that does not is not asked, so that no
 //!   agent waits for nothing ([`CannotAsk`]).
+//! - **A session knows whether the bypass mode covers its agent** ([`Session::covered`]), and hears
+//!   when that changes ([`Told::Mode`]). That is what this computer shows. Each yes still comes
+//!   from home.
 //!
 //! # Prior art
 //!
@@ -31,20 +34,23 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use eileen_contracts::ids::{AgentId, AgentInputId, WallTime};
+use eileen_contracts::ids::{AgentId, AgentInputId, BypassId, Untrusted, WallTime};
 use eileen_contracts::mesh::{
-    AgentEnd, AgentEntry, AgentEvent, AgentNews, PermitAnswer, PermitBy, PermitEnd, QuestionPart,
-    RouteOffer, StartAgent, Want, WantNeed, can, name,
+    AgentEnd, AgentEntry, AgentEvent, AgentNews, Bypass, PermitAnswer, PermitBy, PermitEnd,
+    QuestionPart, RouteOffer, StartAgent, Want, WantNeed, can, name,
 };
 use eileen_rt::channel::{self, Receiver, Sender, TrySendError};
 use eileen_rt::task::panic_message;
 use eileen_stdx::clock::Clock;
 use thiserror::Error;
+use tokio::sync::futures::Notified;
 use tokio::sync::{Notify, broadcast, oneshot};
 use tokio::time::timeout;
 
-use crate::agents::{Agents, Order, is_within};
-use crate::node::{BUSY, Body, MachineId, Peer, Refusal};
+use crate::agents::{Agents, Modes, Order, is_within};
+use crate::elapsed::Elapsed;
+pub use crate::mode::Covered;
+use crate::node::{BUSY, Body, MachineId, Peer, Refusal, RunId};
 
 /// How long a session may take to end once it was told to.
 pub const STOP_DEADLINE: Duration = Duration::from_secs(10);
@@ -97,6 +103,8 @@ pub enum Told {
     },
     /// End the turn, and stay.
     Interrupt,
+    /// The bypass mode covers the agent from now on, or it does no longer.
+    Mode(Covered),
 }
 
 /// Why an agent cannot ask for a permission. It then has none.
@@ -125,14 +133,39 @@ pub struct Session {
     host: Host,
     agent: AgentId,
     told: Receiver<Told>,
+    /// Whether the bypass mode covers it, as far as it was told.
+    covered: bool,
 }
 
 impl Session {
-    /// The next thing the agent is told. `None` when it must end.
+    /// The next thing the agent is told. `None` when it must end. Dropping the future loses
+    /// nothing.
     pub async fn next(&mut self) -> Option<Told> {
-        let told = self.told.recv().await;
-        // What it was told before still waits here, and an agent that must end begins nothing.
-        if self.told.is_closed() { None } else { told }
+        loop {
+            // Made before the look, so that a change between the two is not missed.
+            let changed = self.host.changed();
+            let covered = self.covered();
+            if self.covered != (covered != Covered::No) && !self.told.is_closed() {
+                self.covered = !self.covered;
+                return Some(Told::Mode(covered));
+            }
+            tokio::select! {
+                biased;
+                told = self.told.recv() => {
+                    // What it was told before still waits here, and an agent that must end begins
+                    // nothing.
+                    return if self.told.is_closed() { None } else { told };
+                }
+                () = changed => {}
+            }
+        }
+    }
+
+    /// Whether the bypass mode covers the agent now, and for how long yet. Look at it when the
+    /// program starts: after that [`Told::Mode`] says when it begins and when it is over.
+    #[must_use]
+    pub fn covered(&self) -> Covered {
+        self.host.book().agents.covered(self.agent)
     }
 
     /// Reports what the agent did. The host itself records what the agent was told, which questions
@@ -177,9 +210,10 @@ struct Live {
     stop: oneshot::Sender<AgentEnd>,
 }
 
-/// What a home said in its last greeting that it can do.
-#[derive(Debug, Clone, Copy)]
+/// What a home said in its last greeting.
+#[derive(Debug)]
 struct Home {
+    run: RunId,
     /// [`can::PERMITS`].
     permits: bool,
     /// [`can::BYPASS`].
@@ -191,6 +225,8 @@ struct Book {
     live: BTreeMap<AgentId, Live>,
     /// By the ids of the homes. There are only as many as a person ever paired.
     homes: BTreeMap<MachineId, Home>,
+    /// Counts how long the bypass mode is on.
+    elapsed: Elapsed,
     /// No agent starts any more.
     closed: bool,
     /// What the connected homes hear. `None` once nothing more can happen.
@@ -221,8 +257,8 @@ struct Shared {
     starter: Box<dyn SessionStarter>,
     clock: Arc<dyn Clock>,
     book: Mutex<Book>,
-    /// Told each time an agent ends, and once this host has closed.
-    ended: Notify,
+    /// Told each time an agent ends or the bypass mode changes, and once this host has closed.
+    changed: Notify,
 }
 
 /// The agents this computer runs. A clone is the same host.
@@ -241,8 +277,9 @@ impl Host {
     pub fn new(starter: Box<dyn SessionStarter>, clock: Arc<dyn Clock>) -> Self {
         let news = Some(channel::broadcast(MAX_NEWS).0);
         let (agents, live, homes) = (Agents::default(), BTreeMap::new(), BTreeMap::new());
-        let book = Mutex::new(Book { agents, live, homes, closed: false, news });
-        Self(Arc::new(Shared { starter, clock, book, ended: Notify::new() }))
+        let elapsed = Elapsed::start();
+        let book = Mutex::new(Book { agents, live, homes, elapsed, closed: false, news });
+        Self(Arc::new(Shared { starter, clock, book, changed: Notify::new() }))
     }
 
     /// What the agents do from now on. A receiver that falls behind misses the oldest, and is told
@@ -256,11 +293,54 @@ impl Host {
             .map_or_else(|| channel::broadcast(MAX_NEWS).1, broadcast::Sender::subscribe)
     }
 
-    /// A home greeted, which says what it can do.
+    /// A home greeted, which says what it can do. Another run of it knows nothing of what the one
+    /// before said of the bypass mode, so that counts no more.
     pub(crate) fn greeted(&self, home: &Peer) {
         let can = |what| home.can(what).is_some();
-        let says = Home { permits: can(can::PERMITS), bypass: can(can::BYPASS) };
-        self.book().homes.insert(home.machine.clone(), says);
+        let (permits, bypass) = (can(can::PERMITS), can(can::BYPASS));
+        let says = Home { run: home.run.clone(), permits, bypass };
+        let before = self.book().homes.insert(home.machine.clone(), says);
+        if before.is_some_and(|before| before.run != home.run) {
+            self.modes(|modes| modes.keep(|other| *other != home.machine));
+        }
+    }
+
+    /// Only these are this computer's homes from now on. Nothing is left of what others said.
+    pub(crate) fn keep_homes(&self, homes: impl Fn(&MachineId) -> bool) {
+        self.book().homes.retain(|home, _| homes(home));
+        self.modes(|modes| modes.keep(homes));
+    }
+
+    /// Does this with what the homes said of the bypass mode, and has everybody look at it whom it
+    /// is for: the sessions, the links to the homes, and whoever shows it.
+    pub(crate) fn modes<T>(&self, act: impl FnOnce(&mut Modes) -> T) -> T {
+        let done = act(&mut self.book().agents.modes);
+        self.0.changed.notify_waiters();
+        done
+    }
+
+    /// The bypass modes that are shown here: whose each is, and what its only agent is called.
+    pub(crate) fn shown(&self) -> Vec<(MachineId, Bypass, Option<Untrusted<String>>)> {
+        self.book().agents.shown()
+    }
+
+    /// Ends once an agent has ended or the bypass mode changed, from this call on.
+    pub(crate) fn changed(&self) -> Notified<'_> {
+        self.0.changed.notified()
+    }
+
+    /// Waits until one that `home` turned on has ended here of which it has not heard. It counts as
+    /// heard from then on.
+    pub(crate) async fn mode_ended(&self, home: &MachineId) -> BypassId {
+        loop {
+            // Made before the look, so that an end between the two is not missed.
+            let changed = self.changed();
+            let ended = self.book().agents.modes.unheard(home);
+            if let Some(ended) = ended {
+                return ended;
+            }
+            changed.await;
+        }
     }
 
     /// Settles one request of nobody's, and does what it orders. An agent that it starts has no
@@ -283,6 +363,8 @@ impl Host {
         if book.closed && !book.agents.did(asked, &with) {
             return Err(Refusal::new(BUSY, "Eileen is closing on this computer"));
         }
+        // One that was forgotten just now has no say in the bypass mode any more.
+        let from = from.filter(|home| asked != name::MODE || book.homes.contains_key(*home));
         let settled = book.agents.ask(from, asked, with, &offers, self.0.clock.wall())?;
         let subject = settled.order.as_ref().map(Order::agent);
         // Told and carried out under the one lock, so that both happen in the order they are
@@ -310,6 +392,9 @@ impl Host {
             None => {}
         }
         drop(book);
+        if asked == name::MODE {
+            self.0.changed.notify_waiters();
+        }
         Ok(settled.answer)
     }
 
@@ -332,11 +417,11 @@ impl Host {
         let gone = async {
             loop {
                 // Made before the look, so an end between the two is not missed.
-                let ended = self.0.ended.notified();
+                let changed = self.changed();
                 if self.book().agents.running() == 0 {
                     return;
                 }
-                ended.await;
+                changed.await;
             }
         };
         if timeout(HOST_CLOSE_DEADLINE, gone).await.is_err() {
@@ -347,18 +432,18 @@ impl Host {
             }
         }
         self.book().news = None;
-        self.0.ended.notify_waiters();
+        self.0.changed.notify_waiters();
     }
 
     /// Waits until this host has closed and nothing more can happen.
     pub(crate) async fn closed(&self) {
         loop {
             // Made before the look, so that a close between the two is not missed.
-            let told = self.0.ended.notified();
+            let changed = self.changed();
             if self.book().news.is_none() {
                 return;
             }
-            told.await;
+            changed.await;
         }
     }
 
@@ -377,7 +462,8 @@ impl Host {
         let (told, orders) = channel::bounded("mesh.session", MAX_ORDERS);
         let (stop, stopped) = oneshot::channel();
         book.live.insert(agent, Live { told, stop });
-        let session = Session { host: self.clone(), agent, told: orders };
+        let covered = book.agents.covered(agent) != Covered::No;
+        let session = Session { host: self.clone(), agent, told: orders, covered };
         let host = self.clone();
         eileen_rt::task::spawn("mesh.session", async move {
             let mut ending = Ending { host, agent, stopped, reason: AgentEnd::Exited };
@@ -421,7 +507,7 @@ impl Host {
         let now = self.0.clock.wall();
         let mut book = self.book();
         let home = book.agents.home(agent).map_err(|_| CannotAsk::Ended)?;
-        let Some(Home { permits: true, bypass }) = home.and_then(|home| book.homes.get(home))
+        let Some(Home { permits: true, bypass, .. }) = home.and_then(|home| book.homes.get(home))
         else {
             return Err(CannotAsk::Nobody);
         };
@@ -433,8 +519,14 @@ impl Host {
         number.ok_or(CannotAsk::TooMany)
     }
 
+    /// The book, in which no bypass mode is on whose time is over.
     fn book(&self) -> MutexGuard<'_, Book> {
-        self.0.book.lock().unwrap_or_else(PoisonError::into_inner)
+        let mut book = self.0.book.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = book.elapsed.now();
+        if book.agents.modes.at(now) {
+            self.0.changed.notify_waiters();
+        }
+        book
     }
 }
 
@@ -477,6 +569,6 @@ impl Drop for Ending {
         let reason = self.stopped.try_recv().unwrap_or(self.reason);
         book.record(self.agent, AgentEvent::Ended { reason }, now);
         drop(book);
-        self.host.0.ended.notify_waiters();
+        self.host.0.changed.notify_waiters();
     }
 }

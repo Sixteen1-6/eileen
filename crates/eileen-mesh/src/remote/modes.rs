@@ -1,0 +1,181 @@
+//! For which agents on another computer the user has the bypass mode on, and whether that computer
+//! shows it. [`crate::mode`] says how the two sides agree.
+//!
+//! - **It is said as it is when it is said**, ahead of what people asked: each time it changes and
+//!   after each greeting. One such request is on its way at a time, so what changes meanwhile waits
+//!   here, and the newest alone.
+//! - **A yes counts for the connection it came over.** It is asked for again on the next one.
+//! - **What was left out once is not named again.** Nor is, to another run of that computer, what
+//!   was said to the one before: somebody may have ended it there, and it has forgotten that.
+//! - **No yes by the mode overtakes it.** One that waits goes out once an answer has it covered.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use eileen_contracts::ids::{AgentId, BypassId};
+use eileen_contracts::mesh::{Bypass, MAX_BYPASSES, ModeNow};
+
+use super::state::read;
+use crate::mode::Mode;
+use crate::node::{Body, NOT_SUPPORTED, Refusal};
+
+#[cfg(test)]
+mod tests;
+
+/// Whether another computer shows a bypass mode that is on here for agents there. Only while it
+/// does may anything there be allowed by it (BUILD.md section 3.3.18, rule 5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shows {
+    /// It does.
+    Yes,
+    /// It does not, and never will: it was ended there, nothing there shows it, its agent has
+    /// ended, or its time is over. Turned on once more it has another id.
+    No,
+    /// It has not said so over the connection that is there now, or there is none.
+    NotYet,
+    /// Its Eileen does not know the bypass mode.
+    TooOld,
+}
+
+/// One that is on here.
+#[derive(Debug)]
+struct On {
+    mode: Mode,
+    shows: Shows,
+    /// Whether this run of that computer may have heard of it.
+    said: bool,
+}
+
+/// Those that are on here for one other computer.
+#[derive(Debug, Default)]
+pub(super) struct Modes {
+    /// At most [`MAX_BYPASSES`].
+    on: BTreeMap<BypassId, On>,
+    /// They are to be said, to that computer as it is connected now.
+    due: bool,
+    /// The ids in the request on its way.
+    asked: Option<Vec<BypassId>>,
+    /// Whether that computer may still have something that it was told.
+    holds: bool,
+    /// Whether [`Modes::shown`] may say something else than at the last [`Modes::turned`].
+    turned: bool,
+}
+
+impl Modes {
+    /// These are on from `now` on, and no others. An id that was there keeps what is known of it.
+    pub(super) fn set(&mut self, modes: Vec<Bypass>, now: Duration) {
+        let before = std::mem::take(&mut self.on);
+        for mode in modes.into_iter().take(MAX_BYPASSES) {
+            let known = before.get(&mode.id);
+            // For another agent it is another one, but for that it has ended there.
+            let same = |on: &&On| on.mode.agent == mode.agent || on.shows == Shows::No;
+            let shows = known.filter(same).map_or(Shows::NotYet, |on| on.shows);
+            let said = known.is_some_and(|on| on.said);
+            self.on.insert(mode.id, On { mode: Mode::begin(mode, now), shows, said });
+        }
+        self.due = true;
+    }
+
+    /// The connection was lost, or another is there, to the same run of that computer or not.
+    pub(super) fn lost(&mut self, other_run: bool) {
+        for on in self.on.values_mut() {
+            let gone = on.shows == Shows::No || (other_run && on.said);
+            on.turn(if gone { Shows::No } else { Shows::NotYet }, &mut self.turned);
+        }
+        self.asked = None;
+        self.holds &= !other_run;
+        self.due = self.holds || self.on.values().any(|on| on.shows != Shows::No);
+    }
+
+    /// What is to be said now, if anything is. Call [`Modes::says`] once it is on its way.
+    pub(super) fn next(&self, now: Duration) -> Option<ModeNow> {
+        let named = self.on.values().filter(|on| on.shows != Shows::No && !on.mode.is_over(now));
+        let bypass = || named.map(|on| on.mode.say(now)).collect();
+        (self.due && self.asked.is_none()).then(|| ModeNow { bypass: bypass() })
+    }
+
+    /// This is on its way.
+    pub(super) fn says(&mut self, said: &ModeNow) {
+        let ids: Vec<_> = said.bypass.iter().map(|one| one.id).collect();
+        for id in &ids {
+            if let Some(on) = self.on.get_mut(id) {
+                on.said = true;
+            }
+        }
+        self.holds |= !ids.is_empty();
+        (self.due, self.asked) = (false, Some(ids));
+    }
+
+    /// Takes that computer's answer; `None` when it is late.
+    pub(super) fn answered(&mut self, answer: Option<Result<Body, Refusal>>) {
+        let Some(asked) = self.asked.take() else { return };
+        let mut old = false;
+        let shown = match answer {
+            Some(Ok(answer)) => {
+                self.holds = !asked.is_empty();
+                read::<ModeNow>(answer).map(|now| now.bypass).unwrap_or_default()
+            }
+            Some(Err(refusal)) => {
+                old = refusal.code == NOT_SUPPORTED;
+                self.holds &= !old;
+                // It may go on showing what it was told before, which is over here now.
+                self.due |= !old && !asked.is_empty();
+                Vec::new()
+            }
+            None => {
+                self.due = true;
+                return;
+            }
+        };
+        for id in asked {
+            let Some(on) = self.on.get_mut(&id).filter(|on| on.shows != Shows::No) else {
+                continue;
+            };
+            let yes = shown.iter().any(|one| (one.id, one.agent) == (id, on.mode.agent));
+            let no = if old { Shows::TooOld } else { Shows::No };
+            // It cannot have been ended where nobody knew of it.
+            on.said &= !old;
+            on.turn(if yes { Shows::Yes } else { no }, &mut self.turned);
+        }
+    }
+
+    /// That computer says that this one has ended there.
+    pub(super) fn ended(&mut self, id: BypassId) {
+        if let Some(on) = self.on.get_mut(&id) {
+            on.turn(Shows::No, &mut self.turned);
+        }
+    }
+
+    /// Whether that computer shows this one.
+    pub(super) fn shown(&self, id: BypassId, now: Duration) -> Shows {
+        let on = self.on.get(&id).filter(|on| !on.mode.is_over(now));
+        on.map_or(Shows::No, |on| on.shows)
+    }
+
+    /// Whether [`Modes::shown`] may say something else than when this was asked last.
+    pub(super) const fn turned(&mut self) -> bool {
+        std::mem::replace(&mut self.turned, false)
+    }
+
+    /// Whether a yes by the mode for `agent` may go out now; `None` when it has to wait. `made` says
+    /// that it went out before: then that computer may have taken it, and says what it did.
+    pub(super) fn lets(&self, agent: AgentId, made: bool, now: Duration) -> Option<bool> {
+        let covers =
+            |id: &BypassId, on: &On| self.shown(*id, now) == Shows::Yes && on.mode.is_for(agent);
+        if self.due {
+            // What is said first may be that it is off.
+            None
+        } else if made || self.on.iter().any(|(id, on)| covers(id, on)) {
+            Some(true)
+        } else {
+            self.asked.is_none().then_some(false)
+        }
+    }
+}
+
+impl On {
+    fn turn(&mut self, shows: Shows, turned: &mut bool) {
+        *turned |= self.shows != shows;
+        self.shows = shows;
+    }
+}
