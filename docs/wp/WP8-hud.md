@@ -197,6 +197,18 @@ is still open. The platform-neutral parts that need no window are built ahead of
   goes, and the row neither moves nor crowds out a control but the heard line
   (`back_and_save_neither_move_nor_crowd_out_a_control_but_the_heard_line`). Still to come from the
   core: offering the two, and doing what a click asks.
+- The bar of the bypass mode (BUILD.md section 2.20): the row right after the mic, with the time
+  left, what the mode is on for, how many calls it let through, and "Ask me again", which sends
+  `HudInput::EndBypass`. It shows while the core sends `Indicators.bypass`, and a state line without
+  that field shows none. Every screen keeps room for it beside the mic, whatever else is on the
+  strip (`every_screen_has_room_for_the_bar`). While the HUD hides, as for a film,
+  `eileen_hud::layout::while_hidden` lays out the bar by itself, and `Session::shows` tells whoever
+  holds the windows whether there is anything to show. The `hud_line` fuzz entry now also draws each
+  state as it is while the HUD hides, and checks that the bar is there when the mode is on, only
+  then, and that nothing else stays. Still to come here: the list of the calls it let through. From
+  the core: holding the mode, counting those calls, and ending the mode at a click. From other
+  packages: the click that turns the mode on, the phrase "ask me again", and the menu bar or tray
+  icon.
 - The question the layout asks the engine that draws the text, how many lines a text takes
   (`eileen_hud::text::TextMeasure`), and every text that may wrap moved over to it (Decisions).
   The renderer has to answer it, and to draw a text as `eileen_hud::draw::Text` says.
@@ -277,6 +289,14 @@ is still open. The platform-neutral parts that need no window are built ahead of
   meant for the one before it. The amendment that pins the `hud` module should number the state
   lines and have each click bring the number of the one it was made on, so the core can drop such a
   click.
+
+- The core cannot see whether the bypass mode's bar is on the screen. BUILD.md section 2.20 ends the
+  mode 10 s after the last thing that shows it has closed or ended, and for the HUD that is its
+  process. So the program that runs [`eileen_hud::session`] has to end when it cannot draw, instead
+  of going on without the bar. A state line that it cannot read is the other case: the last state's
+  bar stays, but a mode that began with that line shows nowhere. Mesh has the other computer answer
+  with what it shows (`eileen_contracts::mesh::ModeNow`), and the HUD could do the same once the core
+  holds the mode.
 
 - A draft held whole that is taller than the work area, or has a line longer than 24 rows,
   cannot be approved from its panel, because panels have no paging yet (the about panel has the
@@ -657,6 +677,36 @@ is still open. The platform-neutral parts that need no window are built ahead of
   change as they stream, then the thumbnail. Streaming words therefore never move a button under
   the pointer, and controls keep the room when it is short. "Save a test" can come and go with
   every request, so its row is the last of the controls but for the greyed line that a click runs.
+- The bypass mode's bar is the last thing to leave the screen: it comes right after the mic, no
+  other row takes its room, and it stays by itself while the rest of the HUD hides.
+  - **Read.** Chromium's bar while a tab or the screen is shared,
+    [screen_capture_notification_ui_views.cc](https://github.com/chromium/chromium/blob/140.0.7339.80/chrome/browser/ui/views/screen_capture_notification_ui_views.cc)
+    (BSD-3-Clause), Android's chip while the screen is recorded,
+    [ScreenRecordChipViewModel.kt](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-16.0.0_r2/packages/SystemUI/src/com/android/systemui/statusbar/chips/screenrecord/ui/viewmodel/ScreenRecordChipViewModel.kt)
+    (Apache-2.0), and how three coding agents show that they no longer ask: Gemini CLI's
+    [ApprovalModeIndicator.tsx](https://github.com/google-gemini/gemini-cli/blob/65067659da4db7a7f354379b7aa118b3cf2b749a/packages/cli/src/ui/components/ApprovalModeIndicator.tsx),
+    Cline's
+    [AutoApproveBar.tsx](https://github.com/cline/cline/blob/v3.45.0/webview-ui/src/components/chat/auto-approve-menu/AutoApproveBar.tsx)
+    and Roo Code's
+    [AutoApproveDropdown.tsx](https://github.com/RooCodeInc/Roo-Code/blob/v3.40.0/webview-ui/src/components/chat/AutoApproveDropdown.tsx)
+    (all Apache-2.0). Ideas only; no code was copied.
+  - **The same.** From Chromium, a bar of its own for as long as it lasts, with the button that ends
+    it. From Android, the time on it, in a colour of its own.
+  - **Better here.** Chromium's bar has a "Hide" link, and the sharing goes on without it. Here only
+    the end of the mode takes the bar away: it keeps its room on a screen with no room for anything
+    else, and it is never fainter than 85 percent. Ending Android's recording takes two taps, one on
+    the chip and one in a dialog. Here one click is enough, whoever makes it, and it works at once,
+    also while the display is out of date or a drawing failed, because all it can do is make Eileen
+    ask again (`a_click_ends_the_mode_at_once_whoever_made_it`). The three agents say in their own
+    window that they do not ask ("YOLO" in Gemini CLI and Cline, which sends the user to its settings
+    to turn it off), without an end in time or a word on what went through. Here the bar says until
+    when, and how many calls the mode let through.
+  - The time is rounded up, and it is that of whatever lasts longest, which is also named first, so
+    nobody takes the mode for over while something is still allowed. Several names start with their
+    number ("For 3: "), because a line that is cut would not say how many are missing. While the
+    display is out of date the bar stays and says "Everything may be allowed".
+  - While the HUD hides, the bar leaves out what the mode is on for. It hides for an audience, among
+    others, and the name of a task is not for them.
 - An open panel takes the room it needs on the strip before the row of Back and "Save a test", the
   heard words and the thumbnail, which show only in what it leaves: the panel is what the user
   asked to see, or a question to answer, and placing it after them would let them move its
@@ -673,9 +723,9 @@ is still open. The platform-neutral parts that need no window are built ahead of
   screen. The smallest text is then 9 pixels high on a monitor at 100 percent, where half size would
   make it 6. On a work area too small for the column the scale drops further until it fits. High
   contrast draws at full opacity.
-- While the strip asks something or has a panel open, it is drawn at no less than 85 percent, so a
-  faint `hud.opacity` cannot hide what a click agrees to. With nothing asked it is as faint as the
-  user set it.
+- While the strip asks something, has a panel open or shows the bypass mode's bar, it is drawn at no
+  less than 85 percent, so a faint `hud.opacity` cannot hide what a click agrees to, or that
+  everything is allowed. With none of these it is as faint as the user set it.
   - **Read.** Chromium's Live Caption,
     [caption_bubble.cc](https://github.com/chromium/chromium/blob/ae4226d0da90d148cc5798dd41bcd6da7b2cb2fb/components/live_caption/views/caption_bubble.cc)
     (BSD-3-Clause), and WCAG 2.2 on the

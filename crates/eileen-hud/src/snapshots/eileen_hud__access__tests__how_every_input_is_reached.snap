@@ -33,4 +33,5 @@ expression: table
 {"start_anyway":"job_00000000050000000000000001"}: say "start it anyway"
 {"fix":{"error":2}}: say "fix it"
 {"back":{"show":"call_00000000080000000000000005"}}: say "back", or press HandsOff
+"end_bypass": say "ask me again", or press HandsOff
 {"drop_file":{"path":"C:\\Users\\me\\clip.wav"}}: no click sends it
