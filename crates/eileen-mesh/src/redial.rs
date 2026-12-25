@@ -2,8 +2,9 @@
 //! reads no clock and no randomness: the caller gives a random byte and waits as told.
 //!
 //! - A cut, a silence or a computer that is not there: soon, and then every few seconds for as
-//!   long as it takes. The longest wait and [`crate::conn::OPEN_DEADLINE`] together stay under
-//!   the 10 seconds a link may take to return once the network does (BUILD.md section 6.13).
+//!   long as it takes. When the network returns, a dial may be stuck in one of its steps, each of
+//!   which has [`crate::conn::OPEN_DEADLINE`]. That and the longest wait after it stay under the 10
+//!   seconds a link may take to return (BUILD.md section 6.13).
 //! - Anything else, a goodbye or a refusal: as soon at first, since an Eileen that says goodbye
 //!   often starts again at once, and then ever more slowly. It never stops: the other Eileen may
 //!   be updated or be paired again. Show the person why the link is down meanwhile.

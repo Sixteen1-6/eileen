@@ -460,6 +460,8 @@ fn after_three_noes_in_a_row_eileen_asks_nothing_more_for_an_agent() {
 
 #[test]
 fn an_agent_is_told_in_words_that_it_can_act_on() {
+    let stopped = "the user stopped this; do not try again until they say so";
+    assert_eq!(Refusal::Stopped.to_string(), stopped, "after a stop");
     for why in [NotYet::Facts, NotYet::Answer, NotYet::Input, NotYet::MadeAgain] {
         let told = Reply::NotYet(why).to_string();
         assert!(told.starts_with("not run yet"), "{why:?}: {told}");
