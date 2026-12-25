@@ -44,20 +44,31 @@ use eileen_supervisor::ipc::{NotRead, read_at_most};
 use super::place::{Ask, MAX_DEPTH, Unclear, joined};
 use super::trail::{Trail, above, drive};
 use super::{Match, Parsed, PathForm, separator};
+use settings::holds_only;
 
+mod settings;
 mod starts;
 
 /// The longest `.git` file, `commondir` or `HEAD` read, in bytes. No OS has a longer path.
 const MAX_POINTER: usize = 64 * 1024;
 
-/// The variables with which git uses another repository, or another's objects, than it finds.
-const NAMES_ONE: [&str; 5] = [
+/// The variables with which git uses another repository, or another's objects or branches, than it
+/// finds.
+const NAMES_ONE: [&str; 8] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
     "GIT_COMMON_DIR",
     "GIT_OBJECT_DIRECTORY",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    // From git 2.54 on, and what later versions call it.
+    "GIT_REFERENCE_BACKEND",
+    "GIT_REF_STORAGE_FORMAT",
+    "GIT_OBJECT_STORAGE_FORMAT",
 ];
+
+/// The settings that say how a repository keeps its branches and its objects: `files`, or since git
+/// 2.54 `files://<folder>` for those of another one.
+const STORAGE: [&str; 2] = ["refStorage", "objectStorage"];
 
 /// What stands in git's own files and folders, for paths that a `PathProbe` has settled.
 pub(crate) trait GitFiles: Send + Sync {
@@ -215,9 +226,11 @@ impl Look<'_> {
             return Ok(true);
         }
         let info = self.child(&self.child(&found.common_dir, "objects"), "info");
+        let settings = self.settings(&found.common_dir, "config")?;
         Ok(!found.linked
             && in_the_jobs_folders(&found.common_dir)
-            && self.entry(&info, "alternates")?.is_none())
+            && self.entry(&info, "alternates")?.is_none()
+            && settings.named(&STORAGE).all(|(_, value)| holds_only(value, b"")))
     }
 
     /// Where the name `name` in `folder`, a final path, leads; none when nothing has it. A link to

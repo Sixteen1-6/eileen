@@ -11,7 +11,7 @@ use eileen_supervisor::{ChildClass, ChildSpec, spawn};
 use tokio::io::AsyncReadExt as _;
 use tokio::time::timeout;
 
-use crate::paths::repository::starts::places;
+use crate::paths::repository::settings::places;
 
 /// What a setting can have around it, in every spelling that git takes.
 const SECTIONS: &[&str] = &[

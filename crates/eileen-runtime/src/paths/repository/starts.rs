@@ -4,19 +4,14 @@
 //! **Hooks.** A repository has them when its `hooks` folder is a link or holds anything but a
 //! `*.sample`, or when its settings may name some ([`HOOKS`]).
 //!
-//! **Programs.** Git reads and writes files through programs that settings name ([`PROGRAMS`]). Such
-//! a program may be no more than `python3 -m nbstripout`, which runs a `nbstripout.py` of the folder
-//! that git works in, so whoever may write there chooses what it does. Let through is only what
-//! most people have there and what looks for no code in that folder: the filter that git-lfs
-//! installs, in git-lfs's own words ([`GIT_LFS`]), a credential helper by its bare name, and `ssh`
-//! with a key. A `.lfsconfig` at the root of the working tree counts as a program: a worker may
-//! write that file, and it says where git-lfs fetches from.
-//!
-//! **By name alone.** What the settings say is not worked out. Git allows no escape in the name of a
-//! setting, and one stands only at the start of a line or after the `]` of a section
-//! (`git_parse_source` in git's `config.c`). So every such place is looked at, whatever stands
-//! around it: a comment after a `]`, or a line on which a long value goes on, can be taken for a
-//! setting, and no setting is missed.
+//! **Programs.** Git reads and writes files through programs that settings name ([`PROGRAMS`]), and
+//! whatever may be such a setting counts as one (`super::settings`). The program may be no more than
+//! `python3 -m nbstripout`, which runs a `nbstripout.py` of the folder that git works in, so whoever
+//! may write there chooses what it does. Let through is only what most people have there and what
+//! looks for no code in that folder: the filter that git-lfs installs, in git-lfs's own words
+//! ([`GIT_LFS`]), a credential helper by its bare name, and `ssh` with a key. A `.lfsconfig` at the
+//! root of the working tree counts as a program: a worker may write that file, and it says where
+//! git-lfs fetches from.
 //!
 //! **Submodules.** `git status` and `git diff` start `git status` in each submodule that is checked
 //! out, with that submodule's settings (`is_submodule_modified` in `submodule.c`). So every git
@@ -29,11 +24,12 @@
 //! fetch or to push and git-lfs never does (`core.gitProxy`, `remote.<name>.vcs`), but for a partial
 //! clone, which fetches while git reads.
 //!
-//! **Limits.** The user's own settings (`~/.gitconfig`) are not read, though they too may name a
-//! program, or a folder of hooks, that is looked for in the folder that git works in. Nor is git's
-//! index, and it alone says which repositories were added with a `.git` folder of their own; their
-//! settings lie below that `.git`, where a worker writes nothing without a yes by hand. The index
-//! and the last commit may also have a `.lfsconfig` that the working tree lacks.
+//! **Limits.** What the user set for all their repositories (`~/.gitconfig`, `GIT_SSH_COMMAND`) is
+//! not looked at, though that too may name a program, or a folder of hooks, that is looked for in
+//! the folder that git works in. Nor is git's index, and it alone says which repositories were
+//! added with a `.git` folder of their own; their settings lie below that `.git`, where a worker
+//! writes nothing without a yes by hand. The index and the last commit may also have a `.lfsconfig`
+//! that the working tree lacks.
 //!
 //! Prior art: git itself (git/git at dec13ab65fd1) says what it starts, and each of [`PROGRAMS`] was
 //! seen to start something with git 2.54 and git-lfs 3.8. gitoxide (GitoxideLabs/gitoxide at
@@ -48,10 +44,8 @@
 use std::iter;
 
 use super::super::place::Unclear;
+use super::settings::holds_only;
 use super::{Look, Repository};
-
-/// The longest file of settings read, in bytes.
-pub(super) const MAX_CONFIG: usize = 256 * 1024;
 
 /// The most names of a hooks folder read. Git's own samples are fourteen; a folder with this many
 /// names counts as holding hooks.
@@ -170,45 +164,18 @@ impl Look<'_> {
         }
         // Git reads the second only with `extensions.worktreeConfig`, which is not looked up.
         for name in ["config", "config.worktree"] {
-            let Some(config) = self.entry(dir, name)? else { continue };
-            if config.linked {
-                return Err(Unclear);
-            }
-            let text = self.files.read(&config.path, MAX_CONFIG).map_err(|_| Unclear)?;
-            starts.hooks |= places(&text).any(|(name, _)| is_one_of(&HOOKS, name));
-            starts.programs |= places(&text)
-                .any(|(name, rest)| is_one_of(&PROGRAMS, name) && !is_let_through(name, rest));
+            let settings = self.settings(dir, name)?;
+            starts.hooks |= settings.named(&HOOKS).next().is_some();
+            starts.programs |=
+                settings.named(&PROGRAMS).any(|(name, value)| !is_let_through(name, value));
         }
         Ok(())
     }
 }
 
-/// Every place in the settings `text` where one can stand, cut in two after the letters and digits
-/// there: the name, and the rest of the line.
-pub(super) fn places(text: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
-    let lines = text.split(|byte| *byte == b'\n');
-    let places = lines.flat_map(|line| {
-        iter::successors(Some(line), |place| {
-            let section = place.iter().position(|byte| *byte == b']')?;
-            place.get(section + 1..)
-        })
-    });
-    places.map(|place| {
-        let place = place.trim_ascii_start();
-        let name = place.iter().take_while(|byte| byte.is_ascii_alphanumeric()).count();
-        place.split_at(name)
-    })
-}
-
-/// Whether `name` is one of `settings`, in whose names git ignores case.
-fn is_one_of(settings: &[&str], name: &[u8]) -> bool {
-    settings.iter().any(|setting| name.eq_ignore_ascii_case(setting.as_bytes()))
-}
-
-/// Whether the setting `name`, with the `rest` of its line, is one that most people have and whose
-/// program looks for no code in the folder that git works in.
-fn is_let_through(name: &[u8], rest: &[u8]) -> bool {
-    let value = rest.trim_ascii_start().strip_prefix(b"=").unwrap_or_default().trim_ascii();
+/// Whether the setting `name` with this `value` is one that most people have and whose program looks
+/// for no code in the folder that git works in.
+fn is_let_through(name: &[u8], value: &[u8]) -> bool {
     let is = |setting: &str| name.eq_ignore_ascii_case(setting.as_bytes());
     GIT_LFS.iter().any(|(setting, own)| is(setting) && value == own.as_bytes())
         // `store` or `cache --timeout=300`: git puts `git credential-` before it.
@@ -228,9 +195,4 @@ fn is_ssh_with_a_key(value: &[u8]) -> bool {
             b"-o" => value == b"IdentitiesOnly=yes",
             _ => false,
         })
-}
-
-/// Whether `text` is made of nothing but letters, digits and the characters of `others`.
-fn holds_only(text: &[u8], others: &[u8]) -> bool {
-    text.iter().all(|byte| byte.is_ascii_alphanumeric() || others.contains(byte))
 }

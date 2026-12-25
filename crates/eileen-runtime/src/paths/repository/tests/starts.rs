@@ -4,7 +4,8 @@
 use eileen_platform::PathForm;
 
 use super::{Computer, FORMS};
-use crate::paths::repository::starts::{MAX_CONFIG, MAX_FOLDERS, MAX_HOOKS};
+use crate::paths::repository::settings::MAX_CONFIG;
+use crate::paths::repository::starts::{MAX_FOLDERS, MAX_HOOKS};
 
 /// What is said of the job's own repository, with these words at the end.
 fn own(more: &str) -> String {
