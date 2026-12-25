@@ -374,10 +374,6 @@ async fn no_script_is_an_error() {
     assert_eq!(stub.exit_code().await, Some(1), "a failure");
 }
 
-/// The interrupt is answered while a `delay` line runs, not only between lines, and ends it: the
-/// script's delay is ten minutes, so a reply and an exit within `HANG` come from inside it (or
-/// from the drain just before it starts, if the interrupt arrives in the instant between the init
-/// and the delay).
 /// As the CLI's documentation has it, a session enters the bypass only when its command line
 /// allowed that.
 #[tokio::test]
@@ -409,6 +405,10 @@ async fn the_bypass_is_entered_only_when_the_command_line_allows_it() {
     }
 }
 
+/// The interrupt is answered while a `delay` line runs, not only between lines, and ends it: the
+/// script's delay is ten minutes, so a reply and an exit within `HANG` come from inside it (or
+/// from the drain just before it starts, if the interrupt arrives in the instant between the init
+/// and the delay).
 #[tokio::test]
 async fn an_interrupt_during_a_delay_is_answered_at_once_and_ends_it() {
     let mut stub = Stub::start(&fixture("interrupt-in-delay.ndjson"));
