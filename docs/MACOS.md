@@ -402,10 +402,11 @@ traits, contracts, guidance and workflows go through their owners by amendment.
     comes to the front from a terminal, whether `can_ask` leaves an open one alone, and whether it
     has gone when `ask` returns after a deadline or a `take_back`.
   - The finger alone: whether that window ever takes the password, after five wrong fingers too, and
-    what the reply then says. Apple's headers contradict each other there. With the lid closed it has
-    to become the usual question, by the text of the framework's error, which is read and not tried.
-    Also what is said once a keyboard with Touch ID was removed in the Bluetooth settings: -12 makes
-    it the usual question, -13 refuses.
+    what the reply then says. Apple's headers contradict each other there. With the lid closed that
+    question has to be refused with words about the lid, and the usual one has to come up.
+  - Before anything relies on the finger alone on a desktop Mac: what the framework says once its
+    keyboard with Touch ID was removed in the Bluetooth settings, and whether a program can remove
+    it. -12 makes it the usual question, which takes the password, and -13 refuses.
   - Who else can answer: whether a program can type into the password field (System Events,
     `CGEvent`), whether Eileen's own desktop control would, and which of two programs' windows a
     finger answers. By the framework's code the later one closes the earlier. If a program can type

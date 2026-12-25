@@ -57,12 +57,13 @@ pub enum CheckBy {
     /// The person's, in any way that the system knows them, their password included.
     Person,
     /// The finger alone, or the face: for a question that no password may answer, because an agent
-    /// may have been given it. Where no sensor is in reach, or no finger is enrolled, it is asked as
-    /// [`Self::Person`], and so it is where the system leaves no choice, as polkit does.
+    /// may have been given it. Where the computer has no sensor, or no finger is enrolled, it is
+    /// asked as [`Self::Person`], and so it is where the system leaves no choice, as polkit does.
     ///
-    /// While the sensor is locked after too many tries, or its keyboard is disconnected, it is
-    /// refused instead, with what the person can do. Otherwise failing on purpose, or switching
-    /// Bluetooth off, would make the password the way in.
+    /// Whatever else keeps the finger away, it is refused instead, with what the person can do: the
+    /// sensor is locked after too many tries, its keyboard is disconnected, or the lid is closed
+    /// over it. Otherwise failing on purpose, or switching Bluetooth off, would make the password
+    /// the way in.
     Finger,
 }
 

@@ -69,8 +69,8 @@ struct Script {
     owner: Outcome,
     /// What each window does, in order; afterwards each says yes.
     windows: VecDeque<Does>,
-    /// How many contexts were made.
-    made: usize,
+    /// The policy of each context that was made, in order.
+    made: Vec<Policy>,
     /// How many evaluations have started and not been ended.
     running: usize,
     shown: Vec<(Policy, CheckWords)>,
@@ -114,9 +114,10 @@ impl Framework for Arc<Stage> {
     fn context(&self, policy: Policy) -> Option<Box<dyn Evaluation>> {
         drop(self.making.lock().unwrap());
         let mut script = self.script();
-        script.made += 1;
-        let context = Context { stage: Self::clone(self), policy, at_the_end: Mutex::new(None) };
-        (!script.is_missing).then(|| Box::new(context) as Box<dyn Evaluation>)
+        script.made.push(policy);
+        let (stage, at_the_end) = (Self::clone(self), Mutex::new(None));
+        let context: Box<dyn Evaluation> = Box::new(Context { stage, policy, at_the_end });
+        (!script.is_missing).then_some(context)
     }
 }
 
@@ -173,7 +174,7 @@ fn usual() -> Script {
         finger: YES,
         owner: YES,
         windows: VecDeque::new(),
-        made: 0,
+        made: Vec::new(),
         running: 0,
         shown: Vec::new(),
         replies: Vec::new(),
@@ -238,7 +239,6 @@ fn only_a_pass_is_a_yes_and_each_failure_keeps_its_meaning() {
         (la(-4), CheckAnswer::Closed),
         (la(-9), CheckAnswer::Closed),
         (la(-10), CheckAnswer::Closed),
-        (Err(Fault::LidClosed), CheckAnswer::Closed),
     ];
     for (outcome, expected) in answers {
         let (check, stage, _) = play([Does::Says(outcome)]);
@@ -262,10 +262,10 @@ fn only_a_pass_is_a_yes_and_each_failure_keeps_its_meaning() {
     }
     // `LAErrorCompanionNotAvailable`, codes that no header lists, and those of other domains, some
     // of which read like one of the above.
-    let unknown = [-11, -1000, -1018, 1, 0].map(Fault::Check);
-    for fault in unknown.into_iter().chain([-2, -1004, 4097, 0].map(Fault::Other)) {
+    let ours = [-11, -1000, -1018, 1, 0].map(|code| (Fault::Check(code), code));
+    let others = [-2, -4, -1004, 4097, 0].map(|code| (Fault::Other(code), code));
+    for (fault, code) in ours.into_iter().chain(others) {
         let (check, ..) = play([Does::Says(Err(fault))]);
-        let (Fault::Check(code) | Fault::Other(code)) = fault;
         let expected = Err(PlatformError::Os { call: "evaluatePolicy", code });
         assert_eq!(question(&check, CheckBy::Person).ask(MINUTE), expected, "{fault:?}");
     }
@@ -379,59 +379,60 @@ fn the_next_question_waits_until_the_framework_has_let_go_of_the_last() {
 
 #[test]
 fn the_finger_alone_never_makes_the_password_the_way_in() {
+    // The answer, the policy of each context that was made, and how many windows there were.
     let finger = |says: Outcome| {
         let (check, stage, _) = play([]);
         stage.script().finger = says;
         let answer = question(&check, CheckBy::Finger).ask(MINUTE);
-        (answer, stage.shown())
+        let script = stage.script();
+        (answer, script.made.clone(), script.shown.len())
     };
     let allowed = Ok(CheckAnswer::Allowed);
-    assert_eq!(finger(YES), (allowed.clone(), vec![Policy::Finger]), "a sensor");
-    // A lid that is closed over it, no sensor, no finger enrolled, and no keyboard with a sensor.
-    for out_of_reach in [Err(Fault::LidClosed), la(-6), la(-7), la(-12)] {
-        let usual = (allowed.clone(), vec![Policy::Owner]);
-        assert_eq!(finger(out_of_reach), usual, "{out_of_reach:?}: no finger can be given");
+    assert_eq!(finger(YES), (allowed.clone(), vec![Policy::Finger], 1), "a sensor");
+    // No sensor, no finger enrolled, and no keyboard with a sensor.
+    for none_here in [-6, -7, -12] {
+        let usual = (allowed.clone(), vec![Policy::Finger, Policy::Owner], 1);
+        assert_eq!(finger(la(none_here)), usual, "{none_here}: nobody can give a finger here");
     }
-    for (brought_about, what_to_do) in [(-8, "unlock it with the password"), (-13, "connect it")] {
-        let (answer, shown) = finger(la(brought_about));
-        assert!(refusal(answer).contains(what_to_do), "{brought_about}");
-        assert_eq!(shown, [], "{brought_about}: no window, and so no password");
+    let refused = (vec![Policy::Finger], 0);
+    // A closed lid, a locked sensor and a disconnected keyboard.
+    for (code, what_to_do) in
+        [(-4, "open the lid"), (-8, "unlock it with the password"), (-13, "connect it")]
+    {
+        let (answer, made, shown) = finger(la(code));
+        assert!(refusal(answer).contains(what_to_do), "{code}");
+        assert_eq!((made, shown), refused, "{code}: no window, and nothing by the password");
     }
-    for unknown in [la(-1007), Err(Fault::Other(4097))] {
-        let (answer, shown) = finger(unknown);
-        assert!(matches!(answer, Err(PlatformError::Os { .. })), "{unknown:?}: {answer:?}");
-        assert_eq!(shown, [], "{unknown:?}: no window");
+    // Codes that Eileen does not know. The second is "no sensor" in another domain's numbers.
+    for (unknown, code) in [(Fault::Check(-1007), -1007), (Fault::Other(-6), -6)] {
+        let (answer, made, shown) = finger(Err(unknown));
+        let says = answer.unwrap_err().to_string();
+        assert_eq!(says, format!("evaluatePolicy failed with OS error {code}"), "{unknown:?}");
+        assert_eq!((made, shown), refused, "{unknown:?}: the same");
     }
 
-    let failures = [Err(Fault::LidClosed), la(-4), la(-6), la(-8)];
+    let failures = [-4, -6, -8].map(la);
     let (check, stage, _) = play(failures.map(Does::Says));
     for failure in failures {
         let answer = question(&check, CheckBy::Finger).ask(MINUTE);
         assert_ne!(answer, allowed, "{failure:?}: it failed in its window");
     }
-    assert_eq!(stage.shown(), [Policy::Finger; 4], "nor does the password follow the finger");
+    assert_eq!(stage.script().made, [Policy::Finger; 3], "nor does the password follow the finger");
     stage.script().finger = la(-8);
     assert_eq!(check.can_ask(), Ok(()), "a locked sensor leaves the usual question");
     assert_eq!(question(&check, CheckBy::Person).ask(MINUTE), allowed, "which is answered");
 }
 
-/// Another program's question can go first, and no password may follow from that either.
 #[test]
 fn a_question_that_another_program_keeps_out_is_busy_and_not_used_up() {
-    for by in [CheckBy::Person, CheckBy::Finger] {
-        let (check, stage, _) = play([]);
-        (stage.script().finger, stage.script().owner) = (la(-4), la(-4));
-        let waits = question(&check, by);
-        assert_eq!(waits.ask(MINUTE), Ok(CheckAnswer::Busy), "{by:?}: the other one is open");
-        assert!(refusal(check.can_ask()).contains("another program"), "{by:?}: it says so");
-        stage.script().owner = YES;
-        if by == CheckBy::Finger {
-            assert_eq!(waits.ask(MINUTE), Ok(CheckAnswer::Busy), "the finger alone, or nothing");
-        }
-        assert_eq!(stage.shown(), [], "{by:?}: no window");
-        stage.script().finger = YES;
-        assert_eq!(waits.ask(MINUTE), Ok(CheckAnswer::Allowed), "{by:?}: its turn has come");
-    }
+    let (check, stage, _) = play([]);
+    stage.script().owner = la(-4);
+    let waits = question(&check, CheckBy::Person);
+    assert_eq!(waits.ask(MINUTE), Ok(CheckAnswer::Busy), "the other one is open");
+    assert!(refusal(check.can_ask()).contains("another program"), "it says so");
+    assert_eq!(stage.shown(), [], "no window");
+    stage.script().owner = YES;
+    assert_eq!(waits.ask(MINUTE), Ok(CheckAnswer::Allowed), "its turn has come");
 }
 
 #[test]
@@ -481,7 +482,8 @@ fn a_service_that_hangs_holds_nobody_and_brings_up_no_window_later() {
     for place in [&check.desk.open, &check.desk.look] {
         assert!(place.take(SOON).is_some(), "free as soon as the service is back");
     }
-    assert_eq!(stage.script().made, 2, "a thread for each place, however often it was asked");
+    let made = stage.script().made.len();
+    assert_eq!(made, 2, "a thread for each place, however often it was asked");
     assert_eq!(stage.shown(), [], "no window for a question whose time is over");
     assert_eq!(first.ask(MINUTE), Ok(CheckAnswer::Allowed), "it was not used up");
 }

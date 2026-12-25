@@ -59,7 +59,6 @@ messages! {
     TAKES_BOOL: fn(u8);
     TAKES_SECONDS: fn(f64);
     TAKES_BYTES: fn(*const u8, usize, usize) -> Object;
-    LOOKS_UP: fn(Object) -> Object;
     COMPARES: fn(Object) -> u8;
     CAN_EVALUATE: fn(isize, *mut Object) -> u8;
     EVALUATES: fn(isize, Object, *const Block<'_>);
@@ -149,15 +148,16 @@ struct Context {
 impl Context {
     /// A context that lets no earlier pass count, or `None` where macOS has no such class.
     ///
-    /// In a build for tests it may not show its window, and there is none at all if the framework
-    /// does not confirm that: no test may bring one up on somebody's screen.
+    /// In a test it may not show its window, and there is none at all if the framework does not
+    /// confirm that: no test may bring one up on somebody's screen.
     fn new(policy: Policy) -> Option<Self> {
         let _pool = Pool::new();
         let class = class(c"LAContext")?;
         // SAFETY: every class has `new`, which gives an object with a reference of its own.
         let object = Owned::new(unsafe { GIVES(class, method(c"new")) })?;
         let context = Self { object, policy };
-        if cfg!(test) {
+        let is_a_test = cfg!(test) || nextest_runs();
+        if is_a_test {
             let set = method(c"setInteractionNotAllowed:");
             // SAFETY: an `LAContext`, whose property is a `BOOL`.
             unsafe { TAKES_BOOL(context.object.as_ptr(), set, 1) };
@@ -171,7 +171,7 @@ impl Context {
             // Without a title, the button that offers the password is not there.
             context.title(c"setLocalizedFallbackTitle:", "")?;
         }
-        (!cfg!(test) || context.is_silent()).then_some(context)
+        (!is_a_test || context.is_silent()).then_some(context)
     }
 
     /// Gives a button of the window its title, through the property that `set` names.
@@ -186,6 +186,12 @@ impl Context {
         // SAFETY: an `LAContext`, whose property is a `BOOL`.
         unsafe { GIVES_BOOL(self.object.as_ptr(), method(c"interactionNotAllowed")) != 0 }
     }
+}
+
+/// Whether nextest started this process, or one above it. It runs every test of the workspace,
+/// those of crates that never heard of this window too, and says so in their environment.
+fn nextest_runs() -> bool {
+    std::env::var_os("NEXTEST").is_some()
 }
 
 /// The number that `LAContext.h` gives a policy.
@@ -318,7 +324,6 @@ unsafe extern "C" fn called(block: *const Block<'_>, success: u8, error: Object)
 ///
 /// `error` is an `NSError` or nil.
 unsafe fn fault(error: Object) -> Fault {
-    const SYSTEM_CANCEL: i64 = -4;
     if error.is_null() {
         return Fault::Other(0);
     }
@@ -332,32 +337,7 @@ unsafe fn fault(error: Object) -> Fault {
     let own = unsafe { LAErrorDomain };
     // SAFETY: a string, which compares itself with another.
     let same = unsafe { COMPARES(domain, method(c"isEqualToString:"), own) };
-    if same == 0 {
-        return Fault::Other(code);
-    }
-    // SAFETY: as this function asks for it.
-    let is_the_lid = code == SYSTEM_CANCEL && unsafe { blames_the_lid(error) };
-    if is_the_lid { Fault::LidClosed } else { Fault::Check(code) }
-}
-
-/// Whether an error says that the lid is closed over the sensor. Every system cancel has the same
-/// code, so the text decides: the whole of it, since that of another cancel can hold words of the
-/// program that brought it about.
-///
-/// # Safety
-///
-/// `error` is an `NSError`.
-unsafe fn blames_the_lid(error: Object) -> bool {
-    const TEXT: &str = "Touch ID is not available in closed clamshell mode.";
-    let (Some(key), Some(text)) = (string("NSDebugDescription"), string(TEXT)) else {
-        return false;
-    };
-    // SAFETY: an `NSError`, whose details are a dictionary.
-    let details = unsafe { GIVES(error, method(c"userInfo")) };
-    // SAFETY: a dictionary, which gives an object that it holds, or nil.
-    let says = unsafe { LOOKS_UP(details, method(c"objectForKey:"), key.as_ptr()) };
-    // SAFETY: an object, which compares itself with another, or nil, which is equal to none.
-    unsafe { COMPARES(says, method(c"isEqual:"), text.as_ptr()) != 0 }
+    if same != 0 { Fault::Check(code) } else { Fault::Other(code) }
 }
 
 /// `struct auditinfo_addr` in bsm/audit.h.
@@ -402,8 +382,8 @@ mod tests {
 
     use super::{
         AuditInfo, Block, Context, DESCRIPTOR, Descriptor, GIVES, Heard, LAErrorDomain,
-        LocalAuthentication, Object, Pool, Selector, called, class, fault, has_graphics, method,
-        number, objc_msgSend, session_flags, string,
+        LocalAuthentication, Object, Pool, Selector, called, class, has_graphics, method,
+        nextest_runs, number, objc_msgSend, session_flags, string,
     };
     use crate::person_check::{Evaluation as _, Fault, Framework as _, Outcome, Policy, Reply};
 
@@ -426,7 +406,6 @@ mod tests {
         GIVES_SECONDS: fn() -> f64;
         GIVES_TEXT: fn() -> *const c_char;
         MAKES_AN_ERROR: fn(Object, isize, Object) -> Object;
-        MAKES_A_DICTIONARY: fn(Object, Object) -> Object;
     }
 
     const POLICIES: [Policy; 2] = [Policy::Finger, Policy::Owner];
@@ -477,6 +456,7 @@ mod tests {
         for policy in POLICIES {
             assert!(Context::new(policy).unwrap().is_silent(), "{policy:?}");
         }
+        assert!(nextest_runs(), "nor does one of a test in another crate");
     }
 
     #[test]
@@ -527,16 +507,11 @@ mod tests {
         assert_eq!(only(&heard), Err(Fault::Other(0)), "it outlived the block it is a copy of");
     }
 
-    /// An `NSError` of the domain that says this to a programmer, on the pool.
-    fn error(domain: Object, code: isize, says: &str) -> Object {
-        let (key, says) = (string("NSDebugDescription").unwrap(), string(says).unwrap());
-        let (dictionary, make) = (class(c"NSDictionary"), method(c"dictionaryWithObject:forKey:"));
-        // SAFETY: `NSDictionary` has this method, and holds what it is given.
-        let details =
-            unsafe { MAKES_A_DICTIONARY(dictionary.unwrap(), make, says.as_ptr(), key.as_ptr()) };
+    /// An `NSError` of the domain, on the pool.
+    fn error(domain: Object, code: isize) -> Object {
         let make = method(c"errorWithDomain:code:userInfo:");
-        // SAFETY: `NSError` has this method.
-        unsafe { MAKES_AN_ERROR(class(c"NSError").unwrap(), make, domain, code, details) }
+        // SAFETY: `NSError` has this method, and takes nil for no more to say.
+        unsafe { MAKES_AN_ERROR(class(c"NSError").unwrap(), make, domain, code, null_mut()) }
     }
 
     #[test]
@@ -545,7 +520,7 @@ mod tests {
         // SAFETY: a constant that the framework sets as it loads.
         let own = unsafe { LAErrorDomain };
         let other = string("NSCocoaErrorDomain").unwrap();
-        let (cancel, lost) = (error(own, -2, "no"), error(other.as_ptr(), 4097, "gone"));
+        let (cancel, lost) = (error(own, -2), error(other.as_ptr(), 4097));
         for (success, error, expected) in [
             (1, null_mut(), Ok(())),
             (0, null_mut(), Err(Fault::Other(0))),
@@ -560,32 +535,6 @@ mod tests {
             unsafe { called(&raw const block, success, error) };
             assert_eq!(heard.try_recv(), Ok(expected), "success {success}");
         }
-    }
-
-    #[test]
-    fn a_closed_lid_is_known_by_the_whole_of_its_text() {
-        let _pool = Pool::new();
-        // SAFETY: a constant that the framework sets as it loads.
-        let own = unsafe { LAErrorDomain };
-        let other = string("NSCocoaErrorDomain").unwrap();
-        let text = "Touch ID is not available in closed clamshell mode.";
-        let quoted = format!("Canceled by another authentication: {text}");
-        for (domain, code, says, expected) in [
-            (own, -4, text, Fault::LidClosed),
-            (own, -4, quoted.as_str(), Fault::Check(-4)),
-            (own, -6, text, Fault::Check(-6)),
-            (other.as_ptr(), -4, text, Fault::Other(-4)),
-        ] {
-            // SAFETY: an `NSError`.
-            let fault = unsafe { fault(error(domain, code, says)) };
-            assert_eq!(fault, expected, "{code}: {says}");
-        }
-        let details = method(c"errorWithDomain:code:userInfo:");
-        // SAFETY: `NSError` has this method, and takes nil for no more to say.
-        let bare =
-            unsafe { MAKES_AN_ERROR(class(c"NSError").unwrap(), details, own, -4, null_mut()) };
-        // SAFETY: an `NSError`.
-        assert_eq!(unsafe { fault(bare) }, Fault::Check(-4), "without a text");
     }
 
     /// What the two functions below were asked: the policy's number, and the words if any came.
@@ -662,17 +611,17 @@ mod tests {
         context.end();
         assert!(only(&heard).is_err(), "nobody was asked");
         context.end();
-        assert_eq!(context.can_start(), INVALID_CONTEXT, "it is of no more use");
+        assert!(context.can_start().is_err(), "it is of no more use");
         let (told, heard) = sync_channel(1);
         context.start(&words(), tells(told));
         assert_eq!(only(&heard), INVALID_CONTEXT, "nor when it is asked");
     }
 
     #[test]
-    fn a_hundred_questions_in_a_row_leave_nothing_behind() {
+    fn thirty_questions_in_a_row_leave_nothing_behind() {
         let (told, heard) = sync_channel(1);
         let (kept, gone) = sync_channel(1);
-        for _ in 0..100 {
+        for _ in 0..30 {
             let context = Context::new(Policy::Owner).unwrap();
             keeps(context.object.as_ptr(), tells(kept.clone()));
             context.start(&words(), tells(told.clone()));

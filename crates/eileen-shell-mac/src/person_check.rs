@@ -21,10 +21,11 @@
 //!
 //! The framework is called on threads of this module's, because an `LAContext` that is made, set
 //! up, looked at or ended waits for a service of the system's without a limit (read in macOS
-//! 27.2.1; it took 1 to 14 ms), and a wait for another process has a deadline (BUILD.md section
-//! 2.1). Past it the caller goes on and the thread is left behind with its place, so a service that
-//! hangs keeps two threads at most, one for a question and one for a look. Once it is back, no
-//! window comes up for a question whose time is over.
+//! 27.2.1, where making one took up to 14 ms), and a wait for another process has a deadline
+//! (BUILD.md section 2.1). Past it the caller goes on and the thread is left behind with its place,
+//! so a service that hangs keeps two threads at most, one for a question and one for a look. A
+//! window that it leaves open counts for nothing, and once it is back, none comes up for a question
+//! whose time is over.
 //!
 //! # Whether the person can be asked
 //!
@@ -35,19 +36,19 @@
 //!
 //! # The finger alone
 //!
-//! `CheckBy::Finger` becomes the usual question only before a window, and only where no finger can
-//! be given: there is no sensor, no enrolled finger, no keyboard with a sensor paired, or the lid
-//! is closed over the sensor. Where any program could bring it about, the password must not become
-//! the way in, so a locked sensor and one whose keyboard is disconnected are refused, and so is
-//! every code that is not known here.
+//! `CheckBy::Finger` becomes the usual question only before a window, and only where the framework
+//! says that this computer has no sensor, none in a paired keyboard either, or that no finger is
+//! enrolled. Every other reason refuses it, one that is not known here too, because a program may
+//! have brought it about and the password must not become the way in: the sensor is locked after
+//! too many tries, its keyboard is disconnected, or the lid is closed.
 //!
-//! Another program's evaluation can go first, and then the look is cancelled with the code that a
-//! closed lid has too (read, not tried). So the lid is known by the whole text of its error, which
-//! was the same in macOS 12.5.1 and 27.2.1, and the rest is `Busy`. If the text ever changes, the
-//! finger's question waits until the lid is open.
+//! Under a closed lid the framework cancels the look. It does not say whether a keyboard with a
+//! sensor is paired and only disconnected, and another program's question that goes first has the
+//! same code (read, not tried). So the refusal says what to do about either, the lid or the other
+//! program.
 //!
-//! Whoever knows the password can still remove the fingers first, as `bioutil -p` does once it has
-//! it (read, not tried), and then gets the usual question.
+//! One way round it stays: whoever knows the password can remove the fingers first, as
+//! `bioutil -p` does once it has it (read, not tried), and then gets the usual question.
 //!
 //! # Prior art
 //!
@@ -116,8 +117,6 @@ pub(crate) enum Fault {
     Missing,
     /// This process belongs to no session that has the screen.
     NoScreen,
-    /// The lid is closed over the sensor, and no keyboard with one is connected.
-    LidClosed,
     /// The code of an `NSError` of `LocalAuthentication`'s, listed in `LAError.h` or not.
     Check(i64),
     /// The code of any other `NSError`, or 0 for no error at all.
@@ -179,8 +178,7 @@ const fn answer(outcome: Outcome) -> Result<CheckAnswer, PlatformError> {
     match fault {
         Fault::Check(code::USER_CANCEL) => Ok(CheckAnswer::Denied),
         Fault::Check(code::AUTHENTICATION_FAILED) => Ok(CheckAnswer::NotRecognized),
-        Fault::LidClosed
-        | Fault::Check(
+        Fault::Check(
             code::SYSTEM_CANCEL | code::APP_CANCEL | code::INVALID_CONTEXT | code::USER_FALLBACK,
         ) => Ok(CheckAnswer::Closed),
         Fault::Missing | Fault::NoScreen | Fault::Check(_) | Fault::Other(_) => Err(why(fault)),
@@ -192,9 +190,10 @@ const fn why(fault: Fault) -> PlatformError {
     match fault {
         Fault::Missing => PlatformError::Unavailable { what: "the check of the person" },
         Fault::NoScreen => refused("this program runs where nobody sees its windows, as over SSH"),
-        Fault::Check(code::SYSTEM_CANCEL) => {
-            refused("another program is asking the person now: let it finish, then ask again")
-        }
+        Fault::Check(code::SYSTEM_CANCEL) => refused(
+            "the lid is closed over Touch ID, or another program is asking the person: open the \
+             lid, or let the other one finish, then ask again",
+        ),
         Fault::Check(code::PASSCODE_NOT_SET) => {
             refused("this account has no password, and System Settings can give it one")
         }
@@ -205,8 +204,7 @@ const fn why(fault: Fault) -> PlatformError {
         Fault::Check(code::BIOMETRY_DISCONNECTED) => {
             refused("the keyboard with Touch ID is not connected: connect it, then ask again")
         }
-        Fault::LidClosed
-        | Fault::Check(
+        Fault::Check(
             code::BIOMETRY_NOT_AVAILABLE | code::BIOMETRY_NOT_ENROLLED | code::BIOMETRY_NOT_PAIRED,
         ) => refused("Touch ID cannot be used now"),
         Fault::Check(code::NOT_INTERACTIVE) => {
@@ -286,15 +284,12 @@ impl Desk {
         }
         if by == CheckBy::Finger {
             match self.looks(Policy::Finger) {
-                // No finger can be given here, so it is the usual question.
-                Err(
-                    Fault::LidClosed
-                    | Fault::Check(
-                        code::BIOMETRY_NOT_AVAILABLE
-                        | code::BIOMETRY_NOT_ENROLLED
-                        | code::BIOMETRY_NOT_PAIRED,
-                    ),
-                ) => {}
+                // This computer has no sensor, or knows no finger, so it is the usual question.
+                Err(Fault::Check(
+                    code::BIOMETRY_NOT_AVAILABLE
+                    | code::BIOMETRY_NOT_ENROLLED
+                    | code::BIOMETRY_NOT_PAIRED,
+                )) => {}
                 // It can, or a program may have seen to it that it cannot.
                 finger => return finger,
             }
@@ -433,7 +428,11 @@ impl Question {
         let (desk, line) = (&self.desk, &self.line);
         let context = match desk.context(self.by) {
             Ok(context) => context,
-            Err(Fault::Check(code::SYSTEM_CANCEL)) => return Ok(CheckAnswer::Busy),
+            // Another program's question goes first. The look for the finger also fails like this
+            // under a closed lid, so that question is refused, with what to do.
+            Err(Fault::Check(code::SYSTEM_CANCEL)) if self.by == CheckBy::Person => {
+                return Ok(CheckAnswer::Busy);
+            }
             Err(fault) => return Err(why(fault)),
         };
         // The service may have held this thread until long after `ask` gave up.
