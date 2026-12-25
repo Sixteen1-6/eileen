@@ -30,8 +30,10 @@ use crate::worker::claude::{Status, eileen_status, reply_to};
 const INSTANCE: u32 = 7;
 /// A literal registered with the redactor, as a session's hook token is: no tool input, skill
 /// name, skill arguments, `can_use_tool` reason or `control_response` error may keep it. The
-/// seeds `hand-assistant-secret`, `hand-reason-secret` and `hand-error-secret` hold it.
-const SECRET: &str = "fuzz-secret-7c1e";
+/// seeds `hand-assistant-secret`, `hand-reason-secret` and `hand-error-secret` hold it. An input
+/// is searched for it as JSON text, so it starts with a letter that no escape ends in: a form feed
+/// is `\f` there, which with `uzz` after it reads like a secret that starts with `fuzz`.
+const SECRET: &str = "hook-secret-7c1e";
 /// The id of the readiness request whose replies the `control_message` entry reads, as the
 /// worker driver numbers its first one.
 const READY_ID: &str = "eileen_ready_1";
@@ -513,7 +515,18 @@ fn skill_holds(name: &str, args: &str, redactor: &Redactor) -> Result<(), &'stat
 mod tests {
     use std::path::Path;
 
-    use super::shim_targets_hold;
+    use serde_json::Value;
+
+    use super::{SECRET, shim_targets_hold};
+
+    #[test]
+    fn no_escape_reads_like_the_start_of_the_secret() {
+        let rest = SECRET.get(1..).unwrap();
+        for first in (0..128).map(char::from).filter(|first| !SECRET.starts_with(*first)) {
+            let text = Value::String(format!("{first}{rest}")).to_string();
+            assert!(!text.contains(SECRET), "{text}");
+        }
+    }
 
     #[test]
     fn the_shim_check_rejects_missing_targets() {
