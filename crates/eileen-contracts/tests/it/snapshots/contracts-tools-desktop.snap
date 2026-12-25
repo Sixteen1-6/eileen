@@ -1129,7 +1129,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "properties": {
         "delta": {
           "$ref": "#/$defs/DesktopDelta",
-          "description": "The sequence to use for the next call and the changes since `since_seq`, if requested."
+          "description": "The number of this state, for `since_seq` in a later call. It lists no changes: when there\nare some, `state` has all that is so now."
         },
         "state": {
           "anyOf": [
@@ -1140,7 +1140,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "type": "null"
             }
           ],
-          "description": "The cached snapshot, or `None` when only changes were requested."
+          "description": "What the user is looking at, or `None` when nothing has changed since `since_seq`."
         }
       },
       "required": [
@@ -5215,7 +5215,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "properties": {
           "delta": {
             "$ref": "#/$defs/DesktopDelta",
-            "description": "The sequence to use for the next call and the changes since `since_seq`, if requested."
+            "description": "The number of this state, for `since_seq` in a later call. It lists no changes: when there\nare some, `state` has all that is so now."
           },
           "state": {
             "anyOf": [
@@ -5226,7 +5226,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "null"
               }
             ],
-            "description": "The cached snapshot, or `None` when only changes were requested."
+            "description": "What the user is looking at, or `None` when nothing has changed since `since_seq`."
           }
         },
         "required": [

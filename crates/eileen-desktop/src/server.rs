@@ -15,6 +15,8 @@
 //!   an answer.
 //! - **An answer fits its budget.** A list holds whole lines and counts those that do not fit. A long
 //!   text ends in an ellipsis.
+//!
+//! What is in a window is read for one caller and kept for its next calls (`inside`).
 
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -22,22 +24,26 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use eileen_contracts::core_io::{Content, Rung, ToolResult};
 use eileen_contracts::desktop::{WindowInfo, sanitize};
 use eileen_contracts::ids::{MonoTime, ToolName, Untrusted};
-use eileen_contracts::jobs::ObservedSource;
-use eileen_platform::{Grounding, PlatformError};
+use eileen_contracts::jobs::{CallOrigin, ObservedSource};
+use eileen_platform::{Automation, Grounding, PlatformError};
 use eileen_rt::task;
 use eileen_stdx::clock::Clock;
+use eileen_trace::redact::Redactor;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use tokio::time::timeout;
 
 use crate::categories::{AppCategories, CategoriesError, Category, WindowFacts};
-use crate::guard::Guard;
-use crate::selection::MAX_SELECTION_CHARS;
+use crate::guard::{Guard, Refusal};
+use crate::hangs::{Hangs, NotAnswering};
+use crate::selection::{MAX_SELECTION_CHARS, NoSelection};
+use crate::snapshots::{SnapshotError, Snapshots};
 use crate::specs::LONGEST;
-use crate::tree;
+use crate::tree::{self, TreeError};
 
 mod desk;
+mod inside;
 mod look;
 mod words;
 
@@ -51,10 +57,17 @@ const LONGEST_REASON: usize = 300;
 pub struct Setup {
     /// What is on screen.
     pub grounding: Arc<dyn Grounding>,
+    /// What is in a window.
+    pub automation: Arc<dyn Automation>,
     /// The time.
     pub clock: Arc<dyn Clock>,
+    /// The process's own, which knows the secrets that are registered with it.
+    pub redactor: Arc<Redactor>,
     /// The apps in `permissions.private_apps`.
     pub private_apps: Vec<String>,
+    /// A random number, from which states and reads are counted, so that a number from before a
+    /// restart does not come to mean another one.
+    pub first: u32,
 }
 
 impl fmt::Debug for Setup {
@@ -66,6 +79,8 @@ impl fmt::Debug for Setup {
 /// A call of a tool.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Call {
+    /// Who makes it. What is in a window is kept for them alone.
+    pub caller: CallOrigin,
     /// The tool.
     pub tool: ToolName,
     /// Its arguments, as they came.
@@ -90,10 +105,37 @@ enum Failure {
     Arguments(String),
     #[error("the desktop took too long to answer: try again")]
     Slow,
+    #[error("no window has the hwnd {0} now: list the windows again")]
+    NoWindow(i64),
+    #[error("that window is hidden or on another desktop, where nothing in it can be read")]
+    Hidden,
+    #[error("only the window in front has marked text, and hwnd {0} is not in front")]
+    NotInFront(i64),
+    #[error("the desktop changed while it was read: try again")]
+    Unsettled,
+    #[error("the app did not answer in time: try again, or ask the user to look at it")]
+    NoAnswer,
     #[error(transparent)]
-    Platform(#[from] PlatformError),
+    NotAnswering(#[from] NotAnswering),
+    #[error(transparent)]
+    Refused(#[from] Refusal),
+    #[error(transparent)]
+    Snapshot(#[from] SnapshotError),
+    #[error(transparent)]
+    Tree(#[from] TreeError),
+    #[error(transparent)]
+    Selection(#[from] NoSelection),
+    #[error("{0}")]
+    Platform(PlatformError),
     #[error("something went wrong inside Eileen's desktop control")]
     Broken,
+}
+
+impl From<PlatformError> for Failure {
+    fn from(error: PlatformError) -> Self {
+        let is_late = matches!(error, PlatformError::DeadlineExceeded { .. });
+        if is_late { Self::NoAnswer } else { Self::Platform(error) }
+    }
 }
 
 /// What a handler gives.
@@ -139,8 +181,12 @@ impl fmt::Debug for Server {
 /// What the calls share.
 struct Shared {
     desk: Desk,
+    automation: Arc<dyn Automation>,
     clock: Arc<dyn Clock>,
+    redactor: Arc<Redactor>,
     categories: AppCategories,
+    snapshots: Mutex<Snapshots>,
+    hangs: Mutex<Hangs>,
 }
 
 impl Server {
@@ -150,11 +196,15 @@ impl Server {
     ///
     /// [`CategoriesError`] when the compiled-in list of apps is broken, which its tests rule out.
     pub fn new(setup: Setup) -> Result<Self, CategoriesError> {
-        let Setup { grounding, clock, private_apps } = setup;
+        let Setup { grounding, automation, clock, redactor, private_apps, first } = setup;
         Ok(Self(Arc::new(Shared {
-            desk: Desk::new(grounding, Guard::new(&private_apps)),
+            desk: Desk::new(grounding, Guard::new(&private_apps), first),
             categories: AppCategories::builtin()?,
+            snapshots: Mutex::new(Snapshots::new(first)),
+            hangs: Mutex::new(Hangs::new(clock.mono())),
+            automation,
             clock,
+            redactor,
         })))
     }
 
@@ -179,7 +229,7 @@ impl Server {
     }
 
     async fn answer(&self, call: Call) -> Result<Reply, Failure> {
-        let Call { tool, args } = call;
+        let Call { caller, tool, args } = call;
         let args = args.into_inner();
         match tool.as_str() {
             "desktop_state" => {
@@ -189,6 +239,14 @@ impl Server {
             "desktop_windows" => {
                 let args = read(args)?;
                 self.0.apart(move |shared| shared.windows(args)).await
+            }
+            "desktop_tree" => {
+                let args = read(args)?;
+                self.0.apart(move |shared| shared.tree(&caller, &args)).await
+            }
+            "desktop_selection" => {
+                let args = read(args)?;
+                self.0.apart(move |shared| shared.selection(args)).await
             }
             _ => Err(Failure::NoTool(tool)),
         }

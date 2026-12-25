@@ -33,6 +33,7 @@ use std::fmt::{self, Write as _};
 use std::ops::Range;
 
 use eileen_contracts::desktop::{ElementInfo, Rect, sanitize};
+use eileen_contracts::ids::Untrusted;
 use eileen_contracts::tools::ResultBudget;
 use eileen_contracts::tools::desktop::{DesktopTree, IndexedElement, SnapshotId, TreeOutput};
 use eileen_platform::{ElementTree, TreeLimits};
@@ -71,8 +72,11 @@ const SHORT: usize = 120;
 /// The longest name when everything fits, and of the element a call asks about.
 const WHOLE: usize = 4_000;
 
-/// The longest automation id.
-const LONGEST_ID: usize = 60;
+/// How much text of one read is kept, in characters. What comes after that keeps short names.
+const MOST_TEXT: usize = 1_000_000;
+
+/// The longest automation id, and the longest name of a type, an app or a screen.
+pub(crate) const LONGEST_WORD: usize = 60;
 
 /// How many of the elements that hold one are listed to show its place.
 const PLACE: usize = 8;
@@ -384,19 +388,19 @@ impl<'a> Page<'a> {
         let (Some(info), Some(line)) = (self.outline.info(at), lines.get(&at)) else {
             return Ok(());
         };
-        write!(f, " {}", clean(&info.control_type, LONGEST_ID).replace(['\n', '\t'], " "))?;
+        write!(f, " {}", word(&info.control_type))?;
         if !line.name.is_empty() {
             let longest = if *top == Some(at) { WHOLE } else { self.longest };
             write!(f, " {}", Quoted { text: &line.name, longest })?;
         }
         let is_close = top.is_some() || query.is_some();
         let id = info.automation_id.as_ref().filter(|_| is_close || line.name.is_empty());
-        let id = id.map(|id| clean(id.get(), LONGEST_ID + 1)).unwrap_or_default();
+        let id = id.map(|id| clean(id.get(), usize::MAX)).unwrap_or_default();
         let is_plain = |c: char| c.is_ascii_alphanumeric() || "_-.:".contains(c);
-        if id.chars().all(is_plain) && id.len() <= LONGEST_ID {
+        if id.chars().all(is_plain) && id.len() <= LONGEST_WORD {
             write!(f, "{}{id}", if id.is_empty() { "" } else { " #" })?;
         } else {
-            write!(f, " #{}", Quoted { text: &id, longest: LONGEST_ID })?;
+            write!(f, " #{}", Quoted { text: &id, longest: LONGEST_WORD })?;
         }
         for tool in tools(info) {
             write!(f, " {tool}")?;
@@ -480,7 +484,25 @@ impl fmt::Display for Page<'_> {
 
 /// An element's name as it is worth showing.
 fn name(info: &ElementInfo) -> String {
-    clean(info.name.get(), WHOLE + 1)
+    clean(info.name.get(), usize::MAX)
+}
+
+/// Cuts the names and the ids of a read that is to be kept, because an app can give them any length.
+/// An ellipsis stands for the rest.
+pub(crate) fn cut(tree: &mut ElementTree) {
+    let mut room = MOST_TEXT;
+    let mut cut = |text: &mut Untrusted<String>| {
+        let longest = room.clamp(SHORT, WHOLE);
+        if text.get().chars().nth(longest).is_some() {
+            let kept = text.get().chars().take(longest).chain(['\u{2026}']);
+            *text = Untrusted::new(kept.collect());
+        }
+        room = room.saturating_sub(text.get().chars().count());
+    };
+    for node in &mut tree.nodes {
+        cut(&mut node.info.name);
+        node.info.automation_id.iter_mut().for_each(&mut cut);
+    }
 }
 
 /// The first `longest` characters of a text from the screen, without what cannot be read: control
@@ -538,11 +560,26 @@ impl Query {
     }
 }
 
+/// Text from the screen in quotes on one line, cut after `longest` characters.
+pub(crate) fn quoted(text: &str, longest: usize) -> String {
+    Quoted { text: &clean(text, usize::MAX), longest }.to_string()
+}
+
+/// A name that an app or a system gives, in quotes unless it is one plain word.
+pub(crate) fn word(text: &str) -> String {
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
+    if (1..=LONGEST_WORD).contains(&text.len()) && text.chars().all(is_plain) {
+        text.to_owned()
+    } else {
+        quoted(text, LONGEST_WORD)
+    }
+}
+
 /// A [`clean`] text in quotes on one line, cut after `longest` characters. A character takes at
 /// most one token of the budget, whatever it is.
-pub(crate) struct Quoted<'a> {
-    pub(crate) text: &'a str,
-    pub(crate) longest: usize,
+struct Quoted<'a> {
+    text: &'a str,
+    longest: usize,
 }
 
 impl fmt::Display for Quoted<'_> {

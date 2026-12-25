@@ -14,13 +14,10 @@ use eileen_contracts::tools::brain::Detail;
 use super::desk::Look;
 use crate::specs::BUDGET;
 use crate::state::Field;
-use crate::tree::{Quoted, clean};
+use crate::tree::{LONGEST_WORD, quoted, word};
 
 /// The longest title and element name in a line, in characters.
 const SHORT: usize = 120;
-
-/// The longest name of an app, of a screen and of a kind of element.
-const LONGEST_NAME: usize = 60;
 
 /// How much of the marked text an answer about the whole desktop shows.
 const GLIMPSE: usize = 300;
@@ -34,21 +31,6 @@ const FOR_WINDOWS: usize = 300;
 /// The room for a line that counts what did not fit.
 const REST: usize = 20;
 
-/// Text on one line in quotes, cut after `longest` characters.
-fn quoted(text: &str, longest: usize) -> String {
-    Quoted { text: &clean(text, usize::MAX), longest }.to_string()
-}
-
-/// A name that an app or a system gives, in quotes unless it is one plain word.
-fn name(text: &str) -> String {
-    let is_plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
-    if (1..=LONGEST_NAME).contains(&text.len()) && text.chars().all(is_plain) {
-        text.to_owned()
-    } else {
-        quoted(text, LONGEST_NAME)
-    }
-}
-
 /// A window in one line, with where it is when that is asked for.
 struct Line<'a> {
     window: &'a WindowInfo,
@@ -58,7 +40,7 @@ struct Line<'a> {
 impl Display for Line<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let window = self.window;
-        write!(f, "hwnd {} {}", window.hwnd, name(&window.process))?;
+        write!(f, "hwnd {} {}", window.hwnd, word(&window.process))?;
         if window.is_private {
             f.write_str(" (private)")?;
         } else {
@@ -138,16 +120,17 @@ pub(super) fn windows(windows: &[WindowInfo], minimized: usize, are_screens_know
     text
 }
 
-/// What a look found.
-pub(super) fn state(look: &Look, detail: Detail) -> String {
+/// What a look found, with its number.
+pub(super) fn state(seq: u64, look: &Look, detail: Detail) -> String {
     let Look { state, is_partial, refusal } = look;
     let front = state.windows.iter().find(|window| window.is_foreground);
-    let mut lines = vec![front.map_or_else(
+    let front = front.map_or_else(
         || "No window is in front.".to_owned(),
         |window| format!("In front: {}", Line { window, with_place: false }),
-    )];
+    );
+    let mut lines = vec![format!("seq {seq}"), front];
     lines.extend(state.focused_element.as_ref().map(focused));
-    lines.extend(state.selection.as_ref().map(|selection| marked(selection, *is_partial)));
+    lines.extend(state.selection.as_ref().map(|it| marked(it, *is_partial, GLIMPSE)));
     lines.extend(presenting(state.presentation).map(str::to_owned));
     if state.mic_in_use_elsewhere {
         lines.push("Another app is using the microphone.".to_owned());
@@ -167,17 +150,18 @@ pub(super) fn state(look: &Look, detail: Detail) -> String {
 
 fn focused(element: &ElementInfo) -> String {
     let secret = if element.is_password { ", a password field" } else { "" };
-    let kind = name(&element.control_type);
+    let kind = word(&element.control_type);
     format!("Focus: {kind} {}{secret}", quoted(element.name.get(), SHORT))
 }
 
-fn marked(selection: &Selection, is_partial: bool) -> String {
+/// The first `longest` characters of the marked text. There may be more than it holds at all.
+pub(super) fn marked(selection: &Selection, is_partial: bool, longest: usize) -> String {
     let part = if is_partial { ", in part" } else { "" };
-    format!("Marked text{part}: {}", quoted(selection.text.get(), GLIMPSE))
+    format!("Marked text{part}: {}", quoted(selection.text.get(), longest))
 }
 
 fn screen(monitor: &Monitor) -> String {
-    let name = quoted(&monitor.friendly_name, LONGEST_NAME);
+    let name = quoted(&monitor.friendly_name, LONGEST_WORD);
     format!("Screen {}: {name}, at {}", monitor.ordinal, Place(monitor.rect))
 }
 

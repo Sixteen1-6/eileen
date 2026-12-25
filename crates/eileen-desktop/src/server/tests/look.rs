@@ -1,5 +1,6 @@
 //! What an answer says of the desktop, and what it keeps to itself.
 
+use eileen_contracts::desktop::DesktopDelta;
 use eileen_contracts::ids::Personal;
 use eileen_contracts::tools::desktop::{StateOutput, WindowsOutput};
 
@@ -68,6 +69,47 @@ async fn the_state_says_what_the_user_is_looking_at() {
             state.presentation == PresentationState::Presentation && state.mic_in_use_elsewhere
         );
         assert_eq!(state.degraded, ["caret"]);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_state_has_a_number_that_goes_up_when_something_is_different() {
+    let desktop = Desktop::new();
+    let [letter, music, _] = at_work(&desktop);
+    let ask = async |since: Option<u32>| {
+        // Time alone is no change.
+        tokio::time::advance(Duration::from_secs(1)).await;
+        let args = json!({ "detail": "summary", "since_seq": since });
+        let answer = desktop.call("desktop_state", args).await;
+        let said = numbered(&answer);
+        let StateOutput { state, delta } = output(answer);
+        let DesktopDelta { seq, changes } = delta;
+        assert!(said.starts_with(&format!("seq {seq}\n")) && changes.is_empty(), "{said}");
+        let is_same = said == format!("seq {seq}\nNothing has changed since then.\n");
+        assert_eq!(state.is_none(), is_same, "{said}");
+        (seq, is_same)
+    };
+    let mut number = FIRST + 1;
+    for since in [None, Some(0), Some(FIRST), Some(number + 1), Some(number)] {
+        assert_eq!(ask(since).await, (number.into(), since == Some(number)), "{since:?}");
+    }
+    let page = element(&letter, "Document", "Page 1");
+    let changes: [&dyn Fn(&Screen); 8] = [
+        &|screen| screen.focus(page.clone(), "Dear Bob"),
+        &|screen| screen.focus(page.clone(), "Dear Bob\u{fffc}"),
+        &|screen| screen.focus(element(&letter, "Document", "Page 2"), "Dear Bob\u{fffc}"),
+        &|screen| screen.fake.mic_elsewhere.store(true, std::sync::atomic::Ordering::SeqCst),
+        &|screen| lock(&screen.fake.monitors)[0].friendly_name = "Dell".to_owned(),
+        &|screen| lock(&screen.fake.windows)[2].title = Untrusted::new("Another song".to_owned()),
+        &|screen| screen.fail("presentation", PlatformError::Os { call: "SHQuery", code: 5 }),
+        &|screen| screen.show(std::slice::from_ref(&music)),
+    ];
+    for (change, at) in changes.iter().zip(0..) {
+        change(&desktop.screen);
+        assert_eq!(ask(Some(number)).await, ((number + 1).into(), false), "change {at}");
+        assert_eq!(ask(Some(number)).await, ((number + 1).into(), false), "change {at}, again");
+        number += 1;
+        assert_eq!(ask(Some(number)).await, (number.into(), true), "change {at}, told");
     }
 }
 
@@ -264,10 +306,14 @@ async fn no_answer_holds_what_hides_text_from_the_user() {
     let id = Some(Untrusted::new(hostile("save")));
     let save = element(&notes, &hostile("Button"), &hostile("Save"));
     let save = ElementInfo { automation_id: id, patterns: vec![hostile("Invoke")], ..save };
+    desktop.screen.fill(&notes, std::slice::from_ref(&save));
     desktop.screen.focus(save, &hostile("milk"));
+    let closer = json!({ "hwnd": 1, "query": "save" });
     for (tool, args, shown) in [
         ("desktop_state", summary(), vec!["Notes", "Save", "milk", "LG", "Button"]),
         ("desktop_windows", every_window(), vec!["Notes", "notepad.exe"]),
+        ("desktop_tree", closer, vec!["Notes", "Save", "Button"]),
+        ("desktop_selection", copied(false), vec!["milk"]),
     ] {
         let answer = desktop.call(tool, args).await;
         let said = text(&answer);
