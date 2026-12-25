@@ -222,6 +222,15 @@ fn only_the_latest_calls_wait_for_what_the_cli_may_ask_and_not_too_many_at_once(
     bench.approve(MAX_PASSED as u64, "ls");
     assert!(bench.denial(MAX_PASSED as u64).starts_with("Too many of your calls wait"));
 
+    // What an earlier turn let run is over with that.
+    let mut bench = Bench::covered();
+    bench.runs(1, "ls");
+    bench.did(done(false, "Done."));
+    bench.message("more");
+    bench.acts();
+    bench.approve(1, "ls");
+    assert!(bench.denial(1).starts_with("Nobody was asked about this call"));
+
     // One that nobody can be asked about still runs, unless the CLI asks.
     let mut bench = Bench::covered();
     let long = json!({ "file_path": "a", "content": "x".repeat(MAX_WANT_BYTES) });

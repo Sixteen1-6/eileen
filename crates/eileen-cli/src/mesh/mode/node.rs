@@ -128,12 +128,13 @@ impl<S: Source> Link<S> {
     /// not.
     fn ends_unseen(&self, on: &[Shown], unseen: &mut BTreeMap<BypassId, Instant>) {
         let (seen, now) = (self.seen.borrow().clone(), Instant::now());
-        unseen.retain(|id, _| on.iter().any(|one| one.id == *id) && !seen.contains(id));
-        for id in on.iter().map(|one| one.id).filter(|id| !seen.contains(id)) {
-            let since = *unseen.entry(id).or_insert(now);
+        let on: BTreeSet<_> = on.iter().map(|one| one.id).collect();
+        unseen.retain(|id, _| on.contains(id));
+        for id in on.difference(&seen) {
+            let since = *unseen.entry(*id).or_insert(now);
             if now.saturating_duration_since(since) >= SEEN_WITHIN {
                 tracing::warn!(%id, "the terminal takes no line, so the bypass mode ends here");
-                self.modes.end(id);
+                self.modes.end(*id);
             }
         }
     }
@@ -171,8 +172,8 @@ impl<W: Write> Side<W> for Board {
     }
 
     fn shows(&mut self, talk: &mut Talk<W>) {
-        let Some(there) = &mut self.there else { return };
-        let on = there.on.borrow_and_update().clone();
+        let Some(there) = &self.there else { return };
+        let on = there.on.borrow().clone();
         let lines = self.tells(on, Instant::now(), talk.hears());
         if !lines.is_empty() && talk.say(&lines.join("\n")).is_err() {
             // Nobody can read the next one either.

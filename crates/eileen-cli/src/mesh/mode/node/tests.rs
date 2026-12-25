@@ -121,7 +121,10 @@ fn a_person_reads_when_it_begins_and_ends_and_every_five_minutes_between() {
     // After a while without any it begins to count anew.
     reads(60, &[on(4, None)], true);
     assert_eq!(reads(64, &[on(4, None)], true).0, "");
-    assert!(reads(65, &[on(4, None)], true).0.contains("still on"));
+    // One that begins just then is not told twice.
+    let (said, _) = reads(65, &[on(4, None), one(None)], true);
+    assert!(said.contains("still on for the agents from desk"), "{said}");
+    assert_eq!(said.matches("fix-login").count(), 1, "{said}");
 }
 
 /// Whoever starts an agent chooses its name, and may have a model do it.
@@ -200,10 +203,13 @@ async fn what_the_terminal_does_not_take_in_time_ends() {
     sleep(HOUR).await;
     assert_eq!(ids(&homes), [on(1, None).id], "it was seen");
 
-    // One that comes late, but not too late, goes on.
-    homes.say(vec![on(3, None)]);
-    for _ in 0..9 {
-        sleep(LOOK_EVERY).await;
+    // One whose line is taken late, but not too late, goes on. Its home gave it more time once it
+    // was over, and by then it has all of the ten seconds again.
+    for now in [vec![on(3, None)], vec![], vec![on(3, None)]] {
+        homes.say(now);
+        for _ in 0..9 {
+            sleep(LOOK_EVERY).await;
+        }
     }
     settles(&mut board, &mut talk).await;
     sleep(HOUR).await;
