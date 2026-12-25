@@ -63,9 +63,10 @@
 //!   already. A FAT or a Windows drive opens a file by its short name on Linux too, and the
 //!   kernel keeps that name in the final path, where Windows expands it. A name of that shape in
 //!   the scope's folder counts the same way, and a folder no deeper than the job folder that
-//!   holds the path is left out, so a job folder with such a name still works. A name that nothing
-//!   has is no short one, since that is the second name of something that is there: the `HEAD~1`
-//!   of `git diff HEAD~1 a` names a commit.
+//!   holds the path is left out, so a job folder with such a name still works. A name in the path
+//!   that nothing has is no short one, since that is the second name of something that is there:
+//!   the `HEAD~1` of `git diff HEAD~1 a` names a commit. One in the scope's folder is one either
+//!   way, since the drive may give it to what the path is about to make.
 //!
 //! [`place`] makes the two strings from a path argument as a tool call writes it, through
 //! `PathProbe`, and turns a built-in tool's call into its `PathFact`s. Three private modules do the
@@ -256,9 +257,9 @@ fn class_in(at: &Parsed, git_component: bool, scope: &PathScope, form: PathForm)
     }
 }
 
-/// Whether an 8.3 short name among the first `there` components, those that exist, keeps a clear
-/// path from matching a folder that makes it stricter: in Linux's form alone, since Windows' final
-/// path has the long names (see the module doc).
+/// Whether an 8.3 short name, a folder's or one among the first `there` components of the path,
+/// those that exist, keeps a clear path from matching a folder that makes it stricter: in Linux's
+/// form alone, since Windows' final path has the long names (see the module doc).
 fn short_name_hides(at: &Parsed, there: usize, scope: &PathScope, form: PathForm) -> bool {
     if form == PathForm::Windows {
         return false;
@@ -371,8 +372,8 @@ enum Match {
     Strict,
     /// A drive, share or Unix path, its components equal by [`broad_key`].
     Broad,
-    /// As [`Self::Broad`], with a component of either path that [`is_short_name`] equal to any, if
-    /// it is one of the first so many.
+    /// As [`Self::Broad`], with a component that [`is_short_name`] equal to any: each of the
+    /// folder's, and of the path's the first so many.
     Short(usize),
 }
 
@@ -492,7 +493,8 @@ impl Parsed {
             Match::Strict => ours.eq_ignore_ascii_case(theirs),
             Match::Broad => broad_key(ours) == broad_key(theirs),
             Match::Short(there) => {
-                at < there && (is_short_name(ours) || is_short_name(theirs))
+                at < there && is_short_name(ours)
+                    || is_short_name(theirs)
                     || broad_key(ours) == broad_key(theirs)
             }
         };

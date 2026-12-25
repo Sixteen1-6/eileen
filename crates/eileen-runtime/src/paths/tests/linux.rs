@@ -9,7 +9,7 @@ use std::time::Duration;
 use eileen_contracts::core_io::PathClass;
 use eileen_platform::{Deadline, FakePathProbe, FinalPath, PathProbe, PlatformError};
 
-use super::super::classify;
+use super::super::{classify, classify_new};
 use super::{Classified, Located, PathForm, PathScope, class};
 use crate::fuzz_entry::linux_class;
 
@@ -201,7 +201,8 @@ fn an_8_3_short_name_never_hides_a_stricter_folder() {
     for (path, expected) in rows {
         assert_eq!(class_of(&nested, path, path), class(expected, false), "{path}");
     }
-    // The other way round: the scope has the short name and the path the long one.
+    // The other way round: the scope has the short name and the path the long one, to which the
+    // drive may give that short name once it is made.
     let mut short = scope();
     short.credentials.push("/home/u/job/KEYFOL~1".to_owned());
     for (path, expected) in [
@@ -209,7 +210,11 @@ fn an_8_3_short_name_never_hides_a_stricter_folder() {
         ("/home/u/job/KEYFOL~1/id", PathClass::Credential),
         ("/home/u/job", PathClass::JobFolder),
     ] {
-        assert_eq!(class_of(&short, path, path), class(expected, false), "{path}");
+        for new in 0..=2 {
+            let at = Located { written: path, final_path: path, under_git_dir: false };
+            let found = classify_new(at, new, &short, PathForm::Linux);
+            assert_eq!(found, class(expected, false), "{path} with {new} of its names new");
+        }
     }
     // Eileen's data and the job's snapshot keep the class no write passes.
     let mut deeper = scope();
