@@ -3507,7 +3507,7 @@ below).
     attended steps for the tray and the shortcuts against GNOME 50, where the mutes of both and the
     hotkey's unmute have worked in `eileen run` (the same file), and slice S1 itself, which
     has not passed on any OS (WP2's acceptance 1);
-    LINUX.md section 7 outlines what each of the slice's pieces waits for on Linux.
+    LINUX.md section 7 has the steps of its live run on Ubuntu 26.04, which nobody has taken yet.
   - Advanced by: the drafts #94 and #112 (`Grounding` and `Automation` on AT-SPI2),
     #460 (merged on 2026-12-17 as 55ed3fa: `LinuxPathProbe::handler`, the default application of
     a file's extension, on which `apps_open_path`'s `runs_code` rests, tested over fixture XDG
