@@ -1,0 +1,2 @@
+{"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"Playwright","version":"1.62.0"}},"jsonrpc":"2.0","id":"0"}
+{"jsonrpc":"2.0","id":"1","result":{"tools":[{"name":"goto","description":"","inputSchema":{"type":"object","properties":{}}}]}}
