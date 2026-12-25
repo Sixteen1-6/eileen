@@ -14,6 +14,8 @@ pub(crate) use tests::bash_step;
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    mod corpus;
     mod deps_age;
     mod fuzz;
     #[cfg(unix)]
@@ -123,8 +125,13 @@ mod tests {
     /// Run a step of any workflow the same way.
     #[cfg(unix)]
     fn bash_step_of(workflow: &str, name: &str, label: &str, setup: &str) -> BashStep {
-        let steps = steps(&job(workflow, name));
-        let step = &steps[position(&steps, &[label])];
+        bash_step_in(&steps(&job(workflow, name)), label, setup)
+    }
+
+    /// Run one of these steps, which can be those of an action, the same way.
+    #[cfg(unix)]
+    fn bash_step_in(steps: &[String], label: &str, setup: &str) -> BashStep {
+        let step = &steps[position(steps, &[label])];
         let (_, script) = step.split_once("run: ").expect("a shell step");
         let script = script.strip_prefix("|\n").unwrap_or(script);
         let mut command = std::process::Command::new("bash");

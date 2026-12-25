@@ -477,7 +477,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "One monitor.",
       "properties": {
         "device_path": {
-          "description": "Its device path, for example `\\\\.\\DISPLAY1`.",
+          "description": "Its device path, for example `\\\\?\\DISPLAY#GSM5B09#...`. The short name `\\\\.\\DISPLAY1` can go\nto another monitor.",
           "type": "string"
         },
         "dpi": {
