@@ -1,6 +1,6 @@
-//! The program on a Mac's own screen, as other programs see it: where its windows are, which of
-//! them take a click and what that sends, and that a screenshot leaves them out. Each test shows
-//! the HUD for a moment on the display with the menu bar.
+//! The program on a Mac's own screen, as other programs see it: where its windows are, when they
+//! make way for an app, which of them take a click and what that sends, and that a screenshot leaves
+//! them out. Each test shows the HUD for a moment on the display with the menu bar.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -74,14 +74,16 @@ impl Hud {
         serde_json::from_str(&line.expect("the HUD ended")).unwrap()
     }
 
-    /// Its windows once it shows this many, the front one first.
+    /// Its windows once it shows this many, the front one first. The point that tells it of an app in
+    /// full-screen mode is not one that the user sees.
     async fn windows<const N: usize>(&self) -> [Window; N] {
         let list = "
             ObjC.import('Cocoa');
             function run([pid]) {
                 const list = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0);
                 const all = ObjC.deepUnwrap(ObjC.castRefToObject(list));
-                return JSON.stringify(all.filter(window => window.kCGWindowOwnerPID == pid));
+                const ours = all.filter(window => window.kCGWindowOwnerPID == pid);
+                return JSON.stringify(ours.filter(window => window.kCGWindowAlpha > 0.1));
             }";
         let pid = self.child.id().unwrap().to_string();
         let shown = async {
@@ -151,10 +153,10 @@ impl Drop for Folder {
     }
 }
 
-/// An app of the test's own, with a green window as large as the first display. It ends when its
-/// folder holds no file called `open`, and after a minute in any case, so that a test which is
-/// killed leaves nothing on the screen. It is started as a click in the Dock starts one, because
-/// macOS lets no other come to the front by itself.
+/// An app of the test's own, with a green window as large as the first display. It does with the
+/// screen what the files in its folder say. It ends when there is none called `open`, and after a
+/// minute in any case, so that a test which is killed leaves nothing on the screen. It is started as
+/// a click in the Dock starts one, because macOS lets no other come to the front by itself.
 struct OtherApp {
     folder: Folder,
     opened: Child,
@@ -164,6 +166,7 @@ impl OtherApp {
     const SOURCE: &str = "
         ObjC.import('Cocoa');
         const files = $.NSFileManager.defaultManager;
+        const has = name => files.fileExistsAtPath(FOLDER + name);
 
         function run() {
             const end = Date.now() + 60000;
@@ -174,15 +177,37 @@ impl OtherApp {
                 .initWithContentRectStyleMaskBackingDefer(frame, 15, 2, false);
             window.setReleasedWhenClosed(false);
             window.setBackgroundColor($.NSColor.greenColor);
+            window.setCollectionBehavior(1 << 7);
             window.makeKeyAndOrderFront(null);
-            while (files.fileExistsAtPath(FOLDER + 'open') && Date.now() < end) {
+            const isFull = () => (window.styleMask & 1 << 14) != 0;
+            let [film, options, moves] = [null, 0, false];
+            while (has('open') && Date.now() < end) {
                 const soon = $.NSDate.dateWithTimeIntervalSinceNow(0.05);
                 const event = app.nextEventMatchingMaskUntilDateInModeDequeue(
                     0xffffffff, soon, $.NSDefaultRunLoopMode, true);
                 if (!event.isNil()) app.sendEvent(event);
-                const shows = app.active && (window.occlusionState & 1 << 1);
-                $(shows ? 'front' : '').writeToFileAtomicallyEncodingError(
-                    FOLDER + 'state', true, 4, null);
+                const asks = has('slides') ? 10 : has('own') ? 5 : 0;
+                if (asks != options) {
+                    options = asks;
+                    app.setPresentationOptions(options);
+                }
+                if (has('full') != isFull() && !moves) {
+                    window.toggleFullScreen(null);
+                    moves = true;
+                }
+                if (has('full') == isFull()) moves = false;
+                if (has('film') != (film != null)) {
+                    const process = $.NSProcessInfo.processInfo;
+                    if (film) process.endActivity(film);
+                    film = has('film')
+                        ? process.beginActivityWithOptionsReason(2 ** 40 + 0xffffff, 'a film')
+                        : null;
+                }
+                const shows = app.active && (window.occlusionState & 1 << 1) != 0;
+                const state = [[shows, 'front'], [isFull(), 'full'], [film != null, 'film'],
+                    [options == 10, 'slides'], [options == 5, 'own']];
+                const words = state.filter(([is, _]) => is).map(([_, word]) => word).join(' ');
+                $(words).writeToFileAtomicallyEncodingError(FOLDER + 'state', true, 4, null);
             }
         }";
 
@@ -201,8 +226,15 @@ impl OtherApp {
         app
     }
 
-    /// Waits until it says this: `front` while its window shows in front. A shell looks twenty times
-    /// a second, so that the wait leaves the processor to the app.
+    /// Has it begin or end one of `full`, the system's full-screen mode, `own`, one of its own, as
+    /// many editors have it, `film` and `slides`.
+    fn set(&self, what: &str, on: bool) {
+        let file = self.folder.path(what);
+        if on { std::fs::write(file, "") } else { std::fs::remove_file(file) }.unwrap();
+    }
+
+    /// Waits until it says this: `front` while its window shows in front, and which of the four are
+    /// on. A shell looks twenty times a second, so that the wait leaves the processor to the app.
     async fn until(&self, says: &str) {
         const LOOKS: &str = "
             for _ in $(seq 300); do
@@ -229,7 +261,7 @@ impl OtherApp {
 
     /// Closes it, and waits until it has ended.
     async fn quit(mut self) {
-        std::fs::remove_file(self.folder.path("open")).unwrap();
+        self.set("open", false);
         let status = timeout(HANG, self.opened.wait()).await.expect("a hang").unwrap();
         assert!(status.success(), "{status:?}");
     }
@@ -348,6 +380,98 @@ async fn the_windows_are_where_the_state_has_them() {
     hud.say(listening(Corner::TopLeft)).await;
     let [_] = hud.windows().await;
     hud.end().await;
+}
+
+/// The HUD goes while an app shows slides or plays a film in full-screen mode, the system's or one
+/// of its own, and comes back. It stays over an app that is only in such a mode, where many people
+/// work all day.
+#[tokio::test]
+async fn it_hides_while_an_app_has_the_screen_for_itself() {
+    let mut hud = Hud::start();
+    hud.say(listening(Corner::TopLeft)).await;
+    let [_] = hud.windows().await;
+    let app = OtherApp::open("Slides").await;
+    app.set("slides", true);
+    let [] = hud.windows().await;
+    app.set("slides", false);
+    let [_] = hud.windows().await;
+    for (mode, says) in [("full", "front full"), ("own", "front own")] {
+        app.set(mode, true);
+        app.until(says).await;
+        app.set("film", true);
+        let [] = hud.windows().await;
+        app.set("film", false);
+        let [_] = hud.windows().await;
+        app.set(mode, false);
+        app.until("front").await;
+    }
+    app.quit().await;
+    let [_] = hud.windows().await;
+    hud.end().await;
+}
+
+/// A HUD that has not shown up as it started, not even for a moment. A script that begins before it
+/// looks for its windows again and again, and once it has found some fifty times, it says how many of
+/// them a user could see at a time.
+async fn started_unseen() -> Hud {
+    let looks = "
+        ObjC.import('Cocoa');
+        function run() {
+            const out = $.NSFileHandle.fileHandleWithStandardOutput;
+            const end = Date.now() + 15000;
+            let [most, found, looks] = [0, 0, 0];
+            while (found < 50 && Date.now() < end) {
+                const list = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionAll, 0);
+                const all = ObjC.deepUnwrap(ObjC.castRefToObject(list));
+                const huds = all.filter(window => window.kCGWindowOwnerName == 'eileen-hud');
+                if (huds.length > 0) found += 1;
+                const shown = huds.filter(window =>
+                    window.kCGWindowIsOnscreen && window.kCGWindowAlpha > 0.1).length;
+                most = Math.max(most, shown);
+                looks += 1;
+                if (looks == 1) out.writeData($('It looks.\\n').dataUsingEncoding(4));
+            }
+            return found < 50 ? 'It found none.' : most;
+        }";
+    let spec = ChildSpec::new("osascript", "/usr/bin/osascript").class(ChildClass::Tool);
+    let mut script = spawn(&spec.args(["-l", "JavaScript", "-e", looks])).unwrap();
+    let mut says = BufReader::new(script.take_stdout().unwrap()).lines();
+    let begins = timeout(HANG, says.next_line()).await.expect("a hang").unwrap();
+    assert_eq!(begins.as_deref(), Some("It looks."));
+    let mut hud = Hud::start();
+    hud.say(listening(Corner::TopLeft)).await;
+    let most = timeout(HANG, says.next_line()).await.expect("a hang").unwrap();
+    assert_eq!(most.as_deref(), Some("0"));
+    hud
+}
+
+/// A HUD that starts while an app shows slides or a film shows up once the app is done. Over an app
+/// that is only in full-screen mode one shows as it starts.
+#[tokio::test]
+async fn one_that_starts_meanwhile_waits_for_the_app() {
+    let app = OtherApp::open("Meanwhile").await;
+    app.set("slides", true);
+    app.until("front slides").await;
+    let hud = started_unseen().await;
+    app.set("slides", false);
+    let [_] = hud.windows().await;
+    hud.end().await;
+
+    app.set("full", true);
+    app.set("film", true);
+    app.until("front full film").await;
+    let hud = started_unseen().await;
+    app.set("film", false);
+    let [_] = hud.windows().await;
+    hud.end().await;
+
+    let mut hud = Hud::start();
+    hud.say(listening(Corner::TopLeft)).await;
+    let [_] = hud.windows().await;
+    hud.end().await;
+    app.set("full", false);
+    app.until("front").await;
+    app.quit().await;
 }
 
 /// The strip keeps to its corner when the display gets another size and when it gets the old one

@@ -561,6 +561,91 @@ the tests.
     on the overlay the app behind it, on the strip the HUD
     (`a_click_goes_through_the_overlay_and_not_through_the_strip`).
 
+### When the HUD hides on a Mac (`claude/project-thread-4aet1j`)
+
+`MacHudSurface` tells the HUD when an app has the first display for itself, and the HUD hides both
+windows until it no longer has. An app has it while it hides the menu bar, as a slide show or a game
+does, and while it is in full-screen mode and keeps the display awake, as for a film. An app for calls
+may do that too; none was tried. Over an app that is only in full-screen mode the HUD stays, since
+many people work in that mode all day. Terminals, editors and players that have a full-screen mode of
+their own count the same in it: such an app covers the display with a window and has the menu bar and
+the Dock hide by themselves.
+
+macOS has no function that says whether an app in full-screen mode has a display. So the HUD shows a
+window of one point there, all but clear, which may stand on every desktop and beside no such app
+(`fullScreenNone`), and asks whether that window is visible. The system tells the HUD when the answer
+changes, and when the app in front hides or shows the menu bar. It tells nobody when an app starts to
+keep the display awake, so the HUD looks every 2 seconds, and only while that window does not show.
+A look took 0.4 to 1.2 ms on GitHub's Macs, with macOS 15, 26 and 27. Until its first look a HUD that
+starts takes it that an app has the display, so it never shows up on slides for a moment.
+
+- **Read.** What keeps the display awake for a film, and in which process: Safari's engine
+  ([WebPageProxy.cpp](https://github.com/WebKit/WebKit/blob/main/Source/WebKit/UIProcess/WebPageProxy.cpp),
+  [SleepDisablerCocoa.cpp](https://github.com/WebKit/WebKit/blob/main/Source/WebCore/PAL/pal/system/cocoa/SleepDisablerCocoa.cpp),
+  BSD-2-Clause), Chromium 140
+  ([power_save_blocker_mac.cc](https://github.com/chromium/chromium/blob/140.0.7339.80/services/device/wake_lock/power_save_blocker/power_save_blocker_mac.cc),
+  [video_wake_lock.cc](https://github.com/chromium/chromium/blob/140.0.7339.80/third_party/blink/renderer/core/html/media/video_wake_lock.cc),
+  BSD-3-Clause), Firefox
+  ([nsAppShell.mm](https://github.com/mozilla-firefox/firefox/blob/main/widget/cocoa/nsAppShell.mm),
+  MPL-2.0), IINA 1.4.1
+  ([SleepPreventer.swift](https://github.com/iina/iina/blob/v1.4.1/iina/SleepPreventer.swift),
+  GPL-3.0), mpv 0.41
+  ([common.swift](https://github.com/mpv-player/mpv/blob/v0.41.0/video/out/mac/common.swift),
+  LGPL-2.1) and VLC
+  ([iokit-inhibit.c](https://github.com/videolan/vlc/blob/master/modules/misc/inhibit/iokit-inhibit.c),
+  LGPL-2.1). In all six it is the process that owns the window. What apps ask of the menu bar in a
+  full-screen mode of their own: iTerm2 3.5.14
+  ([iTermPresentationController.m](https://github.com/gnachman/iTerm2/blob/v3.5.14/sources/iTermPresentationController.m),
+  GPL-2.0), kitty
+  ([cocoa_window.m](https://github.com/kovidgoyal/kitty/blob/master/glfw/cocoa_window.m), GPL-3.0),
+  Emacs ([nsterm.m](https://github.com/emacs-mirror/emacs/blob/master/src/nsterm.m), GPL-3.0), MacVim
+  ([MMFullScreenWindow.m](https://github.com/macvim-dev/macvim/blob/master/src/MacVim/MMFullScreenWindow.m),
+  Vim), Electron for VS Code
+  ([native_window_mac.mm](https://github.com/electron/electron/blob/main/shell/browser/native_window_mac.mm),
+  MIT), and again mpv
+  ([window.swift](https://github.com/mpv-player/mpv/blob/v0.41.0/video/out/mac/window.swift)), IINA
+  ([MainWindowController.swift](https://github.com/iina/iina/blob/v1.4.1/iina/MainWindowController.swift))
+  and VLC
+  ([NSScreen+VLCAdditions.m](https://github.com/videolan/vlc/blob/master/modules/gui/macosx/extensions/NSScreen%2BVLCAdditions.m)).
+  How boring.notch 2.7.3 finds an app
+  in full-screen mode
+  ([FullscreenMediaDetection.swift](https://github.com/TheBoredTeam/boring.notch/blob/v2.7.3/boringNotch/observers/FullscreenMediaDetection.swift),
+  GPL-3.0;
+  [FullScreenMonitor.swift](https://github.com/TheBoredTeam/MacroVisionKit/blob/v0.2.0/Sources/MacroVisionKit/FullScreenMonitor.swift),
+  MIT). Ideas only; no code was copied.
+- **The same.** As in boring.notch, full-screen mode alone need not hide what stands above: it can
+  stay for all but the app that plays something.
+- **Better here.**
+  - boring.notch asks the window server through functions that Apple documents nowhere
+    (`CGSCopyManagedDisplaySpaces`), and which any update can change. Here every call is a public one.
+  - It hides for the app that macOS names as the one that plays, which is a browser in full-screen
+    mode with music in another tab too. Here the app has to keep the display awake, and browsers do
+    that only for a video that shows. A tool that keeps the Mac awake all day does not count, nor
+    does the sound system, which asks for it while music plays on the display's own speakers: neither
+    has a window that goes from one side of the display to the other.
+  - All eight apps with a full-screen mode of their own ask the same two things of the system, that
+    the menu bar and the Dock hide by themselves. A menu bar that the user has set to hide by itself
+    reads so to other programs too, but without the Dock, even when both are set to hide (macOS 15.8,
+    26.7 and 27.0 on GitHub's Macs, 2026-12-25). So the HUD goes by both.
+  - In such a mode the window stands on the desktop, among those of other apps. The system lists a
+    film that plays in a browser behind an editor as on the screen, so only the front one counts of
+    the windows that go from one side of the display to the other
+    (`a_film_counts_in_the_front_one_of_the_wide_windows`). IINA puts its window above those of other
+    apps there, so a window counts at every level below the Dock's.
+  - For a film the answer is about the display that the HUD is on. `isOnActiveSpace` of a window, the
+    other public sign, is about the display that the user works on: with a film on the first display
+    and the user's click on the second, the HUD would come back over the film.
+- **Left.**
+  - For slides, and for a film in an app's own full-screen mode, the answer is about the app in front,
+    since the system knows no other: a click into an app on a second display brings the menu bar back,
+    and the HUD with it.
+  - A web app that Chromium installed shows its windows from a process of its own, and the browser
+    asks to keep the display awake
+    ([remote_cocoa](https://github.com/chromium/chromium/blob/140.0.7339.80/components/remote_cocoa/README.md)).
+    So the HUD stays over a film in such an app.
+  - While the display sleeps or is locked over an app in full-screen mode, the HUD goes on looking
+    every 2 seconds for as long as the Mac itself is awake.
+
 ### A demo of the HUD (`claude/project-thread-4aet1j`)
 
 The example `demo` of `eileen-hud` shows the HUD on a Mac with nobody behind it. A short story plays
