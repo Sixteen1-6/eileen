@@ -33,6 +33,8 @@ struct Registry {
     actions: Mutex<Vec<Action>>,
     /// The grounds of each `open`, in order.
     grounds: Mutex<Vec<SessionGrounds>>,
+    /// Whether each start was under the bypass mode, in order.
+    under_bypass: Mutex<Vec<bool>>,
     /// How `open` refuses, once `refuse_after` opens have succeeded.
     refuse: Option<EndpointError>,
     refuse_after: u32,
@@ -133,6 +135,7 @@ impl WorkerDriver for Worker<'_> {
         spec: SessionSpec,
     ) -> impl Future<Output = Result<WorkerSession, DriverError>> + Send {
         self.0.record(Action::Spawn);
+        self.0.under_bypass.lock().unwrap().push(spec.bypass);
         let pid = self.0.generation.load(Ordering::Relaxed);
         assert_eq!(spec.hook_endpoint.token, SessionToken::new(format!("fake-hook-{pid}")));
         assert_eq!(spec.shim.token, SessionToken::new(format!("fake-shim-{pid}")));
@@ -180,7 +183,7 @@ async fn recycle_closes_before_reopening_the_same_worker_with_fresh_tokens() {
         async |worker, started| {
             assert_eq!(started.session, id);
             if started.pid == 1 {
-                return WorkerEnd::Recycle;
+                return WorkerEnd::Recycle { covered: true };
             }
             let Some(WorkerEvent::Exited { code }) = worker.next_event().await else {
                 panic!("the replacement exits");
@@ -209,6 +212,34 @@ async fn recycle_closes_before_reopening_the_same_worker_with_fresh_tokens() {
 }
 
 #[tokio::test]
+async fn a_fresh_process_starts_under_the_bypass_mode_only_while_that_was_never_over() {
+    for (spec_says, covered, starts) in [
+        (true, [true, true], [true, true, true]),
+        (true, [false, true], [true, false, false]),
+        (true, [true, false], [true, true, false]),
+        (false, [true, true], [false, false, false]),
+    ] {
+        let endpoints = Registry::default();
+        let spec = SessionSpec { bypass: spec_says, ..spec() };
+        let mut recycled = covered.into_iter();
+        let exit = run_worker(
+            &endpoints,
+            &spec,
+            &grounds(),
+            || Worker(&endpoints),
+            async |_, _| match recycled.next() {
+                Some(covered) => WorkerEnd::Recycle { covered },
+                None => WorkerEnd::Exited { code: Some(0) },
+            },
+        )
+        .await;
+        assert_eq!(exit, Ok(Some(0)));
+        let under = endpoints.under_bypass.lock().unwrap().clone();
+        assert_eq!(under, starts, "a spec that says {spec_says}, told {covered:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_refused_reopen_after_a_recycle_closes_only_the_old_process() {
     let endpoints =
         Registry { refuse: Some(EndpointError::Random), refuse_after: 1, ..Registry::default() };
@@ -219,7 +250,7 @@ async fn a_refused_reopen_after_a_recycle_closes_only_the_old_process() {
         &spec,
         &grounds(),
         || Worker(&endpoints),
-        async |_, _| WorkerEnd::Recycle,
+        async |_, _| WorkerEnd::Recycle { covered: true },
     )
     .await;
     assert_eq!(exit, Err(StartError::Endpoints(EndpointError::Random)));
@@ -285,6 +316,11 @@ fn a_start_error_the_user_can_be_told_is_refused_before_its_exit_and_others_only
     for (error, reason) in [
         (DriverError::EileenNotConnected, WorkerRefusal::EileenNotConnected),
         (DriverError::ReadyDeadline { secs: 120 }, WorkerRefusal::TimedOut),
+        (DriverError::PermissionMode, WorkerRefusal::PermissionMode),
+        (
+            DriverError::ControlRefused { request: "set_permission_mode" },
+            WorkerRefusal::PermissionMode,
+        ),
     ] {
         let refused = WorkerEvent::Refused { reason };
         assert_eq!(StartError::Driver(error).events(), [refused, exited.clone()], "{error:?}");
@@ -294,6 +330,7 @@ fn a_start_error_the_user_can_be_told_is_refused_before_its_exit_and_others_only
         StartError::Endpoints(EndpointError::Random),
         StartError::Driver(DriverError::NoExecutable),
         StartError::Driver(DriverError::MemoryPathReported),
+        StartError::Driver(DriverError::ControlRefused { request: "initialize" }),
     ] {
         assert_eq!(other.events(), std::slice::from_ref(&exited), "{other:?}");
     }

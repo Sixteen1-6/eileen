@@ -8,6 +8,7 @@ use eileen_trace::names;
 use crate::locate::{ClaudeVersion, MIN_CLI};
 use crate::session::EILEEN_SERVER;
 use crate::stream::{Compaction, Init};
+use crate::tools;
 
 /// Whether a session may run on: a CLI whose guard hook blocks when it fails, `eileen`
 /// connected (section 2.5) and no auto-memory folder reported (D77: every session runs with
@@ -38,6 +39,16 @@ pub(super) fn log_load_errors(id: WorkerSessionId, last: Option<&Init>, init: &I
             part_name = %error.name,
             error_type = %error.kind,
         );
+    }
+}
+
+/// Logs how many tools the session has that nobody has sorted yet. One of them could start agents or
+/// move the session to another folder, and a session that has every tool gets it with a new CLI.
+pub(super) fn log_unsorted_tools(id: WorkerSessionId, init: &Init) {
+    let count = tools::unsorted(&init.tools).count();
+    if count > 0 {
+        let fault = format!("the CLI gave the session {count} tools that Eileen does not know");
+        tracing::warn!(name: names::WORKER_FAULT, ws_id = %id, fault);
     }
 }
 

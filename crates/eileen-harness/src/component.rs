@@ -216,6 +216,7 @@ impl HarnessComponent {
             command @ (WorkerCmd::Bind(_)
             | WorkerCmd::Prompt { .. }
             | WorkerCmd::Interrupt
+            | WorkerCmd::SetBypass { .. }
             | WorkerCmd::Recycle
             | WorkerCmd::RemoveWorktree
             | WorkerCmd::RestoreSnapshot { .. }) => match tasks.sessions.get(&ws) {
@@ -402,6 +403,8 @@ async fn drive_process<D: WorkerDriver>(
     out: &Outbox,
 ) -> WorkerEnd {
     let mut cancelled = false;
+    // Whether the user's bypass mode may still cover the session, for a process in its place.
+    let mut covered = true;
     loop {
         tokio::select! {
             // First, so a cancel is carried out before a recycle queued with it.
@@ -418,16 +421,20 @@ async fn drive_process<D: WorkerDriver>(
             command = commands.recv(), if !cancelled => match command {
                 // The component has gone; dropping the driver kills the process.
                 None => return WorkerEnd::Exited { code: None },
-                Some(WorkerCmd::Recycle) => return WorkerEnd::Recycle,
+                Some(WorkerCmd::Recycle) => return WorkerEnd::Recycle { covered },
                 Some(WorkerCmd::Start(_)) => fault(out.ws, "a start for a session that still runs"),
                 Some(
                     command @ (WorkerCmd::Bind(_)
                     | WorkerCmd::Prompt { .. }
                     | WorkerCmd::Interrupt
+                    | WorkerCmd::SetBypass { .. }
                     | WorkerCmd::Cancel
                     | WorkerCmd::RemoveWorktree
                     | WorkerCmd::RestoreSnapshot { .. }),
                 ) => {
+                    if let WorkerCmd::SetBypass { on } = command {
+                        covered = on;
+                    }
                     let binding = if let WorkerCmd::Bind(binding) = &command {
                         // Before its line is written, since a call can follow it at once.
                         work.entry.job(binding.job, work.route);
