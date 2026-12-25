@@ -33,6 +33,7 @@
     `it::core_mute::the_mute_hotkey_mutes_the_real_core_and_the_tray_shows_it`,
     `it::shell_unmute::a_press_number_is_never_used_again_after_the_portal_restarts`,
     `it::shell_inputs::a_press_unmutes_a_tray_muted_from_its_first_state`,
+    `host::tray::tests::a_press_names_the_mute_the_holder_drew_not_the_one_the_shell_was_given`,
     `host::mute::tests::a_mute_drawn_in_place_of_another_is_one_the_user_has_yet_to_see` and
     `host::mute::tests::a_press_is_numbered_above_the_last_and_above_the_last_the_core_answered`.
   - It keeps BUILD.md 6.12 acceptance 3's mute piece to section 2.9 and advances none further.
@@ -51,6 +52,11 @@
   comment on `UserInput`, the docs of `UserInput` and `ToggleMute` in `eileen-contracts`'
   `core_io.rs`, and the doc of `eileen-core`'s `mute.rs`. The pull request's Suggested guidance
   changes give the words.
+- **What says that the tray had shown every `seen` for `REACTION`, for WP0 and WP1**: the docs of
+  `UserInput::MutePress`'s `seen` (`core_io.rs`) and of `MuteSeen` (`hud.rs`), both in
+  `eileen-contracts`, and the schema snapshots made from them. That holds on Windows. On Linux
+  `seen` is the mute the tray showed when the press was made, which after the user's own mute may
+  have been there for less. The pull request gives the words for these too.
 
 ## Surprises
 
