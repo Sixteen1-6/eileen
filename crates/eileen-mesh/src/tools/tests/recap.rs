@@ -112,13 +112,13 @@ fn a_recap_says_how_the_last_turn_went() {
     let mut events = vec![task, said("I begin."), turn_ended(true, "The network is down.")];
     let now = |events: &Vec<AgentEvent>| recap(&story(0, events.clone()), spec::RECAP);
     let failed = now(&events);
-    assert_eq!((failed.failed, failed.ended), (true, None));
+    assert_eq!((failed.failed, failed.ended), (Some(true), None));
     assert_eq!((failed.task, failed.told), (Some(words("write it")), None));
     assert_eq!(failed.said, Some(words("The network is down.")));
 
     events.push(told("try again"));
     let again = now(&events);
-    assert_eq!((again.failed, again.told), (false, Some(words("try again"))));
+    assert_eq!((again.failed, again.told), (Some(false), Some(words("try again"))));
     events.extend([said("It works now."), turn_ended(false, " \n")]);
     assert_eq!(now(&events).said, Some(words("It works now.")), "a turn may end without a word");
     events.extend([
@@ -126,10 +126,10 @@ fn a_recap_says_how_the_last_turn_went() {
         AgentEvent::Ended { reason: AgentEnd::Exited },
     ]);
     let ended = now(&events);
-    assert_eq!((ended.failed, ended.ended), (true, Some(AgentEnd::Exited)));
+    assert_eq!((ended.failed, ended.ended), (Some(true), Some(AgentEnd::Exited)));
     // A tool may outlast the turn that used it.
     let events = vec![used("1", "Bash", json!({})), turn_ended(true, "No."), done("1", true)];
-    assert!(now(&events).failed);
+    assert_eq!(now(&events).failed, Some(true));
 }
 
 #[test]
@@ -162,6 +162,7 @@ fn a_recap_of_an_agent_that_could_not_be_read_covers_nothing() {
     let mut agent = story(50, Vec::new()).agent;
     let unread = recap(&Story::unread(agent.clone()), spec::RECAP);
     assert_eq!((unread.until, unread.older, unread.ended), (0, 50, None));
+    assert_eq!(unread.failed, None, "nobody knows how its last turn went");
     agent.state = AgentState::Ended;
     let ended = recap(&Story::unread(agent), spec::RECAP);
     assert_eq!(ended.ended, Some(AgentEnd::Other), "it is gone, for whatever reason");
@@ -199,15 +200,17 @@ fn how_the_last_turn_went_is_told_until_another_one_begins() {
     };
     let said = Some("Out of credit.".to_owned());
     let ended = AgentEvent::Ended { reason: AgentEnd::Exited };
-    assert_eq!(now(vec![error.clone()], vec![]), (true, said.clone(), None));
-    assert_eq!(now(vec![error.clone()], vec![done("1", true)]), (true, said.clone(), None));
-    let gone = (true, said, Some(AgentEnd::Exited));
+    assert_eq!(now(vec![error.clone()], vec![]), (Some(true), said.clone(), None));
+    assert_eq!(now(vec![error.clone()], vec![done("1", true)]), (Some(true), said.clone(), None));
+    let gone = (Some(true), said, Some(AgentEnd::Exited));
     assert_eq!(now(vec![error.clone(), ended.clone()], vec![]), gone);
     assert_eq!(now(vec![error.clone()], vec![ended]), gone);
-    assert_eq!(now(vec![error.clone()], vec![told("again")]), (false, None, None));
-    assert_eq!(now(vec![error, told("again")], vec![]), (false, None, None));
+    assert_eq!(now(vec![error.clone()], vec![told("again")]), (Some(false), None, None));
+    assert_eq!(now(vec![error, told("again")], vec![]), (Some(false), None, None));
     // A turn that went well has nothing new to say.
-    assert_eq!(now(vec![turn_ended(false, "Done.")], vec![]), (false, None, None));
+    assert_eq!(now(vec![turn_ended(false, "Done.")], vec![]), (Some(false), None, None));
+    // A tool may end long after the turn that used it, and says nothing of the turn.
+    assert_eq!(now(vec![], vec![done("1", true)]), (None, None, None));
 }
 
 #[test]

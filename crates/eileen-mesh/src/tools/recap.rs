@@ -105,8 +105,8 @@ impl Story {
     pub(super) fn recap(&self, agent: MeshAgent, most: usize) -> MeshRecap {
         let (gist, past) = (Gist::of(&self.entries), Gist::of(&self.before));
         // While no turn began or ended, the last one is still the one before, and so is its error.
-        let failed = gist.failed.or(past.failed).unwrap_or(false);
-        let error = past.said.filter(|_| gist.failed.is_none() && failed);
+        let failed = gist.failed.or(past.failed);
+        let error = past.said.filter(|_| gist.failed.is_none() && failed == Some(true));
         let said = gist.said.or(error);
         // When it is gone and cannot be read, at least that is known.
         let gone = (self.agent.state == AgentState::Ended).then_some(AgentEnd::Other);
@@ -182,12 +182,8 @@ impl Story {
 /// Whether `entries` say, with those `before` them, which tools failed and how the last turn went.
 pub(super) fn is_explained(entries: &[AgentEntry], before: &[AgentEntry]) -> bool {
     let begun: BTreeSet<_> = before.iter().filter_map(begun).collect();
-    last_turn(entries, before).is_some() && late_failures(entries).is_subset(&begun)
-}
-
-/// Whether the last turn ended in an error, when `entries` or those `before` them say so.
-pub(super) fn last_turn(entries: &[AgentEntry], before: &[AgentEntry]) -> Option<bool> {
-    Gist::of(entries).failed.or_else(|| Gist::of(before).failed)
+    let last_turn = Gist::of(entries).failed.or_else(|| Gist::of(before).failed);
+    last_turn.is_some() && late_failures(entries).is_subset(&begun)
 }
 
 /// Whether the agent was given a message among these.

@@ -8,7 +8,7 @@ use tokio::time::{Instant, timeout_at};
 
 use super::fit::{halves, name, room, text, written};
 use super::list::seconds_since;
-use super::recap::{Story, TOOL_ROOM, is_explained, last_turn, question, was_told};
+use super::recap::{Story, TOOL_ROOM, is_explained, question, was_told};
 use super::{ask, spec};
 use crate::backend::{MeshBackend, MeshError};
 use crate::node::MachineId;
@@ -83,11 +83,8 @@ impl Reader<'_> {
     /// to read until `by`.
     pub(super) async fn story(self, after: Option<u64>, by: Instant) -> Result<Story, MeshError> {
         let mut story = ask(by, Box::pin(self.since(after))).await?;
-        let explained = ask(by, Box::pin(self.explain(&mut story))).await;
-        if last_turn(&story.entries, &story.before).is_none() {
-            // A recap of these would say that it went well.
-            explained?;
-        }
+        // How the last turn went matters more than what is older.
+        drop(timeout_at(by, self.explain(&mut story)).await);
         let mut story = self.and_before(story.with_all_that_was_read(), by, |_| false).await;
         // More may have failed among those.
         drop(timeout_at(by, self.explain(&mut story)).await);

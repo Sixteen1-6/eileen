@@ -349,11 +349,8 @@ What the plan left open:
   first, so nobody takes old words for them. It covers what can be read in its time, as a rule no more than
   1,000 entries, and counts the others in `older`. How the last turn went can lie before what it covers, and
   so can the start of a tool that failed only now. For those it looks as far back once more. When the first
-  is not found in time, `mesh_recap` gives an error. When only the second is not, the recap leaves out that
-  the tool failed.
-- **Known limit: a recap that could not be read in time says that nothing failed.** Its `until` is 0, and
-  what a model reads of `mesh_wait` says to call `mesh_recap` then. The contract's `failed` has no word for
-  "not known".
+  is not found in time, `failed` is null: a recap never says that a turn went well because it could not
+  look. When only the second is not, the recap leaves out that the tool failed.
 - **Known limit: an answer that nobody heard ends a call.** A cancelled call may be answered before it is
   made again. It is over then, and the same call after that is a new one: a start that is cancelled,
   carried out and repeated later makes two agents. Closing this takes a word of the cancellation from
