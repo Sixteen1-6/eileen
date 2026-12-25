@@ -414,7 +414,8 @@ fn a_nodes_harness_has_no_brain_and_knows_a_model_by_both_names() {
     assert_eq!(models, [older, ("best", "opus"), ("opus", "an-older-one")]);
 }
 
-/// What a node's servers are made of with this `door`, and what takes the calls that come by it.
+/// What a node's servers are made of with this `door` at the pipe `a-pipe`, and what takes the calls
+/// that come by it.
 fn fitted(door: Option<Door>) -> (ServerParts, Option<Sender<OwnersCall>>) {
     let mut brings = ServerParts {
         probe: Arc::new(NoProbe),
@@ -422,7 +423,8 @@ fn fitted(door: Option<Door>) -> (ServerParts, Option<Sender<OwnersCall>>) {
         tools: vec![],
         owner_pipe: OWNER_PIPE.to_owned(),
     };
-    let calls = fit(&mut brings, door, SessionId::from_parts(1, 1)).unwrap();
+    let calls = fit(&mut brings, "a-pipe".to_owned(), door).unwrap();
+    assert_eq!(brings.owner_pipe, "a-pipe", "also without a door, for what the name is for");
     (brings, calls)
 }
 
@@ -434,7 +436,6 @@ fn only_a_door_lets_the_persons_own_sessions_in() {
     let (shut, calls) = fitted(None);
     assert!(calls.is_none(), "so the hub refuses a call of theirs at once");
     assert_eq!(names(&shut), [ASK_USER, APPROVE], "none of their tools is served");
-    assert_ne!(shut.owner_pipe, OWNER_PIPE, "`eileen run` can have that one, on every OS");
     assert_eq!(shut.session_file, None, "nobody is told of it");
 
     let theirs = Tool {
@@ -448,10 +449,8 @@ fn only_a_door_lets_the_persons_own_sessions_in() {
     let tools = specs(&ConnectorId::new(CONNECTOR).unwrap(), vec![theirs]).unwrap();
     let (calls, mut taken) = channel::bounded("test.calls", NonZeroUsize::MIN);
     let session_file = Some(PathBuf::from("a-file"));
-    let door = Door { pipe: "a-pipe".to_owned(), session_file, tools, calls };
-    let (open, calls) = fitted(Some(door));
+    let (open, calls) = fitted(Some(Door { session_file, tools, calls }));
     assert_eq!(names(&open), [ASK_USER, APPROVE, "mesh_list"]);
-    assert_eq!(open.owner_pipe, "a-pipe");
     assert_eq!(open.session_file, Some("a-file".into()));
     let asks = (call_id(), call(shim(ShimRole::Session)));
     calls.unwrap().try_send(asks.clone()).unwrap();
@@ -459,7 +458,7 @@ fn only_a_door_lets_the_persons_own_sessions_in() {
 }
 
 #[test]
-fn a_node_and_eileen_run_share_the_owners_pipe_only_on_windows() {
+fn on_windows_alone_a_node_and_eileen_run_have_one_name_for_the_owners_pipe() {
     let [one, other] = [1, 2].map(|run| owner_pipe(SessionId::from_parts(1, run)));
     assert_eq!(one == OWNER_PIPE, cfg!(windows));
     assert_eq!(one == other, cfg!(windows), "each run of a node has its own elsewhere");

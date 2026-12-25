@@ -3,7 +3,7 @@
 
 use std::fmt::Write as _;
 
-use super::{Align, Frame, Item, Layer, Rect, Weight};
+use super::{Align, Frame, Item, Keep, Layer, Rect, Weight};
 
 /// The frame as snapshot text.
 pub(crate) fn render(frame: &Frame) -> String {
@@ -32,8 +32,12 @@ fn layer(out: &mut String, name: &str, layer: &Layer) {
                     Align::Start => "",
                     Align::Centre => " centre",
                 };
+                let keep = match text.keep {
+                    Keep::First => "",
+                    Keep::Last => " last",
+                };
                 format!(
-                    "text {} {}px{weight}{align} {:?} lines {} {:?}",
+                    "text {} {}px{weight}{align} {:?}{keep} lines {} {:?}",
                     rect(&text.rect),
                     text.size,
                     text.colour,

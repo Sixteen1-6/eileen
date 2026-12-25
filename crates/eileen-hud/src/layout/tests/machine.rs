@@ -410,8 +410,7 @@ fn an_override_keeps_its_whole_reason_above_its_button() {
     });
     let reason = reason.unwrap();
     assert_eq!(reason.rect.w, 304, "across the panel");
-    let fits = super::super::per_line(304, 12) * usize::from(reason.max_lines);
-    assert!(reason.content.chars().count() <= fits, "{} lines", reason.max_lines);
+    assert!(super::shows_whole(reason), "{} lines", reason.max_lines);
     let (back, _) =
         frame.strip.hits().find(|(_, input)| matches!(input, HudInput::SetSetting { .. })).unwrap();
     assert!(back.y >= reason.rect.y + i32::try_from(reason.rect.h).unwrap(), "below the reason");

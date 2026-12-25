@@ -20,7 +20,7 @@ WP12 owns `crates/eileen-mesh`, the `eileen mesh` subcommands, Mesh's fuzz targe
 | Stage | State |
 |---|---|
 | S1, link | the link itself, without IO, is built (2026-12-23); its fuzz target `mesh_link` too; the file of keys and paired computers (`eileen_mesh::roster`) too; it runs over a real TCP connection (`eileen_mesh::conn`), tried on one computer only, and over a simulated network that cuts, falls silent and damages bytes (`tests/it/sim.rs`); when to dial again is `eileen_mesh::redial`. What is left of S1: nothing resends what a fault lost, which S2's requests settle |
-| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). `MeshBackend` with its conformance suite is built too (`eileen_mesh::backend`). A starter over `eileen-harness`, permission requests, `eileen mesh serve` and the MCP tools are next |
+| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). `MeshBackend` with its conformance suite is built too (`eileen_mesh::backend`). So is the starter that runs Claude over `eileen-harness` (`eileen_cli::mesh::starter`). Permission requests, `eileen mesh serve` and the MCP tools are next |
 | S3, Codex and the other routes | not started |
 | S4, relay and discovery | not started |
 | S5, phone | not started |
@@ -89,7 +89,6 @@ Read in their code on 2026-12-23.
 | magic-wormhole ([fbe1a35](https://github.com/magic-wormhole/magic-wormhole/tree/fbe1a35), read on 2026-12-24) | `src/wormhole/_dilation/connector.py`, `connection.py` | all ways to the other side are tried at once; one side picks the connection, and the other learns which one it is by what is sent on it | the pick needs no message of its own, since the code can be used up on one connection only |
 | Matter ([connectedhomeip 5a205d1](https://github.com/project-chip/connectedhomeip/tree/5a205d1), read on 2026-12-24) | `src/app/server/CommissioningWindowManager.cpp`, `src/app/FailSafeContext.cpp` | nothing. A timer there undoes a pairing that was half made; here the half does no harm and pairing again replaces it | a wrong code costs nothing, since nobody guesses this one. There 20 of them close the window, so any stranger can |
 | Paseo (`packages/server/src/server/agent`, bc15df2) | `agent-manager.ts`, `agent-timeline-store-types.ts` | one book of agents for every vendor; numbered entries, read from the last one a reader has | what is kept is bounded, and a reader is told what was dropped; a session is one future, so none runs on that the book calls ended; a request made twice acts once |
-| Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
 | Zed (`crates/agent_servers`, [51241d4](https://github.com/zed-industries/zed/tree/51241d4/crates/agent_servers), read on 2026-12-24) | `acp.rs` | each message finds its session by its id | there all sessions share one queue without a maximum, and somebody has to ask for the end of one that nobody took; here each has a queue of its own with a maximum, and a session that nobody holds is always told to end |
 | vibe-kanban (`crates/executors`, [09576b3e65](https://github.com/BloopAI/vibe-kanban/tree/09576b3e65/crates/executors), read on 2026-12-24) | the executors | each vendor's CLI behind one trait | there a start hands back a process that somebody else has to end, and only the start shows that a CLI is missing; here one future is the whole agent, and a node offers only what is there |
 | Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2, read on 2026-12-24) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
@@ -152,8 +151,8 @@ requests' types go there, by amendment. The envelope stays here, since only this
   interrupted turn left behind asks nobody, and of two questions in the same words the right one closes.
   An answer that crosses with the end of its question comes to the agent with its next message.
 - **Nobody is asked for a secret.** A question for a password, a PIN, a one-time code or a card number is
-  refused, and the agent is told to let the person do that step. `mesh::question` knows the plain ways to
-  ask for one in English. It is a net and not a proof.
+  refused, and the agent is told to let the person do that step. `mesh::question` knows the common
+  ways to ask for one in English, and not all of them. It is a net and not a proof.
 - **A permission is denied at once for now.** The CLI asks for one through `approve`. Nobody at the home
   can give it yet, so the agent is told to go on without it or to ask with `ask_user`.
 - **The drivers of `eileen run`, without its core.** A node has its own harness, loopback endpoint and
@@ -166,10 +165,12 @@ requests' types go there, by amendment. The envelope stays here, since only this
   own limit for a call and the agent take that time from one constant. An answer has at most 40,000 bytes,
   since a tool's result has room for no more in every script. The CLI is served `approve` as well, because
   it ends when it needs that tool and finds none.
-- **The person's own sessions come in by a door, or not at all.** `mesh::starter::make` takes the name of
-  its pipe, the tools behind it and who takes the calls. Without a door none of their tools is served, a
-  call of theirs is refused at once, and `eileen run` can have the owner's pipe. Section 6.13 says on which
-  system a node may have one.
+- **The person's own sessions come in by a door, or not at all.** `mesh::starter::make` takes the tools
+  behind it and who takes the calls. Without a door none of their tools is served, and a call of theirs is
+  refused at once. Section 6.13 says on which system a node may have one.
+- **On Windows a node and `eileen run` take turns.** A node there always takes the owner's pipe under its
+  one name, with a door or without. Nothing else keeps the two apart: what the one started would pass for
+  the person's own at the other. So whichever starts second fails and says so.
 - **A node offers what it can start.** It lists Claude only when the CLI and `eileen-shim` are both there.
 - **A folder of its own.** An agent works in `run/<session>/cwd` in the node's data folder. Its home hears
   the whole path, and what the agent made there stays.
@@ -232,5 +233,7 @@ they are reached. Section 6.13 lists what it offers. What building it settled:
   `jobs.folder` (BUILD.md section 2.15), and for `worker_policy` to name a worker's folder by its path.
   What happens when two agents write in one folder at once is not decided.
 - On macOS an agent can use no file tool, since Eileen cannot tell there yet where a path leads.
+- On Windows a node and `eileen run` cannot run at the same time. That needs a way for each to know what
+  the other started, such as one Job Object for the whole logon that every child joins first.
 - What the real CLI does with an interrupt, how long it waits for an answer, and whether it sends its id of
   a tool use with every call, needs a run on a signed-in computer.
