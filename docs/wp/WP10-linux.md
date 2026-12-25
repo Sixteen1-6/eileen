@@ -2533,7 +2533,7 @@ streams, and `Unavailable` to opting back in (`eileen-audio-linux`'s `endpoints.
 
 | Trait (methods counted) | Windows | Linux |
 |---|---|---|
-| `ShellHost` (8) | 2: `set_tray`, and `register_hotkey` for the mute hotkey alone, once `WinShell::start` runs (#586, #590) | 8, `LinuxShell` (#64, #107, #110, #514), whose mute hotkey and tray's mute item reach a sink as mutes (`with_inputs`, #625), a press as a toggle when it may unmute (`wp10/portal-press-unmutes`), and whose `register_hotkey` reads #588's grammar (#623); `register_hotkey` and `watch_input` need the portal's `GlobalShortcuts`, which Ubuntu 24.04's GNOME 46 lacks, and `set_tray` a tray watcher |
+| `ShellHost` (8) | 2: `set_tray`, and `register_hotkey` for the mute hotkey alone, once `WinShell::start` runs (#586, #590) | 8, `LinuxShell` (#64, #107, #110, #514), whose mute hotkey and tray's mute item reach a sink as mutes (`with_inputs`, #625), a press as a `MutePress` when it may unmute (`wp10/mute-press-linux`), and whose `register_hotkey` reads #588's grammar (#623); `register_hotkey` and `watch_input` need the portal's `GlobalShortcuts`, which Ubuntu 24.04's GNOME 46 lacks, and `set_tray` a tray watcher |
 | `PathProbe` (7) | 5: all but `shortcut_target` and `handler` (#445) | 7, `LinuxPathProbe` (#298, #449, #460) |
 | `SystemMemory` (1) | 0 | 1, `LinuxSystemMemory` (#64) |
 | `MachineIdentity` (1) | 0 | 1, `FileMachineIdentity` |
@@ -3594,7 +3594,9 @@ below).
     `eileen-shell-linux::it::run_stop::e2e`, two tests more), `wp10/portal-press-unmutes` (the
     hotkey's second press unmutes that run, and its tray shows the microphone on),
     `wp10/shown-mute-linux` (that press unmutes only while a tray watcher has the item that shows
-    the mute, `eileen-shell-linux::it::shell_unmute`, three tests more),
+    the mute, `eileen-shell-linux::it::shell_unmute`, three tests more), `wp10/mute-press-linux`
+    (it unmutes only the mute the tray had drawn, not one the core has made since,
+    `eileen-shell-linux::it::core_mute`, one test more, and `it::shell_unmute`, one more),
     `wp10/run-callers-table` (the run's three servers called with their right tokens from six
     places: a session's own job as its leader, another's, a job with no key, a child of the run
     in no registry, a session of its own started from a job, and outside;
@@ -6124,7 +6126,8 @@ log's grammar and numbering, which `lint-repo`'s check 12 checks since #291.
 - Status: proposed (by the assistant, 2026-12-21). WP10 takes its recommendation, option 2, and
   `wp10/portal-press-unmutes` builds it: the choice is WP10's, merged under the owner's word of
   2026-12-20 that an amendment may merge once its checks pass; not an owner decision, and open to
-  the owner's word.
+  the owner's word. Since `wp10/mute-press-linux` that press asks `MutePress` where this record
+  says `ToggleMute`, and `Unmuting` (`src/host/mute.rs`) makes it where it says `mute_input`.
 - Amends: LINUX.md section 3's "Global shortcuts", which let a Linux composition root map no hotkey
   press or tray choice to `Approve`, `Deny` or an unmuting `SetMute` or `ToggleMute` while the owner
   had not decided how BUILD.md sections 2.5 and 2.9 apply on Linux (they still have not: the choice

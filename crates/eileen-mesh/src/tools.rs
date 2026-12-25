@@ -1,8 +1,6 @@
-//! The `mesh_*` tools (BUILD.md sections 3.3.9 and 6.13), with which the person's own Claude runs
-//! agents on their other computers. [`MeshTools::call`] answers one call over any [`MeshBackend`],
-//! and [`specs`] says what a model reads of each. Here are the six that list, start and steer
-//! agents. The three that say what an agent did, `mesh_wait`, `mesh_recap` and `mesh_read`, are to
-//! come.
+//! The nine `mesh_*` tools (BUILD.md sections 3.3.9 and 6.13), with which the person's own Claude
+//! runs agents on their other computers. [`MeshTools::call`] answers one call over any
+//! [`MeshBackend`], and [`specs`] says what a model reads of each.
 //!
 //! - **An answer fits its tool's budget**, whatever another computer sent (`fit`). A text that was
 //!   cut shows where, and a list says how many agents it left out.
@@ -35,7 +33,10 @@
 //!   argument the tool does not take (both); waiting is a call of its own, and an interrupt keeps
 //!   the agent (Codex).
 //! - Better here: an answer keeps to its budget however much there is to tell and says what it left
-//!   out, and a call whose answer was lost is made again without a second agent, message or end.
+//!   out, and a call whose answer was lost is made again without a second agent, message or end. A
+//!   wait gives the recap of whoever is ready, where Codex's says only that something happened, and
+//!   tells apart an agent that still works, one whose computer is away and one that is lost. Paseo
+//!   has no tool that waits: it sends a message later, and only to a caller that it runs itself.
 
 mod again;
 mod args;
@@ -43,11 +44,14 @@ mod ends;
 mod find;
 mod fit;
 mod list;
+mod read;
+mod recap;
 mod spec;
 #[cfg(test)]
 mod tests;
 mod together;
 mod trouble;
+mod wait;
 
 use std::fmt;
 use std::future::Future;
@@ -60,7 +64,8 @@ use eileen_contracts::mesh::{
     Agent, AgentList, AgentState, AnswerAgent, InterruptAgent, StartAgent, TellAgent,
 };
 use eileen_contracts::tools::mesh::{
-    MeshAgent, MeshAnswer, MeshList, MeshListOutput, MeshOne, MeshStart, MeshTell,
+    MeshAgent, MeshAnswer, MeshList, MeshListOutput, MeshOne, MeshRead, MeshReadOutput, MeshRecap,
+    MeshRecapArgs, MeshStart, MeshTell,
 };
 use eileen_stdx::clock::Clock;
 use eileen_stdx::ids::Ids;
@@ -74,13 +79,14 @@ use self::ends::{End, Interrupt, as_one, beside};
 use self::find::{Known, Machines};
 use self::fit::halves;
 use self::list::{Listed, Rooms, brief, shown};
+use self::read::Reader;
 pub use self::spec::{CONNECTOR, SpecError, specs};
 use self::together::{Asked, all};
 use self::trouble::{Of, Trouble};
 use crate::backend::{Machine, MeshBackend, MeshError, Pending, Reach, turn_over};
 use crate::node::MachineId;
 
-/// The longest a call waits for other computers. Its spec declares a little more.
+/// The longest a call but `mesh_wait` waits for other computers. Its spec declares a little more.
 const CALL: Duration = Duration::from_secs(47);
 /// How long a look at every computer takes at most, so that one that keeps silent leaves time for
 /// what is to be asked of another.
@@ -135,6 +141,9 @@ impl MeshTools {
             "mesh_start" => run(args, |args| self.start(args, by, &mut words)).await,
             "mesh_tell" => run(args, |args| self.tell(args, by, &mut words)).await,
             "mesh_answer" => run(args, |args| self.answer(args, by)).await,
+            "mesh_wait" => run(args, |args| self.wait(args)).await,
+            "mesh_recap" => run(args, |args| self.recap(args, by)).await,
+            "mesh_read" => run(args, |args| self.read(args, by)).await,
             "mesh_interrupt" => run(args, |args| self.interrupt(args, by, &mut words)).await,
             "mesh_stop" => run(args, |args| self.stop(args, by, &mut words)).await,
             _ => Err(Trouble::NoTool),
@@ -251,6 +260,26 @@ impl MeshTools {
         let answer = AnswerAgent { agent, question, answers };
         let answer = ask(by, self.backend.answer(&machine, answer)).await;
         self.agent(&machines, &machine, Of::Answer, answer, &mut None)
+    }
+
+    async fn recap(&self, args: MeshRecapArgs, by: Instant) -> Result<MeshRecap, Trouble> {
+        let MeshRecapArgs { agent, after } = args;
+        let (machines, machine) = self.on(agent, by).await?;
+        let story = self.reader(&machine, agent).story(after, by).await;
+        let story = story.map_err(|error| machines.trouble(&machine, Of::Look, error))?;
+        let agent = shown(&machines, &machine, &story.agent, self.clock.wall(), Rooms::FEW);
+        Ok(story.recap(agent, halves(spec::RECAP)))
+    }
+
+    async fn read(&self, args: MeshRead, by: Instant) -> Result<MeshReadOutput, Trouble> {
+        let MeshRead { agent, after, limit } = args;
+        let (machines, machine) = self.on(agent, by).await?;
+        let reader = self.reader(&machine, agent);
+        let page = reader.entries(after, limit, by).await;
+        let page = page.map_err(|error| machines.trouble(&machine, Of::Look, error))?;
+        let now = self.clock.wall();
+        let agent = shown(&machines, &machine, &page.agent, now, Rooms::FEW);
+        Ok(read::fit(agent, page, after, now, halves(spec::ENTRIES)))
     }
 
     async fn interrupt(
@@ -436,6 +465,10 @@ impl MeshTools {
         let unasked = unasked.filter_map(|(one, _)| one.id.as_ref());
         found.unasked = unasked.map(|id| machines.name_of(id)).collect();
         Ok(found)
+    }
+
+    fn reader<'a>(&'a self, machine: &'a MachineId, agent: AgentId) -> Reader<'a> {
+        Reader { backend: &*self.backend, machine, agent }
     }
 
     fn known(&self) -> MutexGuard<'_, Known> {

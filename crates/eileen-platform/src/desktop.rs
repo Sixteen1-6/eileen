@@ -231,6 +231,15 @@ pub trait Automation: Send + Sync {
         selector: &Selector,
         deadline: Deadline,
     ) -> Result<Vec<ElementCandidate>, PlatformError>;
+    /// These elements as they are now, in the same order, with `None` for one that is gone. It
+    /// costs a call or two for each element, where [`Automation::tree`] reads the whole window.
+    fn refresh(
+        &self,
+        _elements: &[ElementHandle],
+        _deadline: Deadline,
+    ) -> Result<Vec<Option<ElementInfo>>, PlatformError> {
+        Err(PlatformError::Unavailable { what: "reading an element again" })
+    }
 }
 
 /// Synthetic input under the input lock.
@@ -480,6 +489,20 @@ mod fake {
             self.check_hang("find")?;
             Ok(lock(&self.candidates).clone())
         }
+
+        fn refresh(
+            &self,
+            elements: &[ElementHandle],
+            _: Deadline,
+        ) -> Result<Vec<Option<ElementInfo>>, PlatformError> {
+            self.check_hang("refresh")?;
+            let trees = lock(&self.trees);
+            let now = |element: &ElementHandle| {
+                let mut nodes = trees.get(&element.hwnd)?.nodes.iter();
+                Some(nodes.find(|node| node.handle == *element)?.info.clone())
+            };
+            Ok(elements.iter().map(now).collect())
+        }
     }
 
     /// Input that records what it sent. `physical_after` stops a send after that many events,
@@ -590,9 +613,12 @@ mod fake {
 mod tests {
     use std::sync::atomic::Ordering;
 
+    use eileen_contracts::desktop::{ElementInfo, Rect, WindowRef};
+    use eileen_contracts::ids::Untrusted;
+
     use super::{
-        Automation, ElementTree, FakeAutomation, FakeInput, ForegroundGuard, Input, InputEvent,
-        SendOutcome, TreeLimits,
+        Automation, ElementHandle, ElementNode, ElementTree, FakeAutomation, FakeInput,
+        ForegroundGuard, Input, InputEvent, SendOutcome, TreeLimits,
     };
     use crate::{Deadline, PlatformError, VirtualKey};
 
@@ -618,5 +644,28 @@ mod tests {
             Err(PlatformError::DeadlineExceeded { call: "tree" }),
             "abandoned",
         );
+    }
+
+    #[test]
+    fn a_few_elements_are_read_again_without_the_window() {
+        let handle = |id| ElementHandle { hwnd: 7, runtime_id: vec![42, id] };
+        let info = |name: &str| ElementInfo {
+            control_type: "Button".to_owned(),
+            name: Untrusted::new(name.to_owned()),
+            automation_id: None,
+            rect: Rect { x: 0, y: 0, w: 80, h: 20 },
+            patterns: Vec::new(),
+            is_password: false,
+            window: WindowRef { hwnd: 7, pid: 70 },
+        };
+        let node = |id, name| ElementNode { handle: handle(id), parent: None, info: info(name) };
+        let nodes = vec![node(1, "Approve"), node(2, "Reject")];
+        let uia = FakeAutomation::default();
+        uia.trees.lock().unwrap().insert(7, ElementTree { nodes, truncated: false });
+        let again = uia.refresh(&[handle(2), handle(3), handle(1)], Deadline::UIA).unwrap();
+        assert_eq!(again, [Some(info("Reject")), None, Some(info("Approve"))]);
+        uia.hang.store(true, Ordering::SeqCst);
+        let hung = Err(PlatformError::DeadlineExceeded { call: "refresh" });
+        assert_eq!(uia.refresh(&[handle(1)], Deadline::UIA), hung);
     }
 }
