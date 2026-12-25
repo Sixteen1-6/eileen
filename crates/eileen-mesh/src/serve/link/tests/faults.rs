@@ -363,7 +363,7 @@ impl Carry for Way {
         Box::pin(self.0.carry(name, with))
     }
 
-    fn events(&self) -> broadcast::Receiver<MeshEvent> {
+    fn events(&self) -> Receiver<MeshEvent> {
         broadcast::channel(1).1
     }
 }
