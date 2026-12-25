@@ -186,13 +186,18 @@ fn a_line_is_as_strict_as_its_strictest_path() {
             ("git diff HEAD:README keys/id_rsa", "3* Credential"),
             ("git diff HEAD:README -- ./keys/id_rsa", "3* Credential"),
             ("git blame -s keys/id_rsa", "3* Credential"),
-            // As soon as one leads out of the folder, git compares two files: `keys/x` with `x`.
+            // Git compares two files, `keys/x` with `x`, when one leads out of the folder, and in a
+            // folder that the line has made a bare repository of, for which it uses none.
             ("git diff /tmp/job/x keys", "3* Credential"),
             ("git diff -- keys ../job/x", "3* Credential"),
-            ("git diff ~/.cargo/x ':!keys'", "3* Credential"),
-            // It opens nothing for a path that it leaves out.
-            ("git diff main -- ':!keys/id_rsa'", "0"),
-            ("git diff x keys", "0"),
+            ("git diff x keys", "3* Credential"),
+            (
+                "mkdir -p refs objects && echo 'ref: refs/heads/x' > HEAD && git diff x keys",
+                "3* Credential",
+            ),
+            // Alone, a path that it leaves out is no file.
+            ("git diff ':!keys/id_rsa'", "0"),
+            ("git diff main feature -- sub ':!sub/a'", "0"),
             // For `git blame` that is a name like any other.
             ("git blame ':!keys/id_rsa'", "3* Credential"),
             ("git blame main -- ':!keys/id_rsa'", "3* Credential"),
@@ -442,6 +447,9 @@ fn where_a_path_leads_after_other_files_came_in_is_asked_by_hand() {
             ("git merge x && cd ./sub && ls", "2!* Unplaced"),
             ("git stash apply && git -C sub status", "2!* Unplaced"),
             ("git stash && cat a", "2!* Unplaced"),
+            // `git diff` may compare two files, but shows of one word what git has stored.
+            ("cd ./sub && git switch x && git diff a b", "2!* Unplaced"),
+            ("cd ./sub && git switch x && git diff main", "1"),
             ("cat a | git switch x", "2!* Unplaced"),
             ("git switch x | cat a", "2!* Unplaced"),
             // Before it, and in the folder the shell is in already, nothing changes.

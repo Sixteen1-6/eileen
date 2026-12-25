@@ -35,8 +35,9 @@
 //!   `ml_project` dispatch before routing and admission, its sentence also the call's result.
 //! - [`CorePorts`] and [`CoreConfig`]: what the runtime hands the core at start, with
 //!   [`LocalTime`], the PC's offsets from UTC and when they change.
-//! - [`shell`], pure, not used yet: a worker's command line read as every shell reads it, with
-//!   its folders and paths (section 2.12), and the `shell_command` fuzz target (`fuzz_entry`).
+//! - [`shell`], pure: a worker's command line read as every shell reads it, with its folders and
+//!   paths (section 2.12), which `eileen-runtime` looks up, and the `shell_command` fuzz target
+//!   (`fuzz_entry`).
 //! - [`tiers`], pure, not used yet: what a worker's tool call is, its tier and why (section 2.12).
 //!
 //! # Does not own

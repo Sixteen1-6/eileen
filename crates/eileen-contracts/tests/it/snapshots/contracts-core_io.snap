@@ -1014,7 +1014,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "boolean"
         },
         "job_repo": {
-          "description": "Whether it is the job's own repository.",
+          "description": "Whether it is the job's own: the repository that the job started with, or one whose git\ndirectory lies below that one's, as a submodule's does.",
           "type": "boolean"
         },
         "names_programs": {
