@@ -259,6 +259,24 @@ fn what_one_part_of_a_recap_does_not_want_another_one_gets() {
 }
 
 #[test]
+fn only_the_oldest_uses_of_tools_are_left_out() {
+    let long = "a".repeat(150);
+    let edits = ["one", long.as_str(), "three", "four"]
+        .map(|file| used(file, "Edit", json!({"file_path": file})));
+    let story = story(0, edits.to_vec());
+    let all = recap(&story, spec::RECAP).tools;
+    let shown: Vec<_> = (200..400)
+        .map(|tokens| {
+            let recap = recap(&story, tokens);
+            assert!(all.starts_with(&recap.tools), "none is missing between them");
+            assert_eq!(recap.tools.len() + recap.more_tools as usize, 4);
+            recap.tools.len()
+        })
+        .collect();
+    assert!((1..=4).all(|many| shown.contains(&many)), "{shown:?}");
+}
+
+#[test]
 fn a_question_shows_as_many_of_its_parts_as_have_room() {
     let part = QuestionPart { text: words("Which?"), choices: vec![words("yes"); 20] };
     let event = AgentEvent::Asked { parts: vec![part; 20] };
