@@ -2,18 +2,27 @@
 //! table of its own in `eileen.db`. None of it is a setting, so no edit of `eileen.toml`, no
 //! profile and no "undo that" connects an agent, brings one back or allows it more.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
 
 use eileen_contracts::ids::WallTime;
 use eileen_contracts::jobs::Route;
 
-use super::Waits;
-use super::call::{Refusal, Request};
+use super::call::{Need, Refusal, Request};
+use super::job::Verdict;
 use super::level::Level;
+use super::{Answer, Waits};
 
 /// The most agents connected at once.
 pub const MAX_AGENTS: usize = 4;
+
+/// After this many of an agent's questions in a row without a yes, Eileen asks nothing more for
+/// it until the user opens its row.
+pub const MAX_DENIALS: u8 = 3;
+
+/// The most sites, link schemes and apps an agent is allowed from now on. A yes past this many
+/// counts once.
+pub const MAX_ALLOWED: usize = 256;
 
 /// The most ended keys remembered: the oldest is forgotten first. All that a remembered key
 /// changes is that a program with an old entry is told to connect again and is not taken for a
@@ -61,17 +70,55 @@ pub struct Agent {
     pub key: Option<KeyDigest>,
     /// Its last sign of life.
     pub seen: Seen,
+    /// What the user allowed it from now on.
+    pub allowed: BTreeSet<Standing>,
+    /// The user allowed it every site.
+    pub every_site: bool,
+    /// How many of its questions in a row got no yes. At [`MAX_DENIALS`] nothing more is asked.
+    pub denials: u8,
     /// Its job is open. This lasts over a restart, so that the job ends after it too.
     pub job_open: bool,
 }
 
 impl Agent {
-    /// An agent the user connected at `at`, at the first level.
+    /// An agent the user connected at `at`: the first level, and nothing allowed.
     pub(super) const fn new(at: WallTime) -> Self {
-        Self { level: Level::Actions, key: None, seen: Seen::Never(at), job_open: false }
+        Self {
+            level: Level::Actions,
+            key: None,
+            seen: Seen::Never(at),
+            allowed: BTreeSet::new(),
+            every_site: false,
+            denials: 0,
+            job_open: false,
+        }
     }
 
-    /// Why nothing like this runs for it now, whatever it acts on.
+    /// Whether the user allowed it this from now on.
+    pub(super) fn may(&self, standing: &Standing) -> bool {
+        (self.every_site && matches!(standing, Standing::Site(_)))
+            || self.allowed.contains(standing)
+    }
+
+    /// The user answered a question about one of its calls: what that is to the call. A yes for
+    /// more than the question was about, or past [`MAX_ALLOWED`], counts for this once.
+    pub(super) fn answered(&mut self, need: &Need, answer: Answer) -> Verdict {
+        if answer == Answer::No {
+            self.denied();
+            return Verdict::No;
+        }
+        self.denials = 0;
+        let Need::Standing(standing) = need else { return Verdict::Once };
+        if answer == Answer::EverySite && matches!(standing, Standing::Site(_)) {
+            self.every_site = true;
+        }
+        if answer == Answer::FromNowOn && self.allowed.len() < MAX_ALLOWED {
+            self.allowed.insert(standing.clone());
+        }
+        if self.may(standing) { Verdict::FromNowOn } else { Verdict::Once }
+    }
+
+    /// Why nothing like this runs for it now, whatever it acts on and the user would answer.
     pub(super) fn refuses(&self, request: &Request) -> Option<Refusal> {
         let has = |level: Level| level.serves(request.tool.as_str(), &request.op);
         if has(self.level) {
@@ -81,6 +128,16 @@ impl Agent {
         } else {
             Some(Refusal::Never)
         }
+    }
+
+    /// Whether Eileen has asked enough for it.
+    pub(super) const fn asked_enough(&self) -> bool {
+        self.denials >= MAX_DENIALS
+    }
+
+    /// One of its questions got no yes.
+    pub(super) const fn denied(&mut self) {
+        self.denials = self.denials.saturating_add(1);
     }
 
     /// A program joined with its key.
