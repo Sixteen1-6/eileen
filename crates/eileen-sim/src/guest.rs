@@ -3,15 +3,18 @@
 //! with invariant 18 checked after every step.
 //!
 //! A `Bench` holds the machine and its watch, and an [`Event`] is what happens to them from
-//! outside: the user speaks or answers, an agent calls or gives up, a tool is done. [`explore`]
-//! takes a [`Scene`], a part of the rules with few agents and short waits, through every order of
-//! events until it meets no new state.
+//! outside: the user speaks or answers, an agent calls or gives up, a tool is done. Two ways lead
+//! through it:
 //!
-//! Four things it does not do, and the unit tests of the machine do: both clocks go at one pace
-//! here, so none is ever wrong; there are never as many agents, connections or calls as there can
-//! be; no agent is allowed as many places as it can be; and of the ops that the first level leaves
-//! out, one stands for all. And nobody turns the bypass mode on (section 2.20), which the machine
-//! does not know yet.
+//! - [`explore`] takes a [`Scene`], a part of the rules with few agents and short waits, through
+//!   every order of events until it meets no new state.
+//! - [`run_seed`] lets agents with habits drawn from a seed call for years, all together, with the
+//!   plan's waits and to the millisecond.
+//!
+//! Three things neither does, and the unit tests of the machine do: both clocks go at one pace
+//! here, so none is ever wrong; no agent is allowed as many places as it can be; and of the ops
+//! that the first level leaves out, one stands for all. And nobody turns the bypass mode on
+//! (section 2.20), which the machine does not know yet.
 //!
 //! The core does not serve outside agents yet, so the world of `crate::world` has none in it.
 //! Once `Core::step` does, they become one of the world's parts, with this one's rules and its
@@ -21,7 +24,8 @@ use std::collections::BTreeSet;
 use std::hash::{Hash, Hasher};
 
 use eileen_contracts::ids::{CallId, ToolName};
-use eileen_contracts::jobs::{Route, Tier, TurnSource};
+use eileen_contracts::jobs::{Route, Tier, Toolset, TurnSource};
+use eileen_contracts::tools::toolset_members;
 use eileen_core::guest::{
     Act, Answer, Call, Connection, Facts, Given, Guests, KeyDigest, NotAsked, NotJoined, NotYet,
     Now, Question, Refusal, Reply, Request, Standing, Stop, Table, Told, User, Waits,
@@ -31,9 +35,13 @@ use crate::exhaustive::Fnv;
 use crate::hash::TraceHash;
 use crate::invariants::{GuestWatch, Limits, Violation};
 
+mod faults;
 mod search;
+mod seeded;
 
+pub use faults::Fault;
 pub use search::{Counterexample, Explored, SCENES, Scene, explore};
+pub use seeded::{Broken, Seeded, TURNS, run_seed};
 
 /// The assistant's own name, which no agent gets.
 pub(crate) const OWN_NAME: &str = "Eileen";
@@ -111,8 +119,12 @@ enum Want {
     NextTrack,
     /// To open the page on this site, which can be one that does something when it opens.
     Page(u8, Tier),
+    /// The same page with the tool for links, which asks for the scheme.
+    PageAsLink(u8),
     /// To follow a link of this scheme.
     Link(u8),
+    /// To render over a file, which is asked about each time.
+    Render,
     /// To change the grade in the same app, which only the second level has.
     Grade,
     /// To bring a window forward, which needs the input lock.
@@ -123,10 +135,28 @@ enum Want {
     /// To move what is in front, which takes the user's consent to the app. It is this app now,
     /// and how easily it is undone and whether it takes the input lock depends on what is there.
     Move(u8, Tier, bool),
+    /// Whichever tool of Eileen's this is.
+    Tool(u8),
     /// To click, which only the second level has.
     Click,
     /// What is refused to every agent.
     Blocked,
+}
+
+/// Every tool of Eileen's, some more than once.
+fn tools() -> impl Iterator<Item = &'static str> + Clone {
+    let sets = [
+        Toolset::Brain,
+        Toolset::Act,
+        Toolset::Worker,
+        Toolset::Desktop,
+        Toolset::Apps,
+        Toolset::Learn,
+        Toolset::Session,
+        Toolset::Mesh,
+        Toolset::Dev,
+    ];
+    sets.into_iter().flat_map(toolset_members).copied()
 }
 
 impl Want {
@@ -135,11 +165,14 @@ impl Want {
         let (tool, op, args) = match self {
             Self::NextTrack | Self::Blocked => ("apps_media", "next", String::new()),
             Self::Page(site, _) => ("apps_open_url", "", format!("https://{site}.example/")),
+            Self::PageAsLink(site) => ("apps_open_uri", "", format!("https://{site}.example/")),
             Self::Link(scheme) => ("apps_open_uri", "", format!("app{scheme}:")),
+            Self::Render => ("apps_resolve", "render_start", String::new()),
             Self::Grade => ("apps_resolve", "apply_drx", String::new()),
             Self::Focus => ("desktop_window", "focus", String::new()),
             Self::Close(_) => ("desktop_window", "close", String::new()),
             Self::Move(..) => ("desktop_window", "move", String::new()),
+            Self::Tool(n) => (tools().cycle().nth(usize::from(n))?, "", String::new()),
             Self::Click => ("desktop_click", "", String::new()),
         };
         Some(Request { tool: ToolName::new(tool).ok()?, op: op.to_owned(), args })
@@ -149,14 +182,20 @@ impl Want {
     fn facts(self) -> Facts {
         let app = |n| Standing::App(format!("app{n}"));
         let site = |n| Standing::Site(format!("{n}.example"));
+        let scheme = |name: String| Standing::Scheme(name);
         let (target, tier, standing, input) = match self {
             Self::NextTrack | Self::Grade => (String::new(), Tier::Reversible, None, false),
             Self::Page(n, tier) => (n.to_string(), tier, Some(site(n)), false),
-            Self::Link(n) => {
-                (n.to_string(), Tier::Reversible, Some(Standing::Scheme(format!("app{n}"))), false)
+            Self::PageAsLink(n) => {
+                (n.to_string(), Tier::Reversible, Some(scheme("https".to_owned())), false)
             }
+            Self::Link(n) => {
+                (n.to_string(), Tier::Reversible, Some(scheme(format!("app{n}"))), false)
+            }
+            Self::Render => (String::new(), Tier::Consequential, None, false),
             Self::Close(window) => (window.to_string(), Tier::Consequential, None, true),
             Self::Move(n, tier, input) => ("in front".to_owned(), tier, Some(app(n)), input),
+            Self::Tool(_) => (String::new(), Tier::Observe, None, false),
             Self::Focus | Self::Click => (String::new(), Tier::Reversible, None, true),
             Self::Blocked => (String::new(), Tier::Blocked, None, false),
         };
@@ -267,18 +306,21 @@ struct Bench {
     watch: GuestWatch,
     /// The agents that a key is being made for.
     keys: Vec<Route>,
-    /// This stands still, and what has happened moves away from it instead, so states that differ
-    /// only in when they came about are one.
     now: Now,
+    /// The clock stands still, and what has happened moves away from it instead, so states that
+    /// differ only in when they came about are one.
+    still: bool,
     waits: Waits,
+    fault: Fault,
 }
 
 impl Bench {
     /// No agent is connected.
-    fn new(waits: Waits, limits: Limits, now: Now) -> Self {
+    fn new(waits: Waits, limits: Limits, now: Now, fault: Fault) -> Self {
+        let waits = fault.waits(waits);
         let guests = Guests::restore(Table::default(), waits, now.mono);
         let watch = GuestWatch::new(limits);
-        Self { guests, watch, keys: Vec::new(), now, waits }
+        Self { guests, watch, keys: Vec::new(), now, still: true, waits, fault }
     }
 
     /// How long until a deadline of the machine's, ms.
@@ -300,7 +342,13 @@ impl Bench {
     }
 
     fn pass(&mut self, ms: u64) {
-        self.guests = self.guests.earlier_by(ms.saturating_mul(NS_PER_MS));
+        let ns = ms.saturating_mul(NS_PER_MS);
+        if self.still {
+            self.guests = self.guests.earlier_by(ns);
+        } else {
+            self.now.mono.0 = self.now.mono.0.saturating_add(ns);
+            self.now.wall.0 = self.now.wall.0.saturating_add_unsigned(ns / 1_000);
+        }
         self.watch.pass(ms);
     }
 
@@ -317,6 +365,9 @@ impl Bench {
     }
 
     fn happens(&mut self, event: &Event) -> Result<(Vec<Act>, Vec<Fact>), Violation> {
+        if *event == Event::Restart && !self.still {
+            self.now.mono.0 = 0;
+        }
         let nothing_there =
             matches!(event, Event::Done(call) if self.watch.arrived().contains(call));
         let stopped = matches!(event, Event::Done(call) if self.watch.stopped().contains(call));
@@ -349,12 +400,23 @@ impl Bench {
         Ok((out, reached))
     }
 
+    /// Gives an event to the machine, altered by the fault.
     fn machine(&mut self, event: &Event, out: &mut Vec<Act>) -> Outcome {
-        if *event == Event::Restart {
-            let table = self.guests.table().clone();
+        if self.fault == Fault::LosesLateResults {
+            self.guests.tick(self.now, out);
+        }
+        let heard = self.fault.hears(event, &self.guests);
+        let mut outcome = if self.fault == Fault::NoDeadlines && heard == Event::Tick {
+            Outcome::Nothing
+        } else {
+            hears(&mut self.guests, &heard, self.now, out)
+        };
+        if heard == Event::Restart {
+            let table = self.fault.keeps(self.guests.table().clone());
             self.guests = Guests::restore(table, self.waits, self.now.mono);
         }
-        hears(&mut self.guests, event, self.now, out)
+        self.fault.asks_for(event, &self.watch, &self.guests, &mut outcome, out);
+        outcome
     }
 
     /// A key of the state: two states with one key go on alike.
