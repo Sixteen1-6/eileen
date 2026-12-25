@@ -252,7 +252,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   then carry it. Since `wp3/question-while-starting` an interrupt after a turn's init also ends
   that turn's delays. A `permission_request` line ends the run with `RunError::NotPlayed` and
   plays nothing after it, never a silent allow, until `wp3/approval-contract` plays the
-  guard and `approve` (above). The first five scripts in `tests/harness-scripts/` (a worker
+  guard and `approve` (above); since `amend/hook-words` the guard is asked, and the run ends only
+  when it decides something or gives no answer. The first five scripts in `tests/harness-scripts/` (a worker
   job that writes `hello.txt` and narrates, a `Skill` call, a crash mid-turn, a malformed line
   and a two-turn brain conversation with text deltas) are derived from the approval contract
   test's recorded runs, and the folder's README names each one's source. Their `system/init`
@@ -1153,6 +1154,38 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     `git diff` stay right.
   - Test: `session::env::tests::a_worker_s_command_runs_where_it_was_judged_and_git_writes_nothing_beside_it`.
     Not tried with the real CLI.
+- `amend/hook-words` (`type: amendment`): the guard's answer to `PreToolUse` can bring words for the
+  model (sections 2.5, 2.20 and 3.3.3, decision D109). Nothing says any yet: the Mesh node does so
+  in a pull request of its own.
+  - **What was missing.** An agent in the middle of a task could not hear that the user's bypass
+    mode began or ended. The CLI keeps a user line for the next turn, and shows its model a
+    decision's reason only when the call is refused.
+  - **Now** `HookDecision::Tell { words }` decides nothing and says something, and `Ask` has `words`
+    of its own. A `deny` needs none, since the model reads its reason. `loopback/hooks.rs` writes
+    the words as the CLI's `additionalContext`, whole or, when there are none or more than 1,000
+    characters, not at all: a part of them could say something else. They stand inside the decision,
+    so whatever hands a decision on hands them on too.
+  - **Which CLI.** The field works for `PreToolUse` since 2.1.9, and since 2.1.110 also when the
+    call fails ([changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md)). The
+    oldest CLI that Eileen takes is 2.1.295.
+  - **Read**, on 2026-12-25, how others tell a model that what it may do has changed. Codex
+    ([`permissions_instructions.rs`](https://github.com/openai/codex/blob/f8cc658d46/codex-rs/prompts/src/permissions_instructions.rs),
+    [its tests](https://github.com/openai/codex/blob/f8cc658d46/codex-rs/core/tests/suite/permissions_messages.rs))
+    adds a message of its own to the next turn, and none when nothing changed. Gemini CLI
+    ([`setApprovalMode`](https://github.com/google-gemini/gemini-cli/blob/65067659da/packages/core/src/config/config.ts#L2837))
+    writes its system prompt anew. opencode
+    ([`instruction-state.ts`](https://github.com/sst/opencode/blob/16cf4bee32b7d609fbd7e6116464d10e2fff60dc/packages/core/src/session/instruction-state.ts))
+    keeps what the model was last told, compares before every request, and says only what differs, so
+    its model hears it in the middle of a turn.
+  - **Taken**: opencode's rule that a change is said once, by whoever knows what was said last, and
+    in a turn that is under way. **Better than** a message for the next turn: the first call after a
+    change brings the words, so the agent hears of it when it matters, and no turn begins for it.
+  - **The stub** asks the guard about a `permission_request` line, by the session's own settings
+    file and environment, and writes the CLI's `hook_started` and `hook_response`, which hold the
+    answer as it came. `it::guard` reads the words there.
+  - **Not seen yet**: what a real CLI does with the field beside an `ask` that `approve` then
+    answers. Its page gives the field for every decision. The owner-run contract test
+    (`wp3/approval-contract`) should look.
 
 - `amend/bypass-session` (`type: amendment`): a worker's session goes into the CLI's own bypass
   while the user's bypass mode covers it, and back (sections 2.5, 2.20 and 3.3.8, decision D109).

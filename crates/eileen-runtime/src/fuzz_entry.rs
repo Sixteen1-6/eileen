@@ -394,7 +394,8 @@ pub fn worker_hook_payload(data: &[u8]) -> Result<(), &'static str> {
     }
     for decision in [
         HookDecision::None,
-        HookDecision::Ask { reason: text.to_string() },
+        HookDecision::Tell { words: text.to_string() },
+        HookDecision::Ask { reason: text.to_string(), words: Some(text.to_string()) },
         HookDecision::Deny { reason: text.to_string() },
     ] {
         let reply = hooks::pre_tool_use_reply(&decision);

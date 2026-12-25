@@ -318,16 +318,18 @@ async fn the_script_comes_from_the_environment_under_claudes_argv() {
     assert_eq!(stub.exit_code().await, Some(0), "it exits cleanly");
 }
 
-/// Starts the stub on `script` with stderr handed over, writes a user line when `user` (a stub
+/// The stub on `script`, to its end ([`ended`]).
+async fn failing(script: &Path, user: bool) -> (Vec<String>, String, Option<i32>) {
+    let spec = ChildSpec::new("eileen-stub-harness", env!("CARGO_BIN_EXE_eileen-stub-harness"))
+        .args([SCRIPT_ARG.into(), script.as_os_str().to_owned()]);
+    ended(spec, user).await
+}
+
+/// Starts the stub by `spec` with stderr handed over, writes a user line when `user` (a stub
 /// that fails before it reads stdin may have closed it already), and gives its stdout, stderr
 /// and exit code once it ends.
-async fn failing(script: &Path, user: bool) -> (Vec<String>, String, Option<i32>) {
-    let spec = ChildSpec {
-        raw_stderr: true,
-        ..ChildSpec::new("eileen-stub-harness", env!("CARGO_BIN_EXE_eileen-stub-harness"))
-            .args([SCRIPT_ARG.into(), script.as_os_str().to_owned()])
-    };
-    let mut stub = Stub::from_spec(&spec);
+pub(super) async fn ended(spec: ChildSpec, user: bool) -> (Vec<String>, String, Option<i32>) {
+    let mut stub = Stub::from_spec(&ChildSpec { raw_stderr: true, ..spec });
     let mut stderr = stub.child.take_stderr().unwrap();
     if user {
         stub.send(USER_LINE).await;
@@ -348,7 +350,7 @@ async fn a_script_that_does_not_parse_is_an_error_before_anything_is_played() {
 }
 
 #[tokio::test]
-async fn a_permission_request_ends_the_run_and_is_never_allowed() {
+async fn a_permission_request_without_a_guard_ends_the_run_and_is_never_allowed() {
     let (lines, stderr, code) = failing(&fixture("permission-request.ndjson"), true).await;
     let events = worker(&lines);
     assert_eq!(events, ["narration Starting"], "the lines before it, and nothing after");
