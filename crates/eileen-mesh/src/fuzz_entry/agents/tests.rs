@@ -15,7 +15,7 @@ use super::*;
 use crate::agents::NO_AGENT;
 use crate::permit::tests::{permit, want};
 
-const SEEDS: Range<u64> = 0..32;
+const SEEDS: Range<u64> = 0..48;
 
 #[derive(Default)]
 struct Draw {
