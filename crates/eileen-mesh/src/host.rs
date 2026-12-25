@@ -34,7 +34,7 @@ use std::time::Duration;
 use eileen_contracts::ids::{AgentId, AgentInputId, WallTime};
 use eileen_contracts::mesh::{
     AgentEnd, AgentEntry, AgentEvent, AgentNews, PermitAnswer, PermitBy, PermitEnd, QuestionPart,
-    RouteOffer, StartAgent, Want, WantNeed, can, name,
+    RouteOffer, StartAgent, Want, WantCovers, WantNeed, can, name,
 };
 use eileen_rt::channel::{self, Receiver, Sender, TrySendError};
 use eileen_rt::task::panic_message;
@@ -88,8 +88,9 @@ pub enum Told {
     Permit {
         /// That number.
         request: u64,
-        /// Whether the call may run.
-        allowed: bool,
+        /// What the agent may do: make this one call, or the same one again until it ends. `None`
+        /// for a no.
+        allowed: Option<WantCovers>,
         /// Who said so.
         by: PermitBy,
         /// What to tell the agent beside it.
@@ -300,7 +301,11 @@ impl Host {
                 pass(&mut book, answer.agent, told);
             }
             Some(Order::Permit(permit)) => {
-                let allowed = permit.answer == PermitAnswer::Allow;
+                let allowed = match permit.answer {
+                    PermitAnswer::AllowOnce => Some(WantCovers::ThisCall),
+                    PermitAnswer::AllowSame => Some(WantCovers::SameCall),
+                    PermitAnswer::Deny | PermitAnswer::Other => None,
+                };
                 let (request, by, words) = (permit.request, permit.by, permit.words);
                 let told = Told::Permit { request, allowed, by, words };
                 pass(&mut book, permit.agent, told);

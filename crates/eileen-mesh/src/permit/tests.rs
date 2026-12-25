@@ -34,7 +34,7 @@ pub(crate) fn permit(want: &Want, answer: PermitAnswer, by: PermitBy) -> PermitA
 fn the_digest_is_the_same_wherever_it_is_made() {
     // Worked out by another program from the text that RFC 8785 gives, so that a later release, or
     // one in another language, can be held to it.
-    let digest_of = "07971339aee7d798e9ec8e5bf3dbaba68422905f00411adc5b19ce7d47dac953";
+    let digest_of = "5df8bb5a460b9597fddb1474689d0e322ca2dd12e0427f6a084a4f529fa0146a";
     let want = want(&[WantNeed::Yes]);
     assert_eq!(digest(&want).unwrap(), digest_of);
 
@@ -44,12 +44,15 @@ fn the_digest_is_the_same_wherever_it_is_made() {
         ..want.clone()
     };
     assert_eq!(digest(&other_reasons).unwrap(), digest_of, "it is the same call");
+    for covers in [WantCovers::SameCall, WantCovers::Other] {
+        let offers_more = Want { covers, ..want.clone() };
+        assert_eq!(digest(&offers_more).unwrap(), digest_of, "the yes says what it is for");
+    }
     let changed = [
         Want { tool: text("Bash "), ..want.clone() },
         Want { folder: text("/home/dana"), ..want.clone() },
         Want { shows: Vec::new(), ..want.clone() },
-        Want { needs: vec![WantNeed::Finger], ..want.clone() },
-        Want { covers: WantCovers::SameCall, ..want },
+        Want { needs: vec![WantNeed::Finger], ..want },
     ];
     for changed in changed {
         assert_ne!(digest(&changed).unwrap(), digest_of, "{changed:?}");
@@ -61,20 +64,15 @@ fn whatever_this_release_leaves_out_gives_another_digest() {
     let whole = |later: &Value| written(later.as_object().unwrap().clone());
     let sent = serde_json::to_value(want(&[WantNeed::Yes])).unwrap();
     let mut later = Vec::new();
-    for (pointer, value) in [
-        ("", json!("until")),
-        ("/shows/0", json!("also")),
-        ("/needs", json!("two_people")),
-        ("/covers", json!("the_day")),
-    ] {
+    for (pointer, value) in
+        [("", json!("until")), ("/shows/0", json!("also")), ("/needs", json!("two_people"))]
+    {
         let mut sent = sent.clone();
         let place = sent.pointer_mut(pointer).unwrap();
         if let Some(fields) = place.as_object_mut() {
             fields.insert("later".to_owned(), value);
-        } else if let Some(items) = place.as_array_mut() {
-            items.push(value);
         } else {
-            *place = value;
+            place.as_array_mut().unwrap().push(value);
         }
         later.push(sent);
     }
@@ -108,7 +106,7 @@ fn a_yes_counts_only_from_who_can_give_all_that_the_call_needs() {
     for (needs, who) in table {
         let want = want(needs);
         for by in [Person, Mode, Rule, Other] {
-            let yes = allows(&want, &permit(&want, PermitAnswer::Allow, by));
+            let yes = allows(&want, &permit(&want, PermitAnswer::AllowOnce, by));
             let expected = if who.contains(&by) { Ok(true) } else { Err(BAD_REQUEST.to_owned()) };
             assert_eq!(yes.map_err(|refusal| refusal.code), expected, "{needs:?} by {by:?}");
             // Anybody can say no to anything, also to what they could not read.
@@ -120,15 +118,38 @@ fn a_yes_counts_only_from_who_can_give_all_that_the_call_needs() {
     }
 }
 
+/// What the bypass mode allowed is over with the mode, and what a finger allowed with the call.
+#[test]
+fn a_yes_that_lasts_is_the_persons_and_only_where_the_request_offers_it() {
+    use WantCovers::{Other, SameCall, ThisCall};
+    use WantNeed::{Bypass, Finger, Yes};
+    for (needs, covers, by, lasts) in [
+        (&[Yes][..], SameCall, PermitBy::Person, true),
+        (&[Yes], ThisCall, PermitBy::Person, false),
+        (&[Yes], Other, PermitBy::Person, false),
+        (&[Finger], SameCall, PermitBy::Person, false),
+        (&[Yes, Finger], SameCall, PermitBy::Person, false),
+        (&[Yes], SameCall, PermitBy::Bypass, false),
+        (&[Bypass], SameCall, PermitBy::Bypass, false),
+    ] {
+        let want = Want { covers, ..want(needs) };
+        let given = allows(&want, &permit(&want, PermitAnswer::AllowSame, by));
+        let expected = if lasts { Ok(true) } else { Err(BAD_REQUEST.to_owned()) };
+        assert_eq!(given.map_err(|refusal| refusal.code), expected, "{needs:?} {covers:?} {by:?}");
+        let once = allows(&want, &permit(&want, PermitAnswer::AllowOnce, by));
+        assert_eq!(once, Ok(true), "{needs:?} {covers:?} {by:?}: this one call");
+    }
+}
+
 #[test]
 fn a_yes_to_something_else_is_none() {
     let want = want(&[WantNeed::Yes]);
-    let yes = permit(&want, PermitAnswer::Allow, PermitBy::Person);
+    let yes = permit(&want, PermitAnswer::AllowOnce, PermitBy::Person);
     let shown = [String::new(), yes.shown.to_uppercase(), yes.shown.replacen('0', "1", 1)];
     for shown in shown {
         let refusal = allows(&want, &PermitAgent { shown, ..yes.clone() }).unwrap_err();
         assert_eq!(refusal.code, NOT_SHOWN);
     }
-    let more = Want { covers: WantCovers::SameCall, ..want };
-    assert_eq!(allows(&more, &yes).unwrap_err().code, NOT_SHOWN);
+    let elsewhere = Want { folder: text("/home/dana"), ..want };
+    assert_eq!(allows(&elsewhere, &yes).unwrap_err().code, NOT_SHOWN);
 }

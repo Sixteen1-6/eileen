@@ -90,8 +90,7 @@ impl SessionStarter for Player {
                     assert_eq!(answered, Some(Told::Answer(question, vec!["blue".into()])));
                     session.report(said("blue it is"));
                 }
-                "want" => wants(&mut session, WantNeed::Yes).await,
-                "want the mode" => wants(&mut session, WantNeed::Bypass).await,
+                task if task.starts_with("want") => wants(&mut session, task).await,
                 "wonder" => {
                     let text = Untrusted::new("which?".into());
                     session.ask(vec![QuestionPart { text, choices: vec![] }]).unwrap();
@@ -115,15 +114,17 @@ impl SessionStarter for Player {
     }
 }
 
-/// Wants something, and says what came of it.
-async fn wants(session: &mut Session, need: WantNeed) {
-    let number = match session.want(want(&[need])) {
+/// Wants what the task says, and says what came of it.
+async fn wants(session: &mut Session, task: &str) {
+    let need = if task == "want the mode" { WantNeed::Bypass } else { WantNeed::Yes };
+    let covers = if task == "want to repeat" { WantCovers::SameCall } else { WantCovers::ThisCall };
+    let number = match session.want(Want { covers, ..want(&[need]) }) {
         Ok(number) => number,
         Err(why) => return session.report(said(&why.to_string())),
     };
     if let Some(Told::Permit { request, allowed, by, words }) = session.next().await {
         assert_eq!(request, number);
-        session.report(said(&format!("{allowed} by {by:?}: {words:?}")));
+        session.report(said(&format!("{allowed:?} by {by:?}: {words:?}")));
     }
 }
 
@@ -429,8 +430,12 @@ async fn an_agent_asks_for_a_permission_only_where_its_home_can_give_it() {
 async fn a_session_hears_the_answer_to_what_it_wants() {
     let host = host();
     let desk = home(&host, &[can::PERMITS]);
-    for (number, answer) in [(1, PermitAnswer::Allow), (2, PermitAnswer::Deny)] {
-        host.ask_by(Some(&desk), name::START, start(number, "want")).unwrap();
+    for (number, answer, allowed) in [
+        (1, PermitAnswer::AllowOnce, Some(WantCovers::ThisCall)),
+        (2, PermitAnswer::AllowSame, Some(WantCovers::SameCall)),
+        (3, PermitAnswer::Deny, None),
+    ] {
+        host.ask_by(Some(&desk), name::START, start(number, "want to repeat")).unwrap();
         settle().await;
         let request = page(&host, number).agent.wants.unwrap();
         let words = Some("mind the lock".to_owned());
@@ -438,8 +443,7 @@ async fn a_session_hears_the_answer_to_what_it_wants() {
         let given = PermitAgent { agent: id(number), request, words, ..given };
         host.ask_by(Some(&desk), name::PERMIT, body(&given)).unwrap();
         settle().await;
-        let allowed = answer == PermitAnswer::Allow;
-        let heard = said(&format!("{allowed} by Person: Some(\"mind the lock\")"));
+        let heard = said(&format!("{allowed:?} by Person: Some(\"mind the lock\")"));
         assert_eq!(events(&host, number).last(), Some(&heard));
     }
 }

@@ -23,7 +23,7 @@ fn answer(request: u64, want: &Want, answer: PermitAnswer) -> PermitAgent {
 }
 
 fn yes(request: u64, want: &Want) -> PermitAgent {
-    answer(request, want, PermitAnswer::Allow)
+    answer(request, want, PermitAnswer::AllowOnce)
 }
 
 fn no(request: u64, want: &Want) -> PermitAgent {
@@ -103,7 +103,10 @@ fn a_yes_to_less_than_all_of_it_leaves_the_request_open_for_a_no() {
     let less = PermitAgent { shown: String::new(), ..yes(request, &want) };
     assert_eq!(refused(&mut agents, name::PERMIT, &less), NOT_SHOWN);
     let by_rule = PermitAgent { by: PermitBy::Rule, ..yes(request, &want) };
-    assert_eq!(refused(&mut agents, name::PERMIT, &by_rule), BAD_REQUEST);
+    let lasts = answer(request, &want, PermitAnswer::AllowSame);
+    for none in [by_rule, lasts] {
+        assert_eq!(refused(&mut agents, name::PERMIT, &none), BAD_REQUEST, "{none:?}");
+    }
     let long = PermitAgent { words: Some("x".repeat(MAX_LABEL_BYTES + 1)), ..yes(request, &want) };
     assert_eq!(refused(&mut agents, name::PERMIT, &long), TOO_LARGE);
     assert_eq!(agent(&mut agents).wants, Some(request));
