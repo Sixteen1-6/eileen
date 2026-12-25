@@ -43,6 +43,7 @@ unsafe extern "C" {
         space: Ref,
         bitmap_info: u32,
     ) -> Ref;
+    fn CGBitmapContextCreateImage(context: Ref) -> Ref;
     fn CGPathCreateWithRoundedRect(
         rect: Area,
         corner_width: f64,
@@ -172,6 +173,12 @@ impl Canvas {
         unsafe { CGContextFillRect(context, area) };
         // SAFETY: the layer begun above.
         unsafe { CGContextEndTransparencyLayer(context) };
+    }
+
+    /// The picture as it is now, a `CGImage`.
+    pub(super) fn image(&self) -> Option<Owned> {
+        // SAFETY: a context that draws into memory.
+        Owned::new(unsafe { CGBitmapContextCreateImage(self.as_ptr()) })
     }
 
     pub(super) const fn as_ptr(&self) -> Ref {
