@@ -24,6 +24,10 @@
 //! - **No agent wears the person down.** After three noes in a row its questions stop until the
 //!   person types `ask again`.
 //!
+//! `tests::drawn` holds this against whatever happens, in any order. `words` shows that nothing an
+//! agent wrote passes for a line of Eileen's
+//! (`nothing_an_agent_wrote_passes_for_a_line_of_eileens`).
+//!
 //! # Prior art
 //!
 //! Read on 2026-12-24. What each does with text that tries to look like its own is in `visible`.
