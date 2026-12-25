@@ -22,7 +22,7 @@ use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{Want, WantNeed};
 use eileen_mesh::backend::MeshError;
 use eileen_mesh::serve::Request;
-use eileen_platform::{CheckWords, PlatformError};
+use eileen_platform::{CheckAnswer, CheckWords, PlatformError};
 
 use super::answer::Yes;
 use super::visible::{NAME, columns, is_plain, is_word, name, rows};
@@ -197,6 +197,18 @@ pub(super) fn unasked(why: &Unasked) -> String {
     }
 }
 
+/// Why the system's check gave neither a yes nor a no; `None` where it gave one.
+pub(super) fn came_to_nothing(ended: Result<CheckAnswer, Unasked>) -> Option<String> {
+    let why = match ended {
+        Ok(CheckAnswer::Allowed | CheckAnswer::Denied) => return None,
+        Ok(CheckAnswer::NotRecognized) => "This computer did not take that for you.",
+        Ok(CheckAnswer::Closed) => "The window closed without an answer.",
+        Ok(CheckAnswer::Busy) => "This computer asks you something else right now.",
+        Err(why) => return Some(unasked(&why)),
+    };
+    Some(why.to_owned())
+}
+
 /// Why an answer did not get there. The other computer may have written it.
 pub(super) fn why(error: &MeshError, width: usize) -> String {
     part("why", &error.to_string(), width).join("\n")
@@ -225,7 +237,7 @@ pub(super) fn own(lines: &str, width: usize) -> String {
 }
 
 /// `time` in words, never longer than it is.
-fn time(time: Duration) -> String {
+pub(super) fn time(time: Duration) -> String {
     match time.as_secs() {
         0 | 1 => "a second".to_owned(),
         seconds @ 2..120 => format!("{seconds} seconds"),

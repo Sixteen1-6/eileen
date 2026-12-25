@@ -8,19 +8,24 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, SyncSender, sync_channel};
 use std::sync::{Mutex, PoisonError};
 
+use eileen_contracts::mesh::{BypassCovers, BypassEnds};
 use eileen_mesh::backend::Happened;
-use eileen_mesh::node::MachineId;
+use eileen_mesh::roster::Roster;
 use eileen_platform::{
     CheckQuestion, Deadline, FakePerson, PersonCheck, PlatformError, Subscription,
 };
+use eileen_stdx::clock::ManualClock;
+use eileen_stdx::ids::SeqIds;
 use tokio::sync::{Notify, oneshot};
 use tokio::task::yield_now;
 use tokio::time::{advance, sleep};
 
 use super::super::answer::Rule;
+pub(in crate::mesh) use super::super::record::tests::Folder;
+use super::super::record::tests::NOW;
 use super::super::tests::{bash, wanted};
 use super::super::words::LEAST_COLUMNS;
-use super::super::{READ, visible};
+use super::super::{READ, SOON, visible};
 use super::*;
 use crate::mesh::talk::Tty;
 use crate::wiring::person::tests::Asked;
@@ -34,7 +39,7 @@ pub(in crate::mesh) const ROOM: NonZeroUsize = NonZeroUsize::new(16).unwrap();
 pub(in crate::mesh) struct Screen(Arc<(Mutex<String>, Notify)>);
 
 impl Screen {
-    fn shown(&self) -> String {
+    pub(in crate::mesh) fn shown(&self) -> String {
         self.0.0.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
 }
@@ -79,18 +84,50 @@ impl Reader {
     }
 }
 
+/// The computer of every agent here.
+fn studio() -> MachineId {
+    MachineId::from_random([7; 16])
+}
+
 /// What the agents want, and what they were told.
-#[derive(Default)]
 struct Agents {
     open: Mutex<Vec<Request>>,
     told: Mutex<Vec<Answer>>,
     /// How the next answers go. Without one they get there.
     ways: Mutex<VecDeque<MeshError>>,
+    /// What their computer heard last that is allowed there, and what it says of it.
+    allowed: Mutex<Vec<Bypass>>,
+    shows: Mutex<Shows>,
+    turns: Notify,
+    /// Where it is put on record what that lets through.
+    folder: Folder,
 }
 
 impl Agents {
+    fn new(open: Vec<Request>) -> Self {
+        Self {
+            open: Mutex::new(open),
+            told: Mutex::default(),
+            ways: Mutex::default(),
+            allowed: Mutex::default(),
+            shows: Mutex::new(Shows::NotYet),
+            turns: Notify::new(),
+            folder: Folder::new(),
+        }
+    }
+
     fn told(&self) -> Vec<Answer> {
         self.told.lock().unwrap().clone()
+    }
+
+    fn allowed(&self) -> Vec<Bypass> {
+        self.allowed.lock().unwrap().clone()
+    }
+
+    /// Their computer says this now of whatever is allowed there.
+    fn says(&self, shows: Shows) {
+        *self.shows.lock().unwrap() = shows;
+        self.turns.notify_one();
     }
 }
 
@@ -104,12 +141,38 @@ impl Source for Arc<Agents> {
         request: &Request,
         answer: Answer,
     ) -> impl Future<Output = Result<(), MeshError>> + Send {
+        if matches!(answer, Answer::Mode(_)) {
+            let row = format!("allowed {}", request.number);
+            assert!(self.folder.rows().contains(&row), "it goes before it is on record");
+        }
         self.told.lock().unwrap().push(answer);
         let fails = self.ways.lock().unwrap().pop_front();
         if fails.is_none() {
             self.open.lock().unwrap().retain(|open| open != request);
         }
         ready(fails.map_or(Ok(()), Err))
+    }
+
+    fn computers(&self) -> Vec<Computer> {
+        vec![Computer { machine: studio(), label: "studio".to_owned() }]
+    }
+
+    fn agents(&self) -> Vec<Started> {
+        Vec::new()
+    }
+
+    fn allows(&self, machine: &MachineId, all: Vec<Bypass>) {
+        assert_eq!(*machine, studio());
+        *self.allowed.lock().unwrap() = all;
+    }
+
+    fn shown(&self, _machine: &MachineId, id: BypassId) -> Shows {
+        let is_allowed = self.allowed().iter().any(|one| one.id == id);
+        if is_allowed { *self.shows.lock().unwrap() } else { Shows::No }
+    }
+
+    async fn turned(&self) {
+        self.turns.notified().await;
     }
 }
 
@@ -147,7 +210,7 @@ impl Table {
         system: Person,
         at: impl FnOnce(Talk<Screen>) -> Talk<Screen>,
     ) -> Self {
-        let agents = Arc::new(Agents { open: Mutex::new(open), ..Agents::default() });
+        let agents = Arc::new(Agents::new(open));
         let (keys, typed) = channel::bounded("test.typed", ROOM);
         let (events, news) = channel::broadcast(ROOM);
         let (over, ended) = oneshot::channel();
@@ -156,7 +219,12 @@ impl Table {
         let opened = Arc::clone(&opens);
         let watching = asked.check.watch(Box::new(move |_| opened.notify_one()));
         let talk = at(Talk::new(typed, person.screen.clone()));
-        let terminal = Terminal::new(talk, Arc::clone(&agents), system);
+        let keeps = Keeps {
+            record: Record::new(&agents.folder.0),
+            clock: Arc::new(ManualClock::new(NOW)),
+            ids: Arc::new(SeqIds::new(1)),
+        };
+        let terminal = Terminal::new(talk, Arc::clone(&agents), system, keeps);
         let ends = async { drop(ended.await) };
         let runs = spawn("test.terminal", terminal.runs(news, says, ends));
         let keys = Some(keys);
@@ -164,8 +232,7 @@ impl Table {
     }
 
     fn happens(&self, what: Happened) {
-        let machine = MachineId::from_random([7; 16]);
-        assert!(self.events.send(MeshEvent { machine, what }).is_ok());
+        assert!(self.events.send(MeshEvent { machine: studio(), what }).is_ok());
     }
 
     /// An agent wants this too.
@@ -194,6 +261,27 @@ impl Table {
         self.types("yes").await;
         self.until("type `no` here.").await;
         timeout(HANG, self.opens.notified()).await.unwrap();
+    }
+
+    /// Has everything allowed for five minutes, and reads that it is.
+    async fn allows_everything(&mut self) {
+        self.types("allow everything on studio for 5 minutes").await;
+        self.until("ends it at any time.\n").await;
+        timeout(HANG, self.opens.notified()).await.unwrap();
+        assert_eq!(self.agents.allowed(), [], "a typed line allows nothing");
+        assert!(self.asked.check.answer(CheckAnswer::Allowed));
+        self.until("From now on everything is allowed on studio, for 5 minutes.").await;
+    }
+
+    /// What the agents were told, once they were.
+    async fn told(&self) -> Vec<Answer> {
+        let told = async {
+            while self.agents.told().is_empty() {
+                yield_now().await;
+            }
+        };
+        timeout(HANG, told).await.unwrap();
+        self.agents.told()
     }
 
     async fn ends(self) -> (Arc<Agents>, Asked) {
@@ -440,23 +528,137 @@ async fn once_the_input_ends_an_agent_hears_a_no_at_once() {
     table.keys = None;
     table.until("Nobody can type here any more").await;
     table.wants(run(1));
-    let told = async {
-        while table.agents.told().is_empty() {
-            yield_now().await;
+    assert_eq!(table.told().await, [Answer::Rule(Rule::Nobody.for_the_agent())]);
+    table.ends().await;
+}
+
+/// How a title begins and ends in what a terminal is sent.
+const TITLE: (&str, &str) = ("\u{1b}]0;", "\u{7}");
+
+#[tokio::test(start_paused = true)]
+async fn the_mode_lets_a_call_through_once_its_computer_shows_it_and_that_is_on_record() {
+    let (asked, xterm) = (Asked::new(), |name: &str| (name == "TERM").then(|| "xterm".into()));
+    let system = asked.person();
+    let mut table = Table::of(Vec::new(), asked, system, |talk| talk.titled(xterm));
+    table.allows_everything().await;
+    let id = BypassId::from_parts(1, 1);
+    let ends = BypassEnds::After { seconds: 5 * 60 };
+    assert_eq!(table.agents.allowed(), [Bypass { id, covers: BypassCovers::All, ends }]);
+    let title = format!("{}5 minutes left: everything allowed on studio{}", TITLE.0, TITLE.1);
+    table.until(&title).await;
+
+    table.wants(run(1));
+    for _ in 0..100 {
+        yield_now().await;
+    }
+    assert_eq!(table.agents.told(), [], "nothing shows it there yet");
+    // No event says that this changed, and the next look at the clock is a second away.
+    let before = Instant::now();
+    table.agents.says(Shows::Yes);
+    assert_eq!(table.told().await, [Answer::Mode(id)]);
+    assert_eq!(Instant::now(), before);
+
+    let screen = table.person.screen.clone();
+    let (agents, asked) = table.ends().await;
+    assert_eq!(agents.allowed(), [], "it ends there too");
+    assert_eq!(agents.folder.rows(), ["began", "allowed 1", "ended stopped"]);
+    let [(_, CheckBy::Finger, _)] = asked.check.asked()[..] else { panic!("one finger for all") };
+    let shown = screen.shown();
+    let (_, last) = shown.rsplit_once(TITLE.0).unwrap();
+    assert!(last.starts_with(TITLE.1), "the old title is not back: {last:?}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_mode_ends_with_its_time_although_nothing_else_happens() {
+    let mut table = Table::new(Vec::new());
+    table.agents.says(Shows::Yes);
+    let before = Instant::now();
+    table.allows_everything().await;
+    table.until("no longer allowed on studio: the time is over.").await;
+    let took = before.elapsed().checked_sub(Duration::from_mins(5)).unwrap();
+    assert!(took < Duration::from_secs(10), "{took:?}");
+    assert_eq!(table.agents.allowed(), []);
+    assert_eq!(table.agents.folder.rows(), ["began", "ended time"]);
+    table.wants(run(1));
+    table.until("asks for your yes.").await;
+}
+
+/// The reader's thread takes the line while this terminal stands still, and then all is due at once.
+#[tokio::test(start_paused = true)]
+async fn off_comes_before_a_yes_that_would_go_again() {
+    let mut table = Table::new(Vec::new());
+    table.agents.says(Shows::Yes);
+    table.allows_everything().await;
+    table.agents.ways.lock().unwrap().push_back(MeshError::NoAnswer);
+    table.wants(run(1));
+    let told = table.told().await;
+    // The news that it did not get there.
+    for _ in 0..100 {
+        yield_now().await;
+    }
+    table.sends(Typed::now("off")).await;
+    advance(SOON).await;
+    table.until("Everything is no longer allowed on studio").await;
+    table.until("asks for your yes.").await;
+    assert_eq!(table.agents.told(), told, "it goes again after `off`");
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_cannot_be_put_on_record_is_not_allowed() {
+    let mut table = Table::new(Vec::new());
+    std::fs::remove_dir(&table.agents.folder.0).unwrap();
+    table.types("allow everything").await;
+    table.until("nothing changed.").await;
+    // Nor is what comes after the record is lost.
+    std::fs::create_dir_all(&table.agents.folder.0).unwrap();
+    table.agents.says(Shows::Yes);
+    table.allows_everything().await;
+    std::fs::remove_dir_all(&table.agents.folder.0).unwrap();
+    table.wants(run(1));
+    table.until("asks for your yes.").await;
+    assert_eq!((table.agents.told(), table.agents.allowed()), (Vec::new(), Vec::new()));
+}
+
+#[test]
+fn everything_can_be_allowed_on_those_computers_alone_that_take_orders_from_here() {
+    let mut roster = Roster::new([1; 16], [1; 32]).unwrap();
+    for (number, label, reach, was_there) in [
+        (2, "gives orders", Some("desk:46370"), true),
+        (3, "takes orders", None, true),
+        (4, "was never there", None, false),
+    ] {
+        let other = Roster::new([number; 16], [number; 32]).unwrap();
+        let key = other.keys().public();
+        roster.pair(key, label, reach).unwrap();
+        if was_there {
+            roster.met(key, other.machine()).unwrap();
         }
-    };
-    timeout(HANG, told).await.unwrap();
-    let (agents, _) = table.ends().await;
-    assert_eq!(agents.told(), [Answer::Rule(Rule::Nobody.for_the_agent())]);
+    }
+    let there = take_orders(roster.paired().iter());
+    let labels: Vec<_> = there.iter().map(|one| one.label.as_str()).collect();
+    assert_eq!(labels, ["takes orders"]);
 }
 
 #[test]
 fn only_a_yes_allows_and_each_answer_says_whose_it_is() {
     let words = || "use the tests".to_owned();
     let (once, same, no) = (PermitAnswer::AllowOnce, PermitAnswer::AllowSame, PermitAnswer::Deny);
-    assert_eq!(permit_of(Answer::Yes(Yes::Once)), (once, PermitBy::Person, None));
-    assert_eq!(permit_of(Answer::Yes(Yes::Always)), (same, PermitBy::Person, None));
-    assert_eq!(permit_of(Answer::No(None)), (no, PermitBy::Person, None));
-    assert_eq!(permit_of(Answer::No(Some(words()))), (no, PermitBy::Person, Some(words())));
-    assert_eq!(permit_of(Answer::Rule("use the tests")), (no, PermitBy::Rule, Some(words())));
+    let (person, mode) = (PermitBy::Person, PermitBy::Bypass);
+    let mut blocked = run(1);
+    blocked.want.needs = vec![WantNeed::Finger, WantNeed::Bypass];
+    let by_mode = || Answer::Mode(BypassId::from_parts(1, 1));
+    for (request, answer, goes) in [
+        (run(1), Answer::Yes(Yes::Once), (once, person, None)),
+        (run(1), Answer::Yes(Yes::Always), (same, person, None)),
+        (run(1), Answer::No(None), (no, person, None)),
+        (run(1), Answer::No(Some(words())), (no, person, Some(words()))),
+        (run(1), Answer::Rule("use the tests"), (no, PermitBy::Rule, Some(words()))),
+        (run(1), by_mode(), (once, mode, None)),
+        // The finger is asked for as well, but only the mode opens it.
+        (blocked.clone(), Answer::Yes(Yes::Once), (once, mode, None)),
+        (blocked.clone(), Answer::No(None), (no, person, None)),
+        (blocked, by_mode(), (once, mode, None)),
+    ] {
+        assert_eq!(permit_of(&request, answer.clone()), goes, "{answer:?}");
+    }
 }

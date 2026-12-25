@@ -39,7 +39,7 @@ const BEGINS: &str = "allowed.";
 const ENDS: &str = ".jsonl";
 
 /// Why it is over that everything was allowed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum End {
     /// The person turned it off here.
     TurnedOff,
@@ -49,10 +49,14 @@ pub(super) enum End {
     Replaced,
     /// Somebody ended it at that computer, or Eileen was started again there.
     There,
+    /// Nothing there shows it to whoever sits at that computer.
+    NotShown,
     /// That computer's Eileen does not know it.
     TooOld,
     /// The agent ended.
     AgentEnded,
+    /// That computer is not paired with this one any more.
+    Unpaired,
     /// A row could not be written.
     NoRecord,
     /// Nobody can read or type here any more.
@@ -68,8 +72,10 @@ impl End {
             Self::Time => "time",
             Self::Replaced => "replaced",
             Self::There => "there",
+            Self::NotShown => "not_shown",
             Self::TooOld => "too_old",
             Self::AgentEnded => "agent_ended",
+            Self::Unpaired => "unpaired",
             Self::NoRecord => "no_record",
             Self::Nobody => "nobody",
             Self::Stopped => "stopped",
@@ -150,17 +156,16 @@ fn told(c: char) -> String {
     units.iter().map(|unit| format!("\\u{unit:04x}")).collect::<Vec<_>>().concat()
 }
 
-/// The files, and the one that is open.
+/// The files. None stays open, or the rows would go on into one that somebody removed.
 #[derive(Debug)]
 pub(in crate::mesh) struct Record {
     folder: PathBuf,
-    today: Option<(Date, File)>,
 }
 
 impl Record {
     /// The record in `folder`, which is there and which only this user can read.
     pub(in crate::mesh) fn new(folder: &Path) -> Self {
-        Self { folder: folder.to_owned(), today: None }
+        Self { folder: folder.to_owned() }
     }
 
     /// The file that a row of that time goes into.
@@ -168,30 +173,18 @@ impl Record {
         self.folder.join(format!("{BEGINS}{}{ENDS}", at.date()))
     }
 
-    /// Opens the file of that time, as the next row does. So whoever wants to put something on
-    /// record can hear beforehand that this does not work.
-    pub(super) fn opens(&mut self, at: WallTime) -> io::Result<()> {
-        self.today = Some(self.takes(at)?);
-        Ok(())
+    /// Opens the file of that time, as each row does. So whoever wants to put something on record
+    /// can hear beforehand that this does not work.
+    pub(super) fn opens(&self, at: WallTime) -> io::Result<()> {
+        ends_a_line(&self.file(at)).map(drop)
     }
 
     /// Writes a row, and waits until it is on the disk.
-    pub(super) fn write(&mut self, row: &Row<'_>, at: WallTime) -> io::Result<()> {
+    pub(super) fn write(&self, row: &Row<'_>, at: WallTime) -> io::Result<()> {
         let line = row.line(at)?;
-        // After a failure it is opened anew, since a part of the row may stand there.
-        let (day, mut file) = self.takes(at)?;
+        let mut file = ends_a_line(&self.file(at))?;
         file.write_all(line.as_bytes())?;
-        file.sync_data()?;
-        self.today = Some((day, file));
-        Ok(())
-    }
-
-    fn takes(&mut self, at: WallTime) -> io::Result<(Date, File)> {
-        let day = at.date();
-        match self.today.take() {
-            Some((open, file)) if open == day => Ok((day, file)),
-            _ => Ok((day, ends_a_line(&self.file(at))?)),
-        }
+        file.sync_data()
     }
 
     /// Removes the files that are too old. One that cannot be removed goes at the next time.
@@ -228,7 +221,7 @@ fn ends_a_line(path: &Path) -> io::Result<File> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(in crate::mesh) mod tests {
     use std::env::temp_dir;
     use std::process::id;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -243,13 +236,13 @@ mod tests {
     /// A day in microseconds.
     const DAY: i64 = 24 * 60 * 60 * 1_000_000;
     /// 2026-12-25, a little after midnight.
-    const NOW: WallTime = WallTime(1_798_156_800_000_000 + 61_000_000);
+    pub(in crate::mesh) const NOW: WallTime = WallTime(1_798_156_800_000_000 + 61_000_000);
 
     /// A folder of one test, which is gone after it.
-    struct Folder(PathBuf);
+    pub(in crate::mesh) struct Folder(pub(in crate::mesh) PathBuf);
 
     impl Folder {
-        fn new() -> Self {
+        pub(in crate::mesh) fn new() -> Self {
             static LAST: AtomicU32 = AtomicU32::new(0);
             let number = LAST.fetch_add(1, Ordering::Relaxed);
             let folder = temp_dir().join(format!("eileen-mesh-record-{}-{number}", id()));
@@ -258,7 +251,7 @@ mod tests {
             Self(folder)
         }
 
-        fn names(&self) -> Vec<String> {
+        pub(in crate::mesh) fn names(&self) -> Vec<String> {
             let entries = fs::read_dir(&self.0).unwrap();
             let mut names: Vec<_> =
                 entries.map(|one| one.unwrap().file_name().into_string().unwrap()).collect();
@@ -268,6 +261,19 @@ mod tests {
 
         fn read(&self, name: &str) -> String {
             fs::read_to_string(self.0.join(name)).unwrap()
+        }
+
+        /// What each row of the only day says: `began`, `allowed 3` or `ended time`.
+        pub(in crate::mesh) fn rows(&self) -> Vec<String> {
+            let names = self.names();
+            let [day] = names.as_slice() else { panic!("{names:?}") };
+            let says = |row: &str| {
+                let row: Value = serde_json::from_str(row).unwrap();
+                let more = [&row["request"], &row["why"]].into_iter().find(|one| !one.is_null());
+                let what = row["what"].as_str().unwrap().to_owned();
+                more.map_or_else(|| what.clone(), |more| format!("{what} {more}").replace('"', ""))
+            };
+            self.read(day).lines().map(says).collect()
         }
     }
 
@@ -319,8 +325,10 @@ mod tests {
             (End::Time, "time"),
             (End::Replaced, "replaced"),
             (End::There, "there"),
+            (End::NotShown, "not_shown"),
             (End::TooOld, "too_old"),
             (End::AgentEnded, "agent_ended"),
+            (End::Unpaired, "unpaired"),
             (End::NoRecord, "no_record"),
             (End::Nobody, "nobody"),
             (End::Stopped, "stopped"),
@@ -355,7 +363,7 @@ mod tests {
     #[test]
     fn each_day_has_a_file_of_its_own_for_this_user_alone() {
         let folder = Folder::new();
-        let mut record = Record::new(&folder.0);
+        let record = Record::new(&folder.0);
         let target = desk();
         let bypass = BypassId::from_parts(1, 2);
         let row = Row::Began { bypass, target: &target, time: None };
@@ -374,6 +382,10 @@ mod tests {
         // Another run goes on in the same file.
         Record::new(&folder.0).write(&row, NOW).unwrap();
         assert_eq!(folder.read(TODAY), row.line(NOW).unwrap().repeat(3));
+        // One that somebody removed takes no row along.
+        fs::remove_file(folder.0.join(TODAY)).unwrap();
+        record.write(&row, NOW).unwrap();
+        assert_eq!(folder.read(TODAY), row.line(NOW).unwrap());
     }
 
     #[test]
@@ -382,7 +394,7 @@ mod tests {
         fs::write(folder.0.join(TODAY), "{\"format\":2}\n{\"format\":1,\"at").unwrap();
         let target = desk();
         let row = Row::Began { bypass: BypassId::from_parts(1, 2), target: &target, time: None };
-        let mut record = Record::new(&folder.0);
+        let record = Record::new(&folder.0);
         record.write(&row, NOW).unwrap();
         let line = row.line(NOW).unwrap();
         let read = format!("{{\"format\":2}}\n{{\"format\":1,\"at\n{line}");
@@ -394,7 +406,7 @@ mod tests {
         let folder = Folder::new();
         let target = desk();
         let row = Row::Began { bypass: BypassId::from_parts(1, 2), target: &target, time: None };
-        let mut record = Record::new(&folder.0.join("gone"));
+        let record = Record::new(&folder.0.join("gone"));
         assert_eq!(record.opens(NOW).unwrap_err().kind(), io::ErrorKind::NotFound);
         assert_eq!(record.write(&row, NOW).unwrap_err().kind(), io::ErrorKind::NotFound);
         // It goes on once that is mended.

@@ -6,29 +6,42 @@
 //!   must not wait for that, nor an answer that is on its way.
 //! - **It waits for nobody.** The system's check blocks a thread of its own, and an answer goes in
 //!   a task of its own. How each ended comes back as [`Done`].
-//! - **No check outlives this program.** The end takes an open one back before anything else and
-//!   waits for its window. So does whoever drops this.
+//! - **No check outlives this program**, and nothing is allowed without the person any longer. The end
+//!   takes an open check back before anything else and waits for its window. So does whoever drops
+//!   this.
+//! - **Every time here counts a sleep of this computer** ([`Elapsed`]). A timer does not, so the clock
+//!   is looked at whenever something happens.
 
 use std::future::{Future, pending};
-use std::io::Write;
+use std::io::{self, Write};
 use std::num::NonZeroUsize;
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use eileen_contracts::mesh::{PermitAnswer, PermitBy};
+use eileen_contracts::ids::BypassId;
+use eileen_contracts::mesh::{Bypass, PermitAnswer, PermitBy, WantNeed};
 use eileen_mesh::backend::{MeshError, MeshEvent};
-use eileen_mesh::serve::{Permits, Request};
+use eileen_mesh::elapsed::Elapsed;
+use eileen_mesh::node::MachineId;
+use eileen_mesh::roster::Paired;
+use eileen_mesh::serve::{Node, Permits, Request, Shows, Started};
 use eileen_platform::{CheckAnswer, CheckBy, CheckWords};
 use eileen_rt::channel::{self, Receiver, Sender};
 use eileen_rt::task::{spawn, spawn_blocking};
+use eileen_stdx::clock::Clock;
+use eileen_stdx::ids::Ids;
 use tokio::runtime::Handle;
 use tokio::sync::broadcast::{self, error::RecvError};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until, timeout};
 
+use super::allow::{Computer, There};
 use super::answer::{Answer, Yes};
+pub(in crate::mesh) use super::record::Record;
+use super::record::Row;
 use super::{Asks, Key, Out};
+use crate::mesh::mode::{On, title};
 use crate::mesh::talk::{Talk, Typed};
 use crate::wiring::person::{Person, Question, Unasked};
 
@@ -37,11 +50,26 @@ const WINDOW_GOES: Duration = Duration::from_secs(3);
 /// The most ends of checks and answers that wait to be heard.
 const MAX_DONE: NonZeroUsize = NonZeroUsize::new(16).unwrap();
 
+/// All that it takes to ask a person what the agents elsewhere want, and to answer for them.
+pub(in crate::mesh) struct Asker {
+    pub(in crate::mesh) node: Node,
+    pub(in crate::mesh) permits: Permits,
+    pub(in crate::mesh) person: Person,
+    pub(in crate::mesh) keeps: Keeps,
+}
+
+/// Where what is let through without the person is put on record, and what a row takes.
+pub(in crate::mesh) struct Keeps {
+    pub(in crate::mesh) record: Record,
+    pub(in crate::mesh) clock: Arc<dyn Clock>,
+    pub(in crate::mesh) ids: Arc<dyn Ids>,
+}
+
 /// Shows in `talk` what `says` makes of each event, until `over`. With an asker it also asks that
 /// person what the agents want, and answers for them. Dropping what this gives stops nothing.
 pub(in crate::mesh) fn starts<W: Write + Send + 'static>(
     talk: Talk<W>,
-    asker: Option<(Permits, Person)>,
+    asker: Option<Asker>,
     events: broadcast::Receiver<MeshEvent>,
     says: impl Fn(&MeshEvent) -> Option<String> + Send + 'static,
     over: impl Future<Output = ()> + Send + 'static,
@@ -53,13 +81,14 @@ pub(in crate::mesh) fn starts<W: Write + Send + 'static>(
 
 async fn runs<W: Write>(
     mut talk: Talk<W>,
-    asker: Option<(Permits, Person)>,
+    asker: Option<Asker>,
     mut events: broadcast::Receiver<MeshEvent>,
     says: impl Fn(&MeshEvent) -> Option<String>,
     over: impl Future<Output = ()>,
 ) {
-    if let Some((permits, person)) = asker {
-        return Terminal::new(talk, permits, person).runs(events, says, over).await;
+    if let Some(Asker { node, permits, person, keeps }) = asker {
+        let source = Elsewhere { node, permits };
+        return Terminal::new(talk, source, person, keeps).runs(events, says, over).await;
     }
     let mut over = pin!(over);
     loop {
@@ -94,7 +123,7 @@ async fn until(due: Option<Instant>) {
     }
 }
 
-/// What is open, and the way back for an answer: [`Permits`], or a test's own.
+/// The agents on other computers and the way to them: [`Elsewhere`], or a test's own.
 trait Source: Send + Sync + 'static {
     /// [`Permits::open`].
     fn open(&self) -> Vec<Request>;
@@ -104,24 +133,74 @@ trait Source: Send + Sync + 'static {
         request: &Request,
         answer: Answer,
     ) -> impl Future<Output = Result<(), MeshError>> + Send;
+    /// The computers that take orders from here.
+    fn computers(&self) -> Vec<Computer>;
+    /// [`Permits::agents`].
+    fn agents(&self) -> Vec<Started>;
+    /// [`Permits::mode`].
+    fn allows(&self, machine: &MachineId, all: Vec<Bypass>);
+    /// [`Permits::shown`].
+    fn shown(&self, machine: &MachineId, id: BypassId) -> Shows;
+    /// [`Permits::turned`].
+    fn turned(&self) -> impl Future<Output = ()> + Send;
 }
 
-impl Source for Permits {
+/// This computer's node, and its one way to answer.
+struct Elsewhere {
+    node: Node,
+    permits: Permits,
+}
+
+impl Source for Elsewhere {
     fn open(&self) -> Vec<Request> {
-        Self::open(self)
+        self.permits.open()
     }
 
     async fn settle(&self, request: &Request, answer: Answer) -> Result<(), MeshError> {
-        let (answer, by, words) = permit_of(answer);
-        Self::settle(self, request, answer, by, words).await.map(drop)
+        let (answer, by, words) = permit_of(request, answer);
+        self.permits.settle(request, answer, by, words).await.map(drop)
+    }
+
+    fn computers(&self) -> Vec<Computer> {
+        take_orders(self.node.paired().iter().map(|(paired, _)| paired))
+    }
+
+    fn agents(&self) -> Vec<Started> {
+        self.permits.agents()
+    }
+
+    fn allows(&self, machine: &MachineId, all: Vec<Bypass>) {
+        self.permits.mode(machine, all);
+    }
+
+    fn shown(&self, machine: &MachineId, id: BypassId) -> Shows {
+        self.permits.shown(machine, id)
+    }
+
+    async fn turned(&self) {
+        self.permits.turned().await;
     }
 }
 
-/// What `answer` allows, whose it is, and what the agent hears beside it.
-fn permit_of(answer: Answer) -> (PermitAnswer, PermitBy, Option<String>) {
+/// Those of these computers that take orders from here. One that was never connected has said no
+/// name of its own yet.
+fn take_orders<'a>(paired: impl Iterator<Item = &'a Paired>) -> Vec<Computer> {
+    let computer = |one: &Paired| {
+        let (machine, label) = (one.machine()?.clone(), one.label().to_owned());
+        Some(Computer { machine, label })
+    };
+    paired.filter(|one| !one.home()).filter_map(computer).collect()
+}
+
+/// What `answer` allows, by what, and what the agent hears beside it. What no yes opens goes by the
+/// bypass mode, also where it took the person's finger too.
+fn permit_of(request: &Request, answer: Answer) -> (PermitAnswer, PermitBy, Option<String>) {
+    let is_blocked = request.want.needs.contains(&WantNeed::Bypass);
     match answer {
+        Answer::Yes(Yes::Once) if is_blocked => (PermitAnswer::AllowOnce, PermitBy::Bypass, None),
         Answer::Yes(Yes::Once) => (PermitAnswer::AllowOnce, PermitBy::Person, None),
         Answer::Yes(Yes::Always) => (PermitAnswer::AllowSame, PermitBy::Person, None),
+        Answer::Mode(_) => (PermitAnswer::AllowOnce, PermitBy::Bypass, None),
         Answer::No(words) => (PermitAnswer::Deny, PermitBy::Person, words),
         Answer::Rule(why) => (PermitAnswer::Deny, PermitBy::Rule, Some(why.to_owned())),
     }
@@ -143,10 +222,10 @@ struct Terminal<W: Write, S> {
 }
 
 impl<W: Write, S: Source> Terminal<W, S> {
-    fn new(talk: Talk<W>, source: S, person: Person) -> Self {
+    fn new(talk: Talk<W>, source: S, person: Person, keeps: Keeps) -> Self {
         let (tells, done) = channel::bounded("mesh.asks", MAX_DONE);
-        let (source, start) = (Arc::new(source), Instant::now());
-        let hands = Hands { talk, start, source, person, tells, check: None };
+        let (source, elapsed) = (Arc::new(source), Elapsed::start());
+        let hands = Hands { talk, elapsed, source, person, keeps, tells, check: None };
         Self { asks: Asks::default(), hands, done }
     }
 
@@ -160,26 +239,25 @@ impl<W: Write, S: Source> Terminal<W, S> {
         // What was open before this program started.
         self.looks();
         loop {
-            let now = self.hands.now();
-            if self.asks.due().is_some_and(|due| due <= now) {
-                self.asks.tick(now, &mut self.hands);
-            }
-            let due = self.asks.due().map(|due| self.hands.start + due);
+            let due = self.asks.due().map(|due| self.hands.elapsed.instant(due));
             tokio::select! {
                 biased;
                 () = &mut over => break,
                 typed = self.hands.talk.typed(), if listens => {
                     listens = typed.is_some();
-                    let now = self.hands.now();
                     if let Some(Typed { line, at }) = typed {
-                        let at = at.saturating_duration_since(self.hands.start);
+                        // `off` comes before what is due, which may be a yes that goes again.
+                        let is_off = self.asks.is_off(&line);
+                        let now = if is_off { self.hands.now() } else { self.catches_up() };
+                        let at = self.hands.time_of(at);
                         self.asks.typed(&line, at, now, &mut self.hands);
                     } else {
+                        let now = self.catches_up();
                         self.asks.leave(now, &mut self.hands);
                     }
                 }
                 Some(done) = self.done.recv() => {
-                    let now = self.hands.now();
+                    let now = self.catches_up();
                     match done {
                         Done::Checked(ended) => self.asks.checked(ended, now, &mut self.hands),
                         Done::Settled(key, went) => {
@@ -193,10 +271,14 @@ impl<W: Write, S: Source> Terminal<W, S> {
                     }
                     self.looks();
                 }
-                () = until(due) => {}
+                () = self.hands.source.turned() => self.looks(),
+                () = until(due) => {
+                    self.catches_up();
+                }
             }
         }
-        self.asks.take_back(&mut self.hands);
+        let now = self.hands.now();
+        self.asks.stops(now, &mut self.hands);
         // Nobody hears how anything ends any more.
         self.done.close();
         if let Some((_, window)) = self.hands.check.take() {
@@ -204,8 +286,18 @@ impl<W: Write, S: Source> Terminal<W, S> {
         }
     }
 
+    /// Does what is due, since a timer rings late after a sleep, and gives the time.
+    fn catches_up(&mut self) -> Duration {
+        let now = self.hands.now();
+        if self.asks.due().is_some_and(|due| due <= now) {
+            self.asks.tick(now, &mut self.hands);
+        }
+        self.hands.now()
+    }
+
     fn looks(&mut self) {
-        let (open, now) = (self.hands.source.open(), self.hands.now());
+        let now = self.catches_up();
+        let open = self.hands.source.open();
         self.asks.look(open, now, &mut self.hands);
     }
 }
@@ -213,21 +305,28 @@ impl<W: Write, S: Source> Terminal<W, S> {
 /// Does what [`Asks`] says.
 struct Hands<W: Write, S> {
     talk: Talk<W>,
-    start: Instant,
+    elapsed: Elapsed,
     source: Arc<S>,
     person: Person,
+    keeps: Keeps,
     tells: Sender<Done>,
     /// The last check, and what ends once its window has gone.
     check: Option<(Arc<Question>, JoinHandle<()>)>,
 }
 
 impl<W: Write, S> Hands<W, S> {
-    fn now(&self) -> Duration {
-        self.start.elapsed()
+    /// When `at` was, as the time is told here.
+    fn time_of(&mut self, at: Instant) -> Duration {
+        let (time, now) = (self.elapsed.now(), Instant::now());
+        (time + at.saturating_duration_since(now)).saturating_sub(now.saturating_duration_since(at))
     }
 }
 
 impl<W: Write, S: Source> Out for Hands<W, S> {
+    fn now(&mut self) -> Duration {
+        self.elapsed.now()
+    }
+
     fn columns(&self) -> Option<usize> {
         self.talk.columns()
     }
@@ -238,7 +337,7 @@ impl<W: Write, S: Source> Out for Hands<W, S> {
 
     fn pose(&mut self, lines: &str) -> Option<Duration> {
         let since = self.talk.pose(lines).ok()?;
-        Some(since.saturating_duration_since(self.start))
+        Some(self.time_of(since))
     }
 
     fn ring(&mut self) {
@@ -265,6 +364,7 @@ impl<W: Write, S: Source> Out for Hands<W, S> {
     fn send(&mut self, request: &Request, answer: Answer) {
         let said = match answer {
             Answer::Yes(yes) => yes.word(),
+            Answer::Mode(_) => "yes, by the mode",
             Answer::No(_) => "no",
             Answer::Rule(_) => "no, by rule",
         };
@@ -276,6 +376,44 @@ impl<W: Write, S: Source> Out for Hands<W, S> {
             let went = source.settle(&request, answer).await;
             drop(tells.send(Done::Settled(Key::of(&request), went)).await);
         });
+    }
+
+    fn there(&self) -> There {
+        let (computers, agents) = (self.source.computers(), self.source.agents());
+        There { computers, agents, now: self.keeps.clock.wall() }
+    }
+
+    fn id(&mut self) -> BypassId {
+        BypassId::from_ulid(self.keeps.ids.ulid())
+    }
+
+    fn can_record(&mut self) -> io::Result<()> {
+        self.keeps.record.opens(self.keeps.clock.wall())
+    }
+
+    fn records(&mut self, row: &Row<'_>) -> io::Result<()> {
+        let written = self.keeps.record.write(row, self.keeps.clock.wall());
+        if let Err(error) = &written {
+            tracing::warn!(%error, "what is let through cannot be put on record");
+        }
+        written
+    }
+
+    fn record_file(&self) -> String {
+        self.keeps.record.file(self.keeps.clock.wall()).display().to_string()
+    }
+
+    fn allows(&mut self, machine: &MachineId, all: Vec<Bypass>) {
+        tracing::info!(%machine, ?all, "everything is allowed there");
+        self.source.allows(machine, all);
+    }
+
+    fn shown(&self, machine: &MachineId, id: BypassId) -> Shows {
+        self.source.shown(machine, id)
+    }
+
+    fn is_on(&mut self, on: &[On]) {
+        self.talk.title(title(on).as_deref());
     }
 }
 

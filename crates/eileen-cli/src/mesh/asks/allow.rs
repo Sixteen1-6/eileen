@@ -7,9 +7,9 @@
 //!   words are in it.
 //! - **A name is somebody who is there now**, as this terminal shows it or as the person gave it.
 //!   One that fits nobody allows nothing, and the person reads which names there are.
-//! - **Those that nothing tells apart are meant together**: agents of one name on one computer, and
-//!   computers of one name. The question says how many they are. For agents of one name on several
-//!   computers the person names the computer too.
+//! - **Of agents that share a name the person picks one**, by its number in a list that says where
+//!   each runs and when it was started. Computers that share one are meant together, and the question
+//!   says how many they are.
 //!
 //! # Prior art
 //!
@@ -19,11 +19,12 @@
 //! from a setting, and neither says beforehand what follows from it. Here the person says for whom
 //! and how long each time, and reads both before they answer.
 
+use std::cmp::Reverse;
 use std::time::Duration;
 
-use eileen_contracts::ids::{AgentId, Untrusted};
-use eileen_contracts::jobs::Route;
+use eileen_contracts::ids::{AgentId, WallTime};
 use eileen_mesh::node::MachineId;
+use eileen_mesh::serve::{Request, Started};
 use eileen_platform::{CheckWords, PlatformError};
 
 use super::visible::name;
@@ -47,29 +48,22 @@ pub(super) struct Computer {
     pub(super) label: String,
 }
 
-/// An agent that this computer started on another one, where it runs.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Started {
-    pub(super) machine: MachineId,
-    pub(super) computer: String,
-    pub(super) agent: AgentId,
-    pub(super) label: Untrusted<String>,
-    pub(super) route: Route,
-}
-
-impl Started {
-    /// What the person can call it. One without a name goes by its AI's.
-    fn called(&self) -> &str {
-        let label = self.label.get();
-        if label.is_empty() { self.route.display_name() } else { label }
-    }
-}
-
 /// Whoever everything can be allowed for.
 #[derive(Debug, Clone, Default)]
 pub(super) struct There {
     pub(super) computers: Vec<Computer>,
     pub(super) agents: Vec<Started>,
+    /// The time now, to say how long ago each of these was started.
+    pub(super) now: WallTime,
+}
+
+/// Why a line allows nothing yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Unclear {
+    /// It is for nobody who is there. This says what can be typed.
+    Nobody(String),
+    /// It fits each of these agents, and this lists them. The person picks one by its number.
+    Several(String, Vec<Target>),
 }
 
 /// The agents that this computer started on another one, later ones too, or one of them.
@@ -79,6 +73,18 @@ pub(super) struct Target {
     pub(super) agent: Option<AgentId>,
     /// `desk`, or `Claude on desk (fix-login)`.
     pub(super) name: String,
+}
+
+impl Target {
+    /// Whether whatever is allowed for `other` is allowed for this one too.
+    pub(super) fn holds(&self, other: &Self) -> bool {
+        self.machine == other.machine && (self.agent.is_none() || self.agent == other.agent)
+    }
+
+    /// Whether `request` is of this one.
+    pub(super) fn is_of(&self, request: &Request) -> bool {
+        self.machine == request.machine && self.agent.is_none_or(|agent| agent == request.agent)
+    }
 }
 
 /// A line that begins with `allow everything`.
@@ -103,7 +109,7 @@ impl<'a> Wish<'a> {
     }
 
     /// Whom of those who are `there` it means, or what the person can type instead.
-    pub(super) fn whom(self, there: &There) -> Result<Vec<Target>, String> {
+    pub(super) fn whom(self, there: &There) -> Result<Vec<Target>, Unclear> {
         let (word, called) = first_word(self.whom);
         if word.is_empty() {
             return there.everybody();
@@ -114,7 +120,8 @@ impl<'a> Wish<'a> {
         if is(word, "for") {
             return there.agents_called(called);
         }
-        Err(format!("Eileen does not know what {} says there. {FORMS}", name(self.whom)))
+        let says = format!("Eileen does not know what {} says there. {FORMS}", name(self.whom));
+        Err(Unclear::Nobody(says))
     }
 }
 
@@ -168,57 +175,92 @@ fn how_long(text: &str) -> Option<Duration> {
 }
 
 impl There {
-    fn everybody(&self) -> Result<Vec<Target>, String> {
+    /// Whether `target` is among them.
+    pub(super) fn has(&self, target: &Target) -> bool {
+        let is_agent =
+            |id| self.agents.iter().any(|one| (&one.machine, one.agent) == (&target.machine, id));
+        self.computers.iter().any(|one| one.machine == target.machine)
+            && target.agent.is_none_or(is_agent)
+    }
+
+    fn everybody(&self) -> Result<Vec<Target>, Unclear> {
         if self.computers.is_empty() {
-            return Err("No computer that takes orders from here was connected yet.".to_owned());
+            let none = "No computer that takes orders from here was connected yet.";
+            return Err(Unclear::Nobody(none.to_owned()));
         }
         Ok(self.computers.iter().map(on).collect())
     }
 
-    fn on(&self, called: &str) -> Result<Vec<Target>, String> {
+    fn on(&self, called: &str) -> Result<Vec<Target>, Unclear> {
         let everybody = self.everybody()?;
         let computers = self.computers_called(called);
         if computers.is_empty() {
             let known = listed(everybody.iter().map(|one| one.name.clone()));
             let called = name(bare(called));
-            return Err(format!("No computer here is called {called}. There is {known}. {FORMS}"));
+            let says = format!("No computer here is called {called}. There is {known}. {FORMS}");
+            return Err(Unclear::Nobody(says));
         }
         Ok(computers.into_iter().map(on).collect())
     }
 
-    fn agents_called(&self, called: &str) -> Result<Vec<Target>, String> {
-        let mut agents = those(&self.agents, Started::called, called);
-        let mut parts = parted(called, " on ");
+    fn agents_called(&self, words: &str) -> Result<Vec<Target>, Unclear> {
+        let mut agents = those(&self.agents, called, words);
+        let mut parts = parted(words, " on ");
         while agents.is_empty()
             && let Some((agent, computer)) = parts.next()
         {
             let on = self.computers_called(computer);
-            agents = those(&self.agents, Started::called, agent);
+            agents = those(&self.agents, called, agent);
             agents.retain(|agent| on.iter().any(|on| on.machine == agent.machine));
         }
-        let mut on: Vec<_> = agents.iter().map(|one| name(&one.computer)).collect();
-        on.sort_unstable();
-        on.dedup();
-        let called = name(bare(called));
-        match on.as_slice() {
+        let called = name(bare(words));
+        match agents.as_slice() {
             [] => {
-                let known = listed(self.agents.iter().map(|one| name(one.called())));
+                let known = listed(self.agents.iter().map(|one| name(self::called(one))));
                 let known =
                     if known.is_empty() { "None runs now" } else { &format!("There is {known}") };
-                Err(format!("No agent here is called {called}. {known}. {FORMS}"))
+                let says = format!("No agent here is called {called}. {known}. {FORMS}");
+                Err(Unclear::Nobody(says))
             }
-            [_] => Ok(agents.into_iter().map(one_agent).collect()),
-            [first, ..] => {
-                let line = format!("allow everything for {called} on {first}");
-                let on = listed(on.iter().cloned());
-                Err(format!("Agents of that name run on {on}. Type `{line}`, for example."))
-            }
+            [one] => Ok(vec![one_agent(one)]),
+            [..] => Err(self.several(&called, agents)),
         }
+    }
+
+    /// Lists these agents of one name, the newest first: whoever means one has most likely just
+    /// started it.
+    fn several(&self, called: &str, mut agents: Vec<&Started>) -> Unclear {
+        let count = agents.len();
+        agents.sort_unstable_by_key(|one| Reverse(one.agent));
+        agents.truncate(LISTED);
+        let these = if count > LISTED { ", and these are the newest" } else { "" };
+        let mut lines = vec![format!(
+            "{count} agents are called {called}{these}. Type the number of the one that you mean."
+        )];
+        let targets: Vec<_> = agents.into_iter().map(one_agent).collect();
+        for (number, target) in (1..).zip(&targets) {
+            let ago = target.agent.map(|agent| left(age(agent, self.now)));
+            let ago = ago.unwrap_or_default();
+            lines.push(format!("{number}: {}, started {ago} ago", target.name));
+        }
+        Unclear::Several(lines.join("\n"), targets)
     }
 
     fn computers_called(&self, called: &str) -> Vec<&Computer> {
         those(&self.computers, |one| &one.label, called)
     }
+}
+
+/// What the person can call an agent. One without a name goes by its AI's.
+fn called(one: &Started) -> &str {
+    let label = one.label.get();
+    if label.is_empty() { one.route.display_name() } else { label }
+}
+
+/// How long ago this agent was started, as its id says.
+fn age(agent: AgentId, now: WallTime) -> Duration {
+    let now = u64::try_from(now.0 / 1_000).unwrap_or_default();
+    Duration::from_millis(now.saturating_sub(agent.ulid().timestamp_ms()))
 }
 
 fn on(computer: &Computer) -> Target {
@@ -349,6 +391,8 @@ pub(super) fn sentence(
 
 #[cfg(test)]
 mod tests {
+    use eileen_contracts::ids::Untrusted;
+    use eileen_contracts::jobs::Route;
     use proptest::prelude::*;
 
     use super::super::visible::columns;
@@ -365,13 +409,19 @@ mod tests {
         Started {
             machine: on.machine.clone(),
             computer: on.label.clone(),
-            agent: AgentId::from_parts(1, number.into()),
+            // The one of the highest number was started last, a minute after the one before.
+            agent: AgentId::from_parts(60_000 * u64::from(number), number.into()),
             label: Untrusted::new(label.to_owned()),
             route: Route::CLAUDE,
         }
     }
 
-    /// Some computers and agents, two of which have the same name in several ways.
+    /// So many minutes after the first agent could have been started.
+    const fn minute(number: i64) -> WallTime {
+        WallTime(number * 60_000_000)
+    }
+
+    /// Some computers and agents, some of which have the same name.
     fn there() -> There {
         let desk = computer(1, "desk");
         let kims = computer(2, "Kim's laptop");
@@ -384,14 +434,22 @@ mod tests {
             agent(6, &desk, ""),
             agent(7, &kims, "desk"),
         ];
-        There { computers: vec![desk, kims], agents }
+        There { computers: vec![desk, kims], agents, now: minute(10) }
     }
 
     /// Whom `line` means, and for how long, or what the person reads instead.
-    fn meant(line: &str) -> Result<(String, Option<Duration>), String> {
+    fn meant(line: &str) -> Result<(String, Option<Duration>), Unclear> {
         let wish = Wish::of(line).expect("it is such a line");
         let targets = wish.whom(&there())?;
         Ok((whom(&targets.iter().collect::<Vec<_>>()), wish.time))
+    }
+
+    /// What the person reads after `line`, and the agents of which they pick one.
+    fn several(line: &str, there: &There) -> (String, Vec<Target>) {
+        match Wish::of(line).unwrap().whom(there) {
+            Err(Unclear::Several(says, targets)) => (says, targets),
+            other => panic!("{line}: {other:?}"),
+        }
     }
 
     #[test]
@@ -420,11 +478,6 @@ mod tests {
                 "allow everything for fix-login on desk for 5 minutes",
                 "for Claude on desk (fix-login)",
                 Some(5),
-            ),
-            (
-                "allow everything for tests on desk",
-                "for 2 agents called Claude on desk (tests)",
-                Some(60),
             ),
             (
                 "allow everything for tests on Kim's laptop",
@@ -468,41 +521,80 @@ mod tests {
                 format!("No agent here is called “99999999 hours”. {agents}. {FORMS}"),
             ),
             ("desk", format!("Eileen does not know what desk says there. {FORMS}")),
-            (
-                "for tests",
-                "Agents of that name run on desk and “Kim's laptop”. Type `allow everything for \
-                 tests on desk`, for example."
-                    .to_owned(),
-            ),
         ] {
-            assert_eq!(meant(&format!("allow everything {line}")), Err(says), "{line}");
+            let nobody = Unclear::Nobody(says);
+            assert_eq!(meant(&format!("allow everything {line}")), Err(nobody), "{line}");
         }
-        let nobody = There::default();
-        let says = |line: &str| Wish::of(line).unwrap().whom(&nobody).unwrap_err();
-        let none = "No computer that takes orders from here was connected yet.";
-        assert_eq!(says("allow everything"), none);
-        assert_eq!(says("allow everything on desk"), none);
-        let none = format!("No agent here is called desk. None runs now. {FORMS}");
-        assert_eq!(says("allow everything for desk"), none);
-        // Many names are not all told.
-        let many = There {
-            computers: (1..=20).map(|number| computer(number, &format!("box-{number}"))).collect(),
-            agents: Vec::new(),
+        let says = |line: &str, there: &There| match Wish::of(line).unwrap().whom(there) {
+            Err(Unclear::Nobody(says)) => says,
+            other => panic!("{line}: {other:?}"),
         };
-        let says = Wish::of("allow everything on desk").unwrap().whom(&many).unwrap_err();
+        let nobody = There::default();
+        let none = "No computer that takes orders from here was connected yet.";
+        assert_eq!(says("allow everything", &nobody), none);
+        assert_eq!(says("allow everything on desk", &nobody), none);
+        let none = format!("No agent here is called desk. None runs now. {FORMS}");
+        assert_eq!(says("allow everything for desk", &nobody), none);
+        // Many names are not all told.
+        let boxes = (1..=20).map(|number| computer(number, &format!("box-{number}")));
+        let many = There { computers: boxes.collect(), ..There::default() };
+        let says = says("allow everything on desk", &many);
         assert!(
             says.contains(" There is box-1, box-10, ") && says.contains(" and 12 more. "),
             "{says}"
         );
     }
 
-    /// What the terminal and the system's window ask after `line`.
+    #[test]
+    fn of_agents_that_share_a_name_the_person_picks_one() {
+        let mut there = there();
+        let (says, targets) = several("allow everything for tests for 5 minutes", &there);
+        let list = "\
+3 agents are called tests. Type the number of the one that you mean.
+1: Claude on “Kim's laptop” (tests), started 6 minutes ago
+2: Claude on desk (tests), started 7 minutes ago
+3: Claude on desk (tests), started 8 minutes ago";
+        assert_eq!(says, list);
+        // Each number is the agent that stands behind it.
+        let picked: Vec<_> = targets.iter().map(|one| one.agent.unwrap()).collect();
+        let tests = |number: usize| there.agents[number - 1].agent;
+        assert_eq!(picked, [tests(4), tests(3), tests(2)]);
+        // A computer behind the name leaves out those of another.
+        let (says, targets) = several("allow everything for Tests on desk", &there);
+        let list = "\
+2 agents are called “Tests on desk”. Type the number of the one that you mean.
+1: Claude on desk (tests), started 7 minutes ago
+2: Claude on desk (tests), started 8 minutes ago";
+        assert_eq!((says.as_str(), targets.len()), (list, 2));
+
+        // A list can be read whole, so only the newest are in a long one. The clock was set back
+        // since the last of them was started.
+        let desk = computer(1, "desk");
+        there.agents = (1..=20).map(|number| agent(number, &desk, "")).collect();
+        there.now = minute(18);
+        let (says, targets) = several("allow everything for claude", &there);
+        let begins = "\
+20 agents are called claude, and these are the newest. Type the number of the one that you mean.
+1: Claude on desk, started less than a minute ago
+2: Claude on desk, started less than a minute ago
+3: Claude on desk, started less than a minute ago
+4: Claude on desk, started 1 minute ago
+";
+        assert!(says.starts_with(begins), "{says}");
+        assert_eq!((says.lines().count(), targets.len()), (1 + LISTED, LISTED));
+    }
+
+    /// What the terminal and the system's window ask about these.
+    fn asks(targets: &[Target], time: Option<Duration>) -> (String, String) {
+        let targets: Vec<_> = targets.iter().collect();
+        let sentence = sentence(&targets, time).unwrap().as_str().to_owned();
+        (question(&targets, time, MOST_COLUMNS), sentence)
+    }
+
+    /// The same after `line`.
     fn asked(line: &str) -> (String, String) {
         let wish = Wish::of(line).unwrap();
-        let targets = wish.whom(&there()).unwrap();
-        let targets: Vec<_> = targets.iter().collect();
-        let sentence = sentence(&targets, wish.time).unwrap().as_str().to_owned();
-        (question(&targets, wish.time, MOST_COLUMNS), sentence)
+        asks(&wish.whom(&there()).unwrap(), wish.time)
     }
 
     #[test]
@@ -537,7 +629,9 @@ judgment then stands";
                     your files, accounts and money";
         assert_eq!(sentence, read);
 
-        let (question, sentence) = asked("allow everything for tests on desk for 5 minutes");
+        // Of agents that share a name only one is meant. The words fit more of them all the same.
+        let (_, both) = several("allow everything for tests on desk", &there());
+        let (question, sentence) = asks(&both, Some(5 * MINUTE));
         let begins = "
 Allow everything for 2 agents called Claude on desk (tests), for 5 minutes?
 Each of them then does whatever it decides to";
@@ -548,11 +642,12 @@ Each of them then does whatever it decides to";
         assert_eq!(sentence, read);
 
         // A sentence that says it all would be too long for the system's window.
-        let there = There { computers: vec![computer(1, &"b".repeat(30)); 5], agents: Vec::new() };
+        let computers = vec![computer(1, &"b".repeat(30)); 5];
+        let there = There { computers, ..There::default() };
         let targets = Wish::of("allow everything").unwrap().whom(&there).unwrap();
-        let sentence = super::sentence(&targets.iter().collect::<Vec<_>>(), None).unwrap();
+        let (_, sentence) = asks(&targets, None);
         let begins = "let the agents that Eileen's window names do everything without asking you, ";
-        assert!(sentence.as_str().starts_with(begins), "{}", sentence.as_str());
+        assert!(sentence.starts_with(begins), "{sentence}");
     }
 
     proptest! {
@@ -567,11 +662,17 @@ Each of them then does whatever it decides to";
             let [desk, tower, label] = names;
             let computers = vec![computer(1, &desk), computer(2, &tower)];
             let agents = (1..=count).map(|number| agent(number, &computers[0], &label)).collect();
-            let there = There { computers, agents };
+            let there = There { computers, agents, now: minute(20) };
             for words in [line.clone(), format!("on {line}"), format!("for {line}")] {
                 let whole = format!("allow everything {words}");
-                let targets = Wish::of(&whole).unwrap().whom(&there);
-                prop_assert!(targets.map_or(true, |targets| !targets.is_empty()), "it is for nobody");
+                match Wish::of(&whole).unwrap().whom(&there) {
+                    Ok(targets) => prop_assert!(!targets.is_empty(), "it is for nobody"),
+                    Err(Unclear::Nobody(says)) => prop_assert!(says.lines().count() <= 1, "{says}"),
+                    Err(Unclear::Several(says, targets)) => {
+                        // Each number has one line, whatever the names are.
+                        prop_assert_eq!(says.lines().count(), 1 + targets.len());
+                    }
+                }
             }
             let time = minutes.map(|minutes| minutes * MINUTE);
             let all: Vec<_> = there.everybody().unwrap();
