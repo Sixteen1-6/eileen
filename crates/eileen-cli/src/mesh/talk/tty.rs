@@ -1,0 +1,143 @@
+//! The terminal itself, beside what is written to it and read from it.
+//!
+//! - **What was half typed when a question comes is thrown away.** A terminal keeps a line until
+//!   Enter ends it, so nobody has seen it yet, and it would become a part of the answer.
+//! - **Only what is on the screen was asked.** A terminal that was stopped with Ctrl+S takes some
+//!   thousand characters all the same and shows none of them. So the question is written first, and
+//!   what was typed goes once the terminal has shown it.
+//! - **None of it is there on Windows yet**, where nobody is asked for an agent (`wiring::person`).
+//!
+//! # Prior art
+//!
+//! Read on 2026-12-25: sudo (3d19f16a6b, `src/tgetpass.c` and `lib/util/term.c`) drops what was typed
+//! and then writes its question, so what is typed while the terminal stands still is a part of the
+//! answer. In the background it stops until somebody brings it to the front. `eileen mesh serve` asks
+//! nobody there and goes on ([`may_read`]), since the connections and the agents are in it too.
+
+use std::fmt;
+use std::io;
+#[cfg(unix)]
+use std::os::fd::AsFd;
+
+#[cfg(unix)]
+use rustix::io::retry_on_intr;
+#[cfg(unix)]
+use rustix::process::getpgrp;
+#[cfg(unix)]
+use rustix::termios::{QueueSelector, tcdrain, tcflush, tcgetpgrp, tcgetwinsize};
+
+/// A terminal where a person reads and types.
+pub(in crate::mesh) trait Tty: fmt::Debug + Send {
+    /// How many columns it has, if it says so.
+    fn columns(&self) -> Option<usize>;
+    /// Waits until all that was written is on the screen, and throws away what was typed until then
+    /// and nobody has read, also a line that Enter has not ended.
+    fn settles(&self) -> io::Result<()>;
+}
+
+/// The two ends of a terminal that a program has.
+#[cfg(unix)]
+#[derive(Debug)]
+pub(super) struct Ends<Typed, Shown> {
+    pub(super) typed: Typed,
+    pub(super) shown: Shown,
+}
+
+#[cfg(unix)]
+impl<Typed, Shown> Tty for Ends<Typed, Shown>
+where
+    Typed: AsFd + fmt::Debug + Send,
+    Shown: AsFd + fmt::Debug + Send,
+{
+    fn columns(&self) -> Option<usize> {
+        let size = tcgetwinsize(&self.shown).ok()?;
+        // One that does not know says 0.
+        (size.ws_col > 0).then(|| size.ws_col.into())
+    }
+
+    fn settles(&self) -> io::Result<()> {
+        retry_on_intr(|| tcdrain(&self.shown))?;
+        retry_on_intr(|| tcflush(&self.typed, QueueSelector::IFlush))?;
+        Ok(())
+    }
+}
+
+/// Whether this program may read its terminal. macOS and Linux stop one in the background that
+/// does, as after `eileen mesh serve &`. Where no shell shares a terminal out, every program may.
+#[cfg(unix)]
+pub(in crate::mesh) fn may_read() -> bool {
+    tcgetpgrp(io::stdin()).ok().is_none_or(|front| front == getpgrp())
+}
+
+/// Whether this program may read its terminal, as each may on Windows.
+#[cfg(not(unix))]
+pub(in crate::mesh) const fn may_read() -> bool {
+    true
+}
+
+#[cfg(test)]
+#[cfg(unix)]
+mod tests {
+    use std::fs::File;
+    use std::io::{BufRead as _, BufReader, Read as _, Write as _};
+
+    use rustix::fs::{Mode, OFlags, open};
+    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+    use rustix::termios::{Winsize, tcsetwinsize};
+
+    use super::*;
+
+    /// A terminal of the test's own, from both sides: the person's and a program's.
+    fn terminal() -> (File, File) {
+        let person = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).unwrap();
+        grantpt(&person).unwrap();
+        unlockpt(&person).unwrap();
+        let name = ptsname(&person, Vec::new()).unwrap();
+        let program = open(name, OFlags::RDWR | OFlags::NOCTTY, Mode::empty()).unwrap();
+        (person.into(), program.into())
+    }
+
+    fn ends(program: &File) -> Ends<File, File> {
+        Ends { typed: program.try_clone().unwrap(), shown: program.try_clone().unwrap() }
+    }
+
+    #[test]
+    fn what_was_half_typed_before_a_question_is_no_part_of_its_answer() {
+        let (mut person, mut program) = terminal();
+        let tty = ends(&program);
+        for forgets in [false, true] {
+            person.write_all(b"ye").unwrap();
+            program.write_all(b"?").unwrap();
+            // The terminal shows what it was given in any order, and holds it from then on.
+            let mut shown = [0; 3];
+            person.read_exact(&mut shown).unwrap();
+            if forgets {
+                tty.settles().unwrap();
+            }
+            person.write_all(b"no\n").unwrap();
+            let mut line = String::new();
+            BufReader::new(&program).read_line(&mut line).unwrap();
+            assert_eq!(line, if forgets { "no\n" } else { "yeno\n" });
+            // `no` and the new line.
+            person.read_exact(&mut [0; 4]).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_terminal_says_how_wide_it_is_if_it_knows() {
+        let (person, program) = terminal();
+        let tty = ends(&program);
+        assert_eq!(tty.columns(), None);
+        let size = Winsize { ws_row: 24, ws_col: 50, ws_xpixel: 0, ws_ypixel: 0 };
+        tcsetwinsize(&person, size).unwrap();
+        assert_eq!(tty.columns(), Some(50));
+    }
+
+    #[test]
+    fn what_is_no_terminal_does_not_settle() {
+        let nothing = File::open("/dev/null").unwrap();
+        let tty = ends(&nothing);
+        assert!(tty.settles().is_err());
+        assert_eq!(tty.columns(), None);
+    }
+}

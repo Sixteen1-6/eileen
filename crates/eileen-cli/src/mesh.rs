@@ -6,10 +6,12 @@
 //! nothing but a `HOST:PORT` on the command line.
 
 pub mod agent;
+mod asks;
 mod client;
 pub mod door;
 pub mod folder;
 pub mod hub;
+pub mod mode;
 pub mod paired;
 pub mod pairing;
 mod question;

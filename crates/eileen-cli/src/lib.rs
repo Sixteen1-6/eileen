@@ -12,7 +12,8 @@
 //!   the runtime's servers need from the platform, the audio component's `SpeechTransport` over
 //!   the runtime's speech connections, the harness's `SessionEndpoints` over the runtime's session
 //!   registry with the run-wide folders (or `eileen_replay::responder` under `--replay-models`),
-//!   the run's sound ([`wiring::sound`]) and its test routes ([`wiring::routes`]).
+//!   the run's sound ([`wiring::sound`]), its test routes ([`wiring::routes`]) and the system's own
+//!   check of the person ([`wiring::person`]).
 //! - `eileen about`'s credits and the framework of `setup` and `doctor` (WP2); [`mesh`], the
 //!   `eileen mesh` commands (WP12).
 //!
@@ -35,6 +36,11 @@
 //!   `it::process::a_stub_is_refused_in_the_data_folder_of_a_normal_run`).
 //! - A test never opens the real microphone, nor with `--audio-sink` the speakers, and `--muted`
 //!   holds before the first sample ([`wiring::sound`] names the tests).
+//! - What an agent on another computer asks a permission for gets a yes only from the system's check
+//!   of the person, for that very request
+//!   (`mesh::asks::tests::drawn::whatever_happens_only_the_person_says_yes_and_every_request_ends`),
+//!   and nothing it wrote passes for a line of Eileen's
+//!   (`mesh::asks::words::tests::nothing_an_agent_wrote_passes_for_a_line_of_eileens`).
 //! - The shipped `eileen` binary links no ONNX Runtime and no app automation (section 3.1's
 //!   table keeps `eileen-speech` and `eileen-apps` out of this crate's row; check 15 keeps `ort`
 //!   in their Windows target tables).

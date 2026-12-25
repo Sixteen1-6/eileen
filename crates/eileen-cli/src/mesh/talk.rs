@@ -1,15 +1,29 @@
 //! What a person at a terminal reads and types ([`Talk`]).
 //!
 //! - **An answer comes after its question.** What was typed before is thrown away, so nobody says
-//!   yes to a computer they have not seen yet, nor no with an Enter too many.
+//!   yes to a computer they have not seen yet, nor no with an Enter too many. A line that was begun
+//!   before goes too, which the terminal still holds (`tty`).
 //! - **An empty line is a no**, and so is the end of the input.
+//! - **Whoever asks while other things go on**, as `eileen mesh serve` does, shows the question with
+//!   [`Talk::pose`] and takes the lines as they come ([`Talk::typed`]). Each says when it was typed,
+//!   so the first rule holds there too, also when the terminal stood still for a while and took no
+//!   question.
+//! - **The window's title** can say what goes on ([`Talk::title`]). The old one comes back.
 
+mod title;
+mod tty;
+
+use std::env;
+use std::ffi::OsString;
 use std::io::{self, BufRead, IsTerminal as _, Stdout, Write};
 use std::num::NonZeroUsize;
 
 use eileen_rt::channel::{self, Receiver, Sender, TrySendError};
 use eileen_stdx::thread::spawn_named;
+use tokio::time::Instant;
 
+use self::title::Title;
+pub(super) use self::tty::{Tty, may_read};
 use super::{MeshError, cannot};
 
 /// The most lines kept that nobody has read yet.
@@ -17,11 +31,32 @@ const MAX_TYPED: NonZeroUsize = NonZeroUsize::new(16).unwrap();
 
 const USE: &str = "use the terminal";
 
-/// A person at a terminal.
+/// A line that somebody typed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Typed {
+    /// The line, without the space around it.
+    pub line: String,
+    /// When they had typed it.
+    pub at: Instant,
+}
+
+impl Typed {
+    /// A line that was typed just now.
+    #[must_use]
+    pub fn now(line: &str) -> Self {
+        Self { line: line.trim().to_owned(), at: Instant::now() }
+    }
+}
+
+/// A person at a terminal. Dropping it gives the window its old title back.
 #[derive(Debug)]
-pub struct Talk<W> {
-    typed: Receiver<String>,
+pub struct Talk<W: Write> {
+    typed: Receiver<Typed>,
     shown: W,
+    /// The terminal itself, where there is one and somebody types there.
+    tty: Option<Box<dyn Tty>>,
+    /// The title of its window, where that has one.
+    title: Option<Title>,
 }
 
 /// Whether there is a person at this process's terminal. An agent that runs a command has none, so
@@ -44,15 +79,76 @@ impl Talk<Stdout> {
         // would wait for it before the program ends.
         let reads = move || read_lines(io::stdin().lock(), &lines);
         drop(spawn_named("mesh.typed", reads).map_err(cannot(USE))?);
-        Ok(Self { typed, shown: io::stdout() })
+        let talk = Self::new(typed, io::stdout());
+        // FIXME(BUILD.md 2.20, S2): a Windows console shows what sets a title as text, until a call
+        // of the system that nothing here makes yet.
+        let has_window = io::stdout().is_terminal() && !cfg!(windows);
+        let talk = if has_window { talk.titled(|name| env::var_os(name)) } else { talk };
+        #[cfg(unix)]
+        let talk = talk.at(Box::new(tty::Ends { typed: io::stdin(), shown: io::stdout() }));
+        Ok(talk)
     }
 }
 
 impl<W: Write> Talk<W> {
     /// Whoever types the lines of `typed` and reads `shown`.
     #[must_use]
-    pub const fn new(typed: Receiver<String>, shown: W) -> Self {
-        Self { typed, shown }
+    pub const fn new(typed: Receiver<Typed>, shown: W) -> Self {
+        Self { typed, shown, tty: None, title: None }
+    }
+
+    /// The same person, at this terminal.
+    #[cfg(any(unix, test))]
+    pub(super) fn at(mut self, tty: Box<dyn Tty>) -> Self {
+        self.tty = Some(tty);
+        self
+    }
+
+    /// The same person, at a terminal whose window has a title, if one with these variables has any.
+    pub(super) fn titled(mut self, var: impl Fn(&str) -> Option<OsString>) -> Self {
+        self.title = Title::of(var);
+        self
+    }
+
+    /// Whoever reads `shown`, where nobody can type.
+    #[must_use]
+    pub fn nobody(shown: W) -> Self {
+        let (_, typed) = channel::bounded("mesh.typed", MAX_TYPED);
+        Self::new(typed, shown)
+    }
+
+    /// Whether somebody can type, now or later.
+    #[must_use]
+    pub fn hears(&self) -> bool {
+        !self.typed.is_closed()
+    }
+
+    /// The next line that somebody types, or `None` once nobody can. Dropping the future loses
+    /// none.
+    pub async fn typed(&mut self) -> Option<Typed> {
+        self.typed.recv().await
+    }
+
+    /// Rings the terminal's bell, which matters to nobody who cannot hear it.
+    pub fn ring(&mut self) {
+        drop(self.shown.write_all(b"\x07").and_then(|()| self.shown.flush()));
+    }
+
+    /// Shows this title on the terminal's window, or gives back the one that stood there before.
+    /// Another computer's name in it has to have gone through `asks::name`. It matters to nobody
+    /// whose window has none.
+    pub fn title(&mut self, title: Option<&str>) {
+        // The way that each line goes, so that it never stands within one.
+        let written = self.title.as_mut().and_then(|shown| shown.turn(title));
+        if let Some(written) = written {
+            drop(self.shown.write_all(written.as_bytes()).and_then(|()| self.shown.flush()));
+        }
+    }
+
+    /// How many columns the terminal has, if it says so.
+    #[must_use]
+    pub fn columns(&self) -> Option<usize> {
+        self.tty.as_ref()?.columns()
     }
 
     /// Shows some lines.
@@ -64,6 +160,18 @@ impl<W: Write> Talk<W> {
         writeln!(self.shown, "{lines}").and_then(|()| self.shown.flush()).map_err(cannot(USE))
     }
 
+    /// Shows a question whose answer comes with [`Self::typed`], and says since when it can be read.
+    /// A line that was typed before that is no answer. One that was only begun does not come.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be written.
+    pub fn pose(&mut self, question: &str) -> Result<Instant, MeshError> {
+        self.say(question)?;
+        self.settles()?;
+        Ok(Instant::now())
+    }
+
     /// Asks a question and waits for the answer, which is `None` for no.
     ///
     /// # Errors
@@ -72,21 +180,35 @@ impl<W: Write> Talk<W> {
     pub async fn ask(&mut self, question: &str) -> Result<Option<String>, MeshError> {
         while self.typed.try_recv().is_ok() {}
         write!(self.shown, "{question} ").and_then(|()| self.shown.flush()).map_err(cannot(USE))?;
-        let answer = self.typed.recv().await;
+        self.settles()?;
+        let answer = self.typed.recv().await.map(|typed| typed.line);
         if answer.is_none() {
             // The cursor still stands behind the question.
             writeln!(self.shown).map_err(cannot(USE))?;
         }
         Ok(answer.filter(|answer| !answer.is_empty()))
     }
+
+    /// Waits until all of it is on the screen, and throws away a line that was begun before.
+    fn settles(&self) -> Result<(), MeshError> {
+        self.tty.as_ref().map_or(Ok(()), |tty| tty.settles()).map_err(cannot(USE))
+    }
+}
+
+impl<W: Write> Drop for Talk<W> {
+    fn drop(&mut self) {
+        self.title(None);
+    }
 }
 
 /// Passes on each line of `input`, without the space around it, until that ends.
-fn read_lines(mut input: impl BufRead, lines: &Sender<String>) {
-    let mut line = String::new();
-    while matches!(input.read_line(&mut line), Ok(1..)) {
+fn read_lines(mut input: impl BufRead, lines: &Sender<Typed>) {
+    let mut line = Vec::new();
+    while matches!(input.read_until(b'\n', &mut line), Ok(1..)) {
+        // A key that is no text must not end the talk, and is no answer to anything.
+        let typed = Typed::now(&String::from_utf8_lossy(&line));
         // Once there is no room, nobody has asked for anything for a long time.
-        if let Err(TrySendError::Closed(_)) = lines.try_send(line.trim().to_owned()) {
+        if let Err(TrySendError::Closed(_)) = lines.try_send(typed) {
             return;
         }
         line.clear();
@@ -95,9 +217,14 @@ fn read_lines(mut input: impl BufRead, lines: &Sender<String>) {
 
 #[cfg(test)]
 mod tests {
+    use std::hint::spin_loop;
+    use std::io::LineWriter;
+    use std::mem;
+    use std::sync::{Arc, Mutex};
+
     use super::*;
 
-    fn talk() -> (Sender<String>, Talk<Vec<u8>>) {
+    fn talk() -> (Sender<Typed>, Talk<Vec<u8>>) {
         let (lines, typed) = channel::bounded("mesh.typed", MAX_TYPED);
         (lines, Talk::new(typed, Vec::new()))
     }
@@ -106,12 +233,12 @@ mod tests {
     async fn only_what_is_typed_after_the_question_answers_it() {
         let (lines, mut talk) = talk();
         for early in ["yes", "", "studio"] {
-            lines.try_send(early.to_owned()).unwrap();
+            lines.try_send(Typed::now(early)).unwrap();
         }
         let asks = talk.ask("Name:");
         let types = async {
             tokio::task::yield_now().await;
-            lines.try_send("laptop".to_owned()).unwrap();
+            lines.try_send(Typed::now("laptop")).unwrap();
         };
         let (answer, ()) = tokio::join!(asks, types);
         assert_eq!(answer.unwrap().as_deref(), Some("laptop"));
@@ -123,7 +250,7 @@ mod tests {
         let (lines, mut talk) = talk();
         let types = async {
             tokio::task::yield_now().await;
-            lines.try_send(String::new()).unwrap();
+            lines.try_send(Typed::now("")).unwrap();
         };
         let (answer, ()) = tokio::join!(talk.ask("Name:"), types);
         assert_eq!(answer.unwrap(), None);
@@ -133,12 +260,117 @@ mod tests {
         assert_eq!(talk.shown, b"Name: Name: \nTurned away.\n");
     }
 
+    #[tokio::test]
+    async fn lines_come_as_they_are_typed_until_nobody_can() {
+        let (lines, mut talk) = talk();
+        assert!(talk.hears());
+        let typed = Typed::now(" yes\n");
+        lines.try_send(typed.clone()).unwrap();
+        drop(lines);
+        assert_eq!(typed.line, "yes");
+        assert_eq!(talk.typed().await, Some(typed));
+        assert_eq!(talk.typed().await, None);
+        assert!(!talk.hears());
+        talk.ring();
+        assert_eq!(talk.shown, b"\x07");
+
+        let mut talk = Talk::nobody(Vec::new());
+        assert!(!talk.hears());
+        assert_eq!(talk.typed().await, None);
+        talk.say("Hello.").unwrap();
+        assert_eq!(talk.shown, b"Hello.\n");
+    }
+
+    /// A terminal that keeps what it is given to show, and what of that stood there and when each
+    /// time that it settled.
+    #[derive(Debug, Clone, Default)]
+    struct Kept {
+        shown: Arc<Mutex<Vec<u8>>>,
+        settled: Arc<Mutex<Vec<(String, Instant)>>>,
+        /// Whether it can no longer be asked for anything.
+        gone: bool,
+    }
+
+    impl Write for Kept {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.shown.lock().unwrap().extend(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Tty for Kept {
+        fn columns(&self) -> Option<usize> {
+            Some(50)
+        }
+
+        fn settles(&self) -> io::Result<()> {
+            // It takes some time, if only a tick of the clock.
+            let begins = Instant::now();
+            while Instant::now() == begins {
+                spin_loop();
+            }
+            let shown = String::from_utf8(self.shown.lock().unwrap().clone()).unwrap();
+            self.settled.lock().unwrap().push((shown, Instant::now()));
+            if self.gone { Err(io::ErrorKind::NotConnected.into()) } else { Ok(()) }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_question_stands_on_the_screen_before_anything_answers_it() {
+        let (lines, typed) = channel::bounded("mesh.typed", MAX_TYPED);
+        let kept = Kept::default();
+        let mut talk = Talk::new(typed, kept.clone()).at(Box::new(kept.clone()));
+        assert_eq!(talk.columns(), Some(50));
+        let since = talk.pose("Is it you?").unwrap();
+        let settled = || kept.settled.lock().unwrap().clone();
+        let [(shown, at)] = settled().try_into().unwrap();
+        assert_eq!(shown, "Is it you?\n");
+        assert!(since >= at, "nobody could read it before");
+        drop(lines);
+        assert_eq!(talk.ask("Name:").await.unwrap(), None);
+        assert_eq!(settled()[1].0, "Is it you?\nName: ");
+        talk.say("Goodbye.").unwrap();
+        assert_eq!(settled().len(), 2, "what asks nothing does not throw away what is typed");
+
+        let gone = Kept { gone: true, ..Kept::default() };
+        let mut talk = Talk::nobody(gone.clone()).at(Box::new(gone));
+        assert!(talk.pose("Is it you?").is_err());
+        assert!(talk.ask("Name:").await.is_err());
+        assert_eq!(Talk::nobody(Vec::new()).columns(), None);
+    }
+
+    #[test]
+    fn whoever_leaves_gives_the_window_its_title_back() {
+        let kept = Kept::default();
+        let shown = || String::from_utf8(mem::take(&mut *kept.shown.lock().unwrap())).unwrap();
+        let var = |name: &str| (name == "TERM").then(|| "xterm".into());
+        // It keeps what ends no line until somebody flushes it, as the output of a process does.
+        let mut talk = Talk::nobody(LineWriter::new(kept.clone())).titled(var);
+        talk.say("Hello.").unwrap();
+        talk.title(Some("42 minutes left"));
+        assert_eq!(shown(), "Hello.\n\x1b[22;0t\x1b]0;42 minutes left\x07");
+        talk.say("Goodbye.").unwrap();
+        assert_eq!(shown(), "Goodbye.\n");
+        drop(talk);
+        assert_eq!(shown(), "\x1b]0;\x07\x1b[23;0t");
+
+        // One without a title reads nothing of it.
+        let mut talk = Talk::nobody(kept.clone());
+        talk.title(Some("42 minutes left"));
+        drop(talk);
+        assert_eq!(shown(), "");
+    }
+
     #[test]
     fn lines_come_without_the_space_around_them_until_the_input_ends() {
         let (lines, mut typed) = channel::bounded("mesh.typed", MAX_TYPED);
-        read_lines(&b"  studio \r\n\nlast"[..], &lines);
-        let all: Vec<_> = std::iter::from_fn(|| typed.try_recv().ok()).collect();
-        assert_eq!(all, ["studio", "", "last"]);
+        read_lines(&b"  studio \r\n\ny\xffes\nlast"[..], &lines);
+        let all = std::iter::from_fn(|| typed.try_recv().ok()).map(|typed| typed.line);
+        assert_eq!(all.collect::<Vec<_>>(), ["studio", "", "y\u{fffd}es", "last"]);
         // Too many do not hold the reader up, and nor does nobody.
         read_lines(&b"x\n".repeat(3 * MAX_TYPED.get())[..], &lines);
         drop(typed);
