@@ -82,6 +82,10 @@ impl SessionEndpoints for Registry {
     fn close(&self, session: WorkerSessionId) {
         self.record(Action::Close(session));
     }
+
+    fn let_through(&self, _session: WorkerSessionId, _call: &str) -> bool {
+        false
+    }
 }
 
 /// A coding worker's spec as the core sends it: no endpoints, and no build slot, which the

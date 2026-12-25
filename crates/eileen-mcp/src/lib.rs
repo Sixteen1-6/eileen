@@ -2,8 +2,7 @@
 //! core's clients over supervised stdio, and the protocol `eileen-shim` speaks to the claude CLI.
 //! Built so far: the shim's side, which is the [`bridge`] between the claude CLI and the core's
 //! dispatcher with the [`handshake`] it answers on its own, the lines both ends of the
-//! dispatcher's pipe read and write ([`dispatch`]), and the [`catalogue`] every connector lists
-//! its tools with.
+//! dispatcher's pipe read and write ([`dispatch`]), and the [`catalogue`] of a connector's tools.
 //!
 //! # Owns
 //!
@@ -36,6 +35,8 @@
 //!   `bridge::tests::a_lost_pipe_answers_what_was_sent_and_never_sends_it_again`,
 //!   `bridge::tests::a_sent_call_has_its_tool_s_time_and_the_grace_then_is_given_up`,
 //!   `it::fuzz_corpus`).
+//! - No list names `guard`, and a model's call of it never looks like the hook's: the vendor's id
+//!   goes along (`bridge::tests::an_overlong_tool_use_id_is_cut_and_never_dropped`).
 //! - A pipe line longer than its bound is refused before its end arrives, the bound is small
 //!   until the caller is checked, and no error quotes a line
 //!   (`dispatch::tests::an_unchecked_caller_gets_a_small_bound_and_an_admitted_one_the_full`,
@@ -56,11 +57,10 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-mcp`.
-//! - Layers: unit tests for the bridge, the handshake and every byte prefix of each
-//!   `mcp_handshake` seed.
-//!   `it::fuzz_corpus` replays the corpora and regressions of `mcp_handshake` and
-//!   `dispatch_line` through their fuzz entries on every OS. WP2 adds the client against
-//!   stand-in sidecars, the shuttle test of a dropped shim pipe and the other two fuzz targets.
+//! - Layers: unit tests for the bridge, the handshake and every byte prefix of each `mcp_handshake`
+//!   seed. `it::fuzz_corpus` replays the corpora and regressions of `mcp_handshake` and
+//!   `dispatch_line` through their fuzz entries on every OS. WP2 adds the client against stand-in
+//!   sidecars, the shuttle test of a dropped shim pipe and the other two fuzz targets.
 //! - A bug here starts as a session whose `system/init` lists no `eileen` server.
 //!
 //! # Traps

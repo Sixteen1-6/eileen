@@ -15,7 +15,8 @@
 //! - **Routed by role.** A worker's or the librarian's hooks reach the core as `Input::Hook`; a
 //!   `PreToolUse` goes through the [`door`], which looks its paths up, asks the core and answers
 //!   within [`Limits::decide_within`] of the accept, with a denial when the core did not. The
-//!   server hands the core's `Hook` effects to the door. A brain instance's hooks never reach
+//!   server hands the core's `Hook` effects to the door, for the calls that the dispatcher asks
+//!   about there too ([`Loopback::door`]). A brain instance's hooks never reach
 //!   the core: its `PreToolUse` gets no decision for an `mcp__eileen__` tool and `deny` for any
 //!   other, logged as a contract drift. A `PermissionRequest` from any session gets the
 //!   tripwire's `deny`, logged the same way.
@@ -52,8 +53,6 @@ use tokio::time::{Instant, timeout, timeout_at};
 
 use super::hooks::{self, HookRoute};
 use super::http::{self, Head, HttpError, Method, Status};
-#[cfg(test)]
-use crate::door::Until;
 use crate::door::{self, Call, Door};
 use crate::paths::place::Grounds;
 use crate::paths::repository::{GitFiles, OsFiles};
@@ -160,8 +159,7 @@ pub struct Loopback {
     listener: StdListener,
     sessions: Sessions,
     callers: Arc<dyn Callers>,
-    probe: Arc<dyn PathProbe>,
-    files: Arc<dyn GitFiles>,
+    door: Arc<Door>,
     limits: Limits,
 }
 
@@ -187,7 +185,26 @@ impl Loopback {
         probe: Arc<dyn PathProbe>,
         limits: Limits,
     ) -> Self {
-        Self { listener, sessions, callers, probe, files: Arc::new(OsFiles), limits }
+        Self::reading(listener, sessions, callers, (probe, Arc::new(OsFiles)), limits)
+    }
+
+    /// As [`Self::new`], with a repository's own files from `files`.
+    fn reading(
+        listener: StdListener,
+        sessions: Sessions,
+        callers: Arc<dyn Callers>,
+        (probe, files): (Arc<dyn PathProbe>, Arc<dyn GitFiles>),
+        limits: Limits,
+    ) -> Self {
+        let Limits { pending, placing, .. } = limits;
+        let door = Arc::new(Door::new(probe, files, door::Limits { pending, placing }));
+        Self { listener, sessions, callers, door, limits }
+    }
+
+    /// The door that this server hands the core's decisions to. It is closed when the server ends.
+    #[must_use]
+    pub fn door(&self) -> Arc<Door> {
+        Arc::clone(&self.door)
     }
 }
 
@@ -214,7 +231,7 @@ impl Component for Loopback {
 struct Shared {
     sessions: Sessions,
     callers: Arc<dyn Callers>,
-    door: Door,
+    door: Arc<Door>,
     inputs: Box<dyn InputSink>,
     limits: Limits,
 }
@@ -226,11 +243,10 @@ impl Loopback {
             component: NAME,
             message: format!("the loopback listener could not join the runtime: {error}"),
         })?;
-        let Limits { pending, placing, .. } = self.limits;
         let shared = Arc::new(Shared {
             sessions: self.sessions,
             callers: self.callers,
-            door: Door::new(self.probe, self.files, door::Limits { pending, placing }),
+            door: self.door,
             inputs,
             limits: self.limits,
         });

@@ -21,6 +21,7 @@ use eileen_contracts::tools::{
     ShimLine, ToolSpec,
 };
 use eileen_mcp::dispatch::{encode, parse};
+use eileen_platform::FakePathProbe;
 use eileen_rt::channel::{self, Receiver, Sender};
 use eileen_stdx::clock::ManualClock;
 use eileen_supervisor::ipc::{IpcError, JobKey, PeerFacts};
@@ -32,8 +33,10 @@ use tokio::time::{Instant, sleep, timeout};
 use super::ended::Ended;
 use super::{Dispatcher, Limits, NAME, Origins, Pipes, Setup};
 use crate::dispatch::Refusal;
+use crate::door;
 use crate::driver::Shutdown;
 use crate::paths::place::Grounds;
+use crate::paths::repository::OsFiles;
 use crate::pipes::fakes::{Door, Inputs, Queue};
 use crate::pipes::refusals::{Refusals, TELL_AGAIN};
 use crate::pipes::{Image, Incoming};
@@ -92,6 +95,11 @@ impl Doing {
     fn set(&self, session: WorkerSessionId, origin: CallOrigin) {
         self.0.lock().unwrap().push((session, origin));
     }
+
+    /// `session` has nothing to do any more.
+    fn idle(&self, session: WorkerSessionId) {
+        self.0.lock().unwrap().retain(|(of, _)| *of != session);
+    }
 }
 
 /// The id of a call that belongs to a turn already ended, in every session.
@@ -112,6 +120,7 @@ struct Rig {
     sessions: Sessions,
     owner: SessionToken,
     doing: Arc<Doing>,
+    door: Arc<door::Door>,
     from_sessions: Sender<Result<Incoming, IpcError>>,
     from_owner: Sender<Result<Incoming, IpcError>>,
     inputs: Receiver<Envelope<Input>>,
@@ -126,18 +135,27 @@ struct Options {
     /// How many inputs the core has room for.
     inputs: usize,
     random: Arc<dyn TokenSource>,
+    tools: Vec<ToolSpec>,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Self { limits: Limits::default(), inputs: 64, random: Arc::new(OsRandom) }
+        let tools = CATALOGUE.into_iter().map(tool).collect();
+        Self { limits: Limits::default(), inputs: 64, random: Arc::new(OsRandom), tools }
     }
+}
+
+/// A door that places Windows' paths, on every OS.
+fn a_door() -> Arc<door::Door> {
+    let limits = door::Limits { pending: 8, placing: 8 };
+    Arc::new(door::Door::new(Arc::new(FakePathProbe::default()), Arc::new(OsFiles), limits))
 }
 
 fn rig(options: Options) -> Rig {
     let sessions = Sessions::new(47_615, "eileen-dispatch-test".to_owned(), Arc::new(OsRandom));
     let owner = SessionToken::new("a".repeat(64));
     let doing = Arc::new(Doing::default());
+    let door = a_door();
     let (from_sessions, session_door) = channel::bounded("test.sessions", nz(64));
     let (from_owner, owner_door) = channel::bounded("test.owner", nz(64));
     let (to_core, inputs) = channel::bounded("test.inputs", nz(options.inputs));
@@ -150,7 +168,8 @@ fn rig(options: Options) -> Rig {
             owner: owner.clone(),
             shim: Image::new(SHIM.to_owned()),
             origins: Arc::<Doing>::clone(&doing),
-            tools: CATALOGUE.into_iter().map(tool).collect(),
+            door: Arc::clone(&door),
+            tools: options.tools,
             clock: Arc::new(ManualClock::new(WallTime(1_790_000_000_000_000))),
             random: options.random,
             limits: options.limits,
@@ -164,7 +183,7 @@ fn rig(options: Options) -> Rig {
         shutdown: Box::new(shutdown.clone()),
     };
     let task = eileen_rt::task::spawn("test.dispatcher", Box::new(dispatcher).start(ctx));
-    Rig { sessions, owner, doing, from_sessions, from_owner, inputs, effects, shutdown, task }
+    Rig { sessions, owner, doing, door, from_sessions, from_owner, inputs, effects, shutdown, task }
 }
 
 fn facts(jobs: &[JobKey], in_any_job: bool) -> PeerFacts {
@@ -311,9 +330,13 @@ impl Rig {
     }
 
     async fn reply_with(&self, caller: Caller, call: CallId, content: Vec<Content>) {
+        self.reply_as(caller, call, content, false).await;
+    }
+
+    async fn reply_as(&self, caller: Caller, call: CallId, content: Vec<Content>, is_error: bool) {
         let result = ToolResult {
             content,
-            is_error: false,
+            is_error,
             verification: None,
             output: None,
             duration_ms: 1,
@@ -345,6 +368,7 @@ fn job(n: u128) -> CallOrigin {
 }
 
 mod calls;
+mod guard;
 
 #[tokio::test(start_paused = true)]
 async fn it_claims_tool_replies_under_its_name_and_shows_no_secret() {
@@ -358,6 +382,7 @@ async fn it_claims_tool_replies_under_its_name_and_shows_no_secret() {
             owner: rig.owner.clone(),
             shim: Image::new(SHIM.to_owned()),
             origins: Arc::new(Doing::default()),
+            door: a_door(),
             tools: Vec::new(),
             clock: Arc::new(ManualClock::new(WallTime(0))),
             random: Arc::new(OsRandom),

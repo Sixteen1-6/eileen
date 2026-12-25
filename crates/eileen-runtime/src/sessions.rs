@@ -14,6 +14,9 @@
 //!   only when its token is that session's hook token, and [`Sessions::shim_session`] the
 //!   session and role a shim token belongs to, each compared in constant time; a shim token
 //!   never opens a hook, nor a hook token the dispatcher.
+//! - **Let through.** Beside a session's tokens stand the ids of the calls that its guard let run:
+//!   at most [`LET_THROUGH`] of them, the oldest given up first. [`Sessions::let_through`] tells
+//!   the harness of each once, so that it notices a call that the guard was never asked about.
 //! - **Callers.** [`hook_caller`] and [`other_caller`] decide over the facts
 //!   `eileen_supervisor::ipc` reports about the calling process, and decide nothing else:
 //!   a hook only from a process inside that session's own job, every other endpoint only from
@@ -21,7 +24,7 @@
 //!
 //! The registry reads no clock and holds no OS handle, so it works the same on every OS.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fmt::{self, Write as _};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -35,6 +38,12 @@ use crate::paths::place::Grounds;
 
 /// How many random bytes make one token.
 pub const TOKEN_BYTES: usize = 32;
+
+/// How many calls that its guard let through a session's record holds.
+pub const LET_THROUGH: usize = 256;
+
+/// The longest id that a call can be let through under, in bytes. The vendors' are about 30.
+pub const CALL_ID_BYTES: usize = 128;
 
 /// The path every hook of a session posts under, before its `ws_` id and the event.
 pub const HOOK_PATH: &str = "v1/hooks/claude";
@@ -96,6 +105,38 @@ struct Entry {
     hook: SessionToken,
     shim: SessionToken,
     grounds: Arc<Grounds>,
+    let_through: Arc<LetThrough>,
+}
+
+/// The calls that a session's guard let through and that nobody has asked about yet, by the
+/// vendor's ids.
+#[derive(Debug, Default)]
+pub(crate) struct LetThrough(Mutex<VecDeque<String>>);
+
+impl LetThrough {
+    /// Notes that `call` may run. `false` for an id that is too long to keep: then nobody could
+    /// tell that the guard was asked, so the call must not run.
+    #[must_use]
+    pub(crate) fn note(&self, call: String) -> bool {
+        if call.len() > CALL_ID_BYTES {
+            return false;
+        }
+        let mut calls = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if calls.len() >= LET_THROUGH {
+            calls.pop_front();
+        }
+        calls.push_back(call);
+        true
+    }
+
+    /// Takes `call` out, if it is there.
+    fn take(&self, call: &str) -> bool {
+        let mut calls = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let at = calls.iter().position(|noted| noted == call);
+        let taken = at.and_then(|at| calls.remove(at));
+        drop(calls);
+        taken.is_some()
+    }
 }
 
 /// The registry of every open session. Clones share it.
@@ -153,8 +194,9 @@ impl Sessions {
         if open.contains_key(&session) {
             return Err(OpenError::AlreadyOpen);
         }
-        let grounds = Arc::new(grounds);
-        open.insert(session, Entry { role, hook: hook.clone(), shim: shim.clone(), grounds });
+        let (grounds, let_through) = (Arc::new(grounds), Arc::default());
+        let entry = Entry { role, hook: hook.clone(), shim: shim.clone(), grounds, let_through };
+        open.insert(session, entry);
         drop(open);
         let hook = HookEndpoint {
             port: self.hook_port,
@@ -221,6 +263,30 @@ impl Sessions {
         }
         drop(open);
         found
+    }
+
+    /// What `session`'s paths are placed against and the record of what its guard lets through,
+    /// when `token` is its shim token: read together, as [`Self::hook_session`] reads its two.
+    pub(crate) fn guarded(
+        &self,
+        session: WorkerSessionId,
+        token: &str,
+    ) -> Option<(Arc<Grounds>, Arc<LetThrough>)> {
+        self.open
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&session)
+            .filter(|entry| same(entry.shim.expose(), token))
+            .map(|entry| (Arc::clone(&entry.grounds), Arc::clone(&entry.let_through)))
+    }
+
+    /// Whether `session`'s guard let the call with this id run, which it says once: an id counts
+    /// for one call, and a second one with it needs a yes of its own. Also `false` for a session
+    /// that holds no tokens.
+    #[must_use]
+    pub fn let_through(&self, session: WorkerSessionId, call: &str) -> bool {
+        let open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        open.get(&session).is_some_and(|entry| entry.let_through.take(call))
     }
 
     /// How many sessions hold tokens.

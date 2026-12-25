@@ -17,6 +17,9 @@
 //!   names. A call the core has no room for is answered at once with an error result, so no shim
 //!   waits on a queue. A call counts against [`Limits::calls`] until its reply is written, so a
 //!   reply always has room and the core's effects never wait for a shim.
+//! - **The guard.** The dispatcher answers one tool itself: `guard`, with which the hook of a Codex
+//!   asks before each of its calls. The [door](crate::door) decides, and where it wants a person's
+//!   yes, the core is asked for one (`guard.rs`).
 //! - **Budgets.** A reply with more text than its tool declares never reaches the shim: the
 //!   model gets an error that names the tool, and the log a warning.
 //! - **End of a connection.** It closes when the shim leaves, breaks the protocol or stops
@@ -24,7 +27,8 @@
 //!   At shutdown every connection is aborted.
 //!
 //! No path, git or URL facts are attached yet, so the core treats a call that needs them as it
-//! does one without them. A call has no deadline here: the CLI's own ends its wait.
+//! does one without them. A call has no deadline here: the CLI's own ends its wait. Only one of
+//! `guard` has, [`Limits::decide_within`] and then [`Limits::approve_within`].
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -43,7 +47,7 @@ use eileen_contracts::ids::{
 use eileen_contracts::jobs::{CallOrigin, Toolset, TurnAuthority};
 use eileen_contracts::ports::{Component, ComponentCtx, ComponentError, InputSink};
 use eileen_contracts::tools::{
-    AMBIENT_BRAIN_TOOLS, CallLine, DispatcherLine, ResultLine, ShimLine, ToolSpec, Welcome,
+    AMBIENT_BRAIN_TOOLS, CallLine, DispatcherLine, GUARD, ResultLine, ShimLine, ToolSpec, Welcome,
     toolset_members,
 };
 use eileen_mcp::catalogue::within_budget;
@@ -52,19 +56,23 @@ use eileen_rt::channel::{self, Receiver, Sender};
 use eileen_stdx::clock::Clock;
 use eileen_supervisor::ipc::{IpcError, PeerFacts};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, ReadHalf, WriteHalf};
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot, watch};
 use tokio::time::timeout;
 
+use super::catalogue::APPROVE_WITHIN;
 use super::{Claim, claim, owner_claim, shim_caller};
+use crate::door;
 use crate::pipes::refusals::Refusals;
 use crate::pipes::{self, Entrance, Image, Incoming, Listener, Spoke, Stream};
 use crate::sessions::{Sessions, TOKEN_BYTES, TokenSource};
 
 mod doors;
 mod ended;
+mod guard;
 
 pub use doors::Pipes;
 use ended::{Ended, Kind};
+use guard::Asked;
 
 /// The name the server runs under, and claims `ToolReply` with.
 pub const NAME: &str = "dispatcher";
@@ -87,9 +95,15 @@ pub struct Limits {
     /// The most connections one session may hold: its shim's, and room for one that restarts.
     /// As many of one session's callers are checked at once.
     pub per_session: usize,
-    /// The most calls one connection may have waiting for the core or for the shim to read
-    /// their replies.
+    /// The most calls one connection may have waiting for the core, for a person's yes or for the
+    /// shim to read their replies.
     pub calls: NonZeroUsize,
+    /// How long the core has to decide a call that `guard` asks about, after which it is denied:
+    /// as long as for one of Claude's.
+    pub decide_within: Duration,
+    /// How long such a call then waits for a person's yes. Whoever asks the person has a deadline
+    /// of its own, which is no longer, so this ends a wait that it forgot.
+    pub approve_within: Duration,
 }
 
 impl Default for Limits {
@@ -102,6 +116,8 @@ impl Default for Limits {
             connections: 64,
             per_session: 4,
             calls: NonZeroUsize::MIN.saturating_add(32 - 1),
+            decide_within: Duration::from_secs(9),
+            approve_within: APPROVE_WITHIN,
         }
     }
 }
@@ -134,6 +150,8 @@ pub struct Setup {
     pub shim: Image,
     /// What each session is doing.
     pub origins: Arc<dyn Origins>,
+    /// Where `guard` asks: the door of the server that claims the core's `Hook` effects.
+    pub door: Arc<door::Door>,
     /// Every tool this build serves.
     pub tools: Vec<ToolSpec>,
     /// The time a `CallId` carries.
@@ -234,8 +252,16 @@ struct Connection {
     waiting: BTreeMap<CallId, Waiting>,
 }
 
-/// A call that waits for the core.
-struct Waiting {
+/// Whom the core's reply to a call goes to.
+enum Waiting {
+    /// The shim, whose call it is.
+    Shim(Taken),
+    /// The guard, which asked for a person's yes.
+    Guard(oneshot::Sender<ToolResult>),
+}
+
+/// A call taken from the shim.
+struct Taken {
     /// The shim's own number for it.
     id: u64,
     tool: ToolName,
@@ -391,12 +417,15 @@ impl Shared {
         };
         reading.lines.admit();
         let (refusals, refused) = channel::bounded("dispatcher.refusals", NonZeroUsize::MIN);
+        let (guards, asked) = channel::bounded("dispatcher.guards", self.setup.limits.calls);
+        let number = place.number;
         // The session first, so nothing is read from one that has closed.
         let ended = tokio::select! {
             biased;
             () = self.session_closed(claim, &token) => Ended::Closed,
             ended = self.write_lines(write, claim, replies, refused) => ended,
-            ended = self.read_calls(reading, claim, place.number, refusals) => ended,
+            ended = self.guard((claim, number), &token, asked) => ended,
+            ended = self.read_calls(reading, (claim, number), refusals, guards) => ended,
         };
         drop((place, room));
         self.refused(door, Some(claim), &ended);
@@ -486,9 +515,9 @@ impl Shared {
     async fn read_calls(
         &self,
         mut reading: Reading,
-        claim: Claim,
-        number: u64,
+        of: (Claim, u64),
         refusals: Sender<ResultLine>,
+        guards: Sender<Asked>,
     ) -> Ended {
         loop {
             let call = match reading.line().await {
@@ -497,7 +526,7 @@ impl Shared {
                 Err(ended) => return ended,
             };
             let id = call.id;
-            if let Err(why) = self.forward(call, claim, number)
+            if let Err(why) = self.forward(call, of, &guards)
                 && refusals.send(failed(id, why)).await.is_err()
             {
                 return Ended::Stuck;
@@ -529,12 +558,26 @@ impl Shared {
         written.err().unwrap_or(Ended::Closed)
     }
 
-    /// Sends one call to the core, or says why not in words for the model.
-    fn forward(&self, line: CallLine, claim: Claim, number: u64) -> Result<(), &'static str> {
+    /// Sends one call to the core, or to the guard if it is the hook's, or says why not in words
+    /// for the model.
+    fn forward(
+        &self,
+        line: CallLine,
+        (claim, number): (Claim, u64),
+        guards: &Sender<Asked>,
+    ) -> Result<(), &'static str> {
         let CallLine { id, tool, args, meta } = line;
         let role = claim.role();
         if !self.setup.tools.iter().any(|spec| spec.name == tool && serves(role, spec)) {
             return Err(NOT_SERVED);
+        }
+        if tool.as_str() == GUARD {
+            if meta.tool_use_id.is_some() {
+                return Err(NOT_SERVED);
+            }
+            let call = Taken { id, tool, room: self.room(number).ok_or(BUSY)? };
+            // There is room for every call that has a place.
+            return guards.try_send(Asked { call, args: args.into_inner() }).map_err(|_| BUSY);
         }
         let origin = match claim {
             Claim::Session { session, .. } => {
@@ -547,11 +590,7 @@ impl Shared {
         if ambient && !AMBIENT_BRAIN_TOOLS.contains(&tool.as_str()) {
             return Err(AMBIENT);
         }
-        let call = self.call_id().ok_or(BUSY)?;
-        let ctx = trace_ctx(&origin, call);
-        if !self.waits(number, call, id, &tool) {
-            return Err(BUSY);
-        }
+        let taken = Taken { id, tool: tool.clone(), room: self.room(number).ok_or(BUSY)? };
         let request = ToolCallRequest {
             caller: Caller::Shim { connection: number, role },
             origin,
@@ -562,6 +601,25 @@ impl Shared {
             traceparent: meta.traceparent.filter(|value| is_traceparent(value)),
             tool_use_id: meta.tool_use_id,
         };
+        self.send(number, request, Waiting::Shim(taken)).map(|_call| ())
+    }
+
+    /// A place for one more call of a connection, if it has one left.
+    fn room(&self, number: u64) -> Option<OwnedSemaphorePermit> {
+        let room = Arc::clone(&self.open().connections.get(&number)?.room);
+        room.try_acquire_owned().ok()
+    }
+
+    /// Sends `request` to the core as a call of a connection, whose reply goes to `waiting`.
+    fn send(
+        &self,
+        number: u64,
+        request: ToolCallRequest,
+        waiting: Waiting,
+    ) -> Result<CallId, &'static str> {
+        let call = self.call_id().ok_or(BUSY)?;
+        let ctx = trace_ctx(&request.origin, call);
+        self.open().connections.get_mut(&number).ok_or(BUSY)?.waiting.insert(call, waiting);
         let input = Envelope {
             seq: 0,
             at: WallTime(0),
@@ -570,22 +628,17 @@ impl Shared {
             body: Input::ToolCall(request),
         };
         if self.inputs.send(input).is_err() {
-            if let Some(connection) = self.open().connections.get_mut(&number) {
-                connection.waiting.remove(&call);
-            }
+            self.forget(number, call);
             return Err(BUSY);
         }
-        Ok(())
+        Ok(call)
     }
 
-    /// Notes that the shim's call `id` waits for the core as `call`, if it has room for one more.
-    fn waits(&self, number: u64, call: CallId, id: u64, tool: &ToolName) -> bool {
-        let mut open = self.open();
-        let Some(connection) = open.connections.get_mut(&number) else { return false };
-        let Ok(room) = Arc::clone(&connection.room).try_acquire_owned() else { return false };
-        connection.waiting.insert(call, Waiting { id, tool: tool.clone(), room });
-        drop(open);
-        true
+    /// Drops the core's reply to `call`, should one still come.
+    fn forget(&self, number: u64, call: CallId) {
+        if let Some(connection) = self.open().connections.get_mut(&number) {
+            connection.waiting.remove(&call);
+        }
     }
 
     fn call_id(&self) -> Option<CallId> {
@@ -596,9 +649,7 @@ impl Shared {
         Some(CallId::from_parts(ms, random))
     }
 
-    /// Queues the core's reply for the connection waiting for it, which always has room: the
-    /// reply takes the place its call held. A reply with more text than its tool may send is
-    /// replaced by an error that says so.
+    /// Hands the core's reply to whom it is for: the connection its call came on, or the guard.
     fn answer(&self, effect: Effect) {
         let Effect::ToolReply { caller, call, result } = effect else { return };
         let Caller::Shim { connection: number, role } = caller else { return };
@@ -608,13 +659,29 @@ impl Shared {
             tracing::warn!(%call, "a tool reply named another role's connection and was dropped");
             return;
         }
-        let Some(Waiting { id, tool, room }) = connection.waiting.remove(&call) else { return };
-        let ToolResult { content, is_error, .. } = result;
+        match connection.waiting.remove(&call) {
+            Some(Waiting::Shim(taken)) => {
+                self.reply(connection, taken, result.content, result.is_error);
+            }
+            Some(Waiting::Guard(tell)) => {
+                // Refused only when the guard has given up on it.
+                let _sent = tell.send(result);
+            }
+            None => {}
+        }
+    }
+
+    /// Queues the reply to `call` for the connection it came on, which always has room: the reply
+    /// takes the place its call held. One with more text than its tool may send is replaced by an
+    /// error that says so.
+    fn reply(&self, connection: &Connection, call: Taken, content: Vec<Content>, is_error: bool) {
+        let Taken { id, tool, room } = call;
         let spec = self.setup.tools.iter().find(|spec| spec.name == tool);
         let line = match spec.map_or(Ok(()), |spec| within_budget(spec, &content)) {
             Ok(()) => ResultLine { id, content, is_error },
             Err(over) => {
-                tracing::warn!(%call, %tool, over.tokens, "a tool answered over its budget");
+                let claim = connection.claim;
+                tracing::warn!(?claim, id, %tool, over.tokens, "a tool answered over its budget");
                 failed(id, &over.to_string())
             }
         };
