@@ -1164,6 +1164,15 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     name constant in `models`), so all eight speech files and the two listening ones now come
     from one place. No outside project was read for this change: it removes a copy, and the
     rows themselves are #1002's.
+- `wp4/speech-corpus-round-trip` (2026-12-25, on `wp0/speech-body-round-trip`): the
+  `speech_frame` entry now meets the frames #260 suspected, and a PCM header in array form,
+  which the reader took within their kind's limit but the writer could not write back. They are too big for the seed cap, so
+  `it::fuzz_corpus::a_body_the_reader_takes_is_written_back_within_its_limit` builds them: an
+  `Embedding` event of integer zeros, a command in serde's array form, and a PCM frame whose
+  array header and samples fill `PCM_BODY_MAX`. Each must be refused with `BadLength` by the
+  reader for its direction and pass the entry; a command object at `JSON_BODY_MAX` must read
+  and be written back byte for byte. Against the codec before the fix the entry returned
+  "a decoded speech frame did not encode" for the event.
 
 ## Surprises
 
@@ -1187,9 +1196,9 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
 - The `speech_frame` target found a `Hello` that reads but cannot be written (#227). Serde accepts
   a one-element JSON array as the body. With 245 ASCII bytes in the token the array takes
   249 bytes, but the object the encoder writes takes 257, one over `HELLO_BODY_MAX`.
-  `it::fuzz_corpus::the_entry_reports_a_hello_that_outgrows_its_limit` pins both decodes,
-  the 256-byte object for a 244-byte token and the encoder's `BadLength` for 245 bytes.
-  The target reports the latter as a failed round trip. The codec is unchanged.
+  `it::fuzz_corpus::the_reader_refuses_an_array_hello_the_writer_could_not_write_back` pins
+  the minimised input and both token lengths, 244 and 245 bytes. Since #259 the reader takes a
+  `Hello` only as an object, so it refuses both arrays and the target finds nothing to write.
 
 - `assert_no_alloc`, the observability report's reference design, is BSD-1-Clause, which
   `deny.toml`'s allow list lacks, and the allocator the report proposed writing instead needs the
