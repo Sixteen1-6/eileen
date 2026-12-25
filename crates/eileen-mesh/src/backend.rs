@@ -113,18 +113,20 @@ pub enum MeshError {
     /// This computer is paired with no such computer.
     #[error("no such computer is paired with this one")]
     NoMachine,
-    /// The computer is off, asleep or away. Nothing was asked of it.
+    /// The computer is off, asleep or away, and was not asked. If it was asked the same before, it
+    /// may have done it then.
     #[error("that computer cannot be reached: {0}")]
     Away(String),
-    /// It gave no answer in time. It may have done what it was asked: ask the same again, with the
-    /// same ids.
+    /// It gave no answer in time, or it was asked again and was too busy to say whether it did this
+    /// before. It may have done it: ask the same again, with the same ids.
     #[error("that computer gave no answer in time")]
     NoAnswer,
     /// Its Eileen started again since it was asked this. It may have done it before, so it is not
     /// asked again: whoever wants it done all the same makes a new request, with a new id.
     #[error("that computer's Eileen started again; it may have done what it was asked")]
     Restarted,
-    /// It answered no.
+    /// It answered no, and did not do it. Or too many requests wait for it already, and it was not
+    /// asked ([`BUSY`]).
     #[error(transparent)]
     Refused(#[from] Refusal),
     /// Its answer is not one this Eileen can read.

@@ -3,6 +3,7 @@
 mod drawn;
 
 use std::future::{Ready, pending, ready};
+use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -15,13 +16,15 @@ use tokio::time::{Instant, sleep, timeout};
 use super::world::{Computer, HOME, Line, Wires, key, parts, roster};
 use super::{SECOND, list};
 use crate::backend::MeshError;
-use crate::conn::{Accepted, End, OPEN_DEADLINE, accept, dial_pairing};
+use crate::conn::{Accepted, End, Meeting, OPEN_DEADLINE, accept, dial_pairing};
 use crate::link::{
-    APPROVAL_DEADLINE, CODE_LIFETIME, Desk, Fresh, HANDSHAKE_DEADLINE, LinkError, PairingCode,
-    PublicKey,
+    APPROVAL_DEADLINE, CODE_LIFETIME, Comparison, Desk, Fresh, HANDSHAKE_DEADLINE, LinkError,
+    PairingCode,
 };
 use crate::roster::{Paired, Roster, RosterError};
-use crate::serve::{Invite, Later, NOT_ALLOWED, Network, NodeError, Parts, Way, Wire};
+use crate::serve::{
+    Candidate, Invite, Later, Listener, NOT_ALLOWED, Network, NodeError, Parts, Way, Wire,
+};
 
 type Settled = Result<Paired, NodeError>;
 
@@ -32,14 +35,29 @@ fn apart(wires: &Wires) -> (Computer, Computer) {
 }
 
 /// A person who says yes to whichever computer was met, and calls it `name`.
-fn calls(name: &str) -> impl FnOnce(PublicKey) -> Ready<Option<String>> + Send + use<> {
+fn calls(name: &str) -> impl FnOnce(Candidate) -> Ready<Option<String>> + Send + use<> {
     let name = name.to_owned();
     move |_| ready(Some(name))
 }
 
 /// For the person of a computer that must meet nobody.
-fn unasked(_: PublicKey) -> Ready<Option<String>> {
+fn unasked(_: Candidate) -> Ready<Option<String>> {
     panic!("it met somebody")
+}
+
+/// What two computers show to their people, who look at both. The home's comes first.
+#[derive(Default)]
+struct Screens(Mutex<[Option<Comparison>; 2]>);
+
+impl Screens {
+    /// The person at the screen `here` calls whoever was met `name`, but only if the other screen
+    /// shows the same.
+    async fn compared(&self, here: usize, met: Candidate, name: &str) -> Option<String> {
+        self.0.lock().unwrap()[here] = Some(met.comparison());
+        sleep(SECOND / 10).await;
+        let [home, other] = *self.0.lock().unwrap();
+        (home == other).then(|| name.to_owned())
+    }
 }
 
 /// The home's person, who says this to whoever comes: what to call it, or no.
@@ -114,15 +132,16 @@ async fn two_computers_pair_with_a_code_and_two_yeses() {
     let invite = home.node.invite(None).unwrap();
     // As a person copies it.
     let code = PairingCode::parse(&invite.code().text().to_lowercase()).unwrap();
-    let began = Instant::now();
+    let (began, screens) = (Instant::now(), Screens::default());
     let says_yes = async {
         let guest = invite.guest().await.unwrap();
-        assert_eq!(guest.key().fingerprint(), node.node.fingerprint());
-        guest.settle(ready(Some("worker".to_owned()))).await
+        assert_eq!(guest.candidate().key(), key(2));
+        let answer = screens.compared(0, guest.candidate(), "worker");
+        guest.settle(answer).await
     };
-    let compares = |met: PublicKey| {
-        assert_eq!(met.fingerprint(), home.node.fingerprint());
-        ready(Some("desk".to_owned()))
+    let compares = |met: Candidate| {
+        assert_eq!(met.key(), key(1));
+        screens.compared(1, met, "desk")
     };
     let (worker, desk) = tokio::join!(says_yes, node.node.join(HOME, &code, None, compares));
     let (worker, desk) = (worker.unwrap(), desk.unwrap());
@@ -153,6 +172,22 @@ async fn a_no_on_either_computer_pairs_neither() {
     }
 }
 
+/// The `thief` saw the code, and answers whoever dials `between` as the `home` would.
+async fn answers_for(
+    home: &Computer,
+    between: &mut dyn Listener,
+    thief: &Roster,
+    code: &PairingCode,
+) -> Meeting<Wire> {
+    let (stream, _) = between.accept().await.unwrap();
+    let mut desk = Desk::default();
+    let offer = desk.open(code.clone(), None, Duration::ZERO);
+    let (about, fresh) = (home.node.about(), Fresh::new([9; 33]));
+    let met = accept(stream, thief, about, || Some(offer), fresh).await;
+    let Ok(Accepted::Meeting(met)) = met else { panic!("it did not come") };
+    *met
+}
+
 #[tokio::test(start_paused = true)]
 async fn whoever_saw_the_code_and_answers_for_the_home_is_found_out() {
     let wires = Wires::default();
@@ -160,23 +195,51 @@ async fn whoever_saw_the_code_and_answers_for_the_home_is_found_out() {
     let invite = home.node.invite(None).unwrap();
     let code = invite.code().clone();
     let (_door, mut between) = wires.listen("between:1");
+    let (thief, screens) = (roster(3), Screens::default());
     let steals = async {
-        let (stream, _) = between.accept().await.unwrap();
-        let (thief, mut desk) = (roster(3), Desk::default());
-        let offer = desk.open(code.clone(), None, Duration::ZERO);
-        let about = home.node.about();
-        let met = accept(stream, &thief, about, || Some(offer), Fresh::new([9; 33])).await;
-        let Ok(Accepted::Meeting(met)) = met else { panic!("it did not come") };
+        let met = answers_for(&home, &mut *between, &thief, &code).await;
         met.settle(ready(true)).await
     };
-    let compares = |met: PublicKey| {
-        let same = met.fingerprint() == home.node.fingerprint();
-        ready(same.then(|| "desk".to_owned()))
-    };
-    let joins = node.node.join("between:1", &code, None, compares);
+    // Nobody came to the home, so it shows nothing.
+    let joins = node.node.join("between:1", &code, None, |met| screens.compared(1, met, "desk"));
     let (stolen, joined) = tokio::join!(steals, joins);
     assert_eq!((stolen, failed(&joined)), (Err(End::Refused), End::Refused));
     assert!(alone(&node), "it takes orders from the thief");
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_sits_between_the_two_with_the_code_is_found_out() {
+    let wires = Wires::default();
+    let (home, node) = apart(&wires);
+    let invite = home.node.invite(None).unwrap();
+    let code = invite.code().clone();
+    let (_door, mut between) = wires.listen("between:1");
+    let (thief, screens) = (roster(3), Screens::default());
+    let steals = async {
+        let from_node = answers_for(&home, &mut *between, &thief, &code).await;
+        let stream = wires.open(HOME, [10, 0, 0, 3].into()).await.unwrap();
+        let fresh = Fresh::new([8; 33]);
+        let to_home = dial_pairing(stream, thief.keys(), code.clone(), None, fresh).await.unwrap();
+        tokio::join!(from_node.settle(ready(true)), to_home.settle(ready(true)))
+    };
+    // Whom the two computers met is the same on both.
+    let shows = |here, met: Candidate, name| {
+        assert_eq!(met.key(), key(3));
+        screens.compared(here, met, name)
+    };
+    let says = async {
+        let guest = invite.guest().await.unwrap();
+        let answer = shows(0, guest.candidate(), "worker");
+        guest.settle(answer).await
+    };
+    let joins = node.node.join("between:1", &code, None, |met| shows(1, met, "desk"));
+    let (stolen, worker, desk) = tokio::join!(steals, says, joins);
+    let [at_home, at_node] = *screens.0.lock().unwrap();
+    assert!(at_home.is_some() && at_node.is_some(), "not asked: {at_home:?}, {at_node:?}");
+    assert_ne!(at_home, at_node, "both people see the same, and say yes to the thief");
+    assert_eq!((failed(&worker), failed(&desk)), (End::Refused, End::Refused));
+    assert_eq!(stolen, (Err(End::Refused), Err(End::Refused)));
+    assert!(alone(&home) && alone(&node), "somebody is paired with the thief");
 }
 
 #[tokio::test(start_paused = true)]
@@ -504,9 +567,13 @@ async fn a_yes_can_be_taken_back_until_both_were_said() {
                 ended = one_after_the_other(&home, &node, whose, last) => panic!("{ended:?}"),
                 () = drops => {}
             }
+            let hold = || home.node.paired().len() + node.node.paired().len();
+            assert_eq!(hold(), 0, "{whose:?} {dropped:?}: somebody is paired already");
+            tokio::join!(home.node.settled(), node.node.settled());
+            let stored = |computer: &Computer| computer.disk.stored.lock().unwrap().len();
+            assert_eq!(stored(&home) + stored(&node), paired, "{whose:?} {dropped:?}: settled");
             sleep(10 * SECOND).await;
-            let holds = home.node.paired().len() + node.node.paired().len();
-            assert_eq!(holds, paired, "{whose:?} {dropped:?}");
+            assert_eq!(hold(), paired, "{whose:?} {dropped:?}: later");
         }
     }
 }

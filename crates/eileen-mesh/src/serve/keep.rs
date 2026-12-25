@@ -13,6 +13,7 @@ use tokio::time::{Instant, sleep, sleep_until, timeout};
 use super::Node;
 use super::dial::dial;
 use super::link::Link;
+use super::log::{LOG_EVERY, Seldom};
 use super::net::Wire;
 use crate::backend::{Happened, MeshEvent, Reach};
 use crate::conn::{Conn, DOUBT_AFTER, End};
@@ -21,15 +22,12 @@ use crate::node::MachineId;
 use crate::plain::one_line;
 use crate::redial::Redial;
 use crate::remote::{AWAY_DEADLINE, Remote};
-use crate::roster::Paired;
+use crate::roster::{Paired, RosterError};
 
 /// How often a connection in doubt is looked at, since it may only have been slow.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// How long a computer is left alone after a fault in this program.
 const PAUSE: Duration = Duration::from_secs(5);
-/// The least time between two lines of the log on whether a computer is there. One that comes and
-/// goes without end must not push everything else out of it.
-const LOG_EVERY: Duration = Duration::from_secs(10);
 
 /// This node's side of a paired computer, for as long as that one is paired as it is.
 pub(super) struct Contact {
@@ -39,6 +37,9 @@ pub(super) struct Contact {
     places: Vec<String>,
     events: broadcast::Sender<MeshEvent>,
     met: OnceLock<Met>,
+    /// Whether the log says that it is there, and from when on it may say something else.
+    logged: std::sync::Mutex<(bool, Instant)>,
+    let_go: Seldom,
     reach: std::sync::Mutex<Reach>,
     /// Told when the computer was paired once more.
     again: Notify,
@@ -63,6 +64,8 @@ impl Contact {
             places: paired.reach().to_vec(),
             events,
             met: OnceLock::new(),
+            logged: std::sync::Mutex::new((false, Instant::now())),
+            let_go: Seldom::default(),
             reach: std::sync::Mutex::new(Reach::Away { since: None, why: None }),
             again: Notify::new(),
         }
@@ -157,10 +160,40 @@ impl Contact {
     /// Writes into the log whether it is there now.
     fn log(&self) {
         let machine = self.name();
-        match &*self.reach() {
-            Reach::Up { .. } => tracing::info!(machine, "a paired computer is there"),
-            Reach::Away { why, .. } => tracing::info!(machine, why, "a paired computer is gone"),
+        let there = match &*self.reach() {
+            Reach::Up { .. } => {
+                tracing::info!(machine, "a paired computer is there");
+                true
+            }
+            Reach::Away { why, .. } => {
+                tracing::info!(machine, why, "a paired computer is gone");
+                false
+            }
+        };
+        *self.logged() = (there, Instant::now() + LOG_EVERY);
+    }
+
+    fn logged(&self) -> MutexGuard<'_, (bool, Instant)> {
+        self.logged.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A fault in this program ended the connection to it, or a dial.
+    fn faulted(&self, now: WallTime) {
+        let fault = "something went wrong on this computer";
+        self.away(fault, AWAY_DEADLINE, now);
+        if let Reach::Away { why, .. } = &mut *self.reach() {
+            *why = Some(fault.to_owned());
         }
+        if self.logged().1 <= Instant::now() {
+            self.log();
+        }
+    }
+
+    /// A connection of its key was let go, most often since it says that it is another computer.
+    pub(super) fn let_go(&self, why: RosterError) {
+        self.let_go.log(|| {
+            tracing::warn!(machine = self.name(), %why, "a computer that connected was let go");
+        });
     }
 
     /// What the log calls it: its id, or the fingerprint of its key until it has greeted.
@@ -182,21 +215,23 @@ enum Next {
 
 /// Keeps the connection to a paired computer until `newer` closes, which brings the connections
 /// that the computer opened. A fault in this program costs a connection and [`PAUSE`], and not the
-/// computer: nobody else would begin again.
+/// computer: nobody else would begin again. One that returns at once each time is met only every
+/// [`LOG_EVERY`], since the log says so each time.
 pub(super) async fn keep(node: Node, contact: Arc<Contact>, newer: Receiver<Conn<Wire>>) {
     let newer = Arc::new(Mutex::new(newer));
     loop {
+        let began = Instant::now();
         let connections = Arc::clone(&newer).lock_owned();
         let keeps = keep_until(node.clone(), Arc::clone(&contact), connections.await);
         // A task of its own, since that ends alone when it panics, and the log says so.
         if spawn("mesh.connection", keeps).await.is_ok() {
             return;
         }
-        contact.away("something went wrong on this computer", AWAY_DEADLINE, node.now());
-        contact.log();
+        contact.faulted(node.now());
+        let pause = PAUSE.max(LOG_EVERY.saturating_sub(began.elapsed()));
         // What the computer opens meanwhile is cut, and it dials again.
         let left = async { while newer.lock().await.recv().await.is_some() {} };
-        drop(timeout(PAUSE, left).await);
+        drop(timeout(pause, left).await);
     }
 }
 
@@ -213,9 +248,9 @@ async fn keep_until(
     let mut dialled = None;
     let mut redial = Redial::default();
     let mut up_at = Instant::now();
-    let (mut logged, mut logs_at) = (false, Instant::now());
     loop {
         let there = link.is_some();
+        let (logged, logs_at) = *contact.logged();
         let quiet = link.as_mut().map_or(DOUBT_AFTER, Link::quiet);
         let left = DOUBT_AFTER.saturating_sub(quiet);
         if left.is_zero() {
@@ -239,7 +274,6 @@ async fn keep_until(
             () = contact.again.notified() => Next::Again,
             () = sleep_until(logs_at), if there != logged => {
                 contact.log();
-                (logged, logs_at) = (there, Instant::now() + LOG_EVERY);
                 continue;
             }
             () = sleep(look), if there => continue,

@@ -12,6 +12,7 @@ use eileen_contracts::ids::WorkerSessionId;
 use eileen_contracts::jobs::Route;
 use eileen_contracts::speech::LanguageSupport;
 use eileen_trace::Redactor;
+use tokio::time::Instant;
 
 use self::claude::{ClaudeSession, Output};
 use crate::session::endpoints::StartError;
@@ -57,7 +58,9 @@ pub struct ClaudeWorker {
     cfg: HarnessConfig,
     redactor: Arc<Redactor>,
     cli: ClaudeSession,
-    bound: bool,
+    /// When the session was given its job.
+    bound: Option<Instant>,
+    /// The job has begun: its first init was passed on.
     gave_init: bool,
     /// One start result (at most two events) or one stdout line's blocks, drained before
     /// the next line is read.
@@ -73,7 +76,7 @@ impl ClaudeWorker {
             cfg,
             redactor,
             cli: ClaudeSession::new(),
-            bound: false,
+            bound: None,
             gave_init: false,
             pending: VecDeque::new(),
         }
@@ -97,7 +100,7 @@ impl WorkerDriver for ClaudeWorker {
             self.pending.clear();
         }
         let pid = self.cli.start(&spec, &self.cfg, &self.redactor).await?;
-        self.bound = false;
+        self.bound = None;
         self.gave_init = false;
         Ok(WorkerSession { session: spec.session, pid })
     }
@@ -106,11 +109,11 @@ impl WorkerDriver for ClaudeWorker {
         if !self.cli.running() {
             return Err(DriverError::NoSession);
         }
-        if self.bound {
+        if self.bound.is_some() {
             return Err(DriverError::AlreadyBound);
         }
         self.cli.prompt(&first_turn(&binding)?).await?;
-        self.bound = true;
+        self.bound = Some(Instant::now());
         Ok(())
     }
 
@@ -130,7 +133,7 @@ impl WorkerDriver for ClaudeWorker {
                 if !self.cli.running() {
                     return Err(DriverError::NoSession);
                 }
-                if !self.bound {
+                if self.bound.is_none() {
                     return Err(DriverError::NotBound);
                 }
                 self.cli.prompt(&text).await
@@ -155,7 +158,13 @@ impl WorkerDriver for ClaudeWorker {
             if let Some(event) = self.pending.pop_front() {
                 return Some(event);
             }
-            match self.cli.next(&self.redactor, None).await? {
+            // Only a job that has not begun has a deadline. A session may wait for its job, and a job
+            // be silent while its tools work, for as long as the core lets them.
+            let begin_by = self
+                .bound
+                .filter(|_| !self.gave_init)
+                .and_then(|given| given.checked_add(self.cfg.init_deadline));
+            match self.cli.next(&self.redactor, begin_by).await? {
                 Output::Exited { code, .. } => return Some(WorkerEvent::Exited { code }),
                 Output::Refused(reason) => return Some(WorkerEvent::Refused { reason }),
                 Output::Line(line) => {
@@ -235,7 +244,7 @@ const fn refusal_error(refusal: WorkerRefusal) -> DriverError {
         WorkerRefusal::MemoryPathReported => DriverError::MemoryPathReported,
         WorkerRefusal::CliTooOld => DriverError::CliTooOld,
         WorkerRefusal::Account(problem) => DriverError::Account(problem),
-        WorkerRefusal::TimedOut => DriverError::SilenceDeadline,
+        WorkerRefusal::TimedOut => DriverError::TurnDeadline,
     }
 }
 

@@ -1,27 +1,34 @@
 //! What a person reads and types to pair two computers, over a real connection on this one.
 
 use std::fs;
+use std::future::pending;
 use std::io::{self, Write};
-use std::net::{Ipv4Addr, SocketAddr, TcpListener};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
 use std::num::NonZeroUsize;
 use std::path::Path;
+use std::pin::Pin;
 use std::process::id;
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll, ready};
 
 use eileen_cli::mesh::MeshError;
 use eileen_cli::mesh::folder::{Folder, Held};
 use eileen_cli::mesh::paired::{forget_in, shown};
-use eileen_cli::mesh::pairing::{Nobody, asks_for_a_code, listen, only_pairs, shows_a_code};
+use eileen_cli::mesh::pairing::{Nobody, Pairing, listen};
 use eileen_cli::mesh::talk::Talk;
 use eileen_mesh::conn::End;
 use eileen_mesh::roster::Paired;
-use eileen_mesh::serve::Tcp;
+use eileen_mesh::serve::{Later, Listener, Network, Tcp, Way, Wire};
 use eileen_rt::channel::{self, Sender};
 use eileen_stdx::clock::{Clock, SystemClock};
-use tokio::sync::Notify;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
+use tokio::sync::{Notify, watch};
 use tokio::time::timeout;
 
 use super::{Folder as Place, HANG};
+
+/// What a person is asked where they join another computer.
+const CODE: &str = "Code (press only Enter to stop):";
 
 /// What was shown to a person so far.
 #[derive(Clone, Default)]
@@ -78,13 +85,32 @@ impl Person {
         self.keys.send(answer.to_owned()).await.unwrap();
     }
 
-    /// Types the `code` of the computer they join, and calls that one `desk` once its fingerprint
-    /// is there, which this gives.
-    async fn joins(&mut self, code: &str) -> String {
-        self.types(code).await;
+    /// Reads what they have to type on the other computer, first the command and then the code.
+    async fn invited(&mut self) -> (String, String) {
+        let shown = self.until("allow it.").await;
+        let set_in = |words| Self::set_in(&shown, words).to_owned();
+        (set_in("On the other computer, run"), set_in("good for one computer."))
+    }
+
+    /// Waits for the question about the other computer, and gives the value to compare.
+    async fn compares(&mut self) -> String {
         let shown = self.until("Name:").await;
+        Self::set_in(&shown, "in every group.").to_owned()
+    }
+
+    /// Types the `code` of the computer they join, and calls that one `desk` once they have the
+    /// value to compare, which this gives.
+    async fn joins(&mut self, code: &str) -> String {
+        self.until(CODE).await;
+        self.types(code).await;
+        let value = self.compares().await;
         self.types("desk").await;
-        Self::set_in(&shown, "The other computer's fingerprint is").to_owned()
+        value
+    }
+
+    /// All they were shown.
+    fn all(&self) -> String {
+        self.screen.0.0.lock().unwrap().clone()
     }
 
     /// What stands on a line of its own, set in, after `words`.
@@ -111,10 +137,107 @@ fn paired(held: &Held) -> Vec<Paired> {
     held.folder().roster().unwrap().map(|roster| roster.paired().to_vec()).unwrap_or_default()
 }
 
-/// `eileen mesh pair` on `home`, and `eileen mesh join` on `other`, each with a person at it.
-async fn both<A, B>(
-    home: &Held,
-    other: &Held,
+/// What a test does to one of the two computers while they pair.
+struct Plays {
+    /// Tells its command to stop.
+    stop: Notify,
+    /// Whether it hears that a connection has ended. One that does not cannot finish a pairing.
+    hears_ends: watch::Sender<bool>,
+}
+
+impl Default for Plays {
+    fn default() -> Self {
+        Self { stop: Notify::new(), hears_ends: watch::Sender::new(true) }
+    }
+}
+
+/// A connection whose end is heard once `heard` is over.
+struct LateEnd {
+    wire: Wire,
+    heard: Option<Later<'static, ()>>,
+}
+
+impl LateEnd {
+    fn of(wire: Wire, hears: &watch::Receiver<bool>) -> Wire {
+        let mut hears = hears.clone();
+        let heard = Box::pin(async move {
+            if hears.wait_for(|hears| *hears).await.is_err() {
+                pending::<()>().await;
+            }
+        });
+        Box::new(Self { wire, heard: Some(heard) })
+    }
+}
+
+impl AsyncRead for LateEnd {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        let before = buf.filled().len();
+        ready!(Pin::new(&mut this.wire).poll_read(context, buf))?;
+        if buf.filled().len() == before
+            && let Some(heard) = &mut this.heard
+        {
+            ready!(heard.as_mut().poll(context));
+            this.heard = None;
+        }
+        Poll::Ready(Ok(()))
+    }
+}
+
+impl AsyncWrite for LateEnd {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(&mut self.wire).poll_write(context, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.wire).poll_flush(context)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.wire).poll_shutdown(context)
+    }
+}
+
+/// What a computer is reached by, with such connections.
+struct LateListener(Box<dyn Listener>, watch::Receiver<bool>);
+
+impl Listener for LateListener {
+    fn accept(&mut self) -> Later<'_, io::Result<(Wire, IpAddr)>> {
+        Box::pin(async {
+            let (wire, from) = self.0.accept().await?;
+            Ok((LateEnd::of(wire, &self.1), from))
+        })
+    }
+}
+
+/// What it reaches others by, with such connections.
+struct LateDialer(Tcp, watch::Receiver<bool>);
+
+impl Network for LateDialer {
+    fn ways<'a>(&'a self, place: &'a str) -> Later<'a, Vec<Way>> {
+        Box::pin(async move {
+            let late = |way: Way| -> Way {
+                let hears = self.1.clone();
+                Box::pin(async move { Ok(LateEnd::of(way.await?, &hears)) })
+            };
+            self.0.ways(place).await.into_iter().map(late).collect()
+        })
+    }
+}
+
+/// `eileen mesh pair` on `home`, and `eileen mesh join` on `other`, each with a person at it, while
+/// the test `plays` with each of them.
+async fn both_while<A, B>(
+    [home, other]: [&Held; 2],
+    [at_home_plays, other_plays]: &[Plays; 2],
     at_home: impl AsyncFnOnce(Person) -> A,
     at_the_other: impl AsyncFnOnce(Person) -> B,
 ) -> ((Result<(), MeshError>, A), (Result<(), MeshError>, B)) {
@@ -122,43 +245,63 @@ async fn both<A, B>(
     let at = free();
     let (pairs, mut shows) = Person::new();
     let (joins, mut asks) = Person::new();
-    let node = only_pairs(home, &clock, Box::new(Nobody)).unwrap();
-    let (joining, _service) = only_pairs(other, &clock, Box::new(Tcp::default())).unwrap();
-    let pair = shows_a_code(node, listen(at).unwrap(), at, &mut shows);
-    let join = asks_for_a_code(&joining, Some(at.to_string()), &mut asks);
+    let (pairing, service) = Pairing::new(home, &clock, Box::new(Nobody)).unwrap();
+    let dialer = Box::new(LateDialer(Tcp::default(), other_plays.hears_ends.subscribe()));
+    let (joining, _service) = Pairing::new(other, &clock, dialer).unwrap();
+    let listener = LateListener(listen(at).unwrap(), at_home_plays.hears_ends.subscribe());
+    let (listener, place) = ((Box::new(listener) as Box<dyn Listener>, at), Some(at.to_string()));
+    let pair = pairing.shows_a_code(service, listener, &mut shows, at_home_plays.stop.notified());
+    let join = joining.asks_for_a_code(place, &mut asks, other_plays.stop.notified());
     let all = async { tokio::join!(pair, at_home(pairs), join, at_the_other(joins)) };
     let (pair, a, join, b) = timeout(HANG, all).await.expect("a hang");
     ((pair, a), (join, b))
 }
 
+async fn both<A, B>(
+    home: &Held,
+    other: &Held,
+    at_home: impl AsyncFnOnce(Person) -> A,
+    at_the_other: impl AsyncFnOnce(Person) -> B,
+) -> ((Result<(), MeshError>, A), (Result<(), MeshError>, B)) {
+    both_while([home, other], &Default::default(), at_home, at_the_other).await
+}
+
+/// How a pairing `ended` that came to nothing.
+fn end(ended: &Result<(), MeshError>) -> Option<End> {
+    match ended {
+        Err(MeshError::NotPaired { end, .. }) => Some(*end),
+        Ok(()) | Err(_) => None,
+    }
+}
+
 /// Pairs the computers as their one person does, who calls the one that joins `name`, and the
 /// other one `desk`.
 pub(super) async fn pair(home: &Held, other: &Held, name: &str) -> SocketAddr {
-    const OWN: &str = "This computer's fingerprint is";
     let (code, typed) = tokio::sync::oneshot::channel();
     let at_home = async |mut person: Person| {
-        let shown = person.until("allow it.").await;
-        let command = Person::set_in(&shown, "On the other computer, run").to_owned();
-        let own = Person::set_in(&shown, OWN).to_owned();
-        code.send(Person::set_in(&shown, "good for one computer.").to_owned()).unwrap();
-        let shown = person.until("Name:").await;
-        let others = Person::set_in(&shown, "Its fingerprint is").to_owned();
+        let (command, shown) = person.invited().await;
+        code.send(shown).unwrap();
+        let value = person.compares().await;
         person.types(name).await;
-        ([own, others], command, person.until("leave both running.").await)
+        let last = person.until("leave both running.").await;
+        (value, command, last, person.all())
     };
     let at_the_other = async |mut person: Person| {
-        let shown = person.until("Code (press only Enter to stop):").await;
-        assert!(shown.starts_with("If you go on, the other computer can start agents"), "{shown}");
-        let own = Person::set_in(&shown, OWN).to_owned();
-        let others = person.joins(&typed.await.unwrap()).await;
+        let value = person.joins(&typed.await.unwrap()).await;
         let last = person.until("leave it running.").await;
         assert!(last.contains("takes orders from desk now"), "{last}");
-        [others, own]
+        (value, person.all())
     };
-    let ((pairs, home), (joins, prints)) = both(home, other, at_home, at_the_other).await;
-    let (at_home, command, last) = home;
+    let ((pairs, shown), (joins, shown_there)) = both(home, other, at_home, at_the_other).await;
+    let ((value, command, last, all), (value_there, all_there)) = (shown, shown_there);
     assert_eq!((pairs, joins), (Ok(()), Ok(())));
-    assert_eq!(at_home, prints, "the person compares the two on both");
+    assert_eq!(value, value_there, "both show the same");
+    assert!(all_there.contains("whoever sits at the other computer can start"), "{all_there}");
+    // A fingerprint would look like what is to be compared, and prove nothing.
+    for one in [home, other] {
+        let print = one.roster().unwrap().keys().public().fingerprint().to_string();
+        assert!(!all.contains(&print) && !all_there.contains(&print), "{all}{all_there}");
+    }
     let at: SocketAddr = command.strip_prefix("eileen mesh join ").unwrap().parse().unwrap();
     assert!(last.contains(&format!("{name} is paired")), "{last}");
     assert!(last.contains(&format!("`eileen mesh serve --listen {at}` here")), "{last}");
@@ -191,19 +334,19 @@ async fn a_computer_that_gets_no_name_is_turned_away() {
     let (desk, laptop) = (computer(&place.0, "desk"), computer(&place.0, "laptop"));
     let (code, typed) = tokio::sync::oneshot::channel();
     let at_home = async |mut person: Person| {
-        let shown = person.until("allow it.").await;
-        code.send(Person::set_in(&shown, "good for one computer.").to_owned()).unwrap();
-        person.until("Name:").await;
+        code.send(person.invited().await.1).unwrap();
+        person.compares().await;
         person.types("").await;
-        person.until("Nothing changed.").await
+        person.until("for a new one.").await
     };
     let at_the_other = async |mut person: Person| {
-        person.until("Code (press only Enter to stop):").await;
         person.joins(&typed.await.unwrap()).await;
     };
     let ((pairs, shown), (joins, ())) = both(&desk, &laptop, at_home, at_the_other).await;
-    assert!(shown.contains("It was turned away."), "{shown}");
-    assert_eq!((pairs, joins), (Ok(()), Err(MeshError::NotPaired(End::Refused))));
+    assert!(shown.contains("You turned it away. Nothing changed."), "{shown}");
+    assert_eq!((pairs, end(&joins)), (Ok(()), Some(End::Refused)));
+    let why = joins.unwrap_err().to_string();
+    assert!(why.starts_with("The other computer said no. Nothing changed on either."), "{why}");
     assert_eq!((paired(&desk), paired(&laptop)), (vec![], vec![]));
 }
 
@@ -215,20 +358,19 @@ async fn a_computer_joins_none_that_its_person_gives_no_name() {
     let (desk, laptop) = (computer(&place.0, "desk"), computer(&place.0, "laptop"));
     let (code, typed) = tokio::sync::oneshot::channel();
     let at_home = async |mut person: Person| {
-        let shown = person.until("allow it.").await;
-        code.send(Person::set_in(&shown, "good for one computer.").to_owned()).unwrap();
-        person.until("Name:").await;
+        code.send(person.invited().await.1).unwrap();
+        person.compares().await;
         person.types("laptop").await;
     };
     let at_the_other = async |mut person: Person| {
-        person.until("Code (press only Enter to stop):").await;
+        person.until(CODE).await;
         person.types(&typed.await.unwrap()).await;
-        person.until("Name:").await;
+        person.compares().await;
         person.types("").await;
-        person.until("Nothing changed.").await;
+        person.until("join it after all.").await;
     };
     let ((pairs, ()), (joins, ())) = both(&desk, &laptop, at_home, at_the_other).await;
-    assert_eq!((pairs, joins), (Err(MeshError::NotPaired(End::Refused)), Ok(())));
+    assert_eq!((end(&pairs), joins), (Some(End::Refused), Ok(())));
     assert_eq!((paired(&desk), paired(&laptop)), (vec![], vec![]));
 }
 
@@ -238,19 +380,19 @@ async fn a_code_that_was_mistyped_is_asked_for_again() {
     let (desk, laptop) = (computer(&place.0, "desk"), computer(&place.0, "laptop"));
     let (code, typed) = tokio::sync::oneshot::channel();
     let at_home = async |mut person: Person| {
-        let shown = person.until("allow it.").await;
-        code.send(Person::set_in(&shown, "good for one computer.").to_owned()).unwrap();
-        person.until("Name:").await;
+        code.send(person.invited().await.1).unwrap();
+        person.compares().await;
         person.types("laptop").await;
     };
     let at_the_other = async |mut person: Person| {
-        let asks = "Code (press only Enter to stop):";
-        person.until(asks).await;
+        person.until(CODE).await;
         person.types("ABCDE-FGHJK").await;
-        let short = person.until(asks).await;
+        let short = person.until(CODE).await;
         person.types("AAAAA-AAAAA-AAAAA-AAAAA").await;
-        let wrong = person.until(asks).await;
-        person.joins(&typed.await.unwrap().to_lowercase().replace('-', "")).await;
+        let wrong = person.until(CODE).await;
+        person.types(&typed.await.unwrap().to_lowercase().replace('-', "")).await;
+        person.compares().await;
+        person.types("desk").await;
         (short, wrong)
     };
     let ((pairs, ()), (joins, (short, wrong))) = both(&desk, &laptop, at_home, at_the_other).await;
@@ -268,18 +410,14 @@ async fn a_name_stands_for_one_computer() {
     pair(&desk, &laptop, "Worker").await;
     let (code, typed) = tokio::sync::oneshot::channel();
     let at_home = async |mut person: Person| {
-        let shown = person.until("allow it.").await;
-        code.send(Person::set_in(&shown, "good for one computer.").to_owned()).unwrap();
-        person.until("Name:").await;
+        code.send(person.invited().await.1).unwrap();
+        person.compares().await;
         person.types("worker").await;
         let again = person.until("Name:").await;
         person.types("tower").await;
         again
     };
-    let at_the_other = async |mut person: Person| {
-        person.until("Code (press only Enter to stop):").await;
-        person.joins(&typed.await.unwrap()).await
-    };
+    let at_the_other = async |mut person: Person| person.joins(&typed.await.unwrap()).await;
     let ((pairs, again), (joins, _)) = both(&desk, &tower, at_home, at_the_other).await;
     assert!(again.contains("Another computer has that name already."), "{again}");
     assert_eq!((pairs, joins), (Ok(()), Ok(())));
@@ -295,7 +433,7 @@ async fn a_person_who_stops_joins_nothing() {
     let place = Place::new();
     let laptop = computer(&place.0, "laptop");
     let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
-    let (node, _service) = only_pairs(&laptop, &clock, Box::new(Tcp::default())).unwrap();
+    let (joining, _service) = Pairing::new(&laptop, &clock, Box::new(Tcp::default())).unwrap();
     // Without a place it is asked for, and an Enter ends it at either question.
     for answers in [&[""][..], &["127.0.0.1:1", ""]] {
         let (mut person, mut talk) = Person::new();
@@ -306,10 +444,75 @@ async fn a_person_who_stops_joins_nothing() {
             }
             person.until("Nothing changed.").await;
         };
-        let (joined, ()) = tokio::join!(asks_for_a_code(&node, None, &mut talk), types);
+        let joins = joining.asks_for_a_code(None, &mut talk, pending());
+        let (joined, ()) = tokio::join!(joins, types);
         assert_eq!(joined, Ok(()));
     }
     assert_eq!(paired(&laptop), []);
+}
+
+/// The other computer counts the two as paired from the last yes on. This one hears nothing of
+/// that until the test lets it, and is told to stop meanwhile.
+#[tokio::test]
+async fn a_stop_after_both_yeses_waits_until_the_two_are_paired() {
+    for stopped in [0, 1] {
+        let place = Place::new();
+        let (desk, laptop) = (computer(&place.0, "desk"), computer(&place.0, "laptop"));
+        let plays: [Plays; 2] = Default::default();
+        plays[stopped].hears_ends.send_replace(false);
+        let (code, typed) = tokio::sync::oneshot::channel();
+        let ends = async |person: &mut Person, side: usize, words: &str| {
+            if side == stopped {
+                person.until("to end at once.").await;
+                plays[side].hears_ends.send_replace(true);
+                let last = person.until(words).await;
+                assert!(last.contains("You both had said yes. "), "{last}");
+            } else {
+                person.until(words).await;
+                plays[stopped].stop.notify_one();
+            }
+        };
+        let at_home = async |mut person: Person| {
+            code.send(person.invited().await.1).unwrap();
+            person.compares().await;
+            person.types("laptop").await;
+            ends(&mut person, 0, "leave both running.").await;
+        };
+        let at_the_other = async |mut person: Person| {
+            person.joins(&typed.await.unwrap()).await;
+            ends(&mut person, 1, "leave it running.").await;
+        };
+        let ended = both_while([&desk, &laptop], &plays, at_home, at_the_other).await;
+        assert_eq!(ended, ((Ok(()), ()), (Ok(()), ())), "{stopped}");
+        assert_eq!((paired(&desk).len(), paired(&laptop).len()), (1, 1), "{stopped}");
+    }
+}
+
+#[tokio::test]
+async fn a_stop_before_that_is_a_no() {
+    let place = Place::new();
+    let (desk, laptop) = (computer(&place.0, "desk"), computer(&place.0, "laptop"));
+    let plays: [Plays; 2] = Default::default();
+    let (code, typed) = tokio::sync::oneshot::channel();
+    let at_home = async |mut person: Person| {
+        code.send(person.invited().await.1).unwrap();
+        person.compares().await;
+        plays[0].stop.notify_one();
+        let last = person.until("changed.").await;
+        assert_eq!(last.trim(), "Nothing changed.");
+    };
+    let at_the_other = async |mut person: Person| {
+        person.until(CODE).await;
+        person.types(&typed.await.unwrap()).await;
+        person.compares().await;
+        person
+    };
+    let ended = both_while([&desk, &laptop], &plays, at_home, at_the_other).await;
+    let ((pairs, ()), (joins, _person)) = ended;
+    assert_eq!((pairs, end(&joins)), (Ok(()), Some(End::Cut)));
+    let why = joins.unwrap_err().to_string();
+    assert!(why.starts_with("The other computer left before you answered."), "{why}");
+    assert_eq!((paired(&desk), paired(&laptop)), (vec![], vec![]));
 }
 
 #[tokio::test]
@@ -317,17 +520,18 @@ async fn why_two_computers_did_not_pair_is_said() {
     let place = Place::new();
     let laptop = computer(&place.0, "laptop");
     let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
-    let (node, _service) = only_pairs(&laptop, &clock, Box::new(Tcp::default())).unwrap();
+    let (joining, _service) = Pairing::new(&laptop, &clock, Box::new(Tcp::default())).unwrap();
     let (mut person, mut talk) = Person::new();
     let nobodys = Some(free().to_string());
     let types = async {
-        person.until("Code (press only Enter to stop):").await;
+        person.until(CODE).await;
         person.types("AAAAA-AAAAA-AAAAA-AAAAA").await;
     };
-    let (joined, ()) = tokio::join!(asks_for_a_code(&node, nobodys, &mut talk), types);
-    let why = joined.unwrap_err();
-    assert_eq!(why, MeshError::NotPaired(End::Unreachable));
-    assert!(why.to_string().contains("`eileen mesh pair` has to run on the other one"), "{why}");
+    let joins = joining.asks_for_a_code(nobodys, &mut talk, pending());
+    let (joined, ()) = tokio::join!(joins, types);
+    assert_eq!(end(&joined), Some(End::Unreachable));
+    let why = joined.unwrap_err().to_string();
+    assert!(why.contains("`eileen mesh pair` has to run on it"), "{why}");
 
     let at = free();
     let _another_program = TcpListener::bind(at).unwrap();

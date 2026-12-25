@@ -14,6 +14,7 @@ use crate::draw::{Frame, Item, Keep, Rect, Text, Weight};
 use crate::text::{FixedWidth, TextMeasure};
 
 mod access;
+mod answers;
 mod first_run;
 mod intent;
 mod machine;
