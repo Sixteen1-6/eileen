@@ -702,16 +702,17 @@ fn a_long_list_is_looked_through_to_its_end() {
 #[test]
 fn a_line_that_is_too_much_to_look_through_counts_as_one_that_wipes() {
     let letters = || 'a'..='z';
+    let each =
+        |text: &str| letters().map(|c| text.replace("{}", &c.to_string())).collect::<String>();
     let pairs = letters().flat_map(|a| letters().map(move |b| format!("{a}/{b} ")));
     let work = (0..20_000).map(|n| format!("tool $MINE/{n}/$OUT/$MINE\n"));
     let long = [
         // Too long, too much to compare, too many folders, values, readings and pieces in braces.
         "echo x\n".repeat(200_000),
         work.collect(),
-        letters().map(|folder| format!("cd {folder}; ")).collect(),
+        each("cd {}; "),
         format!("for x in {}; do ls $x; done; ", pairs.collect::<String>()),
-        letters().map(|name| format!("{name}={name}; ")).collect::<String>()
-            + "ls $a$b$c$d$e$f$g$h$i; ",
+        each("{}={}; ") + "ls $a$b$c$d$e$f$g$h$i; ",
         "rm {a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}; ".to_owned(),
     ];
     for long in long {

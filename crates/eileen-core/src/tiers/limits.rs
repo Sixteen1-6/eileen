@@ -219,7 +219,7 @@ pub(super) fn look(
     uses: &[(&PathFact, Access)],
     by_hand: bool,
 ) -> (Option<Wipe>, bool) {
-    let mut look = Look::new(call.here, by_hand);
+    let mut look = Look::new(call.here);
     for (fact, access) in uses {
         let path = fact.canonical.get();
         let parts = parts(path);
@@ -237,7 +237,7 @@ pub(super) fn look(
             look.sets(words);
         }
         for pipeline in &pipelines {
-            look.pipeline(pipeline);
+            look.pipeline(pipeline, by_hand);
         }
         if look.wipe.is_none() && (!all || look.cut) {
             look.found(Wiped::Unread, false, line);
@@ -269,7 +269,6 @@ struct Look<'a> {
     program: Vec<Vec<String>>,
     /// The names in these four, and on Windows the letters of the drives.
     names: BTreeSet<String>,
-    every_word: bool,
     /// What the line sets variables to, by their names in capitals.
     set: BTreeMap<String, Vec<String>>,
     /// Where a command may run, and whether a path from there may lead to a file of Eileen's
@@ -286,7 +285,7 @@ struct Look<'a> {
 }
 
 impl<'a> Look<'a> {
-    fn new(here: &Here<'a>, every_word: bool) -> Self {
+    fn new(here: &Here<'a>) -> Self {
         let all = |paths: &[String]| paths.iter().map(|path| parts(path)).collect::<Vec<_>>();
         let (home, data) = (parts(here.home), all(here.data));
         let (work, program) = (all(here.work), all(here.program));
@@ -301,7 +300,6 @@ impl<'a> Look<'a> {
             data,
             work,
             program,
-            every_word,
             set: BTreeMap::new(),
             folders: BTreeSet::new(),
             near: false,
@@ -330,9 +328,10 @@ impl<'a> Look<'a> {
         }
     }
 
-    fn pipeline(&mut self, pipeline: &Pipeline) {
+    /// Looks at the commands of `pipeline`; with `every_word`, whatever one names counts as a path.
+    fn pipeline(&mut self, pipeline: &Pipeline, every_word: bool) {
         for (at, words) in pipeline.commands.iter().enumerate() {
-            if self.every_word && !self.reaches {
+            if every_word && !self.reaches {
                 self.reaches = words.iter().enumerate().any(|(at, word)| {
                     let is_new = self.seen.insert((at == 0, word.pieces.clone()));
                     is_new && self.names_own(word, at > 0)
