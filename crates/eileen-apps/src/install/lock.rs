@@ -55,10 +55,8 @@ pub struct NpmInstall {
     pub lockfile: String,
     /// The digest of [`Self::lockfile`], `blake3:<hex>`, for the setting.
     pub digest: String,
-    /// The program that starts the server: `node`.
-    pub command: String,
-    /// Its arguments: the path of the package's `bin` script in the folder.
-    pub args: Vec<String>,
+    /// The server's own folder.
+    pub own: PathBuf,
     /// The packages whose install scripts will not run, sorted by folder.
     pub skipped: Vec<SkippedScripts>,
 }
@@ -84,6 +82,18 @@ impl NpmInstall {
             };
             there.get(key).is_some_and(same)
         })
+    }
+
+    /// The script that Node.js starts the server with, by the server's own `package.json`. Its
+    /// checksum covers that file. npm's lockfile only repeats what npmjs.org says of the package
+    /// and, with npm 11.15 and older, what another package's `npm-shrinkwrap.json` does.
+    #[must_use]
+    pub fn script(&self, manifest: &[u8]) -> Option<PathBuf> {
+        // npm reads a file that begins with this mark too.
+        let manifest = manifest.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(manifest);
+        let manifest: Value = serde_json::from_slice(manifest).ok()?;
+        let name = self.own.file_name()?.to_str()?;
+        Some(below(&self.own, entry_script(manifest.get("bin"), name)?))
     }
 }
 
@@ -141,7 +151,8 @@ pub enum LockRefusal {
 }
 
 /// Checks the lockfile npm wrote into `folder` for `identifier` at `version` (an npm plan's), and
-/// gives the files to install from on `platform` and the launch command.
+/// gives the files to install from on `platform`. A server that names no script to start is refused
+/// here already, before anything of it is downloaded.
 pub fn check_lock(
     data: &[u8],
     identifier: &str,
@@ -175,7 +186,7 @@ pub fn check_lock(
     if own.version != version {
         return Err(LockRefusal::VersionMismatch);
     }
-    let script = entry_script(own.entry.get("bin"), identifier).ok_or(LockRefusal::NoEntryPoint)?;
+    entry_script(own.entry.get("bin"), identifier).ok_or(LockRefusal::NoEntryPoint)?;
 
     let folder = Path::new(folder);
     let (manifest, lockfile) = tree.files();
@@ -184,8 +195,7 @@ pub fn check_lock(
         digest: format!("blake3:{}", blake3::hash(lockfile.as_bytes()).to_hex()),
         manifest,
         lockfile,
-        command: "node".to_owned(),
-        args: vec![below(&below(folder, &own_key), script).to_string_lossy().into_owned()],
+        own: below(folder, &own_key),
         skipped: tree
             .scripted
             .into_iter()
@@ -394,22 +404,33 @@ fn command_ok(name: &str) -> bool {
     file_name_ok(name.strip_prefix('_').unwrap_or(name))
 }
 
-/// The script `npx` would start: the only one, also when it has several names, or else the one
-/// named after the package without its scope. Its path must stay inside the package's folder.
+/// The script that `npx` would start for this `bin`: the only one, also when it has several names,
+/// or else the one named after the package without its scope. Its path must stay inside the
+/// package's folder.
+///
+/// npm's lockfile has the names and the paths cleaned up. The package's own file has them as they
+/// were written, so there a name can hold a scope, and a path can begin with `./`.
 fn entry_script<'a>(bin: Option<&'a Value>, identifier: &str) -> Option<&'a str> {
     let bin = bin?;
-    let script = match bin.as_object() {
-        None => bin,
-        Some(names) => {
-            let first = names.values().next()?;
-            if names.values().all(|script| script == first) {
-                first
-            } else {
-                names.get(identifier.rsplit('/').next()?)?
-            }
-        }
+    let script = if let Some(names) = bin.as_object() {
+        let scripts = names.iter().filter_map(|(name, script)| Some((name, script.as_str()?)));
+        let own = |(name, _): &(&String, &str)| last_part(name) == last_part(identifier);
+        only(scripts.clone()).or_else(|| only(scripts.filter(own)))
+    } else {
+        bin.as_str()
     };
-    script.as_str().filter(|script| script_ok(script))
+    script.filter(|script| script_ok(script))
+}
+
+/// The first of these scripts, unless another one is another file.
+fn only<'a>(mut scripts: impl Iterator<Item = (&'a String, &'a str)>) -> Option<&'a str> {
+    let (_, first) = scripts.next()?;
+    scripts.all(|(_, script)| parts(script).eq(parts(first))).then_some(first)
+}
+
+/// What npm keeps of a name in a `bin`.
+fn last_part(name: &str) -> Option<&str> {
+    name.rsplit(['/', '\\', ':']).next()
 }
 
 /// Whether a `bin` path is relative, stays inside the package's folder and has no character that

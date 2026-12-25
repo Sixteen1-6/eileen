@@ -265,9 +265,11 @@ Every cross-process wait has a deadline, including startup, permission checks, f
 access on mounted homes, shutdown and reaping. Use bounded queues. Set the
 [Accessibility messaging timeout][timeout] within the caller's remaining budget.
 Return `DeadlineExceeded` on expiry, ignore late replies and check state before retrying
-a write. Replace a stuck Accessibility thread first. After three abandoned threads in
-ten minutes or a missed heartbeat, collect diagnostics, kill the sidecar and let the
-core restart it with bounded backoff. The menu and mute must keep working throughout.
+a write. Replace a stuck Accessibility thread first, and leave its app alone for a while.
+After a missed heartbeat, or when calls to three apps or 32 calls never came back
+([BUILD.md](BUILD.md) section 2.1, rule 2), collect diagnostics, kill the sidecar and
+let the core restart it with bounded backoff. The menu and mute must keep working
+throughout.
 
 ### Signing and notarization
 
