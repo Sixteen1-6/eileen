@@ -17,6 +17,14 @@ expression: table
 {"accept_route":{"proposal":"route_00000000080000000000000004"}}: after 500 ms, never while the display is out of date
 {"run_heard_line":{"turn":"turn_00000000070000000000000003"}}: after 500 ms
 {"set_setting":{"key":"routing.hot_spare","value":"auto"}}: after 500 ms
+{"set_setting":{"key":"hud.corner","value":"top_left"}}: after 500 ms
+{"set_setting":{"key":"hud.corner","value":"top_right"}}: after 500 ms
+{"set_setting":{"key":"hud.corner","value":"bottom_left"}}: after 500 ms
+{"set_setting":{"key":"hud.corner","value":"bottom_right"}}: after 500 ms
+{"set_setting":{"key":"hud.scale_pct","value":125}}: after 500 ms
+{"set_setting":{"key":"hud.opacity_pct","value":50}}: after 500 ms
+{"set_setting":{"key":"hud.show_transcript","value":true}}: after 500 ms
+{"set_setting":{"key":"hud.show_transcript","value":false}}: after 500 ms
 {"consent_own_voice":{"ticked":true}}: after 500 ms
 {"consent_own_voice":{"ticked":false}}: at once
 {"first_run":{"choice":"tour","consent_own_voice":true}}: after 500 ms

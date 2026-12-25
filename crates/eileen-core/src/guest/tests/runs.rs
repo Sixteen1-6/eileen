@@ -165,7 +165,7 @@ fn a_call_that_needs_the_pointer_waits_for_the_input_lock() {
     assert_eq!(bench.call(5, focus("Notes")), [Act::Lock(id(5))], "the same call queues again");
     let ended =
         [refused(5, Refusal::Ended), Act::Unlock(id(5)), Act::Close(SHIM), Act::JobEnded(CODEX)];
-    assert_eq!(bench.disconnect(CODEX), ended, "and leaves the queue when its agent goes");
+    assert_eq!(bench.disconnect(CODEX, None), ended, "and leaves the queue when its agent goes");
 }
 
 #[test]
