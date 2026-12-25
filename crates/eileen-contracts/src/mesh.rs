@@ -26,6 +26,9 @@
 //! - **The bypass mode counts on a node only while the node shows it.** Whoever holds one says so
 //!   first ([`ModeNow`]), and the node answers with what it shows from then on. Somebody there can
 //!   end it.
+//! - **What narrows a yes or a mode is a word, never a field.** An older release passes over a
+//!   field that it does not know and would take the yes for a wider one. A word that it does not
+//!   know reads as `Other`, which allows nothing.
 //! - No field is one vendor's own. A [`Route`] is an open name.
 //!
 //! What a node reports is another computer's word: every text is [`Untrusted`], and the reader
@@ -82,7 +85,9 @@ pub mod name {
 /// What a computer says in its greeting that it can do, beside the requests it serves.
 pub mod can {
     /// It answers what the agents that it started [`super::Want`]. Without this they hear a no at
-    /// once.
+    /// once. Its version rises with each field and word that [`super::PermitAgent::shown`] counts
+    /// from then on. So a node can tell what that computer could not show, and says no at once to
+    /// that too.
     pub const PERMITS: &str = "agent.permits";
     /// It knows the bypass mode, so what only that allows ([`super::WantNeed::Bypass`]) can be
     /// asked of it too.
@@ -154,10 +159,11 @@ pub struct PermitAgent {
     pub agent: AgentId,
     /// The [`AgentEntry::seq`] of the [`AgentEvent::Wants`] it settles.
     pub request: u64,
-    /// The digest of the [`Want`] as the sender read it: BLAKE3, in hex, of its JSON as RFC 8785
-    /// writes that, without what is null and without [`Want::why`] and [`Want::waits_s`].
+    /// The digest of the call as the sender read it, and of what that takes: BLAKE3, in hex, of the
+    /// [`Want`]'s JSON as RFC 8785 writes that, without what is null and without [`Want::covers`],
+    /// [`Want::why`] and [`Want::waits_s`].
     pub shown: String,
-    /// The answer.
+    /// The answer, and what a yes is for.
     pub answer: PermitAnswer,
     /// Who gave it.
     pub by: PermitBy,
@@ -169,8 +175,12 @@ pub struct PermitAgent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PermitAnswer {
-    /// It may.
-    Allow,
+    /// It may make this one call.
+    AllowOnce,
+    /// It may make this call, and the same one again ([`WantCovers::SameCall`]). Only the person
+    /// can say so, and only to a want that offers it. What the bypass mode or a finger allowed is
+    /// one call, so nothing of the mode counts once it is over.
+    AllowSame,
     /// It may not.
     Deny,
     /// An answer this release does not know. It allows nothing.
@@ -184,7 +194,7 @@ pub enum PermitAnswer {
 pub enum PermitBy {
     /// The person: a yes by the system's check of them, or a no.
     Person,
-    /// The bypass mode, with the person's finger too where [`WantNeed::Finger`] asks for that.
+    /// The bypass mode. Where a call takes that and the finger, the person gave the finger too.
     Bypass,
     /// Eileen by itself, which is always a no: nobody can be asked, or nothing opens it.
     Rule,
@@ -203,16 +213,48 @@ pub struct ModeNow {
     pub bypass: Vec<Bypass>,
 }
 
-/// One time that the user turned on the bypass mode, for agents on another computer.
+/// One time that the user turned on the bypass mode, for agents on another computer. A node does
+/// not show one that says something it does not know.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Bypass {
     /// Its id.
     pub id: BypassId,
-    /// The only agent it covers; `None` for all that the sender started there, later ones too.
-    pub agent: Option<AgentId>,
-    /// How many seconds are left; `None` until somebody turns it off. The two clocks may differ,
-    /// so it is no time of day.
-    pub left_s: Option<u32>,
+    /// For which agents it is.
+    pub covers: BypassCovers,
+    /// When it is over by itself. Somebody at either computer can end it before that.
+    pub ends: BypassEnds,
+}
+
+/// For which agents on a node the bypass mode is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BypassCovers {
+    /// All that the sender started there, later ones too.
+    All,
+    /// This one, which was started there before. It is over with that agent.
+    One {
+        /// The agent.
+        agent: AgentId,
+    },
+    /// Agents that this release cannot tell.
+    #[serde(other)]
+    Other,
+}
+
+/// When the bypass mode is over by itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BypassEnds {
+    /// Never. It lasts until somebody turns it off.
+    TurnedOff,
+    /// After this time. The two clocks may differ, so it is no time of day.
+    After {
+        /// How many seconds are left.
+        seconds: u32,
+    },
+    /// At a time that this release cannot tell.
+    #[serde(other)]
+    Other,
 }
 
 /// Somebody at the node ended the bypass mode there, or nothing shows it there any more. The node
@@ -417,9 +459,12 @@ pub struct QuestionPart {
     pub choices: Vec<Untrusted<String>>,
 }
 
-/// A call that an agent may make only with a permission, as a person is to read it. A field that a
-/// later release adds here counts in [`PermitAgent::shown`] too, so an Eileen that does not know it
-/// cannot say yes to it.
+/// A call that an agent may make only with a permission, as a person is to read it.
+///
+/// A field that a later release adds here counts in [`PermitAgent::shown`] too, so an Eileen that
+/// does not know it cannot say yes to it. Such a field is an `Option`, and null where it says
+/// nothing. A word that a later release adds carries no data, or an older Eileen could not read the
+/// page that it is on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Want {
     /// The tool, by its vendor's name.
@@ -428,9 +473,9 @@ pub struct Want {
     pub folder: Untrusted<String>,
     /// The whole call, in the order to read it. Nothing of it is cut.
     pub shows: Vec<WantText>,
-    /// What it takes, all of it.
+    /// What it takes, all of it. Nobody can say yes where this is empty.
     pub needs: Vec<WantNeed>,
-    /// What a yes is for.
+    /// The most that a yes can be for. The answer says what it is for.
     pub covers: WantCovers,
     /// Why it has to ask, the strongest reason first.
     pub why: Vec<WantReason>,
@@ -455,6 +500,7 @@ pub enum WantNeed {
     /// The person's yes, or the bypass mode in its place.
     Yes,
     /// The person's finger, each time, in the bypass mode too: it wipes a home folder or a disk.
+    /// It is a yes as well.
     Finger,
     /// The bypass mode. No yes stands in for it.
     Bypass,
@@ -463,16 +509,16 @@ pub enum WantNeed {
     Other,
 }
 
-/// What a yes is for.
+/// What a yes can be for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum WantCovers {
     /// This one call.
     ThisCall,
     /// This call, and the same one again, to the letter and in the same folder, until the agent
-    /// ends.
+    /// ends. What an agent only says about its call, as the description of a command, may differ.
     SameCall,
-    /// More than this release knows of, so nobody can say yes to it here.
+    /// Something that this release does not know. A yes for this one call can still be given.
     #[serde(other)]
     Other,
 }
@@ -535,6 +581,8 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<PermitBy>();
     r.add::<ModeNow>();
     r.add::<Bypass>();
+    r.add::<BypassCovers>();
+    r.add::<BypassEnds>();
     r.add::<ModeEnded>();
     r.add::<InterruptAgent>();
     r.add::<OneAgent>();
@@ -634,11 +682,51 @@ mod tests {
     }
 
     #[test]
-    fn a_mode_that_says_less_covers_every_agent_until_it_is_turned_off() {
-        let id = BypassId::from_parts(1, 2);
-        let now: ModeNow = from_value(json!({"bypass": [{"id": id}]})).unwrap();
-        assert_eq!(now.bypass, [Bypass { id, agent: None, left_s: None }]);
+    fn a_mode_says_for_which_agents_and_until_when() {
+        let (id, agent) = (BypassId::from_parts(1, 2), AgentId::from_parts(3, 4));
+        for (covers, ends, wire) in [
+            (
+                BypassCovers::All,
+                BypassEnds::TurnedOff,
+                json!({"id": id, "covers": {"kind": "all"}, "ends": {"kind": "turned_off"}}),
+            ),
+            (
+                BypassCovers::One { agent },
+                BypassEnds::After { seconds: 3600 },
+                json!({
+                    "id": id, "covers": {"kind": "one", "agent": agent},
+                    "ends": {"kind": "after", "seconds": 3600},
+                }),
+            ),
+        ] {
+            let mode = Bypass { id, covers, ends };
+            assert_eq!(to_value(mode).unwrap(), wire);
+            assert_eq!(from_value::<Bypass>(wire).unwrap(), mode);
+        }
         assert_eq!(to_value(ModeEnded { bypass: id }).unwrap(), json!({"bypass": id}));
+    }
+
+    /// Left out, each of these would be a wider mode than the one the user turned on.
+    #[test]
+    fn a_mode_that_says_less_or_something_unknown_is_never_a_wider_one() {
+        let id = BypassId::from_parts(1, 2);
+        let (all, off) = (json!({"kind": "all"}), json!({"kind": "turned_off"}));
+        for less in [
+            json!({"id": id}),
+            json!({"id": id, "covers": all}),
+            json!({"id": id, "ends": off}),
+            json!({"id": id, "covers": {"kind": "one"}, "ends": off}),
+            json!({"id": id, "covers": all, "ends": {"kind": "after"}}),
+            json!({"id": id, "covers": null, "ends": off}),
+        ] {
+            assert!(from_value::<Bypass>(less.clone()).is_err(), "{less}");
+        }
+        let later = json!({
+            "id": id, "covers": {"kind": "some", "agents": []},
+            "ends": {"kind": "with_task", "agent": 7},
+        });
+        let later: Bypass = from_value(later).unwrap();
+        assert_eq!((later.covers, later.ends), (BypassCovers::Other, BypassEnds::Other));
     }
 
     /// Whoever reads one of these must be able to tell that it does not know it. A need passed
@@ -648,7 +736,10 @@ mod tests {
         let needs: Vec<WantNeed> = from_value(json!(["yes", "two_people"])).unwrap();
         assert_eq!(needs, [WantNeed::Yes, WantNeed::Other]);
         assert_eq!(from_value::<WantCovers>(json!("the_day")).unwrap(), WantCovers::Other);
-        assert_eq!(from_value::<PermitAnswer>(json!("maybe")).unwrap(), PermitAnswer::Other);
+        for later in ["allow", "allow_today"] {
+            let read = from_value::<PermitAnswer>(json!(later)).unwrap();
+            assert_eq!(read, PermitAnswer::Other, "{later}: a yes says what it is for");
+        }
         assert_eq!(from_value::<PermitBy>(json!("a_friend")).unwrap(), PermitBy::Other);
         assert_eq!(from_value::<PermitEnd>(json!("lost")).unwrap(), PermitEnd::Other);
     }

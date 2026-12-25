@@ -102,10 +102,11 @@ impl Permits {
     ///
     /// A yes is refused as [`NOT_SHOWN`](crate::agents::NOT_SHOWN) when the request holds something
     /// that this Eileen could not read. Say no then, so that the agent does not wait for nothing.
+    /// One that lasts counts only where the request offers that, and only by the person.
     pub async fn settle(
         &self,
         request: &Request,
-        allow: bool,
+        answer: PermitAnswer,
         by: PermitBy,
         words: Option<String>,
     ) -> Result<Agent, MeshError> {
@@ -114,7 +115,7 @@ impl Permits {
             request: request.number,
             // Without one a yes is refused, and a no needs none.
             shown: digest(&request.want).unwrap_or_default(),
-            answer: if allow { PermitAnswer::Allow } else { PermitAnswer::Deny },
+            answer,
             by,
             words,
         };

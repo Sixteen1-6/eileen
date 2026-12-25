@@ -217,7 +217,7 @@ impl World {
             self.did(agent, AgentEvent::Permitted { request, how: PermitEnd::Expired }, missing);
             return;
         }
-        let yes = permit(&want, PermitAnswer::Allow, PermitBy::Person);
+        let yes = permit(&want, PermitAnswer::AllowOnce, PermitBy::Person);
         let yes = eileen_contracts::mesh::PermitAgent { agent, request, ..yes };
         let Heard::Answer { answer, .. } = self.book(name::PERMIT, body(&yes)) else { return };
         assert!(answer.is_ok(), "seed {}: {answer:?}", self.seed);
