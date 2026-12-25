@@ -41,6 +41,14 @@ impl Home {
             self.permits.settle(&request, answer, PermitBy::Person, None).await.unwrap();
         }
     }
+
+    /// The person allows all of it at once, for as long as this is polled.
+    async fn allows(&self) -> ! {
+        loop {
+            sleep(Duration::from_millis(100)).await;
+            self.allow().await;
+        }
+    }
 }
 
 /// Does `work` at home while both computers are connected.
@@ -113,16 +121,10 @@ async fn a_wait_ends_once_when_an_agent_needs_the_persons_permission() {
 async fn what_is_answered_at_once_ends_no_wait() {
     Box::pin(at_home(async |home| {
         let agents = [home.start("want 5 600 make all").await, home.start("take 25").await];
-        let answers = async {
-            loop {
-                sleep(Duration::from_millis(100)).await;
-                home.allow().await;
-            }
-        };
         let waits = async { (home.wait(&agents).await, home.wait(&agents[1..]).await) };
         let (first, second) = tokio::select! {
             waited = waits => waited,
-            never = answers => match never {},
+            never = home.allows() => match never {},
         };
         // The first has done it by then, and that its turn is over is told two seconds late at most.
         for ((waited, took), after, agent) in [(first, 7, &agents[0]), (second, 17, &agents[1])] {

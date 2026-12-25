@@ -33,7 +33,7 @@ fn what_an_agent_wants_is_told_in_a_line_with_the_first_reason() {
     assert_eq!(over.waits_another_s, 0);
 
     let bare = Want { shows: Vec::new(), why: Vec::new(), ..permit::tests::want(&[]) };
-    let bare = AgentEntry { event: AgentEvent::Wants(bare), ..entry.clone() };
+    let bare = AgentEntry { event: AgentEvent::Wants(bare), ..entry };
     let shown = want(&bare, NOW, WANT_ROOM).unwrap();
     assert_eq!((shown.on, shown.why), (None, None));
 

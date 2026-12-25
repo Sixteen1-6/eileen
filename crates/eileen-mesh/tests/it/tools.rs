@@ -124,9 +124,9 @@ async fn turn(
         }
         // Works for so many seconds, and wants a permission for so many to run the rest then.
         "want" => {
-            let (works, rest) = rest.split_once(' ').unwrap();
+            let (after, rest) = rest.split_once(' ').unwrap();
             let (waits, command) = rest.split_once(' ').unwrap();
-            sleep(SECOND * works.parse().unwrap()).await;
+            sleep(SECOND * after.parse().unwrap()).await;
             session.want(wants(command, waits.parse().unwrap())).unwrap();
             let Told::Permit { allowed, .. } = session.next().await? else {
                 panic!("told while it waits")
