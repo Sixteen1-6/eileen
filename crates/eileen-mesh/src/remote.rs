@@ -53,7 +53,7 @@ use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use eileen_contracts::ids::BypassId;
+use eileen_contracts::ids::{AgentId, BypassId};
 use eileen_contracts::mesh::{Agent, Bypass, PermitAgent, name};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -64,7 +64,7 @@ pub(crate) use self::follow::MAX_LEFT;
 pub use self::modes::Shows;
 pub(crate) use self::pages::MAX_READS;
 pub(crate) use self::state::{Answer, State};
-pub(crate) use self::wants::{MAX_WANTS, Wanted};
+pub(crate) use self::wants::{MAX_WANTS, Wanted, Who};
 use crate::agents::{ENDED, NO_AGENT, NOT_OPEN, NOT_YOURS};
 use crate::backend::{Happened, MeshError, MeshEvent};
 use crate::conn::{Conn, ConnError};
@@ -177,6 +177,11 @@ impl Remote {
                 }
             }
         }
+    }
+
+    /// The agents there that have not ended, those that another computer started among them.
+    pub(crate) fn running(&self) -> Vec<(AgentId, Who)> {
+        self.state().running()
     }
 
     /// What the agents there want and nobody has settled, those that another computer started among

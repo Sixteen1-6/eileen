@@ -63,7 +63,7 @@ pub use self::modes::{Modes, Shown};
 pub use self::net::{Later, Listener, Network, Stream, Tcp, Way, Wire};
 pub use self::node::{Keep, Node, NodeError, Parts, Random, Service};
 pub use self::pair::{Candidate, Guest, Invite};
-pub use self::permits::{Permits, Request};
+pub use self::permits::{Permits, Request, Started};
 #[cfg(doc)]
 use crate::conn::End;
 pub use crate::remote::Shows;

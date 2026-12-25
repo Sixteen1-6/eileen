@@ -14,6 +14,7 @@
 //! - `ends <at>`, `leaves <at>`: the time of the caller in this place is over, or it is gone.
 //! - `waits <seconds>`: nothing happens at either for so long.
 
+mod known;
 mod modes;
 #[cfg(test)]
 mod tests;
@@ -33,6 +34,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
+use self::known::Known;
 use self::modes::{Here, There};
 use crate::agents::{
     Agents, MAX_AGENTS, MAX_OPEN_WANTS, MAX_RUNNING, NO_MODE, NOT_YOURS, Order, is_within,
@@ -41,7 +43,7 @@ use crate::backend::{Happened, MeshError};
 use crate::link::MAX_MESSAGE_BYTES;
 use crate::node::{AskError, BUSY, Body, Heard, MAX_OPEN, MachineId, Refusal, RunId};
 use crate::permit;
-use crate::remote::{Answer, CARRY_DEADLINE, MAX_CARRIED, MAX_LEFT, MAX_READS, MAX_WANTS, State};
+use crate::remote::{Answer, CARRY_DEADLINE, MAX_CARRIED, MAX_READS, MAX_WANTS, State};
 
 /// Both computers forget the oldest of what they remember. The input ends before any of it is due.
 const MAX_LINES: usize = 1000;
@@ -310,6 +312,8 @@ struct Open {
     key: String,
     /// Whether it is for a page.
     page: bool,
+    /// Whether somebody asked for it, and never the home for itself.
+    order: bool,
 }
 
 /// A home whose computer says whatever the input says.
@@ -329,8 +333,8 @@ struct Home {
     id: u64,
     callers: Vec<Caller>,
     became: BTreeMap<String, Became>,
-    /// The agents that the other computer named, and the entries it gave of each.
-    named: BTreeSet<AgentId>,
+    /// The agents of the other computer, and the entries it gave of each.
+    known: Known,
     given: BTreeSet<(AgentId, u64)>,
     /// The last entry of each agent that was told, or told as lost.
     told: BTreeMap<AgentId, u64>,
@@ -358,6 +362,8 @@ struct Seen {
     shown: u32,
     early: u32,
     kept_back: u32,
+    /// How many agents ran on the other computer, line by line.
+    running: u32,
     turned_away: u32,
 }
 
@@ -418,7 +424,7 @@ impl Home {
             ("entry", _) if self.connected => {
                 let with: Body = serde_json::from_str(with).unwrap_or_default();
                 if let Some(AgentNews { agent, entry }) = read(&with) {
-                    self.named.insert(agent);
+                    self.known.names(agent);
                     self.given.insert((agent, entry.seq));
                 }
                 let happened =
@@ -463,18 +469,28 @@ impl Home {
     }
 
     fn answers(&mut self, id: u64, answer: Result<Body, Refusal>) -> Vec<Happened> {
+        let open = self.open.remove(&id);
         if let Ok(answer) = &answer {
             if let Some(AgentList { agents, .. }) = read(answer) {
-                self.named.extend(agents.iter().map(|agent| agent.id));
-                self.listed |= self.list == Some(id);
+                let own = self.list == Some(id);
+                // Of one that is in it twice, what comes first counts.
+                let agents = agents.iter().rev().map(|agent| (agent.id, agent));
+                for agent in agents.collect::<BTreeMap<_, _>>().values() {
+                    self.known.is(agent, own);
+                }
+                self.listed |= own;
             }
             if let Some(AgentPage { agent, entries, .. }) = read(answer) {
-                self.named.insert(agent.id);
+                self.known.is(&agent, false);
                 self.given.extend(entries.iter().map(|entry| (agent.id, entry.seq)));
+            }
+            if let Some(agent) = read(answer) {
+                let order = open.as_ref().is_some_and(|open| open.order);
+                self.known.is(&agent, order && self.listed);
             }
         }
         self.modes.answered(id, Some(&answer), self.now);
-        if let Some(Open { key, .. }) = self.open.remove(&id) {
+        if let Some(Open { key, .. }) = open {
             let became = self.became.entry(key).or_default();
             became.refused_now += u32::from(answer.is_err());
             became.not_refused = became.made_now.saturating_sub(became.refused_now);
@@ -509,10 +525,11 @@ impl Home {
             return Err("somebody waits for a request that is not on its way");
         }
         let can = self.connected && self.open.len() < MAX_OPEN;
-        let knows = |agent| knows(&self.named, &self.told, &self.gone, agent);
+        let knows = |agent| self.known.knows(agent);
         let (shown, early) = self.modes.is_right(&self.state, self.now, can, knows)?;
         self.seen.shown += shown;
         self.seen.early += early;
+        self.seen.running += self.known.is_right(&self.state)?;
         self.asks_for_what_is_open()
     }
 
@@ -528,8 +545,10 @@ impl Home {
                 (agent, matches!(entry.event, AgentEvent::Ended { .. }))
             }
             Happened::Gone { agent } => (agent, true),
-            Happened::Up | Happened::Away | Happened::Lost { .. } => return,
+            Happened::Lost { agent, .. } => (agent, false),
+            Happened::Up | Happened::Away => return,
         };
+        self.known.tells(*agent, ended);
         self.wants.retain(|(wants, _)| !ended || wants != agent);
     }
 
@@ -585,7 +604,7 @@ impl Home {
             }
             Happened::Up | Happened::Away => return Err("that is for its keeper to say"),
         };
-        if self.named.len() > MAX_LEFT {
+        if !self.known.are_few() {
             // The home may have forgotten some that are gone.
             return Ok(());
         }
@@ -610,13 +629,13 @@ impl Home {
             made.push((*id, name.to_owned(), with.clone()));
             Ok(*id)
         });
-        let knows = |agent| knows(&self.named, &self.told, &self.gone, agent);
+        let knows = |agent| self.known.knows(agent);
         for (id, name, with) in made {
             let key = key(&name, &with);
             let wanted = self.callers.iter().any(|caller| caller.key == key);
             if name == name::MODE {
                 self.modes.made(id, &with, self.now, knows)?;
-                self.open.insert(id, Open { key, page: false });
+                self.open.insert(id, Open { key, page: false, order: false });
                 continue;
             }
             if self.modes.goes_first(self.now, knows) {
@@ -642,7 +661,8 @@ impl Home {
                 became.made += 1;
                 became.made_now += u32::from(!became.reads);
             }
-            self.open.insert(id, Open { key, page: is_page(&name, &with) });
+            let (page, order) = (is_page(&name, &with), !reads(&name));
+            self.open.insert(id, Open { key, page, order });
         }
         if self.pages() > MAX_READS {
             return Err("too many pages at once");
@@ -696,23 +716,6 @@ impl Home {
             MeshError::NoMachine | MeshError::Refused(_) | MeshError::Unreadable => false,
         };
         if is_true { Ok(()) } else { Err("a request ended with an error that is not true") }
-    }
-}
-
-/// Whether the home has heard of an agent, by which ones the other computer ever `named`, and of
-/// which something was `told`, if only that it is `gone`. `None` where that does not say it: what
-/// comes before the first list is passed over, and so are the oldest of many that are gone.
-fn knows(
-    named: &BTreeSet<AgentId>,
-    told: &BTreeMap<AgentId, u64>,
-    gone: &BTreeSet<AgentId>,
-    agent: AgentId,
-) -> Option<bool> {
-    let told = told.contains_key(&agent) || gone.contains(&agent);
-    match named.contains(&agent) {
-        true if told && named.len() <= MAX_LEFT => Some(true),
-        true => None,
-        false => Some(false),
     }
 }
 

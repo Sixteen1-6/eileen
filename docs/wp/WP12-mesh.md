@@ -279,6 +279,9 @@ of the user. What building it settled:
   too, with the seconds that are left by then. So a yes that a cut held up comes to a node that knows what is on.
 - **One for a single agent waits for that agent.** Home names it once it has heard of the agent there. Named
   too early it would be left out of the answer, and that counts for good.
+- **Home knows its agents by name while they run** (`Permits::agents`), so that the user can say for which one
+  the mode is. It has them from the list after each greeting, and one that it has just started from the answer
+  to that. One of a computer that is away counts until that computer says otherwise.
 - **The node's answer counts for one connection.** After a cut the home knows nothing until the next answer.
   A yes by the mode that waited is looked at again and goes out only behind an answer that covers its agent.
   The node looks too. What it refuses stays open for the person.
@@ -300,7 +303,8 @@ of the user. What building it settled:
 
 `remote::modes::tests::drawn` sets the two books against each other over 1,000 drawn orders of messages, cuts
 and restarts. `tests/it/modes.rs` runs two whole nodes over 12 drawn bad networks, and once all is quiet both
-say the same and so do the agents. The fuzz target `mesh_agents` holds both against a simpler model.
+say the same, so do the agents, and home knows which of them still run. The fuzz target `mesh_agents` holds
+both against a simpler model.
 
 ## Claude on a node, as built
 

@@ -8,10 +8,10 @@ use std::time::Duration;
 use blake3::Hash;
 use eileen_contracts::ids::{AgentId, BypassId};
 use eileen_contracts::mesh::{
-    AgentList, Bypass, ModeEnded, PermitAgent, PermitAnswer, PermitBy, ReadAgent, name,
+    Agent, AgentList, Bypass, ModeEnded, PermitAgent, PermitAnswer, PermitBy, ReadAgent, name,
 };
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize as _, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
@@ -19,7 +19,7 @@ use super::MAX_CARRIED;
 use super::follow::Follow;
 use super::modes::{Modes, Shows};
 use super::pages::{Limit, MAX_READS};
-use super::wants::Wanted;
+use super::wants::{Wanted, Who};
 use crate::agents::{NO_AGENT, NO_MODE};
 use crate::backend::{Happened, MeshError};
 use crate::conn::ConnError;
@@ -293,6 +293,11 @@ impl State {
         }
     }
 
+    /// The agents that have not ended, and who each is.
+    pub(crate) fn running(&self) -> Vec<(AgentId, Who)> {
+        self.follow.running()
+    }
+
     /// What the agents want and nobody has settled.
     pub(crate) fn wants(&self) -> Vec<Wanted> {
         self.follow.wants()
@@ -339,6 +344,12 @@ impl State {
         }
         match (what, answer) {
             (Asked::Order(number), Some(answer)) => {
+                // Also when nobody waits for it any more: the agent is there all the same.
+                if let Some(agent) =
+                    answer.as_ref().ok().and_then(|with| Agent::deserialize(with).ok())
+                {
+                    self.follow.is(&agent);
+                }
                 let answer = answer.map_err(|refusal| self.refused(number, refusal));
                 self.settle(number, answer);
                 Vec::new()

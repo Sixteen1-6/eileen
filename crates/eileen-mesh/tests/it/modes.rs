@@ -1,7 +1,8 @@
 //! The bypass mode between two whole nodes over the bad network of [`super::jobs`]. The user turns
 //! it on and off at home, somebody at the other computer ends it, and the agents there want one
-//! thing after the other that only the mode allows. Whatever gets lost on the way, once all is
-//! quiet both computers say the same, and so do the agents. A failure names its seed.
+//! thing after the other that only the mode allows, until some of them end. Whatever gets lost on
+//! the way, once all is quiet both computers say the same, and so do the agents. A failure names
+//! its seed.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,16 +47,18 @@ struct Seen {
     turned_off: Cell<u32>,
     ended: Cell<u32>,
     ran_out: Cell<u32>,
+    left: Cell<u32>,
 }
 
 fn count(times: &Cell<u32>) {
     times.set(times.get() + 1);
 }
 
-/// Whether each agent was told last that the mode covers it.
+/// Whether each agent that has not ended was told last that the mode covers it.
 type Heard = Arc<Mutex<BTreeMap<AgentId, bool>>>;
 
 /// Plays agents that want one thing after the other by the mode, and wait for each for a while.
+/// Every other one ends at some time.
 struct Asker {
     heard: Heard,
     seed: u64,
@@ -73,6 +76,8 @@ impl SessionStarter for Asker {
         Box::pin(async move {
             session.report(AgentEvent::Started { model: None, folder: None });
             let mut covered = session.covered() != Covered::No;
+            let works = Duration::from_millis(draw.below(BUSY.as_secs() * 1000));
+            let ends = (draw.below(2) == 0).then(|| Instant::now() + works);
             // What it waits for, and until when it does that or something else.
             let (mut open, mut until) = (None, Instant::now());
             loop {
@@ -91,6 +96,10 @@ impl SessionStarter for Asker {
                     }
                     Ok(None) => return AgentEnd::Exited,
                     Ok(told) => panic!("{told:?}"),
+                    Err(_) if ends.is_some_and(|ends| ends <= Instant::now()) => {
+                        heard.lock().unwrap().remove(&start.agent);
+                        return AgentEnd::Exited;
+                    }
                     Err(_) => {
                         if let Some(request) = open.take() {
                             let how = PermitEnd::Expired;
@@ -261,9 +270,11 @@ async fn the_two_say_the_same_once_all_is_quiet_whatever_was_lost_on_the_way() {
         let home = Carried(home);
         let same = |when: &str| {
             let covers = |agent| is.borrow().values().any(|one| one.is_none_or(|one| one == agent));
-            let agents = (1..=AGENTS).map(agent).map(|agent| (agent, covers(agent)));
-            let agents: BTreeMap<_, _> = agents.collect();
+            let running = user.permits.agents().into_iter().map(|one| one.agent);
+            let agents: BTreeMap<_, _> = running.map(|agent| (agent, covers(agent))).collect();
+            // Those that home knows of are those that run there.
             assert_eq!(*heard.lock().unwrap(), agents, "seed {seed}, {when}: what the agents know");
+            agents.len()
         };
         let runs = async {
             while home.machines().await.unwrap()[0].id.is_none() {
@@ -297,7 +308,8 @@ async fn the_two_say_the_same_once_all_is_quiet_whatever_was_lost_on_the_way() {
             assert_eq!(here, there, "seed {seed}: on at home, and shown there");
             let knows = |id| user.permits.shown(&machine, id);
             assert!(here.iter().all(|id| knows(*id) == Shows::Yes), "seed {seed}: home knows");
-            same("some are on");
+            let left = AGENTS - same("some are on") as u128;
+            seen.left.set(seen.left.get() + u32::try_from(left).unwrap());
             user.permits.mode(&machine, Vec::new());
             sleep(10 * SECOND).await;
             assert!(is.borrow().is_empty(), "seed {seed}: off is off");
@@ -311,9 +323,9 @@ async fn the_two_say_the_same_once_all_is_quiet_whatever_was_lost_on_the_way() {
             } => panic!("a node ended"),
         }
     }
-    let Seen { allowed, refused, turned_off, ended, ran_out } = &seen;
-    let [allowed, refused, turned_off, ended, ran_out] =
-        [allowed, refused, turned_off, ended, ran_out].map(Cell::get);
-    let enough = allowed > 400 && refused > 50 && turned_off > 80 && ended > 30 && ran_out > 30;
-    assert!(enough, "{seen:?}");
+    let Seen { allowed, refused, turned_off, ended, ran_out, left } = &seen;
+    let [allowed, refused, turned_off, ended, ran_out, left] =
+        [allowed, refused, turned_off, ended, ran_out, left].map(Cell::get);
+    let people = turned_off > 80 && ended > 30 && ran_out > 30;
+    assert!(people && allowed > 400 && refused > 50 && left > 5, "{seen:?}");
 }

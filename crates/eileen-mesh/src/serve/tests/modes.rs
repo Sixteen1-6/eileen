@@ -3,6 +3,7 @@
 
 use eileen_contracts::ids::BypassId;
 use eileen_contracts::mesh::{AgentEvent, Bypass, ModeNow, PermitAnswer, PermitBy};
+use eileen_rt::task::spawn;
 
 use super::world::{Fault, roster};
 use super::*;
@@ -88,10 +89,14 @@ impl Two {
         settle().await;
     }
 
-    /// What home knows of the first one once that is something else.
-    async fn turns(&mut self, from: Shows) -> Shows {
+    /// What home knows of the first one once that is something else, by waiting for that `alone` or
+    /// for whatever changes.
+    async fn turns(&mut self, from: Shows, alone: bool) -> Shows {
         while self.knows(1) == from {
-            timeout(100 * SECOND, self.permits.changed()).await.expect("nobody was woken");
+            let permits = &mut self.permits;
+            let told =
+                async { if alone { permits.turned().await } else { permits.changed().await } };
+            timeout(100 * SECOND, told).await.expect("nobody was woken");
         }
         self.knows(1)
     }
@@ -420,18 +425,44 @@ async fn on_and_off_arrive_wherever_the_connection_is_lost() {
 
 #[tokio::test(start_paused = true)]
 async fn whoever_allows_by_it_is_woken_when_it_is_shown_and_when_it_is_not() {
-    let mut two = two().await;
-    // That it came is one, and nothing follows.
-    two.permits.changed().await;
-    assert!(timeout(100 * SECOND, two.permits.changed()).await.is_err());
-    two.permits.mode(&id(2), vec![all(1, None)]);
-    assert_eq!(two.turns(Shows::NotYet).await, Shows::Yes);
-    two.cut();
-    assert_eq!(two.turns(Shows::Yes).await, Shows::NotYet);
-    two.wires.dark(HOME, false);
-    assert_eq!(two.turns(Shows::NotYet).await, Shows::Yes);
-    two.modes.end(mode(1));
-    assert_eq!(two.turns(Shows::Yes).await, Shows::No);
+    for alone in [false, true] {
+        let mut two = two().await;
+        assert!(timeout(100 * SECOND, two.permits.turned()).await.is_err(), "nothing is on");
+        // That it came is one, and nothing follows.
+        two.permits.changed().await;
+        assert!(timeout(100 * SECOND, two.permits.changed()).await.is_err());
+        two.permits.mode(&id(2), vec![all(1, None)]);
+        assert_eq!(two.turns(Shows::NotYet, alone).await, Shows::Yes);
+        two.cut();
+        assert_eq!(two.turns(Shows::Yes, alone).await, Shows::NotYet);
+        two.wires.dark(HOME, false);
+        assert_eq!(two.turns(Shows::NotYet, alone).await, Shows::Yes);
+        two.modes.end(mode(1));
+        assert_eq!(two.turns(Shows::Yes, alone).await, Shows::No);
+    }
+}
+
+/// The terminal has an answer on its way in a task of its own meanwhile.
+#[tokio::test(start_paused = true)]
+async fn one_hears_that_it_was_ended_while_an_answer_is_on_its_way() {
+    let Two { wires, home, permits, node: _node, modes } = two().await;
+    home.node.carry(&id(2), name::START, start(1, "want the mode")).await.unwrap();
+    permits.mode(&id(2), vec![all(1, None)]);
+    settle().await;
+    let permits = Arc::new(permits);
+    permits.turned().await;
+    let (answers, request) = (Arc::clone(&permits), permits.open().remove(0));
+    wires.all(HOME, Line::Held);
+    let answer = spawn("test.answer", async move {
+        answers.settle(&request, PermitAnswer::AllowOnce, PermitBy::Bypass, None).await.map(drop)
+    });
+    modes.end(mode(1));
+    assert!(timeout(5 * SECOND, permits.turned()).await.is_err());
+    assert_eq!(permits.shown(&id(2), mode(1)), Shows::Yes, "it has not heard yet");
+    wires.all(HOME, Line::Open);
+    timeout(SECOND, permits.turned()).await.unwrap();
+    assert_eq!(permits.shown(&id(2), mode(1)), Shows::No);
+    assert!(is_no_mode(&answer.await.unwrap()));
 }
 
 #[tokio::test(start_paused = true)]
