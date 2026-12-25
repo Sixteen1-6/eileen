@@ -60,7 +60,7 @@ pub enum ReportOutcome {
 }
 
 /// `routes_lookup`: Eileen's apps sidecar queries the official MCP registry (one fixed host,
-/// through the supervisor, 10 s, 256 KB cap, cached a day). Tier 0; observes `Web`.
+/// through the supervisor, 10 s, 256 KB a page, cached a day). Tier 0; observes `Web`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct RoutesLookup {
     /// The app, a key of Eileen's app index.

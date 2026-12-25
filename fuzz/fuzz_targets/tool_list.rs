@@ -1,4 +1,4 @@
-//! The `tool_list` fuzz target, beside those of BUILD.md section 4.7.
+//! The `tool_list` fuzz target of BUILD.md section 4.7.
 //! Its input: what an MCP server that was just installed writes when it is asked for its tools.
 //! It fails when `eileen_apps::fuzz_entry::tool_list` reports a broken invariant.
 
