@@ -674,7 +674,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   So that the seeds reach all this, the simulated brain can end a turn with no text
   (`sim.brain.empty`), after its tool calls, and exit in place of its `Ready` (`sim.brain.no_start`),
   each time for the next reason a start can fail for. As in the harness, a question taken back
-  before its process was asked gives nothing at all. It ignores room talk in a turn marked unsure.
+  before its process was asked gives nothing at all. And two of the generator's phrases sound like a
+  follow-up now, so the seeds have turns that the core is unsure of: the brain answers the one and
+  ignores the other, which is talk to someone else.
   Read first, for what to say: Home Assistant's `conversation/util.py` and `chat_log.py` (a02ad218),
   where an empty answer is a silent one and takes the place of the tool's own sentence; LiveKit
   Agents' `voice/agent_activity.py` (a1e3c415), which takes the tools away at the last step so that
@@ -697,6 +699,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-sim::parts::tests::a_turn_waits_for_a_starting_process_whose_exit_ends_it_if_it_cannot_start`,
   `eileen-sim::it::world::an_empty_answer_is_answered_with_an_apology_or_what_the_brain_did`,
   `eileen-sim::it::world::a_question_that_waits_for_a_brain_that_cannot_start_is_told_why`,
+  `eileen-sim::it::addressee::a_run_has_follow_ups_that_its_brain_ignores_and_others_that_it_answers`,
   `eileen-sim::it::jobs::deep_answer::a_question_that_only_gets_an_anticipated_lookup_is_told_that_there_is_no_answer`,
   `eileen-core::tests::no_answer::*` and
   `eileen-core::tests::ignored::only_a_question_surely_for_eileen_takes_an_older_line_away`.

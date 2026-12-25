@@ -784,7 +784,8 @@ impl Brain {
     /// told about something (section 2.3's two speeds), and the general hello file otherwise.
     /// Talk to someone else in the room, in a turn marked unsure, is ignored.
     fn default_reply(message: &str, dispatch: bool) -> BrainReply {
-        if message.contains("[addressee: unsure]") && message.contains("want coffee?") {
+        let room_talk = message.to_lowercase().contains("want coffee?");
+        if room_talk && message.contains("[addressee: unsure]") {
             BrainReply::text(&["---ignore---"])
         } else if dispatch && message.contains("tell me about") && !message.contains("file") {
             BrainReply::text(&["Rivers carry rain to the sea. ", "I'm checking for more."])

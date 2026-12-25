@@ -60,15 +60,23 @@ struct FollowUp {
 /// Eileen has told the time; then the user says [`FOLLOW_UP`] and the brain sends `deltas`.
 fn follow_up(deltas: &[&str]) -> FollowUp {
     let resolver = SimResolver::with_follow_ups(&[FOLLOW_UP]);
-    let mut world = World::with_resolver(Profile::default_profile().unwrap(), 1, resolver);
+    let world = World::with_resolver(Profile::default_profile().unwrap(), 1, resolver);
+    after_the_time(world, FOLLOW_UP, Some(BrainReply::text(deltas)))
+}
+
+/// Eileen has told the time; then the user says `text` and the brain sends `reply`, or what it
+/// would in any run.
+fn after_the_time(mut world: World, text: &str, reply: Option<BrainReply>) -> FollowUp {
     step(&mut world, Input::User(UserInput::SetMute(false)));
     settle(&mut world, LOAD_MS);
     say(&mut world, 1, "Eileen, what time is it?");
     settle(&mut world, 5_000);
     assert!(world.speaking().is_empty(), "she has told the time");
-    world.script_brain(BrainReply::text(deltas));
+    if let Some(reply) = reply {
+        world.script_brain(reply);
+    }
     let from = world.effects().len();
-    let turn = say(&mut world, 2, FOLLOW_UP);
+    let turn = say(&mut world, 2, text);
     settle(&mut world, 3_000);
     let after = || world.effects().iter().skip(from);
     let marked = after().any(|e| {
@@ -130,4 +138,16 @@ fn a_follow_up_for_eileen_is_answered_whole_and_its_words_are_known() {
         "{events:?}"
     );
     assert!(world.hud().is_some_and(|hud| hud.heard.is_none()), "nothing greyed");
+}
+
+/// The generator says both, so the random runs check every invariant over such turns too.
+#[test]
+fn a_run_has_follow_ups_that_its_brain_ignores_and_others_that_it_answers() {
+    for (text, answered) in [("want coffee?", false), ("play the next one", true)] {
+        let world = World::new(Profile::default_profile().unwrap(), 1);
+        let FollowUp { world, said, .. } = after_the_time(world, text, None);
+        assert_eq!(said.is_empty(), !answered, "{text}: {said}");
+        let greyed = world.hud().is_some_and(|hud| hud.heard.is_some());
+        assert_eq!(greyed, !answered, "{text}");
+    }
 }
