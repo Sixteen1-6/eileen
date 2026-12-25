@@ -20,7 +20,7 @@ WP12 owns `crates/eileen-mesh`, the `eileen mesh` subcommands, Mesh's fuzz targe
 | Stage | State |
 |---|---|
 | S1, link | the link itself, without IO, is built (2026-12-23); its fuzz target `mesh_link` too; the file of keys and paired computers (`eileen_mesh::roster`) too; it runs over a real TCP connection (`eileen_mesh::conn`), tried on one computer only, and over a simulated network that cuts, falls silent and damages bytes (`tests/it/sim.rs`); when to dial again is `eileen_mesh::redial`. What a fault lost is made good on the next connection, by S2's requests |
-| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). `MeshBackend` with its conformance suite is built too (`eileen_mesh::backend`), and so are the requests over a cut connection, which follow another computer's agents without a gap (`eileen_mesh::remote`); the fuzz target of both sides is `mesh_agents`. So is the starter that runs Claude over `eileen-harness` (`eileen_cli::mesh::starter`). `eileen_mesh::serve::Node` keeps a connection to each paired computer up. That is tried over TCP on one computer only, with stand-ins for agents. Six of the nine MCP tools over the trait are built (`eileen_mesh::tools`), and nothing serves them yet. Permission requests, `eileen mesh serve` and the other three tools are next |
+| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). `MeshBackend` with its conformance suite is built too (`eileen_mesh::backend`), and so are the requests over a cut connection, which follow another computer's agents without a gap (`eileen_mesh::remote`); the fuzz target of both sides is `mesh_agents`. So is the starter that runs Claude over `eileen-harness` (`eileen_cli::mesh::starter`). `eileen_mesh::serve::Node` keeps a connection to each paired computer up, and pairs two computers with a code and a yes on both. That is tried over TCP on one computer only, with stand-ins for agents. Six of the nine MCP tools over the trait are built (`eileen_mesh::tools`), and nothing serves them yet. Permission requests, `eileen mesh serve` and the other three tools are next |
 | S3, Codex and the other routes | not started |
 | S4, relay and discovery | not started |
 | S5, phone | not started |
@@ -45,7 +45,8 @@ study left open:
   its pinned keys, at most 16.
 - **Two proofs and two approvals.** After either handshake each end sends an encrypted record that proves
   it finished. Pairing then waits for both people to approve, and only then does either end learn a key
-  to pin. A pairing line carries no message.
+  to pin. A pairing line carries no message. The computer that shows the code sends its record second,
+  once the code is used up ("Pairing, as built" says why).
 - **Only a computer that holds the code uses it up.** Every connection that asks to pair within the code's
   minute tries it, and the first that proves it holds the code takes it. A wrong code costs nothing, since
   nobody guesses 100 bits in a minute. At first a code was gone with the first connection that asked, and
@@ -83,6 +84,10 @@ Read in their code on 2026-12-23.
 | `snow` 0.10.3 | `builder.rs`, `handshakestate.rs`, `resolvers/default.rs` | the handshakes and the ciphers | the caller's randomness, served once; the all-zero check, which `snow` leaves to its caller |
 | Paseo (`packages/server/src/server/agent`, [bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2/packages/server/src/server/agent)) | `tool-policy.ts`, the Claude provider | a question is held until somebody answers it or its turn ends | whoever starts an agent there picks what it may do unasked. Here a start names no permissions: one rule in the core's code says it for this computer's workers and for the agents of another |
 | Codex (`codex-rs`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf8/codex-rs), read on 2026-12-24) | `app-server/src/request_processors/thread_processor.rs`, `config/src/config_requirements.rs`, `config/src/constraint.rs` | the computer that runs the agent has the last word: a start whose approval policy or sandbox its own list does not have is refused | a start names a folder and nothing else to refuse. There, a start that may write also marks its folder as trusted for good in Codex's own settings, so the driver of stage S3 has to ask Codex not to |
+| Paseo (`packages/server/src/server/access`, bc15df2, read on 2026-12-24) | `index.ts`, `pairing-offer.ts` | an invitation is good for one computer and can be taken back | it is good for a minute, not for a day, and whoever has it still needs two people's yes, where Paseo lets them in |
+| KDE Connect (`core/backends`, [45e8557](https://github.com/KDE/kdeconnect-kde/tree/45e8557/core/backends), read on 2026-12-24) | `pairinghandler.cpp`, `pairinghandler.h` | both screens show one value made of both keys, whichever way round (`verificationKey()`, `pairinghandler.cpp:188-209`), and both people say yes | the value has 125 bits, too many to search for keys that make both screens agree. There it has 32, the first 8 hex digits of a hash of the keys and the time. The side whose yes is last waits to hear that it arrived. There it counts as paired once the answer is handed to the socket. The other side waits 10 s longer than an answer may take. There both give up after the same 30 s, so an answer in the last second pairs only one |
+| magic-wormhole ([fbe1a35](https://github.com/magic-wormhole/magic-wormhole/tree/fbe1a35), read on 2026-12-24) | `src/wormhole/_dilation/connector.py`, `connection.py` | all ways to the other side are tried at once; one side picks the connection, and the other learns which one it is by what is sent on it | the pick needs no message of its own, since the code can be used up on one connection only |
+| Matter ([connectedhomeip 5a205d1](https://github.com/project-chip/connectedhomeip/tree/5a205d1), read on 2026-12-24) | `src/app/server/CommissioningWindowManager.cpp`, `src/app/FailSafeContext.cpp` | nothing. A timer there undoes a pairing that was half made; here the half does no harm and pairing again replaces it | a wrong code costs nothing, since nobody guesses this one. There 20 of them close the window, so any stranger can |
 | Paseo (`packages/server/src/server/agent`, bc15df2) | `agent-manager.ts`, `agent-timeline-store-types.ts` | one book of agents for every vendor; numbered entries, read from the last one a reader has | what is kept is bounded, and a reader is told what was dropped; a session is one future, so none runs on that the book calls ended; a request made twice acts once |
 | Codex (`codex-rs/core/src/tools/handlers/multi_agents*`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf8/codex-rs/core/src/tools/handlers), read on 2026-12-24) | the tools for its own sub-agents: `spawn`, `message_tool`, `interrupt_agent` | starting returns at once, and to wait is a call of its own; an interrupt keeps the agent; an argument the tool does not take is refused, and so is an empty message | a start, a message or an interrupt whose answer was lost is made again by the same call, and is done once |
 | Paseo (`packages/server/src/server/agent`, [bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2/packages/server/src/server/agent), read on 2026-12-24) | `tools/paseo-tools.ts` | an agent is started, told more, interrupted and stopped by tools of their own | an answer keeps to its budget however much there is to tell, and says what it left out; an error says what to do next |
@@ -265,6 +270,46 @@ answer.
 
 `crates/eileen-cli/tests/it/mesh.rs` runs a whole node with the real `eileen-shim`, and with a stub in place
 of the claude CLI. No real Claude has run on one yet.
+
+## Pairing, as built
+
+One computer shows a code (`eileen_mesh::serve::Node::invite`), and it is typed on the other
+(`Node::join`). The one that showed it gives the other one orders from then on. What building it settled:
+
+- **Both people compare one value and say yes.** D96 wants both of them asked, since the code alone cannot
+  stand for the yes of whoever typed it. Somebody who saw it on the screen could join first and be given the
+  orders, answer at the home's address and give them, or sit between the two and do both. At first each
+  computer showed the fingerprint of the one it met, as D96 says, and its person was to see whether the other
+  one showed the same. With somebody in between, both did: the stranger's. So both now show one value made of
+  both keys (`eileen_mesh::link::Comparison`), which is the same on both only if they met each other. It has
+  25 characters because a stranger can look beforehand for keys that make the two values agree. With 125 bits
+  that takes about 2^62 keys for each side.
+- **A code can be taken back until it is proved.** It is good for one computer and one minute. A newer
+  code, or closing the question, takes it back also from a connection that has asked to pair already.
+- **All addresses of a name are tried at once.** A stranger at one of them can take the connection and say
+  nothing. One address after the other, each such stranger cost 10 s of the code's minute. Now the other
+  computer dials them side by side, and is through with all of them within 21 s. The home proves itself
+  only on the connection that used up the code, so both always settle on the same one.
+- **The last yes has to arrive.** Each person has 120 s, and the computer whose person said yes first waits
+  10 s longer. The one whose person says yes last is paired only when the other one has hung up, as that
+  one does when it hears the yes. Only a clean end within 10 s says so, and time asleep counts. A connection
+  that was reset may have lost the yes, and one that ended later may have been given up.
+- **One of the two can still end up paired alone**, if the connection breaks at that moment. No exchange of
+  messages rules that out. Mostly it is the one whose person said yes first: it heard the last yes and hung
+  up, and the other one did not learn that in time. It is the other one if the first hung up without
+  pairing, because it gave up while that yes was on its way, or because nothing came after that yes, not
+  even a goodbye.
+- **Pairing again puts that right**, and the two talk at once. Until then two that were not paired before
+  cannot talk. Two that were, and wanted to change their roles, each count the other as their home, or each
+  as the one that takes their orders, and neither can give the other any.
+- **The last yes cannot be taken back**, since the other computer may have heard it. So the rest is done
+  even if the person closes the question then, for as long as the program runs: one that is told to stop waits
+  for it (`Node::settled`). Before that yes is sent, the computer makes sure that it can pair: it keeps a
+  place for the other one among the 16, so two that pair at once never get the same place.
+
+`serve/tests/pairing/drawn.rs` draws pairings from a seed, with a network that cuts, holds, delays, damages
+and doubles messages, slow people, newer codes and others who come with the code or without. It checks that
+only computers whose people both said yes are ever paired.
 
 ## The backend trait, as built
 
