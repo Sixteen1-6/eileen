@@ -8,10 +8,10 @@
 //!
 //! The exit says why (`BrainExit`). The bus gets the reason as a `UserError`, unless it is the
 //! last one the bus had since the primary was ready, so a brain that never gets ready is reported
-//! once and not at each retry, and a new cause is reported again. A question the exit ends is
-//! answered with the reason every time (`Core::brain_event`). An exit the core ordered is no
-//! error; the primary is started again after it as after any other, so nothing leaves Eileen
-//! without a brain.
+//! once and not at each retry, and a new cause is reported again. A question the exit ends gets the
+//! reason every time, unless something was said or done for it by then (`Core::unanswered`). An exit
+//! the core ordered is no error; the primary is started again after it as after any other, so
+//! nothing leaves Eileen without a brain.
 //!
 //! A turn sent while the primary is down starts it at once instead of waiting for the step,
 //! since someone is waiting for the answer; the harness holds the turn until the process is
@@ -20,10 +20,10 @@
 //!
 //! Not here: the hot spare the machine profile may keep, which a crash would promote instead of
 //! starting cold, and the stall swap to the spare or the fallback, both of section 2.3. The core
-//! starts no spare yet. A turn the crash ended unanswered is told why rather than sent again, to
-//! the spare or the fresh process. And the fresh process starts with a plain `Start`,
-//! not section 2.3's `Recycle` with a summary of the conversation, since the core keeps no
-//! summary yet: it knows nothing said before the crash.
+//! starts no spare yet. A turn that the crash ended unanswered is not sent again, to the spare or
+//! the fresh process: the user hears why, or what was done for it before. And the fresh process
+//! starts with a plain `Start`, not section 2.3's `Recycle` with a summary of the conversation,
+//! since the core keeps no summary yet: it knows nothing said before the crash.
 
 use eileen_contracts::bus::BusEvent;
 use eileen_contracts::core_io::Effect;

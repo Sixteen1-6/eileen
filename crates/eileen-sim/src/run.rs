@@ -177,6 +177,7 @@ pub fn run_bytes(profile: &Profile, seed: u64, data: &[u8], steps: u32) -> RunRe
     let mut bytes = Unstructured::new(data);
     let mut generator = Generator::new(profile.barge_in_pct, profile.media_at_start);
     let max_step_ms = u64::from(profile.max_step_ms);
+    let mut restarts = 0;
     let mut failure = None;
     while world.steps() < steps {
         let elapsed = bytes.int_in_range(1..=max_step_ms).unwrap_or(1);
@@ -188,6 +189,11 @@ pub fn run_bytes(profile: &Profile, seed: u64, data: &[u8], steps: u32) -> RunRe
         if let Some(violation) = outcome.violation {
             failure = Some((world.steps(), violation));
             break;
+        }
+        if world.core_restarts() != restarts {
+            restarts = world.core_restarts();
+            // The speech process that heard the open turn went with the old core.
+            generator.end_turn();
         }
     }
     report_of(&world, None, failure)
@@ -281,10 +287,12 @@ fn report_of(world: &World, seed: Option<u64>, failure: Option<(u32, Violation)>
 
 #[cfg(test)]
 mod tests {
+    use eileen_contracts::core_io::Input;
     use eileen_contracts::record::{FaultRecord, SimRegression};
+    use eileen_contracts::speech::VoiceEvent;
 
     use super::{RunError, RunReport, doublecheck, replay, run_bytes, run_seed};
-    use crate::faults::FaultError;
+    use crate::faults::{CORE_RESTART, FaultError};
     use crate::profile::Profile;
 
     fn profile() -> Profile {
@@ -347,6 +355,32 @@ mod tests {
         assert!(replayed.passed(), "{:?}", replayed.failure);
         assert_eq!(replayed.log, report.log, "the replay takes the same steps");
         assert_eq!(replayed.faults, report.faults, "and fires exactly the recorded faults");
+    }
+
+    #[test]
+    fn a_turn_that_a_core_restart_cut_short_is_never_heard_of_again() {
+        // The speech process that heard it dies with the core, and the next one gives its own IDs.
+        let flaky = Profile::load("flaky-sidecars").unwrap();
+        let mut cut = 0;
+        for seed in 1..=4 {
+            let report = run_seed(&flaky, seed, None).unwrap();
+            for restart in report.faults.iter().filter(|fault| fault.site == CORE_RESTART) {
+                let (old, new): (Vec<_>, Vec<_>) = report
+                    .inputs
+                    .iter()
+                    .filter(|record| record.ctx.turn.is_some())
+                    .partition(|record| record.seq < restart.seq);
+                let Some(last) = old.last() else { continue };
+                let ended = matches!(last.input, Input::Voice(VoiceEvent::EndOfTurn { .. }));
+                cut += u32::from(!ended);
+                assert!(
+                    new.iter().all(|record| record.ctx.turn != last.ctx.turn),
+                    "seed {seed}: the core that restarted at step {} hears the old one's turn",
+                    restart.seq
+                );
+            }
+        }
+        assert!(cut > 0, "some restart cut a turn short");
     }
 
     #[test]

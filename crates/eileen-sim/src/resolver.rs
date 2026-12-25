@@ -1,8 +1,8 @@
 //! [`SimResolver`]: the scripted intent resolver the simulated core uses in place of the stub,
 //! beside [`crate::world::SimSettings`]. It knows the phrases the minimal core answers itself
 //! and "cancel" followed by the words naming a job, resolves everything else to the brain, and
-//! finds a follow-up only for the phrases it is told about, and only when the core passed
-//! Eileen's last turn.
+//! finds a follow-up only for the phrases it is told about, two of the generator's unless a test
+//! names its own, and only when the core passed Eileen's last turn.
 
 use eileen_contracts::connectors::AppCapability;
 use eileen_contracts::intent::{
@@ -21,7 +21,9 @@ pub struct SimResolver {
 }
 
 impl Default for SimResolver {
-    /// The phrases of the minimal core: what time, stop, go on, mute, unmute and cancel.
+    /// The phrases of the minimal core: what time, stop, go on, mute, unmute and cancel. Of what
+    /// the generator says, a request and talk to someone else sound like a follow-up, so a run has
+    /// turns that the core is unsure of, and the brain answers one and ignores the other.
     fn default() -> Self {
         let commands = [
             ("what time is it", CoreCommand::WhatTime),
@@ -36,7 +38,7 @@ impl Default for SimResolver {
         ];
         Self {
             commands: commands.into_iter().map(|(p, c)| (p.to_owned(), c)).collect(),
-            follow_ups: Vec::new(),
+            follow_ups: ["play the next one", "want coffee?"].map(normalise).into(),
         }
     }
 }
