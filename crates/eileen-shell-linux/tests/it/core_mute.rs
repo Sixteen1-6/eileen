@@ -2,15 +2,17 @@
 //! `eileen-runtime`'s driver runs `eileen-core`'s core, with the stand-in ports of `core_ports`
 //! (each panics when called), the shell `component` with `follow_hud` on a bridge to the private
 //! bus, a stand-in for the audio component that claims `Audio` and passes each command on, and a
-//! component that hands the core an input that changes nothing whenever the test asks (a mark).
+//! component that hands the core each input the test gives it, one that changes nothing among them
+//! (a mark).
 //! The `GlobalShortcuts` portal fake and the tray watcher fake of `shortcuts` and `tray` play the
 //! desktop. A press of the mute hotkey, or a choice of the tray's mute item, reaches the core as
 //! one mute; the core sends audio its earcon and capture off, and the tray shows the mute from the
 //! core's HUD snapshot, waited for through the item's change signals, so the driver's hold on
-//! snapshots (`HUD_EVERY`) costs no timer here; a second press then reaches the core as one toggle,
-//! which turns capture on again, while a second choice reaches it as a mute too and asks audio for
-//! nothing more, which the test counts once the core has stepped a mark sent after it and the run
-//! has ended; and a shutdown ends the run with `Ok`, the shell's connection leaving
+//! snapshots (`HUD_EVERY`) costs no timer here; a second press then reaches the core as one
+//! `MutePress` that names that mute, which turns capture on again, or leaves the core muted when
+//! it has muted anew since the tray last drew, while a second choice reaches it as a mute too and
+//! asks audio for nothing more, which the test counts once the core has stepped a mark sent after
+//! it and the run has ended; and a shutdown ends the run with `Ok`, the shell's connection leaving
 //! the bus. The driver runs on a thread of the test's own, in real time, since the shell's thread
 //! and the bridge's wait in real time, while the test's thread plays the desktop.
 
@@ -24,24 +26,27 @@ use std::time::Duration;
 use eileen_contracts::core_io::{
     ActivityEvent, AudioCmd, Earcon, Effect, EffectFamily, Input, UserInput,
 };
-use eileen_contracts::ids::{Envelope, MonoTime, SessionId, TraceCtx, WallTime};
-use eileen_contracts::ports::{Component, ComponentCtx, ComponentError};
+use eileen_contracts::hud::MuteMark;
+use eileen_contracts::ids::{Envelope, MonoTime, PressId, SessionId, TraceCtx, WallTime};
+use eileen_contracts::ports::{Component, ComponentCtx, ComponentError, EffectSource};
 use eileen_contracts::record::InputRecord;
 use eileen_core::CoreConfig;
 use eileen_dbus_linux::testing::PrivateBus;
 use eileen_dbus_linux::{DEFAULT_DEADLINE, Names, Signals, owner_changes};
 use eileen_runtime::driver::{Driver, Limits, RunError, Setup, Shutdown};
-use eileen_shell_linux::{COMPONENT_STOP_WAIT, TraySettings, component};
-use eileen_stdx::clock::SystemClock;
+use eileen_shell_linux::{COMPONENT_STOP_WAIT, TraySettings, component, component_with_clock};
+use eileen_stdx::clock::{ManualClock, SystemClock};
 use eileen_stdx::rng::CoreRng;
 use tokio::sync::{broadcast, mpsc};
 use tokio::time::Instant;
 
 use crate::core_ports;
 use crate::keep_awake::left;
-use crate::shell_component::{MUTED, following, muted, shown};
+use crate::notifications::{NAME, PATH};
+use crate::shell_component::{Desktop, HELD, MUTED, SHOWN, following, muted, notify, shown};
 use crate::shell_host::Fakes;
 use crate::shell_shortcuts::bind_of;
+use crate::shell_unmute::unmute;
 use crate::shortcuts::{FakeShortcuts, Modes, press_at};
 use crate::tray::{ITEM, ITEM_PATH, Registration, Rig};
 
@@ -97,8 +102,9 @@ impl Component for Audio {
     }
 }
 
-/// Hands the core a [`mark`] each time the test asks, until shutdown. It claims nothing.
-struct Marks(mpsc::Receiver<()>);
+/// Hands the core each input the test gives it, a [`mark`] among them, until shutdown. It claims
+/// nothing.
+struct Marks(mpsc::Receiver<Input>);
 
 impl Component for Marks {
     fn name(&self) -> &'static str {
@@ -117,16 +123,15 @@ impl Component for Marks {
         let ComponentCtx { inputs, shutdown, .. } = ctx;
         Box::pin(async move {
             let marking = async {
-                while asked.recv().await.is_some() {
-                    let body = mark();
-                    let mark = Envelope {
+                while let Some(body) = asked.recv().await {
+                    let input = Envelope {
                         seq: 0,
                         at: WallTime(0),
                         mono: MonoTime(0),
                         ctx: TraceCtx::default(),
                         body,
                     };
-                    inputs.send(mark).unwrap();
+                    inputs.send(input).unwrap();
                 }
                 pending::<()>().await;
             };
@@ -135,6 +140,61 @@ impl Component for Marks {
                 () = marking => {}
             }
             Ok(())
+        })
+    }
+}
+
+/// The shell's component with toasts of the test's own among its effects, and word of each
+/// snapshot's mute once the component has taken the snapshot.
+struct Tapped {
+    shell: Box<dyn Component>,
+    toasts: mpsc::Receiver<Envelope<Effect>>,
+    taken: mpsc::Sender<MuteMark>,
+}
+
+impl Component for Tapped {
+    fn name(&self) -> &'static str {
+        self.shell.name()
+    }
+
+    fn accepts(&self) -> &'static [EffectFamily] {
+        self.shell.accepts()
+    }
+
+    fn start(
+        self: Box<Self>,
+        mut ctx: ComponentCtx,
+    ) -> Pin<Box<dyn Future<Output = Result<(), ComponentError>> + Send>> {
+        let Self { shell, toasts, taken } = *self;
+        ctx.effects = Box::new(Tap { effects: ctx.effects, toasts, taken, last: None });
+        shell.start(ctx)
+    }
+}
+
+/// The effects of a [`Tapped`] component.
+struct Tap {
+    effects: Box<dyn EffectSource>,
+    toasts: mpsc::Receiver<Envelope<Effect>>,
+    taken: mpsc::Sender<MuteMark>,
+    /// The mute of the snapshot handed over last, which the component has taken once it asks for
+    /// the next effect.
+    last: Option<MuteMark>,
+}
+
+impl EffectSource for Tap {
+    fn recv(&mut self) -> Pin<Box<dyn Future<Output = Option<Envelope<Effect>>> + Send + '_>> {
+        Box::pin(async move {
+            if let Some(mute) = self.last.take() {
+                self.taken.send(mute).await.unwrap();
+            }
+            let effect = tokio::select! {
+                effect = self.effects.recv() => effect,
+                Some(toast) = self.toasts.recv() => Some(toast),
+            };
+            if let Some(Envelope { body: Effect::Hud(state), .. }) = &effect {
+                self.last = Some(state.mute);
+            }
+            effect
         })
     }
 }
@@ -149,8 +209,8 @@ struct Driven {
     steps: broadcast::Receiver<Arc<InputRecord>>,
     /// What the audio stand-in passed on.
     audio: mpsc::Receiver<AudioCmd>,
-    /// Asks the marks component for a mark.
-    marks: mpsc::Sender<()>,
+    /// Hands the marks component what the core is to step.
+    marks: mpsc::Sender<Input>,
 }
 
 impl Driven {
@@ -161,6 +221,11 @@ impl Driven {
         let config = following(bus, DEFAULT_DEADLINE);
         let shell = component(&config);
         drop(config);
+        Self::start_with(shell)
+    }
+
+    /// The driver of a fresh core, running with `shell` and the two others.
+    fn start_with(shell: Box<dyn Component>) -> Self {
         let (heard, audio) = mpsc::channel(16);
         let (marks, asked) = mpsc::channel(1);
         let components: Vec<Box<dyn Component>> =
@@ -200,7 +265,7 @@ impl Driven {
             if let Input::User(_) = step.input {
                 users.push(step.input.clone());
                 if users.len() == count {
-                    self.marks.blocking_send(()).unwrap();
+                    self.marks.blocking_send(mark()).unwrap();
                 }
             }
         }
@@ -292,14 +357,78 @@ fn the_mute_hotkey_mutes_the_real_core_and_the_tray_shows_it() {
     assert_eq!(core.heard(2), muting(), "the core muted audio: the earcon, then capture off");
     assert_eq!(tray.redrawn(&rig), muted_tray(), "the tray shows the core's mute");
     presses(2);
-    let toggle = Input::User(UserInput::ToggleMute);
-    assert_eq!(core.settle(1), [toggle], "the next press reached the core as one toggle");
+    assert_eq!(core.settle(1), [unmute(0, 1)], "the next press names the mute the tray shows");
     assert_eq!(core.heard(2), unmuting(), "the core unmuted audio: capture on, then the earcon");
     let on = (TraySettings::default().icon, String::new());
     assert_eq!(tray.redrawn(&rig), on, "the tray shows the microphone on");
     presses(3);
     assert_eq!(core.settle(1), [muted()], "the third, with the microphone on, is a mute");
     assert_eq!(core.heard(2), muting(), "which mutes audio as the first did");
+    let (outcome, _ending, more) = core.end();
+    assert_eq!(outcome, Ok(()), "the run ends well");
+    assert_eq!(more, [], "and audio heard nothing more");
+}
+
+/// The core mutes anew while a toast holds the shell's thread: the component has the snapshot of
+/// that mute, and the tray still shows the one before. The mute's second of doubt goes by a
+/// `ManualClock`, since the shell cannot tell who asked for the new mute.
+#[test]
+fn a_press_after_a_mute_the_tray_has_not_drawn_leaves_the_real_core_muted() {
+    let mut rig = Rig::new();
+    let runtime = rig.runtime.handle().clone();
+    let _context = runtime.enter();
+    let mut registrations = rig.watcher();
+    let mut fakes = Fakes::new();
+    let (fake, mut reports) = FakeShortcuts::new(Modes::GRANT);
+    let portal = fakes.shortcuts(&rig.bus, fake);
+    let (desktop, mut asked, release) = Desktop::new();
+    fakes.serve(&rig.bus, NAME, PATH, desktop);
+    let clock = Arc::new(ManualClock::default());
+    let shell = component_with_clock(
+        &following(&rig.bus, DEFAULT_DEADLINE),
+        Arc::<ManualClock>::clone(&clock),
+    );
+    let (toasts, given) = mpsc::channel(1);
+    let (taken, mut mutes) = mpsc::channel(16);
+    let mut core = Driven::start_with(Box::new(Tapped { shell, toasts: given, taken }));
+    let mut shell_took = |mute: MuteMark| {
+        while mutes.blocking_recv().unwrap() != mute {}
+    };
+    let bind = bind_of(&mut reports, 1);
+    let mut tray = Tray::registered(&rig, &mut registrations);
+    let presses = |hour: u64| {
+        for member in ["Activated", "Deactivated"] {
+            let (caller, session) = (&bind.caller, &bind.session);
+            let press = press_at(&portal, caller, member, session, HOTKEY, hour * 3_600_000);
+            fakes.runtime.block_on(press);
+        }
+    };
+    presses(1);
+    assert_eq!(core.settle(1), [muted()], "the first press mutes");
+    assert_eq!(core.heard(2), muting(), "and the core its audio");
+    assert_eq!(tray.redrawn(&rig), muted_tray(), "the tray shows the first mute");
+    clock.advance(Duration::from_secs(2));
+    toasts.blocking_send(notify(HELD)).unwrap();
+    assert_eq!(asked.blocking_recv().unwrap().summary, HELD, "the shell's thread is held");
+    for on in [false, true] {
+        core.marks.blocking_send(Input::User(UserInput::SetMute(on))).unwrap();
+        assert_eq!(core.settle(1), [Input::User(UserInput::SetMute(on))], "from elsewhere");
+    }
+    assert_eq!(core.heard(4), [unmuting(), muting()].concat(), "the core muted anew");
+    shell_took(MuteMark { epoch: 3, answers: None });
+    presses(2);
+    let second = core.settle(1);
+    assert_eq!(core.audio.try_recv().ok(), None, "the core stays muted after {second:?}");
+    assert_eq!(second, [unmute(0, 1)], "the press names the mute the tray shows");
+    shell_took(MuteMark { epoch: 3, answers: Some(PressId(0)) });
+    release.send(true).unwrap();
+    // The thread draws the change before it takes the next toast.
+    toasts.blocking_send(notify(SHOWN)).unwrap();
+    assert_eq!(asked.blocking_recv().unwrap().summary, SHOWN, "the tray shows the new mute");
+    clock.advance(Duration::from_secs(2));
+    presses(3);
+    assert_eq!(core.settle(1), [unmute(1, 3)], "the next press names the new mute");
+    assert_eq!(core.heard(2), unmuting(), "and unmutes it");
     let (outcome, _ending, more) = core.end();
     assert_eq!(outcome, Ok(()), "the run ends well");
     assert_eq!(more, [], "and audio heard nothing more");

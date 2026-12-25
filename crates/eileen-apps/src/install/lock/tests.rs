@@ -77,13 +77,11 @@ fn written(lock: &Value) -> Value {
 }
 
 #[test]
-fn a_clean_tree_gives_the_digest_and_starts_with_node_from_the_folder() {
+fn a_clean_tree_gives_the_digest_and_the_servers_folder() {
     let lock = lockfile(&[]);
     let install = check(&lock).unwrap();
     assert_eq!(install.packages, 2);
-    assert_eq!(install.command, "node");
-    let script = Path::new(FOLDER).join("node_modules/@someone/resolve-mcp/dist/index.js");
-    assert_eq!(install.args.iter().map(Path::new).collect::<Vec<_>>(), [script]);
+    assert_eq!(install.own, Path::new(FOLDER).join("node_modules/@someone/resolve-mcp"));
     let digest = blake3::hash(install.lockfile.as_bytes()).to_hex();
     assert_eq!(install.digest, format!("blake3:{digest}"));
     assert_eq!(install.skipped, Vec::new());
@@ -665,25 +663,40 @@ fn size_and_package_count_are_capped() {
     assert_eq!(check(&lock), Err(LockRefusal::TooMany));
 }
 
+/// npm's lockfile says it too, so that a server which names none is not even downloaded.
 #[test]
 fn the_script_is_the_one_npx_would_start() {
+    let install = check(&lockfile(&[])).unwrap();
     let start = |bin: &Value| {
         let mut lock = lockfile(&[]);
         lock["packages"][format!("node_modules/{ID}")]["bin"] = bin.clone();
-        check(&lock).map(|install| install.args[0].replace('\\', "/"))
+        let manifest = json!({ "name": "@other/name", "bin": bin }).to_string();
+        let script = install.script(manifest.as_bytes());
+        assert_eq!(script, install.script(format!("\u{feff}{manifest}\n").as_bytes()), "{bin}");
+        let refusal = script.is_none().then_some(LockRefusal::NoEntryPoint);
+        assert_eq!(check(&lock).err(), refusal, "{bin}");
+        script.map(|script| script.to_str().unwrap().replace('\\', "/"))
     };
     for (bin, script) in [
         (json!({ "other": "a.js", "resolve-mcp": "./bin/b.js" }), "bin/b.js"),
         (json!({ "srv": "c.js" }), "c.js"),
         (json!({ "srv": "c.js", "server": "c.js" }), "c.js"),
+        (json!({ "srv": "./c.js", "server": "c.js" }), "c.js"),
+        (json!({ "@s/resolve-mcp": "./dist/a.js", "other": "dist/b.js" }), "dist/a.js"),
+        (json!({ "s\\resolve-mcp": "a.js", "other": "b.js" }), "a.js"),
+        (json!({ "s:resolve-mcp": "a.js", "other": "b.js" }), "a.js"),
+        (json!({ "srv": "c.js", "other": 7 }), "c.js"),
         (json!("d.js"), "d.js"),
         (json!({ "srv": "bin\\win\\e.js" }), "bin/win/e.js"),
     ] {
         let expected = format!("{FOLDER}/node_modules/{ID}/{script}");
-        assert_eq!(start(&bin), Ok(expected), "{bin}");
+        assert_eq!(start(&bin), Some(expected), "{bin}");
     }
     for bin in [
         json!({ "a": "a.js", "b": "b.js" }),
+        json!({ "a": "a/x.js", "b": "b/x.js" }),
+        json!({ "resolve-mcp": "a.js", "@s/resolve-mcp": "b.js" }),
+        json!({ "resolve-mcp/x": "a.js", "other": "b.js" }),
         json!({ "resolve-mcp": "../../../evil.js" }),
         json!({ "resolve-mcp": "/etc/evil.js" }),
         json!({ "resolve-mcp": "\\\\host\\evil.js" }),
@@ -699,7 +712,10 @@ fn the_script_is_the_one_npx_would_start() {
         json!(["a.js"]),
         Value::Null,
     ] {
-        assert_eq!(start(&bin), Err(LockRefusal::NoEntryPoint), "{bin}");
+        assert_eq!(start(&bin), None, "{bin}");
+    }
+    for manifest in ["", "{", "[]", "{}", r#""index.js""#] {
+        assert_eq!(install.script(manifest.as_bytes()), None, "{manifest}");
     }
 }
 

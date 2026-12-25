@@ -186,12 +186,16 @@
 //!
 //! [`LinuxShell::with_inputs`] turns the shell's events into the core's inputs on the bridge's
 //! thread: a choice of the tray's [`MUTE_ITEM`] gives `SetMute(true)`, since any program can make
-//! one, and a press of [`MUTE_HOTKEY`] gives `ToggleMute` when it may unmute and `SetMute(true)`
-//! otherwise. No event approves or denies. Only the portal's `Activated`, from
-//! the connection that answered the session's `CreateSession`, is a press (BUILD.md section 2.9).
+//! one, and a press of [`MUTE_HOTKEY`] gives a `MutePress` when it may unmute and `SetMute(true)`
+//! otherwise. A `MutePress` names the mute that the tray showed, by the number the core gave it
+//! ([`LinuxShell::set_tray_for`]), and the core unmutes only while that is still its mute: one the
+//! tray had yet to show stays. Its own number is above every press before it, whichever session of
+//! the portal's heard them, and above the last the core answered. No event approves or denies.
+//! Only the portal's `Activated`, from the connection that answered the session's
+//! `CreateSession`, is a press (BUILD.md section 2.9).
 //! Every doubt leaves the microphone off, so a press unmutes only when:
 //!
-//! - the tray showed the core muted before it was made, and no press has toggled since without
+//! - the tray showed the core muted before it was made, and no press may have unmuted since without
 //!   another muting after it. The tray shows a mute once the item has drawn it and a watcher has
 //!   the item, as the tray's holder tells: not a mute still on its way, nor any with no watcher, or
 //!   with one that has not taken the item. A root that does not follow the core has it show none;
@@ -274,6 +278,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use eileen_contracts::core_io::{Toast, UserInput};
+use eileen_contracts::hud::MuteMark;
 use eileen_dbus_linux::{Bridge, Buses};
 use eileen_platform::{
     Deadline, PlatformError, PowerRequest, ShellHost, ShellInputEvent, Subscription, TrayState,
@@ -377,7 +382,7 @@ pub struct LinuxShell {
     /// Where the inputs [`Unmuting`] makes of those events go; with none, none are made.
     inputs: Option<Arc<dyn Fn(UserInput) + Send + Sync>>,
     /// What settles whether a press of the mute hotkey unmutes: both holders tell it their events,
-    /// the tray's whether the tray shows the core muted, and `set_tray` an unmute.
+    /// the tray's which mute the tray shows, and `set_tray` an unmute.
     unmuting: Arc<Mutex<Unmuting>>,
     /// What the hotkeys' presses are timed by; `eileen_stdx`'s system clock when `None`.
     clock: Option<Arc<dyn Clock>>,
@@ -423,7 +428,7 @@ impl LinuxShell {
 
     /// The shell, with `on_input` for what the user asks of the core through it: `SetMute(true)`
     /// for each choice of the tray's [`MUTE_ITEM`] and each press of [`MUTE_HOTKEY`], but
-    /// `ToggleMute` for a press that may unmute the core, which the tray shows muted (the module's
+    /// `MutePress` for a press that may unmute the core, which the tray shows muted (the module's
     /// doc, "Inputs"), and never one that approves or denies. Each event reaches `on_input` before
     /// the sink of [`Self::with_events`] when the shell has both. It runs on the bridge's thread
     /// too, so it must not block, nor call the shell.
@@ -483,6 +488,32 @@ impl LinuxShell {
         (asks, Some(Holder { asks: taken, deadline, retry_after, app_id, sink, clock }))
     }
 
+    /// As [`ShellHost::set_tray`], for the core's mute that `mark` numbers: a press of the mute
+    /// hotkey made once the tray shows `state` muted names that mute (the module's doc, "Inputs").
+    /// `set_tray` alone gives no number, so no press unmutes what it shows.
+    ///
+    /// # Errors
+    ///
+    /// As `set_tray`'s: `Unavailable` while no watcher has the item.
+    pub fn set_tray_for(&self, state: TrayState, mark: MuteMark) -> Result<(), PlatformError> {
+        settling(&self.unmuting).answered(mark.answers);
+        self.draw(state, Some(mark.epoch))
+    }
+
+    /// Shows `state` through the tray holder, with the core's number for its mute, if one came.
+    fn draw(&self, state: TrayState, epoch: Option<u64>) -> Result<(), PlatformError> {
+        if !state.muted {
+            settling(&self.unmuting).shown(None, self.clock().mono());
+        }
+        let mute = epoch.filter(|_epoch| state.muted);
+        // The call starts here, on the caller's thread, as `keep_awake`'s does.
+        let by = tray::answer_by(Instant::now(), self.settings.deadline);
+        let (asks, holder) = self.tray();
+        self.bridge.call(TRAY, self.settings.deadline, move |buses| {
+            tray::show(buses, asks, holder, (state, mute), by)
+        })
+    }
+
     /// Whether a tray holder is there: its item is on the bus, or a call is about to put it there.
     pub(crate) fn holds_tray(&self) -> bool {
         let held = self.tray.lock().unwrap_or_else(PoisonError::into_inner);
@@ -502,7 +533,7 @@ impl LinuxShell {
         let LinuxShellSettings { notifier, tray: settings, .. } = &self.settings;
         let (id, settings) = (notifier.desktop_entry.clone(), settings.clone());
         let (unmuting, clock) = (Arc::clone(&self.unmuting), self.clock());
-        let shown = move |muted| settling(&unmuting).shown(muted, clock.mono());
+        let shown = move |mute| settling(&unmuting).shown(mute, clock.mono());
         let shown = tray::Shown(Box::new(shown));
         (asks, Some(tray::Holder { asks: taken, id, settings, shown, sink: self.sink() }))
     }
@@ -524,17 +555,10 @@ impl ShellHost for LinuxShell {
     /// Shows `state` as Eileen's `StatusNotifierItem`, through the tray holder; the module's doc
     /// says how. `Unavailable` while no watcher has the item. The mute hotkey takes an unmute from
     /// this call at once, and a mute from the holder alone, once the tray shows it, whatever the
-    /// answer here (the module's doc, "Inputs").
+    /// answer here, and only one that [`LinuxShell::set_tray_for`] numbered (the module's doc,
+    /// "Inputs").
     fn set_tray(&self, state: TrayState) -> Result<(), PlatformError> {
-        if !state.muted {
-            settling(&self.unmuting).shown(false, self.clock().mono());
-        }
-        // The call starts here, on the caller's thread, as `keep_awake`'s does.
-        let by = tray::answer_by(Instant::now(), self.settings.deadline);
-        let (asks, holder) = self.tray();
-        self.bridge.call(TRAY, self.settings.deadline, move |buses| {
-            tray::show(buses, asks, holder, state, by)
-        })
+        self.draw(state, None)
     }
 
     /// [`Notifier::notify`] on the session bus. The notification's id is dropped: no trait

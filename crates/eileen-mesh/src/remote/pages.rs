@@ -22,6 +22,10 @@ const PAGE_TIME: Duration = Duration::from_secs(5);
 
 /// The most entries that a page asks for: as many as lately came in [`PAGE_TIME`], and one after a
 /// page that was late. Asked for whole again, that one would be late again, and so on for ever.
+///
+/// It outlives a connection, since whole pages end one that carries less than 4 KiB a second. Tried
+/// down to 2 KiB: the entries go on arriving, and every order gets its answer. At 1 KiB orders end
+/// without one, since a long text in front of an answer takes nearly as long as the answer may.
 #[derive(Debug)]
 pub(super) struct Limit(u16);
 

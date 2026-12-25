@@ -2,7 +2,8 @@
 //! next morning, so the names it takes from elsewhere are held to them here, and the one script
 //! that decides something is run with a stand-in cargo.
 
-use super::{CI, indent_of, job, jobs, position, steps, try_position};
+use super::long::granted;
+use super::{CI, job, jobs, position, steps, try_position};
 
 const NIGHTLY: &str = include_str!("../../../../.github/workflows/nightly.yml");
 
@@ -35,17 +36,12 @@ fn only_the_report_may_write_and_only_its_last_step_has_the_token() {
     assert!(NIGHTLY.contains("\npermissions: {}\n"), "no token beyond what each job names");
     for name in jobs(NIGHTLY) {
         let job = job(NIGHTLY, name);
-        let granted = job.iter().skip_while(|line| **line != "    permissions:").skip(1);
-        let granted: Vec<&str> = granted
-            .take_while(|line| indent_of(line) > 4)
-            .map(|line| line.split(" #").next().unwrap_or_default().trim())
-            .collect();
-        let wanted: &[&str] = if name == "report" {
-            &["actions: read", "contents: read", "issues: write"]
-        } else {
-            &["contents: read"]
+        let wanted: &[&str] = match name {
+            "report" => &["actions: read", "contents: read", "issues: write"],
+            "fuzz" => &["actions: read", "contents: read"],
+            _ => &["contents: read"],
         };
-        assert_eq!(granted, wanted, "{name}");
+        assert_eq!(granted(&job), wanted, "{name}");
         for step in steps(&job) {
             if step.contains("actions/checkout@") {
                 assert!(step.contains("persist-credentials: false\n"), "{name}: {step}");
@@ -133,13 +129,15 @@ fn what_is_not_repeated_is_still_called_that() {
 }
 
 #[test]
-fn seeds_and_fuzzing_run_as_long_as_the_plan_says() {
-    for (name, minutes, more) in [("simulator", 30, None), ("fuzz", 10, Some("targets: every"))] {
+fn seeds_run_for_30_minutes_and_each_fuzz_target_for_20() {
+    for (name, minutes, more) in
+        [("simulator", 30, &[][..]), ("fuzz", 20, &["targets: every", "keep: true"])]
+    {
         let call = job(NIGHTLY, name);
         let (file, minutes) = (format!("{name}.yml"), format!("minutes: \"{minutes}\""));
         let uses = format!("uses: $/.github/workflows/{file}");
-        for line in [Some(uses.as_str()), Some(&minutes), more].into_iter().flatten() {
-            assert!(call.iter().any(|found| found.trim() == line), "`{line}` in {call:#?}");
+        for line in [uses.as_str(), &minutes].iter().chain(more) {
+            assert!(call.iter().any(|found| found.trim() == *line), "`{line}` in {call:#?}");
         }
         assert!(!call.iter().any(|line| line.contains("ref:")), "main as it is: {call:#?}");
     }
