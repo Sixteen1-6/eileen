@@ -95,6 +95,7 @@ Read in their code on 2026-12-23.
 | browser-use (`browser_use/repl`, [68dd14f](https://github.com/browser-use/browser-use/tree/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl), read on 2026-12-24) | `session.py`, `worker.py` | a password by its name, tied to a site if wanted, taken out of the text the model reads | there, code that the model writes runs in the process that holds the value and can read it; here the value goes to the process that types and to no other |
 | Skyvern (`skyvern/forge/sdk/workflow`, [689a01a](https://github.com/Skyvern-AI/skyvern/blob/689a01adb40399a9b9552e5198ac11a9858aab5d/skyvern/forge/sdk/workflow/context_manager.py), read on 2026-12-24) | `context_manager.py` | the value takes the name's place at the last moment | the same, for a command too, through its own askpass program |
 | Playwright MCP ([5c51bcf](https://github.com/microsoft/playwright-mcp/blob/5c51bcf7ed3e6125c0980dffa02faf5257677779/config.d.ts), read on 2026-12-24) | `config.d.ts` | it says that hiding secrets from the model is a convenience and not a security feature | the same is said here of the whole mode: a rule and not a wall |
+| Zed (`crates/agent_servers`, [51241d4](https://github.com/zed-industries/zed/tree/51241d4/crates/agent_servers), read on 2026-12-24) | `acp.rs` | each message finds its session by its id | there all sessions share one queue without a maximum, and somebody has to ask for the end of one that nobody took; here each has a queue of its own with a maximum, and a session that nobody holds is always told to end |
 | Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2, read on 2026-12-24) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
 
 ## What nodes say to each other
@@ -159,6 +160,12 @@ requests' types go there, by amendment. The envelope stays here, since only this
   ways to ask for one in English, and not all of them. It is a net and not a proof.
 - **A permission is denied at once for now.** The CLI asks for one through `approve`. Nobody at the home
   can give it yet, so the agent is told to go on without it or to ask with `ask_user`.
+- **The drivers of `eileen run`, without its core.** A node has its own harness, loopback endpoint and
+  dispatcher, and `mesh::hub` stands where the core does for them. It joins each agent to its session by a
+  line with a queue of its own, so one that falls behind holds up no other. What no agent can take now is
+  refused at once, and the driver answers it.
+- **No CLI outlives its agent.** A line that is dropped cancels its session, whatever waits before the
+  cancel. A node whose run is dropped ends its drivers in order, as one that is told to end does.
 
 ## The backend trait, as built
 

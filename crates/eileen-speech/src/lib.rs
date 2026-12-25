@@ -41,6 +41,7 @@
 //!   hears only speech, each onset after up to 320 ms before it, and nothing between turns.
 //! - `mel`'s features are within 1e-5 of `transformers`' Whisper extractor (`mel::tests`).
 //! - A model is put in place, and given to an engine, only with the size and SHA-256 listed.
+//! - Engines take their pins from `models.toml` alone, the rows setup fetches (`models::tests`).
 //! - `silero` clears its memory every 5 s, in quiet only; a window it fails on reads as the last.
 //! - Nothing waits for `smart_turn`'s vote; without one of 90 percent only silence ends a turn.
 //! - Only `setup` uses the network: after the user's yes, over HTTPS, from the hosts listed.
