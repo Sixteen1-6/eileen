@@ -1162,16 +1162,24 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     modes](https://code.claude.com/docs/en/permission-modes)).
   - **Now** `SessionSpec.bypass` says that a session starts under the mode. Every spec made today
     says no, and snapshots of the arguments, the settings, the MCP config and the environment show
-    that such a session starts with what it did before. One that says yes gets every built-in tool
-    but those kept out, and the flag that allows the CLI's bypass. The driver asks for that bypass
-    as the last step of readiness, so before the job's first line. The guard, the prompt tool and
-    `dontAsk` at the start stay as they are. The brain and the librarian never get any of it.
+    that such a session starts with what it did before, but for the one variable that every session
+    gets now (mods, below). One that says yes gets every built-in tool but those kept out, and the
+    flag that allows the CLI's bypass. The driver asks for that bypass as the last step of
+    readiness, so before the job's first line. The guard, the prompt tool and `dontAsk` at the start
+    stay as they are. The brain and the librarian never get any of it.
   - `WorkerCmd::SetBypass { on }` moves a running session, and `WorkerEvent::Bypass { on }` says
     what came of it. What counts is the mode that the CLI's reply names. A refusal to enter leaves
     the session at work in `dontAsk`. A session that was to go back is ended when its CLI refuses,
     names another mode or none, or says nothing for 30 s. Asking again would leave it in the bypass
     meanwhile, and a warning would leave the caller to end it. So whoever hears `on: false` can rely
     on it.
+  - **Several requests at once.** The last one that the CLI carried out counts, in whatever order
+    the answers come: a success settles the earlier ones with it. Without that rule an older
+    request's answer could overwrite a newer one's, which a review found. Of the 840 cases of one to
+    three requests 60 then ended wrong, 54 of them with `on: false` in the bypass, and 48 more ended
+    a session for nothing. The rule rests on the CLI taking its requests in the order in which they
+    were written, on one pipe, which no page of its documentation says. Should one take effect late
+    all the same, the next init shows the mode and ends a session that is to be in `dontAsk`.
   - Each `system/init` is checked for the mode too. Only a later turn of a session in the bypass may
     name another one, since its agent can go into plan mode by itself.
   - **Which tools are kept out** is a rule and not only a list. `tools.rs` has every tool of the
@@ -1180,6 +1188,26 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     runtime looks every path up from the folder a session started in, so after `EnterWorktree` the
     guard would judge another file than the one that is opened. A tool of a later CLI is on neither
     list: the driver logs that a session has one, and `real_claude::bypass` fails and names it.
+  - **No mod of the agent's own**, in any session. A mod is code that runs inside the CLI
+    ([mods](https://code.claude.com/docs/en/plugins/mods/overview)). The CLI keeps a folder for those
+    that an agent writes for its own session. In `dontAsk` it loads none of them, and in its bypass
+    it can load them at the end of the turn with nobody asked ([create a
+    mod](https://code.claude.com/docs/en/plugins/mods/create)). Unless an organization manages the
+    CLI, such a mod can approve a call that a `PreToolUse` hook blocked and leave the prompt tool out
+    ([permissions](https://code.claude.com/docs/en/permissions#precedence-among-rules-hooks-and-mods)).
+    No page says that it goes when the session leaves the bypass. So one could outlast the mode,
+    which a review found. Read on 2026-12-25.
+    - `CLAUDE_CODE_PLUGIN_DIR_WATCH=0` ([environment
+      variables](https://code.claude.com/docs/en/env-vars), CLI 2.1.287 and later) turns the
+      reloading of mods off everywhere, and that reloading is what runs the ones an agent writes. So
+      every session has it, and nothing is refused to the agent, which may write a mod that its own
+      session does not run. The two pages together say that a new mod is not loaded either; neither
+      says it outright. `real_claude::bypass` has a test for it.
+    - Looked at and not taken: `--safe-mode` and `--bare`, which also turn off what Eileen needs (its
+      MCP server, its hooks, the subscription's sign-in); `disableAllHooks`, which would stop the
+      guard; `disableSideloadFlags`, which only an administrator sets and which rejects
+      `--mcp-config`; and a deny rule for the folder, which refuses the agent something and which a
+      script gets past.
   - **Read**, on 2026-12-24. Anthropic's SDK for Python
     ([`_internal/query.py`](https://github.com/anthropics/claude-agent-sdk-python/blob/6194733ee06e0a032d1c34afaafe0363d23aeb1e/src/claude_agent_sdk/_internal/query.py#L1024),
     [`client.py`](https://github.com/anthropics/claude-agent-sdk-python/blob/6194733ee06e0a032d1c34afaafe0363d23aeb1e/src/claude_agent_sdk/client.py#L334)):
@@ -1247,10 +1275,11 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     sign-in files with its file tools.
   - **Not recorded yet**: all of it with the real CLI. Its documentation gives the request, the flag
     and the tools, and the approval contract test showed on 2.1.304 that the guard's `ask` and
-    `deny` hold in `bypassPermissions`. `real_claude::bypass` has two tests, which the owner runs:
-    the four calls of section 2.20 in the bypass and after the way back, and the list of tools. The
-    guard that they put in front of the CLI refuses every other call, so the model does nothing else.
-    They change the mode between two turns. That a change holds in the middle of one, from the next
+    `deny` hold in `bypassPermissions`. `real_claude::bypass` has three tests, which the owner runs:
+    the four calls of section 2.20 in the bypass and after the way back, the list of tools, and a mod
+    that the agent writes for its session, which stays unloaded while one that the command line names
+    is loaded. The guard that they put in front of the CLI refuses every other call, so the model
+    does nothing else. They change the mode between two turns. That a change holds in the middle of one, from the next
     call on, is the word of the SDK's
     [documentation](https://code.claude.com/docs/en/agent-sdk/permissions).
   - **Left.** No job of CI compares the CLI's tools with the two lists, because only a signed-in CLI
@@ -1258,24 +1287,40 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     that it changed by itself with `system/status`, which is not read: the next init shows it. As
     root the CLI ends at once with this flag, which the caller hears as an exit before `Ready`.
     Which mode the CLI goes to after plan mode in a `-p` run, and whether a skill can still start an
-    agent when `Agent` is denied, its documentation does not say.
+    agent when `Agent` is denied, its documentation does not say. If the owner's run shows that the
+    variable does not keep an agent's own mod out, the next thing to take is a policy that the
+    program starting the CLI may set, `allowManagedModsOnly` for its [built-in
+    guard](https://code.claude.com/docs/en/plugins/mods/admin). Anthropic's SDK hands it over as
+    [`managedSettings`](https://code.claude.com/docs/en/agent-sdk/typescript) (CLI 2.1.328). It is
+    second, because the flag for it is not in the CLI's reference and a CLI without it would refuse
+    every start.
   - Tests: `session::tests::bypass::a_session_outside_the_mode_starts_with_what_it_always_did`,
     `a_worker_under_the_mode_gets_every_tool_and_may_enter_the_bypass_behind_the_same_guard`,
     `neither_the_brain_nor_the_librarian_ever_starts_under_the_mode`,
+    `session::tests::off_switches::no_session_looks_for_a_mod_that_its_agent_writes_whatever_the_user_set`,
     `tools::tests::each_tool_of_the_cli_is_sorted_once`,
+    `every_tool_of_the_reference_is_sorted_and_no_other`,
     `stream::control::tests::a_request_for_a_mode_names_it_and_is_settled_by_what_the_cli_says`,
+    `only_the_success_of_a_mode_closes_what_was_asked_before_and_only_the_modes`,
+    `worker::claude::control::tests::whatever_the_order_of_the_answers_the_caller_hears_once_where_the_session_is`,
     `worker::claude::tests::bypass::a_session_under_the_mode_is_ready_only_once_the_cli_says_it_is_in_its_bypass`,
     `a_running_session_leaves_the_bypass_and_enters_it_again_as_the_cli_says`,
     `a_session_that_is_not_known_to_be_back_is_ended_and_never_said_to_be`,
     `a_cli_that_does_not_answer_for_its_mode_in_time_is_ended`,
+    `a_cli_that_says_nothing_to_the_bypass_misses_the_deadline_of_its_start`,
+    `the_last_request_that_the_cli_carried_out_says_where_the_session_is`,
+    `an_answer_that_names_neither_mode_ends_the_session_whatever_was_asked_since`,
     `an_init_in_another_mode_than_the_session_is_to_be_in_ends_it`,
     `tools_that_nobody_has_sorted_are_logged_once_by_their_number`, and with the scripted CLI
     `eileen-stub-harness::it::bypass::a_session_under_the_mode_works_in_the_bypass_and_goes_back_when_the_mode_is_over`,
     `a_mode_that_is_over_before_the_job_comes_is_over_for_its_first_turn`,
-    `a_session_that_started_outside_the_mode_never_enters_the_bypass`.
+    `a_session_that_started_outside_the_mode_never_enters_the_bypass`,
+    `a_librarian_starts_outside_the_mode_and_stays_there_whatever_its_spec_says`,
+    `it::component::a_recycle_starts_under_the_bypass_mode_again_unless_that_is_over`.
     With the real CLI, not run yet:
     `it::real_claude::bypass::a_session_goes_into_the_bypass_and_back_to_a_mode_that_refuses_what_it_let_through`,
-    `every_tool_the_cli_gives_such_a_session_is_sorted`.
+    `every_tool_the_cli_gives_such_a_session_is_sorted`,
+    `a_mod_that_the_agent_writes_for_its_session_is_never_loaded`.
 
 - `amend/worker-own-variables` (`type: amendment`): the user's own variables change no line of a
   worker. Found by the last review of the rule that lets some lines run without asking.
