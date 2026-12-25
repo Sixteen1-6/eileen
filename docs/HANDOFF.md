@@ -5,7 +5,7 @@ what Eileen is, how far it is, what comes next and how to take part. [CONTEXT.md
 running record of recent merges and decisions. Where this page disagrees with the code or with a file
 it links to, they win.
 
-**Checked 2026-12-24** against `main` at 11a7517.
+**Checked 2026-12-25** against `main` at 96e9ada.
 
 ## Where Eileen stands
 
@@ -22,11 +22,11 @@ that needs no model, one interruption, one answer from the brain and one Claude 
 
 | Works on `main` | Does not work yet |
 |---|---|
-| The real microphone and speakers on Windows (#889) and on Apple silicon Macs (#885), the microphone on Linux (#935) | Recognizing speech with the real model (#930, draft) |
-| The Windows tray icon and mute hotkey (#743) | The Mac's menu-bar item and mute hotkey |
-| Eileen's voice, Phonon 31M, with its real model on a Mac (#870) | Talking on open speakers: echo cancellation is not joined to the devices |
-| The Claude brain and worker jobs. A job may only use file tools inside its own folder | Asking for an okay. Approvals are not built, so a risky step is refused |
-| An encrypted link between two copies of Eileen, tried on one computer (#920) | The overlay, desktop control, app control and learning |
+| The real microphone and speakers on Windows (#889), Linux (#853, #935) and Apple silicon Macs (#1108) | The Mac's menu-bar item and mute hotkey |
+| The Windows tray icon and mute hotkey (#743) | Talking on open speakers: echo cancellation is not joined to the devices |
+| Recognizing speech with Nemotron and speaking with Phonon 31M on their real models, tried on recordings only (#930, #1005) | Asking for an okay. Approvals are not built, so a risky step is refused |
+| The Claude brain and worker jobs. A job may only use file tools inside its own folder | The overlay and learning |
+| Pairing two copies of Eileen and an encrypted link between them, tried on one computer (#920, #1037) | Desktop control and app control |
 
 ## How it fits together
 
@@ -52,39 +52,38 @@ flowchart TD
 
 Slice S1 comes before every feature. What is left, in order:
 
-1. Merge the open parts: one ONNX Runtime on every system (#888), then the recognizer (#930).
-2. Run the speech process with real models in place of its stand-in.
-3. Hold a first talk on a computer with headphones.
-4. Join echo cancellation to the devices, then interrupting by voice. That completes S1, and its
+1. Hold a first talk on a computer with headphones.
+2. Join echo cancellation to the devices, then interrupting by voice. That completes S1, and its
    timings are recorded.
-5. Hold the same conversation on a Mac.
-6. Build the features: desktop and apps, learning, the overlay, dictation, handoffs and Eileen's
+3. Hold the same conversation on a Mac.
+4. Build the features: desktop and apps, learning, the overlay, dictation, handoffs and Eileen's
    tools for outside agents.
 
 | Work package | State |
 |---|---|
-| WP0 Foundation and checks | The fuzz command is merged (#966); fuzz, overnight and weekly runs on GitHub are being built |
+| WP0 Foundation and checks | Fuzz, long simulator and nightly runs on GitHub are merged (#982, #1061, #1142); the weekly run is left |
 | WP1 Core and simulation | In progress; admitting jobs by free memory is not merged |
 | WP2 Runtime and slice S1 | In progress; joining the real parts, then the live run |
 | WP3 Claude harness and brain | In progress; mostly runs with real Claude on the owner's PC are left |
-| WP4 Voice | In progress; recognition, echo cancellation, dictation and the choice of voices |
+| WP4 Voice | In progress; echo cancellation on the devices, dictation and the choice of voices are left |
 | WP5 Desktop, WP6 Apps, WP8 Overlay | Parts that need no live run are being added; the rest waits for S1 |
 | WP7 Intent, settings and learning | Waits for S1 |
 | WP9 Test fleet and demo | Only evaluation has started: the plan (D87, D88) and the judging of skills (#913) |
 | WP10 Linux | In progress; S1 live on Ubuntu 26.04 is left |
-| WP12 Mesh | In progress; the node that starts Claude on another computer is being built (#970, draft) |
+| WP12 Mesh | In progress; pairing (#1037) and starting Claude for another computer (#1033) are merged; asking for a permission and the `eileen mesh` command (#1131, draft) are left |
 | WP13 macOS | In progress; the menu-bar item and the mute hotkey, then S1 live on a Mac |
 | WP14 Investigations | Not started |
-| WP15 Handoffs to screen drivers | The part that needs only the simulator is being built |
-| WP16 Outside agents | The rules are being built for the simulator; the rest waits for S1 |
+| WP15 Handoffs to screen drivers | The part that needs only the simulator is merged (#1006, #1020, #1031); the rest waits for S1 |
+| WP16 Outside agents | The rules and their checks in the simulator are merged (#1174, #1201, #1239); the rest waits for S1 |
 
 [BUILD.md](BUILD.md) section 6 specifies each package, and [docs/wp/](wp/) records how far it is.
 
 ## Before you pick work
 
-Several builders work here at once, so look at the open pull requests first. As of 2026-12-24:
+Several builders work here at once, so look at the open pull requests first. As of 2026-12-25:
 
 - Voice, the runtime, the Claude harness, Mesh, the Mac's sound and skill evaluation have one group.
+  Telling Eileen's own echo from an interruption (WP4) has a contributor of its own.
 - Linux (WP10) has its own maintainer.
 - Overnight testing, handoffs, outside agents, and the desktop, app and overlay parts have another
   group.
@@ -116,7 +115,8 @@ owner's words.
 ## When another AI drives the screen
 
 A task can go to any product that controls the computer itself, such as OpenAI's Skydive (D97).
-**None of Eileen's controls over such a product are on `main` yet.**
+**None of Eileen's controls over such a product work yet.** The rules for stopping one are on
+`main`, but only the simulator uses them (#1006, #1020).
 [HANDOFF-CONTROLS.md](HANDOFF-CONTROLS.md) goes through them one by one, for Eileen's own jobs too,
 with the test behind each one that is built. The design is in BUILD.md sections 2.18 and 6.16:
 
