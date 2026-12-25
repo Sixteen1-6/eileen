@@ -367,9 +367,9 @@ impl Core {
     }
 
     /// Whether "go on" has something to play in place of the reply in flight: what the user did not
-    /// hear of a reply that was stopped. While nobody can hear Eileen it has nothing to add when the
-    /// reply in flight has begun on the HUD, nor when the HUD has that part already, where a mute, a
-    /// call or a lost speaker puts it with the end of its reply after it.
+    /// hear of a reply that was stopped. While nobody can hear Eileen it has nothing to add when
+    /// the reply in flight has begun on the HUD, nor when the HUD has that part already, where a
+    /// mute, a call or a lost speaker puts it with the end of its reply after it.
     fn has_rest_to_play(&self, during_call: bool) -> bool {
         let rest = self.turns.rest();
         let on_hud = self.brain.reply_begun() || rest.is_some_and(|rest| self.hud.line_has(rest));

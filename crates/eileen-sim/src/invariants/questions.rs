@@ -3,8 +3,9 @@
 //! the brain, and the user never waits for one in silence:
 //!
 //! - The step that routes it gives a sign that it was taken: the earcon, or the cue on the HUD's
-//!   line ([`CUE`]) while Eileen is muted, in a call or without her speech process. Without a speaker
-//!   the earcon is none, and an older line may stay for a question that may not be for Eileen.
+//!   line ([`CUE`]) while Eileen is muted, in a call or without her speech process. Without a
+//!   speaker the earcon is none, and an older line may stay for a question that may not be for
+//!   Eileen.
 //! - It is asked, in the step that routes it or, while the device still has to report where
 //!   Eileen's own speech stopped, within [`ASKED_WITHIN_MS`]. A newer question or a command may
 //!   take its place first. No words take the cue's place as it is asked: they would be older, such

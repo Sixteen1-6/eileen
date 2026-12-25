@@ -31,8 +31,8 @@ fn lose(h: &mut Harness) -> Vec<Effect> {
     effects
 }
 
-/// A question whose answer has begun: its first sentence is being said, `heard` of its 1,000 samples
-/// are played, and more of the answer is still to come.
+/// A question whose answer has begun: its first sentence is being said, `heard` of its 1,000
+/// samples are played, and more of the answer is still to come.
 fn answering(heard: u32) -> (Harness, SpeakId, TurnId) {
     let mut h = Harness::new();
     let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
@@ -141,9 +141,9 @@ fn a_fast_reply_and_an_announcement_that_no_speaker_took_are_shown() {
     assert_eq!(h.hud_line(), Some("The report is done. Claude says: Done."));
 }
 
-/// The earcon says that a question was taken, and nobody hears it. Only sound that a device takes, or
-/// the word that there is another one, says that it is heard again. The playback answers a pause and
-/// a stop without a device too.
+/// The earcon says that a question was taken, and nobody hears it. Only sound that a device takes,
+/// or the word that there is another one, says that it is heard again. The playback answers a pause
+/// and a stop without a device too.
 #[test]
 fn a_question_that_no_speaker_can_answer_shows_that_it_was_taken() {
     let mut h = Harness::new();

@@ -262,8 +262,8 @@ impl Core {
         self.partial = None;
     }
 
-    /// A mute, a call or a lost device cuts Eileen off mid-sentence. Once her last position is known,
-    /// what the user had not heard goes to the HUD, and when it was the reply in flight, the
+    /// A mute, a call or a lost device cuts Eileen off mid-sentence. Once her last position is
+    /// known, what the user had not heard goes to the HUD, and when it was the reply in flight, the
     /// rest of the reply follows it there. A stop already owed keeps its rest for "go on".
     fn silence_to_hud(&mut self) {
         if let Some(speak) = self.turns.speaking() {
@@ -275,8 +275,8 @@ impl Core {
     }
 
     /// No device takes her sound: the one that did is gone, or there was none. What was not heard
-    /// goes to the HUD, as on a mute. Her next words are tried aloud all the same and come back here
-    /// for as long as there is no device, so that a report which never came cannot keep her silent.
+    /// goes to the HUD, as on a mute. Her next words are tried aloud all the same and come back
+    /// here for as long as there is no device, so a report that never came cannot keep her silent.
     pub(crate) fn speaker_lost(&mut self, cx: &mut Cx<'_>) {
         self.no_speaker = true;
         self.silence_to_hud();
