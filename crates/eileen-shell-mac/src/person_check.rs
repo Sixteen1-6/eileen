@@ -38,9 +38,9 @@
 //!
 //! `CheckBy::Finger` becomes the usual question only before a window, and only where the framework
 //! says that this computer has no sensor, none in a paired keyboard either, or that no finger is
-//! enrolled. Every other reason refuses it, one that is not known here too, because a program may
-//! have brought it about and the password must not become the way in: the sensor is locked after
-//! too many tries, its keyboard is disconnected, or the lid is closed.
+//! enrolled. Every other reason refuses it, one that is not known here too, because somebody may
+//! have brought it about to make the password the way in: the sensor is locked after too many
+//! tries, its keyboard is disconnected, or the lid is closed.
 //!
 //! Under a closed lid the framework cancels the look. It does not say whether a keyboard with a
 //! sensor is paired and only disconnected, and another program's question that goes first has the
@@ -48,7 +48,9 @@
 //! program.
 //!
 //! One way round it stays: whoever knows the password can remove the fingers first, as
-//! `bioutil -p` does once it has it (read, not tried), and then gets the usual question.
+//! `bioutil -p` does once it has it (read, not tried), and then gets the usual question. Whether
+//! removing a desktop Mac's keyboard in the Bluetooth settings is another is still to be tried
+//! (docs/MACOS.md section 9).
 //!
 //! # Prior art
 //!
@@ -290,7 +292,7 @@ impl Desk {
                     | code::BIOMETRY_NOT_ENROLLED
                     | code::BIOMETRY_NOT_PAIRED,
                 )) => {}
-                // It can, or a program may have seen to it that it cannot.
+                // It can, or somebody may have seen to it that it cannot.
                 finger => return finger,
             }
         }

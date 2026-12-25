@@ -396,7 +396,8 @@ traits, contracts, guidance and workflows go through their owners by amendment.
   **to verify on the owner's Mac**. Test real and injected events separately. Keep
   unattended runs off if the session cannot be checked and locked reliably.
 - **The check of the person.** It is built, and its window was never shown: the tests run the real
-  framework in the way that shows none. These are **to verify on the owner's Mac**, by hand:
+  framework without one, and nothing that nextest starts can show it. These are **to verify on the
+  owner's Mac**, by hand and outside a test:
   - The window: how much of a sentence of 200 characters it shows, whether its button says Deny,
     which name it gives a program without a bundle (its file's, by the framework's code), whether it
     comes to the front from a terminal, whether `can_ask` leaves an open one alone, and whether it
