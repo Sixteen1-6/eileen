@@ -886,6 +886,15 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   the array leaves out the field names, so a body read within its kind's limit can outgrow it
   when written back (#227). The speech codec reads a `Hello` only as the object section 3.3.7
   gives (`eileen-contracts::speech::codec::tests::a_hello_is_read_only_from_a_token_object`).
+- The same gap was open for command and event bodies and for a PCM frame's JSON header, and an
+  object check of the first byte cannot close it there: serde reads a struct from an array at
+  any depth, and an `f32` read from `0` or `1e12` is written back as `0.0` or `1000000000000.0`,
+  so an `Embedding` vector of zeros nearly doubles when written back (#260). The codec now
+  counts the bytes the writer would write for each decoded command, event and PCM header,
+  without allocating, and refuses the frame with `BadLength` when that form is over its kind's
+  limit. The tests are
+  `eileen-contracts::speech::codec::tests::an_event_whose_embedding_would_outgrow_its_limit_is_refused`
+  and the two beside it.
 - On Windows the build guard's clock (`Instant`) goes on while the computer sleeps, as it does not
   on Linux and macOS, so a step beside others that sleeps past its limit counts as hung and is
   stopped: a simulator seed after 5 minutes. Keep a Windows PC awake for a long run.
