@@ -1,6 +1,6 @@
 //! The table of known commands: what passes, and that nothing else does.
 
-use super::{BOTH, CLEAN, Job, TAINTED, line, lines, none_passes, show};
+use super::{BOTH, CLEAN, Job, Runs, TAINTED, line, lines, none_passes, show};
 use crate::shell::known::names;
 use eileen_contracts::jobs::Tier;
 
@@ -77,7 +77,7 @@ fn looking_passes_in_silence() {
     ];
     for job in [CLEAN, TAINTED, BOTH] {
         // After it has read from outside, only the hooks count (below).
-        let job = Job { hooks: false, ..job };
+        let job = Job { runs: Runs::Nothing, ..job };
         let wrong: Vec<_> = looks.iter().map(|text| (text, show(&line(job, text)))).collect();
         let wrong: Vec<_> = wrong.iter().filter(|(_, is)| is != "0").collect();
         assert!(wrong.is_empty(), "{wrong:#?}");
