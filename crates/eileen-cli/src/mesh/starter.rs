@@ -35,6 +35,7 @@ use eileen_contracts::ids::{ConnectorId, JobId, SessionId, TraceCtx, Untrusted, 
 use eileen_contracts::jobs::{JobKind, Route, Tier};
 use eileen_contracts::mesh::{AgentEnd, AgentEvent, QuestionPart, RouteOffer, StartAgent};
 use eileen_contracts::tools::{ObservesRule, ResultBudget, TierRule, ToolSpec};
+use eileen_core::work_folder::WorkFolder;
 use eileen_core::worker_policy::{Worker, session_spec};
 use eileen_harness::HarnessConfig;
 use eileen_harness::models::is_full_id;
@@ -264,7 +265,7 @@ impl Starter {
         let (session, job) = self.ids()?;
         let spec = session_spec(Worker {
             session,
-            folder: session,
+            folder: &WorkFolder::Session(session),
             kind: JobKind::Coding,
             route,
             model: &model,

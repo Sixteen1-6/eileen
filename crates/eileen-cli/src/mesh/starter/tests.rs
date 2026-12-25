@@ -231,7 +231,7 @@ async fn an_agent_gets_its_task_and_then_each_message_and_ends_when_it_is_stoppe
     assert_eq!(job, JobId::from_parts(5_000, u128::from_be_bytes([2; 16])));
     let policy = session_spec(Worker {
         session,
-        folder: session,
+        folder: &WorkFolder::Session(session),
         kind: JobKind::Coding,
         route: Route::CLAUDE,
         model: "mid",
