@@ -29,7 +29,10 @@
 //! stands, and is new here, though the strip says "Muted" all along. Any other click on the mic
 //! mutes, as at the tray (`eileen_platform::shell_component`): it may have been made for a mic that
 //! was on. What only stops or takes something back (muting, pausing the desktop jobs, emptying the
-//! consent box) works at once, and sent twice it changes nothing more.
+//! consent box, ending the bypass mode) works at once, and sent twice it changes nothing more.
+//!
+//! **The bypass mode is always seen** (BUILD.md section 2.20). While the HUD hides, as for a film,
+//! the mode's bar stays, or comes when the mode begins, and its button works throughout.
 //!
 //! A click that counts is sent whether it was physical or not, with its flag, and the core ignores
 //! the inputs that need a physical one (section 3.3.6). One that no device made never holds back
@@ -43,7 +46,7 @@ use eileen_contracts::ids::{ApprovalId, TurnId, WallTime};
 use eileen_contracts::jobs::Tier;
 
 use crate::draw::{Frame, Rect};
-use crate::layout::{Screen, Standing, layout};
+use crate::layout::{Screen, Standing, layout, while_hidden};
 use crate::protocol::{LineError, decode_state, encode_input};
 use crate::text::TextMeasure;
 
@@ -69,11 +72,11 @@ pub struct Session<T> {
     state: Option<HudState>,
     /// Whether that is also the last thing the core sent.
     standing: Standing,
-    /// The frame to show for it.
+    /// The frame to show for it, if there is anything to show.
     frame: Option<Frame>,
     /// Whether that frame is on screen.
     on_screen: bool,
-    /// Whether the windows are hidden.
+    /// Whether the HUD hides, all but the bypass mode's bar.
     hidden: bool,
     /// The strip's controls in the frame that was drawn last, in drawing order.
     controls: Vec<Control>,
@@ -175,30 +178,43 @@ impl<T: TextMeasure> Session<T> {
     /// Lays the state out again at `now`, for the countdowns.
     pub fn tick(&mut self, now: WallTime) {
         let Some(state) = &self.state else { return };
-        let frame = layout(state, self.standing, &self.screen, now, &self.text);
-        self.on_screen &= self.frame.as_ref() == Some(&frame);
-        self.frame = Some(frame);
+        let frame = if self.hidden {
+            while_hidden(state, self.standing, &self.screen, now, &self.text)
+        } else {
+            Some(layout(state, self.standing, &self.screen, now, &self.text))
+        };
+        self.on_screen &= self.frame == frame;
+        self.frame = frame;
     }
 
-    /// The windows are hidden, as for a full-screen app, or show again. A control that comes back
-    /// under the pointer settles like a new one.
-    pub fn hide(&mut self, hidden: bool) {
+    /// The HUD hides, as for a full-screen app, or shows again, laid out at `now`: all of it but
+    /// the bar of the bypass mode. A control that comes back under the pointer settles like a new
+    /// one.
+    pub fn hide(&mut self, hidden: bool, now: WallTime) {
         if hidden != self.hidden {
-            (self.hidden, self.on_screen) = (hidden, false);
-            self.controls.clear();
+            self.hidden = hidden;
+            self.controls.retain(|control| control.input == HudInput::EndBypass);
+            self.tick(now);
         }
     }
 
+    /// Whether there is anything to show. The windows are off the screen while there is not: before
+    /// the first state, and while the HUD hides with the bypass mode off.
+    #[must_use]
+    pub const fn shows(&self) -> bool {
+        self.frame.is_some()
+    }
+
     /// Puts the frame on screen with `draw`, which answers when the user could see it. It is not
-    /// called when that frame is on screen already, while the windows are hidden, or before the
-    /// first state. Until it is, a click is judged by the frame that was drawn before.
+    /// called when that frame is on screen already, or when there is nothing to show
+    /// ([`Session::shows`]). Until it is, a click is judged by the frame that was drawn before.
     ///
     /// # Errors
     ///
     /// What `draw` answered. The next call offers the frame again.
     pub fn draw<E>(&mut self, draw: impl FnOnce(&Frame) -> Result<Duration, E>) -> Result<(), E> {
         let (Some(state), Some(frame)) = (&self.state, &self.frame) else { return Ok(()) };
-        if self.on_screen || self.hidden {
+        if self.on_screen {
             return Ok(());
         }
         let up = match draw(frame) {
@@ -261,7 +277,8 @@ fn settles_in(input: &HudInput, settle: Duration) -> Option<Duration> {
     match input {
         HudInput::Mute
         | HudInput::PauseDesktopJobs
-        | HudInput::ConsentOwnVoice { ticked: false } => None,
+        | HudInput::ConsentOwnVoice { ticked: false }
+        | HudInput::EndBypass => None,
         HudInput::Unmute { .. } => Some(settle.max(UNMUTE_SETTLE)),
         HudInput::Approve(_)
         | HudInput::Deny(_)
@@ -318,6 +335,7 @@ fn means_the_same(input: &HudInput, last: &HudState, now: Option<&HudState>) -> 
         | HudInput::FirstRun { .. }
         | HudInput::StartAnyway(_)
         | HudInput::Back { .. }
+        | HudInput::EndBypass
         | HudInput::DropFile { .. } => true,
     }
 }

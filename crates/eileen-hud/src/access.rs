@@ -35,7 +35,8 @@ pub enum Hotkey {
     Approve,
     /// `hotkeys.deny`, unbound by default.
     Deny,
-    /// `hotkeys.hands_off`, unbound by default; it pauses every desktop job.
+    /// `hotkeys.hands_off`, unbound by default; it pauses every desktop job and ends the bypass
+    /// mode.
     HandsOff,
 }
 
@@ -66,6 +67,7 @@ pub fn reach(input: &HudInput) -> Option<Reach> {
         HudInput::StartAnyway(_) => Reach::Say("start it anyway"),
         HudInput::Fix { .. } => Reach::Say("fix it"),
         HudInput::Back { .. } => Reach::SayOrPress("back", Hotkey::HandsOff),
+        HudInput::EndBypass => Reach::SayOrPress("ask me again", Hotkey::HandsOff),
         HudInput::DismissPanel
         | HudInput::ApproveSkillLine { .. }
         | HudInput::ApproveDraft { .. }

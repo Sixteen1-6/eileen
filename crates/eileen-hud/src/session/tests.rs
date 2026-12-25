@@ -22,6 +22,7 @@ use crate::protocol::samples::every_input;
 use crate::protocol::{LineError, MAX_LINE_BYTES, decode_input, encode_state};
 use crate::text::FixedWidth;
 
+mod bypass;
 mod every_order;
 mod mic;
 mod panels;
@@ -462,10 +463,10 @@ fn a_frame_is_offered_until_it_is_drawn_and_again_only_when_it_changes() {
     assert!(undrawn(&session).unwrap().strip.bounds.x >= 1920, "another monitor");
     draws(&mut session, 1_100);
 
-    session.hide(true);
-    session.tick(at(5_000));
+    session.hide(true, at(5_000));
+    session.tick(at(6_000));
     assert_eq!(undrawn(&session), None, "nothing to draw while hidden");
-    session.hide(false);
+    session.hide(false, at(7_000));
     assert!(undrawn(&session).is_some());
 }
 
@@ -503,15 +504,15 @@ fn a_countdown_does_not_hold_a_button_back_and_a_move_does() {
 }
 
 #[test]
-fn a_question_comes_back_as_a_new_one_after_the_windows_were_hidden() {
+fn a_question_comes_back_as_a_new_one_after_the_hud_was_hidden() {
     let mut session = showing(&asking(&[email()]));
     let (x, y) = find(&session, &HudInput::Approve(email()));
-    session.hide(false);
-    assert_eq!(undrawn(&session), None, "they were not hidden");
+    session.hide(false, at(0));
+    assert_eq!(undrawn(&session), None, "it was not hidden");
     assert_eq!(click(&mut session, (x, y), 1_000), Some(HudInput::Approve(email())));
-    session.hide(true);
+    session.hide(true, at(4_000));
     assert_eq!(session.click(x, y, true, up(5_000)), Click::Nothing);
-    session.hide(false);
+    session.hide(false, at(8_000));
     draws(&mut session, 9_000);
     assert_eq!(click(&mut session, (x, y), 9_300), None);
     assert_eq!(click(&mut session, (x, y), 9_900), Some(HudInput::Approve(email())));
@@ -558,7 +559,7 @@ fn a_click_meant_for_what_a_control_said_before_does_not_count() {
     let accept = || HudInput::AcceptRoute { proposal: route_id() };
     let first = HudInput::Answer { id: 1, option: 0 };
     let send = asks("Send the email to Sam", Tier::Consequential);
-    for (input, seen, now) in [
+    for (input, seen, now) in vec![
         (
             HudInput::Approve(email()),
             send.clone(),

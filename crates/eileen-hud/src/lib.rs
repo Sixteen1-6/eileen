@@ -3,12 +3,12 @@
 //! panels, suggestions, the first run, the machine panel), the HUD protocol, and the `eileen-hud`
 //! process that drives `eileen-hud-win`. A lib and a binary. Built so far: the protocol's reader
 //! and writer ([`protocol`]), the accessibility table ([`access`]), the draw list ([`draw`]) and
-//! the layout's strip (mic and conversation ring, the first run, approvals, lease, queued jobs,
-//! every panel, Back and "Save a test", heard line, live thumbnail) and overlay (indicators,
-//! machine chip, the input lock, what Eileen says, jobs, suggestions, the intent outline)
-//! ([`layout`]). The process's logic ([`session`]) reads state lines, keeps the frame to draw and
-//! turns the clicks that count into input lines; the binary that runs it on the pipe is not built
-//! and says so.
+//! the layout's strip (mic and conversation ring, the bypass mode's bar, the first run, approvals,
+//! lease, queued jobs, every panel, Back and "Save a test", heard line, live thumbnail) and overlay
+//! (indicators, machine chip, the input lock, what Eileen says, jobs, suggestions, the intent
+//! outline) ([`layout`]). The process's logic ([`session`]) reads state lines, keeps the frame to
+//! draw and turns the clicks that count into input lines; the binary that runs it on the pipe is
+//! not built and says so.
 //!
 //! # Owns
 //!
@@ -32,6 +32,8 @@
 //!   and the next state answers.
 //! - A click allows, answers or starts something only on a control that the user had time to see
 //!   there ([`session`]), and what a click sends names what it asks for, never a flip.
+//! - While the bypass mode is on, its bar shows, also while everything else hides, and one click
+//!   that need not be physical ends it (section 2.20).
 //! - Every clickable `HudInput` maps to a grammar phrase or a hotkey ([`access::reach`]); the
 //!   accessibility test fails on any gap beyond the four docs/wp/WP8-hud.md names (WP8
 //!   acceptance 9).
@@ -61,7 +63,8 @@
 //!
 //! # Traps
 //!
-//! - The HUD hides in presentation and full-screen states; a test of it must set that state.
+//! - The HUD hides in presentation and full-screen states, all but the bypass mode's bar; a test of
+//!   it must set that state.
 //!
 //! # Logs and tracing
 //!

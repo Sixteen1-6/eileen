@@ -33,4 +33,5 @@ expression: table
 {"start_anyway":"job_00000000050000000000000001"}: after 500 ms
 {"fix":{"error":2}}: after 500 ms, never while the display is out of date
 {"back":{"show":"call_00000000080000000000000005"}}: after 500 ms
+"end_bypass": at once
 {"drop_file":{"path":"C:\\Users\\me\\clip.wav"}}: after 500 ms
