@@ -34,8 +34,8 @@
 //!
 //! # Boundaries
 //!
-//! - `eileen-hud` calls it under its macOS target table, on the first thread of the process, once
-//!   its program does. Until then only its tests do, to draw their samples.
+//! - Called by `eileen-hud` under its macOS target table: by its program, on the first thread of
+//!   the process, and by its tests, to draw their samples.
 //! - May depend on `eileen-platform`, `eileen-contracts`, `eileen-stdx` and `eileen-trace`; today
 //!   it needs the first alone. It links system frameworks, and no crate brings one.
 //! - Must not depend on `eileen-hud` (the dependency runs the other way), another `-mac` crate or
@@ -47,7 +47,8 @@
 //! - Fast command: `cargo xtask test -p eileen-hud-mac` on a Mac; elsewhere it runs no test.
 //! - Layers: unit tests of the texts with the system's real font, of the pictures pixel by pixel,
 //!   and of the places on a display, on any Mac. None needs a screen. The windows need the first
-//!   thread of a process, which a test does not have, so the program's own tests will show them.
+//!   thread of a process, which a test does not have, so the `desktop` tests of `eileen-hud` start
+//!   its program and look at them from others.
 //! - A bug here starts as a HUD in someone's screen share, or a button that answers beside itself.
 //!
 //! # Traps
