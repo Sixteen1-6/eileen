@@ -1,9 +1,12 @@
 //! The mic button: in doubt, the mic is muted.
 
-use eileen_contracts::hud::HudInput;
+use eileen_contracts::hud::{Corner, HudInput, HudLayout, HudState};
 
-use super::{UNMUTE, at, click, draws, find, muted, muted_as, say, show, showing, state, up};
+use super::{
+    UNMUTE, asking, at, click, draws, email, find, muted, muted_as, say, show, showing, state, up,
+};
 use crate::protocol::encode_state;
+use crate::session::{Does, GONE};
 
 #[test]
 fn a_click_mutes_at_once_and_a_double_click_leaves_the_mic_muted() {
@@ -71,4 +74,19 @@ fn a_mute_the_display_could_not_show_is_new_when_it_shows_again() {
             assert_eq!(click(&mut session, mic, 7_500), Some(UNMUTE));
         }
     }
+}
+
+/// The buttons of a question, which come and go with it, take none of their room.
+#[test]
+fn only_the_last_places_that_the_mic_has_left_are_kept() {
+    let mut session = showing(&state());
+    let layout = HudLayout { corner: Corner::TopLeft, ..state().layout };
+    let there = HudState { layout, ..asking(&[email()]) };
+    for ms in (0..100).step_by(2) {
+        show(&mut session, &there, ms);
+        show(&mut session, &state(), ms + 1);
+    }
+    assert_eq!(session.gone.len(), GONE);
+    let mic = Does::Send(HudInput::Mute);
+    assert!(session.gone.iter().all(|gone| gone.control.does == mic), "{:?}", session.gone);
 }

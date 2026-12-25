@@ -5,14 +5,16 @@
 //! which sends `SetSetting` with the value `"auto"` through the normal settings flow. The
 //! endpoint names are personal and appear only here, never on the chip.
 
+use std::time::Duration;
+
 use eileen_contracts::hud::{HudInput, MachineView};
-use eileen_contracts::ids::Personal;
+use eileen_contracts::ids::{Personal, WallTime};
 use eileen_contracts::machine::{
     BenchKind, BenchResult, FitChoice, FitPause, FitSource, FitValue, MachineBench, MachineClass,
     PauseCause, Precision, StagedFeature, StagedState,
 };
 
-use super::{Block, Button, Ctx, Panel, Tone};
+use super::{Block, Button, Ctx, Panel, Tone, minutes_since, until};
 
 /// "Back to automatic"'s width.
 const BACK_WIDTH: u32 = 128;
@@ -70,10 +72,19 @@ fn paused(pause: &FitPause, ctx: Ctx<'_>) -> Block {
         PauseCause::Paging { kb_s } => format!("The PC is paging at {kb_s} KB/s"),
         PauseCause::BatterySaver => "Battery saver is on".to_owned(),
     };
-    let minutes = ctx.now.0.saturating_sub(pause.since.0).max(0) / 60_000_000;
+    let minutes = minutes_since(pause.since, ctx.now);
     let since = if minutes == 0 { "just now".to_owned() } else { format!("for {minutes} min") };
     let detail = format!("{cause}. Paused {since}.");
     Block::entry(format!("{} paused", pause.key), &detail, Tone::Warn, None, ctx)
+}
+
+/// How long the panel says the same of everything that is paused.
+pub(in crate::layout) fn paused_for(view: &MachineView, now: WallTime) -> Option<Duration> {
+    let next = |pause: &FitPause| {
+        let minutes = minutes_since(pause.since, now) + 1;
+        until(pause.since, minutes, now)
+    };
+    view.paused.iter().filter_map(next).min()
 }
 
 /// A row of the plan: its key and value, who chose it and why, and "Back to automatic" when
