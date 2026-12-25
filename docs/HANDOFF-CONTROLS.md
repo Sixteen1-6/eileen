@@ -196,7 +196,10 @@ maker. Reading the screen, clicking and typing take a second yes.
   `eileen-core::guest::tests::stop::a_stop_reaches_a_call_that_the_core_is_still_finding_out_about`,
   `eileen-core::guest::tests::stop::a_stop_that_names_no_agent_tells_those_at_work`,
   `eileen-core::it::one_stop::one_stop_reaches_a_screen_driver_and_an_outside_agent_in_its_step`).
-  Not there yet: `scenarios/guest`.
+  They also hold in every order of events that one or two simulated agents and their user can
+  produce in thirteen scenes, such as a stop in the middle of a call
+  (`eileen-sim::it::guest::a_stop_closes_the_tools_and_tells_the_agent_once`). Not there yet:
+  `scenarios/guest`.
 - **Another coding AI, every row**: D104 and BUILD.md section 2.12, and D103 and D106 for your notes.
   Only Claude can take a job (`eileen-harness::tests::only_the_claude_route_has_a_worker_driver`).
 - **2 and 5, asking first**: BUILD.md sections 2.5 and 2.12.
