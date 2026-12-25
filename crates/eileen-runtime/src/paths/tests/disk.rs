@@ -1,6 +1,6 @@
 //! An in-memory disk for the tests of `paths`: the paths that exist, the links and junctions among
-//! them, what stands in the files, and what the other probe calls answer. It is a `PathProbe` and a
-//! reader of git's files, and it notes every call.
+//! them, whose they are, what stands in the files, and what the other probe calls answer. It is a
+//! `PathProbe` and a reader of git's files, and it notes every call.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -49,6 +49,11 @@ pub(in crate::paths) struct Disk {
     pub(in crate::paths) locked: BTreeSet<String>,
     /// The folders that may be read, but not gone into.
     pub(in crate::paths) shut: BTreeSet<String>,
+    /// Whether what is at a path is the user's, where the answer is anything but a yes.
+    pub(in crate::paths) owners: BTreeMap<String, Result<bool, NotRead>>,
+    /// The folders at which another disk begins than the one with the number 0, with what is said
+    /// of its number.
+    pub(in crate::paths) mounts: BTreeMap<String, Result<u64, NotRead>>,
     pub(in crate::paths) calls: Mutex<Vec<(&'static str, String)>>,
 }
 
@@ -71,6 +76,8 @@ impl Disk {
             texts: BTreeMap::new(),
             locked: BTreeSet::new(),
             shut: BTreeSet::new(),
+            owners: BTreeMap::new(),
+            mounts: BTreeMap::new(),
             calls: Mutex::default(),
         }
     }
@@ -255,5 +262,19 @@ impl GitFiles for Disk {
         let below = self.exists.iter().filter_map(|path| path.strip_prefix(&folder));
         let names = below.filter(|name| !name.contains(separator));
         Ok(names.take(most).map(str::to_owned).collect())
+    }
+
+    fn is_ours(&self, path: &str) -> Result<bool, NotRead> {
+        self.record("is_ours", path);
+        self.owners.get(bare(path)).copied().unwrap_or(Ok(true))
+    }
+
+    fn disk(&self, path: &str) -> Result<u64, NotRead> {
+        self.record("disk", path);
+        let path = format!("{}{}", bare(path), separator(self.form));
+        let on = |mount: &str| path.starts_with(&format!("{mount}{}", separator(self.form)));
+        // Of two, the one further down.
+        let mounts = self.mounts.iter().filter(|(mount, _)| on(mount));
+        mounts.max_by_key(|(mount, _)| mount.len()).map_or(Ok(0), |(_, number)| *number)
     }
 }

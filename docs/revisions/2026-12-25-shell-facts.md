@@ -9,6 +9,11 @@ of a worker's shell line lead and which repository each of its git commands uses
   its files, its objects or its branches somewhere else. The second would show what is not the job's
   under a name that is: with `extensions.refStorage` git 2.54 lists the branches of another
   repository.
+- It also says which one git finds and does not use, and why that counts: without a repository `git
+  diff a keys` compares two files as `diff` does, and reads `a` in the folder that a link `keys`
+  leads to. Git 2.54 does so where the repository belongs to another user (`safe.directory`), where
+  it is a bare one and the environment says `safe.bareRepository=explicit`, as every worker's does,
+  and below a folder of `GIT_CEILING_DIRECTORIES` or another disk's.
 - The repository of a submodule is the job's own too. Its git directory is
   `.git/modules/<name>` of the job's repository, where a worker changes no setting and no hook
   without a yes by hand, so `git -C sub status` is asked about no more often than `git status`.

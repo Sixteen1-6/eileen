@@ -389,6 +389,7 @@ fn a_word_of_linux_is_the_path_itself() {
         ("/tmp/x", "Elsewhere /tmp/x"),
         ("//server/share/x", "Elsewhere /server/share/x"),
         ("C:/x", "JobFolder ~/job/C:/x"),
+        ("HEAD:sub/a", "JobFolder ~/job/HEAD:sub/a"),
         (r"'sub\deep'", r"JobFolder ~/job/sub\deep"),
         ("'caf\u{e9}'", "JobFolder ~/job/caf\u{e9}"),
         ("'a|b'", "JobFolder ~/job/a|b"),
@@ -459,9 +460,10 @@ fn each_git_command_has_the_repository_of_every_folder_it_may_run_in() {
         // The first of the two folders has no repository.
         ("cd ../temp; git status", &[("1.1", job)]),
         ("git log && git -C ../other log", &[("0.0", job), ("1.0", other)]),
-        ("git -C .git/objects log", &[("0.0", job)]),
-        // No repository, a folder that is not there yet, and one that nobody can say.
+        // No repository, one that git is not to use from inside, a folder that is not there yet,
+        // and one that nobody can say.
         ("git -C ../temp status", &[]),
+        ("git -C .git/objects log", &[]),
         ("git -C new status", &[]),
         ("git -C out/.. status", &[]),
         ("cat a", &[]),

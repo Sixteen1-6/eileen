@@ -4,9 +4,11 @@
 //! `paths::shell::tests::folders`.
 
 use std::collections::BTreeMap;
+use std::io::ErrorKind;
 use std::time::Duration;
 
 use eileen_platform::{Deadline, PathForm};
+use eileen_supervisor::ipc::NotRead;
 
 use super::{Look, MAX_POINTER, used_in};
 use crate::paths::PathScope;
@@ -112,22 +114,99 @@ fn a_repository_is_looked_for_from_the_folder_upward() {
     for form in FORMS {
         let mut computer = Computer::new(form);
         computer.add("~/job/sub/deep").add("~/other").add("~/job/odd/.git/x");
-        computer.repository("~/job/nested/.git").add("~/job/nested/sub").repository("~/job/bare");
+        computer.repository("~/job/nested/.git").add("~/job/nested/sub");
         for (folder, expected) in [
             ("~/job", JOB),
             ("~/job/sub/deep", JOB),
             ("~/job/nested/sub", "~/job/nested/.git"),
-            // Git uses the git directory that it stands in, and one that has no other name.
-            ("~/job/.git", JOB),
-            ("~/job/.git/refs", JOB),
-            ("~/job/bare", "~/job/bare"),
-            ("~/job/bare/refs", "~/job/bare"),
             // A folder of that name which is no git directory is passed by.
             ("~/job/odd", JOB),
             ("~/other", NONE),
             ("~", NONE),
         ] {
             assert_eq!(computer.found(folder), expected, "{folder} in {form:?}");
+        }
+    }
+}
+
+#[test]
+fn a_git_directory_that_no_dot_git_leads_to_gives_no_fact() {
+    // Every worker's environment tells git to use none of them, and git goes no further up.
+    for form in FORMS {
+        let mut computer = Computer::new(form);
+        computer.repository("~/job/bare").add("~/job/bare/sub").worktree("~/job/tree");
+        let folders = ["~/job/bare", "~/job/bare/sub", "~/job/.git", "~/job/.git/refs"];
+        for folder in folders.into_iter().chain(["~/main/.git/worktrees/w"]) {
+            assert_eq!(computer.found(folder), NONE, "{folder} in {form:?}");
+        }
+        // A `.git` beside it leads to it.
+        computer.write("~/job/hub/.git", "gitdir: ../bare\n");
+        assert_eq!(computer.found("~/job/hub"), "~/job/bare", "{form:?}");
+    }
+}
+
+#[test]
+fn a_repository_that_belongs_to_somebody_else_gives_no_fact() {
+    let git_dir = "~/main/.git/worktrees/w";
+    for form in FORMS {
+        let with = |path: &str, says| {
+            let mut computer = Computer::new(form);
+            computer.worktree("~/job/tree").add("~/job/tree/sub");
+            computer.disk.owners.insert(spelled(form, path), says);
+            computer
+        };
+        for path in ["~/job/tree", "~/job/tree/.git", git_dir] {
+            // Nor one of which nobody can say whose it is.
+            for says in [Ok(false), Err(NotRead::Os(ErrorKind::PermissionDenied))] {
+                let computer = with(path, says);
+                for folder in ["~/job/tree", "~/job/tree/sub"] {
+                    assert_eq!(computer.found(folder), NONE, "{path}, {says:?} in {form:?}");
+                }
+                assert_eq!(computer.found("~/job"), JOB, "another repository in {form:?}");
+            }
+        }
+        // Git asks about nothing else.
+        for path in ["~", "~/job", "~/job/tree/sub", "~/main", "~/main/.git"] {
+            let computer = with(path, Ok(false));
+            assert_eq!(computer.found("~/job/tree/sub"), git_dir, "{path} in {form:?}");
+        }
+        // Of a `.git` that is a link it asks about the link, and here about both.
+        for path in ["~/job/linked/.git", "~/main/.git"] {
+            let mut computer = with("~/other", Ok(false));
+            computer.link("~/job/linked/.git", "~/main/.git");
+            assert_eq!(computer.found("~/job/linked"), "~/main/.git", "{form:?}");
+            computer.disk.owners.insert(spelled(form, path), Ok(false));
+            assert_eq!(computer.found("~/job/linked"), NONE, "{path} in {form:?}");
+        }
+    }
+}
+
+#[test]
+fn nothing_is_looked_for_on_another_disk_or_above_a_folder_that_git_is_told() {
+    for form in FORMS {
+        // Where another disk begins, and what is found from `~/job` and from `~/job/sub/deep`.
+        for (mount, expected) in [
+            ("~/job/sub/deep", [JOB, NONE]),
+            ("~/job/sub", [JOB, NONE]),
+            // The whole repository is on it, or no more than its git directory.
+            ("~/job", [JOB, JOB]),
+            ("~/job/.git", [JOB, JOB]),
+            ("~/job/sub/deep/er", [JOB, JOB]),
+        ] {
+            let mut computer = Computer::new(form);
+            computer.add("~/job/sub/deep/er").disk.mounts.insert(spelled(form, mount), Ok(1));
+            let found = ["~/job", "~/job/sub/deep"].map(|folder| computer.found(folder));
+            assert_eq!(found, expected, "{mount} in {form:?}");
+        }
+        // Nor where nobody can say which disk a folder is on. In the first folder it never matters.
+        let mut unknown = Computer::new(form);
+        let late = Err(NotRead::Os(ErrorKind::TimedOut));
+        unknown.add("~/job/sub").disk.mounts.insert(spelled(form, "~/job"), late);
+        let mut told = Computer::new(form);
+        told.add("~/job/sub").env.insert("GIT_CEILING_DIRECTORIES".to_owned(), String::new());
+        for computer in [unknown, told] {
+            let found = ["~/job", "~/job/sub"].map(|folder| computer.found(folder));
+            assert_eq!(found, [JOB, NONE], "{form:?}");
         }
     }
 }
@@ -233,9 +312,10 @@ fn a_head_and_a_commondir_are_read_only_as_git_writes_them() {
         ("x\n", false),
         ("ref: x\n", false),
         ("ref:refs/heads/x\n", false),
+        ("ref: refs/heads/x\0\n", false),
         (&one_less, false),
         (&format!("{short}0"), false),
-        (&"0".repeat(MAX_POINTER + 1), false),
+        (&format!("ref: refs/heads/{}", "x".repeat(MAX_POINTER)), false),
     ];
     for form in FORMS {
         for (head, is_one) in &heads {
@@ -251,6 +331,12 @@ fn a_head_and_a_commondir_are_read_only_as_git_writes_them() {
             computer.worktree("~/job/tree").write("~/main/.git/worktrees/w/commondir", common);
             let expected = if is_one { "~/main/.git/worktrees/w" } else { NONE };
             assert_eq!(computer.found("~/job/tree"), expected, "{common:?} in {form:?}");
+        }
+        for common in ["", "../gone"] {
+            // Of a `.git` that is a folder, and nothing above it is taken in its place.
+            let mut computer = Computer::new(form);
+            computer.repository("~/job/nested/.git").write("~/job/nested/.git/commondir", common);
+            assert_eq!(computer.found("~/job/nested"), NONE, "{common:?} in {form:?}");
         }
         for file in ["HEAD", "commondir"] {
             let mut computer = Computer::new(form);
@@ -338,11 +424,9 @@ fn a_repository_of_the_job_s_folders_that_reads_other_folders_gives_no_fact() {
         computer.repository(git_dir).write(&format!("{git_dir}/config"), config);
         computer.write("~/job/sub/.git", "gitdir: ../.git/modules/sub");
         assert_eq!(computer.found("~/job/sub"), format!("{git_dir} job"), "{form:?}");
-        // From another folder that leads to it, and from none, its files are elsewhere.
+        // From another folder that leads to it, its files are elsewhere.
         computer.write("~/job/other/.git", "gitdir: ../.git/modules/sub");
-        for folder in ["~/job/other", git_dir] {
-            assert_eq!(computer.found(folder), NONE, "{folder} in {form:?}");
-        }
+        assert_eq!(computer.found("~/job/other"), NONE, "{form:?}");
         // Git reads none of these as it is written: `../../../..#/../sub` is the folder above the
         // job's to it.
         for (value, folder) in [
