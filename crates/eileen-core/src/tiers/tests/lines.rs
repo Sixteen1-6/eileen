@@ -227,6 +227,13 @@ fn a_line_is_as_strict_as_its_strictest_path() {
             ("echo x > hooks/pre-commit", "2! GitInternals"),
             ("cd ./.git && echo x > config", "2!* GitInternals"),
             ("cp a .git/config", "2!* GitInternals UnknownCommand"),
+            ("cat .vscode/tasks.json", "0"),
+            ("cd ./.vscode && ls", "0"),
+            ("git add .vscode/tasks.json", "1"),
+            ("echo x > .vscode/tasks.json", "2! ProgramSettings"),
+            ("cd ./.vscode && echo x > tasks.json", "2! ProgramSettings"),
+            ("mkdir -p .vscode/x", "2! ProgramSettings"),
+            ("cp a .vscode/tasks.json", "2!* ProgramSettings UnknownCommand"),
             ("cat %NOPE%/x", "2!* Unplaced"),
         ],
     );
@@ -258,6 +265,7 @@ fn git_is_judged_by_the_repository_it_finds() {
             ("git -C nested log -1", "0"),
             ("git -C sub -C ../nested commit -m x", "1"),
             ("cd ./nested/src && git log -1", "0"),
+            ("cd ./.vscode/ext && git log -1", "0"),
             // One elsewhere does not, nor one that no path shows to be inside.
             ("cd /other && git log -1", "2* Outside(Read) OtherRepository"),
             ("git -C /other log -1", "2* Outside(Read) OtherRepository"),

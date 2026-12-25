@@ -242,7 +242,10 @@ fn repository(index: u16, command: &Command, call: &Call<'_>, found: &mut Found)
 /// Whether a path of the call that is in the job's folders holds the git directory of `fact`. If
 /// none does, the repository may be one around them, with files that are not the job's.
 fn lies_in_the_jobs_folders(fact: &GitFact, call: &Call<'_>) -> bool {
-    let ours = |class| matches!(class, PathClass::JobFolder | PathClass::JobTemp);
+    let ours = |class| {
+        use PathClass::{JobFolder, JobTemp, ProgramSettings};
+        matches!(class, JobFolder | JobTemp | ProgramSettings)
+    };
     call.paths.iter().filter(|path| ours(path.class)).any(|path| {
         let below = fact.git_dir.get().strip_prefix(path.canonical.get().as_str());
         below.is_some_and(|rest| rest.starts_with(['/', '\\']))
