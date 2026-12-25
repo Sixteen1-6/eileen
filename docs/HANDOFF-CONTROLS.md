@@ -13,8 +13,9 @@ else.
 ## In short
 
 - **Eileen cannot hand a task to another AI yet.** Every control on a handoff below is a plan.
-- **"Built" means code on `main` that a named test holds.** Nobody can use it yet: in a normal run
-  Eileen does not recognise speech or take typed requests, so only tests start or cancel a job.
+- **"Built" means code on `main` that a named test holds.** Nobody can use it yet: a normal run
+  now hears speech, but `eileen run` on a Mac has no microphone yet and nothing takes typed
+  requests, so only tests start or cancel a job.
 - **In Eileen's own Claude jobs, every action is checked before it happens.** Today a job reads and
   changes files in a new folder of its own, and every other action is refused. The check works
   because the claude CLI asks each time and takes no answer as a no. Nothing in the operating
@@ -160,10 +161,10 @@ maker. Reading the screen, clicking and typing take a second yes.
 
 ### Not built, and where it is planned
 
-- **Asking Eileen for anything**, without which nobody can use the rest: in a normal run nothing
-  recognises speech (BUILD.md section 6.6), and `eileen say` answers that it is not built yet
-  (`eileen-cli::it::commands::every_command_of_section_3_5_says_not_built_yet`). Not there yet:
-  `crates/eileen-speech/src/engines/real.rs`.
+- **Asking Eileen for anything**, without which nobody can use the rest: a normal run now runs
+  the real speech engines (`eileen-speech::it::core::the_speech_process_hears_and_speaks_for_the_core_that_started_it`),
+  but `eileen run` on a Mac does not open its microphone yet, and `eileen say` answers that it is
+  not built yet (`eileen-cli::it::commands::every_command_of_section_3_5_says_not_built_yet`).
 - **A screen driver, every row**: D97 and [BUILD.md](BUILD.md) sections 2.18 and 6.16. The rules for
   its stop and its end are written and tested, but nothing in Eileen uses them yet
   (`eileen-core::handoff::tests::a_stop_reaches_every_handoff_in_its_step`,
