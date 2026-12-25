@@ -6,20 +6,23 @@ source: crates/eileen-contracts/tests/it/schemas.rs
     "AddVersionOutput": {
       "description": "What `add_version` returns.",
       "properties": {
+        "item": {
+          "description": "The clip's id.",
+          "type": "string"
+        },
         "name": {
           "description": "The new version.",
           "type": "string"
         },
         "previous": {
-          "description": "The version that was current before.",
-          "type": [
-            "string",
-            "null"
-          ]
+          "description": "The version that was current before, which the undo loads.",
+          "type": "string"
         }
       },
       "required": [
-        "name"
+        "item",
+        "name",
+        "previous"
       ],
       "type": "object"
     },
@@ -250,21 +253,26 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "What `current_item` returns.",
       "properties": {
         "end_offset_s": {
-          "description": "Its end, seconds from the timeline's start.",
+          "description": "Its end, seconds from the timeline's start. The frame there is the first after the clip.",
           "format": "double",
           "type": "number"
         },
+        "item": {
+          "description": "The clip's id, which every op about it takes.",
+          "type": "string"
+        },
         "name": {
-          "description": "The clip.",
+          "description": "Its name.",
           "type": "string"
         },
         "start_offset_s": {
-          "description": "Its start, seconds from the timeline's start.",
+          "description": "Its start, seconds from the timeline's.",
           "format": "double",
           "type": "number"
         }
       },
       "required": [
+        "item",
         "name",
         "start_offset_s",
         "end_offset_s"
@@ -447,7 +455,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ]
     },
     "GotoOutput": {
-      "description": "What `goto` returns.",
+      "description": "What `goto` and `goto_timecode` return.",
       "properties": {
         "target_frame": {
           "description": "The frame reached.",
@@ -463,6 +471,19 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "required": [
         "target_tc",
         "target_frame"
+      ],
+      "type": "object"
+    },
+    "HelloOutput": {
+      "description": "What `hello` returns.",
+      "properties": {
+        "version": {
+          "description": "Resolve's version.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "version"
       ],
       "type": "object"
     },
@@ -611,12 +632,55 @@ source: crates/eileen-contracts/tests/it/schemas.rs
     "ImportFusionCompOutput": {
       "description": "What `import_fusion_comp` returns.",
       "properties": {
+        "before": {
+          "description": "The compositions that the clip had before. The undo puts one of them back in use only when\nthere was just one, since Resolve cannot say which of several is.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "item": {
+          "description": "The clip's id.",
+          "type": "string"
+        },
         "name": {
           "description": "The new composition.",
           "type": "string"
+        }
+      },
+      "required": [
+        "item",
+        "name",
+        "before"
+      ],
+      "type": "object"
+    },
+    "LoadProjectOutput": {
+      "description": "What `load_project` returns.",
+      "properties": {
+        "open": {
+          "description": "The project that is open now.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "open"
+      ],
+      "type": "object"
+    },
+    "LoadVersionOutput": {
+      "description": "What `load_version` returns.",
+      "properties": {
+        "item": {
+          "description": "The clip's id.",
+          "type": "string"
         },
-        "previous_current": {
-          "description": "The composition that was current before.",
+        "name": {
+          "description": "The version that is current now.",
+          "type": "string"
+        },
+        "previous": {
+          "description": "The one that was current before, which the undo loads. None when that was a remote one.",
           "type": [
             "string",
             "null"
@@ -624,6 +688,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         }
       },
       "required": [
+        "item",
         "name"
       ],
       "type": "object"
@@ -767,10 +832,10 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "type": "object"
     },
     "NamesOutput": {
-      "description": "What `fusion_comps` and `versions` return.",
+      "description": "What `timelines`, `versions`, `fusion_comps` and `delete_fusion_comp` return, the last with\nthose that are left.",
       "properties": {
         "current": {
-          "description": "The current one.",
+          "description": "The current one, unless that is a remote version, or one of several compositions, of which\nResolve cannot say which is in use.",
           "type": [
             "string",
             "null"
@@ -803,6 +868,19 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "string"
         }
       ]
+    },
+    "OpenPageOutput": {
+      "description": "What `open_page` returns.",
+      "properties": {
+        "page": {
+          "$ref": "#/$defs/ResolvePage",
+          "description": "The page that is open now."
+        }
+      },
+      "required": [
+        "page"
+      ],
+      "type": "object"
     },
     "OpenUrlOutput": {
       "description": "What `apps_open_url` returns.",
@@ -976,6 +1054,29 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         }
       ]
     },
+    "ProjectsOutput": {
+      "description": "What `projects_recent` returns.",
+      "properties": {
+        "open": {
+          "description": "The one of the user's that is open. None while only the empty one is, which Resolve keeps\nbehind its Project Manager.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "projects": {
+          "description": "The projects that can be opened.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "projects"
+      ],
+      "type": "object"
+    },
     "RecentHit": {
       "description": "One recent item.",
       "properties": {
@@ -1060,7 +1161,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "type": "object"
     },
     "ResolveOp": {
-      "description": "The Resolve ops. Tier 0: `Hello` to `IsRendering`. Tier 1: `OpenPage` to `MarkerAdd`\n(`DeleteFusionComp` only for names starting `eileen-`). By arguments: `LoadProject` (2 if\nthe open project has unsaved changes), `RenderStart` (2 if it would overwrite),\n`ImportFusionComp` (1 when its inverse was recorded in the same job, else 2; preview first)\nand `ApplyDrx` (1 after `AddVersion` in the same job, else 2; preview first). The `act`\ntoolset exposes only the tier-0 ops and `OpenPage`, `Goto`, `GotoTimecode`, `SetTimeline`,\n`LoadProject`, `RenderStart` and `MarkerAdd`.",
+      "description": "The Resolve ops. Each one about a clip takes the id that `CurrentItem` reads: the playhead may\nbe on another clip by the time that it runs, and surely is when an edit is undone.\n\nA time is in seconds of the timeline's timecode, from its start: 930 is where Resolve shows\n15:30. When the timeline starts less than ten minutes before a whole hour that it reaches, times\ncount from that hour, and those in the leader before it are negative.\n\nTier 0: `Hello` to `IsRendering`. Tier 1: `OpenPage` to `AddVersion`, and `MarkerAdd`. The\nothers go by their arguments, and by what the same job has read or done before:\n\n- `LoadVersion`: 1 when it has read with `Versions` which one is current, else 2.\n- `LoadFusionComp`: 2, since Resolve cannot say which one was in use before.\n- `DeleteFusionComp`: 1 for one that it imported, else 2, and only names starting `eileen-`.\n- `LoadProject`: 1 when it has read with `ProjectsRecent` that none of the user's is open, else\n  2.\n- `RenderStart`: 1, and 2 with `overwrite`.\n- `ImportFusionComp`: 1 when it has read with `FusionComps` that the clip has one composition\n  at most, and has imported none since; else 2. Preview first.\n- `ApplyDrx`: 1 when it added the version to that clip, else 2. Preview first.\n\nThe `act` toolset exposes only the tier-0 ops and `OpenPage`, `Goto`, `GotoTimecode`,\n`SetTimeline`, `LoadProject`, `RenderStart` and `MarkerAdd`.",
       "oneOf": [
         {
           "const": "hello",
@@ -1074,7 +1175,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "const": "projects_recent",
-          "description": "Recent projects.",
+          "description": "The projects that can be opened. Resolve does not say which of them are recent.",
           "type": "string"
         },
         {
@@ -1088,14 +1189,48 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "string"
         },
         {
-          "const": "versions",
-          "description": "The clip's versions.",
-          "type": "string"
+          "additionalProperties": false,
+          "description": "A clip's versions.",
+          "properties": {
+            "versions": {
+              "properties": {
+                "item": {
+                  "description": "The clip's id.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "item"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "versions"
+          ],
+          "type": "object"
         },
         {
-          "const": "fusion_comps",
-          "description": "The clip's Fusion compositions.",
-          "type": "string"
+          "additionalProperties": false,
+          "description": "A clip's Fusion compositions.",
+          "properties": {
+            "fusion_comps": {
+              "properties": {
+                "item": {
+                  "description": "The clip's id.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "item"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "fusion_comps"
+          ],
+          "type": "object"
         },
         {
           "const": "markers",
@@ -1103,9 +1238,26 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "string"
         },
         {
-          "const": "render_status",
-          "description": "The render queue.",
-          "type": "string"
+          "additionalProperties": false,
+          "description": "How far a render is.",
+          "properties": {
+            "render_status": {
+              "properties": {
+                "render_job": {
+                  "description": "The render job, or none for the one that Resolve is at.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "render_status"
+          ],
+          "type": "object"
         },
         {
           "const": "is_rendering",
@@ -1136,12 +1288,12 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
-          "description": "Move the playhead to an offset from the timeline's start.",
+          "description": "Move the playhead to a time as the user says it, such as 930 for \"15:30\".",
           "properties": {
             "goto": {
               "properties": {
                 "offset_s": {
-                  "description": "Seconds.",
+                  "description": "Seconds from the start. One past the timeline's end is taken for the timecode itself:\n4530 is 01:15:30:00 on 40 minutes that start at one hour.",
                   "format": "double",
                   "type": "number"
                 }
@@ -1159,12 +1311,12 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
-          "description": "Move the playhead to a timecode.",
+          "description": "Move the playhead to a whole timecode, as Resolve shows it.",
           "properties": {
             "goto_timecode": {
               "properties": {
                 "tc": {
-                  "description": "The timecode.",
+                  "description": "The timecode. One that is not on the timeline is taken for a time from the start.",
                   "type": "string"
                 }
               },
@@ -1202,13 +1354,31 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "object"
         },
         {
-          "const": "export_still",
-          "description": "Export the frame under the playhead into the job's temp folder.",
-          "type": "string"
+          "additionalProperties": false,
+          "description": "Export a frame into the job's temp folder. The playhead goes back to where it was.",
+          "properties": {
+            "export_still": {
+              "properties": {
+                "offset_s": {
+                  "description": "Seconds from the timeline's start, or none for the frame under the playhead.",
+                  "format": "double",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "export_still"
+          ],
+          "type": "object"
         },
         {
           "additionalProperties": false,
-          "description": "Export frames over a range.",
+          "description": "Export frames over a range. The playhead goes back to where it was.",
           "properties": {
             "export_stills": {
               "properties": {
@@ -1223,12 +1393,12 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                   ]
                 },
                 "from_offset_s": {
-                  "description": "Start, seconds.",
+                  "description": "Where to begin, seconds from the start.",
                   "format": "double",
                   "type": "number"
                 },
                 "to_offset_s": {
-                  "description": "End, seconds.",
+                  "description": "Where to end, seconds from the start. The frame there is the first that is left out.",
                   "format": "double",
                   "type": "number"
                 }
@@ -1247,18 +1417,25 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
-          "description": "Add a version to the clip.",
+          "description": "Add a version to a clip and make it current.",
           "properties": {
             "add_version": {
               "properties": {
+                "item": {
+                  "description": "The clip's id.",
+                  "type": "string"
+                },
                 "name": {
-                  "description": "Its name.",
+                  "description": "Its name, or none for `eileen-<job>`, with a number after it when the clip has that.",
                   "type": [
                     "string",
                     "null"
                   ]
                 }
               },
+              "required": [
+                "item"
+              ],
               "type": "object"
             }
           },
@@ -1269,16 +1446,21 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
-          "description": "Load a version.",
+          "description": "Load one of a clip's versions.",
           "properties": {
             "load_version": {
               "properties": {
+                "item": {
+                  "description": "The clip's id.",
+                  "type": "string"
+                },
                 "name": {
-                  "description": "Its name.",
+                  "description": "The version.",
                   "type": "string"
                 }
               },
               "required": [
+                "item",
                 "name"
               ],
               "type": "object"
@@ -1291,16 +1473,21 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
-          "description": "Load a Fusion composition.",
+          "description": "Load one of a clip's Fusion compositions.",
           "properties": {
             "load_fusion_comp": {
               "properties": {
+                "item": {
+                  "description": "The clip's id.",
+                  "type": "string"
+                },
                 "name": {
-                  "description": "Its name.",
+                  "description": "The composition.",
                   "type": "string"
                 }
               },
               "required": [
+                "item",
                 "name"
               ],
               "type": "object"
@@ -1317,12 +1504,17 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "properties": {
             "delete_fusion_comp": {
               "properties": {
+                "item": {
+                  "description": "The clip's id.",
+                  "type": "string"
+                },
                 "name": {
-                  "description": "Its name.",
+                  "description": "The composition, `eileen-...`.",
                   "type": "string"
                 }
               },
               "required": [
+                "item",
                 "name"
               ],
               "type": "object"
@@ -1398,6 +1590,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                   "description": "The output file name.",
                   "type": "string"
                 },
+                "overwrite": {
+                  "default": false,
+                  "description": "Replace a file of that name. Without it nothing is rendered when there is one.",
+                  "type": "boolean"
+                },
                 "preset": {
                   "description": "The render preset.",
                   "type": "string"
@@ -1432,12 +1629,17 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                   },
                   "type": "array"
                 },
+                "item": {
+                  "description": "The clip's id.",
+                  "type": "string"
+                },
                 "template": {
                   "$ref": "#/$defs/FusionTemplate",
                   "description": "The template."
                 }
               },
               "required": [
+                "item",
                 "template",
                 "boxes",
                 "amount"
@@ -1452,7 +1654,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
-          "description": "Apply a grade from a DRX template.",
+          "description": "Apply a grade from a DRX template. It takes the place of the whole grade in its version, so\nit is only for a clip that the user has said has no color look of its own. Undoing the\n`AddVersion` before it takes both back.",
           "properties": {
             "apply_drx": {
               "properties": {
@@ -1460,9 +1662,17 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                   "description": "Apply to every layer.",
                   "type": "boolean"
                 },
+                "item": {
+                  "description": "The clip's id.",
+                  "type": "string"
+                },
                 "template": {
                   "$ref": "#/$defs/DrxTemplate",
                   "description": "The template."
+                },
+                "version": {
+                  "description": "The version: one that `AddVersion` added under a name starting `eileen-`, and that is\nstill current.",
+                  "type": "string"
                 },
                 "window": {
                   "anyOf": [
@@ -1477,6 +1687,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 }
               },
               "required": [
+                "item",
+                "version",
                 "template",
                 "all_layers"
               ],
@@ -1572,24 +1784,42 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "description": "Whether it uses drop-frame timecode.",
           "type": "boolean"
         },
+        "end_offset_s": {
+          "description": "Its end, seconds from the start. The frame there is the first after the last clip.",
+          "format": "double",
+          "type": "number"
+        },
         "fps": {
           "description": "Frames per second.",
           "format": "double",
           "type": "number"
         },
         "page": {
-          "$ref": "#/$defs/ResolvePage",
-          "description": "The open page."
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ResolvePage"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The open page, if it is one that Eileen knows."
         },
         "playhead_frame": {
-          "description": "The playhead's frame.",
+          "description": "The playhead's frame. The Media and Fusion pages show no playhead.",
           "format": "uint64",
           "minimum": 0,
-          "type": "integer"
+          "type": [
+            "integer",
+            "null"
+          ]
         },
         "playhead_tc": {
           "description": "The playhead's timecode.",
-          "type": "string"
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "start_tc": {
           "description": "Its start timecode.",
@@ -1603,11 +1833,9 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "required": [
         "timeline",
         "start_tc",
+        "end_offset_s",
         "fps",
-        "drop_frame",
-        "page",
-        "playhead_frame",
-        "playhead_tc"
+        "drop_frame"
       ],
       "type": "object"
     },
@@ -2489,7 +2717,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "object"
         },
         "ResolveOp": {
-          "description": "The Resolve ops. Tier 0: `Hello` to `IsRendering`. Tier 1: `OpenPage` to `MarkerAdd`\n(`DeleteFusionComp` only for names starting `eileen-`). By arguments: `LoadProject` (2 if\nthe open project has unsaved changes), `RenderStart` (2 if it would overwrite),\n`ImportFusionComp` (1 when its inverse was recorded in the same job, else 2; preview first)\nand `ApplyDrx` (1 after `AddVersion` in the same job, else 2; preview first). The `act`\ntoolset exposes only the tier-0 ops and `OpenPage`, `Goto`, `GotoTimecode`, `SetTimeline`,\n`LoadProject`, `RenderStart` and `MarkerAdd`.",
+          "description": "The Resolve ops. Each one about a clip takes the id that `CurrentItem` reads: the playhead may\nbe on another clip by the time that it runs, and surely is when an edit is undone.\n\nA time is in seconds of the timeline's timecode, from its start: 930 is where Resolve shows\n15:30. When the timeline starts less than ten minutes before a whole hour that it reaches, times\ncount from that hour, and those in the leader before it are negative.\n\nTier 0: `Hello` to `IsRendering`. Tier 1: `OpenPage` to `AddVersion`, and `MarkerAdd`. The\nothers go by their arguments, and by what the same job has read or done before:\n\n- `LoadVersion`: 1 when it has read with `Versions` which one is current, else 2.\n- `LoadFusionComp`: 2, since Resolve cannot say which one was in use before.\n- `DeleteFusionComp`: 1 for one that it imported, else 2, and only names starting `eileen-`.\n- `LoadProject`: 1 when it has read with `ProjectsRecent` that none of the user's is open, else\n  2.\n- `RenderStart`: 1, and 2 with `overwrite`.\n- `ImportFusionComp`: 1 when it has read with `FusionComps` that the clip has one composition\n  at most, and has imported none since; else 2. Preview first.\n- `ApplyDrx`: 1 when it added the version to that clip, else 2. Preview first.\n\nThe `act` toolset exposes only the tier-0 ops and `OpenPage`, `Goto`, `GotoTimecode`,\n`SetTimeline`, `LoadProject`, `RenderStart` and `MarkerAdd`.",
           "oneOf": [
             {
               "const": "hello",
@@ -2503,7 +2731,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             },
             {
               "const": "projects_recent",
-              "description": "Recent projects.",
+              "description": "The projects that can be opened. Resolve does not say which of them are recent.",
               "type": "string"
             },
             {
@@ -2517,14 +2745,48 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "type": "string"
             },
             {
-              "const": "versions",
-              "description": "The clip's versions.",
-              "type": "string"
+              "additionalProperties": false,
+              "description": "A clip's versions.",
+              "properties": {
+                "versions": {
+                  "properties": {
+                    "item": {
+                      "description": "The clip's id.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "item"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "versions"
+              ],
+              "type": "object"
             },
             {
-              "const": "fusion_comps",
-              "description": "The clip's Fusion compositions.",
-              "type": "string"
+              "additionalProperties": false,
+              "description": "A clip's Fusion compositions.",
+              "properties": {
+                "fusion_comps": {
+                  "properties": {
+                    "item": {
+                      "description": "The clip's id.",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "item"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "fusion_comps"
+              ],
+              "type": "object"
             },
             {
               "const": "markers",
@@ -2532,9 +2794,26 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "type": "string"
             },
             {
-              "const": "render_status",
-              "description": "The render queue.",
-              "type": "string"
+              "additionalProperties": false,
+              "description": "How far a render is.",
+              "properties": {
+                "render_status": {
+                  "properties": {
+                    "render_job": {
+                      "description": "The render job, or none for the one that Resolve is at.",
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "required": [
+                "render_status"
+              ],
+              "type": "object"
             },
             {
               "const": "is_rendering",
@@ -2565,12 +2844,12 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             },
             {
               "additionalProperties": false,
-              "description": "Move the playhead to an offset from the timeline's start.",
+              "description": "Move the playhead to a time as the user says it, such as 930 for \"15:30\".",
               "properties": {
                 "goto": {
                   "properties": {
                     "offset_s": {
-                      "description": "Seconds.",
+                      "description": "Seconds from the start. One past the timeline's end is taken for the timecode itself:\n4530 is 01:15:30:00 on 40 minutes that start at one hour.",
                       "format": "double",
                       "type": "number"
                     }
@@ -2588,12 +2867,12 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             },
             {
               "additionalProperties": false,
-              "description": "Move the playhead to a timecode.",
+              "description": "Move the playhead to a whole timecode, as Resolve shows it.",
               "properties": {
                 "goto_timecode": {
                   "properties": {
                     "tc": {
-                      "description": "The timecode.",
+                      "description": "The timecode. One that is not on the timeline is taken for a time from the start.",
                       "type": "string"
                     }
                   },
@@ -2631,13 +2910,31 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "type": "object"
             },
             {
-              "const": "export_still",
-              "description": "Export the frame under the playhead into the job's temp folder.",
-              "type": "string"
+              "additionalProperties": false,
+              "description": "Export a frame into the job's temp folder. The playhead goes back to where it was.",
+              "properties": {
+                "export_still": {
+                  "properties": {
+                    "offset_s": {
+                      "description": "Seconds from the timeline's start, or none for the frame under the playhead.",
+                      "format": "double",
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    }
+                  },
+                  "type": "object"
+                }
+              },
+              "required": [
+                "export_still"
+              ],
+              "type": "object"
             },
             {
               "additionalProperties": false,
-              "description": "Export frames over a range.",
+              "description": "Export frames over a range. The playhead goes back to where it was.",
               "properties": {
                 "export_stills": {
                   "properties": {
@@ -2652,12 +2949,12 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                       ]
                     },
                     "from_offset_s": {
-                      "description": "Start, seconds.",
+                      "description": "Where to begin, seconds from the start.",
                       "format": "double",
                       "type": "number"
                     },
                     "to_offset_s": {
-                      "description": "End, seconds.",
+                      "description": "Where to end, seconds from the start. The frame there is the first that is left out.",
                       "format": "double",
                       "type": "number"
                     }
@@ -2676,18 +2973,25 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             },
             {
               "additionalProperties": false,
-              "description": "Add a version to the clip.",
+              "description": "Add a version to a clip and make it current.",
               "properties": {
                 "add_version": {
                   "properties": {
+                    "item": {
+                      "description": "The clip's id.",
+                      "type": "string"
+                    },
                     "name": {
-                      "description": "Its name.",
+                      "description": "Its name, or none for `eileen-<job>`, with a number after it when the clip has that.",
                       "type": [
                         "string",
                         "null"
                       ]
                     }
                   },
+                  "required": [
+                    "item"
+                  ],
                   "type": "object"
                 }
               },
@@ -2698,16 +3002,21 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             },
             {
               "additionalProperties": false,
-              "description": "Load a version.",
+              "description": "Load one of a clip's versions.",
               "properties": {
                 "load_version": {
                   "properties": {
+                    "item": {
+                      "description": "The clip's id.",
+                      "type": "string"
+                    },
                     "name": {
-                      "description": "Its name.",
+                      "description": "The version.",
                       "type": "string"
                     }
                   },
                   "required": [
+                    "item",
                     "name"
                   ],
                   "type": "object"
@@ -2720,16 +3029,21 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             },
             {
               "additionalProperties": false,
-              "description": "Load a Fusion composition.",
+              "description": "Load one of a clip's Fusion compositions.",
               "properties": {
                 "load_fusion_comp": {
                   "properties": {
+                    "item": {
+                      "description": "The clip's id.",
+                      "type": "string"
+                    },
                     "name": {
-                      "description": "Its name.",
+                      "description": "The composition.",
                       "type": "string"
                     }
                   },
                   "required": [
+                    "item",
                     "name"
                   ],
                   "type": "object"
@@ -2746,12 +3060,17 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "properties": {
                 "delete_fusion_comp": {
                   "properties": {
+                    "item": {
+                      "description": "The clip's id.",
+                      "type": "string"
+                    },
                     "name": {
-                      "description": "Its name.",
+                      "description": "The composition, `eileen-...`.",
                       "type": "string"
                     }
                   },
                   "required": [
+                    "item",
                     "name"
                   ],
                   "type": "object"
@@ -2827,6 +3146,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                       "description": "The output file name.",
                       "type": "string"
                     },
+                    "overwrite": {
+                      "default": false,
+                      "description": "Replace a file of that name. Without it nothing is rendered when there is one.",
+                      "type": "boolean"
+                    },
                     "preset": {
                       "description": "The render preset.",
                       "type": "string"
@@ -2861,12 +3185,17 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                       },
                       "type": "array"
                     },
+                    "item": {
+                      "description": "The clip's id.",
+                      "type": "string"
+                    },
                     "template": {
                       "$ref": "#/$defs/FusionTemplate",
                       "description": "The template."
                     }
                   },
                   "required": [
+                    "item",
                     "template",
                     "boxes",
                     "amount"
@@ -2881,7 +3210,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             },
             {
               "additionalProperties": false,
-              "description": "Apply a grade from a DRX template.",
+              "description": "Apply a grade from a DRX template. It takes the place of the whole grade in its version, so\nit is only for a clip that the user has said has no color look of its own. Undoing the\n`AddVersion` before it takes both back.",
               "properties": {
                 "apply_drx": {
                   "properties": {
@@ -2889,9 +3218,17 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                       "description": "Apply to every layer.",
                       "type": "boolean"
                     },
+                    "item": {
+                      "description": "The clip's id.",
+                      "type": "string"
+                    },
                     "template": {
                       "$ref": "#/$defs/DrxTemplate",
                       "description": "The template."
+                    },
+                    "version": {
+                      "description": "The version: one that `AddVersion` added under a name starting `eileen-`, and that is\nstill current.",
+                      "type": "string"
                     },
                     "window": {
                       "anyOf": [
@@ -2906,6 +3243,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                     }
                   },
                   "required": [
+                    "item",
+                    "version",
                     "template",
                     "all_layers"
                   ],

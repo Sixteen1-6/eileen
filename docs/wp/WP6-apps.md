@@ -799,10 +799,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
     Windows and Linux the path is the documented one, and no file there reads as unknown. What a
     file without the line means was not measured there. So it ends a call early only when Resolve
     has been open for three minutes, and the sentence names a waiting window first and the setting
-    second. `AppHost::running` cannot say yet how long that is: an amendment adds it to
-    `AppProcess` before the sidecar is wired. Without it the first call waits for its whole minute,
-    and the next ones ask once each. The three minutes are a first choice. The free edition stays
-    out: external scripting [needs
+    second. `AppHost::running` cannot say yet how long that is: `AppProcess` gets it with the
+    wiring of the gate (section 3.4). Without it the first call waits for its whole minute, and the
+    next ones ask once each. The three minutes are a first choice. The free edition stays out:
+    external scripting [needs
     Studio](https://digitalproduction.com/2026/09/08/resolve-21-1-adds-mcp-and-finally-gets-presets/),
     and the two servers read here reach the free one through a script that the user starts from
     Resolve's own menu.
@@ -842,8 +842,6 @@ Every pull request also meets the rules section 6.1 sets for every package.
     says that nothing has changed. So the script first takes back what it did before the no, such
     as a composition that was imported and then could not be renamed, and answers `other` when it
     cannot. A list may come as `{}`, which is how Lua writes an empty one.
-  - **Other than section 2.7 says**, which an amendment is to change: the first line, errors with a
-    code, and one request at a time.
   - **For the script**, from what davinci-resolve-mcp's users measured:
     - It flushes each line, writes a request's id back as a number, and NaN and infinity as null.
     - A change of timeline during a render can hang the render, and closing the project hangs all
@@ -896,19 +894,25 @@ Every pull request also meets the rules section 6.1 sets for every package.
     use. Its result is empty, and `false` in its place is no success. What a grade or a composition
     does to the picture shows in a still only, and whoever asked for the still looks whether its
     file is there.
-  - **Other than section 2.7 says**, for the same amendment: the clip's id; the version of a grade;
-    no `export_stills`, since one `export_still` after another does the same, "stop" ends it
-    between two of them, and each has its own 10 s; and `fusion_comps` names the current
-    composition only when there is just one, as Resolve cannot say which of several it is. So the
-    recipe for a sharper face has to look for the new name in `/names`, and not in `/current`. The
-    undo of an import knows which composition to go back to only when there was one before, and
-    otherwise the import is asked about first. A second `apply_drx` takes the place of the first,
-    where section 2.10 says that it adds a node.
-  - **For the contract.** `LoadVersion`, `LoadFusionComp` and `DeleteFusionComp` need the clip's id
-    to undo an edit, and `timeline_info` a page and a playhead that may be missing: Resolve 21 has
-    a page that Eileen does not know, and the Media and Fusion pages give no playhead.
-  - **For the undo of a grade.** It first asks for `versions`. When another version than Eileen's
+  - **No `export_stills`.** One `export_still` after another does the same, "stop" ends it between
+    two of them, and each has its own 10 s. The tool puts the playhead back afterwards.
+  - **Which composition is in use** Resolve can say only when there is just one. So the recipe for
+    a sharper face looks for the new name in `/names`, and not in `/current`. The undo of an import
+    knows which one to go back to only when there was a single one before. Whether there is has to
+    be known before the call, for its tier. So the job reads `fusion_comps` first, and without
+    that, or with several, the user is asked.
+  - **In the contract.** All eight ops about a clip take its id, `ApplyDrx` names the version too,
+    and `ExportStill` can name the time. Between the question "This face, on the right?" and the
+    edit the user may have moved the playhead, and the edit still goes to the clip that they said
+    yes to. The page and the playhead of `timeline_info` may be missing: Resolve 21 has a page that
+    Eileen does not know, and the Media and Fusion pages give no playhead. What `projects_recent`
+    gives says which of the user's projects is open. When none is, loading one can lose nothing, so
+    it needs no question.
+  - **For the undo.** That of a grade first asks for `versions`. When another version than Eileen's
     is current by then, the user has moved on, and loading the one before would undo that instead.
+    That of an import deletes Eileen's composition, and loads the one before it only when no other
+    is left, since the user may have added one that they use now. The version of a grade that was
+    undone stays on the clip, so a second try adds `eileen-<job>-2`.
   - **For the script**, from what davinci-resolve-mcp's users measured:
     - It looks for a clip in the current timeline first and then in the project's others, since the
       user may have opened another by the time an edit is undone. For an edit there it opens the
@@ -976,15 +980,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **Better here: no render replaces a file unasked.** Resolve does so without a word.
     davinci-resolve-mcp notes which file was there before, to tell the two apart afterwards. Here
     `render_start` answers `exists` and renders nothing, until it is sent again with `overwrite`.
-  - **Other than section 2.7 says**, for the same amendment: what `render_start` takes and answers
-    about a file that is there.
   - **For the contract.** `RenderDone` can say that a render was done or that it was not, and the
     core calls the second failed. One that the user stopped did not fail, and what became of one
     whose job is gone nobody knows, so `AppEvent` needs an end for these. Until it has one, the
-    watch says of each that it was not done. `RenderStart` needs the `overwrite`. The core
-    remembers a render's job once it has ended and does not open another for it. So it does not
-    follow a job that the user has rendered again, nor one that shows a sign of life after it was
-    given up.
+    watch says of each that it was not done. The core remembers a render's job once it has ended
+    and does not open another for it. So it does not follow a job that the user has rendered again,
+    nor one that shows a sign of life after it was given up.
   - **For the script**, from what davinci-resolve-mcp's users measured:
     - `render_start` answers `rendering` when a render runs. It loads the preset, sets the name and
       queues the job, and then reads the job's entry in the list, which is the only place that says
