@@ -873,8 +873,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     started after it finds the sign-in.
   - **Left.** The mark on that turn's message, and a worker with no sign-in, are
     `wp3/worker-signed-out`'s. A question that the user goes on with before the process's first init
-    was still apologised for, until `wp3/question-while-starting`. The simulator's brain ends only
-    with `Ordered` or `Other`, and no invariant says yet that a question sent to the brain must end.
+    was still apologised for, until `wp3/question-while-starting`. That a question sent to the brain
+    ends, whatever ends its process, is the simulator's invariant 19 since `wp1/question-ends`.
   - Tests: `eileen-stub-harness::it::brain::a_signed_out_cli_ends_the_brain_with_that_reason`,
     `it::brain::a_cli_that_is_not_there_is_the_reason_and_is_logged_once`,
     `it::brain::a_brain_not_ready_by_its_deadline_took_too_long`,
@@ -928,8 +928,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     many of Eileen's now go out. Such a turn ends the brain after its 30 s of silence, as it did
     before. So this is the first thing for that owner-run check to look at: if the CLI does it to
     Eileen, an interrupted turn needs a shorter limit of its own. A worker takes no interrupt before
-    its first init either. The simulator's brain still gives a `TurnDone` for a question taken back
-    before it was asked, which the component does not; the core drops it.
+    its first init either.
   - Tests:
     `eileen-stub-harness::it::component_brain::of_the_questions_asked_while_the_brain_starts_only_the_newest_reaches_it`,
     `it::component_brain::a_question_taken_back_while_the_brain_starts_is_never_asked`,
