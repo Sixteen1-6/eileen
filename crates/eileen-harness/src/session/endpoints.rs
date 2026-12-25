@@ -23,7 +23,8 @@
 //!   once it has ended or its kill has begun.
 //! - A worker's recycle ends the old process with `WorkerCmd::Cancel`, drops its driver and
 //!   closes its endpoints, then opens fresh ones under the same `ws_` id and role before the
-//!   new spawn.
+//!   new spawn. A session that was told of the end of the user's bypass mode never starts under
+//!   it again, whatever its spec says.
 //! - A start refused before its driver is logged here as `worker.fault`, under the session's
 //!   `ws_` id. A driver's start error goes back to the caller unlogged, since the driver logs
 //!   every start of its own that fails, and the caller turns it into the core's events (section
@@ -37,6 +38,7 @@ use eileen_contracts::ids::WorkerSessionId;
 use eileen_trace::names;
 
 use super::shim_role;
+use crate::stream::control::SET_MODE;
 use crate::{DriverError, WorkerDriver, WorkerSession};
 
 /// What one session's path arguments are placed against (section 2.12's path classes), as only
@@ -146,8 +148,9 @@ impl StartError {
         BrainEnd { code: self.exit_code(), reason }
     }
 
-    /// The core's inputs for it (section 3.3.8): a failed connection and a missed deadline give
-    /// `Refused` then `Exited`, anything else only `Exited` with the code [`Self::exit_code`] gives.
+    /// The core's inputs for it (section 3.3.8): a failed connection, a missed deadline and a CLI
+    /// that did not enter its own bypass give `Refused` then `Exited`, anything else only
+    /// `Exited` with the code [`Self::exit_code`] gives.
     #[must_use]
     pub fn events(self) -> Vec<WorkerEvent> {
         let refused = match self {
@@ -155,6 +158,9 @@ impl StartError {
                 Some(WorkerRefusal::EileenNotConnected)
             }
             Self::Driver(DriverError::ReadyDeadline { .. }) => Some(WorkerRefusal::TimedOut),
+            Self::Driver(
+                DriverError::PermissionMode | DriverError::ControlRefused { request: SET_MODE },
+            ) => Some(WorkerRefusal::PermissionMode),
             Self::SpecKind | Self::Endpoints(_) | Self::Driver(_) => None,
         };
         let exited = WorkerEvent::Exited { code: self.exit_code() };
@@ -167,7 +173,11 @@ impl StartError {
 pub enum WorkerEnd {
     /// The core asked for a fresh process in this one's place (`WorkerCmd::Recycle`): the old
     /// one is cancelled, and a new one starts under the same `ws_` id with fresh endpoints.
-    Recycle,
+    Recycle {
+        /// Whether the user's bypass mode may still cover the session: false when the last
+        /// `WorkerCmd::SetBypass` said that it does not.
+        covered: bool,
+    },
     /// The process ended (it exited, or a cancel killed it), with its exit code when it had
     /// one.
     Exited {
@@ -208,15 +218,17 @@ where
     if role == ShimRole::Brain {
         return Err(not_opened(session, StartError::SpecKind));
     }
+    let mut bypass = spec.bypass;
     loop {
-        let launch = open(endpoints, spec, role, grounds)?;
+        let launch = SessionSpec { bypass, ..open(endpoints, spec, role, grounds)? };
         // Declared before the driver, so the driver is dropped first on every path.
         let _opened = Opened { endpoints, session };
         let mut driver = new_driver();
         let started = driver.start(launch).await?;
         match run(&mut driver, started).await {
             WorkerEnd::Exited { code } => return Ok(code),
-            WorkerEnd::Recycle => {
+            WorkerEnd::Recycle { covered } => {
+                bypass &= covered;
                 // A failed cancel leaves the process to the driver's drop, which kills it.
                 if let Err(fault) = driver.send(WorkerCmd::Cancel).await {
                     tracing::warn!(name: names::WORKER_FAULT, ws_id = %session, fault = %fault);

@@ -1,12 +1,15 @@
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use eileen_contracts::ids::Untrusted;
 use eileen_trace::Redactor;
+use serde_json::{Value, json};
+use tokio::time::Instant;
 
 use super::{
-    INTERRUPT_CAPABILITY, MAX_OPEN_REQUESTS, MAX_REQUEST_ID_BYTES, Message, Reply, Requests,
-    SendError, SettleError, interrupt, parse,
+    Ask, INTERRUPT_CAPABILITY, MAX_OPEN_REQUESTS, MAX_REQUEST_ID_BYTES, Message, Mode, Reply,
+    Requests, SendError, SettleError, interrupt, parse, set_mode,
 };
 use crate::stream::{Init, Line, parse as parse_line};
 
@@ -50,7 +53,9 @@ fn settle(
 ) -> Result<Reply, SettleError> {
     let line = response_line(request_id, error);
     match parse(line.as_bytes(), &Redactor::new()) {
-        Ok(Message::Response { request_id, error }) => requests.settle(&request_id, error),
+        Ok(Message::Response { request_id, mode, error }) => {
+            requests.settle(&request_id, mode, error)
+        }
         other => panic!("{line} parsed as {other:?}"),
     }
 }
@@ -69,10 +74,13 @@ fn summary(line: &Line) -> String {
         Line::Control(Message::Request { request_id, subtype }) => {
             format!("request {subtype} {request_id}")
         }
-        Line::Control(Message::Response { request_id, error: None }) => {
+        Line::Control(Message::Response { request_id, mode: None, error: None }) => {
             format!("success {request_id}")
         }
-        Line::Control(Message::Response { request_id, error: Some(error) }) => {
+        Line::Control(Message::Response { request_id, mode: Some(mode), error: None }) => {
+            format!("success {request_id}: {}", mode.as_str())
+        }
+        Line::Control(Message::Response { request_id, error: Some(error), .. }) => {
             format!("error {request_id}: {}", error.get())
         }
         Line::Control(Message::Cancel { request_id }) => format!("cancel {request_id}"),
@@ -95,16 +103,20 @@ fn summary(line: &Line) -> String {
 }
 
 /// Every seed of `fuzz/corpus/control_message/` and what it parses to.
-const SEEDS: [(&str, &str); 19] = [
+const SEEDS: [(&str, &str); 23] = [
     ("can-use-tool-allow", "can_use_tool 70bd7443-478d-4b77-8d60-d5c6ed0c44fe Bash"),
     ("can-use-tool-deny", "can_use_tool 59734163-8fdc-47d0-b37c-77a0447b7b05 Bash"),
     ("hand-cancel", "cancel req_1_0a1b2c3d"),
     ("hand-error-secret", "error req_1_0a1b2c3d: hook-secret-7c1e was refused"),
     ("hand-interrupt", "interrupt req_1_0a1b2c3d"),
+    ("hand-mode-back", "success eileen_1: dontAsk"),
+    ("hand-mode-other", "success eileen_1"),
+    ("hand-mode-refused", "error eileen_1: not that mode"),
     ("hand-no-request-id", "malformed"),
     ("hand-not-json", "malformed"),
     ("hand-other-subtype", "request mcp_status req_2_0a1b2c3d"),
     ("hand-ready-error", "error eileen_ready_1: not ready"),
+    ("hand-ready-mode", "success eileen_ready_1: bypassPermissions"),
     ("hand-ready-models", "success eileen_ready_1"),
     ("hand-ready-other-subtype", "malformed"),
     ("hand-ready-pending", "success eileen_ready_1"),
@@ -166,6 +178,66 @@ fn the_interrupt_is_sent_only_when_init_offers_it() {
 }
 
 #[test]
+fn a_request_for_a_mode_names_it_and_is_settled_by_what_the_cli_says() {
+    for (mode, name) in [(Mode::DontAsk, "dontAsk"), (Mode::Bypass, "bypassPermissions")] {
+        let mut requests = Requests::default();
+        let until = Instant::now();
+        let line = requests.set_mode(mode, until).unwrap();
+        assert!(!line.contains('\n'), "one line: {line}");
+        let request = json!({ "subtype": "set_permission_mode", "mode": name });
+        assert_eq!(
+            serde_json::from_str::<Value>(&line).unwrap(),
+            json!({ "type": "control_request", "request_id": "eileen_1", "request": request }),
+            "the CLI's shape"
+        );
+        assert_eq!(set_mode("eileen_1", mode), line, "as the readiness writes one");
+        assert_eq!(requests.mode_by(), Some(until), "with its own deadline");
+        // The reply decides, whatever was asked for. A name Eileen has no use for is no mode.
+        for (said, read) in [
+            (json!({ "mode": "dontAsk" }), Some(Mode::DontAsk)),
+            (json!({ "mode": "bypassPermissions" }), Some(Mode::Bypass)),
+            (json!({ "mode": "plan" }), None),
+            (json!({ "mode": "BypassPermissions" }), None),
+            (json!({ "mode": 1 }), None),
+            (json!({}), None),
+            (Value::Null, None),
+        ] {
+            let mut requests = Requests::default();
+            requests.set_mode(mode, until).unwrap();
+            let line = json!({ "type": "control_response", "response": {
+                "subtype": "success", "request_id": "eileen_1", "response": said } });
+            let Ok(Message::Response { request_id, mode: named, error: None }) =
+                parse(line.to_string().as_bytes(), &Redactor::new())
+            else {
+                panic!("{line} is a success");
+            };
+            let ask = Ask::Mode { mode, until };
+            let reply = Reply { request_id: "eileen_1".to_owned(), ask, mode: read, error: None };
+            assert_eq!(requests.settle(&request_id, named, None), Ok(reply), "{line}");
+            assert_eq!(requests.mode_by(), None, "nothing to wait for");
+        }
+    }
+}
+
+#[test]
+fn a_mode_can_be_asked_for_whatever_became_of_the_interrupts() {
+    let mut requests = Requests::default();
+    let offered = init(&RECORDED_CAPABILITIES);
+    let first = Instant::now();
+    for n in 0..4 {
+        requests.interrupt(&offered).unwrap();
+        requests.set_mode(Mode::Bypass, first + Duration::from_secs(n)).unwrap();
+    }
+    assert_eq!(MAX_OPEN_REQUESTS, 4, "of each kind");
+    assert_eq!(requests.interrupt(&offered), Err(SendError::Full), "no fifth interrupt");
+    assert_eq!(requests.set_mode(Mode::DontAsk, first), Err(SendError::Full), "nor a fifth mode");
+    assert_eq!(requests.mode_by(), Some(first), "the first deadline of them all");
+    assert_eq!(requests.abandon_interrupts(), 4, "a turn's start closes the interrupts alone");
+    assert_eq!(requests.open(), 4, "a mode is the session's");
+    assert_eq!(requests.mode_by(), Some(first), "and is still to be answered for");
+}
+
+#[test]
 fn replies_are_matched_by_request_id() {
     let mut requests = Requests::default();
     let offered = init(&RECORDED_CAPABILITIES);
@@ -176,12 +248,16 @@ fn replies_are_matched_by_request_id() {
         failed,
         Ok(Reply {
             request_id: "eileen_2".to_owned(),
+            ask: Ask::Interrupt,
+            mode: None,
             error: Some(untrusted("no turn to interrupt"))
         }),
         "an error reply matches its request"
     );
     let done = settle(&mut requests, "eileen_1", None);
-    assert_eq!(done, Ok(Reply { request_id: "eileen_1".to_owned(), error: None }), "success");
+    let answered =
+        Reply { request_id: "eileen_1".to_owned(), ask: Ask::Interrupt, mode: None, error: None };
+    assert_eq!(done, Ok(answered), "success");
     assert_eq!(requests.open(), 0, "both settled");
     assert_eq!(
         settle(&mut requests, "eileen_1", None),
@@ -246,8 +322,8 @@ fn unanswered_requests_closed_at_a_turns_end_leave_room_for_the_next_interrupt()
         requests.interrupt(&offered).unwrap();
     }
     assert_eq!(requests.interrupt(&offered), Err(SendError::Full), "at the cap");
-    assert_eq!(requests.abandon_all(), MAX_OPEN_REQUESTS, "the turn's end closes all four");
-    assert_eq!(requests.abandon_all(), 0, "nothing left open");
+    assert_eq!(requests.abandon_interrupts(), MAX_OPEN_REQUESTS, "the turn's end closes all four");
+    assert_eq!(requests.abandon_interrupts(), 0, "nothing left open");
     let line = requests.interrupt(&offered).unwrap();
     assert!(line.contains(r#""request_id":"eileen_5""#), "a fifth goes out, numbered on: {line}");
     assert_eq!(

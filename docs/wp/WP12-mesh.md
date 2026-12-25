@@ -20,7 +20,7 @@ WP12 owns `crates/eileen-mesh`, the `eileen mesh` subcommands, Mesh's fuzz targe
 | Stage | State |
 |---|---|
 | S1, link | the link itself, without IO, is built (2026-12-23); its fuzz target `mesh_link` too; the file of keys and paired computers (`eileen_mesh::roster`) too; it runs over a real TCP connection (`eileen_mesh::conn`), tried on one computer only, and over a simulated network that cuts, falls silent and damages bytes (`tests/it/sim.rs`); when to dial again is `eileen_mesh::redial`. What a fault lost is made good on the next connection, by S2's requests |
-| S2, node and Claude | built but for an agent that asks for a permission: the node with its connections and pairing (`eileen_mesh::serve`), its book of agents and their host (`agents`, `host`), the way to another computer (`remote`, `backend`), the MCP tools (`tools`), Claude on a node (`eileen-cli`'s `mesh::{starter, hub, agent}`), the question to the person about what an agent wants and the bypass mode where the orders come from (`mesh::asks`), and the command `eileen mesh`. `eileen-cli`'s `tests/it/mesh/e2e.rs` pairs two computers on one and runs an agent on the other one through the real `eileen-shim`, with a stub in place of the claude CLI. No real Claude has run on another computer yet. The agent's side of a permission is next: until then it has no shell, and what its CLI asks for is denied |
+| S2, node and Claude | built: the node with its connections and pairing (`eileen_mesh::serve`), its book of agents and their host (`agents`, `host`), the way to another computer (`remote`, `backend`), the MCP tools (`tools`), Claude on a node and what it may do there (`eileen-cli`'s `mesh::{starter, hub, agent}`), the question to the person about what an agent wants (`mesh::asks`), the bypass mode where the orders come from (`mesh::asks`) and where the agents work (`mesh::mode`), and the command `eileen mesh`. `eileen-cli`'s `tests/it/mesh/e2e.rs` pairs two computers on one and runs an agent on the other one through the real `eileen-shim`, with a stub in place of the claude CLI. No real Claude has run on another computer yet |
 | S3, Codex and the other routes | not started |
 | S4, relay and discovery | not started |
 | S5, phone | not started |
@@ -84,9 +84,18 @@ Read in their code on 2026-12-23.
 | `snow` 0.10.3 | `builder.rs`, `handshakestate.rs`, `resolvers/default.rs` | the handshakes and the ciphers | the caller's randomness, served once; the all-zero check, which `snow` leaves to its caller |
 | Paseo (`packages/server/src/server/agent`, [bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2/packages/server/src/server/agent)) | `tool-policy.ts`, the Claude provider | a question is held until somebody answers it or its turn ends | whoever starts an agent there picks what it may do unasked. Here a start names no permissions: one rule in the core's code says it for this computer's workers and for the agents of another |
 | Codex (`codex-rs`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf8/codex-rs), read on 2026-12-24) | `app-server/src/request_processors/thread_processor.rs`, `config/src/config_requirements.rs`, `config/src/constraint.rs` | the computer that runs the agent has the last word: a start whose approval policy or sandbox its own list does not have is refused | a start names a folder and nothing else to refuse. There, a start that may write also marks its folder as trusted for good in Codex's own settings, so the driver of stage S3 has to ask Codex not to |
+| Codex (`codex-rs/hooks`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf80c58773e3fd012667fa450b66cd5092c0/codex-rs/hooks), read on 2026-12-24) | `engine/mcp_runner.rs`, `engine/discovery.rs`, `events/pre_tool_use.rs`, `config_rules.rs` | a hook that calls a tool, stops the call when it fails, and can belong to one session with no file written (decision D110) | an empty answer, or one that is not JSON, lets the call run there, so Eileen's `guard` gives neither; a hook that lost its trust is passed over there without a word, so the driver asks for the session's own list before the first turn, and ends a session in which a call starts that the guard never let through; and a trial on each computer shows that the hook holds |
+| Codex (`codex-rs/config/src/loader`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf80c58773e3fd012667fa450b66cd5092c0/codex-rs/config/src/loader), read on 2026-12-25) | `mod.rs` | a repository's own settings count only where the user trusts it, and a session's own word on that comes before the user's file | here they count nowhere: a session calls its folders untrusted for itself alone, under the name that Codex looks up first, and Eileen hands over the `AGENTS.md` that Codex then leaves out |
+| Happy (`packages/happy-cli/src/codex`, [ec72c10](https://github.com/slopus/happy/tree/ec72c10f565fe8bfbb703b9dd8f93fa2b55c1a33/packages/happy-cli/src/codex), read on 2026-12-24) | `codexAppServerClient.ts` | Codex's app server on standard input and output; one turn ends before the next begins, so a late interrupt cannot hit the new one | there only what Codex asks about is stopped, here every call is judged first; a request that nobody knows gets an empty answer there, and here an error, which Codex takes as a no |
+| Paseo (`packages/server/src/server/agent/providers`, [bc15df2](https://github.com/getpaseo/paseo/tree/bc15df20e4a9a95697404548427af2f5954cad1c/packages/server/src/server/agent/providers), read on 2026-12-24) | `codex-app-server-agent.ts`, `codex/app-server-startup.ts` | one app server starts at a time, since they share a database; what still runs after an interrupt is ended | it reads the user's Codex settings to join their instructions with its own, because `developerInstructions` takes their place; here `additionalContext` adds words and reads nothing |
+| vibe-kanban (`crates/executors`, [09576b3e65](https://github.com/BloopAI/vibe-kanban/tree/09576b3e6589abe3ee11d090fc1abd506bc39272/crates/executors), read on 2026-12-24) | `executors/codex/client.rs` | nothing; it shows that a `decline` brings the model no words, so the reasons go after it as a new turn | the hook's denial brings its reason with it; and there Codex's own crates are linked at one release, here the few messages in use are written by hand and compared with the schema a Codex prints |
+| The ACP adapter for Codex ([17f3656](https://github.com/agentclientprotocol/codex-acp/tree/17f365649b0fdda2a473268d67d3b62ad8539430), read on 2026-12-24) | `CodexApprovalHandler.ts`, `CodexElicitationHandler.ts`, `CodexHookTrust.ts`, `mock-responses-server.ts` | a lowest version that a CI job proves; a real Codex in tests, on a model that the test plays, which becomes Eileen's trial | it trusts a hook by writing the user's settings, here the session alone says so; it finds the call behind a question about an MCP tool by the server, here by the server, the tool and the input |
 | Paseo (`packages/server/src/server/access`, bc15df2, read on 2026-12-24) | `index.ts`, `pairing-offer.ts` | an invitation is good for one computer and can be taken back | it is good for a minute, not for a day, and whoever has it still needs two people's yes, where Paseo lets them in |
 | KDE Connect (`core/backends`, [45e8557](https://github.com/KDE/kdeconnect-kde/tree/45e8557/core/backends), read on 2026-12-24) | `pairinghandler.cpp`, `pairinghandler.h` | both screens show one value made of both keys, whichever way round (`verificationKey()`, `pairinghandler.cpp:188-209`), and both people say yes | the value has 125 bits, too many to search for keys that make both screens agree. There it has 32, the first 8 hex digits of a hash of the keys and the time. The side whose yes is last waits to hear that it arrived. There it counts as paired once the answer is handed to the socket. The other side waits 10 s longer than an answer may take. There both give up after the same 30 s, so an answer in the last second pairs only one |
 | magic-wormhole ([fbe1a35](https://github.com/magic-wormhole/magic-wormhole/tree/fbe1a35), read on 2026-12-24) | `src/wormhole/_dilation/connector.py`, `connection.py` | all ways to the other side are tried at once; one side picks the connection, and the other learns which one it is by what is sent on it | the pick needs no message of its own, since the code can be used up on one connection only |
+| Happy (`packages/happy-cli`, [ec72c10f](https://github.com/slopus/happy/tree/ec72c10f/packages/happy-cli), read on 2026-12-24) | `src/claude/utils/permissionHandler.ts` | what waits is a state that the person's other device reads, and is answered by the request's number | an answer is a yes or a no to what was shown. There it can carry another input, and a yes to a command can hold for all that begin with it, `git log; rm -rf ~` after `git log`. Here every request ends by itself |
+| vibe-kanban ([09576b3e65](https://github.com/BloopAI/vibe-kanban/tree/09576b3e65), read on 2026-12-24) | `crates/services/src/services/approvals.rs`, `crates/executors/src/executors/claude/client.rs` | the person's own words go to the model with their no | the person reads the whole call. There they get the tool's name. An agent goes on when nobody answered, where its turn ends there. What waits has a maximum |
+| opencode ([c9250701](https://github.com/anomalyco/opencode/tree/c9250701400f698837b916e5707cd6d86f3f3ce9), read on 2026-12-24) | `packages/core/src/permission.ts` | when nobody can be asked, the no comes at once and has words | each call has an answer of its own. There a no to one call refuses all that the same message asked for, a request waits for ever, and "always" stores a pattern for the project |
 | Codex (`codex-rs/tui`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf8/codex-rs/tui), read on 2026-12-24) | `src/bottom_pane/approval_overlay.rs` with `clipping_tests.rs`, `src/exec_command.rs` | one request stands at a time, and one that is settled elsewhere leaves | each row of a request has a mark. There only the first line of a command has one, so any other stands as Codex's own lines do. What draws nothing is dropped there without a word, and a long command is cut while its yes can be chosen. Of those that wait the newest comes next, and nothing says how many there are |
 | Happy ([ec72c10f](https://github.com/slopus/happy/tree/ec72c10f), read on 2026-12-24) | its apps' `ChatPermissionButtons.swift` and `PermissionFooter.kt` | while one answer is on its way no other can be given | one that did not get there says so. There the request stays, without a word |
 | Paseo (`packages/cli`, [bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2/packages/cli), read on 2026-12-24) | `src/commands/permit`, `src/output/table.ts` | nothing | a yes is for one request that was read, and the system checks who gives it. There `permit allow <agent>` allows all that is open at that moment, also what nobody has seen, and `permit ls` shows no call |
@@ -135,6 +144,12 @@ Read in their code on 2026-12-23.
 | Happy (`packages/happy-cli/src/claude/utils`, [ec72c10](https://github.com/slopus/happy/tree/ec72c10f565fe8bfbb703b9dd8f93fa2b55c1a33/packages/happy-cli/src/claude/utils), read on 2026-12-24) | `permissionHandler.ts` | what an agent waits for is a state that both sides hold, not a message that can be lost | a yes carries a digest of what was shown. There, in Paseo and in Codex it names the request and no more, so an app that shows half of a command says yes to all of it |
 | Paseo (`packages/server/src/server/agent`, bc15df2, read on 2026-12-24) | `tools/paseo-tools.ts` | nothing: a tool there lets one agent permit another what it asks for | an answer is a request of its own kind, and what the tools hold refuses to carry it |
 | Codex (`codex-rs/app-server-protocol`, [1c48bf8](https://github.com/openai/codex/blob/1c48bf80c58773e3fd012667fa450b66cd5092c0/codex-rs/app-server-protocol/src/protocol/v2/item.rs), read on 2026-12-24) | `protocol/v2/item.rs` | the reason comes as data beside the call, and every question has a number of its own | what a later release says and this one does not know counts as something that nobody here can allow |
+| Rashomon ([390731a](https://github.com/altrace-dev-role/rashomon/tree/390731ad80), read on 2026-12-25) | `internal/report/report.go`, `docs/design-notes.md` | the ids of all results are held against those that the hook recorded; a call that the CLI refused before its hooks is no gap | there a report says so afterwards; here each result is looked at as it comes, and against what was let run, not only against what was asked about |
+| Kontext ([3d790bf](https://github.com/kontext-security/kontext/tree/3d790bf144)) and Gensee Crate ([0a47b53](https://github.com/GenseeAI/gensee-crate/tree/0a47b53c4a)), read on 2026-12-25 | `docs/hook-installation.md`, `docs/macos-app.md` | healthy settings do not show that a session uses its hook; only what comes from the hook does | no settings are read, which come from many places; what ran shows it |
+| RustDesk ([c73b624d42](https://github.com/rustdesk/rustdesk/tree/c73b624d42), read on 2026-12-25) | `src/server/connection.rs` | whoever sits at the computer that is controlled sees it, and can end it there | without the window that shows it, a connection there ends on Windows alone. Here the mode ends everywhere, also when the terminal only stands still |
+| Codex (`codex-rs`, [f8cc658d46](https://github.com/openai/codex/tree/f8cc658d46/codex-rs), read on 2026-12-25) | `prompts/src/permissions_instructions.rs`, `core/src/session/world_state.rs` | the model is told in words what has changed, and not the whole again | there it waits for the next turn. Here it comes with the next result |
+| opencode ([16cf4bee32](https://github.com/anomalyco/opencode/tree/16cf4bee32b7d609fbd7e6116464d10e2fff60dc), read on 2026-12-25) | `packages/core/src/session/instruction-state.ts`, `packages/core/src/instructions/agent.ts` | what the model was last told is kept, and it hears what differs, in the middle of a turn too. The end of a mode says what still holds | what an interrupt may have lost is said again |
+| Gemini CLI ([65067659da](https://github.com/google-gemini/gemini-cli/tree/65067659da4db7a7f354379b7aa118b3cf2b749a), read on 2026-12-25) | `packages/core/src/config/config.ts`, `packages/cli/src/utils/windowTitle.ts` | nothing: it writes its system prompt anew | what a model has read stays as it was, so a mode that is over is told as over |
 
 ## What nodes say to each other
 
@@ -348,8 +363,6 @@ both against a simpler model.
 - **Nobody is asked for a secret.** A question for a password, a PIN, a one-time code or a card number is
   refused, and the agent is told to let the person do that step. `mesh::question` knows the common
   ways to ask for one in English, and not all of them. It is a net and not a proof.
-- **A permission is denied at once for now.** The CLI asks for one through `approve`. Nobody at the home
-  can give it yet, so the agent is told to go on without it or to ask with `ask_user`.
 - **The drivers of `eileen run`, without its core.** A node has its own harness, loopback endpoint and
   dispatcher, and `mesh::hub` stands where the core does for them. It joins each agent to its session by a
   line with a queue of its own, so one that falls behind holds up no other. What no agent can take now is
@@ -372,6 +385,102 @@ both against a simpler model.
 
 `crates/eileen-cli/tests/it/mesh.rs` runs a whole node with the real `eileen-shim`, and with a stub in place
 of the claude CLI. No real Claude has run on one yet.
+
+## What an agent may do, as built
+
+`eileen-cli`'s `mesh::agent::permits` holds the permissions of one agent, without IO too. What building it
+settled:
+
+- **One rule judges every call**, `eileen_core::tiers::claude_tool_tier`. The agent counts as one that has
+  read from outside from its start, since nobody here knows where its task came from. What the rule finds
+  harmless runs. For the rest the agent's home asks its person.
+- **What was shown is what runs.** The CLI's hook hears `ask`, and the use is kept with its input. Then the
+  CLI asks for the permission itself. That call has to name a use that was kept, with the same tool and the
+  same input, or it is denied and the log says so. A yes runs the input that was kept, in the folder that the
+  request names: a `cd` ends with its line (BUILD.md section 2.12), so none stays for a later one.
+- **Nothing is left out of a request, and nothing is cut.** The main parts of a call have names. Whatever
+  else its input holds stands beside them as it is. The agent's own description of a command is marked as
+  its words. The home knows these two by the names `command` and `the agent says`, so those stay. A call
+  over 16 KiB is refused, and the agent is told to take smaller steps. So is one with more than 16 reasons
+  to ask, which it is to split: the reason left out could be the one that matters.
+- **Only a build may run again unasked, and only where the yes says so.** Of a call that needs a yes for
+  nothing but running the project's own code, the person can let the same one run again until the agent
+  ends. What the agent says about it may differ then, and nothing else: a model finds other words for the
+  same command each time. The answer decides, never the request, so a build that the bypass mode allowed
+  asks again once the mode is off. 64 such calls are remembered.
+- **Such a yes ends when the agent may have read what is not its own**, whether that needed a yes or not.
+  A build is code that the agent wrote and could send it out, and the person did not know of it. Each
+  request says so from then on, so a yes to one can last again.
+- **What no yes allows goes home as well**, for 20 s, since the person may have switched the bypass mode on
+  there (BUILD.md section 2.20). If not, the agent hears why it may not. Eileen's own files are refused at
+  once.
+- **Every request closes**: with its answer, after half an hour, with its use, its turn or its agent. The
+  CLI's call has one answer whatever closes it, and never an error, which the CLI reads as a broken tool. At
+  most eight calls of an agent wait.
+- **An answer that came just before the time was over counts**, also when the agent hears it after that.
+  The host says whether giving up still counted (`Session::give_up`), so no agent hears that nobody
+  answered while its home has the yes.
+- **A no says how to go on**: what was refused and why, that the same in another way is not wanted, that the
+  agent can ask with `ask_user` what to do instead, and the person's own words.
+- **A tool that ran although Eileen had not let it ends its agent.** A policy on a computer can switch the
+  CLI's hooks off (`disableAllHooks`, `allowManagedHooksOnly`, `allowedHttpHookUrls`), and the CLI runs
+  the tools of a coding job by itself. So each result without an error is held against what was let run,
+  by the hook's answer or by a yes. A use that nobody asked about, that was refused or that still waits
+  must not have one. Its home hears where to look, and the log has the tool's name. A result with an error
+  says nothing: the CLI sees by itself that a tool does not exist or that its input is wrong, and asks no
+  hook then. One call has run by then, so a check before anything runs is to come (BUILD.md section 2.5).
+- **An agent has the shell.** It gets the tools of a coding job that the core's own workers do not have yet,
+  since those cannot wait for a person.
+- **On Windows every shell line waits for a yes where the CLI is older than 2.1.333**, or of a version that
+  nobody knows. Such a one answers some reading commands itself, by its own reading of the line, and does not
+  know the switch that turns this off (BUILD.md section 2.12). No such line runs again unasked either.
+
+The drawn test plays shell calls, permissions that fit no use, reads that may be private, tools that run
+unasked, and what the person and the bypass mode say to them, in any order beside everything else. It
+checks that each hook and each call has one answer, that nothing runs without a yes to that very request,
+that only a lasting yes to a build holds for the next one, and only until the agent reads something that
+its person did not know of, and that an agent whose tool ran unasked is ended.
+`crates/eileen-cli/tests/it/mesh/permits.rs` does one yes and one no between two nodes over TCP.
+
+## The bypass mode at an agent's computer, as built
+
+What whoever sits at an agent's computer sees of the mode, and what the agent hears of it. `eileen-cli`'s
+`mesh::mode::node` shows it in the terminal of `eileen mesh serve`, and `mesh::agent::permits::mode` tells
+the agent. What building it settled:
+
+- **Nothing goes on that nobody could see.** Where the output of `serve` is no terminal, no mode counts
+  there at all. All that is on ends once the terminal has gone or takes a line no more. So does a mode
+  whose first line no terminal took within ten seconds, as while somebody selects text in a Windows
+  console.
+- **The lines say for whom, from where, until when and how it ends.** One comes when the mode begins, one
+  when it is over, and one every five minutes. The title of the window has the time that is left. What
+  stands there is looked at every second, since a timer rings late after a sleep.
+- **`off` ends all that is on here**, without a question, whoever types it and whether the home can be
+  reached or not. Typed while nothing is on, it ends nothing later. What already runs goes on.
+- **Two halves show it.** One waits beside the node, and the other shows on the terminal's own thread. An
+  agent hears that the time is over only while somebody waits for that, and a terminal can stand still for
+  as long as somebody selects text in it.
+- **Nothing here says yes.** What only the mode allows still goes home, and each yes comes from there, for
+  one call. So the mode has one judge, and with the link cut nothing runs by it. Eileen's own files stay
+  refused at once.
+- **An agent hears it once, and as soon as it can**: beside the result of its next call, or before its
+  next message. The words are Eileen's own and hold no name of a computer or an agent. They say until when
+  it lasts, that what the agent does is left to its own judgment, and, once it is over, what holds again.
+  What an interrupt may have lost is said again. Of a mode that began and ended between two calls an agent
+  hears nothing.
+- **What the CLI asks for by itself goes home as well.** In its own bypass it still asks before some
+  things, without a word of its hook before, and nobody has the whole list of them. The mode answers each.
+  Only its `AskUserQuestion` is denied, since that needs an answer and not a yes: the agent hears to use
+  `ask_user`.
+- **An agent that starts under the mode starts in the CLI's own bypass**, leaves it with the mode and
+  enters it again. Any other cannot enter it later. It hears that the CLI still refuses a few things, and
+  that a new agent could do them.
+- **A request has a limit here too.** One that is too long is refused also under the mode, since the home
+  could not say what it had allowed. Of one with too many reasons the strongest go home.
+
+The drawn test plays all of it against the agent, with the CLI's own questions, in any order.
+`tests/it/mesh/permits.rs` lets one node turn the mode on for an agent of another over TCP, runs what no
+yes allows, and ends it with `off` where the agent works.
 
 ## Pairing, as built
 
@@ -659,7 +768,18 @@ What the plan left open:
 - A start that names a folder is refused. It waits for the code that makes the jobs folder and checks
   `jobs.folder` (BUILD.md section 2.15), and for `worker_policy` to name a worker's folder by its path.
   What happens when two agents write in one folder at once is not decided.
-- On macOS an agent can use no file tool, since Eileen cannot tell there yet where a path leads.
+- On macOS a person is asked about each use of a file tool, since Eileen cannot tell there yet where a path
+  leads. No system says yet where the paths in a shell command lead, so a person is asked about every one,
+  each time: a build that waits for that reason too does not run again unasked.
+- The rule does not say yet which call wipes a home folder or a disk; #1204 adds that. Until then such a
+  call goes home like any other, and the bypass mode alone lets it run, without the person's finger. So the
+  agent's side of the mode must not reach `main` before that change.
+- After a yes nobody looks up again where the paths of a call lead. A link that was changed while the person
+  read the request leads elsewhere by then. That needs a look by the runtime that no hook asks for.
+- A person has half an hour for a request, whatever their `approvals.deadline_min` says, since a node reads
+  no settings yet.
+- Whether the real CLI asks for a permission with the very input that its hook had is known for its shell
+  only. For another tool, a difference would be a no.
 - No person has answered the system's real window for an agent yet. The tests play it.
 - What a person reads of a request marks no letter that looks like another one, as a Cyrillic a does, and the
   order of letters that are written from right to left is the terminal's. A window that is made narrower
@@ -674,6 +794,10 @@ What the plan left open:
   from then. The agent's computer still closes the request when its own time is over.
 - The tools say that an agent needs a permission, and not yet that its person gives it in the terminal of
   `eileen mesh serve`.
+- A mode that begins and ends while the terminal of an agent's computer stands still is told in the log
+  alone.
+- On Windows no window's title says yet that a mode is on, at either computer. A console there shows what
+  sets a title as text until a call of the system that Eileen does not make yet.
 - On Windows a node and `eileen run` cannot run at the same time. That needs a way for each to know what
   the other started, such as one Job Object for the whole logon that every child joins first.
 - What the real CLI does with an interrupt, how long it waits for an answer, and whether it sends its id of

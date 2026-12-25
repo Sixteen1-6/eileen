@@ -76,6 +76,7 @@ fn base_spec(session: WorkerSessionId, kind: JobKind, toolsets: Vec<Toolset>) ->
         snapshot: None,
         resume_session: None,
         chrome: false,
+        bypass: false,
         env: EnvPolicy::WorkerDenylist,
         build_slot: None,
         memory_limit_mb: None,
@@ -789,6 +790,7 @@ fn the_denylist_matches_any_case_and_spares_the_pass_through_list() {
 }
 
 mod brain_env;
+mod bypass;
 mod grounds;
 mod off_switches;
 mod worker_path;

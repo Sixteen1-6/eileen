@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use eileen_contracts::harness::{BrainEvent, BrainSlot, WorkerEvent};
 use eileen_contracts::ids::TurnId;
-use eileen_harness::stream::control::{Message, Requests};
+use eileen_harness::session::ALLOW_BYPASS;
+use eileen_harness::stream::control::{Message, Mode, Requests};
 use eileen_harness::stream::{BrainAt, Line, brain_events, parse, worker_events};
 use eileen_stub_harness::{SCRIPT_ARG, SCRIPT_ENV};
 use eileen_supervisor::{Child, ChildSpec, spawn};
@@ -152,6 +153,7 @@ fn worker_summary(event: WorkerEvent) -> String {
         WorkerEvent::Malformed { line_len } => format!("malformed {line_len}"),
         other @ (WorkerEvent::Ready { .. }
         | WorkerEvent::Refused { .. }
+        | WorkerEvent::Bypass { .. }
         | WorkerEvent::MemoryLimit { .. }
         | WorkerEvent::RateLimit(_)
         | WorkerEvent::AuthFailed { .. }
@@ -266,7 +268,7 @@ async fn await_user_holds_until_a_user_line_and_interrupts_are_answered() {
         r#"{"type":"control_request","request_id":"early_1","request":{"subtype":"interrupt"}}"#;
     stub.send(&format!("{early}\n")).await;
     let reply = stub.next().await.unwrap();
-    let Line::Control(Message::Response { request_id, error }) = parsed(&reply) else {
+    let Line::Control(Message::Response { request_id, error, .. }) = parsed(&reply) else {
         panic!("the first line is the interrupt's reply, so nothing was played: {reply}");
     };
     assert_eq!((request_id.as_str(), error), ("early_1", None), "a success for that request");
@@ -286,10 +288,10 @@ async fn await_user_holds_until_a_user_line_and_interrupts_are_answered() {
     let interrupt = requests.interrupt(&init).unwrap();
     stub.send(&format!("{interrupt}\n")).await;
     let reply = stub.next().await.unwrap();
-    let Line::Control(Message::Response { request_id, error }) = parsed(&reply) else {
+    let Line::Control(Message::Response { request_id, mode, error }) = parsed(&reply) else {
         panic!("the stub still holds before the second turn: {reply}");
     };
-    let settled = requests.settle(&request_id, error).unwrap();
+    let settled = requests.settle(&request_id, mode, error).unwrap();
     assert_eq!(settled.request_id, "eileen_1", "the reply settles the harness's interrupt");
     assert_eq!(settled.error, None, "as a success");
 
@@ -316,16 +318,18 @@ async fn the_script_comes_from_the_environment_under_claudes_argv() {
     assert_eq!(stub.exit_code().await, Some(0), "it exits cleanly");
 }
 
-/// Starts the stub on `script` with stderr handed over, writes a user line when `user` (a stub
+/// The stub on `script`, to its end ([`ended`]).
+async fn failing(script: &Path, user: bool) -> (Vec<String>, String, Option<i32>) {
+    let spec = ChildSpec::new("eileen-stub-harness", env!("CARGO_BIN_EXE_eileen-stub-harness"))
+        .args([SCRIPT_ARG.into(), script.as_os_str().to_owned()]);
+    ended(spec, user).await
+}
+
+/// Starts the stub by `spec` with stderr handed over, writes a user line when `user` (a stub
 /// that fails before it reads stdin may have closed it already), and gives its stdout, stderr
 /// and exit code once it ends.
-async fn failing(script: &Path, user: bool) -> (Vec<String>, String, Option<i32>) {
-    let spec = ChildSpec {
-        raw_stderr: true,
-        ..ChildSpec::new("eileen-stub-harness", env!("CARGO_BIN_EXE_eileen-stub-harness"))
-            .args([SCRIPT_ARG.into(), script.as_os_str().to_owned()])
-    };
-    let mut stub = Stub::from_spec(&spec);
+pub(super) async fn ended(spec: ChildSpec, user: bool) -> (Vec<String>, String, Option<i32>) {
+    let mut stub = Stub::from_spec(&ChildSpec { raw_stderr: true, ..spec });
     let mut stderr = stub.child.take_stderr().unwrap();
     if user {
         stub.send(USER_LINE).await;
@@ -346,7 +350,7 @@ async fn a_script_that_does_not_parse_is_an_error_before_anything_is_played() {
 }
 
 #[tokio::test]
-async fn a_permission_request_ends_the_run_and_is_never_allowed() {
+async fn a_permission_request_without_a_guard_ends_the_run_and_is_never_allowed() {
     let (lines, stderr, code) = failing(&fixture("permission-request.ndjson"), true).await;
     let events = worker(&lines);
     assert_eq!(events, ["narration Starting"], "the lines before it, and nothing after");
@@ -376,6 +380,37 @@ async fn no_script_is_an_error() {
 /// script's delay is ten minutes, so a reply and an exit within `HANG` come from inside it (or
 /// from the drain just before it starts, if the interrupt arrives in the instant between the init
 /// and the delay).
+/// As the CLI's documentation has it, a session enters the bypass only when its command line
+/// allowed that.
+#[tokio::test]
+async fn the_bypass_is_entered_only_when_the_command_line_allows_it() {
+    let ask = concat!(
+        r#"{"type":"control_request","request_id":"mode_1","request":"#,
+        r#"{"subtype":"set_permission_mode","mode":"bypassPermissions"}}"#,
+        "\n"
+    );
+    let script = script("driver-hold.ndjson");
+    for (flag, entered) in [(None, None), (Some(ALLOW_BYPASS), Some(Mode::Bypass))] {
+        let args = CLAUDE_ARGV.iter().copied().chain(flag);
+        let mut stub = Stub::from_spec(
+            &ChildSpec::new("eileen-stub-harness", env!("CARGO_BIN_EXE_eileen-stub-harness"))
+                .args([SCRIPT_ARG, script.to_str().unwrap()])
+                .args(args),
+        );
+        stub.send(ask).await;
+        let reply = stub.next().await.unwrap();
+        let Line::Control(Message::Response { request_id, mode, error }) = parsed(&reply) else {
+            panic!("the reply to the request: {reply}");
+        };
+        assert_eq!((request_id.as_str(), mode), ("mode_1", entered), "{flag:?}: {reply}");
+        assert_eq!(error.is_some(), entered.is_none(), "{flag:?}: {reply}");
+        stub.send(USER_LINE).await;
+        let Line::Init(init) = parsed(&stub.next().await.unwrap()) else { panic!("the turn") };
+        let mode = entered.unwrap_or(Mode::DontAsk);
+        assert_eq!(init.permission_mode.as_deref(), Some(mode.as_str()), "{flag:?}");
+    }
+}
+
 #[tokio::test]
 async fn an_interrupt_during_a_delay_is_answered_at_once_and_ends_it() {
     let mut stub = Stub::start(&fixture("interrupt-in-delay.ndjson"));
@@ -386,7 +421,7 @@ async fn an_interrupt_during_a_delay_is_answered_at_once_and_ends_it() {
         r#"{"type":"control_request","request_id":"in_delay_1","request":{"subtype":"interrupt"}}"#;
     stub.send(&format!("{interrupt}\n")).await;
     let reply = stub.next().await.unwrap();
-    let Line::Control(Message::Response { request_id, error }) = parsed(&reply) else {
+    let Line::Control(Message::Response { request_id, error, .. }) = parsed(&reply) else {
         panic!("the reply to the interrupt, during the delay: {reply}");
     };
     assert_eq!((request_id.as_str(), error), ("in_delay_1", None), "a success for that request");

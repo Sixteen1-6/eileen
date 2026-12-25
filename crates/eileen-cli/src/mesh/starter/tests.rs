@@ -2,15 +2,18 @@ use std::num::NonZeroUsize;
 use std::path::MAIN_SEPARATOR_STR;
 use std::time::Duration;
 
-use eileen_contracts::config::KindRouting;
+use eileen_contracts::config::{ApprovalsConfig, KindRouting};
 use eileen_contracts::core_io::{Content, Input, ShimRole, ToolCallRequest, ToolResult};
 use eileen_contracts::harness::{
-    HookDecision, HookReply, HookRequest, JobBinding, WorkerCmd, WorkerEvent,
+    HookDecision, HookReply, HookRequest, JobBinding, SessionSpec, WorkerCmd, WorkerEvent,
 };
 use eileen_contracts::ids::{AgentId, AgentInputId, WallTime};
-use eileen_contracts::jobs::{Cost, Toolset};
-use eileen_contracts::mesh::{AgentPage, AnswerAgent, OneAgent, ReadAgent, TellAgent, name};
+use eileen_contracts::jobs::{Cost, Taint, Toolset};
+use eileen_contracts::mesh::{
+    AgentPage, AnswerAgent, MAX_WANT_BYTES, OneAgent, ReadAgent, TellAgent, name,
+};
 use eileen_contracts::tools::toolset_members;
+use eileen_core::tiers::{self, Why, claude_tool_tier};
 use eileen_harness::locate::ClaudeVersion;
 use eileen_harness::session::APPROVE_TOOL;
 use eileen_mesh::agents::MAX_ANSWER_BYTES;
@@ -229,7 +232,7 @@ async fn an_agent_gets_its_task_and_then_each_message_and_ends_when_it_is_stoppe
     let job = spec.trace.job.unwrap();
     assert_eq!(session, self::session());
     assert_eq!(job, JobId::from_parts(5_000, u128::from_be_bytes([2; 16])));
-    let policy = session_spec(Worker {
+    let mut policy = session_spec(Worker {
         session,
         folder: session,
         kind: JobKind::Coding,
@@ -237,7 +240,10 @@ async fn an_agent_gets_its_task_and_then_each_message_and_ends_when_it_is_stoppe
         model: "mid",
         trace: spec.trace,
     });
-    assert_eq!(spec, policy, "no other session than a worker of the core gets");
+    for tools in [&mut policy.builtin_tools, &mut policy.allowed_tools] {
+        tools.extend(TOOLS.iter().map(|tool| (*tool).to_owned()));
+    }
+    assert_eq!(spec, policy, "no other session than a worker of the core gets, but for its tools");
 
     node.does(session, WorkerEvent::Ready { pid: 1 });
     let WorkerCmd::Bind(JobBinding { job: bound, task, .. }) = node.command(session).await else {
@@ -479,6 +485,75 @@ fn an_agent_gets_one_tool_whose_answer_everything_waits_for_and_has_room_for() {
     for letter in ["a", "é", "語", "😀"] {
         let answer = letter.repeat(MAX_ANSWER_BYTES / letter.len());
         assert!(ask_user.budget.holds(&[Content::Text(Untrusted::new(answer))]), "{letter}");
+    }
+}
+
+#[test]
+fn a_permission_has_as_much_time_as_the_person_and_room_for_the_whole_call() {
+    let [_, approve] = tools().unwrap().try_into().unwrap();
+    let persons = Duration::from_mins(ApprovalsConfig::default().deadline_min.into());
+    assert_eq!(Duration::from_millis(approve.timeout_ms.into()), persons);
+    for letter in ["a", "é", "語", "😀", "\"", "\u{1}"] {
+        // A request is measured as JSON, whose quotes are no part of the letter.
+        let long = json!(letter).to_string().len() - 2;
+        let input = json!({ "command": letter.repeat(MAX_WANT_BYTES / long) });
+        let reply = json!({ "behavior": "allow", "updatedInput": input }).to_string();
+        assert!(approve.budget.holds(&[Content::Text(Untrusted::new(reply))]), "{letter:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_has_each_tool_of_a_coding_job_once_and_the_rule_knows_them_all() {
+    let mut node = Node::new().await;
+    node.start(start());
+    let (_, spec) = node.started().await;
+    let job = ["Bash", "Edit", "Glob", "Grep", "PowerShell", "Read", "WebFetch", "WebSearch"];
+    let job = job.into_iter().filter(|tool| cfg!(windows) || *tool != "PowerShell");
+    let job: Vec<_> = job.chain(["Write"]).collect();
+    for tools in [&spec.builtin_tools, &spec.allowed_tools] {
+        let names = tools.iter().map(String::as_str);
+        let mut builtin: Vec<_> = names.filter(|tool| !tool.starts_with("mcp__")).collect();
+        builtin.sort_unstable();
+        assert_eq!(builtin, job, "each once");
+    }
+    for tool in &spec.builtin_tools {
+        let verdict = claude_tool_tier(&tiers::Call {
+            kind: JobKind::Coding,
+            tool,
+            input: &json!({}),
+            paths: &[],
+            repositories: &[],
+            free: &[],
+            taint: &Taint::default(),
+        });
+        let refused = verdict.reasons.iter().any(|reason| reason.why == Why::NotItsTool);
+        assert!(!refused, "{tool}: {verdict:?}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_an_old_cli_on_windows_may_read_a_shell_line_itself() {
+    let parts = Bench::new().await;
+    let version = |text| Some(ClaudeVersion::parse(text).unwrap());
+    let versions = [
+        (None, true),
+        (version("1.9.999"), true),
+        (version("2.0.400"), true),
+        (version("2.1.332"), true),
+        (version("2.1.333"), false),
+        (version("2.2.0"), false),
+        (version("3.0.0"), false),
+    ];
+    for (version, may) in versions {
+        assert_eq!(reads_lines(true, version), may, "{version:?}");
+        assert!(!reads_lines(false, version), "{version:?} on another system");
+        let config = HarnessConfig { claude_version: version, ..config() };
+        let clock = Arc::new(ManualClock::new(WallTime(0)));
+        let lines = parts.lines.clone();
+        let mut starter = Starter::new(lines, &config, "mid", clock, Arc::new(Halves));
+        assert_eq!(starter.reads_lines, may && cfg!(windows), "{version:?}");
+        starter.reads_lines = may;
+        assert_eq!(starter.begin(start()).unwrap().reads_lines, may, "its agents hear of it");
     }
 }
 

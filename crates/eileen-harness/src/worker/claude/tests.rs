@@ -25,8 +25,8 @@ use tokio::sync::oneshot;
 use tokio::time::{Instant, timeout};
 
 use super::{
-    Asked, ClaudeSession, EXIT_DEADLINE, Pipes, Process, STATUS_POLL, Session, Status, check_init,
-    eileen_status, reply_to, unsupported, user_line, write_files,
+    Asked, ClaudeSession, EXIT_DEADLINE, Modes, Pipes, Process, STATUS_POLL, Session, Status,
+    check_init, eileen_status, reply_to, unsupported, user_line, write_files,
 };
 use crate::session::session_files;
 use crate::stream::control::Requests;
@@ -34,6 +34,7 @@ use crate::stream::{Init, Line, parse};
 use crate::worker::{ClaudeWorker, first_turn};
 use crate::{DriverError, HarnessConfig, WorkerDriver as _};
 
+mod bypass;
 mod failed_turn;
 
 use self::failed_turn::{NAMELESS, call_failed, failed_result};
@@ -400,7 +401,7 @@ fn eileen_at(status: &str) -> Value {
 #[derive(Debug)]
 struct Exchange {
     ready: Result<(), Asked>,
-    /// The subtype of each control request the driver wrote, in order.
+    /// The subtype of each control request the driver wrote, in order, and the mode it names.
     asked: Vec<String>,
     /// How long it took on the test's paused clock, which moves only when the driver sleeps.
     waited: Duration,
@@ -414,6 +415,11 @@ struct Exchange {
 /// run with tracing captured on a paused clock, so the waits between `mcp_status` requests
 /// cost nothing. A driver that waits for a reply that never comes fails at [`HANG`].
 fn ready_against(replies: &[String]) -> Exchange {
+    ready_under(false, replies)
+}
+
+/// [`ready_against`], for a session that starts under the bypass mode or not.
+fn ready_under(bypass: bool, replies: &[String]) -> Exchange {
     let (driver_stdin, mut cli_stdin) = duplex(64 * 1024);
     let (mut cli_stdout, driver_stdout) = duplex(64 * 1024);
     let mut pipes = Pipes::new(driver_stdin, BufReader::new(driver_stdout));
@@ -428,7 +434,8 @@ fn ready_against(replies: &[String]) -> Exchange {
                 cli_stdout.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
             }
             let started = Instant::now();
-            let ready = timeout(HANG, pipes.ready()).await.expect("the driver hung on a reply");
+            let ready = timeout(HANG, pipes.ready(bypass)).await;
+            let ready = ready.expect("the driver hung on a reply");
             (ready, started.elapsed())
         })
     });
@@ -440,7 +447,9 @@ fn ready_against(replies: &[String]) -> Exchange {
         .lines()
         .map(|line| {
             let request: Value = serde_json::from_str(line).unwrap();
-            request["request"]["subtype"].as_str().unwrap().to_owned()
+            let subtype = request["request"]["subtype"].as_str().unwrap();
+            let mode = request["request"]["mode"].as_str();
+            mode.map_or_else(|| subtype.to_owned(), |mode| format!("{subtype} {mode}"))
         })
         .collect();
     let leaked = format!("{captured:?}").contains(ACCOUNT_EMAIL);
@@ -534,6 +543,7 @@ fn session_of(process: Process, secrets: Vec<LiteralGuard>) -> Session {
         init: None,
         failed: None,
         requests: Requests::default(),
+        modes: Modes::ready(false),
         _secrets: secrets,
     }
 }

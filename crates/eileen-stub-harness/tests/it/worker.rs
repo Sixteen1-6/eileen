@@ -192,6 +192,7 @@ pub(super) fn spec() -> SessionSpec {
         snapshot: None,
         resume_session: None,
         chrome: false,
+        bypass: false,
         env: EnvPolicy::WorkerDenylist,
         build_slot: None,
         memory_limit_mb: None,
@@ -298,6 +299,7 @@ pub(super) fn summary(event: &WorkerEvent) -> String {
         WorkerEvent::Exited { code } => format!("exited {code:?}"),
         other @ (WorkerEvent::Ready { .. }
         | WorkerEvent::Refused { .. }
+        | WorkerEvent::Bypass { .. }
         | WorkerEvent::MemoryLimit { .. }
         | WorkerEvent::RateLimit(_)
         | WorkerEvent::AuthFailed { .. }

@@ -13,10 +13,11 @@
 //!   `Untrusted`. `PostToolUse` and `InstructionsLoaded` have no `HookRequest`; they are taken
 //!   and acknowledged.
 //! - **Replies.** A `PreToolUse` reply is `{}` for no decision, or `ask` or `deny` with a
-//!   reason; there is no way to write `allow`. The `PermissionRequest` tripwire is always
-//!   `deny`. Every other hook is acknowledged with `{}`.
+//!   reason; there is no way to write `allow`. Beside it can stand Eileen's own words for the
+//!   model (`additionalContext`), which reads them with the result of the call. The
+//!   `PermissionRequest` tripwire is always `deny`. Every other hook is acknowledged with `{}`.
 
-use eileen_contracts::harness::{HookDecision, HookRequest};
+use eileen_contracts::harness::{HookDecision, HookRequest, MAX_HOOK_WORDS};
 use eileen_contracts::ids::{Untrusted, WorkerSessionId};
 use serde_json::{Map, Value, json};
 
@@ -234,23 +235,34 @@ fn input(body: &Map<String, Value>) -> Result<Value, BodyError> {
     }
 }
 
-/// The reply to a `PreToolUse`: `{}` for no decision, else the decision and its reason.
+/// The reply to a `PreToolUse`: the decision and its reason, if there is one, and the words for the
+/// model, if there are any. `{}` without either.
 #[must_use]
 pub fn pre_tool_use_reply(decision: &HookDecision) -> Vec<u8> {
-    let (verb, reason) = match decision {
-        HookDecision::None => return b"{}".to_vec(),
-        HookDecision::Ask { reason } => ("ask", reason),
-        HookDecision::Deny { reason } => ("deny", reason),
+    let (decided, words) = match decision {
+        HookDecision::None => (None, None),
+        HookDecision::Tell { words } => (None, Some(words)),
+        HookDecision::Ask { reason, words } => (Some(("ask", reason)), words.as_ref()),
+        HookDecision::Deny { reason } => (Some(("deny", reason)), None),
     };
-    json!({
-        "hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": verb,
-            "permissionDecisionReason": reason,
+    let mut output = Map::new();
+    if let Some((verb, reason)) = decided {
+        output.insert("permissionDecision".to_owned(), verb.into());
+        output.insert("permissionDecisionReason".to_owned(), reason.as_str().into());
+    }
+    if let Some(words) = words {
+        // Part of them could say something else, so they go whole or not at all.
+        if (1..=MAX_HOOK_WORDS).contains(&words.chars().count()) {
+            output.insert("additionalContext".to_owned(), words.as_str().into());
+        } else {
+            tracing::warn!(bytes = words.len(), "a hook's answer had no words, or too many");
         }
-    })
-    .to_string()
-    .into_bytes()
+    }
+    if output.is_empty() {
+        return b"{}".to_vec();
+    }
+    output.insert("hookEventName".to_owned(), "PreToolUse".into());
+    json!({ "hookSpecificOutput": output }).to_string().into_bytes()
 }
 
 /// The tripwire's reply to a `PermissionRequest`, from any session: `deny`, with `message`.

@@ -2,15 +2,17 @@
 //! tool arguments, the shim's pipe lines and its session file (section 3.3.9), the `approve` call
 //! and reply as the real CLI sent and accepted them and its `PermissionRequest` hook body (2.5),
 //! the HUD's lines (3.3.6), a speech command frame (3.3.7), an enveloped input, a worker's
-//! readiness and refusal events and why a brain ended (3.3.3), and a recording line (3.3.16).
+//! readiness, refusal and bypass events and why a brain ended (3.3.3), and a recording line
+//! (3.3.16). And what a fact about a git repository is taken to say when it leaves something out
+//! (2.12).
 
-use eileen_contracts::core_io::{Content, Input, ShimRole, UserInput};
+use eileen_contracts::core_io::{Content, GitFact, Input, ShimRole, UserInput};
 use eileen_contracts::desktop::{
     DesktopChange, DesktopDelta, DesktopState, PresentationState, Rect, WindowInfo,
 };
 use eileen_contracts::harness::{
     AccountProblem, BrainEvent, BrainExit, BrainSlot, HookDecision, HookReply, HookRequest,
-    SessionToken, WorkerEvent, WorkerRefusal,
+    SessionSpec, SessionToken, WorkerCmd, WorkerEvent, WorkerRefusal,
 };
 use eileen_contracts::hud::{HudInput, HudInputLine, MAX_LINE_BYTES, PROTOCOL_VERSION};
 use eileen_contracts::ids::{Envelope, MonoTime, Personal, TraceCtx, TurnId, Untrusted, WallTime};
@@ -59,6 +61,7 @@ fn worker_readiness_carries_the_pid_and_refusals_carry_only_a_reason() {
         (WorkerRefusal::MemoryPathReported, "memory_path_reported"),
         (WorkerRefusal::CliTooOld, "cli_too_old"),
         (WorkerRefusal::TimedOut, "timed_out"),
+        (WorkerRefusal::PermissionMode, "permission_mode"),
     ] {
         round_trip(&WorkerEvent::Refused { reason }, &json!({ "refused": { "reason": name } }));
     }
@@ -67,6 +70,34 @@ fn worker_readiness_carries_the_pid_and_refusals_carry_only_a_reason() {
         let account = json!({ "refused": { "reason": { "account": name } } });
         round_trip(&WorkerEvent::Refused { reason }, &account);
     }
+}
+
+#[test]
+fn a_worker_hears_of_the_bypass_mode_and_says_what_came_of_it() {
+    for on in [true, false] {
+        round_trip(&WorkerCmd::SetBypass { on }, &json!({ "set_bypass": { "on": on } }));
+        round_trip(&WorkerEvent::Bypass { on }, &json!({ "bypass": { "on": on } }));
+    }
+}
+
+/// A recording may hold a spec that was written before the mode was there.
+#[test]
+fn a_session_spec_that_does_not_name_the_bypass_mode_starts_without_it() {
+    let mut spec = json!({
+        "session": "ws_01M3250V000000000000000001", "pool": null, "kind": "coding",
+        "route": "claude", "model": "mid", "effort": null, "cwd": "run/s/cwd", "worktree": null,
+        "snapshot_ref": null, "append_system_prompt": "", "toolsets": ["worker"],
+        "allowed_tools": [], "extra_mcp_servers": [], "builtin_tools": [],
+        "disallowed_tools": [], "plugin_dirs": [], "snapshot": null, "resume_session": null,
+        "chrome": false, "env": "worker_denylist", "build_slot": null, "memory_limit_mb": null,
+        "trace": { "turn": null, "job": null, "call": null },
+        "hook_endpoint": { "port": 9, "path": "hooks", "token": "" },
+        "shim": { "pipe": "p", "token": "" },
+    });
+    let read = |spec: &Value| serde_json::from_value::<SessionSpec>(spec.clone()).unwrap();
+    assert!(!read(&spec).bypass, "a spec from before the mode");
+    spec["bypass"] = json!(true);
+    assert!(read(&spec).bypass, "one that names it");
 }
 
 /// Every problem with an account, in a worker's refusal and in a brain's exit alike.
@@ -107,6 +138,13 @@ fn a_brain_s_exit_says_why_and_one_from_before_reasons_still_reads() {
     }
     let before = json!({ "exited": { "which": "primary", "instance": 7, "code": 1 } });
     assert_eq!(serde_json::from_value::<BrainEvent>(before).unwrap(), exited(BrainExit::Other));
+}
+
+#[test]
+fn a_repository_that_nobody_vouches_for_may_name_a_program() {
+    let fact = json!({ "command": 1, "git_dir": "/r/.git", "job_repo": true, "has_hooks": false });
+    let fact: GitFact = serde_json::from_value(fact).unwrap();
+    assert_eq!((fact.folder, fact.names_programs), (0, true));
 }
 
 #[test]
@@ -316,7 +354,7 @@ fn a_hook_answer_line_names_the_input_it_answers() {
         mono: MonoTime(5),
         reply: HookReply::PreToolUse {
             request: 3,
-            decision: HookDecision::Ask { reason: "tier 2".to_owned() },
+            decision: HookDecision::Ask { reason: "tier 2".to_owned(), words: None },
         },
     });
     round_trip(
@@ -325,10 +363,26 @@ fn a_hook_answer_line_names_the_input_it_answers() {
             "hook_answer": {
                 "input": 12,
                 "mono": 5,
-                "reply": { "pre_tool_use": { "request": 3, "decision": { "ask": { "reason": "tier 2" } } } }
+                "reply": { "pre_tool_use": { "request": 3, "decision": { "ask": { "reason": "tier 2", "words": null } } } }
             }
         }),
     );
+}
+
+/// A record from before an `ask` could bring words reads as one without any.
+#[test]
+fn a_decision_brings_its_words_beside_it() {
+    round_trip(
+        &HookDecision::Tell { words: "for you".to_owned() },
+        &json!({ "tell": { "words": "for you" } }),
+    );
+    let ask = |words| HookDecision::Ask { reason: "tier 2".to_owned(), words };
+    round_trip(
+        &ask(Some("for you".to_owned())),
+        &json!({ "ask": { "reason": "tier 2", "words": "for you" } }),
+    );
+    let old = json!({ "ask": { "reason": "tier 2" } });
+    assert_eq!(serde_json::from_value::<HookDecision>(old).unwrap(), ask(None));
 }
 
 /// The session file of section 3.3.9, as the plan writes it.

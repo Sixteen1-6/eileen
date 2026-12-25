@@ -59,6 +59,8 @@ pub struct Talk<W: Write> {
     tty: Option<Box<dyn Tty>>,
     /// The title of its window, where that has one.
     title: Option<Title>,
+    /// Whether what it shows goes to a terminal.
+    seen: bool,
 }
 
 /// Whether there is a person at this process's terminal. An agent that runs a command has none, so
@@ -86,14 +88,27 @@ impl Talk<Stdout> {
         // would wait for it before the program ends.
         let reads = move || read_lines(io::stdin().lock(), &lines);
         drop(spawn_named("mesh.typed", reads).map_err(cannot(USE))?);
-        let talk = Self::new(typed, io::stdout());
-        // FIXME(BUILD.md 2.20, S2): a Windows console shows what sets a title as text, until a call
-        // of the system that nothing here makes yet.
-        let has_window = io::stdout().is_terminal() && !cfg!(windows);
-        let talk = if has_window { talk.titled(|name| env::var_os(name)) } else { talk };
+        let talk = Self::new(typed, io::stdout()).on_screen();
         #[cfg(unix)]
         let talk = talk.at(Box::new(tty::Ends { typed: io::stdin(), shown: io::stdout() }));
         Ok(talk)
+    }
+
+    /// Whoever reads what this process writes, where nobody can type.
+    #[must_use]
+    pub fn output() -> Self {
+        Self::nobody(io::stdout()).on_screen()
+    }
+
+    /// The same, and it knows of the terminal that the output goes to, if it is one.
+    fn on_screen(self) -> Self {
+        if !io::stdout().is_terminal() {
+            return self;
+        }
+        let talk = self.seen();
+        // FIXME(BUILD.md 2.20, S2): a Windows console shows what sets a title as text, until a call
+        // of the system that nothing here makes yet.
+        if cfg!(windows) { talk } else { talk.titled(|name| env::var_os(name)) }
     }
 }
 
@@ -101,13 +116,20 @@ impl<W: Write> Talk<W> {
     /// Whoever types the lines of `typed` and reads `shown`.
     #[must_use]
     pub const fn new(typed: Receiver<Typed>, shown: W) -> Self {
-        Self { typed, shown, tty: None, title: None }
+        Self { typed, shown, tty: None, title: None, seen: false }
     }
 
     /// The same person, at this terminal.
     #[cfg(any(unix, test))]
     pub(super) fn at(mut self, tty: Box<dyn Tty>) -> Self {
         self.tty = Some(tty);
+        self
+    }
+
+    /// The same, and what it shows goes to a terminal.
+    #[must_use]
+    pub(super) const fn seen(mut self) -> Self {
+        self.seen = true;
         self
     }
 
@@ -122,6 +144,13 @@ impl<W: Write> Talk<W> {
     pub fn nobody(shown: W) -> Self {
         let (_, typed) = channel::bounded("mesh.typed", MAX_TYPED);
         Self::new(typed, shown)
+    }
+
+    /// Whether somebody can see what it shows, as far as this program can tell: a terminal shows
+    /// it. A file or another program does not.
+    #[must_use]
+    pub const fn is_seen(&self) -> bool {
+        self.seen
     }
 
     /// Whether somebody can type, now or later.
