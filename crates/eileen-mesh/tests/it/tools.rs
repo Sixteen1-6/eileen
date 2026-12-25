@@ -91,6 +91,14 @@ async fn turn(
                 }
             }
         },
+        // Works until it is told to end. Its turn is over then, and it takes so many seconds to go.
+        "linger" => {
+            while session.next().await.is_some() {}
+            let summary = Untrusted::new("cut short".to_owned());
+            session.report(AgentEvent::TurnEnded { failed: true, summary });
+            sleep(SECOND * rest.parse().unwrap_or(0)).await;
+            None
+        }
         "ask" => {
             let text = Untrusted::new(rest.to_owned());
             let choices = ["red", "blue"].map(|word| Untrusted::new(word.to_owned())).to_vec();
@@ -368,6 +376,12 @@ async fn a_model_starts_an_agent_gives_it_more_work_and_stops_it() {
     let stopped = world.call("mesh_stop", json!({"agent": agent})).await.unwrap();
     assert_eq!(stopped["state"], "ended");
     assert_eq!(world.count().await, [1, 0], "it is still there to be read");
+
+    let agent = world.start("Desk", "linger 3").await;
+    world.later().await;
+    let asked = Instant::now();
+    let stopped = world.call("mesh_stop", json!({"agent": agent})).await.unwrap();
+    assert_eq!((asked.elapsed(), &stopped["state"]), (SECOND * 3, &json!("ended")));
 }
 
 #[tokio::test(start_paused = true)]
@@ -509,13 +523,27 @@ async fn an_interrupt_ends_the_turn_and_keeps_the_agent() {
     let one = json!({"agent": agent});
     let interrupted = world.call("mesh_interrupt", one.clone()).await.unwrap();
     assert_eq!(interrupted["state"], "idle", "it is over once the call returns");
+    let asked = Instant::now();
+    let idle = world.call("mesh_interrupt", one.clone()).await.unwrap();
+    assert_eq!((asked.elapsed(), &idle["state"]), (Duration::ZERO, &json!("idle")));
     world.call("mesh_tell", json!({"agent": agent, "text": "more"})).await.unwrap();
     assert_eq!(world.later().await["state"], "idle");
     let heard = world.heard_and_said(&agent).await;
     assert_eq!(heard, ["work", "interrupted", "more", "did more"]);
 
-    // Its computer goes away before the end of the turn can be seen.
+    // Its first turn takes three seconds to end, and a message waits for it.
+    let agent = world.start("Desk", "work 3").await;
+    let two = json!({"agent": agent});
     world.call("mesh_tell", json!({"agent": agent, "text": "work"})).await.unwrap();
+    let asked = Instant::now();
+    let interrupted = world.call("mesh_interrupt", two.clone()).await.unwrap();
+    assert_eq!((asked.elapsed(), &interrupted["state"]), (SECOND * 3, &json!("working")));
+    assert_eq!(world.heard_and_said(&agent).await, ["work 3", "work", "interrupted"]);
+    let interrupted = world.call("mesh_interrupt", two).await.unwrap();
+    assert_eq!(interrupted["state"], "idle", "nothing waits any more");
+
+    // Its computer goes away before the end of the turn can be seen.
+    world.call("mesh_tell", json!({"agent": one["agent"], "text": "work"})).await.unwrap();
     world.net.set(0, Way::Late(2));
     let gone = async {
         sleep(SECOND).await;

@@ -35,6 +35,7 @@ use serde_json::Value;
 use thiserror::Error;
 use tokio::sync::broadcast;
 
+pub(crate) use self::wait::turn_over;
 use crate::node::{BUSY, Body, MachineId, Refusal};
 
 /// An answer on its way. Dropping it gives up the wait, not what was asked.

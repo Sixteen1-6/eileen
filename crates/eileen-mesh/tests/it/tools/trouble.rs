@@ -148,8 +148,8 @@ async fn a_lost_agent_may_be_on_a_computer_that_could_not_be_asked() {
 
 #[tokio::test(start_paused = true)]
 async fn every_call_ends_in_time_with_words_whatever_a_computer_does() {
-    let ways = [Way::Away, Way::Silent, Way::Mute, Way::Late(9), Way::Late(40), Way::Late(100)];
-    for way in ways.into_iter().chain([Way::Garbled]) {
+    let ways = [Way::Away, Way::Busy, Way::Silent, Way::Mute, Way::Garbled];
+    for way in ways.into_iter().chain([9, 40, 46, 100].map(Way::Late)) {
         for known in [true, false] {
             let mut world = World::new(&["Desk"]);
             let agent = world.start("Desk", "work").await;
@@ -165,7 +165,7 @@ async fn every_call_ends_in_time_with_words_whatever_a_computer_does() {
                 ("mesh_stop", json!({"agent": agent})),
             ] {
                 match world.call(tool, args).await {
-                    Ok(answer) => assert!(matches!(way, Way::Late(9 | 40)), "{way:?}: {answer}"),
+                    Ok(answer) => assert!(matches!(way, Way::Late(9..=46)), "{way:?}: {answer}"),
                     Err(words) => assert!(words.contains("\"Desk\""), "{tool} {way:?}: {words}"),
                 }
             }

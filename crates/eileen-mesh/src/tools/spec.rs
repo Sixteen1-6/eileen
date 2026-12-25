@@ -82,7 +82,8 @@ const ANSWER_SAYS: &str = "Answers the question an agent asks, with one answer f
     permission: when an agent needs one, only the person gives it, in Eileen.";
 
 const INTERRUPT_SAYS: &str = "Ends what an agent is doing now, not the agent: it keeps all it \
-    knows and takes your next message. A question it asked is withdrawn.";
+    knows and takes your next message. A question it asked is withdrawn. One with messages waiting \
+    goes on with the next, so it may still be working.";
 
 const STOP_SAYS: &str = "Ends an agent for good, whatever it is doing, and its programs with it. \
     Files it changed stay as they are. What it did can still be read for a while. Stop agents that \

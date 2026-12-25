@@ -60,7 +60,7 @@ use self::list::{Listed, Rooms, shown};
 pub use self::spec::{CONNECTOR, SpecError, specs};
 use self::together::{Asked, all};
 use self::trouble::{Of, Trouble};
-use crate::backend::{Machine, MeshBackend, MeshError, Pending, Reach};
+use crate::backend::{Machine, MeshBackend, MeshError, Pending, Reach, turn_over};
 use crate::node::MachineId;
 
 /// The longest a call waits for other computers. Its spec declares a little more.
@@ -220,7 +220,7 @@ impl MeshTools {
         let of = Of::Interrupt { again: open.again };
         let answer = ask(by, self.backend.interrupt(&machine, open.request)).await;
         // Its caller hears nothing before the turn is over, and may give up until then.
-        let answer = open.answered(self.over(&machine, answer, by).await);
+        let answer = open.answered(self.over(&machine, answer, Ends::Turn, by).await);
         self.agent(&machines, &machine, of, answer)
     }
 
@@ -228,21 +228,26 @@ impl MeshTools {
         let MeshOne { agent } = args;
         let (machines, machine) = self.on(agent, by).await?;
         let answer = ask(by, self.backend.stop(&machine, agent)).await;
-        let answer = self.over(&machine, answer, by).await;
+        let answer = self.over(&machine, answer, Ends::Agent, by).await;
         self.agent(&machines, &machine, Of::Stop, answer)
     }
 
-    /// Waits until what was told to end has ended, the turn or the agent. When that takes too long
-    /// or cannot be seen, the agent is given as it was last.
+    /// Waits until what was told to end has ended. When that takes too long or cannot be seen, the
+    /// agent is given as it was last.
     async fn over(
         &self,
         machine: &MachineId,
         answer: Result<Agent, MeshError>,
+        ends: Ends,
         by: Instant,
     ) -> Result<Agent, MeshError> {
         let agent = answer?;
         let within = by.saturating_duration_since(Instant::now()).min(END);
-        Ok(self.backend.wait(machine, agent.id, within).await.unwrap_or(agent))
+        let over: Pending<'_, Agent> = match ends {
+            Ends::Turn => Box::pin(turn_over(&*self.backend, machine, &agent, within)),
+            Ends::Agent => self.backend.wait(machine, agent.id, within),
+        };
+        Ok(ask(by, over).await.unwrap_or(agent))
     }
 
     /// The answer of a tool that gives one agent.
@@ -337,6 +342,13 @@ impl MeshTools {
     fn known(&self) -> MutexGuard<'_, Known> {
         self.known.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// What a call told to end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Ends {
+    Turn,
+    Agent,
 }
 
 /// Where some agents are.
