@@ -180,6 +180,16 @@ is still open. The platform-neutral parts that need no window are built ahead of
   Claude's note, so a short work area cuts the note first.
   Each voice is a button that sends `Answer` with the picker's id and the voice's place; a short
   work area shows the first voices that fit and counts the rest.
+- The common settings panel (the HUD half of acceptance 4): `HudPanel::CommonSettings` shows the
+  HUD's size, its opacity, its corner and whether it shows what was heard, each as a set of choices
+  read from `HudState.layout`. The value now is in the accent colour and takes no click; any other
+  sends `SetSetting` with the key and that value through the normal settings flow, so "undo that"
+  takes it back, and the panel says so. The size comes first, so the panel is cut from the other
+  end, and on a strip without room even for that the HUD is drawn at another size on offer while
+  the panel is open (Decisions). The accessibility table names a phrase per key and value, and any
+  other key or value is a gap, so a new control fails its test until it has one. Still to come from
+  other packages: the core opening the panel, from the tray or a phrase, and turning `SetSetting`
+  into a proposal (WP1 and WP7).
 - The question the layout asks the engine that draws the text, how many lines a text takes
   (`eileen_hud::text::TextMeasure`), and every text that may wrap moved over to it (Decisions).
   The renderer has to answer it, and to draw a text as `eileen_hud::draw::Text` says.
@@ -288,6 +298,13 @@ is still open. The platform-neutral parts that need no window are built ahead of
   thinly through a text of emoji or of a script that needs such characters, or written in plain
   spaces and tabs.
 
+- BUILD.md section 6.10 asks for settings "including the engine per voice and the brain
+  backends". The settings panel shows only what `HudState.layout` holds: which engines each voice
+  may use (installed, fast enough to talk live) and which brain backends are on offer come from
+  the core, so they need a field of their own before the panel can show them. `hud.suggestions`
+  is a HUD setting too, but `HudLayout` does not carry it, and `HudConfig` has no key for high
+  contrast, so neither is on the panel.
+
 ## Decisions
 
 - The intent outline is drawn on the overlay, one of BUILD.md's two windows, so the overlay's
@@ -394,6 +411,37 @@ is still open. The platform-neutral parts that need no window are built ahead of
     drawn, not drawn yet or failed to draw, and clicks by hand and by a program: 46,656 orders) and
     of five mutes and clicks on the mic (32,768) against the same rules written over the whole
     history (`session::tests::every_order`).
+- The settings panel offers a few values of each setting, one click each, and no button that goes
+  a step up or down. The panel moves and changes size with the HUD, so a "Larger" button would
+  leave the pointer behind with each click, and clicks in a row count as one
+  (`a_double_click_on_a_setting_changes_one`); the mic button can come under the pointer too, and
+  then the second click mutes, as any click there does. Voice reaches every value between. While the
+  panel is open the HUD stays at 85 percent opacity or more, as whenever it asks something, because
+  a faint panel would hide the way back; it says so at every opacity, so a click on one moves no
+  other (`a_click_on_an_opacity_moves_nothing_and_the_panel_says_when_it_will_show`). BUILD.md
+  section 1's E14 gives the corner and "make it smaller" as examples of what to say; the phrases
+  for a size in percent, the opacity and what Eileen hears are the accessibility table's own, for
+  WP7's grammar to take or the brain to understand. BUILD.md section 3.3.6 gains `CommonSettings`
+  with the amendment that pins the `hud` module.
+  - **Read.** Codex's settings panel
+    ([render.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/config_panel/render.rs),
+    [toggle.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/config_panel/toggle.rs),
+    Apache-2.0) and Handy's settings for its overlay and its microphone
+    ([ShowOverlay.tsx](https://github.com/cjpais/handy/blob/cbde284ecdd9c157a9fea81ee7459b4967f9d840/src/components/settings/ShowOverlay.tsx),
+    [MicrophoneSelector.tsx](https://github.com/cjpais/handy/blob/cbde284ecdd9c157a9fea81ee7459b4967f9d840/src/components/settings/MicrophoneSelector.tsx),
+    MIT). Ideas only; no code was copied.
+  - **The same.** Codex offers a number as five values too. The value now is marked, a change
+    applies at once, and what is sent is the new value, never a flip or a step.
+  - **Better here.** Both open a list for each setting; here every choice shows, one click away.
+    Handy can only reset a setting, such as the microphone, to its default, and neither of Codex's
+    files has a way to take a change back; here "undo that" brings back the value before, and so
+    does a click. A size could take that click away: at 200 percent three open approvals can leave
+    the panel no room, and the sizes would be gone. So the strip keeps room for them as it does for
+    Close, and when there is none at the size that is set, the HUD is drawn at the next smaller one
+    on offer that has it, or else a larger one, and says so ("Size: 200 percent, once there is
+    room"). On seven common screens the sizes then show at every size, whatever waits beside them,
+    and on a lower one either every size on offer shows them or none can
+    (`every_size_on_offer_shows_the_sizes_or_none_can`).
 - A question's options, a contact sheet's images and the voices are numbered, so nobody has to
   count to say "the second one". What the user picks is a place in a list with an id. BUILD.md
   section 3.3.6 gains the picker's id with the amendment that pins the `hud` module.

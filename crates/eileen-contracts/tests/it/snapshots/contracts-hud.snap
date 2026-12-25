@@ -1003,6 +1003,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "object"
         },
         {
+          "const": "common_settings",
+          "description": "The common settings as clickable controls (BUILD.md section 1, E14): where the HUD sits,\nits size and opacity, and whether it shows what was heard, read from `HudState.layout`.\nEach control sends `HudInput::SetSetting` through the normal settings flow.",
+          "type": "string"
+        },
+        {
           "additionalProperties": false,
           "description": "A drafted skill held for review.",
           "properties": {
