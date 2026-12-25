@@ -316,14 +316,13 @@ impl Run {
         let (request, answer) = world.flight.remove(which);
         let number = request.number;
         let went = match way {
-            Way::GetsThere => Ok(()),
             Way::Fails => Err(away()),
             Way::IsLate => Err(refused(NOT_OPEN)),
             Way::NotShown if answer == Answer::Yes => {
                 world.unshown.insert(number);
                 Err(refused(NOT_SHOWN))
             }
-            Way::NotShown => Ok(()),
+            Way::GetsThere | Way::NotShown => Ok(()),
         };
         if way == Way::Fails && !matches!(answer, Answer::Rule(_)) {
             world.failed.insert(number);

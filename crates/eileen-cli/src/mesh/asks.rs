@@ -482,8 +482,8 @@ impl Asks {
                 continue;
             }
             let stopped = self.noes.get(&ask.key.agent).is_some_and(Noes::stop);
-            let rule = ask.rule.or(self.nobody.then_some(Rule::Nobody));
-            if let Some(rule) = rule.or(stopped.then_some(Rule::Stopped)) {
+            let rule = ask.rule.or_else(|| self.nobody.then_some(Rule::Nobody));
+            if let Some(rule) = rule.or_else(|| stopped.then_some(Rule::Stopped)) {
                 let answer = Answer::Rule(rule.for_the_agent());
                 out.send(&ask.request, answer.clone());
                 ask.stage = Stage::Sent(answer);

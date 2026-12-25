@@ -61,7 +61,8 @@ impl Network for Cable {
             if there.send(Box::new(end)).await.is_err() {
                 pending::<()>().await;
             }
-            Ok(Box::new(here) as Wire)
+            let here: Wire = Box::new(here);
+            Ok(here)
         });
         Box::pin(async { vec![way] })
     }
@@ -110,18 +111,22 @@ async fn an_agent_on_another_computer_hears_what_the_person_here_answers() {
     studio.pair(desk.keys().public(), "desk", Some("desk:46370")).unwrap();
     desk.pair(studio.keys().public(), "studio", None).unwrap();
     let (cable, socket) = channel::bounded("test.cable", ROOM);
-    let (hears, mut heard) = channel::bounded("test.heard", ROOM);
+    let (tells, mut heard) = channel::bounded("test.heard", ROOM);
     let (desk, desks) = node(desk, Nobody, Nobody);
-    let (_studio, studios) = node(studio, Wants(hears), Cable(cable));
+    let (_studio, studios) = node(studio, Wants(tells), Cable(cable));
 
     let (mut person, asked) = (Reader::default(), Asked::new());
     asked.check.set_person(FakePerson::Answers(CheckAnswer::Allowed));
     let (keys, typed) = channel::bounded("test.typed", ROOM);
-    let talk = Talk::new(typed, person.screen.clone());
-    let asker = Some((desk.permits(false).unwrap(), asked.person()));
     let (over, ended) = oneshot::channel::<()>();
-    let ends = async { drop(ended.await) };
-    let terminal = spawn("test.terminal", runs(talk, asker, desk.events(), comes, ends));
+    let terminal = runs(
+        Talk::new(typed, person.screen.clone()),
+        Some((desk.permits(false).unwrap(), asked.person())),
+        desk.events(),
+        comes,
+        async { drop(ended.await) },
+    );
+    let terminal = spawn("test.terminal", terminal);
     let desks = spawn("test.desk", desks.run(Some(Box::new(Socket(socket))), pending()));
     let studios = spawn("test.studio", studios.run(None, pending()));
 

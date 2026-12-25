@@ -4,6 +4,7 @@
 mod nodes;
 
 use std::collections::VecDeque;
+use std::future::ready;
 use std::io;
 use std::sync::{Mutex, PoisonError};
 
@@ -59,9 +60,9 @@ impl Reader {
         let reads = async {
             loop {
                 let shown = self.screen.shown();
-                let new = &shown[self.read..];
-                if let Some(at) = new.find(words) {
-                    return new[..at + words.len()].to_owned();
+                let new = shown.get(self.read..).unwrap_or_default();
+                if let Some((before, _)) = new.split_once(words) {
+                    return format!("{before}{words}");
                 }
                 self.screen.0.1.notified().await;
             }
@@ -93,13 +94,17 @@ impl Source for Arc<Agents> {
         self.open.lock().unwrap().clone()
     }
 
-    async fn settle(&self, request: &Request, answer: Answer) -> Result<(), MeshError> {
+    fn settle(
+        &self,
+        request: &Request,
+        answer: Answer,
+    ) -> impl Future<Output = Result<(), MeshError>> + Send {
         self.told.lock().unwrap().push(answer);
-        if let Some(why) = self.ways.lock().unwrap().pop_front() {
-            return Err(why);
+        let fails = self.ways.lock().unwrap().pop_front();
+        if fails.is_none() {
+            self.open.lock().unwrap().retain(|open| open != request);
         }
-        self.open.lock().unwrap().retain(|open| open != request);
-        Ok(())
+        ready(fails.map_or(Ok(()), Err))
     }
 }
 
@@ -137,8 +142,8 @@ impl Table {
         let terminal = Terminal::new(talk, Arc::clone(&agents), asked.person());
         let ends = async { drop(ended.await) };
         let runs = spawn("test.terminal", terminal.runs(news, says, ends));
-        let (keys, _watching) = (Some(keys), watching);
-        Self { person, keys, agents, events, asked, opens, _watching, over, runs }
+        let keys = Some(keys);
+        Self { person, keys, agents, events, asked, opens, _watching: watching, over, runs }
     }
 
     fn happens(&self, what: Happened) {

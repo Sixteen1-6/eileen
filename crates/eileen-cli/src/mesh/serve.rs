@@ -348,20 +348,20 @@ mod tests {
 
     #[tokio::test]
     async fn the_other_computers_hear_of_somebody_to_ask_only_where_there_is() {
-        let asked = Asked::new();
-        let (has, none) = (None, Some(PlatformError::Unavailable { what: "the check" }));
-        for (may_ask, person, check, why) in [
-            (true, Some(asked.person()), &has, None),
-            (false, Some(asked.person()), &has, Some(NOBODY_TYPES)),
-            (true, Some(asked.person()), &none, Some(NO_CHECK)),
-            (true, None, &has, Some(NO_CHECK)),
+        let system = Asked::new();
+        for (may_ask, person, has_check, why) in [
+            (true, Some(system.person()), true, None),
+            (false, Some(system.person()), true, Some(NOBODY_TYPES)),
+            (true, Some(system.person()), false, Some(NO_CHECK)),
+            (true, None, true, Some(NO_CHECK)),
         ] {
-            asked.check.set_cannot_ask(check.clone());
+            let missing = PlatformError::Unavailable { what: "the check" };
+            system.check.set_cannot_ask((!has_check).then_some(missing));
             let node = node();
-            let asker = asker(&node, may_ask, person).await;
+            let given = asker(&node, may_ask, person).await;
             // Whoever takes it has the node say so at each greeting, and it can be taken once.
             assert_eq!(node.permits(false).is_some(), why.is_some(), "{why:?}");
-            assert_eq!(asker.err(), why);
+            assert_eq!(given.err(), why);
         }
     }
 

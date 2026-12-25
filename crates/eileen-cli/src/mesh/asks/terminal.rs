@@ -154,7 +154,7 @@ impl<W: Write, S: Source> Terminal<W, S> {
         says: impl Fn(&MeshEvent) -> Option<String>,
         over: impl Future<Output = ()>,
     ) {
-        let (mut over, mut types) = (pin!(over), true);
+        let (mut over, mut listens) = (pin!(over), true);
         // What was open before this program started.
         self.looks();
         loop {
@@ -166,8 +166,8 @@ impl<W: Write, S: Source> Terminal<W, S> {
             tokio::select! {
                 biased;
                 () = &mut over => break,
-                typed = self.hands.talk.typed(), if types => {
-                    types = typed.is_some();
+                typed = self.hands.talk.typed(), if listens => {
+                    listens = typed.is_some();
                     let now = self.hands.now();
                     if let Some(Typed { line, at }) = typed {
                         let at = at.saturating_duration_since(self.hands.start);

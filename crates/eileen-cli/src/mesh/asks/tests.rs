@@ -275,7 +275,7 @@ fn a_line_typed_before_a_request_could_be_read_counts_for_nothing() {
         let mut home = Home::default();
         home.wants(run(1));
         assert_eq!(home.types_at_once(line), all([EARLY]), "{line:?}");
-        home.later(READ - Duration::from_nanos(1));
+        home.later(READ.checked_sub(Duration::from_nanos(1)).unwrap());
         assert_eq!(home.types_at_once(line), all([EARLY]), "{line:?}");
         home.later(Duration::from_nanos(1));
         assert_ne!(home.types_at_once(line), all([EARLY]), "{line:?}");
@@ -284,7 +284,7 @@ fn a_line_typed_before_a_request_could_be_read_counts_for_nothing() {
     let mut home = Home::default();
     home.did.stands_still = MINUTE;
     assert_eq!(home.wants(run(1)), all(["rings", "asks 1"]));
-    let typed = MINUTE - SECOND;
+    let typed = MINUTE.checked_sub(SECOND).unwrap();
     home.did.now = 2 * MINUTE;
     home.asks.typed("yes", typed, home.did.now, &mut home.did);
     assert_eq!(home.did(), all([EARLY]));
@@ -395,7 +395,7 @@ fn a_request_runs_out_here_too() {
     second.want.waits_s = 60;
     home.wants(run(1));
     home.wants(second);
-    assert_eq!(home.later(MINUTE - SECOND), all([]));
+    assert_eq!(home.later(MINUTE.checked_sub(SECOND).unwrap()), all([]));
     let unseen = "A request of Claude on studio (agent-2) ran out before its turn came.";
     assert_eq!(home.later(SECOND), all([unseen]));
     home.types("yes");
@@ -406,7 +406,7 @@ fn a_request_runs_out_here_too() {
     assert_eq!(home.asks.due(), None);
     // The other computer began to count a little earlier.
     home.wants(run(3));
-    home.later(30 * MINUTE - NEAR);
+    home.later((30 * MINUTE).checked_sub(NEAR).unwrap());
     assert_eq!(home.closes(3), all([&late]));
 }
 
@@ -548,7 +548,7 @@ fn a_no_of_eileens_own_goes_again_until_it_got_there() {
     let rule = format!("rule for 1: {}", Rule::Blocked.for_the_agent());
     assert_eq!(home.wants(request).last(), Some(&rule));
     assert_eq!(home.went(1, Err(away())), all([]), "the person has nothing to do about it");
-    assert_eq!(home.later(AGAIN - SECOND), all([]));
+    assert_eq!(home.later(AGAIN.checked_sub(SECOND).unwrap()), all([]));
     assert_eq!(home.later(SECOND), all([&rule]));
     home.went(1, Err(away()));
     assert_eq!(home.later(AGAIN), all([&rule]));
