@@ -5,10 +5,10 @@ use std::collections::BTreeSet;
 use eileen_contracts::hud::{Corner, HudInput, HudPanel, HudState};
 use eileen_contracts::ids::{JobId, TurnId};
 use eileen_contracts::record::BlobRef;
-use eileen_contracts::schema::catalogue;
 use serde_json::{Value, json};
 
 use super::{DESKTOP, Session, click, confirm, find, not_for_eileen, reply, show, showing};
+use crate::protocol::samples::{kind, kinds};
 use crate::session::{MIN_SETTLE, same_panel};
 use crate::text::FixedWidth;
 
@@ -108,6 +108,7 @@ fn panels() -> Vec<[Option<Value>; 3]> {
         (sheet(1, "a"), sheet(1, "b"), Some(sheet(2, "a"))),
         (diff(job, "a"), diff(job, "b"), Some(diff(other_job, "a"))),
         (settings(first, "a"), settings(first, "b"), Some(settings(second, "a"))),
+        (json!("common_settings"), json!("common_settings"), None),
         (draft("open", "a"), draft("open", "b"), Some(draft("close", "a"))),
         (
             route_proposal(route, "a"),
@@ -126,12 +127,11 @@ fn panels() -> Vec<[Option<Value>; 3]> {
 #[test]
 fn each_kind_of_panel_is_the_same_while_it_is_about_the_same_thing() {
     let read = |panel: &Value| serde_json::from_value::<HudPanel>(panel.clone()).unwrap();
-    let name = |panel: &Value| panel.as_object().unwrap().keys().next().unwrap().clone();
-    let mut kinds = BTreeSet::new();
+    let mut rows = BTreeSet::new();
     let mut last = None;
     for [seen, same, other] in panels() {
         let seen = seen.unwrap();
-        kinds.insert(name(&seen));
+        rows.insert(kind(&seen));
         let is_same = |now: &HudPanel| same_panel(Some(&read(&seen)), Some(now));
         assert!(is_same(&read(&same.unwrap())), "{seen}");
         assert!(other.is_none_or(|other| !is_same(&read(&other))), "{seen}");
@@ -139,7 +139,5 @@ fn each_kind_of_panel_is_the_same_while_it_is_about_the_same_thing() {
         assert!(!same_panel(Some(&read(&seen)), None) && !same_panel(None, Some(&read(&seen))));
         last = Some(read(&seen));
     }
-    let contract = catalogue().modules["hud"]["HudPanel"]["oneOf"].clone();
-    let all = contract.as_array().unwrap().iter().map(|kind| kind["required"][0].clone());
-    assert_eq!(kinds, all.map(|kind| kind.as_str().unwrap().to_owned()).collect());
+    assert_eq!(rows, kinds("HudPanel"), "a row for each kind the contract has");
 }
