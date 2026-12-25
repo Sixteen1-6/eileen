@@ -1,17 +1,17 @@
 //! Eileen's desktop control (BUILD.md section 2.6): the neutral MCP server behind the 18
 //! `desktop_*` tools, with their per-op tiers, safety rules, grounding, element indexing,
 //! self-healing selectors, DPI mapping and the insertion ladder, run as the `eileen-desktop`
-//! sidecar. A lib and a binary. WP5 builds it a module at a time; until the server exists, the
-//! binary says it is not built yet.
+//! sidecar. A lib and a binary. WP5 builds it a module at a time, and [`specs`] lists the tools
+//! that are built. Until the server has its wire, the binary says it is not built yet.
 //!
 //! # Owns
 //!
-//! - The tool handlers and their `ToolSpec`s, the target categories from `app-categories.toml`
-//!   ([`categories`]), the key chords `desktop_press_keys` refuses, Eileen's own hotkeys among them
-//!   ([`keys`]), typed-text redaction, the send-like word list with its localized forms
-//!   ([`send_like`]), per-app grants, the per-call tier those rules set ([`tiers`]), the checks
-//!   right before each input event ([`guard`]), whether closing a window could lose work
-//!   ([`unsaved`]), and the host and address of a browser's page ([`address`]).
+//! - The tool handlers ([`server`]) and their `ToolSpec`s ([`specs`]), the target categories from
+//!   `app-categories.toml` ([`categories`]), the key chords `desktop_press_keys` refuses, Eileen's
+//!   own hotkeys among them ([`keys`]), typed-text redaction, the send-like word list with its
+//!   localized forms ([`send_like`]), per-app grants, the per-call tier those rules set
+//!   ([`tiers`]), the checks right before each input event ([`guard`]), whether closing a window
+//!   could lose work ([`unsaved`]), and the host and address of a browser's page ([`address`]).
 //! - Selector identity and evidence-based re-finding ([`refind`]), the outline of a window that
 //!   gives its elements their indexes ([`tree`]), the reads those belong to ([`snapshots`]) and
 //!   what changed since ([`recheck`]), what `desktop_wait_for` waits for ([`wait`]), what the user
@@ -37,8 +37,8 @@
 //!   acceptance 10 tests both). A blocked combo refuses every chord with its key and at least
 //!   its modifiers, so holding another modifier never lowers a chord's tier (`keys`'s tests and
 //!   the `key_chord` fuzz target check it).
-//! - Every UI Automation string enters through `eileen_contracts::desktop::sanitize` (check 26
-//!   keeps the strings `Untrusted`; WP5 adds the test).
+//! - Every text leaves the server through `eileen_contracts::desktop::sanitize`, and of a private
+//!   window only the name of its app does (`server`'s tests).
 //!
 //! # Boundaries
 //!
@@ -97,8 +97,10 @@ pub mod recheck;
 pub mod refind;
 pub mod selection;
 pub mod send_like;
+pub mod server;
 pub mod show;
 pub mod snapshots;
+pub mod specs;
 pub mod state;
 pub mod tiers;
 pub mod tree;
