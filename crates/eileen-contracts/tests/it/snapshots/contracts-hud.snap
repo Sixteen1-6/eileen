@@ -346,13 +346,13 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
-          "description": "Answer a confirm panel, a contact sheet, a clarifying question or a route proposal.",
+          "description": "Answer a confirm panel, a contact sheet, the voice picker or a clarifying question.",
           "properties": {
             "answer": {
               "additionalProperties": false,
               "properties": {
                 "id": {
-                  "description": "The question's id.",
+                  "description": "The question's id. The panels it answers take their ids from one counter, so an answer\nthat arrives after another of them opened is not taken for that one.",
                   "format": "uint64",
                   "minimum": 0,
                   "type": "integer"
@@ -374,6 +374,29 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           },
           "required": [
             "answer"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Accept a route proposal (BUILD.md section 2.5). A server and a link scheme become a Safety\nsettings change that asks for the user's approval; a link to an app's scripting interface\nis stored as an approved fact with no further question, so this click is the approval.",
+          "properties": {
+            "accept_route": {
+              "additionalProperties": false,
+              "properties": {
+                "proposal": {
+                  "$ref": "#/$defs/RouteProposalId",
+                  "description": "The proposal."
+                }
+              },
+              "required": [
+                "proposal"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "accept_route"
           ],
           "type": "object"
         },
@@ -1019,67 +1042,10 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
-          "description": "A route proposal, shown only from registry fields.",
+          "description": "A route proposal.",
           "properties": {
             "route_proposal": {
-              "properties": {
-                "app": {
-                  "description": "The app.",
-                  "type": "string"
-                },
-                "from_app_vendor": {
-                  "description": "The namespace is a domain listed for this app.",
-                  "type": "boolean"
-                },
-                "note": {
-                  "description": "The worker's note, fenced.",
-                  "type": "string",
-                  "x-eileen-text": "untrusted"
-                },
-                "package": {
-                  "description": "The package.",
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "x-eileen-text": "untrusted"
-                },
-                "proposal": {
-                  "$ref": "#/$defs/RouteProposalId",
-                  "description": "The proposal."
-                },
-                "publisher": {
-                  "description": "The verified namespace's display.",
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "server": {
-                  "description": "The server's name.",
-                  "type": "string",
-                  "x-eileen-text": "untrusted"
-                },
-                "source_url": {
-                  "description": "The source repository.",
-                  "type": "string",
-                  "x-eileen-text": "untrusted"
-                },
-                "verified": {
-                  "description": "Matched to a registry entry.",
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "proposal",
-                "app",
-                "server",
-                "from_app_vendor",
-                "verified",
-                "source_url",
-                "note"
-              ],
-              "type": "object"
+              "$ref": "#/$defs/RoutePanel"
             }
           },
           "required": [
@@ -1093,6 +1059,12 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "properties": {
             "voice_picker": {
               "properties": {
+                "id": {
+                  "description": "The picker's id, for the answer.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "samples": {
                   "description": "A sample of each.",
                   "items": {
@@ -1109,6 +1081,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 }
               },
               "required": [
+                "id",
                 "voices",
                 "samples"
               ],
@@ -1710,6 +1683,72 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "required": [
         "muted",
         "epoch"
+      ],
+      "type": "object"
+    },
+    "RoutePanel": {
+      "description": "A route proposal on the HUD. A server's fields come from its registry entry alone. No registry\nvouches for the other kinds, so `verified` is false and Claude suggested them.",
+      "properties": {
+        "app": {
+          "description": "The app.",
+          "type": "string"
+        },
+        "from_app_vendor": {
+          "description": "The namespace is a domain listed for this app.",
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/$defs/RouteKind",
+          "description": "The kind of route, which decides what accepting it does ([`HudInput::AcceptRoute`])."
+        },
+        "note": {
+          "description": "The worker's note, fenced.",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        },
+        "package": {
+          "description": "What accepting a server installs: the package's name, its exact version and where it comes\nfrom, as in `@bmd/resolve-mcp@1.2.0 (npm)`. A server without one cannot be accepted.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-eileen-text": "untrusted"
+        },
+        "proposal": {
+          "$ref": "#/$defs/RouteProposalId",
+          "description": "The proposal."
+        },
+        "publisher": {
+          "description": "The verified namespace's display.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "server": {
+          "description": "The server's name; for links to the app the scheme they start with, with its colon\n(`obsidian:`); for its scripting interface what the guide is called.",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        },
+        "source_url": {
+          "description": "The server's source repository, or the guide's link. The core sends none with a user name\nbefore its site, as in `https://example.com@other.example`, which reads as the wrong site.",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        },
+        "verified": {
+          "description": "Matched to a registry entry.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "proposal",
+        "app",
+        "kind",
+        "server",
+        "from_app_vendor",
+        "verified",
+        "source_url",
+        "note"
       ],
       "type": "object"
     },

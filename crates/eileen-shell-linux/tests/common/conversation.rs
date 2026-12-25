@@ -91,7 +91,7 @@ use std::time::Duration;
 use eileen_audio::{StreamFormat, WavClip};
 use eileen_contracts::harness::SessionToken;
 use eileen_contracts::ids::SessionId;
-use eileen_runtime::cli::{OWNER_PIPE, sessions_pipe};
+use eileen_runtime::cli::{CliError, OWNER_PIPE, sessions_pipe};
 use eileen_runtime::speech::pipe_name;
 use eileen_supervisor::{Child, ChildSpec, spawn};
 use rustix::process::{Pid, Signal, getpid, kill_process, set_child_subreaper};
@@ -191,12 +191,13 @@ fn is_talk(line: &str) -> bool {
     TALK.iter().any(|label| line.starts_with(label))
 }
 
-/// What a run wrote to stderr that ended before any talk naming the owner's pipe, which another
-/// Eileen holds, from the lines [`answered`] read; `None` when they fail otherwise.
+/// What a run wrote to stderr that ended before any talk because another Eileen runs, from the lines
+/// [`answered`] read; `None` when they fail otherwise.
 pub(super) fn refused(lines: &[Line]) -> Option<&str> {
     let (Err(complaint), before) = lines.split_last()? else { return None };
     let at_start = !before.iter().flatten().any(|line| is_talk(line));
-    (at_start && complaint.contains(OWNER_PIPE)).then_some(complaint)
+    let runs = CliError::AlreadyRuns.to_string();
+    (at_start && complaint.contains(&runs)).then_some(complaint)
 }
 
 /// The folder the programs are in, or `None`, saying what to build, where one is missing outside

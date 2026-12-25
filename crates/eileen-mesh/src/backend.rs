@@ -84,7 +84,8 @@ pub struct MeshEvent {
 /// What happened.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Happened {
-    /// The computer can be reached.
+    /// The computer can be reached, and asked something from now on. That an agent of its earlier
+    /// run is [`Happened::Gone`] may be told first.
     Up,
     /// It cannot be reached any more.
     Away,
@@ -181,7 +182,8 @@ pub const fn needs_somebody(agent: &Agent) -> bool {
 /// - There is no recap here, since every backend would make the same one: it is made above them, of
 ///   what [`Self::read`] gives.
 pub trait MeshBackend: Send + Sync {
-    /// Every paired computer.
+    /// Every paired computer that takes this one's orders. The others, its homes, are left out,
+    /// since nothing here can be asked of them.
     fn machines(&self) -> Pending<'_, Vec<Machine>>;
     /// The routes a computer can start, and its agents.
     fn agents<'a>(&'a self, machine: &'a MachineId) -> Pending<'a, AgentList>;
