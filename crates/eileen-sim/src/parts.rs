@@ -982,6 +982,7 @@ fn tool_call(
         paths: Vec::new(),
         urls: Vec::new(),
         traceparent: None,
+        tool_use_id: None,
     })
 }
 

@@ -186,6 +186,11 @@ impl Outbox {
         })
     }
 
+    /// Whether nothing waits to be sent.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
     /// Whether [`Outbox::send`] left something only for want of room. Nobody rings a bell for
     /// that, so [`Stages::ready`](crate::pipe::Stages::ready) has to say it.
     pub(crate) const fn more(&self) -> bool {
