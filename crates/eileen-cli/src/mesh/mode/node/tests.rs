@@ -8,6 +8,7 @@ use eileen_contracts::ids::{AgentId, Untrusted};
 use eileen_mesh::node::MachineId;
 use eileen_rt::channel;
 use eileen_rt::task::spawn;
+use eileen_trace::test_support::capture;
 use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, yield_now};
 use tokio::time::{advance, timeout};
@@ -134,6 +135,29 @@ fn no_name_can_look_like_a_line_of_eileens_own() {
     assert_eq!(whom(&for_one(1, " ", None)), "an agent from desk");
     let odd = Shown { computer: "Kim's desk".to_owned(), ..on(1, None) };
     assert_eq!(whom(&odd), "the agents from “Kim's desk”");
+}
+
+/// Whoever reads the log finds when it was on here and for which home, and no name.
+#[test]
+fn the_log_says_when_each_begins_and_ends() {
+    let (link, _board) = halves(Homes::default());
+    let (all, one) = (on(1, None), for_one(2, "fix-login", None));
+    let [begins, ends] = ["on", "over"].map(|is| format!("the bypass mode is {is} here"));
+    for (now, says) in [
+        (vec![all.clone()], Some((&begins, &all))),
+        (vec![all.clone(), one.clone()], Some((&begins, &one))),
+        (vec![all.clone(), one.clone()], None),
+        (vec![one.clone()], Some((&ends, &all))),
+        (vec![], Some((&ends, &one))),
+    ] {
+        let ((), log) = capture(|| link.passes(now));
+        let said =
+            log.events.iter().map(|line| ["message", "id", "home"].map(|it| &line.fields[it]));
+        let says = says.map(|(says, one)| [says.clone(), one.id.to_string(), one.home.to_string()]);
+        assert!(said.eq(says.iter().map(|says| says.each_ref())), "{log:?}");
+        let names = ["desk", "fix-login"];
+        assert!(!names.iter().any(|name| format!("{log:?}").contains(name)), "{log:?}");
+    }
 }
 
 /// The half beside the node, which runs.
