@@ -369,6 +369,26 @@ fn off_ends_all_of_it_at_once_and_what_waits_is_judged_again() {
 }
 
 #[test]
+fn off_comes_before_whatever_else_is_due_by_then() {
+    let says = is_over(". What runs already goes on", "It let nothing through");
+    let over = |asks| all(["studio hears:", "record: 1 ended, TurnedOff, 0", &says, "rings", asks]);
+    // What its computer shows just now would go through.
+    let mut home = on();
+    home.did.shows.insert(1, Shows::NotYet);
+    home.wants(run(1));
+    home.did.shows.insert(1, Shows::Yes);
+    assert_eq!(home.types_at_once("off"), over("asks 1"));
+    // What ran out while this computer slept has no turn any more.
+    let mut home = on();
+    home.did.shows.insert(1, Shows::NotYet);
+    home.wants(run(1));
+    home.did.now += 30 * MINUTE;
+    home.wants(run(2));
+    home.did.now += MINUTE;
+    assert_eq!(home.types_at_once("off"), over("asks 2"));
+}
+
+#[test]
 fn its_time_is_counted_here_also_when_the_other_computer_still_shows_it() {
     // A timer rings late after a sleep, so whatever comes first has the clock looked at.
     let mut home = on();
@@ -380,6 +400,20 @@ fn its_time_is_counted_here_also_when_the_other_computer_still_shows_it() {
     let says = is_over(": the time is over", "It let nothing through");
     let over = ["studio hears:", ends, &says, "rings", "asks 1"];
     assert_eq!(home.wants(run(1)), all(over));
+    // What the person asks for then is a new one, which stands below the end of that.
+    let mut home = on();
+    home.did.now += HOUR;
+    let asks = "Allow everything on studio, for 1 hour?";
+    let over = ["studio hears:", ends, &says, asks];
+    assert_eq!(home.types_at_once("allow everything on studio"), all(over));
+    // So is one whose check they pass then.
+    let mut home = on();
+    home.types("allow everything on studio");
+    home.later(READ);
+    home.did.now += HOUR;
+    let did = home.checked(Ok(CheckAnswer::Allowed));
+    let begins = "record: 2 began for studio, Some(3600)";
+    assert_eq!(did[..4], all(["studio hears:", ends, &says, begins]));
     // The other computer may count a little faster, and nobody ended it there then.
     let mut home = on();
     home.later(HOUR.checked_sub(2 * SECOND).unwrap());
@@ -447,6 +481,15 @@ fn what_cannot_be_put_on_record_is_not_let_through() {
     home.did.shows.insert(1, Shows::Yes);
     home.did.full = true;
     assert_eq!(home.look(), all([failed, "studio hears:", &ended, "rings", "asks 1"]));
+    // Also those that wait for another computer to show it, and still in their order.
+    let mut home = paired();
+    home.did.shows.insert(2, Shows::NotYet);
+    allows(&mut home, "allow everything");
+    home.wants(on_laptop(run_of(3, 1)));
+    home.did.full = true;
+    let did = home.wants(run(2));
+    assert_eq!(did[..3], all([failed, "studio hears:", "laptop hears:"]));
+    assert_eq!(did[4..], all(["rings", "asks 1"]));
     // A wipe has the person's yes by then, and that alone does not open it.
     let mut home = on();
     home.wants(needs(run(1), [WantNeed::Bypass, WantNeed::Finger]));
@@ -492,6 +535,14 @@ fn a_computer_that_takes_no_yes_by_it_has_ended_it() {
     let did = home.went(1, Err(refused(NO_MODE)));
     assert_eq!(did[..4], all([NO_MORE, "studio hears:", ends, &says]));
     assert_eq!(did.last().unwrap(), &format!("rule for 1: {}", Rule::Blocked.for_the_agent()));
+    // One that is over there by then is not asked for again.
+    let mut home = on();
+    let request = run(1);
+    home.wants(request.clone());
+    home.closes(1);
+    let went = Err(refused(NO_MODE));
+    home.asks.settled(&Key::of(&request), went, home.did.now, &mut home.did);
+    assert_eq!(home.did(), all([]));
 }
 
 #[test]

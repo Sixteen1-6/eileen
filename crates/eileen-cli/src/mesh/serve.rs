@@ -342,12 +342,14 @@ mod tests {
     mod nodes;
 
     use std::cell::RefCell;
+    use std::fs;
 
     use eileen_mesh::host::SessionStarter;
     use eileen_mesh::roster::Roster;
     use eileen_mesh::serve::Network;
-    use eileen_stdx::clock::{Clock, SystemClock};
+    use eileen_stdx::clock::{Clock, ManualClock, SystemClock};
 
+    use super::super::asks::terminal::tests::{Folder as Temp, NOW};
     use super::super::pairing::Nobody;
     use super::*;
     use crate::wiring::person::tests::Asked;
@@ -379,6 +381,22 @@ mod tests {
         let why = in_order(pin!(hub), pin!(service), &failed, &parts).await;
         assert_eq!(why, Err(HubError::Ended("harness")));
         assert!(ended.into_inner(), "no agent goes on without it");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn what_is_too_old_leaves_the_record_at_the_start_and_each_day() {
+        let (folder, clock) = (Temp::new(), Arc::new(ManualClock::new(NOW)));
+        let days = ["2026-11-24", "2026-11-25", "2026-12-25"];
+        let names = days.map(|day| format!("allowed.{day}.jsonl"));
+        for name in &names {
+            fs::write(folder.0.join(name), "").unwrap();
+        }
+        let mut forgets = pin!(forgets(Record::new(&folder.0), Arc::<ManualClock>::clone(&clock)));
+        assert!(timeout(DAY / 2, &mut forgets).await.is_err());
+        assert_eq!(folder.names(), names[1..]);
+        clock.advance(DAY);
+        assert!(timeout(DAY, &mut forgets).await.is_err());
+        assert_eq!(folder.names(), names[2..]);
     }
 
     fn node(

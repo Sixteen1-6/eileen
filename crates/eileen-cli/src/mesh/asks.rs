@@ -274,9 +274,9 @@ impl Asks {
     /// The person typed `line`, which they had done `at` that time.
     fn typed(&mut self, line: &str, at: Duration, now: Duration, out: &mut impl Out) {
         if self.is_off(line) {
-            // Before anything more goes through.
+            // Before anything more goes through, also what was due by now.
             self.turns_off(now, out);
-            self.goes_on(now, out);
+            self.tick(now, out);
             return;
         }
         self.minds(now, out);

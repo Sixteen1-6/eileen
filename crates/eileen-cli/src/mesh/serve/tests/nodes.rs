@@ -17,19 +17,21 @@ use eileen_mesh::serve::{Later, Network, Way, Wire};
 use eileen_platform::{CheckAnswer, FakePerson};
 use eileen_rt::channel::Sender;
 use eileen_rt::task::spawn;
-use eileen_stdx::clock::ManualClock;
 use serde_json::{Value, to_value};
 use tokio::io::duplex;
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, yield_now};
 use tokio::time::Instant;
 
 use super::*;
-use crate::mesh::asks::terminal::tests::{Folder, ROOM, Reader, run};
+use crate::mesh::asks::terminal::tests::{Folder, NOW, ROOM, Reader, run};
 use crate::mesh::hub::tests::quiet;
 use crate::mesh::talk::Typed;
 
 /// Longer than any wait here, where the clock runs, and shorter than whoever runs the tests waits.
 const HANG: Duration = Duration::from_secs(20);
+
+/// A file of the record from a month before [`NOW`].
+const TOO_OLD: &str = "allowed.2026-11-24.jsonl";
 
 /// What an agent hears of something that it wanted.
 type Heard = (Option<WantCovers>, PermitBy, Option<String>);
@@ -104,7 +106,7 @@ fn served(node: Node, service: Service, socket: Receiver<Wire>, folder: &Folder)
     let hub = Hub::new(vec![quiet("quiet", NOTHING)], None).unwrap();
     let (data_dir, session) = (PathBuf::new(), SessionId::from_parts(1, 1));
     // One that stands still, or the record could begin another day meanwhile.
-    let (folder, clock) = (folder.0.clone(), Arc::new(ManualClock::default()));
+    let (folder, clock) = (folder.0.clone(), Arc::new(ManualClock::new(NOW)));
     let at = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), 46370);
     let listener: Option<Box<dyn Listener>> = Some(Box::new(Socket(socket)));
     Served { hub, data_dir, folder, clock, session, node, service, listener, door: None, at }
@@ -139,6 +141,7 @@ impl Two {
         let studios = spawn("test.studio", studios.run(None, pending()));
 
         let (mut person, asked, folder) = (Reader::default(), Asked::new(), Folder::new());
+        fs::write(folder.0.join(TOO_OLD), "").unwrap();
         asked.check.set_person(FakePerson::Answers(CheckAnswer::Allowed));
         let (keys, typed) = channel::bounded("test.typed", ROOM);
         let talk = Talk::new(typed, person.screen.clone());
@@ -180,8 +183,14 @@ impl Two {
         hears.ok().flatten().unwrap_or_else(|| panic!("nothing: {:?}", self.person.screen.shown()))
     }
 
-    /// Ends both, and gives the folder with the record.
+    /// Ends both, and gives the folder with the record, from which the old part has gone by then.
     async fn ends(self) -> Folder {
+        let goes = async {
+            while self.folder.names().iter().any(|name| name == TOO_OLD) {
+                yield_now().await;
+            }
+        };
+        timeout(HANG, goes).await.unwrap();
         self.shutdown.trigger();
         let [desks, studios] = self.runs;
         timeout(HANG, desks).await.unwrap().unwrap();

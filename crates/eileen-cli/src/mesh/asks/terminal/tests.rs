@@ -21,8 +21,7 @@ use tokio::task::yield_now;
 use tokio::time::{advance, sleep};
 
 use super::super::answer::Rule;
-pub(in crate::mesh) use super::super::record::tests::Folder;
-use super::super::record::tests::NOW;
+pub(in crate::mesh) use super::super::record::tests::{Folder, NOW};
 use super::super::tests::{bash, wanted};
 use super::super::words::LEAST_COLUMNS;
 use super::super::{READ, SOON, visible};
