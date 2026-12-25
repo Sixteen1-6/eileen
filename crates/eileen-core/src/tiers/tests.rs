@@ -35,6 +35,7 @@ const PLACES: &[(&str, PathClass)] = &[
 
 const LINKS: &[(&str, &str)] = &[
     ("/job/keys", "/home/u/.ssh"),
+    ("/job/:!keys", "/home/u/.ssh"),
     ("/job/data", "/other/data"),
     ("/job/hooks", "/job/.git/hooks"),
 ];
