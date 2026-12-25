@@ -131,7 +131,8 @@ pub struct ToolCallRequest {
     /// The caller's W3C `traceparent`, when it sent one.
     pub traceparent: Option<String>,
     /// The CLI's own id for the tool use, when it sent one. Nobody checked it: it tells the calls
-    /// of one session apart and proves nothing.
+    /// of one tool in a session apart and proves nothing. A call of `approve` carries the id of the
+    /// use it asks about, not one of its own.
     pub tool_use_id: Option<String>,
 }
 
