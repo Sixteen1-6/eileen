@@ -89,10 +89,12 @@ mod stderr;
 /// The longest stderr line forwarded; longer lines are cut.
 pub const MAX_STDERR_LINE: usize = 4 * 1024;
 
-/// What kind of child, which sets its priority.
+/// What kind of child, which sets its priority and, on Windows, whether it may be slowed down as a
+/// process in the background ([`crate::qos`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum ChildClass {
-    /// A sidecar (`eileen-speech`, `eileen-desktop`, `eileen-apps`, `eileen-hud`): normal priority.
+    /// A sidecar (`eileen-speech`, `eileen-desktop`, `eileen-apps`, `eileen-hud`): normal priority,
+    /// never slowed down.
     Sidecar,
     /// A Claude session (brain, spare, pooled or job worker, librarian): below normal on
     /// Windows; on Linux ten nice steps below the core, which orders it only within its CPU

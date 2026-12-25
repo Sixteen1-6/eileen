@@ -1,7 +1,7 @@
 //! How Eileen starts every child process (BUILD.md section 2.1): supervised in a kill-on-close
 //! Job Object with no console window and stderr into tracing ([`spawn`]), the guard's detached
-//! spawn ([`spawn_detached`]), deadlines, heartbeats and bounded restarts ([`watch`]), the
-//! scheduling opt-outs every process makes at start ([`qos`]), and the pipes ([`ipc`]).
+//! spawn ([`spawn_detached`]), deadlines, heartbeats and bounded restarts ([`watch`]), what keeps
+//! Windows from slowing Eileen down ([`qos`]), and the pipes ([`ipc`]).
 //!
 //! # Owns
 //!
