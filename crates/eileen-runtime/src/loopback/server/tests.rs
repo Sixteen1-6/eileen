@@ -760,9 +760,9 @@ async fn a_call_whose_paths_are_not_placed_in_time_is_denied_before_the_core() {
 }
 
 #[tokio::test]
-async fn a_call_past_the_placing_limit_is_denied_unprobed() {
+async fn a_call_that_gets_no_turn_in_time_is_denied_unprobed() {
     let (_release, stuck) = Stuck::new();
-    let limits = Limits { placing: 0, ..Limits::default() };
+    let limits = Limits { placing: 0, decide_within: Duration::ZERO, ..Limits::default() };
     let mut rig = rig_probing(limits, false, Arc::<Stuck>::clone(&stuck));
     let token = rig.open(ws(1), ShimRole::Worker(ws(1)));
     let (code, reply) = rig.hook(ws(1), "pre-tool-use", &token, &read_body("a.txt")).await;

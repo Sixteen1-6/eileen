@@ -27,10 +27,11 @@
 //!   opened again meanwhile cannot change them), placed on the blocking pool through the
 //!   server's `PathProbe`. A `Bash` call has them for every path its line names, and a `GitFact`
 //!   for every repository its git commands use (`paths::shell`). At most [`Limits::placing`] run
-//!   at once, a call past it is denied as busy, and placement that does not end by the answer's
-//!   deadline is denied and fails its next probe call or read. The caller check on the blocking
-//!   pool ends within [`Limits::read_within`]. Any facts in the request body are replaced. No URL
-//!   facts yet, so the core treats a call that needs them as it does one without them.
+//!   at once and the next call waits. One that gets no turn by the answer's deadline is denied as
+//!   busy, and placement that has not ended by then is denied and fails its next probe call or
+//!   read. The caller check on the blocking pool ends within [`Limits::read_within`]. Any facts in
+//!   the request body are replaced. No URL facts yet, so the core treats a call that needs them as
+//!   it does one without them.
 //! - **End.** The server stops accepting at shutdown or when its effect queue closes and
 //!   aborts every connection still open, so a hook still waiting gets no answer and the CLI
 //!   blocks its call.
@@ -105,7 +106,8 @@ pub struct Limits {
     /// The most `PreToolUse` requests waiting for the core at once.
     pub pending: usize,
     /// The most calls whose paths are being placed at once, each on a thread of the blocking
-    /// pool; a call past it is denied as busy.
+    /// pool; a call past it keeps its connection and waits for its turn, and is denied as busy
+    /// when none comes in time.
     pub placing: usize,
 }
 
@@ -610,15 +612,16 @@ impl Unplaced {
 /// How placing a call's paths ended.
 enum Placing {
     Done(Facts),
-    /// [`Limits::placing`] placements were already running.
+    /// Other calls had every place, [`Limits::placing`] of them, until the answer's deadline.
     Busy,
     /// Placing had not ended by the answer's deadline.
     Late,
 }
 
 /// The facts of a worker's call, placed on the blocking pool, since every probe call can touch the
-/// disk. At most [`Limits::placing`] run at once, and one the answer stopped waiting for fails its
-/// next probe call or read, so none outlives its request by more than one.
+/// disk. At most [`Limits::placing`] run at once, the next waiting for the first that ends, and one
+/// the answer stopped waiting for fails its next probe call or read, so none outlives its request
+/// by more than one.
 async fn facts(
     (route, grounds): (HookRoute, Arc<Grounds>),
     call: Unplaced,
@@ -628,9 +631,8 @@ async fn facts(
     if call.tool != SHELL && !takes_paths(&call.tool) {
         return Placing::Done(Facts::default());
     }
-    let Ok(permit) = Arc::clone(&shared.placing).try_acquire_owned() else {
-        return Placing::Busy;
-    };
+    let place = Arc::clone(&shared.placing).acquire_owned();
+    let Ok(Ok(permit)) = timeout_at(answer_by, place).await else { return Placing::Busy };
     let until = Until {
         probe: Arc::clone(&shared.probe),
         files: Arc::clone(&shared.files),
