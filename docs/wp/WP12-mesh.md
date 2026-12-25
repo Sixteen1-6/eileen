@@ -439,8 +439,11 @@ BUILD.md section 2.5, "Work folders", have the rules. None of it is built yet (2
 - **A filter can be required.** `git lfs install` sets `filter.lfs.required=true`: with the driver emptied git
   made no copy and left the branch behind; with `required=false` it made one. git-lfs 3.8.1 took the pointer
   for unchanged at `add -A` and at a merge. With a stand-in for git-crypt, `git add -A` scrambled the files a
-  second time and stored that. Marked `skip-worktree` they stayed as they were, but in a sparse checkout git
-  lifts that mark from every file that is there, and only `assume-unchanged` held.
+  second time and stored that. Marked `skip-worktree` they stayed as they were, after a merge and a `touch` too.
+  In a sparse checkout git lifts that mark from every file that is there. `assume-unchanged` held against
+  `git add -A`, but not against a `git commit` with a path once the file was touched or was as young as the
+  index. Files with an older time held in the second case, and a look for new versions of such files in the
+  agent's commits found each one that had slipped through.
 - **Git deletes without a word.** `git worktree remove` without `--force` ended with 0 and took ignored
   files, new files that `status.showUntrackedFiles=no` or a `core.excludesFile` hid, changes to files that
   are marked assume-unchanged, and a whole repository inside an ignored folder.
@@ -448,17 +451,27 @@ BUILD.md section 2.5, "Work folders", have the rules. None of it is built yet (2
   picks by itself, files with LF or mixed line ends came back with other bytes. In a store whose
   `info/attributes` says `* -text -filter -ident -working-tree-encoding`, with an index that starts empty,
   every byte came back, and the person's `.git` stayed as it was.
+- **One stash for all.** With nothing to stash of its own, `git stash` and `git stash pop` in a copy took the
+  person's entry, and of two agents each popped the other's. The stash's log names the branch an entry came
+  from ("WIP on eileen/1"), but for one that an autostash left.
 - **Borrowed objects go.** Forty days after a squash merge and a deleted branch, `git gc` took what the store of
   a kept state had borrowed. A store that held only the five files which a turn had changed, before and after it,
-  took 28 KiB of a checkout of 2.4 MB and gave every byte back after `git gc --prune=now`.
+  took 28 KiB of a checkout of 2.4 MB and gave every byte back after `git gc --prune=now`. A bundle that was cut
+  against such a commit could not be read any more either, since it holds only what differs. Packed without
+  `--thin`, each new version was there whole and could be read alone, with its commit's message.
 - **Who changed a file** two states do not say: the person's own edit during a turn, and all files of a
-  branch that they switched to, looked like the agent's.
+  branch that they switched to, looked like the agent's. Where both had edited one file in a turn, going back
+  to the state before it took the person's line along.
 - **A copy that was moved aside** can still be read by git (`GIT_DIR`, `GIT_WORK_TREE`), and
   `git worktree remove <old path>` then forgets exactly that one. `prune` would forget every worktree whose
   folder is away, such as one on a drive that is not plugged in. A program that had a file open there went on
   writing after the look. A submodule's commits lay in `.git/worktrees/<copy>/modules` and went with the copy.
+  Half deleted and put back, a copy looked as if the agent had deleted the rest: the next `git add -A` and a
+  merge took those files out of the person's checkout.
 - **What comes back.** From one bundle came the branch, a commit that only the copy's own log had named, what
-  was staged and what lay on the disk on top of it, after the repository had forgotten all of it.
+  was staged and what lay on the disk on top of it, after the repository had forgotten all of it. The autostash
+  of a merge that had stopped at a conflict was named by no ref and no log, only by a file of the copy's git
+  folder.
 - **Capitals.** On a disk that does not tell them apart, a new branch `eileen/fix` hid an older `eileen/Fix`
   that git had packed.
 - **Home without a remote.** The checkout held a commit that nobody had pushed. A bundle made with
@@ -466,20 +479,22 @@ BUILD.md section 2.5, "Work folders", have the rules. None of it is built yet (2
 - **A commit where nobody sits.** Where the settings knew no name, `git commit` put the computer's name into
   the address. With `user.useConfigOnly=true` it fails instead.
 
-Not tried: an agent in such a copy, git-crypt itself, Windows, Linux and any other version of git.
+Not tried by anybody yet: an agent in such a copy, git-crypt itself, Windows, Linux and any other version of
+git.
 
 The order of the work, a pull request or two each:
 
 1. Git starts nothing of the repository's (`eileen_harness::git`).
 2. The check of a folder that a setting, a job or a start names.
 3. Work folders with their records, and new folders in the jobs folder.
-4. The repository's git folder counts as the agent's own (until then every git command there asks), and the
-   four settings for a worker's environment.
+4. The repository's git folder counts as the agent's own (until then every git command there asks), the settings
+   for a worker's environment, and whose stash entry a `git stash apply` would take.
 5. Copies, then what comes along into one. A start can name a repository, and a second agent joins the first
    by naming its copy. From here on an agent can be sent into a project.
 6. A repository's `CLAUDE.md` and `AGENTS.md` for Claude, read by Eileen.
-7. Kept states, with what git says came of a turn. From here on a folder without git can be named.
-8. Undo, and with it the checkout itself, which the home asks the person for.
+7. Kept states, with what git says came of a turn, and the home's question before an agent works in the person's
+   own files. From here on a folder without git can be named.
+8. Undo, and with it the checkout itself.
 9. The look at what changed (`mesh_changes`), clearing and bringing back (`mesh_folder`), and the removal after
    90 days, which a node does itself, since it has no core.
 10. The second yes for a repository's hooks, with the digest of them.
