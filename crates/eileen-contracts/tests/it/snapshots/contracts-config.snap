@@ -719,7 +719,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "properties": {
         "lease_idle_s": {
           "default": 5,
-          "description": "A lease ends after this much idle time, seconds.",
+          "description": "Seconds without mouse or keyboard input before a job may take the screen without asking.",
           "format": "uint16",
           "maximum": 65535,
           "minimum": 0,
