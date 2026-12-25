@@ -1,3 +1,5 @@
+mod modes;
+
 use std::task::{Context, Poll};
 
 use eileen_contracts::ids::{Untrusted, WallTime};
@@ -41,6 +43,10 @@ impl SessionStarter for Player {
         }
         Box::pin(async move {
             session.report(AgentEvent::Started { model: None, folder: None });
+            let covered = session.covered();
+            if covered != Covered::No {
+                session.report(hears(covered));
+            }
             match start.task.as_str() {
                 "panic" => panic!("a session that panics"),
                 "stopped as it leaves" => {
@@ -97,20 +103,27 @@ impl SessionStarter for Player {
                 }
                 _ => {}
             }
-            while let Some(told) = session.next().await {
-                match told {
-                    Told::Message(_, text) => session.report(said(&text)),
-                    Told::Interrupt => session.report(AgentEvent::TurnEnded {
-                        failed: false,
-                        summary: Untrusted::new(String::new()),
-                    }),
-                    Told::Answer(..) | Told::Permit { .. } => {}
-                }
-            }
+            listens(&mut session).await;
             assert_ne!(start.task, "spite", "a session that panics when it must end");
             // Not what is recorded: it was told to end.
             AgentEnd::Exited
         })
+    }
+}
+
+/// Says what it is told, until it must end.
+async fn listens(session: &mut Session) {
+    while let Some(told) = session.next().await {
+        match told {
+            Told::Message(_, text) if text.starts_with("want") => wants(session, &text).await,
+            Told::Message(_, text) => session.report(said(&text)),
+            Told::Interrupt => session.report(AgentEvent::TurnEnded {
+                failed: false,
+                summary: Untrusted::new(String::new()),
+            }),
+            Told::Mode(covered) => session.report(hears(covered)),
+            Told::Answer(..) | Told::Permit { .. } => {}
+        }
     }
 }
 
@@ -122,10 +135,21 @@ async fn wants(session: &mut Session, task: &str) {
         Ok(number) => number,
         Err(why) => return session.report(said(&why.to_string())),
     };
-    if let Some(Told::Permit { request, allowed, by, words }) = session.next().await {
-        assert_eq!(request, number);
-        session.report(said(&format!("{allowed:?} by {by:?}: {words:?}")));
+    while let Some(told) = session.next().await {
+        match told {
+            Told::Permit { request, allowed, by, words } => {
+                assert_eq!(request, number);
+                return session.report(said(&format!("{allowed:?} by {by:?}: {words:?}")));
+            }
+            Told::Mode(covered) => session.report(hears(covered)),
+            Told::Message(..) | Told::Answer(..) | Told::Interrupt => return,
+        }
     }
+}
+
+/// What an agent hears of the bypass mode, as it says it.
+pub(crate) fn hears(covered: Covered) -> AgentEvent {
+    said(if covered == Covered::No { "it is over" } else { "everything is allowed" })
 }
 
 /// A session that ends by itself, and is told to stop after that.
@@ -293,7 +317,7 @@ async fn every_agent_ends_once_however_its_session_does() {
             let asked = Instant::now();
             host.ask(name::STOP, one(number)).unwrap();
             host.ask(name::STOP, one(number)).unwrap();
-            host.0.ended.notified().await;
+            host.changed().await;
             assert_eq!(asked.elapsed(), STOP_DEADLINE);
         }
         let events = events(&host, number);
@@ -376,7 +400,7 @@ async fn a_session_cannot_record_what_is_the_hosts_to_say() {
     settle().await;
     let before = page(&host, 1).agent.last;
     let (_, told) = channel::bounded("test", MAX_ORDERS);
-    let session = Session { host: host.clone(), agent: id(1), told };
+    let session = Session { host: host.clone(), agent: id(1), told, covered: false };
     let settled = AgentEvent::Settled { question: before, answered: true };
     let told = AgentEvent::Told { input: None, text: Untrusted::new("x".to_owned()) };
     // Nobody would hear that it wants something.
@@ -391,11 +415,16 @@ async fn a_session_cannot_record_what_is_the_hosts_to_say() {
 
 /// The computer that starts agents, once it greeted and said that it `can` do this.
 fn home(host: &Host, can: &[&str]) -> MachineId {
-    let machine = MachineId::parse("desk").unwrap();
+    let peer = peer(can);
+    host.greeted(&peer);
+    peer.machine
+}
+
+/// A home that serves these.
+fn peer(can: &[&str]) -> Peer {
     let can = can.iter().map(|&name| (name.to_owned(), 1)).collect();
     let (run, release) = (RunId::from_random([1; 16]), "0.1.0".to_owned());
-    host.greeted(&Peer { machine: machine.clone(), run, release, version: 1, can });
-    machine
+    Peer { machine: MachineId::parse("desk").unwrap(), run, release, version: 1, can }
 }
 
 #[tokio::test(start_paused = true)]
@@ -455,7 +484,7 @@ async fn a_session_is_told_why_it_cannot_ask() {
     host.ask_by(Some(&desk), name::START, start(1, "work")).unwrap();
     settle().await;
     let (_, told) = channel::bounded("test", MAX_ORDERS);
-    let session = Session { host: host.clone(), agent: id(1), told };
+    let session = Session { host: host.clone(), agent: id(1), told, covered: false };
     let small = want(&[WantNeed::Yes]);
     let long = Want { needs: vec![WantNeed::Yes; 17], ..small.clone() };
     assert_eq!(session.want(long), Err(CannotAsk::TooLong));

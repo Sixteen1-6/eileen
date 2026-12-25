@@ -45,6 +45,11 @@ impl Who {
         let home = agent.home.as_deref().and_then(MachineId::parse);
         Self { label: listed(&agent.label), route: agent.route, home }
     }
+
+    /// Whether `home` started it.
+    pub(crate) fn is_of(&self, home: &MachineId) -> bool {
+        self.home.as_ref() == Some(home)
+    }
 }
 
 /// The open wants of one computer's agents, by the numbers of their entries.
