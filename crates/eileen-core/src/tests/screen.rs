@@ -4,7 +4,7 @@
 use eileen_contracts::core_io::{Input, UserInput};
 use eileen_contracts::harness::{BrainEvent, WorkerEvent};
 use eileen_contracts::hud::{HudInput, HudPanel};
-use eileen_contracts::ids::{MonoTime, Untrusted};
+use eileen_contracts::ids::{MonoTime, Untrusted, WorkerSessionId};
 use eileen_contracts::jobs::Cost;
 
 use super::jobs::worker_ready;
@@ -18,6 +18,18 @@ fn panel(h: &Harness) -> Option<String> {
     } else {
         None
     }
+}
+
+/// The user closes the panel.
+fn close() -> Input {
+    Input::User(UserInput::Hud { input: HudInput::DismissPanel, physical: true })
+}
+
+/// The worker `session` found out more about the sky.
+fn deep_answer(session: WorkerSessionId) -> Input {
+    let summary = Untrusted::new("Deep result about the sky.".to_owned());
+    let found = WorkerEvent::TurnDone { cost: Cost::default(), is_error: false, summary };
+    Input::Worker(session, found)
 }
 
 /// Every clause spoken in `effects`.
@@ -62,20 +74,58 @@ fn a_reply_shown_only_on_the_panel_is_an_answer() {
     assert_eq!(panel(&h).as_deref(), Some("# Rivers"));
 }
 
-/// The panel does not change then, so nobody could tell that the second question was answered.
+/// Lines that the panel has already leave it as it is while they stream in, so nobody could tell that
+/// the second question was answered if all of them are the same.
 #[test]
 fn a_reply_that_the_panel_shows_already_is_said_to_be_there() {
-    for (part, told) in
-        [("# Rivers\n", vec!["The answer is still on the HUD."]), ("# Rivers\n- Nile\n", vec![])]
-    {
+    let shown = "# Rivers\n- Nile\n- Amazon";
+    let there = "The answer is still on the HUD.";
+    for (part, told) in [
+        (shown, vec![there]),
+        ("# Rivers\n- Nile\n- Amazon\n", vec![there]),
+        ("# Rivers\n- Nile\n", vec![]),
+        ("# Rivers\n- Nile\n- Rhine\n", vec![]),
+        ("# Rivers\n- Nile\n- Amazon\n- Rhine", vec![]),
+    ] {
         let mut h = Harness::new();
         let turn = ask_brain(&mut h, "Eileen, show me the rivers");
-        h.step(delta(turn, "---hud---\n# Rivers\n"));
+        h.step(delta(turn, &format!("---hud---\n{shown}")));
         assert!(said(&h.step(done(turn))).is_empty(), "it was seen to come");
+        let mut panels = vec![panel(&h).unwrap()];
         let turn = ask_brain(&mut h, "Eileen, show me the rivers");
-        let effects = h.step(delta(turn, &format!("---hud---\n{part}")));
-        assert!(said(&effects).is_empty(), "nothing before the turn ends: {effects:?}");
+        for line in std::iter::once("---hud---\n").chain(part.split_inclusive('\n')) {
+            h.wait(150);
+            let effects = h.step(delta(turn, line));
+            assert!(said(&effects).is_empty(), "nothing before the turn ends: {effects:?}");
+            panels.push(panel(&h).unwrap());
+        }
         assert_eq!(said(&h.step(done(turn))), told, "{part:?}");
+        panels.push(panel(&h).unwrap());
+        panels.dedup();
+        let mut expected = vec![shown, part.trim()];
+        expected.dedup();
+        assert_eq!(panels, expected, "{part:?}: it changes once at most");
+    }
+}
+
+/// The panel had the first lines already, so nobody saw the answer come. What takes the panel away
+/// then, the user or an older question's deep answer, does not take the answer with it.
+#[test]
+fn a_reply_whose_panel_went_before_it_was_seen_to_come_shows_at_its_end() {
+    for closed in [true, false] {
+        let mut h = Harness::new();
+        let (_, deep) = start(&mut h, "deep_answer", "the sky");
+        h.step(Input::Worker(deep, worker_ready()));
+        for asked_before in [false, true] {
+            let turn = ask_brain(&mut h, "Eileen, show me the rivers");
+            h.step(delta(turn, "---hud---\n# Rivers\n"));
+            if asked_before {
+                h.step(if closed { close() } else { deep_answer(deep) });
+                assert_ne!(panel(&h).as_deref(), Some("# Rivers"), "closed: {closed}");
+            }
+            assert!(said(&h.step(done(turn))).is_empty(), "closed: {closed}");
+            assert_eq!(panel(&h).as_deref(), Some("# Rivers"), "closed: {closed}");
+        }
     }
 }
 
@@ -118,33 +168,55 @@ fn a_deep_answer_that_lands_before_the_screen_part_keeps_the_panel() {
     h.step(Input::Worker(deep, worker_ready()));
     let turn = ask_brain(&mut h, "Eileen, why is the sky blue?");
     h.step(delta(turn, "Rayleigh scattering. "));
-    let summary = Untrusted::new("Deep result about the sky.".to_owned());
-    h.step(Input::Worker(
-        deep,
-        WorkerEvent::TurnDone { cost: Cost::default(), is_error: false, summary },
-    ));
+    h.step(deep_answer(deep));
     assert_eq!(panel(&h).as_deref(), Some("Deep result about the sky."), "the deep answer lands");
     h.step(delta(turn, "\n---hud---\n| a |\n"));
     h.step(done(turn));
     assert_eq!(panel(&h).as_deref(), Some("Deep result about the sky."), "and keeps the panel");
 }
 
-/// The user asked for it last, and she would have to say that she has no answer.
+/// The user asked for it last, and she would have to say that she has no answer, or leave the user
+/// with its first line. The deep answer lands before the reply or in the middle of it.
 #[test]
 fn a_reply_with_nothing_but_a_screen_part_takes_the_panel_from_an_older_deep_answer() {
-    let mut h = Harness::new();
-    let (_, deep) = start(&mut h, "deep_answer", "the sky");
-    h.step(Input::Worker(deep, worker_ready()));
-    let turn = ask_brain(&mut h, "Eileen, show me the rivers");
-    let summary = Untrusted::new("Deep result about the sky.".to_owned());
-    h.step(Input::Worker(
-        deep,
-        WorkerEvent::TurnDone { cost: Cost::default(), is_error: false, summary },
-    ));
-    h.step(delta(turn, "---hud---\n| Nile |\n"));
-    assert_eq!(panel(&h).as_deref(), Some("Deep result about the sky."), "more may come");
-    assert!(said(&h.step(done(turn))).is_empty(), "no apology for an answer on screen");
-    assert_eq!(panel(&h).as_deref(), Some("| Nile |"));
+    for begun in [false, true] {
+        let mut h = Harness::new();
+        let (_, deep) = start(&mut h, "deep_answer", "the sky");
+        h.step(Input::Worker(deep, worker_ready()));
+        let turn = ask_brain(&mut h, "Eileen, show me the rivers");
+        let (before, after) =
+            if begun { ("---hud---\n| River |\n", "") } else { ("", "---hud---\n") };
+        h.step(delta(turn, before));
+        h.step(deep_answer(deep));
+        h.wait(200);
+        h.step(delta(turn, &format!("{after}| Nile |\n")));
+        assert_eq!(panel(&h).as_deref(), Some("Deep result about the sky."), "more may come");
+        assert!(said(&h.step(done(turn))).is_empty(), "no apology for an answer on screen");
+        let whole = if begun { "| River |\n| Nile |" } else { "| Nile |" };
+        assert_eq!(panel(&h).as_deref(), Some(whole));
+    }
+}
+
+/// The user saw the answer come and closed it, so it does not come back, even over a deep answer
+/// that has the panel since.
+#[test]
+fn a_reply_that_the_user_closed_does_not_come_back() {
+    for deep_answer_since in [false, true] {
+        let mut h = Harness::new();
+        let (_, deep) = start(&mut h, "deep_answer", "the sky");
+        h.step(Input::Worker(deep, worker_ready()));
+        let turn = ask_brain(&mut h, "Eileen, show me the rivers");
+        h.step(delta(turn, "---hud---\n| River |\n"));
+        h.step(close());
+        if deep_answer_since {
+            h.step(deep_answer(deep));
+        }
+        let left = panel(&h);
+        h.wait(200);
+        h.step(delta(turn, "| Nile |\n"));
+        assert!(said(&h.step(done(turn))).is_empty(), "it was seen to come");
+        assert_eq!(panel(&h), left, "a deep answer since: {deep_answer_since}");
+    }
 }
 
 #[test]
@@ -155,11 +227,7 @@ fn a_deep_answer_or_a_close_takes_the_panel_from_a_streaming_reply() {
     let turn = ask_brain(&mut h, "Eileen, why is the sky blue?");
     h.step(delta(turn, "Rayleigh scattering.\n---hud---\n| a |\n"));
     assert_eq!(panel(&h).as_deref(), Some("| a |"));
-    let summary = Untrusted::new("Deep result about the sky.".to_owned());
-    h.step(Input::Worker(
-        deep,
-        WorkerEvent::TurnDone { cost: Cost::default(), is_error: false, summary },
-    ));
+    h.step(deep_answer(deep));
     assert_eq!(panel(&h).as_deref(), Some("Deep result about the sky."), "the deep answer lands");
     h.wait(200);
     h.step(delta(turn, "| b |\n"));
@@ -168,8 +236,7 @@ fn a_deep_answer_or_a_close_takes_the_panel_from_a_streaming_reply() {
     let turn = ask_brain(&mut h, "Eileen, which rivers are longest?");
     h.step(delta(turn, "The Nile.\n---hud---\n| Nile |\n"));
     assert_eq!(panel(&h).as_deref(), Some("| Nile |"), "a newer reply takes it");
-    let close = UserInput::Hud { input: HudInput::DismissPanel, physical: true };
-    h.step(Input::User(close));
+    h.step(close());
     assert_eq!(panel(&h), None, "closed");
     h.wait(200);
     h.step(delta(turn, "| Amazon |\n"));

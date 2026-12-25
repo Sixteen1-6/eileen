@@ -785,11 +785,6 @@ impl Turns {
         self.heard.take()
     }
 
-    /// The part of the last interrupted utterance the user did not hear, once, for "go on".
-    pub const fn take_rest(&mut self) -> Option<String> {
-        self.rest.take()
-    }
-
     /// A newer reply began on the HUD, so "go on" is about that one, as when she begins to speak.
     pub fn forget_rest(&mut self) {
         self.rest = None;

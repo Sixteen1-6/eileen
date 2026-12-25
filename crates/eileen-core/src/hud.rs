@@ -70,6 +70,8 @@ pub(crate) struct Hud {
     answer: Option<Untrusted<String>>,
     /// The turn whose reply's screen part the panel shows, while it shows one.
     answer_by: Option<TurnId>,
+    /// The last turn whose reply the user closed: no more of that one comes up.
+    closed: Option<TurnId>,
     /// How many deep answers the panel has shown, so a reply knows whether one came after it
     /// started.
     answers: u64,
@@ -138,7 +140,7 @@ impl Hud {
 
     /// The panel is left out of the cached state, so closing it must force a refresh.
     pub(crate) fn dismiss_panel(&mut self) {
-        self.answer_by = None;
+        self.closed = self.answer_by.take().or(self.closed);
         if self.answer.take().is_some() {
             self.sent = None;
         }
@@ -153,8 +155,12 @@ impl Hud {
     }
 
     /// Shows the screen part of `turn`'s reply on the panel, and tells whether the panel changed.
-    /// The lookup hint stays beside it.
-    pub(crate) fn show_reply_part(&mut self, turn: TurnId, text: &str) -> bool {
+    /// Until that is `all` of it, a panel that begins with it stays: a table shown twice would
+    /// shrink to its first line and grow again. The lookup hint stays beside it.
+    pub(crate) fn show_reply_part(&mut self, turn: TurnId, text: &str, all: bool) -> bool {
+        if !all && self.answer.as_ref().is_some_and(|panel| panel.get().starts_with(text)) {
+            return false;
+        }
         self.answer_by = Some(turn);
         self.set_answer(text)
     }
@@ -168,6 +174,11 @@ impl Hud {
     /// Whether the panel still shows `turn`'s reply, not closed or taken by another answer.
     pub(crate) fn shows_reply_of(&self, turn: TurnId) -> bool {
         self.answer_by == Some(turn)
+    }
+
+    /// Whether the user closed the panel with `turn`'s reply on it.
+    pub(crate) fn closed_reply_of(&self, turn: TurnId) -> bool {
+        self.closed == Some(turn)
     }
 
     fn set_answer(&mut self, text: &str) -> bool {
@@ -244,12 +255,12 @@ impl Hud {
         }
     }
 
-    /// Whether the line begins with `text`, or with as much of it as a line holds.
-    pub(crate) fn begins_with(&self, text: &str) -> bool {
+    /// Whether the line has `text` in it, or begins with as much of it as a line holds.
+    pub(crate) fn line_has(&self, text: &str) -> bool {
         let text = text.trim();
         self.line.as_deref().is_some_and(|line| {
             let cut = line.strip_suffix(CUT).filter(|_| self.full);
-            line.starts_with(text) || cut.is_some_and(|kept| text.starts_with(kept))
+            line.contains(text) || cut.is_some_and(|kept| text.starts_with(kept))
         })
     }
 

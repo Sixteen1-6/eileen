@@ -180,7 +180,7 @@ fn a_stop_maps_the_samples_played_to_the_heard_prefix() {
     // "The weather today" (17) plus half of "is sunny and warm." (18 chars, 9 heard).
     assert_eq!(turns.take_heard().as_deref(), Some("The weather today is sunny"), "prefix");
     assert_eq!(stopped(&out), Some((26, true, false)), "26 characters heard, interrupted");
-    assert_eq!(turns.take_rest().as_deref(), Some("and warm."), "the rest starts at the cut word");
+    assert_eq!(turns.rest(), Some("and warm."), "the rest starts at the cut word");
     assert_eq!(turns.take_heard(), None, "the heard prefix is given once");
 }
 
@@ -195,11 +195,11 @@ fn a_mute_mid_sentence_counts_through_the_stopped_sample() {
     assert!(out.contains(&Out::Audio(AudioCmd::SetCapture(false))));
     assert_eq!(stopped(&out), None, "the last report is only a lower bound");
     assert_eq!(turns.take_heard(), None);
-    assert_eq!(turns.take_rest(), None);
+    assert_eq!(turns.rest(), None);
     turns.device_stopped(speak(1), 0, 500, &mut out);
     assert_eq!(stopped(&out), Some((4, true, false)), "five characters, trimmed");
     assert_eq!(turns.take_heard().as_deref(), Some("Café"));
-    assert_eq!(turns.take_rest().as_deref(), Some("noir."));
+    assert_eq!(turns.rest(), Some("noir."));
 }
 
 #[test]
@@ -216,7 +216,7 @@ fn a_stop_after_one_window_counts_into_the_next_clause() {
     turns.device_stopped(speak(1), 1, 100, &mut out);
     assert_eq!(turns.take_heard().as_deref(), Some("First. R"));
     assert_eq!(stopped(&out), Some((8, true, false)));
-    assert_eq!(turns.take_rest().as_deref(), Some("Rivers run"));
+    assert_eq!(turns.rest(), Some("Rivers run"));
     out.clear();
     turns.device_stopped(speak(1), 1, 200, &mut out);
     assert!(out.is_empty(), "a duplicate stop cannot end it again");
@@ -232,7 +232,7 @@ fn a_stop_at_the_last_sample_leaves_only_the_next_clause_for_go_on() {
     turns.device_stopped(speak(1), 0, 1_000, &mut out);
     assert_eq!(turns.take_heard().as_deref(), Some("Rivers run."));
     assert_eq!(stopped(&out), Some((11, true, false)));
-    assert_eq!(turns.take_rest().as_deref(), Some("Lakes fill."));
+    assert_eq!(turns.rest(), Some("Lakes fill."));
 }
 
 #[test]
@@ -241,7 +241,7 @@ fn marks_that_the_voice_is_silent_on_leave_nothing_for_go_on() {
     turns.stop(true, &mut Vec::new());
     turns.device_stopped(speak(1), 0, 900, &mut Vec::new());
     assert_eq!(turns.take_heard().as_deref(), Some("Rivers run on ."));
-    assert_eq!(turns.take_rest(), None);
+    assert_eq!(turns.rest(), None);
 }
 
 #[test]
@@ -259,7 +259,7 @@ fn a_stale_drain_cannot_count_a_clause_the_device_stopped_before() {
     turns.device_stopped(speak(1), 0, 1_000, &mut out);
     assert_eq!(stopped(&out), Some((11, true, false)));
     assert_eq!(turns.take_heard().as_deref(), Some("Rivers run."));
-    assert_eq!(turns.take_rest().as_deref(), Some("Lakes fill."));
+    assert_eq!(turns.rest(), Some("Lakes fill."));
 }
 
 #[test]
@@ -275,7 +275,7 @@ fn a_pause_report_in_flight_takes_precedence_over_a_drain_at_timeout() {
     turns.complete_stop(&mut out);
     assert_eq!(stopped(&out), Some((11, true, false)));
     assert_eq!(turns.take_heard().as_deref(), Some("Rivers run."));
-    assert_eq!(turns.take_rest().as_deref(), Some("Lakes fill."));
+    assert_eq!(turns.rest(), Some("Lakes fill."));
 }
 
 #[test]
@@ -290,7 +290,7 @@ fn a_stop_between_batches_counts_the_drained_clause_without_a_stop_report() {
     turns.complete_stop(&mut out);
     assert_eq!(turns.take_heard().as_deref(), Some("Rivers run."));
     assert_eq!(stopped(&out), Some((11, true, false)));
-    assert_eq!(turns.take_rest().as_deref(), Some("Lakes fill."));
+    assert_eq!(turns.rest(), Some("Lakes fill."));
 }
 
 #[test]

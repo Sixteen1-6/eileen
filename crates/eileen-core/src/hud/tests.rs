@@ -42,25 +42,26 @@ fn a_line_is_cut_at_its_limit_on_a_character_boundary_and_takes_no_more() {
 }
 
 #[test]
-fn a_line_begins_with_as_much_of_a_text_as_it_holds() {
+fn a_line_has_a_text_or_as_much_of_it_as_it_holds() {
     let mut hud = Hud::default();
-    assert!(!hud.begins_with("Rivers carry water."), "there is no line");
+    assert!(!hud.line_has("Rivers carry water."), "there is no line");
     hud.show(reply(), "Rivers carry water.");
     hud.append(reply(), "They shape valleys.");
-    for (text, begins) in [
+    for (text, there) in [
         (" Rivers carry water. ", true),
         ("Rivers carry water. They shape valleys.", true),
         ("Rivers carry water. They shape valleys. They feed lakes.", false),
-        ("They shape valleys.", false),
+        ("They shape valleys.", true),
+        ("They feed lakes.", false),
     ] {
-        assert_eq!(hud.begins_with(text), begins, "{text}");
+        assert_eq!(hud.line_has(text), there, "{text}");
     }
     hud.show(reply(), "Rivers ...");
-    assert!(!hud.begins_with("Rivers carry water."), "a line that was never cut");
+    assert!(!hud.line_has("Rivers carry water."), "a line that was never cut");
     let long = "Rivers carry water. ".repeat(LINE_MAX_BYTES);
     hud.show(reply(), &long);
-    assert!(hud.begins_with(&long), "as much as fits");
-    assert!(!hud.begins_with(&long.replace("water", "rain")), "another text");
+    assert!(hud.line_has(&long), "as much as fits");
+    assert!(!hud.line_has(&long.replace("water", "rain")), "another text");
 }
 
 #[test]

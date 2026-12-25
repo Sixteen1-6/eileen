@@ -96,11 +96,10 @@ pub(crate) struct Live {
     silenced: bool,
     /// The reply goes to the HUD's line from here to its end.
     on_hud: bool,
-    /// When the reply last put its screen part on the HUD's panel, once it did.
+    /// When the reply last changed the HUD's panel, once it did. Lines that the panel had already
+    /// change nothing, so nobody could see that an answer came.
     panel_at: Option<MonoTime>,
-    /// That changed the panel, so the user can see that an answer came.
-    panel_changed: bool,
-    /// The HUD's count of deep answers when the turn started: one shown since keeps the panel.
+    /// The HUD's count of deep answers when the turn started, which tells of one shown since.
     answers_at_start: u64,
 }
 
@@ -140,9 +139,9 @@ impl Brain {
         self.live.as_ref().is_none_or(|live| !live.silenced)
     }
 
-    /// Whether any of the reply in flight was said or shown.
+    /// Whether any of the reply in flight was said or shown, and more of it may come.
     pub(crate) fn reply_begun(&self) -> bool {
-        self.live.as_ref().is_some_and(Live::begun)
+        self.live.as_ref().is_some_and(|live| live.begun() && !live.silenced)
     }
 
     /// The user's words the turn in flight may pass on with an override: those for Eileen.
@@ -262,7 +261,6 @@ impl Core {
             silenced: false,
             on_hud: false,
             panel_at: None,
-            panel_changed: false,
             answers_at_start: self.hud.answers(),
         };
         if self.turns.waiting_for_stop() {
@@ -431,15 +429,14 @@ impl Core {
     /// tells the reason. A turn that nobody knows was for Eileen gets only a reason: its words are
     /// greyed instead.
     fn unanswered(&self, failed: Option<&'static str>) -> Vec<String> {
-        let Some(live) = self.brain.live.as_ref() else { return Vec::new() };
-        if live.speak.is_some() || live.on_hud || live.panel_changed {
+        let Some(live) = self.brain.live.as_ref().filter(|live| !live.begun()) else {
             return Vec::new();
-        }
+        };
         let done = self.what_was_done(&live.did);
         if !done.is_empty() {
             return done;
         }
-        let there = live.panel_at.is_some().then_some(STILL_THERE);
+        let there = self.hud.shows_reply_of(live.turn).then_some(STILL_THERE);
         let sure = !matches!(live.addressee, Addressee::Unsure { .. });
         let why = there.or(failed).or_else(|| sure.then_some(NO_ANSWER));
         why.map(str::to_owned).into_iter().collect()
@@ -450,21 +447,17 @@ impl Core {
     /// once every [`PANEL_EVERY_NS`], so a run of short lines does not resend the panel each
     /// time, and all of it at the end (`all`); a line held back that way is shown by the panel
     /// timer once that time has passed, so a reply that stalls (a tool call mid-reply) still
-    /// shows it. Its first lines replace any panel shown before the turn started and any notice
-    /// still to be spoken about one. A deep answer shown since the turn started stays, unless the
-    /// screen part turns out to be the whole reply: the user asked for that one last. A panel
-    /// closed or taken after the reply's first lines stays so, and a stopped reply, like its
-    /// speech, shows no more.
+    /// shows it. It replaces any panel shown before the turn started and any notice still to be
+    /// spoken about one. A deep answer shown since then keeps the panel, unless the screen part
+    /// turns out to be the whole reply: the user asked for that one last. A reply that the user
+    /// closed or stopped shows no more.
     pub(crate) fn show_screen(&mut self, cx: &mut Cx<'_>, all: bool) {
         let now = cx.now;
         let Some(live) = self.brain.live.as_mut().filter(|live| !live.silenced) else { return };
-        let first = live.panel_at.is_none();
-        let taken = if first {
-            self.hud.answers() != live.answers_at_start && (live.begun() || !all)
-        } else {
-            !self.hud.shows_reply_of(live.turn)
-        };
-        if taken {
+        let taken =
+            self.hud.answers() != live.answers_at_start && !self.hud.shows_reply_of(live.turn);
+        let whole = all && live.speak.is_none() && !live.on_hud;
+        if self.hud.closed_reply_of(live.turn) || (taken && !whole) {
             return;
         }
         if let Some(at) = live.panel_at
@@ -476,16 +469,15 @@ impl Core {
             self.timers.set(cx, TimerKind::Panel, due);
             return;
         }
-        let begun = live.begun();
         let Some(text) = live.cutter.screen(all) else { return };
-        if !begun {
+        if !self.hud.show_reply_part(live.turn, text, all) {
+            return;
+        }
+        if !live.begun() {
             self.turns.forget_rest();
         }
         live.panel_at = Some(now);
-        live.panel_changed |= self.hud.show_reply_part(live.turn, text);
-        if first {
-            self.announcements.panel_notice(None);
-        }
+        self.announcements.panel_notice(None);
     }
 
     /// Speaks clauses of the reply: the first starts its utterance, the rest are added to it.
@@ -553,6 +545,14 @@ impl Core {
     const fn silence_reply(&mut self) {
         if let Some(live) = self.brain.live.as_mut() {
             live.silenced = true;
+        }
+    }
+
+    /// The user stopped the utterance `speak`: when it is the reply in flight, nothing more of it
+    /// is spoken or shown.
+    pub(crate) fn brain_reply_stopped(&mut self, speak: SpeakId) {
+        if self.brain.live.as_ref().is_some_and(|live| live.speak == Some(speak)) {
+            self.silence_reply();
         }
     }
 

@@ -270,33 +270,53 @@ fn a_request_that_was_refused_is_no_answer() {
     assert_eq!(said(&h.step(done(turn))), [SORRY]);
 }
 
-/// The brain took words that may be room talk as meant for her, by starting a lookup with them, so
-/// they are not greyed. Nobody asked for that lookup and she tells nobody of it, so she has to say
-/// that she has no answer.
-#[test]
-fn words_that_only_got_a_lookup_nobody_asked_for_get_the_apology() {
+/// The worker `session` is done, with this to say.
+fn found(session: WorkerSessionId, summary: &str) -> Input {
+    let summary = Untrusted::new(summary.to_owned());
+    let ended = WorkerEvent::TurnDone { cost: Cost::default(), is_error: false, summary };
+    Input::Worker(session, ended)
+}
+
+/// The user says `words`, and all the brain does about them so far is to start a lookup that nobody
+/// asked for, which it may do once she has answered a deep question.
+fn looked_up_unasked(words: &str) -> (Harness, TurnId, WorkerSessionId) {
     let mut config = CoreConfig::default();
     config.config.anticipation.enabled = true;
     let mut h = Harness::with(config, vec!["and streams"]);
     let (_, session) = start(&mut h, "deep_answer", "rivers");
     h.step(Input::Worker(session, worker_ready()));
-    let found = WorkerEvent::TurnDone {
-        cost: Cost::default(),
-        is_error: false,
-        summary: Untrusted::new("They run to the sea.".to_owned()),
-    };
-    let answered = h.step(Input::Worker(session, found));
+    let answered = h.step(found(session, "They run to the sea."));
     h.hear(&answered);
     let room = PlanUsage { five_hour_pct: Some(10), ..PlanUsage::default() };
     h.step(Input::Brain(BrainEvent::RateLimit(room)));
 
-    let turn = ask_brain(&mut h, "and streams");
+    let turn = ask_brain(&mut h, words);
     let mut args = job_args("deep_answer", "streams");
     args["anticipated"] = json!(true);
     let effects = h.step(dispatch_from(BRAIN, addressed(turn), args));
-    assert!(started_session(&effects).is_some(), "the lookup was accepted: {effects:?}");
+    let lookup = started_session(&effects).expect("the lookup was accepted");
+    h.step(Input::Worker(lookup, worker_ready()));
+    (h, turn, lookup)
+}
+
+/// The brain took words that may be room talk as meant for her, by starting a lookup with them, so
+/// they are not greyed. Nobody asked for that lookup and she tells nobody of it, so she has to say
+/// that she has no answer.
+#[test]
+fn words_that_only_got_a_lookup_nobody_asked_for_get_the_apology() {
+    let (mut h, turn, _) = looked_up_unasked("and streams");
     assert_eq!(said(&h.step(done(turn))), [SORRY]);
     assert_eq!(h.greyed(), None, "they were for Eileen");
+}
+
+/// A deep answer takes the place of the reply that promised it. What a lookup nobody asked for found
+/// is only a hint, so the brain still has to answer.
+#[test]
+fn what_a_lookup_nobody_asked_for_found_leaves_the_question_to_be_answered() {
+    let (mut h, turn, lookup) = looked_up_unasked("Eileen, I like streams");
+    let effects = h.step(found(lookup, "They feed rivers."));
+    assert!(!effects.iter().any(|e| matches!(e, Effect::Brain(_))), "{effects:?}");
+    assert_eq!(said(&h.step(delta(turn, "I like them too. "))), ["I like them too."]);
 }
 
 #[test]

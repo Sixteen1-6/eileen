@@ -124,14 +124,14 @@ impl Cutter {
         rest
     }
 
-    /// The screen part when it changed since it was last given out: its complete lines while
-    /// the reply streams, and all of it at the end (`all`). `None` for a reply with no
-    /// `---hud---`, and while nothing after it says something. Another `---` line before the
-    /// marker, a Markdown rule, ends the speech but not the screen part after it.
+    /// The screen part: its complete lines while the reply streams, when there are more than were
+    /// given out last, and all of it at the end (`all`). `None` for a reply with no `---hud---`,
+    /// and while nothing after it says something. Another `---` line before the marker, a Markdown
+    /// rule, ends the speech but not the screen part after it.
     pub(crate) fn screen(&mut self, all: bool) -> Option<&str> {
         let part = screen_part(&self.tail, false)?;
         let end = if all { part.len() } else { part.rfind('\n').map_or(0, |at| at + 1) };
-        if end <= self.shown {
+        if end <= self.shown && !all {
             return None;
         }
         self.shown = end;
@@ -527,13 +527,17 @@ mod tests {
             Some("| River | Length |\n| Nile | 6,650 km |"),
             "all of it at the end"
         );
-        assert_eq!(cutter.screen(true), None, "and only once");
+        assert_eq!(cutter.screen(false), None, "with nothing new to give out");
+        let mut told = Cutter::default();
+        assert!(told.push("---hud---\n# Rivers\n").is_empty(), "nothing to speak");
+        assert_eq!(told.screen(false), Some("# Rivers"));
+        assert_eq!(told.screen(true), Some("# Rivers"), "all of it, given out before or not");
         let mut ruled = Cutter::default();
         assert_eq!(ruled.push("Hi there.\n---\nMore.\n---hud---\n| a |\n"), ["Hi there."]);
         assert_eq!(ruled.screen(false), Some("| a |"), "a rule before the marker keeps it");
         assert_eq!(ruled.finish(), None);
         assert_eq!(ruled.push("---hud---\nlate\n"), Vec::<String>::new(), "after the end");
-        assert_eq!(ruled.screen(true), None, "nothing comes after the end");
+        assert_eq!(ruled.screen(true), Some("| a |"), "nothing comes after the end");
     }
 
     #[test]

@@ -372,20 +372,19 @@ impl Core {
     /// a call puts it with the end of its reply after it.
     fn has_rest_to_play(&self, during_call: bool) -> bool {
         let rest = self.turns.rest();
-        let on_hud =
-            self.brain.reply_begun() || rest.is_some_and(|rest| self.hud.begins_with(rest));
+        let on_hud = self.brain.reply_begun() || rest.is_some_and(|rest| self.hud.line_has(rest));
         let silent = during_call || !self.can_speak();
         !(silent && on_hud) && (self.turns.waiting_for_stop() || rest.is_some())
     }
 
     /// "Go on" after a stop: the part the user did not hear is spoken again. Asked during a call,
     /// the part goes to the HUD even when the stop report arrives after the call has ended. A part
-    /// that is on the HUD already stays there, to be said once Eileen can speak.
+    /// that was only shown is still to be said, once Eileen can speak.
     pub(crate) fn go_on(&mut self, cx: &mut Cx<'_>, turn: TurnId, during_call: bool) {
         if self.turns.waiting_for_stop() {
             self.after_stop = Some(AfterStop::GoOn { turn, during_call });
         } else if self.has_rest_to_play(during_call)
-            && let Some(rest) = self.turns.take_rest()
+            && let Some(rest) = self.turns.rest().map(str::to_owned)
         {
             if during_call {
                 self.hud.show(Owner::turn(turn), &rest);
@@ -395,11 +394,17 @@ impl Core {
         }
     }
 
-    /// The barge-in timer fired: a pause is decided from the latest partial transcript.
+    /// The barge-in timer fired: a pause is decided from the latest partial transcript. A stop
+    /// ends the reply in flight at once, since a mute would bring its next words on the HUD.
     pub(crate) fn barge_in_deadline(&mut self, cx: &mut Cx<'_>) {
         let mut out = Vec::new();
         if self.turns.barge_in_deadline(&mut out) {
             let verdict = self.verdict_from_partial(cx.now);
+            if verdict == Verdict::Stop
+                && let Some(speak) = self.turns.speaking()
+            {
+                self.brain_reply_stopped(speak);
+            }
             self.turns.resolve_barge_in(verdict, &mut out);
         }
         self.apply(cx, out);

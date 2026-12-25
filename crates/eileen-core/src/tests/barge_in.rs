@@ -231,6 +231,88 @@ fn go_on_leaves_a_rest_that_the_hud_shows_where_it_is() {
     assert_eq!(spoken(&effects).first().map(|s| s.1.clone()), rest, "said once she can");
 }
 
+/// While Eileen cannot speak, "go on" shows what was left of a reply that was stopped. That does not
+/// use it up: asked again once she can speak, she says it.
+#[test]
+fn go_on_says_what_it_could_only_show_before() {
+    let mute = |muted| Input::User(UserInput::SetMute(muted));
+    let call = |on| Input::Activity(ActivityEvent::MicInUseElsewhere(on));
+    let by_hand: fn(&mut Harness) -> Vec<Effect> = |h| h.step(typed("go on"));
+    let aloud: fn(&mut Harness) -> Vec<Effect> = |h| h.say("Eileen, go on");
+    for (quiet, go_on, again) in
+        [(mute(true), by_hand, mute(false)), (call(true), aloud, call(false))]
+    {
+        let (mut h, speak) = answering();
+        h.say("stop");
+        h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 500 }));
+        h.step(quiet);
+        assert!(spoken(&go_on(&mut h)).is_empty(), "she can not speak");
+        assert_eq!(h.hud_line(), Some("water to the sea."));
+        h.step(again);
+        let rest = Some(vec!["water to the sea.".to_owned()]);
+        assert_eq!(spoken(&aloud(&mut h)).first().map(|s| s.1.clone()), rest, "said once she can");
+        assert_eq!(h.core.turns().rest(), None, "and nothing is left");
+    }
+}
+
+/// The user begins with her name, which stops her at the decision, and then mutes, so that the rest
+/// of those words never come. The reply was stopped, by the user and not by the mute: its end does
+/// not come on the HUD without the part that was cut, and "go on" shows that part.
+#[test]
+fn a_reply_stopped_by_her_name_shows_no_more_once_she_is_muted() {
+    for more in [true, false] {
+        let (mut h, speak) = answering();
+        let turn = h.core.turns().thinking().unwrap();
+        let mut last = Vec::new();
+        for window in 1..=3 {
+            h.wait(32);
+            last = h.step(Input::Voice(VoiceEvent::BargeInWindow { speak, window, prob_pct: 90 }));
+        }
+        let (timer, at) = timer_set(&last).expect("the decision timer");
+        h.step(Input::Playback(PlaybackEvent::Paused { speak, clause: 0, samples_played: 500 }));
+        let words = TurnId::from_parts(5, 5);
+        let started =
+            VoiceEvent::SpeechStarted { turn: words, source: 0, replayed: false, frame: 0 };
+        h.step(Input::Voice(started));
+        let text = Personal::new("Eileen, wait".to_owned());
+        h.step(Input::Voice(VoiceEvent::Partial { turn: words, text, stable: false }));
+        h.now_ms = at.0 / 1_000_000;
+        assert!(h.step(Input::Timer(timer)).contains(&Effect::Audio(AudioCmd::Stop { speak })));
+        h.step(Input::User(UserInput::SetMute(true)));
+        if more {
+            h.step(delta(turn, "shape valleys. Some freeze. "));
+        }
+        assert_eq!(h.hud_line(), None, "more came: {more}");
+        h.step(typed("go on"));
+        assert_eq!(h.hud_line(), Some("water to the sea."), "more came: {more}");
+        h.step(delta(turn, "Others dry up. "));
+        h.step(done(turn));
+        assert_eq!(h.hud_line(), Some("water to the sea."), "more came: {more}");
+    }
+}
+
+/// The time she was telling when a mute cut her is asked for again, and the line that answers has
+/// what was left of the first inside it.
+#[test]
+fn go_on_leaves_a_line_with_the_rest_in_it_where_it_is() {
+    let mute = |muted| Input::User(UserInput::SetMute(muted));
+    let mut h = Harness::with(CoreConfig::default(), vec!["and streams"]);
+    let speak = spoken(&h.say("Eileen, what time is it?")).remove(0).0;
+    h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 12, samples: 1_000 }));
+    h.step(mute(true));
+    h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 500 }));
+    let rest = h.hud_line().unwrap().to_owned();
+    h.step(typed("what time is it"));
+    let time = h.hud_line().unwrap().to_owned();
+    assert!(time.ends_with(&rest) && time != rest, "{rest:?} is the end of {time:?}");
+    h.step(mute(false));
+    ask_brain(&mut h, "and streams");
+    h.step(mute(true));
+    let effects = h.step(typed("go on"));
+    assert!(!effects.iter().any(|e| matches!(e, Effect::Brain(_))), "the question: {effects:?}");
+    assert_eq!(h.hud_line(), Some(time.as_str()));
+}
+
 /// The user urges Eileen on while her answer is still streaming: with her words paused, and with
 /// nothing paused at all.
 #[test]
