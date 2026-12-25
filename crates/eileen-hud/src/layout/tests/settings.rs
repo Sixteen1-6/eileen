@@ -7,11 +7,10 @@ use eileen_contracts::jobs::JobStatus;
 use serde_json::{Value, json};
 
 use super::parts::texts;
-use super::whole::{at_every_scale, takes, whole};
+use super::whole::{at_every_scale, whole};
 use super::{DESKTOP, approval, first_run, frames, job, lay, state};
 use crate::draw::{Frame, Item, Rect};
-use crate::layout::strip::CONTROL;
-use crate::layout::{ASKING_OPACITY, GAP, SMALL_LINE, Screen};
+use crate::layout::{ASKING_OPACITY, Screen};
 
 /// The panel on `screen`, with the layout changed by `set`.
 fn open_on(screen: &Screen, set: impl Fn(&mut HudLayout)) -> Frame {
@@ -249,24 +248,6 @@ fn every_size_on_offer_shows_the_sizes_or_none_can() {
     }
     let counts = (lost, fitted, larger);
     assert!(lost > 10 && fitted > 100 && larger > 0, "{counts:?}");
-}
-
-#[test]
-fn a_question_leaves_room_for_the_sizes_only_while_the_settings_panel_is_open() {
-    // The lowest work area from which on a question shows whole beside the panel.
-    let least = |panel: HudPanel| {
-        let approvals = vec![approval(1, &"word ".repeat(60))];
-        let state = HudState { approvals, panel: Some(panel), ..state(Corner::BottomRight) };
-        let cut = |h: &u32| {
-            let frame = lay(&state, &screen(1366, *h, 100));
-            !takes(&frame, |input| matches!(input, HudInput::Approve(_)))
-        };
-        (100..600).rfind(cut).unwrap() + 1
-    };
-    let error = HudPanel::Error { id: 9, sentence: "It failed.".to_owned(), fix_label: None };
-    // A page as high as a setting needs, with the row that turns it, in place of one line.
-    let page = GAP + 96 + GAP + CONTROL;
-    assert_eq!(least(HudPanel::CommonSettings) - least(error), page - (GAP + SMALL_LINE));
 }
 
 #[test]

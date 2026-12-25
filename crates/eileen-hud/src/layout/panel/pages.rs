@@ -65,6 +65,15 @@ impl Panel {
         Self { blocks, pager: Some(pager), ..self }
     }
 
+    /// The least height at which a page has room for all of a question's answers.
+    pub(super) fn least_with_answers(&self) -> u32 {
+        let answers = self.blocks.iter().filter_map(|block| {
+            let Block::Choices(answers) = block else { return None };
+            Some(GAP.saturating_add(height_of(answers)))
+        });
+        answers.fold(PAGE, u32::max).saturating_add(CONTROL + PAGER)
+    }
+
     /// Makes its picture as low as it must be for the panel to fit in `room`, unless that is too
     /// low to see what it shows.
     fn lower_picture(&mut self, room: u32) {

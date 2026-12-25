@@ -11,7 +11,7 @@ use super::parts::texts;
 use super::whole::{self, screen};
 use super::{NOW, after, click_only, frames, job, lay, lay_at, read, state, turn};
 use crate::draw::{Frame, Item, Keep, Rect, Text};
-use crate::layout::{MARGIN, Standing, layout};
+use crate::layout::{LINE, MARGIN, Standing, layout};
 use crate::pages::{Paged, Pages, Turn};
 use crate::text::{FixedWidth, TextMeasure};
 
@@ -81,7 +81,7 @@ fn the_pages_of_a_question_say_all_of_it_once_and_in_order_and_the_last_one_allo
             for (page, at) in pages.iter().zip(0..) {
                 let part = part(page, &summary).unwrap();
                 assert_eq!(part.keep, Keep::From(lines), "{case}: no line left out or shown twice");
-                assert!(part.max_lines * part.size <= part.rect.h, "{case}: room for each line");
+                assert_eq!(part.rect.h, part.max_lines * LINE, "{case}: as high as its lines");
                 lines += part.max_lines;
                 let says = texts(&page.strip.items);
                 assert!(says.contains(&format!("Page {} of {}", at + 1, last + 1).as_str()));
@@ -213,6 +213,12 @@ fn a_question_that_nobody_can_allow_leaves_the_room_to_the_next() {
     let state = asked(&[&hidden, &steps(24)]);
     let frame = lay(&state, &screen(700));
     assert_eq!([0, 1].map(|at| answers(&frame, &state, at)), [[false, true], [true, true]]);
+
+    let (alone, beside) = (asked(&["Send it"]), asked(&["Send\u{200b} it", "Send it"]));
+    for h in 100..300 {
+        let allowed = answers(&lay(&beside, &screen(h)), &beside, 1);
+        assert_eq!(allowed, answers(&lay(&alone, &screen(h)), &alone, 0), "{h} pixels high");
+    }
 }
 
 #[test]
