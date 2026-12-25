@@ -16,6 +16,8 @@ use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, Buf
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 use tokio::time::timeout;
 
+mod trial;
+
 /// A guard against a hang, never a measurement.
 const HANG: Duration = Duration::from_secs(20);
 
