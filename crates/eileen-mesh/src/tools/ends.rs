@@ -1,5 +1,6 @@
-//! What `mesh_interrupt` and `mesh_stop` say beside the agent when its state alone would mislead. A
-//! model that sees only an agent at work makes the call again, and may end the work that comes next.
+//! What an answer says beside the agent when the agent alone would mislead. A model that sees only
+//! an agent at work makes an interrupt again, and may end the work that comes next. One whose
+//! message counted as the lost one before it goes on as if the agent had heard it twice.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -46,6 +47,26 @@ impl End {
     pub(super) fn unseen(error: MeshError) -> Result<Self, MeshError> {
         if is_lost(&error) { Err(error) } else { Ok(Self::Unseen(error)) }
     }
+}
+
+/// What to say beside the agent that a start or a message gives when it counts as one with a call
+/// before it. Whoever made that one may have been another session, or never saw its error.
+pub(super) fn as_one(of: Of) -> Option<String> {
+    let once = match of {
+        Of::Start { again: true } => "both mean this agent. The next equal call starts another.",
+        Of::Tell { again: true } => {
+            "the agent gets the message once. The next equal call gives it again."
+        }
+        Of::Start { again: false }
+        | Of::Tell { again: false }
+        | Of::Look
+        | Of::Answer
+        | Of::Interrupt { .. }
+        | Of::Stop => return None,
+    };
+    let so = "An equal call was made shortly before this one and had no answer, so the two count as \
+              one";
+    Some(format!("{so}: {once}"))
 }
 
 /// What to say beside an agent on `machine` that an interrupt or a stop gives in this `state`.

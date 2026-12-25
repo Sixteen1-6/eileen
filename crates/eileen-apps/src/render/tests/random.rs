@@ -30,8 +30,8 @@ enum Event {
     /// The job that Resolve is at fails, with words for it or without, and Resolve goes on with
     /// the next one.
     Fail(bool),
-    /// The user has a job rendered again.
-    Again(prop::sample::Index),
+    /// The user has a job rendered again. The number picks one of the list.
+    Again(usize),
     /// The user clears the list, but for the job that Resolve is at.
     Clear,
     /// No project is open.
@@ -54,7 +54,7 @@ fn events() -> impl Strategy<Value = Vec<Event>> {
         3 => (1..60_u32).prop_map(Event::Start),
         2 => Just(Event::Stop),
         1 => any::<bool>().prop_map(Event::Fail),
-        2 => any::<prop::sample::Index>().prop_map(Event::Again),
+        2 => (0..60_usize).prop_map(Event::Again),
         1 => Just(Event::Clear),
         1 => (1..20_u32).prop_map(Event::NoProject),
         2 => (1..30_u32, any::<bool>()).prop_map(|(ticks, down)| Event::Silence(ticks, down)),
@@ -179,6 +179,11 @@ impl Resolve {
         full && shows_times && render.error.is_none() && render.at == at_work(None)
     }
 
+    /// Whether Resolve has begun a job at this tick.
+    fn begins(&self, id: &str) -> bool {
+        self.at.as_deref() == Some(id) && self.jobs[id].rendered == 0
+    }
+
     /// Whether a job has ended without being done.
     fn broke(&self, id: &str) -> bool {
         self.at.as_deref() != Some(id) && self.jobs.get(id).is_none_or(|job| !job.done)
@@ -192,6 +197,9 @@ struct Story {
     pct: u8,
     /// Whether it was stopped or failed since an answer showed that Resolve is at it.
     broken: bool,
+    /// How many answers in a row came at the moment when Resolve began it again, which looks like
+    /// a stop.
+    begins: u32,
     /// How many ticks ago an answer showed a sign of life.
     quiet: u64,
 }
@@ -271,7 +279,7 @@ impl World {
             }
             Event::Again(which) if !self.resolve.jobs.is_empty() => {
                 let ids: Vec<_> = self.resolve.jobs.keys().cloned().collect();
-                let id = which.get(&ids).clone();
+                let id = ids[which % ids.len()].clone();
                 if self.resolve.at.as_ref() != Some(&id) && !self.resolve.queue.contains(&id) {
                     self.resolve.queue.push_back(id);
                 }
@@ -389,15 +397,17 @@ impl World {
     /// Answers a question with what Resolve is at, or with why nobody knows.
     fn tell(&mut self, query: &RenderQuery, answer: Result<Rendering, Failure>) {
         let now = MonoTime(self.now);
-        self.timed |= answer.as_ref().is_ok_and(|at| at.render_job.is_some());
         match query {
             RenderQuery::IsRendering => {
+                self.timed |= answer.as_ref().is_ok_and(|at| at.render_job.is_some());
                 let found = self.watch.on_is_rendering(now, answer.as_ref());
                 self.take(found, false);
             }
             RenderQuery::Status { render_job } => {
                 let answer = answer.and_then(|at| self.resolve.status(render_job, at));
-                self.timed |= answer.as_ref().is_ok_and(|render| render.took_ms.is_some());
+                self.timed |= answer
+                    .as_ref()
+                    .is_ok_and(|render| render.took_ms.is_some() || render.at.render_job.is_some());
                 let goes_on = answer
                     .as_ref()
                     .is_ok_and(|render| render.at.render_job.as_ref() == Some(render_job));
@@ -409,6 +419,8 @@ impl World {
                     if goes_on || closes || render.percent() != story.pct {
                         story.quiet = 0;
                     }
+                    let begins = self.resolve.begins(render_job) && !render.at.rendering;
+                    story.begins = if begins { story.begins + 1 } else { 0 };
                 }
                 let events = self.watch.on_status(now, render_job, answer.as_ref());
                 self.take(events, false);
@@ -463,7 +475,8 @@ impl World {
                         job.is_some_and(|job| job.done || (job.pct() >= 100.0 && looks_so(job)))
                     } else {
                         let shown = !forced && self.no_project == 0 && story.quiet < QUIET;
-                        !shown || job.is_none_or(|job| story.broken && !job.done)
+                        let twice = story.begins > 1;
+                        !shown || twice || job.is_none_or(|job| story.broken && !job.done)
                     };
                     assert!(is_so, "{render_job} did not end like that: {ok}");
                 }
@@ -509,10 +522,34 @@ impl World {
 proptest! {
     #[test]
     fn every_render_ends_once_and_as_it_did(version in versions(), events in events()) {
-        let mut world = World::new(version);
-        for event in events {
-            world.happen(&event);
-        }
-        world.finish();
+        play(version, events);
     }
+}
+
+fn play(version: Version, events: impl IntoIterator<Item = Event>) {
+    let mut world = World::new(version);
+    for event in events {
+        world.happen(&event);
+    }
+    world.finish();
+}
+
+/// The answer that a job is gone does not say what Resolve is at, so it shows no time that one has
+/// left. As long as none has shown, the watch cannot tell a render that was stopped at 100 percent
+/// from one that is done.
+#[test]
+fn an_answer_that_a_job_is_gone_shows_no_time() {
+    let version = Version { times: true, old_times: false, closing: 6, pause: 0, slow: 3 };
+    let gone = [Event::Start(1), Event::NoProject(1), Event::Clear, Event::Pass(1)];
+    let stopped = [Event::Start(11), Event::Pass(11), Event::Stop, Event::Pass(1)];
+    play(version, gone.into_iter().chain([Event::Silence(5, false)]).chain(stopped));
+}
+
+/// A job that is rendered again and again can be looked at twice in a row at the very moment when
+/// Resolve begins it, and that ends it.
+#[test]
+fn two_looks_at_the_moment_when_a_render_begins_again_end_it() {
+    let version = Version { times: true, old_times: true, closing: 2, pause: 4, slow: 0 };
+    let first = [Event::Start(3), Event::Stop, Event::Clear, Event::Start(1), Event::Pass(5)];
+    play(version, first.into_iter().chain([Event::Again(0), Event::Pass(8), Event::Again(0)]));
 }

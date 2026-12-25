@@ -58,6 +58,16 @@ async fn a_wait_tells_apart_who_is_away_and_who_is_lost() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn what_a_computer_says_when_it_refuses_a_look_stands_in_quotes() {
+    let world = World::new(&["Desk"]);
+    let agent = world.start("Desk", "work").await;
+    world.net.set(0, Way::Refuses);
+    let (waited, _) = world.wait(&[&agent], 0).await;
+    let why = r#"the request was refused, in these words: "no agents here""#;
+    assert_eq!(waited["away"][0]["why"], why);
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_computers_that_an_agent_may_be_on_are_named_in_whole_quotes() {
     let long: Vec<_> = (90..95).map(|length| "\"".repeat(length)).collect();
     let labels: Vec<_> = ["Desk"].into_iter().chain(long.iter().map(String::as_str)).collect();

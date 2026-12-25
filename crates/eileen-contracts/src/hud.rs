@@ -18,8 +18,8 @@ use crate::bus::VoiceApproval;
 use crate::config::DiffLine;
 use crate::desktop::Rect;
 use crate::ids::{
-    ApprovalId, JobId, Personal, PressId, ProposalId, RouteProposalId, SkillId, TurnId, Untrusted,
-    WallTime,
+    ApprovalId, CallId, JobId, Personal, PressId, ProposalId, RouteProposalId, SkillId, TurnId,
+    Untrusted, WallTime,
 };
 use crate::jobs::{JobStatus, Tier};
 use crate::learn::RouteKind;
@@ -90,7 +90,7 @@ pub struct HudState {
     pub suggestions: Vec<String>,
     /// The first run's view, while it runs.
     pub first_run: Option<FirstRunView>,
-    /// The small indicators.
+    /// The small indicators, and what the strip's Back and "Save a test" act on.
     pub indicators: Indicators,
 }
 
@@ -312,6 +312,10 @@ pub enum HudPanel {
     },
     /// A settings proposal.
     Settings(SettingsPanel),
+    /// The common settings as clickable controls (BUILD.md section 1, E14): where the HUD sits,
+    /// its size and opacity, and whether it shows what was heard, read from `HudState.layout`.
+    /// Each control sends `HudInput::SetSetting` through the normal settings flow.
+    CommonSettings,
     /// A drafted skill held for review.
     DraftReview {
         /// The skill.
@@ -462,7 +466,7 @@ pub struct FirstRunView {
     pub reveal: bool,
 }
 
-/// The small indicators.
+/// The small indicators, and what the strip's Back and "Save a test" act on.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[expect(clippy::struct_excessive_bools, reason = "one flag per indicator")]
 pub struct Indicators {
@@ -482,6 +486,14 @@ pub struct Indicators {
     pub desktop_jobs_paused: bool,
     /// The machine chip, which replaces the low-memory flag (section 2.16).
     pub machine: Option<MachineChip>,
+    /// The last `Show`, by its call, while the window it brought forward is still in front and the
+    /// one that had the front before is still open, so the strip offers Back (section 2.6, "Showing
+    /// the user something"). Once the user has moved to another window the offer ends, because going
+    /// back would take them away from it.
+    pub go_back: Option<CallId>,
+    /// The last request, while "save that as a test" can save it, so the strip offers "Save a
+    /// test" for it (section 1, E15). The offer ends once it is saved.
+    pub save_test: Option<TurnId>,
 }
 
 /// The machine chip (section 2.16): the plan's class, what the live re-check let go and why,
@@ -525,8 +537,13 @@ pub enum HudInput {
     PauseDesktopJobs,
     /// Continue desktop jobs.
     ContinueDesktopJobs,
-    /// Save the last request as a scenario.
-    SaveScenario,
+    /// Save a request as a scenario. It names the turn that the strip offered, so a click cannot
+    /// save a request that came in after the user aimed. The core ignores a turn that it has saved
+    /// already or can no longer save.
+    SaveScenario {
+        /// The turn.
+        turn: TurnId,
+    },
     /// Close the panel.
     DismissPanel,
     /// Approve one held line of a draft.
@@ -590,8 +607,14 @@ pub enum HudInput {
         /// The error's id.
         error: u64,
     },
-    /// Return the foreground.
-    Back,
+    /// Return the foreground to the window that had it before a `Show`. It names the `Show` that
+    /// the strip offered to go back from, so a click cannot take back a later one. The core ignores
+    /// it once the window that call brought forward is no longer in front, so sent twice it changes
+    /// nothing more.
+    Back {
+        /// The call.
+        show: CallId,
+    },
     /// An audio clip dropped on the strip: starts voice enrollment.
     DropFile {
         /// The file.
