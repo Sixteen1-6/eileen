@@ -274,17 +274,27 @@ fn a_call_says_how_long_ago_it_was_and_what_would_have_become_of_it() {
         (100 * 60, Tier::Consequential, "fix the build, 1 h ago. I would have asked."),
         (100 * hour - 1, Tier::Consequential, "fix the build, 99 h ago. I would have asked."),
         (100 * hour, Tier::Consequential, "fix the build, 4 d ago. I would have asked."),
+        (120 * hour, Tier::Consequential, "fix the build, 5 d ago. I would have asked."),
     ] {
         let mut state = state(Corner::TopLeft);
         let calls = vec![call(ago, tier, "Send it")];
         state.panel = Some(HudPanel::Bypassed { calls, older: 0 });
-        let frame = lay(&state, &DESKTOP);
-        assert!(
-            texts(&frame.strip.items).contains(&says),
-            "{ago}: {:?}",
-            texts(&frame.strip.items)
-        );
+        let said = ["Listening", "What I let through", "Close", "Send it", says];
+        assert_eq!(texts(&lay(&state, &DESKTOP).strip.items), said, "{ago}");
     }
+}
+
+#[test]
+fn a_long_summary_takes_the_lines_it_needs() {
+    let summary = "Merge the branch about the calendar into main, delete it on GitHub and on this \
+                   computer, and tell the team in the channel that the new version is ready";
+    let mut state = state(Corner::TopLeft);
+    let calls = vec![call(0, Tier::Consequential, summary)];
+    state.panel = Some(HudPanel::Bypassed { calls, older: 0 });
+    let frame = lay(&state, &DESKTOP);
+    let said = whole(&frame, summary).unwrap();
+    let whose = whole(&frame, "fix the build, just now. I would have asked.").unwrap();
+    assert_eq!(said.rect.y + i32::try_from(said.rect.h).unwrap(), whose.rect.y);
 }
 
 #[test]
