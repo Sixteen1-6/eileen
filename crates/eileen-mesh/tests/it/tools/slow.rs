@@ -78,20 +78,27 @@ async fn what_ended_a_wait_is_told_when_the_look_after_it_fails() {
 
 #[tokio::test(start_paused = true)]
 async fn an_agent_that_was_given_more_to_do_does_not_end_a_wait() {
-    let world = World::new(&["Desk"]);
-    let agent = world.start("Desk", "one").await;
-    world.later().await;
-    world.net.set(0, Way::Late(2));
     // After 2 s it is seen to be ready, after 3 s it is told more, and after 4 s it is looked at.
-    let more = async {
-        sleep(SECOND).await;
-        let tell = json!({"agent": agent, "text": "take 20"});
-        world.call("mesh_tell", tell).await.unwrap();
-    };
-    let agents = [&agent];
-    let ((waited, took), ()) = tokio::join!(world.wait(&agents, 120), more);
-    assert_eq!(waited["ready"][0]["said"], "took 20");
-    assert_eq!(took, SECOND * 29, "its turn, the look at it, the look at all and its recap");
+    for (within_s, part, said, takes) in [
+        // Then come its turn, the look at it, the look at all and its recap.
+        (120, "ready", json!("took 20"), 29),
+        // Or the end of the wait, and a last look.
+        (6, "working", json!(null), 8),
+    ] {
+        let world = World::new(&["Desk"]);
+        let agent = world.start("Desk", "one").await;
+        world.later().await;
+        world.net.set(0, Way::Late(2));
+        let more = async {
+            sleep(SECOND).await;
+            let tell = json!({"agent": agent, "text": "take 20"});
+            world.call("mesh_tell", tell).await.unwrap();
+        };
+        let agents = [&agent];
+        let ((waited, took), ()) = tokio::join!(world.wait(&agents, within_s), more);
+        assert_eq!((took, ids(&waited, part)), (SECOND * takes, vec![agent.clone()]));
+        assert_eq!(waited[part][0]["said"], said);
+    }
 }
 
 #[tokio::test(start_paused = true)]
