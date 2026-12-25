@@ -17,7 +17,7 @@ use super::follow::Follow;
 use crate::agents::NO_AGENT;
 use crate::backend::{Happened, MeshError};
 use crate::conn::ConnError;
-use crate::node::{AskError, BAD_REQUEST, Body, Heard, Refusal, RunId, TOO_LARGE};
+use crate::node::{AskError, BAD_REQUEST, BUSY, Body, Heard, Refusal, RunId, TOO_LARGE};
 
 #[cfg(test)]
 mod tests;
@@ -216,10 +216,8 @@ impl State {
         };
         match (self.open.remove(&id), answer) {
             (Some(Asked::Order(number)), Some(answer)) => {
-                if answer.is_err() {
-                    self.was_refused(number);
-                }
-                self.settle(number, answer.map_err(MeshError::from));
+                let answer = answer.map_err(|refusal| self.refused(number, refusal));
+                self.settle(number, answer);
                 Vec::new()
             }
             (Some(Asked::Order(number)), None) => {
@@ -250,15 +248,21 @@ impl State {
         }
     }
 
-    /// The computer refused order `number`, so a later run may be asked for it. Not when it was
-    /// made before: that time it may have been done.
-    fn was_refused(&mut self, number: u64) {
-        let once = self.orders.get(&number).filter(|order| order.made == 1 && !order.reads());
-        let Some(hash) = once.map(Order::hash) else { return };
-        // The same may have been asked before, and that one stays.
-        if let Some(at) = self.asked.iter().rposition(|asked| *asked == hash) {
+    /// The computer refused order `number`, so a later run may be asked for it. Not when the same
+    /// was made before: that time it may have been done.
+    ///
+    /// Gives what whoever asked is told. One that is too busy may not have looked whether it did
+    /// this before, and who takes it for not done asks for it anew, under another id.
+    fn refused(&mut self, number: u64, refusal: Refusal) -> MeshError {
+        let Some(order) = self.orders.get(&number).filter(|order| !order.reads()) else {
+            return refusal.into();
+        };
+        let (hash, mut before) = (order.hash(), order.made > 1);
+        if !before && let Some(at) = self.asked.iter().rposition(|asked| *asked == hash) {
             self.asked.remove(at);
+            before = self.asked.contains(&hash);
         }
+        if before && refusal.code == BUSY { MeshError::NoAnswer } else { refusal.into() }
     }
 
     fn settle(&mut self, number: u64, answer: Answer) {
