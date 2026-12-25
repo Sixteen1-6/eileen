@@ -158,12 +158,12 @@ pub enum ImageOp {
         /// The crop.
         rect: Rect,
     },
-    /// Measure sharpness.
+    /// Measure how sharp a face is. Its box has to be at least 32 pixels wide and high.
     Sharpness {
         /// The image.
         #[schemars(extend("x-eileen-path" = true))]
         path: String,
-        /// Where.
+        /// The face's box.
         rect: Rect,
     },
     /// Track a face across stills.
@@ -215,7 +215,8 @@ pub struct PickFaceOutput {
 /// What `sharpness` returns.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct SharpnessOutput {
-    /// The variance of the Laplacian.
+    /// How much fine detail the face has for its coarse detail: the higher, the sharper. Use it to
+    /// compare one box on two stills of the same frame. It says little about two different faces.
     pub sharpness: f64,
 }
 
