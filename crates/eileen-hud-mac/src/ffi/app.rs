@@ -308,11 +308,23 @@ fn activity() -> Option<Held> {
     unsafe { Held::keep(activity) }
 }
 
-// TRIAL: every field of the event that is not zero.
+// TRIAL: every field of the event that is not zero, what counts the presses, and the device that the
+// event names.
 #[expect(clippy::print_stderr, reason = "a trial")]
 fn fields(event: Object) {
+    type Copies = unsafe extern "C" fn(Object) -> Ref;
+    type Sender = unsafe extern "C" fn(Ref) -> u64;
     unsafe extern "C" {
         fn CGEventGetIntegerValueField(event: Object, field: u32) -> i64;
+        fn CGEventSourceCounterForEventType(state: i32, kind: u32) -> u32;
+        fn CGEventSourceSecondsSinceLastEventType(state: i32, kind: u32) -> f64;
+    }
+    for state in [1, 0] {
+        // SAFETY: a state and a type of the header's, as below.
+        let count = unsafe { CGEventSourceCounterForEventType(state, 1) };
+        // SAFETY: as above.
+        let ago = unsafe { CGEventSourceSecondsSinceLastEventType(state, 1) };
+        eprintln!("state {state} counts {count} presses, the last {ago} s ago");
     }
     // SAFETY: an `NSEvent` of the mouse.
     let event = unsafe { GIVES(event, method(c"CGEvent")) };
@@ -326,4 +338,57 @@ fn fields(event: Object) {
     };
     let fields: Vec<_> = (0..256).map(value).filter(|(_, value)| *value != 0).collect();
     eprintln!("{fields:?}");
+    let [copies, sender] =
+        [c"CGEventCopyIOHIDEvent", c"IOHIDEventGetSenderID"].map(super::panel::function);
+    // SAFETY: null, or the function of this name, whose type is the one other projects declare.
+    let copies = unsafe { std::mem::transmute::<Object, Option<Copies>>(copies) };
+    // SAFETY: as above.
+    let sender = unsafe { std::mem::transmute::<Object, Option<Sender>>(sender) };
+    let (Some(copies), Some(sender)) = (copies, sender) else {
+        eprintln!("no functions: {} {}", copies.is_some(), sender.is_some());
+        return;
+    };
+    // SAFETY: a `CGEvent`.
+    let Some(device) = Owned::new(unsafe { copies(event) }) else {
+        eprintln!("no HID event");
+        return;
+    };
+    // SAFETY: a HID event.
+    let id = unsafe { sender(device.as_ptr()) };
+    eprintln!("sender {id:#x}: {}", ancestry(id));
+}
+
+/// TRIAL: the classes of a registry entry and of what it hangs from.
+fn ancestry(id: u64) -> String {
+    #[link(name = "IOKit", kind = "framework")]
+    unsafe extern "C" {
+        fn IORegistryEntryIDMatching(id: u64) -> Object;
+        fn IOServiceGetMatchingService(port: u32, matching: Object) -> u32;
+        fn IORegistryEntryGetParentEntry(entry: u32, plane: *const c_char, up: *mut u32) -> i32;
+        fn IOObjectGetClass(object: u32, name: *mut c_char) -> i32;
+        fn IORegistryEntryGetName(entry: u32, name: *mut c_char) -> i32;
+    }
+    // SAFETY: a number, for which it gives a dictionary.
+    let matching = unsafe { IORegistryEntryIDMatching(id) };
+    // SAFETY: the default port, and a dictionary, whose reference it takes over.
+    let mut entry = unsafe { IOServiceGetMatchingService(0, matching) };
+    let mut classes = Vec::new();
+    while entry != 0 && classes.len() < 12 {
+        let (mut class, mut name) = ([0; 128], [0; 128]);
+        // SAFETY: an entry, and room for an `io_name_t`, which ends with a zero.
+        let _class = unsafe { IOObjectGetClass(entry, class.as_mut_ptr()) };
+        // SAFETY: as above.
+        let _name = unsafe { IORegistryEntryGetName(entry, name.as_mut_ptr()) };
+        let text = |text: [c_char; 128]| {
+            let bytes = text.into_iter().take_while(|byte| *byte != 0);
+            String::from_utf8_lossy(&bytes.map(i8::cast_unsigned).collect::<Vec<_>>()).into_owned()
+        };
+        classes.push(format!("{} {}", text(class), text(name)));
+        let mut up = 0;
+        // SAFETY: an entry, the name of a plane, and room for an entry.
+        let error =
+            unsafe { IORegistryEntryGetParentEntry(entry, c"IOService".as_ptr(), &raw mut up) };
+        entry = if error == 0 { up } else { 0 };
+    }
+    classes.join(" < ")
 }

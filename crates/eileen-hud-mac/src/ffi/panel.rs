@@ -260,7 +260,7 @@ pub(crate) fn at_once<T>(work: impl FnOnce() -> T) -> T {
 }
 
 /// The function of this name in what the process has loaded, or null.
-fn function(name: &CStr) -> *mut c_void {
+pub(super) fn function(name: &CStr) -> *mut c_void {
     /// `RTLD_DEFAULT`, -2.
     const EVERY_LIBRARY: *mut c_void = std::ptr::without_provenance_mut(usize::MAX - 1);
     // SAFETY: the handle for every library, and a C string.
