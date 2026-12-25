@@ -607,6 +607,35 @@ fn a_change_the_user_could_not_see_makes_a_control_new_all_the_same() {
 }
 
 #[test]
+fn a_double_click_on_a_setting_changes_one() {
+    let mut others = 0;
+    let corners = [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight];
+    for (corner, scale_pct) in corners.into_iter().flat_map(|c| [75, 100, 150, 200].map(|s| (c, s)))
+    {
+        let mut open = with(HudPanel::CommonSettings);
+        (open.layout.corner, open.layout.scale_pct) = (corner, scale_pct);
+        let shown = showing(&open);
+        for (_, input) in frame(&shown).strip.hits() {
+            let HudInput::SetSetting { key, value } = input else { continue };
+            let mut layout = json!(open.layout);
+            layout[key.strip_prefix("hud.").unwrap()] = value.get().clone();
+            let layout = serde_json::from_value(layout).unwrap();
+            let changed = HudState { layout, ..open.clone() };
+
+            let mut session = shown.clone();
+            let (x, y) = find(&session, input);
+            assert_eq!(click(&mut session, (x, y), 1_000), Some(input.clone()));
+            show(&mut session, &changed, 1_050);
+            // The panel moves and changes size with the HUD, so another choice can be there now.
+            let second = session.click(x, y, true, up(1_200));
+            assert!(matches!(second, Click::Held | Click::Nothing), "{input:?}, then {second:?}");
+            others += usize::from(second == Click::Held);
+        }
+    }
+    assert!(others > 0, "a control comes under the pointer after a click on another");
+}
+
+#[test]
 fn ticking_the_consent_box_waits_and_emptying_it_does_not() {
     let [tick, clear] = [true, false].map(|ticked| HudInput::ConsentOwnVoice { ticked });
     let mut session = showing(&first_run(false));
