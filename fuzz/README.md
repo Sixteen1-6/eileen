@@ -28,7 +28,8 @@ crates, `linux_mountinfo`, `linux_proc_status`, `linux_tzif`, `linux_uevent`,
 `audioserver_packet` (`eileen-audioserver-linux`), and the two of the
 Linux caller checks, `linux_proc_stat` and `linux_sock_diag` (`eileen-supervisor`, Linux only).
 WP4's `download_head` (`eileen-speech`), WP2's `session_file` (`eileen-contracts`) and WP0's
-`job_log` (`xtask`) are real from the start too.
+`job_log` (`xtask`) are real from the start too, and so are WP12's five `mesh_*` targets
+(`eileen-mesh`).
 
 ## Running
 
