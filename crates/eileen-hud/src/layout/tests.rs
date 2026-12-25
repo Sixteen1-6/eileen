@@ -1,4 +1,5 @@
 use std::fmt::Write as _;
+use std::iter::successors;
 
 use eileen_contracts::bus::{HudOnlyReason, VoiceApproval};
 use eileen_contracts::hud::{
@@ -11,7 +12,7 @@ use eileen_contracts::jobs::{JobStatus, Tier};
 use super::{BUTTON, Ctx, NORMAL, OPACITY_RANGE, SCALE_RANGE, Scale, Screen, Standing, layout};
 use crate::draw::snapshot::render;
 use crate::draw::{Frame, Item, Keep, Rect, Text, Weight};
-use crate::pages::{Pages, Place, Turn};
+use crate::pages::{Pages, Turn};
 use crate::text::{FixedWidth, TextMeasure};
 
 mod access;
@@ -24,6 +25,7 @@ mod pages;
 mod panels;
 mod parts;
 mod picks;
+mod questions;
 mod readable;
 mod room;
 mod routes;
@@ -41,22 +43,34 @@ fn lay(state: &HudState, screen: &Screen) -> Frame {
     layout(state, Standing::Latest, screen, NOW, &FixedWidth, Pages::default())
 }
 
-/// Every page of the open panel, each turned to by the "Next" under the one before it, or the one
-/// frame of a panel that shows whole.
+/// Every page of a question and then of the open panel, each turned to by the "Next" under the one
+/// before it, or the one frame of a strip on which everything shows whole.
 fn read(state: &HudState, screen: &Screen) -> Vec<Frame> {
-    let mut pages = vec![lay(state, screen)];
-    while let Some(next) = pages.last().and_then(|page| turn(page, true)) {
-        pages.push(lay_at(state, screen, next.to));
-    }
+    turned(state, screen).collect()
+}
+
+/// The pages that [`read`] gives, one at a time, for a text that has too many to lay out all.
+fn turned(state: &HudState, screen: &Screen) -> impl Iterator<Item = Frame> {
+    let mut at = Pages::default();
+    successors(Some(lay(state, screen)), move |page| {
+        at.turn(turn(page, true)?);
+        Some(lay_at(state, screen, at))
+    })
+}
+
+/// Lays out the pages that `at` names.
+fn lay_at(state: &HudState, screen: &Screen, at: Pages) -> Frame {
+    layout(state, Standing::Latest, screen, NOW, &FixedWidth, at)
+}
+
+/// The pages after one turn from the first ones.
+fn after(turn: Turn) -> Pages {
+    let mut pages = Pages::default();
+    pages.turn(turn);
     pages
 }
 
-/// Lays out the page of the open panel that has the line at `panel`.
-fn lay_at(state: &HudState, screen: &Screen, panel: Place) -> Frame {
-    layout(state, Standing::Latest, screen, NOW, &FixedWidth, Pages { panel })
-}
-
-/// What turns a frame's panel to its next page, or to the one before it.
+/// What turns the page of the first long text on the strip that has a next one, or one before it.
 fn turn(frame: &Frame, next: bool) -> Option<Turn> {
     frame.strip.turns().map(|(_, turn)| *turn).find(|turn| turn.next == next)
 }

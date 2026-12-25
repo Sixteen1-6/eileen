@@ -11,7 +11,7 @@ use eileen_contracts::jobs::JobStatus;
 
 use super::super::panel;
 use super::whole::whole;
-use super::{DESKTOP, all_in_place, ctx, frames, job, lay, read, state, within};
+use super::{DESKTOP, all_in_place, ctx, frames, job, lay, read, state, turned, within};
 use crate::draw::{Frame, Item, Rect, Weight};
 use crate::layout::Screen;
 use crate::text::FixedWidth;
@@ -373,9 +373,9 @@ pub(super) fn stays_on_the_strip(set: impl Fn(&mut HudState)) {
                 state.layout.scale_pct = scale_pct;
                 state.layout.high_contrast = high_contrast;
                 set(&mut state);
-                for (at, page) in read(&state, &screen).iter().take(PAGES).enumerate() {
+                for (at, page) in turned(&state, &screen).take(PAGES).enumerate() {
                     let case = format!("{corner:?} {scale_pct}% on {screen:?}, page {at}");
-                    all_in_place(page, &screen, &case);
+                    all_in_place(&page, &screen, &case);
                 }
             }
         }

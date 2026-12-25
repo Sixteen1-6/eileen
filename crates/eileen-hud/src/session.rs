@@ -31,11 +31,12 @@
 //! was on. What only stops or takes something back (muting, pausing the desktop jobs, emptying the
 //! consent box, ending the bypass mode) works at once, and sent twice it changes nothing more.
 //!
-//! **A long panel shows in pages, and which one shows is the HUD's own** ([`crate::pages`]). It
-//! turns at a click, sends nothing, and starts over when another panel opens, or when one that a
-//! click can agree to says anything else. "Back" works at once. "Next" waits until its page has
-//! shown for as long as a control has to settle, however quick the clicks are, so a double click
-//! turns one page, and where a click can agree to what the pages say, only the user's own turns it.
+//! **A long text shows in pages, and which one shows is the HUD's own** ([`crate::pages`]). It
+//! turns at a click, sends nothing, and starts over when another panel opens, or when a question or
+//! a panel that a click can agree to says anything else. "Back" works at once. "Next" waits until
+//! its page has shown for as long as a control has to settle, however quick the clicks are, so a
+//! double click turns one page, and where a click can agree to what the pages say, only the user's
+//! own turns it.
 //!
 //! **The bypass mode is always seen** (BUILD.md section 2.20). While the HUD hides, as for a film,
 //! the mode's bar stays, or comes when the mode begins, and its button works throughout.
@@ -53,7 +54,7 @@ use eileen_contracts::jobs::Tier;
 
 use crate::draw::{Frame, Rect};
 use crate::layout::{Screen, Standing, asks, layout, while_hidden};
-use crate::pages::{Pages, Turn};
+use crate::pages::{Paged, Pages, Turn};
 use crate::protocol::{LineError, decode_state, encode_input};
 use crate::text::TextMeasure;
 
@@ -85,7 +86,7 @@ pub struct Session<T> {
     on_screen: bool,
     /// Whether the HUD hides, all but the bypass mode's bar.
     hidden: bool,
-    /// Which page of a long panel shows.
+    /// Which page shows of a long text.
     pages: Pages,
     /// The strip's controls in the frame that was drawn last, in drawing order.
     controls: Vec<Control>,
@@ -116,7 +117,7 @@ struct Control {
 enum Does {
     /// It sends this.
     Send(HudInput),
-    /// It turns the page of a long panel.
+    /// It turns the page of a long text.
     Turn(Turn),
 }
 
@@ -125,7 +126,7 @@ enum Does {
 pub enum Click {
     /// Send this line to the core: the input the click asks for, with its `physical` flag.
     Send(Vec<u8>),
-    /// It turned the page of a long panel, which [`Session::draw`] now has.
+    /// It turned the page of a long text, which [`Session::draw`] now has.
     Turned,
     /// Nothing: no control shows there.
     Nothing,
@@ -178,9 +179,8 @@ impl<T: TextMeasure> Session<T> {
         }
         let accepted = match read {
             Ok(state) => {
-                if !self.state.as_ref().is_some_and(|last| reads_on(last, &state)) {
-                    self.pages = Pages::default();
-                }
+                let last = self.state.as_ref();
+                self.pages.keep(|text| last.is_some_and(|last| reads_on(text, last, &state)));
                 (self.state, self.standing) = (Some(state), Standing::Latest);
                 Ok(())
             }
@@ -286,7 +286,7 @@ impl<T: TextMeasure> Session<T> {
                 if !control.still || (turn.next && !read) {
                     return Click::Held;
                 }
-                self.pages.panel = turn.to;
+                self.pages.turn(*turn);
                 self.tick(now);
                 return Click::Turned;
             }
@@ -346,16 +346,21 @@ impl Does {
     fn means_the_same(&self, last: &HudState, now: Option<&HudState>) -> bool {
         match self {
             Self::Send(input) => means_the_same(input, last, now),
-            Self::Turn(_) => now.is_none_or(|now| reads_on(last, now)),
+            Self::Turn(turn) => now.is_none_or(|now| reads_on(turn.text, last, now)),
         }
     }
 }
 
-/// Whether what the user has read of the open panel still holds. One that a click can agree to has
-/// to say exactly what it did.
-fn reads_on(last: &HudState, now: &HudState) -> bool {
-    let (last, now) = (last.panel.as_ref(), now.panel.as_ref());
-    if last.is_some_and(asks) { last == now } else { same_panel(last, now) }
+/// Whether what the user has read of a text in pages still holds. A question, and a panel that a
+/// click can agree to, have to say exactly what they did.
+fn reads_on(text: Paged, last: &HudState, now: &HudState) -> bool {
+    match text {
+        Paged::Panel => {
+            let (last, now) = (last.panel.as_ref(), now.panel.as_ref());
+            if last.is_some_and(asks) { last == now } else { same_panel(last, now) }
+        }
+        Paged::Question(id) => question(last, id) == question(now, id),
+    }
 }
 
 /// Whether `input` still does what it did in the `last` state, now that the core has sent `now`, or

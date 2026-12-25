@@ -17,10 +17,11 @@
 //! takes ([`crate::text`]), and gives the text that many up to a limit of its own.
 //!
 //! A click that allows, answers, fixes, approves or runs something shows only when the user sees
-//! all that says what it does: every text whole, with no hidden characters and not too faint, and
-//! the picture that a question asks about. Where it is missing, the strip says why. Three clicks
-//! stand beside a text that may be cut: one on a contact sheet's image, which is itself the answer,
-//! and "Start anyway" and "Continue", which let a job go on that the user asked for.
+//! all that says what it does, or saw it on the pages before ([`crate::pages`]): every text whole,
+//! with no hidden characters and not too faint, and the picture that a question asks about. Where
+//! it is missing, the strip says why. Three clicks stand beside a text that may be cut: one on a
+//! contact sheet's image, which is itself the answer, and "Start anyway" and "Continue", which let
+//! a job go on that the user asked for.
 //!
 //! The open panel sits on the strip too, after the controls, because every panel has one. The
 //! intent outline goes on the overlay around a target on the HUD's work area, and the overlay
@@ -30,6 +31,7 @@ mod bypass;
 mod first_run;
 mod intent;
 mod overlay;
+mod pager;
 mod panel;
 mod strip;
 mod unseen;
