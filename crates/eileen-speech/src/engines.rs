@@ -11,9 +11,9 @@
 //!
 //! **Missing models** are named all at once, with the command that fetches them, before anything
 //! loads. A missing listening model ends the start; a missing voice does not, and replies are then
-//! only shown, as for a voice that fails to load, and the core is told why. A missing ONNX Runtime ends the start next. Each
-//! of the two has an exit code of its own, by which the core can say what to do
-//! (`run::RunError::code`).
+//! only shown, as for a voice that fails to load, and the core is told why. A missing ONNX Runtime
+//! ends the start next. Each of the two has an exit code of its own, by which the core can say what
+//! to do (`run::RunError::code`).
 //!
 //! **The limit.** Loading may take [`LOAD_WITHIN`], 100 s, of the 120 s the core allows a start.
 //! A wait for a thread's engine ends there, and the start gives up with the engine's name. A load
