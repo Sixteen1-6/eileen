@@ -91,6 +91,9 @@ Read in their code on 2026-12-23.
 | Paseo (`packages/server/src/server/access`, bc15df2, read on 2026-12-24) | `index.ts`, `pairing-offer.ts` | an invitation is good for one computer and can be taken back | it is good for a minute, not for a day, and whoever has it still needs two people's yes, where Paseo lets them in |
 | KDE Connect (`core/backends`, [45e8557](https://github.com/KDE/kdeconnect-kde/tree/45e8557/core/backends), read on 2026-12-24) | `pairinghandler.cpp`, `pairinghandler.h` | both screens show one value made of both keys, whichever way round (`verificationKey()`, `pairinghandler.cpp:188-209`), and both people say yes | the value has 125 bits, too many to search for keys that make both screens agree. There it has 32, the first 8 hex digits of a hash of the keys and the time. The side whose yes is last waits to hear that it arrived. There it counts as paired once the answer is handed to the socket. The other side waits 10 s longer than an answer may take. There both give up after the same 30 s, so an answer in the last second pairs only one |
 | magic-wormhole ([fbe1a35](https://github.com/magic-wormhole/magic-wormhole/tree/fbe1a35), read on 2026-12-24) | `src/wormhole/_dilation/connector.py`, `connection.py` | all ways to the other side are tried at once; one side picks the connection, and the other learns which one it is by what is sent on it | the pick needs no message of its own, since the code can be used up on one connection only |
+| Happy (`packages/happy-cli`, [ec72c10f](https://github.com/slopus/happy/tree/ec72c10f/packages/happy-cli), read on 2026-12-24) | `src/claude/utils/permissionHandler.ts` | what waits is a state that the person's other device reads, and is answered by the request's number | an answer is a yes or a no to what was shown. There it can carry another input, and a yes to a command can hold for all that begin with it, `git log; rm -rf ~` after `git log`. Here every request ends by itself |
+| vibe-kanban ([09576b3e65](https://github.com/BloopAI/vibe-kanban/tree/09576b3e65), read on 2026-12-24) | `crates/services/src/services/approvals.rs`, `crates/executors/src/executors/claude/client.rs` | the person's own words go to the model with their no | the person reads the whole call. There they get the tool's name. An agent goes on when nobody answered, where its turn ends there. What waits has a maximum |
+| opencode ([c9250701](https://github.com/anomalyco/opencode/tree/c9250701400f698837b916e5707cd6d86f3f3ce9), read on 2026-12-24) | `packages/core/src/permission.ts` | when nobody can be asked, the no comes at once and has words | each call has an answer of its own. There a no to one call refuses all that the same message asked for, a request waits for ever, and "always" stores a pattern for the project |
 | Matter ([connectedhomeip 5a205d1](https://github.com/project-chip/connectedhomeip/tree/5a205d1), read on 2026-12-24) | `src/app/server/CommissioningWindowManager.cpp`, `src/app/FailSafeContext.cpp` | nothing. A timer there undoes a pairing that was half made; here the half does no harm and pairing again replaces it | a wrong code costs nothing, since nobody guesses this one. There 20 of them close the window, so any stranger can |
 | Paseo (`packages/server/src/server/agent`, bc15df2) | `agent-manager.ts`, `agent-timeline-store-types.ts` | one book of agents for every vendor; numbered entries, read from the last one a reader has | what is kept is bounded, and a reader is told what was dropped; a session is one future, so none runs on that the book calls ended; a request made twice acts once |
 | Zed (`crates/agent_servers`, [51241d4](https://github.com/zed-industries/zed/tree/51241d4/crates/agent_servers), read on 2026-12-24) | `acp.rs` | each message finds its session by its id | there all sessions share one queue without a maximum, and somebody has to ask for the end of one that nobody took; here each has a queue of its own with a maximum, and a session that nobody holds is always told to end |
@@ -242,8 +245,6 @@ answer.
 - **Nobody is asked for a secret.** A question for a password, a PIN, a one-time code or a card number is
   refused, and the agent is told to let the person do that step. `mesh::question` knows the common
   ways to ask for one in English, and not all of them. It is a net and not a proof.
-- **A permission is denied at once for now.** The CLI asks for one through `approve`. Nobody at the home
-  can give it yet, so the agent is told to go on without it or to ask with `ask_user`.
 - **The drivers of `eileen run`, without its core.** A node has its own harness, loopback endpoint and
   dispatcher, and `mesh::hub` stands where the core does for them. It joins each agent to its session by a
   line with a queue of its own, so one that falls behind holds up no other. What no agent can take now is
@@ -266,56 +267,39 @@ answer.
 
 `crates/eileen-cli/tests/it/mesh.rs` runs a whole node with the real `eileen-shim`, and with a stub in place
 of the claude CLI. No real Claude has run on one yet.
-## Pairing, as built
 
-One computer shows a code (`eileen_mesh::serve::Node::invite`), and it is typed on the other
-(`Node::join`). The one that showed it gives the other one orders from then on. What building it settled:
+## What an agent may do, as built
 
-- **Both people compare and say yes**, as D96 wants. The code alone cannot stand for the yes of whoever
-  typed it. Somebody who saw it on the screen could join first, or answer at the home's address, and would
-  give the orders from then on. So each computer shows the fingerprint of the one it met, and asks.
-- **A code can be taken back until it is proved.** It is good for one computer and one minute. A newer
-  code, or closing the question, takes it back also from a connection that has asked to pair already.
-- **All addresses of a name are tried at once.** A stranger at one of them can take the connection and say
-  nothing. One address after the other, each such stranger cost 10 s of the code's minute. Now the other
-  computer dials them side by side, and is through with all of them within 21 s. The home proves itself
-  only on the connection that used up the code, so both always settle on the same one.
-- **The last yes has to arrive.** Each person has 120 s, and the computer whose person said yes first waits
-  10 s longer. The one whose person says yes last is paired only when the other one has hung up, as that
-  one does when it hears the yes.
-- **One of the two can still end up paired alone**, if the connection breaks at that moment. After a cut it
-  is the one whose person said yes last, and after a silence it is the other one. No exchange of messages
-  rules that out. The two cannot talk then. Pairing again puts it right, and they talk at once.
-- **The last yes cannot be taken back**, since the other computer may have heard it. So the rest is done
-  even if the person closes the question then. Before that yes is sent, the computer makes sure that it can
-  pair: it keeps a place for the other one among the 16, so two that pair at once never get the same place.
+`eileen-cli`'s `mesh::agent::permits` holds the permissions of one agent, without IO too. What building it
+settled:
 
-`serve/tests/pairing/drawn.rs` draws pairings from a seed, with a network that cuts, holds, delays, damages
-and doubles messages, slow people, newer codes and others who come with the code or without. It checks that
-only computers whose people both said yes are ever paired.
+- **One rule judges every call**, `eileen_core::tiers::claude_tool_tier`. The agent counts as one that has
+  read from outside from its start, since nobody here knows where its task came from. What the rule finds
+  harmless runs. For the rest the agent's home asks its person.
+- **What was shown is what runs.** The CLI's hook hears `ask`, and the use is kept with its input. Then the
+  CLI asks for the permission itself. That call has to name a use that was kept, with the same tool and the
+  same input, or it is denied and the log says so. A yes runs the input that was kept.
+- **Nothing is left out of a request, and nothing is cut.** The main parts of a call have names. Whatever
+  else its input holds stands beside them as it is. The agent's own description of a command is marked as
+  its words. A call over 16 KiB is refused, and the agent is told to take smaller steps.
+- **Only a build may run again unasked.** A yes to a call that needs one for nothing but running the
+  project's own code holds for the same call, to the letter, until the agent ends. 64 such calls are
+  remembered. A yes to anything else is for once.
+- **What no yes allows goes home as well**, for 20 s, since the person may have switched the bypass mode on
+  there (BUILD.md section 2.20). If not, the agent hears why it may not. Eileen's own files are refused at
+  once.
+- **Every request closes**: with its answer, after half an hour, with its use, its turn or its agent. The
+  CLI's call has one answer whatever closes it, and never an error, which the CLI reads as a broken tool. At
+  most eight calls of an agent wait.
+- **A no says how to go on**: what was refused and why, that the same in another way is not wanted, that the
+  agent can ask with `ask_user` what to do instead, and the person's own words.
+- **An agent has the shell.** It gets the tools of a coding job that the core's own workers do not have yet,
+  since those cannot wait for a person.
 
-## Claude on a node, as built
-
-`eileen-cli`'s `mesh::agent` decides for one agent, without IO. What the plan left open:
-
-- **One end for each message.** The home counts ends to know when an agent is idle, and the CLI promises
-  none: what it is given during a turn can join that turn. So a message goes to it only once the turn
-  before is over, and that turn's one result ends it, failed and interrupted turns too. A result does not
-  say whose it is. The harness lets nobody but Eileen begin a turn, so one that comes during a message's
-  turn counts as that message's.
-- **An interrupt is repeated.** The CLI may pass over one that comes before it began with a message. So
-  another follows every 10 s while the turn goes on, and after six the agent is ended.
-- **A session has a minute to begin.** One that has a message and has shown no init by then is ended, so
-  that it does not keep a place of the node's for nothing.
-- **A question belongs to one use of `ask_user`.** The vendor gives each use an id, the hook brings it
-  before the call does, and only the turn that let a use through can open its question. So a call that an
-  interrupted turn left behind asks nobody, and of two questions in the same words the right one closes.
-  An answer that crosses with the end of its question comes to the agent with its next message.
-- **Nobody is asked for a secret.** A question for a password, a PIN, a one-time code or a card number is
-  refused, and the agent is told to let the person do that step. `mesh::question` knows the common
-  ways to ask for one in English, and not all of them. It is a net and not a proof.
-- **A permission is denied at once for now.** The CLI asks for one through `approve`. Nobody at the home
-  can give it yet, so the agent is told to go on without it or to ask with `ask_user`.
+The drawn test plays shell calls, permissions that fit no use, and yeses and noes in any order beside
+everything else. It checks that each hook and each call has one answer and that nothing runs without a yes
+to that very request. `crates/eileen-cli/tests/it/mesh/permits.rs` does one yes and one no between two nodes
+over TCP.
 
 ## Pairing, as built
 
@@ -434,7 +418,14 @@ What the plan left open:
 - A start that names a folder is refused. It waits for the code that makes the jobs folder and checks
   `jobs.folder` (BUILD.md section 2.15), and for `worker_policy` to name a worker's folder by its path.
   What happens when two agents write in one folder at once is not decided.
-- On macOS an agent can use no file tool, since Eileen cannot tell there yet where a path leads.
+- On macOS a person is asked about each use of a file tool, since Eileen cannot tell there yet where a path
+  leads. No system says yet where the paths in a shell command lead, so a person is asked about every one.
+- After a yes nobody looks up again where the paths of a call lead. A link that was changed while the person
+  read the request leads elsewhere by then. That needs a look by the runtime that no hook asks for.
+- A person has half an hour for a request, whatever their `approvals.deadline_min` says, since a node reads
+  no settings yet.
+- Whether the real CLI asks for a permission with the very input that its hook had is known for its shell
+  only. For another tool, a difference would be a no.
 - On Windows a node and `eileen run` cannot run at the same time. That needs a way for each to know what
   the other started, such as one Job Object for the whole logon that every child joins first.
 - What the real CLI does with an interrupt, how long it waits for an answer, and whether it sends its id of
