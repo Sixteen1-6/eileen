@@ -137,6 +137,8 @@ struct World {
     again: BTreeSet<u64>,
     /// Those with an answer that was lost, and what may count of it now.
     lost: BTreeMap<u64, Said>,
+    /// What the person read of such answers. No line says which request of the agent it was.
+    told: Vec<(AgentId, Said)>,
     /// Those whose yes came back since something in them was not shown.
     unshown: BTreeSet<u64>,
     /// The noes in a row that the person read of, for each agent.
@@ -173,6 +175,17 @@ impl World {
         self.noes.entry(self.all[&number].agent).or_default()
     }
 
+    /// What was lost and the person has not read of: the agent, and what they said to it.
+    fn unheard(&self) -> Vec<(AgentId, Said)> {
+        let lost = self.lost.iter().map(|(number, said)| (self.all[number].agent, *said));
+        let mut unheard: Vec<_> = lost.collect();
+        for one in &self.told {
+            let at = unheard.iter().position(|other| other == one);
+            unheard.swap_remove(at.expect("no answer of that kind to this agent was lost"));
+        }
+        unheard
+    }
+
     /// The person reads one of Eileen's lines.
     fn reads(&mut self, line: &str) {
         let is_no = [
@@ -187,12 +200,12 @@ impl World {
             *self.noes.entry(agent).or_default() += 1;
         }
         if line.ends_with(" may have got through.") {
-            let agent = self.agent_named_in(line);
-            let mut lost =
-                self.lost.iter().filter(|(_, said)| line.contains(&format!("Your {said} may")));
-            let one = lost.find(|(number, _)| Some(self.all[number].agent) == agent);
-            let number = *one.expect("no answer of that kind was lost").0;
-            self.lost.remove(&number);
+            let agent = self.agent_named_in(line).unwrap();
+            let is_said = |said: &Said| line.contains(&format!("Your {said} may"));
+            let said = self.lost.values().copied().find(is_said);
+            self.told.push((agent, said.expect("no answer of that kind was lost")));
+            // Each of them is one that was lost.
+            self.unheard();
         }
         if line.contains("too narrow") {
             assert!(self.columns.unwrap() < LEAST_COLUMNS, "there is room enough");
@@ -475,6 +488,7 @@ proptest! {
         prop_assert!(run.asks.open.is_empty(), "left over: {:?}", run.asks.open);
         prop_assert!(run.world.window.is_none() && run.world.flight.is_empty());
         // Whatever may have counted unheard was told of in the end.
-        prop_assert!(run.world.lost.is_empty() || run.world.torn, "{:?}", run.world.lost);
+        let unheard = run.world.unheard();
+        prop_assert!(unheard.is_empty() || run.world.torn, "{unheard:?}");
     }
 }
