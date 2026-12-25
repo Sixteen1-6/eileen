@@ -109,18 +109,20 @@ fn a_runs_microphone_and_speakers_threads_are_registered_once_each_while_they_pl
     let (fake, mut calls) = FakeRtkit::new(DEFAULTS, None);
     let fakes = Fakes::serve(&bus, fake.clone());
     let endpoints = as_the_fake_schedules(endpoints_on(&bus, DEFAULT_DEADLINE), &fake);
-    let (threads, _told) = telling(endpoints);
+    let (threads, told) = telling(endpoints);
     let playing = Playing::start();
     let ids = playing.threads();
     let raised = ids.iter().map(|id| threads.raise(*id)).collect::<Vec<_>>();
     let asked: BTreeSet<_> = next(&fakes, &mut calls, 2).into_iter().map(realtime).collect();
     assert_eq!(asked, ids, "each stream's own thread, at real-time priority 10");
     playing.plays_on("while its thread is registered");
-    assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "once each, and no other thread");
+    assert_eq!(calls.try_recv(), Err(TryRecvError::Empty), "and no other thread");
     // As a host closes: what keeps each thread's priority, and then its stream.
     drop(raised);
     let reverted: BTreeSet<_> = next(&fakes, &mut calls, 2).into_iter().map(reverted).collect();
     assert_eq!(reverted, ids, "each let go of, while its stream is still there");
+    let answers = told.try_iter().collect::<Vec<_>>();
+    assert_eq!(answers, [Ok("RealtimeKit real-time"), Ok("RealtimeKit real-time")], "once each");
     drop(playing);
 }
 
