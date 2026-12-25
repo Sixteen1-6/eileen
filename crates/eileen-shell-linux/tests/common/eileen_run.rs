@@ -121,6 +121,7 @@ fn wire(root: &Root<'_>, ports: CorePorts) -> Result<Wired, CliError> {
             origins: Arc::new(NoOrigins),
             tools: core_tools().map_err(|error| CliError::Wiring(error.to_string()))?,
             owner_pipe: owner_pipe(test),
+            session_file: None,
         },
     )?;
     let shell = ShellConfig {
