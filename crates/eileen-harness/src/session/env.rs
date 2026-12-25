@@ -365,9 +365,9 @@ pub(super) fn shim_runtime_dir(host: &HostEnv) -> Option<&str> {
 }
 
 /// The model-alias probe's environment (`crate::models`): the brain's allowlist, since the
-/// probe has no tools either, with connectors, vendor memory, file checkpointing, workflows and
-/// background tasks off, the output limit set, and `run_folder` as its session id. It holds no
-/// token, since the probe has no hook and no MCP server.
+/// probe has no tools either, with every session's switches off (`add_off_switches`) and
+/// `run_folder` as its session id. It holds no token, since the probe has no hook and no MCP
+/// server.
 pub(crate) fn probe_env(host: &HostEnv, run_folder: &str) -> SessionEnv {
     let mut env = brain_base(host);
     add_off_switches(&mut env);
@@ -386,6 +386,10 @@ fn add_off_switches(env: &mut SessionEnv) {
     // A `result` must stay the end of the work the core counts it as, so nothing runs on in the
     // background after it (section 3.3.8, "Claude CLI 2.1.346").
     env.set("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1".to_owned());
+    // A mod is code that runs inside the CLI. In its bypass the CLI takes up one that an agent
+    // writes for its own session, with nobody asked, and it could answer for the guard for as long
+    // as the session lives (section 2.20). With this, from 2.1.287 on, the CLI watches for none.
+    env.set("CLAUDE_CODE_PLUGIN_DIR_WATCH", "0".to_owned());
     // The CLI's own spill line, set so a user's lower value cannot push it under the result
     // budgets of section 3.3.9.
     env.set("MAX_MCP_OUTPUT_TOKENS", MAX_MCP_OUTPUT_TOKENS.to_string());

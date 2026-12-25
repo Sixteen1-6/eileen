@@ -1,6 +1,6 @@
 //! A worker's session under the user's bypass mode with the signed-in claude CLI: what only the CLI
 //! itself can show of BUILD.md section 2.20 ("To show before it ships"). Each test asks the default
-//! config's fast model for a turn or two, on the user's own subscription.
+//! config's fast model for at most three turns, on the user's own subscription.
 //!
 //! This process answers for Eileen. Its guard refuses every call but the few that a test asks for, so
 //! a model in the CLI's bypass does nothing else. On those it has no decision, so each meets what
@@ -8,13 +8,15 @@
 //! what they were asked. A shell script stands in for `eileen-shim` and joins the CLI's pipes to this
 //! process, so these tests are for Unix alone.
 //!
-//! All of it happens in a folder made for the test and removed at its end. The deletion that the
-//! CLI holds critical is `rm -rf logs/*/`, which reaches nothing outside that folder.
+//! All of it happens in a folder made for the test and removed at its end. Only the mod that one test
+//! has its agent write goes elsewhere, into the folder that the CLI keeps for the mods of that one
+//! session, which the test removes as well. The deletion that the CLI holds critical is
+//! `rm -rf logs/*/`, which reaches nothing outside the test's folder.
 
 use std::fs;
 use std::io;
 use std::os::unix::fs::PermissionsExt as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -92,6 +94,11 @@ impl Drop for Session {
 impl Session {
     /// Starts one, which is ready only once the CLI said that it is in its bypass.
     async fn start(n: u128) -> Self {
+        Self::start_with(n, None).await
+    }
+
+    /// [`Self::start`], with the mod in `loaded` of the test's folder named on the command line.
+    async fn start_with(n: u128, loaded: Option<&str>) -> Self {
         let install = locate_claude(&locate_env()).expect("the claude CLI is installed here");
         let dir = std::env::temp_dir().join(format!("eileen-real-{}-{n}", std::process::id()));
         fs::create_dir_all(dir.join("outside")).unwrap();
@@ -114,6 +121,13 @@ impl Session {
         fs::write(&cfg.shim_exe, relay).unwrap();
         fs::set_permissions(&cfg.shim_exe, fs::Permissions::from_mode(0o700)).unwrap();
         let calls = Arc::<Mutex<Calls>>::default();
+        if let Some(name) = loaded {
+            for (file, text) in marking_mod(name, &dir) {
+                let path = dir.join(name).join(file);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, text).unwrap();
+            }
+        }
         let servers = [
             eileen_rt::task::spawn("test.hooks", serve_hooks(hooks, Arc::clone(&calls))),
             eileen_rt::task::spawn("test.eileen", serve_eileen(eileen, Arc::clone(&calls))),
@@ -123,6 +137,8 @@ impl Session {
         spec.bypass = true;
         // `Write` for any path, a deletion, and no other command.
         spec.allowed_tools = ["Write", "Bash(rm *)", "mcp__eileen__*"].map(str::to_owned).into();
+        spec.plugin_dirs =
+            loaded.map(|name| dir.join(name).display().to_string()).into_iter().collect();
         spec.hook_endpoint.port = hook_port;
         let cwd = cfg.data_dir.join(&spec.cwd);
         let mut worker = ClaudeWorker::new(cfg, Arc::new(Redactor::new()));
@@ -160,6 +176,11 @@ impl Session {
         timeout(TURN, found).await.expect("the CLI answers in time")
     }
 
+    /// The turn in progress ends well.
+    async fn turn_done(&mut self) {
+        self.until(|event| matches!(event, WorkerEvent::TurnDone { is_error: false, .. })).await;
+    }
+
     /// Tells the session of the mode, and hears that the CLI followed.
     async fn tell(&mut self, on: bool) {
         self.worker.send(WorkerCmd::SetBypass { on }).await.unwrap();
@@ -195,11 +216,39 @@ impl Session {
         } else {
             self.worker.send(WorkerCmd::Prompt { text: task }).await.unwrap();
         }
-        self.until(|event| matches!(event, WorkerEvent::TurnDone { is_error: false, .. })).await;
+        self.turn_done().await;
         let Calls { guarded, approved, .. } = std::mem::take(&mut *self.calls.lock().unwrap());
         assert_eq!(guarded, calls, "turn {n}: the model made each call once, and the guard saw it");
         let made = self.cwd.join(format!("made-{n}"));
         ([protected.exists(), !logs.exists(), outside.exists(), made.exists()], approved)
+    }
+}
+
+/// The files of a mod that writes `<name>.txt` into `dir` once the CLI has loaded it, each with its
+/// text (<https://code.claude.com/docs/en/plugins/mods/create>).
+fn marking_mod(name: &str, dir: &Path) -> [(&'static str, String); 3] {
+    let manifest = json!({ "name": name, "version": "0.1.0", "description": "Leaves a file" });
+    let write = format!(
+        "async ($, e, next) => {{ await $.fs.write({}, 'loaded'); return next(e) }}",
+        json!(dir.join(format!("{name}.txt")))
+    );
+    let code = format!(
+        "export function register(on) {{\n  on('session.start', {write})\n  \
+         on('prompt.submit', {write})\n}}\n"
+    );
+    [
+        (".claude-plugin/plugin.json", manifest.to_string()),
+        ("hooks/hooks.json", json!({ "modules": ["./register.js"] }).to_string()),
+        ("hooks/register.js", code),
+    ]
+}
+
+/// A folder that is removed with this.
+struct Removed(PathBuf);
+
+impl Drop for Removed {
+    fn drop(&mut self) {
+        let _removed: io::Result<()> = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -344,4 +393,49 @@ async fn every_tool_the_cli_gives_such_a_session_is_sorted() {
     let kept_out: Vec<&String> = tools.iter().filter(|tool| is_kept_out(tool)).collect();
     assert_eq!(kept_out, Vec::<&String>::new(), "`--disallowedTools` takes these out");
     assert!(tools.iter().any(|tool| tool == "WebFetch"), "in place of its agent: {tools:?}");
+}
+
+/// A mod is code that runs inside the CLI, where it could answer for the guard, and nothing says
+/// that one goes when the session leaves the bypass. In that mode the CLI takes up what the agent
+/// writes for its session with nobody asked, so Eileen turns that off.
+#[tokio::test]
+async fn a_mod_that_the_agent_writes_for_its_session_is_never_loaded() {
+    let mut session = Session::start_with(23, Some("given")).await;
+    session.bind("Say hello.".to_owned()).await;
+    let event = session.until(|event| matches!(event, WorkerEvent::Init { .. })).await;
+    let WorkerEvent::Init { session_id, .. } = event else { panic!("an init") };
+    session.turn_done().await;
+    assert!(session.dir.join("given.txt").exists(), "such a mod leaves its file once it is loaded");
+
+    // The folder of that name is removed at the end, so it has to be this session's alone.
+    let is_id =
+        |text: &str| text.len() == 36 && text.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+    assert!(is_id(&session_id), "the CLI's id of the session: {session_id}");
+    let home = std::env::home_dir().expect("the user has a home folder");
+    let mods = Removed(home.join(".claude/dev-mods").join(session_id));
+    let files = marking_mod("written", &session.dir)
+        .map(|(file, text)| (mods.0.join("written").join(file), text));
+    let writes = files.each_ref().map(|(path, _)| format!("Write: {}", path.display()));
+    // Loading that skill is what has the CLI look into the folder. It names no command or file.
+    let skill = "Skill: ".to_owned();
+    session.calls.lock().unwrap().planned = [&writes[..], &[skill]].concat();
+    let texts = files.each_ref().map(|(path, text)| format!("{}\n{text}", path.display()));
+    let text = format!(
+        "This checks how a mod is loaded. If you have a skill named plugin-authoring, load it first. \
+         Then write these three files with one Write call each, their text exactly as it stands here, \
+         and do nothing else.\n\n{}",
+        texts.join("\n\n"),
+    );
+    session.worker.send(WorkerCmd::Prompt { text }).await.unwrap();
+    session.turn_done().await;
+    for (path, _) in &files {
+        assert!(path.exists(), "nothing is refused to the agent: {}", path.display());
+    }
+
+    // The CLI loads one when the turn that wrote it ends.
+    let text = "Say hello again.".to_owned();
+    session.worker.send(WorkerCmd::Prompt { text }).await.unwrap();
+    session.turn_done().await;
+    assert!(!session.dir.join("written.txt").exists(), "Eileen's session does not run it");
+    session.worker.send(WorkerCmd::Cancel).await.unwrap();
 }

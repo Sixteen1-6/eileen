@@ -35,12 +35,13 @@ const HOOK_TOKEN: &str = "hook-token-c0ffee-0123456789";
 const SHIM_TOKEN: &str = "shim-token-decaf-9876543210";
 
 /// The variables Eileen sets in every session, whatever the user's environment held.
-pub(super) const SESSION_VARS: [&str; 13] = [
+pub(super) const SESSION_VARS: [&str; 14] = [
     "ENABLE_CLAUDEAI_MCP_SERVERS",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
     "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING",
     "CLAUDE_CODE_DISABLE_WORKFLOWS",
     "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
+    "CLAUDE_CODE_PLUGIN_DIR_WATCH",
     "MAX_MCP_OUTPUT_TOKENS",
     "EILEEN_SESSION_ID",
     "EILEEN_HOOK_TOKEN",

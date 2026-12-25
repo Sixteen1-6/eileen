@@ -157,6 +157,7 @@ fn the_probe_starts_with_no_tools_no_servers_no_settings_and_memory_off() {
         ("CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING", "1"),
         ("CLAUDE_CODE_DISABLE_WORKFLOWS", "1"),
         ("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1"),
+        ("CLAUDE_CODE_PLUGIN_DIR_WATCH", "0"),
         ("MAX_MCP_OUTPUT_TOKENS", "25000"),
         ("EILEEN_SESSION_ID", PROBE_FOLDER),
     ];

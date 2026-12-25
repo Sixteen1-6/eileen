@@ -72,7 +72,7 @@ pub(super) const DENIED: [(&str, &str); 7] = [
 
 /// The variables Eileen sets in a worker's session, whatever the user's environment held
 /// (`eileen_harness::session`).
-const SESSION_VARS: [&str; 15] = [
+const SESSION_VARS: [&str; 16] = [
     "ENABLE_CLAUDEAI_MCP_SERVERS",
     "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
@@ -80,6 +80,7 @@ const SESSION_VARS: [&str; 15] = [
     "CLAUDE_CODE_DISABLE_IN_PROCESS_SHELL_READS",
     "CLAUDE_CODE_DISABLE_WORKFLOWS",
     "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
+    "CLAUDE_CODE_PLUGIN_DIR_WATCH",
     "MAX_MCP_OUTPUT_TOKENS",
     "EILEEN_SESSION_ID",
     "EILEEN_HOOK_TOKEN",
@@ -778,6 +779,7 @@ async fn the_session_starts_in_its_folder_with_the_denylist_applied_and_memory_o
     assert_eq!(get("CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING"), Some("1"), "checkpointing off");
     assert_eq!(get("CLAUDE_CODE_DISABLE_WORKFLOWS"), Some("1"), "workflows off over the user's 0");
     assert_eq!(get("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"), Some("1"), "background tasks off");
+    assert_eq!(get("CLAUDE_CODE_PLUGIN_DIR_WATCH"), Some("0"), "no mod of its agent's");
     let folder = get("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR");
     assert_eq!(folder, Some("1"), "each command starts in the session's folder");
     assert_eq!(get("MAX_MCP_OUTPUT_TOKENS"), Some("25000"), "the spill line over the user's 5000");
