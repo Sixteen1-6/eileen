@@ -84,6 +84,7 @@ Read in their code on 2026-12-23.
 | Paseo (`packages/server/src/server/agent`, [bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2/packages/server/src/server/agent)) | `tool-policy.ts`, the Claude provider | a question is held until somebody answers it or its turn ends | whoever starts an agent there picks what it may do unasked. Here a start names no permissions: one rule in the core's code says it for this computer's workers and for the agents of another |
 | Codex (`codex-rs`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf8/codex-rs), read on 2026-12-24) | `app-server/src/request_processors/thread_processor.rs`, `config/src/config_requirements.rs`, `config/src/constraint.rs` | the computer that runs the agent has the last word: a start whose approval policy or sandbox its own list does not have is refused | a start names a folder and nothing else to refuse. There, a start that may write also marks its folder as trusted for good in Codex's own settings, so the driver of stage S3 has to ask Codex not to |
 | Paseo (`packages/server/src/server/agent`, bc15df2) | `agent-manager.ts`, `agent-timeline-store-types.ts` | one book of agents for every vendor; numbered entries, read from the last one a reader has | what is kept is bounded, and a reader is told what was dropped; a session is one future, so none runs on that the book calls ended; a request made twice acts once |
+| Zed (`crates/agent_servers`, [51241d4](https://github.com/zed-industries/zed/tree/51241d4/crates/agent_servers), read on 2026-12-24) | `acp.rs` | each message finds its session by its id | there all sessions share one queue without a maximum, and somebody has to ask for the end of one that nobody took; here each has a queue of its own with a maximum, and a session that nobody holds is always told to end |
 | Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2, read on 2026-12-24) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
 
 ## What nodes say to each other
@@ -148,6 +149,12 @@ requests' types go there, by amendment. The envelope stays here, since only this
   ways to ask for one in English, and not all of them. It is a net and not a proof.
 - **A permission is denied at once for now.** The CLI asks for one through `approve`. Nobody at the home
   can give it yet, so the agent is told to go on without it or to ask with `ask_user`.
+- **The drivers of `eileen run`, without its core.** A node has its own harness, loopback endpoint and
+  dispatcher, and `mesh::hub` stands where the core does for them. It joins each agent to its session by a
+  line with a queue of its own, so one that falls behind holds up no other. What no agent can take now is
+  refused at once, and the driver answers it.
+- **No CLI outlives its agent.** A line that is dropped cancels its session, whatever waits before the
+  cancel. A node whose run is dropped ends its drivers in order, as one that is told to end does.
 
 ## The backend trait, as built
 
