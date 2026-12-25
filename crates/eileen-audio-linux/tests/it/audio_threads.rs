@@ -13,7 +13,7 @@ use eileen_audioserver_linux::packet::{RECORD_STREAM_KILLED, REQUEST};
 use eileen_audioserver_linux::tagstruct::Value;
 use eileen_dbus_linux::testing::PrivateBus;
 use eileen_dbus_linux::{Bridge, DEFAULT_DEADLINE};
-use eileen_platform::PlatformError;
+use eileen_platform::{PlatformError, ThreadTicket};
 use eileen_supervisor::watch::with_deadline;
 use eileen_supervisor::{ChildClass, ChildSpec, spawn};
 use tokio::io::AsyncReadExt as _;
@@ -37,15 +37,16 @@ struct Playing {
 
 impl Playing {
     fn start() -> Self {
-        let (hears, says) = (more_on_request(), more_on_request());
-        let (stream, heard) = capture(&hears.0, Capture::Microphone, DEADLINE);
+        let (recorder, player) = (more_on_request(), more_on_request());
+        let (stream, heard) = capture(&recorder.0, Capture::Microphone, DEADLINE);
         let microphone = (stream.unwrap(), heard);
-        let (stream, heard) = speakers(&says.0);
+        let (stream, heard) = speakers(&player.0);
         let speakers = (stream.unwrap(), heard);
         microphone.0.start(DEADLINE).unwrap();
         speakers.0.start(DEADLINE).unwrap();
         assert_eq!(speakers.1.audio.recv_timeout(WAIT).unwrap().len(), FIRST, "the prebuffer");
-        Self { microphone, speakers, more: [hears.1, says.1], _servers: [hears.0, says.0] }
+        let more = [recorder.1, player.1];
+        Self { microphone, speakers, more, _servers: [recorder.0, player.0] }
     }
 
     /// The kernel ids of its two audio threads.
@@ -86,7 +87,7 @@ fn telling(
     let (tell, told) = sync_channel(4);
     let threads = AudioThreads::raised_by(move |id| {
         let answer = register(&endpoints, id);
-        tell.send(answer.as_ref().map(|ticket| ticket.task()).map_err(Clone::clone)).unwrap();
+        tell.send(answer.as_ref().map(ThreadTicket::task).map_err(Clone::clone)).unwrap();
         answer
     });
     (threads, told)

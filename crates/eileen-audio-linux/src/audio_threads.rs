@@ -147,7 +147,7 @@ mod tests {
     fn threads_left_at_normal_priority_are_told_of_once_and_not_for_one_that_ended() {
         let threads = AudioThreads::raised_by(|_| Err(REFUSED));
         let (kept, let_go) = sync_channel(0);
-        let (_, log) = capture(|| threads.0.hold(ended_thread(), &let_go));
+        let ((), log) = capture(|| threads.0.hold(ended_thread(), &let_go));
         assert_eq!(log.events, [], "its stream has ended: nothing to tell");
         let again = threads.clone();
         let ((), log) = capture(|| {
