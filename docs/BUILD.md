@@ -2683,8 +2683,9 @@ pub struct MeshList { pub machine: Option<String> }
 pub struct MeshStart { pub machine: String, pub route: Option<Route>, pub name: String, pub folder: Option<String>,
     pub model: Option<String>, pub task: String }      // returns at once with the agent. Tier 1
 pub struct MeshTell { pub agent: AgentId, pub text: String }                       // Tier 1
-    // a start or a message whose answer did not reach the caller is repeated by the same call, with the same words and
-    // within 5 minutes, and nothing starts or is told twice. The error says so
+    // a start or a message that the other computer did not answer in time is repeated by the same call, with the same
+    // words and within 5 minutes, and nothing starts or is told twice. The error says so. So is one that is still under
+    // way, but not one whose answer was given and nobody heard
 pub struct MeshAnswer { pub agent: AgentId, pub question: u64, pub answers: Vec<String> }
     // the agent's own question, never a permission request. Tier 1
 pub struct MeshWait { pub agents: Vec<AgentId>, pub within_s: Option<u32> }
