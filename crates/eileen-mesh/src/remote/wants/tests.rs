@@ -406,6 +406,25 @@ fn what_ended_long_ago_while_nobody_heard_it_is_not_open_here() {
     }
 }
 
+/// The first list of a new connection says it, ahead of every entry.
+#[test]
+fn what_ended_while_there_was_no_link_is_not_open_once_the_agents_are_listed() {
+    let mut world = World::new(0);
+    let agent = world.start();
+    world.link();
+    world.rest();
+    world.did(agent, AgentEvent::Wants(numbered(1)), false);
+    world.rest();
+    let request = world.state.wants()[0].request;
+    world.cut();
+    world.did(agent, AgentEvent::Permitted { request, how: PermitEnd::Expired }, true);
+    world.link();
+    assert_eq!(world.state.wants().len(), 1);
+    world.answer();
+    drop(world.deliver());
+    assert_eq!(world.state.wants(), Vec::new());
+}
+
 #[test]
 fn the_agents_of_another_computer_take_no_place_from_ours() {
     let mut world = World::new(0);
