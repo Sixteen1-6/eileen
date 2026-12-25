@@ -196,6 +196,12 @@ impl Agent {
             }
         }
     }
+
+    /// Moves its last sign of life back by `ns`, and not before zero.
+    pub(super) fn earlier_by(&mut self, ns: u64) {
+        let (Seen::Never(at) | Seen::Joined(at) | Seen::Called(at)) = &mut self.seen;
+        at.0 = at.0.saturating_sub_unsigned(ns / 1_000).max(0);
+    }
 }
 
 /// `ns` after `at`.

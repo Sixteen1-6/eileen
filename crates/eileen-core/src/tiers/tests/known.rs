@@ -29,6 +29,7 @@ fn looking_passes_in_silence() {
         "grep -rn --include='*.rs' foo src",
         "grep -A3 -B 2 -c foo a",
         "grep -5 foo a",
+        "grep foo a /dev/null",
         "grep -e foo -e bar a",
         "grep -eR a",
         "grep -- -x a",

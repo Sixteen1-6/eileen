@@ -27,10 +27,11 @@ pub struct Mark {
     /// path itself starts again from there.
     ///
     /// These words and the path are one way, to be walked from its start. After a link a `..` in it
-    /// can mean two folders: a shell takes it off by the text, or by the disk with zsh's
-    /// `chase_links` or `chase_dots` and bash's `physical`, and a program always goes by the disk.
-    /// Whoever places the mark follows a `..` only where both lead to the same folder, and says
-    /// `Unknown` where they do not.
+    /// can mean two folders, by the text or by the disk. A shell goes by the text, but by the disk
+    /// with zsh's `chase_links` or `chase_dots` and bash's `physical`. A program goes by the disk on
+    /// Linux and macOS, and by the text on Windows, which takes a `..` off before it looks. Whoever
+    /// places the mark follows a `..` only where both lead to the same folder, and says `Unknown`
+    /// where they do not.
     pub folder: Vec<Word>,
 }
 

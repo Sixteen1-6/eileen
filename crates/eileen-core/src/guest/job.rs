@@ -97,6 +97,20 @@ impl Stage {
     const fn is_kept(self) -> bool {
         matches!(self, Self::Allowed { .. } | Self::Declined { .. } | Self::Over { .. })
     }
+
+    /// Every instant it holds.
+    fn instants(&mut self) -> impl Iterator<Item = &mut MonoTime> {
+        let (due, waiter) = match self {
+            Self::Asking { due, waiter, .. } | Self::Running { due, waiter, .. } => {
+                (Some(due), waiter.as_mut())
+            }
+            Self::Allowed { until } | Self::Declined { until, .. } | Self::Over { until, .. } => {
+                (Some(until), None)
+            }
+            Self::Queued { waiter, yes } => (yes.as_mut(), Some(waiter)),
+        };
+        due.into_iter().chain(waiter.map(|waiter| &mut waiter.due))
+    }
 }
 
 /// One thing the agent asked for.
@@ -633,6 +647,13 @@ impl Job {
 
     const fn is_empty(&self) -> bool {
         self.arrivals.is_empty() && self.errands.is_empty()
+    }
+
+    /// Every instant it holds.
+    pub(super) fn instants(&mut self) -> impl Iterator<Item = &mut MonoTime> {
+        let arrivals = self.arrivals.iter_mut().map(|arrival| &mut arrival.waiter.due);
+        let errands = self.errands.iter_mut().flat_map(|errand| errand.stage.instants());
+        std::iter::once(&mut self.last_call).chain(arrivals).chain(errands)
     }
 }
 

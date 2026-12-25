@@ -2,10 +2,14 @@ use eileen_contracts::ids::SpeakId;
 use eileen_contracts::speech::VoiceEvent;
 
 use super::{
-    Canceller, EnergyDetector, EnergyFallback, EnergyWindow, ONSET_WINDOWS, WINDOW, WindowAssembler,
+    Canceller, EnergyDetector, EnergyFallback, EnergyWindow, ONSET_WINDOWS, SILENCE_DBFS, WINDOW,
+    WindowAssembler,
 };
 use crate::aec::{CHUNK, ChunkReport, Reference};
 use crate::ring::CaptureFlags;
+
+/// The reference level of a window the canceller ran against nothing that sounded.
+const NO_REFERENCE: f32 = SILENCE_DBFS;
 
 /// A window whose level is `dbfs`: a square wave, whose mean square is its amplitude squared.
 fn at(dbfs: f32) -> [f32; WINDOW] {
@@ -22,7 +26,7 @@ fn feed(
 ) -> Vec<EnergyWindow> {
     windows
         .iter()
-        .map(|window| detector.window(window, window, other, Canceller::Converged))
+        .map(|window| detector.window(window, window, NO_REFERENCE, other, Canceller::Converged))
         .collect()
 }
 
@@ -81,22 +85,28 @@ fn a_window_the_canceller_took_more_than_6_db_from_is_not_speech() {
     // A loud remainder of echo: -30 dBFS after the canceller, from -22 dBFS at the microphone.
     let mut detector = settled_on(-70.0);
     let (cancelled, heard) = (at(-30.0), at(-22.0));
-    let seen: Vec<EnergyWindow> =
-        (0..5).map(|_| detector.window(&cancelled, &heard, false, Canceller::Converged)).collect();
+    let seen: Vec<EnergyWindow> = (0..5)
+        .map(|_| detector.window(&cancelled, &heard, NO_REFERENCE, false, Canceller::Converged))
+        .collect();
     assert!(seen.iter().all(|window| !window.speech), "8 dB cancelled: echo, not a voice");
 
     // Bypassed, the 8 dB came off in noise suppression, which a voice can lose as it starts.
-    let seen: Vec<EnergyWindow> =
-        (0..3).map(|_| detector.window(&cancelled, &heard, false, Canceller::Bypassed)).collect();
+    let seen: Vec<EnergyWindow> = (0..3)
+        .map(|_| detector.window(&cancelled, &heard, NO_REFERENCE, false, Canceller::Bypassed))
+        .collect();
     assert!(seen[2].onset, "8 dB suppressed with AEC3 bypassed: a voice");
 
     // A voice over the echo, after a quiet window ends that run: -23 dBFS after the canceller,
     // from -21 dBFS.
     let quiet = at(-70.0);
-    assert!(!detector.window(&quiet, &quiet, false, Canceller::Converged).speech, "a quiet window");
+    assert!(
+        !detector.window(&quiet, &quiet, NO_REFERENCE, false, Canceller::Converged).speech,
+        "a quiet window"
+    );
     let (cancelled, heard) = (at(-23.0), at(-21.0));
-    let seen: Vec<EnergyWindow> =
-        (0..3).map(|_| detector.window(&cancelled, &heard, false, Canceller::Converged)).collect();
+    let seen: Vec<EnergyWindow> = (0..3)
+        .map(|_| detector.window(&cancelled, &heard, NO_REFERENCE, false, Canceller::Converged))
+        .collect();
     assert!(seen[2].onset, "2 dB cancelled: a voice");
 }
 
@@ -138,8 +148,9 @@ fn no_window_is_speech_while_aec3_learns_the_room() {
     // Echo AEC3 has not learned yet: as loud as a voice, and little taken.
     let mut detector = settled_on(-70.0);
     let loud = at(-25.0);
-    let seen: Vec<EnergyWindow> =
-        (0..5).map(|_| detector.window(&loud, &loud, false, Canceller::Learning)).collect();
+    let seen: Vec<EnergyWindow> = (0..5)
+        .map(|_| detector.window(&loud, &loud, NO_REFERENCE, false, Canceller::Learning))
+        .collect();
     assert!(seen.iter().all(|window| !window.speech), "nothing counts while AEC3 learns");
     assert!(seen.iter().all(|window| window.short_db.is_infinite()), "and nothing comes close");
 
@@ -149,10 +160,128 @@ fn no_window_is_speech_while_aec3_learns_the_room() {
     assert!(seen.iter().all(|window| window.short_db <= 0.0), "speech is short by nothing");
 }
 
+/// Feeds `count` windows of what the speakers play at `reference_dbfs`, which the room returns
+/// `gain_db` down to the microphone and the canceller takes `taken_db` from, with other audio
+/// playing.
+fn echo(
+    detector: &mut EnergyDetector,
+    count: usize,
+    reference_dbfs: f32,
+    gain_db: f32,
+    taken_db: f32,
+) -> Vec<EnergyWindow> {
+    let heard = at(reference_dbfs + gain_db);
+    let cancelled = at(reference_dbfs + gain_db - taken_db);
+    (0..count)
+        .map(|_| detector.window(&cancelled, &heard, reference_dbfs, true, Canceller::Converged))
+        .collect()
+}
+
+/// A detector that learned, over windows a converged AEC3 took 45 dB from, that the room
+/// returns the speakers 10 dB down.
+fn learned_a_room_10_db_down() -> EnergyDetector {
+    let mut detector = EnergyDetector::new();
+    let cancelled = echo(&mut detector, 20, -26.0, -10.0, 45.0);
+    assert!(cancelled.iter().all(|window| !window.speech), "cancelled echo is not speech");
+    detector
+}
+
+/// #316: AEC3 can lose the room for a moment over music, as at a loud attack, and pass the
+/// echo nearly whole. The microphone then holds no more than the reference explains, which a
+/// voice in the room would raise.
+#[test]
+fn a_window_the_reference_explains_is_not_speech_however_little_the_canceller_took() {
+    let mut detector = learned_a_room_10_db_down();
+    let lost = echo(&mut detector, 5, -19.0, -10.0, 2.0);
+    assert!(lost.iter().all(|window| !window.speech), "echo AEC3 let through: {lost:?}");
+    // Each window falls 3 dB short of the margin over the echo, less what the learned gain has
+    // fallen since (0.1 dB a window).
+    for (n, window) in (1_u8..).zip(&lost) {
+        let short = 3.0 - 0.096 * f32::from(n);
+        assert!((window.short_db - short).abs() < 0.01, "{short:.2} dB short: {window:?}");
+    }
+
+    // The speakers fall silent, but the last of the echo still reaches the microphone in the
+    // next window: the previous window's reference explains it.
+    let heard = at(-29.0);
+    let cancelled = at(-31.0);
+    let tail = detector.window(&cancelled, &heard, NO_REFERENCE, true, Canceller::Converged);
+    assert!(!tail.speech, "the echo's tail after the speakers stopped: {tail:?}");
+
+    // A voice over the same passage raises the microphone well over the echo, and counts.
+    let mut detector = learned_a_room_10_db_down();
+    let heard = at(-19.5);
+    let cancelled = at(-20.0);
+    let voice: Vec<EnergyWindow> = (0..3)
+        .map(|_| detector.window(&cancelled, &heard, -19.0, true, Canceller::Converged))
+        .collect();
+    assert!(voice[2].onset, "a voice over the music: {voice:?}");
+}
+
+/// The echo's gain follows the room down by 3 dB a second, as when the user turns the speakers
+/// down, and up by at most 1 dB a window, so one window of a voice AEC3 held back at its start
+/// cannot make the detector deaf to the rest of it.
+#[test]
+fn the_echo_gain_falls_three_decibels_a_second_and_rises_one_decibel_a_window() {
+    let mut detector = learned_a_room_10_db_down();
+    // A second of windows that teach nothing: the reference silent.
+    let quiet = at(-80.0);
+    for _ in 0..31 {
+        detector.window(&quiet, &quiet, NO_REFERENCE, false, Canceller::Converged);
+    }
+    // 31 windows of 32 ms fall 2.98 dB, and this window a further 0.1 dB, so a microphone the
+    // room's old gain explains exactly now clears the 3 dB margin by 0.07 dB.
+    let probe = detector.window(&at(-31.0), &at(-29.0), -19.0, true, Canceller::Converged);
+    assert!((probe.short_db - (3.0 - 3.07)).abs() < 0.02, "fallen by 3.07 dB: {probe:?}");
+
+    // Windows AEC3 took 45 dB from, with the room 4 dB louder than its old gain, raise the gain
+    // by at most 1 dB a window. The first is judged against the probe's louder reference, still
+    // in its lookback, so it teaches only -13 dB, 0.17 dB over the fallen gain; the second
+    // teaches the new room and raises the gain 1 dB less the fall: 0.88 dB over both.
+    echo(&mut detector, 2, -26.0, -6.0, 45.0);
+    let probe = detector.window(&at(-27.0), &at(-25.0), -19.0, true, Canceller::Converged);
+    assert!((probe.short_db - -3.19).abs() < 0.02, "risen by 0.88 dB: {probe:?}");
+
+    // Windows that keep teaching the louder room bring the gain up to it within ten.
+    echo(&mut detector, 10, -26.0, -6.0, 45.0);
+    let probe = detector.window(&at(-27.0), &at(-25.0), -19.0, true, Canceller::Converged);
+    assert!((probe.short_db - (3.0 - 0.1)).abs() < 0.02, "the room 6 dB down: {probe:?}");
+}
+
+/// Windows that hold the room's noise rather than echo teach nothing, though AEC3 and noise
+/// suppression take 20 dB from them: in a fade or between words the reference is faint, and
+/// the microphone's level over it would make the gain far too high.
+#[test]
+fn noise_under_a_faint_reference_teaches_no_echo_gain() {
+    let mut detector = learned_a_room_10_db_down();
+    for _ in 0..10 {
+        detector.window(&at(-78.0), &at(-55.0), -75.0, true, Canceller::Converged);
+    }
+    let heard = at(-19.5);
+    let cancelled = at(-20.0);
+    let voice: Vec<EnergyWindow> = (0..3)
+        .map(|_| detector.window(&cancelled, &heard, -19.0, true, Canceller::Converged))
+        .collect();
+    assert!(voice[2].onset, "a voice over the music after the quiet: {voice:?}");
+}
+
+/// Whatever the detector learned of the echo goes once AEC3 learns the room again, after its
+/// reference changed.
+#[test]
+fn the_echo_gain_is_learned_again_with_the_room() {
+    let mut detector = learned_a_room_10_db_down();
+    let learning = at(-40.0);
+    detector.window(&learning, &learning, -19.0, true, Canceller::Learning);
+    // With nothing learned, only the other thresholds judge: AEC3 took 2 dB, so this is speech.
+    let probe = detector.window(&at(-31.0), &at(-29.0), -19.0, true, Canceller::Converged);
+    assert!(probe.speech, "nothing learned of the echo yet: {probe:?}");
+}
+
 /// A report of a chunk cancelled against the loopback.
 const fn report(learning: bool, other_audio: bool) -> ChunkReport {
     ChunkReport {
         reference: Reference::Loopback,
+        reference_power: 0.0,
         learning,
         repaired: false,
         flags: CaptureFlags { playback: false, other_audio },
@@ -220,7 +349,9 @@ fn judging_a_window_allocates_nothing() {
         for n in 0..64 {
             let window = if n % 8 < 5 { &loud } else { &quiet };
             let canceller = cancellers[(n / 8) % 3];
-            onsets += u32::from(detector.window(window, window, n % 16 < 8, canceller).onset);
+            onsets += u32::from(
+                detector.window(window, window, NO_REFERENCE, n % 16 < 8, canceller).onset,
+            );
         }
     });
     assert_eq!(counted, allocation_counter::AllocationInfo::default(), "no allocation or free");
