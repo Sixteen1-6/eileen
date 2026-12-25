@@ -25,10 +25,6 @@
 //! - *Whether a repository that is not the job's lies in the job's folders.* It does when a path of
 //!   the call shows it; otherwise it may be one around them, with files that are not the job's, so
 //!   the user is asked even before the job has read anything from outside.
-//! - *Whether `git status` and `git diff` leave the index alone.* They may refresh it, which runs
-//!   a `post-index-change` hook, so once the job has read from outside they are asked about in a
-//!   repository with hooks. With `GIT_OPTIONAL_LOCKS=0` and `diff.autoRefreshIndex=false` in every
-//!   worker's environment neither does (seen with git 2.54), and they need not be.
 //! - *Whether git downloads what it puts in place.* With git-lfs in the user's own git settings,
 //!   `git switch`, `merge` and `stash` ask the server that the repository's `.lfsconfig` names, a
 //!   file the job may write, for names the job may choose. So they count as the web once the job

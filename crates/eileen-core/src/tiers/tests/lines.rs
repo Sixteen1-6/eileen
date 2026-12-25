@@ -317,11 +317,8 @@ fn hooks_are_asked_about_once_the_job_has_read_from_outside() {
         assert_eq!(show(&line(TAINTED, text)), "1", "{text}");
         assert_eq!(show(&line(TAINTED_HOOKS, text)), "2 Hooks", "{text}");
     }
-    for text in ["git status", "git diff HEAD"] {
-        assert_eq!(show(&line(TAINTED, text)), "0", "{text}");
-        assert_eq!(show(&line(TAINTED_HOOKS, text)), "2 Hooks", "{text}");
-    }
-    for text in ["git log -p", "git show", "git branch", "git blame a", "git ls-files"] {
+    // The worker's environment keeps the first two from refreshing the index, which would run one.
+    for text in ["git status", "git diff HEAD", "git log -p", "git branch", "git blame a"] {
         assert_eq!(show(&line(TAINTED_HOOKS, text)), "0", "{text}");
     }
 }

@@ -78,8 +78,8 @@ fn looking_passes_in_silence() {
         "CI=1 ls",
     ];
     for job in [CLEAN, TAINTED, BOTH] {
-        // After it has read from outside, only the hooks count (below).
-        let job = Job { runs: Runs::Nothing, ..job };
+        // None of these runs a hook.
+        let job = Job { runs: Runs::Hooks, ..job };
         let wrong: Vec<_> = looks.iter().map(|text| (text, show(&line(job, text)))).collect();
         let wrong: Vec<_> = wrong.iter().filter(|(_, is)| is != "0").collect();
         assert!(wrong.is_empty(), "{wrong:#?}");

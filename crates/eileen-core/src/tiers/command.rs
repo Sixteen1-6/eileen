@@ -73,8 +73,8 @@ pub(super) fn line(call: &Call<'_>, found: &mut Found) -> Vec<Mark> {
     let alone = line.commands.iter().filter(|command| !is_cd(command)).count() < 2;
     for (command, index) in line.commands.iter().zip(0..) {
         one(command, alone, call, found);
-        if let Some(git) = Git::of(command) {
-            repository(index, command, &git, call, found);
+        if Git::of(command).is_some() {
+            repository(index, command, call, found);
         }
     }
     let marks = line.marks();
@@ -204,22 +204,16 @@ fn uses_network(command: &Command) -> bool {
     })
 }
 
-/// "Git runs code too": what the repository of the command at `index`, taken apart as `git`, makes
-/// of it.
-fn repository(index: u16, command: &Command, git: &Git<'_>, call: &Call<'_>, found: &mut Found) {
+/// "Git runs code too": what the repository of the git command at `index` makes of it.
+fn repository(index: u16, command: &Command, call: &Call<'_>, found: &mut Found) {
     let facts = || call.repositories.iter().filter(|fact| fact.command == index);
     if (0..).zip(&command.folders).any(|(number, _)| facts().all(|fact| fact.folder != number)) {
         found.unseen(Why::NoRepository, &written(command));
     }
     // Every command that changes something runs hooks: `git add` runs `post-index-change`, `git
-    // branch` `reference-transaction`. So do these two, when they refresh the index on the way.
-    let hooks = match known::usage(command).map(|usage| usage.does) {
-        Some(Does::Look) => {
-            git.words.first().is_some_and(|word| ["status", "diff"].contains(&word.text.as_str()))
-        }
-        Some(Does::Change | Does::Swap | Does::Build) => true,
-        None => false,
-    };
+    // branch` `reference-transaction`. One that only looks runs none, since a worker's environment
+    // keeps `git status` and `git diff` from refreshing the index on the way.
+    let hooks = known::usage(command).is_some_and(|usage| usage.does != Does::Look);
     let tainted = call.taint.untrusted_seen();
     for fact in facts() {
         if tainted && fact.has_hooks && hooks {
