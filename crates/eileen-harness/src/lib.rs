@@ -54,9 +54,9 @@
 //! - A brain's `Exited` says why it is gone (`BrainExit`, section 3.3.8): the core's order, or the
 //!   error that ended it or kept it from starting, which is logged once every time.
 //!   `DriverError::brain_exit` and `ModelError::brain_exit` list every error, so a new one has to
-//!   choose its reason. A turn's `result` that reports a sign-in failure ends the brain, since the
-//!   CLI can stay up after one and nothing else would say why
-//!   (`eileen-stub-harness::it::brain` and `it::component_brain`).
+//!   choose its reason. A turn's `result` that reports a sign-in failure, or an account the vendor
+//!   does not serve, ends the brain, since the CLI can stay up after one and nothing else would say
+//!   why (`eileen-stub-harness::it::brain` and `it::component_brain`).
 //! - A worker binds only after `mcp_status` lists `eileen` as connected. Any init that lacks
 //!   that connection or reports an auto-memory folder (D77) ends the session before its first
 //!   message, with a `worker.refused` log. It spawns through `eileen_supervisor` in the Claude
@@ -250,10 +250,10 @@
 //!   They keep plain identifiers and numbers, never the CLI's message
 //!   (`stream::notices::tests::an_init_names_what_the_cli_did_not_load_without_its_messages`).
 //! - `worker.refused` (warn) when a Claude session is refused or killed for what its CLI reported
-//!   (`eileen` not connected, a memory folder, a version too old, no sign-in, say), with Eileen's
-//!   session id and the driver's reason. `worker.fault` (warn) covers every other
+//!   (`eileen` not connected, a memory folder, a version too old, no sign-in, an account on hold,
+//!   say), with Eileen's session id and the driver's reason. `worker.fault` (warn) covers every other
 //!   start failure, failed writes, a silent brain turn, a call to the model that the CLI gave up
-//!   on (with its cause, by a name the documentation lists), a control reply that matched nothing
+//!   on (with its cause, by a name the vendor lists), a control reply that matched nothing
 //!   or carried an error, requests left unanswered until the next turn, a kill whose exit was
 //!   not seen, a recycle's failed cancel, a start that ended before any spawn (a worker's or a
 //!   brain instance's, under its `ws_` id), and a brain command no slot could carry out. Neither

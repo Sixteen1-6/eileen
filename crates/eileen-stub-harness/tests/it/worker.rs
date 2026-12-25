@@ -259,7 +259,7 @@ pub(super) async fn events_until(
 }
 
 /// Every event left, to the end of the session.
-async fn rest(worker: &mut ClaudeWorker) -> Vec<WorkerEvent> {
+pub(super) async fn rest(worker: &mut ClaudeWorker) -> Vec<WorkerEvent> {
     let mut events = Vec::new();
     while let Some(event) = next(worker).await {
         events.push(event);
