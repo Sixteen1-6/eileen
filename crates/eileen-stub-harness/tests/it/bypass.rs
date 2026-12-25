@@ -4,14 +4,16 @@
 //! never enters. The stub's `system/init` names the mode it is in, and the driver ends a session
 //! whose init names another than it asked for, so every turn that begins here shows the mode.
 
+use std::fs;
 use std::path::Path;
 
-use eileen_contracts::harness::{SessionSpec, WorkerCmd, WorkerEvent};
+use eileen_contracts::harness::{EnvPolicy, SessionSpec, WorkerCmd, WorkerEvent};
+use eileen_contracts::jobs::{JobKind, Toolset};
 use eileen_harness::{ClaudeWorker, DriverError, WorkerDriver as _};
 use tokio::time::timeout;
 
 use super::worker::{
-    HANG, Scratch, bind, cancel, events_until, faults, refusals, spec, with_logs, worker,
+    HANG, Scratch, bind, cancel, events_until, faults, refusals, script, spec, with_logs, worker,
 };
 
 /// Two turns, each an init and a narration line.
@@ -19,8 +21,13 @@ const HOLD: &str = "driver-hold.ndjson";
 
 /// A worker whose session started under the mode or outside it, and is ready for its job.
 async fn ready(dir: &Path, bypass: bool) -> ClaudeWorker {
+    ready_with(dir, SessionSpec { bypass, ..spec() }).await
+}
+
+/// A worker whose session started with `spec`, and is ready for its job.
+async fn ready_with(dir: &Path, spec: SessionSpec) -> ClaudeWorker {
     let mut worker = worker(dir, HOLD);
-    let start = WorkerCmd::Start(Box::new(SessionSpec { bypass, ..spec() }));
+    let start = WorkerCmd::Start(Box::new(spec));
     timeout(HANG, worker.send(start)).await.unwrap().unwrap();
     let events =
         events_until(&mut worker, |event| matches!(event, WorkerEvent::Ready { .. })).await;
@@ -85,5 +92,27 @@ async fn a_session_that_started_outside_the_mode_never_enters_the_bypass() {
     let text = "And say hello in it".to_owned();
     timeout(HANG, worker.send(WorkerCmd::Prompt { text })).await.unwrap().unwrap();
     turn(&mut worker, false).await;
+    cancel(&mut worker).await;
+}
+
+/// It has no built-in tool, so its command line never allows the bypass, and the CLI refuses a
+/// session that asks for it all the same. So this one is ready only because it did not ask.
+#[tokio::test]
+async fn a_librarian_starts_outside_the_mode_and_stays_there_whatever_its_spec_says() {
+    let dir = Scratch::new();
+    let spec = SessionSpec {
+        kind: JobKind::Librarian,
+        toolsets: vec![Toolset::Learn],
+        env: EnvPolicy::ConstructedAllowlist,
+        bypass: true,
+        ..spec()
+    };
+    // Its environment names no script, so the stub takes the one in the session's own folder.
+    let cwd = dir.join("data").join(&spec.cwd);
+    fs::create_dir_all(&cwd).unwrap();
+    fs::copy(script(HOLD), cwd.join("stub.ndjson")).unwrap();
+    let mut worker = ready_with(&dir, spec).await;
+    let cannot = (Err(DriverError::BypassNotAllowed), false);
+    assert_eq!(told(&mut worker, true).await, cannot, "nor can it be told to");
     cancel(&mut worker).await;
 }

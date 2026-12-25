@@ -487,15 +487,20 @@ async fn a_recycle_starts_under_the_bypass_mode_again_unless_that_is_over() {
     let under = SessionSpec { bypass: true, ..*core_spec() };
     harness.send(WorkerCmd::Start(Box::new(under))).await;
     assert!(matches!(harness.next().await, WorkerEvent::Ready { .. }), "in the bypass");
-    harness.send(WorkerCmd::Recycle).await;
-    assert!(matches!(harness.next().await, WorkerEvent::Ready { .. }), "a fresh process");
-    assert!(started_under_the_bypass_mode(&mut harness).await, "nothing said the mode is over");
-    harness.send(WorkerCmd::SetBypass { on: false }).await;
-    assert_eq!(harness.next().await, WorkerEvent::Bypass { on: false }, "now it is");
-    harness.send(WorkerCmd::Recycle).await;
-    assert!(matches!(harness.next().await, WorkerEvent::Ready { .. }), "another");
-    assert!(!started_under_the_bypass_mode(&mut harness).await, "outside the mode");
-    assert_eq!(recorded_envs(&dir).len(), 3, "three processes");
+    // What the session is told before each recycle, and whether the fresh process may enter the
+    // bypass. One that may not is told the same as before, and never may again.
+    for (told, may) in
+        [(vec![], true), (vec![false, true], true), (vec![false], false), (vec![true], false)]
+    {
+        for on in &told {
+            harness.send(WorkerCmd::SetBypass { on: *on }).await;
+            assert!(matches!(harness.next().await, WorkerEvent::Bypass { .. }), "{told:?}: {on}");
+        }
+        harness.send(WorkerCmd::Recycle).await;
+        assert!(matches!(harness.next().await, WorkerEvent::Ready { .. }), "{told:?}: a fresh one");
+        assert_eq!(started_under_the_bypass_mode(&mut harness).await, may, "{told:?}");
+    }
+    assert_eq!(recorded_envs(&dir).len(), 5, "five processes");
     harness.stop().await;
 }
 

@@ -323,7 +323,10 @@ pub enum WorkerCmd {
     Interrupt,
     /// Put the session into the CLI's own bypass or take it out of it, as the user's bypass mode
     /// begins or ends for it (section 2.20). [`WorkerEvent::Bypass`] says what came of it, or
-    /// [`WorkerEvent::Refused`] ends the session when that is not known.
+    /// [`WorkerEvent::Refused`] ends the session when that is not known. Neither comes when
+    /// [`Self::Recycle`] ends the process first: [`WorkerEvent::Ready`] then says that the fresh one
+    /// is in the bypass if the old one could enter it and the last of these commands was `on`, and
+    /// out of it otherwise.
     SetBypass {
         /// Whether the session is to be in it.
         on: bool,

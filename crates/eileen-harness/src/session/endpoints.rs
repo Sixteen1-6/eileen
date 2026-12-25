@@ -23,8 +23,8 @@
 //!   once it has ended or its kill has begun.
 //! - A worker's recycle ends the old process with `WorkerCmd::Cancel`, drops its driver and
 //!   closes its endpoints, then opens fresh ones under the same `ws_` id and role before the
-//!   new spawn. A session that was told of the end of the user's bypass mode never starts under
-//!   it again, whatever its spec says.
+//!   new spawn. A process that starts while the user's bypass mode is over starts outside it, and
+//!   so does every later one of that session, whatever its spec says.
 //! - A start refused before its driver is logged here as `worker.fault`, under the session's
 //!   `ws_` id. A driver's start error goes back to the caller unlogged, since the driver logs
 //!   every start of its own that fails, and the caller turns it into the core's events (section
