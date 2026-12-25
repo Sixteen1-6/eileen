@@ -1,10 +1,15 @@
 //! Answering whoever connects to this computer.
 
 use std::convert::Infallible;
+use std::future::{Future, poll_fn};
 use std::io;
 use std::net::{IpAddr, Ipv6Addr};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::pin::pin;
+use std::task::Poll;
 use std::time::Duration;
 
+use eileen_rt::task::panic_message;
 use tokio::time::{Instant, sleep_until};
 
 use super::Node;
@@ -35,7 +40,12 @@ pub(super) async fn listen(node: &Node, mut listener: Box<dyn Listener>) -> Infa
         };
         let accepted = tokio::select! {
             biased;
-            Some(()) = strangers.next() => continue,
+            Some(ended) = strangers.next() => {
+                if let Err(fault) = ended {
+                    tracing::error!("pii.message" = %fault, "a fault ended a connection");
+                }
+                continue;
+            }
             accepted = accepts => accepted,
         };
         match accepted {
@@ -44,7 +54,7 @@ pub(super) async fn listen(node: &Node, mut listener: Box<dyn Listener>) -> Infa
                     let place = crowded(&strangers.names());
                     strangers.end(place);
                 }
-                strangers.push(origin(address), answer(node, stream));
+                strangers.push(origin(address), contained(answer(node, stream)));
             }
             // Only that one connection failed.
             Err(error) if is_one_connections(&error) => {}
@@ -78,6 +88,17 @@ fn is_one_connections(error: &io::Error) -> bool {
     // for wrong input. A listener that is broken gives that kind too, with the system's code.
     let no_address = error.kind() == InvalidInput && error.raw_os_error().is_none();
     no_address || [ConnectionAborted, ConnectionRefused, ConnectionReset].contains(&error.kind())
+}
+
+/// Runs `answers`, or gives what it said when it panicked. Whoever connects is answered in the task
+/// that runs the node, so a fault in this program must end that one connection and nothing else.
+async fn contained(answers: impl Future<Output = ()>) -> Result<(), String> {
+    let mut answers = pin!(answers);
+    poll_fn(|context| {
+        catch_unwind(AssertUnwindSafe(|| answers.as_mut().poll(context).map(Ok)))
+            .unwrap_or_else(|panic| Poll::Ready(Err(panic_message(&*panic))))
+    })
+    .await
 }
 
 async fn answer(node: &Node, stream: Wire) {

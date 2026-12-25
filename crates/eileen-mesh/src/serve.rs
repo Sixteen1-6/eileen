@@ -4,7 +4,7 @@
 //!
 //! - **One task keeps each paired computer**, whichever of the two dials. The computer that joined
 //!   dials, since it knows where its home is. A fault in this program ends that task, which begins
-//!   again a few seconds later.
+//!   again a few seconds later. One that comes while somebody is answered ends that connection.
 //! - **The newest connection counts**, once it has greeted, and no other one to that computer runs. A
 //!   computer that returns with another address is taken at once, however long the old connection
 //!   seems to live.

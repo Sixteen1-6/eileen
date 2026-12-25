@@ -186,7 +186,9 @@ answer.
 - **Forgetting counts at once**, also while the disk does not answer. It is stored even if nobody waits for
   that any more, and in its turn, so a forgotten computer does not return with the next start.
 - **A fault in this program costs a connection and no computer.** A starter that panics when it is asked
-  what can start offers nothing. A task that keeps a computer and panics is begun again after 5 s.
+  what can start offers nothing. A task that keeps a computer and panics is begun again after 5 s. Whoever
+  connects is answered inside the task that runs the node, so a panic there is caught, and ends that
+  connection and nothing else.
 - **The log says who came and went, and why**, but for each computer only every 10 s. One that comes and
   goes without end would else push everything else out of it.
 - **Closing takes 17 s at the most.** The agents end, the homes hear how, and then come the goodbyes.
