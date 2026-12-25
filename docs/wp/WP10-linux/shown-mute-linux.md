@@ -66,6 +66,6 @@
   asks again on bounded waits, as for the hotkey, and says what is left once they have run out.
 - A watcher that restarts also makes the shell forget that its last press unmuted. Should it do so
   before the tray has drawn that unmute, which a toast on a slow server can hold back, and something
-  else mute the core meanwhile, a press over a second after the watcher returned unmutes. The tray
-  shows the core muted when that press is made, so section 2.9 allows it [inferred: read, and not
-  run].
+  else mute the core meanwhile, a press over a second after the watcher returned unmuted, as section
+  2.9 allows. Since `wp10/mute-press-linux` it mutes: the press names the mute the tray shows, which
+  is no longer the core's [inferred: read, and not run].
