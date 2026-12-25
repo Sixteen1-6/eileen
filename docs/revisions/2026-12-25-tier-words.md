@@ -8,7 +8,8 @@
   ask or refuse, and knows no verdict.
 - It says how the core sees that a call wipes something or reaches Eileen's own files. The exact
   reader of section 2.12 leaves out the very lines that wipe by accident, such as `rm -rf "$DIR"/*`,
-  so a second and rough one looks at every line that is asked about.
+  so a second and rough one looks at every line that is asked about. A line that is too long for it
+  counts as one that wipes.
 - A command that takes away the fingers a Mac knows, or turns its sensor off, needs the finger like a
   wipe. After it the system's check would take the password, which an agent may have been given to
   type (read in the system's framework, not tried).

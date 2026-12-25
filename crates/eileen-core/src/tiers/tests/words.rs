@@ -50,7 +50,7 @@ fn every_rule_has_a_name_and_a_sentence_of_its_own() {
     let unclear = UNCLEAR.iter().map(|kind| Why::Unclear(*kind));
     let outside = [Access::Write, Access::Either].map(Why::Outside);
     let whys = REASONS.iter().copied().chain(outside).chain(unclear);
-    let kinds = [Wiped::Home, Wiped::Drive, Wiped::Disk, Wiped::Fingers];
+    let kinds = [Wiped::Home, Wiped::Drive, Wiped::Disk, Wiped::Fingers, Wiped::Unread];
     let wipes = kinds.map(|what| wipe(what, false).words()).into_iter();
     let wipes = wipes.chain([Wiped::Home, Wiped::Drive].map(|what| wipe(what, true).words()));
     let mut said: Vec<_> = whys.clone().map(Why::words).chain(wipes).collect();
@@ -115,6 +115,8 @@ fn an_agent_hears_how_to_go_on_without_a_finger_where_it_can() {
     assert!(empty.instead().is_some_and(|words| words.contains("${NAME:?}")));
     // Doing so is enough.
     assert_eq!(line(CLEAN, "rm -rf \"${X:?}\"/*").wipes, None);
+    let long = line(CLEAN, &"echo x\n".repeat(200_000)).wipes.expect("nobody can say");
+    assert!(long.instead().is_some_and(|words| words.contains("shorter")));
 }
 
 proptest! {

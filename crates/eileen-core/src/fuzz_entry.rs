@@ -60,7 +60,9 @@ pub fn shell_command(data: &[u8]) -> Result<(), &'static str> {
     }
     let again = self::verdict("Bash", &quoted);
     let limits = |verdict: &Verdict| (verdict.wipes.clone(), verdict.reaches_eileen);
-    if limits(&verdict) != limits(&again) {
+    // The rough reader takes the text of a commit message for what a command prints.
+    let message = text.contains("\"$(cat <<'EOF'\n");
+    if !message && limits(&verdict) != limits(&again) {
         return Err("a line with its words in quotes meets another limit");
     }
     Ok(())

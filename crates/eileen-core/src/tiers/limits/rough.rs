@@ -45,7 +45,7 @@ pub(super) struct Word {
     pub(super) file: Option<Access>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Piece {
     Text(String),
     /// What a variable holds, or, with no name, what a command prints.
@@ -80,9 +80,7 @@ impl Word {
 
     /// The variable it sets, if it does: `X` for `X=1`.
     pub(super) fn sets(&self) -> Option<&str> {
-        let (name, _) = self.raw.split_once('=')?;
-        let is_name = name.chars().all(|char| char.is_ascii_alphanumeric() || char == '_');
-        (is_name && !name.is_empty()).then_some(name)
+        self.raw.split_once('=').map(|(name, _)| name).filter(|name| is_name(name))
     }
 
     /// Whether it may be a line of its own, as in `bash -c 'rm x'`, or a program's text that holds
@@ -92,11 +90,11 @@ impl Word {
     }
 }
 
-/// The pipelines of `text`, each behind those that stand inside it.
-pub(super) fn read(text: &str, bash: bool) -> Vec<Pipeline> {
+/// The pipelines of `text`, each behind those that stand inside it, and whether that is all of it.
+pub(super) fn read(text: &str, bash: bool) -> (Vec<Pipeline>, bool) {
     let (mut left, mut found) = (MAX_READ, Vec::new());
     Reader { rest: text, bash, left: &mut left, found: &mut found }.level(None, DEPTH);
-    found
+    (found, left > 0)
 }
 
 struct Reader<'t, 'o> {
@@ -140,6 +138,8 @@ impl Open {
 
     fn end_command(&mut self) {
         self.end_word();
+        // The files stand behind the words of the command, wherever they were written.
+        self.command.sort_by_key(|word| word.file.is_some());
         self.commands.push(mem::take(&mut self.command));
     }
 }
@@ -246,10 +246,17 @@ impl<'t> Reader<'t, '_> {
     }
 
     fn redirection(&mut self, sign: char, open: &mut Open) {
+        // The number of a stream is no word: `2>x`, `2>&1`.
+        let number = |raw: &str| raw.chars().all(|char| char.is_ascii_digit());
+        open.word = open.word.take().filter(|word| word.quoted || !number(&word.raw));
         open.end_word();
         if sign == '>' {
-            while self.eat(">") || self.eat("|") || self.eat("&") {}
-            open.file = Some(Access::Write);
+            while self.eat(">") || self.eat("|") {}
+            if self.eat("&") && self.rest.starts_with(|char: char| char.is_ascii_digit()) {
+                self.until(|char| !char.is_ascii_digit());
+            } else {
+                open.file = Some(Access::Write);
+            }
         } else if self.eat("<<") {
             // The word behind it is text for the command, and read like any other.
         } else if self.eat("<") {
@@ -402,6 +409,33 @@ impl<'t> Reader<'t, '_> {
         }
         Piece::Value { name, empty: Some(mem::take(&mut instead.word().pieces)) }
     }
+}
+
+/// The variable that the command of `words` sets for a loop, or as `PowerShell` does it, and the
+/// words with what it may hold: `for x in a b`, `$x = a`, and in `foreach ($x in a, b)` what stands
+/// in the parentheses.
+pub(super) fn sets(words: &[Word]) -> Option<(&str, &[Word])> {
+    let start = words.iter().position(|word| !BEFORE.contains(&word.raw.as_str()))?;
+    // A loop of Python's ends with a `:`, and `C:` is a drive.
+    let is_python = |word: &Word| word.raw.len() > 2 && word.raw.ends_with(':');
+    let (name, held) = match words.get(start..)? {
+        [first, name, is, held @ ..]
+            if matches!(first.raw.as_str(), "for" | "foreach")
+                && is.raw == "in"
+                && !held.iter().any(is_python) =>
+        {
+            (name.raw.as_str(), held)
+        }
+        [name, is, held @ ..] if matches!(is.raw.as_str(), "=" | "in") => {
+            (name.raw.strip_prefix('$')?.rsplit(':').next()?, held)
+        }
+        _ => return None,
+    };
+    is_name(name).then_some((name, held))
+}
+
+fn is_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|char| char.is_ascii_alphanumeric() || char == '_')
 }
 
 /// Whether the command of `words` only shows, searches or keeps the text it is given.

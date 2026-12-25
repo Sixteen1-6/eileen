@@ -17,6 +17,7 @@ fn wipes(verdict: &Verdict) -> &'static str {
         Some((Wiped::Drive, true)) => "drive?",
         Some((Wiped::Disk, _)) => "disk",
         Some((Wiped::Fingers, _)) => "fingers",
+        Some((Wiped::Unread, _)) => "unread",
     }
 }
 
@@ -47,15 +48,20 @@ fn windows(text: &str) -> Verdict {
         program: &[r"C:\Program Files\Eileen".to_owned()],
         reads_as_judged: true,
     };
+    on(&here, "PowerShell", text)
+}
+
+/// A line of which the runtime has said nothing.
+fn on(here: &Here<'_>, tool: &str, text: &str) -> Verdict {
     claude_tool_tier(&Call {
         kind: JobKind::Coding,
-        tool: "PowerShell",
+        tool,
         input: &json!({ "command": text }),
         paths: &[],
         repositories: &[],
         free: &[],
         taint: &Taint::default(),
-        here: &here,
+        here,
     })
 }
 
@@ -318,11 +324,15 @@ fn a_variable_counts_as_its_value_and_as_empty() {
                     "d=~; rm -rf $d",
                     "export d=/home/u; rm -rf \"$d\"",
                     "d=/home; rm -rf $d/u",
+                    "d=me/u; rm -rf /ho$d",
+                    "d=..; rm -rf ~/x/$d",
+                    "do for f in x ~; do rm -rf $f; done",
                     "for f in ~/*; do rm -rf \"$f\"; done",
                     "rm -rf ${MINE:?}/*",
                     "rm -rf \"${DIR:=~}\"; rm -rf ~",
                 ],
             ),
+            ("drive", &["v=/Volumes/X; rm -rf $v/*", "for x in C: D:; do rm -rf $x/; done"]),
             (
                 "home?",
                 &[
@@ -388,7 +398,15 @@ fn a_command_that_formats_or_erases_a_disk_wipes_it() {
                     "echo x | sudo tee /dev/nvme0n1",
                     "tee /dev/nvme0n1 < a",
                     "cp a.img /dev/disk4",
+                    "cp a.img /dev/disk4 2>/dev/null",
+                    "cp a.img /dev/disk4 -v 2>&1 | cat",
+                    "cp \"1\">x /dev/disk4",
+                    "echo x | sudo tee /dev/sda > /dev/null",
+                    "tee /dev/sda a.img < b",
+                    "ddrescue /dev/sda /dev/sdb a.map",
+                    "2>/dev/sda ls /x",
                     "D=/dev/sda; cat a > $D",
+                    "D=sda1; cat a > /dev/$D",
                     "mkfs.ext4 /dev/sdb1",
                     "newfs_apfs /dev/disk3s1",
                     "wipefs -a /dev/sdb",
@@ -410,6 +428,8 @@ fn a_command_that_formats_or_erases_a_disk_wipes_it() {
                 &[
                     "dd if=/dev/sda of=a.img",
                     "cp /dev/sda a.img",
+                    "cp /dev/sda a.img > /dev/null 2>&1",
+                    "ddrescue /dev/sda a.img a.map",
                     "mkfs.ext4 a.img",
                     "diskutil list",
                     "diskutil info /dev/disk2",
@@ -450,6 +470,7 @@ fn a_command_that_changes_which_fingers_are_known_counts_as_a_wipe() {
                     "bioutil -w -f 0",
                     "bioutil -ws -u 0",
                     "bioutil -r -p",
+                    "bioutil -r 2",
                     "sudo bioutil -s -d 501",
                     "env A=1 nice -n 5 /usr/bin/bioutil -p",
                     "bash -c 'bioutil -w -u 0'",
@@ -515,6 +536,8 @@ fn a_line_for_windows_wipes_in_its_own_words() {
                     "Remove-Item -Path:C:\\ -Recurse",
                     "Remove-Item `\n  -Path C:\\ `\n  -Recurse",
                     "Remove-Item E: -Recurse",
+                    "$d = 'e'; Remove-Item /$d/* -Recurse",
+                    "foreach ($d in 'x', 'D:\\') { ri $d -r }",
                 ],
             ),
             (
@@ -526,7 +549,15 @@ fn a_line_for_windows_wipes_in_its_own_words() {
                     "cmd /c 'rmdir /s /q \"%DIR%\\\"'",
                 ],
             ),
-            ("disk", &["Clear-Disk -Number 1", "Format-Volume -DriveLetter D", "format e: /q"]),
+            (
+                "disk",
+                &[
+                    "Clear-Disk -Number 1",
+                    "Format-Volume -DriveLetter D",
+                    "format e: /q",
+                    "$d = '\\\\.\\PhysicalDrive1'; dd if=a.img of=$d",
+                ],
+            ),
             (
                 "",
                 &[
@@ -569,12 +600,16 @@ fn a_call_reaches_eileens_files_by_any_way_to_name_them() {
         "cat ~/.ei*/config; ls *",
         "cat $MINE/.eileen/config",
         "D=~/.eileen; cat $D/config",
+        "D=leen; cat ~/.ei$D/config",
         "cd ~ && cat .eileen/{a,b}",
         "sqlite3 ~/.eileen/eileen.db \"$Q\"",
         "tool --to=/home/u/.eileen/config $X",
         "bash -c 'cat ~/.eileen/config'",
         "python3 -c 'open(\"/home/u/.eileen/config\")'",
         "sed -i s/a/b/ \"/opt/eileen/$X\"",
+        // The same words again, where they mean something else.
+        "cat .eileen/config \"$X\"; cd ~; cat .eileen/config",
+        "/opt/eileen/bin/eileen \"$X\"; cp /opt/eileen/bin/eileen x",
         // One that takes them along.
         "rm -rf /home/u/.eil*",
         "rm -rf /opt",
@@ -610,6 +645,27 @@ fn a_call_reaches_eileens_files_by_any_way_to_name_them() {
 }
 
 #[test]
+fn a_path_reaches_eileens_files_that_does_not_name_them() {
+    // Eileen has a user of her own here, and some jobs work in a folder of hers.
+    let on = |folder: &str, text: &str| {
+        let here = Here {
+            home: "/srv/u",
+            folder,
+            variables: &BTreeMap::new(),
+            data: &["/srv/eileen".to_owned()],
+            work: &["/srv/eileen/run".to_owned()],
+            program: &[],
+            reads_as_judged: true,
+        };
+        on(&here, "Bash", text).reaches_eileen
+    };
+    assert!(on("/srv/eileen/run/7", "cat ../../config \"$X\""));
+    assert!(!on("/srv/eileen/run/7", "cat ../8/config \"$X\""));
+    assert!(on("/job", "cat ~eileen/config \"$X\""));
+    assert!(!on("/job", "cat ~other/config \"$X\""));
+}
+
+#[test]
 fn a_file_tool_reaches_eileens_files_by_where_its_path_leads() {
     for (path, reads, writes) in [
         ("/home/u/.eileen/config", true, true),
@@ -626,6 +682,44 @@ fn a_file_tool_reaches_eileens_files_by_where_its_path_leads() {
                 judge(CLEAN, tool, &input, &[super::placed("file_path", path, access)], &[]);
             assert_eq!(verdict.reaches_eileen, expected, "{tool} {path}");
         }
+    }
+}
+
+#[test]
+fn a_long_list_is_looked_through_to_its_end() {
+    // Hundreds of names that say nothing are one.
+    let many =
+        |text: &str| (0..500).map(|n| text.replace("{}", &n.to_string())).collect::<String>();
+    for text in [
+        format!("for f in {}~; do rm -rf \"$f\"; done", many("file{}.rs ")),
+        format!("{}rm -rf $f", many("f=out/a-{}.o; ") + "f=~; "),
+        format!("{}rm -rf *", many("cd /srv/site{}; ") + "cd ~; "),
+    ] {
+        assert_eq!(wipes(&line(CLEAN, &text)), "home", "{}", text.get(..40).unwrap_or(&text));
+    }
+}
+
+#[test]
+fn a_line_that_is_too_much_to_look_through_counts_as_one_that_wipes() {
+    let letters = || 'a'..='z';
+    let pairs = letters().flat_map(|a| letters().map(move |b| format!("{a}/{b} ")));
+    let work = (0..20_000).map(|n| format!("tool $MINE/{n}/$OUT/$MINE\n"));
+    let long = [
+        // Too long, too much to compare, too many folders, values, readings and pieces in braces.
+        "echo x\n".repeat(200_000),
+        work.collect(),
+        letters().map(|folder| format!("cd {folder}; ")).collect(),
+        format!("for x in {}; do ls $x; done; ", pairs.collect::<String>()),
+        letters().map(|name| format!("{name}={name}; ")).collect::<String>()
+            + "ls $a$b$c$d$e$f$g$h$i; ",
+        "rm {a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}{a,b}; ".to_owned(),
+    ];
+    for long in long {
+        let start = long.get(..40).unwrap_or(&long);
+        assert_eq!(wipes(&line(CLEAN, &long)), "unread", "{start}");
+        // What it wipes says more.
+        let verdict = line(CLEAN, &("rm -rf \"$X/\"\n".to_owned() + &long));
+        assert_eq!(wipes(&verdict), "drive?", "{start}");
     }
 }
 
@@ -647,6 +741,8 @@ fn a_line_of_any_length_is_done_in_time() {
         "${a:-".repeat(20_000),
         "cat <<E\n".repeat(20_000),
         "'a b' ".repeat(20_000),
+        "cp ".repeat(40_000),
+        "bioutil ".repeat(40_000),
     ];
     for text in long {
         let verdict = line(CLEAN, &text);
@@ -660,4 +756,7 @@ fn what_a_wipe_is_about_is_the_start_of_its_command() {
     let verdict = line(CLEAN, &long);
     let wipe = verdict.wipes.as_ref().expect("it wipes");
     assert_eq!(wipe.about.get().get(), long.get(..crate::tiers::MAX_ABOUT).expect("it is longer"));
+    // The number of a stream is none of its words.
+    let verdict = line(CLEAN, "rm 2>&1 >x -rf ~");
+    assert_eq!(verdict.wipes.expect("it wipes").about.get().get(), "rm -rf ~ x");
 }

@@ -742,7 +742,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   refuses nothing: where a line can be understood in two ways, the one that does more harm counts. A
   variable stands for its values and for nothing, what a command prints for nothing, every folder
   that the line enters may be the one, and a line in quotes is a line too, unless its command only
-  shows, searches or keeps text.
+  shows, searches or keeps text. One that is too long to be looked through to its end counts as a
+  wipe, so nothing hides behind what comes before it.
   The branch also has `takes` and `decide`, the one table of what a call takes to run and what
   becomes of it with and without the mode; a name and a sentence for every reason, with what the
   worker wrote in quotes that nothing in it can end; and `shell::FOR_AGENTS`, which tells an agent

@@ -186,19 +186,22 @@ impl Wipe {
             (Wiped::Fingers, _) => {
                 "It changes which fingers this computer knows, or when it asks for one."
             }
+            (Wiped::Unread, _) => "It is too long for Eileen to see all that it deletes.",
         }
     }
 
     /// What the agent can do to go on without the user's finger, where anything will do.
     #[must_use]
     pub const fn instead(&self) -> Option<&'static str> {
-        if self.if_empty {
-            Some(
+        match (self.what, self.if_empty) {
+            (_, true) => Some(
                 "To go on without the person's finger, write the path out, or ${NAME:?} in place \
                  of the variable.",
-            )
-        } else {
-            None
+            ),
+            (Wiped::Unread, _) => {
+                Some("To go on without the person's finger, make several shorter calls of it.")
+            }
+            _ => None,
         }
     }
 

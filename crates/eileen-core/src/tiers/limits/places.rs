@@ -1,9 +1,23 @@
 //! Paths by their parts, in small letters, as Windows and macOS compare them. A `\` separates like
 //! a `/`. A part may be a pattern, which stands for every name it fits.
 
+use std::collections::BTreeSet;
+
 /// Three names that no path here holds: a plain one, one with an ending, and a hidden one. A
 /// pattern that fits one of them stands for all names of its kind.
 const ANY_NAMES: &[&str] = &["\u{1}\u{1}\u{1}", "\u{1}\u{1}.\u{1}", ".\u{1}\u{1}\u{1}"];
+
+/// A name that fits no pattern but one for all names.
+pub(super) const SOMETHING: &str = "\u{2}";
+
+/// The names of folders in which a system shows its disks and its other drives.
+const PLACES: &[&str] = &["cygdrive", "dev", "media", "mnt", "run", "volumes"];
+
+/// How the names of disks start in `/dev/`, and what they are called on Windows.
+const DISKS: &[&str] = &[
+    "disk", "dm-", "hd", "mapper", "md", "mmcblk", "nbd", "nvme", "rdisk", "sd", "vd", "xvd", "zd",
+];
+const PHYSICAL: &str = "physicaldrive";
 
 /// The parts of the full path `path`.
 pub(super) fn parts(path: &str) -> Vec<String> {
@@ -78,4 +92,39 @@ pub(super) fn fits(part: &str, name: &str) -> bool {
         }
     }
     left.contains(&"")
+}
+
+/// Whether `text`, in small letters, names a disk, by itself or behind a `=`.
+pub(super) fn is_disk(text: &str) -> bool {
+    let text = text.rsplit('=').next().unwrap_or_default();
+    text.contains(PHYSICAL) || text.strip_prefix("/dev/").is_some_and(starts_a_disk)
+}
+
+fn starts_a_disk(name: &str) -> bool {
+    DISKS.iter().any(|disk| name.starts_with(disk))
+}
+
+/// `text` with [`SOMETHING`] for each name in it that says nothing here: it is no piece of one of
+/// `names`, nor does it name a disk or a folder with drives. So the names of a hundred files are
+/// one value.
+pub(super) fn plain(text: &str, names: &BTreeSet<String>) -> String {
+    let is_name = |char: char| char.is_alphanumeric() || "_-.+@\u{2}".contains(char);
+    let says = |name: &str| {
+        // Dots lead somewhere.
+        name.chars().all(|char| char == '.')
+            || names
+                .iter()
+                .map(String::as_str)
+                .chain(PLACES.iter().copied())
+                .any(|own| own.contains(name))
+            || starts_a_disk(name)
+            || name.starts_with(PHYSICAL)
+    };
+    let mut plain = String::new();
+    for run in text.split_inclusive(|char| !is_name(char)) {
+        let name = run.trim_end_matches(|char| !is_name(char));
+        plain.push_str(if says(&name.to_lowercase()) { name } else { SOMETHING });
+        plain.push_str(run.get(name.len()..).unwrap_or_default());
+    }
+    plain
 }

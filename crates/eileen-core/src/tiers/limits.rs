@@ -15,6 +15,8 @@
 //!   fail or lie in a subshell.
 //! - A pattern stands for whatever it fits, so `~/.*` is everything in the home folder that is
 //!   hidden, and counts as all of it.
+//! - A line that is too long, or stands for too much, to be looked through to its end counts as one
+//!   that wipes.
 //!
 //! To take away the fingers that a Mac knows (`bioutil`) counts as a wipe too. The check that a
 //! wipe and the mode's own switch need would take a password after that, which an agent may have
@@ -35,7 +37,7 @@ use eileen_contracts::core_io::{PathClass, PathFact};
 use eileen_contracts::ids::{Personal, Untrusted};
 use serde_json::Value;
 
-use self::places::{drive, fits, is_all, is_drive, parts, split, step};
+use self::places::{SOMETHING, drive, fits, is_all, is_disk, is_drive, parts, plain, split, step};
 use self::rough::{Piece, Pipeline, Word};
 use super::{Call, MAX_ABOUT};
 use crate::shell::Access;
@@ -87,13 +89,9 @@ const NARROWS_DELETE: &[&str] = &["-filter", "-include"];
 /// What turns such an option around, or gives a choice beside it.
 const WIDENS: &[&str] = &["!", ",", "-not", "-o", "-or"];
 
-/// How the names of disks start in `/dev/`.
-const DISKS: &[&str] = &[
-    "disk", "dm-", "hd", "mapper", "md", "mmcblk", "nbd", "nvme", "rdisk", "sd", "vd", "xvd", "zd",
-];
-
-/// The programs that write to the last file they are given.
-const COPY: &[&str] = &["cp", "dd", "ddrescue", "install", "mv", "pv", "tee"];
+/// The programs that write to a file they are given, and how many they are given before it.
+const WRITE: &[(&str, usize)] =
+    &[("cp", 1), ("ddrescue", 1), ("install", 1), ("mv", 1), ("pv", 1), ("tee", 0)];
 
 /// The programs that format or erase a disk they are given, unless they are to list or print.
 const FORMAT: &[&str] = &[
@@ -152,14 +150,10 @@ const ERASES: &[&str] = &[
 const MAX_PATH: usize = 4096;
 /// The most things that a word may stand for, and that a variable may hold.
 const MAX_READINGS: usize = 256;
-const MAX_VALUES: usize = 32;
 /// The most folders that a command may run in.
-const MAX_FOLDERS: usize = 16;
-/// How much text is compared for one call before the rest of it is let be.
+const MAX_FOLDERS: usize = 256;
+/// How much text is compared for one call.
 const MAX_WORK: usize = 1 << 22;
-
-/// A name that fits no pattern but one for all names.
-const SOMETHING: &str = "\u{2}";
 
 /// Where a call runs, what no agent may touch there in any mode, and who reads its line.
 #[derive(Clone, Copy)]
@@ -213,6 +207,8 @@ pub enum Wiped {
     Disk,
     /// The fingers that the system knows, or when it asks for one.
     Fingers,
+    /// Nobody can say: the line is too long to be looked through.
+    Unread,
 }
 
 /// What `call`, of tier 2 or 3, wipes, and whether it reaches Eileen's own files. `uses` says how
@@ -236,19 +232,22 @@ pub(super) fn look(
     if matches!(call.tool, "Bash" | "PowerShell")
         && let Some(line) = call.input.get("command").and_then(Value::as_str)
     {
-        let pipelines = rough::read(line, call.tool == "Bash");
+        let (pipelines, all) = rough::read(line, call.tool == "Bash");
         for words in pipelines.iter().flat_map(|pipeline| &pipeline.commands) {
             look.sets(words);
         }
         for pipeline in &pipelines {
             look.pipeline(pipeline);
         }
+        if look.wipe.is_none() && (!all || look.cut) {
+            look.found(Wiped::Unread, false, line);
+        }
     }
     (look.wipe, look.reaches)
 }
 
 /// One thing that a word may stand for.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct Reading {
     text: String,
     /// Whether something in it had to be empty for that.
@@ -256,7 +255,7 @@ struct Reading {
 }
 
 /// A path by its parts.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Place {
     path: Vec<String>,
     emptied: bool,
@@ -268,37 +267,58 @@ struct Look<'a> {
     data: Vec<Vec<String>>,
     work: Vec<Vec<String>>,
     program: Vec<Vec<String>>,
+    /// The names in these four, and on Windows the letters of the drives.
+    names: BTreeSet<String>,
     every_word: bool,
     /// What the line sets variables to, by their names in capitals.
     set: BTreeMap<String, Vec<String>>,
-    /// Where a command may run.
-    folders: Vec<Place>,
+    /// Where a command may run, and whether a path from there may lead to a file of Eileen's
+    /// without naming her folder.
+    folders: BTreeSet<Place>,
+    near: bool,
+    /// The words that name no file of Eileen's from there, each with whether it is a program.
+    seen: BTreeSet<(bool, Vec<Piece>)>,
     left: usize,
+    /// Whether there was more than one of the limits here lets be looked through.
+    cut: bool,
     wipe: Option<Wipe>,
     reaches: bool,
 }
 
 impl<'a> Look<'a> {
     fn new(here: &Here<'a>, every_word: bool) -> Self {
-        let all = |paths: &[String]| paths.iter().map(|path| parts(path)).collect();
-        Self {
+        let all = |paths: &[String]| paths.iter().map(|path| parts(path)).collect::<Vec<_>>();
+        let (home, data) = (parts(here.home), all(here.data));
+        let (work, program) = (all(here.work), all(here.program));
+        let names = data.iter().chain(&work).chain(&program).flatten().chain(&home).cloned();
+        // `/c/` is a drive to Git Bash.
+        let on_windows = home.first().is_some_and(|root| is_drive(root));
+        let letters = ('a'..='z').filter(|_| on_windows).map(String::from);
+        let mut look = Self {
             variables: here.variables,
-            home: parts(here.home),
-            data: all(here.data),
-            work: all(here.work),
-            program: all(here.program),
+            names: names.chain(letters).collect(),
+            home,
+            data,
+            work,
+            program,
             every_word,
             set: BTreeMap::new(),
-            folders: vec![Place { path: parts(here.folder), emptied: false }],
+            folders: BTreeSet::new(),
+            near: false,
+            seen: BTreeSet::new(),
             left: MAX_WORK,
+            cut: false,
             wipe: None,
             reaches: false,
-        }
+        };
+        look.enters(Place { path: parts(here.folder), emptied: false });
+        look
     }
 
     /// Whether there is time left once `work` is done.
     const fn spend(&mut self, work: usize) -> bool {
         self.left = self.left.saturating_sub(work);
+        self.cut |= self.left == 0;
         self.left > 0
     }
 
@@ -313,8 +333,10 @@ impl<'a> Look<'a> {
     fn pipeline(&mut self, pipeline: &Pipeline) {
         for (at, words) in pipeline.commands.iter().enumerate() {
             if self.every_word && !self.reaches {
-                let mut words = words.iter().enumerate();
-                self.reaches = words.any(|(at, word)| self.names_own(word, at > 0));
+                self.reaches = words.iter().enumerate().any(|(at, word)| {
+                    let is_new = self.seen.insert((at == 0, word.pieces.clone()));
+                    is_new && self.names_own(word, at > 0)
+                });
             }
             if self.erases(words, pipeline.only_text) {
                 self.found(Wiped::Disk, false, &written(words));
@@ -404,7 +426,9 @@ impl<'a> Look<'a> {
                 } else {
                     &text
                 };
-                for one in braces(text) {
+                let texts = braces(text);
+                self.cut |= texts.len() >= MAX_READINGS;
+                for one in texts {
                     // A list to `PowerShell`.
                     let paths = one.split(',').filter(|path| !path.is_empty());
                     operands.extend(paths.map(|path| Reading { text: path.to_owned(), emptied }));
@@ -416,6 +440,9 @@ impl<'a> Look<'a> {
 
     /// Follows a command that enters a folder.
     fn goes(&mut self, to: &[Word], or_home: bool) {
+        if self.cut {
+            return;
+        }
         let to = to.iter().filter(|word| word.file.is_none());
         let (options, to): (Vec<_>, Vec<_>) = to.partition(|word| word.raw.starts_with('-'));
         let mut folders = Vec::new();
@@ -424,9 +451,10 @@ impl<'a> Look<'a> {
             folders.push(Place { path: self.home.clone(), emptied: false });
         }
         for word in to {
-            for reading in self.readings(&word.pieces) {
-                if !reading.text.is_empty() {
-                    folders.extend(self.places(&reading));
+            for Reading { text, emptied } in self.readings(&word.pieces) {
+                if !text.is_empty() {
+                    let text = plain(&text, &self.names);
+                    folders.extend(self.places(&Reading { text, emptied }));
                 } else if !word.quoted {
                     // Then nothing is left of the word. An empty one in quotes leads nowhere.
                     folders.push(Place { path: self.home.clone(), emptied: true });
@@ -434,9 +462,15 @@ impl<'a> Look<'a> {
             }
         }
         for folder in folders {
-            if self.folders.len() < MAX_FOLDERS && !self.folders.contains(&folder) {
-                self.folders.push(folder);
-            }
+            self.enters(folder);
+        }
+    }
+
+    fn enters(&mut self, folder: Place) {
+        self.near |= folder.path.iter().any(|part| self.is_own_name(part));
+        if self.folders.insert(folder) {
+            self.seen.clear();
+            self.cut |= self.folders.len() > MAX_FOLDERS;
         }
     }
 
@@ -485,29 +519,56 @@ impl<'a> Look<'a> {
         self.readings(&word.pieces).iter().any(|Reading { text, .. }| {
             let pieces = text.split(['=', ':', ',']).chain([text.as_str()]);
             pieces.filter(|text| !text.is_empty()).any(|text| {
+                let small = text.to_lowercase();
+                // Only what has such a name in it, or starts where one is, needs to be looked up.
+                if !self.near
+                    && !text.starts_with('~')
+                    && !split(&small).any(|part| self.is_own_name(part))
+                {
+                    return false;
+                }
                 let places = self.places(&Reading { text: text.to_owned(), emptied: false });
                 places.iter().any(|place| self.is_own(&place.path, is_given))
             })
         })
     }
 
+    /// Whether `part` may be the last name of the path to a file of Eileen's. No path without it
+    /// leads to one.
+    fn is_own_name(&self, part: &str) -> bool {
+        self.data
+            .iter()
+            .chain(&self.program)
+            .filter_map(|own| own.last())
+            .any(|own| fits(part, own))
+    }
+
     /// Whether a command formats or erases a disk. One that `only_text` is given to does so only
     /// with the file it writes.
     fn erases(&mut self, words: &[Word], only_text: bool) -> bool {
-        let mut last = false;
-        let mut any = false;
+        // The words that are no options, and the last of them that names a disk.
+        let (mut given, mut disk) = (Vec::new(), None);
         for word in words.iter().filter(|word| word.file != Some(Access::Read)) {
-            last = self.readings(&word.pieces).iter().any(|one| is_disk(&one.text.to_lowercase()));
-            any |= last;
-            if last && (word.file.is_some() || word.raw.starts_with("of=")) {
-                return true;
+            let mut readings = self.readings(&word.pieces).into_iter();
+            if readings.any(|one| is_disk(&one.text.to_lowercase())) {
+                if word.file.is_some() || word.raw.starts_with("of=") {
+                    return true;
+                }
+                disk = Some(given.len());
+            }
+            if !word.raw.starts_with('-') {
+                given.push(word.program());
             }
         }
-        let programs: Vec<_> = words.iter().map(Word::program).collect();
-        let is_one = |list: &[&str]| programs.iter().any(|name| list.contains(&name.as_str()));
-        if last && is_one(COPY) {
+        let writes = |(at, name): (usize, &String)| {
+            WRITE.iter().any(|(program, before)| program == name && disk > Some(at + before))
+        };
+        if given.iter().enumerate().any(writes) {
             return true;
         }
+        let any = disk.is_some();
+        let programs: Vec<_> = words.iter().map(Word::program).collect();
+        let is_one = |list: &[&str]| programs.iter().any(|name| list.contains(&name.as_str()));
         let raws: Vec<_> = words.iter().map(lower).collect();
         let starts = |with: &[&str]| raws.iter().any(|raw| with.iter().any(|w| raw.starts_with(w)));
         !only_text
@@ -527,17 +588,8 @@ impl<'a> Look<'a> {
                 self.keep(name, std::slice::from_ref(word), true);
             }
         }
-        let list = words.iter().position(|word| matches!(word.raw.as_str(), "for" | "foreach"));
-        if let Some([name, among, list @ ..]) = list.and_then(|at| words.get(at + 1..))
-            && among.raw == "in"
-        {
-            self.keep(&name.raw, list, false);
-        }
-        if let [name, is, value @ ..] = words
-            && is.raw == "="
-            && let Some(name) = name.raw.strip_prefix('$')
-        {
-            self.keep(name.rsplit(':').next().unwrap_or_default(), value, false);
+        if let Some((name, held)) = rough::sets(words) {
+            self.keep(name, held, false);
         }
     }
 
@@ -552,9 +604,15 @@ impl<'a> Look<'a> {
                 } else {
                     &text
                 };
+                let value = plain(value, &self.names);
                 let kept = self.set.entry(name.clone()).or_default();
-                if kept.len() < MAX_VALUES && !kept.iter().any(|one| one == value) {
-                    kept.push(value.to_owned());
+                if kept.contains(&value) {
+                    continue;
+                }
+                if kept.len() < MAX_READINGS {
+                    kept.push(value);
+                } else {
+                    self.cut = true;
                 }
             }
         }
@@ -569,10 +627,10 @@ impl<'a> Look<'a> {
             "CD" | "PWD" => ".",
             _ => "",
         };
-        let set = self.set.get(&capitals).into_iter().flatten();
-        let values = set.chain(given).map(String::as_str).chain([known]);
-        let values = values.filter(|value| !value.is_empty());
-        values.map(|value| Reading { text: value.to_owned(), emptied: false }).collect()
+        let set = self.set.get(&capitals).into_iter().flatten().cloned();
+        let given = given.map(|value| plain(value, &self.names));
+        let values = set.chain(given).chain([known.to_owned()]).filter(|value| !value.is_empty());
+        values.map(|text| Reading { text, emptied: false }).collect()
     }
 
     /// All that `pieces` may stand for.
@@ -594,13 +652,18 @@ impl<'a> Look<'a> {
                     each
                 }
             };
+            let mut seen = BTreeSet::new();
             let joined = all.iter().flat_map(|start| {
                 each.iter().map(|end| Reading {
                     text: format!("{}{}", start.text, end.text),
                     emptied: start.emptied || end.emptied,
                 })
             });
-            all = joined.filter(|one| one.text.len() <= MAX_PATH).take(MAX_READINGS).collect();
+            let mut joined =
+                joined.filter(|one| one.text.len() <= MAX_PATH && seen.insert(one.clone()));
+            let first: Vec<_> = joined.by_ref().take(MAX_READINGS).collect();
+            self.cut |= joined.next().is_some();
+            all = first;
             if !self.spend(all.iter().map(|one| one.text.len() + 1).sum()) {
                 return Vec::new();
             }
@@ -610,10 +673,14 @@ impl<'a> Look<'a> {
 
     /// Where `reading` may lead: from each folder that a command may run in.
     fn places(&mut self, reading: &Reading) -> Vec<Place> {
-        if !self.spend((reading.text.len() + 1) * self.folders.len()) {
+        // A full path leads to one place, wherever it starts.
+        let first = split(&reading.text).next().unwrap_or_default();
+        let is_full = first.is_empty() || first.starts_with('~') || is_drive(first);
+        let from = if is_full { 1 } else { self.folders.len() };
+        if !self.spend((reading.text.len() + 32) * from) {
             return Vec::new();
         }
-        self.folders.iter().map(|folder| self.place(folder, reading)).collect()
+        self.folders.iter().take(from).map(|folder| self.place(folder, reading)).collect()
     }
 
     fn place(&self, folder: &Place, reading: &Reading) -> Place {
@@ -660,23 +727,13 @@ fn reaches(path: &[String], own: &[String], whole: bool) -> bool {
         && path.iter().zip(own).all(|(part, name)| fits(part, name))
 }
 
-/// Whether `text`, in small letters, names a disk, by itself or behind a `=`.
-fn is_disk(text: &str) -> bool {
-    let text = text.rsplit('=').next().unwrap_or_default();
-    let device = text.strip_prefix("/dev/");
-    device.is_some_and(|name| DISKS.iter().any(|disk| name.starts_with(disk)))
-        || text.contains("physicaldrive")
-}
-
-/// Whether a command gives `bioutil` anything but the options with which it only reads, or a
-/// number, which may be a stream's as in `2>&1`.
+/// Whether a command gives `bioutil` anything but the options with which it only reads.
 fn changes_fingers(words: &[Word]) -> bool {
     let given = words.iter().skip_while(|word| word.program() != "bioutil").skip(1);
     given.filter(|word| word.file.is_none()).any(|Word { raw, .. }| {
         let short =
             raw.strip_prefix('-').is_some_and(|rest| rest.chars().all(|c| "crs".contains(c)));
-        let number = raw.chars().all(|char| char.is_ascii_digit());
-        !short && !number && !["--count", "--read", "--system"].contains(&raw.as_str())
+        !short && !["--count", "--read", "--system"].contains(&raw.as_str())
     })
 }
 
