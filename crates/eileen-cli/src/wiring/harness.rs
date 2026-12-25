@@ -4,6 +4,8 @@
 //! - **Data folder.** One string for both: a full path and, on Windows and Linux, its final path.
 //!   The harness builds each session's own folders from it and the registry places paths against
 //!   it, so a session's own folder never reads as Eileen's data.
+//! - **Jobs folder.** The one [`super::jobs`] gives the run, for [`component`] alone: a Mesh node
+//!   has none.
 //! - **Configuration.** `eileen-shim` beside `eileen` as the dispatcher names it, the `claude`
 //!   executable `locate_claude` finds from the process's `PATH`, `%APPDATA%`, profile, npm
 //!   prefix and nvm folder, and the process's environment, from which each session's is built,
@@ -56,7 +58,7 @@ pub(crate) struct Parts {
 
 /// The harness over `registry`, for the run `root` describes, with the core's `routing`,
 /// recording in `doing` what each session is on, with `stub` in place of `claude` when there is
-/// one.
+/// one, whose general jobs work in `jobs_dir` when there is one.
 #[must_use]
 pub fn component(
     root: &Root<'_>,
@@ -64,8 +66,10 @@ pub fn component(
     routing: &RoutingConfig,
     doing: &Doing,
     stub: Option<Stub>,
+    jobs_dir: Option<PathBuf>,
 ) -> Box<dyn Component> {
     let Parts { config, endpoints } = parts(root, registry, routing, doing, stub);
+    let config = HarnessConfig { jobs_dir, ..config };
     eileen_harness::component(&config, endpoints, Arc::clone(root.redactor))
 }
 

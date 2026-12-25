@@ -22,9 +22,9 @@
 //! - **Speech.** [`speech::parts`]: the component that runs `eileen-speech`, and its connections
 //!   for the audio component, or neither where the OS has no pipes for Eileen.
 //! - **Harness.** [`harness::component`]: its configuration from this machine and the core's
-//!   `routing` (the brain's slots and the model names), and the registry as its
-//!   [`endpoints::Endpoints`]. The core's configuration is made before the harness, so the two
-//!   read one `routing`.
+//!   `routing` (the brain's slots and the model names), the user's jobs folder of
+//!   [`jobs::folder`], and the registry as its [`endpoints::Endpoints`]. The core's configuration
+//!   is made before the harness, so the two read one `routing`.
 //! - **Local time.** On Windows, macOS and Linux the offsets from UTC for this year and the next
 //!   come from the zone reader of `eileen-shell-win`, `eileen-shell-mac` or `eileen-shell-linux`
 //!   (`/etc/localtime`); when it cannot read them the core speaks UTC and a `local_time.unread`
@@ -44,6 +44,7 @@ use eileen_runtime::cli::{CliError, Root, RunArgs, Wired, servers};
 
 pub mod endpoints;
 pub mod harness;
+pub mod jobs;
 pub mod routes;
 mod servers;
 pub mod sound;
@@ -101,7 +102,10 @@ pub fn models(
 ) -> Box<dyn Component> {
     match &args.replay_models {
         Some(dir) => eileen_replay::responder(dir),
-        None => harness::component(root, registry, routing, doing, stub),
+        None => {
+            let jobs_dir = jobs::folder(args, |name| std::env::var_os(name));
+            harness::component(root, registry, routing, doing, stub, jobs_dir)
+        }
     }
 }
 
