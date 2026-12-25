@@ -19,6 +19,7 @@ use tokio::sync::{Mutex, Notify};
 use tokio::time::{Instant, timeout};
 
 use super::{Call, Door, Limits};
+use crate::paths::PathForm;
 use crate::paths::place::Grounds;
 use crate::paths::repository::OsFiles;
 use crate::pipes::fakes::Inputs;
@@ -154,6 +155,8 @@ async fn a_look_up_ends_with_the_question_that_was_open_when_the_asker_left() {
     let probe = Arc::<Held>::default();
     let (door, inputs, _core) = door(Arc::<Held>::clone(&probe), 8, 8);
     let read = Call {
+        // The path and the fake probe are Windows' on every OS, and grounds are the OS's own.
+        grounds: Arc::new(Grounds { form: PathForm::Windows, ..Grounds::default() }),
         tool: "Read".to_owned(),
         input: Untrusted::new(json!({ "file_path": r"C:\job\a.txt" })),
         ..call()
