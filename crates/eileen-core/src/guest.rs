@@ -588,6 +588,23 @@ impl Guests {
         asking.chain(jobs).chain(self.tellings.next_deadline()).min()
     }
 
+    /// The same agents with every instant `ns` earlier, and none before zero. What they do next
+    /// depends only on how long ago things were, so a search moves two states to one instant to
+    /// tell whether they are the same.
+    #[must_use]
+    pub fn earlier_by(&self, ns: u64) -> Self {
+        let mut earlier = self.clone();
+        for agent in earlier.table.agents.values_mut() {
+            agent.earlier_by(ns);
+        }
+        let asking = earlier.asking.iter_mut().map(|(_, due)| due);
+        let jobs = earlier.jobs.values_mut().flat_map(Job::instants);
+        for at in asking.chain(jobs).chain(earlier.tellings.instants()) {
+            at.0 = at.0.saturating_sub(ns);
+        }
+        earlier
+    }
+
     fn catch_up(&mut self, now: Now, out: &mut Vec<Act>) {
         if let Some((question, _)) = self.asking.take_if(|(_, due)| *due <= now.mono) {
             out.push(Act::Withdraw(question.clone()));
