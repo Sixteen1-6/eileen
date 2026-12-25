@@ -170,7 +170,8 @@ static OTHERS: LazyLock<[Dispatch; 2]> =
     LazyLock::new(|| [(); 2].map(|()| Dispatch::new(NoSubscriber::default())));
 
 /// Runs `f` with a capturing subscriber as this thread's default and soft assertions in
-/// `Panic` mode, and returns what it captured. What other threads log meanwhile is not in it.
+/// `Panic` mode, and returns what it captured. What another thread logs meanwhile is in it only if
+/// that thread has this subscriber too: `eileen_rt` and the supervisor give it to theirs.
 pub fn capture<T>(f: impl FnOnce() -> T) -> (T, Captured) {
     LazyLock::force(&OTHERS);
     let layer = CaptureLayer::default();
