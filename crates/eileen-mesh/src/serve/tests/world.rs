@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use tokio::io::{
     AsyncReadExt as _, AsyncWriteExt as _, DuplexStream, ReadHalf, WriteHalf, duplex, split,
 };
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{Notify, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 
@@ -335,7 +335,26 @@ pub(super) fn reached_at(roster: &Roster, places: &[&str]) -> Roster {
 pub(super) struct Disk {
     pub(super) stored: Arc<Mutex<Vec<Vec<u8>>>>,
     pub(super) full: Arc<AtomicBool>,
-    slow: Arc<Mutex<Option<Arc<Barrier>>>>,
+    slow: Arc<Mutex<Option<Slow>>>,
+}
+
+/// A write that takes as long as the test wants.
+#[derive(Clone)]
+pub(super) struct Slow {
+    begun: Arc<Notify>,
+    goes_on: Arc<Barrier>,
+}
+
+impl Slow {
+    /// Returns once the write has seen whether the disk is full. It runs on a thread of its own.
+    pub(super) async fn begun(&self) {
+        self.begun.notified().await;
+    }
+
+    /// Lets the write go on.
+    pub(super) fn wait(&self) {
+        self.goes_on.wait();
+    }
 }
 
 impl Disk {
@@ -345,9 +364,9 @@ impl Disk {
     }
 
     /// The next write takes until the test waits here too.
-    pub(super) fn takes_long(&self) -> Arc<Barrier> {
-        let written = Arc::new(Barrier::new(2));
-        *self.slow.lock().unwrap() = Some(Arc::clone(&written));
+    pub(super) fn takes_long(&self) -> Slow {
+        let written = Slow { begun: Arc::new(Notify::new()), goes_on: Arc::new(Barrier::new(2)) };
+        *self.slow.lock().unwrap() = Some(written.clone());
         written
     }
 
@@ -355,6 +374,7 @@ impl Disk {
         let full = self.full.load(Ordering::Relaxed);
         let slow = self.slow.lock().unwrap().take();
         if let Some(written) = slow {
+            written.begun.notify_one();
             written.wait();
         }
         if full {

@@ -237,7 +237,7 @@ async fn each_change_is_told_whether_it_was_stored() {
     let home = of_three();
     let written = home.disk.takes_long();
     let later = async {
-        go_on().await;
+        written.begun().await;
         // The first one is written, and the disk is full from now on.
         home.disk.full.store(true, Ordering::Relaxed);
         let opens = async {
