@@ -9,7 +9,7 @@ use eileen_contracts::hud::{Corner, HudInput, HudPanel, HudState, MicState};
 use eileen_contracts::ids::{CallId, SkillId, TurnId, Untrusted};
 
 use super::{CORNERS, DESKTOP, crowded, lay, machine, state};
-use crate::access::{Reach, reach};
+use crate::access::{Reach, reach, turn};
 use crate::protocol::samples::kind;
 
 /// Every state whose strip has something to click: a crowded HUD in each corner, a muted mic,
@@ -111,4 +111,15 @@ fn every_click_the_hud_draws_is_in_the_accessibility_table() {
         .into(),
         "every input the strip draws today"
     );
+}
+
+#[test]
+fn every_page_turns_by_voice_with_words_that_nothing_else_has() {
+    let ways = [false, true].map(turn);
+    assert_eq!(ways, [Reach::Say("previous page"), Reach::Say("next page")]);
+    for state in states() {
+        for (_, input) in lay(&state, &DESKTOP).strip.hits() {
+            assert!(!ways.contains(&reach(input).unwrap()), "{input:?}");
+        }
+    }
 }

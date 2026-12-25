@@ -218,8 +218,8 @@ is still open. The platform-neutral parts that need no window are built ahead of
   an approval, a draft, a question or a route that is longer than the screen can be answered at a
   click, and the about panel shows every credit it is given. At most 20,000 characters of a text are
   read. The `hud_line` fuzz entry goes from page to page with "Next", up to six of them, and checks
-  that a control which agrees to something comes after everything that says what. Still to come:
-  turning them by voice.
+  that a control which agrees to something comes after everything that says what. "Next page" and
+  "previous page" turn them too, once the core passes them on (Surprises, Decisions).
 - The question the layout asks the engine that draws the text, how many lines a text takes
   (`eileen_hud::text::TextMeasure`), and every text that may wrap moved over to it (Decisions).
   The renderer has to answer it, and to draw a text as `eileen_hud::draw::Text` says.
@@ -306,14 +306,15 @@ is still open. The platform-neutral parts that need no window are built ahead of
   with what it shows (`eileen_contracts::mesh::ModeNow`), and the HUD could do the same once the
   core holds the mode.
 
-- The user cannot turn a page by voice yet. "Next page" is a phrase for WP7's grammar, and the core
-  has to pass it on in `HudState`, because it does not know which page shows.
+- Nobody says "next page" to the HUD yet. It turns a page for each `Indicators.turned`, and tells
+  the core in `HudInput::Pages` which ways its pages turn. The phrases are for WP7's grammar. While
+  a page turns either way, the core has to pass them on with the time at which the user began to say
+  them, or say that this is the last page or the first.
 
 - Where no click counts as physical, as on Linux, "Next" does not turn the pages of an approval or
   of a panel that a click could agree to, because the session does not know that nobody can click
-  there. The user reads such a text only as far as its first page until pages turn by voice, or
-  until whoever runs [`eileen_hud::session`] tells it that no click agrees to anything there. Every
-  other panel turns at any click.
+  there. The user reads on by voice, or whoever runs [`eileen_hud::session`] tells it that no click
+  agrees to anything there. Every other panel turns at any click.
 
 - Only a click goes through the HUD. "Yes, send" and the approve hotkey still answer an approval
   that the user has not read to its last page, and BUILD.md section 2.12 leaves a command that
@@ -842,12 +843,13 @@ is still open. The platform-neutral parts that need no window are built ahead of
     reply that streams in changes only the page that was the last
     (`a_reply_that_streams_in_changes_only_its_last_page`).
   - Which page shows is the HUD's own, and turning one sends nothing: only the engine that draws the
-    text knows where a line ends. The pages start over when another panel opens, and for an approval
-    or a panel that a click can agree to also when it says anything else, or when any of its lines
-    ends elsewhere than when it was read: at another size, in another font, or once the engine can
-    lay out a text that it could not lay out for a moment. For that, each layout adds up all that
-    the engine was asked and answered about the text, and a place counts only where the sum is the
-    same (`a_panel_that_asks_starts_over_when_the_engine_breaks_its_lines_elsewhere`,
+    text knows where a line ends. The pages start over when another panel opens, another scenario's
+    preview included, and for an approval or a panel that a click can agree to also when it says
+    anything else, or when any of its lines ends elsewhere than when it was read: at another size,
+    in another font, or once the engine can lay out a text that it could not lay out for a moment.
+    For that, each layout adds up all that the engine was asked and answered about the text, and a
+    place counts only where the sum is the same
+    (`a_panel_that_asks_starts_over_when_the_engine_breaks_its_lines_elsewhere`,
     `a_question_starts_over_at_another_size_and_when_the_engine_breaks_its_lines_elsewhere`). "Back"
     works at once, whoever clicks it.
   - The list of what the bypass mode let through gets its new calls at its top. So the place in it
@@ -857,6 +859,37 @@ is still open. The platform-neutral parts that need no window are built ahead of
     where what is paused comes and goes at the top, counts the same way. Browsers do as much for a
     text that grows above what the reader sees
     ([scroll anchoring](https://www.w3.org/TR/css-scroll-anchoring-1/)).
+- "Next page" and "previous page" turn a page as the user's own click does, so nobody needs a mouse
+  to read a text to its end (acceptance 9).
+  - **Read.** The page commands of Talon's community, for people who work hands-free
+    ([pages.talon](https://github.com/talonhub/community/blob/9ee6baaa4c9f7ecb5d2764be08e3d0177de159cd/tags/pages/pages.talon),
+    MIT), and the pager of the displays that Alexa has
+    ([pagercomponent.cpp](https://github.com/alexa/apl-core-library/blob/v2024.3.0/aplcore/src/component/pagercomponent.cpp),
+    Apache-2.0).
+  - **The same.** Talon has the commands only in an app that says that it has pages. A display tells
+    Alexa which page of how many shows and which ways it turns, and again when that changes. Here
+    the HUD tells the core which ways its pages turn (`HudInput::Pages`), so "next page" is for the
+    app in front only while none turns, and on the last page Eileen can say that it is the last
+    instead of turning a page in the app.
+  - **Better here.** Both turn a page whenever they are asked. Here the words keep to the rules of a
+    click: "next page" leaves a page only after it has shown for half a second, and nothing turns
+    once what was on the screen says something else
+    (`words_turn_only_a_page_that_is_still_on_the_screen`). It takes a second or so until words are
+    understood. In that time another question can come, or the one that they are for can go or show
+    its last page at a click, and then another text is the first that turns. So the words turn only
+    the text that was the first when the user began to say them
+    (`words_for_one_text_never_turn_another_that_came_since`,
+    `words_for_a_question_never_turn_the_panel_when_the_question_no_longer_turns`), wherever it has
+    moved since (`words_count_though_the_page_that_they_turn_has_moved_since`). The core sends whole
+    states, again and again, so the words come with the id of their turn: they turn one page,
+    however many states have them, and none when the HUD has just started
+    (`words_turn_a_page_once_and_by_the_rules_of_the_user_s_own_click`).
+  - The words also turn the pages of a text that a click can agree to, which a program's click does
+    not. Without that, someone who answers with the approve hotkey could not read past the first
+    page. The words agree to nothing by themselves. Whether they are the user's is for the core to
+    say, as with every command.
+  - A question's page turns before the open panel's, because a question waits for an answer
+    (`words_turn_the_question_before_the_panel`).
 - The machine chip gets its own overlay row rather than a place in the indicators row: its
   words ("spare paused: Resolve, 6 GB") need most of the column's width.
 - With `hud.show_transcript` off the heard line is not drawn at all, greyed lines included;

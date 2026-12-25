@@ -55,6 +55,7 @@ pub(crate) fn every_input() -> Vec<HudInput> {
         HudInput::Back { show: CallId::from_parts(8, 5) },
         HudInput::EndBypass,
         HudInput::ShowBypassed,
+        HudInput::Pages { back: true, next: false },
         HudInput::DropFile { path: Personal::new(r"C:\Users\me\clip.wav".to_owned()) },
     ]
 }

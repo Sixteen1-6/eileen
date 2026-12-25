@@ -215,6 +215,7 @@ fn all_on() -> Indicators {
         go_back: None,
         save_test: None,
         bypass: None,
+        turned: None,
     }
 }
 

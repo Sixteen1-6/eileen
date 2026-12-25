@@ -93,7 +93,7 @@ fn a_click_ends_the_mode_at_once_whoever_made_it() {
             };
             assert!(ends(&mut session, 0), "as soon as it shows");
             assert!(ends(&mut session, 10), "right after another click");
-            session.state_line(b"{", at(20)).unwrap_err();
+            session.state_line(b"{", up(20), at(20)).unwrap_err();
             assert!(ends(&mut session, 30), "while the display is out of date");
             assert_eq!(session.draw(|_| Err("the device is lost")), Err("the device is lost"));
             assert!(ends(&mut session, 40), "after a drawing that failed");
