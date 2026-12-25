@@ -1154,6 +1154,27 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   - Test: `session::env::tests::a_worker_s_command_runs_where_it_was_judged_and_git_writes_nothing_beside_it`.
     Not tried with the real CLI.
 
+- `amend/worker-own-variables` (`type: amendment`): the user's own variables change no line of a
+  worker. Found by the last review of the rule that lets some lines run without asking.
+  - **What was wrong**, tried with git 2.54, zsh 5.9, ripgrep and macOS' own `grep`: `CDPATH` sends
+    `cd Documents` to the home folder's; `RIPGREP_CONFIG_PATH` can name a file that says
+    `--follow`, and then `rg x` leaves the folder through links; with `GREP_OPTIONS=-r` a `grep`
+    that names a folder reads all of it; `GIT_DIR` makes git use another repository than the one
+    the runtime finds.
+  - **Now** the denylist removes them, `GIT_EXTERNAL_DIFF` too, and what git counts as one
+    repository's own. That list is git's (`environment.c`, `local_repo_env`, read in
+    [v2.51.0](https://github.com/git/git/blob/v2.51.0/environment.c)), which git unsets itself
+    before it works in another repository. What the user chose for all their repositories stays:
+    their name, their settings file, how SSH is started.
+  - On Windows the CLI answers some reading commands itself, from 2.1.333 on, and
+    `CLAUDE_CODE_DISABLE_IN_PROCESS_SHELL_READS=1` has them run in Git Bash
+    ([its variables](https://code.claude.com/docs/en/env-vars), read on 2026-12-24). Eileen reads
+    a line as Git Bash does, and nothing says how the CLI reads it. The price is a shell's start
+    for each `cat`.
+  - Not covered: what the user's own shell files set. The CLI reads those before each command.
+  - Test: `session::env::tests::what_would_give_a_line_another_meaning_does_not_reach_a_worker`.
+    Not tried with the real CLI.
+
 ## Surprises
 
 - CLI 2.1.316 writes nothing on stdout, not even `system/init`, until the first user line
