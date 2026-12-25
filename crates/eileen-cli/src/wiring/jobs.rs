@@ -37,5 +37,13 @@ pub fn folder(args: &RunArgs, var: impl Fn(&str) -> Option<OsString>) -> Option<
     None
 }
 
+/// The final path `path` without the `\\?\` Windows spells one with, when it is on a drive: a job's
+/// shell starts in its folder, and `cmd` starts in none that is spelled so.
+#[must_use]
+pub fn plain(path: &str) -> &str {
+    let drive = |rest: &&str| matches!(rest.as_bytes(), [letter, b':', b'\\', ..] if letter.is_ascii_alphabetic());
+    path.strip_prefix(r"\\?\").filter(drive).unwrap_or(path)
+}
+
 #[cfg(test)]
 mod tests;

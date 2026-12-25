@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use eileen_runtime::cli::RunArgs;
 
-use super::{HOME, folder};
+use super::{HOME, folder, plain};
 
 const HOME_DIR: &str = if cfg!(windows) { r"C:\Users\ada" } else { "/home/ada" };
 
@@ -47,4 +47,14 @@ fn a_home_that_is_no_text_gives_no_jobs_folder() {
 
     let home = OsString::from_vec(b"/home/\xff".to_vec());
     assert_eq!(folder(&RunArgs::default(), |name| (name == HOME).then(|| home.clone())), None);
+}
+
+#[test]
+fn a_final_path_on_a_drive_loses_windows_prefix_and_any_other_path_stays() {
+    assert_eq!(plain(r"\\?\D:\Profiles\ada\.eileen\jobs"), r"D:\Profiles\ada\.eileen\jobs");
+    for other in
+        [r"D:\jobs", r"\\?\UNC\nas\jobs", r"\\?\Volume{0f0e}\jobs", "/home/ada/.eileen/jobs"]
+    {
+        assert_eq!(plain(other), other);
+    }
 }

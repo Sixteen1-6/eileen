@@ -117,7 +117,7 @@ pub fn make(
     let probe = Arc::clone(&brings.probe);
     let made = servers(root, brings)?;
     let registry = Registry { sessions: made.sessions, probe };
-    let Parts { mut config, endpoints } = parts(root, registry, routing, &doing, stub);
+    let Parts { mut config, endpoints } = parts(root, registry, routing, &doing, stub, None);
     adapt(&mut config);
     let mut components = made.components;
     components.push(eileen_harness::component(&config, endpoints, Arc::clone(root.redactor)));
