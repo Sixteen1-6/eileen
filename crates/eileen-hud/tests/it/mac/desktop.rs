@@ -17,6 +17,8 @@ use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, Buf
 use tokio::process::{ChildStdin, ChildStdout};
 use tokio::time::timeout;
 
+mod trial;
+
 /// A guard against a hang, never a measurement.
 const HANG: Duration = Duration::from_secs(20);
 
@@ -160,11 +162,14 @@ impl OtherApp {
             window.makeKeyAndOrderFront(null);
             const isFull = () => (window.styleMask & 1 << 14) != 0;
             let [film, slides, presses, moves] = [null, false, '', false];
+            let events = '';
             while (has('open')) {
                 const soon = $.NSDate.dateWithTimeIntervalSinceNow(0.05);
                 const event = app.nextEventMatchingMaskUntilDateInModeDequeue(
                     0xffffffff, soon, $.NSDefaultRunLoopMode, true);
                 if (!event.isNil()) {
+                    events += `${event.type} `;
+                    says('events', events);
                     if (event.type == 1) {
                         presses += `${Math.round(event.locationInWindow.x)} `;
                         says('presses', presses);
@@ -188,6 +193,7 @@ impl OtherApp {
                         : null;
                 }
                 const shows = (window.occlusionState & 1 << 1) != 0;
+                says('raw', `active ${app.active}, shows ${shows}, key ${window.keyWindow}`);
                 says('state', `${app.active && shows} ${isFull()} ${film != null}`);
             }
         }";

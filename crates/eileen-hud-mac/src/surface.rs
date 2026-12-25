@@ -96,6 +96,7 @@ impl MacHudSurface {
         let covered = self.is_covered();
         (covered != self.covered).then(|| {
             self.covered = covered;
+            eprintln!("TRIAL covered {covered}");
             HudEvent::FullScreen(covered)
         })
     }

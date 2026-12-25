@@ -254,6 +254,7 @@ fn pressed(event: Object) -> Event {
     let then = unsafe { GIVES_NUMBER(event, method(c"timestamp")) };
     let age = uptime().map_or(0.0, |now| now - then).max(0.0);
     let age = Duration::try_from_secs_f64(age).unwrap_or_default();
+    eprintln!("TRIAL a press on window {window} at {x},{y}, {age:?} ago, from {:?}", source(event));
     Event::Down { window, at: (x, y), age, source: source(event) }
 }
 

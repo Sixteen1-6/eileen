@@ -10,6 +10,7 @@ messages! {
     DOES: fn();
     GIVES: fn() -> Object;
     GIVES_INTEGER: fn() -> isize;
+    GIVES_BOOL: fn() -> u8;
     TAKES: fn(Object);
     TAKES_BOOL: fn(u8);
     TAKES_INTEGER: fn(isize);
@@ -22,6 +23,11 @@ messages! {
 #[link(name = "QuartzCore", kind = "framework")]
 unsafe extern "C" {
     static kCAGravityTopLeft: Object;
+}
+
+/// TRIAL
+pub(super) fn trial(how: &str) -> bool {
+    std::env::var("EILEEN_HUD_TRIAL").is_ok_and(|trial| trial == how)
 }
 
 /// Which of the two windows.
@@ -57,6 +63,10 @@ impl Panel {
         for (set, value) in part.places() {
             // SAFETY: an `NSPanel`, each of whose setters here takes a number of the header's.
             unsafe { TAKES_INTEGER(panel, method(set), value) };
+        }
+        if trial("shared") {
+            // SAFETY: as above.
+            unsafe { TAKES_INTEGER(panel, method(c"setSharingType:"), 1) };
         }
         // SAFETY: `NSColor` has this method.
         let clear = unsafe { GIVES(class(c"NSColor")?, method(c"clearColor")) };
@@ -94,6 +104,17 @@ impl Panel {
         unsafe { TAKES_AREA(window, method(c"setFrame:display:"), area, 0) };
         // SAFETY: an `NSPanel`, which this shows without bringing the app to the front.
         unsafe { DOES(window, method(c"orderFrontRegardless")) };
+        if trial("again") {
+            // SAFETY: an `NSPanel`, whose property is a `BOOL`.
+            let through = unsafe { GIVES_BOOL(window, method(c"ignoresMouseEvents")) };
+            eprintln!("TRIAL window {} ignores the mouse: {through}", self.number);
+            if through != 0 {
+                // SAFETY: as above.
+                unsafe { TAKES_BOOL(window, method(c"setIgnoresMouseEvents:"), 0) };
+                // SAFETY: as above.
+                unsafe { TAKES_BOOL(window, method(c"setIgnoresMouseEvents:"), 1) };
+            }
+        }
         Some(())
     }
 

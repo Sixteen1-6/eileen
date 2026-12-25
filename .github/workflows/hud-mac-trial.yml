@@ -1,0 +1,90 @@
+# TRIAL, never merged: the HUD's own tests on each macOS that GitHub offers, the one of the owner's
+# Mac among them (`xcode-27` is macOS 27), since the required lane runs macOS 15 alone.
+name: hud-mac-trial
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hud-mac-trial-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  trial:
+    name: trial on ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [xcode-27, macos-26, macos-15]
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the toolchain rust-toolchain.toml pins
+        run: rustup toolchain install --no-self-update && rustup show active-toolchain
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: macos
+          save-if: false
+      - uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+        with:
+          tool: cargo-nextest@0.9.148
+      - name: The first start of Chrome, which takes longest
+        run: |
+          open -n -a "Google Chrome" --args --user-data-dir="$RUNNER_TEMP/first" --no-first-run \
+            --no-default-browser-check --use-mock-keychain about:blank
+          sleep 15
+          pkill -f "$RUNNER_TEMP/first" || true
+      - name: Tests of the HUD
+        run: cargo nextest run -p eileen-hud -p eileen-hud-mac --locked --profile ci --failure-output immediate
+      - name: The demo, with a picture every 2 seconds
+        if: always()
+        run: |
+          cargo build -p eileen-hud --example demo --locked
+          mkdir -p "$RUNNER_TEMP/demo" && cp README.md "$RUNNER_TEMP/demo/Notes.txt"
+          cat > "$RUNNER_TEMP/demo/click.js" <<'JS'
+          ObjC.import('Cocoa');
+          function run([right, down]) {
+            const list = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0);
+            const strip = ObjC.deepUnwrap(ObjC.castRefToObject(list))
+              .find(window => window.kCGWindowOwnerName == 'demo' && window.kCGWindowLayer == 26);
+            if (!strip) return 'no strip';
+            const [x, y] = [strip.kCGWindowBounds.X + +right, strip.kCGWindowBounds.Y + +down];
+            for (const kind of [$.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp]) {
+              $.CGEventPost($.kCGHIDEventTap, $.CGEventCreateMouseEvent($(), kind, { x, y }, 0));
+            }
+            return `clicked at ${x},${y} of ${JSON.stringify(strip.kCGWindowBounds)}`;
+          }
+          JS
+          cd "$RUNNER_TEMP/demo"
+          open -a TextEdit Notes.txt
+          sleep 5
+          EILEEN_HUD_TRIAL=shared "$GITHUB_WORKSPACE/target/debug/examples/demo" > out 2> err &
+          demo=$!
+          start=$SECONDS
+          for nth in $(seq -w 1 46) 99; do
+            until [ $((SECONDS - start)) -ge $((10#$nth * 2 - 1)) ]; do sleep 0.2; done
+            screencapture -x "demo-$nth.png"
+            echo "TRIAL demo $nth at $((SECONDS - start))"
+            case "$nth" in
+              07 | 09) osascript -l JavaScript click.js 24 24 ;;
+            esac
+          done
+          kill "$demo"
+          echo "TRIAL demo printed:"; cat out
+          echo "TRIAL demo logged:"; cat err
+          before=none
+          for shot in demo-*.png; do
+            name="${shot%.png}"
+            sips -s format jpeg -s formatOptions 70 "$shot" --out "$name.jpg" > /dev/null
+            now=$(md5 -q "$name.jpg")
+            if [ "$now" = "$before" ]; then continue; fi
+            before="$now"
+            base64 -b 3000 -i "$name.jpg" | awk -v name="$name.jpg" '{ print "PICTURE", name, NR - 1, $0 }'
+          done
