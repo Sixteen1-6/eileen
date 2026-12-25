@@ -123,7 +123,7 @@ mod tests {
     #[test]
     fn the_same_few_words_end_it() {
         for line in
-            ["off", "Off.", " OFF ", "stop", "Stop!", "turn it off.", "Ask  me again", "off ."]
+            ["off", "Off.", " OFF. ", "stop", "Stop!", "turn it off.", "Ask  me again", "off . !"]
         {
             assert!(is_off(line), "{line:?}");
         }
