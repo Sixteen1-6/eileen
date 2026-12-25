@@ -43,6 +43,7 @@ unsafe extern "C" {
         space: Ref,
         bitmap_info: u32,
     ) -> Ref;
+    fn CGBitmapContextCreateImage(context: Ref) -> Ref;
     fn CGPathCreateWithRoundedRect(
         rect: Area,
         corner_width: f64,
@@ -76,6 +77,9 @@ unsafe extern "C" {
 pub(crate) struct Canvas {
     context: Owned,
 }
+
+/// What was drawn, a `CGImage` that a window can show.
+pub(crate) struct Picture(Owned);
 
 impl Canvas {
     /// One of this many pixels, or `None` when there are none or no memory for them.
@@ -181,6 +185,12 @@ impl Canvas {
         drawn
     }
 
+    /// What is drawn by now, or `None` when Core Graphics had no memory for it.
+    pub(crate) fn picture(&self) -> Option<Picture> {
+        // SAFETY: a context that draws into memory.
+        Owned::new(unsafe { CGBitmapContextCreateImage(self.as_ptr()) }).map(Picture)
+    }
+
     pub(super) const fn as_ptr(&self) -> Ref {
         self.context.as_ptr()
     }
@@ -247,6 +257,12 @@ impl Drop for State<'_> {
     fn drop(&mut self) {
         // SAFETY: the state that `Canvas::state` saved, after every one saved later went.
         unsafe { CGContextRestoreGState(self.0.as_ptr()) };
+    }
+}
+
+impl Picture {
+    pub(super) const fn as_ptr(&self) -> Ref {
+        self.0.as_ptr()
     }
 }
 
