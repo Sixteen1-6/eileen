@@ -64,6 +64,27 @@ async fn a_computer_cannot_pass_off_an_agent_of_another_ones_as_its_own() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn what_another_call_found_meanwhile_counts_for_a_look_that_found_nothing() {
+    let world = World::new(&["Desk", "Laptop"]);
+    let agent = world.start("Desk", "one").await;
+    let after = world.another();
+    let tell = |text: &str| after.call("mesh_tell", json!({"agent": agent, "text": text}));
+    // Desk answers the first look. The second begins before that one is over, and gets no answer.
+    after.net.set(0, Way::Late(2));
+    let second = async {
+        sleep(SECOND).await;
+        after.net.set(0, Way::Silent);
+        let there = async {
+            sleep(SECOND / 2).await;
+            after.net.set(0, Way::There);
+        };
+        tokio::join!(tell("three"), there).0
+    };
+    let (first, second) = tokio::join!(tell("two"), second);
+    assert_eq!([first, second].map(|told| told.unwrap()["machine"].clone()), ["Desk", "Desk"]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn of_two_calls_that_look_for_an_agent_at_once_both_ask_one_computer() {
     let world = World::new(&["Desk", "Laptop"]);
     let agent = world.start("Desk", "one").await;

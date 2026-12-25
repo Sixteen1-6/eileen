@@ -202,7 +202,7 @@ fn quoting(text: &str) -> Vec<Trouble> {
     ];
     let refused = |code: &str| MeshError::Refused(Refusal { code: code.to_owned(), text: text() });
     for error in [refused(BUSY), refused(NO_AGENT), refused("else"), MeshError::Away(text())] {
-        for of in FIRST.into_iter().chain(AGAIN) {
+        for of in [Of::Look, Of::Tell { again: true }] {
             errors.push(Trouble::Asked { machine: text(), of, error: error.clone() });
         }
     }
