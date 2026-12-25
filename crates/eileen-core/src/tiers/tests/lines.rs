@@ -1,7 +1,7 @@
 //! The rule for shell lines, but for the table of known commands (`known.rs`).
 
 use super::{
-    CLEAN, Job, TAINTED, TAINTED_HOOKS, about, judge, line, lines, none_passes, placed, show,
+    BOTH, CLEAN, Job, TAINTED, TAINTED_HOOKS, about, judge, line, lines, none_passes, placed, show,
 };
 use crate::shell;
 use eileen_contracts::core_io::{GitFact, PathAccess};

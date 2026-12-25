@@ -1,7 +1,7 @@
 # What a worker's tool call is, and the commands that are known
 
 `amend/tool-tiers`, 2026-12-24, for acceptance 6 of WP1. The rule of section 2.12 now exists as
-`eileen_core::tiers::claude_tool_tier`. Building it changed three things there:
+`eileen_core::tiers::claude_tool_tier`. Building it changed four things there:
 
 - "Shell commands" names every command that passes without a question. The list had nine that only
   look. A coding agent uses `head`, `sed -n`, `find`, `wc`, `sort` and `git show` just as often, so
