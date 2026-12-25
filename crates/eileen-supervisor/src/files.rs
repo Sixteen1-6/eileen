@@ -1,8 +1,8 @@
 //! How many files this process may have open at once ([`allow_enough`]), where every pipe and every
-//! connection counts as one. macOS gives a program 256, unless whoever started it says otherwise,
-//! and the servers of one Eileen may hold more than that by their own limits: 64 callers of the
-//! hooks and 80 on each pipe. Without a place for one more, a connection ends as it is accepted
-//! and no child can start.
+//! connection counts as one. macOS gives a program 256, unless whoever started it says otherwise.
+//! By their own limits the servers of one Eileen may hold 224 (64 callers of the hooks, 80 on each
+//! of two pipes), each child takes three pipes more, and a Mesh node may have 128 strangers at its
+//! port. Without a place for one more, a connection ends as it is accepted and no child can start.
 //!
 //! # Prior art
 //!
@@ -20,13 +20,18 @@
 
 use std::io;
 
+/// One more than the highest descriptor `select` takes.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const ENOUGH: u64 = 1024;
+
 /// Lets this process have as many files open as `select` can wait for, 1024, where it may have
 /// fewer and the system allows it. What it starts from then on gets the same. Windows has no such
 /// limit.
 ///
 /// # Errors
 ///
-/// The system's, when it refuses. The process goes on as it was.
+/// The system's, when it refuses, and when it allows fewer at the most, of which the process then
+/// has all. Either way it can go on.
 #[cfg_attr(
     not(any(target_os = "linux", target_os = "macos")),
     expect(
@@ -40,9 +45,15 @@ pub fn allow_enough() -> io::Result<()> {
     {
         use rustix::process::{Resource, getrlimit, setrlimit};
 
-        match raised(getrlimit(Resource::Nofile)) {
-            Some(limit) => Ok(setrlimit(Resource::Nofile, limit)?),
-            None => Ok(()),
+        let limit = getrlimit(Resource::Nofile);
+        if let Some(raised) = raised(limit) {
+            setrlimit(Resource::Nofile, raised)?;
+        }
+        match limit.maximum {
+            Some(most) if most < ENOUGH => {
+                Err(io::Error::other(format!("the system allows no more than {most}")))
+            }
+            _ => Ok(()),
         }
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
@@ -54,8 +65,6 @@ pub fn allow_enough() -> io::Result<()> {
 /// The limit in place of `limit`, when that allows too few. `None` in it means no limit.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn raised(limit: rustix::process::Rlimit) -> Option<rustix::process::Rlimit> {
-    /// One more than the highest descriptor `select` takes.
-    const ENOUGH: u64 = 1024;
     let most = limit.maximum.map_or(ENOUGH, |maximum| maximum.min(ENOUGH));
     let few = limit.current.is_some_and(|current| current < most);
     few.then_some(rustix::process::Rlimit { current: Some(most), ..limit })
@@ -89,11 +98,20 @@ mod tests {
     fn a_process_that_may_have_few_files_open_may_have_enough_afterwards() {
         let before = getrlimit(Resource::Nofile);
         setrlimit(Resource::Nofile, Rlimit { current: Some(256), ..before }).unwrap();
-        allow_enough().unwrap();
         let most = before.maximum.map_or(1024, |maximum| maximum.min(1024));
-        let after = getrlimit(Resource::Nofile);
-        assert_eq!(after, Rlimit { current: Some(most), ..before });
-        allow_enough().unwrap();
-        assert_eq!(getrlimit(Resource::Nofile), after);
+        for _ in 0..2 {
+            assert_eq!(allow_enough().is_ok(), most == 1024);
+            let after = getrlimit(Resource::Nofile);
+            assert_eq!(after, Rlimit { current: Some(most), ..before });
+        }
+    }
+
+    #[test]
+    fn a_process_that_may_never_have_enough_takes_all_it_may_and_says_how_many() {
+        let few = Rlimit { current: Some(256), maximum: Some(512) };
+        setrlimit(Resource::Nofile, few).unwrap();
+        let said = allow_enough().unwrap_err().to_string();
+        assert_eq!(said, "the system allows no more than 512");
+        assert_eq!(getrlimit(Resource::Nofile), Rlimit { current: Some(512), ..few });
     }
 }

@@ -362,7 +362,7 @@ fn a_thread_has_a_moment_to_end_after_the_work_and_to_say_so() {
     drop(never);
 }
 
-/// macOS gives a program 256, fewer than its servers may have connections.
+/// macOS gives a program 256, too few for all that its servers and its children may take.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn a_process_lets_itself_have_enough_files_open() {
