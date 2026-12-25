@@ -4,7 +4,7 @@
 use std::fmt::Write as _;
 
 use super::{Align, Frame, Item, Keep, Layer, Rect, Weight};
-use crate::pages::Line;
+use crate::pages::{Line, Paged};
 
 /// The frame as snapshot text.
 pub(crate) fn render(frame: &Frame) -> String {
@@ -59,7 +59,11 @@ fn layer(out: &mut String, name: &str, layer: &Layer) {
                 let to = if turn.next { "next" } else { "back" };
                 let who = if turn.by_hand { " by hand" } else { "" };
                 let Line { block, line } = turn.to.line;
-                format!("turn {} {to} to block {block} line {line}{who}", rect(at))
+                let of = match turn.text {
+                    Paged::Panel => String::new(),
+                    Paged::Question(id) => format!(" of {id}"),
+                };
+                format!("turn {} {to}{of} to block {block} line {line}{who}", rect(at))
             }
         };
         writeln!(out, "  {line}").unwrap();

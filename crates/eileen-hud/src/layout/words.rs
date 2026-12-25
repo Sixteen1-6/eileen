@@ -21,8 +21,8 @@ pub(super) const ON_PAGES: u32 = 20_000;
 /// How many characters more leave the start of live words at a time once they pass [`READ`], so
 /// that between two cuts their lines stay as they are.
 const CUT: usize = 500;
-/// The most lines of a text that a click agrees to, where it has no pages. A longer one does not
-/// show whole.
+/// The most lines that show at once of a text that a click agrees to. A longer one shows in pages,
+/// or where it has none, not whole.
 pub(super) const WHOLE_LINES: u32 = 24;
 /// The lines that show of such a text when not all of it does.
 pub(super) const START_LINES: u32 = 4;

@@ -7,7 +7,7 @@
 //! lease, queued jobs, every panel, Back and "Save a test", heard line, live thumbnail) and overlay
 //! (indicators, machine chip, the input lock, what Eileen says, jobs, suggestions, the intent
 //! outline) ([`layout`]). The process's logic ([`session`]) reads state lines, keeps the frame to
-//! draw and the page of a long panel that shows ([`pages`]), and turns the clicks that count into
+//! draw and the page of a long text that shows ([`pages`]), and turns the clicks that count into
 //! input lines; the binary that runs it on the pipe is not built and says so.
 //!
 //! # Owns
@@ -29,7 +29,7 @@
 //! - Only physical clicks count: every `HudInput` carries the `physical` flag of BUILD.md section
 //!   2.9's check (WP8 acceptance 2: a synthetic click on Allow is ignored).
 //! - The core holds everything the HUD shows, the first run's consent box included, but for which
-//!   page of a long panel that is: a click asks, and the next state answers.
+//!   page of a long text that is: a click asks, and the next state answers.
 //! - A click allows, answers or starts something only on a control that the user had time to see
 //!   there ([`session`]), after every page of what it agrees to ([`pages`]), and what a click sends
 //!   names what it asks for, never a flip.
