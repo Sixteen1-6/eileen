@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+use std::future::pending;
 use std::sync::{Arc, Mutex};
 
 use eileen_contracts::core_io::{Input, ShimRole};
@@ -14,8 +16,9 @@ use tokio::sync::watch;
 use tokio::time::timeout;
 
 use super::{
-    Answering, Asked, BOUNDARY, BrainEnd, Driving, Due, ModelIds, Out, PROMPT, Process, Question,
-    Shared, Stage, brain_session, brain_spec, drive, prompt, run,
+    AbortOnDropHandle, Answering, Asked, BOUNDARY, BrainEnd, Brains, Driving, Due, ModelIds, Out,
+    PROMPT, Process, Question, Shared, Slot, Stage, brain_session, brain_spec, drive, prompt, run,
+    shut_down,
 };
 use crate::brain::tests::brain_on;
 use crate::session::{is_brain, shim_role};
@@ -113,28 +116,32 @@ fn question(turn: u128) -> Arc<Question> {
     Arc::new(Question { turn: TurnId::from_parts(1, turn), message, authority, ctx })
 }
 
-/// Runs a process whose route has no driver, so it ends at once with a question waiting for it,
-/// and gives what the core was told. `slot` does what the component does to the slot's stop flag
-/// first.
-async fn told(slot: impl FnOnce(watch::Sender<bool>) -> Option<watch::Sender<bool>>) -> Vec<Input> {
-    let session = SessionId::from_parts(1_700_000_000_000, 41);
+/// What every process's task needs, with `told` in the core's place.
+fn shared(told: &Arc<Told>) -> Shared {
     let cfg = HarnessConfig::default();
-    let told = Arc::new(Told::default());
-    let inputs: Arc<dyn InputSink> = Arc::<Told>::clone(&told);
-    let shared = Shared {
+    let inputs: Arc<dyn InputSink> = Arc::<Told>::clone(told);
+    Shared {
         ids: Arc::new(ModelIds::new(&cfg)),
         cfg,
         endpoints: Arc::new(Closed),
         redactor: Arc::new(Redactor::new()),
         out: Out { inputs },
-        session,
-    };
+        session: SessionId::from_parts(1_700_000_000_000, 41),
+    }
+}
+
+/// Runs a process whose route has no driver, so it ends at once with a question waiting for it,
+/// and gives what the core was told. `slot` does what the component does to the slot's stop flag
+/// first.
+async fn told(slot: impl FnOnce(watch::Sender<bool>) -> Option<watch::Sender<bool>>) -> Vec<Input> {
+    let told = Arc::new(Told::default());
+    let shared = shared(&told);
     let model = BrainModel { route: Route::CODEX, model: "gpt".to_owned() };
     let waiting = question(1);
     let (_asks, wanted) = watch::channel(Some(Arc::clone(&waiting)));
     let (stop, stopped) = watch::channel(false);
     let (_which, which) = watch::channel(BrainSlot::Primary);
-    let spec = brain_spec(brain_session(session, 1), &model, "");
+    let spec = brain_spec(brain_session(shared.session, 1), &model, "");
     let _held = slot(stop);
     run(shared, Process { instance: 1, spec, model, wanted, stop: stopped, which }).await;
     let told = std::mem::take(&mut *told.0.lock().unwrap());
@@ -159,6 +166,22 @@ async fn a_process_that_ends_as_the_component_stops_tells_the_core_nothing() {
     let ordered = Some(BrainExit::Ordered);
     assert_eq!(why(stopped.await), ordered, "the core stopped it, and its slot has gone");
     assert!(told(|_stop| None).await.is_empty(), "the component let go of the slot");
+}
+
+#[tokio::test]
+async fn as_the_component_stops_the_slots_go_and_their_tasks_are_still_waited_for() {
+    let (stop, stopped) = watch::channel(false);
+    let (which, _which) = watch::channel(BrainSlot::Primary);
+    let (wanted, _asked) = watch::channel(None);
+    let task = AbortOnDropHandle(eileen_rt::task::spawn("test.brain", pending()));
+    let slots = BTreeMap::from([(BrainSlot::Primary, Slot { task, stop, which, wanted })]);
+    let shared = shared(&Arc::default());
+    let mut brains = Brains { shared, slots, ending: Vec::new(), last: 1 };
+    assert!(!shut_down(&stopped), "the component holds the slot");
+    brains.let_go();
+    assert!(shut_down(&stopped), "so a process that ends from now on tells the core nothing");
+    let tasks: Vec<_> = brains.tasks().map(|task| task.0.is_finished()).collect();
+    assert_eq!(tasks, [false], "its task is there to be waited for");
 }
 
 /// How a ready process on `cli` ends when a question waits for it, and what the core is told
