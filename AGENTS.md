@@ -87,8 +87,8 @@ measured memory, and exits with code 75 when none comes within `--wait-max`: wai
 - Inner loop on `-p <crate>`; build only the binary you need. No language server during build
   work: its background `cargo check` compiles outside the slots.
 - Session's end: start no long build, simulation, soak or benchmark; stop every process you started.
-- A target folder per worktree, deleted when its branch merges. Keep every open pull request up to
-  date with `main` (merge `main` in); branch protection requires it.
+- A target folder per worktree, deleted when its branch merges. Merge `main` into a pull request
+  only when the two conflict (no check runs then) or it needs what merged; the queue does the rest.
 
 ## Making a change
 

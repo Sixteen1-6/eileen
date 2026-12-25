@@ -163,7 +163,7 @@ fn a_failure_is_read_whatever_way_the_seed_failed() {
         broke.lines.last().map(String::as_str),
         Some("seed 9: FAIL at step 40: 'one_turn': two: turns")
     );
-    // Handoffs count turns, and what they did or broke can name steps.
+    // What runs apart counts turns, and what it did or broke can name steps.
     for text in [
         "seed 9: FAIL at turn 40, after Some(Stop): `ends`: two steps late: step 2: x\n",
         "seed 9: FAIL at the end that followed turn 40, after None: `ends`: never\n",
@@ -185,12 +185,16 @@ fn a_failure_is_read_whatever_way_the_seed_failed() {
 /// source: the words it reads, and that every kind of seed has its turn.
 #[test]
 fn the_simulator_has_the_words_and_the_names_this_knows() {
+    let [guests, handoffs] = APART;
     for (file, words) in [
         ("cli.rs", "\"{name}: FAIL at step {step}: {violation}\""),
         ("cli.rs", "\"seed {seed}: FAIL at {broken}\""),
         ("cli.rs", "\"replay: {command}\""),
-        ("cli.rs", &format!("pub const HANDOFFS: &str = \"{HANDOFFS}\";")),
-        ("cli.rs", "(None, None) => profile::names().into_iter().chain([HANDOFFS]).collect(),"),
+        ("cli.rs", &format!("pub const GUESTS: &str = \"{guests}\";")),
+        ("cli.rs", &format!("pub const HANDOFFS: &str = \"{handoffs}\";")),
+        ("cli.rs", "profile::names().into_iter().chain([HANDOFFS, GUESTS]).collect(),"),
+        ("guest/seeded.rs", "{ \"the end that followed turn\" } else { \"turn\" };"),
+        ("guest/seeded.rs", "\"{when} {}, after {:?}: {}\""),
         ("handoff/seeded.rs", "{ \"the end that followed turn\" } else { \"turn\" };"),
         ("handoff/seeded.rs", "\"{when} {}, after {:?}: {}\""),
     ] {
@@ -203,7 +207,8 @@ fn the_simulator_has_the_words_and_the_names_this_knows() {
 fn the_profiles_are_the_simulators_and_others_are_refused() {
     let known = profiles(&crate::repo_root()).unwrap();
     assert!(known.is_sorted() && known.contains(&"default".to_owned()), "{known:?}");
-    assert!(known.contains(&HANDOFFS.to_owned()), "which have no file: {known:?}");
+    let apart = APART.map(str::to_owned);
+    assert!(apart.iter().all(|name| known.contains(name)), "which have no file: {known:?}");
     assert!(!known.iter().any(|name| name.contains("schema")), "{known:?}");
     assert_eq!(chosen(known.clone(), &[]), Ok(known.clone()), "all of them unless some are named");
     let two = ["low-memory".to_owned(), "default".to_owned()];
@@ -376,8 +381,8 @@ mod whole {
         let code = run(repo.path(), &options, program, run_here, &mut out).unwrap();
         assert_eq!(code, ExitCode::from(crate::EXIT_FINDINGS));
         let (report, out) = (read(&repo, REPORT), String::from_utf8(out).unwrap());
-        assert!(report.starts_with("Ran random seeds of 3 simulator profiles at `"), "{report}");
-        let result = " meanwhile), each for a minute of one processor: 2 clean, 1 failed.\n";
+        assert!(report.starts_with("Ran random seeds of 4 simulator profiles at `"), "{report}");
+        let result = " meanwhile), each for a minute of one processor: 3 clean, 1 failed.\n";
         assert!(report.contains(result), "{report}");
         assert!(out.ends_with(&report), "it is printed too: {out}");
 

@@ -173,7 +173,9 @@ fn a_computer_to_join_is_a_host_and_a_port_and_never_a_pairing_code() {
     let join = |place: &str| Cli::try_parse_from(["eileen", "mesh", "join", place]).is_ok();
     assert!(join("192.0.2.7:4070") && join("laptop.local:4070") && join("[2001:db8::7]:4070"));
     let code = "ABCDE-FGHJK-MNPQR-STVWX";
-    for wrong in [code, "ABCDEFGHJKMNPQRSTVWX", "laptop", ":4070", "laptop:", "laptop:0"] {
+    let codes = [code, "ABCDEFGHJKMNPQRSTVWX"];
+    // The last one cannot be dialled.
+    for wrong in codes.into_iter().chain(["laptop", ":4070", "laptop:", "laptop:0", "büro:4070"]) {
         assert!(!join(wrong), "{wrong}");
     }
 }
