@@ -282,9 +282,27 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "string"
         },
         {
-          "const": "save_scenario",
-          "description": "Save the last request as a scenario.",
-          "type": "string"
+          "additionalProperties": false,
+          "description": "Save a request as a scenario. It names the turn that the strip offered, so a click cannot\nsave a request that came in after the user aimed. The core ignores a turn that it has saved\nalready or can no longer save.",
+          "properties": {
+            "save_scenario": {
+              "additionalProperties": false,
+              "properties": {
+                "turn": {
+                  "$ref": "#/$defs/TurnId",
+                  "description": "The turn."
+                }
+              },
+              "required": [
+                "turn"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "save_scenario"
+          ],
+          "type": "object"
         },
         {
           "const": "dismiss_panel",
@@ -346,13 +364,13 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
-          "description": "Answer a confirm panel, a contact sheet, a clarifying question or a route proposal.",
+          "description": "Answer a confirm panel, a contact sheet, the voice picker or a clarifying question.",
           "properties": {
             "answer": {
               "additionalProperties": false,
               "properties": {
                 "id": {
-                  "description": "The question's id.",
+                  "description": "The question's id. The panels it answers take their ids from one counter, so an answer\nthat arrives after another of them opened is not taken for that one.",
                   "format": "uint64",
                   "minimum": 0,
                   "type": "integer"
@@ -374,6 +392,29 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           },
           "required": [
             "answer"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Accept a route proposal (BUILD.md section 2.5). A server and a link scheme become a Safety\nsettings change that asks for the user's approval; a link to an app's scripting interface\nis stored as an approved fact with no further question, so this click is the approval.",
+          "properties": {
+            "accept_route": {
+              "additionalProperties": false,
+              "properties": {
+                "proposal": {
+                  "$ref": "#/$defs/RouteProposalId",
+                  "description": "The proposal."
+                }
+              },
+              "required": [
+                "proposal"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "accept_route"
           ],
           "type": "object"
         },
@@ -518,9 +559,27 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "object"
         },
         {
-          "const": "back",
-          "description": "Return the foreground.",
-          "type": "string"
+          "additionalProperties": false,
+          "description": "Return the foreground to the window that had it before a `Show`. It names the `Show` that\nthe strip offered to go back from, so a click cannot take back a later one. The core ignores\nit once the window that call brought forward is no longer in front, so sent twice it changes\nnothing more.",
+          "properties": {
+            "back": {
+              "additionalProperties": false,
+              "properties": {
+                "show": {
+                  "$ref": "#/$defs/CallId",
+                  "description": "The call."
+                }
+              },
+              "required": [
+                "show"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "back"
+          ],
+          "type": "object"
         },
         {
           "additionalProperties": false,
@@ -980,6 +1039,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "object"
         },
         {
+          "const": "common_settings",
+          "description": "The common settings as clickable controls (BUILD.md section 1, E14): where the HUD sits,\nits size and opacity, and whether it shows what was heard, read from `HudState.layout`.\nEach control sends `HudInput::SetSetting` through the normal settings flow.",
+          "type": "string"
+        },
+        {
           "additionalProperties": false,
           "description": "A drafted skill held for review.",
           "properties": {
@@ -1019,67 +1083,10 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
-          "description": "A route proposal, shown only from registry fields.",
+          "description": "A route proposal.",
           "properties": {
             "route_proposal": {
-              "properties": {
-                "app": {
-                  "description": "The app.",
-                  "type": "string"
-                },
-                "from_app_vendor": {
-                  "description": "The namespace is a domain listed for this app.",
-                  "type": "boolean"
-                },
-                "note": {
-                  "description": "The worker's note, fenced.",
-                  "type": "string",
-                  "x-eileen-text": "untrusted"
-                },
-                "package": {
-                  "description": "The package.",
-                  "type": [
-                    "string",
-                    "null"
-                  ],
-                  "x-eileen-text": "untrusted"
-                },
-                "proposal": {
-                  "$ref": "#/$defs/RouteProposalId",
-                  "description": "The proposal."
-                },
-                "publisher": {
-                  "description": "The verified namespace's display.",
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "server": {
-                  "description": "The server's name.",
-                  "type": "string",
-                  "x-eileen-text": "untrusted"
-                },
-                "source_url": {
-                  "description": "The source repository.",
-                  "type": "string",
-                  "x-eileen-text": "untrusted"
-                },
-                "verified": {
-                  "description": "Matched to a registry entry.",
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "proposal",
-                "app",
-                "server",
-                "from_app_vendor",
-                "verified",
-                "source_url",
-                "note"
-              ],
-              "type": "object"
+              "$ref": "#/$defs/RoutePanel"
             }
           },
           "required": [
@@ -1093,6 +1100,12 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "properties": {
             "voice_picker": {
               "properties": {
+                "id": {
+                  "description": "The picker's id, for the answer.",
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                },
                 "samples": {
                   "description": "A sample of each.",
                   "items": {
@@ -1109,6 +1122,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 }
               },
               "required": [
+                "id",
                 "voices",
                 "samples"
               ],
@@ -1288,7 +1302,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         "indicators": {
           "$ref": "#/$defs/Indicators",
-          "description": "The small indicators."
+          "description": "The small indicators, and what the strip's Back and \"Save a test\" act on."
         },
         "input_lock": {
           "description": "The name of the job holding the mouse and keyboard.",
@@ -1438,7 +1452,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "type": "object"
     },
     "Indicators": {
-      "description": "The small indicators.",
+      "description": "The small indicators, and what the strip's Back and \"Save a test\" act on.",
       "properties": {
         "brain_warming": {
           "description": "The brain is warming up.",
@@ -1447,6 +1461,17 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "desktop_jobs_paused": {
           "description": "Desktop jobs are paused.",
           "type": "boolean"
+        },
+        "go_back": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CallId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last `Show`, by its call, while the window it brought forward is still in front and the\none that had the front before is still open, so the strip offers Back (section 2.6, \"Showing\nthe user something\"). Once the user has moved to another window the offer ends, because going\nback would take them away from it."
         },
         "learning": {
           "description": "The learning loop is working.",
@@ -1484,6 +1509,17 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "rendering_voice": {
           "description": "A voice is rendering.",
           "type": "boolean"
+        },
+        "save_test": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TurnId"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The last request, while \"save that as a test\" can save it, so the strip offers \"Save a\ntest\" for it (section 1, E15). The offer ends once it is saved."
         }
       },
       "required": [
@@ -1710,6 +1746,72 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "required": [
         "muted",
         "epoch"
+      ],
+      "type": "object"
+    },
+    "RoutePanel": {
+      "description": "A route proposal on the HUD. A server's fields come from its registry entry alone. No registry\nvouches for the other kinds, so `verified` is false and Claude suggested them.",
+      "properties": {
+        "app": {
+          "description": "The app.",
+          "type": "string"
+        },
+        "from_app_vendor": {
+          "description": "The namespace is a domain listed for this app.",
+          "type": "boolean"
+        },
+        "kind": {
+          "$ref": "#/$defs/RouteKind",
+          "description": "The kind of route, which decides what accepting it does ([`HudInput::AcceptRoute`])."
+        },
+        "note": {
+          "description": "The worker's note, fenced.",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        },
+        "package": {
+          "description": "What accepting a server installs: the package's name, its exact version and where it comes\nfrom, as in `@bmd/resolve-mcp@1.2.0 (npm)`. A server without one cannot be accepted.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-eileen-text": "untrusted"
+        },
+        "proposal": {
+          "$ref": "#/$defs/RouteProposalId",
+          "description": "The proposal."
+        },
+        "publisher": {
+          "description": "The verified namespace's display.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "server": {
+          "description": "The server's name; for links to the app the scheme they start with, with its colon\n(`obsidian:`); for its scripting interface what the guide is called.",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        },
+        "source_url": {
+          "description": "The server's source repository, or the guide's link. The core sends none with a user name\nbefore its site, as in `https://example.com@other.example`, which reads as the wrong site.",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        },
+        "verified": {
+          "description": "Matched to a registry entry.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "proposal",
+        "app",
+        "kind",
+        "server",
+        "from_app_vendor",
+        "verified",
+        "source_url",
+        "note"
       ],
       "type": "object"
     },

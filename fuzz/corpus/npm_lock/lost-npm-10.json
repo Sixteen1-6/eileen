@@ -1,0 +1,39 @@
+{
+  "name": "files",
+  "lockfileVersion": 3,
+  "requires": true,
+  "packages": {
+    "": {
+      "dependencies": {
+        "@example/files-mcp": "1.0.0"
+      }
+    },
+    "node_modules/@example/files-mcp": {
+      "version": "1.0.0",
+      "resolved": "https://registry.npmjs.org/@example/files-mcp/-/files-mcp-1.0.0.tgz",
+      "integrity": "sha512-qWO+mqAYTag+dsVMKaRBXknJIMGtjwJv0qorYUXzgdZL1vCEUF8FbFIJwj3psjLExOyMSORoMHGK3kf6dWfA6g==",
+      "license": "MIT",
+      "bin": {
+        "files-mcp": "dist/index.js"
+      },
+      "optionalDependencies": {
+        "@example/files-mcp-darwin-arm64": "1.0.0",
+        "@example/files-mcp-linux-x64": "1.0.0",
+        "@example/files-mcp-win32-x64": "1.0.0"
+      }
+    },
+    "node_modules/@example/files-mcp-darwin-arm64": {
+      "version": "1.0.0",
+      "resolved": "https://registry.npmjs.org/@example/files-mcp-darwin-arm64/-/files-mcp-darwin-arm64-1.0.0.tgz",
+      "integrity": "sha512-yO0ram2zSOcgcrUoSvAd0dHVIch5qcik6y6NF0X0jdlDqOZhz7YlqSavCok5RJLRMheNUd+afZO4aDhoSvJF9Q==",
+      "license": "MIT",
+      "cpu": [
+        "arm64"
+      ],
+      "optional": true,
+      "os": [
+        "darwin"
+      ]
+    }
+  }
+}

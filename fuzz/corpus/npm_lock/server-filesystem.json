@@ -16,6 +16,11 @@
       "license": "MIT",
       "bin": {
         "mcp-server-filesystem": "dist/index.js"
+      },
+      "dependencies": {
+        "@modelcontextprotocol/sdk": "^1.17.0",
+        "minimatch": "^10.0.1",
+        "zod": "^3.25.0 || ^4.0.0"
       }
     },
     "node_modules/@modelcontextprotocol/sdk": {

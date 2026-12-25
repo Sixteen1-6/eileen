@@ -28,10 +28,11 @@ use std::time::Duration;
 
 use eileen_audio::{StreamFormat, WavClip};
 use eileen_cli::wiring;
-use eileen_runtime::cli::{CliError, OWNER_PIPE, RunArgs, run, sessions_pipe};
+use eileen_runtime::cli::{CliError, RunArgs, run, sessions_pipe};
 use eileen_runtime::speech::pipe_name;
 use eileen_supervisor::ipc::{IpcError, Jobs, Moment, Peer, PipeServer};
-use eileen_supervisor::{Child, ChildSpec, spawn};
+use eileen_supervisor::qos::is_opted_out;
+use eileen_supervisor::{Child, ChildClass, ChildSpec, spawn};
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, BufReader, Lines};
 use tokio::process::{ChildStderr, ChildStdout};
@@ -100,7 +101,9 @@ impl Folder {
         let mut args = ["run", "--no-hud", "--console", "--data-dir"].map(OsString::from).to_vec();
         args.push(self.file("data").into());
         args.extend(flags.into_iter().map(OsString::from));
+        // As a terminal starts it: the supervisor does more for a sidecar.
         let mut spec = ChildSpec::new("eileen", env!("CARGO_BIN_EXE_eileen"))
+            .class(ChildClass::Tool)
             .args(support::no_real_device(args))
             .envs([("XDG_RUNTIME_DIR", self.file("run"))])
             .envs(
@@ -193,9 +196,7 @@ impl Run {
             return Ok(line);
         }
         let said = self.complaint().await;
-        let held = said.contains(OWNER_PIPE);
-        let why = if held { "another Eileen holds the owner's pipe" } else { "eileen ended" };
-        Err(format!("{why}: {said}"))
+        Err(format!("eileen ended: {said}"))
     }
 
     /// Everything it writes to stderr until it ends.
@@ -294,6 +295,7 @@ async fn eileen_answers_the_time_itself_and_a_question_through_the_brain() {
     let listening = told("mic    listening").expect("she says when she listens");
     assert!(told("heard").is_some_and(|heard| listening < heard), "{lines:#?}");
     assert!(told("brain  ready").is_some(), "{lines:#?}");
+    assert_eq!(is_opted_out(run.child.id().unwrap()), Ok(true), "Windows may not slow it down");
     run.stops().await;
 
     assert_eq!(folder.routes(), [SOURCE, SINK, SPEECH, HARNESS]);

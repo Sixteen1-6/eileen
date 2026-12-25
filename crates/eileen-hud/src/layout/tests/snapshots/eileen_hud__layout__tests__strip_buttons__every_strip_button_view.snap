@@ -1,0 +1,57 @@
+---
+source: crates/eileen-hud/src/layout/tests/strip_buttons.rs
+expression: "frames(cases.iter().map(|(name, frame)| ((*name).to_owned(), frame)))"
+---
+# Back alone
+overlay 1584,932 320x0 opacity 90%
+strip 1584,938 320x86 opacity 90%
+  fill 1584,938 320x86 r10 #18181ce6
+  fill 1592,984 32x32 r16 #3a3a44ff
+  icon 1598,990 20x20 Mic #f2f2f2ff
+  hit 1592,984 32x32 "mute"
+  text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  fill 1592,946 149x32 r6 #3a3a44ff
+  text 1592,946 149x32 12px bold centre #f2f2f2ff lines 1 "Back"
+  hit 1592,946 149x32 {"back":{"show":"call_00000000080000000000000005"}}
+
+# Save a test alone
+overlay 1584,932 320x0 opacity 90%
+strip 1584,938 320x86 opacity 90%
+  fill 1584,938 320x86 r10 #18181ce6
+  fill 1592,984 32x32 r16 #3a3a44ff
+  icon 1598,990 20x20 Mic #f2f2f2ff
+  hit 1592,984 32x32 "mute"
+  text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  fill 1747,946 149x32 r6 #3a3a44ff
+  text 1747,946 149x32 12px bold centre #f2f2f2ff lines 1 "Save a test"
+  hit 1747,946 149x32 {"save_scenario":{"turn":"turn_00000000090000000000000004"}}
+
+# both, top left
+overlay 16,108 320x0 opacity 90%
+strip 16,16 320x86 opacity 90%
+  fill 16,16 320x86 r10 #18181ce6
+  fill 24,24 32x32 r16 #3a3a44ff
+  icon 30,30 20x20 Mic #f2f2f2ff
+  hit 24,24 32x32 "mute"
+  text 62,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  fill 24,62 149x32 r6 #3a3a44ff
+  text 24,62 149x32 12px bold centre #f2f2f2ff lines 1 "Back"
+  hit 24,62 149x32 {"back":{"show":"call_00000000080000000000000005"}}
+  fill 179,62 149x32 r6 #3a3a44ff
+  text 179,62 149x32 12px bold centre #f2f2f2ff lines 1 "Save a test"
+  hit 179,62 149x32 {"save_scenario":{"turn":"turn_00000000090000000000000004"}}
+
+# both at 150% on the laptop
+overlay 1944,1398 480x0 opacity 90%
+strip 1944,1407 480x129 opacity 90%
+  fill 1944,1407 480x129 r15 #18181ce6
+  fill 1956,1476 48x48 r24 #3a3a44ff
+  icon 1965,1485 30x30 Mic #f2f2f2ff
+  hit 1956,1476 48x48 "mute"
+  text 2013,1476 399x48 21px bold #f2f2f2ff lines 1 "Listening"
+  fill 1956,1419 223x48 r9 #3a3a44ff
+  text 1956,1419 223x48 18px bold centre #f2f2f2ff lines 1 "Back"
+  hit 1956,1419 223x48 {"back":{"show":"call_00000000080000000000000005"}}
+  fill 2188,1419 224x48 r9 #3a3a44ff
+  text 2188,1419 224x48 18px bold centre #f2f2f2ff lines 1 "Save a test"
+  hit 2188,1419 224x48 {"save_scenario":{"turn":"turn_00000000090000000000000004"}}

@@ -19,14 +19,8 @@ WP12 owns `crates/eileen-mesh`, the `eileen mesh` subcommands, Mesh's fuzz targe
 
 | Stage | State |
 |---|---|
-| S1, link | the link itself, without IO, is built (2026-12-23); its fuzz target `mesh_link` too; the file of keys and paired computers (`eileen_mesh::roster`) too; it runs over a real TCP connection (`eileen_mesh::conn`), tried on one computer only, and over a simulated network that cuts, falls silent and damages bytes (`tests/it/sim.rs`); when to dial again is `eileen_mesh::redial`. What is left of S1: nothing resends what a fault lost, which S2's requests settle |
-| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). `MeshBackend` with its conformance suite is built too (`eileen_mesh::backend`). So is the starter that runs Claude over `eileen-harness` (`eileen_cli::mesh::starter`). Permission requests, `eileen mesh serve` and the MCP tools are next |
 | S1, link | the link itself, without IO, is built (2026-12-23); its fuzz target `mesh_link` too; the file of keys and paired computers (`eileen_mesh::roster`) too; it runs over a real TCP connection (`eileen_mesh::conn`), tried on one computer only, and over a simulated network that cuts, falls silent and damages bytes (`tests/it/sim.rs`); when to dial again is `eileen_mesh::redial`. What a fault lost is made good on the next connection, by S2's requests |
-| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). `MeshBackend` with its conformance suite is built too (`eileen_mesh::backend`), and so are the requests over a cut connection, which follow another computer's agents without a gap (`eileen_mesh::remote`); the fuzz target of both sides is `mesh_agents`. `eileen_mesh::serve::Node` keeps a connection to each paired computer up, and pairs two computers with a code and a yes on both. All of it is tried over TCP on one computer only, with stand-ins for agents. A starter over `eileen-harness`, permission requests, `eileen mesh serve` and the MCP tools are next |
-| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). `MeshBackend` with its conformance suite is built too (`eileen_mesh::backend`), and so are the loop of a connection (`eileen_mesh::serve`) and the requests over a cut one, which follow another computer's agents without a gap (`eileen_mesh::remote`); the fuzz target of both sides is `mesh_agents`. The nine MCP tools are built (`eileen_mesh::tools`), and nothing serves them yet. What keeps a connection to each paired computer up, a starter over `eileen-harness`, permission requests and `eileen mesh serve` are next |
-| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). `MeshBackend` with its conformance suite is built too (`eileen_mesh::backend`), and so are the loop of a connection (`eileen_mesh::serve`) and the requests over a cut one, which follow another computer's agents without a gap (`eileen_mesh::remote`); the fuzz target of both sides is `mesh_agents`. So is the starter that runs Claude over `eileen-harness` (`eileen_cli::mesh::starter`). What keeps a connection to each paired computer up, permission requests, `eileen mesh serve` and the MCP tools are next |
-| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). `MeshBackend` with its conformance suite is built too (`eileen_mesh::backend`), and so are the requests over a cut connection, which follow another computer's agents without a gap (`eileen_mesh::remote`); the fuzz target of both sides is `mesh_agents`. So is the starter that runs Claude over `eileen-harness` (`eileen_cli::mesh::starter`). `eileen_mesh::serve::Node` keeps a connection to each paired computer up, and pairs two computers with a code and a yes on both. That is tried over TCP on one computer only, with stand-ins for agents. Permission requests, `eileen mesh serve` and the MCP tools are next |
-| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). `MeshBackend` with its conformance suite is built too (`eileen_mesh::backend`), and so are the loop of a connection (`eileen_mesh::serve`) and the requests over a cut one, which follow another computer's agents without a gap (`eileen_mesh::remote`); the fuzz target of both sides is `mesh_agents`. So is the starter that runs Claude over `eileen-harness` (`eileen_cli::mesh::starter`). The nine MCP tools are built (`eileen_mesh::tools`), and nothing serves them yet. What keeps a connection to each paired computer up, permission requests and `eileen mesh serve` are next |
+| S2, node and Claude | built but for permission requests: the node with its connections and pairing (`eileen_mesh::serve`), its book of agents and their host (`agents`, `host`), the way to another computer (`remote`, `backend`), the MCP tools (`tools`), Claude on a node (`eileen-cli`'s `mesh::{starter, hub, agent}`) and the command `eileen mesh`. `eileen-cli`'s `tests/it/mesh/e2e.rs` pairs two computers on one and runs an agent on the other one through the real `eileen-shim`, with a stub in place of the claude CLI. No real Claude has run on another computer yet. Permission requests are next: until then an agent has no shell, and what its CLI asks for is denied |
 | S3, Codex and the other routes | not started |
 | S4, relay and discovery | not started |
 | S5, phone | not started |
@@ -93,16 +87,17 @@ Read in their code on 2026-12-23.
 | Paseo (`packages/server/src/server/access`, bc15df2, read on 2026-12-24) | `index.ts`, `pairing-offer.ts` | an invitation is good for one computer and can be taken back | it is good for a minute, not for a day, and whoever has it still needs two people's yes, where Paseo lets them in |
 | KDE Connect (`core/backends`, [45e8557](https://github.com/KDE/kdeconnect-kde/tree/45e8557/core/backends), read on 2026-12-24) | `pairinghandler.cpp`, `pairinghandler.h` | both screens show one value made of both keys, whichever way round (`verificationKey()`, `pairinghandler.cpp:188-209`), and both people say yes | the value has 125 bits, too many to search for keys that make both screens agree. There it has 32, the first 8 hex digits of a hash of the keys and the time. The side whose yes is last waits to hear that it arrived. There it counts as paired once the answer is handed to the socket. The other side waits 10 s longer than an answer may take. There both give up after the same 30 s, so an answer in the last second pairs only one |
 | magic-wormhole ([fbe1a35](https://github.com/magic-wormhole/magic-wormhole/tree/fbe1a35), read on 2026-12-24) | `src/wormhole/_dilation/connector.py`, `connection.py` | all ways to the other side are tried at once; one side picks the connection, and the other learns which one it is by what is sent on it | the pick needs no message of its own, since the code can be used up on one connection only |
+| magic-wormhole (fbe1a35) | `src/wormhole/cli/cmd_send.py` | the whole command for the other computer is shown, ready to type | the code is not part of that command |
+| croc (2008063) | `src/cli/cli.go` | the same | croc calls a code in the arguments insecure, and offers a variable; here it is typed |
+| OpenSSH ([fd66e88](https://github.com/openssh/openssh-portable/tree/fd66e88554), read on 2026-12-25) | `confirm` in `sshconnect.c` | `yes` goes on, an empty line, `no` and the end of the input stop, and anything else is asked again. There the pasted fingerprint goes on too | the whole line counts. There its first word does, so `yes but` goes on |
+| sudo ([3d19f16](https://github.com/sudo-project/sudo/tree/3d19f16a6b4e3dbc6c04c1756bd333f45a77b113), read on 2026-12-25) | `src/tgetpass.c`, `lib/util/term.c` | what was typed before a question is thrown away | that goes once the question is on the screen. There it goes before the question is written, so what is typed into a terminal that stands still is a part of the answer |
+| Tailscale (71dd0c84d, read on 2026-12-25) | `Warnable.TimeToVisible` in `health/health.go` | a fault is shown only once it has lasted for a while | the line names the address that is dialled, so its person sees when it is an old one |
+| tracing ([17d0fa5](https://github.com/tokio-rs/tracing/tree/17d0fa510b), read on 2026-12-25) | `tracing-appender/src/non_blocking.rs` | a thread of its own writes, and the end waits for it for a short time only | whether a home is missing is looked up when the line can be shown. There a line is written as it was, however late |
+| Syncthing (3875bc4) | `cmd/syncthing/main.go` | one lock on the data folder for whoever changes it | the second process says what to stop, in place of waiting |
 | Matter ([connectedhomeip 5a205d1](https://github.com/project-chip/connectedhomeip/tree/5a205d1), read on 2026-12-24) | `src/app/server/CommissioningWindowManager.cpp`, `src/app/FailSafeContext.cpp` | nothing. A timer there undoes a pairing that was half made; here the half does no harm and pairing again replaces it | a wrong code costs nothing, since nobody guesses this one. There 20 of them close the window, so any stranger can |
 | Paseo (`packages/server/src/server/agent`, bc15df2) | `agent-manager.ts`, `agent-timeline-store-types.ts` | one book of agents for every vendor; numbered entries, read from the last one a reader has | what is kept is bounded, and a reader is told what was dropped; a session is one future, so none runs on that the book calls ended; a request made twice acts once |
-| Zed (`crates/agent_servers`, [51241d4](https://github.com/zed-industries/zed/tree/51241d4/crates/agent_servers), read on 2026-12-24) | `acp.rs` | each message finds its session by its id | there all sessions share one queue without a maximum, and somebody has to ask for the end of one that nobody took; here each has a queue of its own with a maximum, and a session that nobody holds is always told to end |
-| vibe-kanban (`crates/executors`, [09576b3e65](https://github.com/BloopAI/vibe-kanban/tree/09576b3e65/crates/executors), read on 2026-12-24) | the executors | each vendor's CLI behind one trait | there a start hands back a process that somebody else has to end, and only the start shows that a CLI is missing; here one future is the whole agent, and a node offers only what is there |
-| Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2, read on 2026-12-24) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
-| Codex (`codex-rs/core/src/tools/handlers/multi_agents*`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf8/codex-rs/core/src/tools/handlers), read on 2026-12-24) | the tools for its own sub-agents: `spawn`, `message_tool`, `interrupt_agent` | starting returns at once, and to wait is a call of its own; an interrupt keeps the agent; an argument the tool does not take is refused, and so is an empty message | a start, a message or an interrupt whose answer was lost is made again by the same call, and is done once |
-| Paseo (`packages/server/src/server/agent`, [bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2/packages/server/src/server/agent), read on 2026-12-24) | `tools/paseo-tools.ts` | an agent is started, told more, interrupted and stopped by tools of their own | an answer keeps to its budget however much there is to tell, and says what it left out; an error says what to do next |
 | Codex (`codex-rs/core/src/tools/handlers/multi_agents*`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf8/codex-rs/core/src/tools/handlers), read on 2026-12-24) | the tools for its own sub-agents: `spawn`, `wait`, `message_tool`, `interrupt_agent` | starting returns at once, and to wait is a call of its own; an interrupt keeps the agent; its last message is its report; an argument the tool does not take is refused, and so is an empty message | a start, a message or an interrupt whose answer was lost is made again by the same call, and is done once; a wait gives the recap of whoever is ready, and says who works, whose computer is away and who is lost |
 | Paseo (`packages/server/src/server/agent`, [bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2/packages/server/src/server/agent), read on 2026-12-24) | `tools/paseo-tools.ts`, `activity-curator.ts` | an agent is started, told more, interrupted and stopped by tools of their own; what it did is shown by each tool's name and what that was used on | an answer keeps to its budget however much there is to tell, and says what it left out; an error says what to do next; the same use is shown once and counted; any caller can wait for agents, where no tool there waits and only a caller that Paseo runs itself is sent a message later |
-| Paseo ([bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2), read on 2026-12-24) | `docs/timeline-sync.md`, `packages/client/src/daemon-client-core.ts` | a gap is read page by page until nothing newer is left; a request that comes to nothing says whether it may have been carried out | a request outlives its connection and is made again on the next, under the ids that make it safe |
 | Paseo ([bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2), read on 2026-12-24) | `docs/timeline-sync.md`, `packages/client/src/daemon-client-core.ts`, `packages/client/src/creation` | a gap is read page by page until nothing newer is left; a request that comes to nothing says whether it may have been carried out | there only what creates an agent or a workspace is taken up again after a cut, and every other request ends with its connection; here each outlives it and is made again on the next, under the ids that make it safe |
 | Syncthing ([3875bc4](https://github.com/syncthing/syncthing/tree/3875bc4), read on 2026-12-24) | `lib/protocol/protocol.go` | nothing: a request ends with its connection there | the same as above |
 | rust-libp2p ([d1d9a59](https://github.com/libp2p/rust-libp2p/tree/d1d9a59), read on 2026-12-24) | `swarm/src/connection`, `protocols/request-response` | nothing: a request ends with its connection there too | the same as above |
@@ -114,6 +109,13 @@ Read in their code on 2026-12-23.
 | polkit (`src/polkit`, [d19a62d](https://github.com/polkit-org/polkit/tree/d19a62d5f94add1beb325fe29e5fba4fb5e9f126/src/polkit), read on 2026-12-24) | `polkitauthority.c` | the person is asked only for something they did themselves | there it is advice to the program that asks. Here the request waits in Eileen's own window, and only the person opens the check, so no agent chooses when |
 | Bitwarden (`desktop_native/biometric/src`, [6fdd01b](https://github.com/bitwarden/clients/tree/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/desktop_native/biometric/src), read on 2026-12-24) | `linux.rs`, `windows.rs`, `windows_focus.rs` | the check says only yes or no, and polkit shows none of the program's words | the whole request stands in Eileen's own window or terminal beside the system's |
 | Secretive (`SecretAgentKit`, [4a54399](https://github.com/maxgoedjen/secretive/blob/4a5439939ac42916ed1470f2c5a236a11737004a/Sources/Packages/Sources/SecretAgentKit/AuthenticationHandler.swift), read on 2026-12-24) | `AuthenticationHandler.swift` | one window at a time, the button that closes it says Deny, and a question that is over closes its window | none of its lasting yes: one check answers one question |
+| Codex (`codex-rs/utils/cli`, [1c48bf8](https://github.com/openai/codex/blob/1c48bf80c58773e3fd012667fa450b66cd5092c0/codex-rs/utils/cli/src/shared_options.rs), read on 2026-12-24) | `shared_options.rs` | everything allowed is a choice of its own, with a name nobody picks by accident (decision D109) | theirs, a flag at a session's start or Full Access in `/permissions`, has no end; Eileen's mode has one, and off holds from the next call of every session |
+| Gemini CLI (`packages/core/src/policy`, [6506765](https://github.com/google-gemini/gemini-cli/tree/65067659da4db7a7f354379b7aa118b3cf2b749a/packages/core/src/policy), read on 2026-12-24) | `policies/yolo.toml`, `config.ts` | a question to the person stays a question when all is allowed | it ends after an hour unless the person says otherwise, it is always seen, and what it let through is on record |
+| Zed (`crates/agent`, [51241d4](https://github.com/zed-industries/zed/blob/51241d4560e98778bbf56a645655652b45993e96/crates/agent/src/tool_permissions.rs), read on 2026-12-24) | `tool_permissions.rs` | deleting the root or the home folder is held back even when all is allowed | it asks for one more finger instead of refusing, and reads a variable as its value and as empty |
+| Happy (`packages/happy-cli/src/claude/utils`, [ec72c10](https://github.com/slopus/happy/tree/ec72c10f565fe8bfbb703b9dd8f93fa2b55c1a33/packages/happy-cli/src/claude/utils), read on 2026-12-24) | `permissionMode.ts`, `permissionHandler.ts` | nothing: any message from the phone can set its bypass, and choosing the default mode later does not end it | only the system's check turns it on, and off holds from the next call |
+| browser-use (`browser_use/repl`, [68dd14f](https://github.com/browser-use/browser-use/tree/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl), read on 2026-12-24) | `session.py`, `worker.py` | a password by its name, tied to a site if wanted, taken out of the text the model reads | there, code that the model writes runs in the process that holds the value and can read it; here the value goes to the process that types and to no other |
+| Skyvern (`skyvern/forge/sdk/workflow`, [689a01a](https://github.com/Skyvern-AI/skyvern/blob/689a01adb40399a9b9552e5198ac11a9858aab5d/skyvern/forge/sdk/workflow/context_manager.py), read on 2026-12-24) | `context_manager.py` | the value takes the name's place at the last moment | the same, for a command too, through its own askpass program |
+| Playwright MCP ([5c51bcf](https://github.com/microsoft/playwright-mcp/blob/5c51bcf7ed3e6125c0980dffa02faf5257677779/config.d.ts), read on 2026-12-24) | `config.d.ts` | it says that hiding secrets from the model is a convenience and not a security feature | the same is said here of the whole mode: a rule and not a wall |
 | Zed (`crates/agent_servers`, [51241d4](https://github.com/zed-industries/zed/tree/51241d4/crates/agent_servers), read on 2026-12-24) | `acp.rs` | each message finds its session by its id | there all sessions share one queue without a maximum, and somebody has to ask for the end of one that nobody took; here each has a queue of its own with a maximum, and a session that nobody holds is always told to end |
 | vibe-kanban (`crates/executors`, [09576b3e65](https://github.com/BloopAI/vibe-kanban/tree/09576b3e65/crates/executors), read on 2026-12-24) | the executors | each vendor's CLI behind one trait | there a start hands back a process that somebody else has to end, and only the start shows that a CLI is missing; here one future is the whole agent, and a node offers only what is there |
 | Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2, read on 2026-12-24) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
@@ -275,56 +277,6 @@ answer.
 
 `crates/eileen-cli/tests/it/mesh.rs` runs a whole node with the real `eileen-shim`, and with a stub in place
 of the claude CLI. No real Claude has run on one yet.
-## Pairing, as built
-
-One computer shows a code (`eileen_mesh::serve::Node::invite`), and it is typed on the other
-(`Node::join`). The one that showed it gives the other one orders from then on. What building it settled:
-
-- **Both people compare and say yes**, as D96 wants. The code alone cannot stand for the yes of whoever
-  typed it. Somebody who saw it on the screen could join first, or answer at the home's address, and would
-  give the orders from then on. So each computer shows the fingerprint of the one it met, and asks.
-- **A code can be taken back until it is proved.** It is good for one computer and one minute. A newer
-  code, or closing the question, takes it back also from a connection that has asked to pair already.
-- **All addresses of a name are tried at once.** A stranger at one of them can take the connection and say
-  nothing. One address after the other, each such stranger cost 10 s of the code's minute. Now the other
-  computer dials them side by side, and is through with all of them within 21 s. The home proves itself
-  only on the connection that used up the code, so both always settle on the same one.
-- **The last yes has to arrive.** Each person has 120 s, and the computer whose person said yes first waits
-  10 s longer. The one whose person says yes last is paired only when the other one has hung up, as that
-  one does when it hears the yes.
-- **One of the two can still end up paired alone**, if the connection breaks at that moment. After a cut it
-  is the one whose person said yes last, and after a silence it is the other one. No exchange of messages
-  rules that out. The two cannot talk then. Pairing again puts it right, and they talk at once.
-- **The last yes cannot be taken back**, since the other computer may have heard it. So the rest is done
-  even if the person closes the question then. Before that yes is sent, the computer makes sure that it can
-  pair: it keeps a place for the other one among the 16, so two that pair at once never get the same place.
-
-`serve/tests/pairing/drawn.rs` draws pairings from a seed, with a network that cuts, holds, delays, damages
-and doubles messages, slow people, newer codes and others who come with the code or without. It checks that
-only computers whose people both said yes are ever paired.
-
-## Claude on a node, as built
-
-`eileen-cli`'s `mesh::agent` decides for one agent, without IO. What the plan left open:
-
-- **One end for each message.** The home counts ends to know when an agent is idle, and the CLI promises
-  none: what it is given during a turn can join that turn. So a message goes to it only once the turn
-  before is over, and that turn's one result ends it, failed and interrupted turns too. A result does not
-  say whose it is. The harness lets nobody but Eileen begin a turn, so one that comes during a message's
-  turn counts as that message's.
-- **An interrupt is repeated.** The CLI may pass over one that comes before it began with a message. So
-  another follows every 10 s while the turn goes on, and after six the agent is ended.
-- **A session has a minute to begin.** One that has a message and has shown no init by then is ended, so
-  that it does not keep a place of the node's for nothing.
-- **A question belongs to one use of `ask_user`.** The vendor gives each use an id, the hook brings it
-  before the call does, and only the turn that let a use through can open its question. So a call that an
-  interrupted turn left behind asks nobody, and of two questions in the same words the right one closes.
-  An answer that crosses with the end of its question comes to the agent with its next message.
-- **Nobody is asked for a secret.** A question for a password, a PIN, a one-time code or a card number is
-  refused, and the agent is told to let the person do that step. `mesh::question` knows the common
-  ways to ask for one in English, and not all of them. It is a net and not a proof.
-- **A permission is denied at once for now.** The CLI asks for one through `approve`. Nobody at the home
-  can give it yet, so the agent is told to go on without it or to ask with `ask_user`.
 
 ## Pairing, as built
 
@@ -365,6 +317,56 @@ One computer shows a code (`eileen_mesh::serve::Node::invite`), and it is typed 
 `serve/tests/pairing/drawn.rs` draws pairings from a seed, with a network that cuts, holds, delays, damages
 and doubles messages, slow people, newer codes and others who come with the code or without. It checks that
 only computers whose people both said yes are ever paired.
+
+## The command, as built
+
+`eileen mesh serve` is a node; `pair`, `join`, `list`, `forget` and `mcp` are what a person or their Claude
+does with one (`eileen-cli`'s `mesh` module). What building it settled:
+
+- **One folder, one process.** What a computer keeps for Mesh is in the folder `mesh` of Eileen's data
+  folder, and whoever changes it holds its lock. So `pair`, `join` and `forget` say that `serve` has to be
+  stopped first, rather than write behind its back. `list` only reads.
+- **Only the word `yes` is a yes.** Both screens show one value made of both computers' keys and what a yes
+  allows, and then ask whether both show the same. An empty line, `no` and the end of the input are a no.
+  Anything else is asked again. After the yes, each person gives the other computer a name, and a second `yes`
+  is none. At first that name was the yes. A letter that was typed too early and the Enter that was to refuse
+  then paired the two, and so did `no`. On the computer that joins, that lets the other one run programs.
+- **What was typed before a question is no answer to it.** All of the question is on the screen first. Then
+  the lines typed until that moment are thrown away, and so is one that was only begun. A key that is no
+  text, such as Esc, is no part of a line. So `laptop` and the same with Ctrl+G are one name, and a name
+  stands for one computer.
+- **What can come to nothing is said before anybody compares anything.** An address is checked as it is
+  typed, and the whole command that the other computer shows can be pasted in its place. A computer that
+  has 16 others says at the start that it takes no more, whichever computer was to come.
+- **Ctrl+C is a no, until both have said yes.** From then on the other computer may count the two as
+  paired, so `pair` and `join` finish that first, within ten seconds. Where one of the two may have
+  ended up paired alone, both say so and what to do. Nothing says "nothing changed" when that is not
+  known.
+- **The code is never an argument.** Other programs can read a program's arguments, and a shell keeps them.
+  The command to run on the other computer is shown without the code.
+- **`eileen mesh mcp` is the shim.** It gives its place to `eileen-shim --role session` with the path of the
+  node's session file, so nothing of Eileen's stands between Claude Code and the shim.
+- **A computer that only joined opens nothing.** It dials its homes, listens on no port, and has no door for
+  its person's own Claude, since nobody there may give orders.
+- **A computer keeps the address at which it paired.** So a home whose port is taken cannot just use another
+  one: its computers go on dialling the old one. `serve` says to end the program that has the port, or to
+  take another one in both `pair` and `serve` and pair again. On a computer that joined, it says where it
+  looks for each home. When one was not there for 15 seconds after the start, one line says why and what to
+  look at there. It comes once, and the computer goes on trying.
+- **A terminal that stands still holds up nothing.** Whoever writes to one waits while somebody selects text
+  in it or has stopped it with Ctrl+S. At first the node itself wrote: it was away for the others after half
+  a minute, and did not end when it was told to. Now a thread of its own writes what a person reads, and the
+  end waits for that one for two seconds at most.
+- **It ends in order.** The node says goodbye and its agents end first, since they work through the servers.
+  Those and the run's mark end then. The door is one of them, so it closes last, and a call that comes
+  meanwhile still gets its answer.
+
+A person's Claude Code gets the tools with
+
+    claude mcp add --scope user eileen-mesh -- /path/to/eileen mesh mcp
+
+`eileen-shim` has to stand beside that `eileen`, and `eileen mesh serve` has to run from the same folder,
+since the shim and the node check each other's program.
 
 ## The backend trait, as built
 
@@ -445,11 +447,12 @@ What the plan left open:
   nothing brings it back.
 - **A permission does not end a wait.** Only the person can give it, in Eileen, so the caller would only
   wait again.
-- **A recap is computed, from the newest entry back.** It covers what can be read in its time, as a rule no
-  more than 1,000 entries, and counts the others in `older`. How the last turn went can lie before what it
-  covers, and so can the start of a tool that failed only now. For those it looks as far back once more.
-  When the first is not found in time, `mesh_recap` gives an error. When only the second is not, the recap
-  leaves out that the tool failed.
+- **A recap is computed, from the newest entry back.** However few entries a page brings, the last ones come
+  first, so nobody takes old words for them. It covers what can be read in its time, as a rule no more than
+  1,000 entries, and counts the others in `older`. How the last turn went can lie before what it covers, and
+  so can the start of a tool that failed only now. For those it looks as far back once more. When the first
+  is not found in time, `mesh_recap` gives an error. When only the second is not, the recap leaves out that
+  the tool failed.
 - **Known limit: a recap that could not be read in time says that nothing failed.** Its `until` is 0, and
   what a model reads of `mesh_wait` says to call `mesh_recap` then. The contract's `failed` has no word for
   "not known".
@@ -473,3 +476,12 @@ What the plan left open:
   the other started, such as one Job Object for the whole logon that every child joins first.
 - What the real CLI does with an interrupt, how long it waits for an answer, and whether it sends its id of
   a tool use with every call, needs a run on a signed-in computer.
+- The first run between two computers pairs with a typed code. Section 6.13's acceptance 1 names a QR code,
+  which needs the phone of stage S5 to read it.
+- Nobody can pair or forget a computer while `serve` runs.
+- On Windows a line that was only begun before a question still becomes a part of its answer, since Eileen
+  does not empty the console there yet.
+- On macOS a program that has ended stays in the list of processes until its terminal has shown the rest of
+  what it was given, also an `eileen mesh serve`. Its port and its folder are free by then.
+- Cancelling a call of a tool stops the wait and not what it asked for (`eileen-mcp`'s `bridge`).
+- On macOS a node that crashes leaves its agents to end by themselves once their input closes.

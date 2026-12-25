@@ -1,5 +1,5 @@
 //! Outside agents that use Eileen's tools (BUILD.md section 2.19, decision D105): who is
-//! connected, what each may call and what becomes of its calls.
+//! connected, what each may call, what becomes of its calls, and how a stop reaches it.
 //!
 //! [`Guests`] is pure, cloneable and hashable, as [`crate::turn::Turns`] is. It is given the
 //! time, what the user commands and answers, and what the agents call, and what it wants done
@@ -11,8 +11,8 @@
 //!   program gives changes what it may do.
 //! - What only the user can do takes a [`User`]. An answer to a question has to come from where
 //!   an approval can, and the core has checked it as section 2.5 says before it gets here.
-//! - Each call is judged by the facts the core found for it. One that needs the user is refused:
-//!   the questions about calls are WP16's next step.
+//! - Each call is judged by the facts the core found for it, and a yes is for exactly what the
+//!   question named: the same call on another target is asked about again.
 //!
 //! Every input first acts on the waits that are over, so an answer or a call that comes after its
 //! deadline finds it passed, however late the core's timer runs. A result alone is taken before
@@ -29,13 +29,19 @@ use eileen_contracts::jobs::Route;
 mod call;
 mod job;
 mod level;
+mod stop;
 mod table;
 mod user;
 
-pub use call::{Call, Facts, MAX_CALLS, NotYet, Refusal, Reply, Request};
+pub use call::{Call, Facts, MAX_CALLS, Need, NotYet, Refusal, Reply, Request};
 use job::{Cx, Job};
 pub use level::Level;
-pub use table::{Agent, KeyDigest, MAX_AGENTS, MAX_ENDED, Seen, Standing, Table};
+use stop::{Aloud, Tellings};
+pub use stop::{Given, Stop, Told};
+pub use table::{
+    Agent, Closed, KeyDigest, MAX_AGENTS, MAX_ALLOWED, MAX_DENIALS, MAX_ENDED, Seen, Standing,
+    Table,
+};
 pub use user::User;
 
 /// The most connections open at once, all agents together.
@@ -49,13 +55,17 @@ pub struct Waits {
     pub answer: u64,
     /// For the user to answer a question.
     pub question: u64,
-    /// For the agent to come back for a result that no call was waiting for.
+    /// For the agent to come back for a yes, a no or a result that no call was waiting for.
     pub keep: u64,
     /// For something an agent started to be over, before Eileen stops it.
     pub run: u64,
     /// For another call, before the agent's job ends. Longer than `answer`, so a call that has
     /// no answer yet is never in a job that is due to end.
     pub idle: u64,
+    /// For another call, while the agent still counts as at work.
+    pub at_work: u64,
+    /// For what comes of telling an agent to stop.
+    pub tell: u64,
     /// For a program to come with a new key, before that lapses.
     pub unused: u64,
     /// For another call, before the agent's key lapses.
@@ -74,6 +84,8 @@ impl Waits {
         keep: 5 * 60_000_000_000,
         run: 10 * 60_000_000_000,
         idle: 10 * 60_000_000_000,
+        at_work: 60_000_000_000,
+        tell: 5_000_000_000,
         unused: 24 * 3_600_000_000_000,
         silent: 90 * 24 * 3_600_000_000_000,
         noted: 24 * 3_600_000_000_000,
@@ -102,7 +114,7 @@ pub struct Now {
 pub struct Connection(pub u64);
 
 /// A question to the user. It is known by all it says, so an answer is only ever to what the user
-/// saw. One is open at a time.
+/// saw. One of the first two kinds is open at a time, and one of the third for each agent.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Question {
     /// Whether to connect this agent, or to connect it anew, which starts it over.
@@ -111,11 +123,23 @@ pub enum Question {
         agent: Route,
         /// A program asked, not the user, and the question says so.
         program: bool,
+        /// A stop of the user's keeps the tools closed to this agent. A yes lets it go on, and
+        /// the question says that too.
+        stopped: bool,
     },
     /// Whether to raise this agent to [`Level::SeeAndControl`].
     Raise {
         /// The agent.
         agent: Route,
+    },
+    /// Whether to do what this agent called for.
+    Call {
+        /// The agent.
+        agent: Route,
+        /// The call that raised the question. Later ones for the same wait for the same answer.
+        call: CallId,
+        /// What the call needs of the user.
+        need: Need,
     },
 }
 
@@ -124,8 +148,12 @@ pub enum Question {
 pub enum Answer {
     /// No.
     No,
-    /// Yes.
+    /// Yes, to this once.
     Yes,
+    /// Yes, and from now on for this site, scheme or app.
+    FromNowOn,
+    /// Yes, and from now on for every site.
+    EverySite,
 }
 
 /// Why the user is not asked to connect an agent, or to give it more.
@@ -145,12 +173,23 @@ pub enum NotAsked {
     Raised,
 }
 
+impl Question {
+    /// The agent it is about.
+    const fn agent(&self) -> Route {
+        match self {
+            Self::Connect { agent, .. } | Self::Raise { agent } | Self::Call { agent, .. } => {
+                *agent
+            }
+        }
+    }
+}
+
 impl fmt::Display for NotAsked {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::OwnName => f.write_str("that is the assistant's own name"),
             Self::Full => write!(f, "{MAX_AGENTS} agents are connected; disconnect one first"),
-            Self::Barred => f.write_str("the user said no; only they can ask now"),
+            Self::Barred => f.write_str("the user said no or stopped it; only they can ask now"),
             Self::Open => f.write_str("the user is being asked about an agent already"),
             Self::NoAgent => f.write_str("no agent of that name is connected"),
             Self::Raised => f.write_str("that agent sees and controls already"),
@@ -222,6 +261,19 @@ pub enum Act {
     Answer(CallId, Reply),
     /// Let go of the result of what this call started: nobody came for it, or can any more.
     Forget(CallId),
+    /// Stop the agent behind this connection as the user would: its Stop button, or "stop" in its
+    /// chat. What comes of it goes to [`Guests::told`] within [`Waits::tell`], or nowhere: later
+    /// it could be taken for what came of the next stop.
+    Tell(Connection),
+    /// Show the user what came of a stop.
+    CameOf {
+        /// The agent.
+        agent: Route,
+        /// What came of telling it.
+        told: Told,
+        /// Say it too, unless Eileen is muted or in a call.
+        aloud: bool,
+    },
 }
 
 /// The outside agents, their connections and their jobs.
@@ -234,16 +286,18 @@ pub struct Guests {
     connections: BTreeMap<Connection, Route>,
     /// The open jobs, one for each agent at most.
     jobs: BTreeMap<Route, Job>,
+    /// The agents being told to stop.
+    tellings: Tellings,
 }
 
 impl Guests {
     /// The agents that `table` holds, at a start of the core. None has a connection yet, and
     /// nothing a job held is left, but the jobs that were open still are. When their agents last
-    /// called is not known, so they count as having called just now.
+    /// called is not known, so for a stop they count as having called just now.
     #[must_use]
     pub fn restore(table: Table, waits: Waits, now: MonoTime) -> Self {
         let open = table.agents.iter().filter(|(_, entry)| entry.job_open);
-        let jobs = open.map(|(agent, _)| (*agent, Job::new(now))).collect();
+        let jobs = open.map(|(agent, _)| (*agent, Job::new(*agent, now))).collect();
         Self { waits, table, jobs, ..Self::default() }
     }
 
@@ -278,7 +332,8 @@ impl Guests {
         if by.is_none() && self.asking.is_some() {
             return Err(NotAsked::Open);
         }
-        self.ask(Question::Connect { agent, program: by.is_none() }, now, out);
+        let stopped = entry.is_some_and(|entry| entry.closed.is_some());
+        self.ask(Question::Connect { agent, program: by.is_none(), stopped }, now, out);
         Ok(())
     }
 
@@ -313,9 +368,19 @@ impl Guests {
         if !by.approves {
             return;
         }
-        if self.asking.take_if(|(open, _)| open == question).is_some() {
-            self.settle(question, answer == Answer::Yes, now, out);
+        let Question::Call { agent, need, .. } = question else {
+            if self.asking.take_if(|(open, _)| open == question).is_some() {
+                self.settle(question, answer != Answer::No, now, out);
+            }
+            return;
+        };
+        let entry = self.table.agents.get_mut(agent);
+        let job = self.jobs.get_mut(agent).filter(|job| job.asks(question));
+        if let (Some(entry), Some(job)) = (entry, job) {
+            let verdict = entry.answered(need, answer);
+            job.answered(verdict, &mut Cx { now: now.mono, waits: &self.waits, out });
         }
+        self.catch_up(now, out);
     }
 
     /// The runtime made the key that [`Act::MakeKey`] asked for. If it was asked twice, the last
@@ -334,10 +399,21 @@ impl Guests {
     }
 
     /// Ends an agent at once: its key, its connections and its calls. Nothing but a new yes of
-    /// the user brings it back.
-    pub fn disconnect(&mut self, agent: Route, now: Now, out: &mut Vec<Act>) {
+    /// the user brings it back. `by` is the user, or `None` for a program.
+    pub fn disconnect(&mut self, agent: Route, by: Option<User>, now: Now, out: &mut Vec<Act>) {
         self.catch_up(now, out);
+        // The next question to connect it would not speak of a stop, so no program gets to ask it.
+        let stopped = self.table.agents.get(&agent).is_some_and(|entry| entry.closed.is_some());
+        self.table.barred |= stopped && by.is_none();
         self.end(agent, now, out);
+    }
+
+    /// The user opened the agent's row on the HUD: Eileen may ask for it again.
+    pub fn row_opened(&mut self, agent: Route, _by: User, now: Now, out: &mut Vec<Act>) {
+        self.catch_up(now, out);
+        if let Some(entry) = self.table.agents.get_mut(&agent) {
+            entry.denials = 0;
+        }
     }
 
     /// A shim that brought this key opened a connection: which agent it is. A key that has lapsed
@@ -376,8 +452,8 @@ impl Guests {
     }
 
     /// An agent called. The call is answered within [`Waits::answer`] from now, unless its client
-    /// takes it back first. Every call opens the agent's job, one that is refused too: an agent
-    /// that keeps trying is at work.
+    /// takes it back first. Every call opens the agent's job, one that is refused too: a stop
+    /// reaches the agents whose job is open, and an agent that keeps trying is at work.
     pub fn call(&mut self, call: Call, now: Now, out: &mut Vec<Act>) {
         self.catch_up(now, out);
         let agent = self.connections.get(&call.connection).copied();
@@ -392,7 +468,7 @@ impl Guests {
         let job = self.jobs.entry(agent).or_insert_with(|| {
             out.push(Act::JobOpened(agent));
             entry.job_open = true;
-            Job::new(now.mono)
+            Job::new(agent, now.mono)
         });
         let refused = entry.refuses(&call.request);
         job.called(call, refused, &mut Cx { now: now.mono, waits: &self.waits, out });
@@ -402,8 +478,13 @@ impl Guests {
     /// That of a call which is over by now is of no use.
     pub fn found(&mut self, call: CallId, facts: &Facts, now: Now, out: &mut Vec<Act>) {
         self.catch_up(now, out);
-        let mut cx = Cx { now: now.mono, waits: &self.waits, out };
-        self.jobs.values_mut().any(|job| job.found(call, facts, &mut cx));
+        for (agent, job) in &mut self.jobs {
+            let mut cx = Cx { now: now.mono, waits: &self.waits, out };
+            let entry = self.table.agents.get_mut(agent);
+            if entry.is_some_and(|entry| job.found(call, facts, entry, &mut cx)) {
+                break;
+            }
+        }
         self.catch_up(now, out);
     }
 
@@ -435,6 +516,65 @@ impl Guests {
         self.catch_up(now, out);
     }
 
+    /// The user's stop: closes the tools to the agents it reaches, and tells them to stop. All
+    /// of it comes out of this one step. A question about such an agent itself is over with a No,
+    /// or a later yes would undo a stop that it does not speak of. The user hears what came of a
+    /// stop by name. After a plain one, which may have been about something else, they hear only
+    /// of an agent that is still there and was not reached, and only when that stop closed the
+    /// tools to it.
+    pub fn stop(&mut self, stop: Stop, now: Now, out: &mut Vec<Act>) {
+        self.catch_up(now, out);
+        let named = stop.agent.is_some();
+        let reaches = |agent, has_job: bool| stop.agent.map_or(has_job, |named| named == agent);
+        let about = |open: &Question| reaches(open.agent(), self.jobs.contains_key(&open.agent()));
+        if let Some((question, _)) = self.asking.take_if(|(open, _)| about(open)) {
+            out.push(Act::Withdraw(question.clone()));
+            self.settle(&question, false, now, out);
+        }
+        for (&agent, entry) in &mut self.table.agents {
+            let job = self.jobs.get_mut(&agent);
+            if !reaches(agent, job.is_some()) {
+                continue;
+            }
+            let aloud = if named {
+                Aloud::Always
+            } else if entry.closed.is_none() {
+                Aloud::IfNotReached
+            } else {
+                Aloud::No
+            };
+            entry.stopped(named);
+            let at_work = job.as_ref().is_some_and(|job| job.at_work(now.mono, &self.waits));
+            if let Some(job) = job {
+                let mut cx = Cx { now: now.mono, waits: &self.waits, out };
+                job.close(Refusal::Stopped, &mut cx);
+            }
+            if stop.tells && (named || at_work) {
+                let due = after(now.mono, self.waits.tell);
+                self.tellings.tell((agent, aloud), &self.connections, due, out);
+            }
+        }
+        self.catch_up(now, out);
+    }
+
+    /// This is what came of telling the agent behind a connection to stop.
+    pub fn told(&mut self, connection: Connection, told: Told, now: Now, out: &mut Vec<Act>) {
+        self.catch_up(now, out);
+        self.tellings.told(connection, told);
+        self.catch_up(now, out);
+    }
+
+    /// The user lets agents go on: with no name, those that a stop with no name closed the tools
+    /// to; with a name, that one, whichever stop it was.
+    pub fn go_on(&mut self, agent: Option<Route>, _by: User, now: Now, out: &mut Vec<Act>) {
+        self.catch_up(now, out);
+        for (&name, entry) in &mut self.table.agents {
+            if agent.map_or_else(|| entry.closed == Some(Closed::UntilContinue), |a| a == name) {
+                entry.closed = None;
+            }
+        }
+    }
+
     /// Acts on every wait that is over, as every other input does first.
     pub fn tick(&mut self, now: Now, out: &mut Vec<Act>) {
         self.catch_up(now, out);
@@ -445,7 +585,24 @@ impl Guests {
     pub fn next_deadline(&self) -> Option<MonoTime> {
         let asking = self.asking.iter().map(|(_, due)| *due);
         let jobs = self.jobs.values().filter_map(|job| job.next_deadline(&self.waits));
-        asking.chain(jobs).min()
+        asking.chain(jobs).chain(self.tellings.next_deadline()).min()
+    }
+
+    /// The same agents with every instant `ns` earlier, and none before zero. What they do next
+    /// depends only on how long ago things were, so a search moves two states to one instant to
+    /// tell whether they are the same.
+    #[must_use]
+    pub fn earlier_by(&self, ns: u64) -> Self {
+        let mut earlier = self.clone();
+        for agent in earlier.table.agents.values_mut() {
+            agent.earlier_by(ns);
+        }
+        let asking = earlier.asking.iter_mut().map(|(_, due)| due);
+        let jobs = earlier.jobs.values_mut().flat_map(Job::instants);
+        for at in asking.chain(jobs).chain(earlier.tellings.instants()) {
+            at.0 = at.0.saturating_sub(ns);
+        }
+        earlier
     }
 
     fn catch_up(&mut self, now: Now, out: &mut Vec<Act>) {
@@ -455,13 +612,21 @@ impl Guests {
         }
         self.jobs.retain(|agent, job| {
             let Some(entry) = self.table.agents.get_mut(agent) else { return false };
-            job.tick(&mut Cx { now: now.mono, waits: &self.waits, out });
+            if job.tick(&mut Cx { now: now.mono, waits: &self.waits, out }) {
+                entry.denied();
+            }
             if job.idle(now.mono, &self.waits) {
                 entry.job_open = false;
                 out.push(Act::JobEnded(*agent));
             }
             entry.job_open
         });
+        let (agents, connections) = (&self.table.agents, &self.connections);
+        let closed = |agent| {
+            agents.get(&agent).is_some_and(|entry| entry.closed.is_some())
+                && connections.values().any(|of| *of == agent)
+        };
+        self.tellings.tick(now.mono, closed, out);
     }
 
     /// Opens a question about an agent itself, in the place of one that is open.
@@ -476,10 +641,10 @@ impl Guests {
     /// A question about an agent itself is over: with a yes, or without.
     fn settle(&mut self, question: &Question, yes: bool, now: Now, out: &mut Vec<Act>) {
         match question {
-            Question::Connect { agent, .. } if yes => {
+            Question::Connect { agent, program, .. } if yes => {
                 self.end(*agent, now, out);
                 self.table.agents.insert(*agent, Agent::new(now.wall));
-                self.table.barred = false;
+                self.table.barred &= *program;
                 out.push(Act::MakeKey(*agent));
             }
             Question::Connect { .. } => self.table.barred = true,
@@ -489,6 +654,7 @@ impl Guests {
                     out.push(Act::ToolsChanged(*agent));
                 }
             }
+            Question::Call { .. } => {}
         }
     }
 
@@ -503,7 +669,8 @@ impl Guests {
         }
     }
 
-    /// Ends an agent, if it is connected.
+    /// Ends an agent, if it is connected. If it is being told to stop, the user still hears what
+    /// comes of that.
     fn end(&mut self, agent: Route, now: Now, out: &mut Vec<Act>) {
         self.close(agent, now, out);
         let Some(entry) = self.table.agents.remove(&agent) else { return };

@@ -154,17 +154,17 @@ pub fn answer(id: SnapshotId, tree: &ElementTree, call: &DesktopTree) -> Result<
 }
 
 /// An element of the read, in reading order: each one is followed by what it holds.
-struct Placed<'a> {
-    index: u32,
-    info: &'a ElementInfo,
+pub(crate) struct Placed<'a> {
+    pub(crate) index: u32,
+    pub(crate) info: &'a ElementInfo,
     /// Where the element it is in comes.
-    parent: Option<usize>,
+    pub(crate) parent: Option<usize>,
     is_empty: bool,
 }
 
 /// The elements of a read in reading order. A read may list them level by level, and it promises
 /// each one after the one it is in. One that is not stands on its own.
-fn in_reading_order(tree: &ElementTree) -> Vec<Placed<'_>> {
+pub(crate) fn in_reading_order(tree: &ElementTree) -> Vec<Placed<'_>> {
     let mut held: BTreeMap<Option<u32>, Vec<(u32, &ElementInfo)>> = BTreeMap::new();
     for (index, node) in (0_u32..).zip(&tree.nodes) {
         let parent = node.parent.filter(|parent| *parent < index);

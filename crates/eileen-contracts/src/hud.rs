@@ -6,8 +6,9 @@
 //! `{"v":1,"input":{...},"physical":true}` per line ([`HudInputLine`]); at most
 //! [`MAX_LINE_BYTES`] per line. `physical` is false unless the click passed the check of
 //! BUILD.md section 2.9, and always false on Linux; the core ignores non-physical approvals, mute
-//! changes, heard lines (`RunHeardLine`), draft and line approvals, "start it anyway" and
-//! first-run consent. Emptying the consent box only takes consent back, so it always counts.
+//! changes, heard lines (`RunHeardLine`), draft and line approvals, accepted route proposals
+//! (`AcceptRoute`), "start it anyway" and first-run consent. Emptying the consent box only takes
+//! consent back, so it always counts.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -17,10 +18,11 @@ use crate::bus::VoiceApproval;
 use crate::config::DiffLine;
 use crate::desktop::Rect;
 use crate::ids::{
-    ApprovalId, JobId, Personal, PressId, ProposalId, RouteProposalId, SkillId, TurnId, Untrusted,
-    WallTime,
+    ApprovalId, CallId, JobId, Personal, PressId, ProposalId, RouteProposalId, SkillId, TurnId,
+    Untrusted, WallTime,
 };
 use crate::jobs::{JobStatus, Tier};
+use crate::learn::RouteKind;
 use crate::machine::{FitChoice, FitPause, MachineBench, MachineClass, StagedFeature};
 use crate::record::BlobRef;
 use crate::schema::Registry;
@@ -88,7 +90,7 @@ pub struct HudState {
     pub suggestions: Vec<String>,
     /// The first run's view, while it runs.
     pub first_run: Option<FirstRunView>,
-    /// The small indicators.
+    /// The small indicators, and what the strip's Back and "Save a test" act on.
     pub indicators: Indicators,
 }
 
@@ -310,6 +312,10 @@ pub enum HudPanel {
     },
     /// A settings proposal.
     Settings(SettingsPanel),
+    /// The common settings as clickable controls (BUILD.md section 1, E14): where the HUD sits,
+    /// its size and opacity, and whether it shows what was heard, read from `HudState.layout`.
+    /// Each control sends `HudInput::SetSetting` through the normal settings flow.
+    CommonSettings,
     /// A drafted skill held for review.
     DraftReview {
         /// The skill.
@@ -319,29 +325,12 @@ pub enum HudPanel {
         /// The lines held for approval.
         held_lines: Vec<u32>,
     },
-    /// A route proposal, shown only from registry fields.
-    RouteProposal {
-        /// The proposal.
-        proposal: RouteProposalId,
-        /// The app.
-        app: String,
-        /// The server's name.
-        server: Untrusted<String>,
-        /// The verified namespace's display.
-        publisher: Option<String>,
-        /// The namespace is a domain listed for this app.
-        from_app_vendor: bool,
-        /// Matched to a registry entry.
-        verified: bool,
-        /// The package.
-        package: Option<Untrusted<String>>,
-        /// The source repository.
-        source_url: Untrusted<String>,
-        /// The worker's note, fenced.
-        note: Untrusted<String>,
-    },
+    /// A route proposal.
+    RouteProposal(RoutePanel),
     /// Voices to pick from.
     VoicePicker {
+        /// The picker's id, for the answer.
+        id: u64,
         /// The voices.
         voices: Vec<String>,
         /// A sample of each.
@@ -423,6 +412,35 @@ pub struct SettingsPanel {
     pub needs_yes: bool,
 }
 
+/// A route proposal on the HUD. A server's fields come from its registry entry alone. No registry
+/// vouches for the other kinds, so `verified` is false and Claude suggested them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct RoutePanel {
+    /// The proposal.
+    pub proposal: RouteProposalId,
+    /// The app.
+    pub app: String,
+    /// The kind of route, which decides what accepting it does ([`HudInput::AcceptRoute`]).
+    pub kind: RouteKind,
+    /// The server's name; for links to the app the scheme they start with, with its colon
+    /// (`obsidian:`); for its scripting interface what the guide is called.
+    pub server: Untrusted<String>,
+    /// The verified namespace's display.
+    pub publisher: Option<String>,
+    /// The namespace is a domain listed for this app.
+    pub from_app_vendor: bool,
+    /// Matched to a registry entry.
+    pub verified: bool,
+    /// What accepting a server installs: the package's name, its exact version and where it comes
+    /// from, as in `@bmd/resolve-mcp@1.2.0 (npm)`. A server without one cannot be accepted.
+    pub package: Option<Untrusted<String>>,
+    /// The server's source repository, or the guide's link. The core sends none with a user name
+    /// before its site, as in `https://example.com@other.example`, which reads as the wrong site.
+    pub source_url: Untrusted<String>,
+    /// The worker's note, fenced.
+    pub note: Untrusted<String>,
+}
+
 /// One credits line.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct Credit {
@@ -448,7 +466,7 @@ pub struct FirstRunView {
     pub reveal: bool,
 }
 
-/// The small indicators.
+/// The small indicators, and what the strip's Back and "Save a test" act on.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[expect(clippy::struct_excessive_bools, reason = "one flag per indicator")]
 pub struct Indicators {
@@ -468,6 +486,14 @@ pub struct Indicators {
     pub desktop_jobs_paused: bool,
     /// The machine chip, which replaces the low-memory flag (section 2.16).
     pub machine: Option<MachineChip>,
+    /// The last `Show`, by its call, while the window it brought forward is still in front and the
+    /// one that had the front before is still open, so the strip offers Back (section 2.6, "Showing
+    /// the user something"). Once the user has moved to another window the offer ends, because going
+    /// back would take them away from it.
+    pub go_back: Option<CallId>,
+    /// The last request, while "save that as a test" can save it, so the strip offers "Save a
+    /// test" for it (section 1, E15). The offer ends once it is saved.
+    pub save_test: Option<TurnId>,
 }
 
 /// The machine chip (section 2.16): the plan's class, what the live re-check let go and why,
@@ -511,8 +537,13 @@ pub enum HudInput {
     PauseDesktopJobs,
     /// Continue desktop jobs.
     ContinueDesktopJobs,
-    /// Save the last request as a scenario.
-    SaveScenario,
+    /// Save a request as a scenario. It names the turn that the strip offered, so a click cannot
+    /// save a request that came in after the user aimed. The core ignores a turn that it has saved
+    /// already or can no longer save.
+    SaveScenario {
+        /// The turn.
+        turn: TurnId,
+    },
     /// Close the panel.
     DismissPanel,
     /// Approve one held line of a draft.
@@ -527,12 +558,20 @@ pub enum HudInput {
         /// The skill.
         skill: SkillId,
     },
-    /// Answer a confirm panel, a contact sheet, a clarifying question or a route proposal.
+    /// Answer a confirm panel, a contact sheet, the voice picker or a clarifying question.
     Answer {
-        /// The question's id.
+        /// The question's id. The panels it answers take their ids from one counter, so an answer
+        /// that arrives after another of them opened is not taken for that one.
         id: u64,
         /// The chosen option.
         option: u8,
+    },
+    /// Accept a route proposal (BUILD.md section 2.5). A server and a link scheme become a Safety
+    /// settings change that asks for the user's approval; a link to an app's scripting interface
+    /// is stored as an approved fact with no further question, so this click is the approval.
+    AcceptRoute {
+        /// The proposal.
+        proposal: RouteProposalId,
     },
     /// "That was for you", by tap.
     RunHeardLine {
@@ -568,8 +607,14 @@ pub enum HudInput {
         /// The error's id.
         error: u64,
     },
-    /// Return the foreground.
-    Back,
+    /// Return the foreground to the window that had it before a `Show`. It names the `Show` that
+    /// the strip offered to go back from, so a click cannot take back a later one. The core ignores
+    /// it once the window that call brought forward is no longer in front, so sent twice it changes
+    /// nothing more.
+    Back {
+        /// The call.
+        show: CallId,
+    },
     /// An audio clip dropped on the strip: starts voice enrollment.
     DropFile {
         /// The file.
@@ -607,6 +652,7 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<HudPanel>();
     r.add::<ContactItem>();
     r.add::<SettingsPanel>();
+    r.add::<RoutePanel>();
     r.add::<Credit>();
     r.add::<FirstRunView>();
     r.add::<Indicators>();

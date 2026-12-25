@@ -2,12 +2,16 @@
 //! HUD click can send is also reached by a phrase the user can say or a hotkey of
 //! `HotkeysConfig`, so no task needs a mouse. [`reach`] matches every `HudInput` variant, so a new
 //! one does not build until it says how it is reached. The phrases are BUILD.md's own words, or a
-//! description where the words vary (an approval's action word, a job's name); once
-//! `eileen-intent` holds the grammar, its tests can check that each resolves to the same input.
-//! The answer is per variant, so a new click that sends a known variant with another meaning (a
-//! `SetSetting` for another key) needs its own check here.
+//! description where the words vary (an approval's action word, a job's name). BUILD.md gives a
+//! setting two examples, "put the HUD bottom left" and "make it smaller", and leaves other wording
+//! to the brain (section 2.11), so the phrases for a size, an opacity and what Eileen hears are
+//! this table's own. Once `eileen-intent` holds the grammar, its tests can check that each phrase
+//! resolves to the same input. The answer is per variant, except for `SetSetting`, whose answer
+//! depends on the key and the value: one without a phrase here is a gap, so a new control fails the
+//! test until it has one.
 
 use eileen_contracts::hud::{FirstRunChoice, HudInput};
+use serde_json::Value;
 
 /// How an input is reached without the mouse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,7 +42,7 @@ pub enum Hotkey {
 /// How `input` is reached without the mouse, or `None` when no click sends it (a dropped voice
 /// clip, which voice enrollment also takes by voice).
 #[must_use]
-pub const fn reach(input: &HudInput) -> Option<Reach> {
+pub fn reach(input: &HudInput) -> Option<Reach> {
     let reach = match input {
         HudInput::Mute => Reach::SayOrPress("mute", Hotkey::Mute),
         // Nothing is captured while muted, so no phrase can end it.
@@ -50,19 +54,18 @@ pub const fn reach(input: &HudInput) -> Option<Reach> {
         HudInput::CancelJob(_) => Reach::Say("cancel <job>"),
         HudInput::PauseDesktopJobs => Reach::SayOrPress("pause the agents", Hotkey::HandsOff),
         HudInput::ContinueDesktopJobs => Reach::Say("continue"),
-        HudInput::SaveScenario => Reach::Say("save that as a test"),
+        HudInput::SaveScenario { .. } => Reach::Say("save that as a test"),
         HudInput::Answer { .. } => Reach::Say("the second one"),
+        HudInput::AcceptRoute { .. } => Reach::Say("add that server"),
         HudInput::RunHeardLine { .. } => Reach::Say("that was for you"),
-        // The only setting a HUD click sends is the machine panel's "Back to automatic", for one
-        // row. The phrase alone sets every fitted setting back (BUILD.md section 2.16).
-        HudInput::SetSetting { .. } => Reach::Say("back to automatic for <setting>"),
+        HudInput::SetSetting { key, value } => setting(key, value.get()),
         HudInput::ConsentOwnVoice { ticked: true } => Reach::Say(CONSENT),
         HudInput::FirstRun { choice, .. } => Reach::Say(first_run(*choice)),
         // The phrase names no job, so with several queued it reaches only one of them
         // (docs/wp/WP8-hud.md, Surprises).
         HudInput::StartAnyway(_) => Reach::Say("start it anyway"),
         HudInput::Fix { .. } => Reach::Say("fix it"),
-        HudInput::Back => Reach::SayOrPress("back", Hotkey::HandsOff),
+        HudInput::Back { .. } => Reach::SayOrPress("back", Hotkey::HandsOff),
         HudInput::DismissPanel
         | HudInput::ApproveSkillLine { .. }
         | HudInput::ApproveDraft { .. }
@@ -70,6 +73,31 @@ pub const fn reach(input: &HudInput) -> Option<Reach> {
         HudInput::DropFile { .. } => return None,
     };
     Some(reach)
+}
+
+/// How a setting is reached: the machine panel's "Back to automatic", or a value on the common
+/// settings panel.
+fn setting(key: &str, value: &Value) -> Reach {
+    let phrase = match (key, value) {
+        // For one row of the machine panel. The phrase alone sets every fitted setting back
+        // (BUILD.md section 2.16).
+        (_, Value::String(value)) if value == "auto" && !key.starts_with("hud.") => {
+            "back to automatic for <setting>"
+        }
+        ("hud.corner", Value::String(corner)) => match corner.as_str() {
+            "top_left" => "put the HUD top left",
+            "top_right" => "put the HUD top right",
+            "bottom_left" => "put the HUD bottom left",
+            "bottom_right" => "put the HUD bottom right",
+            _ => return Reach::Gap,
+        },
+        ("hud.scale_pct", Value::Number(_)) => "set the HUD's size to <n> percent",
+        ("hud.opacity_pct", Value::Number(_)) => "set the HUD's opacity to <n> percent",
+        ("hud.show_transcript", Value::Bool(true)) => "show what you hear",
+        ("hud.show_transcript", Value::Bool(false)) => "hide what you hear",
+        _ => return Reach::Gap,
+    };
+    Reach::Say(phrase)
 }
 
 /// The phrase that ticks the first run's consent box. The first run's row shows this one and
@@ -91,6 +119,8 @@ mod tests {
 
     use eileen_contracts::config::HotkeysConfig;
     use eileen_contracts::hud::HudInput;
+    use eileen_contracts::ids::Personal;
+    use serde_json::{Value, json};
 
     use super::{Hotkey, Reach, reach};
     use crate::protocol::samples::every_input;
@@ -132,6 +162,26 @@ mod tests {
                 r#"{"consent_own_voice":{"ticked":false}}"#,
             ]
         );
+    }
+
+    #[test]
+    fn a_value_that_no_phrase_sets_is_a_gap() {
+        let set = |key: &str, value: Value| {
+            let input = HudInput::SetSetting { key: key.to_owned(), value: Personal::new(value) };
+            reach(&input)
+        };
+        for (key, value) in [
+            ("hud.corner", json!("middle")),
+            ("hud.corner", json!("auto")),
+            ("hud.scale_pct", json!("auto")),
+            ("hud.scale_pct", json!("125")),
+            ("hud.opacity_pct", json!(true)),
+            ("hud.show_transcript", json!("auto")),
+            ("hud.suggestions", json!(false)),
+            ("routing.hot_spare", json!("on")),
+        ] {
+            assert_eq!(set(key, value.clone()), Some(Reach::Gap), "{key} {value}");
+        }
     }
 
     /// The defaults [`Hotkey`]'s docs state: only mute is bound until the user binds the others.

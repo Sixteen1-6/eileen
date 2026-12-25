@@ -63,13 +63,16 @@ async fn an_agent_is_not_held_to_a_computer_while_another_could_not_be_asked() {
         let told = after.call("mesh_tell", tell.clone()).await.unwrap();
         assert_eq!(told["machine"], "Laptop", "for this call, nobody else has it");
         after.net.set(0, Way::There);
-        let words = after.call("mesh_tell", tell).await.unwrap_err();
         let both = format!(
             "Two computers say that they have the agent {}, \"Desk\" and \"Laptop\", so nothing was \
              asked of either. Tell the person: one of them says what is not so.",
             agent.as_str().unwrap()
         );
-        assert_eq!(words, both, "{way:?}");
+        let wait = json!({"agents": [agent]});
+        for (tool, args) in [("mesh_tell", tell), ("mesh_wait", wait)] {
+            let words = after.call(tool, args).await.unwrap_err();
+            assert_eq!(words, both, "{tool} {way:?}");
+        }
         assert_eq!(after.count().await, [1, 1, 0], "nobody can say here which of the two it is");
     }
 }

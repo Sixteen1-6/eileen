@@ -60,21 +60,24 @@ pub(super) const USER_PATH: &str =
     if cfg!(windows) { r"C:\eileen-test\bin" } else { "/eileen-test/bin" };
 
 /// Variables the user's environment holds that the worker denylist removes (section 2.12).
-pub(super) const DENIED: [(&str, &str); 6] = [
+pub(super) const DENIED: [(&str, &str); 7] = [
     ("ANTHROPIC_API_KEY", "not-a-real-key"),
     ("CLAUDE_CONFIG_DIR", "/nowhere/claude-config"),
     ("GH_TOKEN", "not-a-real-token"),
     ("AWS_PROFILE", "not-a-real-profile"),
     ("STRIPE_API_KEY", "not-a-real-key"),
     ("SERVICE_SECRET", "not-a-real-secret"),
+    ("GIT_DIR", "/nowhere/.git"),
 ];
 
-/// The variables Eileen sets in every session after the policy has run, whatever the user's
-/// environment held (`eileen_harness::session`).
-const SESSION_VARS: [&str; 13] = [
+/// The variables Eileen sets in a worker's session, whatever the user's environment held
+/// (`eileen_harness::session`).
+const SESSION_VARS: [&str; 15] = [
     "ENABLE_CLAUDEAI_MCP_SERVERS",
+    "CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR",
     "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
     "CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING",
+    "CLAUDE_CODE_DISABLE_IN_PROCESS_SHELL_READS",
     "CLAUDE_CODE_DISABLE_WORKFLOWS",
     "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS",
     "MAX_MCP_OUTPUT_TOKENS",
@@ -773,6 +776,8 @@ async fn the_session_starts_in_its_folder_with_the_denylist_applied_and_memory_o
     assert_eq!(get("CLAUDE_CODE_DISABLE_FILE_CHECKPOINTING"), Some("1"), "checkpointing off");
     assert_eq!(get("CLAUDE_CODE_DISABLE_WORKFLOWS"), Some("1"), "workflows off over the user's 0");
     assert_eq!(get("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"), Some("1"), "background tasks off");
+    let folder = get("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR");
+    assert_eq!(folder, Some("1"), "each command starts in the session's folder");
     assert_eq!(get("MAX_MCP_OUTPUT_TOKENS"), Some("25000"), "the spill line over the user's 5000");
     assert_eq!(get("ENABLE_CLAUDEAI_MCP_SERVERS"), Some("false"), "connectors off");
     assert_eq!(get("HTTPS_PROXY"), Some("http://127.0.0.1:3128"), "the pass-through list");

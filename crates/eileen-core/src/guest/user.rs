@@ -1,10 +1,11 @@
 //! Who counts as the user, for what only they can do with an outside agent (BUILD.md section
-//! 2.19): ask to connect one after a No, raise it, or answer a question about it.
+//! 2.19): ask to connect one after a No, raise it, answer a question about it, stop it, let it go
+//! on, or have Eileen ask for it again.
 
 use eileen_contracts::ids::ConnectorId;
 use eileen_contracts::jobs::TurnSource;
 
-/// The user's own input: what gives an agent more takes one.
+/// The user's own input: what stops an agent, lets it go on or gives it more takes one.
 /// [`User::behind`] alone makes one, so nothing an agent, a worker, a replay or a page says can.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct User {
