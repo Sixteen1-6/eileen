@@ -17,11 +17,8 @@ use crate::node::MachineId;
 const WINDOW: u64 = 1024;
 /// How many of the newest entries are read at first.
 const USUAL: u64 = 64;
-/// The most pages read for one answer.
+/// The most pages read in a row.
 const MOST_PAGES: usize = 12;
-/// After so many pages without reaching the end, only the last few entries are still wanted.
-const MANY_PAGES: usize = 8;
-const LAST_FEW: u64 = 32;
 
 /// One agent on one computer.
 #[derive(Clone, Copy)]
@@ -55,18 +52,17 @@ impl Reader<'_> {
         }
         let newest = self.newest(limit.map_or(USUAL, u64::from));
         let mut page = ask(by, Box::pin(newest)).await?;
-        if let Some(limit) = limit {
-            // It may have gone on while it was read.
-            let over = page.entries.len().saturating_sub(limit.into());
-            page.entries.drain(..over);
-        } else {
-            let end = page.entries.first().map_or(0, |entry| entry.seq.saturating_sub(1));
-            drop(timeout_at(by, self.back(end, 0, &mut page.entries, fill_an_answer)).await);
-        }
+        let most = limit.map_or(usize::MAX, usize::from);
+        let enough = |entries: &[AgentEntry]| entries.len() >= most || fill_an_answer(entries);
+        let end = page.entries.first().map_or(0, |entry| entry.seq.saturating_sub(1));
+        drop(timeout_at(by, self.back(end, 0, &mut page.entries, enough)).await);
+        // It may have gone on while it was read.
+        let over = page.entries.len().saturating_sub(most);
+        page.entries.drain(..over);
         Ok(page)
     }
 
-    /// Its newest entries, about `many`.
+    /// Its newest entries, about `many`, or as many as a page brings.
     async fn newest(self, many: u64) -> Result<AgentPage, MeshError> {
         let look = self.page(u64::MAX, 1).await?;
         self.to_the_end(look, 0, many).await
@@ -111,10 +107,8 @@ impl Reader<'_> {
         let from = after.unwrap_or(0);
         let page = self.page(from, MAX_ENTRIES).await?;
         let task = if after.is_some() { None } else { first_task(&page.entries) };
-        // A page that does not hold as many as it may shows that they are long. Then there may be
-        // too much to read, and what is read is to be the newest.
-        let short = page.entries.len() == usize::from(MAX_ENTRIES);
-        let page = self.to_the_end(page, from, if short { WINDOW } else { USUAL }).await?;
+        let brings = many(&page.entries);
+        let page = self.to_the_end(page, from, brings).await?;
         let asked = match page.agent.question {
             None => None,
             Some(number) => match page.entries.iter().find(|entry| entry.seq == number) {
@@ -140,8 +134,8 @@ impl Reader<'_> {
     }
 
     /// Reads back from entry `end` until number `after`, or until that is `enough`, and puts it in
-    /// front of `entries` piece by piece, [`WINDOW`] of them at most. A piece that is not read to
-    /// its end stays out, so that none is missing between two of them.
+    /// front of `entries` page by page, [`WINDOW`] of them at most. A page that ends before those
+    /// that are there already stays out, so that none is missing between two of them.
     async fn back(
         self,
         mut end: u64,
@@ -151,30 +145,30 @@ impl Reader<'_> {
     ) -> Result<(), MeshError> {
         let newest = entries.last().map_or(end, |entry| entry.seq);
         let oldest = after.max(newest.saturating_sub(WINDOW));
-        // What is looked for is near in most cases, so the first piece is a small one.
-        let (mut many, mut pages) = (USUAL, 0..MOST_PAGES);
-        while end > oldest && !enough(entries) {
-            let from = end.saturating_sub(many).max(oldest);
-            let (mut piece, mut read) = (Vec::new(), from);
-            while read < end {
-                if pages.next().is_none() {
-                    return Ok(());
-                }
-                let limit = u16::try_from(end - read).unwrap_or(MAX_ENTRIES);
-                let page = self.page(read, limit).await?;
-                let Some(last) = page.entries.last() else { break };
-                read = last.seq.max(read + 1);
-                piece.extend(page.entries);
+        // What is looked for is near in most cases, so the first page is a small one.
+        let (mut wanted, mut brings) = (USUAL, u64::from(MAX_ENTRIES));
+        for _ in 0..MOST_PAGES {
+            if end <= oldest || enough(entries) {
+                break;
             }
-            piece.retain(|entry| entry.seq <= end);
+            let from = end.saturating_sub(wanted).max(oldest);
+            let limit = u16::try_from(end - from).unwrap_or(MAX_ENTRIES);
+            let mut page = self.page(from, limit).await?.entries;
+            if page.last().is_some_and(|last| last.seq < end) {
+                // No page brings more now: these entries are long, or the connection is slow.
+                brings = many(&page);
+                wanted = brings;
+                continue;
+            }
+            page.retain(|entry| entry.seq <= end);
             // If not, its computer has none before these any more.
-            let more = piece.first().is_some_and(|first| first.seq == from + 1);
-            piece.append(entries);
-            *entries = piece;
+            let more = page.first().is_some_and(|first| first.seq == from + 1);
+            page.append(entries);
+            *entries = page;
             if !more {
                 break;
             }
-            (end, many) = (from, MAX_ENTRIES.into());
+            (end, wanted) = (from, brings);
         }
         Ok(())
     }
@@ -185,20 +179,20 @@ impl Reader<'_> {
     }
 
     /// `page`, which begins after `from`, and all that comes after it. Of more than `window`
-    /// entries it gives only the newest, and fewer still of an agent that wrote very much.
+    /// entries, or than a page brings now, it gives only the newest: without them an agent's old
+    /// words would pass for its last ones.
     async fn to_the_end(
         self,
         mut page: AgentPage,
         from: u64,
-        window: u64,
+        mut window: u64,
     ) -> Result<AgentPage, MeshError> {
-        for turn in 1..MOST_PAGES {
+        for _ in 1..MOST_PAGES {
             let end = page.entries.last().map_or(from, |entry| entry.seq);
             let last = page.agent.last;
             if end >= last {
                 break;
             }
-            let window = if turn < MANY_PAGES { window } else { LAST_FEW.min(window) };
             let start = last.saturating_sub(window);
             if start > end {
                 page.entries.clear();
@@ -207,11 +201,16 @@ impl Reader<'_> {
             if next.entries.is_empty() {
                 break;
             }
+            window = window.min(many(&next.entries));
             page.entries.append(&mut next.entries);
             page = AgentPage { entries: page.entries, ..next };
         }
         Ok(page)
     }
+}
+
+fn many(entries: &[AgentEntry]) -> u64 {
+    u64::try_from(entries.len()).unwrap_or(u64::MAX)
 }
 
 /// Whether an answer has no room for more than these.
