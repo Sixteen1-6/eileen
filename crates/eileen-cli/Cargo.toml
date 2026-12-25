@@ -34,10 +34,10 @@ eileen-learn.workspace = true
 eileen-mcp.workspace = true
 # What tells an agent here what its home says, and the numbers its questions go under.
 eileen-mesh.workspace = true
-eileen-record.workspace = true
-eileen-replay.workspace = true
 # The system's check of the person, whichever system it is.
 eileen-platform.workspace = true
+eileen-record.workspace = true
+eileen-replay.workspace = true
 # The tasks and the queues of a Mesh node.
 eileen-rt.workspace = true
 eileen-runtime.workspace = true

@@ -125,14 +125,14 @@ impl Table {
         self.happens(Happened::Up);
     }
 
-    /// Reads on until `words` are there, and gives all that came.
+    /// Reads on until `words` are there, and gives all that stands before their end.
     async fn until(&mut self, words: &str) -> String {
         let reads = async {
             loop {
                 let shown = self.screen.shown();
                 let new = &shown[self.read..];
-                if new.contains(words) {
-                    return new.to_owned();
+                if let Some(at) = new.find(words) {
+                    return new[..at + words.len()].to_owned();
                 }
                 self.screen.0.1.notified().await;
             }
@@ -150,7 +150,7 @@ impl Table {
     }
 
     /// Reads the next request, types `yes`, and waits for the system's window.
-    async fn opens(&mut self) {
+    async fn says_yes(&mut self) {
         self.until("that the agent is to hear.").await;
         self.types("yes").await;
         self.until("type `no` here.").await;
@@ -173,7 +173,7 @@ async fn a_yes_goes_to_the_agent_once_the_system_has_checked_the_person() {
     // Wanted before this program started.
     let mut table = Table::new(vec![run(1)]);
     assert!(table.until("asks for your yes.").await.starts_with('\u{7}'), "the bell rings");
-    table.opens().await;
+    table.says_yes().await;
     assert_eq!(table.agents.told(), [], "a typed yes is none");
     assert!(table.asked.check.answer(CheckAnswer::Allowed));
     table.until("Claude on studio (fix-login) was told yes.").await;
@@ -195,7 +195,7 @@ async fn a_yes_goes_to_the_agent_once_the_system_has_checked_the_person() {
 #[tokio::test(start_paused = true)]
 async fn the_end_takes_the_open_check_back_and_waits_for_its_window() {
     let mut table = Table::new(vec![run(1)]);
-    table.opens().await;
+    table.says_yes().await;
     assert!(table.asked.check.is_open());
     let (agents, asked) = table.ends().await;
     assert!(!asked.check.is_open());
@@ -205,7 +205,7 @@ async fn the_end_takes_the_open_check_back_and_waits_for_its_window() {
 #[tokio::test(start_paused = true)]
 async fn no_check_stays_open_without_its_terminal() {
     let mut table = Table::new(vec![run(1)]);
-    table.opens().await;
+    table.says_yes().await;
     table.runs.abort();
     let goes = async {
         while table.asked.check.is_open() {
