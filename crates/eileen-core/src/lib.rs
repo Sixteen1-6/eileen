@@ -21,8 +21,7 @@
 //!   snapshot's counters, and the compare and set of a `UserInput::MutePress`: it unmutes only
 //!   the mute whose number it names, every other press mutes, and the HUD state names the last
 //!   press taken (`HudState::mute`, `docs/wp/WP2-runtime.md`, `wp2/press-answer`).
-//! - [`handoff`]: the pure, cloneable machine of handoffs to screen drivers (section 2.18), which
-//!   `Core::step` does not use yet.
+//! - [`handoff`], pure and cloneable: handoffs to screen drivers (section 2.18), not used yet.
 //! - [`lifecycle`], pure and cloneable: the job registry `Core::step` keeps, with the job states
 //!   and their one legal graph, names, slugs and fan-out ordinals given at accept, the approval
 //!   deadline, which job a request names (names, ordinals, kind and route words, pronouns), the
@@ -36,7 +35,9 @@
 //!   `ml_project` dispatch before routing and admission, its sentence also the call's result.
 //! - [`CorePorts`] and [`CoreConfig`]: what the runtime hands the core at start, with
 //!   [`LocalTime`], the PC's offsets from UTC and when they change.
-//! - The `shell_command` fuzz target's entry (`fuzz_entry`).
+//! - [`shell`], pure, not used yet: a worker's command line read as every shell reads it, with
+//!   its folders and paths (section 2.12), and the `shell_command` fuzz target (`fuzz_entry`).
+//! - [`tiers`], pure, not used yet: what a worker's tool call is, its tier and why (section 2.12).
 //!
 //! # Does not own
 //!
@@ -206,8 +207,10 @@ pub mod lifecycle;
 mod mute;
 mod route;
 mod router;
+pub mod shell;
 mod spans;
 mod speech;
+pub mod tiers;
 pub mod turn;
 mod user_error;
 mod worker;

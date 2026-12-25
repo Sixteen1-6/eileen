@@ -652,6 +652,67 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `tests::brain_life::an_exit_the_core_ordered_is_no_error_and_still_leaves_no_one_without_a_brain`,
   `tests::brain_life::a_brain_that_never_gets_ready_is_told_again_when_the_reason_changes` and
   `tests::brain_life::a_brain_down_since_the_bus_said_it_is_ready_is_always_told`.
+- The command line of a worker's `Bash` tool, read without running it (`amend/shell-parser`, the
+  first half of acceptance 6; the tier rule of section 2.12 follows on it): `eileen_core::shell`.
+  The tool hands the line to whatever shell the user has, so the reader knows only a small
+  language that zsh, bash 3.2 and bash 5 read alike. Everything else is `Unclear` with one of 25
+  reasons, which asks the user and never refuses. One reading gives the commands and their words,
+  the folders each may run in (every `cd` followed through `&&`, `||` and `;`), and the marks: the
+  paths the runtime has to place, each under a name that its `PathFact` answers to.
+  Read for it: Codex (openai/codex at `1c48bf80c587`, `codex-rs/shell-command/src/bash.rs`), which
+  parses with tree-sitter's bash grammar and allows a few kinds of node; Gemini CLI
+  (google-gemini/gemini-cli at `65067659da4d`,
+  `packages/core/src/sandbox/utils/commandSafety.ts`), which asks bash's grammar and lists bad
+  options; Zed (zed-industries/zed at `51241d4560e9`, `crates/shell_command_parser`), on
+  `brush-parser`; opencode (anomalyco/opencode at `bc69180b7006`, `packages/core/src/shell`), with
+  a scanner for each dialect. Taken: allow what is known and refuse to read the rest, and say that
+  not reading a line is a limit of the reader, not a verdict on it. Better here: the language is
+  what the shells have in common instead of one shell's grammar, and the shells themselves decide
+  what is in it; it depends on no parser; and the folders and the paths come out of the same
+  reading, so nothing has to look at the text a second time.
+  The proof is `eileen-runtime::it::shells`: every accepted line of up to three characters from an
+  alphabet of 36, and random ones from a fixed seed, run in each bash and zsh of the computer with
+  its own defaults and with every option that changes how a line is read; the words, the order,
+  the folders and the files written have to be the ones the reader said. On this Mac 16,296 lines
+  agreed in bash 3.2.57 and 18,958 in zsh 5.9; bash 5 runs it on Linux. What it, and the shells'
+  manuals, took out of the language: `~` after `=` or `:` (bash expands it, zsh does not); `=ls`
+  (zsh puts the program's path there); `'a''b'` (a quote in between under zsh's `rc_quotes`);
+  `<1-9>` (a pattern in zsh); `&>>` (`&` and `>>` in bash 3.2); a redirection without a command
+  (zsh runs `cat`); `/dev/tcp/` (bash opens a connection); a line break after a backslash in double
+  quotes (zsh's `csh_junkie_quotes`); and a commit message in a here document that holds a
+  parenthesis, a quote, `$` or a backslash, since bash 3.2 ends the `$(` at the first `)` and runs
+  what follows it.
+  Not covered: Git Bash on Windows, whose translation of paths is the runtime's to do; a function
+  or an alias the user made under a program's name; and who uses it, since nothing calls it yet.
+  Tests: `eileen-core::shell::tests::*`,
+  `eileen-core::it::fuzz_corpus::shell_command_corpus_replays`, `eileen-runtime::it::shells::*`.
+- The rule that says what a tool call is (`amend/tool-tiers`, on top of it; section 2.12):
+  `eileen_core::tiers::claude_tool_tier`. It takes one call of a worker's tool with what the runtime
+  found out about it, a `PathFact` for every path and a `GitFact` for every folder a git command may
+  run in, and says its tier, whether only a yes by hand counts, whether it reads anything private,
+  and every reason, the one to refuse longest first. It knows no mode and decides nothing: what
+  runs, what is asked and what is refused is for whoever reads the verdict. What it is not told it
+  does not guess: a path or a repository without a fact, a field no rule knows and a line only a
+  shell can read are tier 2 by hand. The known commands are one table (`shell/known.rs`): what each
+  does at most, the options it may have and what each takes, and which of its words are files. An
+  option that is not there, or is only the beginning of one, makes the command unknown.
+  Read for it: Codex (openai/codex at `1c48bf80c587`,
+  `codex-rs/shell-command/src/command_safety/is_dangerous_command.rs`), which looks for a few
+  dangerous commands, behind `sudo` and `bash -c` too; Gemini CLI (google-gemini/gemini-cli at
+  `65067659da4d`, `packages/core/src/sandbox/utils/commandSafety.ts` and the tests of
+  `packages/core/src/policy`), known commands with lists of bad options; Zed (zed-industries/zed at
+  `51241d4560e9`, `crates/shell_command_parser`), whose user writes patterns over a command's text;
+  and opencode (anomalyco/opencode at `bc69180b7006`, `packages/core/src/shell`), which asks by a
+  command's first words. Taken: the look behind a command that starts another, and the cases of
+  Gemini's tests (`what_gemini_asks_about_does_not_pass_either`). Better here: options are an
+  allowlist, so `-if`, `-ofile` and `--outp=x` need no entry of their own; an option counts only
+  where GNU's tools, the BSDs', `ugrep` and `bfs` mean the same by it, and what stands after the
+  first file is looked up as a file too, because there they differ; a path is judged by where it
+  leads and not by its text; and the reasons are data, so Eileen tells them in her own words.
+  Not covered: what the facts cannot show yet stands in the module's documentation. Of acceptance 6
+  the tools of Eileen's own, `url_vouched`, `observed_source` and the `Notes` rows are still to
+  come, and `PowerShell` is all tier 2 by hand until it has a reader. Nothing calls the rule yet.
+  Tests: `eileen-core::tiers::tests::*`.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
