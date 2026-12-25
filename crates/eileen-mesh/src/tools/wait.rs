@@ -12,11 +12,11 @@ use eileen_contracts::tools::mesh::{
 use tokio::time::{Instant, sleep, sleep_until, timeout_at};
 
 use super::find::Machines;
-use super::fit::{halves, name, shares, written};
+use super::fit::{halves, name, quoted, several, shares, written};
 use super::list::{Rooms, WHY_ROOM, shown};
 use super::recap::Story;
 use super::together::{Asked, all, first};
-use super::trouble::{Trouble, listed};
+use super::trouble::Trouble;
 use super::{Found, MeshTools, ask, spec};
 use crate::agents::NO_AGENT;
 use crate::backend::{MeshError, needs_somebody};
@@ -31,6 +31,8 @@ const RECAPS: Duration = Duration::from_secs(5);
 /// How soon to look again for an agent that may be on a computer that is away, or at one that could
 /// not be read.
 const AGAIN: Duration = Duration::from_secs(10);
+/// The most room for each computer that an agent may be on.
+const NAME_ROOM: usize = 60;
 /// How many agents are shown with all that is usual. Of more, each is shown shorter.
 const FEW: usize = 4;
 
@@ -220,11 +222,8 @@ fn named_once(agents: Vec<AgentId>) -> Result<Vec<AgentId>, Trouble> {
             break;
         }
     }
-    if once.is_empty() || once.len() > WAIT_MOST_AGENTS {
-        let text = format!("name 1 to {WAIT_MOST_AGENTS} agents");
-        return Err(Trouble::Arguments(text));
-    }
-    Ok(once)
+    let so_many = (1..=WAIT_MOST_AGENTS).contains(&once.len());
+    if so_many { Ok(once) } else { Err(Trouble::HowMany) }
 }
 
 fn away(machines: &Machines, machine: &MachineId, agent: AgentId, error: &MeshError) -> MeshAway {
@@ -234,6 +233,8 @@ fn away(machines: &Machines, machine: &MachineId, agent: AgentId, error: &MeshEr
 
 /// An agent that no computer that could be asked has.
 fn maybe_away(agent: AgentId, unasked: &[String]) -> MeshAway {
-    let why = format!("it may be on one that cannot be asked now: {}", listed(unasked));
-    MeshAway { agent, machine: None, why: Untrusted::new(name(&why, WHY_ROOM)) }
+    const SAYS: &str = "it may be on one that cannot be asked now: ";
+    let unasked: Vec<_> = unasked.iter().map(|name| quoted(name, NAME_ROOM)).collect();
+    let why = SAYS.to_owned() + &several(&unasked, WHY_ROOM - SAYS.len());
+    MeshAway { agent, machine: None, why: Untrusted::new(why) }
 }

@@ -254,6 +254,7 @@ async fn a_call_that_makes_no_sense_says_what_is_wrong() {
     let world = World::new(&["Desk"]);
     let agent = world.start("Desk", "one").await;
     let start = json!({"machine": "Desk", "route": "gemini", "name": "a", "task": "b"});
+    let many: Vec<_> = (1..=17).map(|number| AgentId::from_parts(1, number)).collect();
     for (tool, args, says) in [
         ("mesh_start", json!({"machine": "Desk", "name": "a"}), "missing field `task`"),
         ("mesh_start", start, "mesh_list shows what it can start"),
@@ -262,7 +263,8 @@ async fn a_call_that_makes_no_sense_says_what_is_wrong() {
         ("mesh_tell", json!({"agent": "Desk", "text": "a"}), "\"Desk\" is not the id of an agent"),
         ("mesh_stop", json!({"agent": 7}), "mesh_list shows each agent with its id"),
         ("mesh_wait", json!({"agents": [agent, "Desk"]}), "\"Desk\" is not the id of an agent"),
-        ("mesh_wait", json!({"agents": []}), "name 1 to 16 agents"),
+        ("mesh_wait", json!({"agents": []}), "waits for 1 to 16 agents"),
+        ("mesh_wait", json!({"agents": many}), "waits for 1 to 16 agents"),
         ("mesh_wait", json!({"agents": vec![nobody(); 3], "within_s": -1}), "invalid value"),
         ("mesh_answer", json!({"agent": agent, "question": 1, "answers": ["a"]}), "mesh_recap"),
     ] {
