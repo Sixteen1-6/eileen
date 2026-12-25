@@ -14,8 +14,10 @@ const DEPTH: usize = 4;
 const MAX_READ: usize = 1 << 20;
 
 /// The programs that only show, search or keep the text they are given.
-const TEXT: &[&str] =
-    &["cat", "echo", "gh", "git", "grep", "head", "printf", "rg", "sed", "tail", "tee"];
+const TEXT: &[&str] = &[
+    "cat", "cut", "echo", "gh", "git", "grep", "head", "printf", "rg", "sed", "sort", "tail",
+    "tee", "uniq", "wc",
+];
 
 /// The words that may stand before a command.
 const BEFORE: &[&str] =

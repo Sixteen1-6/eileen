@@ -207,6 +207,7 @@ fn a_command_that_deletes_counts_wherever_it_stands() {
                     "echo 'rm -rf /' > x.sh",
                     "echo rm -rf /; ls /x",
                     "grep -rn 'rm -rf ~' /x",
+                    "grep -rh 'rm -rf ~' /x | sort | uniq -c | cut -c1-80 | tail | wc -l",
                     "cat > clean.sh <<'EOF'\nrm -rf \"$DIR\"/*\nEOF\nls /x",
                     "cat <<EOF > a\nIt's\nEOF\nls ~",
                     "sudo tee /etc/x <<EOF\nrm -rf ~\nEOF",
