@@ -28,11 +28,13 @@
 //! too long is stopped, and until it comes back every clause is ready at once with no samples;
 //! then the voice is asked again, since a PC that slept or ran out of memory is no broken model.
 //! After [`FAILURES_MAX`] failures in a row it is not asked any more, and [`Speaking::fit`] ends
-//! the process at a quiet moment, so that the next one loads the voice again. The core is told once
-//! that the process has no voice any more, as it is told at the start of one that found none
-//! ([`VoiceEvent::VoiceLost`]); a run that is only late can come back, so of it nothing is said. Quiet is more than
+//! the process at a quiet moment, so that the next one loads the voice again. Quiet is more than
 //! no open turn and an empty outbox at that instant: an end that was said and has not left the
 //! process yet would go with it ([`Unfit::Failing`](crate::lane::Unfit::Failing)).
+//!
+//! **The core is told once** why the process has no voice ([`VoiceEvent::VoiceLost`]): at the start
+//! when none was loaded, or when the voice is not asked any more. A run that is only late can come
+//! back, so nothing is said of it.
 
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -264,10 +266,10 @@ pub(crate) struct Speaking {
 }
 
 impl Speaking {
-    /// Speaks with `voice`; without one every reply is only shown, and the core is told why. A voice that breaks ends the
-    /// process, from `repair_from` on: an hour after the last end for that reason, or after this
-    /// process started when nobody knows of one, so a voice that breaks each time costs one start
-    /// an hour.
+    /// Speaks with `voice`; without one every reply is only shown, and the core is told why. A
+    /// voice that breaks ends the process, from `repair_from` on: an hour after the last end for
+    /// that reason, or after this process started when nobody knows of one, so a voice that breaks
+    /// each time costs one start an hour.
     pub(crate) fn new(voice: Result<Voice, VoiceLoss>, repair_from: Instant) -> Self {
         let now = Instant::now();
         let untold = voice.as_ref().err().copied();
