@@ -20,7 +20,7 @@ WP12 owns `crates/eileen-mesh`, the `eileen mesh` subcommands, Mesh's fuzz targe
 | Stage | State |
 |---|---|
 | S1, link | the link itself, without IO, is built (2026-12-23); its fuzz target `mesh_link` too; the file of keys and paired computers (`eileen_mesh::roster`) too; it runs over a real TCP connection (`eileen_mesh::conn`), tried on one computer only, and over a simulated network that cuts, falls silent and damages bytes (`tests/it/sim.rs`); when to dial again is `eileen_mesh::redial`. What a fault lost is made good on the next connection, by S2's requests |
-| S2, node and Claude | built but for permission requests: the node with its connections and pairing (`eileen_mesh::serve`), its book of agents and their host (`agents`, `host`), the way to another computer (`remote`, `backend`), the MCP tools (`tools`), Claude on a node (`eileen-cli`'s `mesh::{starter, hub, agent}`) and the command `eileen mesh`. `eileen-cli`'s `tests/it/mesh/e2e.rs` pairs two computers on one and runs an agent on the other one through the real `eileen-shim`, with a stub in place of the claude CLI. No real Claude has run on another computer yet. Permission requests are next: until then an agent has no shell, and what its CLI asks for is denied |
+| S2, node and Claude | built but for an agent that asks for a permission: the node with its connections and pairing (`eileen_mesh::serve`), its book of agents and their host (`agents`, `host`), the way to another computer (`remote`, `backend`), the MCP tools (`tools`), Claude on a node (`eileen-cli`'s `mesh::{starter, hub, agent}`), the question to the person about what an agent wants (`mesh::asks`) and the command `eileen mesh`. `eileen-cli`'s `tests/it/mesh/e2e.rs` pairs two computers on one and runs an agent on the other one through the real `eileen-shim`, with a stub in place of the claude CLI. No real Claude has run on another computer yet. The agent's side of a permission is next: until then it has no shell, and what its CLI asks for is denied |
 | S3, Codex and the other routes | not started |
 | S4, relay and discovery | not started |
 | S5, phone | not started |
@@ -93,6 +93,12 @@ Read in their code on 2026-12-23.
 | Paseo (`packages/server/src/server/access`, bc15df2, read on 2026-12-24) | `index.ts`, `pairing-offer.ts` | an invitation is good for one computer and can be taken back | it is good for a minute, not for a day, and whoever has it still needs two people's yes, where Paseo lets them in |
 | KDE Connect (`core/backends`, [45e8557](https://github.com/KDE/kdeconnect-kde/tree/45e8557/core/backends), read on 2026-12-24) | `pairinghandler.cpp`, `pairinghandler.h` | both screens show one value made of both keys, whichever way round (`verificationKey()`, `pairinghandler.cpp:188-209`), and both people say yes | the value has 125 bits, too many to search for keys that make both screens agree. There it has 32, the first 8 hex digits of a hash of the keys and the time. The side whose yes is last waits to hear that it arrived. There it counts as paired once the answer is handed to the socket. The other side waits 10 s longer than an answer may take. There both give up after the same 30 s, so an answer in the last second pairs only one |
 | magic-wormhole ([fbe1a35](https://github.com/magic-wormhole/magic-wormhole/tree/fbe1a35), read on 2026-12-24) | `src/wormhole/_dilation/connector.py`, `connection.py` | all ways to the other side are tried at once; one side picks the connection, and the other learns which one it is by what is sent on it | the pick needs no message of its own, since the code can be used up on one connection only |
+| Codex (`codex-rs/tui`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf8/codex-rs/tui), read on 2026-12-24) | `src/bottom_pane/approval_overlay.rs` with `clipping_tests.rs`, `src/exec_command.rs` | one request stands at a time, and one that is settled elsewhere leaves | each row of a request has a mark. There only the first line of a command has one, so any other stands as Codex's own lines do. What draws nothing is dropped there without a word, and a long command is cut while its yes can be chosen. Of those that wait the newest comes next, and nothing says how many there are |
+| Happy ([ec72c10f](https://github.com/slopus/happy/tree/ec72c10f), read on 2026-12-24) | its apps' `ChatPermissionButtons.swift` and `PermissionFooter.kt` | while one answer is on its way no other can be given | one that did not get there says so. There the request stays, without a word |
+| Paseo (`packages/cli`, [bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2/packages/cli), read on 2026-12-24) | `src/commands/permit`, `src/output/table.ts` | nothing | a yes is for one request that was read, and the system checks who gives it. There `permit allow <agent>` allows all that is open at that moment, also what nobody has seen, and `permit ls` shows no call |
+| Claude Code (closed), by [its changelog](https://github.com/anthropics/claude-code/blob/9ad4ed1ac70bf7f2569c45300b7312759e055d38/CHANGELOG.md), and [Trail of Bits](https://blog.trailofbits.com/2025/04/29/deceiving-users-with-ansi-terminal-codes-in-mcp/) on it, read on 2026-12-24 | its fixes of commands that hid a part of themselves: behind tabs, invisible characters or a comment in the first line | something is shown in place of an escape byte | each blank and each character that draws nothing is told, so what a new Unicode brings hides nothing either |
+| sudo ([3d19f16](https://github.com/sudo-project/sudo/tree/3d19f16a6b4e3dbc6c04c1756bd333f45a77b113), read on 2026-12-24) | `lib/util/lbuf.c`, `lib/eventlog/eventlog.c`, `lib/util/term.c`, `src/tgetpass.c` | it breaks its rows itself, writes a control character as its number, and throws away what was typed before its question | it reads bytes, so what hides or reorders text in Unicode passes there. It throws that away before its question is on the screen, so what is typed meanwhile into a terminal that stands still is a part of the answer. Here that goes only once the question can be read |
+| polkit's agent for a terminal ([d19a62d](https://github.com/polkit-org/polkit/tree/d19a62d5f94add1beb325fe29e5fba4fb5e9f126/src), read on 2026-12-24) | `polkitagent/polkitagenttextlistener.c`, `programs/pkexec.c` | no second question opens while one is open | a call is never cut and never written as it came. There the message is written as it is given, and `pkexec` cuts the middle out of a command of more than 80 characters |
 | magic-wormhole (fbe1a35) | `src/wormhole/cli/cmd_send.py` | the whole command for the other computer is shown, ready to type | the code is not part of that command |
 | croc (2008063) | `src/cli/cli.go` | the same | croc calls a code in the arguments insecure, and offers a variable; here it is typed |
 | OpenSSH ([fd66e88](https://github.com/openssh/openssh-portable/tree/fd66e88554), read on 2026-12-25) | `confirm` in `sshconnect.c` | `yes` goes on, an empty line, `no` and the end of the input stop, and anything else is asked again. There the pasted fingerprint goes on too | the whole line counts. There its first word does, so `yes but` goes on |
@@ -372,6 +378,83 @@ One computer shows a code (`eileen_mesh::serve::Node::invite`), and it is typed 
 and doubles messages, slow people, newer codes and others who come with the code or without. It checks that
 only computers whose people both said yes are ever paired.
 
+## The question to the person, as built
+
+What an agent elsewhere wants a permission for is read and answered in the terminal of `eileen mesh serve`,
+on the computer that gives the orders. `eileen-cli`'s `mesh::asks` decides what is shown and sent, without
+IO. What building it settled:
+
+- **Only the system's check is a yes.** A typed `yes` opens it for the request that stands, and only a check
+  that was passed for that very request allows anything. One that was taken back counts for nothing, whatever
+  still comes of it. A `no` needs no check, and can be typed while one is open.
+- **A yes is for one call.** `always` is for the same call again too, until the agent ends. It is offered only
+  where the request says that it can be given, and the system's window then says so as well. What takes the
+  finger takes it each time. Words go to the agent only with a no, since the claude CLI has no place for them
+  beside a yes. So a `yes` with more behind it is none, and the request is shown again.
+- **One request stands at a time**, in the order in which this computer first saw them, and a line says how
+  many more wait. What was typed before a request could be read for a second is no answer to it. Each line
+  brings the time at which the first of it came, since a terminal stands still while somebody selects text in
+  it, and then shows all at once. A line that was only begun when the request came is thrown away once that is
+  on the screen, or it would become a part of the answer. Ctrl+D hands over the first part of a line, so what
+  was begun so is no answer either.
+- **No yes is for the next request.** When one leaves by itself, the person may be about to answer it, and the
+  next one can look just like it. A second to read is not enough then: a `yes` that came 1.1 seconds later
+  opened the check for a request that nobody had read. So the first `yes`, `always` or `no` after that answers
+  nothing, however late it comes. A line says why, and what waits is shown again. The bell rings for every
+  request that is shown.
+- **Nothing an agent wrote passes for a line of Eileen's.** Those begin at the left edge. What comes from the
+  other computer is set in, in rows that Eileen breaks, with what each part is before a bar and its text
+  behind it. What draws nothing or moves the cursor is told by its name or its number, and so are blanks that
+  nobody would see. Nothing is dropped and nothing is cut, and a property test reads each text back from its
+  rows. These are as wide as the window when they are written. In one of fewer than 40 columns no request
+  stands, and a line asks for more room. Where the beginning of a request has left the window by the time that
+  its end is there, the end says in how many rows all of it stands. Where letters in it are written from right
+  to left, a line says that this window may show parts of a row in another order.
+- **The system's window has one sentence.** It holds the whole command and its folder's whole path, if a person
+  can read both as they are and they fit. Otherwise it names the agent and its computer, and says that the
+  request stands in Eileen's window. So it does with letters that are written from right to left: `cat A > B`
+  with two such names reads as `cat B > A` there.
+- **No two agents look alike.** Two on one computer can have one name. Whoever comes after the first is shown
+  with five characters of its id, as in `Claude on studio (fix-login #7QK2M)`, and so is the first one from its
+  next request on.
+- **Every request ends.** It is answered, its computer closes it, or its time is over. That time runs here
+  too, since what a computer wants that is away stays open. An answer that does not get there is told, and the
+  request is shown again after the others that wait. These wait for an answer that is on its way for three
+  seconds only. So one computer that is away or silent does not keep the person from the rest.
+- **What nobody knows is not told as known.** An answer may have counted there although nothing came back. The
+  person reads that at once and again when the request ends, and a yes of that kind is not counted as a no.
+- **What nobody here can allow is a no at once**, with the reason for the agent: what this release cannot
+  show, what Eileen blocks, whatever comes while the system cannot ask the person, and everything once nobody
+  can type here any more. The system is asked when a request comes, and one look does for all that came until
+  it says so. Only its plain "you cannot be asked", as before a locked screen, is a no. Any other error may be
+  over by the time that the person types `yes`, and so may a lock that comes while a request stands. That one
+  goes on standing, and its `yes` says what is in the way.
+- **After three noes in a row an agent's questions stop**, until the person types `ask again`. A request that
+  ran out is a no too, and a yes sets the count back.
+- **No computer fills the terminal or takes the place of another one**, however much its agents want, and
+  however many agents it invents. Each computer has a share of its own: 32 requests that wait at once, eight
+  lines about what the person is not asked about, three of them for one agent, and eight requests that stood
+  and left with nobody typing. What is over the first two is told no or not told, and what is over the third
+  waits. One line says so for each. Any line that somebody types gives all of them a new share. As many agents
+  of one computer are known here as it can have, so none makes this one forget that another's was stopped. And
+  after eight lines in ten minutes about one that comes and goes, the person reads how it is once these are
+  over.
+- **Where nobody can be asked, the others hear that at the greeting**, and an agent is told no at once: when
+  nobody is at the terminal, when `eileen mesh serve` was started in the background, where the system would
+  stop it for reading the terminal, and on Windows and Linux, whose checks Eileen does not have yet. A locked
+  screen or a sensor that was tried too often is no such reason, since that may be over by the time that an
+  agent asks. The person reads it at the start, with what comes of an agent that asks before it is.
+- **One check is open on the whole computer.** `person-check.lock` is held from before its window opens until
+  that has gone. While another program of Eileen's holds it, the request stands and a line says so.
+- **The terminal has a thread of its own**, so one that stands still holds up neither the node nor an answer
+  that is on its way. The end takes an open check back first, and waits for its window. A fault of that thread
+  ends `serve` with the reason, since nobody would be asked any more, and no agent would hear so.
+- **A sleep of this computer counts.** The time of a request runs on meanwhile, as it does at the other
+  computer. Before anything typed after the sleep counts, what ran out in it is over.
+
+`mesh::asks::tests::drawn` lets agents, their computer, the person and the system's window do anything in any
+order, and goes by what was shown, typed and sent.
+
 ## The command, as built
 
 `eileen mesh serve` is a node; `pair`, `join`, `list`, `forget` and `mcp` are what a person or their Claude
@@ -410,7 +493,7 @@ does with one (`eileen-cli`'s `mesh` module). What building it settled:
 - **A terminal that stands still holds up nothing.** Whoever writes to one waits while somebody selects text
   in it or has stopped it with Ctrl+S. At first the node itself wrote: it was away for the others after half
   a minute, and did not end when it was told to. Now a thread of its own writes what a person reads, and the
-  end waits for that one for two seconds at most.
+  end waits for that one for four seconds at most. In these it first closes a window of the system's.
 - **It ends in order.** The node says goodbye and its agents end first, since they work through the servers.
   Those and the run's mark end then. The door is one of them, so it closes last, and a call that comes
   meanwhile still gets its answer.
@@ -531,6 +614,17 @@ What the plan left open:
   `jobs.folder` (BUILD.md section 2.15), and for `worker_policy` to name a worker's folder by its path.
   What happens when two agents write in one folder at once is not decided.
 - On macOS an agent can use no file tool, since Eileen cannot tell there yet where a path leads.
+- No person has answered the system's real window for an agent yet. The tests play it.
+- What a person reads of a request marks no letter that looks like another one, as a Cyrillic a does, and the
+  order of letters that are written from right to left is the terminal's. A window that is made narrower
+  afterwards breaks the rows that stand in it itself.
+- An `eileen mesh serve` that is sent to the background after it began (Ctrl+Z, then `bg`) is stopped by the
+  system, as every program is that reads its terminal there. Until it is brought back, this computer is away
+  for the others.
+- After Eileen started again on the computer that gives the orders, the time that it shows for a request counts
+  from then. The agent's computer still closes the request when its own time is over.
+- The tools say that an agent needs a permission, and not yet that its person gives it in the terminal of
+  `eileen mesh serve`.
 - On Windows a node and `eileen run` cannot run at the same time. That needs a way for each to know what
   the other started, such as one Job Object for the whole logon that every child joins first.
 - What the real CLI does with an interrupt, how long it waits for an answer, and whether it sends its id of

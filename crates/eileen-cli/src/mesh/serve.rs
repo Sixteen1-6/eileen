@@ -12,9 +12,13 @@
 //!   input closes, and Claude ends after the turn it is on.
 //! - **What a person sees** is who is paired, where this computer is reached and where it looks for
 //!   its home, and who comes and goes (`news`). The rest is in the logs.
-//! - **A terminal that stands still holds up nothing.** Whoever writes to one waits for as long as
-//!   somebody selects text in it or has stopped it with Ctrl+S. So a thread of its own writes, and
-//!   the end does not wait for that one for long.
+//! - **It asks the person** what the agents that this computer started elsewhere want a permission
+//!   for (`asks`), where somebody is at its terminal and the system can tell that it is them. Where
+//!   that is missing it does not offer to ask, so the other computers say no by themselves, and it
+//!   does not read the terminal either: in the background it would be stopped for that.
+//! - **A terminal that stands still holds up nothing.** It has a thread of its own
+//!   (`asks::terminal`), and the end does not wait for that one for long. A fault of that thread
+//!   ends the rest, since nobody would read or answer anything any more.
 
 mod news;
 
@@ -29,33 +33,44 @@ use std::time::Duration;
 
 use eileen_contracts::ids::SessionId;
 use eileen_contracts::ports::ShutdownSignal as _;
-use eileen_mesh::backend::Carried;
+use eileen_mesh::backend::{Carried, Carry as _};
 use eileen_mesh::host::Host;
 use eileen_mesh::roster::Paired;
-use eileen_mesh::serve::{Listener, Node, Parts, Service, Tcp};
+use eileen_mesh::serve::{Listener, Node, Parts, Permits, Service, Tcp};
 use eileen_mesh::tools::{self, MeshTools};
+use eileen_platform::PlatformError;
 use eileen_rt::channel::{self, Receiver};
-use eileen_rt::task::spawn_blocking;
 use eileen_runtime::cli::{CliError, Process, Root};
 use eileen_runtime::driver::Shutdown;
 use eileen_stdx::ids::OsIds;
 use eileen_supervisor::ipc::refuses_what_other_runs_started;
-use tokio::runtime::Handle;
 use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use self::news::News;
+use super::asks::{name, terminal};
 use super::door::{self, MAX_WAITING};
 use super::folder::{Folder, Held, draw};
 use super::hub::{Hub, HubError, OwnersCall};
 use super::pairing::{listen, reached_at};
 use super::starter::{self, Door, owner_pipe};
+use super::talk::{Talk, is_somebody_there, may_read};
 use super::{MeshError, RELEASE};
 use crate::wiring::core_config;
+use crate::wiring::person::{Person, person};
 use crate::wiring::routes::stub::Stub;
 
-/// How long the end waits for the terminal. One that stands still is left behind.
-const TERMINAL_ENDS: Duration = Duration::from_secs(2);
+/// How long the end waits for the terminal, which closes the system's window first. One that stands
+/// still is left behind, and that window goes with this process.
+const TERMINAL_ENDS: Duration = Duration::from_secs(4);
+
+/// What a person reads about the agents that need their yes.
+const ASKED_HERE: &str = "When an agent there needs your yes, you are asked here.";
+const NOBODY_TYPES: &str =
+    "An agent there that needs your yes is told no, since nobody can type here.";
+const NO_CHECK: &str = "An agent there that needs your yes is told no, since Eileen cannot check \
+                        on this system yet that it is you.";
 
 /// `eileen mesh serve`.
 pub(super) fn serve(at: SocketAddr) -> Result<(), MeshError> {
@@ -65,7 +80,11 @@ pub(super) fn serve(at: SocketAddr) -> Result<(), MeshError> {
             let pipe = owner_pipe(root.session);
             Served::make(root, Setup { held: &held, at, pipe, stub: None })
         })?;
-        process.run("Mesh", |shutdown| made.run(shutdown, io::stdout()))
+        // A computer that gives no orders asks nobody anything.
+        let person = if made.listener.is_some() { person() } else { None };
+        let reads = person.is_some() && is_somebody_there() && may_read();
+        let talk = if reads { Talk::here()? } else { Talk::nobody(io::stdout()) };
+        process.run("Mesh", |shutdown| made.run(shutdown, talk, person))
     })
 }
 
@@ -133,7 +152,9 @@ impl Served {
         Ok(Self { hub, data_dir, session, node, service, listener, door, at })
     }
 
-    /// Runs the node until `shutdown`, and says in `shown` what a person wants to know of it.
+    /// Runs the node until `shutdown`, and says in `talk` what a person wants to know of it. Where
+    /// this computer gives orders and somebody can type there, `person` is asked what its agents
+    /// elsewhere want a permission for.
     ///
     /// # Errors
     ///
@@ -141,10 +162,14 @@ impl Served {
     pub async fn run<W: Write + Send + 'static>(
         self,
         shutdown: Shutdown,
-        shown: W,
+        talk: Talk<W>,
+        person: Option<Person>,
     ) -> Result<(), MeshError> {
         let Self { hub, data_dir, session, node, service, listener, door, at } = self;
         let (lines, opens) = (hub.lines(), door.is_some());
+        // Before the service runs, which tells the other computers whether anybody is asked here.
+        let gives_orders = listener.is_some();
+        let (asker, asks) = asker(&node, gives_orders && talk.hears(), person).await;
         let (goes_on, ended) = oneshot::channel::<()>();
         let over = {
             let shutdown = shutdown.clone();
@@ -157,10 +182,9 @@ impl Served {
             }
         };
         // From here on, so that whoever comes first is told too.
-        let news = News::new(&node, greeting(&paired(&node), &reached_at(at), opens));
-        let terminal = spawn_blocking("mesh.terminal", move || {
-            Handle::current().block_on(news.show(shown, over));
-        });
+        let mut news = News::new(&node, greeting(&paired(&node), &reached_at(at), opens, &asks));
+        let says = async move || news.next().await;
+        let mut terminal = terminal::starts(talk, asker, node.events(), says, over);
 
         let (failed, parts) = (Shutdown::new(), Shutdown::new());
         let stop = async {
@@ -178,6 +202,7 @@ impl Served {
         let hub = hub.run(&data_dir, session, parts.clone());
         let (hub, service) = (pin!(hub), pin!(service.run(listener, stop)));
         let ends = in_order(hub, service, &failed, &parts);
+        let ends = with_terminal(ends, &mut terminal, &failed);
         let ended = tokio::select! {
             biased;
             ended = ends => ended,
@@ -185,7 +210,9 @@ impl Served {
         };
         drop(goes_on);
         // It may stand still for as long as somebody holds it.
-        drop(timeout(TERMINAL_ENDS, terminal).await);
+        if !terminal.is_finished() {
+            drop(timeout(TERMINAL_ENDS, terminal).await);
+        }
         ended.map_err(|error| CliError::Stopped(error.to_string()).into())
     }
 }
@@ -218,6 +245,57 @@ async fn in_order(
     }
 }
 
+/// Waits for the `ends` of the others, which a fault of the `terminal` brings about.
+async fn with_terminal(
+    ends: impl Future<Output = Result<(), HubError>>,
+    terminal: &mut JoinHandle<()>,
+    failed: &Shutdown,
+) -> Result<(), HubError> {
+    let mut ends = pin!(ends);
+    tokio::select! {
+        biased;
+        ended = &mut ends => ended,
+        broke = terminal => {
+            if broke.is_ok() {
+                // It was told to end as they were.
+                return ends.await;
+            }
+            failed.trigger();
+            // They end in order now, and whatever they say then came after this.
+            let (Ok(()) | Err(_)) = ends.await;
+            Err(HubError::Ended("terminal"))
+        }
+    }
+}
+
+/// What asks the person here for the agents elsewhere, if somebody can type and the system has a
+/// check of them, and what they read about it.
+async fn asker(
+    node: &Node,
+    can_type: bool,
+    person: Option<Person>,
+) -> (Option<(Permits, Person)>, String) {
+    let nobody = |why: &str| (None, why.to_owned());
+    // Before all else, since where there is no check it does not help to type.
+    let Some(person) = person else { return nobody(NO_CHECK) };
+    let can_ask = person.can_ask().await;
+    if matches!(can_ask, Err(PlatformError::Unavailable { .. })) {
+        return nobody(NO_CHECK);
+    }
+    let permits = if can_type { node.permits(false) } else { None };
+    let Some(permits) = permits else { return nobody(NOBODY_TYPES) };
+    // It may be able to by the time that an agent wants something, and is looked at again then.
+    let why_not = match can_ask {
+        Ok(()) => return (Some((permits, person)), ASKED_HERE.to_owned()),
+        Err(PlatformError::Refused { reason, .. }) => {
+            format!("{reason}. Until that has changed, such an agent is told no")
+        }
+        Err(error) => error.to_string(),
+    };
+    let now = format!("Right now this computer cannot check that it is you: {why_not}.");
+    (Some((permits, person)), format!("{ASKED_HERE}\n{now}"))
+}
+
 fn paired(node: &Node) -> Vec<Paired> {
     node.paired().into_iter().map(|(paired, _)| paired).collect()
 }
@@ -227,18 +305,19 @@ fn places(home: &Paired) -> String {
     home.reach().join(" or ")
 }
 
-/// What a person reads first.
-fn greeting(paired: &[Paired], place: &str, opens: bool) -> String {
+/// What a person reads first. `asks` says what comes of an agent that needs their yes.
+fn greeting(paired: &[Paired], place: &str, opens: bool, asks: &str) -> String {
     let called = |home: bool| {
         let which = paired.iter().filter(|one| one.home() == home);
-        which.map(Paired::label).collect::<Vec<_>>().join(", ")
+        which.map(|one| name(one.label())).collect::<Vec<_>>().join(", ")
     };
     let (homes, others) = (called(true), called(false));
     let mut lines = vec!["Mesh runs until you press Ctrl+C or close this window.".to_owned()];
     if !homes.is_empty() {
         lines.push(format!("Agents started from {homes} run here, with your own access."));
         for home in paired.iter().filter(|one| one.home()) {
-            lines.push(format!("This computer looks for {} at {}.", home.label(), places(home)));
+            let (home, places) = (name(home.label()), places(home));
+            lines.push(format!("This computer looks for {home} at {places}."));
         }
     }
     if !others.is_empty() {
@@ -248,6 +327,7 @@ fn greeting(paired: &[Paired], place: &str, opens: bool) -> String {
         } else {
             "Claude Code gets no tools for it on this system yet.".to_owned()
         });
+        lines.push(asks.to_owned());
     }
     lines.join("\n")
 }
@@ -265,6 +345,7 @@ mod tests {
 
     use super::super::pairing::Nobody;
     use super::*;
+    use crate::wiring::person::tests::Asked;
 
     #[tokio::test]
     async fn the_agents_end_before_what_they_work_through() {
@@ -313,13 +394,48 @@ mod tests {
         Node::new(parts).unwrap()
     }
 
+    #[tokio::test]
+    async fn the_other_computers_hear_of_somebody_to_ask_only_where_there_is() {
+        let locked = PlatformError::Refused { what: "the check", reason: "the screen is locked" };
+        let hangs = PlatformError::DeadlineExceeded { call: "the check of the person" };
+        let missing = PlatformError::Unavailable { what: "the check" };
+        let not_now = |why: &str| {
+            format!("{ASKED_HERE}\nRight now this computer cannot check that it is you: {why}.")
+        };
+        let is_locked =
+            not_now("the screen is locked. Until that has changed, such an agent is told no");
+        let does_not_say = not_now(&hangs.to_string());
+        for (can_type, has_person, cannot, is_asked, says) in [
+            (true, true, None, true, ASKED_HERE),
+            (false, true, None, false, NOBODY_TYPES),
+            (true, false, None, false, NO_CHECK),
+            (true, true, Some(&missing), false, NO_CHECK),
+            // It would not help to type there.
+            (false, false, None, false, NO_CHECK),
+            (false, true, Some(&missing), false, NO_CHECK),
+            // Whatever may be over by the time that an agent asks.
+            (true, true, Some(&locked), true, &is_locked),
+            (true, true, Some(&hangs), true, &does_not_say),
+            (false, true, Some(&locked), false, NOBODY_TYPES),
+        ] {
+            let system = Asked::new();
+            system.check.set_cannot_ask(cannot.cloned());
+            let (node, _) = node(Roster::new([0; 16], [200; 32]).unwrap(), Nobody, Nobody);
+            let person = has_person.then(|| system.person());
+            let (given, told) = asker(&node, can_type, person).await;
+            assert_eq!((given.is_some(), told.as_str()), (is_asked, says));
+            // Whoever takes it has the node say so at each greeting, and it can be taken once.
+            assert_eq!(node.permits(false).is_none(), is_asked, "{says}");
+        }
+    }
+
     #[test]
     fn a_person_reads_who_may_do_what() {
         let mut roster = Roster::new([0; 16], [200; 32]).unwrap();
         let key = |number| Roster::new([number; 16], [number; 32]).unwrap().keys().public();
         roster.pair(key(1), "desk", Some("192.0.2.7:46370")).unwrap();
         let place = "192.0.2.9:46370";
-        let joined = greeting(roster.paired(), place, false);
+        let joined = greeting(roster.paired(), place, false, ASKED_HERE);
         assert_eq!(
             joined,
             "Mesh runs until you press Ctrl+C or close this window.\n\
@@ -327,14 +443,16 @@ mod tests {
              This computer looks for desk at 192.0.2.7:46370."
         );
         roster.pair(key(2), "laptop", None).unwrap();
-        roster.pair(key(3), "tower", None).unwrap();
-        let both = greeting(roster.paired(), place, true);
+        roster.pair(key(3), "Kim's tower", None).unwrap();
+        let both = greeting(roster.paired(), place, true, ASKED_HERE);
         let more = format!(
-            "\nThis computer is reached at {place} by laptop, tower.\n\
-             Claude Code gets the tools for it from the MCP server `eileen mesh mcp`."
+            "\nThis computer is reached at {place} by laptop, “Kim's tower”.\n\
+             Claude Code gets the tools for it from the MCP server `eileen mesh mcp`.\n\
+             When an agent there needs your yes, you are asked here."
         );
         assert_eq!(both, joined + &more);
-        let shut = greeting(roster.paired(), place, false);
-        assert!(shut.ends_with("Claude Code gets no tools for it on this system yet."), "{shut}");
+        let shut = greeting(roster.paired(), place, false, NO_CHECK);
+        let ends = format!("Claude Code gets no tools for it on this system yet.\n{NO_CHECK}");
+        assert!(shut.ends_with(&ends), "{shut}");
     }
 }

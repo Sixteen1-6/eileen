@@ -15,7 +15,7 @@ use eileen_cli::mesh::MeshError;
 use eileen_cli::mesh::folder::{Folder, Held};
 use eileen_cli::mesh::paired::{forget_in, shown};
 use eileen_cli::mesh::pairing::{Nobody, Pairing, listen};
-use eileen_cli::mesh::talk::Talk;
+use eileen_cli::mesh::talk::{Talk, Typed};
 use eileen_mesh::conn::End;
 use eileen_mesh::link::MAX_PEERS;
 use eileen_mesh::roster::{Paired, Roster, RosterError};
@@ -68,7 +68,7 @@ impl Write for Screen {
 /// A person at one computer.
 pub(super) struct Person {
     screen: Screen,
-    keys: Sender<String>,
+    keys: Sender<Typed>,
     /// How much of the screen they have read.
     read: usize,
 }
@@ -101,7 +101,7 @@ impl Person {
 
     /// Types an answer to the question that stands there.
     async fn types(&self, answer: &str) {
-        self.keys.send(answer.to_owned()).await.unwrap();
+        self.keys.send(Typed::now(answer)).await.unwrap();
     }
 
     /// Types nothing any more, as whoever closed the terminal.

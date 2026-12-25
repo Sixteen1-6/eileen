@@ -1082,6 +1082,7 @@ dependencies = [
  "clap",
  "eileen-audio",
  "eileen-audio-mac",
+ "eileen-buildguard",
  "eileen-config",
  "eileen-contracts",
  "eileen-core",
