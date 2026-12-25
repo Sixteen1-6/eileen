@@ -416,7 +416,8 @@ pub enum GuardShell {
     Posix,
     /// PowerShell: what Codex takes on Windows, where no setting makes it take Git Bash.
     PowerShell,
-    /// A shell this release does not know, whose commands it cannot read.
+    /// Any other, whose commands Eileen cannot read: `cmd.exe`, say, which Codex takes on a Windows
+    /// that has no PowerShell.
     #[serde(other)]
     Other,
 }

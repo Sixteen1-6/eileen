@@ -116,7 +116,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "const": "other",
-          "description": "A shell this release does not know, whose commands it cannot read.",
+          "description": "Any other, whose commands Eileen cannot read: `cmd.exe`, say, which Codex takes on a Windows\nthat has no PowerShell.",
           "type": "string"
         }
       ]
@@ -365,7 +365,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             },
             {
               "const": "other",
-              "description": "A shell this release does not know, whose commands it cannot read.",
+              "description": "Any other, whose commands Eileen cannot read: `cmd.exe`, say, which Codex takes on a Windows\nthat has no PowerShell.",
               "type": "string"
             }
           ]
