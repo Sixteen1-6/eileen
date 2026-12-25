@@ -23,6 +23,7 @@ mod tests {
     mod macos;
     mod mergify;
     mod native;
+    mod nightly;
     mod pending;
     mod public_docs;
     mod simulator;

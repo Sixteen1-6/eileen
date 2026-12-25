@@ -89,7 +89,7 @@ Read in their code on 2026-12-23.
 | magic-wormhole ([fbe1a35](https://github.com/magic-wormhole/magic-wormhole/tree/fbe1a35), read on 2026-12-24) | `src/wormhole/_dilation/connector.py`, `connection.py` | all ways to the other side are tried at once; one side picks the connection, and the other learns which one it is by what is sent on it | the pick needs no message of its own, since the code can be used up on one connection only |
 | Matter ([connectedhomeip 5a205d1](https://github.com/project-chip/connectedhomeip/tree/5a205d1), read on 2026-12-24) | `src/app/server/CommissioningWindowManager.cpp`, `src/app/FailSafeContext.cpp` | nothing. A timer there undoes a pairing that was half made; here the half does no harm and pairing again replaces it | a wrong code costs nothing, since nobody guesses this one. There 20 of them close the window, so any stranger can |
 | Paseo (`packages/server/src/server/agent`, bc15df2) | `agent-manager.ts`, `agent-timeline-store-types.ts` | one book of agents for every vendor; numbered entries, read from the last one a reader has | what is kept is bounded, and a reader is told what was dropped; a session is one future, so none runs on that the book calls ended; a request made twice acts once |
-| Paseo ([bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2), read on 2026-12-24) | `docs/timeline-sync.md`, `packages/client/src/daemon-client-core.ts` | a gap is read page by page until nothing newer is left; a request that comes to nothing says whether it may have been carried out | a request outlives its connection and is made again on the next, under the ids that make it safe |
+| Paseo ([bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2), read on 2026-12-24) | `docs/timeline-sync.md`, `packages/client/src/daemon-client-core.ts`, `packages/client/src/creation` | a gap is read page by page until nothing newer is left; a request that comes to nothing says whether it may have been carried out | there only what creates an agent or a workspace is taken up again after a cut, and every other request ends with its connection; here each outlives it and is made again on the next, under the ids that make it safe |
 | Syncthing ([3875bc4](https://github.com/syncthing/syncthing/tree/3875bc4), read on 2026-12-24) | `lib/protocol/protocol.go` | nothing: a request ends with its connection there | the same as above |
 | rust-libp2p ([d1d9a59](https://github.com/libp2p/rust-libp2p/tree/d1d9a59), read on 2026-12-24) | `swarm/src/connection`, `protocols/request-response` | nothing: a request ends with its connection there too | the same as above |
 | Tailscale ([71dd0c84d](https://github.com/tailscale/tailscale/tree/71dd0c84df5ff1b85cbe07bf5bdcef1a51b48238), read on 2026-12-24) | `derp/derphttp/mesh_client.go` | a new connection starts with all there is, then only news follows | a computer that returns tells only what is new, and nothing known is taken back |
@@ -100,6 +100,13 @@ Read in their code on 2026-12-23.
 | polkit (`src/polkit`, [d19a62d](https://github.com/polkit-org/polkit/tree/d19a62d5f94add1beb325fe29e5fba4fb5e9f126/src/polkit), read on 2026-12-24) | `polkitauthority.c` | the person is asked only for something they did themselves | there it is advice to the program that asks. Here the request waits in Eileen's own window, and only the person opens the check, so no agent chooses when |
 | Bitwarden (`desktop_native/biometric/src`, [6fdd01b](https://github.com/bitwarden/clients/tree/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/desktop_native/biometric/src), read on 2026-12-24) | `linux.rs`, `windows.rs`, `windows_focus.rs` | the check says only yes or no, and polkit shows none of the program's words | the whole request stands in Eileen's own window or terminal beside the system's |
 | Secretive (`SecretAgentKit`, [4a54399](https://github.com/maxgoedjen/secretive/blob/4a5439939ac42916ed1470f2c5a236a11737004a/Sources/Packages/Sources/SecretAgentKit/AuthenticationHandler.swift), read on 2026-12-24) | `AuthenticationHandler.swift` | one window at a time, the button that closes it says Deny, and a question that is over closes its window | none of its lasting yes: one check answers one question |
+| Codex (`codex-rs/utils/cli`, [1c48bf8](https://github.com/openai/codex/blob/1c48bf80c58773e3fd012667fa450b66cd5092c0/codex-rs/utils/cli/src/shared_options.rs), read on 2026-12-24) | `shared_options.rs` | everything allowed is a choice of its own, with a name nobody picks by accident (decision D109) | theirs, a flag at a session's start or Full Access in `/permissions`, has no end; Eileen's mode has one, and off holds from the next call of every session |
+| Gemini CLI (`packages/core/src/policy`, [6506765](https://github.com/google-gemini/gemini-cli/tree/65067659da4db7a7f354379b7aa118b3cf2b749a/packages/core/src/policy), read on 2026-12-24) | `policies/yolo.toml`, `config.ts` | a question to the person stays a question when all is allowed | it ends after an hour unless the person says otherwise, it is always seen, and what it let through is on record |
+| Zed (`crates/agent`, [51241d4](https://github.com/zed-industries/zed/blob/51241d4560e98778bbf56a645655652b45993e96/crates/agent/src/tool_permissions.rs), read on 2026-12-24) | `tool_permissions.rs` | deleting the root or the home folder is held back even when all is allowed | it asks for one more finger instead of refusing, and reads a variable as its value and as empty |
+| Happy (`packages/happy-cli/src/claude/utils`, [ec72c10](https://github.com/slopus/happy/tree/ec72c10f565fe8bfbb703b9dd8f93fa2b55c1a33/packages/happy-cli/src/claude/utils), read on 2026-12-24) | `permissionMode.ts`, `permissionHandler.ts` | nothing: any message from the phone can set its bypass, and choosing the default mode later does not end it | only the system's check turns it on, and off holds from the next call |
+| browser-use (`browser_use/repl`, [68dd14f](https://github.com/browser-use/browser-use/tree/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl), read on 2026-12-24) | `session.py`, `worker.py` | a password by its name, tied to a site if wanted, taken out of the text the model reads | there, code that the model writes runs in the process that holds the value and can read it; here the value goes to the process that types and to no other |
+| Skyvern (`skyvern/forge/sdk/workflow`, [689a01a](https://github.com/Skyvern-AI/skyvern/blob/689a01adb40399a9b9552e5198ac11a9858aab5d/skyvern/forge/sdk/workflow/context_manager.py), read on 2026-12-24) | `context_manager.py` | the value takes the name's place at the last moment | the same, for a command too, through its own askpass program |
+| Playwright MCP ([5c51bcf](https://github.com/microsoft/playwright-mcp/blob/5c51bcf7ed3e6125c0980dffa02faf5257677779/config.d.ts), read on 2026-12-24) | `config.d.ts` | it says that hiding secrets from the model is a convenience and not a security feature | the same is said here of the whole mode: a rule and not a wall |
 | Zed (`crates/agent_servers`, [51241d4](https://github.com/zed-industries/zed/tree/51241d4/crates/agent_servers), read on 2026-12-24) | `acp.rs` | each message finds its session by its id | there all sessions share one queue without a maximum, and somebody has to ask for the end of one that nobody took; here each has a queue of its own with a maximum, and a session that nobody holds is always told to end |
 | vibe-kanban (`crates/executors`, [09576b3e65](https://github.com/BloopAI/vibe-kanban/tree/09576b3e65/crates/executors), read on 2026-12-24) | the executors | each vendor's CLI behind one trait | there a start hands back a process that somebody else has to end, and only the start shows that a CLI is missing; here one future is the whole agent, and a node offers only what is there |
 | Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2, read on 2026-12-24) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
@@ -143,9 +150,9 @@ requests' types go there, by amendment. The envelope stays here, since only this
   left, so a computer that asks on and does not read is cut off. A home that reads too slowly is cut off
   too, and reads on from its last entry over the next connection.
 - **Closing is told.** The agents end first, each home that has read all it missed hears how, and only
-  then do the connections say goodbye. From the closing on every request is refused, so a home that is
-  still reading, or that comes later, hears only that its agents are gone, once Eileen has started again
-  there.
+  then do the connections say goodbye. From the closing on nothing new is settled, and nothing is read. So
+  a home that is still reading, or that comes later, hears only that its agents are gone, once Eileen has
+  started again there. What was settled before still gets its answer.
 - **The agent that ended first makes room.** The book keeps 128 agents, and at most 32 run. What ended
   while a home was away is the last to go, so the home still finds how.
 
@@ -159,19 +166,25 @@ the plan left open:
   whoever asks makes the ids: a computer that has done it already gives the same answer and does nothing. An
   interrupt has an id for the same reason. Without one, "stop that, do this instead" could end the work that
   was just given.
-- **What one run was asked is never asked of the next.** The next one does not know what the last one did.
-  Whoever waits is told that Eileen started again there. A request that was refused was not done, so it may
-  be made of any run.
+- **What one run may have done is never asked of the next.** The next one does not know what the last one
+  did. Whoever waits is told that Eileen started again there, and so is whoever asks the same again: the
+  last 1,024 requests are remembered for that. What was refused was not done, so it may be asked of any run.
+- **Nobody hears "too busy" of what may have been done.** An order can be done just before a cut, and asked
+  again of a computer that is closing by then. Whoever heard that it was refused would give it once more,
+  under another id. So a computer that closes looks whether it settled a request before, and a home that
+  asked for the same before takes "too busy" for no answer.
 - **A list, then pages, then news.** Each connection starts with a list. What is missing is read in pages
   from the last entry known, and an entry that comes by itself is told only if it is the next. So each is
   told once and in order, what the other computer no longer has is told as lost, and an agent that is gone
   stays gone.
 - **A slow connection stays usable.** An answer has 20 s, and waits behind all that was sent before it. So
-  no more than two pages are on their way at once, and an entry or a request is sent only while less than
-  64 KiB wait. This was tried on a simulated connection with up to four agents that wrote two megabytes
-  each: at 20 KiB a second all of it arrived and every order had its answer within 15 s, at 40 KiB within
-  8 s. With eight pages and a megabyte, as it was first built, much never arrived and orders ended without
-  an answer.
+  no more than two pages are on their way at once, those that people read among them, and an entry or a
+  request is sent only while less than 16 KiB wait besides answers. Nor does a page ask for more entries
+  than lately came in 5 s, or for more than one after a page that was late: whole, that one would be late
+  each time. All this was tried on a simulated connection with agents that wrote two megabytes each. At
+  20 KiB a second everything arrived and every order had its answer within 14 s, also while twelve people
+  read at once; at 40 KiB within 7 s. At 6 KiB everything arrived too, and no order went without an answer.
+  With eight pages and a megabyte, as it was first built, much never arrived and orders ended without one.
 - **The other computer may be broken or hostile.** Whatever it says, no entry is told twice or out of
   order, none is told that it did not give for that agent, nobody gets the answer to another's request, and
   what is kept has a limit. The `mesh_agents` fuzz target holds the home to this, and the book of agents
@@ -305,6 +318,9 @@ they are reached. Section 6.13 lists what it offers. What building it settled:
   `read` gives, so a new backend has less to build and no two recaps differ.
 - **`wait` and `question` come with it.** Both are made of `read` and the events, so a backend only
   carries requests. A backend may still bring its own.
+- **A reader gets what it asked for, or less.** Whatever the other computer sends, a page holds the next
+  entries, no more than were wanted, each within the limits of the contract. It may hold fewer, over a slow
+  connection down to one.
 - **An event is a hint.** Whoever waits looks at the agent itself, at once when something is told of it
   and every 10 s in any case, so a lost event costs seconds and nothing else.
 - **What was seen before is not told of a computer that fell silent.** A wait that ends then says so.

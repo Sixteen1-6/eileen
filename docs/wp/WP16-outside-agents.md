@@ -35,12 +35,11 @@ and an outside agent in one step, and the agent itself is told; (6) at most 20 m
 
 ## Progress
 
-- [x] Two parts of the rules, in `eileen_core::guest`: who is connected and at which level (`table`,
-  `level`), who counts as the user (`user`), and what becomes of a call that needs nothing of them
-  (`job`). Pure, with time and every fact passed in. The rules were removed or bent one at a time,
-  167 edits in all, and a unit test notices each.
-- [ ] The rest of the rules, a pull request each: what the user is asked about a call, and what their
-  stop does (`stop`). They are written. Until then a call that needs a yes is refused.
+- [x] The rules but for the stop, in `eileen_core::guest`: who is connected and what it may do
+  (`table`, `level`), what becomes of a call (`job`), and who counts as the user (`user`). Pure, with
+  time and every fact passed in. The rules were removed or bent one at a time, 244 edits in all, and
+  a unit test notices each.
+- [ ] What the user's stop does (`stop`), in the next pull request. It is written.
 - [ ] Item 1, in `eileen_sim::guest`: invariant 18 in every state of a few scenes, and on every pull
   request seed. It is written.
 - [ ] One stop through this machine and WP15's in one step, of item 5, in the simulator.
@@ -55,6 +54,8 @@ All on 2026-12-24. D105 lists what was read for the plan itself.
 |---|---|---|
 | The MCP SDK for TypeScript 1.32.3, [`protocol.ts`](https://github.com/modelcontextprotocol/typescript-sdk/blob/430ae35504035ccc309a7d199c74a12c20dd2962/src/shared/protocol.ts) | A request has 60 s by default. When they are over, or its caller gives up, the client forgets the request and sends `notifications/cancelled`; the server aborts the handler and answers nothing | Hence an answer within 45 s, and a call taken back is cancelled and gets none |
 | Desktop Commander 0.3.9 at 71c34b2 (`config`, `terminal-manager`) | Answers within 50 s, because one capped at 60 s came just after the client had gone ([#447](https://github.com/wonderwhy-er/DesktopCommanderMCP/issues/447)). The process goes on, and another tool reads the rest | The same call gets the rest, so an agent needs no second tool to learn of. No approvals there |
+| OpenClaw 2026.12.20 (`src/gateway/exec-approval-lifecycle.ts`, `docs/tools/exec-approvals.md`) | Registers a question, then waits; no answer in 30 min is a denial; a yes for once is consumed; a standing one is bound to the exact agent and operation and checked on every use; a decision is kept 15 s for who asks late | Taken, but for two things. There a command that was approved late runs by itself; here nothing runs until the agent calls again, since it may have gone on to something else. And nothing there stops an agent from asking on after noes |
+| Chromium's [auto-blocker](https://chromium.googlesource.com/chromium/src/+/cff8ad5/components/permissions/permission_decision_auto_blocker_unittest.cc) for permission prompts | After three dismissals, or four prompts ignored, a site cannot ask for a week; the count outlives a restart, and only the user clears it | Three in a row, a prompt ignored counted like a No, kept over a restart, cleared by the user alone |
 | Playwright's MCP server 0.0.88 and playwright-core 1.66.1 (`crExtensionTransport.ts`, `extensionContextFactory.ts`) | The page that asks to connect shows the name the client gives itself, and a token in the environment skips the question | The name is the user's word, and the key follows the question instead of replacing it |
 | MCP's [tasks extension](https://modelcontextprotocol.io/seps/2663-tasks-extension), final | A server answers a call with a task, which the client asks about until it is over | The same idea as "still running", by protocol. Few clients have it, so it comes later, in the shim and beside the rule that works with all |
 
@@ -63,34 +64,46 @@ All on 2026-12-24. D105 lists what was read for the plan itself.
 The rules themselves are section 2.19's. These are the reasons for what it left open.
 
 - **A call and what it asked for are two things.** An agent's client gives up and calls again, so
-  what was asked for outlives the call. That one idea gives the kept result and the second track. The
-  alternative, an answer that carries an id to ask about, needs every agent to learn a protocol of
-  ours, and most would simply call again.
-- **Nothing starts without a call waiting for it**, so an agent that went away sets nothing off.
-- **A call that is taken back is cancelled.** The agent's own Stop sends the same message as a client
-  that gave up, and in both cases nobody waits for the action, whether this call started it or an
-  earlier one.
-- **A run belongs to the call that waits for it**, so two calls for the next track are two tracks.
+  what was asked for outlives the call. That one idea gives the late yes, the kept result and the
+  second track. The alternative, an answer that carries an id to ask about, needs every agent to
+  learn a protocol of ours, and most would simply call again.
+- **Nothing starts without a call waiting for it.** So an agent that went away sets nothing off,
+  whatever the user answers later, and a yes costs nothing if nobody comes for it.
+- **A call that is taken back is cancelled, but its question stays.** The agent's own Stop sends
+  the same message as a client that gave up, and in both cases nobody waits for the action, whether
+  this call started it or an earlier one. The question is the user's, though: agents that run once
+  and exit would otherwise never get a yes.
+- **A later same call takes the place of one that waits for the user, and of nothing else.** The
+  user is asked once, and what starts then goes by the later call's facts. But two calls for the next
+  track are two tracks, so a run belongs to the call that waits for it.
 - **A call is the machine's from its arrival.** The core needs a moment to find out what a call acts
   on, and a stop can come in that moment. Held anywhere else, the call would come in after the stop
   that should have ended it, and its 45 s would begin late. So it comes in two inputs, the call and
   then its facts, and the machine asks for the second.
 - **That moment costs nobody anything.** It is the core's own, so what a call can have is decided by
-  when it came. A result that lapsed in that moment would be an action done twice. So what was kept
-  when a call came is kept until the core knows what the call is about.
+  when it came. A result that lapsed in that moment would be an action done twice, and a yes that did
+  a second question. So what was kept when a call came is kept until the core knows what the call is
+  about, and of several same calls the last to come gets it, or waits for the user, whichever the core
+  finds out about first.
 - **A result counts however late it is heard.** Every other input first acts on the waits that are
   over. A result is taken before them, since what is done is done: an agent told that its action ran
   too long and was stopped would do it again. For the same reason it takes the place of that word
   while nobody has been told.
-- **The end comes before "come back".** When a call's 45 s and the end of its run fall together, or
-  the computer slept through both, the agent hears the end.
+- **A yes is for the target the user saw.** When the same call acts on another one, or asks for
+  another reason or none, what the user said is void, a No included.
+- **The end comes before "come back".** When a call's 45 s and the end of its question or run fall
+  together, or the computer slept through both, the agent hears the end.
+- **An unanswered question counts as a No**, and so does one that the agent's own next call took down,
+  whatever that call needs. Otherwise an agent could keep a card on the screen all day by asking on.
+  A yes sets the count back.
 - **A run ends after 10 minutes.** No tool of the two levels runs that long, so this is only for one
   that hangs; without it a hung tool would hold the input lock and the job for good.
 - **A key is judged when a program brings it.** So a wrong clock closes nothing that is open and
   loses nothing: the agent stays in the list, and connecting it anew is one question.
 - **What only the user can do takes a `User`.** It is made in one function from the source of a
   command, with no arm that catches all, so a new source has to say whether it is the user.
-- **Sixteen ended keys.** Every list has an end. Past this one an old key is reported as unknown.
+- **Sixteen ended keys, 256 allowed places.** Every list has an end. Past the first, an old key is
+  reported as unknown; past the second, a yes counts once.
 
 ## Left to the parts to come
 

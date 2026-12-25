@@ -1,0 +1,137 @@
+---
+source: crates/eileen-hud/src/layout/tests/answers.rs
+expression: "frames(cases.iter().map(|(name, frame)| ((*name).to_owned(), frame)))"
+---
+# an answer on two lines
+overlay 1584,224 320x0 opacity 90%
+strip 1584,16 320x202 opacity 90%
+  fill 1584,16 320x202 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Question"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  text 1592,100 304x18 14px #f2f2f2ff lines 1 "Sort the photos?"
+  fill 1592,124 304x48 r6 #3a3a44ff
+  text 1598,124 26x48 12px bold #f2f2f2ff lines 1 "1"
+  text 1624,124 266x48 12px bold #f2f2f2ff lines 2 "Yes, and rename every photo in the folder to the day it was taken on"
+  hit 1592,124 304x48 {"answer":{"id":41,"option":0}}
+  fill 1592,178 304x32 r6 #3a3a44ff
+  text 1598,178 26x32 12px bold #f2f2f2ff lines 1 "2"
+  text 1624,178 266x32 12px bold #f2f2f2ff lines 1 "No"
+  hit 1592,178 304x32 {"answer":{"id":41,"option":1}}
+
+# an answer too long to show
+overlay 1584,252 320x0 opacity 90%
+strip 1584,16 320x230 opacity 90%
+  fill 1584,16 320x230 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Question"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  text 1592,100 304x18 14px #f2f2f2ff lines 1 "Run it?"
+  text 1592,124 304x32 12px #ffb020ff lines 2 "Answer 2 is too long to show whole, so answer by voice."
+  text 1592,162 26x16 12px #b4b4bcff lines 1 "1"
+  text 1624,162 272x16 12px #f2f2f2ff lines 1 "Yes"
+  text 1592,184 26x16 12px #b4b4bcff lines 1 "2"
+  text 1624,184 272x32 12px #f2f2f2ff lines 2 "rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r build rm -r bu"
+  text 1592,222 26x16 12px #b4b4bcff lines 1 "3"
+  text 1624,222 272x16 12px #f2f2f2ff lines 1 "No"
+
+# a smaller picture
+overlay 1030,320 320x0 opacity 90%
+strip 1030,16 320x298 opacity 90%
+  fill 1030,16 320x298 r10 #18181ce6
+  fill 1038,24 32x32 r16 #3a3a44ff
+  icon 1044,30 20x20 Mic #f2f2f2ff
+  hit 1038,24 32x32 "mute"
+  text 1076,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1038,62 234x32 14px bold #f2f2f2ff lines 1 "Question"
+  fill 1278,62 64x32 r6 #3a3a44ff
+  text 1278,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1278,62 64x32 "dismiss_panel"
+  image 1038,100 304x144 b3:0101010101010101010101010101010101010101010101010101010101010101
+  text 1038,250 304x18 14px #f2f2f2ff lines 1 "Sharpen this face?"
+  fill 1038,274 304x32 r6 #3a3a44ff
+  text 1044,274 26x32 12px bold #f2f2f2ff lines 1 "1"
+  text 1070,274 266x32 12px bold #f2f2f2ff lines 1 "Yes"
+  hit 1038,274 304x32 {"answer":{"id":41,"option":0}}
+
+# no room for it
+overlay 1030,258 320x0 opacity 90%
+strip 1030,16 320x236 opacity 90%
+  fill 1030,16 320x236 r10 #18181ce6
+  fill 1038,24 32x32 r16 #3a3a44ff
+  icon 1044,30 20x20 Mic #f2f2f2ff
+  hit 1038,24 32x32 "mute"
+  text 1076,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1038,62 234x32 14px bold #f2f2f2ff lines 1 "Question"
+  fill 1278,62 64x32 r6 #3a3a44ff
+  text 1278,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1278,62 64x32 "dismiss_panel"
+  text 1038,100 304x16 12px #ffb020ff lines 1 "The picture does not fit here."
+  text 1038,122 304x18 14px #f2f2f2ff lines 1 "Sharpen this face?"
+  text 1038,146 304x32 12px #ffb020ff lines 2 "There is no room for all of it here, so answer by voice."
+  text 1038,184 26x16 12px #b4b4bcff lines 1 "1"
+  text 1070,184 272x16 12px #f2f2f2ff lines 1 "Yes"
+  text 1038,206 26x16 12px #b4b4bcff lines 1 "2"
+  text 1070,206 272x16 12px #f2f2f2ff lines 1 "No"
+  text 1038,228 26x16 12px #b4b4bcff lines 1 "3"
+  text 1070,228 272x16 12px #f2f2f2ff lines 1 "Neither"
+
+# a fix on two lines
+overlay 1584,208 320x0 opacity 90%
+strip 1584,16 320x186 opacity 90%
+  fill 1584,16 320x186 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Something went wrong"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  text 1592,100 304x18 14px #f2f2f2ff lines 1 "The project did not open."
+  text 1592,124 304x16 12px #b4b4bcff lines 1 "Say \"fix it\" to run the fix."
+  fill 1592,146 304x48 r6 #3a3a44ff
+  text 1598,146 292x48 12px bold #f2f2f2ff lines 2 "Yes, and rename every photo in the folder to the day it was taken on"
+  hit 1592,146 304x48 {"fix":{"error":9}}
+
+# a fix with hidden characters
+overlay 1584,170 320x0 opacity 90%
+strip 1584,16 320x148 opacity 90%
+  fill 1584,16 320x148 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Something went wrong"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  text 1592,100 304x18 14px #f2f2f2ff lines 1 "It did not open."
+  text 1592,124 304x32 12px #ffb020ff lines 2 "The fix has hidden characters, so say \"fix it\" to run the fix."
+
+# a line with hidden characters
+overlay 1584,190 320x0 opacity 90%
+strip 1584,16 320x168 opacity 90%
+  fill 1584,16 320x168 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "Review a drafted skill"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  text 1592,100 304x16 12px #b4b4bcff lines 1 "Some lines wait for your approval."
+  text 1592,122 26x16 12px #b4b4bcff lines 1 "1"
+  text 1624,122 272x16 12px #ffb020ff lines 1 "Open the Edit page."
+  text 1592,144 304x32 12px #ffb020ff lines 2 "Line 1 has hidden characters, so it cannot be approved here."
