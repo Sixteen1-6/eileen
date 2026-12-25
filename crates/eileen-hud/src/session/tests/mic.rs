@@ -2,7 +2,7 @@
 
 use eileen_contracts::hud::HudInput;
 
-use super::{UNMUTE, at, click, draws, find, muted, muted_as, say, show, showing, state};
+use super::{UNMUTE, at, click, draws, find, muted, muted_as, say, show, showing, state, up};
 use crate::protocol::encode_state;
 
 #[test]
@@ -59,7 +59,7 @@ fn a_mute_the_display_could_not_show_is_new_when_it_shows_again() {
         for drawn in [false, true] {
             let mut session = showing(&muted());
             let mic = find(&session, &UNMUTE);
-            let read = session.state_line(lost, at(5_000));
+            let read = session.state_line(lost, up(5_000), at(5_000));
             assert_eq!(read.is_ok(), lost != b"{");
             if drawn {
                 draws(&mut session, 5_000);

@@ -7,8 +7,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
-use eileen_contracts::hud::{HudInput, HudPanel, HudState, RoutePanel};
-use eileen_contracts::ids::WallTime;
+use eileen_contracts::hud::{HudInput, HudPanel, HudState, HudTurned, RoutePanel};
+use eileen_contracts::ids::{TurnId, WallTime};
 use eileen_contracts::learn::RouteKind;
 use eileen_contracts::record::BlobRef;
 use serde_json::Value;
@@ -64,7 +64,7 @@ fn drawn_holds(
     let now = WallTime(1_765_000_000_000_000);
     let mut session = Session::new(screen, MIN_SETTLE, FixedWidth);
     session.hide(hidden, now);
-    if session.state_line(data, now).is_err() {
+    if session.state_line(data, Duration::ZERO, now).is_err() {
         return Ok(());
     }
     let allowed = state.indicators.bypass.is_some();
@@ -74,8 +74,8 @@ fn drawn_holds(
     if !session.shows() {
         return Ok(());
     }
-    let (mut at, mut seen) = (Duration::ZERO, Seen::default());
-    for _ in 0..PAGES {
+    let (mut at, mut seen, mut told) = (Duration::ZERO, Seen::default(), [false; 2]);
+    for page in 0..PAGES {
         let mut drawn = None;
         session.draw(|frame| {
             let controls = controls(frame, screen)?;
@@ -90,11 +90,17 @@ fn drawn_holds(
             if hidden && (controls.len() > ends || !frame.overlay.items.is_empty()) {
                 return Err("more than the bypass mode's bar shows while the HUD hides");
             }
-            let mut turns = frame.strip.turns();
-            drawn = Some((controls, turns.find(|(_, turn)| turn.next).map(|(rect, _)| *rect)));
+            let turn = |next| frame.strip.turns().find(|(_, turn)| turn.next == next);
+            drawn = Some((controls, [false, true].map(|next| turn(next).map(|(rect, _)| *rect))));
             Ok(at)
         })?;
-        let (controls, next) = drawn.ok_or("an accepted state or a turned page draws nothing")?;
+        let (controls, turns) = drawn.ok_or("an accepted state or a turned page draws nothing")?;
+        let ways @ [back, next] = turns.map(|turn| turn.is_some());
+        let line = session.pages_line().map(|line| decode_input(&line).map(|line| line.input));
+        if line != (ways != told).then_some(Ok(HudInput::Pages { back, next })) {
+            return Err("the core does not hear which ways the pages turn");
+        }
+        told = ways;
         for (rect, input) in controls {
             at += UNMUTE_SETTLE;
             let Click::Send(line) = session.click(rect.x, rect.y, true, at, now) else {
@@ -104,13 +110,30 @@ fn drawn_holds(
                 return Err("a click does not send the control's input");
             }
         }
-        let Some(next) = next else { break };
+        let [_, Some(next)] = turns else { break };
         at += UNMUTE_SETTLE;
-        if session.click(next.x, next.y, true, at, now) != Click::Turned {
+        // Every other page turns by voice, which draws nothing more when it does not turn.
+        let said = said_next(state, page, now).filter(|_| page % 2 == 1);
+        if let Some(line) = said {
+            session
+                .state_line(&line, at, now)
+                .map_err(|_| "a state with a spoken turn is refused")?;
+        } else if session.click(next.x, next.y, true, at, now) != Click::Turned {
             return Err("a settled \"Next\" does not turn the page");
         }
     }
     Ok(())
+}
+
+/// The state's line once the user has said "next page" on this page at `now`, or `None` when that is
+/// too long to send.
+fn said_next(state: &HudState, page: usize, now: WallTime) -> Option<Vec<u8>> {
+    let turn = TurnId::from_parts(0, u128::try_from(page).ok()?);
+    let mut state = state.clone();
+    // A turn that the state had already is one that the HUD has seen.
+    let seen = state.indicators.turned.is_some_and(|said| said.turn == turn);
+    state.indicators.turned = Some(HudTurned { turn, next: true, said: now });
+    encode_state(&state).ok().filter(|_| !seen)
 }
 
 /// The strip's controls that send something, in a frame that keeps to its monitor and its windows.

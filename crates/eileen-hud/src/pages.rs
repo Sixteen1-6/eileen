@@ -8,9 +8,10 @@
 //!
 //! **What comes before the page that shows has been on the screen.** A page is left for the next
 //! one only after it has shown for as long as a control has to settle, and where a click agrees to
-//! what the pages say, only at a click that a device made. So a button on a later page can agree to
-//! what the earlier ones said. Such a text starts over when any of its lines breaks elsewhere: at
-//! another size, in another font, or when the engine could not lay it out for a moment.
+//! what the pages say, only at a click that a device made or when the user says "next page". So a
+//! button on a later page can agree to what the earlier ones said. Such a text starts over when any
+//! of its lines breaks elsewhere: at another size, in another font, or when the engine could not
+//! lay it out for a moment.
 
 use eileen_contracts::ids::ApprovalId;
 

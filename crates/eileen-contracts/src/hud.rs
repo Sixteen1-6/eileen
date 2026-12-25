@@ -47,7 +47,7 @@ pub struct HudStateLine {
 pub struct HudInputLine {
     /// The protocol version, [`PROTOCOL_VERSION`].
     pub v: u16,
-    /// What was clicked or typed.
+    /// What was clicked or typed, or which ways the pages turn.
     pub input: HudInput,
     /// Whether the click passed the check of BUILD.md section 2.9 for the user's own hand;
     /// always false on Linux.
@@ -365,8 +365,9 @@ pub enum HudPanel {
     },
     /// The machine panel, for "Eileen, about this PC" (section 2.16).
     Machine(MachineView),
-    /// What the bypass mode let through since it was last turned on, also once it has ended (section
-    /// 2.20), for "what did you let through" and `HudInput::ShowBypassed`.
+    /// What the bypass mode let through since it was last off for everything, for "what did you let
+    /// through" and `HudInput::ShowBypassed` (section 2.20). Once it has ended, what it let through
+    /// until then.
     Bypassed {
         /// The calls, the newest first, as many as the line has room for.
         calls: Vec<HudBypassedCall>,
@@ -474,7 +475,8 @@ pub struct FirstRunView {
     pub reveal: bool,
 }
 
-/// The small indicators, what the strip's Back and "Save a test" act on, and the bypass mode.
+/// The small indicators, what the strip's Back and "Save a test" act on, the bypass mode, and the
+/// page that was turned by voice.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[expect(clippy::struct_excessive_bools, reason = "one flag per indicator")]
 pub struct Indicators {
@@ -505,6 +507,23 @@ pub struct Indicators {
     /// The bypass mode while it is on, so the strip shows its bar, which stays when the rest of the
     /// HUD hides (section 2.20).
     pub bypass: Option<HudBypass>,
+    /// The last "next page" or "previous page" that was for the HUD (section 2.4). The HUD turns
+    /// one page for it, however many states carry it, as at the user's own click. So the core sends
+    /// it only for words that it takes for the user's: a click can agree to what the pages say.
+    pub turned: Option<HudTurned>,
+}
+
+/// A page that the user turned by voice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct HudTurned {
+    /// What they said.
+    pub turn: TurnId,
+    /// Whether that was "next page", and not "previous page".
+    pub next: bool,
+    /// When they began to say it. The HUD turns only the text that the words were for then, and to
+    /// the next page only when they could have read this one by then, so words for one text never
+    /// turn another.
+    pub said: WallTime,
 }
 
 /// The machine chip (section 2.16): the plan's class, what the live re-check let go and why,
@@ -559,8 +578,9 @@ pub struct HudBypassedCall {
 }
 
 /// What a HUD click or text box sends. Every variant a click can send has a grammar entry or a
-/// hotkey; spoken first-run choices and consent are recognised by the core from the microphone,
-/// never accepted from a HUD line. Unknown fields are refused.
+/// hotkey, or still waits for one (`Reach::Gap` in `eileen_hud::access`); spoken first-run choices
+/// and consent are recognised by the core from the microphone, never accepted from a HUD line.
+/// Unknown fields are refused.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum HudInput {
@@ -668,6 +688,17 @@ pub enum HudInput {
     EndBypass,
     /// Open the list of what the bypass mode let through, `HudPanel::Bypassed`.
     ShowBypassed,
+    /// Which ways the pages of a long text on the HUD turn now, both false while nothing shows in
+    /// pages. No click sends it: the HUD does when it changes. While a page turns either way, "next
+    /// page" and "previous page" are for the HUD, and Eileen says so when it is the last page or the
+    /// first; else they are for the app in front (section 2.4). The core takes both as false when
+    /// the HUD starts.
+    Pages {
+        /// Whether one turns to the page before.
+        back: bool,
+        /// Whether one turns to the next page.
+        next: bool,
+    },
     /// An audio clip dropped on the strip: starts voice enrollment.
     DropFile {
         /// The file.
@@ -709,6 +740,7 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<Credit>();
     r.add::<FirstRunView>();
     r.add::<Indicators>();
+    r.add::<HudTurned>();
     r.add::<MachineView>();
     r.add::<MachineChip>();
     r.add::<HudBypass>();

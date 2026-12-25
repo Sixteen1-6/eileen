@@ -36,7 +36,12 @@
 //! a panel that a click can agree to says anything else. "Back" works at once. "Next" waits until
 //! its page has shown for as long as a control has to settle, however quick the clicks are, so a
 //! double click turns one page, and where a click can agree to what the pages say, only the user's
-//! own turns it.
+//! own turns it. "Next page" and "previous page" turn the first text on the strip that turns that
+//! way, as the user's own click would, once for each time that they were said. It must have been the
+//! first when the user began to say them, and its page must have shown for that long then, so words
+//! for one text never turn another. So whoever answers with the approve hotkey needs no mouse to
+//! read to the end either. The core takes these words for the HUD only while a page there turns, so
+//! the session says when that changes ([`Session::pages_line`]).
 //!
 //! **The bypass mode is always seen** (BUILD.md section 2.20). While the HUD hides, as for a film,
 //! the mode's bar stays, or comes when the mode begins, and its button works throughout.
@@ -48,7 +53,7 @@
 use std::mem::{discriminant, take};
 use std::time::Duration;
 
-use eileen_contracts::hud::{HeardLine, HudInput, HudPanel, HudState, MicState};
+use eileen_contracts::hud::{HeardLine, HudInput, HudPanel, HudState, HudTurned, MicState};
 use eileen_contracts::ids::{ApprovalId, TurnId, WallTime};
 use eileen_contracts::jobs::Tier;
 
@@ -96,6 +101,13 @@ pub struct Session<T> {
     clicked: Option<Duration>,
     /// When the last physical one was.
     clicked_by_hand: Option<Duration>,
+    /// Since when "previous page" has been about the text that it is about now, and "next page"
+    /// about the page.
+    about: [Duration; 2],
+    /// The last words for the pages that the core handed on, which may have turned none.
+    turned: Option<TurnId>,
+    /// Whether the core has heard that a page turns back, and that one turns on.
+    told: [bool; 2],
 }
 
 /// A place to click on the strip, as it was drawn.
@@ -156,16 +168,25 @@ impl<T: TextMeasure> Session<T> {
             drawn_at: Duration::ZERO,
             clicked: None,
             clicked_by_hand: None,
+            about: [Duration::ZERO; 2],
+            turned: None,
+            told: [false; 2],
         }
     }
 
-    /// Takes one state line from the core, and lays it out at `now`.
+    /// Takes one state line from the core at `at`, turns the page that the user asked for in it by
+    /// voice, and lays it out at `now`.
     ///
     /// # Errors
     ///
     /// The [`LineError`] the line broke. The session keeps the last state it accepted, and its
     /// frame says that it is out of date.
-    pub fn state_line(&mut self, line: &[u8], now: WallTime) -> Result<(), LineError> {
+    pub fn state_line(
+        &mut self,
+        line: &[u8],
+        at: Duration,
+        now: WallTime,
+    ) -> Result<(), LineError> {
         let read = decode_state(line);
         if let Some(last) = &self.state {
             let next = read.as_ref().ok();
@@ -181,6 +202,17 @@ impl<T: TextMeasure> Session<T> {
             Ok(state) => {
                 let last = self.state.as_ref();
                 self.pages.keep(|text| last.is_some_and(|last| reads_on(text, last, &state)));
+                let words = state.indicators.turned.filter(|words| self.turned != Some(words.turn));
+                if let Some(HudTurned { turn, next, said }) = words {
+                    self.turned = Some(turn);
+                    let [back, on] = self.about;
+                    let (since, wait) =
+                        if next { (on, self.settle) } else { (back, Duration::ZERO) };
+                    let meant = past(at.saturating_sub(ago(said, now)), since, wait);
+                    if let Some(turn) = first(&self.controls, next).filter(|_| meant) {
+                        self.pages.turn(turn);
+                    }
+                }
                 (self.state, self.standing) = (Some(state), Standing::Latest);
                 Ok(())
             }
@@ -262,6 +294,14 @@ impl<T: TextMeasure> Session<T> {
         let sends = frame.strip.hits().map(|(rect, input)| (rect, Does::Send(input.clone())));
         let turns = frame.strip.turns().map(|(rect, turn)| (rect, Does::Turn(*turn)));
         self.controls = sends.chain(turns).map(control).collect();
+        for (since, next) in self.about.iter_mut().zip([false, true]) {
+            let [before, now] = [&last, &self.controls].map(|controls| first(controls, next));
+            // Going back passes over nothing, so any page of the same text will do.
+            let place = |turn: Turn| (turn.text, next.then_some(turn.to));
+            if before.map(place) != now.map(place) {
+                *since = up;
+            }
+        }
         (self.on_screen, self.drawn_at) = (true, up);
         Ok(())
     }
@@ -278,12 +318,12 @@ impl<T: TextMeasure> Session<T> {
             self.clicked_by_hand = self.clicked_by_hand.max(Some(at));
         }
 
-        let past = |then: Duration, wait: Duration| at >= then.saturating_add(wait);
         let input = match &control.does {
             Does::Send(input) => input,
             Does::Turn(turn) => {
-                let read = past(control.since, self.settle) && (physical || !turn.by_hand);
-                if !control.still || (turn.next && !read) {
+                let own = physical || !turn.by_hand;
+                let read = !turn.next || past(at, control.since, self.settle);
+                if !(control.still && own && read) {
                     return Click::Held;
                 }
                 self.pages.turn(*turn);
@@ -292,8 +332,8 @@ impl<T: TextMeasure> Session<T> {
             }
         };
         let settled = settles_in(input, self.settle).is_none_or(|wait| {
-            let alone = before.is_none_or(|before| past(before, self.settle));
-            control.still && past(control.since, wait) && alone
+            let alone = before.is_none_or(|before| past(at, before, self.settle));
+            control.still && past(at, control.since, wait) && alone
         });
         let input = if settled {
             input
@@ -307,6 +347,39 @@ impl<T: TextMeasure> Session<T> {
             Err(error) => Click::Refused(error),
         }
     }
+
+    /// The line that tells the core which ways the pages turn, when that is no longer what it has
+    /// heard. The process asks for it after each call of [`Session::draw`] and [`Session::hide`].
+    pub fn pages_line(&mut self) -> Option<Vec<u8>> {
+        let ways = [false, true].map(|next| first(&self.controls, next).is_some());
+        if ways == self.told {
+            return None;
+        }
+        self.told = ways;
+        let [back, next] = ways;
+        encode_input(&HudInput::Pages { back, next }, false).ok()
+    }
+}
+
+/// What "next page" turns, or "previous page": the first text on the strip that turns that way,
+/// while a click on it still would.
+fn first(controls: &[Control], next: bool) -> Option<Turn> {
+    let turn = |control: &Control| match control.does {
+        Does::Turn(turn) => Some((turn, control.still)),
+        Does::Send(_) => None,
+    };
+    let (turn, still) = controls.iter().filter_map(turn).find(|(turn, _)| turn.next == next)?;
+    still.then_some(turn)
+}
+
+/// How long ago `then` was, or no time at all when the clock was set back since.
+fn ago(then: WallTime, now: WallTime) -> Duration {
+    Duration::from_micros(u64::try_from(now.0.saturating_sub(then.0)).unwrap_or(0))
+}
+
+/// Whether `at` is at least `wait` after `then`.
+fn past(at: Duration, then: Duration, wait: Duration) -> bool {
+    at >= then.saturating_add(wait)
 }
 
 /// How long a control that sends `input` must have shown before a click on it counts, where
@@ -336,6 +409,7 @@ fn settles_in(input: &HudInput, settle: Duration) -> Option<Duration> {
         | HudInput::Fix { .. }
         | HudInput::Back { .. }
         | HudInput::ShowBypassed
+        | HudInput::Pages { .. }
         | HudInput::DropFile { .. } => Some(settle),
     }
 }
@@ -399,6 +473,7 @@ fn means_the_same(input: &HudInput, last: &HudState, now: Option<&HudState>) -> 
         | HudInput::Back { .. }
         | HudInput::EndBypass
         | HudInput::ShowBypassed
+        | HudInput::Pages { .. }
         | HudInput::DropFile { .. } => true,
     }
 }
@@ -416,7 +491,8 @@ fn heard(state: &HudState, turn: TurnId) -> Option<&HeardLine> {
 
 /// Whether the open panel is still the one that was open, however its content changed: one of the
 /// same kind, about the same thing where the panel names it. A reply that streams in is the same
-/// panel while its text only grows.
+/// panel while its text only grows, and a preview of what would be shared only while it says the
+/// same.
 fn same_panel(last: Option<&HudPanel>, now: Option<&HudPanel>) -> bool {
     let (Some(last), Some(now)) = (last, now) else { return false };
     match (last, now) {
@@ -436,6 +512,7 @@ fn same_panel(last: Option<&HudPanel>, now: Option<&HudPanel>) -> bool {
         (HudPanel::DraftReview { skill: last, .. }, HudPanel::DraftReview { skill: now, .. }) => {
             last == now
         }
+        (HudPanel::ScenarioPreview { .. }, HudPanel::ScenarioPreview { .. }) => last == now,
         _ => discriminant(last) == discriminant(now),
     }
 }

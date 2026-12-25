@@ -189,7 +189,7 @@ impl Walk<'_> {
             match step {
                 Step::Says { state, drawn } => {
                     let line = state.map_or(b"{".as_slice(), |state| &self.world.lines[state]);
-                    assert_eq!(session.state_line(line, at(0)).is_ok(), state.is_some());
+                    assert_eq!(session.state_line(line, up(0), at(0)).is_ok(), state.is_some());
                     let drawn = match drawn {
                         Drawn::NotYet => Drawn::NotYet,
                         Drawn::Failed if session.draw(|_| Err(())).is_err() => Drawn::Failed,

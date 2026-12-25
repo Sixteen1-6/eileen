@@ -35,4 +35,5 @@ expression: table
 {"back":{"show":"call_00000000080000000000000005"}}: say "back", or press HandsOff
 "end_bypass": say "ask me again", or press HandsOff
 "show_bypassed": say "what did you let through"
+{"pages":{"back":true,"next":false}}: no click sends it
 {"drop_file":{"path":"C:\\Users\\me\\clip.wav"}}: no click sends it
