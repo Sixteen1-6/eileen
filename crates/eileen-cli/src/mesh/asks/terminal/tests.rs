@@ -1,5 +1,7 @@
 //! The terminal over agents, a person and a system that a test plays. The clock stands still but
-//! while everybody waits.
+//! while everybody waits. `nodes` has it over two real nodes.
+
+mod nodes;
 
 use std::collections::VecDeque;
 use std::io;
@@ -43,6 +45,34 @@ impl Write for Screen {
     }
 }
 
+/// The person in front of it.
+#[derive(Default)]
+struct Reader {
+    screen: Screen,
+    /// How much of the screen they have read.
+    read: usize,
+}
+
+impl Reader {
+    /// Reads on until `words` are there, and gives all that stands before their end.
+    async fn until(&mut self, words: &str) -> String {
+        let reads = async {
+            loop {
+                let shown = self.screen.shown();
+                let new = &shown[self.read..];
+                if let Some(at) = new.find(words) {
+                    return new[..at + words.len()].to_owned();
+                }
+                self.screen.0.1.notified().await;
+            }
+        };
+        let new = timeout(HANG, reads).await;
+        let new = new.unwrap_or_else(|_| panic!("no {words:?} in {:?}", self.screen.shown()));
+        self.read += new.len();
+        new
+    }
+}
+
 /// What the agents want, and what they were told.
 #[derive(Default)]
 struct Agents {
@@ -75,9 +105,7 @@ impl Source for Arc<Agents> {
 
 /// A terminal that runs, and all around it.
 struct Table {
-    screen: Screen,
-    /// How much of the screen the person has read.
-    read: usize,
+    person: Reader,
     keys: Option<Sender<Typed>>,
     agents: Arc<Agents>,
     events: broadcast::Sender<MeshEvent>,
@@ -101,17 +129,16 @@ impl Table {
         let (keys, typed) = channel::bounded("test.typed", ROOM);
         let (events, news) = channel::broadcast(ROOM);
         let (over, ended) = oneshot::channel();
-        let (screen, asked) = (Screen::default(), Asked::new());
+        let (person, asked) = (Reader::default(), Asked::new());
         let opens = Arc::new(Notify::new());
         let opened = Arc::clone(&opens);
         let watching = asked.check.watch(Box::new(move |_| opened.notify_one()));
-        let talk = Talk::new(typed, screen.clone());
+        let talk = Talk::new(typed, person.screen.clone());
         let terminal = Terminal::new(talk, Arc::clone(&agents), asked.person());
         let ends = async { drop(ended.await) };
         let runs = spawn("test.terminal", terminal.runs(news, says, ends));
-        let keys = Some(keys);
-        let (read, _watching) = (0, watching);
-        Self { screen, read, keys, agents, events, asked, opens, _watching, over, runs }
+        let (keys, _watching) = (Some(keys), watching);
+        Self { person, keys, agents, events, asked, opens, _watching, over, runs }
     }
 
     fn happens(&self, what: Happened) {
@@ -125,22 +152,8 @@ impl Table {
         self.happens(Happened::Up);
     }
 
-    /// Reads on until `words` are there, and gives all that stands before their end.
     async fn until(&mut self, words: &str) -> String {
-        let reads = async {
-            loop {
-                let shown = self.screen.shown();
-                let new = &shown[self.read..];
-                if let Some(at) = new.find(words) {
-                    return new[..at + words.len()].to_owned();
-                }
-                self.screen.0.1.notified().await;
-            }
-        };
-        let new = timeout(HANG, reads).await;
-        let new = new.unwrap_or_else(|_| panic!("no {words:?} in {:?}", self.screen.shown()));
-        self.read += new.len();
-        new
+        self.person.until(words).await
     }
 
     /// Types a line, once what was read last was there for long enough.
@@ -245,22 +258,23 @@ async fn who_comes_and_goes_is_told_beside_the_requests() {
     // Its computer says nothing more, so the time runs here.
     table.until("in time, which is a no.").await;
     table.ends().await;
+}
 
+#[tokio::test]
+async fn who_comes_and_goes_is_told_where_nobody_is_asked() {
     let (events, news) = channel::broadcast(ROOM);
     let (over, ended) = oneshot::channel::<()>();
-    let screen = Screen::default();
     let machine = MachineId::from_random([7; 16]);
     for what in [Happened::Up, Happened::Away] {
         assert!(events.send(MeshEvent { machine: machine.clone(), what }).is_ok());
     }
-    let talk = Talk::nobody(screen.clone());
-    let runs = spawn("test.terminal", runs(talk, None, news, says, async { drop(ended.await) }));
-    while screen.shown().is_empty() {
-        screen.0.1.notified().await;
-    }
+    let mut person = Reader::default();
+    let talk = Talk::nobody(person.screen.clone());
+    // On the thread that it has.
+    let terminal = starts(talk, None, news, says, async { drop(ended.await) });
+    assert_eq!(person.until("away.\n").await, "studio is away.\n");
     over.send(()).unwrap();
-    timeout(HANG, runs).await.unwrap().unwrap();
-    assert_eq!(screen.shown(), "studio is away.\n");
+    timeout(HANG, terminal).await.unwrap().unwrap();
 }
 
 #[tokio::test(start_paused = true)]

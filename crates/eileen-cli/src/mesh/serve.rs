@@ -295,8 +295,12 @@ mod tests {
     use std::cell::RefCell;
 
     use eileen_mesh::roster::Roster;
+    use eileen_platform::PlatformError;
+    use eileen_stdx::clock::{Clock, SystemClock};
 
+    use super::super::pairing::Nobody;
     use super::*;
+    use crate::wiring::person::tests::Asked;
 
     #[tokio::test]
     async fn the_agents_end_before_what_they_work_through() {
@@ -325,6 +329,40 @@ mod tests {
         let why = in_order(pin!(hub), pin!(service), &failed, &parts).await;
         assert_eq!(why, Err(HubError::Ended("harness")));
         assert!(ended.into_inner(), "no agent goes on without it");
+    }
+
+    /// A node with no agents, which reaches nobody.
+    fn node() -> Node {
+        let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
+        let parts = Parts {
+            roster: Roster::new([0; 16], [200; 32]).unwrap(),
+            keep: Box::new(|_| Ok(())),
+            host: Host::new(Box::new(Nobody), Arc::clone(&clock)),
+            release: RELEASE.to_owned(),
+            random: Box::new(draw),
+            clock,
+            network: Box::new(Nobody),
+        };
+        Node::new(parts).unwrap().0
+    }
+
+    #[tokio::test]
+    async fn the_other_computers_hear_of_somebody_to_ask_only_where_there_is() {
+        let asked = Asked::new();
+        let (has, none) = (None, Some(PlatformError::Unavailable { what: "the check" }));
+        for (may_ask, person, check, why) in [
+            (true, Some(asked.person()), &has, None),
+            (false, Some(asked.person()), &has, Some(NOBODY_TYPES)),
+            (true, Some(asked.person()), &none, Some(NO_CHECK)),
+            (true, None, &has, Some(NO_CHECK)),
+        ] {
+            asked.check.set_cannot_ask(check.clone());
+            let node = node();
+            let asker = asker(&node, may_ask, person).await;
+            // Whoever takes it has the node say so at each greeting, and it can be taken once.
+            assert_eq!(node.permits(false).is_some(), why.is_some(), "{why:?}");
+            assert_eq!(asker.err(), why);
+        }
     }
 
     #[test]
