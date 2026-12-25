@@ -1,7 +1,8 @@
-//! Where a frame is on the display. The frame counts the display's pixels from its upper left corner,
-//! and the system its points from the lower left one.
+//! Where a frame is on the display. The frame counts the display's pixels from its upper left corner.
+//! The system counts points: for a window from the lower left corner, for an event from the upper
+//! left one.
 
-use eileen_platform::hud::{Rect, Screen};
+use eileen_platform::hud::{Point, Rect, Screen};
 
 use crate::ffi::{Area, Display};
 
@@ -32,6 +33,11 @@ impl Display {
         };
         let ((x, w), (y, h)) = (out(rect.x, rect.w), out(rect.y, rect.h));
         Rect { x, y, w, h }
+    }
+
+    /// The pixel at this place, in points from the upper left corner.
+    pub(crate) fn pixel(&self, (x, y): (f64, f64)) -> Point {
+        Point { x: whole(x * self.scale), y: whole(y * self.scale) }
     }
 
     /// Where the rectangle is for the system.
