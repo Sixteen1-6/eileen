@@ -13,11 +13,15 @@ nothing.
   goes on for about three minutes.
 - It also says what she does when a call fails in the middle of the answer: she goes on where the
   CLI goes on, and says "Let me start again." when it asks for the whole answer anew.
-- Section 2.3, "Plan usage", has her say when an answer costs paid usage credits.
 - Section 3.3.3 gains a `Service` event for the brain and for a worker, with `FailedCall` and
-  `ServiceProblem`, and `PlanUsage.on_credits`. Section 3.3.4 gains the error kind `NoAnswer`.
+  `ServiceProblem`, and `PlanUsage.on_credits`, which says that an answer costs paid usage credits.
+  What Eileen does then is not decided here. Section 3.3.4 gains the error kind `NoAnswer`.
 - Section 3.3.8 says what gives each problem, when a retry starts the answer over, and that one no
   longer extends the 30 seconds of silence of a turn that was interrupted.
-- Invariant 19 (section 4.7) and WP3's second acceptance line (section 6.5) check both.
+- A worker whose CLI is missing gets a refusal of its own, `CliNotFound` (sections 3.3.3 and 3.3.8),
+  as a brain has. Its job was told only that the worker stopped before it finished.
+- Section 2.3 also says how a job names the cause, and that a fan-out whose agents fail for one cause
+  outside them says it once.
+- Invariants 4 and 19 (section 4.7) and WP3's second acceptance line (section 6.5) check these.
 
 Contract change: the items above. `TurnDone` stays as it is, so everything recorded before still reads.

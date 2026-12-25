@@ -213,6 +213,7 @@ fn a_refusal_fails_the_job_once_with_its_own_reason() {
             WorkerRefusal::MemoryPathReported,
             "the worker reported a notes folder Eileen did not give it",
         ),
+        (WorkerRefusal::CliNotFound, "Eileen can't find Claude Code"),
         (
             WorkerRefusal::CliTooOld,
             "the worker's program needs an update before Eileen can use it safely",

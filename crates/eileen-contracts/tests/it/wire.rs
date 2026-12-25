@@ -59,6 +59,7 @@ fn worker_readiness_carries_the_pid_and_refusals_carry_only_a_reason() {
     for (reason, name) in [
         (WorkerRefusal::EileenNotConnected, "eileen_not_connected"),
         (WorkerRefusal::MemoryPathReported, "memory_path_reported"),
+        (WorkerRefusal::CliNotFound, "cli_not_found"),
         (WorkerRefusal::CliTooOld, "cli_too_old"),
         (WorkerRefusal::TimedOut, "timed_out"),
         (WorkerRefusal::PermissionMode, "permission_mode"),

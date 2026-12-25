@@ -1941,6 +1941,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "string"
         },
         {
+          "const": "cli_not_found",
+          "description": "The CLI is not on this computer, or not where Eileen looks for it.",
+          "type": "string"
+        },
+        {
           "const": "cli_too_old",
           "description": "The CLI is older than the oldest whose guard hook blocks when it fails, or gave no\nversion that can be read.",
           "type": "string"

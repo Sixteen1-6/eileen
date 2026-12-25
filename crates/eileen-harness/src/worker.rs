@@ -256,6 +256,7 @@ const fn refusal_error(refusal: WorkerRefusal) -> DriverError {
     match refusal {
         WorkerRefusal::EileenNotConnected => DriverError::EileenNotConnected,
         WorkerRefusal::MemoryPathReported => DriverError::MemoryPathReported,
+        WorkerRefusal::CliNotFound => DriverError::NoExecutable,
         WorkerRefusal::CliTooOld => DriverError::CliTooOld,
         WorkerRefusal::Account(problem) => DriverError::Account(problem),
         WorkerRefusal::TimedOut => DriverError::TurnDeadline,

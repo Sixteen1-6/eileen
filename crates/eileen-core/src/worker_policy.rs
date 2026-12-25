@@ -146,10 +146,11 @@ pub const fn refusal(reason: WorkerRefusal) -> &'static str {
         WorkerRefusal::MemoryPathReported => {
             "the worker reported a notes folder Eileen did not give it"
         }
+        // v0.1's workers are all Claude's.
+        WorkerRefusal::CliNotFound => "Eileen can't find Claude Code",
         WorkerRefusal::CliTooOld => {
             "the worker's program needs an update before Eileen can use it safely"
         }
-        // v0.1's workers are all Claude's.
         WorkerRefusal::Account(problem) => match problem {
             AccountProblem::Unpaid => "your Claude account has a bill to pay or no credit left",
             AccountProblem::OnHold => "your Claude account is on hold",
