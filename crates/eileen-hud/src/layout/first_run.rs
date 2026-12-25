@@ -4,14 +4,14 @@
 //! the box or its sentence sends `HudInput::ConsentOwnVoice` with the other value; the core holds
 //! the one tick, so a click, "yes, use my voice" and a HUD that restarts never disagree about it.
 //! A choice sends `HudInput::FirstRun` with the box as it shows. Every choice, and ticking the
-//! box, also work by voice, and the row says the phrases. The row is kept or cut whole, so the box
-//! never shows without its whole sentence, and it is as high with the box ticked as with it empty,
+//! box, also work by voice, and the row says the phrases. The box shows only with its whole
+//! sentence, and the row is kept or cut whole. It is as high with the box ticked as with it empty,
 //! so a tick never moves "Show me something cool" under the pointer that clicked the box.
 
 use eileen_contracts::hud::{FirstRunChoice, FirstRunView, HudInput};
 
 use super::strip::{CONTROL, button};
-use super::words::{BODY, FINE, Words};
+use super::words::{BODY, FINE, Shows, Words};
 use super::{Column, Ctx, GAP, LINE, TEXT, bold, centred, offset, portion};
 use crate::access;
 use crate::draw::{Icon, Item, Rect};
@@ -23,8 +23,8 @@ const BAR: u32 = 4;
 /// The most lines of each text in the row.
 const MOST_LINES: u8 = 4;
 /// The consent box's sentence, worded so it does not spoil the surprise (BUILD.md section 2.8).
-const CONSENT: &str = "Let Eileen use my voice to personalise how she sounds and listens. You can \
-                       delete it any time.";
+pub(crate) const CONSENT: &str = "Let Eileen use my voice to personalise how she sounds and \
+                                  listens. You can delete it any time.";
 /// The reveal's question, which the user answers by voice.
 const REVEAL: &str =
     "That was your voice, by the way. Keep it, pick another voice, or go back to the default?";
@@ -74,21 +74,24 @@ impl FirstRun {
         if view.reveal {
             parts.push(Part::Reveal(Words::new(REVEAL, width, BODY, MOST_LINES, ctx)));
         }
-        // Without "Show me something cool" no box shows, so no choice sends one that is ticked.
-        let boxed = view.choices.contains(&FirstRunChoice::Surprise);
-        let consent = boxed && view.consent_own_voice;
+        let beside = width.saturating_sub(ctx.px(BOX)).saturating_sub(ctx.px(GAP));
+        let sentence = || Words::new(CONSENT, beside, FINE, MOST_LINES, ctx);
+        let boxed = view.choices.contains(&FirstRunChoice::Surprise).then(sentence);
+        let boxed = boxed.filter(|sentence| sentence.shows() == Shows::Whole);
+        // Where no box shows, no choice sends one that is ticked.
+        let consent = boxed.is_some() && view.consent_own_voice;
         for &choice in &view.choices {
             parts.push(Part::Choice { choice, consent });
-            if choice == FirstRunChoice::Surprise {
-                let beside = width.saturating_sub(ctx.px(BOX)).saturating_sub(ctx.px(GAP));
-                let sentence = Words::new(CONSENT, beside, FINE, MOST_LINES, ctx);
-                parts.push(Part::Consent { ticked: consent, sentence });
+            if choice == FirstRunChoice::Surprise
+                && let Some(sentence) = &boxed
+            {
+                parts.push(Part::Consent { ticked: consent, sentence: sentence.clone() });
             }
         }
         if let Some(choices) = say(&view.choices) {
             let say = |words: &str| Words::new(words, width, FINE, MOST_LINES, ctx);
             let mut words = say(&choices);
-            if boxed {
+            if boxed.is_some() {
                 // Room for the words of an empty box, whatever its tick.
                 let tick = format!("Say \"{}\" to tick the box.", access::CONSENT);
                 let empty = say(&format!("{choices} {tick}"));

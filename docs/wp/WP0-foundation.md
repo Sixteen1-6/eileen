@@ -44,7 +44,8 @@ records when they exist.
 | 21 | `claude/project-thread-wpn092` | Fuzzing on GitHub on demand, from 2026-12-24: `fuzz.yml`, a workflow others call, gives each runner an hour's worth of targets. `long.yml` calls it for the targets a maintainer names in the Actions tab and, for the `fuzz-10m` label, for those a pull request touches (`cargo xtask fuzz --touched`), 10 minutes each on its head, so a package can link the run for a "clean for 10 minutes" line. Tests in `xtask::fuzz::touched::tests` and `workflows::tests::fuzz`, which runs the steps that plan and fuzz with a stand-in cargo. Still to come: `long.yml`'s soak input |
 | 22 | `claude/project-thread-wpn092` | The fuzz targets build before a pull request merges, from 2026-12-24: `ci.yml`'s `fuzz-build` job, which `all-green` needs, runs `cargo xtask fuzz --build` on every pull request that changes code, so one that breaks a target, a stub too, cannot merge. It installs its tools through `.github/actions/cargo-fuzz`, which `fuzz.yml` uses too. Tests in `workflows::tests::fuzz` and `xtask::fuzz::tests` |
 | 23 | `claude/project-thread-wpn092` | Random simulator seeds, from 2026-12-24: `cargo xtask sim --minutes <n>` runs them, as many at once as the guard gives compile jobs, until each profile, and the handoffs to screen drivers, has had its minutes, and ends with a report of how many passed and, for a failure, the command that replays it. `simulator.yml` runs it on Linux and Windows for other workflows. `long.yml` calls it for the profiles a maintainer names and, for the `sim-30m` label, for every profile at 30 minutes each on the pull request's head, the run WP1's acceptance asks for. Tests in `xtask::sim::tests`, `guard::side_by_side::tests`, `workflows::tests::simulator` and `workflows::tests::long` |
-| 24 | `claude/project-thread-wpn092` | Reading a failed job, from 2026-12-24: `cargo xtask failures <log>` says in a few lines which tests failed and what each said, or what else went wrong, from the log of a job on GitHub or of a test run. The nightly lane's issues will quote it, so all that comes from the log stands in code, which the fuzz target `job_log` checks. Tests in `xtask::failures::tests` and `report::tests` |
+| 24 | `claude/project-thread-wpn092` | Reading a failed job, from 2026-12-24: `cargo xtask failures <log>` says in a few lines which tests failed and what each said, or what else went wrong, from the log of a job on GitHub or of a test run. The nightly lane's issues quote it, so all that comes from the log stands in code, which the fuzz target `job_log` checks. Tests in `xtask::failures::tests` and `report::tests` |
+| 25 | `claude/project-thread-wpn092` | The nightly lane, from 2026-12-24: `nightly.yml` runs on `main` each night every test once and then the same tests again and again, on Linux, Windows and macOS, the audio ring's loom models, random simulator seeds, every fuzz target and cargo-deny with every feature. Its last job, `cargo xtask nightly-report`, opens an issue for each part that failed, or adds to it, and one for what failed in CI on `main`, with what each test said. Tests in `xtask::nightly::tests` and `workflows::tests::nightly`. Still to come: what the top of `nightly.yml` lists, and the weekly lane |
 
 `wp0/ci-bootstrap` holds the workspace root with the pins of section 4.1, the configuration of
 section 4b, `ci.yml` (`plan`, `hygiene`, `logic-linux`, `windows-clippy`, `windows-test`,
@@ -418,9 +419,9 @@ seed printed stays in `target/sim-logs/` until the next run.
 
 `simulator.yml` is called by other workflows, as `fuzz.yml` is, and like it has a token that can
 only read, uses no cache and shows xtask's report on the page of the run. It runs on Linux and on
-Windows, each with seeds of its own. `long.yml` calls it. Its first run with every profile at 30
-minutes, on 2026-12-24 at `0d854d27`, ran 71,563 seeds on Linux in 55 minutes and 30,881 on Windows
-in 59, and none failed.
+Windows, each with seeds of its own. `long.yml` and `nightly.yml` call it. Its first run with every
+profile at 30 minutes, on 2026-12-24 at `0d854d27`, ran 71,563 seeds on Linux in 55 minutes and
+30,881 on Windows in 59, and none failed.
 
 `cargo xtask failures <log>` (`xtask/src/failures.rs`) prints what went wrong according to a job's
 log from GitHub or the saved output of a test run. For each step that failed it is the first of
@@ -431,6 +432,26 @@ the step went on after them. The text is Markdown for an issue, of 20 kB at most
 be printed to a log. So all that comes from the log is in code, where GitHub looks for no person,
 link or issue, and it is printable ASCII without what would end that code. The fuzz target `job_log`
 holds the reader to that (`xtask/src/fuzz_entry.rs`).
+
+`nightly.yml` is the nightly lane. On Linux, Windows and macOS it runs every test once, with the
+exhaustive turn-taking search at depth 12 where a pull request's stops at 6, and then the same
+tests again and again for 25 minutes, twice as many at once as the runner has processors. The
+simulator's tests and the echo canceller's are not repeated, since they give the same result each
+time. A test that fails is tried twice more, and one that then passes fails the run all the same.
+The other parts are the audio ring's loom models, `simulator.yml`, `fuzz.yml` over every target and
+cargo-deny with every feature on. No job restores a cache, so each night also builds everything
+from nothing, which no other lane does.
+
+The lane's last job tells of what failed, with `cargo xtask nightly-report`
+(`xtask/src/nightly.rs`). Each part of the night that failed has an issue labelled `nightly`, and
+one that fails again adds a comment to it. One issue labelled `flake` tells of what failed in CI on
+`main`, test by test. Most of what `main` gets passed these checks in the merge queue just before,
+so a test that fails there mostly fails only now and then, and has nothing to do with the pull
+request it hits next. One that fails every time is broken: for a change of docs alone the queue
+skips the tests. A run of CI is new until the report links to it in a `flake` issue, open or closed,
+so a night that is missed loses none and one that runs twice repeats none; what anyone else writes
+there does not count. A run that passes when somebody starts it again is not seen. No issue is
+closed for a night that passes. Both labels have to exist in the repository.
 
 `wp12/remove-node-lane` takes out of WP0's workflow and xtask what an import of OpenHarness's
 code needed, since decision D96 leaves that import unmerged: the Node lane, `lint-repo`'s host
@@ -1160,8 +1181,8 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   tables drawn, after a check that it holds only words, tables and code. What GitHub makes live is
   not told from the text alone, since runs of backticks pair by their length and a table's cells end
   inside of code; a code block whose text cannot end it needs no such check. Its fence has four
-  backticks, and four or more in a row become quotes in its text. A fence longer than any in the text
-  would have kept those, but GitHub counts no more than 255 backticks of a fence, so a line of 255
+  backticks, and four or more in a row become quotes in its text. A fence longer than any in the
+  text would keep those, but GitHub counts no more than 255 backticks of a fence, so a line of 255
   ends every longer one. Read for this: nextest-runner 0.126.0, the library of cargo-nextest 0.9.148
   (`src/reporter/displayer/imp.rs`, `formatters.rs` and `src/helpers.rs`), and Go's watchflakes,
   whose issues give the test, the lines that say why and a link to the log. Better here: a test's
@@ -1169,6 +1190,35 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
   was not by a panic, and how many of the repeated rounds it failed in. 60,000 made-up logs full of
   mentions, links, tables, HTML and backticks, drawn with GitHub's own library for Markdown
   (cmark-gfm), left nothing outside of code but this command's own words.
+- The nightly lane, 2026-12-24: each system runs every test once and then the same tests again and
+  again for 25 minutes, since a test that fails only now and then passes the merge queue and stops
+  somebody else's pull request later. Most such tests wait for something or depend on what runs
+  beside them (in Rust projects 34% are asynchronous waits and 25% concurrency, arXiv 2502.02760;
+  283 of 608 in other languages fail by the processors and memory they get, arXiv 2310.12132). So
+  twice as many run at once as there are processors, which is faster too: on 4 processors a round of
+  4,950 tests took 82 s with 4 at once, 59 s with 8 and 52 s with 16. In a trial of the workflow
+  Linux came to 28 rounds, Windows to 31 and macOS to 29, and no test failed in some of them only.
+  Not repeated are the simulator's tests, which depend on their seeds alone, and the echo
+  canceller's, which compute the same each time and take a fifth of the time of the rest. The
+  exhaustive search goes to depth 12, which takes 23 s, where the plan asks for 8. The loom models
+  get `--cfg loom` from a wrapper of rustc that cargo uses for this repository's crates alone: in
+  `RUSTFLAGS` it reaches tokio, which then has no `net`, and zbus does not build. GitHub starts a
+  scheduled run when it has room for one: the first 58 in this repository began 1 to 23 hours after
+  their time, half of them 7 to 10 hours after it, and the time in the file allows for that. What
+  failed is told of in issues, one for each part of the night, so that whoever fixes a part closes
+  its issue. What failed on `main` is told of test by test in one issue, and the links that the
+  report puts into its issues are the only record of what has been told: nobody has to keep a list,
+  and a link in somebody's comment hides nothing. Judged and not chosen: an issue for each test, as
+  Go's watchflakes keeps, which pays with hundreds of them and needs rules to group what fails for
+  one reason; and to close an issue after a night that passes, since a fault that shows in one night
+  of five would be closed four times. Read for this: Go's watchflakes
+  (https://go.dev/wiki/Watchflakes), matklad's "Catch Flakes On Main"
+  (https://matklad.github.io/2026/05/14/catch-flakes-on-main.html), CockroachDB's nightly stress
+  runs, nextest's stress tests (https://nexte.st/docs/features/stress-tests/), and sections 2.6,
+  3.10 and 6.2 to 6.5 of `docs/research/2026-10-engineering-practice.md`. Better here: an issue
+  quotes why each test failed and says in how many of the rounds it did, the failures that `main`
+  had in CI and those of the night are told of the same way, and nothing runs outside of GitHub for
+  it.
 - Base crates, buildguard: `spawn_cargo` creates cargo suspended, puts it in a fresh
   kill-on-close Job Object, then resumes its threads (process-wrap's technique), so nothing it
   starts escapes the job; the guard's process holds the only handle. Its process tests run the

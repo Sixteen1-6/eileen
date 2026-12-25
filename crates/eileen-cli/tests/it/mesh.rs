@@ -515,7 +515,8 @@ async fn a_permission_its_cli_asks_for_is_denied_at_once_and_the_agent_works_on(
     assert!(why.contains("Go on without it, or ask with ask_user"), "{why}");
     drop(shim);
 
-    node.ask(name::INTERRUPT, json!({"agent": agent()}));
+    let input = AgentInputId::from_parts(1, 1);
+    node.ask(name::INTERRUPT, json!({"agent": agent(), "input": input}));
     let did = node.until("turn_ended", 1).await;
     let ended = json!({"kind": "turn_ended", "failed": false, "summary": HELLO_ENDS});
     assert_eq!(did[2..], [said(HELLO_ENDS), ended]);
@@ -567,8 +568,8 @@ async fn no_two_nodes_have_one_pipe_whether_they_have_a_door_or_not() {
         make(&root, &RoutingConfig::default(), pipe(name), door, None)
     };
     for door in [Some(door()), None] {
-        let Err(CliError::Wiring(why)) = another(2, "test", door) else { panic!("one for both") };
-        assert!(why.starts_with("the owner's dispatcher pipe"), "{why}");
+        let same = another(2, "test", door);
+        assert!(matches!(same, Err(CliError::AlreadyRuns)), "one for both");
     }
     let (calls, mut taken) = channel::bounded("test.calls", NonZeroUsize::MIN);
     let _open = another(2, "other", Some(Door { calls, ..door() })).expect("another name");

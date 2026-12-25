@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use eileen_contracts::ids::{AgentInputId, Untrusted};
 use eileen_contracts::jobs::Route;
-use eileen_contracts::mesh::{AgentEntry, AgentEvent};
+use eileen_contracts::mesh::{AgentEvent, MAX_TEXT_BYTES};
 use eileen_rt::{channel, task};
 use tokio::sync::broadcast::Sender;
 use tokio::time::{Instant, sleep};
@@ -128,9 +128,12 @@ async fn a_wait_ends_though_the_end_of_the_turn_was_never_told() {
     assert_eq!((state, took, looks), (Ok(AgentState::Idle), Duration::from_secs(10), 2));
     // Its computer no longer had what it did, so the end may have been among that.
     let lost = |number| Happened::Lost { agent: id(number), until: 9 };
-    let told = vec![(3, here(), lost(2)), (4, here(), lost(1))];
-    let (state, took, looks) = waited(IDLE_AT_THREE, told).await;
-    assert_eq!((state, took, looks), (Ok(AgentState::Idle), Duration::from_secs(4), 2));
+    let gone = |number| Happened::Gone { agent: id(number) };
+    for told in [[lost(2), lost(1)], [gone(2), gone(1)]] {
+        let told = told.into_iter().zip(3..).map(|(what, second)| (second, here(), what));
+        let (state, took, looks) = waited(IDLE_AT_THREE, told.collect()).await;
+        assert_eq!((state, took, looks), (Ok(AgentState::Idle), Duration::from_secs(4), 2));
+    }
     // One that missed some events looks at once, for the same reason.
     let burst = (0..9).map(|_| (4, here(), Happened::Away)).collect();
     let (state, took, _) = waited(IDLE_AT_THREE, burst).await;
@@ -316,6 +319,27 @@ async fn a_question_somebody_else_answered_meanwhile_is_open_no_more() {
     assert!(left > 80, "{left} left: not for ever");
 }
 
+#[tokio::test]
+async fn a_page_holds_what_was_asked_for_whatever_its_computer_sends() {
+    let said = |seq: u64| (seq, AgentEvent::Said { text: Untrusted::new(seq.to_string()) });
+    let gets = async |sent: Vec<u64>, after, limit| {
+        let backend = pages(vec![page(None, sent.into_iter().map(said).collect())]);
+        let page = backend.read(&here(), ReadAgent { agent: id(1), after, limit }).await.unwrap();
+        page.entries.iter().map(|entry| entry.seq).collect::<Vec<_>>()
+    };
+    assert_eq!(gets((1..=9).collect(), 0, 3).await, [1, 2, 3], "no more than were wanted");
+    assert_eq!(gets((1..=900).collect(), 0, u16::MAX).await.len(), usize::from(MAX_ENTRIES));
+    assert_eq!(gets((1..=9).collect(), 7, 9).await, [8, 9], "none that the reader has");
+    assert_eq!(gets(vec![4, 4, 2, 6], 1, 9).await, [4, 6], "each once and in order");
+    assert!(gets((1..=9).collect(), u64::MAX, 1).await.is_empty(), "the agent alone");
+
+    let long = AgentEvent::Said { text: Untrusted::new("x".repeat(MAX_TEXT_BYTES + 1)) };
+    let backend = pages(vec![page(None, vec![(1, long)])]);
+    let page = backend.read(&here(), ReadAgent { agent: id(1), after: 0, limit: 1 }).await.unwrap();
+    let AgentEvent::Said { text } = &page.entries[0].event else { panic!("{page:?}") };
+    assert_eq!(text.get().len(), MAX_TEXT_BYTES);
+}
+
 /// A computer that answers for agent 1, whichever was asked for.
 struct Answers;
 
@@ -357,7 +381,7 @@ async fn an_answer_about_another_agent_is_no_answer() {
             backend.start(&machine, start).await,
             backend.tell(&machine, TellAgent { agent, input, text: String::new() }).await,
             backend.answer(&machine, AnswerAgent { agent, question: 1, answers: vec![] }).await,
-            backend.interrupt(&machine, agent).await,
+            backend.interrupt(&machine, InterruptAgent { agent, input }).await,
             backend.stop(&machine, agent).await,
         ];
         for answer in answers {
@@ -372,7 +396,8 @@ fn only_what_time_may_mend_may_pass() {
     for passes in [MeshError::Away(String::new()), MeshError::NoAnswer, refused(BUSY)] {
         assert!(passes.may_pass(), "{passes:?}");
     }
-    for stays in [MeshError::NoMachine, MeshError::Unreadable, refused("no_agent")] {
+    let never = [MeshError::NoMachine, MeshError::Restarted, MeshError::Unreadable];
+    for stays in never.into_iter().chain([refused("no_agent")]) {
         assert!(!stays.may_pass(), "{stays:?}");
     }
 }

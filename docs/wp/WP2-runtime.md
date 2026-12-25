@@ -1734,8 +1734,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
     That only the user can open the file is looked at here on macOS alone, and on Windows by the
     tests of `ipc::write_user_only`.
   - **Still open.** On Linux a path is refused until what outlived an earlier run can be told from
-    the user's own processes (`ipc::refuses_what_other_runs_started`). The shim's `--notify` mode,
-    and `session` tools in `eileen run`.
+    the user's own processes (`ipc::refuses_what_other_runs_started`). On Windows the run that has
+    the file does not keep one with another owner's pipe from starting beside it, so every run
+    that starts agents must take `OWNER_PIPE` there. The shim's `--notify` mode, which will need
+    the loopback endpoint's port beside what the file holds, and `session` tools in `eileen run`.
 - `amend/mesh-command` (amendment, for the command `eileen mesh` of WP12): two things the command
   needs of these crates. `eileen_supervisor::run_in_place` gives a command's place to another
   program, for `eileen mesh mcp`, which is the shim under another name. And the shim tells a
@@ -1767,10 +1769,52 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `eileen-shim`, the two tests of `initialize` in `it::core` and `it::process`.
   - **Not verified.** On Windows only CI runs it. No real Claude Code or Codex session has read
     the two lines yet.
-    the user's own processes (`ipc::refuses_what_other_runs_started`). On Windows the run that has
-    the file does not keep one with another owner's pipe from starting beside it, so every run
-    that starts agents must take `OWNER_PIPE` there. The shim's `--notify` mode, which will need
-    the loopback endpoint's port beside what the file holds, and `session` tools in `eileen run`.
+- `amend/node-process` (amendment, for `eileen mesh serve` of WP12): two things that every process
+  with servers and agents needs, which the review of the Mesh node found. `cli::Process` lets
+  itself have 1,024 files open as it starts (`eileen_supervisor::files`), since macOS gives a
+  program 256: the servers may hold 224 connections by their own limits, a child takes three pipes,
+  and a Mesh node may have 128 strangers at its port. And a second Eileen says that Eileen runs
+  already (`CliError::AlreadyRuns`); the log names the pipe.
+  - **Read.** Go (`src/syscall/rlimit.go` and `exec_libc2.go`, commit
+    [d202d3e](https://github.com/golang/go/tree/d202d3e015894fd6c6157e661238197cd142d12c)) and
+    Node.js (`src/node.cc`, commit
+    [da77de9](https://github.com/nodejs/node/tree/da77de94bdbc8a194cd7099b174af6d15cab2691)).
+    Ideas only; no code was copied.
+  - **Taken.** A program raises its own limit as it starts, and goes on where the system refuses.
+  - **Better here.** Both go as far up as the system lets them, and Go gives each child the old
+    limit back, since a program that waits with `select` cannot use a descriptor above 1023. Here
+    the limit stops at what `select` takes, so there is nothing to give back.
+  - **Tests.** `files::tests` in `eileen-supervisor`; here
+    `cli::process::tests::a_process_lets_itself_have_enough_files_open`,
+    `cli::run::servers::tests::os::the_servers_share_one_registry_and_a_second_owner_pipe_is_refused`
+    and, in `cli::run::servers::tests::session_file`,
+    `a_run_that_cannot_have_the_owner_s_pipe_leaves_the_file_of_the_one_that_has_it`.
+- `amend/ecoqos` (amendment, for rule 6 of section 2.1): Windows may run a process without a window
+  on slow cores at low clocks, which made one run of the voice more than ten times slower. The
+  supervisor's `qos::opt_out_of_ecoqos` had no caller. Now `spawn` opts out what it starts as a
+  sidecar, while that is still suspended, and `spawn_detached` the guard. `cli::Process` (the core,
+  and the Mesh node once its command is built) and the shim, which others start, do it for
+  themselves. Where Windows says no, `qos.refused` is logged.
+  - **Read.** Chromium (`base/process/process_win.cc` and `base/win/win_util.cc`, commit
+    [137509a](https://github.com/chromium/chromium/tree/137509ac5cd1bc3d0750958b80453d18792cecfd))
+    and llama.cpp (`ggml/src/ggml-cpu/ggml-cpu.c`, commit
+    [237d044](https://github.com/ggml-org/llama.cpp/tree/237d04487aef89b40e1b564bda5843308ac71b48)).
+    Ideas only; no code was copied.
+  - **Taken.** Chromium's browser process sets this for the processes it starts, from outside, and
+    asks Windows for a process' state with the same call that a test uses here
+    (`qos::is_opted_out`), which works from Windows 11 22H2 on. llama.cpp goes on when it is
+    refused.
+  - **Better here.** Chromium only ever slows a process down this way or leaves it to Windows; here
+    what Eileen keeps running is never left to Windows. llama.cpp opts out each thread it starts,
+    while Eileen's voice and ONNX Runtime start threads of their own, so here it is the whole
+    process. And one place does it for every sidecar, before its first instruction, so a new one
+    cannot forget it.
+  - **Left to Windows.** The agent sessions and the tools that Eileen starts: the core and the
+    voice go before them, and nobody has measured yet what it costs them.
+  - **Tests.** `qos::tests` and `tests` in `eileen-supervisor`; here
+    `cli::process::tests::a_process_is_not_slowed_down_while_it_works`; the core, the shim and the
+    speech process are asked about in the process tests of their crates. For a refusal the test in
+    `qos::tests` gives a handle that may only ask about a process.
 
 ## Surprises
 
