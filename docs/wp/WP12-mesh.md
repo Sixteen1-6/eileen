@@ -276,11 +276,10 @@ building it settled:
   A session whose question runs out of time is told when somebody had answered it just before
   (`Session::give_up`), and takes that answer.
 - **An agent has at most 16 questions open**, and the next is denied at once. So is one that nobody could
-  answer: the home has not been heard since this node started, its Eileen knows no permissions, or the
-  question says of nothing that it would be enough. The home has room for all that a whole computer can have
+  answer: the home has not been heard since this node started or was forgotten since, its Eileen knows no
+  permissions, or the question says of nothing that it would be enough. One that was open already when its
+  home was forgotten waits until its time is over. The home has room for all that a whole computer can have
   open, 512, or it would leave one out that nobody could settle.
-- **The bypass mode allows nothing yet.** A yes by it counts only where whoever sits at the agent's computer
-  can see that it is on, and nothing shows that so far.
 - **Nothing that is shown is cut.** A call of more than 16 KiB is denied, with words that say why.
 
 `tests/it/permits.rs` lets two whole nodes ask and answer over 30 drawn bad networks, about 600 questions in

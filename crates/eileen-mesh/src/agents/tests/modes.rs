@@ -165,6 +165,20 @@ fn a_mode_covers_the_agents_of_the_home_that_says_it() {
     assert_eq!(say(&mut agents, None, &[all(5, None)]), []);
 }
 
+#[test]
+fn one_for_a_single_agent_covers_no_other_and_is_not_shown_once_that_one_has_ended() {
+    let mut agents = shows();
+    ask(&mut agents, name::START, &start(2)).unwrap();
+    let both = [one(1, 1), one(2, 2)];
+    assert_eq!(say(&mut agents, Some(&home()), &both[1..]), both[1..]);
+    assert_eq!([1, 2].map(|number| agents.covered(id(number))), [Covered::No, Covered::UntilOff]);
+    assert!(!is_let(&mut agents));
+    agents.record(id(2), GONE, NOW);
+    assert_eq!(say(&mut agents, Some(&home()), &both), both[..1]);
+    // Nor is one that is new.
+    assert_eq!(say(&mut agents, Some(&home()), &[one(3, 2)]), []);
+}
+
 /// A later release may narrow the mode in a way that this one could not keep to.
 #[test]
 fn one_that_says_something_unknown_is_not_shown() {

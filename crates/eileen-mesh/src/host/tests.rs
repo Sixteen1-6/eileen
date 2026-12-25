@@ -43,9 +43,12 @@ impl SessionStarter for Player {
         }
         Box::pin(async move {
             session.report(AgentEvent::Started { model: None, folder: None });
-            let covered = session.covered();
-            if covered != Covered::No {
-                session.report(hears(covered));
+            // Most look at it as they start.
+            if start.task != "heedless" {
+                let covered = session.covered();
+                if covered != Covered::No {
+                    session.report(hears(covered));
+                }
             }
             match start.task.as_str() {
                 "panic" => panic!("a session that panics"),
@@ -410,7 +413,7 @@ async fn a_session_cannot_record_what_is_the_hosts_to_say() {
     settle().await;
     let request = page(&host, 2).agent.wants.unwrap();
     let (_, told_too) = channel::bounded("test", MAX_ORDERS);
-    let wanting = Session { host: host.clone(), agent: id(2), told: told_too };
+    let wanting = Session { host: host.clone(), agent: id(2), told: told_too, covered: false };
     wanting.report(AgentEvent::Permitted { request, how: PermitEnd::Expired });
     assert_eq!(page(&host, 2).agent.wants, Some(request));
     for event in [ended(AgentEnd::Stopped), settled, told, wants] {
@@ -515,7 +518,7 @@ async fn a_session_gives_up_only_what_nobody_has_answered() {
     host.ask_by(Some(&desk), name::START, start(1, "work")).unwrap();
     settle().await;
     let (_, told) = channel::bounded("test", MAX_ORDERS);
-    let session = Session { host: host.clone(), agent: id(1), told };
+    let session = Session { host: host.clone(), agent: id(1), told, covered: false };
     let call = want(&[WantNeed::Yes]);
     let ends = |host: &Host| {
         let events = events(host, 1).into_iter();

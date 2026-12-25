@@ -89,14 +89,15 @@ impl Two {
         settle().await;
     }
 
-    /// What home knows of the first one once that is something else, by waiting for that `alone` or
-    /// for whatever changes.
-    async fn turns(&mut self, from: Shows, alone: bool) -> Shows {
+    /// Whether nothing rings at home for a while.
+    async fn is_quiet(&self) -> bool {
+        timeout(100 * SECOND, self.permits.turned()).await.is_err()
+    }
+
+    /// What home knows of the first one once that is something else.
+    async fn turns(&self, from: Shows) -> Shows {
         while self.knows(1) == from {
-            let permits = &mut self.permits;
-            let told =
-                async { if alone { permits.turned().await } else { permits.changed().await } };
-            timeout(100 * SECOND, told).await.expect("nobody was woken");
+            assert!(!self.is_quiet().await, "nobody was woken");
         }
         self.knows(1)
     }
@@ -181,6 +182,19 @@ async fn one_for_an_agent_that_is_not_there_yet_waits_for_it() {
     assert_eq!(two.shown(), [mode(1), mode(2)]);
 }
 
+/// Whoever sits there must see that it is for more agents than it was.
+#[tokio::test(start_paused = true)]
+async fn one_that_is_for_other_agents_now_is_shown_anew() {
+    let mut two = two().await;
+    two.starts("work").await;
+    for (named, only) in [(one(1, 1), Some(agent(1))), (all(1, None), None)] {
+        two.on(&[named]).await;
+        timeout(SECOND, two.modes.changed()).await.expect("nobody was told");
+        let shown = two.modes.now().into_iter().map(|one| one.agent.map(|(agent, _)| agent));
+        assert_eq!((shown.collect::<Vec<_>>(), two.knows(1)), (vec![only], Shows::Yes));
+    }
+}
+
 /// What the mode allows is one call, and only the person's own yes can be for more.
 #[tokio::test(start_paused = true)]
 async fn the_same_build_asks_again_once_the_mode_is_off() {
@@ -229,7 +243,7 @@ async fn what_was_ended_there_over_a_cut_link_is_over_once_the_two_meet() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn what_home_turned_off_over_a_cut_link_is_off_before_anything_else_is_asked() {
+async fn what_home_turned_off_over_a_cut_link_is_off_once_the_two_meet() {
     let two = two().await;
     two.starts("want the mode").await;
     two.on(&[all(1, None)]).await;
@@ -425,21 +439,17 @@ async fn on_and_off_arrive_wherever_the_connection_is_lost() {
 
 #[tokio::test(start_paused = true)]
 async fn whoever_allows_by_it_is_woken_when_it_is_shown_and_when_it_is_not() {
-    for alone in [false, true] {
-        let mut two = two().await;
-        assert!(timeout(100 * SECOND, two.permits.turned()).await.is_err(), "nothing is on");
-        // That it came is one, and nothing follows.
-        two.permits.changed().await;
-        assert!(timeout(100 * SECOND, two.permits.changed()).await.is_err());
-        two.permits.mode(&id(2), vec![all(1, None)]);
-        assert_eq!(two.turns(Shows::NotYet, alone).await, Shows::Yes);
-        two.cut();
-        assert_eq!(two.turns(Shows::Yes, alone).await, Shows::NotYet);
-        two.wires.dark(HOME, false);
-        assert_eq!(two.turns(Shows::NotYet, alone).await, Shows::Yes);
-        two.modes.end(mode(1));
-        assert_eq!(two.turns(Shows::Yes, alone).await, Shows::No);
-    }
+    let two = two().await;
+    assert!(two.is_quiet().await, "nothing is on");
+    two.permits.mode(&id(2), vec![all(1, None)]);
+    assert_eq!(two.turns(Shows::NotYet).await, Shows::Yes);
+    assert!(two.is_quiet().await, "nothing else changed");
+    two.cut();
+    assert_eq!(two.turns(Shows::Yes).await, Shows::NotYet);
+    two.wires.dark(HOME, false);
+    assert_eq!(two.turns(Shows::NotYet).await, Shows::Yes);
+    two.modes.end(mode(1));
+    assert_eq!(two.turns(Shows::Yes).await, Shows::No);
 }
 
 /// The terminal has an answer on its way in a task of its own meanwhile.

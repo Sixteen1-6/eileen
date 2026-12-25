@@ -101,9 +101,11 @@ impl SessionStarter for Asker {
                         return AgentEnd::Exited;
                     }
                     Err(_) => {
-                        if let Some(request) = open.take() {
-                            let how = PermitEnd::Expired;
-                            session.report(AgentEvent::Permitted { request, how });
+                        if let Some(request) = open {
+                            // If somebody answered it just before, it hears so next.
+                            if session.give_up(request, PermitEnd::Expired) {
+                                open = None;
+                            }
                             until = Instant::now() + rests;
                         } else {
                             let waits_s = 5 + u32::try_from(draw.below(60)).unwrap();
