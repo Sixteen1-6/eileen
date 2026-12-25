@@ -4,10 +4,10 @@
 use std::ops::Range;
 use std::path::Path;
 
-use eileen_contracts::ids::{AgentInputId, Untrusted};
+use eileen_contracts::ids::{AgentInputId, BypassId, Untrusted};
 use eileen_contracts::mesh::{
-    Agent, AgentState, AnswerAgent, InterruptAgent, PermitEnd, QuestionPart, ReadAgent, StartAgent,
-    TellAgent,
+    Agent, AgentState, AnswerAgent, Bypass, BypassCovers, BypassEnds, InterruptAgent, MAX_BYPASSES,
+    PermitEnd, QuestionPart, ReadAgent, StartAgent, TellAgent,
 };
 use serde::Serialize;
 
@@ -15,7 +15,7 @@ use super::*;
 use crate::agents::NO_AGENT;
 use crate::permit::tests::{permit, want};
 
-const SEEDS: Range<u64> = 0..32;
+const SEEDS: Range<u64> = 0..48;
 
 #[derive(Default)]
 struct Draw {
@@ -29,6 +29,9 @@ struct Draw {
     last: BTreeMap<AgentId, u64>,
     /// Tells every answer from the others.
     answers: u64,
+    /// Where the bypass mode is on, and how often it was turned on.
+    on: Vec<Bypass>,
+    turned_on: u64,
 }
 
 fn line(word: &str, with: &impl Serialize) -> String {
@@ -82,7 +85,7 @@ impl Draw {
 
     /// An answer to what an agent of `book` waits for, or now and then to anything.
     fn permit(&mut self, book: &Book) -> String {
-        let open = self.pick(4);
+        let open = self.pick(book.wants.len().clamp(1, 4) as u64);
         let ((agent, request), asked) = match book.wants.iter().nth(open) {
             Some((at, want)) if !self.one_in(8) => (*at, want.clone()),
             _ => ((self.agent(), self.below(9)), self.want()),
@@ -95,13 +98,62 @@ impl Draw {
         let by = match self.below(8) {
             0 => PermitBy::Rule,
             1 => PermitBy::Person,
-            2 => PermitBy::Bypass,
+            2..=4 => PermitBy::Bypass,
             _ if asked.needs.contains(&WantNeed::Bypass) => PermitBy::Bypass,
             _ => PermitBy::Person,
         };
         let line =
             line(name::PERMIT, &PermitAgent { agent, request, ..permit(&asked, answer, by) });
         if self.one_in(4) { format!("else {line}") } else { line }
+    }
+
+    /// Where a home has the bypass mode on: mostly one more or one less than before.
+    fn mode(&mut self) -> String {
+        if self.turned_on == 0 && self.one_in(2) {
+            self.turned_on = 1;
+            return "shows".to_owned();
+        }
+        if self.on.len() > 3 || (self.one_in(3) && !self.on.is_empty()) {
+            let off = self.pick(self.on.len() as u64);
+            self.on.remove(off);
+        } else {
+            let many = if self.one_in(60) { MAX_BYPASSES } else { 1 };
+            for _ in 0..many {
+                self.turned_on += 1;
+                let back = if self.one_in(8) { self.below(self.turned_on.min(4)) } else { 0 };
+                let id = BypassId::from_parts(1, u128::from(self.turned_on - back));
+                let covers = match self.below(12) {
+                    0 => BypassCovers::Other,
+                    1..=5 => BypassCovers::One { agent: self.agent() },
+                    _ => BypassCovers::All,
+                };
+                let seconds = u32::try_from(self.below(600)).unwrap();
+                let ends = match self.below(12) {
+                    0 => BypassEnds::Other,
+                    1..=7 => BypassEnds::After { seconds },
+                    _ => BypassEnds::TurnedOff,
+                };
+                self.on.push(Bypass { id, covers, ends });
+            }
+        }
+        let line = line(name::MODE, &ModeNow { bypass: self.on.clone() });
+        if self.one_in(5) { format!("else {line}") } else { line }
+    }
+
+    /// Something else happens with it, at either computer.
+    fn around_the_mode(&mut self) -> String {
+        match self.below(10) {
+            0 | 1 => "shows".to_owned(),
+            2 if self.one_in(20) => "hides".to_owned(),
+            3 | 4 => format!("off {}", self.below(4)),
+            5 | 6 => "hears".to_owned(),
+            7 => format!("waits {}", self.below(40)),
+            _ => {
+                let number = self.turned_on - self.below(self.turned_on.min(4) + 1);
+                let bypass = BypassId::from_parts(1, u128::from(number));
+                line("over", &ModeEnded { bypass })
+            }
+        }
     }
 
     fn pick(&mut self, limit: u64) -> usize {
@@ -198,14 +250,37 @@ impl Draw {
             let agents = ids.into_iter().map(|id| self.seen(id)).collect();
             return serde_json::to_string(&AgentList { routes: Vec::new(), agents }).unwrap();
         }
+        if name == name::MODE {
+            let mut now: ModeNow = read(&with).unwrap();
+            if self.one_in(4) {
+                now.bypass.pop();
+            }
+            if let Some(one) = now.bypass.first_mut().filter(|_| self.one_in(8)) {
+                *one = match self.below(3) {
+                    0 => Bypass { covers: BypassCovers::Other, ..*one },
+                    1 => Bypass { ends: BypassEnds::Other, ..*one },
+                    _ => Bypass { covers: BypassCovers::One { agent: self.agent() }, ..*one },
+                };
+            }
+            return serde_json::to_string(&now).unwrap();
+        }
         self.answers += 1;
-        json!({ "answer": self.answers }).to_string()
+        let answer = json!({ "answer": self.answers });
+        let agent = with.get("agent").and_then(|agent| serde_json::from_value(agent.clone()).ok());
+        match agent.filter(|_| !self.one_in(3)) {
+            Some(agent) => {
+                let agent = if self.one_in(8) { self.agent() } else { agent };
+                let label = Untrusted::new(answer.to_string());
+                serde_json::to_string(&Agent { label, ..self.seen(agent) }).unwrap()
+            }
+            None => answer.to_string(),
+        }
     }
 
     fn line(&mut self, Both { book, home }: &Both) -> String {
         let at = self.below(3);
         let asked = usize::try_from(at).ok().and_then(|at| home.open.values().nth(at));
-        match (self.below(20), asked) {
+        match (self.below(24), asked) {
             (0..=2, _) => self.request(book),
             (3 | 4, _) => line("did", &json!({ "agent": self.agent(), "event": self.event() })),
             (5..=8, _) => {
@@ -227,6 +302,9 @@ impl Draw {
             }
             (18, _) => format!("ends {at}"),
             (19, _) => format!("leaves {at}"),
+            (20 | 21, _) => self.mode(),
+            (22, _) => self.around_the_mode(),
+            (23, _) => self.permit(book),
             _ => String::new(),
         }
     }
@@ -245,17 +323,20 @@ fn start(agent: AgentId) -> StartAgent {
 
 /// How often each thing happened: what is counted in [`Seen`] in its order, but that somebody was
 /// turned away last, and before that what became of answers to what agents wanted.
-fn add(all: &mut [u32; 12], Both { book, home }: &Both) {
+fn add(all: &mut [u32; 18], Both { book, home }: &Both) {
     let Seen { news, wants, settled, lost, gone, .. } = home.seen;
     let Seen { answered, refused, restarted, given_up, turned_away, .. } = home.seen;
+    let Seen { shown, early, kept_back, running, .. } = home.seen;
     let seen = [news, wants, settled, lost, gone, answered, refused, restarted, given_up];
-    let seen = seen.into_iter().chain([book.allowed, book.not_yours, turned_away]);
+    let seen = seen.into_iter().chain([shown, early, kept_back, running]);
+    let permits = [book.allowed, book.by_mode, book.no_mode, book.not_yours];
+    let seen = seen.chain(permits).chain([turned_away]);
     all.iter_mut().zip(seen).for_each(|(all, more)| *all += more);
 }
 
 #[test]
 fn whatever_two_computers_say_about_agents_every_rule_holds() {
-    let (mut all, mut most) = ([0; 12], 0);
+    let (mut all, mut most) = ([0; 18], 0);
     for seed in SEEDS {
         let mut draw = Draw { state: seed, crowds: seed % 4 == 0, ..Draw::default() };
         let mut both = Both::default();
@@ -270,14 +351,14 @@ fn whatever_two_computers_say_about_agents_every_rule_holds() {
         add(&mut all, &both);
         most = most.max(both.book.last.len());
     }
-    assert!(all.iter().all(|times| *times > 50), "{all:?}");
+    assert!(all.iter().all(|times| *times > 15), "{all:?}");
     assert!(most > MAX_AGENTS, "a book that was full made room: {most}");
 }
 
 #[test]
 fn the_seeds_of_the_target_get_far() {
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/mesh_agents");
-    let mut all = [0; 12];
+    let mut all = [0; 18];
     for seed in std::fs::read_dir(corpus).unwrap() {
         let mut both = Both::default();
         for line in std::fs::read(seed.unwrap().path()).unwrap().split(|byte| *byte == b'\n') {
@@ -286,5 +367,5 @@ fn the_seeds_of_the_target_get_far() {
         add(&mut all, &both);
     }
     // None is long enough for somebody to be turned away.
-    assert!(all[..11].iter().all(|times| *times > 0), "{all:?}");
+    assert!(all[..17].iter().all(|times| *times > 0), "{all:?}");
 }

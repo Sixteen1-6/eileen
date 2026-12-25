@@ -11,7 +11,8 @@
 //!   want is kept until it is settled, however much comes after it.
 //! - **An answer needs its question open.** It is never kept for a later one.
 //! - **What an agent wants is permitted by its home alone**, the computer that started it, and a
-//!   yes counts only for what was shown there ([`crate::permit`]).
+//!   yes counts only for what was shown there ([`crate::permit`]). One by the bypass mode counts
+//!   only while that home has it on for this agent and something here shows it ([`NO_MODE`]).
 //! - An order means "accepted", not "done": what comes of it arrives as entries. A session that
 //!   fails to start is recorded as [`AgentEvent::Ended`].
 //!
@@ -24,6 +25,7 @@
 //! and what was dropped is told to the reader.
 
 mod entry;
+mod modes;
 #[cfg(test)]
 mod tests;
 
@@ -33,9 +35,9 @@ use blake3::{Hash, Hasher};
 use eileen_contracts::ids::{AgentId, AgentInputId, Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
-    Agent, AgentEntry, AgentEvent, AgentList, AgentPage, AgentState, AnswerAgent, InterruptAgent,
-    MAX_ENTRIES, OneAgent, PermitAgent, PermitEnd, ReadAgent, RouteOffer, StartAgent, TellAgent,
-    name,
+    Agent, AgentEntry, AgentEvent, AgentList, AgentPage, AgentState, AnswerAgent, Bypass,
+    BypassCovers, InterruptAgent, MAX_ENTRIES, ModeNow, OneAgent, PermitAgent, PermitBy, PermitEnd,
+    ReadAgent, RouteOffer, StartAgent, TellAgent, name,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -43,6 +45,8 @@ use serde_json::Value;
 
 use self::entry::Journal;
 pub(crate) use self::entry::{is_within, within};
+pub(crate) use self::modes::Modes;
+use crate::mode::Covered;
 use crate::node::{BAD_REQUEST, BUSY, Body, MachineId, NOT_SUPPORTED, Refusal, TOO_LARGE};
 use crate::permit;
 
@@ -53,6 +57,7 @@ pub const SERVES: &[&str] = &[
     name::TELL,
     name::ANSWER,
     name::PERMIT,
+    name::MODE,
     name::READ,
     name::INTERRUPT,
     name::STOP,
@@ -102,6 +107,12 @@ pub const NOT_YOURS: &str = "not_yours";
 /// Refused: the yes is not for all that the agent wants. The Eileen that shows it may be older, and
 /// left out what it does not know.
 pub const NOT_SHOWN: &str = "not_shown";
+/// Refused: the yes is one by the bypass mode, which that agent's home does not have on for it, as
+/// far as this computer shows it.
+pub const NO_MODE: &str = "no_mode";
+
+/// An agent, and what whoever started it calls it.
+pub(crate) type Labelled = (AgentId, Untrusted<String>);
 
 /// What the caller must now do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -180,6 +191,8 @@ pub struct Agents {
     ended: VecDeque<AgentId>,
     /// Agents that are no longer kept, so that a late request does not start one again.
     gone: VecDeque<AgentId>,
+    /// For which of them the bypass mode is on.
+    pub(crate) modes: Modes,
 }
 
 impl Agents {
@@ -206,6 +219,7 @@ impl Agents {
             name::TELL => self.tell(read(with)?, now),
             name::ANSWER => self.answer(read(with)?, now),
             name::PERMIT => self.permit(from, read(with)?, now),
+            name::MODE => self.mode(from, read(with)?),
             name::READ => self.page(read(with)?),
             name::INTERRUPT => self.interrupt(read(with)?, now),
             name::STOP => {
@@ -337,6 +351,7 @@ impl Agents {
         permit: PermitAgent,
         now: WallTime,
     ) -> Result<Settled, Refusal> {
+        let covered = self.covered(permit.agent);
         let record = self.record_of(permit.agent)?;
         if from.is_none() || from != record.home.as_ref() {
             return Err(Refusal::new(NOT_YOURS, "another computer started this agent"));
@@ -352,12 +367,45 @@ impl Agents {
             return Err(Refusal::new(NOT_OPEN, "that request is not open"));
         };
         let allowed = permit::allows(want, &permit)?;
+        if allowed && permit.by == PermitBy::Bypass && covered == Covered::No {
+            return Err(Refusal::new(NO_MODE, "the bypass mode is not on for that agent here"));
+        }
         record.takes_words()?;
         fits(permit.words.as_deref().unwrap_or_default(), MAX_LABEL_BYTES)?;
         remember(&mut record.answered, given);
         let how = if allowed { PermitEnd::Allowed } else { PermitEnd::Denied };
         let news = record.add(AgentEvent::Permitted { request: permit.request, how }, now);
         record.settle(Some(Order::Permit(permit)), news)
+    }
+
+    /// The home `from` says for which of its agents the bypass mode is on. Nobody else has any.
+    fn mode(&mut self, from: Option<&MachineId>, said: ModeNow) -> Result<Settled, Refusal> {
+        let its = |agent| self.records.get(&agent).filter(|record| record.home.as_ref() == from);
+        let runs = |agent| its(agent).is_some_and(|record| record.state != AgentState::Ended);
+        let bypass = match from {
+            Some(home) => self.modes.say(home, said.bypass, runs)?,
+            None => Vec::new(),
+        };
+        settled(&ModeNow { bypass })
+    }
+
+    /// The bypass modes that are shown here: whose each is, and its only agent.
+    pub(crate) fn shown(&self) -> Vec<(MachineId, Bypass, Option<Labelled>)> {
+        let only = |covers| match covers {
+            BypassCovers::One { agent } => {
+                let label = self.records.get(&agent)?.start.label.clone();
+                Some((agent, Untrusted::new(label)))
+            }
+            BypassCovers::All | BypassCovers::Other => None,
+        };
+        let shown = |(home, mode): (&MachineId, Bypass)| (home.clone(), mode, only(mode.covers));
+        self.modes.shown().map(shown).collect()
+    }
+
+    /// Whether the bypass mode covers `agent` now. It does not once the agent takes no words.
+    pub(crate) fn covered(&self, agent: AgentId) -> Covered {
+        let home = self.home(agent).ok().flatten();
+        home.map_or(Covered::No, |home| self.modes.covers(home, agent))
     }
 
     fn interrupt(&mut self, asked: InterruptAgent, now: WallTime) -> Result<Settled, Refusal> {
@@ -413,6 +461,7 @@ impl Agents {
         let news = record.add(event, now);
         if record.state == AgentState::Ended {
             self.ended.push_back(agent);
+            self.modes.end(|mode| mode.covers == BypassCovers::One { agent });
         }
         news
     }

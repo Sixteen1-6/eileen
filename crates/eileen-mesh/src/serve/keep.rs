@@ -36,6 +36,8 @@ pub(super) struct Contact {
     home: bool,
     places: Vec<String>,
     events: broadcast::Sender<MeshEvent>,
+    /// Told when what it shows of the bypass mode may have changed.
+    turned: Arc<Notify>,
     met: OnceLock<Met>,
     /// Whether the log says that it is there, and from when on it may say something else.
     logged: std::sync::Mutex<(bool, Instant)>,
@@ -57,12 +59,14 @@ impl Contact {
         key: PublicKey,
         paired: &Paired,
         events: broadcast::Sender<MeshEvent>,
+        turned: Arc<Notify>,
     ) -> Self {
         Self {
             key,
             home: paired.home(),
             places: paired.reach().to_vec(),
             events,
+            turned,
             met: OnceLock::new(),
             logged: std::sync::Mutex::new((false, Instant::now())),
             let_go: Seldom::default(),
@@ -91,10 +95,10 @@ impl Contact {
 
     /// The computer greeted as `machine`, now or at an earlier time.
     pub(super) fn is(&self, machine: &MachineId) {
-        self.met.get_or_init(|| Met {
-            machine: machine.clone(),
-            remote: (!self.home).then(|| Remote::new(machine.clone(), self.events.clone())),
-        });
+        let remote =
+            || Remote::turning(machine.clone(), self.events.clone(), Arc::clone(&self.turned));
+        self.met
+            .get_or_init(|| Met { machine: machine.clone(), remote: (!self.home).then(remote) });
     }
 
     /// The computer, if it takes this one's orders and has greeted.
@@ -348,7 +352,7 @@ mod tests {
         let key = other.keys().public();
         roster.pair(key, "worker", None).unwrap();
         let (events, mut heard) = channel::broadcast(NonZeroUsize::MIN);
-        let contact = Contact::new(key, &roster.paired()[0], events);
+        let contact = Contact::new(key, &roster.paired()[0], events, Arc::default());
         contact.is(other.machine());
         let looks = Arc::new(Looks { contact, held: std::sync::Mutex::default() });
         let waker = Waker::from(Arc::clone(&looks));

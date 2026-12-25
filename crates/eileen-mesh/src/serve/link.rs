@@ -6,7 +6,8 @@ mod tests;
 use std::future::pending;
 use std::time::Duration;
 
-use eileen_contracts::mesh::{AgentNews, name};
+use eileen_contracts::mesh::{AgentNews, ModeEnded, name};
+use serde::Serialize;
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::broadcast::{Receiver, error::RecvError};
@@ -77,8 +78,8 @@ impl<S: AsyncRead + AsyncWrite> Link<S> {
             let heard = tokio::select! {
                 biased;
                 heard = listen => heard,
-                told = entry(orders.as_mut(), quick) => match told {
-                    Ok(told) if conn.tell(name::ENTRY, &told).is_ok() => continue,
+                told = event(orders.as_mut(), quick) => match told {
+                    Ok((name, told)) if conn.tell(name, &told).is_ok() => continue,
                     Ok(_) => return End::Cut,
                     Err(end) => return end,
                 },
@@ -139,17 +140,33 @@ async fn tell_rest<S: AsyncRead + AsyncWrite>(
     Ok(())
 }
 
-/// An entry as the event's fields.
-fn fields(news: &AgentNews) -> Option<Body> {
-    match serde_json::to_value(news) {
+/// What is told, as the event's fields.
+fn fields(told: &impl Serialize) -> Option<Body> {
+    match serde_json::to_value(told) {
         Ok(Value::Object(fields)) => Some(fields),
         Ok(_) | Err(_) => None,
     }
 }
 
+/// The next event to tell, and its name. That a bypass mode has ended here goes ahead of what the
+/// agents do, over a slow connection too.
+async fn event(orders: Option<&mut Orders>, quick: bool) -> Result<(&'static str, Body), End> {
+    let Some(Orders { host, home, news }) = orders else { return pending().await };
+    let ended = async {
+        match home {
+            Some(home) => host.mode_ended(home).await,
+            None => pending().await,
+        }
+    };
+    tokio::select! {
+        biased;
+        bypass = ended => Ok((name::MODE_ENDED, fields(&ModeEnded { bypass }).ok_or(End::Cut)?)),
+        entry = entry(host, news, quick) => Ok((name::ENTRY, entry?)),
+    }
+}
+
 /// The next entry to tell, if the connection is `quick` enough for one.
-async fn entry(orders: Option<&mut Orders>, quick: bool) -> Result<Body, End> {
-    let Some(Orders { host, news, .. }) = orders else { return pending().await };
+async fn entry(host: &Host, news: &mut Receiver<AgentNews>, quick: bool) -> Result<Body, End> {
     if !quick {
         // A home that does not read must not keep this computer from closing.
         host.closed().await;

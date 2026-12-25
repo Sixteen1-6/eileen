@@ -43,7 +43,12 @@ impl SessionStarter for Player {
                     Some(task) => task,
                     None => match session.next().await {
                         Some(Told::Message(_, words)) => words,
-                        Some(Told::Answer(..) | Told::Permit { .. } | Told::Interrupt) => continue,
+                        Some(
+                            Told::Answer(..)
+                            | Told::Permit { .. }
+                            | Told::Interrupt
+                            | Told::Mode(_),
+                        ) => continue,
                         None => return AgentEnd::Exited,
                     },
                 };
@@ -65,7 +70,7 @@ async fn turn(words: &str, session: &mut Session) -> Option<String> {
         // Works until it is interrupted or stopped.
         "work" => match session.next().await? {
             Told::Interrupt => Some("interrupted".to_owned()),
-            told @ (Told::Message(..) | Told::Answer(..) | Told::Permit { .. }) => {
+            told @ (Told::Message(..) | Told::Answer(..) | Told::Permit { .. } | Told::Mode(_)) => {
                 panic!("{told:?}")
             }
         },
@@ -79,7 +84,9 @@ async fn turn(words: &str, session: &mut Session) -> Option<String> {
                     Some(answers.join(" "))
                 }
                 Told::Interrupt => Some("interrupted".to_owned()),
-                Told::Message(..) | Told::Permit { .. } => panic!("told while it waits"),
+                Told::Message(..) | Told::Permit { .. } | Told::Mode(_) => {
+                    panic!("told while it waits")
+                }
             }
         }
         "ask twice" => {
@@ -89,7 +96,10 @@ async fn turn(words: &str, session: &mut Session) -> Option<String> {
             while answers.len() < 2 {
                 match session.next().await? {
                     Told::Answer(number, words) => answers.insert(number, words.concat()),
-                    told @ (Told::Message(..) | Told::Permit { .. } | Told::Interrupt) => {
+                    told @ (Told::Message(..)
+                    | Told::Permit { .. }
+                    | Told::Interrupt
+                    | Told::Mode(_)) => {
                         panic!("{told:?}")
                     }
                 };

@@ -339,6 +339,8 @@ impl Agent {
             Told::Permit { request, allowed, by, words } => {
                 self.permits.answered(request, Answer { allowed, by, words }, now, out);
             }
+            // FIXME(BUILD.md 6.13, S2): nothing shows the bypass mode yet, so it is never on.
+            Told::Mode(_) => {}
             Told::Interrupt => {
                 let Some(turn) = &mut self.turn else { return };
                 turn.interrupted.get_or_insert_with(|| (1, now.saturating_add(AGAIN_AFTER)));
