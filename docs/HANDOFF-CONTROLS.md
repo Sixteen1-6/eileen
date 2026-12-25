@@ -61,6 +61,14 @@ your okay is asked for here. Starting one is to ask nobody: pairing the two comp
 (BUILD.md section 6.13). On a computer you switch to OpenHarness, somebody else's program runs the
 agents, so do not count on the first column there.
 
+**When you allow everything for a while.** This is planned (decision
+[D109](DECISIONS.md#d109-for-a-while-the-user-can-allow-everything), BUILD.md section 2.20): a mode that
+only your finger or your computer's password turns on, that you always see, and that ends by itself.
+While it is on, rows 1 to 4 hold back nothing in Eileen's own jobs: they may send, pay, delete and type
+a password unasked. Two things stay. No agent reaches the mode's own switch or its log, and wiping your
+home folder or a whole disk asks for your finger again. It changes nothing for a screen driver, which
+follows its maker's safeguards either way.
+
 ## What to know about Skydive
 
 What it sees, its safeguards and its own stop are from OpenAI's pages, read on 2026-12-24:

@@ -18,6 +18,9 @@ disclosed.
   spoken action word in the approval window). A path where such text can approve an action, raise
   a permission tier, start a job from an ambient turn or become a learned skill without the user is
   a vulnerability.
+- **The bypass mode** (planned, decision D109). What it lets an agent do is no vulnerability: the
+  person allowed everything. A way for anything but the person's own check to turn it on, to keep it
+  on past its time or after it was turned off, to hide it, or to reach its switch or its log is one.
 - **Handing a task away.** The approval above covers what Eileen and its own jobs do. Handing a
   task to an AI that drives the screen itself is not built yet; such an AI will follow its maker's
   safeguards instead, and [docs/HANDOFF-CONTROLS.md](docs/HANDOFF-CONTROLS.md) says which of
