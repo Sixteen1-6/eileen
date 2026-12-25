@@ -242,6 +242,7 @@ fn eileen_run_wires_the_core_and_brings_the_servers_their_parts() {
         let (parts, _doing) = wiring::server_parts(root, &platform).unwrap();
         assert_eq!(parts.owner_pipe, OWNER_PIPE, "one owner's pipe per machine");
         assert_eq!(parts.tools, core_tools().unwrap(), "the tools the core answers, all of them");
+        assert_eq!(parts.session_file, None, "it has no tools for the user's own sessions yet");
     });
 }
 

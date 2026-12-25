@@ -5,8 +5,9 @@
 //! - **Handshake.** [`handshake`] answers it at once, with or without a pipe, so the CLI never
 //!   waits for Eileen to start a session.
 //! - **Tools.** `tools/list` waits for the dispatcher's welcome up to [`Limits::list_within`],
-//!   then gets an empty list. Whenever a welcome brings other tools than the client was last
-//!   given, the client is told that the list changed, so it asks again.
+//!   then gets an empty list, and waits for nothing while no Eileen is running
+//!   ([`Bridge::absent`]). Whenever a welcome brings other tools than the client was last given,
+//!   the client is told that the list changed, so it asks again.
 //! - **Calls.** Each goes to the dispatcher under a number of the bridge's own, and its result
 //!   comes back under the client's id. With no pipe, or while [`Limits::sent`] others are
 //!   unanswered, it waits up to [`Limits::call_within`], then gets an error result. Once sent it
@@ -93,6 +94,18 @@ struct Sent {
     until: MonoTime,
 }
 
+/// The dispatcher's end, as the shim last told of it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+enum Far {
+    /// The dispatcher welcomed the pipe now open.
+    Up,
+    /// There is no pipe, which says nothing of why.
+    #[default]
+    Down,
+    /// There is no pipe because no Eileen is running.
+    Absent,
+}
+
 /// The shim's state between its two ends.
 #[derive(Default)]
 pub struct Bridge {
@@ -101,8 +114,7 @@ pub struct Bridge {
     tools: Option<Vec<ToolSpec>>,
     /// The tools the client was last given, `None` before it asked.
     given: Option<Vec<ToolSpec>>,
-    /// Whether the dispatcher has welcomed the pipe now open.
-    up: bool,
+    far: Far,
     held: VecDeque<Held>,
     /// The calls the dispatcher has not answered, by the bridge's number.
     sent: BTreeMap<u64, Sent>,
@@ -115,7 +127,7 @@ pub struct Bridge {
 impl std::fmt::Debug for Bridge {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Bridge")
-            .field("up", &self.up)
+            .field("far", &self.far)
             .field("tools", &self.tools.as_ref().map(Vec::len))
             .field("held", &self.held.len())
             .field("sent", &self.sent.len())
@@ -131,7 +143,7 @@ impl Bridge {
             limits,
             tools: None,
             given: None,
-            up: false,
+            far: Far::Down,
             held: VecDeque::new(),
             sent: BTreeMap::new(),
             last: 0,
@@ -165,7 +177,7 @@ impl Bridge {
 
     /// The dispatcher welcomed the pipe: what is held goes out, in the order it came.
     pub fn welcomed(&mut self, now: MonoTime, welcome: Welcome, out: &mut Vec<Out>) {
-        self.up = true;
+        self.far = Far::Up;
         self.tools = Some(welcome.tools);
         self.release(now, out);
         if self.given.is_some() && self.given != self.tools {
@@ -188,11 +200,21 @@ impl Bridge {
     /// written yet, in `out` or queued by the shim, has to be dropped: its call is answered as
     /// one that may have run, so on the next pipe it could run twice.
     pub fn lost(&mut self, out: &mut Vec<Out>) {
-        self.up = false;
+        self.far = Far::Down;
         out.retain(|out| matches!(out, Out::Client(_)));
         for sent in std::mem::take(&mut self.sent).into_values() {
             out.extend(sent.id.map(|id| Out::Client(failed(&id, LOST))));
         }
+    }
+
+    /// The pipe is gone or could not be opened, as in [`Bridge::lost`], and the shim can tell
+    /// that no Eileen is running. Until it says otherwise a list waits for nothing, so a session
+    /// is not held up by an Eileen that is off. A call still waits its time, since one may be
+    /// starting again, and is then told plainly.
+    pub fn absent(&mut self, now: MonoTime, out: &mut Vec<Out>) {
+        self.lost(out);
+        self.far = Far::Absent;
+        self.release(now, out);
     }
 
     /// When [`Bridge::expire`] next has something to do.
@@ -224,11 +246,11 @@ impl Bridge {
     }
 
     /// Whether `ask` can be passed on now. `tools/list` needs no pipe once a welcome has named
-    /// the tools.
+    /// the tools, nor while there is no Eileen to name them.
     fn passes(&self, ask: &Ask) -> bool {
         match ask {
-            Ask::List => self.tools.is_some(),
-            Ask::Call(_) => self.up && self.sent.len() < self.limits.sent.get(),
+            Ask::List => self.tools.is_some() || self.far == Far::Absent,
+            Ask::Call(_) => self.far == Far::Up && self.sent.len() < self.limits.sent.get(),
         }
     }
 
@@ -265,9 +287,10 @@ impl Bridge {
     }
 
     fn give_up(&mut self, id: &Value, ask: &Ask, out: &mut Vec<Out>) {
-        match ask {
-            Ask::List => self.list(id, out),
-            Ask::Call(_) => out.push(Out::Client(failed(id, NOT_MADE))),
+        match (ask, self.far) {
+            (Ask::List, _) => self.list(id, out),
+            (Ask::Call(_), Far::Absent) => out.push(Out::Client(failed(id, NOT_RUNNING))),
+            (Ask::Call(_), Far::Up | Far::Down) => out.push(Out::Client(failed(id, NOT_MADE))),
         }
     }
 
@@ -338,6 +361,7 @@ const MAX_TOOL_USE_ID: usize = 128;
 
 const NOT_MADE: &str = "Eileen is not running, or is busy with other calls, so this call was not \
                         made.";
+const NOT_RUNNING: &str = "Eileen is not running, so this call was not made.";
 const LOST: &str = "The connection to Eileen was lost during this call. It may have run or not: \
                     check its effect before you make it again.";
 const LATE: &str = "Eileen did not answer this call in time. It may still run or have run: check \
