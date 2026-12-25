@@ -2,7 +2,7 @@
 
 An open-source, voice-first AI layer for Windows 11 and macOS, with Linux following. The always-on core is Rust, models run through each vendor's own signed-in CLI on the plan you already have, and the license is MIT.
 
-> **Eileen does not hold a live conversation yet.** `eileen run` starts the core, and nothing listens or speaks through real devices so far. The rest of this page describes what v0.1 is designed to do; [Status](#status) says what exists and what will run first.
+> **Eileen does not hold a live conversation yet.** `eileen run` opens the microphone and speakers, but nobody has talked to it with the real speech models and a real Claude so far. The rest of this page describes what v0.1 is designed to do; [Status](#status) says what exists and what will run first.
 
 ## What v0.1 will do
 
@@ -99,7 +99,7 @@ A survey dated 2026-10-11 found that the halves of Eileen already exist. A close
 
 ## Status
 
-**Eileen does not hold a live conversation yet.** `eileen run` starts the core, and the pieces of the first live conversation (slice S1: the real microphone and speakers, a mute key, one command that needs no model, one interruption, one brain answer and one Claude job) are being joined. No desktop or app work starts until it passes on the owner's PC.
+**Eileen does not hold a live conversation yet.** `eileen run` starts the core, and the pieces of the first live conversation (slice S1: the real microphone and speakers, a mute key, one command that needs no model, one interruption, one brain answer and one Claude job) are being joined. The parts of the desktop, the apps and the overlay that need no live run are built beside it; what touches a real desktop waits until it passes on the owner's PC.
 
 [docs/CONTEXT.md](docs/CONTEXT.md) says what works today, what was decided lately and what comes next, and is kept current. Each work package records its details in [docs/wp/](docs/wp/), which is more current than the status column in [docs/ROADMAP.md](docs/ROADMAP.md).
 
