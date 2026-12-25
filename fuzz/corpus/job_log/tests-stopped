@@ -1,0 +1,16 @@
+﻿2026-12-23T16:26:12.6122222Z ##[group]Run # The same tests again and again.
+2026-12-23T16:26:13.6122222Z [36;1m# The same tests again and again.[0m
+2026-12-23T16:26:14.6122222Z [36;1mcargo nextest run --profile nightly[0m
+2026-12-23T16:26:15.6122222Z shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}
+2026-12-23T16:26:16.6122222Z env:
+2026-12-23T16:26:17.6122222Z   CARGO_TERM_COLOR: always
+2026-12-23T16:26:18.6122222Z ##[endgroup]
+2026-12-23T16:26:19.6122222Z  Nextest run ID 1 with nextest profile: nightly
+2026-12-23T16:26:20.6122222Z         FAIL [   0.007s] (  18/3071) demo breaks
+2026-12-23T16:26:21.6122222Z   stderr ───
+2026-12-23T16:26:22.6122222Z 
+2026-12-23T16:26:23.6122222Z     Error: Closed
+2026-12-23T16:26:24.6122222Z 
+2026-12-23T16:26:25.6122222Z         SLOW [> 60.000s] (─────────) demo waits
+2026-12-23T16:26:26.6122222Z ##[error]The operation was canceled.
+2026-12-23T16:26:27.6122222Z Cleaning up orphan processes
