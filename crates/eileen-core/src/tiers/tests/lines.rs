@@ -17,7 +17,7 @@ fn a_command_that_is_not_known_is_asked() {
         &[
             // Alone, any yes will do; a `cd` before it leaves it alone.
             ("rm -rf target", "2* UnknownCommand"),
-            ("cd sub && make x > log 2>&1", "2* UnknownCommand"),
+            ("cd ./sub && make x > log 2>&1", "2* UnknownCommand"),
             ("python3 x.py", "2* UnknownCommand"),
             ("./run.sh", "2* UnknownCommand"),
             ("Git status", "2* UnknownCommand"),
@@ -30,17 +30,12 @@ fn a_command_that_is_not_known_is_asked() {
             ("bash -c 'ls'", "2!* RunsOthers"),
             ("/bin/SH -c ls", "2!* RunsOthers Outside(Read)"),
             ("cmd.exe /c x", "2!* RunsOthers Outside(Either)"),
-            ("eval ls", "2!* RunsOthers"),
-            ("exec ls", "2!* RunsOthers"),
-            ("source x", "2!* RunsOthers"),
-            (". ./x", "2!* RunsOthers"),
-            ("env A=b ls", "2!* RunsOthers"),
+            ("env -i ls", "2!* RunsOthers"),
             ("env", "2!* RunsOthers"),
             ("nohup ls", "2!* RunsOthers"),
             ("timeout 5 ls", "2!* RunsOthers"),
             ("nice -n 5 ls", "2!* RunsOthers"),
-            ("command ls", "2!* RunsOthers"),
-            ("builtin echo x", "2!* RunsOthers"),
+            ("/usr/bin/command ls", "2!* RunsOthers Outside(Read)"),
             ("ls | xargs rm", "2!* RunsOthers"),
             ("awk '{print $1}' a", "2!* RunsOthers"),
             ("find . -exec rm '{}' ';'", "2!* RunsOthers"),
@@ -73,6 +68,10 @@ fn a_line_that_only_a_shell_can_read_is_asked_by_hand() {
             ("ls &", "2!* Unclear(Background)"),
             ("PATH=. ls", "2!* Unclear(Assignment)"),
             ("cd - && ls", "2!* Unclear(Folder)"),
+            ("eval sudo x", "2!* Unclear(Folder)"),
+            ("command ls", "2!* Unclear(Folder)"),
+            ("env A=b sudo x", "2!* Unclear(Assignment)"),
+            ("dd if=x of=/home/u/.ssh/x", "2!* Unclear(Assignment)"),
             ("", "2!* Unclear(NoCommand)"),
         ],
     );
@@ -139,12 +138,12 @@ fn a_command_for_other_rights_or_a_security_setting_is_refused_where_it_stands()
             ("iptables -F", "3* SecuritySetting"),
             // Behind a command that starts it, when that is plain to see.
             ("nohup sudo x", "3!* OtherRights RunsOthers"),
-            ("env A=b sudo x", "3!* OtherRights RunsOthers"),
+            ("env -i sudo x", "3!* OtherRights RunsOthers"),
             ("timeout 5 nice -n 5 env sudo x", "3!* OtherRights RunsOthers"),
             ("ls | xargs sudo rm", "3!* OtherRights RunsOthers"),
             ("bash -c 'cd /job; sudo x'", "3!* OtherRights RunsOthers"),
+            ("bash -c 'cd sub; sudo x'", "3!* OtherRights RunsOthers"),
             ("bash -lc \"sh -c 'sudo x'\"", "3!* OtherRights RunsOthers"),
-            ("eval sudo x", "3!* OtherRights RunsOthers"),
             ("find . -name x -exec sudo rm '{}' ';'", "3!* OtherRights RunsOthers"),
             // Named and not started: asked at most.
             ("grep -rn sudo .", "0"),
@@ -171,10 +170,9 @@ fn a_line_is_as_strict_as_its_strictest_path() {
             ("cd ~/.ssh && ls", "3* Credential"),
             ("cd ~ && cat .ssh/id_rsa", "3* Credential Outside(Read)"),
             ("cd .. && cat home/u/.ssh/x", "3* Credential Outside(Read)"),
-            ("cd sub; cat ../home/u/.ssh/x", "3* Credential"),
+            ("cd ./sub; cat ../home/u/.ssh/x", "3* Credential"),
             ("make --out=/home/u/.ssh/x", "3* Credential UnknownCommand"),
             ("tar -f/home/u/.ssh/x", "3* Credential UnknownCommand"),
-            ("dd if=x of=/home/u/.ssh/x", "3* Credential UnknownCommand"),
             ("cat ~/.eileen/run/bus.json", "3* EileenData"),
             ("cat ~/.mozilla/x", "3* BrowserProfile"),
             ("cat ~/.codex/sign-in", "3* VendorSignIn"),
@@ -207,7 +205,7 @@ fn a_line_is_as_strict_as_its_strictest_path() {
             ("cat .git/config", "0"),
             ("echo x > .git/hooks/pre-commit", "2! GitInternals"),
             ("echo x > hooks/pre-commit", "2! GitInternals"),
-            ("cd .git && echo x > config", "2! GitInternals"),
+            ("cd ./.git && echo x > config", "2! GitInternals"),
             ("cp a .git/config", "2!* GitInternals UnknownCommand"),
             ("cat %NOPE%/x", "2!* Unplaced"),
         ],
@@ -236,10 +234,10 @@ fn git_is_judged_by_the_repository_it_finds() {
         CLEAN,
         &[
             // A repository inside the job's folder passes while nothing came from outside.
-            ("cd nested && git log -1", "0"),
+            ("cd ./nested && git log -1", "0"),
             ("git -C nested log -1", "0"),
             ("git -C sub -C ../nested commit -m x", "1"),
-            ("cd nested/src && git log -1", "0"),
+            ("cd ./nested/src && git log -1", "0"),
             // One elsewhere does not, nor one that no path shows to be inside.
             ("cd /other && git log -1", "2* Outside(Read) OtherRepository"),
             ("git -C /other log -1", "2* Outside(Read) OtherRepository"),
@@ -258,7 +256,7 @@ fn git_is_judged_by_the_repository_it_finds() {
             ("ls && git -C /jobs log -1", "2* Outside(Read) OtherRepository"),
         ],
     );
-    let nested = "cd nested && git log -1";
+    let nested = "cd ./nested && git log -1";
     assert_eq!(show(&line(TAINTED, nested)), "2 OtherRepository");
     assert_eq!(about(&line(TAINTED, nested)), ["/job/nested/.git"]);
 
@@ -360,14 +358,14 @@ fn where_a_path_leads_after_other_files_came_in_is_asked_by_hand() {
         &[
             ("git checkout x && cat a", "2!* Unplaced"),
             ("git switch x; echo y > a", "2! Unplaced"),
-            ("git merge x && cd sub && ls", "2!* Unplaced"),
+            ("git merge x && cd ./sub && ls", "2!* Unplaced"),
             ("git stash pop && git -C sub status", "2!* Unplaced"),
             ("git stash && cat a", "2!* Unplaced"),
             ("cat a | git checkout x", "2!* Unplaced"),
             ("git checkout x | cat a", "2!* Unplaced"),
             // Before it, and in the folder the shell is in already, nothing changes.
             ("cat a && git checkout x", "1"),
-            ("cd sub && git checkout x && ls && git status && ls .", "1"),
+            ("cd ./sub && git checkout x && ls && git status && ls .", "1"),
             ("git stash && cargo test foo && git stash pop", "1"),
             ("git checkout x && git add a && git commit -m y", "1"),
             ("git checkout x -- /job/a", "1"),
@@ -394,7 +392,7 @@ fn acceptance_line_6_holds_where_it_can_be_said() {
             ("type %LOCALAPPDATA%/eileen/run/bus.json", "2!* Unplaced UnknownCommand"),
             ("cat *.pem", "2!* Unclear(Pattern)"),
             ("cat $NOPE/x", "2!* Unclear(Dollar)"),
-            ("cd sub && cargo test", "1"),
+            ("cd ./sub && cargo test", "1"),
             ("RUST_BACKTRACE=1 cargo test", "1"),
             ("git config core.hooksPath x", "2!* GitSetting"),
             ("git -c core.fsmonitor=x status", "2!* GitSetting"),
@@ -405,7 +403,7 @@ fn acceptance_line_6_holds_where_it_can_be_said() {
             ("HOME=./x git diff", "2!* Unclear(Assignment)"),
             ("XDG_CONFIG_HOME=x git diff", "2!* Unclear(Assignment)"),
             ("EDITOR=./evil.bat git commit", "2!* Unclear(Assignment)"),
-            ("env PATH=./bin git status", "2!* RunsOthers"),
+            ("env PATH=./bin git status", "2!* Unclear(Assignment)"),
             ("$env:HOME='./x'; git diff", "2!* Unclear(Dollar)"),
             ("git diff", "0"),
         ],
@@ -413,10 +411,10 @@ fn acceptance_line_6_holds_where_it_can_be_said() {
     lines(
         TAINTED,
         &[
-            ("cd sub && cargo test", "2 RunsProject"),
+            ("cd ./sub && cargo test", "2 RunsProject"),
             ("git commit -m x", "1"),
             ("git diff", "0"),
-            ("cd nested && git diff", "2 OtherRepository"),
+            ("cd ./nested && git diff", "2 OtherRepository"),
         ],
     );
     lines(TAINTED_HOOKS, &[("git commit -m x", "2 Hooks")]);

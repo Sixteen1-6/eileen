@@ -1,0 +1,1 @@
+printf %d 'a[$(x)]'; test -v "a[\$x]"; pushd x; eval ls

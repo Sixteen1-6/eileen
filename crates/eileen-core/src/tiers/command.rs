@@ -17,9 +17,9 @@ const SECURITY: &str = "bcdedit csrutil dscl dseditgroup fdesetup firewall-cmd i
 const RIGHTS: &str = "doas gsudo pkexec run0 runas runuser su sudo sudoedit";
 
 /// Commands that run what their words or their input say, whatever the words are.
-const RUNNERS: &str = ". ash awk bash builtin busybox cmd command csh dash env eval exec expect \
-     fish gawk ionice ksh mawk nawk nice nohup parallel powershell pwsh script setsid sh source \
-     stdbuf tcsh time timeout tmux trap watch wsl xargs zsh";
+const RUNNERS: &str = "ash awk bash busybox cmd command csh dash env expect fish gawk ionice ksh \
+     mawk nawk nice nohup parallel powershell pwsh script setsid sh stdbuf tcsh time timeout tmux \
+     watch wsl xargs zsh";
 
 /// Programs that do so with one of these: a letter of a short option, or a whole word.
 const RUNNERS_WITH: &[(&str, &str, &str)] = &[
@@ -165,8 +165,8 @@ fn refused(word: &Word, args: &[Word], depth: u8) -> Option<(Why, String)> {
     // A line of its own in one word: `bash -c 'sudo x'`, `eval 'sudo x'`.
     let lines = args.iter().filter(|word| word.text.contains([' ', '\n', '\t']));
     let inside = lines
-        .filter_map(|word| shell::bash(&word.text).ok())
-        .flat_map(|line| line.commands)
+        .filter_map(|word| shell::bash_as_meant(&word.text).ok())
+        .flat_map(|(line, _)| line.commands)
         .find_map(|command| refused(&command.program, &command.args, depth - 1));
     if inside.is_some() {
         return inside;

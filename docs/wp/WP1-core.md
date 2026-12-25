@@ -655,10 +655,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - The command line of a worker's `Bash` tool, read without running it (`amend/shell-parser`, the
   first half of acceptance 6; the tier rule of section 2.12 follows on it): `eileen_core::shell`.
   The tool hands the line to whatever shell the user has, so the reader knows only a small
-  language that zsh, bash 3.2 and bash 5 read alike. Everything else is `Unclear` with one of 25
-  reasons, which asks the user and never refuses. One reading gives the commands and their words,
-  the folders each may run in (every `cd` followed through `&&`, `||` and `;`), and the marks: the
-  paths the runtime has to place, each under a name that its `PathFact` answers to.
+  language that zsh, bash 3.2 and bash 5 read alike, whatever their user has set. Everything else
+  is `Unclear` with one of 26 reasons, which asks the user and never refuses. One reading gives the
+  commands and their words, the folders each may run in (every `cd` followed through `&&`, `||` and
+  `;`), and the marks: the paths the runtime has to place, each under a name that its `PathFact`
+  answers to.
   Read for it: Codex (openai/codex at `1c48bf80c587`, `codex-rs/shell-command/src/bash.rs`), which
   parses with tree-sitter's bash grammar and allows a few kinds of node; Gemini CLI
   (google-gemini/gemini-cli at `65067659da4d`,
@@ -671,17 +672,30 @@ Every pull request also meets the rules section 6.1 sets for every package.
   what is in it; it depends on no parser; and the folders and the paths come out of the same
   reading, so nothing has to look at the text a second time.
   The proof is `eileen-runtime::it::shells`: every accepted line of up to three characters from an
-  alphabet of 36, and random ones from a fixed seed, run in each bash and zsh of the computer with
-  its own defaults and with every option that changes how a line is read; the words, the order, the
-  folders and the files written have to be the ones the reader said. On this Mac some 16,000 lines
-  agreed in bash 3.2.57 and some 19,000 in zsh 5.9; bash 5 runs it on Linux. What it, and the
-  shells' manuals, took out of the language: `~` after `=` or `:` (bash expands it, zsh does not);
-  `=ls` (zsh puts the program's path there); `'a''b'` (a quote in between under zsh's `rc_quotes`);
-  `<1-9>` (a pattern in zsh); `&>>` (`&` and `>>` in bash 3.2); a redirection without a command (zsh
-  runs `cat`); `/dev/tcp/` (bash opens a connection); a line break after a backslash in double
-  quotes (zsh's `csh_junkie_quotes`); and a commit message in a here document that holds a
-  parenthesis, a quote, `$` or a backslash, since bash 3.2 ends the `$(` at the first `)` and runs
-  what follows it.
+  alphabet of 36, and random ones from a fixed seed, run in each bash and zsh of the computer in two
+  set-ups, the shell's own and that of a user who set whatever changes how a line is read or where
+  `cd` leads: the options, `CDPATH`, two of zsh's global aliases, and an encoding in which a
+  character can swallow the backslash after it. Some folders are links. The words, the order, the
+  folders and the files have to be the ones the reader said. On this Mac about 7,600 different
+  lines agreed in bash 3.2.57 and about 8,500 in zsh 5.9, in both set-ups; bash 5.3 runs them on
+  Linux.
+  Left out are the options that only make a line fail or end early, and zsh's `extended_glob`, for
+  which `HEAD^` is a pattern: the CLI turns it off before each line. A second test tries all the
+  commands that a shell says are its own, in some twenty shapes each: in no line that is read does
+  one run what a word of it holds, or move the shell, but `cd`. A third holds what a shell makes of
+  the lines that are left out.
+  What they, the shells' manuals and a review took out of the language: `~` after `=` or `:` (bash
+  expands it, zsh does not); `=ls` (zsh puts the program's path there); `'a''b'` (a quote in between
+  under zsh's `rc_quotes`); `<1-9>` (a pattern in zsh); `&>>` (`&` and `>>` in bash 3.2); `1<x`
+  (zsh can refuse the command); a redirection without a command (zsh runs `cat`); `/dev/tcp/` (bash
+  opens a connection); a line break after a backslash in double quotes (zsh's `csh_junkie_quotes`),
+  and there a backslash after a character outside ASCII; `a=b` as an argument (bash's `keyword`);
+  `...` (a global alias of Oh My Zsh); `pushd`, `eval` and the shells' other commands that move them;
+  a `$` in a word of `printf`, `test` and the others that work out what a word holds; and a commit
+  message in a here document that holds a parenthesis, a quote, `$` or a backslash, since bash 3.2
+  ends the `$(` at the first `)` and runs what follows it. `cd src`, which `CDPATH` can lead
+  elsewhere, has a reason of its own and a reading that takes it for `cd ./src`, so that whoever
+  judges the line can tell the agent to write that.
   Not covered: Git Bash on Windows, whose translation of paths is the runtime's to do; a function
   or an alias the user made under a program's name; and who uses it, since nothing calls it yet.
   Tests: `eileen-core::shell::tests::*`,

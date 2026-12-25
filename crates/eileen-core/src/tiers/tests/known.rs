@@ -67,8 +67,8 @@ fn looking_passes_in_silence() {
         "git worktree list",
         "git stash list",
         "git -C sub status",
-        "cd sub",
-        "cd sub && ls",
+        "cd ./sub",
+        "cd ./sub && ls",
         "cd /job/sub && git log -1 && ls ..",
         "grep foo a | sort | uniq -c | sort -rn | head -5",
         "ls missing 2>/dev/null || echo none",
@@ -109,7 +109,7 @@ fn changes_that_are_easy_to_undo_pass() {
             ("echo x > a", "1"),
             ("echo x >> a 2>&1", "1"),
             ("sort a > /tmp/job/b", "1"),
-            ("cd sub && git add . && git commit -m x", "1"),
+            ("cd ./sub && git add . && git commit -m x", "1"),
         ],
     );
 }
@@ -132,7 +132,7 @@ fn a_build_passes_until_the_job_has_read_from_outside() {
         "go test ./... -run X",
         "dotnet build -c Release",
         "dotnet test a.csproj --filter X",
-        "cd sub && RUST_BACKTRACE=1 cargo test 2>&1 | tail -20",
+        "cd ./sub && RUST_BACKTRACE=1 cargo test 2>&1 | tail -20",
     ];
     for text in builds {
         assert_eq!(show(&line(CLEAN, text)), "1", "{text}");
@@ -163,7 +163,7 @@ fn every_known_command_has_its_files_looked_up() {
             _ => "",
         };
         let is = |file: &str| line(CLEAN, &format!("{name}{first}{file}")).tier;
-        assert!(is("").min(is(" a")) < Tier::Consequential, "{name}");
+        assert!(is("").min(is(" ./a")) < Tier::Consequential, "{name}");
         for file in [" /other/x", " ~", " a/../../x"] {
             assert_eq!(is(file), Tier::Consequential, "{name}{first}{file}");
         }
@@ -366,7 +366,7 @@ fn git_with_anything_else_is_asked() {
     none_passes(CLEAN, OTHER_GIT_OPTIONS);
     // What sets git's configuration, repository or program needs a hand on this computer.
     for option in [
-        "-c a=b",
+        "-c a.b=c",
         "-c core.fsmonitor=x",
         "--git-dir=x",
         "--git-dir x",
@@ -380,8 +380,8 @@ fn git_with_anything_else_is_asked() {
         "-p",
         "-Csub",
         "-C ''",
-        "--no-pager -c a=b",
-        "-C sub -c a=b",
+        "--no-pager -c a.b=c",
+        "-C sub -c a.b=c",
     ] {
         let verdict = line(CLEAN, &format!("git {option} status"));
         assert_eq!(show(&verdict), "2!* GitSetting", "{option}");
@@ -392,7 +392,7 @@ fn git_with_anything_else_is_asked() {
             ("git config core.hooksPath x", "2!* GitSetting"),
             ("git -C sub config --unset a.b", "2!* GitSetting"),
             ("git config --get a.b", "2!* GitSetting"),
-            ("/usr/bin/git -c a=b diff", "2!* GitSetting Outside(Read)"),
+            ("/usr/bin/git -c a.b=c diff", "2!* GitSetting Outside(Read)"),
         ],
     );
 }

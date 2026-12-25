@@ -3,44 +3,27 @@
 //! reading with its reason.
 
 use super::{
-    Command, Joined, Line, MAX_BYTES, MAX_COMMANDS, MAX_MARKS, MAX_WORDS, Redirect, Target,
-    Unclear, Word, marks,
+    Access, Command, Joined, Line, MAX_BYTES, MAX_COMMANDS, MAX_WORDS, Unclear, Word, marks,
 };
 
 /// The words of a shell's own grammar, which mean something else where a command begins: bash's
-/// (`compgen -k`) and zsh's (`reswords`), with zsh's `noglob`, which is no reserved word there but
-/// changes how the rest of the command is read. `!`, `{`, `}` and `[[` are out already.
-pub(super) const KEYWORDS: &[&str] = &[
-    "case",
-    "coproc",
-    "declare",
-    "do",
-    "done",
-    "elif",
-    "else",
-    "end",
-    "esac",
-    "export",
-    "fi",
-    "float",
-    "for",
-    "foreach",
-    "function",
-    "if",
-    "in",
-    "integer",
-    "local",
-    "nocorrect",
-    "noglob",
-    "readonly",
-    "repeat",
-    "select",
-    "then",
-    "time",
-    "typeset",
-    "until",
-    "while",
-];
+/// (`compgen -k`) and zsh's (`reswords`), with zsh's `noglob` and `private`, which are no reserved
+/// words there but change how the rest of the command is read. `!`, `{`, `}` and `[[` are out
+/// already.
+pub(super) const KEYWORDS: &str = "case coproc declare do done elif else end esac export fi \
+     float for foreach function if in integer local nocorrect noglob private readonly repeat select \
+     then time typeset until while";
+
+/// The commands of a shell's own that can move it, or run in it what their words or a file say:
+/// nobody can tell where the commands after them run.
+pub(super) const MOVE: &str = ". builtin chdir command emulate eval exec mapfile popd pushd \
+     readarray source trap";
+
+/// The commands of a shell's own that work out what stands in a word, as a sum or as a place in a
+/// list, and run what it holds: every shell runs `x` for `read 'a[$(x)]'`, and zsh for
+/// `printf %d 'path[$(x)]'` too.
+pub(super) const WORK_OUT: &str = "break bye compgen continue exit getln let logout print printf \
+     read return set shift test unset vared wait zformat zparseopts zregexparse zstyle";
 
 /// The variables that name no program, file or folder, so setting one for a command changes
 /// nothing the rule looks at (section 2.12, "Git runs code too").
@@ -51,6 +34,15 @@ const MESSAGE_OPENS: &str = "\"$(cat <<'EOF'";
 
 /// Reads `text`, the command line of a `Bash` tool call, or says why nobody but a shell can.
 pub fn bash(text: &str) -> Result<Line, Unclear> {
+    let (line, doubt) = bash_as_meant(text)?;
+    doubt.map_or(Ok(line), Err)
+}
+
+/// As [`bash`], but takes `cd src` for `cd ./src`, which is what it means to whoever writes it, and
+/// then hands [`Unclear::BareFolder`] out beside the line. That line is no more certain than one
+/// that is not read. It is for looking its paths up all the same, so that whoever judges it can
+/// tell the agent how to write it when nothing else is in the way.
+pub fn bash_as_meant(text: &str) -> Result<(Line, Option<Unclear>), Unclear> {
     if text.len() > MAX_BYTES {
         return Err(Unclear::TooMuch);
     }
@@ -77,11 +69,8 @@ pub fn bash(text: &str) -> Result<Line, Unclear> {
     if line.commands.is_empty() {
         return Err(Unclear::NoCommand);
     }
-    marks::follow(&mut line.commands)?;
-    if line.marks().len() > MAX_MARKS {
-        return Err(Unclear::TooMuch);
-    }
-    Ok(line)
+    let doubt = marks::follow(&mut line.commands)?;
+    if line.has_too_many_marks() { Err(Unclear::TooMuch) } else { Ok((line, doubt)) }
 }
 
 /// What is left of the text, and how many words it had so far.
@@ -141,8 +130,8 @@ impl<'a> Reader<'a> {
 
     /// One command, up to the operator after it.
     fn command(&mut self, joined: Joined) -> Result<Command, Unclear> {
-        let (mut settings, mut redirects) = (Vec::new(), Vec::new());
-        let (mut program, mut args) = (None, Vec::new());
+        let (mut settings, mut files) = (Vec::new(), Vec::new());
+        let (mut program, mut args) = (None, Vec::<Word>::new());
         loop {
             let blank = self.skip(&[' ', '\t']);
             if self.ends_command() {
@@ -152,13 +141,17 @@ impl<'a> Reader<'a> {
                 if !blank || program.is_none() {
                     return Err(Unclear::Redirection);
                 }
-                redirects.push(self.redirect()?);
+                files.extend(self.redirect()?);
                 continue;
             }
             let (word, bare) = self.word()?;
             if program.is_some() {
+                // With `keyword` set, bash takes it for one of the command's variables.
+                if word.text.get(..bare).is_some_and(sets_a_variable) {
+                    return Err(Unclear::Assignment);
+                }
                 args.push(word);
-            } else if bare && is_harmless(&word.text) {
+            } else if bare == word.text.len() && is_harmless(&word.text) {
                 settings.push(word.text);
             } else {
                 check_name(&word)?;
@@ -167,7 +160,12 @@ impl<'a> Reader<'a> {
         }
         let nothing = if settings.is_empty() { Unclear::NoCommand } else { Unclear::Assignment };
         let program = program.ok_or(nothing)?;
-        Ok(Command { joined, settings, program, args, redirects, folders: Vec::new() })
+        let works_out = !program.home && is_one(WORK_OUT, &program.text);
+        let mut inside = args.iter().flat_map(|word| word.text.chars());
+        match inside.find(|c| works_out && matches!(c, '$' | '`')) {
+            Some(c) => Err(reason(c)),
+            None => Ok(Command { joined, settings, program, args, files, folders: Vec::new() }),
+        }
     }
 
     /// Whether the command ends here: at the line's end or before an operator.
@@ -185,12 +183,16 @@ impl<'a> Reader<'a> {
         operator.starts_with(['<', '>']) || self.rest.starts_with("&>")
     }
 
-    /// The redirection that comes next.
-    fn redirect(&mut self) -> Result<Redirect, Unclear> {
-        let digit = self.peek().and_then(|c| c.to_digit(10));
-        let number = digit.and_then(|digit| u8::try_from(digit).ok());
-        if number.is_some() {
+    /// The redirection that comes next: the file it opens and how, or none for `2>&1` and `>&2`.
+    fn redirect(&mut self) -> Result<Option<(Access, Word)>, Unclear> {
+        let stream = self.peek().filter(char::is_ascii_digit);
+        if stream.is_some() {
             self.bump();
+        }
+        let reads = self.peek() == Some('<');
+        // Only `0<`, `1>` and `2>`: zsh does not run `a 1<x >y`, and bash does.
+        if stream.is_some_and(|stream| (stream == '0') != reads) {
+            return Err(Unclear::Redirection);
         }
         for (operator, reason) in [
             ("<<", Unclear::HereDocument),
@@ -203,23 +205,13 @@ impl<'a> Reader<'a> {
                 return Err(reason);
             }
         }
-        for (operator, to) in [(">&1", 1), (">&2", 2)] {
-            if self.eat(operator) {
-                let ended = self.ends_command() || matches!(self.peek(), Some(' ' | '\t'));
-                let redirect = Redirect { stream: number.or(Some(1)), to: Target::Stream(to) };
-                return if ended { Ok(redirect) } else { Err(Unclear::Redirection) };
-            }
+        if self.eat(">&1") || self.eat(">&2") {
+            let ended = self.ends_command() || matches!(self.peek(), Some(' ' | '\t'));
+            return if ended { Ok(None) } else { Err(Unclear::Redirection) };
         }
-        let (stream, target): (_, fn(Word) -> Target) = if self.eat("&>") {
-            (None, Target::Write)
-        } else if self.eat(">>") {
-            (number.or(Some(1)), Target::Append)
-        } else if self.eat(">") {
-            (number.or(Some(1)), Target::Write)
-        } else {
+        if !self.eat("&>") && !self.eat(">>") {
             self.bump();
-            (number.or(Some(0)), Target::Read)
-        };
+        }
         self.skip(&[' ', '\t']);
         // `>|`, `<>`, `<&` and an operator with nothing after it have no word here.
         if self.ends_command() || matches!(self.peek(), Some('<' | '>' | '&')) {
@@ -230,11 +222,11 @@ impl<'a> Reader<'a> {
         if ["/dev/tcp/", "/dev/udp/"].iter().any(|net| file.text.starts_with(net)) {
             return Err(Unclear::Redirection);
         }
-        Ok(Redirect { stream, to: target(file) })
+        Ok(Some((if reads { Access::Read } else { Access::Write }, file)))
     }
 
-    /// One word, and whether it is written without quotes.
-    fn word(&mut self) -> Result<(Word, bool), Unclear> {
+    /// One word, and how much of its text comes before its first quote.
+    fn word(&mut self) -> Result<(Word, usize), Unclear> {
         self.words += 1;
         if self.words > MAX_WORDS {
             return Err(Unclear::TooMuch);
@@ -247,18 +239,19 @@ impl<'a> Reader<'a> {
             }
             word.home = true;
         }
-        // The character before, when it is written without quotes.
-        let (mut last, mut bare) = (None, true);
+        // The character before, when it is written without quotes, and where the first quote was.
+        let (mut last, mut quote) = (None, None);
         while let Some(c) = self.peek() {
             last = match c {
                 ' ' | '\t' | '\n' | ';' | '|' | '&' => break,
                 '<' | '>' => return Err(Unclear::Redirection),
-                '\'' => {
-                    word.text.push_str(self.single()?);
-                    None
-                }
-                '"' => {
-                    self.double(&mut word.text)?;
+                '\'' | '"' => {
+                    quote.get_or_insert(word.text.len());
+                    if c == '"' {
+                        self.double(&mut word.text)?;
+                    } else {
+                        word.text.push_str(self.single()?);
+                    }
                     None
                 }
                 _ if is_bare(c, last) => {
@@ -268,9 +261,11 @@ impl<'a> Reader<'a> {
                 }
                 _ => return Err(reason(c)),
             };
-            bare &= last.is_some();
         }
-        Ok((word, bare))
+        let bare = quote.unwrap_or(word.text.len());
+        // Oh My Zsh makes `../..` of `...` wherever it stands, and so on for more dots.
+        let dots = bare > 2 && word.text.chars().all(|c| c == '.');
+        if dots { Err(Unclear::Expansion) } else { Ok((word, bare)) }
     }
 
     /// A piece in single quotes: every character is itself.
@@ -288,11 +283,16 @@ impl<'a> Reader<'a> {
             return Ok(());
         }
         self.bump();
+        let mut last = '"';
         loop {
-            match self.bump().ok_or(Unclear::Unfinished)? {
+            let c = self.bump().ok_or(Unclear::Unfinished)?;
+            match c {
                 '"' => return Ok(()),
                 '$' => return Err(Unclear::Dollar),
                 '`' => return Err(Unclear::Backquote),
+                // Where the shell's encoding is GBK, Big5 or the like, the last byte of a character
+                // and the backslash after it are one character, and the backslash is gone.
+                '\\' if !last.is_ascii() => return Err(Unclear::Backslash),
                 '\\' => match self.peek() {
                     // The shell takes the backslash away before these, and keeps it before the rest.
                     Some(c @ ('"' | '\\' | '$' | '`')) => {
@@ -304,6 +304,7 @@ impl<'a> Reader<'a> {
                 },
                 c => text.push(c),
             }
+            last = c;
         }
     }
 
@@ -363,6 +364,21 @@ fn is_harmless(text: &str) -> bool {
     })
 }
 
+/// Whether a word that begins like this, before any quote, sets a variable: `a=`, `a+=`.
+fn sets_a_variable(start: &str) -> bool {
+    start.split_once('=').is_some_and(|(name, _)| {
+        let name = name.strip_suffix('+').unwrap_or(name);
+        let mut chars = name.chars();
+        chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+            && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+/// Whether `name` is one of `names`, which have blanks between them.
+fn is_one(names: &str, name: &str) -> bool {
+    names.split(' ').any(|one| one == name)
+}
+
 /// Refuses a first word that a shell may take for something else than a command's name.
 fn check_name(word: &Word) -> Result<(), Unclear> {
     if word.home {
@@ -372,8 +388,11 @@ fn check_name(word: &Word) -> Result<(), Unclear> {
     if text.contains('=') {
         return Err(Unclear::Assignment);
     }
-    if KEYWORDS.contains(&text) {
+    if is_one(KEYWORDS, text) {
         return Err(Unclear::Keyword);
+    }
+    if is_one(MOVE, text) {
+        return Err(Unclear::Folder);
     }
     let first = text.chars().next().is_some_and(|c| c.is_alphanumeric() || "_./".contains(c));
     if first { Ok(()) } else { Err(Unclear::Name) }

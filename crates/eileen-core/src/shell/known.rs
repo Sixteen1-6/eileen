@@ -24,7 +24,7 @@
 //! it, for files. So from that word on, every word is looked up as a file, whatever it looks like.
 
 use super::git::Git;
-use super::marks::{leaves, may_name};
+use super::marks::{any_of, leaves};
 use super::{Access, Command, Word};
 
 /// What a command does at most.
@@ -609,8 +609,8 @@ impl Known {
             Operands::Git => Some(leaving(words, Access::Read)),
             Operands::GitPattern => Some(leaving(after, Access::Read)),
             Operands::Own => {
-                let named = words.iter().flat_map(may_name);
-                Some(named.map(|word| (Access::Either, file_of(&word))).collect())
+                let named = any_of(words).into_iter();
+                Some(named.map(|(access, word)| (access, file_of(&word))).collect())
             }
         }
     }

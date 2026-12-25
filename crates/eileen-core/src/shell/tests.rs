@@ -2,8 +2,8 @@
 //! `crates/eileen-runtime/tests/it/shells.rs`'s to show.
 
 use super::{
-    Access, Joined, Line, MAX_BYTES, MAX_COMMANDS, MAX_FOLDERS, MAX_MARKS, MAX_WORDS, Target,
-    Unclear, Word, bash,
+    Access, Joined, Line, MAX_BYTES, MAX_COMMANDS, MAX_FOLDERS, MAX_MARKS, MAX_WORDS, Unclear,
+    Word, bash, bash_as_meant,
 };
 
 /// A word as the tests write it: `[text]`, with a `~` before it for one from the home folder.
@@ -26,15 +26,9 @@ fn show(line: &Line) -> String {
             shown = shown + "(" + setting + ")";
         }
         shown.extend(command.words().map(word));
-        for redirect in &command.redirects {
-            let stream = redirect.stream.map(|stream| stream.to_string());
-            let (operator, to) = match &redirect.to {
-                Target::Read(file) => ("<", word(file)),
-                Target::Write(file) => (">", word(file)),
-                Target::Append(file) => (">>", word(file)),
-                Target::Stream(other) => (">&", other.to_string()),
-            };
-            shown = shown + " " + stream.as_deref().unwrap_or("&") + operator + &to;
+        for (access, file) in &command.files {
+            shown += if *access == Access::Read { " <" } else { " >" };
+            shown += &word(file);
         }
     }
     shown
@@ -73,6 +67,7 @@ fn words_are_what_the_program_gets() {
         ("git show HEAD~1 HEAD^ a^2~3 HEAD~~", "[git][show][HEAD~1][HEAD^][a^2~3][HEAD~~]"),
         ("p --a=b --c= -d=e", "[p][--a=b][--c=][-d=e]"),
         ("~/bin/x", "~[/bin/x]"),
+        ("ls . .. ./... a...b '...' \"....\"", "[ls][.][..][./...][a...b][...][....]"),
     ]);
 }
 
@@ -91,19 +86,19 @@ fn commands_are_joined_as_written() {
 }
 
 #[test]
-fn a_redirection_names_its_stream_and_its_file() {
+fn a_redirection_names_its_file() {
     reads(&[
-        ("a > x", "[a] 1>[x]"),
-        ("a >x 2>y", "[a] 1>[x] 2>[y]"),
-        ("a >> x 1>>y 2>> z", "[a] 1>>[x] 1>>[y] 2>>[z]"),
-        ("a < x 0<y", "[a] 0<[x] 0<[y]"),
-        ("a &> x", "[a] &>[x]"),
-        ("a 2>&1", "[a] 2>&1"),
-        ("a 1>&2 >&2", "[a] 1>&2 1>&2"),
-        ("a > x 2>&1|b", "[a] 1>[x] 2>&1 | [b]"),
-        ("a > 'x y' b", "[a][b] 1>[x y]"),
-        ("a 2 >x", "[a][2] 1>[x]"),
-        ("a > ~/x", "[a] 1>~[/x]"),
+        ("a > x", "[a] >[x]"),
+        ("a >x 2>y", "[a] >[x] >[y]"),
+        ("a >> x 1>>y 2>> z 1> w", "[a] >[x] >[y] >[z] >[w]"),
+        ("a < x 0<y 0< z", "[a] <[x] <[y] <[z]"),
+        ("a &> x", "[a] >[x]"),
+        ("a 2>&1", "[a]"),
+        ("a 1>&2 >&2 b", "[a][b]"),
+        ("a > x 2>&1|b", "[a] >[x] | [b]"),
+        ("a > 'x y' b", "[a][b] >[x y]"),
+        ("a 2 >x", "[a][2] >[x]"),
+        ("a > ~/x", "[a] >~[/x]"),
     ]);
     unclear(&[
         ("a>x", Unclear::Redirection),
@@ -114,6 +109,11 @@ fn a_redirection_names_its_stream_and_its_file() {
         ("a <1-2>x", Unclear::Redirection),
         ("a 3>x", Unclear::Redirection),
         ("a 12>x", Unclear::Redirection),
+        ("a 1<x >y", Unclear::Redirection),
+        ("a 2<x", Unclear::Redirection),
+        ("a 0>x", Unclear::Redirection),
+        ("a 0>>x", Unclear::Redirection),
+        ("a 0>&1", Unclear::Redirection),
         ("a &>>x", Unclear::Redirection),
         ("a >|x", Unclear::Redirection),
         ("a <>x", Unclear::Redirection),
@@ -168,6 +168,8 @@ fn whatever_only_a_shell_can_work_out_is_unclear() {
         ("ls \"a\\", Unclear::Unfinished),
         ("ls \"a\\\"", Unclear::Unfinished),
         ("ls \"\\\\$x\"", Unclear::Dollar),
+        ("ls \"\u{4e2d}\\$x\"", Unclear::Backslash),
+        ("ls \"a\u{e9}\\\\\"", Unclear::Backslash),
         ("ls &", Unclear::Background),
         ("ls & ls", Unclear::Background),
         ("ls |& ls", Unclear::PipeBoth),
@@ -199,6 +201,9 @@ fn whatever_the_shells_read_differently_is_unclear() {
         ("ls a==b", Unclear::Expansion),
         ("ls a:=b", Unclear::Expansion),
         ("ls ''=b", Unclear::Expansion),
+        ("ls ...", Unclear::Expansion),
+        ("ls > ....", Unclear::Expansion),
+        ("... x", Unclear::Expansion),
         ("ls 'a''b'", Unclear::QuotedTwice),
         ("ls ''''", Unclear::QuotedTwice),
     ]);
@@ -206,12 +211,15 @@ fn whatever_the_shells_read_differently_is_unclear() {
 
 #[test]
 fn a_command_begins_with_a_name_that_no_shell_takes_for_more() {
-    for keyword in super::read::KEYWORDS {
-        for line in [(*keyword).to_owned(), format!("ls && {keyword} x"), format!("'{keyword}' x")]
-        {
-            assert_eq!(bash(&line), Err(Unclear::Keyword), "{line:?}");
+    for (names, why) in
+        [(super::read::KEYWORDS, Unclear::Keyword), (super::read::MOVE, Unclear::Folder)]
+    {
+        for name in names.split(' ') {
+            for line in [name.to_owned(), format!("ls && {name} x"), format!("'{name}' x")] {
+                assert_eq!(bash(&line), Err(why), "{line:?}");
+            }
+            assert!(bash(&format!("ls {name}")).is_ok(), "{name} is a word like any other");
         }
-        assert!(bash(&format!("ls {keyword}")).is_ok(), "{keyword} is a word like any other");
     }
     for line in ["- ls", "%1", "+x", "@x", ",x", ": x", "'' x", "'-x'", "' ls'"] {
         assert_eq!(bash(line), Err(Unclear::Name), "{line:?}");
@@ -226,13 +234,27 @@ fn a_command_begins_with_a_name_that_no_shell_takes_for_more() {
 }
 
 #[test]
+fn a_command_of_the_shells_own_gets_no_word_that_it_would_run() {
+    for name in super::read::WORK_OUT.split(' ') {
+        for (word, why) in [("'a[$(x)]'", Unclear::Dollar), ("\"a[\\`x\\`]\"", Unclear::Backquote)]
+        {
+            assert_eq!(bash(&format!("{name} {word}")), Err(why), "{name}");
+            assert_eq!(bash(&format!("ls; {name} -v {word} y")), Err(why), "{name}");
+            assert!(bash(&format!("ls {name} {word}")).is_ok(), "{name} is a word like any other");
+        }
+        assert!(bash(&format!("{name} 'a[1]' b")).is_ok(), "{name} with plain words");
+    }
+    assert!(bash("/usr/bin/printf %d 'a[$(x)]'").is_ok(), "a program does not work it out");
+}
+
+#[test]
 fn only_five_variables_may_be_set_and_only_to_a_plain_word() {
     reads(&[
         ("RUST_BACKTRACE=1 cargo test", "(RUST_BACKTRACE=1)[cargo][test]"),
         ("CI=1 NO_COLOR=1 a", "(CI=1)(NO_COLOR=1)[a]"),
         ("RUST_LOG=a::b=debug,c a", "(RUST_LOG=a::b=debug,c)[a]"),
         ("CARGO_TERM_COLOR=never a", "(CARGO_TERM_COLOR=never)[a]"),
-        ("a CI=1", "[a][CI=1]"),
+        ("a 'b=1' b'='1 --b=1 1=b b.c=1 ./b=1", "[a][b=1][b=1][--b=1][1=b][b.c=1][./b=1]"),
     ]);
     for line in [
         "PATH=x a",
@@ -250,6 +272,10 @@ fn only_five_variables_may_be_set_and_only_to_a_plain_word() {
         "'a=b' c",
         "./a=b",
         "ci=1 a",
+        "a CI=1",
+        "a _b9=",
+        "a b+=c",
+        "a b='c d'",
     ] {
         assert_eq!(bash(line), Err(Unclear::Assignment), "{line:?}");
     }
@@ -305,18 +331,18 @@ fn folders(line: &str) -> Vec<Vec<String>> {
 fn a_command_runs_where_every_cd_before_it_may_have_led() {
     for (line, expected) in [
         ("a && b", vec![vec![""], vec![""]]),
-        ("cd x && a", vec![vec![""], vec!["[x]"]]),
-        ("cd x && cd y && a", vec![vec![""], vec!["[x]"], vec!["[x][y]"]]),
-        ("cd x && a | b", vec![vec![""], vec!["[x]"], vec!["[x]"]]),
-        ("cd x; a", vec![vec![""], vec!["[x]", ""]]),
-        ("cd x\na && b", vec![vec![""], vec!["[x]", ""], vec!["[x]", ""]]),
-        ("cd x || a", vec![vec![""], vec![""]]),
-        ("cd x || a && b", vec![vec![""], vec![""], vec!["[x]", ""]]),
-        ("cd x && a || b", vec![vec![""], vec!["[x]"], vec!["", "[x]"]]),
-        ("a || cd x && b", vec![vec![""], vec![""], vec!["", "[x]"]]),
-        ("a && cd x; b", vec![vec![""], vec![""], vec!["[x]", ""]]),
-        ("cd x && cd /y && a", vec![vec![""], vec!["[x]"], vec!["[/y]"]]),
-        ("cd x && cd ~/y && a", vec![vec![""], vec!["[x]"], vec!["~[/y]"]]),
+        ("cd ./x && a", vec![vec![""], vec!["[./x]"]]),
+        ("cd ./x && cd .. && a", vec![vec![""], vec!["[./x]"], vec!["[./x][..]"]]),
+        ("cd ./x && a | b", vec![vec![""], vec!["[./x]"], vec!["[./x]"]]),
+        ("cd ./x; a", vec![vec![""], vec!["[./x]", ""]]),
+        ("cd ./x\na && b", vec![vec![""], vec!["[./x]", ""], vec!["[./x]", ""]]),
+        ("cd ./x || a", vec![vec![""], vec![""]]),
+        ("cd ./x || a && b", vec![vec![""], vec![""], vec!["[./x]", ""]]),
+        ("cd ./x && a || b", vec![vec![""], vec!["[./x]"], vec!["", "[./x]"]]),
+        ("a || cd ./x && b", vec![vec![""], vec![""], vec!["", "[./x]"]]),
+        ("a && cd ./x; b", vec![vec![""], vec![""], vec!["[./x]", ""]]),
+        ("cd ./x && cd /y && a", vec![vec![""], vec!["[./x]"], vec!["[/y]"]]),
+        ("cd ./x && cd ~/y && a", vec![vec![""], vec!["[./x]"], vec!["~[/y]"]]),
         ("cd /y; cd /z; a", vec![vec![""], vec!["[/y]", ""], vec!["[/z]", "[/y]", ""]]),
         ("cd ~ >x 2>&1 && a", vec![vec![""], vec!["~[]"]]),
         ("a cd x && b", vec![vec![""], vec![""]]),
@@ -339,6 +365,36 @@ fn a_command_runs_where_every_cd_before_it_may_have_led() {
     }
 }
 
+#[test]
+fn a_bare_name_after_cd_is_read_only_as_it_is_meant() {
+    for (bare, meant) in [
+        ("src", "[./src]"),
+        ("src/x", "[./src/x]"),
+        (".src", "[./.src]"),
+        ("..src/x", "[./..src/x]"),
+        ("HOME", "[./HOME]"),
+        ("'a b'", "[./a b]"),
+        ("'~/x'", "[./~/x]"),
+        ("C:", "[./C:]"),
+        ("CC:/x", "[./CC:/x]"),
+    ] {
+        let line = format!("cd /y && cd {bare} && a");
+        assert_eq!(bash(&line), Err(Unclear::BareFolder), "{line:?}");
+        let (read, doubt) = bash_as_meant(&line).unwrap();
+        assert_eq!(doubt, Some(Unclear::BareFolder), "{line:?}");
+        let folder: String = read.commands[2].folders[0].iter().map(word).collect();
+        assert_eq!(folder, format!("[/y]{meant}"), "{line:?}");
+    }
+    for certain in [
+        ".", "..", "./x", "../x", "'./a b'", "/", "/x", "~", "~/x", "C:/x", "'C:\\x'", "./-",
+        ".//x",
+    ] {
+        let line = format!("cd {certain}");
+        assert_eq!(bash_as_meant(&line), bash(&line).map(|read| (read, None)), "{line:?}");
+        assert!(bash(&line).is_ok(), "{line:?}");
+    }
+}
+
 /// The marks of `line`: how each path is used, the path, and `in` its folder when that is not
 /// the one the line starts in.
 fn marks(line: &str) -> Vec<String> {
@@ -357,18 +413,10 @@ fn marks(line: &str) -> Vec<String> {
 }
 
 #[test]
-fn every_path_a_line_names_or_may_name_is_marked() {
+fn every_path_a_line_names_is_marked() {
     for (line, expected) in [
         ("x", vec!["0 either [.]"]),
-        ("x a -v --long", vec!["0 either [.]", "0 either [a]"]),
-        ("x ~ '~/y'", vec!["0 either [.]", "0 either ~[]", "0 either [~/y]"]),
-        ("x --out=../y", vec!["0 either [.]", "0 either [../y]"]),
-        ("x of=/y", vec!["0 either [.]", "0 either [of=/y]", "0 either [/y]"]),
-        ("x -f../y -o/z -Wall", vec!["0 either [.]", "0 either [../y]", "0 either [/z]"]),
-        ("x '-f\\y'", vec!["0 either [.]", "0 either [\\y]"]),
-        ("x -d @/y", vec!["0 either [.]", "0 either [@/y]", "0 either [/y]"]),
-        ("x --d=@/y", vec!["0 either [.]", "0 either [@/y]", "0 either [/y]"]),
-        ("x '' --y= -", vec!["0 either [.]"]),
+        ("x a -v", vec!["0 either [.]", "0 either [a]", "0 either [-v]"]),
         ("./x", vec!["0 either [.]", "0 read [./x]"]),
         ("~/x", vec!["0 either [.]", "0 read ~[/x]"]),
         (
@@ -376,17 +424,18 @@ fn every_path_a_line_names_or_may_name_is_marked() {
             vec!["0 either [.]", "0 write [a]", "0 write [b]", "0 read [c]", "0 write [d]"],
         ),
         ("x /dev/null > /dev/null 2>/dev/null", vec!["0 either [.]"]),
+        (&format!("x{} a", " /dev/null".repeat(MAX_MARKS)), vec!["0 either [.]", "0 either [a]"]),
         (
-            "cd s && x a",
-            vec!["0 read [.]", "0 read [s]", "1 either [.] in [s]", "1 either [a] in [s]"],
+            "cd ./s && x a",
+            vec!["0 read [.]", "0 read [./s]", "1 either [.] in [./s]", "1 either [a] in [./s]"],
         ),
         (
-            "cd s; x a",
+            "cd ./s; x a",
             vec![
                 "0 read [.]",
-                "0 read [s]",
-                "1 either [.] in [s]",
-                "1 either [a] in [s]",
+                "0 read [./s]",
+                "1 either [.] in [./s]",
+                "1 either [a] in [./s]",
                 "1 either [.]",
                 "1 either [a]",
             ],
@@ -421,16 +470,63 @@ fn the_words_of_a_known_command_that_name_its_files_are_marked() {
         ("git diff a ../b", "0 read [.], 0 read [../b]"),
         ("git add a /b ~/c", "0 write [.], 0 either [/b], 0 either ~[/c]"),
         (
-            "cd s && git -C t log ../b > c",
-            "0 read [.], 0 read [s], 1 read [.] in [s][t], 1 read [../b] in [s][t], 1 write [c] in [s]",
+            "cd ./s && git -C t log ../b > c",
+            "0 read [.], 0 read [./s], 1 read [.] in [./s][t], 1 read [../b] in [./s][t], 1 write [c] in [./s]",
         ),
-        // Any word for the project's own program may be a file.
-        ("pytest a.py::b", "0 write [.], 0 either [a.py]"),
-        ("pytest a::../b", "0 write [.], 0 either [a::../b]"),
-        ("go test ./... -run a", "0 write [.], 0 either [./], 0 either [a]"),
-        ("cargo test ::a", "0 write [.], 0 either [.]"),
+        // Any part of a word for the project's own program may be a file.
+        (
+            "pytest a.py::b",
+            "0 write [.], 0 either [a.py], 0 either [a.py], 0 either [:b], 0 either [b]",
+        ),
+        (
+            "pytest a::../b",
+            "0 write [.], 0 either [a::../b], 0 either [a], 0 either [:../b], 0 either [../b]",
+        ),
+        ("pytest -- --a/../b", "0 write [.], 0 either [--a/../b]"),
+        (
+            "go test ./... -run a",
+            "0 write [.], 0 either [./], 0 either [-run], 0 either [un], 0 either [n], 0 either [a]",
+        ),
+        ("cargo test ::a", "0 write [.], 0 either [.], 0 either [:a], 0 either [a]"),
     ] {
         assert_eq!(marks(line).join(", "), expected, "{line:?}");
+    }
+}
+
+#[test]
+fn every_part_of_a_word_that_may_be_a_path_is_marked() {
+    for (word, paths) in [
+        ("a", "[a]"),
+        ("~", "~[]"),
+        ("'~/a'", "[~/a]"),
+        ("''", ""),
+        ("-", "[-]"),
+        ("--notes", "[--notes]"),
+        ("--d/../../out", "[--d/../../out]"),
+        ("--out=../y", "[--out=../y][../y]"),
+        ("--ini=dir=/x", "[--ini=dir=/x][dir=/x][/x]"),
+        ("--out:/x", "[--out:/x][--out][/x]"),
+        ("a:b:c", "[a:b:c][a][b:c][b][c]"),
+        ("~/.keys:/x:ro", "~[/.keys:/x:ro]~[/.keys][/x:ro][/x][ro]"),
+        ("-C..", "[-C..][..]"),
+        ("-nf/out/x", "[-nf/out/x][f/out/x][/out/x]"),
+        ("-flink", "[-flink][link][ink][nk][k]"),
+        ("-f=x", "[-f=x][=x][x]"),
+        ("'-f\\y'", "[-f\\y][\\y]"),
+        ("-Wno-error", "[-Wno-error][no-error][o-error][-error]"),
+        ("@/y", "[@/y][/y]"),
+        ("--d=@/y", "[--d=@/y][@/y][/y]"),
+        ("https://a.b/c", "[https://a.b/c]"),
+        ("--url=https://a.b/c", "[--url=https://a.b/c][https://a.b/c]"),
+        ("file:///x", "[file:///x][file][///x]"),
+        ("--out://x", "[--out://x][--out][//x]"),
+        ("C:/x", "[C:/x]"),
+        ("--out='C:\\x'", "[--out=C:\\x][C:\\x]"),
+        ("-C:/x", "[-C:/x][-C][:/x][/x]"),
+    ] {
+        let read = bash(&format!("p {word}")).unwrap();
+        let named: String = read.marks()[1..].iter().map(|mark| self::word(&mark.path)).collect();
+        assert_eq!(named, paths, "{word:?}");
     }
 }
 
@@ -445,8 +541,8 @@ fn a_git_command_looks_for_its_repository_where_it_works() {
     };
     assert_eq!(folders("git log"), ["0.0 "]);
     assert_eq!(folders("ls | /usr/bin/GIT.exe log"), ["1.0 "]);
-    assert_eq!(folders("cd a && git -C b --no-pager -C ~/c -C d log"), ["1.0 ~[/c][d]"]);
-    assert_eq!(folders("cd a; git -C b log"), ["1.0 [a][b]", "1.1 [b]"]);
+    assert_eq!(folders("cd ./a && git -C b --no-pager -C ~/c -C d log"), ["1.0 ~[/c][d]"]);
+    assert_eq!(folders("cd ./a; git -C b log"), ["1.0 [./a][b]", "1.1 [b]"]);
     // What comes after an option that sets the repository says nothing.
     assert_eq!(folders("git --git-dir=x -C a log; git log -C a"), ["0.0 ", "1.0 "]);
     assert_eq!(folders("ls; echo git"), [""; 0]);
@@ -460,8 +556,12 @@ fn a_line_past_a_limit_is_unclear() {
             format!("a '{}'", "x".repeat(MAX_BYTES - 3)),
         ),
         (vec!["a"; MAX_COMMANDS].join(";"), vec!["a"; MAX_COMMANDS + 1].join(";")),
-        (format!("a{}", " -v".repeat(MAX_WORDS - 1)), format!("a{}", " -v".repeat(MAX_WORDS))),
+        (
+            format!("a{}", " /dev/null".repeat(MAX_WORDS - 1)),
+            format!("a{}", " /dev/null".repeat(MAX_WORDS)),
+        ),
         (format!("a{}", " b".repeat(MAX_MARKS - 1)), format!("a{}", " b".repeat(MAX_MARKS))),
+        (format!("a -{}", "b".repeat(MAX_MARKS - 1)), format!("a -{}", "b".repeat(MAX_MARKS))),
         (cds(MAX_FOLDERS - 1), cds(MAX_FOLDERS)),
     ];
     for (most, more) in limits {
@@ -474,4 +574,16 @@ fn a_line_past_a_limit_is_unclear() {
 fn cds(count: usize) -> String {
     let folders: Vec<_> = (0..count).map(|n| format!("cd /{n}")).collect();
     folders.join("; ") + "; a"
+}
+
+/// A line of the greatest length can name thousands of paths, each nearly as long as itself.
+#[test]
+fn no_more_paths_are_written_down_than_are_too_many() {
+    let mut line = bash("a b").unwrap();
+    for piece in [":", "=b", "@b:"] {
+        let text = piece.repeat((MAX_BYTES - 4) / piece.len());
+        assert_eq!(bash(&format!("a '{text}'")), Err(Unclear::TooMuch), "{piece:?}");
+        line.commands[0].args = vec![Word { text, home: false }; 3];
+        assert_eq!(line.commands[0].uses().len(), MAX_MARKS + 1, "{piece:?}");
+    }
 }
