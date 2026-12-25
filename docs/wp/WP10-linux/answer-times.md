@@ -61,8 +61,9 @@ once its checks pass; not an owner decision, and open to the owner's word.
   | fast path | 1230, 1221, 1223 | 1230, 1220, 1230 |
   | brain | 1247, 1244, 1244 | 1263, 1263, 1263 |
 
-  The second is short by most of the rest of its window, as the code's doc says.
-  These are no latencies of Eileen's: the stub always waits out the silence cap (1,216 ms), and it
-  recognizes, thinks and speaks at once.
+  The second is short by most of the rest of its window, as the code's doc says. A run before these,
+  which its time limit cut off, logged 1208 and 1257 against 1220 and 1263, so the first can be
+  12 ms short too. These are no latencies of Eileen's: the stub always waits out the silence cap
+  (1,216 ms), and it recognizes, thinks and speaks at once.
 - Not yet verified: a run with the real engines, the real `claude` or real devices, and any run on
   Windows or macOS.
