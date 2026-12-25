@@ -672,13 +672,13 @@ Every pull request also meets the rules section 6.1 sets for every package.
   reading, so nothing has to look at the text a second time.
   The proof is `eileen-runtime::it::shells`: every accepted line of up to three characters from an
   alphabet of 36, and random ones from a fixed seed, run in each bash and zsh of the computer with
-  its own defaults and with every option that changes how a line is read; the words, the order,
-  the folders and the files written have to be the ones the reader said. On this Mac 16,296 lines
-  agreed in bash 3.2.57 and 18,958 in zsh 5.9; bash 5 runs it on Linux. What it, and the shells'
-  manuals, took out of the language: `~` after `=` or `:` (bash expands it, zsh does not); `=ls`
-  (zsh puts the program's path there); `'a''b'` (a quote in between under zsh's `rc_quotes`);
-  `<1-9>` (a pattern in zsh); `&>>` (`&` and `>>` in bash 3.2); a redirection without a command
-  (zsh runs `cat`); `/dev/tcp/` (bash opens a connection); a line break after a backslash in double
+  its own defaults and with every option that changes how a line is read; the words, the order, the
+  folders and the files written have to be the ones the reader said. On this Mac some 16,000 lines
+  agreed in bash 3.2.57 and some 19,000 in zsh 5.9; bash 5 runs it on Linux. What it, and the
+  shells' manuals, took out of the language: `~` after `=` or `:` (bash expands it, zsh does not);
+  `=ls` (zsh puts the program's path there); `'a''b'` (a quote in between under zsh's `rc_quotes`);
+  `<1-9>` (a pattern in zsh); `&>>` (`&` and `>>` in bash 3.2); a redirection without a command (zsh
+  runs `cat`); `/dev/tcp/` (bash opens a connection); a line break after a backslash in double
   quotes (zsh's `csh_junkie_quotes`); and a commit message in a here document that holds a
   parenthesis, a quote, `$` or a backslash, since bash 3.2 ends the `$(` at the first `)` and runs
   what follows it.
