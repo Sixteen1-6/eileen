@@ -32,6 +32,7 @@ const UNCLEAR: &[Unclear] = &[
     Unclear::Control,
     Unclear::NotAscii,
     Unclear::Folder,
+    Unclear::BareFolder,
     Unclear::TooMuch,
 ];
 
@@ -96,7 +97,7 @@ fn a_sentence_shows_what_the_worker_wrote_as_a_piece_of_text() {
         verdict.reasons.iter().map(|reason| reason.sentence().into_inner()).collect();
     assert_eq!(
         said,
-        ["Only a shell can tell what this line does, because of a $ outside single quotes: \
+        ["Only a shell can tell what this line does, because of a $ that a shell fills in: \
           \"rm -rf '$X'/*\"."]
     );
 }

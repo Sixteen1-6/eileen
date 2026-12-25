@@ -13,8 +13,11 @@ const HARMLESS: &[&str] = &["--no-pager", "-P", "--no-optional-locks"];
 pub struct GitFolder {
     /// Which command it is, by its place in [`Line::commands`].
     pub command: u16,
+    /// Which of the folders that command may run in, by its place in [`Command::folders`].
+    pub number: u16,
     /// The `cd` words from the shell's own folder to it, as in [`Command::folders`], and those of
-    /// `git -C`.
+    /// `git -C`. They are followed as those of a [`Mark`](super::Mark) are, and no fact is given
+    /// for a folder that nobody can be sure of.
     pub folder: Vec<Word>,
 }
 
@@ -25,8 +28,12 @@ impl Line {
         let mut folders = Vec::new();
         for (command, index) in self.commands.iter().zip(0..) {
             if let Some(git) = Git::of(command) {
-                let there = command.folders.iter().map(|folder| git.folder(folder));
-                folders.extend(there.map(|folder| GitFolder { command: index, folder }));
+                let there = command.folders.iter().map(|folder| git.folder(folder)).zip(0..);
+                folders.extend(there.map(|(folder, number)| GitFolder {
+                    command: index,
+                    number,
+                    folder,
+                }));
             }
         }
         folders

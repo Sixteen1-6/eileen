@@ -25,15 +25,15 @@
 //! - *Whether a repository that is not the job's lies in the job's folders.* It does when a path of
 //!   the call shows it; otherwise it may be one around them, with files that are not the job's, so
 //!   the user is asked even before the job has read anything from outside.
-//! - *Whether `git status` and `git diff` leave the index alone.* They may refresh it, which runs
-//!   a `post-index-change` hook, so once the job has read from outside they are asked about in a
-//!   repository with hooks. With `GIT_OPTIONAL_LOCKS=0` and `diff.autoRefreshIndex=false` in every
-//!   worker's environment neither does (seen with git 2.54), and they need not be.
 //! - *Whether git downloads what it puts in place.* With git-lfs in the user's own git settings,
-//!   `git switch`, `checkout`, `merge` and `stash` ask the server that the repository's `.lfsconfig`
-//!   names, a file the job may write, for names the job may choose. So they count as the web once
-//!   the job has read both from outside and something private. With `GIT_LFS_SKIP_SMUDGE=1` in
-//!   every worker's environment they ask nobody (seen with git-lfs 3.8), and they need not.
+//!   `git switch`, `merge` and `stash` ask the server that the repository's `.lfsconfig` names, a
+//!   file the job may write, for names the job may choose. So they count as the web once the job
+//!   has read both from outside and something private. With `GIT_LFS_SKIP_SMUDGE=1` in every
+//!   worker's environment they ask nobody (seen with git-lfs 3.8), and they need not.
+//! - *What git runs beyond the job's own repository*, which nobody asks about. A filter that the
+//!   user's own git settings name, or hooks they place in a folder below the job's, run what the
+//!   job may have written; and so does `git status` for the settings of a repository in the job's
+//!   folder that `git add` has made a part of the job's.
 //!
 //! `PowerShell` has no reader yet, so all of it is tier 2 by hand, the forms that section 2.12
 //! calls tier 3 among it, and so is a line for `cmd.exe` in a `Bash` call.
@@ -168,7 +168,7 @@ pub enum Why {
     /// A built-in tool that the kind of job does not have, or that no rule here knows.
     NotItsTool,
 
-    /// A line that only a shell can read.
+    /// A line that only a shell can read, or that goes on in the background.
     Unclear(Unclear),
     /// Whatever `PowerShell` runs.
     PowerShell,
@@ -184,6 +184,9 @@ pub enum Why {
     GitSetting,
     /// A git command whose repository nobody named.
     NoRepository,
+    /// `git checkout`, whose words do not say whether it goes to another branch or throws away what
+    /// was written into a file.
+    Checkout,
     /// A command that is not known names a path where writing is refused.
     MayWrite,
     /// A command that runs what its words or its input say.
@@ -197,6 +200,9 @@ pub enum Why {
     Toolchain,
     /// A git command that runs the repository's hooks, in a job that has read from outside.
     Hooks,
+    /// Any git command in a repository whose own settings may name a program that git runs, in a
+    /// job that has read from outside.
+    NamedProgram,
     /// A git command in a repository that is not the job's.
     OtherRepository,
     /// A build or its tests, in a job that has read from outside.
@@ -237,12 +243,14 @@ impl Why {
             | Self::GitInternals
             | Self::GitSetting
             | Self::NoRepository
+            | Self::Checkout
             | Self::MayWrite
             | Self::RunsOthers
             | Self::UnknownAmongOthers => (Tier::Consequential, true),
             Self::Outside(_)
             | Self::Toolchain
             | Self::Hooks
+            | Self::NamedProgram
             | Self::OtherRepository
             | Self::RunsProject
             | Self::Network
@@ -251,6 +259,31 @@ impl Why {
             | Self::EileenTool
             | Self::OtherServer => (Tier::Consequential, false),
         }
+    }
+
+    /// How an agent writes the same so that nothing is in doubt, where that can be said.
+    const fn rewrite(self) -> Option<&'static str> {
+        if matches!(self, Self::Unclear(Unclear::BareFolder)) {
+            Some("Write `cd ./x` for `cd x`: a bare name can lead to another folder.")
+        } else if matches!(self, Self::Checkout) {
+            Some(
+                "Write `git switch` for a branch or a commit (with `--detach`), and `git restore` \
+                 for files: `git checkout` does not say which of them it means.",
+            )
+        } else {
+            None
+        }
+    }
+}
+
+impl Verdict {
+    /// What the agent is told to write instead, when that settles every reason there is. Whoever
+    /// answers the call refuses it with these words and asks nobody.
+    #[must_use]
+    pub fn rewrite(&self) -> Option<&'static str> {
+        let mut rewrites = self.reasons.iter().map(|reason| reason.why.rewrite());
+        let first = rewrites.next()??;
+        rewrites.all(|rewrite| rewrite.is_some()).then_some(first)
     }
 }
 
@@ -294,7 +327,7 @@ pub fn claude_tool_tier(call: &Call<'_>) -> Verdict {
     for (fact, access) in &uses {
         found.path(fact, *access);
         // An edit answers with the lines around what it changed.
-        found.private_read |= call.tool == "Edit" && !is_own(fact.class);
+        found.private_read |= call.tool == "Edit" && is_private(fact.class);
     }
     let mut verdict = found.verdict();
     // What changes nothing, or something that is easy to undo, does neither.
@@ -304,20 +337,10 @@ pub fn claude_tool_tier(call: &Call<'_>) -> Verdict {
     verdict
 }
 
-/// Whether paths of `class` are the job's own.
-const fn is_own(class: PathClass) -> bool {
-    match class {
-        PathClass::JobFolder
-        | PathClass::JobTemp
-        | PathClass::GitInternals
-        | PathClass::SkillSnapshot => true,
-        PathClass::Toolchain
-        | PathClass::EileenData
-        | PathClass::Credential
-        | PathClass::BrowserProfile
-        | PathClass::Elsewhere
-        | PathClass::Unknown => false,
-    }
+/// Whether what stands in paths of `class` is not the job's to pass on. What git keeps for itself
+/// is in the job's folders, but an address in a repository's settings may hold a token.
+const fn is_private(class: PathClass) -> bool {
+    !matches!(class, PathClass::JobFolder | PathClass::JobTemp | PathClass::SkillSnapshot)
 }
 
 /// What the rules found out so far.
@@ -433,8 +456,8 @@ impl Found {
                 self.because(Why::GitInternals, path);
             }
         }
-        if !is_own(fact.class) {
-            self.private_read |= reads;
+        self.private_read |= reads && is_private(fact.class);
+        if is_private(fact.class) && fact.class != PathClass::GitInternals {
             if signs_in {
                 self.because(Why::VendorSignIn, path);
             }

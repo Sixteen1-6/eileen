@@ -196,7 +196,7 @@ pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<
     if let Some(first_run) = state.first_run.as_ref().and_then(|view| FirstRun::new(view, ctx)) {
         strip.push(Row::FirstRun(first_run), 0, ctx);
     }
-    let panel = state.panel.as_ref().map_or(0, |_| tall(hud_panel::LEAST, ctx));
+    let panel = state.panel.as_ref().map_or(0, |open| tall(hud_panel::least(open), ctx));
     let lease = state.lease.as_ref().map_or(0, |_| tall(CONTROL, ctx));
     approvals(&mut strip, &state.approvals, lease.saturating_add(panel), ctx);
     if let Some(lease) = &state.lease {
@@ -216,7 +216,7 @@ pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<
     }
     if let Some(open) = &state.panel {
         let left = ctx.dips(strip.left.saturating_sub(ctx.px(GAP)));
-        if let Some(panel) = hud_panel::build(open, &state.jobs, left, ctx) {
+        if let Some(panel) = hud_panel::build(open, &state.jobs, state.layout, left, ctx) {
             strip.push(Row::Panel(panel), 0, ctx);
         }
     }
@@ -281,6 +281,11 @@ fn approvals<'a>(strip: &mut Filling<'a>, open: &'a [HudApproval], below: u32, c
     if hidden > 0 {
         strip.push(Row::More(hidden), 0, ctx);
     }
+}
+
+/// Whether one of the rows is the settings panel with the HUD's sizes on it.
+pub(super) fn offers_sizes(rows: &[Row<'_>]) -> bool {
+    rows.iter().any(|row| matches!(row, Row::Panel(panel) if panel.offers_sizes()))
 }
 
 /// The strip's height for these rows, padding and gaps included.

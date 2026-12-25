@@ -58,6 +58,11 @@ impl Why {
             Self::NoRepository => {
                 ("no_repository", "Eileen cannot tell which repository this git command uses.")
             }
+            Self::Checkout => (
+                "checkout",
+                "It goes to a branch or throws away what was written into a file, and its words do \
+                 not say which.",
+            ),
             Self::MayWrite => (
                 "may_write",
                 "Eileen does not know what this does to a place that nothing may change.",
@@ -71,6 +76,11 @@ impl Why {
             Self::Hooks => {
                 ("hooks", "It runs the repository's hooks, which the agent may have written.")
             }
+            Self::NamedProgram => (
+                "named_program",
+                "It may run a program that the repository's settings name, which the agent may \
+                 have written.",
+            ),
             Self::OtherRepository => {
                 ("other_repository", "It uses a repository that is not the agent's.")
             }
@@ -107,7 +117,7 @@ macro_rules! only_a_shell {
 const fn unclear(what: Unclear) -> &'static str {
     match what {
         Unclear::NoCommand => only_a_shell!("a place where a command is missing"),
-        Unclear::Dollar => only_a_shell!("a $ outside single quotes"),
+        Unclear::Dollar => only_a_shell!("a $ that a shell fills in"),
         Unclear::Backquote => only_a_shell!("a backquote"),
         Unclear::Parenthesis => only_a_shell!("a parenthesis outside quotes"),
         Unclear::Brace => only_a_shell!("a { or } outside quotes"),
@@ -115,21 +125,26 @@ const fn unclear(what: Unclear) -> &'static str {
         Unclear::Exclamation => only_a_shell!("a ! outside single quotes"),
         Unclear::Hash => only_a_shell!("a # outside quotes"),
         Unclear::Backslash => only_a_shell!("a backslash outside single quotes"),
-        Unclear::Background => only_a_shell!("a & that sends a command to the background"),
+        Unclear::Background => {
+            "It goes on in the background, while later calls can change what it reads and runs."
+        }
         Unclear::PipeBoth => only_a_shell!("a |&"),
         Unclear::CaseEnd => only_a_shell!("a ;;"),
         Unclear::HereDocument => only_a_shell!("a text given with <<"),
         Unclear::ProcessSubstitution => only_a_shell!("a <( or >("),
         Unclear::Redirection => only_a_shell!("a redirection that not every shell reads alike"),
         Unclear::Keyword => only_a_shell!("a word of the shell's own, such as if or for"),
-        Unclear::Assignment => only_a_shell!("a variable that it sets"),
+        Unclear::Assignment => only_a_shell!("a NAME=value, which sets a variable or may do so"),
         Unclear::Name => only_a_shell!("a command's name that not every shell reads alike"),
-        Unclear::Expansion => only_a_shell!("a ~, ^ or = that not every shell reads alike"),
+        Unclear::Expansion => only_a_shell!("a ~, ^, = or ... that not every shell reads alike"),
         Unclear::QuotedTwice => only_a_shell!("two quoted pieces with nothing between them"),
         Unclear::Unfinished => only_a_shell!("a quote that does not end"),
         Unclear::Control => only_a_shell!("a character that nobody can see"),
         Unclear::NotAscii => only_a_shell!("a character outside ASCII that is not in quotes"),
-        Unclear::Folder => only_a_shell!("a cd that nobody can follow"),
+        Unclear::Folder => {
+            only_a_shell!("a command that can move the shell or runs its words in it")
+        }
+        Unclear::BareFolder => only_a_shell!("a cd to a bare name, which can lead elsewhere"),
         Unclear::TooMuch => only_a_shell!("its length"),
     }
 }

@@ -996,6 +996,14 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "minimum": 0,
           "type": "integer"
         },
+        "folder": {
+          "default": 0,
+          "description": "Which of the folders that the command may run in it was found from, counted from 0:\n`cd ./x; git log` has two. Each needs a fact of its own, also when they lead to one\nrepository.",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        },
         "git_dir": {
           "description": "The git directory.",
           "type": "string",
@@ -1007,6 +1015,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         "job_repo": {
           "description": "Whether it is the job's own repository.",
+          "type": "boolean"
+        },
+        "names_programs": {
+          "default": true,
+          "description": "Whether its own settings name, or may name, a program that git or git-lfs runs, such as a\nfilter that is not git-lfs's own. True when nobody says.",
           "type": "boolean"
         }
       },

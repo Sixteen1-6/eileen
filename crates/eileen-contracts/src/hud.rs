@@ -312,6 +312,10 @@ pub enum HudPanel {
     },
     /// A settings proposal.
     Settings(SettingsPanel),
+    /// The common settings as clickable controls (BUILD.md section 1, E14): where the HUD sits,
+    /// its size and opacity, and whether it shows what was heard, read from `HudState.layout`.
+    /// Each control sends `HudInput::SetSetting` through the normal settings flow.
+    CommonSettings,
     /// A drafted skill held for review.
     DraftReview {
         /// The skill.
