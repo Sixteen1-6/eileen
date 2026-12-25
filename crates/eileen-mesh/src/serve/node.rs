@@ -183,21 +183,28 @@ impl Node {
         &self,
         change: impl FnOnce(&mut Roster) -> Result<T, RosterError>,
     ) -> Result<(T, io::Result<()>), RosterError> {
-        let (made, left) = {
-            let mut book = self.book();
-            let mut roster = Roster::read(&book.roster.write())?;
-            let made = change(&mut roster)?;
-            book.roster = Arc::new(roster);
-            let left = self.follow(&mut book);
-            drop(book);
-            (made, left)
-        };
+        let (made, left) = self.change_now(change)?;
         // A task of its own, since it is to be stored also when nobody waits for it any more.
         let kept = spawn("mesh.keep", self.clone().store()).await;
         for keeper in left {
             drop(keeper.await);
         }
         Ok((made, kept.unwrap_or_else(|panicked| Err(panicked.into()))))
+    }
+
+    /// Changes who is paired, which counts at once. Also gives the tasks that now leave a computer.
+    /// Whoever calls it has to store the change.
+    fn change_now<T>(
+        &self,
+        change: impl FnOnce(&mut Roster) -> Result<T, RosterError>,
+    ) -> Result<(T, Vec<JoinHandle<()>>), RosterError> {
+        let mut book = self.book();
+        let mut roster = Roster::read(&book.roster.write())?;
+        let made = change(&mut roster)?;
+        book.roster = Arc::new(roster);
+        let left = self.follow(&mut book);
+        drop(book);
+        Ok((made, left))
     }
 
     /// Stores the roster as it is when its turn comes, unless that one is stored already. Nobody may
@@ -269,13 +276,14 @@ impl Node {
 
     /// Holds the computer that greeted over a link of `key` to its id, which the first greeting
     /// gives.
-    pub(super) async fn met(&self, key: PublicKey, peer: Option<&Peer>) -> Result<(), RosterError> {
+    pub(super) fn met(&self, key: PublicKey, peer: Option<&Peer>) -> Result<(), RosterError> {
         let machine = &peer.ok_or(RosterError::Unknown)?.machine;
-        if self.roster().find(key).and_then(Paired::machine) == Some(machine) {
-            return Ok(());
+        if self.roster().find(key).and_then(Paired::machine) != Some(machine) {
+            self.change_now(|roster| roster.met(key, machine))?;
+            // The connection does not wait for the disk. If the id cannot be stored, the computer
+            // gives the same one again after the next start.
+            spawn("mesh.keep", self.clone().store());
         }
-        // If it cannot be stored, the computer gives the same id again after the next start.
-        drop(self.change(|roster| roster.met(key, machine)).await?);
         Ok(())
     }
 

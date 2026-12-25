@@ -84,8 +84,7 @@ impl<'a> Dial<'a> {
         let roster = self.node.roster();
         let greets = timeout(OPEN_DEADLINE, proved.greet(&roster, self.node.about()));
         let conn = greets.await.unwrap_or(Err(TalkError::Late.into()))?;
-        let met = self.node.met(conn.key(), conn.peer()).await;
-        met.map_err(|_| TalkError::WrongMachine)?;
+        self.node.met(conn.key(), conn.peer()).map_err(|_| TalkError::WrongMachine)?;
         Ok(conn)
     }
 

@@ -107,7 +107,7 @@ async fn answer(node: &Node, stream: Wire) {
         Err(end) => Err(end),
     };
     match accepted {
-        Ok(Accepted::Linked(conn)) => match node.met(conn.key(), conn.peer()).await {
+        Ok(Accepted::Linked(conn)) => match node.met(conn.key(), conn.peer()) {
             Ok(()) => node.connected(*conn).await,
             Err(error) => {
                 tracing::warn!(%error, "a computer that connected was let go");

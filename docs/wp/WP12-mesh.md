@@ -185,7 +185,8 @@ answer.
   more. The plan's limit of 4 for each address would shut out computers behind one router.
 - **Forgetting counts at once**, also while the disk does not answer. It is stored even if nobody waits for
   that any more, and in its turn, so a forgotten computer does not return with the next start. A node that
-  ends waits a second for it, and tries again what could not be stored.
+  ends waits a second for it, and tries again what could not be stored. Computers that meet for the first
+  time do not wait for their disks either: one whose id could not be stored gives the same one again.
 - **A fault in this program costs a connection and no computer.** A starter that panics when it is asked
   what can start offers nothing. A task that keeps a computer and panics is begun again after 5 s. Whoever
   connects is answered inside the task that runs the node, so a panic there is caught, and ends that
