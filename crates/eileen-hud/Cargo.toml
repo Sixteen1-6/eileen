@@ -18,6 +18,11 @@ name = "eileen-hud"
 path = "src/main.rs"
 doc = false
 
+# The HUD on a Mac with a short story in the core's place.
+[[example]]
+name = "demo"
+test = true
+
 [dependencies]
 clap.workspace = true
 # The HUD protocol's line types (`hud`).

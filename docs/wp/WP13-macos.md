@@ -545,6 +545,28 @@ have a screen and let a program do all that, so CI runs the tests on every pull 
     a test sees that the overlay lets it through to the app behind and that the strip does not
     (`a_click_goes_through_the_overlay_and_not_through_the_strip`).
 
+### A demo of the HUD (`claude/project-thread-4aet1j`)
+
+The example `demo` of `eileen-hud` shows the HUD on a Mac with nobody behind it. A short story plays
+the core's part: what Eileen hears and says, two jobs, an approval, the settings and a question. It
+answers the clicks, hears nothing, and neither sends nor changes anything. The loop, the layout and
+the windows are the program's own, with two pipes between them and the story.
+
+The terminal gets the line of each click, and with it the two marks of
+[section 4](../MACOS.md#4-each-trait-on-macos) that tell the user's hand from a program
+(`hud.click_source`). So one sitting at the owner's Mac shows what section 9 has to find out about
+them. Until then the marks go into the log alone, and every click counts as a program's.
+
+- **Read.** egui 0.33's demos
+  ([demo_app_windows.rs](https://github.com/emilk/egui/blob/0.33.0/crates/egui_demo_lib/src/demo/demo_app_windows.rs),
+  MIT or Apache-2.0) and the preview of Zed 0.200's components
+  ([component_preview.rs](https://github.com/zed-industries/zed/blob/v0.200.4/crates/zed/src/zed/component_preview.rs),
+  GPL-3.0). Ideas only; no code was copied.
+- **The same.** A test draws every step, as egui's draws every demo, so a change that breaks the demo
+  fails CI on every system. As in Zed, stand-ins take the place of what is behind the parts shown.
+- **Better here.** The test also clicks every control of every step, which neither of the two does,
+  so no button of the demo is dead (`the_hud_shows_every_step_and_no_control_is_dead`).
+
 ## Surprises
 
 On macOS 27.2.1 arm64, `cargo xtask pre-push` stopped before formatting with

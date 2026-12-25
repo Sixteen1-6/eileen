@@ -1,0 +1,92 @@
+//! The HUD on this Mac with nobody behind it. A short story plays the core's part: it goes through
+//! what the HUD can show and answers the clicks. It hears nothing, sends nothing anywhere and changes
+//! nothing on the Mac.
+//!
+//! `cargo xtask build -p eileen-hud --example demo` builds it and `target/debug/examples/demo`
+//! starts it. It ends with "Enough" at the end of the story, or with Control-C in the terminal,
+//! which gets the line that each click would send to the core.
+
+use std::process::ExitCode;
+
+#[cfg(any(test, all(target_os = "macos", target_arch = "aarch64")))]
+mod story;
+
+fn main() -> ExitCode {
+    use std::io::Write as _;
+
+    let Err(error) = shown::run() else { return ExitCode::SUCCESS };
+    match writeln!(std::io::stderr(), "Error: {error}") {
+        Ok(()) | Err(_) => ExitCode::FAILURE,
+    }
+}
+
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+mod shown {
+    /// The windows are built for macOS alone so far.
+    pub(super) const fn run() -> Result<(), &'static str> {
+        Err("the HUD has windows only on a Mac with Apple silicon so far")
+    }
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod shown {
+    use std::error::Error;
+    use std::io::{self, BufRead as _, BufReader, Read, Write};
+    use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
+
+    use eileen_contracts::hud::HudInputLine;
+    use eileen_hud::process::{self, CLICKS};
+    use eileen_hud::protocol::{decode_input, encode_state};
+    use eileen_hud_mac::MacHudSurface;
+    use eileen_stdx::clock::{self, Clock as _};
+    use eileen_stdx::thread::spawn_named;
+    use eileen_trace::{Console, ProcessKind, TraceConfig};
+
+    use crate::story::Story;
+
+    /// Runs the HUD on this thread, and beside it the story until that ends.
+    pub(super) fn run() -> Result<(), Box<dyn Error>> {
+        let config = TraceConfig {
+            console: Console::Always,
+            console_filter: "info,eileen_hud_mac=debug".to_owned(),
+            ..TraceConfig::new(None)
+        };
+        let _trace = eileen_trace::init(ProcessKind::Hud, &config)?;
+        let surface = MacHudSurface::new()?;
+        let (from_story, to_hud) = io::pipe()?;
+        let (from_hud, to_story) = io::pipe()?;
+        let (click, clicks) = sync_channel(CLICKS);
+        spawn_named("demo-clicks", move || reads(from_hud, &click))?;
+        spawn_named("demo-story", move || plays(to_hud, &clicks))?;
+        Ok(process::run(surface, from_story, to_story, clock::system())?)
+    }
+
+    /// Prints each click's line and hands the click to the story, while there are any.
+    fn reads(from_hud: impl Read, clicks: &SyncSender<HudInputLine>) {
+        for line in BufReader::new(from_hud).lines().map_while(Result::ok) {
+            let printed = writeln!(io::stdout(), "{line}");
+            let handed = decode_input(line.as_bytes()).map(|click| clicks.send(click));
+            if printed.is_err() || !matches!(handed, Ok(Ok(()))) {
+                return;
+            }
+        }
+    }
+
+    /// Plays the story. The HUD ends with it, since that closes its pipe.
+    fn plays(mut to_hud: impl Write, clicks: &Receiver<HudInputLine>) {
+        let now = || clock::system().wall();
+        let mut story = Story::new(now());
+        while let Ok(line) = encode_state(&story.state)
+            && to_hud.write_all(&line).is_ok()
+        {
+            let goes_on = match clicks.recv_timeout(story.lasts(now())) {
+                Ok(HudInputLine { input, physical, .. }) => story.takes(&input, physical, now()),
+                Err(RecvTimeoutError::Timeout) => story.goes_on(now()),
+                Err(RecvTimeoutError::Disconnected) => false,
+            };
+            if !goes_on {
+                return;
+            }
+        }
+    }
+}
