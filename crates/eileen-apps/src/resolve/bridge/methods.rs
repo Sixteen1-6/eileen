@@ -1,6 +1,6 @@
 //! The methods of the Resolve bridge (BUILD.md section 2.7): what each takes, and what its
 //! result holds. Here are those that find the project and the timeline a request is about;
-//! [`timeline`] and [`clip`] have the others.
+//! [`timeline`], [`clip`] and [`render`] have the others.
 //!
 //! The bridge passes on what Resolve says, in Resolve's own words and units, and works nothing
 //! out: that is done here, where it can be tested without Resolve. A method that changes
@@ -56,6 +56,9 @@ pub enum BadArgument {
     /// It is not `HH:MM:SS:FF`, or `HH:MM:SS;FF` for drop frame.
     #[error("the timecode is not one that Resolve reads")]
     Timecode,
+    /// A render's file name has to stay in the folder of its preset.
+    #[error("the name of a rendered file holds a slash, a backslash or a colon, or only dots")]
+    FileName,
     /// Eileen imports, deletes and grades only what is its own, named `eileen-...`.
     #[error("only what is named {}... is Eileen's own", clip::OWN_PREFIX)]
     NotOwn,
@@ -90,6 +93,7 @@ macro_rules! asks {
 }
 
 pub mod clip;
+pub mod render;
 pub mod timeline;
 
 asks! {
