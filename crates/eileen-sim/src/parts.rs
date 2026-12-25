@@ -98,6 +98,9 @@ const START_EXITS: [BrainExit; 6] = [
     BrainExit::TimedOut,
     BrainExit::BadSetting,
 ];
+/// What a brain sends that ends a turn well with no words: nothing, or marks that the voice is
+/// silent on, or a screen part of them.
+const NO_WORDS: [&[&str]; 4] = [&[], &["..."], &["\u{1f44d}"], &["---hud---\n```\n```\n"]];
 /// Time to readiness, then time from the bind to init, the first hook and completion, ms.
 const WORKER_START_MS: u64 = 500;
 const WORKER_INIT_MS: u64 = 100;
@@ -642,7 +645,7 @@ pub struct BrainTurn {
     pub fail: bool,
     /// The process exits after the answer's first text, and nothing more of it comes.
     pub crash: bool,
-    /// The turn ends well with no text, after any job it starts or changes.
+    /// The turn ends well with no words, after any job it starts or changes.
     pub empty: bool,
 }
 
@@ -702,6 +705,10 @@ pub struct Brain {
     last: u32,
     /// The next process started exits in place of its `Ready` (a fault).
     fail_start: bool,
+    /// How many did so, each for the next of [`START_EXITS`].
+    failed_starts: usize,
+    /// How many answers had no words (a fault): each has the next of [`NO_WORDS`].
+    empty_answers: usize,
 }
 
 impl Default for Brain {
@@ -712,6 +719,8 @@ impl Default for Brain {
             slots: BTreeMap::from([(BrainSlot::Primary, primary)]),
             last: 1,
             fail_start: false,
+            failed_starts: 0,
+            empty_answers: 0,
         }
     }
 }
@@ -813,9 +822,7 @@ impl Brain {
         let ready_at = now_ms.saturating_add(BRAIN_START_MS);
         self.slots.insert(slot, Instance { number, ready_at, live: None, busy_until: 0, dying });
         let event = if dying {
-            // Each cause a start can end for, in turn, so a run tries them all.
-            let cause = usize::try_from(number).unwrap_or(0) % START_EXITS.len();
-            let reason = START_EXITS.get(cause).copied().unwrap_or_default();
+            let reason = next_of(&START_EXITS, &mut self.failed_starts).unwrap_or_default();
             BrainEvent::Exited { which: slot, instance: number, code: None, reason }
         } else {
             let (route, model) = (Route::CLAUDE, BRAIN_MODEL.to_owned());
@@ -866,7 +873,8 @@ impl Brain {
             reply.fail = true;
         }
         if pace.empty {
-            reply.deltas.clear();
+            let sent = next_of(&NO_WORDS, &mut self.empty_answers).unwrap_or_default();
+            reply.deltas = sent.iter().map(|text| (*text).to_owned()).collect();
         }
         if pace.crash {
             reply.deltas.truncate(1);
@@ -974,6 +982,13 @@ impl Brain {
             }
         }
     }
+}
+
+/// The next of `all`, of which `taken` were taken already, and the first again after the last.
+fn next_of<T: Copy>(all: &[T], taken: &mut usize) -> Option<T> {
+    let next = taken.checked_rem(all.len()).and_then(|at| all.get(at)).copied();
+    *taken = taken.saturating_add(1);
+    next
 }
 
 /// A turn as one brain instance was sent it.
@@ -1513,36 +1528,47 @@ mod tests {
             code: None,
             reason,
         };
-        let failed = exited(3, BrainExit::SignedOut);
+        let failed = exited(3, BrainExit::Other);
         assert_eq!(all(&mut due), [(6_000, Input::Brain(failed))], "the exit alone ends the turn");
         brain.exited(BrainSlot::Fallback, 3);
-        brain.fail_next_start();
         brain.command(7_000, &start, pace, &mut due);
-        let failed = exited(4, BrainExit::TimedOut);
-        assert_eq!(all(&mut due), [(9_000, Input::Brain(failed))], "for the next reason");
-        brain.exited(BrainSlot::Fallback, 4);
-        brain.command(10_000, &start, pace, &mut due);
         assert!(
-            matches!(all(&mut due)[..], [(12_000, Input::Brain(BrainEvent::Ready { .. }))]),
+            matches!(all(&mut due)[..], [(9_000, Input::Brain(BrainEvent::Ready { .. }))]),
             "the next one starts"
         );
+        brain.command(10_000, &BrainCmd::Stop { slot: BrainSlot::Fallback }, pace, &mut due);
+        all(&mut due);
+        brain.fail_next_start();
+        brain.command(11_000, &start, pace, &mut due);
+        let failed = exited(5, BrainExit::CliNotFound);
+        assert_eq!(all(&mut due), [(13_000, Input::Brain(failed))], "for the next reason");
     }
 
     #[test]
-    fn an_empty_answer_ends_well_after_its_calls() {
+    fn an_empty_answer_ends_well_after_its_calls_with_no_words() {
         let mut due = Due::default();
         let mut brain = Brain::default();
         let pace = BrainTurn { first_ms: 300, delta_ms: 100, ..BrainTurn::default() };
         let empty = BrainTurn { empty: true, ..pace };
         let (one, cmd) = turn(1);
-        brain.command(0, &cmd, empty, &mut due);
-        assert_eq!(timeline(&all(&mut due), one), (vec![], Some((300, false))), "nothing said");
-        let (two, cmd) = turn(2);
         brain.script(BrainReply::text(&["Starting. "]).dispatching("the file", "make a file"));
-        brain.command(1_000, &cmd, empty, &mut due);
+        brain.command(0, &cmd, empty, &mut due);
         let items = all(&mut due);
-        assert!(matches!(items[0], (1_320, Input::ToolCall(_))), "the call: {items:?}");
-        assert_eq!(timeline(&items, two), (vec![], Some((1_340, false))), "then the end");
+        assert!(matches!(items[0], (320, Input::ToolCall(_))), "the call: {items:?}");
+        assert_eq!(timeline(&items, one), (vec![], Some((340, false))), "then the end");
+        let mut texts = Vec::new();
+        for n in 2..=5_u64 {
+            brain.command(n * 1_000, &turn(n.into()).1, empty, &mut due);
+            for (_, input) in all(&mut due) {
+                match input {
+                    Input::Brain(BrainEvent::TextDelta { text, .. }) => texts.push(text),
+                    Input::Brain(BrainEvent::TurnDone { is_error: false, .. }) => {}
+                    other => panic!("an answer that ends well, not {other:?}"),
+                }
+            }
+        }
+        let texts: Vec<&str> = texts.iter().map(|text| text.get().as_str()).collect();
+        assert_eq!(texts, ["...", "\u{1f44d}", "---hud---\n```\n```\n"], "then nothing again");
     }
 
     /// Which instance sent each of `turn`'s text deltas, in time order.

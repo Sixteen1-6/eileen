@@ -225,7 +225,7 @@ fn a_failed_brain_turn_is_answered_with_an_apology() {
 fn an_empty_answer_is_answered_with_an_apology_or_what_the_brain_did() {
     for (text, said) in [
         ("Eileen, tell me about rivers", "Sorry, I could not get an answer to that."),
-        ("Eileen, create a file called hello dot txt", "Starting the hello file."),
+        ("Eileen, create a file called hello dot txt", "Started the hello file."),
     ] {
         let mut world = world_with("default", Faults::every(&[BRAIN_EMPTY]).unwrap());
         settle(&mut world, LOAD_MS);
@@ -235,7 +235,7 @@ fn an_empty_answer_is_answered_with_an_apology_or_what_the_brain_did() {
     }
 }
 
-/// The question that starts the process is told why it did not start, and so is the next one.
+/// Each question starts the process again, and is told why it did not start this time.
 #[test]
 fn a_question_that_waits_for_a_brain_that_cannot_start_is_told_why() {
     let mut world = world_with("default", Faults::every(&[BRAIN_CRASH, BRAIN_NO_START]).unwrap());
@@ -243,7 +243,7 @@ fn a_question_that_waits_for_a_brain_that_cannot_start_is_told_why() {
     say(&mut world, 1, "Eileen, tell me about rivers");
     settle(&mut world, 1_500);
     let before = spoken(&world).len();
-    for (n, why) in [(2, "too old"), (3, "not signed in"), (4, "took too long")] {
+    for (n, why) in [(2, "stopped"), (3, "can't find"), (4, "too old"), (5, "not signed in")] {
         say(&mut world, n, "Eileen, tell me about lakes");
         settle(&mut world, 2_100);
         let spoken = spoken(&world);

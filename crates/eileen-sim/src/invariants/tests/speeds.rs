@@ -307,8 +307,13 @@ fn only_an_answer_the_user_asked_for_is_followed() {
     child.spec.parent = Some(job(9));
     let mut general = lookup();
     general.spec.kind = JobKind::General;
-    let cases = [(blank, " \n"), (anticipated, ANSWER), (child, ANSWER), (general, ANSWER)];
-    for (row, text) in cases {
+    for (row, text) in [
+        (blank.clone(), " \n"),
+        (blank, "..."),
+        (anticipated, ANSWER),
+        (child, ANSWER),
+        (general, ANSWER),
+    ] {
         let mut watch = SpeedsWatch::default();
         let steps =
             vec![vec![accepted(&row)], vec![landed(row.id, text)], vec![fast_reply(turn(1))]];

@@ -499,6 +499,12 @@ fn job_of(event: &BusEvent) -> Option<String> {
     map.values().next()?.get("job")?.as_str().map(str::to_owned)
 }
 
+/// Whether `text` tells the user anything: it has a letter or a digit. The voice makes no sound of
+/// anything less.
+fn says_something(text: &str) -> bool {
+    text.contains(char::is_alphanumeric)
+}
+
 /// Events that belong to a turn and must carry its id.
 const fn is_turn_event(event: &BusEvent) -> bool {
     matches!(

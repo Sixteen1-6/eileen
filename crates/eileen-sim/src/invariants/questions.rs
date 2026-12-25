@@ -13,22 +13,25 @@
 //!   process it went to. The harness promises that, and the simulated brain keeps the promise, so
 //!   the rules below are judged for every question of a run.
 //! - Once its end came the user was told something: a reply to it began, its text came on the HUD,
-//!   or its words were greyed as not meant for Eileen or not answered. A job it started or changed
-//!   is no answer in itself: whoever asked for it still wants to hear so.
-//! - It is taken back only for something else: a newer question, a command the user gave, or its
-//!   own deep answer, when that came before its reply.
+//!   or its words were greyed as not meant for Eileen or not answered. Text is something with a
+//!   letter or a digit in it, since the voice is silent on the rest. A job it started or changed is
+//!   no answer in itself: whoever asked for it still wants to hear so.
+//! - It is taken back only for something else: a newer question, a command that does something, or
+//!   its own deep answer, when that came before its reply.
 //!
 //! The rules hold step by step, with no time limit on an answer: how long a brain may be silent is
-//! the harness's own deadline. A core that restarts lets its question go, with its brain.
+//! the harness's own deadline. A core that restarts lets its question go, with its brain. Only the
+//! primary slot answers questions so far. A core that moved a question to its fallback would need a
+//! rule for that, since the move would count as taking the question back.
 
 use eileen_contracts::bus::{BusEvent, TurnRoute};
 use eileen_contracts::core_io::{AudioCmd, Earcon, Effect, Input, Record};
 use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
-use eileen_contracts::hud::HudPanel;
+use eileen_contracts::hud::{HudPanel, HudState};
 use eileen_contracts::ids::{Envelope, TurnId};
 use eileen_contracts::jobs::{JobKind, JobStatus};
 
-use super::Violation;
+use super::{Violation, says_something};
 use crate::parts::Due;
 
 /// The longest a question waits to be sent, ms: the core's own limit for the device's report of
@@ -88,8 +91,10 @@ struct Step {
     sent: bool,
     /// The question that was taken back.
     taken_back: Option<TurnId>,
-    /// A newer question or a command came, which may take its place.
+    /// A newer question came, or a command that does something, which may take its place.
     replaced: bool,
+    /// "Go on" came, which does something if there is a rest to play.
+    goes_on: bool,
     /// The question whose deep answer landed, which may take its place too.
     deep_answer_to: Option<TurnId>,
 }
@@ -100,10 +105,26 @@ pub(crate) struct QuestionWatch {
     /// Routed to the brain and not sent yet, and since when.
     routed: Option<(TurnId, u64)>,
     asked: Option<Asked>,
-    /// The line and the panel the HUD shows.
-    line: Option<String>,
-    panel: Option<HudPanel>,
+    /// Eileen's speech was stopped, and where is still to be reported.
+    stopping: bool,
+    /// What the HUD shows.
+    hud: Option<HudState>,
     step: Step,
+}
+
+/// Whether the HUD's state `new` has an answer that `old` did not show. A job's notice that stood
+/// beside the line before is none.
+fn shows_an_answer(new: &HudState, old: Option<&HudState>) -> bool {
+    let line = new.speaking.as_deref().is_some_and(|line| {
+        let known = old.is_some_and(|old| {
+            let notices = old.jobs.iter().filter_map(|job| job.line.as_ref());
+            old.speaking.as_deref() == Some(line) || notices.into_iter().any(|n| n.get() == line)
+        });
+        line != CUE && says_something(line) && !known
+    });
+    let panel = matches!(&new.panel, Some(HudPanel::Markdown(text)) if says_something(text.get()))
+        && old.is_none_or(|old| old.panel != new.panel);
+    line || panel
 }
 
 impl QuestionWatch {
@@ -141,13 +162,24 @@ impl QuestionWatch {
                 self.step.taken = turn;
                 self.step.replaced = true;
             }
-            Effect::Emit(BusEvent::TurnRouted { route: TurnRoute::FastPath, .. }) => {
-                self.routed = None;
-                self.step.replaced = true;
+            Effect::Emit(BusEvent::TurnRouted { route: TurnRoute::FastPath, reason }) => {
+                match reason.as_str() {
+                    // These leave a question alone; the last two were refused.
+                    "unmute" | "unmute_by_hand" | "cancel_by_user_only" => {}
+                    "go_on" if !self.stopping => self.step.goes_on = true,
+                    _ => {
+                        self.routed = None;
+                        self.step.replaced = true;
+                    }
+                }
             }
-            Effect::Emit(BusEvent::TurnRouted { .. } | BusEvent::Speaking { .. }) => {
+            Effect::Emit(BusEvent::TurnRouted { .. }) => self.told(turn),
+            Effect::Emit(BusEvent::Speaking { text, .. }) if says_something(text) => {
                 self.told(turn);
+                self.step.replaced |= self.step.goes_on;
             }
+            Effect::Emit(BusEvent::SpeakingStopped { .. }) => self.stopping = false,
+            Effect::Audio(AudioCmd::Stop { .. }) => self.stopping = true,
             Effect::Audio(AudioCmd::Earcon(Earcon::Routed)) => self.step.earcon = true,
             Effect::Brain(BrainCmd::Turn { slot: BrainSlot::Primary, turn, .. }) => {
                 self.routed = self.routed.filter(|(routed, _)| routed != turn);
@@ -159,14 +191,13 @@ impl QuestionWatch {
                 self.step.taken_back = self.asked.take().map(|asked| asked.turn);
             }
             Effect::Hud(state) => {
-                let line = state.speaking.as_deref().is_some_and(|line| line != CUE)
-                    && state.speaking != self.line;
-                let panel = state.panel.is_some() && state.panel != self.panel;
-                if self.step.answering && (line || panel) {
-                    self.told(self.asked.or(self.step.ended).map(|asked| asked.turn));
+                if shows_an_answer(state, self.hud.as_ref()) {
+                    if self.step.answering {
+                        self.told(self.asked.or(self.step.ended).map(|asked| asked.turn));
+                    }
+                    self.step.replaced |= self.step.goes_on;
                 }
-                self.line.clone_from(&state.speaking);
-                self.panel.clone_from(&state.panel);
+                self.hud = Some((**state).clone());
             }
             Effect::Persist(Record::JobUpsert(job))
                 if job.status == JobStatus::Completed && job.spec.kind == JobKind::DeepAnswer =>
@@ -216,9 +247,10 @@ impl QuestionWatch {
                 ended.turn
             ));
         }
+        let line = self.hud.as_ref().and_then(|hud| hud.speaking.as_deref());
         if let Some(turn) = step.taken
             && !step.earcon
-            && self.line.as_deref() != Some(CUE)
+            && line != Some(CUE)
         {
             return fail(format!("{turn} was taken for the brain and nothing said so"));
         }

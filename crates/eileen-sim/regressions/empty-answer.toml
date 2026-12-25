@@ -11,4 +11,4 @@ invariant = "questions_to_the_brain_end"
 [[faults]]
 seq = 2
 site = "sim.brain.empty"
-fault = "the brain's turn ended with no text and no error"
+fault = "the brain's turn ended with no words and no error"

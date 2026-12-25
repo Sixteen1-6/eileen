@@ -4,6 +4,7 @@
 use eileen_contracts::bus::{BusEvent, SpeakCause, TurnRoute};
 use eileen_contracts::core_io::{AudioCmd, Earcon, Effect, Input, TimerId};
 use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainExit, BrainSlot};
+use eileen_contracts::hud::HudJob;
 use eileen_contracts::ids::{Envelope, MonoTime, TraceCtx, TurnId, Untrusted, WallTime};
 use eileen_contracts::jobs::{Cost, JobKind, JobStatus, TurnAuthority};
 
@@ -127,13 +128,50 @@ fn takes_back(n: u64) -> (TraceCtx, Effect) {
 }
 
 fn says(n: u64) -> (TraceCtx, Effect) {
-    let text = "Rivers carry water.".to_owned();
+    says_text(n, "Rivers carry water.")
+}
+
+fn says_text(n: u64, text: &str) -> (TraceCtx, Effect) {
+    let text = text.to_owned();
     let event = BusEvent::Speaking { speak: speak(n), cause: SpeakCause::Reply, text };
     (in_turn(turn(n)), Effect::Emit(event))
 }
 
+/// Her speech is stopped, and the device has still to report where.
+fn stops() -> (TraceCtx, Effect) {
+    (TraceCtx::default(), Effect::Audio(AudioCmd::Stop { speak: speak(9) }))
+}
+
+/// The device reported where her speech stopped, or did not in time.
+fn stopped() -> (TraceCtx, Effect) {
+    let speak = speak(9);
+    let (heard_chars, interrupted, resumed) = (4, true, false);
+    let event = BusEvent::SpeakingStopped { speak, heard_chars, interrupted, resumed };
+    (TraceCtx::default(), Effect::Emit(event))
+}
+
 fn shows(line: Option<&str>, panel: Option<&str>) -> (TraceCtx, Effect) {
     (TraceCtx::default(), hud(line, panel))
+}
+
+/// The HUD with this line, and with a job's `notice` waiting beside it.
+fn shows_beside(line: &str, notice: &str) -> (TraceCtx, Effect) {
+    let row = report();
+    let mut effect = hud(Some(line), None);
+    if let Effect::Hud(state) = &mut effect {
+        state.jobs.push(HudJob {
+            id: row.id,
+            name: row.name,
+            ordinal: None,
+            route: String::new(),
+            status: JobStatus::Completed,
+            line: Some(Untrusted::new(notice.to_owned())),
+            pct: None,
+            focus: false,
+            paused: false,
+        });
+    }
+    (TraceCtx::default(), effect)
 }
 
 /// The job of `kind` that turn `n` asked for is saved with `status`.
@@ -204,6 +242,32 @@ fn a_question_that_ends_with_the_user_told_nothing_breaks_it() {
             assert_eq!(same.step(&other(), asks(1)), Ok(()), "asked");
             broken(same.step(end, vec![old]), "the user was told nothing");
         }
+
+        for marks in ["...", "\u{1f44d}", "```\n```"] {
+            for shown in [says_text(1, marks), shows(Some(marks), None), shows(None, Some(marks))] {
+                let mut silent = History::asked();
+                assert_eq!(silent.step(&answers(one), vec![shown]), Ok(()), "{marks}");
+                broken(silent.step(end, vec![]), "the user was told nothing");
+            }
+        }
+    }
+}
+
+/// In a call a job's notice waits beside the cue, and has the line once the cue is gone.
+#[test]
+fn a_notice_that_stood_beside_the_cue_is_no_answer() {
+    let notice = "The report is done.";
+    for (line, answered) in [(notice, false), ("Sorry, I could not get an answer to that.", true)] {
+        let mut history = History::default();
+        let mut effects = asks(1);
+        effects.push(shows_beside("Thinking...", notice));
+        assert_eq!(history.step(&other(), effects), Ok(()), "asked");
+        let found = history.step(&done(turn(1)), vec![shows(Some(line), None)]);
+        if answered {
+            assert_eq!(found, Ok(()));
+        } else {
+            broken(found, "the user was told nothing");
+        }
     }
 }
 
@@ -263,6 +327,32 @@ fn a_question_is_taken_back_only_for_something_else() {
     }
 }
 
+/// "Go on" plays the rest of a reply that was stopped, at once or when the device has reported
+/// where. With nothing to play it changes nothing, and neither do "unmute" and a refused command.
+#[test]
+fn a_command_that_changes_nothing_takes_no_questions_place() {
+    let command = |reason: &str| vec![routed(2, TurnRoute::FastPath, reason), takes_back(1)];
+    for reason in ["unmute", "unmute_by_hand", "cancel_by_user_only", "go_on"] {
+        let taken_back = History::asked().step(&other(), command(reason));
+        broken(taken_back, "taken back from the brain for nothing");
+    }
+    for played in [says(2), shows(Some("Lakes"), None)] {
+        let mut effects = command("go_on");
+        effects.push(played);
+        assert_eq!(History::asked().step(&other(), effects), Ok(()), "the rest takes its place");
+    }
+    let mut effects = command("unmute");
+    effects.push(says(2));
+    broken(History::asked().step(&other(), effects), "taken back from the brain for nothing");
+
+    let mut owed = History::asked();
+    assert_eq!(owed.step(&other(), vec![stops()]), Ok(()), "she is muted as she answers");
+    assert_eq!(owed.step(&other(), command("go_on")), Ok(()), "the rest comes with the report");
+    let mut reported = History::asked();
+    assert_eq!(reported.step(&other(), vec![stops(), stopped()]), Ok(()), "nothing is owed");
+    broken(reported.step(&other(), command("go_on")), "taken back from the brain for nothing");
+}
+
 #[test]
 fn the_core_waits_for_the_question_it_asked_and_for_no_other() {
     for waiting in [vec![], vec![turn(2).to_string()], vec![turn(1).to_string(); 2]] {
@@ -305,7 +395,9 @@ fn a_question_has_its_end_on_its_way_from_the_start() {
 fn a_question_waits_no_longer_than_the_device_to_be_asked() {
     let waits = || {
         let mut history = History::default();
-        assert_eq!(history.step(&other(), takes(1)), Ok(()), "the device still has to report");
+        let mut effects = takes(1);
+        effects.insert(0, stops());
+        assert_eq!(history.step(&other(), effects), Ok(()), "the device still has to report");
         history.now_ms = 100;
         assert_eq!(history.step(&other(), vec![]), Ok(()), "as long as the core waits");
         history
@@ -319,10 +411,20 @@ fn a_question_waits_no_longer_than_the_device_to_be_asked() {
     assert_eq!(another.step(&other(), vec![sent(2)]), Ok(()), "that is no answer to this one");
     another.now_ms = 101;
     broken(another.step(&other(), vec![]), "not asked by 101 ms");
-    let mut stopped = waits();
-    assert_eq!(stopped.step(&other(), vec![routed(2, TurnRoute::FastPath, "stop")]), Ok(()));
-    stopped.now_ms = 5_000;
-    assert_eq!(stopped.step(&other(), vec![]), Ok(()), "a command took its place");
+    for (command, takes_its_place) in
+        [("stop", true), ("go_on", true), ("unmute", false), ("cancel_by_user_only", false)]
+    {
+        let mut history = waits();
+        let effects = vec![routed(2, TurnRoute::FastPath, command)];
+        assert_eq!(history.step(&other(), effects), Ok(()), "{command}");
+        history.now_ms = 5_000;
+        let found = history.step(&other(), vec![]);
+        if takes_its_place {
+            assert_eq!(found, Ok(()), "{command} took its place");
+        } else {
+            broken(found, "not asked by 5000 ms");
+        }
+    }
 }
 
 #[test]

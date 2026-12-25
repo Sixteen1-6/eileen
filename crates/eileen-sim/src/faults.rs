@@ -33,8 +33,9 @@ pub const BRAIN_STALL: &str = "sim.brain.stall";
 pub const BRAIN_FAIL: &str = "sim.brain.fail";
 /// The brain's process exits after its answer's first text. Reached at each `BrainCmd::Turn`.
 pub const BRAIN_CRASH: &str = "sim.brain.crash";
-/// The brain's turn ends well with no text, after any job it starts or changes, as a model may
-/// end one after a tool's result. Reached at each `BrainCmd::Turn`.
+/// The brain's turn ends well with no words, after any job it starts or changes, as a model may
+/// end one after a tool's result: with no text, or each next time with other marks that say
+/// nothing. Reached at each `BrainCmd::Turn`.
 pub const BRAIN_EMPTY: &str = "sim.brain.empty";
 /// The brain's process exits in place of its `Ready`, each time for the next reason a start can
 /// fail for. Reached at each `BrainCmd::Start`.
@@ -63,7 +64,7 @@ pub const SITES: &[(&str, &str)] = &[
     (BRAIN_STALL, "the brain stalled, then sent its whole answer"),
     (BRAIN_FAIL, "the brain's turn failed with no text"),
     (BRAIN_CRASH, "the brain's process exited part way through an answer"),
-    (BRAIN_EMPTY, "the brain's turn ended with no text and no error"),
+    (BRAIN_EMPTY, "the brain's turn ended with no words and no error"),
     (BRAIN_NO_START, "the brain's process exited as it started"),
     (SPEECH_CRASH, "the speech process crashed"),
     (SPEECH_HANG, "the speech process hung"),
