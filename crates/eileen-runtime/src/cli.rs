@@ -6,14 +6,16 @@
 
 pub(crate) mod incident;
 mod machine;
+mod process;
 mod run;
 
+pub use process::{Process, Root};
 pub use run::servers::{
     NoOrigins, NoProbe, OWNER_PIPE, ServerParts, Servers, ShimUnnamed, servers, sessions_pipe,
     shim_path,
 };
 pub use run::speech::speech;
-pub use run::{Root, Wired, run};
+pub use run::{Wired, run};
 
 use std::fmt;
 use std::path::PathBuf;
@@ -215,6 +217,16 @@ pub enum DebugCommand {
     Tasks,
     /// A dump of the flight recorder.
     Dump,
+}
+
+/// Eileen's data folder on this computer (section 2.15): the one `EILEEN_DATA_DIR` names, else the
+/// user's usual one. It may not be there yet.
+///
+/// # Errors
+///
+/// [`CliError::NoDataDir`] when no variable that says where it is has a value.
+pub fn data_dir() -> Result<PathBuf, CliError> {
+    incident::data_dir(std::env::var_os)
 }
 
 const fn not_built(command: &'static str) -> Result<(), CliError> {
