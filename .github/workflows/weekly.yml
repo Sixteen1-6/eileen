@@ -8,10 +8,8 @@
 # - `report`: an issue on these, one for each part of the run that failed, and one when half of the
 #   week's runs of CI for pull requests took too long.
 #
-# Still to come from section 4.6: the soak of 4 hours, once `cargo xtask soak` exists. The hour of
-# fuzzing for each hot target that the plan has here is spread over the nights, which build on each
-# other: `nightly.yml` gives every target 20 minutes. Dependabot opens its update pull requests by
-# itself (`.github/dependabot.yml`).
+# Still to come from section 4.6: the soak of 4 hours, once `cargo xtask soak` exists. Dependabot
+# opens its update pull requests by itself (`.github/dependabot.yml`).
 name: weekly
 
 on:

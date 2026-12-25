@@ -38,7 +38,7 @@ measured memory, and exits with code 75 when none comes within `--wait-max`: wai
 | Test one crate | `cargo xtask test -p <crate>` (nextest; add a test name to filter) |
 | Lint one crate | `cargo xtask clippy -p <crate>` |
 | Snapshot tests | `cargo xtask insta` (`--review` to accept), or take them from CI (Testing) |
-| Simulator, pull request seeds | `cargo xtask sim` (one run: `--seed <n> --profile <name>`) |
+| Simulator, pull request seeds; fuzz a target (Linux, macOS) | `cargo xtask sim` (one run: `--seed <n> --profile <name>`); `cargo xtask fuzz <target> --minutes <n>` |
 | Fast repository checks | `cargo xtask lint-repo` |
 | Check a pull request description | `cargo xtask pr-meta --body-file <file>` |
 | Before pushing (the git hook runs it) | `cargo xtask pre-push` |

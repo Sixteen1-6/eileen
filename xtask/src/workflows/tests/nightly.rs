@@ -145,7 +145,7 @@ fn the_tests_run_once_and_then_again_and_again_on_every_system() {
     };
     assert!(exhaustive.contains("pub const DEPTH_ENV: &str = \"EILEEN_EXHAUSTIVE_DEPTH\";"));
     let depth = number(&steps[once], "\nEILEEN_EXHAUSTIVE_DEPTH: ");
-    assert!(depth >= number(&exhaustive, "pub const NIGHTLY_DEPTH: u8 = "), "{depth}");
+    assert_eq!(depth, number(&exhaustive, "pub const NIGHTLY_DEPTH: u8 = "));
 }
 
 /// If the filter matched nothing, `not (...)` would leave nothing out.
