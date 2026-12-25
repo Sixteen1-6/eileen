@@ -302,12 +302,22 @@ fn the_folder_above_the_start_is_unknown_when_the_start_has_another_name() {
         let above = [HERE, "Read Unknown ../temp/c"];
         assert_eq!(computer.paths_in(&here, "cat sub/../sub/b"), inside, "the hook's name");
         assert_eq!(computer.paths_in(&here, "cat ../temp/c"), above, "the hook's name");
-        computer.set("PWD", &here);
-        assert_eq!(computer.paths("cat sub/../sub/b"), inside, "the environment's name");
-        assert_eq!(computer.paths("cat ../temp/c"), above, "the environment's name");
-        // A name of some other folder is one that the shell does not take over.
-        computer.set("PWD", &spelled(form, "~/other"));
-        assert_eq!(computer.paths("cat ../temp/c"), [HERE, "Read JobTemp ~/temp/c"]);
+        // Another name, as Git Bash spells it too, and one that nobody can read.
+        let mut others = vec![here.clone(), "job".to_owned()];
+        if form == PathForm::Windows {
+            others.extend(["/c/Users/u/links/here", "/tmp"].map(str::to_owned));
+        }
+        for name in others {
+            computer.set("PWD", &name);
+            assert_eq!(computer.paths("cat sub/../sub/b"), inside, "PWD={name} in {form:?}");
+            assert_eq!(computer.paths("cat ../temp/c"), above, "PWD={name} in {form:?}");
+        }
+        // Its own name, and that of some other folder, which the shell does not take over.
+        for name in ["~/job", "~/other", "~/gone"] {
+            computer.set("PWD", &spelled(form, name));
+            let followed = [HERE, "Read JobTemp ~/temp/c"];
+            assert_eq!(computer.paths("cat ../temp/c"), followed, "PWD={name} in {form:?}");
+        }
         let computer = Computer { cwd: here.clone(), ..Computer::new(form) };
         assert_eq!(computer.paths_in(&spelled(form, "~/job"), "cat a"), [""; 0], "no such link");
     }

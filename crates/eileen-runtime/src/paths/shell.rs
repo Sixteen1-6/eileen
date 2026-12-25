@@ -121,16 +121,15 @@ fn start(cwd: &str, ask: Ask<'_>) -> Result<Trail, Unclear> {
     if !found.missing.is_empty() || Trail::of(ask.at.cwd, ask)?.leads(ask)? != leads {
         return Err(Unclear);
     }
-    // The shell may know the folder by another of its names, and `cd ..` goes up from that one.
+    // The shell may know the folder by another of its names, and `cd ..` goes up from that one. A
+    // name that cannot be read may be one; that of some other folder no shell takes over.
     let written = start.path(ask.at.form);
-    let another = [Some(ask.at.cwd), ask.at.env.get("PWD").map(String::as_str)]
-        .into_iter()
-        .flatten()
-        .filter_map(|name| Trail::of(name, ask).ok())
-        .any(|name| {
-            name.path(ask.at.form) != written && name.leads(ask).is_ok_and(|to| to == leads)
-        });
-    if another {
+    let another = |name: &str| -> Result<bool, Unclear> {
+        let name = full(name, ask)?;
+        Ok(name.path(ask.at.form) != written && name.leads(ask)? == leads)
+    };
+    let names = [Some(ask.at.cwd), ask.at.env.get("PWD").map(String::as_str)];
+    if names.into_iter().flatten().any(|name| another(name).unwrap_or(true)) {
         start.fix();
     }
     Ok(start)
@@ -155,23 +154,28 @@ fn step(from: &Trail, word: &Word, ask: Ask<'_>) -> Result<Trail, Unclear> {
     } else {
         word.text.clone()
     };
-    let full = match ask.at.form {
+    let is_full = match ask.at.form {
         PathForm::Linux => text.starts_with('/'),
         PathForm::Windows if !text.is_ascii() => return Err(Unclear),
         PathForm::Windows => text.starts_with(['/', '\\']) || text.contains(':'),
     };
-    if text.is_empty() || word.home && !full {
+    if text.is_empty() || word.home && !is_full {
         return Err(Unclear);
     }
-    if full {
-        return match ask.at.form {
-            PathForm::Linux => Trail::of(&text, ask),
-            PathForm::Windows => Trail::of(&from_git_bash(&text, ask.at).ok_or(Unclear)?, ask),
-        };
+    if is_full {
+        return full(&text, ask);
     }
     let mut path = from.clone();
     path.follow(&text, ask)?;
     Ok(path)
+}
+
+/// The path that `text`, a full one as the shell spells it, names.
+fn full(text: &str, ask: Ask<'_>) -> Result<Trail, Unclear> {
+    match ask.at.form {
+        PathForm::Linux => Trail::of(text, ask),
+        PathForm::Windows => Trail::of(&from_git_bash(text, ask.at).ok_or(Unclear)?, ask),
+    }
 }
 
 /// The home that the shell puts in the place of `~`, spelled as in Git Bash in Windows' form.
