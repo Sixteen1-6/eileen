@@ -51,9 +51,9 @@ fn a_run_grows_its_own_corpus_from_the_committed_one() {
             "corpus/sim",
             "--",
             "-max_total_time=600",
+            "-print_final_stats=1",
             "-timeout=30",
-            "-rss_limit_mb=2048",
-            "-print_final_stats=1"
+            "-rss_limit_mb=2048"
         ]
     );
     let both = |_: &str| true;
