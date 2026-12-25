@@ -20,7 +20,7 @@ WP12 owns `crates/eileen-mesh`, the `eileen mesh` subcommands, Mesh's fuzz targe
 | Stage | State |
 |---|---|
 | S1, link | the link itself, without IO, is built (2026-12-23); its fuzz target `mesh_link` too; the file of keys and paired computers (`eileen_mesh::roster`) too; it runs over a real TCP connection (`eileen_mesh::conn`), tried on one computer only, and over a simulated network that cuts, falls silent and damages bytes (`tests/it/sim.rs`); when to dial again is `eileen_mesh::redial`. What is left of S1: nothing resends what a fault lost, which S2's requests settle |
-| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). `MeshBackend` with its conformance suite is built too (`eileen_mesh::backend`). A starter over `eileen-harness`, permission requests, `eileen mesh serve` and the MCP tools are next |
+| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). `MeshBackend` with its conformance suite is built too (`eileen_mesh::backend`). So is the starter that runs Claude over `eileen-harness` (`eileen_cli::mesh::starter`). Permission requests, `eileen mesh serve` and the MCP tools are next |
 | S3, Codex and the other routes | not started |
 | S4, relay and discovery | not started |
 | S5, phone | not started |
@@ -160,10 +160,12 @@ requests' types go there, by amendment. The envelope stays here, since only this
   own limit for a call and the agent take that time from one constant. An answer has at most 40,000 bytes,
   since a tool's result has room for no more in every script. The CLI is served `approve` as well, because
   it ends when it needs that tool and finds none.
-- **The person's own sessions come in by a door, or not at all.** `mesh::starter::make` takes the name of
-  its pipe, the tools behind it and who takes the calls. Without a door none of their tools is served, a
-  call of theirs is refused at once, and `eileen run` can have the owner's pipe. Section 6.13 says on which
-  system a node may have one.
+- **The person's own sessions come in by a door, or not at all.** `mesh::starter::make` takes the tools
+  behind it and who takes the calls. Without a door none of their tools is served, and a call of theirs is
+  refused at once. Section 6.13 says on which system a node may have one.
+- **On Windows a node and `eileen run` take turns.** A node there always takes the owner's pipe under its
+  one name, with a door or without. Nothing else keeps the two apart: what the one started would pass for
+  the person's own at the other. So whichever starts second fails and says so.
 - **A node offers what it can start.** It lists Claude only when the CLI and `eileen-shim` are both there.
 - **A folder of its own.** An agent works in `run/<session>/cwd` in the node's data folder. Its home hears
   the whole path, and what the agent made there stays.
@@ -199,5 +201,7 @@ they are reached. Section 6.13 lists what it offers. What building it settled:
   `jobs.folder` (BUILD.md section 2.15), and for `worker_policy` to name a worker's folder by its path.
   What happens when two agents write in one folder at once is not decided.
 - On macOS an agent can use no file tool, since Eileen cannot tell there yet where a path leads.
+- On Windows a node and `eileen run` cannot run at the same time. That needs a way for each to know what
+  the other started, such as one Job Object for the whole logon that every child joins first.
 - What the real CLI does with an interrupt, how long it waits for an answer, and whether it sends its id of
   a tool use with every call, needs a run on a signed-in computer.

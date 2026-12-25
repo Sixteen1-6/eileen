@@ -43,6 +43,7 @@ use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, Lines};
 use tokio::net::TcpStream;
 use tokio::process::{ChildStdin, ChildStdout};
+use tokio::sync::mpsc::error::TryRecvError;
 use tokio::task::{JoinHandle, yield_now};
 use tokio::time::timeout;
 
@@ -137,8 +138,13 @@ async fn place(name: &str) -> Option<PathBuf> {
     None
 }
 
-/// A door for the person's own sessions called `name`, with a tool.
-fn door(name: &str) -> Door {
+/// The name of a pipe for the person's own sessions, in this process alone.
+fn pipe(name: &str) -> String {
+    format!("eileen-mesh-{name}-{}", id())
+}
+
+/// A door for the person's own sessions, with a tool.
+fn door() -> Door {
     let mesh_stop = Tool {
         name: "mesh_stop",
         description: "Ends an agent.",
@@ -149,7 +155,7 @@ fn door(name: &str) -> Door {
     };
     let tools = specs(&ConnectorId::new("pc.mesh").unwrap(), vec![mesh_stop]).unwrap();
     let (calls, _) = channel::bounded("test.calls", NonZeroUsize::MIN);
-    Door { pipe: format!("eileen-mesh-{name}-{}", id()), tools, calls }
+    Door { tools, calls }
 }
 
 /// A node in this process.
@@ -182,7 +188,7 @@ impl Node {
         let (session, jobs) = (SessionId::from_parts(1, id().into()), Jobs::new());
         let redactor = &Arc::new(Redactor::new());
         let root = Root { data_dir: &data, session, redactor, clock: &clock, jobs: &jobs };
-        let (hub, starter) = make(&root, routing, Some(door("test")), routes.stub).unwrap();
+        let (hub, starter) = make(&root, routing, pipe("test"), Some(door()), routes.stub).unwrap();
         let shutdown = Shutdown::new();
         let stop = shutdown.clone();
         let run = task::spawn("test.hub", async move { hub.run(&data, session, stop).await });
@@ -547,25 +553,27 @@ async fn an_agent_gets_the_model_that_the_person_set_for_coding() {
 }
 
 #[tokio::test]
-async fn a_node_has_the_door_it_was_given_and_shares_it_with_no_other() {
-    let name = "a_node_has_the_door_it_was_given_and_shares_it_with_no_other";
+async fn no_two_nodes_have_one_pipe_whether_they_have_a_door_or_not() {
+    let name = "no_two_nodes_have_one_pipe_whether_they_have_a_door_or_not";
     let Some(place) = place(name).await else { return };
     let node = Node::new(place, HELLO);
     let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
     let (data, redactor) = (node.place.join("other"), Arc::new(Redactor::new()));
     let jobs = Jobs::new();
-    let another = |number, door| {
+    let another = |number, name: &str, door| {
         let session = SessionId::from_parts(number, id().into());
         let root =
             Root { data_dir: &data, session, redactor: &redactor, clock: &clock, jobs: &jobs };
-        make(&root, &RoutingConfig::default(), door, None)
+        make(&root, &RoutingConfig::default(), pipe(name), door, None)
     };
-    let Err(CliError::Wiring(why)) = another(2, Some(door("test"))) else {
-        panic!("one door for two nodes")
-    };
-    assert!(why.starts_with("the owner's dispatcher pipe"), "{why}");
-    let _open = another(2, Some(door("other"))).expect("as a node runs beside `eileen run`");
-    let _shut = [3, 4].map(|number| another(number, None).expect("and those without a door"));
+    for door in [Some(door()), None] {
+        let Err(CliError::Wiring(why)) = another(2, "test", door) else { panic!("one for both") };
+        assert!(why.starts_with("the owner's dispatcher pipe"), "{why}");
+    }
+    let (calls, mut taken) = channel::bounded("test.calls", NonZeroUsize::MIN);
+    let _open = another(2, "other", Some(Door { calls, ..door() })).expect("another name");
+    assert_eq!(taken.try_recv(), Err(TryRecvError::Empty), "its hub can hand calls on");
+    let _shut = another(3, "third", None).expect("a third name");
     node.close().await;
 }
 

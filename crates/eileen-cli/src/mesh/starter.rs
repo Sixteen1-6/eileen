@@ -61,48 +61,41 @@ const CONNECTOR: &str = "pc.mesh";
 /// `routing.models`.
 const MODEL: &str = "mid";
 
-/// How the person's own sessions reach a node.
+/// The person's own sessions, which reach a node by its [`owner_pipe`].
 ///
 /// A caller there must be outside the jobs of every Eileen on the computer (BUILD.md section 6.13).
-/// So a node has a door only where [`refuses_what_other_runs_started`] says that the system can tell,
-/// and only under the name that [`owner_pipe`] gives:
-///
-/// - On Windows that one name keeps a node and `eileen run` from having a door at the same time.
-/// - On macOS each run leaves a mark, by which the others know what it started ([`adopt_orphans`]).
-/// - On Linux a node has no door.
+/// So a node has a door only where [`refuses_what_other_runs_started`] says that the system can
+/// tell. On Linux it has none.
 ///
 /// [`refuses_what_other_runs_started`]: eileen_supervisor::ipc::refuses_what_other_runs_started
-/// [`adopt_orphans`]: eileen_supervisor::ipc::adopt_orphans
 #[derive(Debug)]
 pub struct Door {
-    /// The name of their pipe: [`owner_pipe`], or a test's own.
-    pub pipe: String,
     /// The tools they get.
     pub tools: Vec<ToolSpec>,
     /// Takes their calls. [`Lines::send`] takes the answers.
     pub calls: Sender<OwnersCall>,
 }
 
-/// The name of the owner's pipe on this OS: on Windows the one name [`OWNER_PIPE`], so that only one
-/// of a node and `eileen run` has it, and elsewhere one of the node's own.
+/// The name of a node's pipe for the person's own sessions, which it has with a [`Door`] or without.
+///
+/// - On Windows it is the one name [`OWNER_PIPE`], so a node and `eileen run` never run beside each
+///   other: the second fails and says that the pipe is taken. Nothing else keeps them apart there.
+///   What the one started would pass for the person's own at the other.
+/// - Elsewhere this run has a name of its own. On macOS each run leaves a mark, by which the others
+///   know what it started ([`adopt_orphans`](eileen_supervisor::ipc::adopt_orphans)).
 #[must_use]
 pub fn owner_pipe(session: SessionId) -> String {
-    if cfg!(windows) { OWNER_PIPE.to_owned() } else { own_pipe(session) }
-}
-
-/// A name for the owner's pipe that only this run of a node has.
-fn own_pipe(session: SessionId) -> String {
-    format!("eileen-mesh-owner-{session}")
+    if cfg!(windows) { OWNER_PIPE.to_owned() } else { format!("eileen-mesh-owner-{session}") }
 }
 
 /// Makes what a node runs agents with, and starts none of it: Eileen's own servers and harness in
-/// a [`Hub`], and the [`Starter`] over them. `root.data_dir` is a folder of the node's own, so that
-/// it can run beside `eileen run`. Without a `door` it serves none of the person's own sessions.
-/// `stub` plays the claude CLI when there is one.
+/// a [`Hub`], and the [`Starter`] over them. `root.data_dir` is a folder of the node's own, not that
+/// of `eileen run`. `pipe` is [`owner_pipe`], or a test's own name. Without a `door` the node serves
+/// none of the person's own sessions. `stub` plays the claude CLI when there is one.
 ///
-/// Needs the process's tokio runtime entered, as the pipes do. Before the process starts its first
-/// child it has to call [`adopt_orphans`](eileen_supervisor::ipc::adopt_orphans), as `eileen run`
-/// does.
+/// Needs the process's tokio runtime entered, as the pipes do. As `eileen run` does, the process has
+/// to call [`adopt_orphans`](eileen_supervisor::ipc::adopt_orphans) before it starts its first child
+/// and [`end_run`](eileen_supervisor::ipc::end_run) last of all.
 ///
 /// # Errors
 ///
@@ -110,12 +103,13 @@ fn own_pipe(session: SessionId) -> String {
 pub fn make(
     root: &Root<'_>,
     routing: &RoutingConfig,
+    pipe: String,
     door: Option<Door>,
     stub: Option<Stub>,
 ) -> Result<(Hub, Starter), CliError> {
     let platform = platform(root.data_dir)?;
     let (mut brings, doing) = server_parts(root, &platform)?;
-    let calls = fit(&mut brings, door, root.session)?;
+    let calls = fit(&mut brings, pipe, door)?;
     let probe = Arc::clone(&brings.probe);
     let made = servers(root, brings)?;
     let registry = Registry { sessions: made.sessions, probe };
@@ -129,22 +123,20 @@ pub fn make(
     Ok((hub, starter))
 }
 
-/// Puts a node's tools into what its servers are made of, and its `door` when it has one. Gives what
-/// takes the calls of the person's own sessions.
+/// Puts a node's tools and its `pipe` into what its servers are made of, and its `door` when it has
+/// one. Gives what takes the calls of the person's own sessions.
 fn fit(
     brings: &mut ServerParts,
+    pipe: String,
     door: Option<Door>,
-    session: SessionId,
 ) -> Result<Option<Sender<OwnersCall>>, CliError> {
     brings.tools = tools()?;
-    let Some(Door { pipe, tools, calls }) = door else {
-        // The servers make this pipe in any case. Nobody is told its name or given its token.
-        brings.owner_pipe = own_pipe(session);
-        return Ok(None);
-    };
-    brings.tools.extend(tools);
+    // The servers make this pipe in any case. Without a door nobody is given its token.
     brings.owner_pipe = pipe;
-    Ok(Some(calls))
+    Ok(door.map(|Door { tools, calls }| {
+        brings.tools.extend(tools);
+        calls
+    }))
 }
 
 /// The model of an agent whose home names none: the person's own for coding. As for a job of the
@@ -253,11 +245,11 @@ impl Starter {
     /// What an agent begins with, or why it does not start.
     fn begin(&self, start: StartAgent) -> Result<Begin, Refused> {
         let StartAgent { agent: _, route, label: _, folder, model, task } = start;
-        // FIXME(#1011): "a start that names no folder gets a new one in its jobs folder (section
-        // 2.15), where a second agent can be started too; a folder that its `jobs.folder` could
-        // not be is refused" (BUILD.md section 6.13). For this Eileen has to make the jobs folder
-        // and check that setting, and `worker_policy::Worker` has to name a folder by its path. A
-        // repository of the person's also waits for what `worker_policy::session_spec` says.
+        // FIXME(BUILD.md 6.13, S2): "a start that names no folder gets a new one in its jobs folder
+        // (section 2.15), where a second agent can be started too; a folder that its `jobs.folder`
+        // could not be is refused". For this Eileen has to make the jobs folder and check that
+        // setting, and `worker_policy::Worker` has to name a folder by its path. A repository of the
+        // person's also waits for what `worker_policy::session_spec` says.
         if !folder.is_empty() {
             return Err(Refused::Folder);
         }
