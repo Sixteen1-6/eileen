@@ -118,6 +118,9 @@ Read in their code on 2026-12-23.
 | Zed (`crates/agent_servers`, [51241d4](https://github.com/zed-industries/zed/tree/51241d4/crates/agent_servers), read on 2026-12-24) | `acp.rs` | each message finds its session by its id | there all sessions share one queue without a maximum, and somebody has to ask for the end of one that nobody took; here each has a queue of its own with a maximum, and a session that nobody holds is always told to end |
 | vibe-kanban (`crates/executors`, [09576b3e65](https://github.com/BloopAI/vibe-kanban/tree/09576b3e65/crates/executors), read on 2026-12-24) | the executors | each vendor's CLI behind one trait | there a start hands back a process that somebody else has to end, and only the start shows that a CLI is missing; here one future is the whole agent, and a node offers only what is there |
 | Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2, read on 2026-12-24) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
+| Happy (`packages/happy-cli/src/claude/utils`, [ec72c10](https://github.com/slopus/happy/tree/ec72c10f565fe8bfbb703b9dd8f93fa2b55c1a33/packages/happy-cli/src/claude/utils), read on 2026-12-24) | `permissionHandler.ts` | what an agent waits for is a state that both sides hold, not a message that can be lost | a yes carries a digest of what was shown. There, in Paseo and in Codex it names the request and no more, so an app that shows half of a command says yes to all of it |
+| Paseo (`packages/server/src/server/agent`, bc15df2, read on 2026-12-24) | `tools/paseo-tools.ts` | nothing: a tool there lets one agent permit another what it asks for | an answer is a request of its own kind, and what the tools hold refuses to carry it |
+| Codex (`codex-rs/app-server-protocol`, [1c48bf8](https://github.com/openai/codex/blob/1c48bf80c58773e3fd012667fa450b66cd5092c0/codex-rs/app-server-protocol/src/protocol/v2/item.rs), read on 2026-12-24) | `protocol/v2/item.rs` | the reason comes as data beside the call, and every question has a number of its own | what a later release says and this one does not know counts as something that nobody here can allow |
 
 ## What nodes say to each other
 
@@ -231,6 +234,31 @@ answer.
   without end: a computer that says it is another one, connections that cannot be taken, and faults.
 - **Closing takes 18 s at the most.** The agents end within 12 s, the homes hear how and goodbye within 5,
   and who is paired is stored within 1.
+
+## Permissions between two computers, as built
+
+An agent runs on one computer and its person sits at another (BUILD.md section 3.3.18, rule 4). `agents` and
+`host` keep what it waits for where it runs, `remote::wants` and `serve::permits` where the person is. What
+building it settled:
+
+- **What is open is a state, not a message.** A message can be lost, come twice, or reach a computer that
+  has just started again. So the home keeps what its agents' entries say, and whatever the other computer
+  says of an agent names the oldest thing that it waits for. A question that ended while the home was away
+  is gone here too with the next word about its agent. Whoever asks the person looks at all that is open.
+- **A yes names what was shown.** It carries the BLAKE3 digest of the call as this Eileen read it, without
+  the reasons and the time. A release that leaves out a field which it does not know comes to another
+  digest, and its yes is refused, so nobody says yes to a part of a command. A no needs no digest.
+- **Who may answer is settled at both ends.** The agent's computer takes an answer only from the computer
+  that started the agent, and only to something the agent still waits for. The home sends none that came by
+  way of a tool, so no model can answer for the person.
+- **A question ends once**: with its answer, its time, its turn or its agent. An agent has at most 16 open,
+  and the next is denied at once. So is one that nobody could answer: the home has not been heard since this
+  node started, or its Eileen knows no permissions.
+- **Nothing that is shown is cut.** A call of more than 16 KiB is denied, with words that say why.
+
+`tests/it/permits.rs` lets two whole nodes ask and answer over 30 drawn bad networks, about 600 questions in
+all: each ends once, the same way at both ends. The fuzz target `mesh_agents` holds both books against a
+simpler one that is written beside them.
 
 ## Claude on a node, as built
 

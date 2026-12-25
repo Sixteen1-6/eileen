@@ -3,6 +3,7 @@
 //!
 //! - `agent.<name> {…}`: somebody asks for it. The book of a computer that runs agents settles it,
 //!   and a home makes it of another computer.
+//! - `else agent.<name> {…}`: another computer than that home asks the book for it.
 //! - `did {"agent": …, "event": …}`: an agent of that book did something.
 //! - `up <run>`: the home has a new connection, to this run of the other computer.
 //! - `entry {…}`: the other computer tells an entry. `ok <at> {…}`, `no <at> <code>` and `late <at>`:
@@ -19,18 +20,19 @@ use eileen_contracts::ids::{AgentId, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
     AgentEnd, AgentEntry, AgentEvent, AgentList, AgentNews, AgentPage, MAX_TEXT_BYTES, OneAgent,
-    RouteOffer, name,
+    PermitAgent, PermitAnswer, PermitBy, RouteOffer, Want, WantNeed, name,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
-use crate::agents::{Agents, MAX_AGENTS, MAX_RUNNING, Order};
+use crate::agents::{Agents, MAX_AGENTS, MAX_OPEN_WANTS, MAX_RUNNING, NOT_YOURS, Order, is_within};
 use crate::backend::{Happened, MeshError};
 use crate::link::MAX_MESSAGE_BYTES;
-use crate::node::{AskError, BUSY, Body, Heard, MAX_OPEN, Refusal, RunId};
-use crate::remote::{Answer, CARRY_DEADLINE, MAX_CARRIED, MAX_LEFT, MAX_READS, State};
+use crate::node::{AskError, BUSY, Body, Heard, MAX_OPEN, MachineId, Refusal, RunId};
+use crate::permit;
+use crate::remote::{Answer, CARRY_DEADLINE, MAX_CARRIED, MAX_LEFT, MAX_READS, MAX_WANTS, State};
 
 /// Both computers forget the oldest of what they remember. The input ends before any of it is due.
 const MAX_LINES: usize = 1000;
@@ -52,11 +54,12 @@ struct Both {
 impl Both {
     fn takes(&mut self, line: &[u8]) -> Result<(), Broken> {
         let Ok(line) = str::from_utf8(line) else { return Ok(()) };
+        let (from, line) = line.strip_prefix("else ").map_or((HOME, line), |line| (ELSE, line));
         let (word, with) = line.split_once(' ').unwrap_or((line, ""));
         if word.starts_with("agent.") {
             let with: Body = serde_json::from_str(with).unwrap_or_default();
-            self.book.asked(word, &with)?;
-            return self.home.asked(word, with);
+            self.book.asked(from, word, &with)?;
+            return if from == HOME { self.home.asked(word, with) } else { Ok(()) };
         }
         if word != "did" {
             return self.home.takes(word, with);
@@ -72,6 +75,10 @@ struct Did {
     event: AgentEvent,
 }
 
+/// The two computers that ask a book, by what their ids are made of.
+const HOME: u8 = 1;
+const ELSE: u8 = 2;
+
 /// A computer that runs agents.
 #[derive(Default)]
 struct Book {
@@ -80,13 +87,21 @@ struct Book {
     ordered: BTreeSet<String>,
     /// The number of each agent's last entry, and whether that was its end.
     last: BTreeMap<AgentId, (u64, bool)>,
+    /// Which computer started each agent.
+    started: BTreeMap<AgentId, u8>,
+    /// What each agent waits for, by the number of its entry.
+    wants: BTreeMap<(AgentId, u64), Want>,
+    /// How many calls were allowed, and how many answers of another computer were not taken.
+    allowed: u32,
+    not_yours: u32,
 }
 
 impl Book {
     /// Every request is asked twice in a row, as after a cut.
-    fn asked(&mut self, name: &str, with: &Body) -> Result<(), Broken> {
+    fn asked(&mut self, from: u8, name: &str, with: &Body) -> Result<(), Broken> {
         let offers = [RouteOffer { route: Route::CLAUDE, version: None }];
-        let mut ask = || self.agents.ask(None, name, with.clone(), &offers, WallTime(0));
+        let asker = MachineId::from_random([from; 16]);
+        let mut ask = || self.agents.ask(Some(&asker), name, with.clone(), &offers, WallTime(0));
         let settled = match (ask(), ask()) {
             (Ok(first), Ok(again)) if again.order.is_none() && again.news.is_empty() => {
                 if first.answer != again.answer {
@@ -94,15 +109,21 @@ impl Book {
                 }
                 first
             }
-            (Err(first), Err(again)) if first == again => return Ok(()),
+            (Err(first), Err(again)) if first == again => {
+                self.not_yours += u32::from(first.code == NOT_YOURS);
+                return Ok(());
+            }
             _ => return Err("the same request again was settled in another way"),
         };
-        let listed: Option<AgentList> = read(&settled.answer);
+        let listed = read(&settled.answer).map_or_else(Vec::new, |list: AgentList| list.agents);
         if self.agents.running() > MAX_RUNNING
-            || listed.is_some_and(|list| list.agents.len() > MAX_AGENTS)
+            || listed.len() > MAX_AGENTS
             || Value::Object(settled.answer).to_string().len() > MAX_MESSAGE_BYTES
         {
             return Err("too many agents, or an answer that no message carries");
+        }
+        if listed.iter().any(|agent| agent.wants != self.waits(agent.id).next()) {
+            return Err("an agent is said to wait for something else than it does");
         }
         let Some(order) = settled.order else {
             let quiet = settled.news.is_empty();
@@ -116,12 +137,51 @@ impl Book {
         if !self.ordered.insert(key(name, with)) || starts && self.last.contains_key(&agent) {
             return Err("the same was ordered twice");
         }
+        if starts {
+            self.started.insert(agent, from);
+        }
+        if let Order::Permit(permit) = &order {
+            self.may_permit(from, permit)?;
+        }
         self.recorded(agent, &settled.news)?;
         match order {
             Order::Start(_) => self.did(agent, AgentEvent::Started { model: None, folder: None }),
             Order::Stop(_) => self.did(agent, AgentEvent::Ended { reason: AgentEnd::Stopped }),
             Order::Tell(_) | Order::Answer(_) | Order::Permit(_) | Order::Interrupt(_) => Ok(()),
         }
+    }
+
+    /// Whether the agent may hear this answer: from its home alone, about what it waits for, and a
+    /// yes only from whom that needs and to all of what the agent wants.
+    fn may_permit(&mut self, from: u8, permit: &PermitAgent) -> Result<(), Broken> {
+        if self.started.get(&permit.agent) != Some(&from) {
+            return Err("an agent heard the answer of another computer than its home");
+        }
+        let Some(want) = self.wants.get(&(permit.agent, permit.request)) else {
+            return Err("an agent heard an answer to nothing that it waits for");
+        };
+        if permit.answer == PermitAnswer::Deny {
+            return Ok(());
+        }
+        let needs = |need| want.needs.contains(&need);
+        let (yes, finger) = (needs(WantNeed::Yes), needs(WantNeed::Finger));
+        let enough = match (permit.by, needs(WantNeed::Bypass)) {
+            (PermitBy::Person, false) => yes || finger,
+            (PermitBy::Bypass, false) => yes && !finger,
+            (PermitBy::Bypass, true) => true,
+            (PermitBy::Person, true) | (PermitBy::Rule | PermitBy::Other, _) => false,
+        };
+        let whole = permit::digest(want).is_some_and(|digest| digest == permit.shown);
+        if permit.answer != PermitAnswer::Allow || !enough || needs(WantNeed::Other) || !whole {
+            return Err("an agent heard a yes that is none");
+        }
+        self.allowed += 1;
+        Ok(())
+    }
+
+    /// The numbers of what this agent waits for, the oldest first.
+    fn waits(&self, agent: AgentId) -> impl Iterator<Item = u64> {
+        self.wants.range((agent, 0)..=(agent, u64::MAX)).map(|((_, number), _)| *number)
     }
 
     fn did(&mut self, agent: AgentId, event: AgentEvent) -> Result<(), Broken> {
@@ -136,6 +196,24 @@ impl Book {
                 return Err("an entry after the end, out of turn or past the limits was recorded");
             }
             self.last.insert(agent, (*seq, matches!(event, AgentEvent::Ended { .. })));
+            self.waited(agent, *seq, event)?;
+        }
+        if self.waits(agent).count() > MAX_OPEN_WANTS {
+            return Err("an agent waits for too many things at once");
+        }
+        Ok(())
+    }
+
+    /// Everything an agent waits for ends once, at the latest with its turn.
+    fn waited(&mut self, agent: AgentId, seq: u64, event: &AgentEvent) -> Result<(), Broken> {
+        if let AgentEvent::Wants(want) = event {
+            self.wants.insert((agent, seq), want.clone());
+        } else if let AgentEvent::Permitted { request, .. } = event {
+            self.wants.remove(&(agent, *request)).ok_or("something ended that nobody waits for")?;
+        } else if matches!(event, AgentEvent::TurnEnded { .. } | AgentEvent::Ended { .. })
+            && self.waits(agent).next().is_some()
+        {
+            return Err("an agent still waits for something after its turn");
         }
         Ok(())
     }
@@ -198,6 +276,8 @@ struct Home {
     /// The last entry of each agent that was told, or told as lost.
     told: BTreeMap<AgentId, u64>,
     gone: BTreeSet<AgentId>,
+    /// What was told that an agent wants, and not that it ended.
+    wants: BTreeSet<(AgentId, u64)>,
     seen: Seen,
 }
 
@@ -205,6 +285,8 @@ struct Home {
 #[derive(Default)]
 struct Seen {
     news: u32,
+    wants: u32,
+    settled: u32,
     lost: u32,
     gone: u32,
     answered: u32,
@@ -266,7 +348,10 @@ impl Home {
                     self.named.insert(agent);
                     self.given.insert((agent, entry.seq));
                 }
-                self.state.heard(Heard::Event { name: name::ENTRY.to_owned(), with })
+                let happened =
+                    self.state.heard(Heard::Event { name: name::ENTRY.to_owned(), with });
+                self.asks_for(&happened)?;
+                happened
             }
             ("ok", Some(id)) => {
                 self.answers(id, Ok(serde_json::from_str(rest).unwrap_or_default()))
@@ -318,6 +403,7 @@ impl Home {
     /// Checks what was told, has everything made that is wanted now, and hears the callers out.
     fn goes_on(&mut self, happened: Vec<Happened>) -> Result<(), Broken> {
         for what in happened {
+            self.wanted(&what);
             self.is_told(what)?;
         }
         if self.connected {
@@ -337,6 +423,48 @@ impl Home {
         if self.listed && self.open.len() < MAX_OPEN && !self.callers.iter().all(made) {
             return Err("somebody waits for a request that is not on its way");
         }
+        self.asks_for_what_is_open()
+    }
+
+    /// Keeps what the agents want, by what was told of them alone.
+    fn wanted(&mut self, what: &Happened) {
+        let (agent, ended) = match what {
+            Happened::News(AgentNews { agent, entry }) => {
+                if matches!(entry.event, AgentEvent::Wants(_)) {
+                    self.wants.insert((*agent, entry.seq));
+                } else if let AgentEvent::Permitted { request, .. } = entry.event {
+                    self.wants.remove(&(*agent, request));
+                }
+                (agent, matches!(entry.event, AgentEvent::Ended { .. }))
+            }
+            Happened::Gone { agent } => (agent, true),
+            Happened::Up | Happened::Away | Happened::Lost { .. } => return,
+        };
+        self.wants.retain(|(wants, _)| !ended || wants != agent);
+    }
+
+    /// Somebody is asked for what an agent has just come to want, unless too much is open.
+    fn asks_for(&self, happened: &[Happened]) -> Result<(), Broken> {
+        let open = self.state.wants();
+        for what in happened {
+            if let Happened::News(AgentNews { agent, entry }) = what
+                && matches!(entry.event, AgentEvent::Wants(_))
+                && open.len() < MAX_WANTS
+                && !open.iter().any(|open| (open.agent, open.request) == (*agent, entry.seq))
+            {
+                return Err("nobody is asked for what an agent wants");
+            }
+        }
+        Ok(())
+    }
+
+    /// Nobody is asked for what no agent wants any more, or never wanted.
+    fn asks_for_what_is_open(&self) -> Result<(), Broken> {
+        let open = self.state.wants();
+        let told = open.iter().all(|open| self.wants.contains(&(open.agent, open.request)));
+        if !told || open.len() > MAX_WANTS || !open.iter().all(|open| is_within(&open.want)) {
+            return Err("somebody is asked for what no agent wants");
+        }
         Ok(())
     }
 
@@ -348,6 +476,7 @@ impl Home {
         let (agent, until) = match what {
             Happened::News(AgentNews { agent, entry }) => {
                 self.seen.news += 1;
+                self.seen.wants += u32::from(matches!(entry.event, AgentEvent::Wants(_)));
                 if !self.given.contains(&(agent, entry.seq)) {
                     return Err("an entry was told that nobody gave for this agent");
                 }
@@ -424,6 +553,12 @@ impl Home {
         };
         self.seen.answered += u32::from(answer.is_ok());
         self.seen.refused += u32::from(answer.is_err());
+        if let (Ok(_), Some(PermitAgent { agent, request, .. })) = (&answer, permitted(key)) {
+            // As [`crate::remote::Remote::permit`] does.
+            self.state.settled(agent, request);
+            self.wants.remove(&(agent, request));
+            self.seen.settled += 1;
+        }
         let given = self.became.get(key).filter(|became| became.answers.contains(&answer));
         let Some(became) = given else { return Err("somebody got the answer to another request") };
         // A computer that is closing refuses like this before it looks what it did.
@@ -460,6 +595,12 @@ fn key(name: &str, with: &Body) -> String {
         *limit = json!(0);
     }
     json!([name, with]).to_string()
+}
+
+/// The answer to what an agent wants, if that is what this request gave.
+fn permitted(key: &str) -> Option<PermitAgent> {
+    let (asked, with): (String, Body) = serde_json::from_str(key).ok()?;
+    if asked == name::PERMIT { read(&with) } else { None }
 }
 
 /// Whether a request is for entries, and not for an agent alone.
