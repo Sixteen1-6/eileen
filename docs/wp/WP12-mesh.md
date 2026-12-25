@@ -86,10 +86,10 @@ Read in their code on 2026-12-23.
 | Paseo (`packages/server/src/server/agent`, bc15df2) | `agent-manager.ts`, `agent-timeline-store-types.ts` | one book of agents for every vendor; numbered entries, read from the last one a reader has | what is kept is bounded, and a reader is told what was dropped; a session is one future, so none runs on that the book calls ended; a request made twice acts once |
 | Codex (`codex-rs/core/src/tools/handlers/multi_agents*`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf8/codex-rs/core/src/tools/handlers), read on 2026-12-24) | the tools for its own sub-agents: `spawn`, `message_tool`, `interrupt_agent` | starting returns at once, and to wait is a call of its own; an interrupt keeps the agent; an argument the tool does not take is refused, and so is an empty message | a start, a message or an interrupt whose answer was lost is made again by the same call, and is done once |
 | Paseo (`packages/server/src/server/agent`, [bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2/packages/server/src/server/agent), read on 2026-12-24) | `tools/paseo-tools.ts` | an agent is started, told more, interrupted and stopped by tools of their own | an answer keeps to its budget however much there is to tell, and says what it left out; an error says what to do next |
-| Paseo ([bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2), read on 2026-12-24) | `docs/timeline-sync.md`, `packages/client/src/daemon-client-core.ts` | a gap is read page by page until nothing newer is left; a request that comes to nothing says whether it may have been carried out | a request outlives its connection and is made again on the next, under the ids that make it safe |
+| Paseo ([bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2), read on 2026-12-24) | `docs/timeline-sync.md`, `packages/client/src/daemon-client-core.ts`, `packages/client/src/creation` | a gap is read page by page until nothing newer is left; a request that comes to nothing says whether it may have been carried out | there only what creates an agent or a workspace is taken up again after a cut, and every other request ends with its connection; here each outlives it and is made again on the next, under the ids that make it safe |
 | Syncthing ([3875bc4](https://github.com/syncthing/syncthing/tree/3875bc4), read on 2026-12-24) | `lib/protocol/protocol.go` | nothing: a request ends with its connection there | the same as above |
 | rust-libp2p ([d1d9a59](https://github.com/libp2p/rust-libp2p/tree/d1d9a59), read on 2026-12-24) | `swarm/src/connection`, `protocols/request-response` | nothing: a request ends with its connection there too | the same as above |
-| Tailscale ([71dd0c8](https://github.com/tailscale/tailscale/tree/71dd0c8), read on 2026-12-24) | `derp/derphttp/mesh_client.go` | a new connection starts with all there is, then only news follows | a computer that returns tells only what is new, and nothing known is taken back |
+| Tailscale ([71dd0c84df](https://github.com/tailscale/tailscale/tree/71dd0c84df), read on 2026-12-24) | `derp/derphttp/mesh_client.go` | a new connection starts with all there is, then only news follows | a computer that returns tells only what is new, and nothing known is taken back |
 | robius-authentication (`crates/authentication/src/sys`, [f5dec09](https://github.com/project-robius/robius/tree/f5dec09145dfee714387d0c9e92cd872a9d292dc/crates/authentication/src/sys), read on 2026-12-24) | `apple.rs`, `windows/mod.rs`, `linux/mod.rs` | Touch ID, Windows Hello and polkit behind one trait (decision D108); a new context for each question on macOS, since a used one lets the next pass unasked | a question can be taken back and has a deadline; its words are refused when a person could not read them whole |
 | polkit (`src/polkit`, [d19a62d](https://github.com/polkit-org/polkit/tree/d19a62d5f94add1beb325fe29e5fba4fb5e9f126/src/polkit), read on 2026-12-24) | `polkitauthority.c` | the person is asked only for something they did themselves | there it is advice to the program that asks. Here the request waits in Eileen's own window, and only the person opens the check, so no agent chooses when |
 | Bitwarden (`desktop_native/biometric/src`, [6fdd01b](https://github.com/bitwarden/clients/tree/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/desktop_native/biometric/src), read on 2026-12-24) | `linux.rs`, `windows.rs`, `windows_focus.rs` | the check says only yes or no, and polkit shows none of the program's words | the whole request stands in Eileen's own window or terminal beside the system's |
@@ -136,9 +136,9 @@ requests' types go there, by amendment. The envelope stays here, since only this
   left, so a computer that asks on and does not read is cut off. A home that reads too slowly is cut off
   too, and reads on from its last entry over the next connection.
 - **Closing is told.** The agents end first, each home that has read all it missed hears how, and only
-  then do the connections say goodbye. From the closing on every request is refused, so a home that is
-  still reading, or that comes later, hears only that its agents are gone, once Eileen has started again
-  there.
+  then do the connections say goodbye. From the closing on nothing new is settled, and nothing is read. So
+  a home that is still reading, or that comes later, hears only that its agents are gone, once Eileen has
+  started again there. What was settled before still gets its answer.
 - **The agent that ended first makes room.** The book keeps 128 agents, and at most 32 run. What ended
   while a home was away is the last to go, so the home still finds how.
 
@@ -152,19 +152,25 @@ requests' types go there, by amendment. The envelope stays here, since only this
   whoever asks makes the ids: a computer that has done it already gives the same answer and does nothing. An
   interrupt has an id for the same reason. Without one, "stop that, do this instead" could end the work that
   was just given.
-- **What one run was asked is never asked of the next.** The next one does not know what the last one did.
-  Whoever waits is told that Eileen started again there. A request that was refused was not done, so it may
-  be made of any run.
+- **What one run may have done is never asked of the next.** The next one does not know what the last one
+  did. Whoever waits is told that Eileen started again there, and so is whoever asks the same again: the
+  last 1,024 requests are remembered for that. What was refused was not done, so it may be asked of any run.
+- **Nobody hears "too busy" of what may have been done.** An order can be done just before a cut, and asked
+  again of a computer that is closing by then. Whoever heard that it was refused would give it once more,
+  under another id. So a computer that closes looks whether it settled a request before, and a home that
+  asked for the same before takes "too busy" for no answer.
 - **A list, then pages, then news.** Each connection starts with a list. What is missing is read in pages
   from the last entry known, and an entry that comes by itself is told only if it is the next. So each is
   told once and in order, what the other computer no longer has is told as lost, and an agent that is gone
   stays gone.
 - **A slow connection stays usable.** An answer has 20 s, and waits behind all that was sent before it. So
-  no more than two pages are on their way at once, and an entry or a request is sent only while less than
-  64 KiB wait. This was tried on a simulated connection with up to four agents that wrote two megabytes
-  each: at 20 KiB a second all of it arrived and every order had its answer within 15 s, at 40 KiB within
-  8 s. With eight pages and a megabyte, as it was first built, much never arrived and orders ended without
-  an answer.
+  no more than two pages are on their way at once, those that people read among them, and an entry or a
+  request is sent only while less than 16 KiB wait besides answers. Nor does a page ask for more entries
+  than lately came in 5 s, or for more than one after a page that was late: whole, that one would be late
+  each time. All this was tried on a simulated connection with agents that wrote two megabytes each. At
+  20 KiB a second everything arrived and every order had its answer within 14 s, also while twelve people
+  read at once; at 40 KiB within 7 s. At 6 KiB everything arrived too, and no order went without an answer.
+  With eight pages and a megabyte, as it was first built, much never arrived and orders ended without one.
 - **The other computer may be broken or hostile.** Whatever it says, no entry is told twice or out of
   order, none is told that it did not give for that agent, nobody gets the answer to another's request, and
   what is kept has a limit. The `mesh_agents` fuzz target holds the home to this, and the book of agents
@@ -227,6 +233,9 @@ they are reached. Section 6.13 lists what it offers. What building it settled:
   `read` gives, so a new backend has less to build and no two recaps differ.
 - **`wait` and `question` come with it.** Both are made of `read` and the events, so a backend only
   carries requests. A backend may still bring its own.
+- **A reader gets what it asked for, or less.** Whatever the other computer sends, a page holds the next
+  entries, no more than were wanted, each within the limits of the contract. It may hold fewer, over a slow
+  connection down to one.
 - **An event is a hint.** Whoever waits looks at the agent itself, at once when something is told of it
   and every 10 s in any case, so a lost event costs seconds and nothing else.
 - **What was seen before is not told of a computer that fell silent.** A wait that ends then says so.
