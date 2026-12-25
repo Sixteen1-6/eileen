@@ -102,6 +102,31 @@ async fn an_interrupt_made_again_after_a_cut_ends_nothing_that_was_given_after_i
 }
 
 #[tokio::test(start_paused = true)]
+async fn what_was_done_before_a_cut_is_not_told_as_refused_by_a_computer_that_closes() {
+    let (remote, host) = (remote(), host());
+    // The second takes its time to end.
+    for (number, task) in [(1, "work"), (2, "hang")] {
+        host.ask(name::START, start(number, task)).unwrap();
+    }
+    let done = async {
+        // Its task, its start and the message.
+        while page(&host, 1).agent.last < 3 {
+            settle().await;
+        }
+    };
+    let network = async {
+        // It carries so little that the answer is still on its way.
+        during(linked_over(slow(4096)).await, (&remote, &host), done).await;
+        let ends = linked(1 << 16).await;
+        tokio::join!(host.close(), during(ends, (&remote, &host), pending::<End>()))
+    };
+    tokio::select! {
+        _ = network => unreachable!(),
+        answer = remote.carry(name::TELL, tell(1, 1, "deploy it")) => drop(answer.unwrap()),
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn what_an_agent_says_last_while_its_home_is_away_is_heard_though_others_start() {
     let (events, mut told) = broadcast::channel(1024);
     let (remote, host) = (Remote::new(MachineId::from_random([2; 16]), events), host());

@@ -190,6 +190,28 @@ impl Agents {
         }
     }
 
+    /// Whether this request was settled before, so that [`Agents::ask`] has nothing new to order
+    /// for it.
+    pub(crate) fn did(&self, asked: &str, with: &Body) -> bool {
+        let named = read(with.clone()).ok();
+        let Some(record) = named.and_then(|named: OneAgent| self.records.get(&named.agent)) else {
+            return false;
+        };
+        match asked {
+            name::START => true,
+            name::TELL => read(with.clone()).is_ok_and(|tell: TellAgent| {
+                record.told.iter().any(|(input, _)| *input == tell.input)
+            }),
+            name::ANSWER => read(with.clone()).is_ok_and(|answer: AnswerAgent| {
+                record.answered.iter().any(|(question, _)| *question == answer.question)
+            }),
+            name::INTERRUPT => read(with.clone())
+                .is_ok_and(|asked: InterruptAgent| record.interrupted.contains(&asked.input)),
+            name::STOP => record.takes_words().is_err(),
+            _ => false,
+        }
+    }
+
     fn start(
         &mut self,
         start: StartAgent,
