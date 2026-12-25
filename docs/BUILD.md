@@ -1925,6 +1925,9 @@ pub struct ToolCallRequest {
     pub paths: Vec<PathFact>,              // added by the runtime before the core sees the call
     pub urls: Vec<UrlFact>,                // likewise, for every URL in the arguments (section 2.12, "One URL rule")
     pub traceparent: Option<String>,
+    pub tool_use_id: Option<String>,       // the CLI's own id for the tool use, from CallMeta (section 3.3.9). Nobody
+                                           // checked it: it tells the calls of one tool in a session apart and proves
+                                           // nothing. A call of approve carries the id of the use it asks about
 }
 pub struct ToolResult { pub content: Vec<Content>, pub is_error: bool, pub verification: Option<Verification>,
                         pub output: Option<Untrusted<serde_json::Value>>,   // the op's structured result, matching its

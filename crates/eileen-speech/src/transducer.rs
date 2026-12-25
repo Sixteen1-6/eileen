@@ -39,8 +39,6 @@
 //! whose export made the graphs. The silent start, the end on a copy and the confidence differ
 //! from sherpa-onnx's; docs/wp/WP4-voice.md says how and why, with the rest of what was read.
 
-#![cfg_attr(not(test), expect(dead_code, reason = "the recognizer's networks run in it next"))]
-
 use crate::listen::Heard;
 
 /// The mel bands of a frame.

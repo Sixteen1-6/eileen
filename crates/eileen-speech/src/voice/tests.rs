@@ -9,6 +9,8 @@ use eileen_contracts::ids::WallTime;
 use eileen_contracts::speech::LanguageSupport;
 use eileen_stdx::clock::ManualClock;
 use tokio::sync::mpsc::error::TryRecvError;
+use tokio::sync::oneshot;
+use tokio::time::Instant;
 
 use super::conformance::Ids;
 use super::scripted::{Fault, NAME, Scripted, Streamed, sound};
@@ -18,7 +20,7 @@ use crate::synth::{Clause, Piece, Pieces, Stop, SynthError};
 /// A guard against a hang, never a measurement.
 const HANG: Duration = Duration::from_secs(20);
 
-fn start(synth: Scripted) -> (Voice, VoiceThread) {
+fn start(synth: Scripted) -> (Voice, EngineThread) {
     Voice::start(synth, Arc::new(ManualClock::new(WallTime(0)))).unwrap()
 }
 

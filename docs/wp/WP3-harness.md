@@ -975,15 +975,12 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     purpose of its own, and one of them goes by the words alone. Here one function gives one answer,
     and its table of cases is its test.
   - **Not recorded yet**: a signed-out CLI in Eileen's own session, as for the brain.
-  - **Left.** Section 3.3.8 wants `billing_error` and `account_on_hold` said with their own reason.
-    The harness knows both causes now and logs them, but neither `WorkerEvent` nor `BrainExit` can
-    carry them, so such a job still says that the worker reported an error; that is an amendment
-    first. `oauth_org_not_allowed` needs one of its own too: it counts as a missing sign-in, where
-    another account helps, but it is the organization that takes no subscription sign-in. A worker
-    whose CLI writes nothing for its first prompt, or no `result` after such a message, waits until
-    the user cancels the job: a worker has no deadline, and the brain has one. And a marked message
-    of a helper agent would count as the session's own: no session has helper agents in v0.1, and
-    whoever gives it some has to tell their messages apart anyway.
+  - **Left.** The causes that are about the account, and not about a sign-in, are
+    `wp3/account-reasons`'. A worker whose CLI writes nothing for its first prompt, or no `result`
+    after such a message, waits until the user cancels the job: a worker has no deadline, and the
+    brain has one. And a marked message of a helper agent would count as the session's own: no
+    session has helper agents in v0.1, and whoever gives it some has to tell their messages apart
+    anyway.
   - Tests: `eileen-stub-harness::it::signed_out::a_signed_out_cli_fails_the_job_with_that_reason`,
     `it::brain::a_signed_out_cli_ends_the_brain_with_that_reason`,
     `it::brain::a_failed_call_that_is_no_missing_sign_in_is_not_told_as_one`,
@@ -991,9 +988,58 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     `eileen-harness::stream::sign_in::tests::only_a_missing_sign_in_is_one`,
     `stream::retry::tests::a_message_marked_with_a_failed_call_is_the_clis_own`,
     `stream::tests::an_auth_failure_in_the_result_becomes_auth_failed`,
-    `worker::claude::tests::a_failed_turn_is_judged_by_the_cause_of_the_message_before_its_result`,
+    `worker::claude::tests::failed_turn::a_failed_turn_is_judged_by_the_cause_of_the_message_before_its_result`,
     `brain::tests::before_its_init_a_turn_takes_nothing_of_the_models` and five seeds of the
     `stream_json_line` corpus.
+
+- `wp3/account-reasons` (feature, the code behind `amend/account-reasons`): when Claude does not
+  serve the account that is signed in, a question and a job both say which of four reasons it is.
+  - **What was wrong.** With an unpaid bill, an account on hold or one that has to be verified, a
+    question got "Sorry, I could not get an answer to that" and a job "the worker reported an
+    error". An organization that takes no subscription sign-in was told as nobody being signed in,
+    and the check offered for that then found that somebody is.
+  - **Now.** `stream::sign_in` tells from the CLI's mark alone which causes are the account's:
+    `billing_error`, `account_on_hold`, `verification_required` and `oauth_org_not_allowed`. The
+    shared session is killed at the failed `result` that follows such a message, as it is for an
+    init that fails a check. A worker gives `Refused` with the problem in place of its `TurnDone`,
+    and a brain's `Exited` has it. The CLI can stay up after such a turn, and nothing else would
+    end the brain and say why.
+  - **Read**, on 2026-12-24. The vendor's list of errors (code.claude.com/docs/en/errors) and its
+    Agent SDK's types (0.3.358, `SDKAssistantMessageError`), which have `verification_required`
+    where the documentation does not. claude-agent-acp (`agentclientprotocol/claude-agent-acp` at
+    05afa93d, `src/session-failure-extension.ts`), Archon (`coleam00/Archon` at 4b8f3497,
+    `packages/providers/src/claude/failure.ts`) and teamclaude (`KarpelesLab/teamclaude` at
+    644ab8d4, `src/account-refusal.js`). And two under copyleft licences, which nothing is copied
+    from: agent-console (`cyl-castillo/agent-console` at 736c9edb, `src/lib/turnFailure.ts`) and
+    InvenTree-Importer (`MitchReyno/InvenTree-Importer` at ed40c65d,
+    `contracts/src/session-failure-text.ts`).
+  - **Taken.** Only the mark decides, so a new wording changes nothing (Archon). The account is
+    refused and not the request, so nothing is tried again on it (teamclaude). Nobody is told to
+    sign in to the same account again over a bill or a hold (agent-console).
+  - **Better than.** claude-agent-acp and Archon count the four as a limit, a sign-in or an access
+    that is missing, and advice that goes by that is wrong: Archon's is to sign in again, or to
+    wait. The last two name the causes (agent-console all but an account to verify), but not what to
+    do about a bill or a hold. Eileen answers a question with both, aloud, and fails a job with the
+    cause in plain words.
+  - **Not recorded yet**: none of the four in Eileen's own session. The stand-in plays them in the
+    shape of a missing sign-in, with the words that the vendor's list has. It has none for an
+    account to verify, so those are made up.
+  - **Left.** A used-up plan (`rate_limit`) still has no words of its own, for a question or a job.
+    A CLI that refuses to start can say why in a `result` of its own (`startup_failure_reason` in
+    the SDK's types), which Eileen does not read, so such a start is told without its reason. One
+    that marks its message and then exits with no `result` is told as a CLI that stopped: the log
+    alone has the cause. And BUILD.md also ends a job at its last `api_retry`, which nothing here
+    does: that line announces one more try, which may go well, and a failed `result` follows if not.
+  - Tests:
+    `eileen-stub-harness::it::signed_out::an_account_the_vendor_does_not_serve_ends_the_session_with_that_reason`,
+    `it::component::a_job_whose_account_is_not_served_is_refused_then_exits`,
+    `it::brain::an_account_the_vendor_does_not_serve_ends_the_brain_with_that_reason`,
+    `it::brain::a_failed_call_that_is_no_missing_sign_in_is_not_told_as_one`,
+    `eileen-harness::stream::sign_in::tests::four_causes_are_a_problem_of_the_account`,
+    `stream::sign_in::tests::only_a_missing_sign_in_is_one`,
+    `stream::tests::every_documented_retry_cause_is_named_and_others_are_kept_short`,
+    `worker::claude::tests::failed_turn::a_failed_turn_is_judged_by_the_cause_of_the_message_before_its_result`
+    and `worker::claude::tests::a_refusal_survives_a_dropped_wait_for_the_process_to_end`.
 
 - `amend/session-input` (`type: amendment`): two ways into a session that went past Eileen, found
   while an agent on a Mesh node was reviewed.

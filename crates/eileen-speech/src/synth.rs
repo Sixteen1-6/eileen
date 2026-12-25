@@ -5,8 +5,6 @@
 //! which hands it one clause at a time. The next `Say` goes only once the [`Piece::End`] of the
 //! one before is there, so a queue of one never refuses it.
 
-#![cfg_attr(not(test), expect(dead_code, reason = "the first voice engine uses the rest of it"))]
-
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -57,6 +55,13 @@ pub(crate) struct Clause {
     pub(crate) voice: String,
     /// The longest run of the model in phoneme ids, from [`run_ids`], for an engine whose model
     /// runs over ids; one that streams frames need not use it.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "since D101 no voice runs over ids; the voice suite still holds one to it"
+        )
+    )]
     pub(crate) ids_max: usize,
 }
 
@@ -169,6 +174,13 @@ impl Stop {
     /// when the clause is already stopped, as a .NET `CancellationToken`'s does, so a stop that
     /// comes between two runs is never missed. A hook must not hold this `Stop`: the two would
     /// keep each other, and the run's options, for good.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "no engine has a run another thread can stop yet (docs/wp/WP4-voice.md)"
+        )
+    )]
     pub(crate) fn hook(&self, hook: impl FnOnce() + Send + 'static) {
         let mut stopping = self.lock();
         if stopping.stopped {
