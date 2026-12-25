@@ -359,15 +359,18 @@ mod e2e {
         found
     }
 
-    /// The programs of the run that have not ended, by name: each is started with the folder's path
-    /// on its command line, and one that has ended has none.
+    /// The programs of the run that have not ended, by name: the run's folder is on the command line
+    /// of each that Eileen starts, and in the environment that whatever those start is given. One
+    /// that has ended has neither.
     fn running(folder: &Folder) -> Vec<String> {
         let place = folder.file("");
         let mut found = Vec::new();
         for entry in fs::read_dir("/proc").unwrap() {
-            let line = fs::read(entry.unwrap().path().join("cmdline")).unwrap_or_default();
-            let line = String::from_utf8_lossy(&line);
-            if line.contains(place.to_str().unwrap()) {
+            let process = entry.unwrap().path();
+            let read = |name| fs::read(process.join(name)).unwrap_or_default();
+            let line = String::from_utf8_lossy(&read("cmdline")).into_owned();
+            let told = format!("{line}{}", String::from_utf8_lossy(&read("environ")));
+            if told.contains(place.to_str().unwrap()) {
                 let program = line.split('\0').next().unwrap();
                 found.push(program.rsplit('/').next().unwrap().to_owned());
             }
