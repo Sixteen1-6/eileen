@@ -464,8 +464,8 @@ panels (`NSPanel`) that have neither a frame nor a shadow: the overlay, which le
 through, and above it the strip, which takes them. Both stand on every space, above every app's
 windows, the Dock and the menu bar, and leave the keyboard and the front to the user's app. A panel
 holds a finished picture, and gets a new one only when its layer changed, so nothing is drawn while
-the HUD stands still. The clicks and the news of the display come next, and then the program, whose
-tests show the windows: they need the first thread of a process, which a test does not have.
+the HUD stands still. The tests of the program show the windows, once there is one on a Mac: they
+need the first thread of a process, which a test does not have.
 
 - **Read.** Handy 0.10.3, whose overlay shows while the user dictates
   ([overlay.rs](https://github.com/cjpais/Handy/blob/v0.10.3/src-tauri/src/overlay.rs), MIT); the
@@ -501,6 +501,50 @@ tests show the windows: they need the first thread of a process, which a test do
     Apache-2.0), and Firefox gave it to its helper processes
     ([bug 1812567](https://bugzilla.mozilla.org/show_bug.cgi?id=1812567)). Here it stays for good, so
     the HUD cannot come to the front later either.
+
+### The HUD's clicks and wakes (`claude/project-thread-4aet1j`)
+
+`MacHudSurface` waits for the next event as `HudSurface` has it: a press of the main button on the
+strip, a change to the display, a call of the waker from another thread, or the end of the time. A
+wait costs nothing until one of them comes. Every click says `physical: false`, because nothing here
+can yet tell a press of the user's hand from one that a program made.
+
+- **Read.** GLFW 3.4
+  ([cocoa_window.m](https://github.com/glfw/glfw/blob/3.4/src/cocoa_window.m), zlib) and SDL 3.2.0
+  ([SDL_cocoaevents.m](https://github.com/libsdl-org/SDL/blob/release-3.2.0/src/video/cocoa/SDL_cocoaevents.m),
+  zlib). Ideas only; no code was copied.
+- **The same.** The app waits in `nextEventMatchingMask` until a date, and another thread ends that
+  with an event of the program's own, which it posts before all others. Each entry has an
+  autorelease pool of its own, because no loop of `AppKit`'s runs that would empty one.
+- **Better here.**
+  - GLFW posts an event for every call. Here one is on its way at a time, however often the core's
+    lines wake the HUD before it looks.
+  - Both hand every event on to `AppKit`. Here a press of the main button goes no further than the
+    HUD, so it can make no window the one with the keyboard.
+  - A click is where and when the button went down, and not where the pointer is by the time the HUD
+    looks. Both take the place inside the window, which counts from a corner of the window as it was
+    then: after a strip that grew or shrank since, the click would answer another button. Here it is
+    the place on the display, whatever the strip did since (`every_pixel_of_a_window_comes_back`).
+  - Both wait until a date. A wait here goes by the time since the Mac started, which nobody sets
+    back.
+  - The system tells of a change to the displays many times a second while it makes room for an HDR
+    picture. Chromium waits a twelfth of a second between two of those
+    ([screen_mac.mm](https://github.com/chromium/chromium/blob/140.0.7339.80/ui/display/mac/screen_mac.mm),
+    BSD-3-Clause). Here the frame is drawn again only when the first display has another size, place
+    or scale. Nobody can drag the panels, and the system leaves such windows where they are.
+  - A program that the user lets control the computer can move them all the same, as it can those of
+    every app, and on GitHub's Macs both stayed where one had put them (macOS 15.8, 26.7 and 27.0,
+    2026-12-25). `AppKit` tells the program whose window moved, so the HUD puts both back at once, and
+    all that they show counts as new then, since a click finds its button by the place where the strip
+    belongs. Chromium's dialogs wait again after such a move too
+    ([windows_stationarity_monitor_mac.mm](https://github.com/chromium/chromium/blob/140.0.7339.80/ui/views/windows_stationarity_monitor_mac.mm),
+    BSD-3-Clause), and stay where they were moved.
+- **Left.** A program can lay a window over the strip that lets clicks through, and a click then
+  agrees to something that the user does not see. Android drops a touch that went through the window
+  of another app, unless that one is faint
+  ([tapjacking](https://developer.android.com/privacy-and-security/risks/tapjacking)). On a Mac no
+  click counts as the user's yet. The first that does has to settle this too, and a tool that dims
+  the whole screen must not take every answer from the user.
 
 ## Surprises
 
