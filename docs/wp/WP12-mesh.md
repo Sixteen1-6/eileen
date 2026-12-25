@@ -84,7 +84,7 @@ Read in their code on 2026-12-23.
 | Paseo (`packages/server/src/server/agent`, [bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2/packages/server/src/server/agent)) | `tool-policy.ts`, the Claude provider | a question is held until somebody answers it or its turn ends | whoever starts an agent there picks what it may do unasked. Here a start names no permissions: one rule in the core's code says it for this computer's workers and for the agents of another |
 | Codex (`codex-rs`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf8/codex-rs), read on 2026-12-24) | `app-server/src/request_processors/thread_processor.rs`, `config/src/config_requirements.rs`, `config/src/constraint.rs` | the computer that runs the agent has the last word: a start whose approval policy or sandbox its own list does not have is refused | a start names a folder and nothing else to refuse. There, a start that may write also marks its folder as trusted for good in Codex's own settings, so the driver of stage S3 has to ask Codex not to |
 | Paseo (`packages/server/src/server/agent`, bc15df2) | `agent-manager.ts`, `agent-timeline-store-types.ts` | one book of agents for every vendor; numbered entries, read from the last one a reader has | what is kept is bounded, and a reader is told what was dropped; a session is one future, so none runs on that the book calls ended; a request made twice acts once |
-| Codex (`codex-rs/core/src/tools/handlers/multi_agents*`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf8/codex-rs/core/src/tools/handlers), read on 2026-12-24) | the tools for its own sub-agents: `spawn`, `message_tool`, `interrupt_agent` | starting returns at once, and to wait is a call of its own; an interrupt keeps the agent | a start whose answer was lost is made again by the same call, and starts no second agent |
+| Codex (`codex-rs/core/src/tools/handlers/multi_agents*`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf8/codex-rs/core/src/tools/handlers), read on 2026-12-24) | the tools for its own sub-agents: `spawn`, `message_tool`, `interrupt_agent` | starting returns at once, and to wait is a call of its own; an interrupt keeps the agent; an argument the tool does not take is refused, and so is an empty message | a start, a message or an interrupt whose answer was lost is made again by the same call, and is done once |
 | Paseo (`packages/server/src/server/agent`, [bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2/packages/server/src/server/agent), read on 2026-12-24) | `tools/paseo-tools.ts` | an agent is started, told more, interrupted and stopped by tools of their own | an answer keeps to its budget however much there is to tell, and says what it left out; an error says what to do next |
 | Paseo ([bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2), read on 2026-12-24) | `docs/timeline-sync.md`, `packages/client/src/daemon-client-core.ts` | a gap is read page by page until nothing newer is left; a request that comes to nothing says whether it may have been carried out | a request outlives its connection and is made again on the next, under the ids that make it safe |
 | Syncthing ([3875bc4](https://github.com/syncthing/syncthing/tree/3875bc4), read on 2026-12-24) | `lib/protocol/protocol.go` | nothing: a request ends with its connection there | the same as above |
@@ -193,14 +193,31 @@ of the nine are built: `mesh_list`, `mesh_start`, `mesh_tell`, `mesh_answer`, `m
   per character of the JSON, and shared out: a short text stays whole, and a long one keeps its start and
   its end. A computer with hundreds of agents leaves the others their room, and says how many it left out.
 - **An error says what to do next.** A model reads it as it reads an answer, so it names the computer, says
-  what was done and what was not, and which call helps.
-- **A call without an answer is made again by the same words.** The tools keep what it asked for, for five
-  minutes, with the ids it was asked with, so a node knows it again. A call that was answered is not kept:
-  three equal starts make three agents.
+  what was done, what was not and what nobody knows, and which call helps. What the other computer says
+  stands in quotes. The advice is Eileen's own: it goes by the code of a refusal, never by its words.
+- **A lost call is made again by the same words.** Its caller sees no id it could repeat. So the tools keep
+  a start, a message and an interrupt, with the ids they were asked with, for five minutes after the answer
+  was lost, and a computer that has done one already does nothing. It stays kept while nobody knows what
+  came of it, also when the computer cannot be reached the next time, is busy or sends what cannot be read.
+  A call that was answered is not kept: three equal starts make three agents. If that Eileen has started
+  again meanwhile, the call says so and asks nothing, since the next one does not know what the last one did.
+- **An interrupt that is meant anew can be taken for a lost one**, since it names its agent and nothing else.
+  It then ends nothing, shows the agent as working, and the next one is new. The other way round, the repeat
+  of an old interrupt could end work that was just given.
+- **An interrupt ends one turn.** Its answer waits up to twelve seconds for that turn to end, and not for
+  the next one, with which an agent goes on that has messages waiting.
+- **An argument that a tool does not take is refused by its name.** An agent that was given `dir` for
+  `folder` would otherwise start in an empty folder, and nobody would hear why. Neither Claude nor Codex
+  adds arguments of its own: what is theirs travels in `_meta`, beside them
+  (`docs/research/fixtures/wp3-approval/mcp-approve.json`; Codex's `core/src/mcp_tool_call.rs`).
 - **An agent stays on the computer it was first found on.** Another one that says it has that agent is not
   believed, and when two say so of an agent that is new to the tools, neither is asked anything.
+- **A computer's name comes before its id.** The person gives the name. The id is the computer's own choice,
+  so it could be the name of another one.
 - **One silent computer costs little.** A look at all of them ends after ten seconds, and the answers of
   the others are given.
+- **Known limit: a cancelled call runs on.** `eileen_mcp` cannot tell a tool that its caller gave up. The
+  same call made meanwhile is one of its own, so a start that is cancelled and repeated can make two agents.
 
 ## Not covered
 

@@ -4,24 +4,33 @@
 //! agents. The three that say what an agent did, `mesh_wait`, `mesh_recap` and `mesh_read`, are to
 //! come.
 //!
-//! - **An answer fits its tool's budget**, whatever another computer sent (`fit`). What is cut
-//!   or left out is said, with what to call for the rest.
-//! - **A call that got no answer is made again as it was.** Its caller sees no id it could repeat,
-//!   so the tools keep the request, and nothing starts or is told twice (`again`).
-//! - **A computer is named, an agent is not.** The person's word for a computer is enough when it
-//!   means one. An agent is its id alone, and stays on the computer it was first found on.
+//! - **An answer fits its tool's budget**, whatever another computer sent (`fit`). A text that was
+//!   cut shows where, and a list says how many agents it left out.
+//! - **A call whose answer was lost is made again by the same words** (`again`). Its caller sees no
+//!   id it could repeat, so for five minutes, and while this Eileen runs, the tools keep what a
+//!   start, a message or an interrupt asked for. A computer does nothing twice for one id, and what
+//!   was asked before its Eileen started again is not asked of the next one.
+//! - **A computer is named, an agent is not** (`find`). The person's word for a computer is enough
+//!   when it means one. An agent is its id alone, and stays on the computer it was first found on.
+//! - **An error is Eileen's own words** (`trouble`). It says what was done, or may have been, and
+//!   what to do next. What another computer says stands in it in quotes, and advises nothing.
+//! - An argument that a tool does not take is refused by its name (`args`), not passed over.
 //! - Every call ends within the time its spec declares, whatever another computer does.
 //! - No tool answers a permission request. Those go to the owner's core.
+//!
+//! Known limit: `eileen_mcp` cannot tell a tool that its caller gave up, so a cancelled call runs
+//! on, and the same call made meanwhile is one of its own.
 //!
 //! # Prior art
 //!
 //! Read on 2026-12-24: Codex's tools for its own sub-agents (1c48bf8, `multi_agents_v2`) and
 //! Paseo's MCP tools (bc15df2, `paseo-tools.ts`).
 //!
-//! - Taken: starting returns at once and waiting is a call of its own (both); an interrupt keeps
+//! - Taken: starting returns at once, and an agent is not started with an empty task or with an
+//!   argument the tool does not take (both); waiting is a call of its own, and an interrupt keeps
 //!   the agent (Codex).
 //! - Better here: an answer keeps to its budget however much there is to tell and says what it left
-//!   out, and a start whose answer was lost is made again without a second agent.
+//!   out, and a call whose answer was lost is made again without a second agent, message or end.
 
 mod again;
 mod args;
