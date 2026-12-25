@@ -40,26 +40,42 @@ Linux code build only on Linux. Fuzz through `cargo xtask`, from the repository 
 
 ```sh
 cargo xtask fuzz uia_text hud_line --minutes 5
+cargo xtask fuzz --prune uia_text hud_line
 cargo xtask fuzz --list
 cargo xtask fuzz --touched
 cargo xtask fuzz --build
 ```
 
-The first fuzzes the targets it names, `--list` prints the targets there are to fuzz, `--touched`
-those of them that the branch's commits touch, and `--build` builds every target, stubs too, to
-show that they build. A stub is not in the list and a run refuses it: its entry reads nothing, so
-a clean run would prove nothing.
+The first fuzzes the targets it names, `--prune` drops those of the inputs such runs have found
+that add nothing to the others, `--list` prints the targets there are to fuzz, `--touched` those of
+them that the branch's commits touch, and `--build` builds every target, stubs too, to show that
+they build. A stub is not in the list and a run refuses it: its entry reads nothing, so a clean run
+would prove nothing.
 
 A run is exclusive work, so it takes every build slot, and it fuzzes as many targets at once as
 it has compile jobs, each on a processor of its own. It copies the root `Cargo.lock` here and
-starts from the committed seeds and regressions. What it writes stays out of git: the inputs it
-finds in `target/fuzz-corpus/<target>/`, each target's output in `target/fuzz-logs/<target>.log`
-and a failing input in `artifacts/<target>/`. It ends with a report, also in
-`target/fuzz-report.md`: how many inputs each target ran and how much of the code they reached
-and, for a failure, what it said and the commands that replay it, which hold the failing input.
+starts from the committed seeds and regressions and from what earlier runs have found. What it
+writes stays out of git: the inputs it finds in `target/fuzz-corpus/<target>/`, each target's output
+in `target/fuzz-logs/<target>.log` and a failing input in `artifacts/<target>/`. It ends with a
+report, also in `target/fuzz-report.md`: how many inputs each target ran and how much of the code
+they reached and, for a failure, what it said and the commands that replay it, which hold the
+failing input.
 
 On GitHub, every pull request that changes code builds all the targets before it can merge
-(`fuzz-build`). The `long` workflow fuzzes the targets you name for as long as you say (Actions tab,
+(`fuzz-build`). The `nightly` workflow fuzzes every target for 10 minutes each, and an issue tells
+of what failed. The `long` workflow fuzzes the targets you name for as long as you say (Actions tab,
 "Run workflow"), and the `fuzz-10m` label on a pull request fuzzes the targets it touches for 10
-minutes each. The run's page shows the same report. The nightly lane, which will fuzz every target,
-and `cargo xtask fuzz-replay` are still to come.
+minutes each. The run's page shows the same report.
+
+All of them start from what the nights on `main` have found, and each night adds to it: the
+artifact `fuzz-corpus` of the newest `nightly` run that has kept one, with a folder for each target.
+A target that gets another name starts anew. For your own runs to start from it too:
+
+```sh
+gh run list --workflow nightly.yml --branch main
+nights="$(mktemp -d)"
+gh run download <run> --name fuzz-corpus --dir "$nights"
+mkdir -p fuzz/target/fuzz-corpus && cp -R "$nights/." fuzz/target/fuzz-corpus/
+```
+
+`cargo xtask fuzz-replay` is still to come.

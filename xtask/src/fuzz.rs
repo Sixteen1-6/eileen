@@ -6,9 +6,11 @@
 //!   seeds and regressions, as many at once as the guard gives compile jobs, since a target
 //!   keeps one processor busy. A run is exclusive work, so it takes every build slot. What it
 //!   writes stays out of git: each target's output in `fuzz/target/fuzz-logs/<target>.log`, the
-//!   inputs it finds in `fuzz/target/fuzz-corpus/<target>/`, a failing input in
-//!   `fuzz/artifacts/<target>/`, where cargo-fuzz puts it, and the report it prints at the end
-//!   ([`report`]) in `fuzz/target/fuzz-report.md`.
+//!   inputs it finds in `fuzz/target/fuzz-corpus/<target>/`, where the next run starts from them
+//!   too, a failing input in `fuzz/artifacts/<target>/`, where cargo-fuzz puts it, and the report
+//!   it prints at the end ([`report`]) in `fuzz/target/fuzz-report.md`.
+//! - `cargo xtask fuzz --prune <target>...` drops those of the inputs found that add nothing to
+//!   the others ([`prune`]), so that a corpus which grows run after run stays small.
 //! - `cargo xtask fuzz --build` builds every target, on Linux only, to show that each one builds:
 //!   it does not optimize them, which takes a quarter of the time a run's build does. CI's
 //!   `fuzz-build` job runs it on every pull request that changes code.
@@ -24,6 +26,7 @@
 //! the root toolchain, and rustup hands that one down to its children in the same variable, which
 //! outranks the file. It builds for this machine's target triple, named outright.
 
+mod prune;
 mod report;
 mod touched;
 
@@ -52,9 +55,9 @@ const GROWN: &str = "target/fuzz-corpus";
 pub(crate) const LOGS: &str = "target/fuzz-logs";
 pub(crate) const REPORT: &str = "target/fuzz-report.md";
 
-/// libFuzzer's limits for one input, the seconds after which it counts as a hang and the memory
-/// in MB after which it counts as a blow-up, and its closing count of the inputs it ran.
-const FUZZER_ARGS: [&str; 3] = ["-timeout=30", "-rss_limit_mb=2048", "-print_final_stats=1"];
+/// libFuzzer's limits for one input: the seconds after which it counts as a hang and the memory
+/// in MB after which it counts as a blow-up.
+const LIMITS: [&str; 2] = ["-timeout=30", "-rss_limit_mb=2048"];
 
 /// The minutes a target may take on top of its own, for a cold build of the crates under it. One
 /// that still runs after that hangs and is stopped. `fuzz.yml` gives a job time for that, so that
@@ -77,6 +80,7 @@ pub(crate) fn main(
 ) -> io::Result<ExitCode> {
     let result = match command {
         FuzzCommand::Run { guard, targets, minutes } => run(root, *guard, targets, *minutes, out),
+        FuzzCommand::Prune { guard, targets } => prune::main(root, *guard, targets, out),
         FuzzCommand::Build(guard) => build(root, *guard, out),
         FuzzCommand::List => fuzzable(root).and_then(|targets| print(&targets, out)),
         FuzzCommand::Touched { base } => fuzzable(root).and_then(|fuzzable| {
@@ -99,21 +103,14 @@ fn run(
     minutes: u32,
     out: &mut dyn Write,
 ) -> Result<ExitCode, String> {
-    if cfg!(windows) {
-        return Err("cargo-fuzz runs only on Linux and macOS; on Windows, run it in WSL".to_owned());
-    }
-    let entries = fuzz_entries(root).map_err(|error| error.to_string())?;
-    let targets = targets(&entries, names)?;
+    let targets = to_run(root, names)?;
     let toolchain = prepare(root)?;
     clear(root, names)
         .map_err(|error| format!("cannot make room for a run in {WORKSPACE}/target: {error}"))?;
     installed(root, &toolchain, out)?;
     let fuzzed = commit(root);
     let line = format!("cargo xtask fuzz {} --minutes {minutes}", names.join(" "));
-    let Work { options, steps, limit } = work(root, options, names, minutes, &toolchain);
-    let mut steps = steps.into_iter();
-    let ran = guard::run_side_by_side(&line, options, Vec::new(), &mut steps, limit, out)
-        .map_err(|error| error.to_string())?;
+    let ran = work(root, options, names, minutes, &toolchain).run(&line, out)?;
     if let Ran::Steps(ended) | Ran::CutShort(ended) = &ran {
         let ended = ended.iter().map(|(name, passed)| (name.as_str(), *passed)).collect();
         report_on(root, fuzzed, minutes, &targets, &ended, out)
@@ -122,7 +119,7 @@ fn run(
     crate::cargo_run::finish(&ran, &mut io::sink()).map_err(|error| error.to_string())
 }
 
-/// What a run asks of the build guard.
+/// What a run or a prune asks of the build guard.
 struct Work {
     options: GuardOptions,
     steps: Vec<Step>,
@@ -130,7 +127,40 @@ struct Work {
     limit: Duration,
 }
 
-/// The run of `names` for `minutes` each: exclusive work, a step and a log for each target.
+impl Work {
+    /// Exclusive work of `minutes` for each target, and what a build may take. A target comes with
+    /// cargo-fuzz's arguments and its log.
+    fn new<'a>(
+        root: &Path,
+        options: GuardOptions,
+        toolchain: &str,
+        minutes: u32,
+        targets: impl Iterator<Item = (&'a String, Vec<String>, String)>,
+    ) -> Self {
+        let workspace = root.join(WORKSPACE);
+        let steps = targets.map(|(name, args, log)| {
+            let mut step = step(name, args, root, toolchain);
+            step.invocation = step.invocation.logged_to(workspace.join(log));
+            // The report quotes the log, where colour codes are noise.
+            step.invocation = step.invocation.with_env([("CARGO_TERM_COLOR", "never")]);
+            step
+        });
+        Self {
+            options: GuardOptions { exclusive: true, ..options },
+            steps: steps.collect(),
+            limit: Duration::from_secs(u64::from(minutes + BUILD_MINUTES) * 60),
+        }
+    }
+
+    /// Does it, side by side.
+    fn run(self, command: &str, out: &mut dyn Write) -> Result<Ran, String> {
+        let Self { options, steps, limit } = self;
+        guard::run_side_by_side(command, options, Vec::new(), &mut steps.into_iter(), limit, out)
+            .map_err(|error| error.to_string())
+    }
+}
+
+/// The run of `names` for `minutes` each.
 fn work(
     root: &Path,
     options: GuardOptions,
@@ -138,20 +168,9 @@ fn work(
     minutes: u32,
     toolchain: &str,
 ) -> Work {
-    let workspace = root.join(WORKSPACE);
-    let exists = |path: &str| workspace.join(path).is_dir();
-    let steps = names.iter().map(|name| {
-        let mut step = step(name, run_args(name, minutes, &exists), root, toolchain);
-        step.invocation = step.invocation.logged_to(workspace.join(log(name)));
-        // The report quotes the log, where colour codes are noise.
-        step.invocation = step.invocation.with_env([("CARGO_TERM_COLOR", "never")]);
-        step
-    });
-    Work {
-        options: GuardOptions { exclusive: true, ..options },
-        steps: steps.collect(),
-        limit: Duration::from_secs(u64::from(minutes + BUILD_MINUTES) * 60),
-    }
+    let exists = |path: &str| root.join(WORKSPACE).join(path).is_dir();
+    let runs = names.iter().map(|name| (name, run_args(name, minutes, &exists), log(name)));
+    Work::new(root, options, toolchain, minutes, runs)
 }
 
 /// Prints the end of each failed target's log, then the report, which it also writes to
@@ -242,6 +261,14 @@ fn print(targets: &[String], out: &mut dyn Write) -> Result<ExitCode, String> {
     Ok(ExitCode::SUCCESS)
 }
 
+/// The named targets on a system that runs cargo-fuzz.
+fn to_run(root: &Path, names: &[String]) -> Result<Vec<(String, String)>, String> {
+    if cfg!(windows) {
+        return Err("cargo-fuzz runs only on Linux and macOS; on Windows, run it in WSL".to_owned());
+    }
+    targets(&fuzz_entries(root).map_err(|error| error.to_string())?, names)
+}
+
 /// Each named target with the crate of its entry, whose replay test runs what fuzzing finds.
 /// Fails on a target the fuzz workspace does not have, naming the ones it has, and on a stub.
 fn targets(
@@ -326,16 +353,27 @@ fn step(label: &str, args: Vec<String>, root: &Path, toolchain: &str) -> Step {
 /// cargo-fuzz's arguments for one run: the grown corpus first, where libFuzzer writes what it
 /// finds, then the committed seeds and regressions that exist, read only.
 fn run_args(target: &str, minutes: u32, exists: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let time = format!("-max_total_time={}", u64::from(minutes) * 60);
+    let folders = [format!("{GROWN}/{target}")];
+    // The last is libFuzzer's closing count of the inputs it ran.
+    fuzzer_args(target, folders, exists, &[&time, "-print_final_stats=1"])
+}
+
+/// cargo-fuzz's arguments to start a target's fuzzer with these folders, the committed ones and
+/// these options.
+fn fuzzer_args<const N: usize>(
+    target: &str,
+    folders: [String; N],
+    exists: &dyn Fn(&str) -> bool,
+    options: &[&str],
+) -> Vec<String> {
     let mut args = vec!["run".to_owned(), "--target".to_owned(), host().to_owned()];
-    args.extend([target.to_owned(), format!("{GROWN}/{target}")]);
-    for committed in [format!("corpus/{target}"), format!("regressions/{target}")] {
-        if exists(&committed) {
-            args.push(committed);
-        }
-    }
+    args.push(target.to_owned());
+    args.extend(folders);
+    let committed = [format!("corpus/{target}"), format!("regressions/{target}")];
+    args.extend(committed.into_iter().filter(|folder| exists(folder)));
     args.push("--".to_owned());
-    args.push(format!("-max_total_time={}", u64::from(minutes) * 60));
-    args.extend(FUZZER_ARGS.iter().map(|&arg| arg.to_owned()));
+    args.extend(options.iter().chain(&LIMITS).map(|&arg| arg.to_owned()));
     args
 }
 

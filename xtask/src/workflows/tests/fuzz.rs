@@ -22,12 +22,13 @@ fn each_part_keeps_what_a_failed_run_leaves() {
     }
 
     let steps = steps(&job);
-    let keep = &steps[position(&steps, &["uses: actions/upload-artifact@"])];
+    let keep = ["uses: actions/upload-artifact@", "\nname: fuzz-${{ matrix.part }}\n"];
+    let keep = &steps[position(&steps, &keep)];
     let (logs, report) = (crate::fuzz::LOGS, crate::fuzz::REPORT);
     for path in ["artifacts/", &format!("{logs}/"), report] {
         assert!(keep.contains(&format!("\nfuzz/{path}\n")), "{path} is kept: {keep}");
     }
-    assert!(keep.contains("if: always() && steps.fuzz.outcome != 'success'"), "{keep}");
+    assert!(keep.contains("\nif: ${{ !success() }}\n"), "{keep}");
 }
 
 /// Both jobs that need cargo-fuzz and its nightly install them the same way, before they use them.
@@ -73,6 +74,7 @@ fn the_jobs_pass_on_what_they_are_given() {
     let (plan, fuzz) = (job(FUZZ, "plan").join("\n"), job(FUZZ, "fuzz").join("\n"));
     for (job, line) in [
         (&plan, "commit: ${{ steps.plan.outputs.commit }}"),
+        (&plan, "corpus: ${{ steps.corpus.outputs.run }}"),
         (&plan, "parts: ${{ steps.plan.outputs.parts }}"),
         (&plan, "timeout: ${{ steps.plan.outputs.timeout }}"),
         (&plan, "fetch-depth: 0"),

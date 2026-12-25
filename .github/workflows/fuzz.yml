@@ -1,10 +1,15 @@
-# Fuzzing, for the workflows that call it (BUILD.md section 4.6). `long.yml` runs it on demand and
-# for the `fuzz-10m` label. `plan` picks the targets and splits them over the runners. Each runner
-# fuzzes four at once, one on each of its processors, and up to an hour's worth of them: building
-# the crates under them takes longer than most runs, so it is done once a runner and not once a
-# target. A runner's summary is the report `cargo xtask fuzz` writes: how much each target ran and,
-# for a failure, how to replay it. The inputs a failed runner found, its logs and its report are
-# kept as an artifact.
+# Fuzzing, for the workflows that call it (BUILD.md section 4.6): `nightly.yml`, and `long.yml` on
+# demand and for the `fuzz-10m` label. `plan` picks the targets and splits them over the runners.
+# Each runner fuzzes four at once, one on each of its processors, and up to an hour's worth of them:
+# building the crates under them takes longer than most runs, so it is done once a runner and not
+# once a target. A runner's summary is the report `cargo xtask fuzz` writes: how much each target
+# ran and, for a failure, how to replay it. The inputs a failed runner found, its logs and its
+# report are kept as an artifact.
+#
+# A run starts from what the nights on `main` have found, so that they build on each other and a
+# change to a parser meets all of it at once. With `keep`, it adds what it finds: each runner
+# prunes the inputs of its targets and hands them on, and `corpus` puts them in the place of what
+# there was, in one artifact for all targets, `fuzz-corpus`.
 #
 # It builds without a cache: a fuzzing key would take part of the 10 GB the lanes of every pull
 # request share, to save minutes of a run that takes an hour. Nor may it write one: `ref` can name
@@ -31,6 +36,10 @@ on:
         description: Minutes per target, 1 to 300
         type: string
         default: "10"
+      keep:
+        description: Add what is found to the corpus. Only a run of main on itself does
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -51,12 +60,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
+      actions: read # the corpus is an artifact
       contents: read
     outputs:
       commit: ${{ steps.plan.outputs.commit }}
+      corpus: ${{ steps.corpus.outputs.run }}
       parts: ${{ steps.plan.outputs.parts }}
       timeout: ${{ steps.plan.outputs.timeout }}
     steps:
+      - name: Find what main has found
+        id: corpus
+        uses: $/.github/actions/fuzz-corpus
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -132,6 +146,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: ${{ fromJSON(needs.plan.outputs.timeout) }}
     permissions:
+      actions: read # the corpus is an artifact
       contents: read
     strategy:
       fail-fast: false
@@ -147,6 +162,25 @@ jobs:
       - name: Install the toolchains and cargo-fuzz
         uses: $/.github/actions/cargo-fuzz
         timeout-minutes: 10
+      - name: Start from what main has found
+        if: needs.plan.outputs.corpus != ''
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          CORPUS: ${{ needs.plan.outputs.corpus }}
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          gh run download "$CORPUS" --name fuzz-corpus --dir "$RUNNER_TEMP/corpus"
+          mkdir -p fuzz/target/fuzz-corpus
+          for target in $TARGETS; do
+            if [ -d "$RUNNER_TEMP/corpus/$target" ]; then
+              mv "$RUNNER_TEMP/corpus/$target" fuzz/target/fuzz-corpus/
+              echo "$target: $(find "fuzz/target/fuzz-corpus/$target" -type f | wc -l) inputs"
+            else
+              echo "$target: none yet"
+            fi
+          done
       - name: Fuzz
         id: fuzz
         env:
@@ -174,8 +208,25 @@ jobs:
               "had started, their logs and failing inputs in the artifact \`$ARTIFACT\`." \
               >> "$GITHUB_STEP_SUMMARY"
           fi
+      - name: Drop the inputs that add nothing to the others
+        # Also after a failure, which says nothing about what the other targets have found.
+        if: inputs.keep && !cancelled() && steps.fuzz.outcome != 'skipped'
+        timeout-minutes: 15 # after that, all are handed on as they are
+        env:
+          TARGETS: ${{ matrix.targets }}
+        run: |
+          read -r -a targets <<< "$TARGETS"
+          cargo --locked xtask fuzz --prune "${targets[@]}"
+      - name: Hand on what the targets have now
+        if: inputs.keep && !cancelled() && steps.fuzz.outcome != 'skipped'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-corpus-${{ matrix.part }}
+          path: fuzz/target/fuzz-corpus/
+          retention-days: 1
+          overwrite: true # when the job is run again
       - name: Keep the failing inputs, the logs and the report
-        if: always() && steps.fuzz.outcome != 'success'
+        if: ${{ !success() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fuzz-${{ matrix.part }}
@@ -184,3 +235,48 @@ jobs:
             fuzz/target/fuzz-logs/
             fuzz/target/fuzz-report.md
           if-no-files-found: ignore
+
+  corpus:
+    name: corpus
+    needs: [plan, fuzz]
+    # What is kept comes from the code that was fuzzed, and `ref` can name anybody's.
+    if: >-
+      inputs.keep && !cancelled() && github.ref == 'refs/heads/main' && inputs.ref == ''
+      && needs.fuzz.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      actions: read # the corpus and what the runners hand on are artifacts
+    steps:
+      - name: Find what main has found by now
+        id: now
+        uses: $/.github/actions/fuzz-corpus
+      - name: Put what this run has found in its place
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BEGAN_WITH: ${{ needs.plan.outputs.corpus }}
+          NOW: ${{ steps.now.outputs.run }}
+        run: |
+          mkdir corpus
+          if [ -n "$NOW" ]; then
+            gh run download "$NOW" --name fuzz-corpus --dir corpus
+          fi
+          gh run download "$GITHUB_RUN_ID" --pattern 'fuzz-corpus-*' --dir parts
+          for part in parts/*/*/; do
+            target="$(basename "$part")"
+            # A target's inputs grew from those it had when the run began. If another run has added
+            # to those since, or an old night is run again, all stay until the next prune.
+            if [ "$NOW" = "$BEGAN_WITH" ] && [ "${NOW:-0}" -le "$GITHUB_RUN_ID" ]; then
+              rm -rf "corpus/$target"
+            fi
+            mkdir -p "corpus/$target"
+            cp -R "$part." "corpus/$target/"
+          done
+      - name: Keep it for the runs to come
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-corpus
+          path: corpus/
+          if-no-files-found: error
+          overwrite: true # when the job is run again
