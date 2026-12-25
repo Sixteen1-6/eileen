@@ -214,8 +214,19 @@ What the plan left open:
   believed, and when two say so of an agent that is new to the tools, neither is asked anything.
 - **One silent computer costs little.** A look at all of them ends after ten seconds, a wait's last look
   after five, and the answers of the others are given.
+- **A wait with nothing to tell has used its time.** A model that hears nothing at once asks again at once.
+  So an agent whose computer refuses, or sends what cannot be read, is looked at again every ten seconds,
+  and what ended a wait is told even when the look after it fails. A lost agent ends a wait at once, since
+  nothing brings it back.
 - **A permission does not end a wait.** Only the person can give it, in Eileen, so the caller would only
   wait again.
+- **A recap is computed, from the newest entry back.** It covers what can be read in its time, at most 1,024
+  entries, and counts the others in `older`. How the last turn went can lie before what it covers, and so
+  can the start of a tool that failed only now. For those it looks up to 1,024 entries further back. A tool
+  that began earlier still is not told as failed.
+- **Known limit: a recap that could not be read in time says that nothing failed.** Its `until` is 0, and
+  what a model reads of `mesh_wait` says to call `mesh_recap` then. The contract's `failed` has no word for
+  "not known".
 - **A computer's name comes before its id.** The person gives the name. The id is the computer's own choice,
   so it could be the name of another one.
 - **Known limit: a cancelled call runs on.** `eileen_mcp` cannot tell a tool that its caller gave up. The
