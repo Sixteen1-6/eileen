@@ -787,7 +787,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
     that a click can agree to also when it says anything else, or when any of its lines ends
     elsewhere than when it was read: at another size, in another font, or once the engine can lay
     out a text that it could not lay out for a moment. For that, each layout adds up all that the
-    engine answered about the panel, and a place counts only where the sum is the same
+    engine was asked and answered about the panel, and a place counts only where the sum is the same
     (`a_panel_that_asks_starts_over_when_the_engine_breaks_its_lines_elsewhere`). "Back" works at
     once, whoever clicks it.
   - The list of what the bypass mode let through gets its new calls at its top. So the place in it

@@ -36,8 +36,8 @@ pub struct Extent {
     pub width: u32,
 }
 
-/// An engine that adds up what it answers. Texts that have the same number when they are laid out
-/// again have the same lines. With another one, some of them may break elsewhere.
+/// An engine that adds up what it is asked and what it answers. Texts that have the same number when
+/// they are laid out again have the same lines. With another one, some of them may break elsewhere.
 #[derive(Debug)]
 pub(crate) struct Answers<'a> {
     engine: &'a dyn TextMeasure,
@@ -50,7 +50,8 @@ impl<'a> Answers<'a> {
         Self { engine, number: Cell::new(0xcbf2_9ce4_8422_2325) }
     }
 
-    /// The number of all its answers so far, their FNV-1a hash word by word.
+    /// The number of all its answers so far: the FNV-1a hash of what was asked and answered, word
+    /// by word.
     pub(crate) const fn number(&self) -> u64 {
         self.number.get()
     }
@@ -61,7 +62,7 @@ impl TextMeasure for Answers<'_> {
         let extent = self.engine.measure(content, width, size, weight);
         let [lines, widest] = extent.map_or([0; 2], |extent| [extent.lines, extent.width]);
         let add = |number: u64, word| (number ^ u64::from(word)).wrapping_mul(0x0100_0000_01b3);
-        self.number.set([lines, widest].into_iter().fold(self.number.get(), add));
+        self.number.set([width, size, lines, widest].into_iter().fold(self.number.get(), add));
         extent
     }
 }
@@ -108,34 +109,35 @@ mod tests {
     use super::{Answers, Extent, FixedWidth, TextMeasure};
     use crate::draw::Weight;
 
-    /// Gives the first text this answer, and every other the stand-in's.
+    /// Gives the first text this answer at any size, and every other text always the same one.
     #[derive(Debug)]
     struct First(Option<Extent>);
 
     impl TextMeasure for First {
-        fn measure(&self, content: &str, width: u32, size: u32, weight: Weight) -> Option<Extent> {
-            match content {
-                "first" => self.0,
-                _ => FixedWidth.measure(content, width, size, weight),
-            }
+        fn measure(&self, content: &str, _: u32, _: u32, _: Weight) -> Option<Extent> {
+            if content == "first" { self.0 } else { Some(Extent { lines: 1, width: 1 }) }
         }
     }
 
     #[test]
-    fn only_the_same_answers_add_up_to_the_same_number() {
-        let number = |first: Option<Extent>| {
+    fn only_the_same_answers_to_the_same_questions_add_up_to_the_same_number() {
+        let number = |first: Option<Extent>, width: u32, size: u32| {
             let engine = First(first);
             let answers = Answers::of(&engine);
             for text in ["first", "second"] {
-                let extent = answers.measure(text, 60, 10, Weight::Regular);
-                assert_eq!(extent, engine.measure(text, 60, 10, Weight::Regular));
+                let extent = answers.measure(text, width, size, Weight::Regular);
+                assert_eq!(extent, engine.measure(text, width, size, Weight::Regular));
             }
             answers.number()
         };
         let extent = |lines, width| Some(Extent { lines, width });
-        assert_eq!(number(extent(1, 30)), number(extent(1, 30)));
+        let same = number(extent(1, 30), 60, 10);
+        assert_eq!(number(extent(1, 30), 60, 10), same);
         for other in [None, extent(2, 30), extent(1, 31)] {
-            assert_ne!(number(extent(1, 30)), number(other), "{other:?}");
+            assert_ne!(number(other, 60, 10), same, "{other:?}");
+        }
+        for (width, size) in [(61, 10), (60, 11)] {
+            assert_ne!(number(extent(1, 30), width, size), same, "{size} pixels on {width}");
         }
     }
 

@@ -23,8 +23,8 @@ pub struct Pages {
 /// Where the user reads: the first line of the page that they turned to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Place {
-    /// Where a click agrees to what the panel says, all that the engine had answered about its
-    /// texts, as one number ([`crate::text::Answers`]).
+    /// Where a click agrees to what the panel says, all that the engine was asked and had answered
+    /// about its texts, as one number ([`crate::text::Answers`]).
     pub(crate) answers: Option<u64>,
     /// That line. Where rows come and go at the top of a panel, its block is counted from the end
     /// instead, from 1 on, so that it stays the same row.

@@ -341,10 +341,13 @@ fn at_another_size_a_panel_that_asks_starts_over_and_any_other_stays_about_where
         let pages = read(&state, &screen);
         let [.., before, last] = &pages[..] else { panic!("one page") };
         let place = turn(before, true).unwrap().to;
-        let mut larger = state.clone();
-        larger.layout.scale_pct = 110;
-        let first = turn(&lay_at(&larger, &screen, place), false).is_none();
-        assert_eq!(first, starts_over, "its lines break elsewhere at that size");
+        // At one percent less, this font is as large as before and only the column is narrower.
+        for scale_pct in [99, 110] {
+            let mut other = state.clone();
+            other.layout.scale_pct = scale_pct;
+            let first = turn(&lay_at(&other, &screen, place), false).is_none();
+            assert_eq!(first, starts_over, "its lines may break elsewhere at {scale_pct}%");
+        }
         assert_eq!(lay_at(&state, &screen, place), *last, "back at the size that it was read at");
     }
 }
