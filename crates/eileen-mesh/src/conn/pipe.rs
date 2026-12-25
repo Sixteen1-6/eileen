@@ -1,7 +1,11 @@
 //! The bytes of one connection each way, and its clock.
 
+#[cfg(test)]
+mod tests;
+
 use std::collections::VecDeque;
 use std::fmt;
+use std::ops::Range;
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
@@ -25,8 +29,8 @@ pub(super) struct Pipe<S> {
     out: Vec<u8>,
     /// How many bytes were sent.
     sent: u64,
-    /// Where each answer that has not left whole ends, counted in bytes since the start.
-    answers: VecDeque<u64>,
+    /// Where each answer that has not left whole begins and ends, counted in bytes since the start.
+    answers: VecDeque<Range<u64>>,
     /// Nothing more can be sent. What the other end sent before it left is still read.
     deaf: bool,
     /// Whether the line was given anything.
@@ -68,9 +72,21 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
         self.out.len()
     }
 
-    /// What was queued last answers a request of the other end's.
-    pub(super) fn answers(&mut self) {
-        self.answers.push_back(self.sent.saturating_add(self.out.len() as u64));
+    /// Where what is queued next begins, counted in bytes since the start.
+    pub(super) const fn end(&self) -> u64 {
+        self.sent.saturating_add(self.out.len() as u64)
+    }
+
+    /// What was queued since `from` answers a request of the other end's.
+    pub(super) fn answers(&mut self, from: u64) {
+        self.answers.push_back(from..self.end());
+    }
+
+    /// How many bytes wait that answer nothing.
+    pub(super) fn unasked(&self) -> u64 {
+        let waits = self.end().saturating_sub(self.sent);
+        let owed = self.answers.iter().map(|it| it.end.saturating_sub(it.start.max(self.sent)));
+        owed.fold(waits, u64::saturating_sub)
     }
 
     /// How many answers have not left whole.
@@ -173,7 +189,7 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
         self.deaf |= length == 0;
         self.out.drain(..length.min(self.out.len()));
         self.sent = self.sent.saturating_add(length as u64);
-        while self.answers.front().is_some_and(|end| *end <= self.sent) {
+        while self.answers.front().is_some_and(|answer| answer.end <= self.sent) {
             self.answers.pop_front();
         }
     }
@@ -190,25 +206,30 @@ impl<S: AsyncRead + AsyncWrite> Pipe<S> {
         if self.deaf { Err(End::Cut) } else { Ok(()) }
     }
 
-    /// Sends what waits, closes this end's half and waits for the other end to close its own.
+    /// Sends what waits, closes this end's half and waits for the other end to close its own. An
+    /// error if the connection broke instead, so that what was sent last may not have arrived.
     ///
     /// What it says meanwhile counts for nothing and still has to be read. A TCP connection that
     /// is dropped with something unread, or that gets more later, is reset, and a reset takes back
     /// whatever has not reached the other end yet.
-    pub(super) async fn leave(&mut self) {
+    pub(super) async fn leave(&mut self) -> std::io::Result<()> {
         let Self { read, write, buffer, out, .. } = self;
         let sends = async {
             while !out.is_empty() {
-                match write.write(out).await {
-                    Ok(length @ 1..) => drop(out.drain(..length)),
-                    // The other end is gone, which is what this end wants too.
-                    Ok(_) | Err(_) => return,
+                match write.write(out).await? {
+                    0 => return Err(std::io::ErrorKind::WriteZero.into()),
+                    length => drop(out.drain(..length)),
                 }
             }
             drop(write.shutdown().await);
+            Ok(())
         };
-        let reads = async { while matches!(read.read(buffer).await, Ok(1..)) {} };
-        tokio::join!(sends, reads);
+        let reads = async {
+            while read.read(buffer).await? > 0 {}
+            Ok(())
+        };
+        let (sent, heard) = tokio::join!(sends, reads);
+        sent.and(heard)
     }
 
     /// [`Pipe::leave`], for at most [`CLOSE_DEADLINE`].

@@ -1,6 +1,8 @@
 //! The tools over whole hosts, as a model calls them. The agents do what their messages say, and a
 //! computer can go away, keep silent, answer late or lose its answers.
 
+mod claims;
+mod ends;
 mod lost;
 mod recap;
 mod restart;
@@ -365,6 +367,11 @@ impl World {
         call(&self.tools, tool, args).await
     }
 
+    /// The same, with what the tool says beside its answer.
+    async fn hear(&self, tool: &str, args: Value) -> Result<(Value, Option<String>), String> {
+        hear(&self.tools, tool, args).await
+    }
+
     /// Starts an agent and gives its id.
     async fn start(&self, machine: &str, task: &str) -> Value {
         let args = json!({"machine": machine, "name": "player", "task": task});
@@ -413,6 +420,15 @@ impl World {
 
 /// Calls a tool. Gives what a recipe reads, or the words of an error.
 async fn call(tools: &MeshTools, tool: &str, args: Value) -> Result<Value, String> {
+    Ok(hear(tools, tool, args).await?.0)
+}
+
+/// Calls a tool, and gives what it says beside its answer too.
+async fn hear(
+    tools: &MeshTools,
+    tool: &str,
+    args: Value,
+) -> Result<(Value, Option<String>), String> {
     let all = specs().unwrap();
     let spec = all.iter().find(|spec| spec.name.as_str() == tool).unwrap();
     let asked = Instant::now();
@@ -420,12 +436,17 @@ async fn call(tools: &MeshTools, tool: &str, args: Value) -> Result<Value, Strin
     let passed = asked.elapsed();
     assert!(passed <= Duration::from_millis(spec.timeout_ms.into()), "{tool}: {passed:?}");
     assert!(spec.budget.holds(&result.content), "{tool}: {result:?}");
-    let [Content::Text(text)] = result.content.as_slice() else { panic!("{result:?}") };
+    let (text, beside) = match result.content.as_slice() {
+        [Content::Text(text)] => (text, None),
+        [Content::Text(text), Content::Text(beside)] => (text, Some(beside.get().clone())),
+        _ => panic!("{result:?}"),
+    };
     assert_eq!(result.is_error, result.output.is_none());
+    assert!(!result.is_error || beside.is_none(), "an error says it all: {result:?}");
     let Some(output) = &result.output else { return Err(text.get().clone()) };
     let read: Value = serde_json::from_str(text.get()).unwrap();
     assert_eq!(read, *output.get(), "a model and a recipe read the same");
-    Ok(read)
+    Ok((read, beside))
 }
 
 fn tools(net: &Net, clock: &Arc<ManualClock>, ids: &Arc<SeqIds>) -> MeshTools {
@@ -576,14 +597,14 @@ async fn a_call_that_was_given_up_is_taken_up_by_the_next_one() {
     world.net.set(0, Way::Mute);
     let given_up = timeout(SECOND, world.call("mesh_start", start.clone())).await;
     assert!(given_up.is_err());
-    world.net.set(0, Way::There);
-    // Two at once: one takes it up, and the other is a start of its own.
+    // Two at once are one call, whoever makes them.
+    world.net.set(0, Way::Late(1));
     let again = tokio::join!(
         world.call("mesh_start", start.clone()),
         world.call("mesh_start", start.clone()),
     );
-    assert_ne!(again.0.unwrap()["agent"], again.1.unwrap()["agent"]);
-    assert_eq!(world.count().await, [2]);
+    assert_eq!(again.0.unwrap()["agent"], again.1.unwrap()["agent"]);
+    assert_eq!(world.count().await, [1]);
 
     // Five minutes later nobody remembers what the first was about.
     world.net.set(0, Way::Mute);
@@ -591,7 +612,7 @@ async fn a_call_that_was_given_up_is_taken_up_by_the_next_one() {
     world.net.set(0, Way::There);
     sleep(SECOND * 300).await;
     world.call("mesh_start", start).await.unwrap();
-    assert_eq!(world.count().await, [4]);
+    assert_eq!(world.count().await, [3]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -695,4 +716,16 @@ async fn an_interrupt_ends_the_turn_and_keeps_the_agent() {
     let (interrupted, ()) = tokio::join!(world.call("mesh_interrupt", one), gone);
     assert_eq!(interrupted.unwrap()["state"], "working", "as it was last");
     assert_eq!(asked.elapsed(), SECOND * 14);
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_longest_folder_there_is_comes_back_whole() {
+    let world = World::new(&["Desk"]);
+    let path = r"C:\".to_owned() + &r"a\".repeat(510);
+    // JSON writes each `\` as two characters, so none takes more room than the second.
+    for folder in [path, r"\".repeat(1_024)] {
+        let args = json!({"machine": "Desk", "name": "a", "folder": folder, "task": "one"});
+        let started = world.call("mesh_start", args).await.unwrap();
+        assert_eq!(started["folder"], json!(folder));
+    }
 }

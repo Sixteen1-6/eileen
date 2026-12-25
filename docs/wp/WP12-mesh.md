@@ -24,6 +24,9 @@ WP12 owns `crates/eileen-mesh`, the `eileen mesh` subcommands, Mesh's fuzz targe
 | S1, link | the link itself, without IO, is built (2026-12-23); its fuzz target `mesh_link` too; the file of keys and paired computers (`eileen_mesh::roster`) too; it runs over a real TCP connection (`eileen_mesh::conn`), tried on one computer only, and over a simulated network that cuts, falls silent and damages bytes (`tests/it/sim.rs`); when to dial again is `eileen_mesh::redial`. What a fault lost is made good on the next connection, by S2's requests |
 | S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). `MeshBackend` with its conformance suite is built too (`eileen_mesh::backend`), and so are the requests over a cut connection, which follow another computer's agents without a gap (`eileen_mesh::remote`); the fuzz target of both sides is `mesh_agents`. `eileen_mesh::serve::Node` keeps a connection to each paired computer up, and pairs two computers with a code and a yes on both. All of it is tried over TCP on one computer only, with stand-ins for agents. A starter over `eileen-harness`, permission requests, `eileen mesh serve` and the MCP tools are next |
 | S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). `MeshBackend` with its conformance suite is built too (`eileen_mesh::backend`), and so are the loop of a connection (`eileen_mesh::serve`) and the requests over a cut one, which follow another computer's agents without a gap (`eileen_mesh::remote`); the fuzz target of both sides is `mesh_agents`. The nine MCP tools are built (`eileen_mesh::tools`), and nothing serves them yet. What keeps a connection to each paired computer up, a starter over `eileen-harness`, permission requests and `eileen mesh serve` are next |
+| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). `MeshBackend` with its conformance suite is built too (`eileen_mesh::backend`), and so are the loop of a connection (`eileen_mesh::serve`) and the requests over a cut one, which follow another computer's agents without a gap (`eileen_mesh::remote`); the fuzz target of both sides is `mesh_agents`. So is the starter that runs Claude over `eileen-harness` (`eileen_cli::mesh::starter`). What keeps a connection to each paired computer up, permission requests, `eileen mesh serve` and the MCP tools are next |
+| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). `MeshBackend` with its conformance suite is built too (`eileen_mesh::backend`), and so are the requests over a cut connection, which follow another computer's agents without a gap (`eileen_mesh::remote`); the fuzz target of both sides is `mesh_agents`. So is the starter that runs Claude over `eileen-harness` (`eileen_cli::mesh::starter`). `eileen_mesh::serve::Node` keeps a connection to each paired computer up, and pairs two computers with a code and a yes on both. That is tried over TCP on one computer only, with stand-ins for agents. Permission requests, `eileen mesh serve` and the MCP tools are next |
+| S2, node and Claude | the messages' greeting and envelope are built (`eileen_mesh::node`); so are the requests about agents (`eileen_contracts::mesh`) and the node's book of them, with numbered entries (`eileen_mesh::agents`), and `SessionStarter` with the host that drives its sessions (`eileen_mesh::host`). `MeshBackend` with its conformance suite is built too (`eileen_mesh::backend`), and so are the loop of a connection (`eileen_mesh::serve`) and the requests over a cut one, which follow another computer's agents without a gap (`eileen_mesh::remote`); the fuzz target of both sides is `mesh_agents`. So is the starter that runs Claude over `eileen-harness` (`eileen_cli::mesh::starter`). The nine MCP tools are built (`eileen_mesh::tools`), and nothing serves them yet. What keeps a connection to each paired computer up, permission requests and `eileen mesh serve` are next |
 | S3, Codex and the other routes | not started |
 | S4, relay and discovery | not started |
 | S5, phone | not started |
@@ -88,14 +91,10 @@ Read in their code on 2026-12-23.
 | Paseo (`packages/server/src/server/agent`, [bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2/packages/server/src/server/agent)) | `tool-policy.ts`, the Claude provider | a question is held until somebody answers it or its turn ends | whoever starts an agent there picks what it may do unasked. Here a start names no permissions: one rule in the core's code says it for this computer's workers and for the agents of another |
 | Codex (`codex-rs`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf8/codex-rs), read on 2026-12-24) | `app-server/src/request_processors/thread_processor.rs`, `config/src/config_requirements.rs`, `config/src/constraint.rs` | the computer that runs the agent has the last word: a start whose approval policy or sandbox its own list does not have is refused | a start names a folder and nothing else to refuse. There, a start that may write also marks its folder as trusted for good in Codex's own settings, so the driver of stage S3 has to ask Codex not to |
 | Paseo (`packages/server/src/server/access`, bc15df2, read on 2026-12-24) | `index.ts`, `pairing-offer.ts` | an invitation is good for one computer and can be taken back | it is good for a minute, not for a day, and whoever has it still needs two people's yes, where Paseo lets them in |
-| KDE Connect (`core/backends`, [45e8557](https://github.com/KDE/kdeconnect-kde/tree/45e8557/core/backends), read on 2026-12-24) | `pairinghandler.cpp`, `pairinghandler.h` | both screens show something to compare, and both people say yes | the side whose yes is last waits to hear that it arrived. There it counts as paired once the answer is handed to the socket. The other side waits 10 s longer than an answer may take. There both give up after the same 30 s, so an answer in the last second pairs only one |
+| KDE Connect (`core/backends`, [45e8557](https://github.com/KDE/kdeconnect-kde/tree/45e8557/core/backends), read on 2026-12-24) | `pairinghandler.cpp`, `pairinghandler.h` | both screens show one value made of both keys, whichever way round (`verificationKey()`, `pairinghandler.cpp:188-209`), and both people say yes | the value has 125 bits, too many to search for keys that make both screens agree. There it has 32, the first 8 hex digits of a hash of the keys and the time. The side whose yes is last waits to hear that it arrived. There it counts as paired once the answer is handed to the socket. The other side waits 10 s longer than an answer may take. There both give up after the same 30 s, so an answer in the last second pairs only one |
 | magic-wormhole ([fbe1a35](https://github.com/magic-wormhole/magic-wormhole/tree/fbe1a35), read on 2026-12-24) | `src/wormhole/_dilation/connector.py`, `connection.py` | all ways to the other side are tried at once; one side picks the connection, and the other learns which one it is by what is sent on it | the pick needs no message of its own, since the code can be used up on one connection only |
 | Matter ([connectedhomeip 5a205d1](https://github.com/project-chip/connectedhomeip/tree/5a205d1), read on 2026-12-24) | `src/app/server/CommissioningWindowManager.cpp`, `src/app/FailSafeContext.cpp` | nothing. A timer there undoes a pairing that was half made; here the half does no harm and pairing again replaces it | a wrong code costs nothing, since nobody guesses this one. There 20 of them close the window, so any stranger can |
 | Paseo (`packages/server/src/server/agent`, bc15df2) | `agent-manager.ts`, `agent-timeline-store-types.ts` | one book of agents for every vendor; numbered entries, read from the last one a reader has | what is kept is bounded, and a reader is told what was dropped; a session is one future, so none runs on that the book calls ended; a request made twice acts once |
-| robius-authentication (`crates/authentication/src/sys`, [f5dec09](https://github.com/project-robius/robius/tree/f5dec09145dfee714387d0c9e92cd872a9d292dc/crates/authentication/src/sys), read on 2026-12-24) | `apple.rs`, `windows/mod.rs`, `linux/mod.rs` | Touch ID, Windows Hello and polkit behind one trait (decision D108); a new context for each question on macOS, since a used one lets the next pass unasked | a question can be taken back and has a deadline; its words are refused when a person could not read them whole |
-| polkit (`src/polkit`, [d19a62d](https://github.com/polkit-org/polkit/tree/d19a62d5f94add1beb325fe29e5fba4fb5e9f126/src/polkit), read on 2026-12-24) | `polkitauthority.c` | the person is asked only for something they did themselves | there it is advice to the program that asks. Here the request waits in Eileen's own window, and only the person opens the check, so no agent chooses when |
-| Bitwarden (`desktop_native/biometric/src`, [6fdd01b](https://github.com/bitwarden/clients/tree/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/desktop_native/biometric/src), read on 2026-12-24) | `linux.rs`, `windows.rs`, `windows_focus.rs` | the check says only yes or no, and polkit shows none of the program's words | the whole request stands in Eileen's own window or terminal beside the system's |
-| Secretive (`SecretAgentKit`, [4a54399](https://github.com/maxgoedjen/secretive/blob/4a5439939ac42916ed1470f2c5a236a11737004a/Sources/Packages/Sources/SecretAgentKit/AuthenticationHandler.swift), read on 2026-12-24) | `AuthenticationHandler.swift` | one window at a time, the button that closes it says Deny, and a question that is over closes its window | none of its lasting yes: one check answers one question |
 | Zed (`crates/agent_servers`, [51241d4](https://github.com/zed-industries/zed/tree/51241d4/crates/agent_servers), read on 2026-12-24) | `acp.rs` | each message finds its session by its id | there all sessions share one queue without a maximum, and somebody has to ask for the end of one that nobody took; here each has a queue of its own with a maximum, and a session that nobody holds is always told to end |
 | vibe-kanban (`crates/executors`, [09576b3e65](https://github.com/BloopAI/vibe-kanban/tree/09576b3e65/crates/executors), read on 2026-12-24) | the executors | each vendor's CLI behind one trait | there a start hands back a process that somebody else has to end, and only the start shows that a CLI is missing; here one future is the whole agent, and a node offers only what is there |
 | Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2, read on 2026-12-24) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
@@ -104,12 +103,19 @@ Read in their code on 2026-12-23.
 | Codex (`codex-rs/core/src/tools/handlers/multi_agents*`, [1c48bf8](https://github.com/openai/codex/tree/1c48bf8/codex-rs/core/src/tools/handlers), read on 2026-12-24) | the tools for its own sub-agents: `spawn`, `wait`, `message_tool`, `interrupt_agent` | starting returns at once, and to wait is a call of its own; an interrupt keeps the agent; its last message is its report; an argument the tool does not take is refused, and so is an empty message | a start, a message or an interrupt whose answer was lost is made again by the same call, and is done once; a wait gives the recap of whoever is ready, and says who works, whose computer is away and who is lost |
 | Paseo (`packages/server/src/server/agent`, [bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2/packages/server/src/server/agent), read on 2026-12-24) | `tools/paseo-tools.ts`, `activity-curator.ts` | an agent is started, told more, interrupted and stopped by tools of their own; what it did is shown by each tool's name and what that was used on | an answer keeps to its budget however much there is to tell, and says what it left out; an error says what to do next; the same use is shown once and counted; any caller can wait for agents, where no tool there waits and only a caller that Paseo runs itself is sent a message later |
 | Paseo ([bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2), read on 2026-12-24) | `docs/timeline-sync.md`, `packages/client/src/daemon-client-core.ts` | a gap is read page by page until nothing newer is left; a request that comes to nothing says whether it may have been carried out | a request outlives its connection and is made again on the next, under the ids that make it safe |
+| Paseo ([bc15df2](https://github.com/getpaseo/paseo/tree/bc15df2), read on 2026-12-24) | `docs/timeline-sync.md`, `packages/client/src/daemon-client-core.ts`, `packages/client/src/creation` | a gap is read page by page until nothing newer is left; a request that comes to nothing says whether it may have been carried out | there only what creates an agent or a workspace is taken up again after a cut, and every other request ends with its connection; here each outlives it and is made again on the next, under the ids that make it safe |
 | Syncthing ([3875bc4](https://github.com/syncthing/syncthing/tree/3875bc4), read on 2026-12-24) | `lib/protocol/protocol.go` | nothing: a request ends with its connection there | the same as above |
 | rust-libp2p ([d1d9a59](https://github.com/libp2p/rust-libp2p/tree/d1d9a59), read on 2026-12-24) | `swarm/src/connection`, `protocols/request-response` | nothing: a request ends with its connection there too | the same as above |
-| Tailscale ([71dd0c8](https://github.com/tailscale/tailscale/tree/71dd0c8), read on 2026-12-24) | `derp/derphttp/mesh_client.go` | a new connection starts with all there is, then only news follows | a computer that returns tells only what is new, and nothing known is taken back |
+| Tailscale ([71dd0c84d](https://github.com/tailscale/tailscale/tree/71dd0c84df5ff1b85cbe07bf5bdcef1a51b48238), read on 2026-12-24) | `derp/derphttp/mesh_client.go` | a new connection starts with all there is, then only news follows | a computer that returns tells only what is new, and nothing known is taken back |
 | Syncthing (3875bc4, read on 2026-12-24) | `lib/connections` | all addresses of a computer are dialled side by side, each a little after the one before | the newest connection takes the place of the older. There it is refused until the old one has been silent for five minutes |
-| Tailscale (71dd0c8, read on 2026-12-24) | `control/controlhttp`, `derp/derphttp/mesh_client.go` | the first address on which the computer proves itself wins | a quiet connection is replaced before it is given up. There and in Syncthing its end comes first |
+| Tailscale (71dd0c84d, read on 2026-12-24) | `control/controlhttp`, `derp/derphttp/mesh_client.go` | the first address on which the computer proves itself wins | a quiet connection is replaced before it is given up. There and in Syncthing its end comes first |
 | rust-libp2p (d1d9a59, read on 2026-12-24) | `swarm/src/connection/pool/concurrent_dial.rs` | either a limit on how many addresses are dialled at once, or a short delay before each | both together |
+| robius-authentication (`crates/authentication/src/sys`, [f5dec09](https://github.com/project-robius/robius/tree/f5dec09145dfee714387d0c9e92cd872a9d292dc/crates/authentication/src/sys), read on 2026-12-24) | `apple.rs`, `windows/mod.rs`, `linux/mod.rs` | Touch ID, Windows Hello and polkit behind one trait (decision D108); a new context for each question on macOS, since a used one lets the next pass unasked | a question can be taken back and has a deadline; its words are refused when a person could not read them whole |
+| polkit (`src/polkit`, [d19a62d](https://github.com/polkit-org/polkit/tree/d19a62d5f94add1beb325fe29e5fba4fb5e9f126/src/polkit), read on 2026-12-24) | `polkitauthority.c` | the person is asked only for something they did themselves | there it is advice to the program that asks. Here the request waits in Eileen's own window, and only the person opens the check, so no agent chooses when |
+| Bitwarden (`desktop_native/biometric/src`, [6fdd01b](https://github.com/bitwarden/clients/tree/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/desktop_native/biometric/src), read on 2026-12-24) | `linux.rs`, `windows.rs`, `windows_focus.rs` | the check says only yes or no, and polkit shows none of the program's words | the whole request stands in Eileen's own window or terminal beside the system's |
+| Secretive (`SecretAgentKit`, [4a54399](https://github.com/maxgoedjen/secretive/blob/4a5439939ac42916ed1470f2c5a236a11737004a/Sources/Packages/Sources/SecretAgentKit/AuthenticationHandler.swift), read on 2026-12-24) | `AuthenticationHandler.swift` | one window at a time, the button that closes it says Deny, and a question that is over closes its window | none of its lasting yes: one check answers one question |
+| Zed (`crates/agent_servers`, [51241d4](https://github.com/zed-industries/zed/tree/51241d4/crates/agent_servers), read on 2026-12-24) | `acp.rs` | each message finds its session by its id | there all sessions share one queue without a maximum, and somebody has to ask for the end of one that nobody took; here each has a queue of its own with a maximum, and a session that nobody holds is always told to end |
+| vibe-kanban (`crates/executors`, [09576b3e65](https://github.com/BloopAI/vibe-kanban/tree/09576b3e65/crates/executors), read on 2026-12-24) | the executors | each vendor's CLI behind one trait | there a start hands back a process that somebody else has to end, and only the start shows that a CLI is missing; here one future is the whole agent, and a node offers only what is there |
 | Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2, read on 2026-12-24) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
 
 ## What nodes say to each other
@@ -151,9 +157,9 @@ requests' types go there, by amendment. The envelope stays here, since only this
   left, so a computer that asks on and does not read is cut off. A home that reads too slowly is cut off
   too, and reads on from its last entry over the next connection.
 - **Closing is told.** The agents end first, each home that has read all it missed hears how, and only
-  then do the connections say goodbye. From the closing on every request is refused, so a home that is
-  still reading, or that comes later, hears only that its agents are gone, once Eileen has started again
-  there.
+  then do the connections say goodbye. From the closing on nothing new is settled, and nothing is read. So
+  a home that is still reading, or that comes later, hears only that its agents are gone, once Eileen has
+  started again there. What was settled before still gets its answer.
 - **The agent that ended first makes room.** The book keeps 128 agents, and at most 32 run. What ended
   while a home was away is the last to go, so the home still finds how.
 
@@ -167,19 +173,25 @@ the plan left open:
   whoever asks makes the ids: a computer that has done it already gives the same answer and does nothing. An
   interrupt has an id for the same reason. Without one, "stop that, do this instead" could end the work that
   was just given.
-- **What one run was asked is never asked of the next.** The next one does not know what the last one did.
-  Whoever waits is told that Eileen started again there. A request that was refused was not done, so it may
-  be made of any run.
+- **What one run may have done is never asked of the next.** The next one does not know what the last one
+  did. Whoever waits is told that Eileen started again there, and so is whoever asks the same again: the
+  last 1,024 requests are remembered for that. What was refused was not done, so it may be asked of any run.
+- **Nobody hears "too busy" of what may have been done.** An order can be done just before a cut, and asked
+  again of a computer that is closing by then. Whoever heard that it was refused would give it once more,
+  under another id. So a computer that closes looks whether it settled a request before, and a home that
+  asked for the same before takes "too busy" for no answer.
 - **A list, then pages, then news.** Each connection starts with a list. What is missing is read in pages
   from the last entry known, and an entry that comes by itself is told only if it is the next. So each is
   told once and in order, what the other computer no longer has is told as lost, and an agent that is gone
   stays gone.
 - **A slow connection stays usable.** An answer has 20 s, and waits behind all that was sent before it. So
-  no more than two pages are on their way at once, and an entry or a request is sent only while less than
-  64 KiB wait. This was tried on a simulated connection with up to four agents that wrote two megabytes
-  each: at 20 KiB a second all of it arrived and every order had its answer within 15 s, at 40 KiB within
-  8 s. With eight pages and a megabyte, as it was first built, much never arrived and orders ended without
-  an answer.
+  no more than two pages are on their way at once, those that people read among them, and an entry or a
+  request is sent only while less than 16 KiB wait besides answers. Nor does a page ask for more entries
+  than lately came in 5 s, or for more than one after a page that was late: whole, that one would be late
+  each time. All this was tried on a simulated connection with agents that wrote two megabytes each. At
+  20 KiB a second everything arrived and every order had its answer within 14 s, also while twelve people
+  read at once; at 40 KiB within 7 s. At 6 KiB everything arrived too, and no order went without an answer.
+  With eight pages and a megabyte, as it was first built, much never arrived and orders ended without one.
 - **The other computer may be broken or hostile.** Whatever it says, no entry is told twice or out of
   order, none is told that it did not give for that agent, nobody gets the answer to another's request, and
   what is kept has a limit. The `mesh_agents` fuzz target holds the home to this, and the book of agents
@@ -196,7 +208,9 @@ answer.
   is dialled beside after 9 s and goes on until the new one is up. With 12 s, as planned at first, an outage
   of one second cost 11.
 - **A computer is back within 10 s of the network**, also when the network goes once more during a dial. So
-  each step of a dial has 5 s: finding the addresses, opening a connection, the proof and the greeting.
+  each step of a dial has 5 s: finding the addresses, opening a connection, the proof and the greeting. Only
+  a home that is known by a name can take longer: while the network is gone the system may need a minute to
+  give up on a name, and no more than 8 are looked up at once.
 - **A stranger elsewhere keeps no computer out.** 128 connections may be unproven at once, for 10 s each,
   and a newcomer gets the oldest place of whoever holds the most. Somebody at the computer's own address,
   behind the same router for one, or with an address for each place, has to take all of them while it
@@ -204,12 +218,18 @@ answer.
   open file, of which a program that was started from a terminal on macOS often has 256, so there are no
   more. The plan's limit of 4 for each address would shut out computers behind one router.
 - **Forgetting counts at once**, also while the disk does not answer. It is stored even if nobody waits for
-  that any more, and in its turn, so a forgotten computer does not return with the next start.
+  that any more, and in its turn, so a forgotten computer does not return with the next start. A node that
+  ends waits a second for it, and tries again what could not be stored. Computers that meet for the first
+  time do not wait for their disks either: one whose id could not be stored gives the same one again.
 - **A fault in this program costs a connection and no computer.** A starter that panics when it is asked
-  what can start offers nothing. A task that keeps a computer and panics is begun again after 5 s.
+  what can start offers nothing. A task that keeps a computer and panics is begun again after 5 s, or every
+  10 s if it panics at once each time. Whoever connects is answered inside the task that runs the node, so a
+  panic there is caught, and ends that connection and nothing else.
 - **The log says who came and went, and why**, but for each computer only every 10 s. One that comes and
-  goes without end would else push everything else out of it.
-- **Closing takes 17 s at the most.** The agents end, the homes hear how, and then come the goodbyes.
+  goes without end would else push everything else out of it. The same holds for whatever else can happen
+  without end: a computer that says it is another one, connections that cannot be taken, and faults.
+- **Closing takes 18 s at the most.** The agents end within 12 s, the homes hear how and goodbye within 5,
+  and who is paired is stored within 1.
 
 ## Claude on a node, as built
 
@@ -306,6 +326,46 @@ only computers whose people both said yes are ever paired.
 - **A permission is denied at once for now.** The CLI asks for one through `approve`. Nobody at the home
   can give it yet, so the agent is told to go on without it or to ask with `ask_user`.
 
+## Pairing, as built
+
+One computer shows a code (`eileen_mesh::serve::Node::invite`), and it is typed on the other
+(`Node::join`). The one that showed it gives the other one orders from then on. What building it settled:
+
+- **Both people compare one value and say yes.** D96 wants both of them asked, since the code alone cannot
+  stand for the yes of whoever typed it. Somebody who saw it on the screen could join first and be given the
+  orders, answer at the home's address and give them, or sit between the two and do both. At first each
+  computer showed the fingerprint of the one it met, as D96 says, and its person was to see whether the other
+  one showed the same. With somebody in between, both did: the stranger's. So both now show one value made of
+  both keys (`eileen_mesh::link::Comparison`), which is the same on both only if they met each other. It has
+  25 characters because a stranger can look beforehand for keys that make the two values agree. With 125 bits
+  that takes about 2^62 keys for each side.
+- **A code can be taken back until it is proved.** It is good for one computer and one minute. A newer
+  code, or closing the question, takes it back also from a connection that has asked to pair already.
+- **All addresses of a name are tried at once.** A stranger at one of them can take the connection and say
+  nothing. One address after the other, each such stranger cost 10 s of the code's minute. Now the other
+  computer dials them side by side, and is through with all of them within 21 s. The home proves itself
+  only on the connection that used up the code, so both always settle on the same one.
+- **The last yes has to arrive.** Each person has 120 s, and the computer whose person said yes first waits
+  10 s longer. The one whose person says yes last is paired only when the other one has hung up, as that
+  one does when it hears the yes. Only a clean end within 10 s says so, and time asleep counts. A connection
+  that was reset may have lost the yes, and one that ended later may have been given up.
+- **One of the two can still end up paired alone**, if the connection breaks at that moment. No exchange of
+  messages rules that out. Mostly it is the one whose person said yes first: it heard the last yes and hung
+  up, and the other one did not learn that in time. It is the other one if the first hung up without
+  pairing, because it gave up while that yes was on its way, or because nothing came after that yes, not
+  even a goodbye.
+- **Pairing again puts that right**, and the two talk at once. Until then two that were not paired before
+  cannot talk. Two that were, and wanted to change their roles, each count the other as their home, or each
+  as the one that takes their orders, and neither can give the other any.
+- **The last yes cannot be taken back**, since the other computer may have heard it. So the rest is done
+  even if the person closes the question then, for as long as the program runs: one that is told to stop waits
+  for it (`Node::settled`). Before that yes is sent, the computer makes sure that it can pair: it keeps a
+  place for the other one among the 16, so two that pair at once never get the same place.
+
+`serve/tests/pairing/drawn.rs` draws pairings from a seed, with a network that cuts, holds, delays, damages
+and doubles messages, slow people, newer codes and others who come with the code or without. It checks that
+only computers whose people both said yes are ever paired.
+
 ## The backend trait, as built
 
 `eileen_mesh::backend` is what the tools, the core's jobs and the HUD see: computers and agents, never how
@@ -315,6 +375,9 @@ they are reached. Section 6.13 lists what it offers. What building it settled:
   `read` gives, so a new backend has less to build and no two recaps differ.
 - **`wait` and `question` come with it.** Both are made of `read` and the events, so a backend only
   carries requests. A backend may still bring its own.
+- **A reader gets what it asked for, or less.** Whatever the other computer sends, a page holds the next
+  entries, no more than were wanted, each within the limits of the contract. It may hold fewer, over a slow
+  connection down to one.
 - **An event is a hint.** Whoever waits looks at the agent itself, at once when something is told of it
   and every 10 s in any case, so a lost event costs seconds and nothing else.
 - **What was seen before is not told of a computer that fell silent.** A wait that ends then says so.
@@ -334,24 +397,46 @@ What the plan left open:
   their room, and says how many it left out.
 - **An error says what to do next.** A model reads it as it reads an answer, so it names the computer, says
   what was done, what was not and what nobody knows, and which call helps. What the other computer says
-  stands in quotes. The advice is Eileen's own: it goes by the code of a refusal, never by its words.
+  stands in quotes. A text is cut before it is quoted, never after, so no words of another computer end
+  their quotes early and pass for Eileen's. The advice is Eileen's own: it goes by the code of a refusal,
+  never by its words.
 - **A lost call is made again by the same words.** Its caller sees no id it could repeat. So the tools keep
   a start, a message and an interrupt, with the ids they were asked with, for five minutes after the answer
-  was lost, and a computer that has done one already does nothing. It stays kept while nobody knows what
+  was lost, those that this computer slept counted, and a computer that has done one already does nothing.
+  The computer of a start may be named otherwise the next time. The call stays kept while nobody knows what
   came of it, also when the computer cannot be reached the next time, is busy or sends what cannot be read.
-  A call that was answered is not kept: three equal starts make three agents. If that Eileen has started
-  again meanwhile, the call says so and asks nothing, since the next one does not know what the last one did.
+  A call that was answered is not kept: three equal starts, one after the other, make three agents. If that
+  Eileen has started again meanwhile, the call says so and asks nothing, since the next one does not know
+  what the last one did.
+- **Whoever means a lost call twice words it otherwise**, and its error says so. The same words within the
+  five minutes are the lost call, whatever a list showed meanwhile. If the agent of a lost start has ended
+  by then, the call says that it ran, and the next one starts another: one that starts by itself could do
+  the work twice, and the ended one for an answer would read as if none could be started.
+- **A call made again while the first still waits is that one.** `eileen_mcp` cannot tell a tool that its
+  caller gave up, so a cancelled call runs on, and the client makes it again meanwhile. Equal calls made
+  side by side are therefore one too: whoever wants several agents at once names them apart. The other way
+  round, a second agent would work unseen.
 - **An interrupt that is meant anew can be taken for a lost one**, since it names its agent and nothing else.
   It then ends nothing, shows the agent as working, and the next one is new. The other way round, the repeat
   of an old interrupt could end work that was just given.
 - **An interrupt ends one turn.** Its answer waits up to twelve seconds for that turn to end, and not for
-  the next one, with which an agent goes on that has messages waiting.
+  the next one, with which an agent goes on that has messages waiting. If the end was not seen, because it
+  takes longer or the computer went away, words beside the answer say so, and the same call asks about the
+  same turn, also after its end. But only once: the one after that is new, or nobody could end the next
+  turn. The answer of `mesh_stop` says the same of the agent's end. When the agent is gone meanwhile, with
+  its Eileen or with the pairing, both say that, and never show it as working.
 - **An argument that a tool does not take is refused by its name.** An agent that was given `dir` for
   `folder` would otherwise start in an empty folder, and nobody would hear why. Neither Claude nor Codex
   adds arguments of its own: what is theirs travels in `_meta`, beside them
   (`docs/research/fixtures/wp3-approval/mcp-approve.json`; Codex's `core/src/mcp_tool_call.rs`).
-- **An agent stays on the computer it was first found on.** Another one that says it has that agent is not
-  believed, and when two say so of an agent that is new to the tools, neither is asked anything.
+- **An agent stays on the computer it was first known to be on**: the one it was started on, or the one that
+  had it when every paired computer said what it has. Another one that says so later is not believed: calls
+  go to the first, and a list leaves the claim out and says that it did. While a computer cannot be asked,
+  nothing is remembered, since it may have the agent first. If just one of the others has it, that one is
+  asked for this call only. When two say so of an agent that is new to the tools, neither is asked
+  anything, and the error names both.
+- **A computer's name comes before its id.** The person gives the name. The id is the computer's own choice,
+  so it could be the name of another one.
 - **One silent computer costs little.** A look at all of them ends after ten seconds, a wait's last look
   after five, and the answers of the others are given.
 - **A wait with nothing to tell has used its time.** A model that hears nothing at once asks again at once.
@@ -360,18 +445,18 @@ What the plan left open:
   nothing brings it back.
 - **A permission does not end a wait.** Only the person can give it, in Eileen, so the caller would only
   wait again.
-- **A recap is computed, from the newest entry back.** It covers what can be read in its time, about 1,000
-  entries at most, and counts the others in `older`. How the last turn went can lie before what it covers,
-  and so can the start of a tool that failed only now. For those it looks as far back once more. When the
-  first is not found in time, `mesh_recap` gives an error. When only the second is not, the recap leaves out
-  that the tool failed.
+- **A recap is computed, from the newest entry back.** It covers what can be read in its time, as a rule no
+  more than 1,000 entries, and counts the others in `older`. How the last turn went can lie before what it
+  covers, and so can the start of a tool that failed only now. For those it looks as far back once more.
+  When the first is not found in time, `mesh_recap` gives an error. When only the second is not, the recap
+  leaves out that the tool failed.
 - **Known limit: a recap that could not be read in time says that nothing failed.** Its `until` is 0, and
   what a model reads of `mesh_wait` says to call `mesh_recap` then. The contract's `failed` has no word for
   "not known".
-- **A computer's name comes before its id.** The person gives the name. The id is the computer's own choice,
-  so it could be the name of another one.
-- **Known limit: a cancelled call runs on.** `eileen_mcp` cannot tell a tool that its caller gave up. The
-  same call made meanwhile is one of its own, so a start that is cancelled and repeated can make two agents.
+- **Known limit: an answer that nobody heard ends a call.** A cancelled call may be answered before it is
+  made again. It is over then, and the same call after that is a new one: a start that is cancelled,
+  carried out and repeated later makes two agents. Closing this takes a word of the cancellation from
+  `eileen_mcp`.
 
 ## Not covered
 

@@ -47,7 +47,7 @@ pub enum MeshError {
         why: io::ErrorKind,
     },
     /// What is kept about this computer cannot be used or changed so.
-    #[error("Mesh cannot go on: {0}.")]
+    #[error("Mesh cannot go on: {0}.{more}", more = more(*.0))]
     Roster(#[from] RosterError),
     /// Another program holds the folder.
     #[error(
@@ -62,8 +62,20 @@ pub enum MeshError {
     #[error("No computer came with the code in time. Run the command again for a new one.")]
     NobodyCame,
     /// The two computers did not pair.
-    #[error("The computers were not paired: {0}. {hint}", hint = hint(*.0))]
-    NotPaired(End),
+    #[error("{said}")]
+    NotPaired {
+        /// How it ended.
+        end: End,
+        /// What that means at this computer, and what to do about it.
+        said: String,
+    },
+    /// They did, and this one could not store it.
+    #[error(
+        "You both said yes, but Eileen could not write its Mesh file ({0}). See with `eileen mesh \
+         list` whether the other computer is there. If it is not, put that right and pair the two \
+         once more."
+    )]
+    NotKept(io::ErrorKind),
     /// Another program listens on the port.
     #[error(
         "Another program on this computer uses port {0} already. Choose another one with \
@@ -98,8 +110,10 @@ impl From<NodeError> for MeshError {
         match error {
             NodeError::NoRandom(error) => cannot("draw a key")(error),
             NodeError::Roster(error) => Self::Roster(error),
-            NodeError::NotKept(error) => cannot(KEEP)(error),
-            NodeError::NotPaired(end) => Self::NotPaired(end),
+            NodeError::NotKept(error) => Self::NotKept(error.kind()),
+            NodeError::NotPaired(end) => {
+                Self::NotPaired { end, said: format!("The computers were not paired: {end}.") }
+            }
         }
     }
 }
@@ -107,30 +121,22 @@ impl From<NodeError> for MeshError {
 /// Writing who is paired.
 const KEEP: &str = "write its Mesh file";
 
+/// What a person can do about it, where the error's own words do not say.
+const fn more(error: RosterError) -> &'static str {
+    match error {
+        RosterError::Full => " `eileen mesh forget` does that.",
+        RosterError::Later(_)
+        | RosterError::Damaged(_)
+        | RosterError::Itself
+        | RosterError::Unknown
+        | RosterError::NoPlace
+        | RosterError::WrongMachine => "",
+    }
+}
+
 /// The error of something that could not be done, without a path, which can name the person.
 fn cannot(doing: &'static str) -> impl Fn(io::Error) -> MeshError {
     move |error| MeshError::Cannot { doing, why: error.kind() }
-}
-
-/// What a person can do about a pairing that came to nothing.
-const fn hint(end: End) -> &'static str {
-    match end {
-        End::Unreachable => {
-            "`eileen mesh pair` has to run on the other one, and its firewall has to let this one \
-             through. If the address it shows does not work here, use another of its addresses, or \
-             its name."
-        }
-        End::Cut => "The code may not be shown any more. Run `eileen mesh pair` there again.",
-        End::Closed
-        | End::Silent
-        | End::Held
-        | End::TurnedAway
-        | End::Link(_)
-        | End::Talk(_)
-        | End::NoOffer
-        | End::Refused
-        | End::HostClosed => "Nothing changed.",
-    }
 }
 
 /// Where this computer listens.

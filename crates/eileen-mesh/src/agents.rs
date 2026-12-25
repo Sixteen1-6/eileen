@@ -81,8 +81,8 @@ pub const MAX_LABEL_BYTES: usize = 1024;
 pub const MAX_ROUTES: usize = 64;
 /// The most of a program's version that a list gives, in bytes.
 pub const MAX_VERSION_BYTES: usize = 64;
-/// How many of an agent's latest messages, answers and interrupts, and of the ids of agents that are
-/// no longer kept, are remembered.
+/// How many of an agent's latest messages, answers and interrupts, and of the ids of agents that
+/// are no longer kept, are remembered.
 const REMEMBERED: usize = 1024;
 
 /// Refused: the id was used before, for something else.
@@ -183,8 +183,8 @@ pub struct Agents {
 }
 
 impl Agents {
-    /// Settles one of [`SERVES`] that the computer `from` asks. `offers` are the routes this node can
-    /// start now.
+    /// Settles one of [`SERVES`] that the computer `from` asks. `offers` are the routes this node
+    /// can start now.
     pub fn ask(
         &mut self,
         from: Option<&MachineId>,
@@ -216,6 +216,28 @@ impl Agents {
                 record.settle(runs.then_some(Order::Stop(agent)), Vec::new())
             }
             _ => Err(Refusal::new(NOT_SUPPORTED, "this computer does not know that request")),
+        }
+    }
+
+    /// Whether this request was settled before, so that [`Agents::ask`] has nothing new to order
+    /// for it.
+    pub(crate) fn did(&self, asked: &str, with: &Body) -> bool {
+        let named = read(with.clone()).ok();
+        let Some(record) = named.and_then(|named: OneAgent| self.records.get(&named.agent)) else {
+            return false;
+        };
+        match asked {
+            name::START => true,
+            name::TELL => read(with.clone()).is_ok_and(|tell: TellAgent| {
+                record.told.iter().any(|(input, _)| *input == tell.input)
+            }),
+            name::ANSWER => read(with.clone()).is_ok_and(|answer: AnswerAgent| {
+                record.answered.iter().any(|(question, _)| *question == answer.question)
+            }),
+            name::INTERRUPT => read(with.clone())
+                .is_ok_and(|asked: InterruptAgent| record.interrupted.contains(&asked.input)),
+            name::STOP => record.takes_words().is_err(),
+            _ => false,
         }
     }
 
@@ -367,7 +389,8 @@ impl Agents {
 
     /// Takes what a session did, and gives the entries it made, to tell every connected computer.
     /// A long text becomes several entries. Nothing is recorded for an agent that has ended, nor a
-    /// question past [`MAX_OPEN_QUESTIONS`], a want past [`MAX_OPEN_WANTS`] or one that is too long.
+    /// question past [`MAX_OPEN_QUESTIONS`], a want past [`MAX_OPEN_WANTS`] or one that is too
+    /// long.
     pub fn record(&mut self, agent: AgentId, event: AgentEvent, now: WallTime) -> Vec<AgentEntry> {
         let Some(record) = self.records.get_mut(&agent) else { return Vec::new() };
         let takes = match &event {
@@ -427,8 +450,8 @@ impl Agents {
     }
 
     /// Drops the agent that ended first, when all places are taken. There is one, since fewer than
-    /// [`MAX_AGENTS`] run. At most [`MAX_RUNNING`] end while nobody starts others, so a home that was
-    /// away still finds how each of its agents ended.
+    /// [`MAX_AGENTS`] run. At most [`MAX_RUNNING`] end while nobody starts others, so a home that
+    /// was away still finds how each of its agents ended.
     fn make_room(&mut self) {
         if self.records.len() < MAX_AGENTS {
             return;

@@ -4,7 +4,7 @@
 //!
 //! - **One task keeps each paired computer**, whichever of the two dials. The computer that joined
 //!   dials, since it knows where its home is. A fault in this program ends that task, which begins
-//!   again a few seconds later.
+//!   again a few seconds later. One that comes while somebody is answered ends that connection.
 //! - **The newest connection counts**, once it has greeted, and no other one to that computer runs. A
 //!   computer that returns with another address is taken at once, however long the old connection
 //!   seems to live.
@@ -17,8 +17,9 @@
 //!   place, has to take all places while it proves itself. Where what is sent takes 50 ms that is
 //!   about 500 connections a second.
 //! - **Pairing takes a code and two yeses.** One computer shows a code ([`Node::invite`]), which is
-//!   typed on the other ([`Node::join`]). On both a person then compares the fingerprints and says
-//!   yes. The one that showed the code is the other's home from then on.
+//!   typed on the other ([`Node::join`]). Then both show one value ([`Candidate::comparison`]), and
+//!   at each a person says yes if it is the same on both. The one that showed the code is the
+//!   other's home from then on.
 //! - **Only a home gives orders.** Any other computer is refused ([`NOT_ALLOWED`]) whatever it asks.
 //! - **Orders come first.** What the other computer asks is settled before it is told more news, so
 //!   an agent that never stops writing can still be stopped.
@@ -31,7 +32,7 @@
 //! # Prior art
 //!
 //! Read on 2026-12-24: Syncthing `lib/connections` (3875bc4), Tailscale `control/controlhttp` and
-//! `derp/derphttp/mesh_client.go` (71dd0c8), and rust-libp2p `swarm/src/connection` (d1d9a59).
+//! `derp/derphttp/mesh_client.go` (71dd0c84d), and rust-libp2p `swarm/src/connection` (d1d9a59).
 //!
 //! - Taken: all places are dialled at once, each a little after the one before, and the first on
 //!   which the computer proves itself wins (all three).
@@ -43,6 +44,7 @@ mod dial;
 mod keep;
 mod link;
 mod listen;
+mod log;
 mod net;
 mod node;
 mod pair;
@@ -56,7 +58,7 @@ use std::time::Duration;
 pub use self::listen::MAX_STRANGERS;
 pub use self::net::{Later, Listener, Network, Stream, Tcp, Way, Wire};
 pub use self::node::{Keep, Node, NodeError, Parts, Random, Service};
-pub use self::pair::{Guest, Invite};
+pub use self::pair::{Candidate, Guest, Invite};
 pub use self::permits::{Permits, Request};
 #[cfg(doc)]
 use crate::conn::End;
@@ -65,3 +67,5 @@ use crate::conn::End;
 pub const NOT_ALLOWED: &str = "not_allowed";
 /// How long a home has to take in what it was not told yet, once this computer's host has closed.
 pub const LAST_NEWS_DEADLINE: Duration = Duration::from_secs(5);
+/// How long a node that ends waits until it is stored who is paired.
+pub const LAST_STORE_DEADLINE: Duration = Duration::from_secs(1);

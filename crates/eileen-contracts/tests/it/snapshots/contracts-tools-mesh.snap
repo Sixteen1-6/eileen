@@ -1686,6 +1686,45 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "object"
               },
               {
+                "$ref": "#/$defs/Want",
+                "description": "It wants a permission for a call, which waits for it. The entry's number names the request.",
+                "properties": {
+                  "kind": {
+                    "const": "wants",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "What it wanted is settled.",
+                "properties": {
+                  "how": {
+                    "$ref": "#/$defs/PermitEnd",
+                    "description": "How it ended."
+                  },
+                  "kind": {
+                    "const": "permitted",
+                    "type": "string"
+                  },
+                  "request": {
+                    "description": "The number of the entry that wanted it.",
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "request",
+                  "how"
+                ],
+                "type": "object"
+              },
+              {
                 "description": "Its turn is over.",
                 "properties": {
                   "failed": {
@@ -1886,6 +1925,36 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               }
             ]
           },
+          "PermitEnd": {
+            "description": "How what an agent wanted ended.",
+            "oneOf": [
+              {
+                "const": "allowed",
+                "description": "It was allowed.",
+                "type": "string"
+              },
+              {
+                "const": "denied",
+                "description": "It was denied.",
+                "type": "string"
+              },
+              {
+                "const": "expired",
+                "description": "Nobody answered in time, which is a no.",
+                "type": "string"
+              },
+              {
+                "const": "withdrawn",
+                "description": "The agent waits for it no more: its turn is over, or it was interrupted.",
+                "type": "string"
+              },
+              {
+                "const": "other",
+                "description": "An end this release does not know.",
+                "type": "string"
+              }
+            ]
+          },
           "QuestionPart": {
             "description": "One part of a question.",
             "properties": {
@@ -1920,6 +1989,155 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             ],
             "pattern": "^[a-z][a-z0-9-]{0,30}$",
             "type": "string"
+          },
+          "Want": {
+            "description": "A call that an agent may make only with a permission, as a person is to read it. A field that a\nlater release adds here counts in [`PermitAgent::shown`] too, so an Eileen that does not know it\ncannot say yes to it.",
+            "properties": {
+              "covers": {
+                "$ref": "#/$defs/WantCovers",
+                "description": "What a yes is for."
+              },
+              "folder": {
+                "description": "The folder the call works in.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              },
+              "needs": {
+                "description": "What it takes, all of it.",
+                "items": {
+                  "$ref": "#/$defs/WantNeed"
+                },
+                "type": "array"
+              },
+              "shows": {
+                "description": "The whole call, in the order to read it. Nothing of it is cut.",
+                "items": {
+                  "$ref": "#/$defs/WantText"
+                },
+                "type": "array"
+              },
+              "tool": {
+                "description": "The tool, by its vendor's name.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              },
+              "waits_s": {
+                "description": "How long the call waits, in seconds from this entry on. The two clocks may differ, so it is\nno time of day.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "why": {
+                "description": "Why it has to ask, the strongest reason first.",
+                "items": {
+                  "$ref": "#/$defs/WantReason"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "tool",
+              "folder",
+              "shows",
+              "needs",
+              "covers",
+              "why",
+              "waits_s"
+            ],
+            "type": "object"
+          },
+          "WantCovers": {
+            "description": "What a yes is for.",
+            "oneOf": [
+              {
+                "const": "this_call",
+                "description": "This one call.",
+                "type": "string"
+              },
+              {
+                "const": "same_call",
+                "description": "This call, and the same one again, to the letter and in the same folder, until the agent\nends.",
+                "type": "string"
+              },
+              {
+                "const": "other",
+                "description": "More than this release knows of, so nobody can say yes to it here.",
+                "type": "string"
+              }
+            ]
+          },
+          "WantNeed": {
+            "description": "Something a call needs before it may run.",
+            "oneOf": [
+              {
+                "const": "yes",
+                "description": "The person's yes, or the bypass mode in its place.",
+                "type": "string"
+              },
+              {
+                "const": "finger",
+                "description": "The person's finger, each time, in the bypass mode too: it wipes a home folder or a disk.",
+                "type": "string"
+              },
+              {
+                "const": "bypass",
+                "description": "The bypass mode. No yes stands in for it.",
+                "type": "string"
+              },
+              {
+                "const": "other",
+                "description": "Something this release does not know, so it cannot be given here.",
+                "type": "string"
+              }
+            ]
+          },
+          "WantReason": {
+            "description": "Why a call needs a permission.",
+            "properties": {
+              "about": {
+                "description": "What it is about, as the agent wrote it or as it was looked up: a path, a program's name.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              },
+              "rule": {
+                "description": "The rule, as an open name.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              },
+              "text": {
+                "description": "The same for a person, in the words of the node's own Eileen.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              }
+            },
+            "required": [
+              "rule",
+              "text"
+            ],
+            "type": "object"
+          },
+          "WantText": {
+            "description": "A part of a call, for a person to read.",
+            "properties": {
+              "text": {
+                "description": "The part, as the agent wrote it.",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              },
+              "what": {
+                "description": "What it is, in a word or two of the node's own: \"command\", \"file\", \"new text\".",
+                "type": "string",
+                "x-eileen-text": "untrusted"
+              }
+            },
+            "required": [
+              "what",
+              "text"
+            ],
+            "type": "object"
           }
         },
         "$schema": "https://json-schema.org/draft/2020-12/schema",

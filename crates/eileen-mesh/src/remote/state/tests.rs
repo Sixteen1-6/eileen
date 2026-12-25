@@ -3,6 +3,8 @@
 //! entries are dropped, and Eileen starts again over there. Whoever asks stops waiting, and asks
 //! the same again at any time. A failure names its seed.
 
+mod pages;
+
 use std::collections::{BTreeSet, VecDeque};
 use std::ops::Range;
 
@@ -15,9 +17,9 @@ use eileen_contracts::mesh::{
 use serde_json::json;
 use tokio::sync::oneshot::{Receiver, channel};
 
-use super::super::follow::{MAX_FOLLOWED, MAX_LEFT, MAX_READS};
+use super::super::follow::{MAX_FOLLOWED, MAX_LEFT};
 use super::*;
-use crate::node::{BUSY, NOT_SUPPORTED};
+use crate::node::NOT_SUPPORTED;
 
 const SEEDS: Range<u64> = 0..500;
 const STEPS: u32 = 600;
@@ -597,28 +599,29 @@ fn what_was_refused_may_be_asked_of_a_later_run() {
     wire.link(&mut state, Ok(listed([])));
     let refused = |id| Heard::Answer { id, answer: Err(Refusal::new(BUSY, "too many agents")) };
     let names = ["once", "late", "twice"];
-    // Whoever asked for this one is gone. It may have been done.
-    let gone = order(&mut state, "twice");
-    assert_eq!(wire.made(&mut state).len(), 1);
+    // Whoever asked for these is gone. The first of them may have been done.
+    let gone = ["twice", "left"].map(|name| order(&mut state, name));
+    let left = wire.made(&mut state)[1].0;
     drop(gone);
-    let mut answers = names.map(|name| order(&mut state, name));
+    let answers = names.map(|name| order(&mut state, name));
     let made = wire.made(&mut state);
+    state.heard(refused(left));
     state.heard(refused(made[0].0));
     // This one too, before its answer was late.
     state.heard(Heard::Expired(made[1].0));
     state.heard(refused(made[2].0));
     let made = wire.made(&mut state);
     state.heard(refused(made[0].0));
-    for answer in &mut answers {
-        assert!(matches!(answer.try_recv().unwrap(), Err(MeshError::Refused(_))));
-    }
+    let [once, late, twice] = answers.map(|mut answer| answer.try_recv().unwrap());
+    assert!(matches!(once, Err(MeshError::Refused(_))), "{once:?}");
+    assert_eq!([late, twice], [const { Err(MeshError::NoAnswer) }; 2], "it may be busy to look");
 
     state.up(&run(2), Duration::ZERO);
-    let mut answers = names.map(|name| order(&mut state, name));
+    let mut answers = ["left", "once", "late", "twice"].map(|name| order(&mut state, name));
     let made = wire.made(&mut state);
     let made: Vec<_> = made.iter().map(|(_, name, _)| name.as_str()).collect();
-    assert_eq!(made, [name::LIST, "once"]);
-    for answer in &mut answers[1..] {
+    assert_eq!(made, [name::LIST, "left", "once"]);
+    for answer in &mut answers[2..] {
         assert_eq!(answer.try_recv().unwrap(), Err(MeshError::Restarted));
     }
 }

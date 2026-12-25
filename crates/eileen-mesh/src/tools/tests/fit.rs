@@ -4,7 +4,7 @@ use eileen_contracts::tools::ResultBudget;
 use eileen_stdx::rng::CoreRng;
 
 use super::Maker;
-use crate::tools::fit::{name, room, shares, text, written};
+use crate::tools::fit::{name, quoted, room, several, shares, text, written};
 use crate::tools::trouble::Trouble;
 
 #[test]
@@ -46,6 +46,27 @@ fn no_text_takes_more_than_its_room() {
                 assert!(room(&cut) <= most, "{most}: {cut:?}");
                 assert_eq!(cut == words, room(&words) <= most, "{most}: {words:?}");
             }
+        }
+    }
+}
+
+#[test]
+fn a_quoted_text_is_cut_like_any_other_and_a_list_of_names_between_them() {
+    assert_eq!(quoted("/home/me/projects/notes", 27), "\"/home/me/projects/notes\"");
+    assert_eq!(quoted("/home/me/projects/notes", 26), "\"/home/me/p…ects/notes\"");
+    // Each quote in it takes four, and an escape is left whole or left out.
+    assert_eq!(quoted("a\"\"\"\"b", 15), r#""a\"…b""#);
+    assert_eq!(quoted("a\"\"\"\"b", 11), r#""a…b""#);
+    let names = ["one", "two", "three", "four"].map(str::to_owned);
+    assert_eq!(several(&names, 21), "one, two, three, four");
+    assert_eq!(several(&names, 20), "one, …, four");
+    let mut make = Maker(CoreRng::from_seed(9));
+    for _ in 0..200 {
+        let words = make.text();
+        for most in (6..70).chain([200, 1_000]) {
+            let cut = quoted(&words, most);
+            assert!(room(&cut) <= most, "{most}: {cut}");
+            assert_eq!(cut == format!("{words:?}"), room(&format!("{words:?}")) <= most, "{most}");
         }
     }
 }

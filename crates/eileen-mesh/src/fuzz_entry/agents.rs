@@ -29,7 +29,7 @@ use tokio::sync::oneshot::{self, error::TryRecvError};
 use crate::agents::{Agents, MAX_AGENTS, MAX_RUNNING, Order};
 use crate::backend::{Happened, MeshError};
 use crate::link::MAX_MESSAGE_BYTES;
-use crate::node::{AskError, Body, Heard, MAX_OPEN, Refusal, RunId};
+use crate::node::{AskError, BUSY, Body, Heard, MAX_OPEN, Refusal, RunId};
 use crate::remote::{Answer, CARRY_DEADLINE, MAX_CARRIED, MAX_LEFT, MAX_READS, State};
 
 /// Both computers forget the oldest of what they remember. The input ends before any of it is due.
@@ -144,6 +144,7 @@ impl Book {
 /// Somebody who waits for an answer, and what they asked for.
 struct Caller {
     key: String,
+    page: bool,
     number: u64,
     answer: oneshot::Receiver<Answer>,
 }
@@ -165,12 +166,14 @@ struct Became {
     unsure: bool,
     /// Every answer there was.
     answers: Vec<Result<Body, Refusal>>,
+    /// How many of this run's were not refused when the last of them came. It may have done one.
+    not_refused: u32,
 }
 
 /// A request on its way.
 struct Open {
     key: String,
-    /// Whether it is a page that the home reads by itself.
+    /// Whether it is for a page.
     page: bool,
 }
 
@@ -213,8 +216,8 @@ struct Seen {
 
 impl Home {
     fn asked(&mut self, name: &str, with: Body) -> Result<(), Broken> {
-        self.now += Duration::from_secs(1);
-        let (key, reads) = (key(name, &with), reads(name));
+        self.ticks();
+        let (key, reads, page) = (key(name, &with), reads(name), is_page(name, &with));
         let (asker, answer) = oneshot::channel();
         // One on its way keeps its place when its caller is gone.
         let full = self.callers.len() + self.open.len() >= MAX_CARRIED;
@@ -222,7 +225,7 @@ impl Home {
             Some(number) => {
                 let became = self.became.entry(key.clone()).or_default();
                 (became.reads, became.asked) = (reads, became.asked + 1);
-                self.callers.push(Caller { key, number, answer });
+                self.callers.push(Caller { key, page, number, answer });
             }
             None if full => self.seen.turned_away += 1,
             None => return Err("a request was refused though there was a place for it"),
@@ -230,9 +233,14 @@ impl Home {
         self.goes_on(Vec::new())
     }
 
+    fn ticks(&mut self) {
+        self.now += Duration::from_secs(1);
+        self.state.at(self.now);
+    }
+
     /// One of the words that are not a request.
     fn takes(&mut self, word: &str, with: &str) -> Result<(), Broken> {
-        self.now += Duration::from_secs(1);
+        self.ticks();
         let (first, rest) = with.split_once(' ').unwrap_or((with, ""));
         let at: usize = first.parse().unwrap_or(0);
         let place = self.open.keys().nth(at).copied();
@@ -298,9 +306,10 @@ impl Home {
                 self.given.extend(entries.iter().map(|entry| (agent.id, entry.seq)));
             }
         }
-        if let Some(Open { key, page: false }) = self.open.remove(&id) {
+        if let Some(Open { key, .. }) = self.open.remove(&id) {
             let became = self.became.entry(key).or_default();
             became.refused_now += u32::from(answer.is_err());
+            became.not_refused = became.made_now.saturating_sub(became.refused_now);
             became.answers.push(answer.clone());
         }
         self.state.heard(Heard::Answer { id, answer })
@@ -321,11 +330,18 @@ impl Home {
                 Err(TryRecvError::Closed) => return Err("somebody waits for a forgotten request"),
             }
         }
-        let made = |caller: &Caller| self.open.values().any(|open| open.key == caller.key);
+        let full = self.pages() >= MAX_READS;
+        let made = |caller: &Caller| {
+            (caller.page && full) || self.open.values().any(|open| open.key == caller.key)
+        };
         if self.listed && self.open.len() < MAX_OPEN && !self.callers.iter().all(made) {
             return Err("somebody waits for a request that is not on its way");
         }
         Ok(())
+    }
+
+    fn pages(&self) -> usize {
+        self.open.values().filter(|open| open.page).count()
     }
 
     fn is_told(&mut self, what: Happened) -> Result<(), Broken> {
@@ -392,9 +408,9 @@ impl Home {
                 became.made += 1;
                 became.made_now += u32::from(!became.reads);
             }
-            self.open.insert(id, Open { key, page: !wanted && name == name::READ });
+            self.open.insert(id, Open { key, page: is_page(&name, &with) });
         }
-        if self.open.values().filter(|open| open.page).count() > MAX_READS {
+        if self.pages() > MAX_READS {
             return Err("too many pages at once");
         }
         Ok(())
@@ -408,8 +424,14 @@ impl Home {
         };
         self.seen.answered += u32::from(answer.is_ok());
         self.seen.refused += u32::from(answer.is_err());
-        let was_given = self.became.get(key).is_some_and(|became| became.answers.contains(&answer));
-        if was_given { Ok(()) } else { Err("somebody got the answer to another request") }
+        let given = self.became.get(key).filter(|became| became.answers.contains(&answer));
+        let Some(became) = given else { return Err("somebody got the answer to another request") };
+        // A computer that is closing refuses like this before it looks what it did.
+        let unlooked = answer.is_err_and(|refusal| refusal.code == BUSY);
+        if unlooked && became.not_refused > 0 {
+            return Err("somebody was told no of what may have been done");
+        }
+        Ok(())
     }
 
     /// Whether a request may end like this.
@@ -429,9 +451,20 @@ impl Home {
     }
 }
 
-/// Tells a request from every other.
+/// Tells a request from every other. How much a page brings is up to the home.
 fn key(name: &str, with: &Body) -> String {
+    let mut with = with.clone();
+    if is_page(name, &with)
+        && let Some(limit) = with.get_mut("limit")
+    {
+        *limit = json!(0);
+    }
     json!([name, with]).to_string()
+}
+
+/// Whether a request is for entries, and not for an agent alone.
+fn is_page(name: &str, with: &Body) -> bool {
+    name == name::READ && with.get("after").and_then(Value::as_u64) != Some(u64::MAX)
 }
 
 fn reads(name: &str) -> bool {

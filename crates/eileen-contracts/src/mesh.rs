@@ -175,7 +175,7 @@ pub enum PermitAnswer {
 pub enum PermitBy {
     /// The person: a yes by the system's check of them, or a no.
     Person,
-    /// The bypass mode.
+    /// The bypass mode, with the person's finger too where [`WantNeed::Finger`] asks for that.
     Bypass,
     /// Eileen by itself, which is always a no: nobody can be asked, or nothing opens it.
     Rule,

@@ -1,5 +1,8 @@
 //! One agent's numbered entries, bounded.
 
+#[cfg(test)]
+mod tests;
+
 use std::collections::{BTreeMap, VecDeque};
 
 use eileen_contracts::ids::{Untrusted, WallTime};
