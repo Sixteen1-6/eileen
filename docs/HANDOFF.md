@@ -99,8 +99,9 @@ owner's words.
   first rule of [AGENTS.md](../AGENTS.md).
 - Models run on the person's own plan. Eileen never touches a sign-in, and DeepSeek's is the only
   model key allowed (D18).
-- Only the person's own input approves a risky step: a click, a hotkey or the spoken action word
-  (D43, D51). Text on a screen or from a model never does.
+- Only the person's own input approves a risky step: a click, a hotkey, the spoken action word, or
+  the system's own check of them, such as Touch ID (D43, D51, D108). Text on a screen or from a
+  model never does.
 - An AI that Eileen cannot stop before each action works on a copy of the files (D104).
 - An outside agent that the person connects, such as Codex, may use Eileen's desktop and app tools,
   under Eileen's own controls (D105).
