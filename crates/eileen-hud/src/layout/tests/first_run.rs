@@ -50,7 +50,8 @@ fn box_clicks(frame: &Frame) -> Vec<(Rect, bool)> {
 #[test]
 fn every_first_run_view() {
     let voices = HudPanel::VoicePicker {
-        voices: vec!["Heart".to_owned(), "Bella".to_owned()],
+        id: 4,
+        voices: vec!["The default voice".to_owned(), "Ada".to_owned()],
         samples: vec![BlobRef::from_digest([7; 32]), BlobRef::from_digest([8; 32])],
     };
     let mut picking = state(Corner::TopRight);

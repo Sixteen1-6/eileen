@@ -272,6 +272,7 @@ fn settles_in(input: &HudInput, settle: Duration) -> Option<Duration> {
         | HudInput::ApproveSkillLine { .. }
         | HudInput::ApproveDraft { .. }
         | HudInput::Answer { .. }
+        | HudInput::AcceptRoute { .. }
         | HudInput::RunHeardLine { .. }
         | HudInput::SetSetting { .. }
         | HudInput::ConsentOwnVoice { ticked: true }
@@ -306,6 +307,7 @@ fn means_the_same(input: &HudInput, last: &HudState, now: Option<&HudState>) -> 
         HudInput::ApproveSkillLine { .. }
         | HudInput::ApproveDraft { .. }
         | HudInput::Answer { .. }
+        | HudInput::AcceptRoute { .. }
         | HudInput::Fix { .. } => now.is_some_and(|now| last.panel == now.panel),
         HudInput::SaveScenario | HudInput::Back => now.is_some(),
         HudInput::Mute
@@ -340,18 +342,18 @@ fn same_panel(last: Option<&HudPanel>, now: Option<&HudPanel>) -> bool {
         (HudPanel::Error { id: last, .. }, HudPanel::Error { id: now, .. })
         | (HudPanel::Confirm { id: last, .. }, HudPanel::Confirm { id: now, .. })
         | (HudPanel::ContactSheet { id: last, .. }, HudPanel::ContactSheet { id: now, .. })
+        | (HudPanel::VoicePicker { id: last, .. }, HudPanel::VoicePicker { id: now, .. })
         | (HudPanel::SessionQuestion { id: last, .. }, HudPanel::SessionQuestion { id: now, .. }) => {
             last == now
         }
         (HudPanel::Diff { job: last, .. }, HudPanel::Diff { job: now, .. }) => last == now,
         (HudPanel::Settings(last), HudPanel::Settings(now)) => last.proposal == now.proposal,
+        (HudPanel::RouteProposal(last), HudPanel::RouteProposal(now)) => {
+            last.proposal == now.proposal
+        }
         (HudPanel::DraftReview { skill: last, .. }, HudPanel::DraftReview { skill: now, .. }) => {
             last == now
         }
-        (
-            HudPanel::RouteProposal { proposal: last, .. },
-            HudPanel::RouteProposal { proposal: now, .. },
-        ) => last == now,
         _ => discriminant(last) == discriminant(now),
     }
 }
