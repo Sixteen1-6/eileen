@@ -4,7 +4,7 @@ The one page to read before picking up work on Eileen: what it is, what works, w
 lately and what comes next. It changes after every batch of merges and every owner decision; the
 last section says how. Where it disagrees with a file it links to, that file wins.
 
-**Updated 2026-12-21**, just after #729 merged.
+**Updated 2026-12-25**, just after #1253 merged.
 
 ## What Eileen is
 
@@ -19,25 +19,26 @@ reading how the strongest open-source projects solve it, then takes the better d
 
 ## What works today
 
-**Eileen does not hold a live conversation yet.** `eileen run` starts the core and stops on
-Ctrl+C. The pieces of the first conversation are being joined: CI now runs one from a recording,
-with scripted stand-ins for the speech models and for Claude (#729).
+**Eileen does not hold a live conversation yet.** A normal `eileen run` opens the microphone and
+speakers and starts the speech process on its real engines, but nobody has talked to it with real
+devices, the real models and a real Claude together. CI runs a whole conversation from a
+recording, with scripted stand-ins for the speech models and for Claude (#729).
 
 That first conversation is **slice S1**: the real microphone and speakers, a mute key, one command
-that needs no model, one interruption, one answer from the brain and one Claude job. 31 of the 39
-steps that [docs/progress](progress/README.md) counts are merged as of 2026-12-21; the count grows
-as parts open. No desktop or app work starts until S1 passes on the owner's PC.
+that needs no model, one interruption, one answer from the brain and one Claude job.
+[docs/progress](progress/README.md) counts its steps. The parts of the desktop, the apps and the
+HUD that need no live run are built beside it; what touches a real desktop waits until S1 passes
+on the owner's PC.
 
 | Part of S1 | State |
 |---|---|
-| Core: turn-taking, interruptions, jobs, restarting a crashed brain, words that were not meant for Eileen | On `main`, tested in the simulator |
+| Core: turn-taking, interruptions, jobs, restarting a crashed brain, words that were not meant for Eileen | On `main`, tested in the simulator; speech during a call is judged by the capture frames it was heard in (#994) |
 | Runtime: the driver loop, the hooks endpoint, the dispatcher's pipes | On `main`, started by `eileen run` |
-| Tray, mute hotkey (only a real press unmutes) | Built and tested on `main`; `eileen run` does not start them yet, which is being built |
+| Tray, mute hotkey (only a real press unmutes) | Started by `eileen run` on Windows (#743); on a Mac, the M key in the run's own terminal unmutes (#1211) |
 | Claude: the brain's slots, a worker job, model names, each session's folders and tokens | On `main`; each tool call gets the permissions of the turn or job that made it, and one from a turn that has ended is refused |
-| Microphone and speakers: the real device streams | On `main` for Windows (#724), not run on a device yet and not handed to `eileen run` yet; mixing, echo cancellation and playback are tested on recorded sound |
-| Speech process: its pipe, turn detection's rules, a stand-in for the voice models | On `main`, started by `eileen run` and started again after a crash |
-| Speech engines: voice activity, recognition, end of turn, Eileen's voice | Voice activity and end of turn are on `main` for Windows, not run with their real models yet; recognition has its sound features, its decoding and its own thread on `main`, and the model behind them is being built; Eileen's voice, Phonon 31M, is on `main` and has run with its real model on a Mac |
-| Speech models: one command that fetches and checks them | On `main` (`eileen-speech setup`); the whole download has not been run |
+| Microphone and speakers | Used by a normal run on Windows (#889), Linux (#935) and Macs with Apple silicon (#1108), where the run asks macOS once for the microphone; echo cancellation is tested on recorded sound and not yet joined to the devices |
+| Speech process and engines | On `main` and joined: voice activity, Nemotron's recognition (#930), end of turn and Phonon's voice run in one process on their real models, or on stand-ins with `--stub` (#1005) |
+| Speech models: one command that fetches and checks them | On `main` (`eileen-speech setup`), every file listed once in `models.toml` |
 | Live run on the owner's PC | Not yet |
 
 ## Decisions that steer the work now
@@ -46,99 +47,74 @@ The full records are in [DECISIONS.md](DECISIONS.md) and [OWNER-DIRECTION.md](OW
 
 - **Research first, then the better design** (2026-12-20). The first rule of
   [AGENTS.md](../AGENTS.md).
-- **Any model that can drive the screen can be handed a task** (D97, 2026-12-20). OpenAI's Skydive
-  is one of them; Eileen picks unless told which. "Stop" or "silence" ends the task through the
-  model's own chat box or pause button, with ending its process as the fallback. A handoff never
-  blocks Eileen. While the user is away: trust, and a receipt for every run. This covers handed-off
-  AIs only; Eileen's own Claude workers still wait for an okay on risky steps (owner, 2026-12-23).
+- **For a while, you can allow everything** (D109, 2026-12-24, BUILD.md section 2.20). For one
+  task or named computers, an hour unless you say otherwise, Eileen asks nothing and refuses
+  nothing. Only the system's check of the person turns it on; no agent reaches its switch or its
+  log, and wiping the home folder or a whole disk asks again each time.
+- **The system's own check of the person can answer an approval** (D108, 2026-12-24): Touch ID or
+  the Mac's password first. It is the only answer to an agent on another computer.
+- **An outside agent you connect may use Eileen's desktop and app tools** (D105, 2026-12-24),
+  after a yes of its own and under the same controls as Eileen's own workers.
+- **Codex is stopped by its own hook, which calls Eileen's guard** (D110, 2026-12-24), so the rules
+  that judge Claude's calls judge Codex's too.
+- **Call speech is judged by the capture frames a turn was heard in** (D107, 2026-12-23), not by
+  when its words arrive.
+- **Any model that can drive the screen can be handed a task** (D97, 2026-12-20). "Stop" ends it
+  through the model's own controls, with ending its process as the fallback. While the user is
+  away: trust, and a receipt for every run. Eileen's own Claude workers still ask on risky steps.
 - **Mesh is Eileen's own Rust node and link** (D96, 2026-12-13), so Claude on one computer can
   drive coding agents on another.
-- **macOS is a v0.1 platform** (D90, 2026-12-12).
-- **Every speech engine runs through `ort`** (D98, 2026-12-21), on Windows and macOS.
-- **Any AI's name is a valid route, and everything saved says its format** (D102, 2026-12-23), so a
-  new agent or a new version never makes old data unreadable.
-- **The notes about you are Eileen's own** (D103, 2026-12-23), and Claude's format is one rendering.
-- **One ask at the start** covers private sources and those notes, for every AI (D106, 2026-12-23).
-- **An AI Eileen cannot stop before each action works on a copy** until you accept (D104, 2026-12-23).
-- **Eileen's voice is Phonon 31M** (D101, 2026-12-23), the leader of the open voices on Artificial
-  Analysis's board, through its maker's pure-Rust crate. It replaces Kokoro.
-- **Jobs write into `~/.eileen/jobs`** (2026-12-23), one folder per job named by date and topic,
-  changeable in the settings, so one job's files never reach another unasked.
-- **Voice engines register by name** (D94), so a new voice model needs no change to the core.
+- **One ask at the start** covers private sources and the notes about you, for every AI (D106).
+  The notes are Eileen's own (D103), and an AI Eileen cannot stop before each action works on a
+  copy until you accept (D104).
+- **Any AI's name is a valid route, and everything saved says its format** (D102).
+- **Eileen's voice is Phonon 31M** (D101), voice Hadley, through its maker's pure-Rust crate. Every
+  other speech engine runs through `ort` (D98). macOS is a v0.1 platform (D90).
 
 ## Merged lately
 
-- **2026-12-21, joining the pieces.** `eileen run` gives the harness the brain and model names of
-  the settings (#674) and starts the speech process (#701). The harness records which turn or job
-  each Claude session is on (#691), and the dispatcher reads that record, so Claude's tool calls
-  are no longer refused (#699). A brain stopped during shutdown is not reported as a crash (#692).
-- **2026-12-21, the first speech engine.** Silero voice activity for Windows, through `ort`, with
-  its model checked by size and digest before it loads (#705, #706).
-- **2026-12-21, tool calls and interruptions.** A tool call carries the CLI's own id for it (#697),
-  and the harness refuses one whose turn has ended (#722), so talking over Eileen cannot leave an
-  old request running. When the brain says a sentence was not for it, the core keeps the words
-  greyed for 30 s and a click runs them (#708, #746); the HUD that shows them is not built.
-- **2026-12-21, the speech parts.** The engine that hears when a turn has ended (#725), the
-  features the recognizer listens to, matched against NeMo's own (#740), its decoding with a
-  confidence for each turn (#741), and `eileen-speech setup`, which downloads the models, checks
-  each file and goes on after an interruption (#726). Every engine runs through `ort` (#739).
-- **2026-12-21, a whole conversation in CI.** `eileen run` plays a recording, tells the time by
-  itself, answers a question through a scripted Claude and writes what it said to a file (#729).
-  Flags open these routes for one run only, never for the everyday data folder.
-- **2026-12-21, sound and the Mac.** The real microphone and speaker streams for Windows (#724).
-  macOS is supported from 15.4, the first version where a caller's job can be proven (#737).
-
-- **2026-12-23, the voice and listening.** Phonon 31M speaks behind the voice's slot, about 5 ms
-  to the first sound on a Mac (#870). A reply is cut into spoken clauses where a person would pause,
-  never inside a name, a date, a time or an amount (#875). The recognizer runs on its own thread, so
-  a slow or hung model never blocks listening (#892).
-- **2026-12-23, the Mac.** Eileen's own sockets and caller checks on macOS (#734, which includes
-  #733), so the speech process and Claude's tool calls are served there too.
-- **2026-12-23, names and formats.** Any AI's name is a route (#881), and every saved row carries
-  a format number (#882). Mesh's encrypted link between two computers (#872).
+- **2026-12-24 and 25, the first conversation's parts.** Nemotron recognizes speech (#930) and the
+  speech process runs on its real engines (#1005). A Mac run gets its microphone and speakers
+  (#885, #1108), starts each child in a session of its own (#1173) and unmutes with the M key
+  (#1175, #1211). The console says what Eileen is doing (#900). Echo that the reference explains
+  no longer counts as an interruption (#1157).
+- **Mesh (WP12).** Two computers pair with a code and a yes on both (#1037), keep their connections
+  (#1036) and their requests across a cut link (#999, #1203). A node runs, drives and stops Claude
+  agents for another computer (#970, #1022, #1033), and your own Claude gets the tools to steer
+  them (#1070).
+- **Outside agents (WP16).** Which are connected and what they may do (#1126, #1137, #1153), with
+  the user's stop reaching them (#1174), checked in every state of 13 scenes and with random seeds
+  (#1201, #1239). Codex's guard is in the plan (#1195).
+- **Approvals.** The system's check of the person answers an approval (#1116, #1213), through Touch
+  ID on a Mac (#1165), and the bypass mode is planned (#1120, #1242).
+- **Desktop control without a desktop (WP5).** The neutral rules: finding an element again, one
+  wait for success and failure, a check before each input event, lending a job the screen and
+  refusing an element that no longer reads as it did (#1078, #1092, #1218). BUILD.md says what
+  they settled (#1245). The Windows half is not built.
+- **The HUD's logic (WP8)** and **the apps (WP6).** What the HUD draws and when a click counts, each
+  click reached by voice or a hotkey too (#1027, #1164, #1210). MCP servers found in the registry
+  and installed from a checked lockfile (#963, #1019, #1219); Resolve's timeline and renders
+  (#1091, #1117). No window draws the HUD yet.
+- **Checks.** `main` is tested every night (#1142); fuzzing and long simulator runs go on GitHub
+  (#982, #1061), and the fuzz corpus grows from night to night (#1253). An evaluation suite judges
+  whether a skill beats doing the job without it (#913, #921).
 
 ## In review or being built
 
-All are set to merge once GitHub's checks pass.
-
-- #743: `eileen run` starts the Windows tray and the mute hotkey. While the icon cannot be shown,
-  the hotkey only mutes.
-- #885: the Mac's own microphone and speakers through Core Audio, and a check that native
-  libraries are linked only there.
-- #888: one ONNX Runtime opened by its full path on Windows, macOS and Linux x64, joined with the
-  Linux loader already on `main`; sherpa-onnx is gone.
-- #889: a normal `eileen run` uses the real microphone and speakers, and says plainly when a device
-  is missing or refused. No test opens a real device.
-- #890: the core takes its first step when a run starts, so the speech models begin loading at
-  once and `--muted` holds from the first sample.
-- #893: every end of turn reaches the core in order, with its own words.
-- #897: what Eileen says next, on the voice's own thread; Phonon passes the voice test suite.
-- #900: the console says what Eileen is doing: loading, ready, muted, a failure and its fix.
-- #894: a small plan change for what the last checks found out of date.
-- Being built: Nemotron, the recognizer, on ONNX Runtime with the real model.
-- #735 (Kokoro's phonemes) is closed: Phonon reads plain text.
-
-**The design for recognition and the voice** was chosen on 2026-12-21 from three independent ones
-and then attacked by a critic. Each slow engine gets a thread of its own, so a slow or hung model
-never blocks listening, the heartbeat or "stop". Every engine runs through one library, `ort`, on
-Windows and macOS, and sherpa-onnx is dropped (D98, which replaces that part of D24 and D58). The
-reason is that the core uses a confidence to decide when to doubt what it heard, and sherpa-onnx's
-Rust interface gives none for streaming recognition. The voice is the one exception since
-2026-12-23: Phonon 31M replaces Kokoro and runs through its maker's own pure-Rust crate, which
-keeps its text handling and sampling up to date and adds no native library (D101).
+- #1193: the amendment of BUILD.md section 2.8 for #1157, waiting for the owner's review.
+- The [open pull requests](https://github.com/sixteen1-6/eileen/pulls) list the rest, among them
+  the command `eileen mesh` (#1131) and the bypass mode between two computers (#1240, #1265).
 
 ## Next
 
-1. Merge the list above and finish Nemotron.
-2. Join the engines into a speech process that runs without its stand-in.
-3. A first talk on a computer with headphones. On open speakers Eileen would hear herself until echo
-   cancellation is connected to the real devices. Before it, the core must judge speech during a
-   call by its audio frame, not by when the words arrive: today a stopgap keeps call speech private
-   at the cost of missing some commands.
-4. Connect echo cancellation, then interrupting by voice. That completes S1; record its timings.
-5. The same conversation on a Mac (WP13).
-6. The feature waves of [BUILD.md](BUILD.md) section 6: the desktop and apps, learning, the HUD,
-   dictation and handing tasks to screen-driving models.
+1. A first talk on a computer with headphones, with the real models and a real Claude. On open
+   speakers Eileen would hear herself until echo cancellation is joined to the real devices.
+2. Join echo cancellation to the real devices, then interrupting by voice (WP4). That completes
+   S1; record its timings on the owner's PC.
+3. The same conversation on a Mac (WP13).
+4. The feature waves of [BUILD.md](BUILD.md) section 6: the desktop and apps on a real desktop,
+   learning, the HUD's windows, dictation and handing tasks to screen-driving models. Their parts
+   that need no live run are merging already, as is Mesh, whose gate falls on 2027-01-10.
 
 ## Open questions for the owner
 
