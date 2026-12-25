@@ -3,87 +3,87 @@ source: crates/eileen-hud/src/layout/tests/parts.rs
 expression: "frames(cases.iter().map(|(h, f)| (h.clone(), f)))"
 ---
 # BottomRight
-overlay 1584,674 320x98 opacity 90%
-  fill 1584,726 320x46 r10 #18181ce6
-  fill 1592,732 18x18 r9 #3a3a44ff
-  text 1592,732 18x18 12px bold centre #f2f2f2ff lines 1 "1"
-  text 1616,732 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
-  text 1616,750 280x16 12px #f2f2f2ff lines 1 "Claude, working"
-  fill 1584,674 320x46 r10 #18181ce6
-  fill 1592,680 18x18 r9 #3a3a44ff
-  text 1592,680 18x18 12px bold centre #f2f2f2ff lines 1 "2"
-  text 1616,680 280x18 14px bold #f2f2f2ff lines 1 "summarise the thread"
-  text 1616,698 280x16 12px #a0a0a8ff lines 1 "Claude, queued"
-strip 1584,778 320x246 opacity 90%
-  fill 1584,778 320x246 r10 #18181ce6
+overlay 1584,692 320x98 opacity 90%
+  fill 1584,744 320x46 r10 #18181ce6
+  fill 1592,750 18x18 r9 #3a3a44ff
+  text 1592,750 18x18 12px bold centre #f2f2f2ff lines 1 "1"
+  text 1616,750 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
+  text 1616,768 280x16 12px #f2f2f2ff lines 1 "Claude, working"
+  fill 1584,692 320x46 r10 #18181ce6
+  fill 1592,698 18x18 r9 #3a3a44ff
+  text 1592,698 18x18 12px bold centre #f2f2f2ff lines 1 "2"
+  text 1616,698 280x18 14px bold #f2f2f2ff lines 1 "summarise the thread"
+  text 1616,716 280x16 12px #b4b4bcff lines 1 "Claude, queued"
+strip 1584,796 320x228 opacity 90%
+  fill 1584,796 320x228 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #f2f2f2ff
   hit 1592,984 32x32 "mute"
   text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
-  fill 1592,904 3x74 r1 #ffb020ff
+  fill 1592,922 3x56 r1 #ffb020ff
   fill 1601,946 64x32 r6 #4ea1ffff
   text 1601,946 64x32 12px bold centre #101014ff lines 1 "Allow"
   hit 1601,946 64x32 {"approve":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E01"}
   fill 1671,946 64x32 r6 #3a3a44ff
   text 1671,946 64x32 12px bold centre #f2f2f2ff lines 1 "Deny"
   hit 1671,946 64x32 {"deny":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E01"}
-  text 1601,904 295x36 14px bold #f2f2f2ff lines 2 "Send the email to Sam"
-  text 1741,946 155x16 12px #a0a0a8ff lines 1 "Say \"send\" (12 s)"
-  text 1741,962 155x16 12px #a0a0a8ff lines 1 "Declines in 40 s"
-  fill 1592,824 3x74 r1 #4ea1ffff
-  fill 1601,866 64x32 r6 #4ea1ffff
-  text 1601,866 64x32 12px bold centre #101014ff lines 1 "Allow"
-  hit 1601,866 64x32 {"approve":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E02"}
-  fill 1671,866 64x32 r6 #3a3a44ff
-  text 1671,866 64x32 12px bold centre #f2f2f2ff lines 1 "Deny"
-  hit 1671,866 64x32 {"deny":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E02"}
-  text 1601,824 295x36 14px bold #f2f2f2ff lines 2 "Run the build script in the eileen repository"
-  text 1741,866 155x16 12px #a0a0a8ff lines 1 "Runs code: click only"
-  text 1741,882 155x16 12px #a0a0a8ff lines 1 "Declines in 40 s"
-  text 1592,786 194x32 12px #f2f2f2ff lines 1 "summarise the thread is waiting"
-  fill 1792,786 104x32 r6 #3a3a44ff
-  text 1792,786 104x32 12px bold centre #f2f2f2ff lines 1 "Start anyway"
-  hit 1792,786 104x32 {"start_anyway":"job_01K8ZQ3V2X4Y5Z6A7B8C9D0E02"}
+  text 1601,922 295x18 14px bold #f2f2f2ff lines 1 "Send the email to Sam"
+  text 1741,946 155x16 12px #b4b4bcff lines 1 "Say \"send\" (12 s)"
+  text 1741,962 155x16 12px #b4b4bcff lines 1 "Declines in 40 s"
+  fill 1592,842 3x74 r1 #4ea1ffff
+  fill 1601,884 64x32 r6 #4ea1ffff
+  text 1601,884 64x32 12px bold centre #101014ff lines 1 "Allow"
+  hit 1601,884 64x32 {"approve":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E02"}
+  fill 1671,884 64x32 r6 #3a3a44ff
+  text 1671,884 64x32 12px bold centre #f2f2f2ff lines 1 "Deny"
+  hit 1671,884 64x32 {"deny":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E02"}
+  text 1601,842 295x36 14px bold #f2f2f2ff lines 2 "Run the build script in the eileen repository"
+  text 1741,884 155x16 12px #b4b4bcff lines 1 "Runs code: click only"
+  text 1741,900 155x16 12px #b4b4bcff lines 1 "Declines in 40 s"
+  text 1592,804 194x32 12px #f2f2f2ff lines 1 "summarise the thread is waiting"
+  fill 1792,804 104x32 r6 #3a3a44ff
+  text 1792,804 104x32 12px bold centre #f2f2f2ff lines 1 "Start anyway"
+  hit 1792,804 104x32 {"start_anyway":"job_01K8ZQ3V2X4Y5Z6A7B8C9D0E02"}
 
 # TopLeft
-overlay 16,268 320x98 opacity 90%
-  fill 16,268 320x46 r10 #18181ce6
-  fill 24,274 18x18 r9 #3a3a44ff
-  text 24,274 18x18 12px bold centre #f2f2f2ff lines 1 "1"
-  text 48,274 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
-  text 48,292 280x16 12px #f2f2f2ff lines 1 "Claude, working"
-  fill 16,320 320x46 r10 #18181ce6
-  fill 24,326 18x18 r9 #3a3a44ff
-  text 24,326 18x18 12px bold centre #f2f2f2ff lines 1 "2"
-  text 48,326 280x18 14px bold #f2f2f2ff lines 1 "summarise the thread"
-  text 48,344 280x16 12px #a0a0a8ff lines 1 "Claude, queued"
-strip 16,16 320x246 opacity 90%
-  fill 16,16 320x246 r10 #18181ce6
+overlay 16,250 320x98 opacity 90%
+  fill 16,250 320x46 r10 #18181ce6
+  fill 24,256 18x18 r9 #3a3a44ff
+  text 24,256 18x18 12px bold centre #f2f2f2ff lines 1 "1"
+  text 48,256 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
+  text 48,274 280x16 12px #f2f2f2ff lines 1 "Claude, working"
+  fill 16,302 320x46 r10 #18181ce6
+  fill 24,308 18x18 r9 #3a3a44ff
+  text 24,308 18x18 12px bold centre #f2f2f2ff lines 1 "2"
+  text 48,308 280x18 14px bold #f2f2f2ff lines 1 "summarise the thread"
+  text 48,326 280x16 12px #b4b4bcff lines 1 "Claude, queued"
+strip 16,16 320x228 opacity 90%
+  fill 16,16 320x228 r10 #18181ce6
   fill 24,24 32x32 r16 #3a3a44ff
   icon 30,30 20x20 Mic #f2f2f2ff
   hit 24,24 32x32 "mute"
   text 62,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
-  fill 24,62 3x74 r1 #ffb020ff
-  fill 33,104 64x32 r6 #4ea1ffff
-  text 33,104 64x32 12px bold centre #101014ff lines 1 "Allow"
-  hit 33,104 64x32 {"approve":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E01"}
-  fill 103,104 64x32 r6 #3a3a44ff
-  text 103,104 64x32 12px bold centre #f2f2f2ff lines 1 "Deny"
-  hit 103,104 64x32 {"deny":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E01"}
-  text 33,62 295x36 14px bold #f2f2f2ff lines 2 "Send the email to Sam"
-  text 173,104 155x16 12px #a0a0a8ff lines 1 "Say \"send\" (12 s)"
-  text 173,120 155x16 12px #a0a0a8ff lines 1 "Declines in 40 s"
-  fill 24,142 3x74 r1 #4ea1ffff
-  fill 33,184 64x32 r6 #4ea1ffff
-  text 33,184 64x32 12px bold centre #101014ff lines 1 "Allow"
-  hit 33,184 64x32 {"approve":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E02"}
-  fill 103,184 64x32 r6 #3a3a44ff
-  text 103,184 64x32 12px bold centre #f2f2f2ff lines 1 "Deny"
-  hit 103,184 64x32 {"deny":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E02"}
-  text 33,142 295x36 14px bold #f2f2f2ff lines 2 "Run the build script in the eileen repository"
-  text 173,184 155x16 12px #a0a0a8ff lines 1 "Runs code: click only"
-  text 173,200 155x16 12px #a0a0a8ff lines 1 "Declines in 40 s"
-  text 24,222 194x32 12px #f2f2f2ff lines 1 "summarise the thread is waiting"
-  fill 224,222 104x32 r6 #3a3a44ff
-  text 224,222 104x32 12px bold centre #f2f2f2ff lines 1 "Start anyway"
-  hit 224,222 104x32 {"start_anyway":"job_01K8ZQ3V2X4Y5Z6A7B8C9D0E02"}
+  fill 24,62 3x56 r1 #ffb020ff
+  fill 33,86 64x32 r6 #4ea1ffff
+  text 33,86 64x32 12px bold centre #101014ff lines 1 "Allow"
+  hit 33,86 64x32 {"approve":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E01"}
+  fill 103,86 64x32 r6 #3a3a44ff
+  text 103,86 64x32 12px bold centre #f2f2f2ff lines 1 "Deny"
+  hit 103,86 64x32 {"deny":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E01"}
+  text 33,62 295x18 14px bold #f2f2f2ff lines 1 "Send the email to Sam"
+  text 173,86 155x16 12px #b4b4bcff lines 1 "Say \"send\" (12 s)"
+  text 173,102 155x16 12px #b4b4bcff lines 1 "Declines in 40 s"
+  fill 24,124 3x74 r1 #4ea1ffff
+  fill 33,166 64x32 r6 #4ea1ffff
+  text 33,166 64x32 12px bold centre #101014ff lines 1 "Allow"
+  hit 33,166 64x32 {"approve":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E02"}
+  fill 103,166 64x32 r6 #3a3a44ff
+  text 103,166 64x32 12px bold centre #f2f2f2ff lines 1 "Deny"
+  hit 103,166 64x32 {"deny":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E02"}
+  text 33,124 295x36 14px bold #f2f2f2ff lines 2 "Run the build script in the eileen repository"
+  text 173,166 155x16 12px #b4b4bcff lines 1 "Runs code: click only"
+  text 173,182 155x16 12px #b4b4bcff lines 1 "Declines in 40 s"
+  text 24,204 194x32 12px #f2f2f2ff lines 1 "summarise the thread is waiting"
+  fill 224,204 104x32 r6 #3a3a44ff
+  text 224,204 104x32 12px bold centre #f2f2f2ff lines 1 "Start anyway"
+  hit 224,204 104x32 {"start_anyway":"job_01K8ZQ3V2X4Y5Z6A7B8C9D0E02"}

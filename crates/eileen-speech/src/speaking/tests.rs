@@ -11,9 +11,6 @@ use tokio::time::{advance, timeout};
 
 use super::*;
 use crate::lane::Bell;
-use crate::listen::MintTurn;
-use crate::pipe::Stages as _;
-use crate::stub::{Script, Stub};
 
 mod connection;
 
@@ -206,43 +203,6 @@ async fn each_clause_has_its_sound_and_then_is_ready_and_numbers_go_on() {
         &[Sound(2, 0, 8_000), Ready(2, 0, 8_000), Done(2)],
     ];
     assert_eq!(rig.sent(), expected.concat());
-}
-
-#[derive(Default)]
-struct NoTurns;
-
-impl MintTurn for NoTurns {
-    fn mint(&mut self) -> TurnId {
-        TurnId::from_parts(1, 1)
-    }
-}
-
-#[tokio::test(start_paused = true)]
-async fn the_stub_and_the_voice_number_the_same_commands_the_same_way() {
-    let commands: [(u128, &[&str]); 5] =
-        [(1, &["One.", "Two."]), (1, &["Three."]), (2, &[]), (2, &["Four."]), (1, &["Five."])];
-    let numbers = |sent: Vec<Sent>| -> Vec<Sent> {
-        let plain = |sent| match sent {
-            Sound(speak, clause, _) => Sound(speak, clause, 0),
-            Ready(speak, clause, _) => Ready(speak, clause, 0),
-            Done(speak) => Done(speak),
-        };
-        sent.into_iter().map(plain).collect()
-    };
-    let (mut rig, mut out) = (Rig::new(), Vec::new());
-    let mut stub = Stub::new(Script::default(), NoTurns);
-    for (n, clauses) in commands {
-        rig.speak(n, clauses);
-        for _ in clauses {
-            rig.answer(5_000);
-        }
-        let clauses = clauses.iter().map(|&clause| clause.to_owned()).collect();
-        let (speak, voice) = (utterance(n), "a_voice".to_owned());
-        let cmd = SpeechCmd::Speak { speak, voice, clauses, whole_line: String::new() };
-        let frame = SpeechCommandFrame { ctx: asked_by(), span: 0, cmd };
-        stub.command(frame, &mut Replies::stamped(7, &mut out));
-    }
-    assert_eq!(numbers(rig.sent()), numbers(read(&out)));
 }
 
 #[tokio::test(start_paused = true)]

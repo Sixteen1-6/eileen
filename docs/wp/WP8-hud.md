@@ -76,28 +76,30 @@ is still open. The platform-neutral parts that need no window are built ahead of
   valid JSON throughout, of another version or of the wrong shape, or a state with more than 8
   jobs or 3 suggestions, is refused whole with an error that never quotes the line. The `hud_line`
   fuzz entry reads every input both ways and checks that an accepted line writes back to one line
-  that reads the same, with a seed corpus of every `HudInput` kind, two states and seven refused
-  lines, replayed by `it::fuzz_corpus` (acceptance 8 still needs its 10 minute `long.yml` run).
+  that reads the same, with a seed corpus of every `HudInput` kind, of states that ask for each
+  kind of agreement and of seven refused lines, replayed by `it::fuzz_corpus` (acceptance 8 still
+  needs its 10 minute `long.yml` run).
 - The draw list and the layout's first part: `eileen_hud::draw` (two layers, the overlay and the
   strip, of fills, strokes, text boxes, icons and the strip's hit areas, in physical pixels) and
   `eileen_hud::layout` (the column in each corner, scaled by DPI and `hud.scale` together, with
   the strip's mic button, state and level, the indicators row, and both themes), pinned by insta
   snapshots and checked to stay on its window and the work area at each corner, in both themes,
-  at scales from 50 to 300 percent and DPI from 100 to 250 percent, on work areas down to 200
+  at scales from 75 to 300 percent and DPI from 100 to 250 percent, on work areas down to 200
   pixels wide, where the whole column scales down to fit.
 - Approvals and jobs: the strip holds every control, so it grows from the mic row with up to
-  three approvals (tier stripe, summary, Allow and Deny, the voice hint and the countdown to the
-  default decline from the HUD's own clock, which `layout` now takes) and a count of the rest,
+  three approvals (tier stripe, summary, Deny, Allow when the user sees all of the summary
+  (Decisions), the voice hint and the countdown to the default decline from the HUD's own clock,
+  which `layout` now takes) and a count of the rest,
   then "Start anyway" for each queued job. The overlay stacks the jobs (ordinal, name, route,
   status or paused, last line, progress, focus) after the indicators. Snapshots and the sweep
   cover them; no two hit areas overlap.
 - Speech, the lease and the thumbnail: the strip adds the conversation ring around the mic,
   the lease countdown, or "You took over, I stopped" with Continue (`ContinueDesktopJobs`), what
-  was heard (greyed with "Not for me? Click if it was" and a `RunHeardLine` hit when not
-  addressed; live words keep their newest part), and the watched window's label and 16:9 DWM
-  thumbnail slot (`Item::Thumbnail`). The overlay adds who holds the input lock, what Eileen is
-  saying in up to three lines, and up to three suggestions under "Try saying". The sweep's
-  crowded state carries all of them.
+  was heard (greyed when not addressed, with "Not for me? Click if it was" and a `RunHeardLine`
+  hit when the user sees all of it, or else with the phrase that runs it; live words keep their
+  newest part), and the watched window's label and 16:9 DWM thumbnail slot (`Item::Thumbnail`).
+  The overlay adds who holds the input lock, what Eileen is saying in up to three lines, and up to
+  three suggestions under "Try saying". The sweep's crowded state carries all of them.
 - The machine panel and chip (toward acceptance 11): panels sit on the strip after the other
   controls, because each has Close (`DismissPanel`), as a title row and blocks read top to
   bottom; on a short work area the blocks that fit stay and a line counts the rest. The machine
@@ -120,15 +122,17 @@ is still open. The platform-neutral parts that need no window are built ahead of
   test against `NOTICE` comes with the credits' generator.
 - The pick panels: a confirm panel with its image and options, a contact sheet of up to nine
   numbered images in rows of three, a drafted skill's review, a route proposal and the voice
-  picker. Options and images answer with `Answer` and their place; a question's options and a
-  sheet's images are kept or cut together, and a confirm panel drops its image before its
-  answers, so a short work area never shows some answers without the rest. A draft held line
-  by line shows each held line in the warning colour with "Approve line <n>" under it; a draft
-  held whole has "Approve the draft" after its last line, so the button shows only when the
-  whole draft fits, never past 200 lines and never when one line needs more than 12 rows. A
-  line too long to show whole says it cannot be approved there. Untrusted text goes through
-  `eileen_contracts::desktop::sanitize` first, so bidirectional and invisible characters
-  cannot change what the user approves. A route proposal shows the registry's fields, a
+  picker. Options and images answer with `Answer` and their place. A question's answers show only
+  with the whole question, every one of them and its image, which shrinks to 96 pixels at 100
+  percent and no further; else the panel lists them beside their numbers and says why they are
+  answered by voice. A sheet's images are kept or cut together. A draft has
+  its line numbers in a column of their own, so no line can look like the next one. One held line
+  by line shows each held line in the warning colour with "Approve line <n>" under it; one held
+  whole has "Approve the draft" after its last line, so the button shows only when the whole draft
+  fits, never past 200 lines and never when one line needs more than 24 rows. A line that is too
+  long, has hidden characters or says nothing cannot be approved there, and the panel says so.
+  Untrusted text goes through `eileen_contracts::desktop::sanitize` first, so bidirectional
+  controls cannot change what the user reads. A route proposal shows the registry's fields, a
   publisher that is not the app's maker in the warning colour, and Claude's note apart, marked
   as not checked, and says to answer "add that server"; the voice picker says what to say for
   each voice. Images are a new draw item, `Item::Image`, by blob reference.
@@ -164,11 +168,12 @@ is still open. The platform-neutral parts that need no window are built ahead of
   also needs the supervisor to start it again and the core to send its state. The `hud_line` fuzz
   entry now also draws each state it accepts on three monitors and clicks every control. It checks
   that everything stays inside its window and the work area, that no point has two things to click,
-  and that a settled control sends its own input.
+  that a settled control sends its own input, and that one which agrees to something stands beside
+  every text and picture that says what (`a_click_needs_everything_that_it_agrees_to`).
 - An error's Fix button (toward acceptance 9): `HudPanel::Error` has the error's `id`, and the
   panel says `Say "fix it" to run the fix.`, then shows a button with the fix's label (or "Fix"
-  when the label shows nothing) that sends `HudInput::Fix` with that id. The phrase comes first, so
-  a short work area that cuts the button still says how to run the fix.
+  when the label shows nothing) that sends `HudInput::Fix` with that id. Where the user does not
+  see all of the error and of the label, there is no button, and the line with the phrase says why.
 - The question the layout asks the engine that draws the text, how many lines a text takes
   (`eileen_hud::text::TextMeasure`), and every text that may wrap moved over to it (Decisions).
   The renderer has to answer it, and to draw a text as `eileen_hud::draw::Text` says.
@@ -186,11 +191,12 @@ is still open. The platform-neutral parts that need no window are built ahead of
 
 - BUILD.md section 3.3.6 lists the inputs the core ignores unless physical: approvals, mute
   changes, heard lines, draft and line approvals, "start it anyway" and first-run consent. It
-  leaves out `ContinueDesktopJobs`, which lifts the pause after the user took over. The HUD sends
-  the `physical` flag with every input either way; whether the core should require it for that
-  one is for the owner. The other way round, a click that asks for mute can only stop the
-  microphone, so the core could take it without the flag, as it takes the Linux tray's mute item.
-  The HUD's mic button would then mute on Linux too, where no click counts as physical.
+  leaves out `ContinueDesktopJobs`, which lifts the pause after the user took over, and `Answer`
+  and `Fix`, which agree to something as an approval does. The HUD sends the `physical` flag with
+  every input either way; whether the core should require it for those three is for the owner. The
+  other way round, a click that asks for mute can only stop the microphone, so the core could take
+  it without the flag, as it takes the Linux tray's mute item. The HUD's mic button would then mute
+  on Linux too, where no click counts as physical.
 
 - `HudInput` has no way to answer a settings proposal's `ProposalId` by click, so the panel
   says "Say yes to apply it.", and a Claude session's question has no option to click, so it
@@ -250,10 +256,22 @@ is still open. The platform-neutral parts that need no window are built ahead of
   should number the state lines and have each click bring the number of the one it was made on, so
   the core can drop such a click.
 
-- A draft held whole that is taller than the work area, or has a line longer than 12 rows,
+- A draft held whole that is taller than the work area, or has a line longer than 24 rows,
   cannot be approved from its panel, because panels have no paging yet (the about panel has the
   same gap, acceptance 10). Acceptance 9 needs draft review to work from its panel, so paging
   comes before it.
+
+- Only a click goes through the HUD. "Yes, send" and the approve hotkey still answer an approval
+  whose summary the strip could not show whole, and BUILD.md section 2.12 leaves a command that
+  Eileen cannot parse to the HUD so that the user reads it there. The core builds each summary, so
+  the amendment that pins the `hud` module should give one a longest length: 200 ASCII characters
+  without a line break fit the strip's 24 lines at every scale, even in a font whose letters are
+  all as wide as it is high (`any_two_hundred_ascii_characters_can_be_allowed_at_every_scale`). A
+  longer command could be declined with that reason, so the worker writes it as a script or in
+  parts. The core could also take the unseen characters that nothing beside them needs out of a
+  call before it asks, so that the user can allow it. What passes here all the same is data spread
+  thinly through a text of emoji or of a script that needs such characters, or written in plain
+  spaces and tabs.
 
 ## Decisions
 
@@ -385,6 +403,69 @@ is still open. The platform-neutral parts that need no window are built ahead of
     time the strip still says "Muted", so until the strip knows, a click on the mic mutes. A click
     that does not name all it acts on, such as an answer to a panel, waits for a state the HUD can
     read (`while_out_of_date_only_a_click_that_names_all_it_acts_on_counts`).
+- A click agrees only to what the user sees all of. "Allow", an answer to a question, an error's
+  Fix button, "Approve line", "Approve the draft", the consent box and the click that runs a greyed
+  line are there only when every text that says what they do shows whole, with the picture that a
+  question asks about, without hidden characters and not too faint to read. Where one is missing,
+  the strip says why, and the user can still deny or answer by voice.
+  - **Read.** Codex's
+    [list_selection_view.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/bottom_pane/list_selection_view.rs),
+    Gemini CLI's
+    [ToolConfirmationMessage.tsx](https://github.com/google-gemini/gemini-cli/blob/65067659da4db7a7f354379b7aa118b3cf2b749a/packages/cli/src/ui/components/messages/ToolConfirmationMessage.tsx),
+    [MaxSizedBox.tsx](https://github.com/google-gemini/gemini-cli/blob/65067659da4db7a7f354379b7aa118b3cf2b749a/packages/cli/src/ui/components/shared/MaxSizedBox.tsx)
+    and
+    [textUtils.ts](https://github.com/google-gemini/gemini-cli/blob/65067659da4db7a7f354379b7aa118b3cf2b749a/packages/cli/src/ui/utils/textUtils.ts)
+    (all Apache-2.0); two devices whose small screen is the last check before a payment, Trezor's
+    [layouts](https://github.com/trezor/trezor-firmware/blob/39182c9e6f4ae693a6cf82c84a7da881df94af09/core/src/trezor/ui/layouts/bolt/__init__.py)
+    (GPL-3.0) and Ledger's
+    [nbgl_use_case.c](https://github.com/LedgerHQ/ledger-secure-sdk/blob/a4e2abd33bebc6c7344f96c51f8b66368c4d2233/lib_nbgl/src/nbgl_use_case.c)
+    (Apache-2.0); and VS Code's
+    [strings.ts](https://github.com/microsoft/vscode/blob/318fc67206a84e1fa2851e8ae97cb1fbc40890c9/src/vs/base/common/strings.ts)
+    and
+    [unicodeTextModelHighlighter.ts](https://github.com/microsoft/vscode/blob/318fc67206a84e1fa2851e8ae97cb1fbc40890c9/src/vs/editor/common/services/unicodeTextModelHighlighter.ts)
+    (MIT). Ideas only; no code was copied.
+  - **The same.** Before Codex archives or deletes a session it takes no answer but cancel until the
+    warning and both choices fit the window. Ledger refuses a value whose end its screen could
+    never show before the review starts. VS Code marks the characters in a file that draw nothing,
+    even a single one in a word with ASCII letters.
+  - **Better here.** To run a command, Codex and Gemini CLI say how many lines they hide and take a
+    yes all the same, and Trezor signs a message nobody read to its end after a longer press. Here
+    every click that agrees to someone's words keeps the rule. A thousand line breaks or three
+    thousand spaces before the last word hide nothing: the button goes, and the row says why ("Too
+    long to show"). The place of a missing "Allow" stays empty, so a click meant for it never denies
+    (`a_click_meant_for_allow_never_denies`). Gemini CLI takes zero-width and direction characters
+    out of a tool's arguments and says nothing of it. Here a text that has something nobody sees
+    loses its button and says so ("Hidden characters"): a package whose name has a zero-width joiner
+    in it is another package. `nothing_that_the_hud_leaves_out_of_a_text_goes_unnoticed` holds that
+    for every character that `sanitize` takes out. Emoji and several scripts need joiners, selectors
+    and direction marks, so these pass beside a character that can need one, up to two in a row. VS
+    Code passes over any number of them in a word without ASCII letters, and a row of them can spell
+    out anything.
+  - **Not covered.** An image on a contact sheet can be picked beside a cut label, because the image
+    is the answer, and "Start anyway" and "Continue" can be clicked beside a cut name, because the
+    user asked for that job. The other way round, a text with the flag of England, Scotland or Wales
+    cannot be agreed to: those flags are written in the tag characters that can hide a message.
+  - **Later.** With pages (Surprises) a long text can be read to its end and then answered. Gemini
+    CLI also warns of a link whose host has letters from outside ASCII, which can look like another
+    host; the core could say so in a summary.
+- Long questions share the strip's room so that nothing which waits for the user is left out without
+  a word. The first that can show whole takes the room it needs. Until it is answered the others
+  show whole or start, with Deny, where room is left, or are counted ("2 more approvals waiting"),
+  and Continue and an open panel's Close keep their places
+  (`long_questions_leave_nothing_out_without_a_word`, on six common screens).
+  - **Read.** Codex's
+    [approval_overlay.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/bottom_pane/approval_overlay.rs)
+    and Gemini CLI's
+    [ToolConfirmationQueue.tsx](https://github.com/google-gemini/gemini-cli/blob/65067659da4db7a7f354379b7aa118b3cf2b749a/packages/cli/src/ui/components/ToolConfirmationQueue.tsx)
+    (both Apache-2.0). Ideas only; no code was copied.
+  - **The same.** Gemini CLI gives one question all the room there is and says how many wait
+    ("1 of 3"), so a long one can be read to its end.
+  - **Better here.** Both show one question at a time, Codex the newest of its queue first and
+    without a word about the rest. Here jobs ask side by side, and a question waits up to 30
+    minutes, so one that takes a while to read does not hold the others back: they can be allowed or
+    denied beside it while there is room. Sharing the room evenly would be worse than either: three
+    questions of 24 lines on a laptop's screen would all be cut, and nobody could allow any of them
+    (`one_question_shows_whole_before_the_next_takes_more_than_its_start`).
 - The first run's row comes right after the mic, before approvals: it is the first thing the
   user answers. It keeps its height when the box is ticked or emptied: in the bottom corners a row
   that shrank with the tick would move "Show me something cool" down to where the box was, and a
@@ -459,10 +540,26 @@ is still open. The platform-neutral parts that need no window are built ahead of
   "that was for you" still runs a greyed line by voice.
 - The live thumbnail sits in the strip, where BUILD.md puts the DWM thumbnail, at the strip's
   far end so a new thumbnail never moves the controls.
-- `hud.scale` is held to 50 to 300 percent and `hud.opacity` to 20 to 100 percent in the
+- `hud.scale` is held to 75 to 300 percent and `hud.opacity` to 20 to 100 percent in the
   layout, whatever value arrives, so a typed setting can neither hide the HUD nor push it off the
-  screen. On a work area too small for the column the scale drops further until it fits. High
+  screen. The smallest text is then 9 pixels high on a monitor at 100 percent, where half size would
+  make it 6. On a work area too small for the column the scale drops further until it fits. High
   contrast draws at full opacity.
+- While the strip asks something or has a panel open, it is drawn at no less than 85 percent, so a
+  faint `hud.opacity` cannot hide what a click agrees to. With nothing asked it is as faint as the
+  user set it.
+  - **Read.** Chromium's Live Caption,
+    [caption_bubble.cc](https://github.com/chromium/chromium/blob/ae4226d0da90d148cc5798dd41bcd6da7b2cb2fb/components/live_caption/views/caption_bubble.cc)
+    (BSD-3-Clause), and WCAG 2.2 on the
+    [contrast of text](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html). Ideas
+    only; no code was copied.
+  - **The same.** The user's opacity counts, but not where it would hide the words: in place of a
+    colour that is fully transparent Chromium draws its own.
+  - **Better here.** In Chromium one percent of opacity passes, except on macOS, where a fault in
+    drawing holds it higher. Here the least follows from what can be read: at 85 percent every text
+    on the strip has a contrast of at least 4.5:1 with its background, whatever is behind the HUD
+    and in both themes (`every_text_on_a_strip_that_asks_stands_out_on_any_background`). Secondary
+    text had 3.8:1 there and the hint under a greyed line 3.6:1, so both are lighter now.
 
 ## Outcome
 

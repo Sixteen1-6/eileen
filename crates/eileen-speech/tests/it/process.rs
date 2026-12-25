@@ -29,7 +29,7 @@ async fn started_by_hand_it_says_what_is_missing() {
     let run = ["--pipe", "any", "--stub", file];
     for (args, envs, expected) in [
         (&run[..0], &[][..], "--pipe"),
-        (&run[..2], &[], "--stub"),
+        (&run[..2], &[], "EILEEN_SPEECH_TOKEN"),
         (&run, &[], "EILEEN_SPEECH_TOKEN"),
         (&run, &[("EILEEN_SPEECH_TOKEN", "a-secret")], "EILEEN_CORE_PID"),
         (&run, &[("EILEEN_SPEECH_TOKEN", "a-secret"), ("EILEEN_CORE_PID", "x")], "EILEEN_CORE_PID"),
@@ -38,6 +38,26 @@ async fn started_by_hand_it_says_what_is_missing() {
         assert!(said.contains(expected), "{args:?}: {said}");
         assert!(!said.contains("a-secret"), "{said}");
     }
+}
+
+#[tokio::test]
+async fn without_the_stub_it_names_every_missing_model_and_the_command_that_fetches_them() {
+    let data =
+        std::env::temp_dir().join(format!("eileen-no-models-process-{}", std::process::id()));
+    let pid = std::process::id().to_string();
+    let envs = [
+        ("EILEEN_SPEECH_TOKEN", "a-secret"),
+        ("EILEEN_CORE_PID", pid.as_str()),
+        ("EILEEN_DATA_DIR", data.to_str().unwrap()),
+    ];
+    let said = refused(&["--pipe", "any"], &envs).await;
+    let missing = |file: &str| data.join("models").join(file).display().to_string();
+    for file in ["vad/silero_vad.onnx", "tts/phonon-31m-en/config.json"] {
+        assert!(said.contains(&missing(file)), "{file}: {said}");
+    }
+    assert!(said.contains("`eileen-speech setup`"), "{said}");
+    assert!(!said.contains("a-secret"), "{said}");
+    assert!(!data.exists(), "nothing was made");
 }
 
 /// The binary's `setup`, started with nobody to ask and with none of the user's folders.
@@ -81,6 +101,28 @@ async fn setup_that_cannot_work_exits_with_1() {
     let (code, out, err) = ended(asking_nobody()).await;
     assert_eq!(code, Some(1), "{out}{err}");
     assert!(err.contains("EILEEN_DATA_DIR"), "{err}");
+}
+
+#[tokio::test]
+async fn a_text_cannot_be_rendered_without_the_voice_and_nothing_is_made() {
+    let data = std::env::temp_dir().join(format!("eileen-render-process-{}", std::process::id()));
+    let out = data.with_extension("wav");
+    let render = |args: &[&str]| {
+        let line = [&["voice", "render", "private words"][..], args].concat();
+        let spec = ChildSpec::new("eileen-speech", env!("CARGO_BIN_EXE_eileen-speech")).args(line);
+        ended(spec.envs([("EILEEN_DATA_DIR", &data)]))
+    };
+    let to = ["--out", out.to_str().unwrap()];
+    let nobody = [&to[..], &["--voice", "nobody"]].concat();
+    for (args, exit, expected) in
+        [(&[][..], 2, "--play"), (&nobody[..], 1, "hadley"), (&to[..], 1, "`eileen-speech setup`")]
+    {
+        let (code, said, err) = render(args).await;
+        assert_eq!(code, Some(exit), "{args:?}: {said}{err}");
+        assert!(err.contains(expected), "{args:?}: {err}");
+        assert!(!err.contains("private words"), "{err}");
+    }
+    assert!(!data.exists() && !out.exists(), "something was made");
 }
 
 /// The rule for `eileen run`'s data folder is in `eileen-runtime`, which this crate may not use

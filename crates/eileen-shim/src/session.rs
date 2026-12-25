@@ -36,6 +36,7 @@ pub(crate) async fn run(
                 Event::Welcomed(welcome) => bridge.welcomed(now(), welcome, &mut out),
                 Event::Answered(result) => bridge.answered(now(), result, &mut out),
                 Event::Lost => bridge.lost(&mut out),
+                Event::Absent => bridge.absent(now(), &mut out),
             },
             line = lines.recv(), if pipe.has_room() => match line {
                 Some(line) => bridge.client(now(), &line, &mut out),

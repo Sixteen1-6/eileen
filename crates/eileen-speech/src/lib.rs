@@ -1,11 +1,11 @@
 //! Eileen's speech process (BUILD.md sections 2.8, 3.3.7 and 4.2): voice activity, streaming
 //! recognition, end of turn, synthesis with the phrase cache, voices and cloning, the speaker
 //! check, the embedding model, and the speech pipe to the core. A lib and the `eileen-speech`
-//! binary. WP4 builds it in parts; so far the process (`run`) and its pipe (`connect`, `pipe`),
-//! listening (`stages`, `listen`, `outbox`, `silero`), the end of a turn (`turn`, `smart_turn`,
-//! `mel`), the models (`models`, `setup`), a stand-in (`stub`), slow engines' joints (`lane`,
-//! `decoder`, `synth`), the recognizer (`nemo_mel`, `transducer`, `nemotron`), the voice
-//! `phonon`, and plans.
+//! binary. WP4 builds it in parts; so far the process (`run`) on its real engines or the stub's
+//! (`engines`, `stub`) and its pipe (`connect`, `pipe`), listening and speaking (`stages`, `listen`,
+//! `outbox`, `silero`, `speaking`), the end of a turn (`turn`, `smart_turn`, `mel`), the models
+//! (`models`, `setup`), slow engines' threads (`lane`, `asr`, `voice`, `decoder`, `synth`), the
+//! recognizer (`nemo_mel`, `transducer`, `nemotron`), the voice `phonon`, `render`, and plans.
 //!
 //! # Owns
 //!
@@ -41,9 +41,11 @@
 //!   hears only speech, each onset after up to 320 ms before it, and nothing between turns.
 //! - `mel`'s features are within 1e-5 of `transformers`' Whisper extractor (`mel::tests`).
 //! - A model is put in place, and given to an engine, only with the size and SHA-256 listed.
+//! - Engines take their pins from `models.toml` alone, the rows setup fetches (`models::tests`).
 //! - `silero` clears its memory every 5 s, in quiet only; a window it fails on reads as the last.
 //! - Nothing waits for `smart_turn`'s vote; without one of 90 percent only silence ends a turn.
 //! - Only `setup` uses the network: after the user's yes, over HTTPS, from the hosts listed.
+//! - Engines load one at a time where they run; a failed start names each missing file or slow one.
 //!
 //! # Boundaries
 //!
@@ -67,7 +69,6 @@
 //!
 //! - `ort`, called before `onnx::library`, looks for a library by itself (`System32` holds an older
 //!   `onnxruntime.dll`), and takes one that failed to open for open (`onnx::library`).
-//! - Model tests and benchmarks take the exclusive build slot (section 6.1 rule 2).
 //! - A stage call that blocks holds back the heartbeat: slow work goes on a thread (`lane`).
 //!
 //! # Logs and tracing
@@ -79,6 +80,11 @@
 //! - The pipe's frame header, the model pins in `models.toml`, and the pinned ONNX Runtime.
 
 #![forbid(unsafe_code)]
+// Without ONNX Runtime nothing loads the engines, which every other system builds and lints.
+#![cfg_attr(
+    not(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64"))),
+    expect(dead_code, reason = "no listening engines run on this system (D100)")
+)]
 
 mod asr;
 pub mod cli;
@@ -87,25 +93,21 @@ mod decoder;
 mod engines;
 #[doc(hidden)]
 pub mod fuzz_entry;
-mod kokoro;
 mod lane;
 mod listen;
 mod mel;
-#[cfg_attr(not(test), expect(dead_code, reason = "the engines load through it once wired"))]
 mod models;
 mod nemo_mel;
 mod nemotron;
 #[cfg(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))]
 mod onnx;
 mod outbox;
-mod phonemes;
 mod phonon;
 mod pipe;
+mod render;
 mod run;
 mod setup;
-#[cfg_attr(not(test), expect(dead_code, reason = "the run uses it once every engine is there"))]
 mod silero;
-#[cfg_attr(not(test), expect(dead_code, reason = "the run uses it once every engine is there"))]
 mod smart_turn;
 mod speaking;
 mod stages;

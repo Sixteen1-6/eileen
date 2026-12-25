@@ -19,11 +19,12 @@ use eileen_contracts::ids::WallTime;
 use eileen_contracts::speech::AUDIO_FRAME_SAMPLES;
 use eileen_stdx::clock::{Clock, ManualClock, SystemClock};
 
-use super::super::{Nemotron, OnnxNemotron, OpenError, pin};
+use super::super::{Nemotron, OnnxNemotron, OpenError};
 use crate::decoder::Decoder;
 use crate::lane::Beat;
 use crate::listen::Heard;
 use crate::models::Model;
+use crate::models::listed as pin;
 use crate::phonon::{Options, Phonon};
 use crate::synth::{Clause, Stop, Synth};
 use crate::transducer::Network as _;

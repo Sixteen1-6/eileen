@@ -14,13 +14,17 @@ use crate::draw::{Frame, Item, Keep, Rect, Text, Weight};
 use crate::text::{FixedWidth, TextMeasure};
 
 mod access;
+mod answers;
 mod first_run;
 mod intent;
 mod machine;
 mod panels;
 mod parts;
 mod picks;
+mod readable;
+mod room;
 mod speech;
+mod whole;
 mod words;
 
 /// The HUD's clock in every test.

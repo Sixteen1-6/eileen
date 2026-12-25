@@ -18,7 +18,7 @@ use eileen_trace::{Redactor, names};
 use serde_json::{Value, json};
 use tokio::time::{self, timeout};
 
-use super::signed_out::{NO_CREDIT, SIGN_IN, failed_turn};
+use super::signed_out::{ACCOUNTS, BUSY, SIGN_IN, failed_turn};
 use super::worker::{Scratch, faults, refusals, script, spec, with_logs};
 
 const HANG: Duration = Duration::from_secs(20);
@@ -370,9 +370,27 @@ fn a_brain_not_ready_by_its_deadline_took_too_long() {
     assert_eq!(faults(&logs), [DriverError::ReadyDeadline { secs: 1 }.to_string()]);
 }
 
+/// The brain whose first question fails as [`failed_turn`] plays it ends for `why`. The log has
+/// `error`, and none of the CLI's words.
+#[track_caller]
+fn failed_turn_ends_the_brain(
+    (init_first, cause, text): (bool, &str, &str),
+    why: BrainExit,
+    error: DriverError,
+) {
+    let dir = Scratch::new();
+    let ((), logs) = with_logs(async {
+        let mut brain = ready(&dir, &failed_turn(TURNS, init_first, cause, text)).await;
+        brain.turn(TURN_ONE, "What time is it?".to_owned()).await.unwrap();
+        exited(&mut brain, why).await;
+    });
+    assert_eq!(refusals(&logs), [error.to_string()]);
+    assert_eq!(faults(&logs), [format!("a call to the model failed: {cause}")]);
+    assert!(!format!("{logs:?}").contains(text), "no CLI text in the log");
+}
+
 #[test]
 fn a_signed_out_cli_ends_the_brain_with_that_reason() {
-    let dir = Scratch::new();
     let never = "Not logged in \u{b7} Please run /login";
     let expired = "Failed to authenticate: OAuth session expired and could not be refreshed";
     // The words change with the CLI, and it does not mark every missing sign-in as one.
@@ -385,14 +403,19 @@ fn a_signed_out_cli_ends_the_brain_with_that_reason() {
         (true, "invalid_request", unmarked),
         (false, SIGN_IN, never),
     ] {
-        let ((), logs) = with_logs(async {
-            let mut brain = ready(&dir, &failed_turn(TURNS, init_first, cause, text)).await;
-            brain.turn(TURN_ONE, "What time is it?".to_owned()).await.unwrap();
-            exited(&mut brain, BrainExit::SignedOut).await;
-        });
-        assert_eq!(refusals(&logs), [DriverError::SignedOut.to_string()]);
-        assert_eq!(faults(&logs), [format!("a call to the model failed: {cause}")]);
-        assert!(!format!("{logs:?}").contains(text), "no CLI text in the log");
+        let turn = (init_first, cause, text);
+        failed_turn_ends_the_brain(turn, BrainExit::SignedOut, DriverError::SignedOut);
+    }
+}
+
+#[test]
+fn an_account_the_vendor_does_not_serve_ends_the_brain_with_that_reason() {
+    for (problem, cause, text) in ACCOUNTS {
+        for init_first in [true, false] {
+            let turn = (init_first, cause, text);
+            let (why, error) = (BrainExit::Account(problem), DriverError::Account(problem));
+            failed_turn_ends_the_brain(turn, why, error);
+        }
     }
 }
 
@@ -401,7 +424,7 @@ fn a_signed_out_cli_ends_the_brain_with_that_reason() {
 #[test]
 fn a_failed_call_that_is_no_missing_sign_in_is_not_told_as_one() {
     let dir = Scratch::new();
-    let (cause, text) = NO_CREDIT;
+    let (cause, text) = BUSY;
     for init_first in [true, false] {
         let ((), logs) = with_logs(async {
             let mut brain = ready(&dir, &failed_turn(TURNS, init_first, cause, text)).await;
