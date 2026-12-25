@@ -29,6 +29,11 @@
 //!   a `post-index-change` hook, so once the job has read from outside they are asked about in a
 //!   repository with hooks. With `GIT_OPTIONAL_LOCKS=0` and `diff.autoRefreshIndex=false` in every
 //!   worker's environment neither does (seen with git 2.54), and they need not be.
+//! - *Whether git downloads what it puts in place.* With git-lfs in the user's own git settings,
+//!   `git switch`, `checkout`, `merge` and `stash` ask the server that the repository's `.lfsconfig`
+//!   names, a file the job may write, for names the job may choose. So they count as the web once
+//!   the job has read both from outside and something private. With `GIT_LFS_SKIP_SMUDGE=1` in
+//!   every worker's environment they ask nobody (seen with git-lfs 3.8), and they need not.
 //!
 //! `PowerShell` has no reader yet, so all of it is tier 2 by hand, the forms that section 2.12
 //! calls tier 3 among it, and so is a line for `cmd.exe` in a `Bash` call.
@@ -186,7 +191,8 @@ pub enum Why {
     RunsProject,
     /// A command that uses the network.
     Network,
-    /// The web, for a job that has read both from outside and something private.
+    /// The web, or a git command that may download, for a job that has read both from outside and
+    /// something private.
     WebAfterPrivate,
     /// A command that is not known, alone.
     UnknownCommand,
@@ -259,11 +265,7 @@ pub fn claude_tool_tier(call: &Call<'_>) -> Verdict {
             "Grep" => found.file(call, "path", Some("glob")),
             "Glob" => found.file(call, "path", Some("pattern")),
             "Bash" => marks = command::line(call, &mut found),
-            "WebFetch" | "WebSearch" => {
-                if call.taint.untrusted_seen() && call.taint.private_read {
-                    found.because(Why::WebAfterPrivate, call.tool);
-                }
-            }
+            "WebFetch" | "WebSearch" => found.web(call, call.tool),
             "PowerShell" => found.unseen(Why::PowerShell, ""),
             _ => found.because(Why::NotItsTool, call.tool),
         }
@@ -323,6 +325,13 @@ impl Found {
     fn unplaced(&mut self, about: &str, access: Access) {
         self.because(Why::Unplaced, about);
         self.private_read |= access != Access::Write;
+    }
+
+    /// The piece `about` uses the web, to which a job could pass on what it has read.
+    fn web(&mut self, call: &Call<'_>, about: &str) {
+        if call.taint.untrusted_seen() && call.taint.private_read {
+            self.because(Why::WebAfterPrivate, about);
+        }
     }
 
     /// Makes the call at least `tier`, for no reason anybody has to be told.

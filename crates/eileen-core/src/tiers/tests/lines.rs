@@ -309,6 +309,23 @@ fn hooks_are_asked_about_once_the_job_has_read_from_outside() {
     }
 }
 
+/// With git-lfs they download, from the server that a file in the repository names.
+#[test]
+fn another_commits_files_are_the_web_once_the_job_could_pass_something_on() {
+    let private = Job { private: true, ..CLEAN };
+    let both = Job { hooks: false, ..BOTH };
+    for text in ["git switch x", "git checkout x", "git merge x", "git stash", "git stash pop"] {
+        for job in [private, TAINTED] {
+            assert_eq!(show(&line(job, text)), "1", "{text}");
+        }
+        assert_eq!(show(&line(both, text)), "2 WebAfterPrivate", "{text}");
+        assert_eq!(about(&line(both, text)), [text]);
+    }
+    for (text, tier) in [("git add a", "1"), ("git commit -m x", "1"), ("git diff", "0")] {
+        assert_eq!(show(&line(both, text)), tier, "{text}");
+    }
+}
+
 #[test]
 fn where_a_path_leads_after_other_files_came_in_is_asked_by_hand() {
     lines(
