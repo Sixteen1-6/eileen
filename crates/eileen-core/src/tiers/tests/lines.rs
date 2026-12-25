@@ -1,7 +1,8 @@
 //! The rule for shell lines, but for the table of known commands (`known.rs`).
 
 use super::{
-    BOTH, CLEAN, Job, TAINTED, TAINTED_HOOKS, about, judge, line, lines, none_passes, placed, show,
+    BOTH, CLEAN, Job, Runs, TAINTED, TAINTED_HOOKS, TAINTED_PROGRAMS, about, judge, line, lines,
+    none_passes, placed, show,
 };
 use crate::shell;
 use eileen_contracts::core_io::{GitFact, PathAccess};
@@ -267,21 +268,27 @@ fn git_is_judged_by_the_repository_it_finds() {
         let paths: Vec<_> = line.marks().iter().map(mark).collect();
         judge(CLEAN, "Bash", &json!({ "command": text }), &paths, repositories)
     };
-    // One around the job's folder that is not its own holds files that are not the job's.
-    let around = GitFact {
-        command: 0,
-        git_dir: Personal::new("/.git".to_owned()),
-        job_repo: false,
+    let its = |command, folder| GitFact {
+        command,
+        folder,
+        git_dir: Personal::new("/job/.git".to_owned()),
+        job_repo: true,
         has_hooks: false,
+        names_programs: false,
     };
+    // One around the job's folder that is not its own holds files that are not the job's.
+    let around =
+        GitFact { git_dir: Personal::new("/.git".to_owned()), job_repo: false, ..its(0, 0) };
     assert_eq!(show(&with("git log -1", &[around])), "2* OtherRepository");
     // One command's does not stand in for another's, nor one folder's for both.
-    let second = |facts| vec![super::repository(1, "/job", false).expect("the job's"); facts];
-    let verdict = with("git log -1; git log -2", &second(1));
+    let verdict = with("git log -1; git log -2", &[its(1, 0)]);
     assert_eq!(show(&verdict), "2!* NoRepository");
     assert_eq!(about(&verdict), ["git log -1"]);
-    assert_eq!(show(&with("cd sub; git log -1", &second(1))), "2!* NoRepository");
-    assert_eq!(show(&with("cd sub; git log -1", &second(2))), "0");
+    let either = "cd ./sub; git log -1";
+    for one in [&[its(1, 0)][..], &[its(1, 1)], &[its(1, 0), its(1, 0)], &[its(1, 0), its(0, 1)]] {
+        assert_eq!(show(&with(either, one)), "2!* NoRepository");
+    }
+    assert_eq!(show(&with(either, &[its(1, 0), its(1, 1)])), "0");
 }
 
 #[test]
@@ -309,11 +316,31 @@ fn hooks_are_asked_about_once_the_job_has_read_from_outside() {
     }
 }
 
+/// A filter such as `python3 -m nbstripout` runs what the job may have written into its folder.
+#[test]
+fn a_repository_that_names_programs_is_asked_about_once_the_job_has_read_from_outside() {
+    for (text, clean) in [
+        ("git status", "0"),
+        ("git log -p", "0"),
+        ("git ls-files -m", "0"),
+        ("git rev-parse HEAD", "0"),
+        ("git add a", "1"),
+        ("git switch x", "1"),
+    ] {
+        assert_eq!(show(&line(CLEAN, text)), clean, "{text}");
+        assert_eq!(show(&line(TAINTED, text)), clean, "{text}");
+        assert_eq!(show(&line(TAINTED_PROGRAMS, text)), "2 NamedProgram", "{text}");
+    }
+    let verdict = line(TAINTED_PROGRAMS, "ls && git push");
+    assert_eq!(show(&verdict), "2* NamedProgram Network");
+    assert_eq!(about(&verdict), ["git push", "git push"]);
+}
+
 /// With git-lfs they download, from the server that a file in the repository names.
 #[test]
 fn another_commits_files_are_the_web_once_the_job_could_pass_something_on() {
     let private = Job { private: true, ..CLEAN };
-    let both = Job { hooks: false, ..BOTH };
+    let both = Job { runs: Runs::Nothing, ..BOTH };
     for text in ["git switch x", "git checkout x", "git merge x", "git stash", "git stash pop"] {
         for job in [private, TAINTED] {
             assert_eq!(show(&line(job, text)), "1", "{text}");

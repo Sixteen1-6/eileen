@@ -439,16 +439,16 @@ fn a_git_command_looks_for_its_repository_where_it_works() {
     let folders = |line: &str| {
         let shown = |git: &super::GitFolder| {
             let folder: String = git.folder.iter().map(word).collect();
-            format!("{} {folder}", git.command)
+            format!("{}.{} {folder}", git.command, git.number)
         };
         bash(line).unwrap().git_folders().iter().map(shown).collect::<Vec<_>>()
     };
-    assert_eq!(folders("git log"), ["0 "]);
-    assert_eq!(folders("ls | /usr/bin/GIT.exe log"), ["1 "]);
-    assert_eq!(folders("cd a && git -C b --no-pager -C ~/c -C d log"), ["1 ~[/c][d]"]);
-    assert_eq!(folders("cd a; git -C b log"), ["1 [a][b]", "1 [b]"]);
+    assert_eq!(folders("git log"), ["0.0 "]);
+    assert_eq!(folders("ls | /usr/bin/GIT.exe log"), ["1.0 "]);
+    assert_eq!(folders("cd a && git -C b --no-pager -C ~/c -C d log"), ["1.0 ~[/c][d]"]);
+    assert_eq!(folders("cd a; git -C b log"), ["1.0 [a][b]", "1.1 [b]"]);
     // What comes after an option that sets the repository says nothing.
-    assert_eq!(folders("git --git-dir=x -C a log; git log -C a"), ["0 ", "1 "]);
+    assert_eq!(folders("git --git-dir=x -C a log; git log -C a"), ["0.0 ", "1.0 "]);
     assert_eq!(folders("ls; echo git"), [""; 0]);
 }
 

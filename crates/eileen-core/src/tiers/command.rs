@@ -198,7 +198,7 @@ fn uses_network(command: &Command) -> bool {
 /// of it.
 fn repository(index: u16, command: &Command, git: &Git<'_>, call: &Call<'_>, found: &mut Found) {
     let facts = || call.repositories.iter().filter(|fact| fact.command == index);
-    if facts().count() < command.folders.len() {
+    if (0..).zip(&command.folders).any(|(number, _)| facts().all(|fact| fact.folder != number)) {
         found.unseen(Why::NoRepository, &written(command));
     }
     // Every command that changes something runs hooks: `git add` runs `post-index-change`, `git
@@ -214,6 +214,11 @@ fn repository(index: u16, command: &Command, git: &Git<'_>, call: &Call<'_>, fou
     for fact in facts() {
         if tainted && fact.has_hooks && hooks {
             found.because(Why::Hooks, &written(command));
+        }
+        // `python3 -m nbstripout` as a filter runs a module that the job may have written, and
+        // nearly every command that looks at a file runs it.
+        if tainted && fact.names_programs {
+            found.because(Why::NamedProgram, &written(command));
         }
         if !fact.job_repo {
             let ours = lies_in_the_jobs_folders(fact, call);

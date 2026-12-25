@@ -36,12 +36,26 @@ pub struct PathFact {
 pub struct GitFact {
     /// The index of the git command within the command line.
     pub command: u16,
+    /// Which of the folders that the command may run in it was found from, counted from 0:
+    /// `cd x; git log` has two. Each needs a fact of its own, also when they lead to one
+    /// repository.
+    #[serde(default)]
+    pub folder: u16,
     /// The git directory.
     pub git_dir: Personal<String>,
     /// Whether it is the job's own repository.
     pub job_repo: bool,
     /// Whether it has hooks.
     pub has_hooks: bool,
+    /// Whether its own settings name, or may name, a program that git runs while it reads or
+    /// writes files, such as a filter that is not git-lfs's own. True when nobody says.
+    #[serde(default = "it_may")]
+    pub names_programs: bool,
+}
+
+/// What a fact that says nothing about it is taken to say.
+const fn it_may() -> bool {
+    true
 }
 
 /// Built by the runtime for each URL in a call, the way it builds `PathFact`s, so the URL rule
