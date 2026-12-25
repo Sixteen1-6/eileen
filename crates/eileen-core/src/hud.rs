@@ -470,7 +470,7 @@ impl Core {
         }
         // The visual routing cue lasts until the first clause, even across release. It is all that
         // says that a question was taken when neither an earcon nor her voice can.
-        let quiet = !self.can_speak() || self.brain_during_call();
+        let quiet = !self.can_speak() || self.brain_during_call() || self.no_speaker;
         let mut speaking = self.hud.line.clone().or_else(|| {
             (quiet && self.turns.thinking().is_some() && self.brain.may_answer())
                 .then(|| "Thinking...".to_owned())

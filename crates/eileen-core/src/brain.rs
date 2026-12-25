@@ -230,7 +230,8 @@ impl Core {
             (text.to_owned(), authority, by, depth, self.announced(cx.now))
         };
         // An older line would pass for this question's answer. One that may be room talk leaves it
-        // there: it was heard, so she can speak, and the earcon says that it was taken.
+        // there: it was heard, so she is not muted, and the earcon says that it was taken. Nothing
+        // does when no speaker works, but the words may well not be for her.
         if !unsure {
             self.hud.clear();
         }

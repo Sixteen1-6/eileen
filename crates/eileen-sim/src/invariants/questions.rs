@@ -3,7 +3,8 @@
 //! the brain, and the user never waits for one in silence:
 //!
 //! - The step that routes it gives a sign that it was taken: the earcon, or the cue on the HUD's
-//!   line ([`CUE`]) while Eileen is muted, in a call or without her speech process.
+//!   line ([`CUE`]) while Eileen is muted, in a call or without her speech process. Without a speaker
+//!   the earcon is none, and an older line may stay for a question that may not be for Eileen.
 //! - It is asked, in the step that routes it or, while the device still has to report where
 //!   Eileen's own speech stopped, within [`ASKED_WITHIN_MS`]. A newer question or a command may
 //!   take its place first. No words take the cue's place as it is asked: they would be older, such
@@ -17,6 +18,9 @@
 //!   HUD. What the bus hears of counts for nothing. Words have a letter or a digit in them, since the
 //!   voice is silent on the rest. A job it started or changed is no answer in itself: whoever asked
 //!   for it still wants to hear so.
+//! - Words that no speaker took are not heard ([`super::speaker`]). What she had not said when the
+//!   speaker went is on the HUD's line once her speech is over, unless she says something else then
+//!   or a newer question is asked. That holds for whatever she says.
 //! - The core may be unsure whether it was for Eileen, and then tells the brain so ([`UNSURE`]). The
 //!   HUD may show the user's own words greyed in place of an answer, unless the brain wrote one. And
 //!   an older line stays there, which tells the answer if it has all its words.
@@ -39,6 +43,7 @@ use eileen_contracts::ids::{Envelope, JobId, TurnId};
 use eileen_contracts::jobs::{CallOrigin, JobStatus};
 use eileen_contracts::speech::SpeechCmd;
 
+use super::speaker::Speaker;
 use super::speeds::deep_answer_asked_for;
 use super::{Violation, says_something};
 use crate::parts::{Due, UNSURE};
@@ -150,8 +155,9 @@ struct Step {
     /// The input is a timer. A reply stopped on one was stopped by the user's words, which leave its
     /// question with the brain; a mute or a call that stops one sends it on to the HUD.
     timer: bool,
-    /// The question that was routed, and whether the earcon said so.
+    /// The question that was routed, whether it may not be for Eileen, and whether the earcon came.
     taken: Option<TurnId>,
+    unsure: bool,
     earcon: bool,
     /// A question was sent, and in an earlier step the cue had said that it was taken.
     sent: bool,
@@ -167,6 +173,8 @@ struct Step {
     /// The job that came to something, and the question of the deep answer that ended.
     found: Option<JobId>,
     deep_answer: Option<(JobId, TurnId)>,
+    /// What she had not said when the speaker went, now that her speech is over.
+    unsaid: Option<String>,
 }
 
 /// What invariant 19 keeps between steps.
@@ -177,6 +185,7 @@ pub(crate) struct QuestionWatch {
     asked: Option<Asked>,
     /// Eileen's speech was stopped, and where is still to be reported.
     stopping: bool,
+    speaker: Speaker,
     /// What the HUD shows.
     hud: Option<HudState>,
     step: Step,
@@ -219,6 +228,9 @@ impl QuestionWatch {
     /// Follows an input before the core steps on it.
     pub(crate) fn input(&mut self, input: &Input) {
         self.step = Step { timer: matches!(input, Input::Timer(_)), ..Step::default() };
+        if let Input::Playback(event) = input {
+            self.speaker.reports(event, self.stopping);
+        }
         let Some(asked) = &mut self.asked else { return };
         if let Input::Brain(event) = input {
             self.step.answering = asked.answered_by(event);
@@ -245,7 +257,9 @@ impl QuestionWatch {
                     asked.coming &= !(self.step.timer && turn == Some(asked.turn));
                 }
             }
-            Effect::Speech(SpeechCmd::Speak { clauses, .. }) => {
+            Effect::Speech(SpeechCmd::Speak { speak, clauses, .. }) => {
+                self.speaker.says(*speak, clauses);
+                self.step.unsaid = None;
                 if clauses.iter().any(|clause| says_something(clause)) {
                     self.answered(turn);
                     self.step.replaced |= self.step.goes_on;
@@ -256,6 +270,7 @@ impl QuestionWatch {
                 let taken = self.routed.take_if(|routed| routed.turn == *turn);
                 self.step.cued = taken.is_some_and(|routed| routed.cued);
                 self.step.sent = true;
+                self.step.unsaid = None;
                 self.asked = Some(Asked {
                     turn: *turn,
                     instance: primary.unwrap_or(NOBODY),
@@ -299,6 +314,7 @@ impl QuestionWatch {
             if reason != "no_answer" {
                 self.routed = turn.map(|turn| Routed { turn, at_ms, cued: false });
                 self.step.taken = turn;
+                self.step.unsure = reason == "addressee_unsure";
                 self.step.replaced = true;
             }
         } else if let BusEvent::TurnRouted { route: TurnRoute::FastPath, reason } = event {
@@ -311,8 +327,9 @@ impl QuestionWatch {
                     self.step.replaced = true;
                 }
             }
-        } else if let BusEvent::SpeakingStopped { .. } = event {
+        } else if let BusEvent::SpeakingStopped { speak, heard_chars, .. } = event {
             self.stopping = false;
+            self.step.unsaid = self.speaker.stopped(*speak, *heard_chars);
         } else if let BusEvent::JobCompleted { job, summary, .. } = event
             && says_something(summary.get())
         {
@@ -370,14 +387,21 @@ impl QuestionWatch {
             ));
         }
         if let Some(turn) = step.taken
-            && !step.earcon
+            && (self.speaker.gone() || !step.earcon)
         {
-            if line != Some(CUE) {
+            let cued = line == Some(CUE);
+            let older_stays = step.unsure && step.earcon && line.is_some() && !step.shown;
+            if !cued && !older_stays {
                 return fail(format!("{turn} was taken for the brain and nothing said so"));
             }
             if let Some(routed) = &mut self.routed {
-                routed.cued = true;
+                routed.cued = cued;
             }
+        }
+        if let Some(unsaid) = step.unsaid
+            && !line.is_some_and(|line| line.contains(&unsaid))
+        {
+            return fail(format!("no speaker took {unsaid:?}, and the HUD's line is {line:?}"));
         }
         if step.cued && line.is_some_and(|line| line != CUE) {
             return fail(format!("a question is asked with {line:?} in place of the cue"));

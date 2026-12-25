@@ -696,7 +696,13 @@ impl World {
                 self.device.forget(*speak);
             }
             Input::Voice(VoiceEvent::ClauseReady { speak, clause, samples, .. }) => {
-                self.device.clause_ready(*speak, *clause, *samples);
+                if let Some(report) = self.device.clause_ready(*speak, *clause, *samples) {
+                    self.due.schedule(self.now_ms, Input::Playback(report));
+                }
+            }
+            Input::Playback(PlaybackEvent::Stalled) => self.device.lose(),
+            Input::Playback(PlaybackEvent::DeviceChanged) => {
+                self.device.found(self.now_ms, &mut self.due);
             }
             Input::Voice(VoiceEvent::SpeakDone { speak })
                 if !self.device.speaking().contains(speak) =>

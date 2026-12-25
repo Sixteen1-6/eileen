@@ -4,7 +4,7 @@
 
 use eileen_contracts::bus::BusEvent;
 use eileen_contracts::connectors::{SidecarEvent, SidecarId};
-use eileen_contracts::core_io::{ActivityEvent, Effect, Input, UserInput};
+use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent, UserInput};
 use eileen_contracts::harness::{
     BrainCmd, BrainSlot, HookDecision, HookReply, WorkerCmd, WorkerEvent, WorkerRefusal,
 };
@@ -253,6 +253,38 @@ fn a_run_has_answers_for_the_screen_alone() {
 }
 
 /// Each question starts the process again, and is told why it did not start this time.
+/// The only headset is gone in the middle of an answer. Nothing says where she stopped, so the core
+/// goes by what it heard last. Each later answer is tried aloud, for as long as it takes.
+#[test]
+fn an_answer_that_no_speaker_takes_is_shown_and_the_next_one_is_tried_aloud() {
+    let mut world = ready("default");
+    let line = |world: &World| world.hud().and_then(|hud| hud.speaking.clone());
+    let ask = |world: &mut World, n: u64, answer: &str| {
+        world.script_brain(BrainReply::text(&[answer]));
+        say(world, n, "Eileen, tell me about rivers");
+    };
+    ask(&mut world, 1, "Rivers carry water to the sea. They shape the valleys.");
+    settle(&mut world, 2_000);
+    assert_eq!((world.speaking().len(), line(&world)), (1, None), "she is on it");
+    step(&mut world, Input::Playback(PlaybackEvent::Stalled));
+    settle(&mut world, 100);
+    let shown = line(&world).unwrap_or_default();
+    assert!(shown.ends_with(" They shape the valleys."), "{shown:?}");
+    assert!(!shown.starts_with("Rivers"), "the start of it was heard: {shown:?}");
+
+    for (n, answer) in [(2, "Lakes hold it."), (3, "Clouds bring it back.")] {
+        ask(&mut world, n, answer);
+        assert_eq!(line(&world).as_deref(), Some("Thinking..."), "it was taken");
+        settle(&mut world, 3_000);
+        assert_eq!(line(&world).as_deref(), Some(answer), "it was tried aloud");
+    }
+
+    step(&mut world, Input::Playback(PlaybackEvent::DeviceChanged));
+    ask(&mut world, 4, "The sea is salt.");
+    settle(&mut world, 5_000);
+    assert_eq!((world.speaking().len(), line(&world)), (0, None), "it was heard");
+}
+
 #[test]
 fn a_question_that_waits_for_a_brain_that_cannot_start_is_told_why() {
     let mut world = world_with("default", Faults::every(&[BRAIN_NO_START]).unwrap());

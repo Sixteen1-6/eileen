@@ -754,9 +754,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   answer clears. "Go on" after an unmute says what was left when she was
   muted and ends the reply there: what came on the HUD since is not said. While the device still has
   to report where she stopped, the check cannot know whether "go on" will have anything to play, and
-  takes it for a command that does something; the core's own tests cover that. And words given to a
-  device that plays nothing (`PlaybackEvent::Stalled`) count as said, though nobody heard them and the
-  core does not put them on the HUD yet.
+  takes it for a command that does something; the core's own tests cover that.
   Tests: `eileen-sim::invariants::tests::questions::*` (each rule kept, and broken by hand),
   `eileen-sim::world::tests::invariant_19_catches_a_question_that_nobody_ends`,
   `eileen-sim::parts::tests::an_empty_answer_ends_well_after_its_calls_with_no_words`,
@@ -779,6 +777,49 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-core::tests::barge_in::go_on_leaves_a_line_with_the_rest_in_it_where_it_is`,
   `eileen-core::tests::barge_in::go_on_says_what_it_could_only_show_before` and
   `eileen-core::tests::barge_in::a_reply_stopped_by_her_name_shows_no_more_once_she_is_muted`.
+- What no speaker plays is on the HUD (`wp1/no-speaker`). The audio component reports
+  `PlaybackEvent::Stalled` when the speakers' device took no samples for 2 s, as when the only headset
+  is gone, and then at the first samples of each utterance until a device works again. A PC that never
+  had a speaker gets it at each utterance. The core stopped the utterance and did no more, so an
+  answer was neither heard nor shown, and nobody heard the earcon that says that a question was
+  taken. Now:
+  - What was not heard goes to the HUD's line, as on a mute, and what the brain still writes of that
+    answer follows it there. The line begins with the word that she was on by the device's last
+    report. That goes for whatever she says, an announcement too. What the user had stopped before is
+    kept for "go on" and not shown.
+  - Her next words are tried aloud all the same, and go to the HUD when they come back as `Stalled`.
+    So she speaks as soon as a device is there, and a report that never came cannot keep her silent.
+  - While no speaker works the HUD's line says "Thinking..." for a question, as on a mute. Sound that
+    a device took (`Played`) or `DeviceChanged` ends that.
+  - "Go on" leaves those words on the line, which has the end of the answer too, and says them once a
+    speaker is back.
+  The simulated device now does as the real one. From a `Stalled` until a `DeviceChanged` it keeps no
+  samples, reports the first of each utterance and answers a stop only when another device is there;
+  before, it played on. The generator loses it in one draw of eight, so that an eighth of a run's
+  steps have no speaker. Invariant 19 has two rules for it (`invariants/speaker.rs`). An earcon is a
+  sign only while a speaker plays it, and what she had not said when the speaker went is on the HUD's
+  line once her speech is over, unless she says something else then or a newer question is asked. The
+  core as it was broke the second one in nine of ten random runs. Invariant 3, now in a file of its
+  own (`invariants/heard.rs`), goes by the last report of a device that was lost, since nobody knows
+  how much of the samples after it was heard.
+  Read first: LiveKit Agents (a1e3c415), where a reply is text in place of sound only if the session
+  has no audio output at all. An output that is swapped in the middle of a reply counts as heard what
+  it reported last (`voice/io.py`, `set_next_in_chain`), and what it had not played is cut from the
+  history and lost to the user (`voice/agent_activity.py`). Pipecat (7d96b511) drops a frame that it
+  could not write and keeps its words out of the history (`transports/base_output.py`,
+  `_audio_task_handler`), and OVOS (`ovos_audio/playback.py`, 5e9250b5) logs that its player failed.
+  Neither tells the user. Taken: the last report says what was heard. Better here: whoever cannot hear
+  the answer reads it, from the word where the sound broke off.
+  Not covered: nothing says that no speaker works, so the words on the HUD are the only sign of it.
+  A question that may not be for Eileen gets no sign when an older line is there, since talk in the
+  room must not take away what the user reads. An announcement takes the line from an older answer,
+  as on a mute. And "go on" says what was left when the speaker went, not what came on the HUD since.
+  Tests: `eileen-core::tests::no_speaker::*`,
+  `eileen-sim::invariants::tests::questions::speaker::*`,
+  `eileen-sim::invariants::tests::audio::invariant_3_takes_what_a_lost_device_reported_last`,
+  `eileen-sim::parts::tests::a_lost_device_takes_nothing_and_says_so_once_for_each_utterance`,
+  `eileen-sim::it::world::an_answer_that_no_speaker_takes_is_shown_and_the_next_one_is_tried_aloud`
+  and `regressions/no-speaker.toml`.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test

@@ -198,7 +198,12 @@ fn stops_reply(n: u64) -> (TraceCtx, Effect) {
 
 /// The device reported where her speech stopped, or did not in time.
 fn stopped() -> (TraceCtx, Effect) {
-    let speak = speak(9);
+    stopped_reply(9)
+}
+
+/// What she says to turn `n` is over, with its first four characters heard.
+fn stopped_reply(n: u64) -> (TraceCtx, Effect) {
+    let speak = speak(n);
     let (heard_chars, interrupted, resumed) = (4, true, false);
     let event = BusEvent::SpeakingStopped { speak, heard_chars, interrupted, resumed };
     (TraceCtx::default(), Effect::Emit(event))
@@ -693,3 +698,5 @@ fn a_core_that_restarts_lets_its_question_go() {
     assert_eq!(history.step(&other(), asks(1)), Ok(()), "the new core asks its own");
     broken(history.step(&done(turn(1)), vec![]), "the user was told nothing");
 }
+
+mod speaker;
