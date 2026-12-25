@@ -17,6 +17,8 @@ use crate::tools::{Machines, spec};
 struct Script {
     events: BTreeMap<u64, AgentEvent>,
     question: Option<u64>,
+    /// How many of its first entries its computer no longer has.
+    gone: u64,
     last: AtomicU64,
     /// How many more entries it has after each page that is read.
     writes: u64,
@@ -38,6 +40,7 @@ impl Script {
         Self {
             events: told.collect(),
             question: None,
+            gone: 0,
             last: AtomicU64::new(last),
             writes: 0,
             holds: None,
@@ -60,9 +63,11 @@ impl Script {
     fn page(&self, read: &ReadAgent) -> AgentPage {
         let last = self.last.fetch_add(self.writes, Ordering::Relaxed);
         let holds = self.holds.unwrap_or_else(|| read.limit.into());
-        let to = last.min(read.after.saturating_add(holds));
-        let entries = (read.after.saturating_add(1)..=to).map(|seq| self.entry(seq)).collect();
-        AgentPage { agent: agent(read.agent, self.question, last), first_kept: 1, entries }
+        let after = read.after.max(self.gone);
+        let to = last.min(after.saturating_add(holds));
+        let entries = (after.saturating_add(1)..=to).map(|seq| self.entry(seq)).collect();
+        let first_kept = self.gone + 1;
+        AgentPage { agent: agent(read.agent, self.question, last), first_kept, entries }
     }
 
     fn pages(&self) -> Vec<(u64, u16)> {
@@ -180,6 +185,21 @@ async fn what_an_agent_did_since_its_last_message_is_found_with_few_pages() {
 }
 
 #[tokio::test]
+async fn what_its_computer_still_has_of_an_agent_is_read_once() {
+    // Asked for entries it no longer has, it gives the next ones, and is asked for no older ones.
+    for (gone, reads) in [(700, 3), (900, 2), (936, 2), (950, 2)] {
+        let mut script = Script::new(&[1], 1_000);
+        script.gone = gone;
+        let has: Vec<_> = (gone + 1..=1_000).collect();
+        let latest = reader!(script).latest(1_000, in_time()).await.unwrap();
+        assert_eq!((latest.after, seqs(&latest.entries)), (0, has.clone()), "{gone}");
+        assert_eq!(script.pages().len(), reads, "{gone}");
+        let newest = reader!(script).entries(None, None, in_time()).await.unwrap();
+        assert_eq!(seqs(&newest.entries), has, "{gone}");
+    }
+}
+
+#[tokio::test]
 async fn of_long_entries_a_recap_covers_as_many_as_its_pages_hold() {
     // Its newest 1,024 entries would take 16 pages.
     let mut script = Script::new(&[1], 1_203);
@@ -244,6 +264,22 @@ async fn what_explains_the_new_entries_is_looked_for_before_them() {
     assert_eq!(seqs(&story.entries), (390..=400).collect::<Vec<_>>());
     // The last 64, 64 before those, and as many as a page holds.
     assert_eq!((script.pages().len(), seqs(&story.before)), (3, (17..390).collect::<Vec<_>>()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_recap_that_cannot_be_explained_in_time_is_none() {
+    // Its pages are short, and each takes a second.
+    let mut script = Script::new(&[1], 1_203);
+    (script.holds, script.takes) = (Some(64), Duration::from_secs(1));
+    script.events.insert(950, used("a", "Bash", json!({"command": "cargo test"})));
+    script.events.insert(1_190, done("a", false));
+    let within = |millis| Instant::now() + Duration::from_millis(millis);
+    // Two pages for the newest entries, five back to the use that failed, and one for more.
+    let story = reader!(script).story(Some(10), within(8_500)).await.unwrap();
+    assert_eq!((story.entries[0].seq, seqs(&story.before).contains(&950)), (1_076, true));
+    // It would not say that a tool failed.
+    let error = reader!(script).story(Some(10), within(6_500)).await.unwrap_err();
+    assert!(matches!(error, MeshError::NoAnswer), "{error:?}");
 }
 
 #[tokio::test]
