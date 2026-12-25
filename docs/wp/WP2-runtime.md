@@ -1522,6 +1522,76 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **Amendment wanted.** BUILD.md section 3.5's row for `eileen run` could say what one sound
     flag alone means, as above.
 
+- `wp2/mac-run-sound` (feature, the Mac's half of `wp2/real-sound`): a normal `eileen run` on a
+  Mac with Apple silicon hears the default microphone and speaks through the default speakers,
+  through `eileen-audio`'s Core Audio devices (#885). `sound::devices` gives them on
+  `cfg(all(target_os = "macos", target_arch = "aarch64"))`, as on Windows and Linux, with `MADE`
+  `(true, true)` beside it; an Intel Mac falls to "any other system" and has none. The flags,
+  mute, headphones line and missing, lost and returned words are `wp2/real-sound`'s, unchanged.
+  - **A refused microphone is told, not waited on.** `wiring::sound`'s stream now reads
+    `StreamHealth::refused` before anything else and tells it at the first look, a `sound.device`
+    warning with `state` `refused`, instead of five seconds later as a missing microphone. The
+    words say why (not asked yet, refused, or a rule the person cannot change, such as an
+    employer's) and where to allow it, and, where the person can allow it, that she starts within
+    seconds, with no restart (the device thread reads the state before each open); under a rule,
+    only if whoever set it allows it. A second look at the same refusal, a mute and an unmute with
+    it still refused, say nothing again; when it is allowed, "Eileen hears now". On a Mac the
+    person is sent to System Settings > Privacy & Security > Microphone, under the app the run was
+    started from, such as its terminal, since macOS holds that app responsible, not Eileen. A
+    microphone allowed after a long refusal gets the 5 s for its first buffer from the moment it
+    is allowed, so it is not told as missing while the device thread opens it.
+  - **Asked once, by a person at a terminal.** `docs/MACOS.md` section 3 asks when the user
+    turns listening on, and a person who types `eileen run` at a terminal, not muted, does. So
+    `sound::of`, before the audio component opens anything, asks macOS
+    (`eileen_audio_mac::ask_for_microphone`, through the new `Devices::asking` seam, a `sound::Asks`
+    on a Mac and none elsewhere) when the pure rule `sound::asks(foreground, muted, access)` says
+    so: the run's stdin and stdout are a terminal (`sound::foreground`), it is not `--muted`, and
+    macOS never asked (`Refusal::NotAsked`). One `sound.device` line with `state` `asking` says
+    what is asked and why first. A yes opens the microphone within seconds with no restart (the
+    device thread reads the state before each open); a no is told as refused, as before. While
+    the question is up, the refused words say to answer it. A background start, a muted run, a
+    test run and a microphone already allowed or refused never ask; macOS lists an app under the
+    Microphone switch only once that app has asked, so such a run's words say how to be asked:
+    start it in a terminal, without `--muted`, and answer the question. `eileen doctor` and
+    workers do not reach this code.
+  - **Stopping and muting a Mac run.** Ctrl+C ends it (the runtime's stop signals; a second one
+    quits at once), and `--muted` starts it with the microphone closed. While it runs, "Eileen,
+    mute" (the core's fast path) mutes once the speech process hears; nothing on a Mac unmutes
+    yet, so an unmute is a new run. The console prints only: section 3.5 and this file plan no
+    console key, so none is added; the mute key and the menu-bar item are WP13's (acceptance 3).
+  - **Read** (ideas only; no code was copied): Handy (`src/components/onboarding/usePermissions.ts`
+    and `src-tauri/src/notices.rs`, commit cbde284ecd) and screenpipe
+    (`crates/screenpipe-core/src/permissions.rs`, commit 35d8627cb8); how the devices open is in
+    `eileen-audio`'s `device/coreaudio.rs`.
+  - **Taken.** Handy keeps "permission denied", "no microphone" and "silent" as three notices;
+    screenpipe's command line tells the person to allow the terminal it runs in, under that pane.
+  - **Better here.** screenpipe treats a microphone never asked like a refused one, and asks the
+    person to grant what macOS does not yet list; the words here tell the two apart. Handy asks
+    again by opening the settings, which a run here must not do by itself.
+  - **Tests.** In `wiring::sound::tests`:
+    `a_refused_microphone_is_told_at_once_with_why_and_where_to_allow_it_and_never_as_missing`,
+    `a_person_on_a_mac_is_sent_to_the_microphone_switch_of_the_app_that_started_the_run` (macOS),
+    `a_microphone_allowed_after_a_long_refusal_is_not_told_as_missing_while_it_opens`,
+    `this_system_s_devices_are_made_and_none_opened` (now `(true, true)` on a Mac, with a way to
+    ask there alone),
+    `the_microphone_is_asked_for_only_in_the_foreground_unmuted_and_never_asked_before` (every
+    case of the rule),
+    `a_run_started_at_a_terminal_asks_once_before_the_microphone_opens_and_says_why`,
+    `a_microphone_refused_at_the_question_is_told_as_refused`,
+    `a_background_or_muted_run_or_a_microphone_already_decided_is_never_asked`,
+    `a_microphone_never_asked_for_in_a_run_that_did_not_ask_says_how_to_be_asked`, all over a fake
+    that asks nothing real, and
+    `owner_pc::a_normal_run_on_a_mac_opens_its_default_devices_or_says_why_not`, skipped by
+    default: silence on the speakers, the microphone's samples only counted.
+  - **Not verified.** The owner test was not run here, and no run here has heard the Mac's
+    microphone. Whether "Eileen, mute" reaches the core on a Mac depends on its speech process.
+  - **Left.** A `UserError` for a refused or missing microphone, which needs a contract kind
+    (an amendment: a `UserErrorKind` for the microphone, with an `OpenUri` fix to the pane) and an
+    event from the audio component to the core, after which the HUD's Fix button (#1077) can
+    open the pane; asking at the first unmute of a run started muted, which needs an unmute on a
+    Mac first; the menu-bar item, which is WP13's. Not verified: the real question has not been
+    brought up here, as no test may.
+
 - `wp2/saved-formats` (feature, decision D102, toward acceptance 7): every row of `eileen.db`
   says its format. Migration 2 adds a `format` column to the six tables, where a row from before
   it is format 1, and a `meta` table whose `compatible` says the oldest schema version whose
