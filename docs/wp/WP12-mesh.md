@@ -338,6 +338,9 @@ What building it settled:
 - **An agent knows until when.** A session looks (`Session::covered`), and is told when that has changed
   since (`Told::Mode`). While the link is cut the node goes on showing the mode, and nothing is allowed by it, as
   each yes comes from home.
+- **Known limit: a node that its home forgot goes on showing the mode.** Nothing tells it that it is off.
+  Nothing is allowed by it either, as after a cut. It is gone with its time, once somebody there ends it, or
+  when the two are paired again.
 
 `remote::modes::tests::drawn` sets the two books against each other over 1,000 drawn orders of messages, cuts,
 restarts and new pairings. `tests/it/modes.rs` runs two whole nodes over 12 drawn bad networks, with a screen

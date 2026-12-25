@@ -170,8 +170,8 @@ fn what_has_ended_here_stays_ended_for_as_long_as_its_home_names_it() {
         for named in [ending, one(1, 1), all(1, None)] {
             let shown = say(&mut agents, Some(&home()), &[named, all(3, None)]);
             assert_eq!(shown, [all(3, None)], "{who}");
+            assert_eq!(agents.modes.unheard(&home()), None, "{who}: the answer said so");
         }
-        assert_eq!(agents.modes.unheard(&home()), None, "{who}: each answer said so");
     }
 }
 

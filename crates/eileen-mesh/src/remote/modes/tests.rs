@@ -230,13 +230,13 @@ fn what_changes_is_said_at_once_and_again_until_it_is_answered() {
 
 #[test]
 fn off_is_said_until_that_computer_has_answered() {
-    // It shows one, or nobody knows whether it heard of that.
-    for answered in [true, false] {
-        let mut modes = Here::default();
-        modes.set(vec![all(1, None)], START);
+    let mut modes = Here::default();
+    // It shows one, or nobody knows whether it heard of that. The second time it surely had none.
+    for (number, answered) in [(1, false), (2, false), (3, true)] {
+        modes.set(vec![all(number, None)], START);
         say(&mut modes, START);
         if answered {
-            answers(&mut modes, &[all(1, None)]);
+            answers(&mut modes, &[all(number, None)]);
         }
         modes.lost(false);
         modes.set(Vec::new(), START);
@@ -542,6 +542,13 @@ fn a_yes_by_a_mode_that_is_over_does_not_go_out() {
     let mut asks = Asks::new();
     let mut never_on = asks.yes(1);
     assert!(asks.made().is_empty() && is_refused(&mut never_on));
+
+    // Nor does one wait for an answer that was lost with its connection.
+    asks.mode(Vec::new());
+    assert_eq!(names(&asks.made()), [name::MODE]);
+    assert_eq!(names(&asks.link(1)), [name::LIST]);
+    let mut never_answered = asks.yes(1);
+    assert!(asks.made().is_empty() && is_refused(&mut never_answered));
 
     asks.on(&[all(1, 60)]);
     let ended = Heard::Event {
