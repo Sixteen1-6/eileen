@@ -75,8 +75,8 @@ use crate::ffi;
 mod tests;
 
 /// How long the framework has to say whether the person can be asked, and to let go of a question
-/// that is over.
-const PATIENCE: Duration = Duration::from_secs(2);
+/// that is over. A Mac busy with builds (a load of 860) took 1 s for five evaluations.
+const PATIENCE: Duration = Duration::from_secs(5);
 
 /// What a question takes as a yes, in the framework's terms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
