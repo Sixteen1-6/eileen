@@ -135,11 +135,12 @@
 //!
 //! - Fast command: `cargo xtask test -p eileen-core`.
 //! - Layers: unit tests per module with a scripted resolver (`tests`), exhaustive turn-taking
-//!   (`eileen-sim::it::turn::exhaustive`), every state of a handoff (`it::handoff`), the
-//!   simulator's slice and barge-in tests (`it::slice`, `it::barge_in`), seeds and regressions,
-//!   and scenario replay. The job registry is checked against a proptest-state-machine reference
-//!   model on random command sequences (`tests/it/job_model.rs`), and one stop goes through the
-//!   machines of the handoffs and the outside agents at once (`tests/it/one_stop.rs`).
+//!   (`eileen-sim::it::turn::exhaustive`), every state of a handoff (`it::handoff`) and of a few
+//!   scenes with outside agents (`it::guest`), the simulator's slice and barge-in tests
+//!   (`it::slice`, `it::barge_in`), seeds and regressions, and scenario replay. The job registry
+//!   is checked against a proptest-state-machine reference model on random command sequences
+//!   (`tests/it/job_model.rs`), and one stop goes through the machines of the handoffs and the
+//!   outside agents at once (`tests/it/one_stop.rs`).
 //! - A bug here starts as a failing simulator seed or a scenario whose expectation broke.
 //!
 //! # Traps

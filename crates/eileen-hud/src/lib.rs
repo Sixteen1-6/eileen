@@ -4,11 +4,11 @@
 //! process that drives `eileen-hud-win`. A lib and a binary. Built so far: the protocol's reader
 //! and writer ([`protocol`]), the accessibility table ([`access`]), the draw list ([`draw`]) and
 //! the layout's strip (mic and conversation ring, the first run, approvals, lease, queued jobs,
-//! every panel, heard line, live thumbnail) and overlay (indicators, machine chip, the input lock,
-//! what Eileen says, jobs, suggestions, the intent outline) ([`layout`]). The process's logic
-//! ([`session`]) reads state lines, keeps the frame to draw and turns the clicks that count into
-//! input lines; the binary that runs it on the pipe is not built and says so. The Back button
-//! after a `Show` waits for a state field that says a window was shown.
+//! every panel, Back and "Save a test", heard line, live thumbnail) and overlay (indicators,
+//! machine chip, the input lock, what Eileen says, jobs, suggestions, the intent outline)
+//! ([`layout`]). The process's logic ([`session`]) reads state lines, keeps the frame to draw and
+//! turns the clicks that count into input lines; the binary that runs it on the pipe is not built
+//! and says so.
 //!
 //! # Owns
 //!
