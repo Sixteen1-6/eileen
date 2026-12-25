@@ -98,8 +98,9 @@ const SPARE: usize = MAX_OPEN * 1024;
 /// happens now would be told only once it has read it all. How many it asks for at once is up to it.
 ///
 /// Tried at 20 KiB a second, with entries and pages of them that keep the connection busy. Orders
-/// got their answers within 13 s, and within 15 s with 64 KiB here. An agent's question was heard
-/// within 12 s. Less than this gains nothing, since one long text is as much.
+/// got their answers within 14 s, and within 16 s with 64 KiB here. An agent's question was heard
+/// within 13 s while the home read what it missed. What other agents wrote just before it comes
+/// first, however much. Less than this gains nothing, since one long text is as much.
 const QUICK: u64 = 16 * 1024;
 
 /// Why a connection ended.
