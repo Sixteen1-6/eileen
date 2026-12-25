@@ -65,9 +65,9 @@ On a laptop on 2026-12-24, as WP10's maintainer reports: Ubuntu 26.04.1 LTS, GNO
 kernel 7.0.0-56-generic.
 
 - **The scripted conversation**, with `--stub-speech`, `--stub-harness` and a generated WAV: the
-  console showed its four lines, and both tones came from the laptop's speakers. With
-  the maintainer's own microphone recording in place of that WAV, only the first turn came; the
-  cause is not known.
+  console showed its four lines, and both tones came from the laptop's speakers. With the
+  maintainer's own microphone recording in place of that WAV, only the first turn came; the cause is
+  not known.
 - **The shortcut's dialog.** GNOME asked about the mute shortcut on the first run, and not again
   after it was accepted.
 - **A normal run.** GNOME's microphone indicator was on. It went off at the hotkey's mute and came
