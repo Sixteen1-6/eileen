@@ -300,8 +300,9 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   dropped reply never fills the four the session may hold, while a reply written after its
   turn's `result` still settles. `next_event` is cancel-safe: a partly read line stays
   buffered, and a session being ended stays in the driver until its exit is seen. Its stdout
-  read has no deadline, since a tool call can run for minutes in silence; the core's cancel
-  ends a stalled session. `worker.fault` also logs failed writes, unmatched or failed control
+  read has no deadline once the job has begun (`wp3/worker-deadline` gave it one until then),
+  since a tool call can run for minutes in silence; the core's cancel ends a stalled session.
+  `worker.fault` also logs failed writes, unmatched or failed control
   replies, abandoned requests and a kill whose exit was not seen. `worker_for(Route::CLAUDE)`
   returns it; other routes stay `RouteUnavailable`; `languages()` is `Any`. The stub answers
   `initialize` (with an empty response) and `mcp_status` (with its script's first init's
@@ -504,8 +505,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
 - `wp3/worker-ready` covers the worker readiness and refusal parts of acceptance 2 and the
   guard hold and memory-off cases of acceptance 8 (sections 3.3.3 and 3.3.8). The worker
   command `Start` gives one `Ready { pid }` before the first user line. A failed connection
-  gives `Refused { reason: EileenNotConnected }` then `Exited`. A deadline gives only
-  `Exited`; `StartError::events` maps a failed start for both that command and
+  gives `Refused { reason: EileenNotConnected }` then `Exited`. A deadline gave only `Exited`
+  until `wp3/worker-deadline`. `StartError::events` maps a failed start for both that command and
   `session::endpoints::run_worker`, so the two give the same inputs. The direct `start` call
   still returns its result without queuing a second copy.
   Only the first checked init reaches the core. A failed init on any turn gives the
@@ -977,8 +978,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   - **Not recorded yet**: a signed-out CLI in Eileen's own session, as for the brain.
   - **Left.** The causes that are about the account, and not about a sign-in, are
     `wp3/account-reasons`'. A worker whose CLI writes nothing for its first prompt, or no `result`
-    after such a message, waits until the user cancels the job: a worker has no deadline, and the
-    brain has one. And a marked message of a helper agent would count as the session's own: no
+    after such a message, had no deadline, as the brain has one: that is `wp3/worker-deadline`'s.
+    And a marked message of a helper agent would count as the session's own: no
     session has helper agents in v0.1, and whoever gives it some has to tell their messages apart
     anyway.
   - Tests: `eileen-stub-harness::it::signed_out::a_signed_out_cli_fails_the_job_with_that_reason`,
@@ -1040,6 +1041,54 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     `stream::tests::every_documented_retry_cause_is_named_and_others_are_kept_short`,
     `worker::claude::tests::failed_turn::a_failed_turn_is_judged_by_the_cause_of_the_message_before_its_result`
     and `worker::claude::tests::a_refusal_survives_a_dropped_wait_for_the_process_to_end`.
+
+- `wp3/worker-deadline` (feature, the code behind `amend/account-reasons`): a job that Claude never
+  begins is ended, and the user hears that the worker took too long to start.
+  - **What was wrong.** A worker had a deadline until it was ready and none after it. When its CLI
+    took the job and wrote nothing, the job ran until the user cancelled it. A worker that was not
+    ready in time failed its job with "the worker stopped before it finished". And jobs that start
+    together take turns at the lookup of their model, so with a CLI that hangs each was told only
+    after the one before it.
+  - **Now.** A job has the init deadline (120 s) from its line to its first init, which the CLI
+    writes before it calls the model. Past it the session is killed and gives `Refused` with
+    `TimedOut`, then `Exited`. So does a start that is not ready in time, and one whose model was
+    not looked up in time, with no more than the deadline spent on waiting for its turn. Once a job
+    has begun it may be silent while its tools work, and a session may wait for its job for as long
+    as it is kept. A failed `result` with no init does not end the wait: the core still waits for a
+    turn that the user added, and ends the session if there is none.
+  - **Read**, on 2026-12-24: OpenClaw (`openclaw/openclaw` at 6fbc7b6a:
+    `src/agents/cli-watchdog-defaults.ts`, and `execute-plugin-watchdog.ts` and `reliability.ts` in
+    `src/agents/cli-runner`), Archon (`coleam00/Archon` at a578c9e7,
+    `packages/providers/src/claude/provider.ts`), OpenResearch (`alphaXiv/OpenResearch` at d2979371,
+    `crates/agents-claude/src/driver.rs`), rabbithole (`shlokkhemani/rabbithole` at 5633597a,
+    `src/node/bridge/agents/claude.js`) and cli-agent-mcp (`shiharuharu/cli-agent-mcp` at b988ccbb,
+    `src/cli_agent_mcp/shared/invokers/base.py`). goose (`block/goose` at 250d77de,
+    `crates/goose/src/providers/claude_code.rs`) has no deadline there, and the vendor's own Python
+    SDK (`anthropics/claude-agent-sdk-python` at 6194733e, `_internal/query.py`) has some for its
+    control requests, `initialize` among them, and none for a turn.
+  - **Taken**: a deadline of its own for the first sign of a turn, apart from any limit on silence
+    later, as in Archon (60 s) and OpenResearch (120 s).
+  - **Better than.** In all of them a hook's line or a notice ends that wait, and in cli-agent-mcp
+    the init does not. Here only the init does, which says that this session took the job, with the
+    tools and the servers that it should have. OpenClaw's one limit runs through a whole job, so it
+    has to know of every tool and background task to tell work from silence.
+  - **Not recorded yet**: a real CLI that hangs there. The stand-in plays one.
+  - **Left.** A job that never began has changed nothing, so a fresh session could try it before it
+    fails, as cli-agent-mcp and OpenClaw do. And on Windows the clock runs on while the computer
+    sleeps, so a long sleep right after a job was given ends that job with this reason, as it does
+    a question to the brain, also when the CLI wrote its init before and nobody read it. OpenClaw
+    gives that time back.
+  - Tests:
+    `eileen-stub-harness::it::first_turn::a_worker_that_takes_its_job_and_writes_nothing_took_too_long_to_start`,
+    `it::first_turn::only_a_job_that_has_not_begun_has_a_deadline`,
+    `it::first_turn::a_first_turn_that_failed_with_no_init_leaves_the_next_its_deadline`,
+    `it::first_turn::a_deadline_that_one_session_missed_is_not_the_next_ones`,
+    `it::worker::a_failed_connection_or_a_missed_deadline_is_told_before_the_exit`,
+    `it::component::a_start_that_fails_with_a_reason_is_refused_then_exits_and_its_endpoints_close`,
+    `it::component::a_model_lookup_that_never_ends_took_too_long_to_start`,
+    `eileen-harness::component::model_ids::tests::a_name_waits_no_longer_for_other_resolutions_than_for_one_of_its_own`
+    and
+    `eileen-harness::session::endpoints::tests::a_start_error_the_user_can_be_told_is_refused_before_its_exit_and_others_only_exit`.
 
 - `amend/session-input` (`type: amendment`): two ways into a session that went past Eileen, found
   while an agent on a Mesh node was reviewed.

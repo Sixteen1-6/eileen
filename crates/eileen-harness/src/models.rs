@@ -127,7 +127,7 @@ pub enum ModelError {
         kind: io::ErrorKind,
     },
     /// No `system/init`, or no answer to the model list's `initialize`, came within the init
-    /// deadline.
+    /// deadline, or another session's probe held this one up for that long.
     #[error("the model probe gave no answer within {secs} s")]
     Deadline {
         /// The deadline, seconds.

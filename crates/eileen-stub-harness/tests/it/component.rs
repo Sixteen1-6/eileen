@@ -23,7 +23,7 @@ use eileen_contracts::ports::{
 };
 use eileen_harness::component::MAX_COMMANDS;
 use eileen_harness::{
-    Doing, EndpointError, HarnessConfig, SessionEndpoints, SessionGrounds, component,
+    Doing, DriverError, EndpointError, HarnessConfig, SessionEndpoints, SessionGrounds, component,
 };
 use eileen_supervisor::ipc::{JobKey, Jobs};
 use eileen_trace::Redactor;
@@ -34,8 +34,8 @@ use tokio::time::timeout;
 use super::models::hanging_probe;
 use super::signed_out::{ACCOUNTS, failed_turn};
 use super::worker::{
-    DENIED, HANG, Scratch, VENDOR_SESSION, binding, config, faults, recorded_envs, script, spec,
-    summary, with_logs,
+    DENIED, HANG, SHORT_DEADLINE, Scratch, VENDOR_SESSION, binding, config, faults, recorded_envs,
+    script, spec, summary, with_logs,
 };
 
 /// The init deadline of the tests that cancel a session while it starts: far past [`HANG`],
@@ -374,22 +374,43 @@ async fn a_cancel_while_the_model_resolves_ends_the_session_with_no_endpoints() 
     assert_eq!(harness.stop().await, Vec::<String>::new(), "no endpoints opened");
 }
 
-#[test]
-fn a_failed_connection_is_refused_then_exits_and_its_endpoints_close() {
+#[tokio::test]
+async fn a_model_lookup_that_never_ends_took_too_long_to_start() {
     let dir = Scratch::new();
+    hanging_probe(&dir);
+    let mut harness =
+        Harness::within(&dir, "worker-hello.ndjson", Endpoints::default(), SHORT_DEADLINE);
+    let mut fast = core_spec();
+    fast.model = "fast".to_owned();
+    harness.send(WorkerCmd::Start(fast)).await;
+    let refused = WorkerEvent::Refused { reason: WorkerRefusal::TimedOut };
+    assert_eq!(harness.next().await, refused);
+    assert_eq!(harness.next().await, WorkerEvent::Exited { code: None });
+    assert!(recorded_envs(&dir).is_empty(), "no session process ran");
+    assert_eq!(harness.stop().await, Vec::<String>::new(), "no endpoints opened");
+}
+
+#[test]
+fn a_start_that_fails_with_a_reason_is_refused_then_exits_and_its_endpoints_close() {
     let both = [format!("open {}", ws()), format!("close {}", ws())];
-    let ((), logs) = with_logs(async {
-        let mut harness = Harness::new(&dir, "driver-no-eileen.ndjson", Endpoints::default());
-        harness.send(WorkerCmd::Start(core_spec())).await;
-        let refused = WorkerEvent::Refused { reason: WorkerRefusal::EileenNotConnected };
-        assert_eq!(harness.next().await, refused);
-        assert!(matches!(harness.next().await, WorkerEvent::Exited { .. }));
-        assert_eq!(harness.endpoints.calls(), both, "closed once the process ended");
-        // The core cancels a job's session after its exit, when the session has ended.
-        harness.send(WorkerCmd::Cancel).await;
-        assert_eq!(harness.stop().await, both);
-    });
-    assert!(faults(&logs).is_empty(), "a refusal and the cancel after it are no fault");
+    let missed = DriverError::ReadyDeadline { secs: SHORT_DEADLINE.as_secs() }.to_string();
+    for (script, deadline, reason, logged) in [
+        ("driver-no-eileen.ndjson", HANG, WorkerRefusal::EileenNotConnected, vec![]),
+        ("driver-pending.ndjson", SHORT_DEADLINE, WorkerRefusal::TimedOut, vec![missed]),
+    ] {
+        let dir = Scratch::new();
+        let ((), logs) = with_logs(async {
+            let mut harness = Harness::within(&dir, script, Endpoints::default(), deadline);
+            harness.send(WorkerCmd::Start(core_spec())).await;
+            assert_eq!(harness.next().await, WorkerEvent::Refused { reason }, "{script}");
+            assert!(matches!(harness.next().await, WorkerEvent::Exited { .. }));
+            assert_eq!(harness.endpoints.calls(), both, "closed once the process ended");
+            // The core cancels a job's session after its exit, when the session has ended.
+            harness.send(WorkerCmd::Cancel).await;
+            assert_eq!(harness.stop().await, both);
+        });
+        assert_eq!(faults(&logs), logged, "{script}: a refusal and a late cancel are no fault");
+    }
 }
 
 /// The refusal of a session that had its job passes through as that of a failed start does.
