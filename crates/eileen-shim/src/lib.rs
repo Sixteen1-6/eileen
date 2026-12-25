@@ -42,8 +42,8 @@
 //!
 //! # Boundaries
 //!
-//! - Started by the claude CLI from the generated `--mcp-config`, and by the plugin's
-//!   `.mcp.json` with `--role session --file <path>`.
+//! - Started by the claude CLI from the generated `--mcp-config`, and with `--role session --file
+//!   <path>` by the plugin's `.mcp.json` and in the place of `eileen mesh mcp`.
 //! - May depend on `eileen-mcp`, `eileen-rt`, `eileen-contracts`, `eileen-stdx`, `eileen-trace`
 //!   and, for its `ipc` module only, `eileen-supervisor`, which also starts it in tests.
 //! - Must not depend on `eileen-core` or `eileen-runtime`, which it reaches only over the
@@ -88,6 +88,7 @@ use std::time::Duration;
 
 use eileen_mcp::bridge::{self, Bridge};
 use eileen_mcp::dispatch::Lines;
+use eileen_mcp::handshake;
 use eileen_rt::channel::{Receiver, Sender, bounded};
 use eileen_rt::task::spawn_blocking;
 use eileen_trace::{Console, ProcessKind, TraceConfig};
@@ -128,12 +129,16 @@ fn serve(options: Options) -> io::Result<()> {
     };
     let trace = eileen_trace::init(ProcessKind::Shim, &config).map_err(io::Error::other)?;
     let redactor = trace.redactor();
-    let (core, secret) = match options {
+    let bridge = Bridge::new(bridge::Limits::default());
+    let (core, secret, bridge) = match options {
         Options::Given(core) => {
             let secret = redactor.add_literal(core.hello.token.expose());
-            (Known::Given(core), Some(secret))
+            (Known::Given(core), Some(secret), bridge)
         }
-        Options::SessionFile(path) => (Known::File { path, redactor: Arc::clone(redactor) }, None),
+        Options::SessionFile(path) => {
+            let core = Known::File { path, redactor: Arc::clone(redactor) };
+            (core, None, bridge.instructed(handshake::USER_SESSION))
+        }
     };
     // One thread each for stdin, stdout and the one look at the OS at a time (the session file,
     // the pipe's server), and one to spare.
@@ -145,7 +150,7 @@ fn serve(options: Options) -> io::Result<()> {
         let writing =
             spawn_blocking("shim.stdout", move || write_lines(given, &mut io::stdout().lock()));
         let pipe = Pipe::new(Ends { core, connect: Box::new(OsPipes), limits: Limits::default() });
-        session::run(Bridge::new(bridge::Limits::default()), pipe, taken, replies).await;
+        session::run(bridge, pipe, taken, replies).await;
         // Every reply is out before the process ends, unless the client does not read them.
         if timeout(LAST_REPLIES_WITHIN, writing).await.is_err() {
             tracing::warn!("the client left its last replies unread");
