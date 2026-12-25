@@ -22,8 +22,14 @@ const NAMES_ROOM: usize = 1_600;
 pub(super) enum Trouble {
     #[error("There is no such tool.")]
     NoTool,
+    #[error("This tool does not take {}. It takes {}.", listed(.given), .takes.join(", "))]
+    Unknown { given: Vec<String>, takes: &'static [&'static str] },
     #[error("The arguments are not what this tool takes: {}.", name(.0, WORDS_ROOM))]
     Arguments(String),
+    #[error("{} is not the id of an agent. mesh_list shows each agent with its id.", quoted(.0))]
+    NotAnAgent(String),
+    #[error("The {0} is empty, so there is nothing to give an agent.")]
+    Empty(&'static str),
     #[error("The answer could not be written.")]
     Unwritten,
     #[error("The list of paired computers cannot be read now. Try again.")]

@@ -1,5 +1,7 @@
 //! What the tools do about computers and agents that fail them.
 
+use std::collections::BTreeSet;
+
 use super::*;
 
 /// Lets the second computer say that it has an agent of the first.
@@ -184,14 +186,38 @@ async fn a_call_that_makes_no_sense_says_what_is_wrong() {
     for (tool, args, says) in [
         ("mesh_start", json!({"machine": "Desk", "name": "a"}), "missing field `task`"),
         ("mesh_start", start, "mesh_list shows what it can start"),
-        ("mesh_tell", json!({"agent": "Desk", "text": "a"}), "expected the prefix `agent_`"),
+        ("mesh_start", json!({"machine": "Desk", "name": "a", "task": " \n"}), "task is empty"),
+        ("mesh_tell", json!({"agent": agent, "text": ""}), "text is empty"),
+        ("mesh_tell", json!({"agent": "Desk", "text": "a"}), "\"Desk\" is not the id of an agent"),
+        ("mesh_stop", json!({"agent": 7}), "mesh_list shows each agent with its id"),
         ("mesh_answer", json!({"agent": agent, "question": 1, "answers": ["a"]}), "mesh_recap"),
     ] {
         let words = world.call(tool, args).await.unwrap_err();
         assert!(words.contains(says), "{words}");
     }
+    let long = json!({"agent": agent, "question": "x".repeat(9_000), "answers": ["a"]});
+    let words = world.call("mesh_answer", long).await.unwrap_err();
+    assert!((400..500).contains(&words.len()), "a wrong value is not given back whole: {words}");
     let none = world.tools.call("mesh_dance", &Untrusted::new(json!({}))).await;
     assert!(none.is_error && none.output.is_none());
     let [Content::Text(text)] = none.content.as_slice() else { panic!("{none:?}") };
     assert_eq!(text.get(), "There is no such tool.");
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_argument_that_a_tool_does_not_take_is_refused_by_its_name() {
+    let world = World::new(&["Desk"]);
+    for spec in specs().unwrap() {
+        let tool = spec.name.as_str();
+        let words = world.call(tool, json!({"dir": "/home/me"})).await.unwrap_err();
+        let takes = words.strip_prefix("This tool does not take \"dir\". It takes ");
+        let takes = takes.and_then(|takes| takes.strip_suffix('.')).unwrap_or(&words);
+        let takes: BTreeSet<_> = takes.split(", ").collect();
+        let shown = spec.input_schema["properties"].as_object().unwrap();
+        assert_eq!(takes, shown.keys().map(String::as_str).collect(), "{tool}");
+    }
+    let start = json!({"machine": "Desk", "name": "a", "task": "b", "dir": "/a", "title": "c"});
+    let words = world.call("mesh_start", start).await.unwrap_err();
+    assert!(words.contains("does not take \"dir\", \"title\"."), "{words}");
+    assert_eq!(world.count().await, [0]);
 }

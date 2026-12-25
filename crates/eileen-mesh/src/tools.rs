@@ -24,6 +24,7 @@
 //!   out, and a start whose answer was lost is made again without a second agent.
 
 mod again;
+mod args;
 mod find;
 mod fit;
 mod list;
@@ -146,6 +147,7 @@ impl MeshTools {
     }
 
     async fn start(&self, args: MeshStart, by: Instant) -> Result<MeshAgent, Trouble> {
+        args::some("task", &args.task)?;
         let machines = self.machines(by).await?;
         let machine = machines.named(&args.machine)?.clone();
         let asked = (machine.clone(), args);
@@ -190,6 +192,7 @@ impl MeshTools {
     }
 
     async fn tell(&self, args: MeshTell, by: Instant) -> Result<MeshAgent, Trouble> {
+        args::some("text", &args.text)?;
         let agent = args.agent;
         let (machines, machine) = self.on(agent, by).await?;
         let open = self.messages.again(&args).unwrap_or_else(|| {
@@ -366,8 +369,7 @@ async fn run<A: DeserializeOwned, T: Serialize, F: Future<Output = Result<T, Tro
     args: &Value,
     work: impl FnOnce(A) -> F,
 ) -> Result<(String, Value), Trouble> {
-    let args = A::deserialize(args).map_err(|error| Trouble::Arguments(error.to_string()))?;
-    let answer = work(args).await?;
+    let answer = work(args::read(args)?).await?;
     let output = serde_json::to_value(&answer).map_err(|_| Trouble::Unwritten)?;
     let text = serde_json::to_string(&answer).map_err(|_| Trouble::Unwritten)?;
     Ok((text, output))
