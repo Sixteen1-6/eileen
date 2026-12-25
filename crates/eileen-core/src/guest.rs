@@ -11,8 +11,8 @@
 //!   program gives changes what it may do.
 //! - What only the user can do takes a [`User`]. An answer to a question has to come from where
 //!   an approval can, and the core has checked it as section 2.5 says before it gets here.
-//! - Each call is judged by the facts the core found for it. One that needs the user is refused:
-//!   the questions about calls are WP16's next step.
+//! - Each call is judged by the facts the core found for it, and a yes is for exactly what the
+//!   question named: the same call on another target is asked about again.
 //!
 //! Every input first acts on the waits that are over, so an answer or a call that comes after its
 //! deadline finds it passed, however late the core's timer runs. A result alone is taken before
@@ -32,10 +32,12 @@ mod level;
 mod table;
 mod user;
 
-pub use call::{Call, Facts, MAX_CALLS, NotYet, Refusal, Reply, Request};
+pub use call::{Call, Facts, MAX_CALLS, Need, NotYet, Refusal, Reply, Request};
 use job::{Cx, Job};
 pub use level::Level;
-pub use table::{Agent, KeyDigest, MAX_AGENTS, MAX_ENDED, Seen, Standing, Table};
+pub use table::{
+    Agent, KeyDigest, MAX_AGENTS, MAX_ALLOWED, MAX_DENIALS, MAX_ENDED, Seen, Standing, Table,
+};
 pub use user::User;
 
 /// The most connections open at once, all agents together.
@@ -49,7 +51,7 @@ pub struct Waits {
     pub answer: u64,
     /// For the user to answer a question.
     pub question: u64,
-    /// For the agent to come back for a result that no call was waiting for.
+    /// For the agent to come back for a yes, a no or a result that no call was waiting for.
     pub keep: u64,
     /// For something an agent started to be over, before Eileen stops it.
     pub run: u64,
@@ -102,7 +104,7 @@ pub struct Now {
 pub struct Connection(pub u64);
 
 /// A question to the user. It is known by all it says, so an answer is only ever to what the user
-/// saw. One is open at a time.
+/// saw. One of the first two kinds is open at a time, and one of the third for each agent.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Question {
     /// Whether to connect this agent, or to connect it anew, which starts it over.
@@ -117,6 +119,15 @@ pub enum Question {
         /// The agent.
         agent: Route,
     },
+    /// Whether to do what this agent called for.
+    Call {
+        /// The agent.
+        agent: Route,
+        /// The call that raised the question. Later ones for the same wait for the same answer.
+        call: CallId,
+        /// What the call needs of the user.
+        need: Need,
+    },
 }
 
 /// The user's answer to a question.
@@ -124,8 +135,12 @@ pub enum Question {
 pub enum Answer {
     /// No.
     No,
-    /// Yes.
+    /// Yes, to this once.
     Yes,
+    /// Yes, and from now on for this site, scheme or app.
+    FromNowOn,
+    /// Yes, and from now on for every site.
+    EverySite,
 }
 
 /// Why the user is not asked to connect an agent, or to give it more.
@@ -243,7 +258,7 @@ impl Guests {
     #[must_use]
     pub fn restore(table: Table, waits: Waits, now: MonoTime) -> Self {
         let open = table.agents.iter().filter(|(_, entry)| entry.job_open);
-        let jobs = open.map(|(agent, _)| (*agent, Job::new(now))).collect();
+        let jobs = open.map(|(agent, _)| (*agent, Job::new(*agent, now))).collect();
         Self { waits, table, jobs, ..Self::default() }
     }
 
@@ -313,9 +328,19 @@ impl Guests {
         if !by.approves {
             return;
         }
-        if self.asking.take_if(|(open, _)| open == question).is_some() {
-            self.settle(question, answer == Answer::Yes, now, out);
+        let Question::Call { agent, need, .. } = question else {
+            if self.asking.take_if(|(open, _)| open == question).is_some() {
+                self.settle(question, answer != Answer::No, now, out);
+            }
+            return;
+        };
+        let entry = self.table.agents.get_mut(agent);
+        let job = self.jobs.get_mut(agent).filter(|job| job.asks(question));
+        if let (Some(entry), Some(job)) = (entry, job) {
+            let verdict = entry.answered(need, answer);
+            job.answered(verdict, &mut Cx { now: now.mono, waits: &self.waits, out });
         }
+        self.catch_up(now, out);
     }
 
     /// The runtime made the key that [`Act::MakeKey`] asked for. If it was asked twice, the last
@@ -338,6 +363,14 @@ impl Guests {
     pub fn disconnect(&mut self, agent: Route, now: Now, out: &mut Vec<Act>) {
         self.catch_up(now, out);
         self.end(agent, now, out);
+    }
+
+    /// The user opened the agent's row on the HUD: Eileen may ask for it again.
+    pub fn row_opened(&mut self, agent: Route, _by: User, now: Now, out: &mut Vec<Act>) {
+        self.catch_up(now, out);
+        if let Some(entry) = self.table.agents.get_mut(&agent) {
+            entry.denials = 0;
+        }
     }
 
     /// A shim that brought this key opened a connection: which agent it is. A key that has lapsed
@@ -392,7 +425,7 @@ impl Guests {
         let job = self.jobs.entry(agent).or_insert_with(|| {
             out.push(Act::JobOpened(agent));
             entry.job_open = true;
-            Job::new(now.mono)
+            Job::new(agent, now.mono)
         });
         let refused = entry.refuses(&call.request);
         job.called(call, refused, &mut Cx { now: now.mono, waits: &self.waits, out });
@@ -402,8 +435,13 @@ impl Guests {
     /// That of a call which is over by now is of no use.
     pub fn found(&mut self, call: CallId, facts: &Facts, now: Now, out: &mut Vec<Act>) {
         self.catch_up(now, out);
-        let mut cx = Cx { now: now.mono, waits: &self.waits, out };
-        self.jobs.values_mut().any(|job| job.found(call, facts, &mut cx));
+        for (agent, job) in &mut self.jobs {
+            let mut cx = Cx { now: now.mono, waits: &self.waits, out };
+            let entry = self.table.agents.get_mut(agent);
+            if entry.is_some_and(|entry| job.found(call, facts, entry, &mut cx)) {
+                break;
+            }
+        }
         self.catch_up(now, out);
     }
 
@@ -455,7 +493,9 @@ impl Guests {
         }
         self.jobs.retain(|agent, job| {
             let Some(entry) = self.table.agents.get_mut(agent) else { return false };
-            job.tick(&mut Cx { now: now.mono, waits: &self.waits, out });
+            if job.tick(&mut Cx { now: now.mono, waits: &self.waits, out }) {
+                entry.denied();
+            }
             if job.idle(now.mono, &self.waits) {
                 entry.job_open = false;
                 out.push(Act::JobEnded(*agent));
@@ -489,6 +529,7 @@ impl Guests {
                     out.push(Act::ToolsChanged(*agent));
                 }
             }
+            Question::Call { .. } => {}
         }
     }
 
