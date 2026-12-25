@@ -11,6 +11,7 @@ use crate::mesh::question::LONGEST_WAIT;
 mod drawn;
 mod permits;
 mod questions;
+mod uses;
 
 /// One thing an agent did, as a test reads it.
 #[derive(Debug, Clone, PartialEq)]
@@ -27,6 +28,8 @@ enum Act {
     Ask(String, u64),
     /// A request for a permission, and its number.
     Want(Want, u64),
+    /// The request of this number is given up.
+    GivesUp(u64, PermitEnd),
 }
 
 /// Writes down what an agent does, and numbers its questions and requests.
@@ -37,6 +40,8 @@ struct Notes {
     nobody: bool,
     /// Why nobody can be asked for a permission, if so.
     cannot: Option<CannotAsk>,
+    /// Whether the home has answered its requests, and the agent has yet to hear so.
+    answered: bool,
     /// Why the last use that did not run did not.
     why: String,
     /// How long the last answered call took, in milliseconds.
@@ -76,6 +81,11 @@ impl Out for Notes {
         self.asked += 1;
         self.acts.push(Act::Want(want, self.asked));
         Ok(self.asked)
+    }
+
+    fn give_up(&mut self, request: u64, how: PermitEnd) -> bool {
+        self.acts.push(Act::GivesUp(request, how));
+        !self.answered
     }
 }
 
@@ -255,6 +265,17 @@ fn done(is_error: bool, summary: &str) -> WorkerEvent {
     WorkerEvent::TurnDone { cost: Cost::default(), is_error, summary: words(summary) }
 }
 
+/// The session tells that it uses `tool`, which hook `number` asks about.
+fn tool_use(number: u64, tool: &str, input: Value) -> WorkerEvent {
+    let (tool_use_id, name) = (used(number), tool.to_owned());
+    WorkerEvent::ToolUse { tool_use_id, name, input: Untrusted::new(input) }
+}
+
+/// The result of use `number`, without an error if it is `ok`.
+fn result(number: u64, ok: bool) -> WorkerEvent {
+    WorkerEvent::ToolResult { tool_use_id: used(number), ok, observed: None }
+}
+
 /// The session is about to use `tool` on a file that lies in a place of this `class`.
 fn hook(request: u64, tool: &str, class: PathClass) -> HookRequest {
     use_of(request, tool, json!({ "file_path": "a.rs" }), vec![path("file_path", class)])
@@ -353,21 +374,23 @@ fn an_agent_gets_its_task_once_its_session_is_ready_and_tells_what_it_does() {
     bench.did(init());
     assert_eq!(bench.acts(), [started()]);
 
-    let (id, input) = ("u1".to_owned(), Untrusted::new(json!({"file_path": "a.rs"})));
+    let (id, input) = (words(&used(1)), json!({"file_path": "a.rs"}));
     bench.did(WorkerEvent::Narration { line: words("Reading the test") });
-    bench.did(WorkerEvent::ToolUse {
-        tool_use_id: id.clone(),
-        name: "Read".to_owned(),
-        input: input.clone(),
-    });
-    bench.did(WorkerEvent::ToolResult { tool_use_id: id.clone(), ok: true, observed: None });
+    bench.did(tool_use(1, "Read", input.clone()));
+    bench.hook(1, "Read");
+    bench.did(result(1, true));
     bench.did(WorkerEvent::Text { delta: words("It was a typo.") });
     bench.did(WorkerEvent::Malformed { line_len: 9 });
     bench.did(done(false, "It was a typo."));
     let expected = [
         said("Reading the test"),
-        Act::Report(AgentEvent::ToolUsed { id: words(&id), tool: words("Read"), input }),
-        Act::Report(AgentEvent::ToolDone { id: words(&id), ok: true }),
+        Act::Report(AgentEvent::ToolUsed {
+            id: id.clone(),
+            tool: words("Read"),
+            input: Untrusted::new(input),
+        }),
+        Act::Hook(1, true),
+        Act::Report(AgentEvent::ToolDone { id, ok: true }),
         said("It was a typo."),
         turn_ended(false, "It was a typo."),
     ];

@@ -10,7 +10,7 @@ use eileen_cli::mesh::pairing::{Nobody, listen};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{PermitAnswer, PermitBy, StartAgent};
 use eileen_contracts::ports::ShutdownSignal as _;
-use eileen_mesh::backend::{Carried, MeshBackend as _, Reach};
+use eileen_mesh::backend::{Carried, Carry as _, MeshBackend as _, MeshEvent, Reach};
 use eileen_mesh::host::Host;
 use eileen_mesh::serve::{self, Listener, Parts, Permits, Request, Service, Tcp};
 use eileen_rt::task;
@@ -18,6 +18,7 @@ use eileen_runtime::driver::Shutdown;
 use eileen_runtime::sessions::{OsRandom, TOKEN_BYTES, TokenSource as _};
 use eileen_stdx::clock::{Clock, SystemClock};
 use serde_json::{Value, json};
+use tokio::sync::broadcast::Receiver;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
@@ -28,6 +29,7 @@ use super::{HANG, HOLD, MODEL, Node, Shim, agent, called, place};
 struct Home {
     node: serve::Node,
     permits: Permits,
+    events: Receiver<MeshEvent>,
     shutdown: Shutdown,
     runs: [JoinHandle<()>; 2],
 }
@@ -44,14 +46,20 @@ impl Home {
         let shutdown = Shutdown::new();
         let listener = Some(listen(at).unwrap());
         let runs = [run(service, listener, &shutdown), run(agents, None, &shutdown)];
-        let mut home = Self { node: home, permits, shutdown, runs };
+        let mut home = Self { events: home.events(), node: home, permits, shutdown, runs };
         let up = async {
             while !matches!(home.node.paired()[0].1, Reach::Up { .. }) {
-                home.permits.changed().await;
+                home.changed().await;
             }
         };
         timeout(HANG, up).await.expect("a hang");
         home
+    }
+
+    /// Waits until something else may be open than at the last look.
+    async fn changed(&mut self) {
+        // That some events were missed is an event too.
+        let _missed = self.events.recv().await;
     }
 
     /// Starts the agent there.
@@ -79,7 +87,7 @@ impl Home {
                 if let Some(request) = self.permits.open().pop() {
                     return request;
                 }
-                self.permits.changed().await;
+                self.changed().await;
             }
         };
         timeout(HANG, asked).await.expect("a hang")

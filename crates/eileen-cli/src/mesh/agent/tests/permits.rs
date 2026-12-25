@@ -2,7 +2,7 @@
 //! an answer does, and that every call has one, whatever closes its request.
 
 use eileen_contracts::mesh::{
-    MAX_WANT_BYTES, PermitBy, PermitEnd, WantCovers, WantNeed, WantReason, WantText,
+    MAX_WANT_BYTES, MAX_WANT_ITEMS, PermitBy, PermitEnd, WantCovers, WantNeed, WantReason, WantText,
 };
 use eileen_core::shell::{self, Line};
 use eileen_trace::test_support::capture;
@@ -164,6 +164,12 @@ fn nobody_is_asked_about_anything_but_a_use_that_was_held_back() {
     assert!(matches!(bench.acts().as_slice(), [Act::Want(_, 1)]), "that one still waits");
     bench.approve(1, UNKNOWN);
     assert!(bench.denial(1).starts_with("Nobody was asked about this call"), "a use asks once");
+
+    // A tool can have any name that the model gave it. The log has the start, in whole characters.
+    let name = format!("a{}", "\u{e9}".repeat(100));
+    let ((), logged) = capture(|| bench.call(9, APPROVE, asks_for(9, &name, &Value::Null)));
+    let [line] = logged.events.as_slice() else { panic!("{logged:?}") };
+    assert_eq!(line.fields["tool"], format!("a{}", "\u{e9}".repeat(63)));
 }
 
 #[test]
@@ -190,14 +196,7 @@ fn whatever_closes_a_request_its_call_has_one_answer_and_the_home_hears_of_it() 
     type Close = fn(&mut Bench);
     let closes: [(&str, Close, bool); 7] = [
         ("its time", |bench| bench.pass(ANSWER_WITHIN), true),
-        (
-            "its use",
-            |bench| {
-                let tool_use_id = used(1);
-                bench.did(WorkerEvent::ToolResult { tool_use_id, ok: false, observed: None });
-            },
-            false,
-        ),
+        ("its use", |bench| bench.did(result(1, false)), false),
         ("its turn", |bench| bench.did(done(false, "Done.")), false),
         ("an interrupt", |bench| bench.told(Told::Interrupt), false),
         ("a stop", |bench| bench.agent.end(AgentEnd::Stopped, bench.now, &mut bench.out), false),
@@ -218,16 +217,14 @@ fn whatever_closes_a_request_its_call_has_one_answer_and_the_home_hears_of_it() 
             (PermitEnd::Withdrawn, "This was withdrawn before the person answered")
         };
         let acts = bench.acts();
-        let at = acts.iter().position(|act| matches!(act, Act::Reply(..))).expect(what);
-        let Act::Reply(call, reply, true) = &acts[at] else { panic!("{what}: {acts:?}") };
+        let at = acts.iter().position(|act| matches!(act, Act::GivesUp(..))).expect(what);
+        assert_eq!(acts[at], Act::GivesUp(1, how), "{what}");
+        let Act::Reply(call, reply, true) = &acts[at + 1] else { panic!("{what}: {acts:?}") };
         assert_eq!(*call, call_id(1), "{what}");
         assert!(permission(reply).unwrap_err().starts_with(words), "{what}: {reply}");
-        let told = Act::Report(AgentEvent::Permitted { request: 1, how });
-        assert_eq!(acts[at + 1], told, "{what}");
         bench.yes(1);
         bench.pass(ANSWER_WITHIN);
-        let about_it =
-            |act: &&Act| matches!(act, Act::Reply(..) | Act::Report(AgentEvent::Permitted { .. }));
+        let about_it = |act: &&Act| matches!(act, Act::Reply(..) | Act::GivesUp(..));
         assert_eq!(bench.acts().iter().find(about_it), None, "{what}");
     }
 
@@ -237,6 +234,62 @@ fn whatever_closes_a_request_its_call_has_one_answer_and_the_home_hears_of_it() 
     assert_eq!(bench.acts(), []);
     bench.yes(1);
     assert!(bench.answer(1).is_ok(), "all of that time is the person's");
+
+    // Nor does it end by itself. The next look at the clock ends it, and until then an answer counts.
+    let mut bench = Bench::working();
+    bench.wants(1, UNKNOWN);
+    bench.now += ANSWER_WITHIN + TICK;
+    bench.yes(1);
+    assert!(bench.answer(1).is_ok());
+}
+
+#[test]
+fn the_request_with_the_least_time_is_closed_first() {
+    let mut bench = Bench::working();
+    bench.wants(1, UNKNOWN);
+    bench.wants(2, "sudo ls");
+    bench.wants(3, UNKNOWN);
+    for (time, over) in [(MODE_WITHIN, &[2][..]), (ANSWER_WITHIN, &[1, 3])] {
+        assert_eq!(bench.agent.due(), Some(time));
+        bench.pass(time.saturating_sub(bench.now));
+        let mut acts = bench.acts();
+        acts.retain(|act| matches!(act, Act::GivesUp(..)));
+        let over = over.iter().map(|request| Act::GivesUp(*request, PermitEnd::Expired));
+        assert!(acts.iter().cloned().eq(over), "{acts:?}");
+    }
+    assert_eq!(bench.agent.due(), None);
+}
+
+#[test]
+fn an_answer_that_came_just_before_the_time_was_over_counts() {
+    let of_time = |time: Duration, line: &str| {
+        let mut bench = Bench::working();
+        bench.wants(1, line);
+        bench.out.answered = true;
+        bench.pass(time);
+        assert_eq!(bench.acts(), [Act::GivesUp(1, PermitEnd::Expired)], "{line}");
+        // It is not looked at again and again until the answer is there.
+        assert_eq!(bench.agent.due(), None, "{line}");
+        bench.pass(time);
+        assert_eq!(bench.acts(), [], "{line}");
+        bench
+    };
+    let mut bench = of_time(ANSWER_WITHIN, UNKNOWN);
+    bench.yes(1);
+    assert!(bench.answer(1).is_ok());
+    let mut bench = of_time(MODE_WITHIN, "sudo ls");
+    bench.permit(1, Some(WantCovers::ThisCall), PermitBy::Bypass);
+    assert!(bench.answer(1).is_ok());
+    let mut bench = of_time(ANSWER_WITHIN, UNKNOWN);
+    bench.permit(1, None, PermitBy::Person);
+    assert!(bench.denial(1).starts_with("The person said no to this"));
+
+    // Nothing waits for one any more once its turn is over, so that closes at once.
+    let mut bench = of_time(ANSWER_WITHIN, UNKNOWN);
+    bench.did(done(false, "Done."));
+    assert!(bench.acts().contains(&Act::GivesUp(1, PermitEnd::Withdrawn)));
+    bench.yes(1);
+    assert_eq!(bench.acts(), []);
 }
 
 #[test]
@@ -247,10 +300,7 @@ fn what_a_turn_or_a_use_left_behind_asks_nobody() {
             bench.message("more");
         },
         |bench| bench.told(Told::Interrupt),
-        |bench| {
-            let tool_use_id = used(1);
-            bench.did(WorkerEvent::ToolResult { tool_use_id, ok: false, observed: None });
-        },
+        |bench| bench.did(result(1, false)),
     ];
     for leave in leaves {
         let mut bench = Bench::working();
@@ -310,6 +360,99 @@ fn a_yes_to_a_build_holds_for_the_same_one_until_the_agent_ends() {
     bench.runs(100, &line(MAX_AGAIN as u64));
     bench.runs(101, &line(MAX_AGAIN as u64 + 1));
     assert_eq!(bench.acts(), [Act::Hook(100, true), Act::Asks(101)]);
+
+    // What ended before the agent did takes no place of what comes after it.
+    bench.uses(hook(102, "Read", PathClass::Toolchain));
+    bench.acts();
+    bench.wants(103, "cargo test");
+    bench.lasting_yes(MAX_AGAIN as u64 + 2);
+    bench.acts();
+    bench.runs(104, "cargo test");
+    assert_eq!(bench.acts(), [Act::Hook(104, true)]);
+}
+
+/// A build runs what the agent wrote, and that could send out what the agent has read since.
+#[test]
+fn a_yes_that_was_to_last_ends_once_the_agent_may_have_read_what_is_not_its_own() {
+    type Reads = fn(&mut Bench);
+    let reads: [(&str, Reads); 2] = [
+        ("one that needs nobody's yes", |bench| {
+            bench.uses(hook(9, "Read", PathClass::Toolchain));
+            assert_eq!(bench.acts(), [Act::Hook(9, true)]);
+        }),
+        ("one that a person allowed", |bench| {
+            bench.uses(hook(9, "Read", PathClass::Elsewhere));
+            bench.call(9, APPROVE, asks_for(9, "Read", &json!({ "file_path": "a.rs" })));
+            assert!(matches!(bench.acts().as_slice(), [Act::Asks(9), Act::Want(_, 2)]));
+            bench.yes(2);
+            assert!(bench.answer(9).is_ok());
+        }),
+    ];
+    let says = "The agent may have read something outside its folder before, and could pass it on.";
+    let says = WantReason { rule: words("has_read"), text: words(says), about: None };
+    for (what, read) in reads {
+        let mut bench = Bench::working();
+        let before = bench.wants(1, "cargo test");
+        bench.lasting_yes(1);
+        bench.acts();
+        bench.runs(2, "cargo test");
+        assert_eq!(bench.acts(), [Act::Hook(2, true)], "{what}");
+        read(&mut bench);
+        let after = bench.wants(3, "cargo test");
+        assert_eq!((after.covers, after.why.len()), (WantCovers::SameCall, 2), "{what}");
+        assert_eq!((&after.why[0], &after.why[1]), (&before.why[0], &says), "{what}");
+        bench.lasting_yes(bench.out.asked);
+        bench.acts();
+        bench.uses(hook(4, "Read", PathClass::Toolchain));
+        bench.runs(5, "cargo test");
+        let both = [Act::Hook(4, true), Act::Hook(5, true)];
+        assert_eq!(bench.acts(), both, "{what}: the person knew this time");
+    }
+
+    // One that was on its way when the agent read it does not last either.
+    let mut bench = Bench::working();
+    bench.wants(1, "cargo test");
+    bench.uses(hook(2, "Read", PathClass::Toolchain));
+    bench.acts();
+    bench.lasting_yes(1);
+    assert!(bench.answer(1).is_ok());
+    bench.runs(3, "cargo test");
+    assert_eq!(bench.acts(), [Act::Asks(3)]);
+}
+
+/// One that is left out may be the one that matters.
+#[test]
+fn a_person_reads_every_reason_or_nobody_is_asked() {
+    // As a node has it that cannot say yet where the paths of a line lead.
+    let sends = |files: usize| {
+        let files: Vec<_> = (0..files).map(|file| format!("-T f{file}")).collect();
+        json!({ "command": format!("curl {} https://example.com/", files.join(" ")) })
+    };
+    let mut bench = Bench::working();
+    // Its folder, the address and that it uses the network are reasons too.
+    let most = MAX_WANT_ITEMS - 3;
+    let input = sends(most);
+    bench.uses(use_of(1, "Bash", input.clone(), vec![]));
+    bench.call(1, APPROVE, asks_for(1, "Bash", &input));
+    let acts = bench.acts();
+    let [Act::Asks(1), Act::Want(want, 1)] = acts.as_slice() else { panic!("{acts:?}") };
+    let mut rules: Vec<_> = want.why.iter().map(|why| &**why.rule.get()).collect();
+    assert_eq!(rules.len(), MAX_WANT_ITEMS);
+    rules.dedup();
+    assert_eq!(rules, ["unplaced", "network"]);
+
+    bench.uses(use_of(2, "Bash", sends(most + 1), vec![]));
+    assert_eq!(bench.acts(), [Act::Hook(2, false)]);
+    let split = "This needs a person's yes and does too many things at once for a person to judge, \
+                 so nobody was asked. Split it into several calls.";
+    assert_eq!(bench.out.why, split);
+    // Smaller pieces would not help one that no yes allows, so that hears why.
+    let line = sends(MAX_WANT_ITEMS)["command"].as_str().unwrap().replace("curl", "sudo curl");
+    bench.uses(use_of(3, "Bash", json!({ "command": line }), vec![]));
+    assert_eq!(bench.acts(), [Act::Hook(3, false)]);
+    let why = &bench.out.why;
+    assert!(why.starts_with("An agent may not do this. It takes the rights of another"), "{why}");
+    assert!(why.ends_with(&format!("more. {GO_ON}")), "{why}");
 }
 
 /// The mode's yes to a build must not outlive the mode.
@@ -389,10 +532,11 @@ fn what_no_yes_allows_is_for_the_bypass_mode_alone() {
     bench.pass(MODE_WITHIN.saturating_sub(TICK));
     assert_eq!(bench.acts(), []);
     bench.pass(TICK);
-    let expired = Act::Report(AgentEvent::Permitted { request: 2, how: PermitEnd::Expired });
     let acts = bench.acts();
-    let [Act::Reply(_, reply, true), told] = acts.as_slice() else { panic!("{acts:?}") };
-    assert_eq!((permission(reply), told), (Err(never.clone()), &expired));
+    let [Act::GivesUp(2, PermitEnd::Expired), Act::Reply(_, reply, true)] = acts.as_slice() else {
+        panic!("{acts:?}")
+    };
+    assert_eq!(permission(reply), Err(never.clone()));
 
     // A home without that mode, or without any permission, cannot be asked.
     for cannot in [CannotAsk::NoBypass, CannotAsk::Nobody, CannotAsk::TooLong] {
@@ -457,6 +601,13 @@ fn a_call_that_is_too_long_for_a_person_is_refused_at_once() {
     bench.uses(write(2, MAX_WANT_BYTES / 2, PathClass::Elsewhere));
     bench.uses(write(3, MAX_WANT_BYTES, PathClass::JobFolder));
     assert_eq!(bench.acts(), [Act::Asks(2), Act::Hook(3, true)], "nobody has to read that one");
+
+    // Smaller steps would not help one that no yes allows, so that hears why.
+    let input = json!({ "command": "sudo ls", "description": "x".repeat(MAX_WANT_BYTES) });
+    bench.uses(shell_use(4, input));
+    assert_eq!(bench.acts(), [Act::Hook(4, false)]);
+    let why = "An agent may not do this. It takes the rights of another user: \"sudo\".";
+    assert_eq!(bench.out.why, format!("{why} {GO_ON}"));
 }
 
 #[test]
@@ -509,7 +660,12 @@ fn what_an_agent_read_outside_its_folder_counts_once_that_ran() {
     bench.yes(2);
     bench.acts();
     bench.uses(fetch(4));
-    assert_eq!(bench.acts(), [Act::Asks(4)]);
+    let input = json!({ "url": "https://example.com/", "prompt": "What is it?" });
+    bench.call(4, APPROVE, asks_for(4, "WebFetch", &input));
+    let acts = bench.acts();
+    let [Act::Asks(4), Act::Want(want, _)] = acts.as_slice() else { panic!("{acts:?}") };
+    let rules: Vec<_> = want.why.iter().map(|why| &**why.rule.get()).collect();
+    assert_eq!(rules, ["web_after_private"], "that says it already");
 
     // One that needs nobody's yes counts too.
     let mut bench = Bench::working();

@@ -121,6 +121,8 @@ Read in their code on 2026-12-23.
 | Happy (`packages/happy-cli/src/claude/utils`, [ec72c10](https://github.com/slopus/happy/tree/ec72c10f565fe8bfbb703b9dd8f93fa2b55c1a33/packages/happy-cli/src/claude/utils), read on 2026-12-24) | `permissionHandler.ts` | what an agent waits for is a state that both sides hold, not a message that can be lost | a yes carries a digest of what was shown. There, in Paseo and in Codex it names the request and no more, so an app that shows half of a command says yes to all of it |
 | Paseo (`packages/server/src/server/agent`, bc15df2, read on 2026-12-24) | `tools/paseo-tools.ts` | nothing: a tool there lets one agent permit another what it asks for | an answer is a request of its own kind, and what the tools hold refuses to carry it |
 | Codex (`codex-rs/app-server-protocol`, [1c48bf8](https://github.com/openai/codex/blob/1c48bf80c58773e3fd012667fa450b66cd5092c0/codex-rs/app-server-protocol/src/protocol/v2/item.rs), read on 2026-12-24) | `protocol/v2/item.rs` | the reason comes as data beside the call, and every question has a number of its own | what a later release says and this one does not know counts as something that nobody here can allow |
+| Rashomon ([390731a](https://github.com/altrace-dev-role/rashomon/tree/390731ad80), read on 2026-12-25) | `internal/report/report.go`, `docs/design-notes.md` | the ids of all results are held against those that the hook recorded; a call that the CLI refused before its hooks is no gap | there a report says so afterwards; here each result is looked at as it comes, and against what was let run, not only against what was asked about |
+| Kontext ([3d790bf](https://github.com/kontext-security/kontext/tree/3d790bf144)) and Gensee Crate ([0a47b53](https://github.com/GenseeAI/gensee-crate/tree/0a47b53c4a)), read on 2026-12-25 | `docs/hook-installation.md`, `docs/macos-app.md` | healthy settings do not show that a session uses its hook; only what comes from the hook does | no settings are read, which come from many places; what ran shows it |
 
 ## What nodes say to each other
 
@@ -330,31 +332,46 @@ settled:
 - **Nothing is left out of a request, and nothing is cut.** The main parts of a call have names. Whatever
   else its input holds stands beside them as it is. The agent's own description of a command is marked as
   its words. The home knows these two by the names `command` and `the agent says`, so those stay. A call
-  over 16 KiB is refused, and the agent is told to take smaller steps.
+  over 16 KiB is refused, and the agent is told to take smaller steps. So is one with more than 16 reasons
+  to ask, which it is to split: the reason left out could be the one that matters.
 - **Only a build may run again unasked, and only where the yes says so.** Of a call that needs a yes for
   nothing but running the project's own code, the person can let the same one run again until the agent
   ends. What the agent says about it may differ then, and nothing else: a model finds other words for the
   same command each time. The answer decides, never the request, so a build that the bypass mode allowed
   asks again once the mode is off. 64 such calls are remembered.
+- **Such a yes ends when the agent may have read what is not its own**, whether that needed a yes or not.
+  A build is code that the agent wrote and could send it out, and the person did not know of it. Each
+  request says so from then on, so a yes to one can last again.
 - **What no yes allows goes home as well**, for 20 s, since the person may have switched the bypass mode on
   there (BUILD.md section 2.20). If not, the agent hears why it may not. Eileen's own files are refused at
   once.
 - **Every request closes**: with its answer, after half an hour, with its use, its turn or its agent. The
   CLI's call has one answer whatever closes it, and never an error, which the CLI reads as a broken tool. At
   most eight calls of an agent wait.
+- **An answer that came just before the time was over counts**, also when the agent hears it after that.
+  The host says whether giving up still counted (`Session::give_up`), so no agent hears that nobody
+  answered while its home has the yes.
 - **A no says how to go on**: what was refused and why, that the same in another way is not wanted, that the
   agent can ask with `ask_user` what to do instead, and the person's own words.
+- **A tool that ran although Eileen had not let it ends its agent.** A policy on a computer can switch the
+  CLI's hooks off (`disableAllHooks`, `allowManagedHooksOnly`, `allowedHttpHookUrls`), and the CLI runs
+  the tools of a coding job by itself. So each result without an error is held against what was let run,
+  by the hook's answer or by a yes. A use that nobody asked about, that was refused or that still waits
+  must not have one. Its home hears where to look, and the log has the tool's name. A result with an error
+  says nothing: the CLI sees by itself that a tool does not exist or that its input is wrong, and asks no
+  hook then. One call has run by then, so a check before anything runs is to come (BUILD.md section 2.5).
 - **An agent has the shell.** It gets the tools of a coding job that the core's own workers do not have yet,
   since those cannot wait for a person.
 - **On Windows every shell line waits for a yes where the CLI is older than 2.1.333**, or of a version that
   nobody knows. Such a one answers some reading commands itself, by its own reading of the line, and does not
   know the switch that turns this off (BUILD.md section 2.12). No such line runs again unasked either.
 
-The drawn test plays shell calls, permissions that fit no use, and what the person and the bypass mode say
-to them, in any order beside everything else. It checks that each hook and each call has one answer, that
-nothing runs without a yes to that very request, and that only a lasting yes to a build holds for the next
-one. `crates/eileen-cli/tests/it/mesh/permits.rs` does one yes and one no between two nodes
-over TCP.
+The drawn test plays shell calls, permissions that fit no use, reads that may be private, tools that run
+unasked, and what the person and the bypass mode say to them, in any order beside everything else. It
+checks that each hook and each call has one answer, that nothing runs without a yes to that very request,
+that only a lasting yes to a build holds for the next one, and only until the agent reads something that
+its person did not know of, and that an agent whose tool ran unasked is ended.
+`crates/eileen-cli/tests/it/mesh/permits.rs` does one yes and one no between two nodes over TCP.
 
 ## Pairing, as built
 
@@ -535,6 +552,9 @@ What the plan left open:
   each time: a build that waits for that reason too does not run again unasked.
 - After a yes nobody looks up again where the paths of a call lead. A link that was changed while the person
   read the request leads elsewhere by then. That needs a look by the runtime that no hook asks for.
+- The CLI's shell keeps a `cd` until its next line, which then starts in another folder than its request
+  names. The switch against that (`CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR`, BUILD.md section 2.12) comes
+  with #1170, and `tests/it/mesh.rs` says so until it is there.
 - A person has half an hour for a request, whatever their `approvals.deadline_min` says, since a node reads
   no settings yet.
 - Whether the real CLI asks for a permission with the very input that its hook had is known for its shell
