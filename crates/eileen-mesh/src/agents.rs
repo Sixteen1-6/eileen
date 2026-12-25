@@ -394,11 +394,12 @@ impl Agents {
         news
     }
 
-    /// The computer that started `agent`, if that is known. `None` for an agent that takes no
-    /// answers any more.
-    pub(crate) fn home(&self, agent: AgentId) -> Option<Option<&MachineId>> {
-        let record = self.records.get(&agent).filter(|record| record.takes_words().is_ok())?;
-        Some(record.home.as_ref())
+    /// The computer that started `agent`, if that is known. An agent that takes no answers any more
+    /// has none.
+    pub(crate) fn home(&self, agent: AgentId) -> Result<Option<&MachineId>, Refusal> {
+        let record = self.records.get(&agent).ok_or_else(no_agent)?;
+        record.takes_words()?;
+        Ok(record.home.as_ref())
     }
 
     /// The caller ends `agent` by itself, so it takes no more words.
@@ -422,9 +423,7 @@ impl Agents {
     }
 
     fn record_of(&mut self, agent: AgentId) -> Result<&mut Record, Refusal> {
-        self.records
-            .get_mut(&agent)
-            .ok_or_else(|| Refusal::new(NO_AGENT, "this computer has no such agent"))
+        self.records.get_mut(&agent).ok_or_else(no_agent)
     }
 
     /// Drops the agent that ended first, when all places are taken. There is one, since fewer than
@@ -609,6 +608,10 @@ fn shown(offer: &RouteOffer) -> RouteOffer {
         Untrusted::new(version.get(..end).unwrap_or_default().to_owned())
     });
     RouteOffer { route: offer.route, version }
+}
+
+fn no_agent() -> Refusal {
+    Refusal::new(NO_AGENT, "this computer has no such agent")
 }
 
 /// A folder or a label as a list gives it: within what a start may name. A path that had to be

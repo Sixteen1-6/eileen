@@ -298,13 +298,14 @@ impl World {
     fn order(&mut self, asked: &str, with: Value) -> bool {
         let Value::Object(with) = with else { panic!("a request is an object") };
         let offers = [RouteOffer { route: Route::CLAUDE, version: None }];
-        let Ok(settled) = self.book.ask(asked, with, &offers, WallTime(0)) else { return false };
+        let settled = self.book.ask(None, asked, with, &offers, WallTime(0));
+        let Ok(settled) = settled else { return false };
         self.see(&settled.news);
         let told = match settled.order {
             Some(Order::Tell(tell)) => Told::Message(tell.input, tell.text),
             Some(Order::Answer(answer)) => Told::Answer(answer.question, answer.answers),
             Some(Order::Interrupt(_)) => Told::Interrupt,
-            Some(Order::Start(_) | Order::Stop(_)) | None => return false,
+            Some(Order::Start(_) | Order::Stop(_) | Order::Permit(_)) | None => return false,
         };
         self.orders.push_back(told);
         true
@@ -336,7 +337,7 @@ impl World {
     fn state(&mut self) -> AgentState {
         let read = to_value(ReadAgent { agent: AGENT, after: u64::MAX, limit: 1 }).unwrap();
         let Value::Object(read) = read else { panic!("a request is an object") };
-        let page = self.book.ask(name::READ, read, &[], WallTime(0)).unwrap().answer;
+        let page = self.book.ask(None, name::READ, read, &[], WallTime(0)).unwrap().answer;
         serde_json::from_value::<AgentPage>(Value::Object(page)).unwrap().agent.state
     }
 }

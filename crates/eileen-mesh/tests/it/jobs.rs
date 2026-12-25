@@ -78,7 +78,7 @@ impl SessionStarter for Player {
                 words = match session.next().await {
                     Some(Told::Message(_, words)) => words,
                     Some(Told::Answer(_, answers)) => answers.concat(),
-                    Some(Told::Interrupt) => panic!("nobody interrupts"),
+                    Some(told @ (Told::Permit { .. } | Told::Interrupt)) => panic!("{told:?}"),
                     None => return AgentEnd::Exited,
                 };
             }

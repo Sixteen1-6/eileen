@@ -10,13 +10,16 @@
 //! Read on 2026-12-24: Happy (ec72c10f), Paseo (bc15df2) and Codex (1c48bf80c5) name a request by
 //! its id alone, so a client that shows half of one says yes to all of it.
 
+#[cfg(test)]
+pub(crate) mod tests;
+
 use std::collections::BTreeMap;
 
 use eileen_contracts::mesh::{PermitAgent, PermitAnswer, PermitBy, Want, WantNeed};
 use serde_json::Value;
 
 use crate::agents::NOT_SHOWN;
-use crate::node::{BAD_REQUEST, Refusal};
+use crate::node::{BAD_REQUEST, Body, Refusal};
 
 /// The fields that a yes does not depend on.
 const LEFT_OUT: [&str; 2] = ["why", "waits_s"];
@@ -27,15 +30,15 @@ const LEFT_OUT: [&str; 2] = ["why", "waits_s"];
 /// nobody can say yes to.
 #[must_use]
 pub fn digest(want: &Want) -> Option<String> {
-    Some(blake3::hash(written(want)?.as_bytes()).to_hex().to_string())
+    let Ok(Value::Object(fields)) = serde_json::to_value(want) else { return None };
+    Some(blake3::hash(written(fields).as_bytes()).to_hex().to_string())
 }
 
 /// The text that the digest is of.
-fn written(want: &Want) -> Option<String> {
-    let Ok(Value::Object(mut fields)) = serde_json::to_value(want) else { return None };
+fn written(mut fields: Body) -> String {
     fields.retain(|name, _| !LEFT_OUT.contains(&name.as_str()));
     // Texts and lists of them, and no number, whose form RFC 8785 would settle too.
-    Some(canonical(Value::Object(fields)).to_string())
+    canonical(Value::Object(fields)).to_string()
 }
 
 /// `value` with the names of each object in order, and without those that say nothing.

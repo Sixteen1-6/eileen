@@ -1,3 +1,5 @@
+mod permits;
+
 use eileen_contracts::mesh::{AgentEnd, InterruptAgent, MAX_TEXT_BYTES, QuestionPart};
 use serde_json::json;
 
@@ -8,6 +10,11 @@ const NOW: WallTime = WallTime(5);
 
 fn id(number: u128) -> AgentId {
     AgentId::from_parts(1, number)
+}
+
+/// The computer that starts every agent here.
+fn home() -> MachineId {
+    MachineId::parse("desk").unwrap()
 }
 
 fn offers() -> Vec<RouteOffer> {
@@ -39,7 +46,7 @@ fn body(request: &impl Serialize) -> Body {
 }
 
 fn ask(agents: &mut Agents, name: &str, with: &impl Serialize) -> Result<Settled, Refusal> {
-    agents.ask(name, body(with), &offers(), NOW)
+    agents.ask(Some(&home()), name, body(with), &offers(), NOW)
 }
 
 fn refused(agents: &mut Agents, name: &str, with: &impl Serialize) -> String {
@@ -47,7 +54,7 @@ fn refused(agents: &mut Agents, name: &str, with: &impl Serialize) -> String {
 }
 
 fn state(agents: &mut Agents, number: u128) -> AgentState {
-    let list = agents.ask(name::LIST, Body::new(), &offers(), NOW).unwrap();
+    let list = agents.ask(None, name::LIST, Body::new(), &offers(), NOW).unwrap();
     let list: AgentList = serde_json::from_value(Value::Object(list.answer)).unwrap();
     assert_eq!(list.routes, offers());
     list.agents.iter().find(|agent| agent.id == id(number)).unwrap().state
@@ -252,7 +259,9 @@ fn an_agent_says_since_when_it_is_in_its_state() {
         match event {
             Some(event) => drop(agents.record(id(1), event, WallTime(at))),
             None => {
-                drop(agents.ask(name::START, body(&start(1)), &offers(), WallTime(at)).unwrap());
+                let (home, start) = (Some(home()), body(&start(1)));
+                let offers = offers();
+                drop(agents.ask(home.as_ref(), name::START, start, &offers, WallTime(at)).unwrap());
             }
         }
         page(&mut agents, 1, 0, 1).agent.since
@@ -714,7 +723,7 @@ fn the_longest_list_of_agents_fits_in_a_message() {
     // What a program prints when it is asked for its version may be anything.
     let version = Some(Untrusted::new("\u{1}".repeat(100_000)));
     let offers = vec![RouteOffer { route: Route::CLAUDE, version }; MAX_ROUTES * 2];
-    let list = agents.ask(name::LIST, Body::new(), &offers, NOW).unwrap().answer;
+    let list = agents.ask(None, name::LIST, Body::new(), &offers, NOW).unwrap().answer;
     assert_eq!(list["agents"].as_array().unwrap().len(), MAX_AGENTS);
     assert_eq!(list["routes"].as_array().unwrap().len(), MAX_ROUTES);
     assert!(serde_json::to_vec(&list).unwrap().len() < MAX_MESSAGE_BYTES * 9 / 10);

@@ -3,6 +3,9 @@
 //! again. The entry that settles a want can be lost, but not what follows from it: whatever the
 //! computer says of an agent names the oldest one that is open ([`Agent::wants`]).
 
+#[cfg(test)]
+mod tests;
+
 use std::collections::BTreeMap;
 
 use eileen_contracts::ids::{AgentId, Untrusted, WallTime};

@@ -145,7 +145,10 @@ impl Session {
                 | AgentEvent::Ended { .. }
                 | AgentEvent::Settled { answered: true, .. }
                 | AgentEvent::Wants(_)
-                | AgentEvent::Permitted { how: PermitEnd::Allowed | PermitEnd::Denied, .. }
+                | AgentEvent::Permitted {
+                    how: PermitEnd::Allowed | PermitEnd::Denied | PermitEnd::Other,
+                    ..
+                }
         );
         if !hosts_own {
             self.host.record(self.agent, event);
@@ -416,7 +419,7 @@ impl Host {
         }
         let now = self.0.clock.wall();
         let mut book = self.book();
-        let home = book.agents.home(agent).ok_or(CannotAsk::Ended)?;
+        let home = book.agents.home(agent).map_err(|_| CannotAsk::Ended)?;
         let Some(Home { permits: true, bypass }) = home.and_then(|home| book.homes.get(home))
         else {
             return Err(CannotAsk::Nobody);
@@ -424,7 +427,9 @@ impl Host {
         if want.needs.contains(&WantNeed::Bypass) && !bypass {
             return Err(CannotAsk::NoBypass);
         }
-        book.record(agent, AgentEvent::Wants(want), now).ok_or(CannotAsk::TooMany)
+        let number = book.record(agent, AgentEvent::Wants(want), now);
+        drop(book);
+        number.ok_or(CannotAsk::TooMany)
     }
 
     fn book(&self) -> MutexGuard<'_, Book> {

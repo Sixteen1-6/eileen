@@ -86,7 +86,7 @@ impl Book {
     /// Every request is asked twice in a row, as after a cut.
     fn asked(&mut self, name: &str, with: &Body) -> Result<(), Broken> {
         let offers = [RouteOffer { route: Route::CLAUDE, version: None }];
-        let mut ask = || self.agents.ask(name, with.clone(), &offers, WallTime(0));
+        let mut ask = || self.agents.ask(None, name, with.clone(), &offers, WallTime(0));
         let settled = match (ask(), ask()) {
             (Ok(first), Ok(again)) if again.order.is_none() && again.news.is_empty() => {
                 if first.answer != again.answer {
@@ -120,7 +120,7 @@ impl Book {
         match order {
             Order::Start(_) => self.did(agent, AgentEvent::Started { model: None, folder: None }),
             Order::Stop(_) => self.did(agent, AgentEvent::Ended { reason: AgentEnd::Stopped }),
-            Order::Tell(_) | Order::Answer(_) | Order::Interrupt(_) => Ok(()),
+            Order::Tell(_) | Order::Answer(_) | Order::Permit(_) | Order::Interrupt(_) => Ok(()),
         }
     }
 
