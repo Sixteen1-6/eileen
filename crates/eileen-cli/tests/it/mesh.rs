@@ -477,7 +477,9 @@ async fn an_agent_asks_its_home_through_its_own_shim_and_uses_no_tool_unchecked(
     assert_eq!(node.decides("Write", &outside, "toolu_04MeshTest").await, "ask");
     let build = json!({"command": "cargo build"});
     assert_eq!(node.decides("Bash", &build, "toolu_05MeshTest").await, "ask");
-    assert_eq!(node.decides("Task", &json!({}), "toolu_06MeshTest").await, "deny");
+    // Nothing opens this one, not even the bypass mode of its home.
+    let other = node.decides("mcp__eileen__settings", &json!({}), "toolu_06MeshTest").await;
+    assert_eq!(other, "deny");
     let question = json!({"question": "Which build?", "options": ["Debug", "Release"]});
     assert_eq!(node.decides("mcp__eileen__ask_user", &question, USE).await, "none");
 

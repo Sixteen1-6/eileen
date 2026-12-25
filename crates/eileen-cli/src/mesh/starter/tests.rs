@@ -495,8 +495,9 @@ fn a_permission_has_as_much_time_as_the_person_and_room_for_the_whole_call() {
     let persons = Duration::from_mins(ApprovalsConfig::default().deadline_min.into());
     assert_eq!(Duration::from_millis(approve.timeout_ms.into()), persons);
     for letter in ["a", "é", "語", "😀", "\"", "\u{1}"] {
-        let input =
-            json!({ "command": letter.repeat(MAX_WANT_BYTES / json!(letter).to_string().len()) });
+        // A request is measured as JSON, whose quotes are no part of the letter.
+        let long = json!(letter).to_string().len() - 2;
+        let input = json!({ "command": letter.repeat(MAX_WANT_BYTES / long) });
         let reply = json!({ "behavior": "allow", "updatedInput": input }).to_string();
         assert!(approve.budget.holds(&[Content::Text(Untrusted::new(reply))]), "{letter:?}");
     }

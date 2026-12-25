@@ -406,6 +406,7 @@ fn only_so_many_calls_wait_at_once_and_none_twice() {
 
     let mut bench = Bench::working();
     bench.runs(1, UNKNOWN);
+    bench.acts();
     bench.wants(2, UNKNOWN);
     for number in [1, 2] {
         bench.acts();
