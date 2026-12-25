@@ -25,8 +25,8 @@
 //!   helper names the session's own by `--stub-script`, which the stub takes first: the worker's
 //!   where the MCP file has the shim say `worker`. The harness's question for its models comes with
 //!   no MCP file, and goes to the stub as it is.
-//! - **Where the file is.** A worker works in `run/<session>/cwd` of the data folder until a
-//!   general job has a folder of its own in `~/.eileen/jobs`.
+//! - **Where the file is.** In `run/<session>/cwd` of the data folder: a run with a data folder of
+//!   its own makes nothing in the home, where a general job of a usual run has its folder.
 
 use std::env::{current_dir, var, var_os, vars};
 use std::fs::{self, OpenOptions};

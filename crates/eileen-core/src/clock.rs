@@ -2,7 +2,7 @@
 //! its wall-clock instant and the PC's offsets from UTC, which the runtime read from the time
 //! zone's rules at start ([`LocalTime`], section 3.3.3). The core reads no clock of its own.
 
-use eileen_contracts::ids::WallTime;
+use eileen_contracts::ids::{Date, WallTime};
 
 /// Microseconds in a minute.
 const MICROS_PER_MINUTE: i64 = 60_000_000;
@@ -51,11 +51,21 @@ impl LocalTime {
     }
 }
 
+/// What `local`'s clocks and calendar show at `at`, as if it were UTC.
+fn shown(at: WallTime, local: &LocalTime) -> WallTime {
+    let offset = i64::from(local.offset_at(at)).saturating_mul(MICROS_PER_MINUTE);
+    WallTime(at.0.saturating_add(offset))
+}
+
+/// The day of `at` on `local`'s calendar.
+pub(crate) fn local_day(at: WallTime, local: &LocalTime) -> Date {
+    shown(at, local).date()
+}
+
 /// The spoken answer for `at` in `local`'s time: "It's 3:05 pm."
 pub(crate) fn spoken_time(at: WallTime, local: &LocalTime) -> String {
-    let offset_min = local.offset_at(at);
-    let local = at.0.saturating_add(i64::from(offset_min).saturating_mul(MICROS_PER_MINUTE));
-    let minute_of_day = local.div_euclid(MICROS_PER_MINUTE).rem_euclid(MINUTES_PER_DAY);
+    let shown = shown(at, local).0;
+    let minute_of_day = shown.div_euclid(MICROS_PER_MINUTE).rem_euclid(MINUTES_PER_DAY);
     let (hour, minute) = (minute_of_day / 60, minute_of_day % 60);
     let (hour, half) = match hour {
         0 => (12, "am"),

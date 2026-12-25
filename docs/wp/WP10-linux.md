@@ -3623,7 +3623,7 @@ below).
     `eileen-shell-linux::it::path_classes`, three), `wp10/path-places-linux` (the placement before
     it, the run-wide lists and a session's own folders in Linux's form, so the core passes a
     worker's `Write` into its own job folder and refuses its file calls anywhere else, from the hook
-    the CLI posts to the core's answer over real files, `eileen-shell-linux::it::path_places`, four
+    the CLI posts to the core's answer over real files, `eileen-shell-linux::it::path_places`, five
     tests, and over a fake on every OS, `eileen-runtime::paths::place::tests::linux`, nine; no job
     by the real claude CLI has run on Linux), `wp10/claude-locator-linux` (a run finds the `claude`
     npm linked under a named prefix or nvm off Eileen's `PATH`, one install more that the brain
@@ -3634,10 +3634,15 @@ below).
     a run started at sign-in can, in scratch home folders and not with the real CLI,
     `eileen-harness::locate::toolchains::tests`, eight tests,
     `eileen-harness::session::tests::worker_path::off_windows_a_coding_session_gets_missing_toolchain_folders_last`
-    and `eileen-cli::wiring::tests::a_run_has_the_toolchain_folders_its_path_lacks`) and
+    and `eileen-cli::wiring::tests::a_run_has_the_toolchain_folders_its_path_lacks`),
     `wp10/run-job-linux` (a job asked for by voice in the real `eileen` writes its file and is
-    announced, with the scripted `claude`, `eileen-shell-linux::it::run_job::e2e`, one test), none
-    of which makes the slice pass.
+    announced, with the scripted `claude`, `eileen-shell-linux::it::run_job::e2e`, one test) and
+    `wp10/jobs-folder` (a general job of a run in the usual data folder writes in a folder of its
+    own in `~/.eileen/jobs`, `eileen-core::tests::folders`, two tests,
+    `eileen-harness::component::job_folders::tests`,
+    `eileen-shell-linux::it::path_places::a_job_in_the_jobs_folder_is_not_let_into_another_jobs_folder_or_the_rest_of_it`,
+    and one run by hand, with stand-ins only and not with the real CLI;
+    [jobs-folder.md](WP10-linux/jobs-folder.md)), none of which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's first eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17
     (#350), and replay their corpora on Linux in `logic-linux`, all in run 50107321285. The

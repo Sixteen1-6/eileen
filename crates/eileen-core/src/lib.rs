@@ -155,8 +155,8 @@
 //! - The heard prefix is mapped from the samples handed to the device in proportion to time,
 //!   by the core's own clause text, not by the speech process's character counts.
 //! - A worker session's `SessionSpec` leaves its hook and shim endpoints empty: the runtime
-//!   mints their tokens at spawn. Its working folder is `run/<session>/cwd`, relative to the
-//!   data directory, for every job, a coding job with a repository included, and it names no
+//!   mints their tokens at spawn. Its working folder is the relative path of [`work_folder`],
+//!   `run/<session>/cwd` for a coding job with a repository too, never a full one, and it names no
 //!   worktree and no snapshot: the harness does not yet record the in-place snapshot or create
 //!   worktrees, and the contract's `snapshot_ref` still reads as a snapshot to restore.
 //! - A restart interrupts queued jobs as well as running ones: the admission queue is not in
@@ -220,6 +220,7 @@ mod speech;
 mod tool_answer;
 pub mod turn;
 mod user_error;
+pub mod work_folder;
 mod worker;
 pub mod worker_policy;
 

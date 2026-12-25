@@ -353,6 +353,8 @@ fn a_reroute_starts_the_same_task_on_a_stronger_model_in_the_same_folder_and_can
     );
     let (_, spec) = starts(&effects)[0].clone();
     assert_eq!(spec.cwd, old_spec.cwd, "the same working folder");
+    let whose = format!("jobs/{old_session}/");
+    assert!(spec.cwd.starts_with(&whose), "said to be the old session's: {}", spec.cwd);
     assert_eq!(spec.model, "strong", "the strongest model");
     let row_new = row(&h, new);
     assert_eq!(row_new.spec.task, "create hello.txt containing hi", "the same task");

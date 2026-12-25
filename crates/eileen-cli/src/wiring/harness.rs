@@ -4,6 +4,9 @@
 //! - **Data folder.** One string for both: a full path and, on Windows and Linux, its final path.
 //!   The harness builds each session's own folders from it and the registry places paths against
 //!   it, so a session's own folder never reads as Eileen's data.
+//! - **Jobs folder.** The one [`super::jobs`] gives the run, as its final path too, for a home or an
+//!   `.eileen` that is a link: in Windows' form the registry takes a job's folder as it is written.
+//!   A Mesh node has none.
 //! - **Configuration.** `eileen-shim` beside `eileen` as the dispatcher names it, the `claude`
 //!   executable `locate_claude` finds from the process's `PATH`, `%APPDATA%`, profile, npm
 //!   prefix and nvm folder, and the process's environment, from which each session's is built,
@@ -56,7 +59,7 @@ pub(crate) struct Parts {
 
 /// The harness over `registry`, for the run `root` describes, with the core's `routing`,
 /// recording in `doing` what each session is on, with `stub` in place of `claude` when there is
-/// one.
+/// one, whose general jobs work in `jobs_dir` when there is one.
 #[must_use]
 pub fn component(
     root: &Root<'_>,
@@ -64,12 +67,13 @@ pub fn component(
     routing: &RoutingConfig,
     doing: &Doing,
     stub: Option<Stub>,
+    jobs_dir: Option<PathBuf>,
 ) -> Box<dyn Component> {
-    let Parts { config, endpoints } = parts(root, registry, routing, doing, stub);
+    let Parts { config, endpoints } = parts(root, registry, routing, doing, stub, jobs_dir);
     eileen_harness::component(&config, endpoints, Arc::clone(root.redactor))
 }
 
-/// The parts of [`component`]'s harness.
+/// The parts of [`component`]'s harness, whose configuration holds `jobs_dir` as its final path.
 #[must_use]
 pub(crate) fn parts(
     root: &Root<'_>,
@@ -77,10 +81,12 @@ pub(crate) fn parts(
     routing: &RoutingConfig,
     doing: &Doing,
     stub: Option<Stub>,
+    jobs_dir: Option<PathBuf>,
 ) -> Parts {
-    let (data_dir, wide) = run_wide(root, &*registry.probe);
+    let (data_dir, jobs_dir, wide) = run_wide(root, jobs_dir, &*registry.probe);
     let folder = PathBuf::from(&data_dir);
     let config = config(folder, std::env::vars_os(), routing, root.jobs, doing, stub.as_ref());
+    let config = HarnessConfig { jobs_dir, ..config };
     let endpoints = Endpoints::new(registry, data_dir, wide);
     let endpoints: Arc<dyn SessionEndpoints> = match stub {
         Some(stub) => Arc::new(Scripted { endpoints, stub }),
@@ -187,15 +193,23 @@ fn locate_env(vars: &[(String, String)]) -> LocateEnv {
     }
 }
 
-/// Eileen's data folder as the classifier compares it, and the run-wide lists, both read through
-/// `probe`.
+/// Eileen's data folder and the jobs folder `jobs_dir` as the classifier compares them, and the
+/// run-wide lists, all read through `probe`.
 #[cfg(any(windows, target_os = "linux"))]
-fn run_wide(root: &Root<'_>, probe: &dyn PathProbe) -> (String, RunWide) {
+fn run_wide(
+    root: &Root<'_>,
+    jobs_dir: Option<PathBuf>,
+    probe: &dyn PathProbe,
+) -> (String, Option<PathBuf>, RunWide) {
     use eileen_runtime::paths::PathForm;
     use eileen_runtime::paths::wide::AT_START;
 
     let mut wide = RunWide::read(PathForm::NATIVE, var).finals(probe, AT_START);
-    let data_dir = wide.data_folder(absolute(root.data_dir), probe, AT_START);
+    let data_dir = wide.final_folder(absolute(root.data_dir), probe, AT_START);
+    let jobs_dir = jobs_dir.map(|folder| {
+        let found = wide.final_folder(absolute(&folder), probe, AT_START);
+        PathBuf::from(super::jobs::plain(&found))
+    });
     if !wide.unread.is_empty() || wide.unresolved > 0 {
         tracing::warn!(
             name: names::PATHS_PARTIAL,
@@ -203,7 +217,7 @@ fn run_wide(root: &Root<'_>, probe: &dyn PathProbe) -> (String, RunWide) {
             unresolved = wide.unresolved
         );
     }
-    (data_dir, wide)
+    (data_dir, jobs_dir, wide)
 }
 
 /// The process's variable `name`: a function, not `std::env::var_os` itself, so it takes a
@@ -213,10 +227,14 @@ fn var(name: &str) -> Option<OsString> {
     std::env::var_os(name)
 }
 
-/// Eileen's data folder, and no run-wide lists on an OS whose layout is not written yet.
+/// Both folders as they are, and no run-wide lists on an OS whose layout is not written yet.
 #[cfg(not(any(windows, target_os = "linux")))]
-fn run_wide(root: &Root<'_>, _probe: &dyn PathProbe) -> (String, RunWide) {
-    (absolute(root.data_dir), RunWide::default())
+fn run_wide(
+    root: &Root<'_>,
+    jobs_dir: Option<PathBuf>,
+    _probe: &dyn PathProbe,
+) -> (String, Option<PathBuf>, RunWide) {
+    (absolute(root.data_dir), jobs_dir, RunWide::default())
 }
 
 /// `path` as a full path, against the process's folder when it is relative; as written when

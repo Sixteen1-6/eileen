@@ -1520,7 +1520,10 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   does not trust, and a bare command name would be searched for there and on `PATH`.
   `HarnessConfig::default()` has an empty data folder and shim, so a session never starts
   from it. The spec's `cwd` becomes `SessionFiles.cwd`, under the data folder when relative
-  (core sends `run/<session>/cwd`), and is held to the same `.claude` rule.
+  (core sends `run/<session>/cwd`), and is held to the same `.claude` rule. A general job's comes
+  as `jobs/<first session>/<day>-<slug>`: the component makes that folder in the user's jobs folder
+  and puts its full path there first
+  ([WP10-linux/jobs-folder.md](WP10-linux/jobs-folder.md)).
 - The CLI expands `${VAR}` in every MCP server's command, arguments and `env` from its own
   environment, which holds both tokens, so a third-party server with a `$` in its command or
   an argument is refused (`SessionError::ExpandableMcpArg`): blanking the tokens in its `env`
