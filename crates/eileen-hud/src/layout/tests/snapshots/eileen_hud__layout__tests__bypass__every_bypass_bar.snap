@@ -13,7 +13,9 @@ strip 1584,892 320x132 opacity 90%
   fill 1592,900 304x78 r6 #ffb020ff
   text 1598,904 292x18 14px bold #101014ff lines 1 "Everything allowed: 42 min left"
   text 1598,922 292x16 12px #101014ff lines 1 "For fix the build"
-  text 1598,942 182x32 12px #101014ff lines 1 "12 calls let through"
+  fill 1598,942 182x32 r6 #3a3a44ff
+  text 1598,942 182x32 12px bold centre #f2f2f2ff lines 1 "12 calls let through"
+  hit 1598,942 182x32 "show_bypassed"
   fill 1786,942 104x32 r6 #3a3a44ff
   text 1786,942 104x32 12px bold centre #f2f2f2ff lines 1 "Ask me again"
   hit 1786,942 104x32 "end_bypass"
@@ -29,7 +31,9 @@ strip 4296,24 480x198 opacity 90%
   fill 4308,93 456x117 r9 #ffb020ff
   text 4317,99 438x27 21px bold #101014ff lines 1 "Everything allowed: no time limit"
   text 4317,126 438x24 18px #101014ff lines 1 "For 3: everything on this computer, desk, fix the build"
-  text 4317,156 273x48 18px #101014ff lines 1 "Nothing let through yet"
+  fill 4317,156 273x48 r9 #3a3a44ff
+  text 4317,156 273x48 18px bold centre #f2f2f2ff lines 1 "Nothing let through yet"
+  hit 4317,156 273x48 "show_bypassed"
   fill 4599,156 156x48 r9 #3a3a44ff
   text 4599,156 156x48 18px bold centre #f2f2f2ff lines 1 "Ask me again"
   hit 4599,156 156x48 "end_bypass"
@@ -48,7 +52,10 @@ strip 16,16 320x132 opacity 100%
   stroke 24,62 304x78 r6 w2 #ffffffff
   text 30,66 292x18 14px bold #000000ff lines 1 "Everything allowed: 45 s left"
   text 30,84 292x16 12px #000000ff lines 1 "For fix the build"
-  text 30,104 182x32 12px #000000ff lines 1 "1 call let through"
+  fill 30,104 182x32 r6 #606060ff
+  stroke 30,104 182x32 r6 w2 #ffffffff
+  text 30,104 182x32 12px bold centre #ffffffff lines 1 "1 call let through"
+  hit 30,104 182x32 "show_bypassed"
   fill 218,104 104x32 r6 #606060ff
   stroke 218,104 104x32 r6 w2 #ffffffff
   text 218,104 104x32 12px bold centre #ffffffff lines 1 "Ask me again"

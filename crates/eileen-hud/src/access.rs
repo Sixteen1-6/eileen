@@ -68,6 +68,7 @@ pub fn reach(input: &HudInput) -> Option<Reach> {
         HudInput::Fix { .. } => Reach::Say("fix it"),
         HudInput::Back { .. } => Reach::SayOrPress("back", Hotkey::HandsOff),
         HudInput::EndBypass => Reach::SayOrPress("ask me again", Hotkey::HandsOff),
+        HudInput::ShowBypassed => Reach::Say("what did you let through"),
         HudInput::DismissPanel
         | HudInput::ApproveSkillLine { .. }
         | HudInput::ApproveDraft { .. }

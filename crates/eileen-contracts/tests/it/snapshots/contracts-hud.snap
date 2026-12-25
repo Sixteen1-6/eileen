@@ -244,6 +244,34 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ],
       "type": "object"
     },
+    "HudBypassedCall": {
+      "description": "A call that the bypass mode let through, which without it would have asked or been refused.",
+      "properties": {
+        "at": {
+          "$ref": "#/$defs/WallTime",
+          "description": "When it went through."
+        },
+        "by": {
+          "description": "Whose call it was: a job's name, or that of an outside agent.",
+          "type": "string"
+        },
+        "summary": {
+          "description": "What it did, as `HudApproval::summary` would have said it.",
+          "type": "string"
+        },
+        "tier": {
+          "$ref": "#/$defs/Tier",
+          "description": "Its tier: the mode lets even one through that Eileen refuses without asking."
+        }
+      },
+      "required": [
+        "at",
+        "summary",
+        "tier",
+        "by"
+      ],
+      "type": "object"
+    },
     "HudInput": {
       "description": "What a HUD click or text box sends. Every variant a click can send has a grammar entry or a\nhotkey; spoken first-run choices and consent are recognised by the core from the microphone,\nnever accepted from a HUD line. Unknown fields are refused.",
       "oneOf": [
@@ -629,6 +657,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         {
           "const": "end_bypass",
           "description": "Turn the bypass mode off, for everything that it is on for (section 2.20). Eileen then asks\nagain as it does without the mode, so this needs no physical click, and sent twice it changes\nnothing more.",
+          "type": "string"
+        },
+        {
+          "const": "show_bypassed",
+          "description": "Open the list of what the bypass mode let through, `HudPanel::Bypassed`.",
           "type": "string"
         },
         {
@@ -1303,6 +1336,38 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           },
           "required": [
             "machine"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "What the bypass mode let through since it was last turned on, also once it has ended (section\n2.20), for \"what did you let through\" and `HudInput::ShowBypassed`.",
+          "properties": {
+            "bypassed": {
+              "properties": {
+                "calls": {
+                  "description": "The calls, the newest first, as many as the line has room for.",
+                  "items": {
+                    "$ref": "#/$defs/HudBypassedCall"
+                  },
+                  "type": "array"
+                },
+                "older": {
+                  "description": "How many older ones are left out.",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "calls",
+                "older"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "bypassed"
           ],
           "type": "object"
         }
