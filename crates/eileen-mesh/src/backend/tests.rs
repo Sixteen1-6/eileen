@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use eileen_contracts::ids::{AgentInputId, Untrusted};
 use eileen_contracts::jobs::Route;
-use eileen_contracts::mesh::{AgentEntry, AgentEvent};
+use eileen_contracts::mesh::{AgentEvent, MAX_TEXT_BYTES};
 use eileen_rt::{channel, task};
 use tokio::sync::broadcast::Sender;
 use tokio::time::{Instant, sleep};
@@ -317,6 +317,27 @@ async fn a_question_somebody_else_answered_meanwhile_is_open_no_more() {
     assert_eq!(backend.question(&here(), id(1)).await, Err(MeshError::NoAnswer));
     let left = backend.0.0.lock().unwrap().len();
     assert!(left > 80, "{left} left: not for ever");
+}
+
+#[tokio::test]
+async fn a_page_holds_what_was_asked_for_whatever_its_computer_sends() {
+    let said = |seq: u64| (seq, AgentEvent::Said { text: Untrusted::new(seq.to_string()) });
+    let gets = async |sent: Vec<u64>, after, limit| {
+        let backend = pages(vec![page(None, sent.into_iter().map(said).collect())]);
+        let page = backend.read(&here(), ReadAgent { agent: id(1), after, limit }).await.unwrap();
+        page.entries.iter().map(|entry| entry.seq).collect::<Vec<_>>()
+    };
+    assert_eq!(gets((1..=9).collect(), 0, 3).await, [1, 2, 3], "no more than were wanted");
+    assert_eq!(gets((1..=900).collect(), 0, u16::MAX).await.len(), usize::from(MAX_ENTRIES));
+    assert_eq!(gets((1..=9).collect(), 7, 9).await, [8, 9], "none that the reader has");
+    assert_eq!(gets(vec![4, 4, 2, 6], 1, 9).await, [4, 6], "each once and in order");
+    assert!(gets((1..=9).collect(), u64::MAX, 1).await.is_empty(), "the agent alone");
+
+    let long = AgentEvent::Said { text: Untrusted::new("x".repeat(MAX_TEXT_BYTES + 1)) };
+    let backend = pages(vec![page(None, vec![(1, long)])]);
+    let page = backend.read(&here(), ReadAgent { agent: id(1), after: 0, limit: 1 }).await.unwrap();
+    let AgentEvent::Said { text } = &page.entries[0].event else { panic!("{page:?}") };
+    assert_eq!(text.get().len(), MAX_TEXT_BYTES);
 }
 
 /// A computer that answers for agent 1, whichever was asked for.

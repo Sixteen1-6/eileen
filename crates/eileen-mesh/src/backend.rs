@@ -26,8 +26,8 @@ use std::time::Duration;
 
 use eileen_contracts::ids::{AgentId, Untrusted, WallTime};
 use eileen_contracts::mesh::{
-    Agent, AgentList, AgentNews, AgentPage, AgentState, AnswerAgent, InterruptAgent, OneAgent,
-    QuestionPart, ReadAgent, StartAgent, TellAgent, name,
+    Agent, AgentEntry, AgentList, AgentNews, AgentPage, AgentState, AnswerAgent, InterruptAgent,
+    MAX_ENTRIES, OneAgent, QuestionPart, ReadAgent, StartAgent, TellAgent, name,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -35,6 +35,7 @@ use serde_json::Value;
 use thiserror::Error;
 use tokio::sync::broadcast;
 
+use crate::agents::within;
 use crate::node::{BUSY, Body, MachineId, Refusal};
 
 /// An answer on its way. Dropping it gives up the wait, not what was asked.
@@ -173,7 +174,9 @@ pub const fn needs_somebody(agent: &Agent) -> bool {
 /// - A refusal's code is one of [`crate::agents`] wherever one of them says why, whatever the
 ///   backend is made of. By [`NO_AGENT`](crate::agents::NO_AGENT) a caller knows that an agent is
 ///   lost.
-/// - An answer about an agent is about the one that was asked for.
+/// - An answer about an agent is about the one that was asked for. Its entries are the next ones, in
+///   order, no more than were asked for and within the limits of the contract. No backend takes a
+///   computer's word for that.
 /// - There is no recap here, since every backend would make the same one: it is made above them, of
 ///   what [`Self::read`] gives.
 pub trait MeshBackend: Send + Sync {
@@ -299,7 +302,8 @@ impl<C: Carry> MeshBackend for Carried<C> {
     }
 
     fn read<'a>(&'a self, machine: &'a MachineId, read: ReadAgent) -> Pending<'a, AgentPage> {
-        about(read.agent, self.ask(machine, name::READ, &read))
+        let page = about(read.agent, self.ask(machine, name::READ, &read));
+        Box::pin(async move { Ok(bounded(page.await?, read)) })
     }
 
     fn interrupt<'a>(
@@ -334,6 +338,21 @@ impl About for AgentPage {
     fn agent(&self) -> AgentId {
         self.agent.id
     }
+}
+
+/// What `read` asked for of a page, whatever its computer put there.
+fn bounded(page: AgentPage, read: ReadAgent) -> AgentPage {
+    let mut last = read.after;
+    let next = page.entries.into_iter().filter(|entry| {
+        let next = entry.seq > last;
+        last = last.max(entry.seq);
+        next
+    });
+    let entries = next
+        .take(read.limit.clamp(1, MAX_ENTRIES).into())
+        .map(|entry| AgentEntry { event: within(entry.event), ..entry })
+        .collect();
+    AgentPage { entries, ..page }
 }
 
 /// `answer`, unless it is about another agent than the one asked for. Its reader would take that
