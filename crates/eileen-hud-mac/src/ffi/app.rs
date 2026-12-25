@@ -71,8 +71,8 @@ const WAKES: i16 = 0x45;
 /// wakes the HUD before it looks.
 static WOKEN: AtomicBool = AtomicBool::new(false);
 
-/// This process as an app with windows but no icon in the Dock and no menus, which never comes to
-/// the front.
+/// This process as one with windows that never comes to the front, and has neither an icon in the
+/// Dock nor menus.
 pub(crate) struct App {
     /// The `NSApplication`, which lives as long as the process.
     shared: Object,
@@ -117,8 +117,9 @@ pub(crate) struct Until(Held);
 impl App {
     /// The app that this process is, on its first thread, which alone may have windows.
     pub(crate) fn start() -> Result<Self, PlatformError> {
-        /// `NSApplicationActivationPolicyAccessory`.
-        const ACCESSORY: isize = 1;
+        /// `NSApplicationActivationPolicyProhibited`. An app that may come to the front does, now and
+        /// then, when its first window shows, and the user then types into nothing.
+        const PROHIBITED: isize = 2;
         // SAFETY: it takes nothing and always answers.
         if unsafe { pthread_main_np() } == 0 {
             let reason = "only the process's first thread has windows";
@@ -138,10 +139,10 @@ impl App {
             return Err(missing);
         }
         // TRIAL
-        let policy = if std::env::var("EILEEN_HUD_TRIAL").as_deref() == Ok("prohibited") {
-            2
+        let policy = if std::env::var("EILEEN_HUD_TRIAL").as_deref() == Ok("accessory") {
+            1
         } else {
-            ACCESSORY
+            PROHIBITED
         };
         // SAFETY: the app, which takes a policy and answers whether it has it now.
         let _set = unsafe { SETS_INTEGER(app, method(c"setActivationPolicy:"), policy) };

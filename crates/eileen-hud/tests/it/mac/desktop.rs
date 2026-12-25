@@ -155,13 +155,16 @@ impl OtherApp {
             window.setCollectionBehavior(1 << 7);
             window.makeKeyAndOrderFront(null);
             const isFull = () => (window.styleMask & 1 << 14) != 0;
-            let [film, slides, presses, moves] = [null, false, 0, false];
+            let [film, slides, presses, moves] = [null, false, '', false];
             while (has('open')) {
                 const soon = $.NSDate.dateWithTimeIntervalSinceNow(0.05);
                 const event = app.nextEventMatchingMaskUntilDateInModeDequeue(
                     0xffffffff, soon, $.NSDefaultRunLoopMode, true);
                 if (!event.isNil()) {
-                    if (event.type == 1) says('presses', `${++presses}`);
+                    if (event.type == 1) {
+                        presses += `${Math.round(event.locationInWindow.x)} `;
+                        says('presses', presses);
+                    }
                     app.sendEvent(event);
                 }
                 if (has('slides') != slides) {
@@ -214,14 +217,21 @@ impl OtherApp {
     /// Waits until it says whether its window shows in front, is in full-screen mode, and plays a
     /// film.
     async fn until(&self, state: &str) {
-        let same = async {
-            while self.reads("state") != state {
+        self.says("state", |now| now == state).await;
+    }
+
+    /// Waits until what it says of this is what the test waits for.
+    async fn says(&self, what: &str, done: impl Fn(&str) -> bool) -> String {
+        let said = async {
+            loop {
+                let now = self.reads(what);
+                if done(&now) {
+                    return now;
+                }
                 tokio::task::yield_now().await;
             }
         };
-        timeout(HANG, same)
-            .await
-            .unwrap_or_else(|_| panic!("{} is not {state}", self.reads("state")));
+        timeout(HANG, said).await.unwrap_or_else(|_| panic!("{what}: {}", self.reads(what)))
     }
 
     /// Closes it, and waits until it has ended.
@@ -289,28 +299,33 @@ fn listening(corner: Corner) -> HudState {
 /// every app, as strong as the state says, and shared with nobody.
 #[tokio::test]
 async fn the_windows_are_where_the_state_has_them() {
-    let area = work_area().await;
     let mut hud = Hud::start();
     let [] = hud.windows().await;
-    for (corner, x, y) in [
-        (Corner::TopLeft, area.x + 16.0, area.y + 16.0),
-        (Corner::BottomRight, area.x + area.width - 336.0, area.y + area.height - 64.0),
-    ] {
+    for (corner, right, below) in
+        [(Corner::TopLeft, false, false), (Corner::BottomRight, true, true)]
+    {
         hud.say(listening(corner)).await;
-        let expected = Bounds { x, y, width: 320.0, height: 48.0 };
-        let mut strip = None;
-        while strip != Some(expected) {
-            let [window] = hud.windows().await;
-            assert_eq!((window.level, window.sharing), (26, 0));
-            assert!((window.alpha - 0.9).abs() < 0.01, "{}", window.alpha);
-            strip = Some(window.bounds);
-        }
+        let there = async {
+            loop {
+                let [window] = hud.windows().await;
+                assert_eq!((window.level, window.sharing), (26, 0));
+                assert!((window.alpha - 0.9).abs() < 0.01, "{}", window.alpha);
+                // The Dock takes another part of the display as apps come and go.
+                let area = work_area().await;
+                let x = area.x + if right { area.width - 336.0 } else { 16.0 };
+                let y = area.y + if below { area.height - 64.0 } else { 16.0 };
+                if window.bounds == (Bounds { x, y, width: 320.0, height: 48.0 }) {
+                    return;
+                }
+            }
+        };
+        timeout(HANG, there).await.unwrap_or_else(|_| panic!("the strip is not at {corner:?}"));
     }
 
     hud.say(HudState { speaking: Some("Hello".to_owned()), ..listening(Corner::TopLeft) }).await;
     let [strip, overlay] = hud.windows().await;
     assert_eq!((strip.level, overlay.level), (26, 25), "the strip is above");
-    assert_eq!((strip.bounds.y, overlay.sharing), (area.y + 16.0, 0));
+    assert_eq!((strip.bounds.x, overlay.sharing), (16.0, 0));
     assert!(overlay.bounds.y >= strip.bounds.y + strip.bounds.height, "{overlay:?}");
     hud.say(listening(Corner::TopLeft)).await;
     let [_] = hud.windows().await;
@@ -395,8 +410,9 @@ async fn a_click_goes_through_the_overlay_and_not_through_the_strip() {
     if click(middle.0, middle.1).await {
         assert!(click(strip.bounds.x + 24.0, strip.bounds.y + 24.0).await);
         assert_eq!(hud.click().await.input, HudInput::Mute);
-        app.until("true false false").await;
-        assert_eq!((app.reads("presses").as_str(), front().await.as_str()), ("1", "Behind"));
+        assert!(click(middle.0, middle.1).await);
+        let presses = app.says("presses", |presses| presses.split_whitespace().count() > 1).await;
+        assert_eq!((presses.as_str(), front().await.as_str()), ("176 176 ", "Behind"));
     } else {
         assert!(std::env::var_os("CI").is_none(), "GitHub's Mac lets a program click");
     }
@@ -404,14 +420,23 @@ async fn a_click_goes_through_the_overlay_and_not_through_the_strip() {
     hud.end().await;
 }
 
-/// When the app in front quits, macOS picks the next one, and that is never the HUD, though its
-/// windows are above all others.
+/// The app in front stays there as the HUD starts and shows its first window. When it quits, macOS
+/// picks the next one, and that is never the HUD, though its windows are above all others.
 #[tokio::test]
 async fn it_never_comes_to_the_front() {
-    let mut hud = Hud::start();
     let first = OtherApp::open("First").await;
+    let mut hud = Hud::start();
     hud.say(listening(Corner::TopLeft)).await;
     let [_] = hud.windows().await;
+    let policy = "
+        ObjC.import('Cocoa');
+        function run([pid]) {
+            return $.NSRunningApplication.runningApplicationWithProcessIdentifier(+pid)
+                .activationPolicy;
+        }";
+    let pid = hud.child.id().unwrap().to_string();
+    assert_eq!(script(policy, &[&pid]).await, "2", "macOS brings no such app to the front");
+    assert_eq!(front().await, "First");
     let second = OtherApp::open("Second").await;
     assert_eq!(front().await, "Second");
     second.quit().await;

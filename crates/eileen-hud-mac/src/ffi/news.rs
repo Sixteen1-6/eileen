@@ -104,24 +104,5 @@ unsafe extern "C" fn app_changed(
 // TRIAL
 #[expect(clippy::print_stderr, reason = "a trial")]
 unsafe extern "C" fn became_active(_this: Object, _method: Selector, _notification: Object) {
-    messages! {
-        DOES: fn();
-        TAKES: fn(Object);
-    }
-    let how = std::env::var("EILEEN_HUD_TRIAL").unwrap_or_default();
-    eprintln!("became active, {how}");
-    let Some(apps) = class(c"NSApplication") else { return };
-    // SAFETY: `NSApplication` has this method.
-    let app = unsafe { GIVES(apps, method(c"sharedApplication")) };
-    match how.as_str() {
-        // SAFETY: the app.
-        "deactivates" => unsafe { DOES(app, method(c"deactivate")) },
-        "hides" => {
-            // SAFETY: the app.
-            unsafe { TAKES(app, method(c"hide:"), null_mut()) };
-            // SAFETY: the app.
-            unsafe { DOES(app, method(c"unhideWithoutActivation")) };
-        }
-        _ => {}
-    }
+    eprintln!("became active");
 }
