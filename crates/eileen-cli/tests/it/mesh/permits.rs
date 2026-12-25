@@ -5,6 +5,7 @@
 use std::io;
 use std::sync::Arc;
 
+use eileen_cli::mesh::MeshError;
 use eileen_cli::mesh::folder::Held;
 use eileen_cli::mesh::pairing::{Nobody, listen};
 use eileen_contracts::jobs::Route;
@@ -44,7 +45,7 @@ impl Home {
         let permits = home.permits(false).unwrap();
         let (_, agents) = made(&laptop, Some(&node.host));
         let shutdown = Shutdown::new();
-        let listener = Some(listen(at).unwrap());
+        let listener = Some(listen(at, MeshError::TheirPortTaken).unwrap());
         let runs = [run(service, listener, &shutdown), run(agents, None, &shutdown)];
         let mut home = Self { events: home.events(), node: home, permits, shutdown, runs };
         let up = async {

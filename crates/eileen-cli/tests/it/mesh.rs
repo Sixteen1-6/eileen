@@ -498,9 +498,8 @@ async fn an_agent_asks_its_home_through_its_own_shim_and_uses_no_tool_unchecked(
     assert_eq!((hooks.as_array().unwrap().len(), hooks[0].get("matcher")), (1, None), "{hooks}");
 
     let env = node.env();
-    // FIXME(#1170): it has to be "1", or a `cd` stays and the next line starts in another folder than
-    // its request says.
-    assert_eq!(env.get("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR"), None);
+    // Else a `cd` stays, and the next line starts in another folder than its request says.
+    assert_eq!(env["CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR"], "1");
     // An answer may take half a day, and the CLI ends no call before that.
     assert_eq!(env["MCP_TOOL_TIMEOUT"], (12 * 60 * 60 * 1_000 + 30_000).to_string());
     assert_eq!(env["CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT"], "0");
