@@ -104,10 +104,6 @@ impl Story {
     /// The recap, within `most`. `agent` is this agent as the tools show it.
     pub(super) fn recap(&self, agent: MeshAgent, most: usize) -> MeshRecap {
         let (gist, past) = (Gist::of(&self.entries), Gist::of(&self.before));
-        // While no turn began or ended, the last one is still the one before, and so is its error.
-        let failed = gist.failed.or(past.failed).unwrap_or(false);
-        let error = past.said.filter(|_| gist.failed.is_none() && failed);
-        let said = gist.said.or(error);
         // When it is gone and cannot be read, at least that is known.
         let gone = (self.agent.state == AgentState::Ended).then_some(AgentEnd::Other);
         // With nothing new, what is covered ends where the caller already was.
@@ -115,6 +111,11 @@ impl Story {
             Some(entry) => entry.seq,
             None => self.after.min(self.agent.last),
         };
+        // While no turn began or ended, the last one is still the one before. But nobody knows that
+        // while anything after `until` is unread.
+        let turn = gist.turn.or(past.turn).filter(|_| until >= self.agent.last);
+        let error = turn.and_then(Result::err).filter(|words| !is_blank(words));
+        let said = error.or(gist.said);
         let newest = self.entries.last().map_or(self.agent.last, |entry| entry.seq);
         let covered = u64::try_from(self.entries.len()).unwrap_or(u64::MAX);
         let mut recap = MeshRecap {
@@ -123,7 +124,7 @@ impl Story {
             told: None,
             question: None,
             said: None,
-            failed,
+            failed: turn.map(|turn| turn.is_err()),
             ended: gist.ended.or(past.ended).or(gone),
             tools: Vec::new(),
             more_tools: 0,
@@ -182,12 +183,8 @@ impl Story {
 /// Whether `entries` say, with those `before` them, which tools failed and how the last turn went.
 pub(super) fn is_explained(entries: &[AgentEntry], before: &[AgentEntry]) -> bool {
     let begun: BTreeSet<_> = before.iter().filter_map(begun).collect();
-    last_turn(entries, before).is_some() && late_failures(entries).is_subset(&begun)
-}
-
-/// Whether the last turn ended in an error, when `entries` or those `before` them say so.
-pub(super) fn last_turn(entries: &[AgentEntry], before: &[AgentEntry]) -> Option<bool> {
-    Gist::of(entries).failed.or_else(|| Gist::of(before).failed)
+    let last_turn = Gist::of(entries).turn.or_else(|| Gist::of(before).turn);
+    last_turn.is_some() && late_failures(entries).is_subset(&begun)
 }
 
 /// Whether the agent was given a message among these.
@@ -264,9 +261,11 @@ impl Room {
 struct Gist<'a> {
     task: Option<&'a Untrusted<String>>,
     told: Option<&'a Untrusted<String>>,
+    /// What it wrote last itself.
     said: Option<&'a Untrusted<String>>,
-    /// Whether the last turn ended in an error, when one began or ended among them.
-    failed: Option<bool>,
+    /// The last turn, when one began or ended among them: the error it ended in, if it did. So an
+    /// error is forgotten once another turn begins.
+    turn: Option<Result<(), &'a Untrusted<String>>>,
     ended: Option<AgentEnd>,
 }
 
@@ -280,7 +279,7 @@ impl<'a> Gist<'a> {
                     *place = Some(text);
                 }
                 AgentEvent::Said { text } => gist.said = Some(text),
-                AgentEvent::TurnEnded { summary, .. } if !summary.get().trim().is_empty() => {
+                AgentEvent::TurnEnded { failed: false, summary } if !is_blank(summary) => {
                     gist.said = Some(summary);
                 }
                 AgentEvent::Ended { reason } => gist.ended = Some(*reason),
@@ -294,14 +293,15 @@ impl<'a> Gist<'a> {
                 | AgentEvent::TurnEnded { .. }
                 | AgentEvent::Other => {}
             }
-            match entry.event {
-                AgentEvent::TurnEnded { failed, .. } => gist.failed = Some(failed),
-                // Another turn has begun.
-                AgentEvent::Told { .. }
+            match &entry.event {
+                AgentEvent::TurnEnded { failed: true, summary } => gist.turn = Some(Err(summary)),
+                // Another turn has begun, or has ended well.
+                AgentEvent::TurnEnded { failed: false, .. }
+                | AgentEvent::Told { .. }
                 | AgentEvent::Said { .. }
                 | AgentEvent::ToolUsed { .. }
                 | AgentEvent::Asked { .. }
-                | AgentEvent::Wants(_) => gist.failed = Some(false),
+                | AgentEvent::Wants(_) => gist.turn = Some(Ok(())),
                 // A tool may outlast the turn that used it.
                 AgentEvent::ToolDone { .. }
                 | AgentEvent::Started { .. }
@@ -313,6 +313,10 @@ impl<'a> Gist<'a> {
         }
         gist
     }
+}
+
+fn is_blank(words: &Untrusted<String>) -> bool {
+    words.get().trim().is_empty()
 }
 
 /// What a tool was used on, in one line: the argument that tells most, or else its first text.
