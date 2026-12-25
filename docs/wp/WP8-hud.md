@@ -200,6 +200,13 @@ is still open. The platform-neutral parts that need no window are built ahead of
 - The question the layout asks the engine that draws the text, how many lines a text takes
   (`eileen_hud::text::TextMeasure`), and every text that may wrap moved over to it (Decisions).
   The renderer has to answer it, and to draw a text as `eileen_hud::draw::Text` says.
+- The HUD process's loop (`eileen_hud::process`): it reads the core's state lines from one pipe,
+  draws each new frame on any `HudSurface`, waits for the next event or for the next step of a
+  countdown, and writes the clicks that count to another pipe. A monitor that changed gets the frame
+  again even when it stays the same, because the system may have moved the windows. Windows that
+  fail to draw are hidden and tried again, and after five times in a row the process ends, so that
+  the core starts another.
+  It is tested on a surface that a test plays. The binary runs it once a system has a surface.
 
 ## Surprises
 
@@ -678,6 +685,27 @@ is still open. The platform-neutral parts that need no window are built ahead of
     refused whole, because a click here may only agree to what shows; gpui's answer tells only
     whether the scene was presented. The event's own time comes with a click, so a HUD that was busy
     judges it by what showed when it was made.
+
+- The HUD's process is one loop over that wait, and each of its two pipes has a thread of its own
+  with a short queue (`eileen_hud::process`).
+  - **Read.** Two bars that a program feeds with JSON on one pipe and that send each click back on
+    another: i3bar's [child.c](https://github.com/i3/i3/blob/4.24/i3bar/src/child.c) (BSD-3-Clause)
+    and swaybar's
+    [status_line.c](https://github.com/swaywm/sway/blob/1.11/swaybar/status_line.c) and
+    [i3bar.c](https://github.com/swaywm/sway/blob/1.11/swaybar/i3bar.c) (MIT). Ideas only; no code
+    was copied.
+  - **The same.** All that waits on the pipe is read before anything is drawn, and only the last
+    state is.
+  - **Better here.** Both bars hold a line of any length in memory; here what is over the protocol's
+    limit is skipped as it comes. When a program stops reading and its pipe is full, a click makes
+    i3bar wait for it and makes swaybar close both pipes. Here a click waits in a queue of 16, and
+    one that finds it full is lost and logged, while the HUD goes on
+    (`a_click_the_core_does_not_read_is_lost_and_the_hud_goes_on`). swaybar also gives its program up
+    at the first line that it cannot parse; here the HUD says that what it shows may be old, and the
+    next state puts it right (`a_line_the_hud_cannot_read_shows_that_it_is_out_of_date`). A click is
+    judged after every line that came before it
+    (`a_click_knows_what_the_core_said_before_it`).
+
 - On the strip, the rows that change most often come last: controls first (the mic, approvals,
   the lease, queued jobs, the open panel, Back and "Save a test"), then the heard words, which
   change as they stream, then the thumbnail. Streaming words therefore never move a button under
