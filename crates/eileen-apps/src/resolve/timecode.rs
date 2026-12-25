@@ -4,8 +4,8 @@
 //! A timecode counts whole frames in a second, 24 of them at 23.976 and 30 at 29.97, so there its
 //! seconds are a thousandth longer than a clock's. Someone who edits reads a time off Resolve's
 //! window. So a second is always one of the timecode's here, in what Eileen takes and in what she
-//! gives: "go to 15:30" ends where the window shows 15:30, not 22 frames before it, where a clock
-//! that started with the timeline would show it.
+//! gives: "go to 15:30" ends where the window shows 15:30. By a clock it would end 22 frames
+//! earlier at 23.976.
 //!
 //! Drop-frame timecode stays with the clock by leaving out numbers, never frames: at 29.97 the
 //! first two of each minute but every tenth, at 59.94 four and at 119.88 eight. A time whose
@@ -18,12 +18,16 @@ use super::bridge::methods::timeline::Timeline;
 const NANOS_PER_SECOND: u128 = 1_000_000_000;
 /// How far the rate that Resolve gives may be from the real one: it says 23.976 or 23.98.
 const RATE_SLACK: f64 = 0.01;
+/// What people and programs write between the parts of a timecode.
+const MARKS: [char; 4] = [':', ';', '.', ','];
 
 /// A place on a timeline, in each of the ways that it is said.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Place {
-    /// The frame, as Resolve counts them.
+    /// The frame, as Resolve counts them for clips.
     pub frame: u64,
+    /// Frames from the timeline's first, as Resolve counts them for markers.
+    pub from_start: u32,
     /// The timecode that Resolve shows there.
     pub tc: String,
     /// Seconds from the timeline's start, as its timecode counts them.
@@ -62,8 +66,12 @@ pub struct Ruler {
     numbers: Numbers,
     /// The number of the first frame.
     start: u32,
-    /// The first frame, as Resolve counts them.
+    /// The first frame, as Resolve counts them for clips.
     start_frame: u64,
+    /// What stands before the frame in a timecode, and how many digits the frame has at least. Both
+    /// are as Resolve writes them in the first one.
+    mark: char,
+    digits: usize,
 }
 
 impl Ruler {
@@ -71,7 +79,14 @@ impl Ruler {
     pub fn of(timeline: &Timeline) -> Result<Self, NoPlace> {
         let numbers = Numbers::new(timeline.fps, timeline.drop_frame)?;
         let start = numbers.read(&timeline.start_tc).map_err(|_| NoPlace::Start)?;
-        Ok(Self { numbers, start: numbers.kept(start), start_frame: timeline.start_frame })
+        let start_tc = timeline.start_tc.trim();
+        Ok(Self {
+            numbers,
+            start: numbers.kept(start),
+            start_frame: timeline.start_frame,
+            mark: if start_tc.contains(';') { ';' } else { ':' },
+            digits: start_tc.rsplit(MARKS).next().map_or(2, str::len).max(2),
+        })
     }
 
     /// The place this many seconds from the start.
@@ -92,12 +107,22 @@ impl Ruler {
         self.numbered(number.checked_sub(self.start).unwrap_or(number))
     }
 
-    /// The place of a frame, as Resolve counts them.
+    /// The place of a clip's frame.
     pub fn frame(self, frame: u64) -> Result<Place, NoPlace> {
-        let from_start = frame.checked_sub(self.start_frame).ok_or(NoPlace::BeforeStart)?;
-        let frames = u64::from(self.numbers.frames(self.start)).checked_add(from_start);
+        self.nth(frame.checked_sub(self.start_frame))
+    }
+
+    /// The place of a marker's frame, which Resolve counts from the timeline's first.
+    pub fn marker(self, frame: i64) -> Result<Place, NoPlace> {
+        self.nth(u64::try_from(frame).ok())
+    }
+
+    /// The place this many frames from the start, or `None` for one before it.
+    fn nth(self, from_start: Option<u64>) -> Result<Place, NoPlace> {
+        let from_start = from_start.ok_or(NoPlace::BeforeStart)?;
         let last = self.numbers.frames(self.numbers.in_a_day() - 1);
-        let frames = frames.and_then(|frames| u32::try_from(frames).ok());
+        let frames = u32::try_from(from_start).ok();
+        let frames = frames.and_then(|frames| frames.checked_add(self.numbers.frames(self.start)));
         let frames = frames.filter(|frames| *frames <= last).ok_or(NoPlace::PastMidnight)?;
         self.numbered(self.numbers.of_frame(frames) - self.start)
     }
@@ -107,12 +132,22 @@ impl Ruler {
         let numbers = self.numbers;
         let number = self.start.checked_add(from_start).filter(|at| *at < numbers.in_a_day());
         let number = numbers.kept(number.ok_or(NoPlace::PastMidnight)?);
-        let frames = u64::from(numbers.frames(number) - numbers.frames(self.start));
+        let from_start = numbers.frames(number) - numbers.frames(self.start);
+        let frame = self.start_frame.checked_add(from_start.into()).ok_or(NoPlace::PastMidnight)?;
         Ok(Place {
-            frame: self.start_frame.checked_add(frames).ok_or(NoPlace::PastMidnight)?,
-            tc: numbers.write(number),
+            frame,
+            from_start,
+            tc: self.write(number),
             offset_s: f64::from(number - self.start) / f64::from(numbers.per_second),
         })
+    }
+
+    fn write(self, number: u32) -> String {
+        let per_second = self.numbers.per_second;
+        let (seconds, frame) = (number / per_second, number % per_second);
+        let (hours, minutes, seconds) = (seconds / 3_600, seconds / 60 % 60, seconds % 60);
+        let Self { mark, digits, .. } = self;
+        format!("{hours:02}:{minutes:02}:{seconds:02}{mark}{frame:0digits$}")
     }
 }
 
@@ -189,7 +224,7 @@ impl Numbers {
 
     /// The number in a timecode, whichever marks stand between its parts.
     fn read(self, tc: &str) -> Result<u32, NoPlace> {
-        let mut parts = tc.trim().split([':', ';', '.', ',']).map(|part| {
+        let mut parts = tc.trim().split(MARKS).map(|part| {
             let digits = matches!(part.len(), 1..=3) && part.bytes().all(|b| b.is_ascii_digit());
             part.parse::<u32>().ok().filter(|_| digits)
         });
@@ -205,15 +240,6 @@ impl Numbers {
             return Err(NoPlace::Frame { last: self.per_second - 1 });
         }
         Ok(((hours * 60 + minutes) * 60 + seconds) * self.per_second + frame)
-    }
-
-    /// The timecode with this number. Rates above 100 have three digits for the frame.
-    fn write(self, number: u32) -> String {
-        let (seconds, frame) = (number / self.per_second, number % self.per_second);
-        let (hours, minutes, seconds) = (seconds / 3_600, seconds / 60 % 60, seconds % 60);
-        let mark = if self.left_out > 0 { ';' } else { ':' };
-        let digits = if self.per_second > 100 { 3 } else { 2 };
-        format!("{hours:02}:{minutes:02}:{seconds:02}{mark}{frame:0digits$}")
     }
 }
 

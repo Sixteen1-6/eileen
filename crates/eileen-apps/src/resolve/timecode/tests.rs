@@ -41,10 +41,6 @@ fn ruler(fps: f64, start_tc: &str, start_frame: u64) -> Ruler {
     Ruler::of(&timeline(fps, start_tc, start_frame)).unwrap()
 }
 
-fn place(frame: u64, tc: &str, offset_s: f64) -> Place {
-    Place { frame, tc: tc.to_owned(), offset_s }
-}
-
 #[test]
 fn go_to_15_30_ends_where_resolve_shows_15_30() {
     let cases = [
@@ -64,9 +60,11 @@ fn go_to_15_30_ends_where_resolve_shows_15_30() {
     ];
     for (fps, start_tc, start_frame, frame, tc) in cases {
         let ruler = ruler(fps, start_tc, start_frame);
-        let spoken = place(frame, tc, 930.0);
+        let from_start = u32::try_from(frame - start_frame).unwrap();
+        let spoken = Place { frame, from_start, tc: tc.to_owned(), offset_s: 930.0 };
         assert_eq!(ruler.at(930.0).as_ref(), Ok(&spoken), "{fps} from {start_tc}");
         assert_eq!(ruler.find(tc).as_ref(), Ok(&spoken), "{fps} from {start_tc}");
+        assert_eq!(ruler.marker(from_start.into()).as_ref(), Ok(&spoken), "{fps} from {start_tc}");
         assert_eq!(ruler.frame(frame), Ok(spoken), "{fps} from {start_tc}");
     }
 }
@@ -144,6 +142,23 @@ fn a_number_that_is_left_out_means_the_first_frame_after_it() {
 }
 
 #[test]
+fn a_timecode_is_written_as_resolve_writes_the_first() {
+    for (fps, start_tc, start_frame, tc) in [
+        (29.97, "01:00:00:00", 107_892, "01:01:00:02"),
+        (119.88, "01:00:00;00", 431_568, "01:01:00;08"),
+        (120.0, "01:00:00:000", 432_000, "01:01:00:000"),
+    ] {
+        let drop_frame = drops_by_first_frame(fps, start_tc, start_frame).unwrap();
+        let timeline = Timeline { drop_frame, ..timeline(fps, start_tc, start_frame) };
+        let ruler = Ruler::of(&timeline).unwrap();
+        assert_eq!(ruler.at(60.0).unwrap().tc, tc, "{fps} from {start_tc}");
+        assert_eq!(ruler.at(0.0).unwrap().tc, start_tc);
+    }
+    let fast = ruler(119.88, "01:00:00;00", 431_568);
+    assert_eq!(fast.at(0.99).unwrap().tc, "01:00:00;119");
+}
+
+#[test]
 fn a_timecode_is_read_whichever_marks_it_has() {
     let ruler = ruler(29.97, "01:00:00;00", 107_892);
     let there = ruler.at(930.0);
@@ -193,12 +208,14 @@ fn what_is_not_on_the_timeline_says_why() {
     }
 
     assert_eq!(film.frame(86_399), Err(NoPlace::BeforeStart));
+    assert_eq!(film.marker(-1), Err(NoPlace::BeforeStart), "Resolve keeps such a marker");
     assert_eq!(film.frame(2_073_599).unwrap().tc, "23:59:59:23");
-    for past in [2_073_600, u64::from(u32::MAX) + 86_400, u64::MAX] {
+    for past in [2_073_600, u64::from(u32::MAX), u64::from(u32::MAX) + 86_400, u64::MAX] {
         assert_eq!(film.frame(past), Err(NoPlace::PastMidnight), "{past}");
     }
+    assert_eq!(film.marker(i64::MAX), Err(NoPlace::PastMidnight));
     let high = ruler(24.0, "01:00:00:00", u64::MAX);
-    assert_eq!(high.at(0.0), Ok(place(u64::MAX, "01:00:00:00", 0.0)));
+    assert_eq!(high.at(0.0).unwrap().frame, u64::MAX);
     assert_eq!(high.at(1.0), Err(NoPlace::PastMidnight));
 }
 
@@ -257,15 +274,11 @@ proptest! {
         let (fps, ..) = rate;
         let numbers = Numbers::new(fps, drop_frame).unwrap();
         let first = numbers.kept(start * numbers.per_second);
-        let ruler = Ruler::of(&Timeline {
-            drop_frame,
-            ..timeline(
-                fps,
-                &numbers.write(first),
-                start_frame.unwrap_or_else(|| numbers.frames(first).into()),
-            )
-        })
-        .unwrap();
+        let start_frame = start_frame.unwrap_or_else(|| numbers.frames(first).into());
+        let (hours, minutes, seconds) = (start / 3_600, start / 60 % 60, start % 60);
+        let start_tc = format!("{hours:02}:{minutes:02}:{seconds:02}:00");
+        let timeline = Timeline { drop_frame, ..timeline(fps, &start_tc, start_frame) };
+        let ruler = Ruler::of(&timeline).unwrap();
 
         let last = numbers.in_a_day() - 1;
         let there = ruler.at(ahead * f64::from(last - first) / f64::from(numbers.per_second));
@@ -273,6 +286,7 @@ proptest! {
         prop_assert_eq!(ruler.at(there.offset_s), Ok(there.clone()));
         prop_assert_eq!(ruler.find(&there.tc), Ok(there.clone()));
         prop_assert_eq!(ruler.frame(there.frame), Ok(there.clone()));
+        prop_assert_eq!(ruler.marker(there.from_start.into()), Ok(there.clone()));
 
         // The next frame is a little later, by the numbers that are left out at most.
         if let Ok(next) = ruler.frame(there.frame + 1) {

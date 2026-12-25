@@ -6,18 +6,22 @@ use std::collections::BTreeMap;
 use eileen_apps::render::{RenderQuery, RenderWatch};
 use eileen_apps::resolve::bridge::methods::clip::{AddVersion, ApplyDrx, LoadVersion};
 use eileen_apps::resolve::bridge::methods::render::{IsRendering, RenderStart, RenderStatus};
-use eileen_apps::resolve::bridge::methods::timeline::CurrentItem;
+use eileen_apps::resolve::bridge::methods::timeline::{
+    CurrentItem, GotoTc, OpenPage, TimelineInfo,
+};
 use eileen_apps::resolve::bridge::methods::{
     self, LoadProject, Method, ProjectsRecent, SetTimeline, Timelines,
 };
 use eileen_apps::resolve::bridge::{Answer, Bridge, Code, Failure, RequestId, Step as BridgeStep};
 use eileen_apps::resolve::project::{NextStep, ProjectView, TimelineSearch};
 use eileen_apps::resolve::settings::Scripting;
+use eileen_apps::resolve::timecode::Ruler;
 use eileen_apps::resolve::{
     Asked, Call, HELLO_NS, Hello, Process, ResolveGate, STARTING, Silence, Step,
 };
 use eileen_contracts::connectors::AppEvent;
 use eileen_contracts::ids::MonoTime;
+use eileen_contracts::tools::apps::ResolvePage;
 use serde_json::{Value, json};
 
 const SECOND: u64 = 1_000_000_000;
@@ -37,6 +41,8 @@ struct Resolve {
     projects: BTreeMap<&'static str, Vec<&'static str>>,
     project: String,
     timeline: Option<String>,
+    page: String,
+    playhead: String,
     /// Its clips, by their ids.
     clips: BTreeMap<&'static str, Clip>,
     under_playhead: &'static str,
@@ -84,6 +90,10 @@ impl Clip {
 }
 
 impl Resolve {
+    fn has_playhead(&self) -> bool {
+        !matches!(self.page.as_str(), "media" | "fusion")
+    }
+
     fn renders(&self) -> Value {
         let at = self.renders.iter().find(|(_, (_, pct))| *pct < 100);
         json!({ "rendering": at.is_some(), "render_job": at.map(|(id, _)| id) })
@@ -114,6 +124,20 @@ impl Resolve {
                 self.timeline = Some(name.to_owned());
                 json!({ "current": name })
             }
+            ["timeline_info"] => json!({
+                "timeline": "Party", "start_frame": 86_400, "start_tc": "01:00:00:00",
+                "fps": "23.976", "drop_frame": "0", "page": self.page,
+                "playhead_tc": self.has_playhead().then_some(&self.playhead),
+            }),
+            ["open_page", page] => {
+                self.page = page.to_owned();
+                json!({ "current": page })
+            }
+            ["goto_tc", tc] if self.has_playhead() && tc >= "01:00:00:00" => {
+                self.playhead = tc.to_owned();
+                json!({ "tc": tc })
+            }
+            ["goto_tc", _] => return Err("refused"),
             ["current_item"] => {
                 let id = self.under_playhead;
                 json!({ "id": id, "name": "A001.mov", "start_frame": 86_400, "end_frame": 86_640 })
@@ -169,6 +193,8 @@ impl Sidecar {
                 projects: projects.into(),
                 project: "Untitled Project".to_owned(),
                 timeline: None,
+                page: "fusion".to_owned(),
+                playhead: "01:00:00:00".to_owned(),
                 clips: [("c1", Clip::new("Version 1", "Skin")), ("c2", Clip::new("warm", ""))]
                     .into(),
                 under_playhead: "c1",
@@ -351,6 +377,29 @@ fn a_resolve_that_hangs_costs_each_call_its_own_time_only() {
     assert_eq!(view.project.as_deref(), Some("Untitled Project"));
     let loads = sidecar.asked().iter().filter(|line| line.starts_with("load_project")).count();
     assert_eq!(loads, 1, "what may have been done is not asked for again");
+}
+
+/// Story E7: "go to 15:30", with Resolve on a page that has no playhead.
+#[test]
+fn a_time_that_the_user_says_is_where_resolve_shows_it() {
+    let mut sidecar = Sidecar::new();
+    sidecar.resolve.opened = Some(0);
+    let shown = sidecar.ask(&TimelineInfo).unwrap().unwrap();
+    assert_eq!((shown.page, shown.playhead_tc.as_ref()), (Some(ResolvePage::Fusion), None));
+    let ruler = Ruler::of(&shown).unwrap();
+    let there = ruler.at(930.0).unwrap();
+    assert_eq!(there.tc, "01:15:30:00");
+
+    let goto = GotoTc { tc: there.tc.clone() };
+    assert!(sidecar.ask(&goto).unwrap().is_err(), "Resolve refuses it there");
+    sidecar.ask(&OpenPage { page: ResolvePage::Edit }).unwrap().unwrap();
+    let landed = sidecar.ask(&goto).unwrap().unwrap();
+    assert_eq!(ruler.find(&landed.tc), Ok(there));
+
+    // The clip that is there has its place by its frames.
+    let clip = sidecar.ask(&CurrentItem).unwrap().unwrap();
+    let ends = [clip.start_frame, clip.end_frame].map(|frame| ruler.frame(frame).unwrap());
+    assert_eq!(ends.map(|end| end.offset_s), [0.0, 10.0]);
 }
 
 /// An undo can come long after its edit, when the user has moved on to another clip. A grade that
