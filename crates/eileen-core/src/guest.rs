@@ -1,10 +1,9 @@
 //! Outside agents that use Eileen's tools (BUILD.md section 2.19, decision D105): who is
-//! connected, and at which level.
+//! connected, what each may call and what becomes of its calls.
 //!
 //! [`Guests`] is pure, cloneable and hashable, as [`crate::turn::Turns`] is. It is given the
-//! time, what the user commands and answers, and which programs come with a key, and what it wants
-//! done comes out as [`Act`]s. `Core::step` does not use it yet: slice S1 comes first (section
-//! 6.17).
+//! time, what the user commands and answers, and what the agents call, and what it wants done
+//! comes out as [`Act`]s. `Core::step` does not use it yet: slice S1 comes first (section 6.17).
 //!
 //! An agent is a program Eileen did not start, so nothing it sends is believed:
 //!
@@ -12,23 +11,31 @@
 //!   program gives changes what it may do.
 //! - What only the user can do takes a [`User`]. An answer to a question has to come from where
 //!   an approval can, and the core has checked it as section 2.5 says before it gets here.
+//! - Each call is judged by the facts the core found for it. One that needs the user is refused:
+//!   the questions about calls are WP16's next step.
 //!
-//! Every input first acts on the waits that are over, so an answer that comes after its deadline
-//! finds it passed, however late the core's timer runs. So acts can come out of any input, of one
-//! that is refused too, and each of them has to be carried out, in their order.
+//! Every input first acts on the waits that are over, so an answer or a call that comes after its
+//! deadline finds it passed, however late the core's timer runs. A result alone is taken before
+//! them, since what is done is done. So acts can come out of any input, of one that is refused
+//! too, and each of them has to be carried out, in their order. What a call can have is decided by
+//! when it came, and not by when the core had found out what it is about.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
-use eileen_contracts::ids::{MonoTime, WallTime};
+use eileen_contracts::ids::{CallId, MonoTime, WallTime};
 use eileen_contracts::jobs::Route;
 
+mod call;
+mod job;
 mod level;
 mod table;
 mod user;
 
+pub use call::{Call, Facts, MAX_CALLS, NotYet, Refusal, Reply, Request};
+use job::{Cx, Job};
 pub use level::Level;
-pub use table::{Agent, KeyDigest, MAX_AGENTS, MAX_ENDED, Seen, Table};
+pub use table::{Agent, KeyDigest, MAX_AGENTS, MAX_ENDED, Seen, Standing, Table};
 pub use user::User;
 
 /// The most connections open at once, all agents together.
@@ -37,20 +44,39 @@ pub const MAX_CONNECTIONS: usize = 8;
 /// How long the machine waits, ns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Waits {
+    /// For a call's errand, before the call is answered whatever has come of it. An agent's
+    /// client gives up on a call after a while, and an answer that comes later is lost.
+    pub answer: u64,
     /// For the user to answer a question.
     pub question: u64,
+    /// For the agent to come back for a result that no call was waiting for.
+    pub keep: u64,
+    /// For something an agent started to be over, before Eileen stops it.
+    pub run: u64,
+    /// For another call, before the agent's job ends. Longer than `answer`, so a call that has
+    /// no answer yet is never in a job that is due to end.
+    pub idle: u64,
     /// For a program to come with a new key, before that lapses.
     pub unused: u64,
-    /// For a sign of life of the agent, before its key lapses.
+    /// For another call, before the agent's key lapses.
     pub silent: u64,
+    /// For another call to be written down as the last one, so that the table does not change
+    /// with each.
+    pub noted: u64,
 }
 
 impl Waits {
-    /// The plan's.
+    /// The plan's. The official MCP SDK for TypeScript gives up on a call after 60 s and Codex
+    /// does too, so `answer` leaves 15 s for the way back.
     pub const PLAN: Self = Self {
+        answer: 45_000_000_000,
         question: 30 * 60_000_000_000,
+        keep: 5 * 60_000_000_000,
+        run: 10 * 60_000_000_000,
+        idle: 10 * 60_000_000_000,
         unused: 24 * 3_600_000_000_000,
         silent: 90 * 24 * 3_600_000_000_000,
+        noted: 24 * 3_600_000_000_000,
     };
 }
 
@@ -159,7 +185,7 @@ impl fmt::Display for NotJoined {
 
 impl std::error::Error for NotJoined {}
 
-/// What the machine asks the core to do.
+/// What the machine asks the core to do. A call and what it started go by the call's id.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Act {
     /// Ask the user this.
@@ -169,13 +195,36 @@ pub enum Act {
     /// Make this agent a key and show the user the entry to paste; the digest comes back in
     /// [`Guests::keyed`].
     MakeKey(Route),
+    /// Show the user that this agent made its first call, with the path of the program behind the
+    /// connection.
+    FirstCall(Route, Connection),
     /// Tell this agent's connections that they have other tools now.
     ToolsChanged(Route),
     /// Close this connection: its key has ended.
     Close(Connection),
+    /// Open the job of this agent.
+    JobOpened(Route),
+    /// End it.
+    JobEnded(Route),
+    /// Queue for the input lock in this call's name, behind the user's own requests.
+    Lock(CallId),
+    /// Give the lock back, or leave the queue.
+    Unlock(CallId),
+    /// Find out what this call acts on and what it takes. That goes to [`Guests::found`], or,
+    /// if there is nothing to act on, to [`Guests::done`] with the error as the result.
+    LookUp(CallId),
+    /// Do what this call asks for, if its target is still what was found.
+    Run(CallId),
+    /// Stop doing it, or finding out about it. If it was done already, its result still goes to
+    /// [`Guests::done`]; if not, nothing more is heard of it.
+    Cancel(CallId),
+    /// Answer this call.
+    Answer(CallId, Reply),
+    /// Let go of the result of what this call started: nobody came for it, or can any more.
+    Forget(CallId),
 }
 
-/// The outside agents and their connections.
+/// The outside agents, their connections and their jobs.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub struct Guests {
     waits: Waits,
@@ -183,13 +232,19 @@ pub struct Guests {
     /// The open question about an agent itself, and until when.
     asking: Option<(Question, MonoTime)>,
     connections: BTreeMap<Connection, Route>,
+    /// The open jobs, one for each agent at most.
+    jobs: BTreeMap<Route, Job>,
 }
 
 impl Guests {
-    /// The agents that `table` holds, at a start of the core. None has a connection yet.
+    /// The agents that `table` holds, at a start of the core. None has a connection yet, and
+    /// nothing a job held is left, but the jobs that were open still are. When their agents last
+    /// called is not known, so they count as having called just now.
     #[must_use]
-    pub fn restore(table: Table, waits: Waits) -> Self {
-        Self { waits, table, ..Self::default() }
+    pub fn restore(table: Table, waits: Waits, now: MonoTime) -> Self {
+        let open = table.agents.iter().filter(|(_, entry)| entry.job_open);
+        let jobs = open.map(|(agent, _)| (*agent, Job::new(now))).collect();
+        Self { waits, table, jobs, ..Self::default() }
     }
 
     /// What is kept of the agents.
@@ -273,15 +328,16 @@ impl Guests {
         };
         if let Some(earlier) = entry.key.replace(key) {
             self.table.end(earlier);
-            self.close(agent, out);
+            self.close(agent, now, out);
+            self.catch_up(now, out);
         }
     }
 
-    /// Ends an agent at once: its key and its connections. Nothing but a new yes of the user brings
-    /// it back.
+    /// Ends an agent at once: its key, its connections and its calls. Nothing but a new yes of
+    /// the user brings it back.
     pub fn disconnect(&mut self, agent: Route, now: Now, out: &mut Vec<Act>) {
         self.catch_up(now, out);
-        self.end(agent, out);
+        self.end(agent, now, out);
     }
 
     /// A shim that brought this key opened a connection: which agent it is. A key that has lapsed
@@ -311,10 +367,72 @@ impl Guests {
         Ok(*agent)
     }
 
-    /// A connection closed.
+    /// A connection closed. Its calls get no answer, and what they started stops.
     pub fn left(&mut self, connection: Connection, now: Now, out: &mut Vec<Act>) {
         self.catch_up(now, out);
         self.connections.remove(&connection);
+        self.take_back(|_, of| of == connection, now, out);
+        self.catch_up(now, out);
+    }
+
+    /// An agent called. The call is answered within [`Waits::answer`] from now, unless its client
+    /// takes it back first. Every call opens the agent's job, one that is refused too: an agent
+    /// that keeps trying is at work.
+    pub fn call(&mut self, call: Call, now: Now, out: &mut Vec<Act>) {
+        self.catch_up(now, out);
+        let agent = self.connections.get(&call.connection).copied();
+        let entry = agent.and_then(|agent| self.table.agents.get_mut(&agent));
+        let (Some(agent), Some(entry)) = (agent, entry) else {
+            out.push(Act::Answer(call.id, Reply::Refused(Refusal::Ended)));
+            return;
+        };
+        if entry.called(now.wall, &self.waits) {
+            out.push(Act::FirstCall(agent, call.connection));
+        }
+        let job = self.jobs.entry(agent).or_insert_with(|| {
+            out.push(Act::JobOpened(agent));
+            entry.job_open = true;
+            Job::new(now.mono)
+        });
+        let refused = entry.refuses(&call.request);
+        job.called(call, refused, &mut Cx { now: now.mono, waits: &self.waits, out });
+    }
+
+    /// The core found out what a call acts on and what it takes, as [`Act::LookUp`] asked for.
+    /// That of a call which is over by now is of no use.
+    pub fn found(&mut self, call: CallId, facts: &Facts, now: Now, out: &mut Vec<Act>) {
+        self.catch_up(now, out);
+        let mut cx = Cx { now: now.mono, waits: &self.waits, out };
+        self.jobs.values_mut().any(|job| job.found(call, facts, &mut cx));
+        self.catch_up(now, out);
+    }
+
+    /// The client of an agent took a call back, because it gave up waiting or its own user
+    /// stopped it. The call gets no answer, and what runs for it stops, if an earlier call started
+    /// that too.
+    pub fn taken_back(&mut self, call: CallId, now: Now, out: &mut Vec<Act>) {
+        self.catch_up(now, out);
+        self.take_back(|id, _| id == call, now, out);
+        self.catch_up(now, out);
+    }
+
+    /// This call has the input lock that [`Act::Lock`] queued for.
+    pub fn locked(&mut self, call: CallId, now: Now, out: &mut Vec<Act>) {
+        self.catch_up(now, out);
+        for job in self.jobs.values_mut() {
+            job.locked(call, &mut Cx { now: now.mono, waits: &self.waits, out });
+        }
+    }
+
+    /// What this call started is over, or it asks for what cannot be done, and the core has its
+    /// result, which is let go at once if nobody can come for it. One that was done just before it
+    /// could be cancelled counts, unless a call was told already that it was stopped.
+    pub fn done(&mut self, call: CallId, now: Now, out: &mut Vec<Act>) {
+        let mut cx = Cx { now: now.mono, waits: &self.waits, out };
+        if !self.jobs.values_mut().any(|job| job.done(call, &mut cx)) {
+            out.push(Act::Forget(call));
+        }
+        self.catch_up(now, out);
     }
 
     /// Acts on every wait that is over, as every other input does first.
@@ -325,7 +443,9 @@ impl Guests {
     /// The next instant at which [`Guests::tick`] has something to do, if no input comes first.
     #[must_use]
     pub fn next_deadline(&self) -> Option<MonoTime> {
-        self.asking.as_ref().map(|(_, due)| *due)
+        let asking = self.asking.iter().map(|(_, due)| *due);
+        let jobs = self.jobs.values().filter_map(|job| job.next_deadline(&self.waits));
+        asking.chain(jobs).min()
     }
 
     fn catch_up(&mut self, now: Now, out: &mut Vec<Act>) {
@@ -333,6 +453,15 @@ impl Guests {
             out.push(Act::Withdraw(question.clone()));
             self.settle(&question, false, now, out);
         }
+        self.jobs.retain(|agent, job| {
+            let Some(entry) = self.table.agents.get_mut(agent) else { return false };
+            job.tick(&mut Cx { now: now.mono, waits: &self.waits, out });
+            if job.idle(now.mono, &self.waits) {
+                entry.job_open = false;
+                out.push(Act::JobEnded(*agent));
+            }
+            entry.job_open
+        });
     }
 
     /// Opens a question about an agent itself, in the place of one that is open.
@@ -348,7 +477,7 @@ impl Guests {
     fn settle(&mut self, question: &Question, yes: bool, now: Now, out: &mut Vec<Act>) {
         match question {
             Question::Connect { agent, .. } if yes => {
-                self.end(*agent, out);
+                self.end(*agent, now, out);
                 self.table.agents.insert(*agent, Agent::new(now.wall));
                 self.table.barred = false;
                 out.push(Act::MakeKey(*agent));
@@ -363,9 +492,20 @@ impl Guests {
         }
     }
 
+    fn take_back(
+        &mut self,
+        gone: impl Fn(CallId, Connection) -> bool,
+        now: Now,
+        out: &mut Vec<Act>,
+    ) {
+        for job in self.jobs.values_mut() {
+            job.take_back(&gone, &mut Cx { now: now.mono, waits: &self.waits, out });
+        }
+    }
+
     /// Ends an agent, if it is connected.
-    fn end(&mut self, agent: Route, out: &mut Vec<Act>) {
-        self.close(agent, out);
+    fn end(&mut self, agent: Route, now: Now, out: &mut Vec<Act>) {
+        self.close(agent, now, out);
         let Some(entry) = self.table.agents.remove(&agent) else { return };
         if let Some(key) = entry.key {
             self.table.end(key);
@@ -374,10 +514,18 @@ impl Guests {
         if let Some((open, _)) = self.asking.take_if(|(open, _)| *open == about_it) {
             out.push(Act::Withdraw(open));
         }
+        if let Some(job) = self.jobs.remove(&agent) {
+            job.end(out);
+            out.push(Act::JobEnded(agent));
+        }
     }
 
-    /// Closes an agent's connections: the key they came with has ended.
-    fn close(&mut self, agent: Route, out: &mut Vec<Act>) {
+    /// Closes an agent's connections, with a refusal for every call that waits: the key they came
+    /// with has ended.
+    fn close(&mut self, agent: Route, now: Now, out: &mut Vec<Act>) {
+        if let Some(job) = self.jobs.get_mut(&agent) {
+            job.close(Refusal::Ended, &mut Cx { now: now.mono, waits: &self.waits, out });
+        }
         self.connections.retain(|connection, of| {
             if *of == agent {
                 out.push(Act::Close(*connection));
