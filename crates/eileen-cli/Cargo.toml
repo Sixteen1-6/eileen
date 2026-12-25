@@ -51,6 +51,8 @@ eileen-shell-win.workspace = true
 eileen-shell-linux.workspace = true
 
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+# macOS' question for the microphone, asked when a person starts a run at a terminal, not muted.
+eileen-audio-mac.workspace = true
 eileen-shell-mac.workspace = true
 
 [dev-dependencies]
