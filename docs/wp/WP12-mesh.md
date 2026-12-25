@@ -89,6 +89,10 @@ Read in their code on 2026-12-23.
 | magic-wormhole ([fbe1a35](https://github.com/magic-wormhole/magic-wormhole/tree/fbe1a35), read on 2026-12-24) | `src/wormhole/_dilation/connector.py`, `connection.py` | all ways to the other side are tried at once; one side picks the connection, and the other learns which one it is by what is sent on it | the pick needs no message of its own, since the code can be used up on one connection only |
 | magic-wormhole (fbe1a35) | `src/wormhole/cli/cmd_send.py` | the whole command for the other computer is shown, ready to type | the code is not part of that command |
 | croc (2008063) | `src/cli/cli.go` | the same | croc calls a code in the arguments insecure, and offers a variable; here it is typed |
+| OpenSSH ([fd66e88](https://github.com/openssh/openssh-portable/tree/fd66e88554), read on 2026-12-25) | `confirm` in `sshconnect.c` | `yes` goes on, an empty line, `no` and the end of the input stop, and anything else is asked again. There the pasted fingerprint goes on too | the whole line counts. There its first word does, so `yes but` goes on |
+| sudo ([3d19f16](https://github.com/sudo-project/sudo/tree/3d19f16a6b4e3dbc6c04c1756bd333f45a77b113), read on 2026-12-25) | `src/tgetpass.c`, `lib/util/term.c` | what was typed before a question is thrown away | that goes once the question is on the screen. There it goes before the question is written, so what is typed into a terminal that stands still is a part of the answer |
+| Tailscale (71dd0c84d, read on 2026-12-25) | `Warnable.TimeToVisible` in `health/health.go` | a fault is shown only once it has lasted for a while | the line names the address that is dialled, so its person sees when it is an old one |
+| tracing ([17d0fa5](https://github.com/tokio-rs/tracing/tree/17d0fa510b), read on 2026-12-25) | `tracing-appender/src/non_blocking.rs` | a thread of its own writes, and the end waits for it for a short time only | whether a home is missing is looked up when the line can be shown. There a line is written as it was, however late |
 | Syncthing (3875bc4) | `cmd/syncthing/main.go` | one lock on the data folder for whoever changes it | the second process says what to stop, in place of waiting |
 | Matter ([connectedhomeip 5a205d1](https://github.com/project-chip/connectedhomeip/tree/5a205d1), read on 2026-12-24) | `src/app/server/CommissioningWindowManager.cpp`, `src/app/FailSafeContext.cpp` | nothing. A timer there undoes a pairing that was half made; here the half does no harm and pairing again replaces it | a wrong code costs nothing, since nobody guesses this one. There 20 of them close the window, so any stranger can |
 | Paseo (`packages/server/src/server/agent`, bc15df2) | `agent-manager.ts`, `agent-timeline-store-types.ts` | one book of agents for every vendor; numbered entries, read from the last one a reader has | what is kept is bounded, and a reader is told what was dropped; a session is one future, so none runs on that the book calls ended; a request made twice acts once |
@@ -363,9 +367,18 @@ does with one (`eileen-cli`'s `mesh` module). What building it settled:
 - **One folder, one process.** What a computer keeps for Mesh is in the folder `mesh` of Eileen's data
   folder, and whoever changes it holds its lock. So `pair`, `join` and `forget` say that `serve` has to be
   stopped first, rather than write behind its back. `list` only reads.
-- **A yes is a name.** Both screens show one value made of both computers' keys. If it is the same on
-  both, each person goes on by calling the other computer something. An Enter that was meant for
-  something else pairs nothing, and neither does what was typed before the question stood there.
+- **Only the word `yes` is a yes.** Both screens show one value made of both computers' keys and what a yes
+  allows, and then ask whether both show the same. An empty line, `no` and the end of the input are a no.
+  Anything else is asked again. After the yes, each person gives the other computer a name, and a second `yes`
+  is none. At first that name was the yes. A letter that was typed too early and the Enter that was to refuse
+  then paired the two, and so did `no`. On the computer that joins, that lets the other one run programs.
+- **What was typed before a question is no answer to it.** All of the question is on the screen first. Then
+  the lines typed until that moment are thrown away, and so is one that was only begun. A key that is no
+  text, such as Esc, is no part of a line. So `laptop` and the same with Ctrl+G are one name, and a name
+  stands for one computer.
+- **What can come to nothing is said before anybody compares anything.** An address is checked as it is
+  typed, and the whole command that the other computer shows can be pasted in its place. A computer that
+  has 16 others says at the start that it takes no more, whichever computer was to come.
 - **Ctrl+C is a no, until both have said yes.** From then on the other computer may count the two as
   paired, so `pair` and `join` finish that first, within ten seconds. Where one of the two may have
   ended up paired alone, both say so and what to do. Nothing says "nothing changed" when that is not
@@ -376,8 +389,18 @@ does with one (`eileen-cli`'s `mesh` module). What building it settled:
   node's session file, so nothing of Eileen's stands between Claude Code and the shim.
 - **A computer that only joined opens nothing.** It dials its homes, listens on no port, and has no door for
   its person's own Claude, since nobody there may give orders.
-- **It ends in order.** The door closes first, then the node says goodbye and its agents end, and the
-  servers and the run's mark last.
+- **A computer keeps the address at which it paired.** So a home whose port is taken cannot just use another
+  one: its computers go on dialling the old one. `serve` says to end the program that has the port, or to
+  take another one in both `pair` and `serve` and pair again. On a computer that joined, it says where it
+  looks for each home. When one was not there for 15 seconds after the start, one line says why and what to
+  look at there. It comes once, and the computer goes on trying.
+- **A terminal that stands still holds up nothing.** Whoever writes to one waits while somebody selects text
+  in it or has stopped it with Ctrl+S. At first the node itself wrote: it was away for the others after half
+  a minute, and did not end when it was told to. Now a thread of its own writes what a person reads, and the
+  end waits for that one for two seconds at most.
+- **It ends in order.** The node says goodbye and its agents end first, since they work through the servers.
+  Those and the run's mark end then. The door is one of them, so it closes last, and a call that comes
+  meanwhile still gets its answer.
 
 A person's Claude Code gets the tools with
 
@@ -502,5 +525,9 @@ What the plan left open:
 - The first run between two computers pairs with a typed code. Section 6.13's acceptance 1 names a QR code,
   which needs the phone of stage S5 to read it.
 - Nobody can pair or forget a computer while `serve` runs.
+- On Windows a line that was only begun before a question still becomes a part of its answer, since Eileen
+  does not empty the console there yet.
+- On macOS a program that has ended stays in the list of processes until its terminal has shown the rest of
+  what it was given, also an `eileen mesh serve`. Its port and its folder are free by then.
 - Cancelling a call of a tool stops the wait and not what it asked for (`eileen-mcp`'s `bridge`).
 - On macOS a node that crashes leaves its agents to end by themselves once their input closes.

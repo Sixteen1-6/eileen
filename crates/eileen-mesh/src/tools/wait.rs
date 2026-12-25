@@ -14,12 +14,12 @@ use eileen_contracts::tools::mesh::{
 use tokio::time::{Instant, sleep, sleep_until, timeout_at};
 
 use super::find::Machines;
-use super::fit::{halves, name, quoted, several, shares, written};
+use super::fit::{halves, quoted, several, shares, written};
 use super::list::{Rooms, WHY_ROOM, shown};
 use super::needs::{Heard, WANT_ROOM, WANT_ROOM_AMONG_MANY, want};
 use super::recap::Story;
 use super::together::{Asked, all, first};
-use super::trouble::Trouble;
+use super::trouble::{Trouble, in_short};
 use super::{Found, MeshTools, ask, spec};
 use crate::agents::NO_AGENT;
 use crate::backend::{MeshError, needs_or_wants, needs_somebody, wants_since};
@@ -297,7 +297,7 @@ fn named_once(agents: Vec<AgentId>) -> Result<Vec<AgentId>, Trouble> {
 }
 
 fn away(machines: &Machines, machine: &MachineId, agent: AgentId, error: &MeshError) -> MeshAway {
-    let why = Untrusted::new(name(&error.to_string(), WHY_ROOM));
+    let why = Untrusted::new(in_short(error, WHY_ROOM));
     MeshAway { agent, machine: Some(machines.name_of(machine)), why }
 }
 

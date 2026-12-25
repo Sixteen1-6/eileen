@@ -49,7 +49,7 @@ pub fn specs() -> Result<Vec<ToolSpec>, SpecError> {
         Tool { timeout_ms: WAIT_MOST_S * 1_000 + RECAPS_MS, ..reads("mesh_wait", WAIT, WAIT_SAYS) },
         reads("mesh_recap", RECAP, RECAP_SAYS),
         reads("mesh_read", ENTRIES, READ_SAYS),
-        acts("mesh_interrupt", INTERRUPT_SAYS, true),
+        acts("mesh_interrupt", INTERRUPT_SAYS, false),
         acts("mesh_stop", STOP_SAYS, true),
     ];
     Ok(catalogue::specs(&ConnectorId::new(CONNECTOR)?, tools)?)
@@ -82,7 +82,8 @@ const START_SAYS: &str = "Starts an AI agent on one of the person's other comput
     knows nothing of this conversation: put all it needs into task, and what it is to report. \
     Without a folder it gets a new, empty one. Then call mesh_wait to hear when it is done or asks \
     something. Start several, on one computer or on many, for work that can be done side by side, \
-    each with a name of its own: the same call made again can stand for the one before.";
+    each with a name of its own: the same call made again can stand for the one before. After a \
+    cancelled call look in mesh_list before you make it again.";
 
 const TELL_SAYS: &str = "Gives an agent its next message: more work, or a correction. It remembers \
     all it did before. One sent while it works waits until its turn is over; to be heard at once, \

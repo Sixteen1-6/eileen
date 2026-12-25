@@ -134,7 +134,9 @@ pub use paths::FakePathProbe;
 pub use paths::{
     FileHandler, FinalPath, PathForm, PathProbe, ShareKind, path_allow_listed, path_fully_qualified,
 };
-pub use person_check::{CheckAnswer, CheckQuestion, CheckWords, LONGEST_CHECK, PersonCheck};
+pub use person_check::{
+    CheckAnswer, CheckBy, CheckQuestion, CheckWords, LONGEST_CHECK, PersonCheck,
+};
 #[cfg(any(test, feature = "fake"))]
 pub use person_check::{FakePerson, FakePersonCheck};
 pub use secrecy::SecretString;
