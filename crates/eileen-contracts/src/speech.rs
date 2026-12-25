@@ -205,6 +205,17 @@ pub const PCM_HEADER_MAX: usize = 256;
 /// The largest hello body.
 pub const HELLO_BODY_MAX: u32 = 256;
 
+/// The speech process's exit code when a listening model is not in the data folder, which
+/// `eileen-speech setup` fetches. This code and the next are the process's word on why it could
+/// not start, for the core that reads it; its other ends have the codes `eileen-speech`'s command
+/// line gives them (1, 2 and 3). A process that a signal ended has no code, and a kill on Windows
+/// gives 1.
+pub const EXIT_MODELS_MISSING: u8 = 4;
+
+/// The speech process's exit code when the ONNX Runtime library, which runs the models, is not
+/// beside its program.
+pub const EXIT_LIBRARY_MISSING: u8 = 5;
+
 /// The flags of an audio frame (decision D81), each one true of its frame. Only audio frames
 /// carry flags; [`FrameHeader::flags`] gives their bits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]

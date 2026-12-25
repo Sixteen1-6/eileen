@@ -2,11 +2,12 @@
 //! core starts `eileen-speech` on its first step and gives it 120 s to send `Ready`. From that
 //! `Ready` on it expects a `Heartbeat` (the audio component pings every second) and counts the
 //! process hung after 5 s with none. A process that hangs, by either measure, gets
-//! `HangDumpThenKill`; one that exits needs no dump. Either way `Restart` follows one backoff
-//! step, 1 s doubling to 60 s and never more (the audio ring of section 6.6 holds 180 s, which
-//! covers the 120 s load and the longest step), and the steps start again from 1 s once the
-//! process has stayed up for a minute after its `Ready`, so a load that hangs and is killed at
-//! 120 s never resets them.
+//! `HangDumpThenKill`; one that exits needs no dump, and its exit code says when a model or ONNX
+//! Runtime was missing, which `SidecarRestarted` then gives as its reason. Either way `Restart`
+//! follows one backoff step, 1 s doubling to 60 s and never more (the audio ring of section 6.6
+//! holds 180 s, which covers the 120 s load and the longest step), and the steps start again from
+//! 1 s once the process has stayed up for a minute after its `Ready`, so a load that hangs and is
+//! killed at 120 s never resets them.
 //!
 //! An `Exited` carries no generation, so the core never sends `Restart` while the process it had
 //! killed may still report its exit: after `HangDumpThenKill` the restart waits for that
@@ -27,6 +28,7 @@ use eileen_contracts::connectors::{SidecarCmd, SidecarEvent, SidecarId};
 use eileen_contracts::core_io::Effect;
 use eileen_contracts::hud::MicState;
 use eileen_contracts::ids::{MonoTime, TraceCtx};
+use eileen_contracts::speech::{EXIT_LIBRARY_MISSING, EXIT_MODELS_MISSING};
 
 use crate::{Core, Cx, TimerKind};
 
@@ -57,6 +59,18 @@ pub(crate) const EXIT_WAIT_NS: u64 = 10_000_000_000;
 const HUNG: &str = "missed heartbeat";
 const NOT_READY: &str = "not ready within 120 s";
 const EXITED: &str = "exited";
+const NO_MODELS: &str = "speech models missing";
+const NO_LIBRARY: &str = "ONNX Runtime missing";
+
+/// Why a process that ended by itself with `code` did, as far as its code says: the two causes the
+/// person can put right have codes of their own.
+fn why_exited(code: Option<i32>) -> &'static str {
+    match code.and_then(|code| u8::try_from(code).ok()) {
+        Some(EXIT_MODELS_MISSING) => NO_MODELS,
+        Some(EXIT_LIBRARY_MISSING) => NO_LIBRARY,
+        _ => EXITED,
+    }
+}
 
 /// Where the speech process stands.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -134,8 +148,10 @@ impl Core {
         match event {
             SidecarEvent::Ready { .. } => self.speech_ready(cx),
             SidecarEvent::Heartbeat => self.speech_beat(cx.now),
-            SidecarEvent::Exited { .. } => match self.life.life {
-                Life::Loading { .. } | Life::Up { .. } => self.speech_down(cx, EXITED, false),
+            SidecarEvent::Exited { code } => match self.life.life {
+                Life::Loading { .. } | Life::Up { .. } => {
+                    self.speech_down(cx, why_exited(*code), false);
+                }
                 // The end of the process the core killed: the restart may go out now.
                 Life::Down { why, since, exit: Exit::Awaited } => {
                     self.life.life = Life::Down { why, since, exit: Exit::Seen };
