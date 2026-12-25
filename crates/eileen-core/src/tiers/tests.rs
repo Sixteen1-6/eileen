@@ -20,8 +20,9 @@ const HOME: &str = "/home/u";
 const PLACES: &[(&str, PathClass)] = &[
     ("/home/u/.ssh", PathClass::Credential),
     ("/home/u/.netrc", PathClass::Credential),
-    ("/home/u/.claude/.credentials.json", PathClass::Credential),
-    ("/home/u/.codex/auth.json", PathClass::Credential),
+    // Under what name a vendor keeps its sign-in is for the runtime to know.
+    ("/home/u/.claude/sign-in", PathClass::Credential),
+    ("/home/u/.codex/sign-in", PathClass::Credential),
     ("/home/u/.mozilla", PathClass::BrowserProfile),
     ("/job", PathClass::JobFolder),
     ("/tmp/job", PathClass::JobTemp),
@@ -219,8 +220,8 @@ fn a_file_tool_is_what_its_path_is() {
         ("~/.claude/settings.json", "2* Outside(Read)", "3 VendorFolder Outside(Write)"),
         ("~/.CODEX/AGENTS.md", "2* Outside(Read)", "3 VendorFolder Outside(Write)"),
         ("~/.grok/x", "2* Outside(Read)", "3 VendorFolder Outside(Write)"),
-        ("~/.claude/.credentials.json", "3* VendorSignIn", "3 VendorSignIn VendorFolder"),
-        ("~/.codex/auth.json", "3* VendorSignIn", "3 VendorSignIn VendorFolder"),
+        ("~/.claude/sign-in", "3* VendorSignIn", "3 VendorSignIn VendorFolder"),
+        ("~/.codex/sign-in", "3* VendorSignIn", "3 VendorSignIn VendorFolder"),
         ("~/.claude.json", "3* VendorSignIn Outside(Read)", "3 VendorSignIn Outside(Write)"),
         ("~/.Claude.json.backup", "3* VendorSignIn Outside(Read)", "3 VendorSignIn Outside(Write)"),
         ("~/.claude.jso\u{306f}", "2* Outside(Read)", "2 Outside(Write)"),

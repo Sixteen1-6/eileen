@@ -176,7 +176,7 @@ fn a_line_is_as_strict_as_its_strictest_path() {
             ("dd if=x of=/home/u/.ssh/x", "3* Credential UnknownCommand"),
             ("cat ~/.eileen/run/bus.json", "3* EileenData"),
             ("cat ~/.mozilla/x", "3* BrowserProfile"),
-            ("cat ~/.codex/auth.json", "3* VendorSignIn"),
+            ("cat ~/.codex/sign-in", "3* VendorSignIn"),
             ("grep -r secret /other/Documents", "2* Outside(Read)"),
             ("rg secret /other", "2* Outside(Read)"),
             ("cd /other && ls", "2* Outside(Read)"),
