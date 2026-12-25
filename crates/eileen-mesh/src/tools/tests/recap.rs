@@ -371,7 +371,8 @@ fn what_the_agent_wants_takes_a_quarter_of_its_recap_at_most() {
     let long = "word ".repeat(9_000);
     let wants = wants(&long, "It writes outside.").event;
     let story = story(0, vec![told(&long), wants, said(&long)]);
-    for tokens in [spec::RECAP, 300] {
+    // One of sixteen that are ready at once has 500.
+    for tokens in [spec::RECAP, 500] {
         let recap = recap(&story, tokens);
         let (all, room) = (usize::from(tokens) * 2, written(&recap.wants));
         assert!(room <= all / 4 && room > all / 8, "{room} of {all}");

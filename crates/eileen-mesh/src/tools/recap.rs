@@ -22,7 +22,7 @@ use eileen_contracts::tools::mesh::{MeshAgent, MeshQuestion, MeshRecap, MeshTool
 use serde_json::Value;
 
 use super::fit::{name, room, shares, text, written};
-use super::needs::{WANT_ROOM, want};
+use super::needs::want;
 
 /// The most room for a tool's name.
 pub(super) const TOOL_ROOM: usize = 80;
@@ -151,7 +151,7 @@ impl Story {
         let share = (whole / 2).max(whole.saturating_sub(others));
         recap.question = self.asked.as_ref().and_then(|asked| question(asked, share));
         left.spend(written(&recap.question));
-        let share = WANT_ROOM.min(left.0 / 4);
+        let share = left.0 / 4;
         recap.wants = self.wanted.as_ref().and_then(|wanted| want(wanted, now, share));
         left.spend(written(&recap.wants));
         recap.task = left.text(task, few);

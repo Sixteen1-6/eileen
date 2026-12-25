@@ -245,7 +245,7 @@ impl Desk {
             at: self.clock.wall(),
             event: AgentEvent::TurnEnded { failed: false, summary },
         }];
-        if let Some((number, since)) = is.wants.filter(|(number, _)| read.after + 1 == *number) {
+        if let Some((number, since)) = is.wants.filter(|(number, _)| read.after == number - 1) {
             let at = self.clock.at(Duration::from_secs(since));
             let seq = is.instead.unwrap_or(Ok(number))?;
             entries.insert(0, AgentEntry { seq, at, ..wants(&self.says, "It builds.") });
@@ -477,7 +477,8 @@ async fn what_agents_want_and_what_others_did_is_read_side_by_side() {
     let desk = Desk { takes: Duration::from_secs(4), ..Desk::of(&[waits, rests]) };
     let home = Home::beside(desk);
     home.until(5).await;
-    assert_eq!(home.wait(&[1, 2], 45).await, "9: 1 wants 7, 2 is ready");
+    // The one that is ready gets all the time there is.
+    assert_eq!(home.wait(&[1, 2], 45).await, "10: 1 wants 7, 2 is ready");
 }
 
 #[tokio::test(start_paused = true)]
@@ -485,7 +486,8 @@ async fn whatever_sixteen_agents_want_or_did_fits_one_answer() {
     const ALL: [u128; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
     for says in ["\"", "\u{1b}", "\u{1f642}", "word "] {
         for wanting in [0, 1, 8, 15, 16] {
-            let mut agents = vec![waits as fn(&Look) -> Is; wanting];
+            let waits: fn(&Look) -> Is = waits;
+            let mut agents = vec![waits; wanting];
             agents.resize(16, rests);
             let desk = Desk { says: says.repeat(4_000 / says.len()), ..Desk::of(&agents) };
             let home = Home::beside(desk);

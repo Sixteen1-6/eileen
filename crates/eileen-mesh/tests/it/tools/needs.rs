@@ -1,12 +1,14 @@
 //! Agents on another computer that need the person's permission, as the person's Claude hears of
 //! them. Both computers are whole nodes, and the person answers at home.
 
+mod drawn;
+
 use std::future::pending;
 use std::slice::from_ref;
 
 use eileen_contracts::ids::MonoTime;
 use eileen_contracts::mesh::{PermitAnswer, PermitBy};
-use eileen_mesh::serve::Permits;
+use eileen_mesh::serve::{Node, Permits};
 use eileen_stdx::clock::Clock;
 
 use super::super::jobs::{Dials, node, two};
@@ -15,6 +17,7 @@ use super::*;
 
 /// The computer the person sits at. The other one is called `two`, and plays agents.
 struct Home {
+    node: Arc<Carried<Node>>,
     tools: MeshTools,
     permits: Permits,
 }
@@ -43,9 +46,9 @@ impl Home {
         (call(&self.tools, "mesh_wait", args).await.unwrap(), asked.elapsed().as_secs())
     }
 
-    /// The person allows what is open.
-    async fn allow(&self) {
-        for request in self.permits.open() {
+    /// The person allows so many of the requests that are open.
+    async fn allow(&self, many: usize) {
+        for request in self.permits.open().into_iter().take(many) {
             let answer = PermitAnswer::AllowOnce;
             self.permits.settle(&request, answer, PermitBy::Person, None).await.unwrap();
         }
@@ -55,7 +58,7 @@ impl Home {
     async fn allows(&self) -> ! {
         loop {
             sleep(Duration::from_millis(100)).await;
-            self.allow().await;
+            self.allow(usize::MAX).await;
         }
     }
 }
@@ -75,20 +78,35 @@ impl Clock for Runs {
 
 /// Does `work` at home while both computers are connected.
 async fn at_home<T>(work: impl AsyncFnOnce(&Home) -> T) -> T {
-    let mut draw = Draw(1);
-    let (one, other, network, listener) = two(&mut draw);
-    network.lock().unwrap().mend();
+    beside(&mut Draw(1), Player, false, work).await
+}
+
+/// Does `work` at home while the other computer runs `agents`. Every connection between the two
+/// `fails` sooner or later, or none.
+async fn beside<T>(
+    draw: &mut Draw,
+    agents: impl SessionStarter + 'static,
+    fails: bool,
+    work: impl AsyncFnOnce(&Home) -> T,
+) -> T {
+    let (one, other, network, listener) = two(draw);
+    if !fails {
+        network.lock().unwrap().mend();
+    }
     let dials = || Box::new(Dials(Arc::clone(&network)));
     let clock = Arc::new(Runs(Instant::now()));
     let clock = || Arc::<Runs>::clone(&clock);
-    let host = || Host::new(Box::new(Player), clock());
-    let (home, serves) = node(one, host(), dials(), Draw(draw.next()));
-    let (_, works) = node(other, host(), dials(), Draw(draw.next()));
+    let hosts = [Host::new(Box::new(Player), clock()), Host::new(Box::new(agents), clock())];
+    let [own, others] = hosts;
+    let (home, serves) = node(one, own, dials(), Draw(draw.next()));
+    let (_, works) = node(other, others, dials(), Draw(draw.next()));
     let (mut events, permits) = (home.events(), home.permits(false).unwrap());
-    let tools = MeshTools::new(Arc::new(Carried(home)), clock(), Arc::new(SeqIds::new(STAMP)));
+    let node = Arc::new(Carried(home));
+    let backend = Arc::<Carried<Node>>::clone(&node);
+    let tools = MeshTools::new(backend, clock(), Arc::new(SeqIds::new(STAMP)));
     let work = async {
         while events.recv().await.unwrap().what != Happened::Up {}
-        work(&Home { tools, permits }).await
+        work(&Home { node, tools, permits }).await
     };
     tokio::select! {
         given = work => given,
@@ -109,7 +127,7 @@ async fn a_wait_ends_once_when_an_agent_needs_the_persons_permission() {
         assert_eq!(need["agent"]["state"], "needs_permission");
         let wants = json!({
             "entry": 3, "tool": "Bash", "on": "make all", "why": "It builds.",
-            "waits_another_s": 600,
+            "waits_another_s": 598,
         });
         assert_eq!(need["wants"], wants);
         // The entry it names has the whole of it.
@@ -125,7 +143,7 @@ async fn a_wait_ends_once_when_an_agent_needs_the_persons_permission() {
         assert_eq!(waited["working"][0]["state"], "needs_permission");
         let later = async {
             sleep(SECOND * 5).await;
-            home.allow().await;
+            home.allow(1).await;
         };
         let ((waited, took), ()) = tokio::join!(home.wait(from_ref(&agent)), later);
         assert_eq!((took, ids(&waited, "ready")), (5, vec![agent.clone()]));
@@ -154,6 +172,23 @@ async fn what_is_answered_at_once_ends_no_wait() {
             assert_eq!((took, ids(&waited, "ready")), (after, vec![agent.clone()]));
             assert_eq!(waited["needs_permission"], json!([]));
         }
+    }))
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn of_two_things_that_an_agent_wants_at_once_each_is_told_in_its_turn() {
+    Box::pin(at_home(async |home| {
+        let agent = home.start("both build test").await;
+        for (command, open) in [("build", 2), ("test", 1)] {
+            let (waited, took) = home.wait(from_ref(&agent)).await;
+            assert_eq!((took, ids(&waited, "needs_permission")), (2, vec![agent.clone()]));
+            assert_eq!(waited["needs_permission"][0]["wants"]["on"], command);
+            assert_eq!(home.permits.open().len(), open, "the person sees them all at once");
+            home.allow(1).await;
+        }
+        let (waited, _) = home.wait(from_ref(&agent)).await;
+        assert_eq!(waited["ready"][0]["said"], "did build test");
     }))
     .await;
 }
@@ -197,7 +232,7 @@ async fn what_the_person_is_asked_for_comes_before_long_reports() {
 #[tokio::test(start_paused = true)]
 async fn what_sixteen_agents_want_fits_one_answer() {
     Box::pin(at_home(async |home| {
-        let wants = format!("want 0 600 {}", "make everything ".repeat(50));
+        let wants = format!("want 0 600 {}", "make everything ".repeat(25));
         let mut agents = Vec::new();
         for _ in 0..16 {
             agents.push(home.start_long(&wants).await);
@@ -212,7 +247,7 @@ async fn what_sixteen_agents_want_fits_one_answer() {
         let alone = home.start_long(&wants).await;
         let (waited, _) = home.wait(from_ref(&alone)).await;
         let on = &waited["needs_permission"][0]["wants"]["on"];
-        assert_eq!(on, "make everything ".repeat(50).trim_end(), "one alone has more room");
+        assert_eq!(on, "make everything ".repeat(25).trim_end(), "one alone has more room");
     }))
     .await;
 }

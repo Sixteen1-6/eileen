@@ -133,6 +133,16 @@ async fn turn(
             };
             Some(allowed.map_or_else(|| "may not".to_owned(), |_| format!("did {command}")))
         }
+        // Wants a permission for each of these at once, as a CLI does that runs tools side by side.
+        "both" => {
+            for command in rest.split(' ') {
+                session.want(wants(command, 600)).unwrap();
+            }
+            for _ in rest.split(' ') {
+                session.next().await?;
+            }
+            Some(format!("did {rest}"))
+        }
         "use" => {
             for (id, tool, input) in [
                 ("a", "Read", json!({"file_path": "notes.md"})),
