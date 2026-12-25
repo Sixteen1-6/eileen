@@ -76,18 +76,23 @@ async fn next(drawn: &mut Receiver<TrayState>) -> Option<String> {
     Some(state.tooltip)
 }
 
-/// How long one press waits for the drawing it may bring.
+/// How long the first press waits for the drawing it may bring. Each later one waits twice as long.
 const TRY: Duration = Duration::from_millis(100);
 
-/// Presses until the tray is drawn again, as a user does who sees no answer: a press within the
-/// second after the drawing only mutes, so the core is already muted and nothing changes.
-async fn press_until_drawn(presses: &Presses, drawn: &mut Receiver<TrayState>) -> Option<String> {
-    for _try in 0..100 {
+/// Presses until the tray says that the core is not muted, as a user does who sees no answer. A
+/// press within the second after a drawing only mutes, so nothing changes. On a machine too busy to
+/// draw within one wait, the next press comes before the tray has shown that the last one unmuted:
+/// by the same rule it mutes again, and the tray may then show only that. So a drawing of a mute is
+/// no answer yet, and the longer wait after the next press gives that one's drawing time to come.
+async fn press_until_unmuted(presses: &Presses, drawn: &mut Receiver<TrayState>) -> Option<String> {
+    for tries in 0..7 {
         press(presses, UserInput::ToggleMute);
-        if let Ok(state) = timeout(TRY, drawn.recv()).await {
+        if let Ok(state) = timeout(TRY * 2_u32.pow(tries), drawn.recv()).await {
             let state = state?;
             assert_eq!(state.menu[0].checked, Some(state.muted), "the mark and the icon agree");
-            return Some(state.tooltip);
+            if !state.muted {
+                return Some(state.tooltip);
+            }
         }
     }
     None
@@ -129,12 +134,12 @@ async fn a_mute_from_elsewhere_shows_in_the_tray_and_only_a_physical_press_undoe
     mute();
     press(UserInput::ToggleMute);
     assert_eq!(next(&mut drawn).await.as_deref(), Some("Eileen: muted"), "both meant to mute");
-    let unmuted = press_until_drawn(&presses, &mut drawn).await;
+    let unmuted = press_until_unmuted(&presses, &mut drawn).await;
     assert_eq!(unmuted.as_deref(), Some("Eileen: not muted"), "a physical press");
     reaching.store(true, Ordering::SeqCst);
     mute();
     assert_eq!(next(&mut drawn).await.as_deref(), Some("Eileen: muted"), "and a press with it");
-    let unmuted = press_until_drawn(&presses, &mut drawn).await;
+    let unmuted = press_until_unmuted(&presses, &mut drawn).await;
     assert_eq!(unmuted.as_deref(), Some("Eileen: not muted"), "the presses after");
     press(UserInput::SetMute(true));
     assert_eq!(next(&mut drawn).await.as_deref(), Some("Eileen: muted"), "a program's press");

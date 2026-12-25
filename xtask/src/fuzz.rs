@@ -187,7 +187,7 @@ fn report_on(
                 writeln!(ends, "\nxtask: the end of {WORKSPACE}/{log}:")?;
                 let skipped = text.lines().count().saturating_sub(TAIL_LINES);
                 for line in text.lines().skip(skipped) {
-                    writeln!(ends, "{}", report::printable(line))?;
+                    writeln!(ends, "{}", report::for_a_terminal(line))?;
                 }
                 End::Failed(outcome.log.input.as_deref().and_then(|input| {
                     let file = workspace.join("artifacts").join(name).join(input);

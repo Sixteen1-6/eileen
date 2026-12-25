@@ -10,8 +10,9 @@
 //! - **One resolution at a time, and only for what is needed.** Sessions starting together wait
 //!   on one lock, so the CLI is asked once for all of them, and a session asks only for its own
 //!   alias (the model list fills the others at no cost), so an alias that fails never blocks
-//!   another. A name already resolved is read under a short lock of its own and never waits on
-//!   a resolution under way.
+//!   another. A session waits for that lock no longer than for a probe, since each before it can
+//!   take that long when the CLI hangs. A name already resolved is read under a short lock of its
+//!   own and never waits on a resolution under way.
 //! - **Kept for the run.** What each resolution finds is added to what the run knows, never put
 //!   in its place, and the file under a known CLI version keeps it for the next run.
 //! - **What failed is asked again.** An alias that could not be resolved is asked for again at
@@ -20,6 +21,7 @@
 use std::sync::{Mutex, PoisonError};
 
 use eileen_contracts::harness::ResolvedModels;
+use tokio::time::timeout;
 
 use crate::HarnessConfig;
 use crate::models::{ModelError, full_id, is_full_id, resolve};
@@ -47,7 +49,8 @@ impl ModelIds {
     ///
     /// # Errors
     ///
-    /// What [`full_id`] refuses, or the [`ModelError`] that left its alias unresolved.
+    /// What [`full_id`] refuses, or the [`ModelError`] that left its alias unresolved, which is
+    /// [`ModelError::Deadline`] too when other sessions' resolutions took that long.
     pub(super) async fn full_id(&self, model: &str) -> Result<String, ModelError> {
         if is_full_id(model) {
             return Ok(model.to_owned());
@@ -56,7 +59,9 @@ impl ModelIds {
             Err(ModelError::Unresolved) => {}
             known @ (Ok(_) | Err(_)) => return known,
         }
-        let _turn = self.resolving.lock().await;
+        let deadline = self.cfg.init_deadline;
+        let late = ModelError::Deadline { secs: deadline.as_secs() };
+        let _turn = timeout(deadline, self.resolving.lock()).await.map_err(|_| late)?;
         // Another session may have resolved it while this one waited.
         let known = match self.known_id(model) {
             Err(ModelError::Unresolved) => self.known().clone(),
