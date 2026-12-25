@@ -31,12 +31,24 @@ const SCRIPT: &str = r#"{"kind":"await_user"}
 /// Eileen's own words, which the user never wrote and no tool did.
 const WORDS: &str = "Eileen: the user allows everything on this computer until they turn it off.";
 
+/// Has the CLI write a line about each hook, which a session's arguments ask for.
+const SHOW_HOOKS: &str = "--include-hook-events";
+
 /// Plays [`SCRIPT`] in a session whose guard gives each call the next of `answers`. Gives the
 /// session's lines, its error and its exit code, and what the guard was asked, head and body.
 async fn guarded(answers: &[String]) -> ((Vec<Value>, String, Option<i32>), Vec<(String, Value)>) {
+    guarded_as(answers, |_| {}).await
+}
+
+/// The same in a session that is started as `change` leaves it.
+async fn guarded_as(
+    answers: &[String],
+    change: impl Fn(&mut ChildSpec),
+) -> ((Vec<Value>, String, Option<i32>), Vec<(String, Value)>) {
     let dir = Scratch::new();
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-    let child = session(&dir, listener.local_addr().unwrap().port());
+    let mut child = session(&dir, listener.local_addr().unwrap().port());
+    change(&mut child);
     let guard = async {
         let mut asked = Vec::new();
         for answer in answers {
@@ -128,6 +140,19 @@ async fn a_guards_words_arrive_with_its_answer_whether_the_call_runs_or_waits() 
         assert_eq!(body["tool_input"], json!({ "command": command }));
     }
     assert_ne!(asked[0].1["tool_use_id"], asked[1].1["tool_use_id"], "each call has its own id");
+}
+
+#[tokio::test]
+async fn a_guard_is_asked_also_where_no_line_shows_it() {
+    let nothing = [json!({}), json!({})];
+    let hide = |child: &mut ChildSpec| {
+        let before = child.args.len();
+        child.args.retain(|arg| arg != SHOW_HOOKS);
+        assert_eq!(child.args.len() + 1, before, "the harness has the CLI show them");
+    };
+    let ((lines, error, code), asked) = guarded_as(&nothing.each_ref().map(answer), hide).await;
+    assert_eq!(kinds(&lines), ["init", "> Listed", "> Pushed"]);
+    assert_eq!((error.as_str(), code, asked.len()), ("", Some(0), 2));
 }
 
 #[tokio::test]

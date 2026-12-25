@@ -88,7 +88,7 @@ impl Guard {
             is_listed.then(|| var(name)).flatten().unwrap_or_default()
         };
         let header = |(name, text): (&String, &Value)| {
-            Some(format!("{name}: {}\r\n", expanded(text.as_str()?, &var)))
+            Some(format!("{name}: {}\r\n", expanded(text.as_str()?, var)))
         };
         let guard = Self {
             address,
@@ -151,14 +151,15 @@ impl Call<'_> {
     /// What it writes of the answer.
     pub(crate) fn response(&self, answer: &Answer) -> Value {
         let mut event = self.event("hook_response", 2);
-        for (field, value) in [
-            ("output", Value::from(answer.body.as_str())),
-            ("stdout", answer.body.as_str().into()),
-            ("stderr", "".into()),
-            ("exit_code", answer.status.into()),
-            ("outcome", "success".into()),
-        ] {
-            event[field] = value;
+        let more = json!({
+            "output": answer.body,
+            "stdout": answer.body,
+            "stderr": "",
+            "exit_code": answer.status,
+            "outcome": "success",
+        });
+        if let (Value::Object(event), Value::Object(more)) = (&mut event, more) {
+            event.extend(more);
         }
         event
     }
@@ -197,7 +198,7 @@ fn expanded(text: &str, var: impl Fn(&str) -> String) -> String {
 mod tests {
     use super::*;
 
-    fn settings(hook: Value) -> Value {
+    fn settings(hook: &Value) -> Value {
         json!({ "hooks": { "PreToolUse": [{ "hooks": [hook] }] } })
     }
 
@@ -218,7 +219,7 @@ mod tests {
     #[test]
     fn the_settings_say_whom_to_ask_and_with_what() {
         let var = |name: &str| Some(name.to_lowercase());
-        let guard = Guard::of(&settings(hook()), var, true).unwrap();
+        let guard = Guard::of(&settings(&hook()), var, true).unwrap();
         assert_eq!(guard.address, "127.0.0.1:47001".parse().unwrap());
         assert_eq!(guard.path, "v1/hooks/claude/ws_1/pre-tool-use");
         assert_eq!(guard.within, Duration::from_secs(10));
@@ -230,7 +231,10 @@ mod tests {
         assert!(Guard::of(&json!({}), var, true).is_none(), "a session without a guard");
         let mut elsewhere = hook();
         elsewhere["url"] = "http://192.0.2.7:80/v1".into();
-        assert!(Guard::of(&settings(elsewhere), var, true).is_none(), "no other computer is asked");
+        assert!(
+            Guard::of(&settings(&elsewhere), var, true).is_none(),
+            "no other computer is asked"
+        );
     }
 
     #[test]
