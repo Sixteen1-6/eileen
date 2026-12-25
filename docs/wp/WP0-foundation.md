@@ -49,7 +49,8 @@ records when they exist.
 | 26 | `amend/macos-when-ready` | The macOS lane waits until a pull request is ready, from 2026-12-24: GitHub runs five macOS jobs at once for the account, and drafts took them. On a draft without the label `macos`, `ci.yml` leaves `logic-macos` out and ends with `draft-green` in place of `all-green`; marking it ready runs what has not passed on its commit yet. Tests in `workflows::tests::lanes`, which run the step that decides with a stand-in for `gh`, and in `workflows::tests::mergify` |
 | 27 | `claude/project-thread-wpn092` | A fuzz corpus that grows, from 2026-12-25: every run of `fuzz.yml` starts from what the nights on `main` have found so far, and each night hands on what it has then, in the artifact `fuzz-corpus`, without the inputs that add nothing (`cargo xtask fuzz --prune`). Tests in `xtask::fuzz::prune::tests` and `workflows::tests::corpus`, which runs the steps that find, take up and replace it with a stand-in for `gh` |
 | 28 | `claude/project-thread-wpn092` | The merge queue's drafts without `pr-meta`, from 2026-12-25, in two steps, since Mergify reads `.mergify.yml` from `main` only: first the queue takes a skipped `pr-meta` on its draft, then the job leaves these drafts out. A pull request still enters the queue only with a `pr-meta` that passed. Test: `workflows::tests::mergify::a_skipped_pr_meta_counts_only_on_the_queues_draft` |
-| 29 | `claude/project-thread-wpn092` | The weekly lane, from 2026-12-25: `weekly.yml` runs `cargo xtask weekly-report` on Sundays, which opens an issue, or adds to it, when half of the week's runs of CI for pull requests took longer than 15 minutes, with the jobs that ended last. What it asks of GitHub it shares with `nightly-report` (`xtask/src/github.rs`). Tests in `xtask::weekly::tests` and `workflows::tests::nightly`, which holds both lanes to the same rules. Still to come: the mutation run and the soak |
+| 29 | `claude/project-thread-wpn092` | The weekly lane, from 2026-12-25: `weekly.yml` runs `cargo xtask weekly-report` on Sundays, which opens an issue, or adds to it, when half of the week's runs of CI for pull requests took longer than 15 minutes, with the jobs that ended last. What it asks of GitHub it shares with `nightly-report` (`xtask/src/github.rs`). Tests in `xtask::weekly::tests` and `workflows::tests::nightly`, which holds both lanes to the same rules. Still to come: the soak |
+| 30 | `claude/project-thread-wpn092` | The weekly mutation run, from 2026-12-25: `weekly.yml` makes small changes to the code that `main` got since the run before, one at a time, and runs the tests after each (cargo-mutants 27.1.0), first those of its crate and then, if these notice nothing, those of every crate that can notice. Its report opens an issue, or adds to it, on what no test noticed, by crate and function. Tests in `xtask::weekly::mutants::tests` and `workflows::tests::mutants`, which runs the workflow's scripts with stand-ins for cargo and the clock |
 
 `wp0/ci-bootstrap` holds the workspace root with the pins of section 4.1, the configuration of
 section 4b, `ci.yml` (`plan`, `hygiene`, `logic-linux`, `windows-clippy`, `windows-test`,
@@ -480,13 +481,38 @@ so a night that is missed loses none and one that runs twice repeats none; what 
 there does not count. A run that passes when somebody starts it again is not seen. No issue is
 closed for a night that passes. Both labels have to exist in the repository.
 
-`weekly.yml` is the weekly lane, on Sundays. Its one job so far is `cargo xtask weekly-report`
+`weekly.yml` is the weekly lane, on Sundays. Its last job is `cargo xtask weekly-report`
 (`xtask/src/weekly.rs`). When half of the last seven days' runs of CI for pull requests took longer
 than 15 minutes, an issue labelled `weekly` says so, and what the ten runs around the middle one
 waited for: the jobs that ended last, how long these ran and how long they had waited for a runner
 before. GitHub lists no more than a thousand runs for one question, fewer than a busy week has, so
 the report asks again from the oldest one it was given. This label has to exist too. `nightly-report`
 and `weekly-report` ask GitHub through the same few functions (`xtask/src/github.rs`).
+
+The other jobs of `weekly.yml` look for mistakes that no test would notice. cargo-mutants makes one
+small change to the code at a time, such as `>=` for `>` or another return value, and runs the
+tests. When they all pass, nothing checks what was changed. The job `plan` takes the code that
+`main` got since the last scheduled run that went well, without the crates that only tests use, what
+the fuzz targets check (`fuzz_entry`) and what Linux does not compile, and picks one change for each
+line, at random. The jobs `mutants` share these, up to 600 each and 12 of them. A job goes from
+crate to crate in random order, for 3 hours at most, and tries each change with the tests of its
+crate. What went unnoticed then is tried again until 5 hours are up, with the tests of every crate
+that can notice: those that use the changed one and, where it may be part of a program,
+`eileen-cli`, `eileen-shell-linux` and `eileen-speech`, whose tests start programs of other crates.
+A crate that nothing uses has no second look, since its own tests are all that there are. What no
+test notices goes into an issue labelled `weekly` (`xtask/src/weekly/mutants.rs`): how many changes
+each crate had, and the functions with the most that went unnoticed, 7 for each crate. The artifacts
+of the jobs list them all, with their diffs. The issue also counts what did not compile, what only
+the tests of its own crate were tried on, and what was not tried at all. None of that is tried again
+the week after, and neither is code that has not changed. For either, start the workflow by hand
+with an earlier commit as `since`. Doc tests are not run, and what stands behind a `cfg` for Windows
+or macOS in a file that Linux compiles too is changed without anybody noticing. Only these jobs run
+cargo-mutants, on runners that are thrown away, and what it starts is fenced in there: a changed
+program can fill the memory, start others without end or kill every process that it finds. So each
+build and each run of the tests gets three quarters of the memory and 10,000 processes (a cgroup)
+and sees only its own (a PID namespace), all of which end with it. A change that would have taken
+the runner along fails its tests in there, as it should. What it has left is gone before the next
+one: temporary files, and those in the source tree, where a property test keeps a case that fails.
 
 `wp12/remove-node-lane` takes out of WP0's workflow and xtask what an import of OpenHarness's
 code needed, since decision D96 leaves that import unmerged: the Node lane, `lint-repo`'s host
@@ -1310,6 +1336,61 @@ Python job, held on `wp0/contracts`: pull request #15's first run (run 395805536
     with the shortest and the longest of the last 7 days, and takes all in between for the machines'
     variance. Better here: the whole run counts and not each job, the middle one of a week does, so
     no single slow machine, and nobody has to ask for it.
+- Mutation testing, 2026-12-25: every week over the code that `main` got since the run before, one
+  change for each line, with an issue on what no test notices. The plan had the whole code in four
+  shards. That is 31,783 changes by now, of which Linux compiles 29,990, and where nothing has
+  changed they give the same answers every week. What is new in the busiest week so far, 226,381
+  lines of diff, has 13,736 of them, and 7,010 with one for each line: whether anything checks a
+  line mostly shows with the first one. In a trial on GitHub three runners took 46 to 79 minutes for
+  300 changes each. Of the 755 that compiled, 23 went unnoticed by every test.
+  - A change is tried twice at most. With the tests of its own crate that takes 1 to 29 seconds on
+    GitHub's runners, by crate. Much of what a crate does is tested where it is used, for
+    `eileen-core` in the simulator, but the tests of every crate that uses it take 2 to 5 minutes.
+    So only what the first look misses gets the second.
+  - On pull requests it was planned as advice (`mutants-diff`). It is not built: half of them merge
+    within an hour of being opened, and nobody would read advice that comes after that. The week's
+    issue can be worked through at any time.
+  - Judged and not chosen: cargo-mutants' own `--shard`, which spreads the changes of every crate
+    over all runners, so that each builds them all, or, by slices, picks from all changes and not
+    from one for each line; and what goes unnoticed as a reason to stop a merge, since not all of it
+    asks for a test: at Google 15 of 100 did, until whole kinds of changes were left out.
+  - cargo-mutants 27.1.0 has traps here. It makes some changes that no `--re` pattern asks for ([its
+    issue 666](https://github.com/sourcefrog/cargo-mutants/issues/666)), so a job hands it the
+    changes it is not to make instead, as if an earlier run had caught them (`--iterate`), and
+    checks the list that is left. It counts tests that ran out of time apart, and the report does
+    not take that for noticed. Its first run without a change takes only the tests of the changed
+    crates, so a job runs all of them once before the second look: a test that fails anyway would
+    pass for one that notices every change. One that fails now and then would too, so a test that
+    fails has a second try.
+  - A change can take the runner along. In a trial GitHub lost one of four ("The hosted runner lost
+    communication with the server"), and with it the answers for all of its changes and the log that
+    would have told which one it was. Other projects lose runners too and cap the memory of all of
+    cargo-mutants ([bookclerk](https://github.com/Bookclerk/bookclerk/pull/842)) or of each test
+    program ([ccworld](https://github.com/AidenKre/ccworld/pull/164)). Here each build and each run
+    of the tests has a fence of its own, and the processes are kept in as well: `eileen-supervisor`
+    ends whole trees of processes, and one change to how it finds them is enough to end all others.
+    On a runner, a program that takes all the memory was killed in it after 5 seconds, one that
+    starts others without end came to 10,000 of them, and one that kills all it finds found none;
+    the runner went on, and nothing was left running. All 6,673 tests pass in it. The loader takes
+    `TMPDIR` from a program with a capability, which this copy of `unshare` is, so it is set behind
+    that. Judged and not chosen: `systemd-run` with `sudo` for all of it, since cargo-mutants could
+    not stop tests that are root's; a container for the job, which would need its own copy of
+    everything that the runner image has; and user namespaces, in which the files of root belong to
+    nobody, which some tests look at.
+  - `timeout` comes from another project on Ubuntu 26.04 (Rust coreutils) and there takes the signal
+    that it sends for one from outside: it kills at once, and cargo-mutants, which puts the changed
+    line back when it is interrupted, has no time to. With `--foreground` it waits. A job puts back
+    what is left all the same.
+  - Read for this: Google's [Practical Mutation Testing at Scale](https://arxiv.org/pdf/2102.11378),
+    which changes only the lines of a diff, at most one change for each, and shows no more than
+    seven for a file, since people stop reading longer lists; Bitcoin Core's [weekly
+    run](https://delvingbitcoin.org/t/incremental-mutation-testing-in-the-bitcoin-core/2197), which
+    takes over 30 hours for the files somebody chose;
+    [rbitcoin's](https://github.com/reardencode/rbitcoin/pull/609), which runs cargo-mutants over
+    the whole code on Sundays, in 8 shards of up to 6 hours; and the [cargo-mutants
+    book](https://mutants.rs/print.html) with the source of 27.1.0. Better here: a week's code in
+    place of all of it or of a list to keep, the second look, an issue that names functions rather
+    than thousands of lines in an artifact, and one that says what it does not know.
 - Base crates, buildguard: `spawn_cargo` creates cargo suspended, puts it in a fresh
   kill-on-close Job Object, then resumes its threads (process-wrap's technique), so nothing it
   starts escapes the job; the guard's process holds the only handle. Its process tests run the

@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use super::{FLAKE, FLAKE_TITLE, NIGHTLY, report, text};
+use super::{FLAKE, FLAKE_TITLE, report, text};
 use crate::github::tests::{Fake, RUN, WEB};
 use crate::report::FOLLOWS;
 
@@ -70,7 +70,7 @@ fn a_part_that_fails_has_one_issue_with_what_the_logs_of_its_jobs_say() {
     assert_eq!(fake.told(), [("Nightly: fuzz failed", 0), ("Nightly: tests failed", 0)]);
 
     let issue = &fake.issues[0];
-    assert_eq!(issue["labels"][0]["name"], NIGHTLY);
+    assert_eq!(issue["labels"][0]["name"], "nightly");
     let expected = format!(
         "`tests` of [the nightly run]({WEB}/actions/runs/900) failed on `main` at `000000000000`.
 
@@ -125,7 +125,7 @@ fn a_part_that_fails_again_adds_to_its_issue_until_that_is_closed() {
 fn neither_a_pull_request_nor_an_issue_with_another_label_is_added_to() {
     let mut fake = Fake::after(&[("deny", "failure")]);
     let title = "Nightly: deny failed";
-    for (number, label, pull) in [(1, NIGHTLY, true), (2, "question", false)] {
+    for (number, label, pull) in [(1, "nightly", true), (2, "question", false)] {
         let mut issue = json!({
             "number": number, "title": title, "labels": [{ "name": label }], "state": "open",
         });
@@ -304,7 +304,7 @@ fn lists_are_read_to_the_last_page() {
     let mut fake = Fake::after(&[("deny", "failure")]);
     fake.report();
     for number in 2..=250 {
-        let labels = [json!({ "name": NIGHTLY })];
+        let labels = [json!({ "name": "nightly" })];
         let issue = json!({ "number": number, "title": "x", "labels": labels, "state": "open" });
         fake.issues.insert(0, issue);
     }

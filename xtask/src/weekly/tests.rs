@@ -2,9 +2,11 @@
 
 use serde_json::{Value, json};
 
-use super::{SLOW_TITLE, report};
+use super::mutants::tests::{caught, missed};
+use super::{SLOW_TITLE, mutants, report};
 use crate::github::tests::{Fake, RUN, WEB};
 use crate::github::text;
+use crate::repo::mem::ScratchGit;
 
 /// What the report says when the checks are fast enough.
 fn fast(runs: u64, half: &str, most: &str) -> String {
@@ -16,7 +18,8 @@ fn fast(runs: u64, half: &str, most: &str) -> String {
 
 /// Reports and expects no problem.
 fn told(fake: &mut Fake) -> String {
-    report(fake, RUN).pop().unwrap().unwrap()
+    let mut told: Vec<String> = report(fake, RUN, None).into_iter().map(Result::unwrap).collect();
+    told.pop().unwrap()
 }
 
 /// The time so many seconds after ten o'clock on the day before the weekly run.
@@ -154,13 +157,50 @@ fn every_run_of_a_busy_week_counts() {
 }
 
 #[test]
+fn what_failed_and_what_no_test_noticed_have_issues_of_their_own() {
+    let jobs = [("mutants plan", "success"), ("mutants 3", "failure"), ("mutants 4", "success")];
+    let mut fake = Fake::after(&jobs);
+    fake.logs.insert(9001, "the tests fail without a change".to_owned());
+    let kept = missed();
+    let mut told = |kept: &ScratchGit| -> Vec<Result<String, String>> {
+        report(&mut fake, RUN, Some(&kept.path().join("kept")))
+    };
+    let failed = "Weekly: mutants failed";
+    let opened = |title: &str| Ok(format!("opened \"{title}\""));
+    let fast = Ok("no run of CI for a pull request ended this week".to_owned());
+    assert_eq!(told(&kept), [opened(failed), opened(mutants::TITLE), fast.clone()]);
+    let added = Ok(format!("added to #1, \"{failed}\""));
+    let noticed = "a test noticed each of 1 changes. 1,233 more have no answer: there was no time for \
+                   them, their tests did not end, or their part of the run failed.";
+    let noticed = Ok(noticed.to_owned());
+    assert_eq!(told(&caught()), [added.clone(), noticed.clone(), fast.clone()]);
+    let broken = caught();
+    broken.write("kept/mutants-1/own/eileen-b/mutants.out/outcomes.json", "{");
+    let broken = told(&broken);
+    assert_eq!((&broken[1], &broken[3]), (&noticed, &fast));
+    let part = |problem: &String| problem.replace('\\', "/").contains("/mutants-1/");
+    assert!(broken[2].as_ref().is_err_and(part), "{broken:?}");
+    let nothing_kept = told(&ScratchGit::new("weekly-nothing"));
+    assert!(nothing_kept[1].as_ref().is_err_and(|e| e.contains("plan.json")), "{nothing_kept:?}");
+    assert_eq!((&nothing_kept[0], &nothing_kept[2]), (&added, &fast));
+
+    for issue in &fake.issues {
+        assert_eq!(issue["labels"][0]["name"], "weekly");
+    }
+    let said = text(&fake.issues[1], "body");
+    let expected =
+        format!("`mutants` of [the weekly run]({WEB}/actions/runs/900) failed on `main`");
+    assert!(said.starts_with(&expected) && said.contains("without a change"), "{said}");
+}
+
+#[test]
 fn nothing_is_told_of_while_github_does_not_answer() {
     let mut fake = Fake::after(&[]);
     checks(&mut fake, 1, 3_000, "logic-linux");
     for down in ["actions/runs/900", "actions/workflows/ci.yml", "runs/1/jobs"] {
         fake.down = vec![down];
-        let told = report(&mut fake, RUN);
-        assert!(told[0].as_ref().is_err_and(|problem| problem.contains(down)), "{told:?}");
+        let told = report(&mut fake, RUN, None).pop().unwrap();
+        assert!(told.as_ref().is_err_and(|problem| problem.contains(down)), "{told:?}");
     }
     assert_eq!(fake.told(), []);
 }

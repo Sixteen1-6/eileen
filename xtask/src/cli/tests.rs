@@ -302,12 +302,19 @@ fn failures_takes_the_file_that_holds_the_log() {
 
 #[test]
 fn a_report_on_a_run_needs_a_repository_and_a_run() {
-    let report = |dry_run| RunReport { repo: "owner/eileen".to_owned(), run: 7, dry_run };
+    let report = |mutants: Option<&str>, dry_run| RunReport {
+        repo: "owner/eileen".to_owned(),
+        run: 7,
+        mutants: mutants.map(PathBuf::from),
+        dry_run,
+    };
     let args = ["nightly-report", "--repo", "owner/eileen", "--run=7"];
-    assert_eq!(parse_strs(&args), Ok(Command::NightlyReport(report(false))));
+    assert_eq!(parse_strs(&args), Ok(Command::NightlyReport(report(None, false))));
     let args = [&["weekly-report"], &args[1..], &["--dry-run"]].concat();
-    assert_eq!(parse_strs(&args), Ok(Command::WeeklyReport(report(true))));
-    let wrong: [(&[&str], &str); 7] = [
+    assert_eq!(parse_strs(&args), Ok(Command::WeeklyReport(report(None, true))));
+    let args = [&args[..], &["--mutants", "kept"]].concat();
+    assert_eq!(parse_strs(&args), Ok(Command::WeeklyReport(report(Some("kept"), true))));
+    let wrong: [(&[&str], &str); 8] = [
         (&["--run", "7"], "--repo"),
         (&["--repo", "owner/eileen"], "--run"),
         (&["--repo", "owner/eileen", "--run", "last"], "not `last`"),
@@ -315,6 +322,7 @@ fn a_report_on_a_run_needs_a_repository_and_a_run() {
         (&["--dry-run", "--dry-run"], "does not take"),
         (&["--dry-run=no"], "does not take"),
         (&["--run"], "needs a value"),
+        (&["--mutants", "kept"], "does not take"), // the nightly one, as all of these
     ];
     for (args, message) in wrong {
         let parsed = parse_strs(&[&["nightly-report"], args].concat());
