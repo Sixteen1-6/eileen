@@ -97,9 +97,9 @@ mod tests {
         let mode = begin(Some(10), 100 * SECOND);
         let at = |now| (mode.is_over(now), mode.left(now), mode.say(now).left_s);
         assert_eq!(at(100 * SECOND), (false, Some(10 * SECOND), Some(10)));
-        let part = SECOND / 1000;
-        assert_eq!(at(101 * SECOND - part), (false, Some(9 * SECOND + part), Some(10)));
-        assert_eq!(at(110 * SECOND - part), (false, Some(part), Some(1)));
+        let millis = Duration::from_millis;
+        assert_eq!(at(millis(100_999)), (false, Some(millis(9001)), Some(10)));
+        assert_eq!(at(millis(109_999)), (false, Some(millis(1)), Some(1)));
         assert_eq!(at(110 * SECOND), (true, Some(Duration::ZERO), Some(0)));
         assert_eq!(at(Duration::MAX), (true, Some(Duration::ZERO), Some(0)));
     }

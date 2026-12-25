@@ -135,7 +135,8 @@ impl Permits {
     /// away, with the seconds that are left by then.
     ///
     /// Each time that the user turns the mode on takes an id of its own, and at most
-    /// [`MAX_BYPASSES`](eileen_contracts::mesh::MAX_BYPASSES) count for one computer.
+    /// [`MAX_BYPASSES`](eileen_contracts::mesh::MAX_BYPASSES) count for one computer. Name an agent
+    /// only once its start was answered: one that is not there yet counts as ended, for good.
     pub fn mode(&self, machine: &MachineId, modes: Vec<Bypass>) {
         // One that was forgotten has no agents to allow anything.
         if let Ok(remote) = self.node.remote(machine) {
@@ -143,9 +144,10 @@ impl Permits {
         }
     }
 
-    /// Whether `machine` shows this bypass mode to whoever sits there. Answer nothing by it there
-    /// unless this is [`Shows::Yes`]; a yes that has to wait for a connection is looked at once more
-    /// before it goes out, and refused as [`NO_MODE`](crate::agents::NO_MODE) if it is not.
+    /// Whether `machine` shows this bypass mode to whoever sits there. One that [`Permits::mode`]
+    /// did not name is [`Shows::No`]. Answer nothing by it there unless this is [`Shows::Yes`]; a
+    /// yes that has to wait for a connection is looked at once more before it goes out, and refused
+    /// as [`NO_MODE`](crate::agents::NO_MODE) if it is not.
     #[must_use]
     pub fn shown(&self, machine: &MachineId, id: BypassId) -> Shows {
         self.node.remote(machine).map_or(Shows::No, |remote| remote.shows(id))

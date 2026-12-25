@@ -12,6 +12,9 @@ use serde_json::{Value, json};
 use tokio::time::{Instant, sleep};
 
 use super::*;
+
+mod modes;
+
 use crate::agents::{ENDED, MAX_OPEN_WANTS, NO_ROUTE};
 use crate::conn::MAX_UNSENT;
 use crate::node::RunId;
@@ -41,8 +44,9 @@ impl SessionStarter for Player {
         }
         Box::pin(async move {
             session.report(AgentEvent::Started { model: None, folder: None });
-            if session.covered() != Covered::No {
-                session.report(hears(session.covered()));
+            let covered = session.covered();
+            if covered != Covered::No {
+                session.report(hears(covered));
             }
             match start.task.as_str() {
                 "panic" => panic!("a session that panics"),
@@ -101,21 +105,26 @@ impl SessionStarter for Player {
                 }
                 _ => {}
             }
-            while let Some(told) = session.next().await {
-                match told {
-                    Told::Message(_, text) => session.report(said(&text)),
-                    Told::Interrupt => session.report(AgentEvent::TurnEnded {
-                        failed: false,
-                        summary: Untrusted::new(String::new()),
-                    }),
-                    Told::Mode(covered) => session.report(hears(covered)),
-                    Told::Answer(..) | Told::Permit { .. } => {}
-                }
-            }
+            listens(&mut session).await;
             assert_ne!(start.task, "spite", "a session that panics when it must end");
             // Not what is recorded: it was told to end.
             AgentEnd::Exited
         })
+    }
+}
+
+/// Says what it is told, until it must end.
+async fn listens(session: &mut Session) {
+    while let Some(told) = session.next().await {
+        match told {
+            Told::Message(_, text) => session.report(said(&text)),
+            Told::Interrupt => session.report(AgentEvent::TurnEnded {
+                failed: false,
+                summary: Untrusted::new(String::new()),
+            }),
+            Told::Mode(covered) => session.report(hears(covered)),
+            Told::Answer(..) | Told::Permit { .. } => {}
+        }
     }
 }
 
@@ -405,11 +414,16 @@ async fn a_session_cannot_record_what_is_the_hosts_to_say() {
 
 /// The computer that starts agents, once it greeted and said that it `can` do this.
 fn home(host: &Host, can: &[&str]) -> MachineId {
-    let machine = MachineId::parse("desk").unwrap();
+    let peer = peer(can);
+    host.greeted(&peer);
+    peer.machine
+}
+
+/// A home that serves these.
+fn peer(can: &[&str]) -> Peer {
     let can = can.iter().map(|&name| (name.to_owned(), 1)).collect();
     let (run, release) = (RunId::from_random([1; 16]), "0.1.0".to_owned());
-    host.greeted(&Peer { machine: machine.clone(), run, release, version: 1, can });
-    machine
+    Peer { machine: MachineId::parse("desk").unwrap(), run, release, version: 1, can }
 }
 
 #[tokio::test(start_paused = true)]

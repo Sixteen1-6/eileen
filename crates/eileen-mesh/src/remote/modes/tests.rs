@@ -39,8 +39,8 @@ fn body(request: &impl Serialize) -> Body {
 }
 
 /// The answer that these are shown.
-fn shows(these: &[Bypass]) -> Result<Body, Refusal> {
-    Ok(body(&ModeNow { bypass: these.to_vec() }))
+fn shows(these: &[Bypass]) -> Body {
+    body(&ModeNow { bypass: these.to_vec() })
 }
 
 /// What goes out at `now`, if anything does.
@@ -60,7 +60,7 @@ fn shown(these: &[Bypass]) -> Modes {
     let mut modes = Modes::default();
     modes.set(these.to_vec(), START);
     assert_eq!(say(&mut modes, START).as_deref(), Some(these));
-    modes.answered(Some(shows(these)));
+    modes.answered(Some(Ok(shows(these))));
     assert!(modes.turned() && !modes.turned());
     modes
 }
@@ -73,7 +73,7 @@ fn a_yes_counts_for_the_connection_that_it_came_over() {
     assert_eq!(say(&mut modes, 10 * SECOND), Some(vec![all(1, 590), all(2, None)]));
     assert_eq!(say(&mut modes, 10 * SECOND), None, "it is on its way");
     assert_eq!(known(&modes, START), [Shows::NotYet; 2], "and may never come");
-    modes.answered(Some(shows(&[all(1, 590), all(2, None)])));
+    modes.answered(Some(Ok(shows(&[all(1, 590), all(2, None)]))));
     assert_eq!((known(&modes, START), modes.turned()), ([Shows::Yes; 2], true));
     assert_eq!(say(&mut modes, 10 * SECOND), None, "it is said once");
 
@@ -84,7 +84,7 @@ fn a_yes_counts_for_the_connection_that_it_came_over() {
     // This one is lost with its connection too.
     modes.lost(false);
     assert_eq!(say(&mut modes, 200 * SECOND), Some(vec![all(1, 400), all(2, None)]));
-    modes.answered(Some(shows(&[all(1, 400), all(2, None)])));
+    modes.answered(Some(Ok(shows(&[all(1, 400), all(2, None)]))));
     assert_eq!(known(&modes, START), [Shows::Yes; 2]);
 }
 
@@ -95,7 +95,7 @@ fn what_is_not_shown_there_is_never_named_again() {
     modes.ended(mode(1));
     modes.lost(false);
     assert_eq!(say(&mut modes, START), Some(vec![all(2, None), one(3, 1), all(4, None)]));
-    modes.answered(Some(shows(&[one(3, 2), all(4, None), all(5, None)])));
+    modes.answered(Some(Ok(shows(&[one(3, 2), all(4, None), all(5, None)]))));
     let now = [Shows::No, Shows::No, Shows::No, Shows::Yes, Shows::No];
     assert_eq!(known(&modes, START), now);
     // It stays so while the user has them on here, also over the next connection.
@@ -104,7 +104,7 @@ fn what_is_not_shown_there_is_never_named_again() {
     modes.lost(false);
     assert_eq!(say(&mut modes, START), Some(vec![all(4, None)]));
     // That one ended comes late, or twice, and ends no other.
-    modes.answered(Some(shows(&[all(4, None)])));
+    modes.answered(Some(Ok(shows(&[all(4, None)]))));
     assert!(modes.turned());
     modes.ended(mode(1));
     assert_eq!((known(&modes, START), modes.turned()), (now, false));
@@ -136,7 +136,7 @@ fn the_newest_alone_is_said_and_one_at_a_time() {
         assert_eq!(say(&mut modes, START), None);
     }
     // The answer is to what was asked, which home has turned off meanwhile.
-    modes.answered(Some(shows(&[all(1, None)])));
+    modes.answered(Some(Ok(shows(&[all(1, None)]))));
     assert_eq!(known(&modes, START), [Shows::No, Shows::No, Shows::NotYet]);
     assert_eq!(say(&mut modes, START), Some(vec![all(3, None)]));
     // Without an answer it is said again.
@@ -155,7 +155,7 @@ fn off_is_said_until_that_computer_has_answered() {
         modes.lost(false);
     }
     assert_eq!(say(&mut modes, START), Some(vec![]));
-    modes.answered(Some(shows(&[])));
+    modes.answered(Some(Ok(shows(&[]))));
     modes.lost(false);
     assert_eq!(say(&mut modes, START), None, "it has nothing any more");
     // Nor is one asked for nothing, which may be too old for it.
@@ -238,7 +238,7 @@ impl Asks {
         let mut made = self.made();
         let (id, name) = made.remove(0);
         assert_eq!(name, name::LIST);
-        self.answer(id, Ok(body(&AgentList { routes: Vec::new(), agents: Vec::new() })));
+        self.answer(id, body(&AgentList { routes: Vec::new(), agents: Vec::new() }));
         made
     }
 
@@ -252,8 +252,8 @@ impl Asks {
         made
     }
 
-    fn answer(&mut self, id: u64, answer: Result<Body, Refusal>) {
-        assert_eq!(self.state.heard(Heard::Answer { id, answer }), []);
+    fn answer(&mut self, id: u64, answer: Body) {
+        assert_eq!(self.state.heard(Heard::Answer { id, answer: Ok(answer) }), []);
     }
 
     /// Turns these on, which that computer then shows.
@@ -306,7 +306,7 @@ fn a_yes_by_the_mode_waits_until_its_agent_is_covered_there() {
     asks.answer(made[0].0, shows(&[one(1, 1)]));
     let made = asks.made();
     assert_eq!(names(&made), [name::PERMIT]);
-    asks.answer(made[0].0, Ok(Body::new()));
+    asks.answer(made[0].0, Body::new());
     assert_eq!(early.try_recv().unwrap(), Ok(Body::new()));
     assert!(is_refused(&mut other), "it is not for that one");
 }

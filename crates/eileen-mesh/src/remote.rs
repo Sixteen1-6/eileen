@@ -216,6 +216,12 @@ impl Remote {
         self.state().shows(id)
     }
 
+    /// This computer sleeps for `time`.
+    #[cfg(test)]
+    pub(crate) fn sleep(&self, time: Duration) {
+        self.clock().sleep(time);
+    }
+
     /// Why a request was not made in all its time, although there is a connection.
     fn not_made(&self) -> MeshError {
         if self.state().waits_for_list() { MeshError::Away(UNLISTED.to_owned()) } else { busy() }

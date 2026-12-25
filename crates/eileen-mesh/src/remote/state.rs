@@ -163,12 +163,12 @@ impl State {
     }
 
     /// The bypass mode is on for these agents there, and for no others.
-    pub(super) fn mode(&mut self, modes: Vec<Bypass>) {
+    pub(crate) fn mode(&mut self, modes: Vec<Bypass>) {
         self.modes.set(modes, self.now);
     }
 
     /// Whether the computer shows this bypass mode.
-    pub(super) fn shows(&self, id: BypassId) -> Shows {
+    pub(crate) fn shows(&self, id: BypassId) -> Shows {
         self.modes.shown(id, self.now)
     }
 

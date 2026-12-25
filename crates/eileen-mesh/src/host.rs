@@ -133,7 +133,7 @@ pub struct Session {
     host: Host,
     agent: AgentId,
     told: Receiver<Told>,
-    /// Whether the bypass mode covers it, as far as it was told.
+    /// Whether the bypass mode covers it, as far as it knows.
     covered: bool,
 }
 
@@ -144,9 +144,9 @@ impl Session {
         loop {
             // Made before the look, so that a change between the two is not missed.
             let changed = self.host.changed();
-            let covered = self.covered();
-            if self.covered != (covered != Covered::No) && !self.told.is_closed() {
-                self.covered = !self.covered;
+            let covered = self.host.book().agents.covered(self.agent);
+            let before = std::mem::replace(&mut self.covered, covered != Covered::No);
+            if before != self.covered && !self.told.is_closed() {
                 return Some(Told::Mode(covered));
             }
             tokio::select! {
@@ -162,10 +162,12 @@ impl Session {
     }
 
     /// Whether the bypass mode covers the agent now, and for how long yet. Look at it when the
-    /// program starts: after that [`Told::Mode`] says when it begins and when it is over.
+    /// program starts: [`Told::Mode`] says when it begins or is over after the last look.
     #[must_use]
-    pub fn covered(&self) -> Covered {
-        self.host.book().agents.covered(self.agent)
+    pub fn covered(&mut self) -> Covered {
+        let covered = self.host.book().agents.covered(self.agent);
+        self.covered = covered != Covered::No;
+        covered
     }
 
     /// Reports what the agent did. The host itself records what the agent was told, which questions
@@ -462,8 +464,7 @@ impl Host {
         let (told, orders) = channel::bounded("mesh.session", MAX_ORDERS);
         let (stop, stopped) = oneshot::channel();
         book.live.insert(agent, Live { told, stop });
-        let covered = book.agents.covered(agent) != Covered::No;
-        let session = Session { host: self.clone(), agent, told: orders, covered };
+        let session = Session { host: self.clone(), agent, told: orders, covered: false };
         let host = self.clone();
         eileen_rt::task::spawn("mesh.session", async move {
             let mut ending = Ending { host, agent, stopped, reason: AgentEnd::Exited };
@@ -517,6 +518,12 @@ impl Host {
         let number = book.record(agent, AgentEvent::Wants(want), now);
         drop(book);
         number.ok_or(CannotAsk::TooMany)
+    }
+
+    /// This computer sleeps for `time`.
+    #[cfg(test)]
+    pub(crate) fn sleep(&self, time: Duration) {
+        self.book().elapsed.sleep(time);
     }
 
     /// The book, in which no bypass mode is on whose time is over.

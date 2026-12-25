@@ -111,19 +111,18 @@ fn nothing_counts_where_nothing_shows_it() {
 
 #[test]
 fn what_has_ended_here_stays_ended_for_as_long_as_its_home_names_it() {
-    let by_person = |agents: &mut Agents| assert!(agents.modes.end(|on| on.id == mode(1)));
-    let by_time = |agents: &mut Agents| assert!(agents.modes.at(600 * SECOND));
-    let by_agent = |agents: &mut Agents| drop(agents.record(id(1), GONE, NOW));
-    let ends: [(&str, &dyn Fn(&mut Agents)); 3] =
-        [("person", &by_person), ("time", &by_time), ("agent", &by_agent)];
-    for (who, end) in ends {
+    for who in ["person", "time", "agent"] {
         let mut agents = shows();
         let ending = Bypass { left_s: Some(600), ..one(1, 1) };
         // Another home names one with the same id, which only a stranger to it would.
         let stays = if who == "person" { all(4, None) } else { all(1, 601) };
         assert_eq!(say(&mut agents, Some(&other()), &[stays]), [stays]);
         assert_eq!(say(&mut agents, Some(&home()), &[ending, all(2, None)]).len(), 2);
-        end(&mut agents);
+        match who {
+            "person" => assert!(agents.modes.end(|on| on.id == mode(1))),
+            "time" => assert!(agents.modes.at(600 * SECOND)),
+            _ => drop(agents.record(id(1), GONE, NOW)),
+        }
         assert_eq!(agents.shown().len(), 2, "{who}: nothing else ended");
         for named in [ending, Bypass { left_s: None, ..ending }, all(1, None)] {
             let shown = say(&mut agents, Some(&home()), &[named, all(3, None)]);

@@ -2,14 +2,19 @@
 //! the input is a word and what goes with it:
 //!
 //! - `agent.<name> {…}`: somebody asks for it. The book of a computer that runs agents settles it,
-//!   and a home makes it of another computer.
+//!   and a home makes it of another computer. With `agent.mode` the user has the bypass mode on.
 //! - `else agent.<name> {…}`: another computer than that home asks the book for it.
 //! - `did {"agent": …, "event": …}`: an agent of that book did something.
+//! - `shows`, `hides`: something there begins to show the bypass mode, or nothing does any more.
+//!   `off <at>`: somebody there ends the one in this place. `hears`: its homes hear what ended.
 //! - `up <run>`: the home has a new connection, to this run of the other computer.
 //! - `entry {…}`: the other computer tells an entry. `ok <at> {…}`, `no <at> <code>` and `late <at>`:
 //!   it answers the open request in this place, refuses it, or takes too long.
+//! - `over {…}`: the other computer says that a bypass mode has ended there.
 //! - `ends <at>`, `leaves <at>`: the time of the caller in this place is over, or it is gone.
+//! - `waits <seconds>`: nothing happens at either for so long.
 
+mod modes;
 #[cfg(test)]
 mod tests;
 
@@ -19,15 +24,18 @@ use std::time::Duration;
 use eileen_contracts::ids::{AgentId, WallTime};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
-    AgentEnd, AgentEntry, AgentEvent, AgentList, AgentNews, AgentPage, MAX_TEXT_BYTES, OneAgent,
-    PermitAgent, PermitAnswer, PermitBy, RouteOffer, Want, WantNeed, name,
+    AgentEnd, AgentEntry, AgentEvent, AgentList, AgentNews, AgentPage, MAX_TEXT_BYTES, ModeEnded,
+    ModeNow, OneAgent, PermitAgent, PermitAnswer, PermitBy, RouteOffer, Want, WantNeed, name,
 };
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use tokio::sync::oneshot::{self, error::TryRecvError};
 
-use crate::agents::{Agents, MAX_AGENTS, MAX_OPEN_WANTS, MAX_RUNNING, NOT_YOURS, Order, is_within};
+use self::modes::{Here, There};
+use crate::agents::{
+    Agents, MAX_AGENTS, MAX_OPEN_WANTS, MAX_RUNNING, NO_MODE, NOT_YOURS, Order, is_within,
+};
 use crate::backend::{Happened, MeshError};
 use crate::link::MAX_MESSAGE_BYTES;
 use crate::node::{AskError, BUSY, Body, Heard, MAX_OPEN, MachineId, Refusal, RunId};
@@ -61,11 +69,21 @@ impl Both {
             self.book.asked(from, word, &with)?;
             return if from == HOME { self.home.asked(word, with) } else { Ok(()) };
         }
-        if word != "did" {
-            return self.home.takes(word, with);
+        match word {
+            "did" => {
+                let Ok(Did { agent, event }) = serde_json::from_str(with) else { return Ok(()) };
+                self.book.did(agent, event)
+            }
+            "shows" | "hides" | "off" | "hears" => self.book.mode(word, with.parse().unwrap_or(0)),
+            "waits" => {
+                let time = Duration::from_secs(with.parse::<u32>().unwrap_or(0).into());
+                self.book.now += time;
+                self.home.now += time;
+                self.book.mode(word, 0)?;
+                self.home.takes(word, "")
+            }
+            _ => self.home.takes(word, with),
         }
-        let Ok(Did { agent, event }) = serde_json::from_str(with) else { return Ok(()) };
-        self.book.did(agent, event)
     }
 }
 
@@ -79,6 +97,10 @@ struct Did {
 const HOME: u8 = 1;
 const ELSE: u8 = 2;
 
+fn machine(from: u8) -> MachineId {
+    MachineId::from_random([from; 16])
+}
+
 /// A computer that runs agents.
 #[derive(Default)]
 struct Book {
@@ -91,16 +113,28 @@ struct Book {
     started: BTreeMap<AgentId, u8>,
     /// What each agent waits for, by the number of its entry.
     wants: BTreeMap<(AgentId, u64), Want>,
-    /// How many calls were allowed, and how many answers of another computer were not taken.
+    /// A second for each request.
+    now: Duration,
+    /// Where its homes have the bypass mode on.
+    modes: There,
+    /// How many calls were allowed, how many of them by the mode, how many yeses by it were not
+    /// taken, and how many answers of another computer were not.
     allowed: u32,
+    by_mode: u32,
+    no_mode: u32,
     not_yours: u32,
 }
 
 impl Book {
     /// Every request is asked twice in a row, as after a cut.
     fn asked(&mut self, from: u8, name: &str, with: &Body) -> Result<(), Broken> {
+        self.now += Duration::from_secs(1);
+        self.mode("waits", 0)?;
+        if name == name::MODE {
+            return self.said(from, with);
+        }
         let offers = [RouteOffer { route: Route::CLAUDE, version: None }];
-        let asker = MachineId::from_random([from; 16]);
+        let asker = machine(from);
         let mut ask = || self.agents.ask(Some(&asker), name, with.clone(), &offers, WallTime(0));
         let settled = match (ask(), ask()) {
             (Ok(first), Ok(again)) if again.order.is_none() && again.news.is_empty() => {
@@ -111,7 +145,13 @@ impl Book {
             }
             (Err(first), Err(again)) if first == again => {
                 self.not_yours += u32::from(first.code == NOT_YOURS);
-                return Ok(());
+                if first.code != NO_MODE {
+                    return Ok(());
+                }
+                self.no_mode += 1;
+                let covers = |permit: PermitAgent| self.modes.covers(from, permit.agent);
+                let wrong = read(with).is_none_or(covers);
+                return if wrong { Err("a yes by the mode was not taken") } else { Ok(()) };
             }
             _ => return Err("the same request again was settled in another way"),
         };
@@ -175,7 +215,12 @@ impl Book {
         if permit.answer != PermitAnswer::Allow || !enough || needs(WantNeed::Other) || !whole {
             return Err("an agent heard a yes that is none");
         }
+        let by_mode = permit.by == PermitBy::Bypass;
+        if by_mode && !self.modes.covers(from, permit.agent) {
+            return Err("an agent heard a yes by a mode that is not on for it");
+        }
         self.allowed += 1;
+        self.by_mode += u32::from(by_mode);
         Ok(())
     }
 
@@ -195,7 +240,11 @@ impl Book {
             if ended || *seq != last + 1 || !fits(event) {
                 return Err("an entry after the end, out of turn or past the limits was recorded");
             }
-            self.last.insert(agent, (*seq, matches!(event, AgentEvent::Ended { .. })));
+            let ends = matches!(event, AgentEvent::Ended { .. });
+            self.last.insert(agent, (*seq, ends));
+            if ends {
+                self.modes.gone(agent);
+            }
             self.waited(agent, *seq, event)?;
         }
         if self.waits(agent).count() > MAX_OPEN_WANTS {
@@ -278,6 +327,7 @@ struct Home {
     gone: BTreeSet<AgentId>,
     /// What was told that an agent wants, and not that it ended.
     wants: BTreeSet<(AgentId, u64)>,
+    modes: Here,
     seen: Seen,
 }
 
@@ -293,12 +343,24 @@ struct Seen {
     refused: u32,
     restarted: u32,
     given_up: u32,
+    /// How often a mode was shown by the other computer, line by line, and how many yeses by one
+    /// that was not were kept back.
+    shown: u32,
+    kept_back: u32,
     turned_away: u32,
 }
 
 impl Home {
     fn asked(&mut self, name: &str, with: Body) -> Result<(), Broken> {
         self.ticks();
+        if name == name::MODE {
+            // It is what the user has on, and no request that waits.
+            if let Some(ModeNow { bypass }) = read(&with) {
+                self.modes.set(&bypass, self.now);
+                self.state.mode(bypass);
+            }
+            return self.goes_on(Vec::new());
+        }
         let (key, reads, page) = (key(name, &with), reads(name), is_page(name, &with));
         let (asker, answer) = oneshot::channel();
         // One on its way keeps its place when its caller is gone.
@@ -353,12 +415,20 @@ impl Home {
                 self.asks_for(&happened)?;
                 happened
             }
+            ("over", _) if self.connected => {
+                let with: Body = serde_json::from_str(with).unwrap_or_default();
+                if let Some(ModeEnded { bypass }) = read(&with) {
+                    self.modes.ended(bypass);
+                }
+                self.state.heard(Heard::Event { name: name::MODE_ENDED.to_owned(), with })
+            }
             ("ok", Some(id)) => {
                 self.answers(id, Ok(serde_json::from_str(rest).unwrap_or_default()))
             }
             ("no", Some(id)) => self.answers(id, Err(Refusal::new(rest, ""))),
             ("late", Some(id)) => {
                 self.open.remove(&id);
+                self.modes.answered(id, None);
                 self.state.heard(Heard::Expired(id))
             }
             _ => Vec::new(),
@@ -369,7 +439,9 @@ impl Home {
     fn links(&mut self, run: u8) -> Vec<Happened> {
         self.open.clear();
         (self.id, self.connected) = (0, true);
-        if self.run.replace(run).is_some_and(|before| before != run) {
+        let other_run = self.run.replace(run).is_some_and(|before| before != run);
+        self.modes.up(other_run);
+        if other_run {
             for became in self.became.values_mut() {
                 became.before |= became.made_now > became.refused_now;
                 (became.made_now, became.refused_now) = (0, 0);
@@ -391,6 +463,7 @@ impl Home {
                 self.given.extend(entries.iter().map(|entry| (agent.id, entry.seq)));
             }
         }
+        self.modes.answered(id, Some(&answer));
         if let Some(Open { key, .. }) = self.open.remove(&id) {
             let became = self.became.entry(key).or_default();
             became.refused_now += u32::from(answer.is_err());
@@ -418,11 +491,15 @@ impl Home {
         }
         let full = self.pages() >= MAX_READS;
         let made = |caller: &Caller| {
-            (caller.page && full) || self.open.values().any(|open| open.key == caller.key)
+            (caller.page && full)
+                || self.open.values().any(|open| open.key == caller.key)
+                || (self.modes.is_asked() && by_mode(&caller.key).is_some())
         };
         if self.listed && self.open.len() < MAX_OPEN && !self.callers.iter().all(made) {
             return Err("somebody waits for a request that is not on its way");
         }
+        let can = self.connected && self.open.len() < MAX_OPEN;
+        self.seen.shown += self.modes.is_right(&self.state, self.now, can)?;
         self.asks_for_what_is_open()
     }
 
@@ -526,6 +603,11 @@ impl Home {
             if id == 1 && name != name::LIST {
                 return Err("a connection that does not start with the list");
             }
+            if name == name::MODE {
+                self.modes.made(id, &with, self.now)?;
+                self.open.insert(id, Open { key, page: false });
+                continue;
+            }
             if !wanted && !reads(&name) {
                 return Err("a request was made that nobody waits for");
             }
@@ -533,6 +615,11 @@ impl Home {
                 let became = self.became.entry(key.clone()).or_default();
                 if became.before {
                     return Err("what an earlier run may have done was asked of a later one");
+                }
+                // One that was made before may have been taken, and is asked again for its answer.
+                let covers = |agent| self.modes.covers(agent, self.now);
+                if became.made == 0 && !by_mode(&key).is_none_or(covers) {
+                    return Err("a yes went out by a mode that is not shown for that agent");
                 }
                 became.made += 1;
                 became.made_now += u32::from(!became.reads);
@@ -560,7 +647,15 @@ impl Home {
             self.seen.settled += 1;
         }
         let given = self.became.get(key).filter(|became| became.answers.contains(&answer));
-        let Some(became) = given else { return Err("somebody got the answer to another request") };
+        let Some(became) = given else {
+            let kept_back = answer.is_err_and(|refusal| refusal.code == NO_MODE);
+            let covers = |agent| self.modes.is_asked() || self.modes.covers(agent, self.now);
+            if !kept_back || by_mode(key).is_none_or(covers) {
+                return Err("somebody got the answer to another request");
+            }
+            self.seen.kept_back += 1;
+            return Ok(());
+        };
         // A computer that is closing refuses like this before it looks what it did.
         let unlooked = answer.is_err_and(|refusal| refusal.code == BUSY);
         if unlooked && became.not_refused > 0 {
@@ -601,6 +696,13 @@ fn key(name: &str, with: &Body) -> String {
 fn permitted(key: &str) -> Option<PermitAgent> {
     let (asked, with): (String, Body) = serde_json::from_str(key).ok()?;
     if asked == name::PERMIT { read(&with) } else { None }
+}
+
+/// The agent, if this request is a yes by the bypass mode.
+fn by_mode(key: &str) -> Option<AgentId> {
+    let permit = permitted(key)?;
+    let by_mode = permit.by == PermitBy::Bypass && permit.answer == PermitAnswer::Allow;
+    by_mode.then_some(permit.agent)
 }
 
 /// Whether a request is for entries, and not for an agent alone.
