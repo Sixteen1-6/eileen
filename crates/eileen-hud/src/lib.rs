@@ -7,8 +7,9 @@
 //! every panel, Back and "Save a test", heard line, live thumbnail) and overlay (indicators,
 //! machine chip, the input lock, what Eileen says, jobs, suggestions, the intent outline)
 //! ([`layout`]). The process's logic ([`session`]) reads state lines, keeps the frame to draw and
-//! turns the clicks that count into input lines; the binary that runs it on the pipe is not built
-//! and says so.
+//! turns the clicks that count into input lines, and its loop ([`process`]) runs that on the core's
+//! two pipes and any [`HudSurface`](eileen_platform::hud::HudSurface). No system has a surface yet,
+//! so the binary says so and ends.
 //!
 //! # Owns
 //!
@@ -16,7 +17,7 @@
 //!   scales and in high contrast, and what it asks the engine that draws a text: how many lines
 //!   the text takes ([`text`]).
 //! - The HUD protocol's reader and writer with the `physical` flag on every input
-//!   ([`protocol`]), and the process's command line ([`cli`]).
+//!   ([`protocol`]), the process's loop ([`process`]) and its command line ([`cli`]).
 //! - The `hud_line` fuzz target's entry (`fuzz_entry`).
 //!
 //! # Does not own
@@ -66,7 +67,9 @@
 //!
 //! # Logs and tracing
 //!
-//! - None yet; WP8 declares its events in `eileen_trace::names`.
+//! - `hud.state_refused`, `hud.undrawn`, `hud.click_lost` and `hud.pipe_broken`
+//!   (`eileen_trace::names`): what kept the HUD from showing a state or handing on a click. None
+//!   of them holds what a state says.
 //!
 //! # Do not change without a decision record
 //!
@@ -80,6 +83,7 @@ pub mod draw;
 #[doc(hidden)]
 pub mod fuzz_entry;
 pub mod layout;
+pub mod process;
 pub mod protocol;
 pub mod session;
 pub mod text;
