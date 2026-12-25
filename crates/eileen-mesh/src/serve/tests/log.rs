@@ -1,12 +1,14 @@
 //! What the log says of a paired computer.
 
 use std::future::Future;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use eileen_trace::EventRecord;
 use eileen_trace::test_support::capture;
 use serde_json::Value;
 use tokio::runtime::Builder;
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 
 use super::SECOND;
 use super::strangers::dialled;
@@ -17,8 +19,8 @@ const THERE: &str = "a paired computer is there";
 const GONE: &str = "a paired computer is gone";
 const CUT: &str = "the connection was cut";
 
-/// The lines of the log about the computer that it calls `name`, while `test` runs: the level of
-/// each, what it says, and why.
+/// The lines of the log about the computer that it calls `name`, or about none if that is empty,
+/// while `test` runs: the level of each, what it says, and why.
 fn logged(name: &str, test: impl Future<Output = ()>) -> Vec<[String; 3]> {
     let runtime = Builder::new_current_thread().enable_all().start_paused(true).build().unwrap();
     let ((), log) = capture(|| runtime.block_on(test));
@@ -68,6 +70,18 @@ fn a_computer_that_comes_and_goes_without_end_does_not_fill_the_log() {
     assert!((2..=4).contains(&lines.len()), "{lines:?}");
     assert_eq!(lines[0], ["INFO", THERE, ""]);
     assert_eq!(lines[lines.len() - 1], ["INFO", GONE, CUT]);
+}
+
+#[test]
+fn what_cannot_be_stored_is_in_the_log_also_when_nobody_waits_for_it() {
+    let lines = shown("", async {
+        let home = Computer::start(parts(paired().0, &Wires::default(), 1), None);
+        home.disk.full.store(true, Ordering::Relaxed);
+        let forgets = timeout(Duration::ZERO, home.node.forget(key(2))).await;
+        assert!(forgets.is_err(), "nobody waits for it any more");
+        settle().await;
+    });
+    assert_eq!(lines, [["WARN", "this computer's Mesh file could not be written", ""]]);
 }
 
 #[test]

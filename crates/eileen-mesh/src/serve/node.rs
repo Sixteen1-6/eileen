@@ -14,11 +14,12 @@ use eileen_stdx::clock::Clock;
 use thiserror::Error;
 use tokio::sync::broadcast;
 use tokio::task::JoinHandle;
+use tokio::time::timeout;
 
-use super::NOT_ALLOWED;
 use super::keep::{Contact, keep};
 use super::listen::listen;
 use super::net::{Listener, Network, Wire};
+use super::{LAST_STORE_DEADLINE, NOT_ALLOWED};
 use crate::agents::SERVES;
 use crate::backend::{Carry, Machine, MeshError, MeshEvent, Pending, Reach};
 use crate::conn::{Conn, End};
@@ -40,7 +41,7 @@ pub type Random = Box<dyn Fn(&mut [u8]) -> io::Result<()> + Send + Sync>;
 
 /// What a [`Node`] is made of.
 pub struct Parts {
-    /// This computer, and those it is paired with.
+    /// This computer, and those it is paired with, as it is stored.
     pub roster: Roster,
     /// Stores the bytes of [`Roster::write`] where the next start reads them. It is called on a
     /// thread that may wait.
@@ -73,7 +74,7 @@ pub enum NodeError {
     /// The change cannot be made.
     #[error(transparent)]
     Roster(#[from] RosterError),
-    /// The change counts now, and is lost when this Eileen ends.
+    /// The change counts now, and is lost when this Eileen ends, unless it can be stored then.
     #[error("this computer's Mesh file could not be written: {0}")]
     NotKept(#[source] io::Error),
 }
@@ -88,8 +89,8 @@ struct Shared {
     clock: Arc<dyn Clock>,
     network: Box<dyn Network>,
     events: broadcast::Sender<MeshEvent>,
-    /// Held while the roster is stored, so that the newest is stored last.
-    stores: tokio::sync::Mutex<()>,
+    /// The roster that was stored last. Held while one is stored, so that the newest comes last.
+    stores: tokio::sync::Mutex<Arc<Roster>>,
     book: Mutex<Book>,
 }
 
@@ -129,7 +130,9 @@ impl Node {
         let Parts { roster, keep, host, release, random, clock, network } = parts;
         let mut run = [0; 16];
         random(&mut run).map_err(NodeError::NoRandom)?;
-        let book = Book { roster: Arc::new(roster), known: BTreeMap::new(), running: false };
+        let roster = Arc::new(roster);
+        let stores = tokio::sync::Mutex::new(Arc::clone(&roster));
+        let book = Book { roster, known: BTreeMap::new(), running: false };
         let node = Self(Arc::new(Shared {
             run: RunId::from_random(run),
             keep,
@@ -139,7 +142,7 @@ impl Node {
             clock,
             network,
             events: channel::broadcast(MAX_EVENTS).0,
-            stores: tokio::sync::Mutex::default(),
+            stores,
             book: Mutex::new(book),
         }));
         drop(node.follow(&mut node.book()));
@@ -197,11 +200,22 @@ impl Node {
         Ok((made, kept.unwrap_or_else(|panicked| Err(panicked.into()))))
     }
 
-    /// Stores the roster as it is once the changes before this one are stored.
+    /// Stores the roster as it is when its turn comes, unless that one is stored already. Nobody may
+    /// wait for it any more, so the log says too when it could not be stored.
     async fn store(self) -> io::Result<()> {
-        let _turn = self.0.stores.lock().await;
-        let node = self.clone();
-        spawn_blocking("mesh.keep", move || (node.0.keep)(&node.roster().write())).await?
+        let mut stored = self.0.stores.lock().await;
+        let roster = self.roster();
+        if Arc::ptr_eq(&roster, &stored) {
+            return Ok(());
+        }
+        let (node, bytes) = (self.clone(), roster.write());
+        let keeps = spawn_blocking("mesh.keep", move || (node.0.keep)(&bytes));
+        let kept = keeps.await.unwrap_or_else(|panicked| Err(panicked.into()));
+        match &kept {
+            Ok(()) => *stored = roster,
+            Err(error) => tracing::warn!(%error, "this computer's Mesh file could not be written"),
+        }
+        kept
     }
 
     /// Makes the book follow the roster. Gives the tasks that now leave a computer.
@@ -260,11 +274,8 @@ impl Node {
         if self.roster().find(key).and_then(Paired::machine) == Some(machine) {
             return Ok(());
         }
-        let (_, kept) = self.change(|roster| roster.met(key, machine)).await?;
-        if let Err(error) = kept {
-            // It gives the same id again after the next start.
-            tracing::warn!(%error, "the id of a paired computer could not be stored");
-        }
+        // If it cannot be stored, the computer gives the same id again after the next start.
+        drop(self.change(|roster| roster.met(key, machine)).await?);
         Ok(())
     }
 
@@ -383,9 +394,10 @@ pub struct Service(Node);
 
 impl Service {
     /// Keeps the connections to the paired computers, and answers those who come to `listener`,
-    /// until `stop` ends. Then it ends the agents here, tells their homes, and says goodbye. That
-    /// takes [`HOST_CLOSE_DEADLINE`](crate::host::HOST_CLOSE_DEADLINE) and
-    /// [`LAST_NEWS_DEADLINE`](super::LAST_NEWS_DEADLINE) at the most.
+    /// until `stop` ends. Then it ends the agents here, tells their homes, says goodbye, and stores
+    /// what is not stored yet. That takes
+    /// [`HOST_CLOSE_DEADLINE`](crate::host::HOST_CLOSE_DEADLINE),
+    /// [`LAST_NEWS_DEADLINE`](super::LAST_NEWS_DEADLINE) and [`LAST_STORE_DEADLINE`] at the most.
     ///
     /// Nobody gives this computer an order before this is polled. So end first whatever agents an
     /// earlier run left behind when it crashed.
@@ -412,6 +424,12 @@ impl Service {
         }
         for keeper in node.leave() {
             drop(keeper.await);
+        }
+        // The process may end after this, and nobody may have waited until the last change was stored.
+        // A task of its own, since it must keep its turn for as long as the disk writes.
+        let stores = spawn("mesh.keep", node.clone().store());
+        if timeout(LAST_STORE_DEADLINE, stores).await.is_err() {
+            tracing::warn!("this computer's Mesh file may be an old one: the disk does not answer");
         }
     }
 }

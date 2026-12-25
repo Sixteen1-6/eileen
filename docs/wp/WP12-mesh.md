@@ -184,14 +184,16 @@ answer.
   open file, of which a program that was started from a terminal on macOS often has 256, so there are no
   more. The plan's limit of 4 for each address would shut out computers behind one router.
 - **Forgetting counts at once**, also while the disk does not answer. It is stored even if nobody waits for
-  that any more, and in its turn, so a forgotten computer does not return with the next start.
+  that any more, and in its turn, so a forgotten computer does not return with the next start. A node that
+  ends waits a second for it, and tries again what could not be stored.
 - **A fault in this program costs a connection and no computer.** A starter that panics when it is asked
   what can start offers nothing. A task that keeps a computer and panics is begun again after 5 s. Whoever
   connects is answered inside the task that runs the node, so a panic there is caught, and ends that
   connection and nothing else.
 - **The log says who came and went, and why**, but for each computer only every 10 s. One that comes and
   goes without end would else push everything else out of it.
-- **Closing takes 17 s at the most.** The agents end, the homes hear how, and then come the goodbyes.
+- **Closing takes 18 s at the most.** The agents end within 12 s, the homes hear how and goodbye within 5,
+  and who is paired is stored within 1.
 
 ## The backend trait, as built
 

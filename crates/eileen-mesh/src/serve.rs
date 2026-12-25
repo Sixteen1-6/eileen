@@ -58,3 +58,5 @@ use crate::conn::End;
 pub const NOT_ALLOWED: &str = "not_allowed";
 /// How long a home has to take in what it was not told yet, once this computer's host has closed.
 pub const LAST_NEWS_DEADLINE: Duration = Duration::from_secs(5);
+/// How long a node that ends waits until it is stored who is paired.
+pub const LAST_STORE_DEADLINE: Duration = Duration::from_secs(1);
