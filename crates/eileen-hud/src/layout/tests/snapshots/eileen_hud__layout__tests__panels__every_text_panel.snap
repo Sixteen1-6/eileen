@@ -155,7 +155,7 @@ strip 1584,16 320x188 opacity 90%
   text 1592,100 304x36 14px #f2f2f2ff lines 2 "Resolve is not running, so I could not add the marker."
   text 1592,142 304x16 12px #b4b4bcff lines 1 "Say \"fix it\" to run the fix."
   fill 1592,164 304x32 r6 #3a3a44ff
-  text 1592,164 304x32 12px bold centre #f2f2f2ff lines 1 "Open Resolve"
+  text 1598,164 292x32 12px bold #f2f2f2ff lines 1 "Open Resolve"
   hit 1592,164 304x32 {"fix":{"error":7}}
 
 # about
