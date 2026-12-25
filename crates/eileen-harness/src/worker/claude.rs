@@ -19,13 +19,16 @@
 //!   A failed or timed out write ends the session because it can leave a partial line on stdin.
 //! - `next` checks every init before handing it to either driver. A CLI under
 //!   `locate::MIN_CLI`, a missing connection or a reported auto-memory folder (D77) kills the
-//!   session at that line (`init::check_init`). Only the worker sends the first init on to the core. Section 3.3.8 also requires the core to hold the worker's
-//!   `PreToolUse` until then, since the stdout reader can fall behind the CLI.
+//!   session at that line (`init::check_init`). Only the worker sends the first init on to the
+//!   core. Section 3.3.8 also requires the core to hold the worker's `PreToolUse` until then, since
+//!   the stdout reader can fall behind the CLI. A turn that failed because the vendor does not
+//!   serve the account kills the session too (`stream::sign_in`).
 //! - Control requests still open when the next turn's init arrives are abandoned, so a CLI that
 //!   drops a reply never fills `stream::control::MAX_OPEN_REQUESTS`, while a reply written
 //!   after its turn's `result` still settles its request.
-//! - An active brain turn supplies its silence deadline for stdout. An idle session can
-//!   wait for its next prompt, and the core controls cancellation of long worker jobs.
+//! - `next` takes the time past which the session is killed: when a brain's turn has been silent
+//!   for too long, or when a worker's job should have begun. An idle session waits for its next
+//!   prompt, and a job that has begun may take as long as its work does, until the core cancels it.
 //! - Dropping `next` is safe. A partly read line stays buffered, and a session being ended
 //!   stays in `ending`, with the deadline of the wait it is in, until its exit and its last
 //!   stderr lines are seen. A cancel kills it there too.
@@ -74,9 +77,10 @@ const EXIT_DEADLINE: Duration = Duration::from_secs(10);
 /// How long `start` waits between two `mcp_status` requests while `eileen` is still pending.
 const STATUS_POLL: Duration = Duration::from_millis(250);
 
-/// The shared driver passes on checked lines and exactly one exit per started session, with
-/// the refusal of an init it held back just before that exit. The exit carries the error the
-/// session was ended for, none when it exited by itself or was told to stop.
+/// The shared driver passes on checked lines and exactly one exit per started session. Just before
+/// that exit comes why the session was ended, when it was for an init or a `result` held back or for
+/// its silence. The exit carries the error the session was ended for, none when it exited by itself
+/// or was told to stop.
 pub(crate) enum Output {
     Line(Line),
     Refused(WorkerRefusal),
@@ -175,6 +179,13 @@ impl ClaudeSession {
         self.kill().await;
     }
 
+    /// [`Self::refuse`], for a reason that a worker gives the core.
+    async fn refuse_as(&mut self, refusal: WorkerRefusal) {
+        // Set before awaiting the kill so a dropped read cannot lose the reason.
+        self.refusal = Some(refusal);
+        self.refuse(super::refusal_error(refusal)).await;
+    }
+
     /// Kills the session for a fault in it, and logs the fault.
     async fn fail(&mut self, fault: DriverError) {
         if let Some(session) = &self.session {
@@ -193,9 +204,7 @@ impl ClaudeSession {
                 // Before the check, which these errors can explain.
                 log_load_errors(session.id, session.init.as_ref(), &init);
                 if let Err(refusal) = check_init(&init) {
-                    // Set before awaiting the kill so a dropped read cannot lose the reason.
-                    self.refusal = Some(refusal);
-                    self.refuse(super::refusal_error(refusal)).await;
+                    self.refuse_as(refusal).await;
                     return None;
                 }
                 session.init = Some((*init).clone());
@@ -216,6 +225,7 @@ impl ClaudeSession {
                 None
             }
             Line::Compacted(compaction) => {
+                session.failed = None;
                 log_compaction(session.id, compaction);
                 Some(Output::Line(Line::Compacted(compaction)))
             }
@@ -229,8 +239,11 @@ impl ClaudeSession {
                 None
             }
             Line::Result(mut result) => {
-                if let Some(failed) = session.failed.take() {
-                    result.after(&failed);
+                let failed = session.failed.take();
+                // No later turn of this session can do better, and the CLI may stay up.
+                if let Some(problem) = failed.and_then(|failed| result.after(&failed)) {
+                    self.refuse_as(WorkerRefusal::Account(problem)).await;
+                    return None;
                 }
                 Some(Output::Line(Line::Result(result)))
             }
@@ -238,6 +251,7 @@ impl ClaudeSession {
             line @ (Line::Assistant(_)
             | Line::ToolResults(_)
             | Line::TextDelta(_)
+            | Line::ApiRetry(_)
             | Line::Partial) => {
                 session.failed = None;
                 Some(Output::Line(line))
@@ -246,7 +260,6 @@ impl ClaudeSession {
             | Line::HookStarted(_)
             | Line::HookResponse(..)
             | Line::PermissionDenied(_)
-            | Line::ApiRetry(_)
             | Line::Unknown { .. }
             | Line::Malformed { .. }) => Some(Output::Line(line)),
         }
@@ -304,7 +317,8 @@ impl ClaudeSession {
                 tokio::select! {
                     biased;
                     () = tokio::time::sleep_until(until) => {
-                        self.fail(DriverError::SilenceDeadline).await;
+                        self.refusal = Some(WorkerRefusal::TimedOut);
+                        self.fail(DriverError::TurnDeadline).await;
                         continue;
                     }
                     body = stdout.next() => body,

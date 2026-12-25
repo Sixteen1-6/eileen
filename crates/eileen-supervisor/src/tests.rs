@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use eileen_trace::test_support::Captured;
 use eileen_trace::{names, test_support};
-use tokio::io::AsyncReadExt as _;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::time::timeout;
 
 use crate::{ChildSpec, MAX_STDERR_LINE, spawn};
@@ -163,6 +163,7 @@ fn helper_entry() {
             let guard = crate::spawn_detached(&helper("block", &dir)).unwrap();
             write_pids(&dir, &guard.pid.to_string());
         }
+        name @ ("in-place" | "in-place-program") => helper_in_place(name, &dir),
         #[cfg(target_os = "linux")]
         name @ ("session" | "parent" | "parent-exits" | "core" | "echo" | "nice" | "ioprio"
         | "tree" | "tree-below" | "tree-unreaped" | "tree-left-in-group" | "tree-forks"
@@ -440,6 +441,62 @@ fn a_quiet_child_leaves_the_blocking_pool_free() {
         forwarded(child.forward_stderr().unwrap()).await;
     });
     drop(block);
+}
+
+/// One whose place a program takes, and that program, which says what it was given and fails.
+fn helper_in_place(mode: &str, dir: &Path) {
+    if mode == "in-place" {
+        let program = helper("in-place-program", dir);
+        let spec = ChildSpec { cwd: Some(dir.into()), env_clear: cfg!(unix), ..program };
+        let ended = crate::run_in_place(&spec).unwrap();
+        // Only Windows comes back, and ends as the program did.
+        #[cfg(windows)]
+        crate::ffi::process::exit_now(ended.code().unwrap().try_into().unwrap());
+        #[cfg(not(windows))]
+        panic!("it came back: {ended}");
+    }
+    let mut typed = String::new();
+    std::io::stdin().read_line(&mut typed).unwrap();
+    let here = Path::new("here").exists();
+    let theirs = std::env::var_os("EILEEN_SV_THEIRS").is_some();
+    say_ready(&format!("{} {here} {theirs} {typed}", std::process::id()));
+    panic!("the program fails on purpose");
+}
+
+#[test]
+fn a_program_run_in_place_is_the_process_to_whoever_started_that() {
+    let dir = TempDir::new("in-place");
+    std::fs::write(dir.0.join("here"), "").unwrap();
+    current_thread().block_on(async {
+        let command = helper("in-place", &dir.0).envs([("EILEEN_SV_THEIRS", "set")]);
+        let mut child = spawn(&ChildSpec { raw_stderr: true, ..command }).unwrap();
+        let pid = child.id().unwrap();
+        child.take_stdin().unwrap().write_all(b"typed\n").await.unwrap();
+        let (ready, _stdout) = read_ready(&mut child).await;
+        let said: Vec<&str> = ready.split(' ').collect();
+        let [program, here, theirs, typed] = said[..] else { panic!("{ready}") };
+        assert_eq!(typed, "typed", "it has the input and the output");
+        assert_eq!(program == pid.to_string(), cfg!(unix), "and on Unix the id");
+        assert_eq!(here, "true", "it runs in the folder of its spec");
+        assert_eq!(theirs == "true", cfg!(windows), "and with the environment of that");
+
+        let mut errors = String::new();
+        let mut stderr = child.take_stderr().unwrap();
+        timeout(EXITS_WITHIN, stderr.read_to_string(&mut errors)).await.expect("it ends").unwrap();
+        assert!(errors.contains("the program fails on purpose"), "it has the errors: {errors}");
+        let status = timeout(EXITS_WITHIN, child.wait()).await.expect("it exited").unwrap();
+        assert_eq!(status.code(), Some(101), "and its end is the end of whoever it replaced");
+    });
+}
+
+#[test]
+fn a_program_that_cannot_run_in_place_says_so() {
+    let dir = TempDir::new("in-place-none");
+    let none = dir.0.join("none");
+    let ran = crate::run_in_place(&ChildSpec::new("test.none", &none));
+    let Err(crate::SupervisorError::Spawn { program, source }) = ran else { panic!("{ran:?}") };
+    assert_eq!(program, none.display().to_string(), "it names the program");
+    assert_eq!(source.kind(), std::io::ErrorKind::NotFound, "and says why");
 }
 
 #[test]

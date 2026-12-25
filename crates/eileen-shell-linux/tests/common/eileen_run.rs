@@ -71,8 +71,8 @@ const DATA: &str = "data";
 /// connection and the signal's handler. With [`STOP_WITHIN`] it stays under the default
 /// profile's slow-timeout (`.config/nextest.toml`, 30 s), so a failure prints its reason.
 const START_WITHIN: Duration = Duration::from_secs(15);
-/// `eileen-runtime`'s `RUNTIME_STOP_WITHIN` (`src/cli/run.rs`), private there: how long the run
-/// waits for blocking tasks still running once the driver has stopped.
+/// `eileen-runtime`'s `RUNTIME_STOP_WITHIN` (`src/cli/process.rs`), private there: how long the
+/// run waits for blocking tasks still running once the driver has stopped.
 const RUNTIME_STOP_WITHIN: Duration = Duration::from_secs(2);
 /// How long the process may take beyond the run's two bounds to exit: libtest's end, on a
 /// loaded runner.
@@ -121,6 +121,7 @@ fn wire(root: &Root<'_>, ports: CorePorts) -> Result<Wired, CliError> {
             origins: Arc::new(NoOrigins),
             tools: core_tools().map_err(|error| CliError::Wiring(error.to_string()))?,
             owner_pipe: owner_pipe(test),
+            session_file: None,
         },
     )?;
     let shell = ShellConfig {

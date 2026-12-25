@@ -313,6 +313,10 @@ pub struct WaitForOutput {
 pub struct SelectionOutput {
     /// The text and its source, if anything was selected.
     pub selection: Option<Selection>,
+    /// Whether the selection may hold more than this text: what comes after it, or something that
+    /// is no text, such as a picture or a table. To put a new text in its place would delete that.
+    #[serde(default)]
+    pub partial: bool,
 }
 
 /// What `desktop_insert_text` returns. Dictation records the length and category only.

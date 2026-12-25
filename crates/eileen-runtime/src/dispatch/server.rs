@@ -560,6 +560,7 @@ impl Shared {
             paths: Vec::new(),
             urls: Vec::new(),
             traceparent: meta.traceparent.filter(|value| is_traceparent(value)),
+            tool_use_id: meta.tool_use_id,
         };
         let input = Envelope {
             seq: 0,

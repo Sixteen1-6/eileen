@@ -1,0 +1,39 @@
+﻿2026-12-23T16:26:12.6122222Z ##[group]Run cargo nextest run --workspace --locked --profile ci
+2026-12-23T16:26:13.6122222Z [36;1mcargo nextest run --workspace --locked --profile ci[0m
+2026-12-23T16:26:14.6122222Z shell: C:\Program Files\Git\bin\bash.EXE --noprofile --norc -e -o pipefail {0}
+2026-12-23T16:26:15.6122222Z env:
+2026-12-23T16:26:16.6122222Z   CARGO_TERM_COLOR: always
+2026-12-23T16:26:17.6122222Z ##[endgroup]
+2026-12-23T16:26:18.6122222Z ────────────
+2026-12-23T16:26:19.6122222Z  [32;1mNextest run[0m ID 6f4e with nextest profile: ci
+2026-12-23T16:26:20.6122222Z     [32;1mStarting[0m 3071 tests across 90 binaries (8 tests skipped)
+2026-12-23T16:26:21.6122222Z         [32;1mPASS[0m [   0.012s] (   1/3071) [35;1meileen-cli::it[0m [34;1margs[0m
+2026-12-23T16:26:22.6122222Z         [31;1mFAIL[0m [   0.850s] ( 540/3071) [35;1meileen-cli::it[0m [36mrun::e2e[0m[36m::[0m[34;1ma_capture_alone_hears_nobody[0m
+2026-12-23T16:26:23.6122222Z   stdout ───
+2026-12-23T16:26:24.6122222Z 
+2026-12-23T16:26:25.6122222Z     running 1 test
+2026-12-23T16:26:26.6122222Z     test run::e2e::a_capture_alone_hears_nobody ... FAILED
+2026-12-23T16:26:27.6122222Z 
+2026-12-23T16:26:28.6122222Z     failures:
+2026-12-23T16:26:29.6122222Z 
+2026-12-23T16:26:30.6122222Z     failures:
+2026-12-23T16:26:31.6122222Z         run::e2e::a_capture_alone_hears_nobody
+2026-12-23T16:26:32.6122222Z 
+2026-12-23T16:26:33.6122222Z     test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 24 filtered out; finished in 0.84s
+2026-12-23T16:26:34.6122222Z     [0m
+2026-12-23T16:26:35.6122222Z   stderr ───
+2026-12-23T16:26:36.6122222Z 
+2026-12-23T16:26:37.6122222Z     thread 'run::e2e::a_capture_alone_hears_nobody' (7788) panicked at crates\eileen-cli\tests\it\run\e2e.rs:370:5:
+2026-12-23T16:26:38.6122222Z     [31;1massertion `left == right` failed: the log says that nothing is heard[0m
+2026-12-23T16:26:39.6122222Z       left: []
+2026-12-23T16:26:40.6122222Z      right: ["microphone"]
+2026-12-23T16:26:41.6122222Z     stack backtrace:
+2026-12-23T16:26:42.6122222Z        0: std::panicking::panic_handler
+2026-12-23T16:26:43.6122222Z                  at /rustc/9b0/library/std/src/panicking.rs:689
+2026-12-23T16:26:44.6122222Z 
+2026-12-23T16:26:45.6122222Z ────────────
+2026-12-23T16:26:46.6122222Z [31;1m     Summary[0m [  83.918s] 3071 tests run: 3070 passed, [31;1m1 failed[0m, 8 skipped
+2026-12-23T16:26:47.6122222Z         [31;1mFAIL[0m [   0.850s] ( 540/3071) [35;1meileen-cli::it[0m [36mrun::e2e[0m[36m::[0m[34;1ma_capture_alone_hears_nobody[0m
+2026-12-23T16:26:30.6122222Z [31;1merror[0m: test run failed
+2026-12-23T16:26:31.6122222Z ##[error]Process completed with exit code 100.
+2026-12-23T16:26:32.6122222Z Post job cleanup.

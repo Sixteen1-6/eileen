@@ -632,9 +632,10 @@ fn a_request_past_a_limit_or_out_of_form_is_refused_and_changes_nothing() {
     let mut agents = started();
     assert_eq!(refused(&mut agents, name::TELL, &tell(1, 1, &long)), TOO_LARGE);
     let question = agents.record(id(1), asked(1), NOW)[0].seq;
-    let answer = AnswerAgent { agent: id(1), question, answers: vec![long] };
-    assert_eq!(refused(&mut agents, name::ANSWER, &answer), TOO_LARGE);
+    let answer = |bytes| AnswerAgent { agent: id(1), question, answers: vec!["x".repeat(bytes)] };
+    assert_eq!(refused(&mut agents, name::ANSWER, &answer(MAX_ANSWER_BYTES + 1)), TOO_LARGE);
     assert_eq!(state(&mut agents, 1), AgentState::Waiting, "the question is still open");
+    ask(&mut agents, name::ANSWER, &answer(MAX_ANSWER_BYTES)).unwrap();
 }
 
 #[test]

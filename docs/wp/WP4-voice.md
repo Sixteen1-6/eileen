@@ -731,10 +731,11 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   of 2026-12-23 (decision D101, whose amendment this waits for), through `ptts` =0.8.2, with `xn`
   held at 0.2.15 in the lock until 2026-12-28, on the CPU in pure Rust.
   - **Files.** The four files it reads (config, tokenizer, default voice, q8 GGUF) are checked
-    against pins in `phonon`, written as `models.toml` entries at Hugging Face revision a924866d
-    (each `file` under the models folder, `tts/phonon-31m-en/...`), by `Model::check_file`, which
-    hashes as it streams and returns the path `ptts` opens. They move into `models.toml` as they
-    are with D101, when `eileen-speech setup` should fetch them; no hub, no network.
+    against their `models.toml` rows at Hugging Face revision a924866d (each `file` under the
+    models folder, `tts/phonon-31m-en/...`), by `Model::check_file`, which hashes as it streams
+    and returns the path `ptts` opens; no hub, no network. Since `wp4/one-model-list` `phonon`
+    keeps only the rows' names: #1002 put the rows in `models.toml`, and `eileen-speech setup`
+    fetches them.
   - **Streaming.** One `ptts` session per voice, kept; each item `ptts` yields (one 80 ms frame,
     or up to 16 when its decoder finds several queued) one `Beat::call`, with `Stop` read before
     each item and each piece. Pieces grow from one frame less 10 ms to one second however the
@@ -774,10 +775,10 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   the recognizer's `Decoder` (`nemotron`), joining `nemo_mel`, `transducer` and the three graphs
   on `ort` (`nemotron::session`), crate-private until the recognizer's thread and the join part
   load it.
-  - **Files.** The four files of section 4.2 are pinned in `nemotron` as `models.toml` entries
-    (under `asr/nemotron-speech-streaming-en-0.6b-560ms`), with `tokens.txt`'s SHA-256 taken from
-    the file, `dc0b4584...88ff`; they move into `models.toml` as they are, by the amendment that
-    lets setup fetch them. The encoder is hashed as a stream and opened by path
+  - **Files.** The four files of section 4.2 are the `models.toml` rows `nemotron-*` (under
+    `asr/nemotron-speech-streaming-en-0.6b-560ms`), with `tokens.txt`'s SHA-256 taken from the
+    file, `dc0b4584...88ff`. #1002 put them there; since `wp4/one-model-list` `nemotron` keeps
+    only their names and no copy of its own. The encoder is hashed as a stream and opened by path
     (`onnx::open_file`); the decoder and the joiner, a few megabytes, are handed over as the bytes
     that were hashed.
   - **Checked at load.** Every input and output of the three graphs, by name, order, element type
@@ -946,7 +947,8 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   - **The thread.** `voice::Voice::start` runs any `Synth` on `eileen-voice`, one clause at a time.
     The thread never waits for room, and a clause that is taken back is stopped and read to its end
     before the next one goes. Dropping `Speaking` stops the clause and closes the queue, and
-    `VoiceThread::join_by` waits for the thread until a time that all engines' threads share.
+    `VoiceThread::join_by` (since the join, `lane::EngineThread::join_by`) waits for the thread
+    until a time that all engines' threads share.
   - **A voice that does not work** costs its sound and nothing else. A run gets 6 times what its
     length took on a quiet PC, between 10 and 20 s. One that takes longer is stopped, and until it
     comes back each clause is only shown. After three failures in a row the voice is not asked any
@@ -1038,6 +1040,119 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
   - **Not measured.** The times above are arithmetic on the voice-stack report's figures. What the
     copy of a real state costs and what a settle costs beside Smart Turn on the slow PC wait for
     the real decoder.
+
+
+- `wp4/s1-speech` (the join, 2026-12-24): `eileen-speech --pipe <name>` runs on the real engines,
+  and `--stub <file>` on stand-ins for the models only, on the same threads and stages.
+  - **The start** (`engines`, `engines::real`). Before anything loads, every listening and voice
+    file is looked for in the data folder's `models`; a missing listening file stops the start
+    with the whole list and the command that fetches it (`eileen-speech setup`). Then Silero
+    (on the connection's thread, since its session is not `Send`), Smart Turn (`eileen-turn`),
+    Nemotron (`eileen-asr`) and Phonon (`eileen-voice`) load one after another, each warmed up
+    where it will run and its warm-up time logged. A load answers on a channel of one with its
+    error as text, and each wait gets what is left of 100 s; past it the start fails naming the
+    engine, under the core's 120 s. The watch thread `eileen-load` logs the engine that holds
+    the start at 100 s also when Silero, on the main thread, is the slow one, and once Silero is
+    back a start with no time left fails naming Silero, not the engine after it. A voice that is
+    missing, fails or is late (the listening engines took the limit) is a warning and a process
+    that listens without speaking; a late voice's thread goes on loading and is waited for at
+    the end like the others.
+  - **The stub** (`stub`). `Lines` is a `Decoder` on the recognizer's thread (a word every six
+    windows, the whole line at the end of the turn, 95 percent sure) and `Tone` a `Synth` on the
+    voice's thread (1,600 samples a character); a turn lost before its words were whole gives
+    its line back. The stub's own stages are gone: the stub runs through `Speech`, `Speaking`,
+    `Asr` and `Voice` as the real engines do.
+  - **One `Stages`** (`stages::Speech`): audio to the listeners; `Speak`, `Cancel` and `Resume`
+    to `Speaking`; `Check` is answered `Unavailable` and `Embed` logged; `fit` tells the voice
+    the room is quiet only while no turn is open and no event waits.
+  - **The end.** The connection drops `Speaking` first, so the voice's queue closes, and then
+    the listening stages, which closes Smart Turn's. `engines::ended` stops the recognizer and
+    joins its thread, Smart Turn's and the voice's within 1.5 s in all (ruling 2): the last two
+    are a `lane::EngineThread` each, which says when its thread has ended. A start that gives
+    up waits the same way (ruling 2, every way out): `engines::NotLoaded` carries the threads
+    already started, a recognizer that failed or was late included (its `Starting::wait`, like
+    Smart Turn's and the voice's, gives the thread back with the error), and `run` waits for
+    them within 1.5 s before it says why. The runtime is built before any engine's thread
+    starts, so a runtime that cannot be built leaves none behind. A late Nemotron's thread is
+    now logged when it is left behind, and an `EngineThread` dropped without the wait logs a
+    warning.
+  - **Systems without ONNX Runtime** (D100, for example Linux on Arm) build the process, which
+    says `--stub` is all that runs there. Nothing there loads the engines, so one crate-level
+    `expect(dead_code)` under that system's `cfg` stands for all of them. CI builds no such
+    system; it was checked by building the crate here with the ONNX Runtime `cfg` made false
+    (clippy, `-D warnings`, lib, binary and tests).
+  - **Kokoro is out** (D101): `kokoro.rs` and `phonemes.rs` held only their plan and are deleted;
+    `models.toml` had no Kokoro rows. The temporary `dead_code` lines are out; two stay with a
+    reason: `Clause::ids_max` (no voice runs over ids since D101) and `Stop::hook` (no engine has
+    a run another thread can stop yet).
+  - **Measured** (Mac, debug build, models warm in the page cache, 2026-12-24,
+    `core::owner_pc`): the whole process up and its `Hello` sent 1.8 s after start; Phonon's
+    "Open Chrome." (16 kHz WAV, never played) heard as "Open Chrome" at 74 percent; a two-second
+    reply, its first sound 10 ms after `Speak`, written to a WAV file. Resident memory 1.31 GB
+    after load and 1.33 GB after the reply: over the 1.25 GB BUILD.md gives the process, as the
+    Mac counts it, where Nemotron alone reads 0.99 to 1.01 GB against about 0.74 GB on Windows.
+    The test holds Windows to 1.25 GB and elsewhere to 1.46 GB, a guard, not a budget; the
+    owner's PC has to measure it (a cold start too).
+  - **Prior art.** `LiveKit` Agents at a1e3c415 (`livekit-agents/livekit/agents/ipc/supervised_proc.py`,
+    `worker.py`, Apache-2.0): a child's prewarm answers its parent with an error string or none
+    within `initialize_process_timeout` (10 s), else it is dumped and killed, and the time is
+    logged. Pipecat at 3a1ca191 (`src/pipecat/pipeline/worker.py`, BSD-2-Clause): every
+    processor's setup under one `setup_timeout_secs` of 20 s, then the `StartFrame` under another,
+    each with an event but no name of the processor. Wyoming satellite at 7a3ba2bc
+    (`wyoming_satellite/satellite.py`, MIT): each service is a task that connects and retries
+    with no limit and no word that it is ready. Taken: an answer with the error as text, one
+    limit for the whole start, the time in the log. Better here: the limit names the slow
+    engine, loads go one at a time so the peak is never two, every missing file is named with
+    the command that fetches it before anything loads, and a voice that fails costs the voice
+    only. Ideas only; no code was copied.
+  - **Evidence.** `stub::tests` and `engines::tests` (stub engines on their real threads, no
+    sleeps), `process::without_the_stub_it_names_every_missing_model_and_the_command_that_fetches_them`,
+    `core::the_speech_process_hears_and_speaks_for_the_core_that_started_it` (the stub through the
+    real pipe), and `core::owner_pc::the_real_engines_hear_a_command_and_answer_it_with_sound`.
+    After the review: `engines::tests::the_end_waits_for_smart_turn_s_thread_to_come_out_of_its_model`,
+    and in `engines::tests::real` `a_voice_late_to_load_costs_only_speech`,
+    `a_missing_voice_costs_only_speech` and
+    `a_load_on_the_main_thread_that_took_the_whole_limit_is_named_late`. After the last check:
+    `engines::tests::real::a_start_that_gives_up_waits_for_the_threads_it_started` (Smart Turn
+    loaded and holding its session, then a recognizer that fails: the error waits for the
+    session to close); it failed with the wait left out, and with the threads dropped.
+    Each rule was broken once and a test failed, but these: telling the voice the room is always
+    quiet goes unseen, since no test yet holds a repair back for an open turn through `Speech`;
+    `engines::real::load` itself runs only with real models (`owner_pc`), so leaving out its call
+    of the late check after Silero is unseen in CI; and the build of a system without ONNX
+    Runtime is not in CI.
+  - **Still to come.** Ruling 16 of the engines design (a replay waits for the slow engines while
+    a question on a replayed frame is open): not built here, so a replayed pause still never ends
+    a turn on Smart Turn's vote. (Done since: #1002 listed Nemotron's and Phonon's files in
+    `models.toml`, so `setup` fetches all of them, and `wp4/one-model-list` made the engines read
+    those rows alone.) `Stop::hook` is not tied to `RunOptions::terminate`. The process returns
+    from `main` after an engine's thread is left behind; returning does not wait for that thread, so the process exits
+    a turn on Smart Turn's vote. `setup` cannot fetch Nemotron and Phonon yet: their pins live in
+    `nemotron.rs` and `phonon.rs` until the `models.toml` rows pass section 4.2's byte-for-byte
+    comparison, so the missing-model message names a command that fetches only two of them.
+    `Stop::hook` is not tied to `RunOptions::terminate`. The process returns from `main` after an
+    engine's thread is left behind; returning does not wait for that thread, so the process exits
+    while it is still in its model and the exit handlers run, which is what ruling 2 wanted to
+    avoid. Its exit without exit handlers needs `process::exit`, which clippy forbids, so the
+    ruling needs an amendment.
+
+- `wp4/one-model-list` (2026-12-24, on `wp4/s1-speech`): one list of model pins. `phonon` and
+  `nemotron` each kept a `PINS` copy of the rows #1002 put in `models.toml`, and Phonon's had
+  drifted: its config and tokenizer named `/resolve/` addresses, which Hugging Face sends on to an
+  address with no host that setup refuses, where `models.toml` rightly names `/raw/` (the same
+  bytes), and its weights and voice named one CDN host of the four. Both copies and their parsing
+  are gone: each engine keeps the names of its rows (`FILES`) and reads them with
+  `models::listed`, so what setup fetches is what the engine checks. Every check is the same
+  (size, SHA-256, the file under the models folder), and so is every error.
+  - **Tests.** `models::tests::the_engines_read_the_rows_of_this_list` failed before the change
+    (`phonon-config`'s `/resolve/` address against the list's `/raw/` one) and passes after it; it
+    also asks that every recognizer and voice row is one an engine reads.
+    `phonon::tests::the_pins_are_models_toml_rows_under_the_models_folder` replaces the two tests
+    that parsed Phonon's copy.
+  - **Design.** The same way Silero and Smart Turn already took theirs (`models::listed` by a
+    name constant in `models`), so all eight speech files and the two listening ones now come
+    from one place. No outside project was read for this change: it removes a copy, and the
+    rows themselves are #1002's.
 
 ## Surprises
 

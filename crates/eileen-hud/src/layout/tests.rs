@@ -20,7 +20,10 @@ mod machine;
 mod panels;
 mod parts;
 mod picks;
+mod readable;
+mod room;
 mod speech;
+mod whole;
 mod words;
 
 /// The HUD's clock in every test.

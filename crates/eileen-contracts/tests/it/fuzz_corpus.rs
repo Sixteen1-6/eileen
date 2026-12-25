@@ -43,3 +43,8 @@ fn uia_text_corpus_replays() {
 fn desktop_state_corpus_replays() {
     replay("desktop_state", fuzz_entry::desktop_state);
 }
+
+#[test]
+fn session_file_corpus_replays() {
+    replay("session_file", fuzz_entry::session_file);
+}

@@ -296,6 +296,21 @@ async fn a_burst_of_refused_calls_loses_no_reply() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_call_is_passed_on_with_the_id_the_cli_gave_its_use() {
+    let mut rig = rig(Options::default());
+    let token = rig.open(2, ShimRole::Worker(ws(2)));
+    rig.doing.set(ws(2), job(2));
+    let mut worker = rig.shim(2, &token, ShimRole::Worker(ws(2))).await;
+    for (id, given) in (1..).zip([Some("toolu_01A"), None]) {
+        let ShimLine::Call(mut line) = call(id, "ask_user") else { panic!("not a call") };
+        line.meta.tool_use_id = given.map(str::to_owned);
+        worker.write(&ShimLine::Call(line)).await;
+        let (_, request) = rig.called().await;
+        assert_eq!(request.tool_use_id.as_deref(), given);
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn only_a_well_formed_traceparent_is_passed_on() {
     let good = "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01";
     let mut rig = rig(Options::default());
