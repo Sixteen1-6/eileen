@@ -60,7 +60,7 @@
 "AppEvent.version_changed.version" = "the app's version string, read from the app itself"
 
 # The desktop: operating-system facts, not page or document text.
-"Monitor.device_path" = "the display's device path from the OS, for example \\\\.\\DISPLAY1"
+"Monitor.device_path" = "the display's device path from the OS, for example \\\\?\\DISPLAY#GSM5B09#..."
 "Monitor.friendly_name" = "the display's model name from its EDID, through the OS"
 "WindowInfo.process" = "the window's executable name"
 "WindowInfo.class" = "the window class name"
