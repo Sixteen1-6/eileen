@@ -202,9 +202,12 @@ impl Out for World {
                 assert!(self.seen && self.is_at_work(), "nobody would hear the answer");
                 let line = self.ran[&number];
                 assert!(line != FREE && (line != BUILD || !self.built), "{line:?} needs no yes");
-                let asks = asks_for(number, "Bash", &json!({ "command": line }));
-                self.calls.insert(call_id(number), number);
-                self.flight.push_back(call(number, APPROVE, asks));
+                // It asks for nothing that it gave up on meanwhile.
+                if self.uses.contains_key(&number) {
+                    let asks = asks_for(number, "Bash", &json!({ "command": line }));
+                    self.calls.insert(call_id(number), number);
+                    self.flight.push_back(call(number, APPROVE, asks));
+                }
             }
             Act::Reply(call, text, answered) if self.is_for_a_permission(call) => {
                 assert!(answered, "an error is a broken tool to the CLI and no denial");
