@@ -118,6 +118,14 @@ Read in their code on 2026-12-23.
 | Zed (`crates/agent_servers`, [51241d4](https://github.com/zed-industries/zed/tree/51241d4/crates/agent_servers), read on 2026-12-24) | `acp.rs` | each message finds its session by its id | there all sessions share one queue without a maximum, and somebody has to ask for the end of one that nobody took; here each has a queue of its own with a maximum, and a session that nobody holds is always told to end |
 | vibe-kanban (`crates/executors`, [09576b3e65](https://github.com/BloopAI/vibe-kanban/tree/09576b3e65/crates/executors), read on 2026-12-24) | the executors | each vendor's CLI behind one trait | there a start hands back a process that somebody else has to end, and only the start shows that a CLI is missing; here one future is the whole agent, and a node offers only what is there |
 | Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2, read on 2026-12-24) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
+| Paradev (`packages`, [e593fe5](https://github.com/ParadevAI/Paradev/tree/e593fe57e33f9782ffc95aa4d2ba044650aae57f/packages), read on 2026-12-25) | `tools/src/operations/workspaces/create.ts`, `host-service/src/workers/tasks/checkpoints.ts`, `host-service/src/runtime/git/save-uncommitted-changes.ts` | a start on another computer names a worktree or the folder itself (decision D111); an undo puts back only what still is as the turn left it; the marks by which git overlooks a change are lifted before anything is kept | a removal that somebody asks for keeps what is new as well, where theirs only warns; the work comes home without a remote; and a folder without git can be undone too |
+| OpenHarness (`cli/src/lib`, [da149ec](https://github.com/autonomous-ai/openharness/tree/da149ec3aba3202cd813ea3146dcdcbac33d272f/cli/src/lib), read on 2026-12-25) | `projectFolder.ts`, `gitProject.ts`, `worktreeDeletion.ts` | making a folder reserves its name; the branch comes first, and only where there is none; one worktree at a time, with ten minutes for it | it looks twice before it removes, and something can change after the second look. Here the copy is moved aside first and looked at there |
+| worktrunk (`src/git`, [df715ed](https://github.com/max-sixty/worktrunk/tree/df715edf81dcbb4a0ba091bc919df9614bda360f/src/git), read on 2026-12-25) | `remove.rs`, `repository/working_tree.rs` | everything is kept before anything is forced, by a copy of the index, so the user's own stays as it is; a branch goes only while it still names the commit that was looked at | what git ignores is kept as well, which its backup leaves out |
+| workmux (`src`, [ed6f3ac](https://github.com/raine/workmux/tree/ed6f3ac961a3ffb132f547fbc3e72603a8322250/src), read on 2026-12-25) | `workflow/cleanup_tree.rs`, `remote/git.rs` | a folder that was moved aside is known again by its device and file number before it is deleted, and no link in it is followed | on Windows as well, where others' removals [went through a junction](https://github.com/openai/codex/issues/34702) and deleted files outside |
+| OpenCode (`packages/core/src`, [16cf4be](https://github.com/anomalyco/opencode/tree/16cf4bee32b7d609fbd7e6116464d10e2fff60dc/packages/core/src), read on 2026-12-25) | `snapshot.ts`, `git.ts` | a git store of its own that borrows the repository's objects, so nothing is written into the user's | its undo takes back all that changed meanwhile, whoever did it. Here only the agent's files go back, byte for byte, since git converts nothing in the store |
+| Codex (`codex-rs/worktree`, [f8cc658](https://github.com/openai/codex/tree/f8cc658d4616a071489aa0d2d67a04b57cb20412/codex-rs/worktree), read on 2026-12-25) | `src/lib.rs`, `src/git.rs` | the filters that the settings name are emptied; the files come in a step of their own; the agent starts in the same subfolder | its worktrees are on no branch, and a hook that the settings name still runs there with git 2.54 |
+| xum ([4e49573](https://github.com/coder/xum/tree/4e4957398f238c21654dc8d82da97d200013050d), ideas only, read on 2026-12-25) | `src/node/utils/gitNoHooksEnv.ts` | every hook and driver that the settings name is turned off by its name | the committed attributes still count, so a file that should have Windows' line ends gets them |
+| Claude Code (closed), by its page on [worktrees](https://code.claude.com/docs/en/worktrees), read on 2026-12-25 | | `.worktreeinclude`, a lock while an agent works, and a worktree without changes goes by itself | the base is what is checked out and not the remote's branch; a name used again overwrites no branch; a file that git ignores counts as something new |
 
 ## What nodes say to each other
 
@@ -417,6 +425,48 @@ What the plan left open:
   carried out and repeated later makes two agents. Closing this takes a word of the cancellation from
   `eileen_mcp`.
 
+## Work folders, as planned
+
+An agent on another computer is to work in the person's own folder or repository. Decision D111 and
+BUILD.md section 2.5, "Work folders", have the rules. None of it is built yet (2026-12-25). Trying git
+2.54.0 on macOS, in new repositories, settled this:
+
+- **A hook has a second home.** One that stands in the settings (`hook.<name>.command`) ran at
+  `worktree add`, at `update-ref` and at `git status` although `core.hooksPath` named an empty folder.
+  `hook.<name>.enabled=false` stops it.
+- **Git deletes without a word.** `git worktree remove` without `--force` ended with 0 and took ignored
+  files, new files that `status.showUntrackedFiles=no` or a `core.excludesFile` hid, changes to files that
+  are marked assume-unchanged, and a whole repository inside an ignored folder.
+- **A kept state can come back changed.** With `core.autocrlf=true`, which the installer of Git for Windows
+  picks by itself, files with LF or mixed line ends came back with other bytes. In a store whose
+  `info/attributes` says `* -text -filter -ident -working-tree-encoding`, with an index that starts empty,
+  every byte came back, and the person's `.git` stayed as it was.
+- **A copy that was moved aside** can still be read by git (`GIT_DIR`, `GIT_WORK_TREE`), and
+  `git worktree remove <old path>` then forgets exactly that one. `prune` would forget every worktree whose
+  folder is away, such as one on a drive that is not plugged in.
+- **Home without a remote.** The checkout held a commit that nobody had pushed. A bundle made with
+  `<branch> --not --remotes` could be fetched at home, one against the base alone could not.
+- **A commit where nobody sits.** Where the settings knew no name, `git commit` put the computer's name into
+  the address. With `user.useConfigOnly=true` it fails instead.
+
+Not tried: an agent in such a copy, git-lfs itself, Windows, Linux and any other version of git.
+
+The order of the work, a pull request or two each:
+
+1. Git starts nothing of the repository's (`eileen_harness::git`).
+2. The check of a folder that a setting, a job or a start names.
+3. Work folders with their records, and new folders in the jobs folder.
+4. A folder by name on a node, one without git at first, and a second agent in it.
+5. The repository's git folder counts as the agent's own. Until then every git command there asks.
+6. Copies, then what comes along into one. From here on an agent can be sent into a project.
+7. Kept states, with what git says came of a turn.
+8. The look at what changed (`mesh_changes`), clearing (`mesh_folder`), and undo. The checkout itself can
+   be asked for once an undo exists.
+9. The coding jobs of `eileen run`.
+10. The work comes home without a remote.
+
+The first real use is tried on a copy of a small test repository and not on anybody's work.
+
 ## Not covered
 
 - Secret keys are not wiped from memory when a line ends; `snow` copies them where Eileen cannot reach.
@@ -424,9 +474,7 @@ What the plan left open:
   the computer there is still the same one. While a code is open, whoever connects learns this computer's
   public key. Neither gives them a line.
 - The link is Eileen's own composition and has had no outside review.
-- A start that names a folder is refused. It waits for the code that makes the jobs folder and checks
-  `jobs.folder` (BUILD.md section 2.15), and for `worker_policy` to name a worker's folder by its path.
-  What happens when two agents write in one folder at once is not decided.
+- A start that names a folder is refused. "Work folders, as planned" says what it waits for.
 - On macOS an agent can use no file tool, since Eileen cannot tell there yet where a path leads.
 - On Windows a node and `eileen run` cannot run at the same time. That needs a way for each to know what
   the other started, such as one Job Object for the whole logon that every child joins first.
