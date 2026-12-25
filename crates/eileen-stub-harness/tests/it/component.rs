@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -89,12 +90,44 @@ impl EffectSource for Effects {
     }
 }
 
-pub(super) struct Inputs(pub(super) mpsc::Sender<Envelope<Input>>);
+/// The core's queue, which the test reads. While it is `full` it takes nothing, and the test still
+/// reads what it was offered.
+pub(super) struct Inputs {
+    pub(super) offered: mpsc::Sender<Envelope<Input>>,
+    pub(super) full: Arc<AtomicBool>,
+}
 
 impl InputSink for Inputs {
     fn send(&self, input: Envelope<Input>) -> Result<(), Backpressure> {
-        self.0.try_send(input).map_err(|_| Backpressure { capacity: 64 })
+        let offered = self.offered.try_send(input);
+        if offered.is_err() || self.full.load(Ordering::Relaxed) {
+            return Err(Backpressure { capacity: 64 });
+        }
+        Ok(())
     }
+}
+
+/// Waits until a session's process runs, which is some time after its endpoints were opened.
+pub(super) async fn spawned(jobs: &Jobs) {
+    let runs = async {
+        while jobs.is_empty() {
+            tokio::task::yield_now().await;
+        }
+    };
+    timeout(HANG, runs).await.expect("no process started");
+}
+
+/// Waits until every task of the component has ended, since each one could still send an input, and
+/// gives what they sent meanwhile.
+pub(super) async fn last_inputs(inputs: &mut mpsc::Receiver<Envelope<Input>>) -> Vec<Input> {
+    let mut last = Vec::new();
+    let ended = async {
+        while let Some(input) = inputs.recv().await {
+            last.push(input.body);
+        }
+    };
+    timeout(HANG, ended).await.expect("a session went on without the component");
+    last
 }
 
 pub(super) struct Shutdown(pub(super) watch::Receiver<bool>);
@@ -113,6 +146,8 @@ impl ShutdownSignal for Shutdown {
 struct Harness {
     effects: mpsc::Sender<Envelope<Effect>>,
     inputs: mpsc::Receiver<Envelope<Input>>,
+    /// Set while the core has no room for an input.
+    full: Arc<AtomicBool>,
     stop: watch::Sender<bool>,
     run: JoinHandle<Result<(), ComponentError>>,
     endpoints: Arc<Endpoints>,
@@ -145,17 +180,18 @@ impl Harness {
         let registry: Arc<dyn SessionEndpoints> = Arc::<Endpoints>::clone(&endpoints);
         let harness = component(&cfg, registry, Arc::new(Redactor::new()));
         let (effects, effect_rx) = mpsc::channel(16);
-        let (input_tx, inputs) = mpsc::channel(64);
+        let (offered, inputs) = mpsc::channel(64);
+        let full = Arc::new(AtomicBool::new(false));
         let (stop, stop_rx) = watch::channel(false);
         let ctx = ComponentCtx {
-            inputs: Box::new(Inputs(input_tx)),
+            inputs: Box::new(Inputs { offered, full: Arc::clone(&full) }),
             effects: Box::new(Effects(effect_rx)),
             data_dir: dir.join("data"),
             session: SessionId::from_parts(1_700_000_000_000, 1),
             shutdown: Box::new(Shutdown(stop_rx)),
         };
         let run = eileen_rt::task::spawn("test.harness", harness.start(ctx));
-        Self { effects, inputs, stop, run, endpoints, jobs, doing }
+        Self { effects, inputs, full, stop, run, endpoints, jobs, doing }
     }
 
     async fn send(&self, command: WorkerCmd) {
@@ -428,6 +464,38 @@ async fn a_cancel_while_the_session_starts_ends_it_at_once_and_closes_its_endpoi
     let both = [format!("open {}", ws()), format!("close {}", ws())];
     assert_eq!(harness.endpoints.calls(), both, "closed before the exit was sent");
     assert_eq!(harness.stop().await, both);
+}
+
+#[tokio::test]
+async fn a_component_whose_task_is_aborted_leaves_no_session_that_is_still_starting() {
+    let dir = Scratch::new();
+    let mut harness =
+        Harness::within(&dir, "driver-pending.ndjson", Endpoints::default(), LONG_START);
+    harness.send(WorkerCmd::Start(core_spec())).await;
+    spawned(&harness.jobs).await;
+    harness.run.abort();
+    assert_eq!(last_inputs(&mut harness.inputs).await, [], "it says no more than at a shutdown");
+    let both = [format!("open {}", ws()), format!("close {}", ws())];
+    assert_eq!(harness.endpoints.calls(), both, "its endpoints are closed");
+    assert!(harness.jobs.is_empty(), "its process is gone");
+}
+
+#[tokio::test]
+async fn a_component_whose_task_is_aborted_leaves_nothing_that_waits_for_the_cores_queue() {
+    let dir = Scratch::new();
+    let mut harness = Harness::new(&dir, "driver-hold.ndjson", Endpoints::default());
+    harness.full.store(true, Ordering::Relaxed);
+    let mut codex = core_spec();
+    codex.route = Route::CODEX;
+    harness.send(WorkerCmd::Start(codex)).await;
+    assert_eq!(harness.next().await, WorkerEvent::Exited { code: None }, "a refused start's exit");
+    harness.send(WorkerCmd::Start(core_spec())).await;
+    harness.until(|event| matches!(event, WorkerEvent::Ready { .. })).await;
+    harness.run.abort();
+    last_inputs(&mut harness.inputs).await;
+    let both = [format!("open {}", ws()), format!("close {}", ws())];
+    assert_eq!(harness.endpoints.calls(), both, "the ready session's endpoints are closed");
+    assert!(harness.jobs.is_empty(), "its process is gone");
 }
 
 #[test]
