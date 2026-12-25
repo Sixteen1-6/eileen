@@ -39,7 +39,7 @@ use std::time::Duration;
 use eileen_contracts::ids::{AgentId, BypassId};
 use eileen_contracts::mesh::{Bypass, BypassCovers, BypassEnds};
 
-/// How many ids are remembered: of all that home had on, and at a node of each home's.
+/// How many ids are remembered: at home of all that were on anywhere, at a node of all its homes'.
 const REMEMBERED: usize = 1024;
 
 /// Whether the bypass mode covers an agent, and for how long yet.
