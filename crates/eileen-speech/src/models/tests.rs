@@ -195,3 +195,27 @@ fn a_checked_file_cannot_be_changed_while_it_is_held() {
         fs::write(&path, b"abd").unwrap();
     });
 }
+
+/// Each engine reads its files from this list alone, so what setup fetches is what the engine
+/// checks: an engine's entry that differed from the list's row of its name would be fetched from
+/// one address and checked as another (Phonon's once pinned `/resolve/` addresses that setup
+/// refuses). Every recognizer and voice entry of the list is one an engine reads.
+#[test]
+fn the_engines_read_the_rows_of_this_list() {
+    let read = crate::nemotron::pins().unwrap().into_iter().chain(crate::phonon::pins().unwrap());
+    let mut names = Vec::new();
+    for (name, model) in read {
+        assert_eq!(model, listed(&name).unwrap(), "{name}");
+        names.push(name);
+    }
+    names.sort();
+    let mut speech: Vec<String> = list()
+        .unwrap()
+        .into_iter()
+        .filter_map(|(name, model)| {
+            matches!(model.role, ModelRole::Asr | ModelRole::Tts).then_some(name)
+        })
+        .collect();
+    speech.sort();
+    assert_eq!(names, speech);
+}

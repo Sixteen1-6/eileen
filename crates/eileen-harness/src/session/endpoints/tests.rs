@@ -280,13 +280,15 @@ async fn a_failed_worker_start_closes_the_registration() {
 }
 
 #[test]
-fn a_failed_connection_is_refused_before_its_exit_and_every_other_start_error_only_exits() {
-    let refused = WorkerEvent::Refused { reason: WorkerRefusal::EileenNotConnected };
+fn a_start_error_the_user_can_be_told_is_refused_before_its_exit_and_others_only_exit() {
     let exited = WorkerEvent::Exited { code: None };
-    assert_eq!(
-        StartError::Driver(DriverError::EileenNotConnected).events(),
-        [refused, exited.clone()]
-    );
+    for (error, reason) in [
+        (DriverError::EileenNotConnected, WorkerRefusal::EileenNotConnected),
+        (DriverError::ReadyDeadline { secs: 120 }, WorkerRefusal::TimedOut),
+    ] {
+        let refused = WorkerEvent::Refused { reason };
+        assert_eq!(StartError::Driver(error).events(), [refused, exited.clone()], "{error:?}");
+    }
     for other in [
         StartError::SpecKind,
         StartError::Endpoints(EndpointError::Random),
