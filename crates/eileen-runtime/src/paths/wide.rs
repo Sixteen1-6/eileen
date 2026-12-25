@@ -382,11 +382,12 @@ impl RunWide {
         Self { toolchains, credentials, browser_profiles, unresolved, bases, ..self }
     }
 
-    /// Eileen's data folder `path`, a full path, as the scope holds it: its final path through
-    /// `probe`, or as written when the probe cannot read one, which counts in
+    /// A folder of the run's own, `path`, a full path, as a scope holds it (Eileen's data folder,
+    /// or the user's jobs folder): its final path through `probe`, the parts that are not there yet
+    /// included, or as written when the probe cannot read one, which counts in
     /// [`RunWide::unresolved`].
     #[must_use]
-    pub fn data_folder(
+    pub fn final_folder(
         &mut self,
         path: String,
         probe: &dyn PathProbe,
@@ -402,7 +403,8 @@ impl RunWide {
     /// directories and its snapshot) as their final paths, which is what the classifier compares
     /// with, so a job in a folder reached through a link is still the job's.
     ///
-    /// Only in Linux's form: Windows' are taken as written, as they always were. A folder stays
+    /// Only in Linux's form: Windows' are taken as written, as they always were, so whoever makes a
+    /// job's folder gives its final path ([`RunWide::final_folder`]). A folder stays
     /// as written, which matches no more than itself, when:
     ///
     /// - the probe cannot read it;

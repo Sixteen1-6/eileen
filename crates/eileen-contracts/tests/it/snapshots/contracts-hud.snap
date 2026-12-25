@@ -199,6 +199,51 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ],
       "type": "object"
     },
+    "HudBypass": {
+      "description": "The bypass mode while it is on (section 2.20): for what, for how long yet, and how many calls it\nlet through.",
+      "properties": {
+        "covers": {
+          "description": "Each thing that it is on for.",
+          "items": {
+            "$ref": "#/$defs/HudBypassCover"
+          },
+          "type": "array"
+        },
+        "let_through": {
+          "description": "How many calls it let through that would have asked or been refused, since it was last off\nfor everything.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "covers",
+        "let_through"
+      ],
+      "type": "object"
+    },
+    "HudBypassCover": {
+      "description": "One thing that the bypass mode is on for.",
+      "properties": {
+        "seconds_left": {
+          "description": "Seconds left, or `None` when it lasts until the user turns it off. It is no time of day,\nbecause the mode's clock counts sleep and no program can set it. The core sends the state\nagain as the time runs down.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "what": {
+          "description": "What, as it is said after \"for\": a task's name, \"everything on this computer\", or the name of\nanother computer or of an outside agent.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "what"
+      ],
+      "type": "object"
+    },
     "HudInput": {
       "description": "What a HUD click or text box sends. Every variant a click can send has a grammar entry or a\nhotkey; spoken first-run choices and consent are recognised by the core from the microphone,\nnever accepted from a HUD line. Unknown fields are refused.",
       "oneOf": [
@@ -580,6 +625,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "back"
           ],
           "type": "object"
+        },
+        {
+          "const": "end_bypass",
+          "description": "Turn the bypass mode off, for everything that it is on for (section 2.20). Eileen then asks\nagain as it does without the mode, so this needs no physical click, and sent twice it changes\nnothing more.",
+          "type": "string"
         },
         {
           "additionalProperties": false,
@@ -1302,7 +1352,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         "indicators": {
           "$ref": "#/$defs/Indicators",
-          "description": "The small indicators, and what the strip's Back and \"Save a test\" act on."
+          "description": "The small indicators, what the strip's Back and \"Save a test\" act on, and the bypass mode."
         },
         "input_lock": {
           "description": "The name of the job holding the mouse and keyboard.",
@@ -1452,11 +1502,22 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "type": "object"
     },
     "Indicators": {
-      "description": "The small indicators, and what the strip's Back and \"Save a test\" act on.",
+      "description": "The small indicators, what the strip's Back and \"Save a test\" act on, and the bypass mode.",
       "properties": {
         "brain_warming": {
           "description": "The brain is warming up.",
           "type": "boolean"
+        },
+        "bypass": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/HudBypass"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The bypass mode while it is on, so the strip shows its bar, which stays when the rest of the\nHUD hides (section 2.20)."
         },
         "desktop_jobs_paused": {
           "description": "Desktop jobs are paused.",

@@ -17,7 +17,7 @@ use eileen_contracts::harness::{
 };
 use eileen_contracts::ids::WorkerSessionId;
 use eileen_contracts::ids::{Envelope, JobId, MonoTime, SessionId, TraceCtx, WallTime};
-use eileen_contracts::jobs::{CallOrigin, Route};
+use eileen_contracts::jobs::{CallOrigin, JobKind, Route};
 use eileen_contracts::ports::{
     Backpressure, ComponentCtx, ComponentError, EffectSource, InputSink, ShutdownSignal,
 };
@@ -51,6 +51,9 @@ struct Endpoints {
     grounds: Mutex<Vec<SessionGrounds>>,
     refuse: bool,
     opened: Notify,
+    /// Held by a test while an `open` waits, as one that reads a slow disk does. Waiting for it
+    /// panics on a runtime thread.
+    slow: tokio::sync::Mutex<()>,
 }
 
 impl Endpoints {
@@ -70,6 +73,7 @@ impl SessionEndpoints for Endpoints {
         self.calls.lock().unwrap().push(format!("open {session}"));
         self.grounds.lock().unwrap().push(grounds.clone());
         self.opened.notify_one();
+        drop(self.slow.blocking_lock());
         if self.refuse {
             return Err(EndpointError::AlreadyOpen);
         }
@@ -169,14 +173,15 @@ impl Harness {
 
     /// [`Harness::new`], with `init_deadline` as each session's readiness deadline.
     fn within(dir: &Path, script: &str, endpoints: Endpoints, init_deadline: Duration) -> Self {
+        Self::of(dir, config(dir, script, init_deadline), endpoints)
+    }
+
+    /// The component over `cfg`, with a registry of jobs and a record of its own.
+    fn of(dir: &Path, cfg: HarnessConfig, endpoints: Endpoints) -> Self {
         let endpoints = Arc::new(endpoints);
         let jobs = Jobs::new();
         let doing = Doing::default();
-        let cfg = HarnessConfig {
-            jobs: Some(jobs.clone()),
-            doing: doing.clone(),
-            ..config(dir, script, init_deadline)
-        };
+        let cfg = HarnessConfig { jobs: Some(jobs.clone()), doing: doing.clone(), ..cfg };
         let registry: Arc<dyn SessionEndpoints> = Arc::<Endpoints>::clone(&endpoints);
         let harness = component(&cfg, registry, Arc::new(Redactor::new()));
         let (effects, effect_rx) = mpsc::channel(16);
@@ -328,6 +333,56 @@ async fn a_worker_opens_with_the_folder_and_environment_its_process_starts_with(
         assert!(!kept.contains_key(denied), "the denylist ran before the grounds");
     }
     harness.stop().await;
+}
+
+/// The session of a general job, as the core sends it.
+fn general_spec() -> Box<SessionSpec> {
+    let cwd = format!("jobs/{}/2026-12-23-hello-txt", ws());
+    Box::new(SessionSpec { kind: JobKind::General, cwd, ..*core_spec() })
+}
+
+#[tokio::test]
+async fn a_general_job_works_in_its_own_folder_in_the_jobs_folder_and_a_fresh_process_too() {
+    let dir = Scratch::new();
+    let jobs = dir.join("home").join(".eileen").join("jobs");
+    let base = config(&dir, "driver-hold.ndjson", HANG);
+    let cfg = HarnessConfig { jobs_dir: Some(jobs.clone()), ..base };
+    let mut harness = Harness::of(&dir, cfg, Endpoints::default());
+    harness.send(WorkerCmd::Start(general_spec())).await;
+    assert!(matches!(harness.next().await, WorkerEvent::Ready { .. }), "readiness first");
+    harness.send(WorkerCmd::Recycle).await;
+    assert!(matches!(harness.next().await, WorkerEvent::Ready { .. }), "the fresh process");
+    let folder = jobs.join("2026-12-23-hello-txt").display().to_string();
+    let grounds = harness.endpoints.grounds.lock().unwrap().clone();
+    assert_eq!(grounds.len(), 2, "two processes");
+    for grounds in grounds {
+        assert_eq!(grounds.cwd, folder, "where it starts");
+        assert_eq!(grounds.job_folders, [folder.as_str()], "nothing else of the jobs folder");
+    }
+    assert_eq!(fs::read_dir(&jobs).unwrap().count(), 1, "one folder for the one job");
+    harness.stop().await;
+}
+
+#[test]
+fn a_general_job_whose_folder_cannot_be_made_only_exits_and_the_log_names_no_path() {
+    let dir = Scratch::new();
+    let home = dir.join("home-of-ada");
+    fs::write(&home, "a file where the home goes").unwrap();
+    let base = config(&dir, "worker-hello.ndjson", HANG);
+    let cfg = HarnessConfig { jobs_dir: Some(home.join("jobs")), ..base };
+    let ((), logs) = with_logs(async {
+        let mut harness = Harness::of(&dir, cfg, Endpoints::default());
+        harness.send(WorkerCmd::Start(general_spec())).await;
+        assert_eq!(harness.next().await, WorkerEvent::Exited { code: None });
+        // The harness goes on: another job starts and ends.
+        harness.send(WorkerCmd::Start(core_spec())).await;
+        assert!(matches!(harness.next().await, WorkerEvent::Ready { .. }));
+        assert_eq!(harness.stop().await.len(), 2, "endpoints for the second alone");
+    });
+    let faults = faults(&logs);
+    let [fault] = faults.as_slice() else { panic!("one fault: {faults:?}") };
+    assert!(fault.contains("folder in the jobs folder"), "{fault}");
+    assert!(!format!("{logs:?}").contains("home-of-ada"), "{logs:?}");
 }
 
 #[tokio::test]
@@ -517,6 +572,25 @@ async fn a_cancel_while_the_session_starts_ends_it_at_once_and_closes_its_endpoi
     let both = [format!("open {}", ws()), format!("close {}", ws())];
     assert_eq!(harness.endpoints.calls(), both, "closed before the exit was sent");
     assert_eq!(harness.stop().await, both);
+}
+
+#[tokio::test]
+async fn a_cancel_while_the_endpoints_open_ends_the_session_once_they_are_closed() {
+    let dir = Scratch::new();
+    let mut harness = Harness::new(&dir, "worker-hello.ndjson", Endpoints::default());
+    let endpoints = Arc::clone(&harness.endpoints);
+    let disk = endpoints.slow.lock().await;
+    harness.send(WorkerCmd::Start(core_spec())).await;
+    harness.opened().await;
+    harness.send(WorkerCmd::Cancel).await;
+    let early = timeout(Duration::from_millis(200), harness.inputs.recv()).await;
+    assert!(early.is_err(), "no exit while its endpoints still open: {early:?}");
+    drop(disk);
+    assert_eq!(harness.next().await, WorkerEvent::Exited { code: None });
+    let both = [format!("open {}", ws()), format!("close {}", ws())];
+    assert_eq!(harness.endpoints.calls(), both, "closed before the exit was sent");
+    assert_eq!(harness.stop().await, both);
+    assert!(recorded_envs(&dir).is_empty(), "no process ran");
 }
 
 #[tokio::test]

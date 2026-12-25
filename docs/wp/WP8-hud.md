@@ -197,46 +197,41 @@ is still open. The platform-neutral parts that need no window are built ahead of
   goes, and the row neither moves nor crowds out a control but the heard line
   (`back_and_save_neither_move_nor_crowd_out_a_control_but_the_heard_line`). Still to come from the
   core: offering the two, and doing what a click asks.
+- The bar of the bypass mode (BUILD.md section 2.20): the row right after the mic, with the time
+  left, what the mode is on for, how many calls it let through, and "Ask me again", which sends
+  `HudInput::EndBypass`. It shows while the core sends `Indicators.bypass`, and a state line without
+  that field shows none. Every screen keeps room for it beside the mic, whatever else is on the
+  strip (`every_screen_has_room_for_the_bar`). While the HUD hides, as for a film,
+  `eileen_hud::layout::while_hidden` lays out the bar by itself, and `Session::shows` tells whoever
+  holds the windows whether there is anything to show. The `hud_line` fuzz entry now also draws each
+  state as it is while the HUD hides, and checks that the bar is there when the mode is on, only
+  then, and that nothing else stays. Still to come here: the list of the calls it let through. From
+  the core: holding the mode, counting those calls, and ending the mode at a click. From other
+  packages: the click that turns the mode on, the phrase "ask me again", and the menu bar or tray
+  icon.
 - The question the layout asks the engine that draws the text, how many lines a text takes
   (`eileen_hud::text::TextMeasure`), and every text that may wrap moved over to it (Decisions).
   The renderer has to answer it, and to draw a text as `eileen_hud::draw::Text` says.
-- The HUD process's loop (`eileen_hud::process`): it reads the core's state lines from one pipe,
-  draws each new frame on any `HudSurface`, waits for the next event or for the next step of a
-  countdown, and writes the clicks that count to another pipe. A monitor that changed gets the frame
-  again even when it stays the same, because the system may have moved the windows. When something
-  else has moved one, all that shows counts as new too, because a click finds its button by the
-  place that the frame gave it. Windows that fail to draw are hidden and tried again, and after five
-  failures in a row, each a second or more after the last, the process ends, so that the core starts
-  another. A frame that the surface has no way to draw ends nothing, since another process could not
-  draw it either. It is tested on a surface that a test plays. On a Mac the binary runs it in the
-  windows of `eileen-hud-mac` ([WP13-macos.md](WP13-macos.md), "The HUD's program on a Mac");
-  elsewhere it says that it is not built yet.
 
 ## Surprises
 
-- WP0's provisional `HudSurface::draw(&DrawList)` could not carry the layout's frame. Its
-  `DrawList` held fills, one-line texts at a point and images: no layers for the overlay and the
-  strip, no strokes, icons, text boxes or hit areas. The crate table also let `eileen-hud` depend on
-  `eileen-hud-win` but not on `eileen-platform`, whose trait it drives. The amendment
-  [2026-12-25-mac-hud.md](../revisions/2026-12-25-mac-hud.md) replaced both (Decisions, "A surface
-  shows and waits").
+- The renderer's interface is WP0's provisional `eileen_platform::HudSurface::draw(&DrawList)`
+  (BUILD.md section 3.4), whose `DrawList` holds only fills, one-line text at a point and images:
+  no layers for the overlay and the strip, no strokes, icons, text boxes or hit areas, and the
+  strip needs the hit areas to turn a physical click into a `HudInput`. The crate table also lets
+  `eileen-hud` depend on `eileen-hud-win` but not on `eileen-platform`, whose trait it drives.
+  The layout's draw list therefore lives in `eileen_hud::draw` for now. Before the HUD process is
+  built, an amendment gives `eileen_platform::DrawList` this shape (or moves it there) and
+  settles how `eileen-hud` reaches the trait.
 
 - BUILD.md section 3.3.6 lists the inputs the core ignores unless physical: approvals, mute
   changes, heard lines, draft and line approvals, accepted route proposals, "start it anyway" and
   first-run consent. It leaves out `ContinueDesktopJobs`, which lifts the pause after the user took
   over, and `Answer` and `Fix`, which agree to something as an approval does. The HUD sends the
   `physical` flag with every input either way; whether the core should require it for those three
-  is for the owner. It listed the click that mutes too, which can only stop the microphone. Since
-  the amendment [2026-12-25-mac-hud.md](../revisions/2026-12-25-mac-hud.md) the core takes that one
-  without the flag, as it takes the Linux tray's mute item, so the HUD's mic button mutes on Linux
-  and on a Mac too, where no click counts as physical.
-
-- No surface draws a picture (`Item::Image`) yet, and one that a surface cannot draw hides the HUD
-  whole, because the picture of a question is part of what a click on it agrees to. Nothing sends
-  one yet either. Before the core sends the first, the layout has to ask the surface which pictures
-  it can show, as it asks how many lines a text takes, and say in the picture's place that it is
-  missing, without the click. A live thumbnail that cannot show leaves its box empty instead: no
-  click agrees to anything by it.
+  is for the owner. The other way round, a click that asks for mute can only stop the microphone,
+  so the core could take it without the flag, as it takes the Linux tray's mute item. The HUD's
+  mic button would then mute on Linux too, where no click counts as physical.
 
 - `HudInput` has no way to answer a settings proposal's `ProposalId` by click, so the panel
   says "Say yes to apply it.", and a Claude session's question has no option to click, so it
@@ -294,6 +289,14 @@ is still open. The platform-neutral parts that need no window are built ahead of
   meant for the one before it. The amendment that pins the `hud` module should number the state
   lines and have each click bring the number of the one it was made on, so the core can drop such a
   click.
+
+- The core cannot see whether the bypass mode's bar is on the screen. BUILD.md section 2.20 ends the
+  mode 10 s after the last thing that shows it has closed or ended, and for the HUD that is its
+  process. So the program that runs [`eileen_hud::session`] has to end when it cannot draw, instead
+  of going on without the bar. A state line that it cannot read is the other case: the last state's
+  bar stays, but a mode that began with that line shows nowhere. Mesh has the other computer answer
+  with what it shows (`eileen_contracts::mesh::ModeNow`), and the HUD could do the same once the core
+  holds the mode.
 
 - A draft held whole that is taller than the work area, or has a line longer than 24 rows,
   cannot be approved from its panel, because panels have no paging yet (the about panel has the
@@ -667,67 +670,43 @@ is still open. The platform-neutral parts that need no window are built ahead of
     drawn for another (`a_text_is_drawn_with_the_width_size_and_weight_it_was_measured_with`), and
     no answer can push anything out of its place
     (`whatever_the_engine_answers_everything_stays_in_place`).
-  - **Since.** The engine that answers is the surface that draws, so the question is part of
-    `eileen_platform::hud`, where the frame's types and the surface's trait are too.
-
-- A surface shows and waits, and decides nothing. `eileen_platform::hud` holds the frame's types and
-  the trait `HudSurface`: how much room a text takes, the monitor, the user's double-click time,
-  draw, hide, one wait for the next event, and a waker for other threads. A click is a place, with
-  whether it passed the system's check and how long ago the button went down. What it means, and
-  whether it counts, is `eileen_hud::session`'s. WP0's trait handed out a `HudInput`, so each
-  system's crate would have had to find what was under the pointer and judge whether it had shown
-  for long enough.
-  - **Read.** GLFW's
-    [cocoa_window.m](https://github.com/glfw/glfw/blob/3.4/src/cocoa_window.m) and SDL's
-    [SDL_cocoaevents.m](https://github.com/libsdl-org/SDL/blob/release-3.2.0/src/video/cocoa/SDL_cocoaevents.m)
-    (both zlib), winit's
-    [pump_events.rs](https://github.com/rust-windowing/winit/blob/v0.30.12/src/platform/pump_events.rs)
-    (Apache-2.0) and gpui's `PlatformWindow` in
-    [platform.rs](https://github.com/zed-industries/gpui/blob/cdd4e3f8a47e338e8a0f0142f8072668e9612cc6/crates/gpui/src/platform.rs)
-    (Apache-2.0). Ideas only; no code was copied.
-  - **The same.** From GLFW and SDL, the program asks the window library to wait, with a time after
-    which it stops, and an empty event that any thread may post ends the wait. From gpui, the
-    layout's output is a plain list, a platform's window only draws it, and a stand-in window takes
-    its place in tests.
-  - **Better here.** gpui and winit call the program back, a callback for each kind of event, so
-    what happens in which order is the system's to say and a test has to play the system. Here there
-    is one wait and one answer, and the loop that uses it is ordinary code. winit warns that a
-    program which waits so must still draw when macOS asks it to: these windows show a finished
-    picture and never draw on demand. A frame with something in it that the surface cannot draw is
-    refused whole, because a click here may only agree to what shows; gpui's answer tells only
-    whether the scene was presented. The event's own time comes with a click, so a HUD that was busy
-    judges it by what showed when it was made.
-
-- The HUD's process is one loop over that wait, and each of its two pipes has a thread of its own
-  with a short queue (`eileen_hud::process`).
-  - **Read.** Two bars that a program feeds with JSON on one pipe and that send each click back on
-    another: i3bar's [child.c](https://github.com/i3/i3/blob/4.24/i3bar/src/child.c) (BSD-3-Clause)
-    and swaybar's
-    [status_line.c](https://github.com/swaywm/sway/blob/1.11/swaybar/status_line.c) and
-    [i3bar.c](https://github.com/swaywm/sway/blob/1.11/swaybar/i3bar.c) (MIT). Ideas only; no code
-    was copied.
-  - **The same.** All that waits on the pipe is read before anything is drawn, and only the last
-    state is.
-  - **Better here.** Both bars hold a line of any length in memory; here what is over the protocol's
-    limit is skipped as it comes. When a program stops reading and its pipe is full, a click makes
-    i3bar wait for it and makes swaybar close both pipes. Here a click waits in a queue of 16, and
-    one that finds it full is lost and logged, while the HUD goes on
-    (`a_click_the_core_does_not_read_is_lost_and_the_hud_goes_on`). swaybar also gives its program up
-    at the first line that it cannot parse; here the HUD says that what it shows may be old, and the
-    next state puts it right (`a_line_the_hud_cannot_read_shows_that_it_is_out_of_date`). A click is
-    judged after every line that came before it
-    (`a_click_knows_what_the_core_said_before_it`), and one made while more lines wait than the HUD
-    reads at once counts only if it works at once
-    (`a_hud_that_is_behind_takes_only_the_clicks_that_work_at_once`). A HUD that starts, as the core
-    starts it again after a fault, asks first whether an app has the screen, so it never shows up on
-    somebody's slides
-    (`a_hud_that_starts_while_an_app_has_the_screen_shows_once_it_has_gone`).
-
+  - **Later.** The engine that answers is the surface that draws, so the question moves to
+    `eileen_platform::HudSurface` with the amendment that gives that trait this crate's draw list.
 - On the strip, the rows that change most often come last: controls first (the mic, approvals,
   the lease, queued jobs, the open panel, Back and "Save a test"), then the heard words, which
   change as they stream, then the thumbnail. Streaming words therefore never move a button under
   the pointer, and controls keep the room when it is short. "Save a test" can come and go with
   every request, so its row is the last of the controls but for the greyed line that a click runs.
+- The bypass mode's bar is the last thing to leave the screen: it comes right after the mic, no
+  other row takes its room, and it stays by itself while the rest of the HUD hides.
+  - **Read.** Chromium's bar while a tab or the screen is shared,
+    [screen_capture_notification_ui_views.cc](https://github.com/chromium/chromium/blob/140.0.7339.80/chrome/browser/ui/views/screen_capture_notification_ui_views.cc)
+    (BSD-3-Clause), Android's chip while the screen is recorded,
+    [ScreenRecordChipViewModel.kt](https://github.com/aosp-mirror/platform_frameworks_base/blob/android-16.0.0_r2/packages/SystemUI/src/com/android/systemui/statusbar/chips/screenrecord/ui/viewmodel/ScreenRecordChipViewModel.kt)
+    (Apache-2.0), and how three coding agents show that they no longer ask: Gemini CLI's
+    [ApprovalModeIndicator.tsx](https://github.com/google-gemini/gemini-cli/blob/65067659da4db7a7f354379b7aa118b3cf2b749a/packages/cli/src/ui/components/ApprovalModeIndicator.tsx),
+    Cline's
+    [AutoApproveBar.tsx](https://github.com/cline/cline/blob/v3.45.0/webview-ui/src/components/chat/auto-approve-menu/AutoApproveBar.tsx)
+    and Roo Code's
+    [AutoApproveDropdown.tsx](https://github.com/RooCodeInc/Roo-Code/blob/v3.40.0/webview-ui/src/components/chat/AutoApproveDropdown.tsx)
+    (all Apache-2.0). Ideas only; no code was copied.
+  - **The same.** From Chromium, a bar of its own for as long as it lasts, with the button that ends
+    it. From Android, the time on it, in a colour of its own.
+  - **Better here.** Chromium's bar has a "Hide" link, and the sharing goes on without it. Here only
+    the end of the mode takes the bar away: it keeps its room on a screen with no room for anything
+    else, and it is never fainter than 85 percent. Ending Android's recording takes two taps, one on
+    the chip and one in a dialog. Here one click is enough, whoever makes it, and it works at once,
+    also while the display is out of date or a drawing failed, because all it can do is make Eileen
+    ask again (`a_click_ends_the_mode_at_once_whoever_made_it`). The three agents say in their own
+    window that they do not ask ("YOLO" in Gemini CLI and Cline, which sends the user to its settings
+    to turn it off), without an end in time or a word on what went through. Here the bar says until
+    when, and how many calls the mode let through.
+  - The time is rounded up, and it is that of whatever lasts longest, which is also named first, so
+    nobody takes the mode for over while something is still allowed. Several names start with their
+    number ("For 3: "), because a line that is cut would not say how many are missing. While the
+    display is out of date the bar stays and says "Everything may be allowed".
+  - While the HUD hides, the bar leaves out what the mode is on for. It hides for an audience, among
+    others, and the name of a task is not for them.
 - An open panel takes the room it needs on the strip before the row of Back and "Save a test", the
   heard words and the thumbnail, which show only in what it leaves: the panel is what the user
   asked to see, or a question to answer, and placing it after them would let them move its
@@ -744,9 +723,9 @@ is still open. The platform-neutral parts that need no window are built ahead of
   screen. The smallest text is then 9 pixels high on a monitor at 100 percent, where half size would
   make it 6. On a work area too small for the column the scale drops further until it fits. High
   contrast draws at full opacity.
-- While the strip asks something or has a panel open, it is drawn at no less than 85 percent, so a
-  faint `hud.opacity` cannot hide what a click agrees to. With nothing asked it is as faint as the
-  user set it.
+- While the strip asks something, has a panel open or shows the bypass mode's bar, it is drawn at no
+  less than 85 percent, so a faint `hud.opacity` cannot hide what a click agrees to, or that
+  everything is allowed. With none of these it is as faint as the user set it.
   - **Read.** Chromium's Live Caption,
     [caption_bubble.cc](https://github.com/chromium/chromium/blob/ae4226d0da90d148cc5798dd41bcd6da7b2cb2fb/components/live_caption/views/caption_bubble.cc)
     (BSD-3-Clause), and WCAG 2.2 on the
@@ -759,11 +738,6 @@ is still open. The platform-neutral parts that need no window are built ahead of
     on the strip has a contrast of at least 4.5:1 with its background, whatever is behind the HUD
     and in both themes (`every_text_on_a_strip_that_asks_stands_out_on_any_background`). Secondary
     text had 3.8:1 there and the hint under a greyed line 3.6:1, so both are lighter now.
-- `hud.opacity` alone says how much shows through the HUD: its boxes are opaque. They let a tenth
-  through themselves at first, and the window's opacity came on top. So the HUD was translucent at
-  100 percent too, and at the default of 90 percent the line of a failed job had a contrast of 3.5:1
-  over a white page. Now every text of both windows has at least 4.5:1 at the default, whatever is
-  behind the HUD (`every_text_stands_out_on_any_background_at_the_default_opacity`).
 
 ## Outcome
 

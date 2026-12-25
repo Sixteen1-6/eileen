@@ -239,9 +239,39 @@ fn the_data_folder_is_its_final_path_or_as_written_and_counted() {
     probe.set_final_path(r"D:\data", Err(PlatformError::Unavailable { what: "a test's refusal" }));
     let mut wide = RunWide { form: PathForm::Windows, ..RunWide::default() };
     let data = r"C:\Users\u\AppData\Local\eileen".to_owned();
-    assert_eq!(wide.data_folder(data, &probe, AT_START), r"E:\eileen");
+    assert_eq!(wide.final_folder(data, &probe, AT_START), r"E:\eileen");
     assert_eq!(wide.unresolved, 0);
-    let unread = wide.data_folder(r"D:\data".to_owned(), &probe, AT_START);
+    let unread = wide.final_folder(r"D:\data".to_owned(), &probe, AT_START);
     assert_eq!(unread, r"D:\data", "unread, as written");
     assert_eq!(wide.unresolved, 1, "and counted");
+}
+
+/// `eileen run` gives the harness its jobs folder so: Windows' scopes take a job's folder as it is
+/// written, and a file's class compares its final path.
+#[test]
+fn a_jobs_folder_in_a_profile_that_is_a_junction_holds_the_jobs_files_by_its_final_path() {
+    const JOB: &str = r"\2026-12-23-hello-txt";
+    let probe = FakePathProbe::default();
+    let written = r"C:\Users\u\.eileen\jobs";
+    let missing = vec![".eileen".to_owned(), "jobs".to_owned()];
+    let found = FinalPath { existing: r"\\?\D:\Profiles\u".to_owned(), missing };
+    probe.set_final_path(written, Ok(found));
+    let mut wide = pc(&[]);
+    let jobs = wide.final_folder(written.to_owned(), &probe, AT_START);
+    assert_eq!(jobs, r"\\?\D:\Profiles\u\.eileen\jobs", "with the parts still to be made");
+    let class = |jobs: &str, file: &str| {
+        let scope = wide.clone().into_scope(PathScope {
+            job_folders: vec![format!("{jobs}{JOB}")],
+            data_dirs: vec![format!(r"{LOCAL}\eileen")],
+            ..PathScope::default()
+        });
+        let scope = wide.place_job(scope, &probe, AT_START);
+        let located = Located { written: file, final_path: file, under_git_dir: false };
+        classify(located, &scope, PathForm::Windows).class
+    };
+    let file = format!(r"\\?\D:\Profiles\u\.eileen\jobs{JOB}\hello.txt");
+    assert_eq!(class(&jobs, &file), PathClass::JobFolder);
+    assert_eq!(class(written, &file), PathClass::Elsewhere, "as it is written, it matches nothing");
+    let other = r"\\?\D:\Profiles\u\.eileen\jobs\2026-12-23-other\hello.txt";
+    assert_eq!(class(&jobs, other), PathClass::Elsewhere, "another job's folder");
 }

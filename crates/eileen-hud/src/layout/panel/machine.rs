@@ -5,10 +5,8 @@
 //! which sends `SetSetting` with the value `"auto"` through the normal settings flow. The
 //! endpoint names are personal and appear only here, never on the chip.
 
-use std::time::Duration;
-
 use eileen_contracts::hud::{HudInput, MachineView};
-use eileen_contracts::ids::{Personal, WallTime};
+use eileen_contracts::ids::Personal;
 use eileen_contracts::machine::{
     BenchKind, BenchResult, FitChoice, FitPause, FitSource, FitValue, MachineBench, MachineClass,
     PauseCause, Precision, StagedFeature, StagedState,
@@ -18,8 +16,6 @@ use super::{Block, Button, Ctx, Panel, Tone};
 
 /// "Back to automatic"'s width.
 const BACK_WIDTH: u32 = 128;
-/// A minute in the microseconds of a [`WallTime`].
-const MINUTE: i64 = 60_000_000;
 
 /// The machine panel's title and blocks.
 pub(super) fn panel(view: &MachineView, ctx: Ctx<'_>) -> Panel {
@@ -73,25 +69,10 @@ fn paused(pause: &FitPause, ctx: Ctx<'_>) -> Block {
         PauseCause::Paging { kb_s } => format!("The PC is paging at {kb_s} KB/s"),
         PauseCause::BatterySaver => "Battery saver is on".to_owned(),
     };
-    let minutes = minutes_since(pause.since, ctx.now);
+    let minutes = ctx.now.0.saturating_sub(pause.since.0).max(0) / 60_000_000;
     let since = if minutes == 0 { "just now".to_owned() } else { format!("for {minutes} min") };
     let detail = format!("{cause}. Paused {since}.");
     Block::entry(format!("{} paused", pause.key), &detail, Tone::Warn, None, ctx)
-}
-
-/// The whole minutes from `since` to `now`.
-fn minutes_since(since: WallTime, now: WallTime) -> i64 {
-    now.0.saturating_sub(since.0).max(0) / MINUTE
-}
-
-/// How long the panel says the same of everything that is paused.
-pub(in crate::layout) fn paused_for(view: &MachineView, now: WallTime) -> Option<Duration> {
-    let next = |pause: &FitPause| {
-        let minute = minutes_since(pause.since, now).saturating_add(1).saturating_mul(MINUTE);
-        let left = pause.since.0.saturating_add(minute).saturating_sub(now.0);
-        u64::try_from(left).ok().map(Duration::from_micros)
-    };
-    view.paused.iter().filter_map(next).min()
 }
 
 /// A row of the plan: its key and value, who chose it and why, and "Back to automatic" when

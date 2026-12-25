@@ -4,13 +4,13 @@ expression: "frames(cases.iter().map(|(h, f)| (h.clone(), f)))"
 ---
 # markdown
 overlay 1584,278 320x46 opacity 90%
-  fill 1584,278 320x46 r10 #18181cff
+  fill 1584,278 320x46 r10 #18181ce6
   fill 1592,284 18x18 r9 #3a3a44ff
   text 1592,284 18x18 12px bold centre #f2f2f2ff lines 1 "1"
   text 1616,284 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
   text 1616,302 280x16 12px #3ddc84ff lines 1 "Claude, done"
 strip 1584,16 320x256 opacity 90%
-  fill 1584,16 320x256 r10 #18181cff
+  fill 1584,16 320x256 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
@@ -29,13 +29,13 @@ strip 1584,16 320x256 opacity 90%
 
 # learned
 overlay 1584,184 320x46 opacity 90%
-  fill 1584,184 320x46 r10 #18181cff
+  fill 1584,184 320x46 r10 #18181ce6
   fill 1592,190 18x18 r9 #3a3a44ff
   text 1592,190 18x18 12px bold centre #f2f2f2ff lines 1 "1"
   text 1616,190 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
   text 1616,208 280x16 12px #3ddc84ff lines 1 "Claude, done"
 strip 1584,16 320x162 opacity 90%
-  fill 1584,16 320x162 r10 #18181cff
+  fill 1584,16 320x162 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
@@ -49,13 +49,13 @@ strip 1584,16 320x162 opacity 90%
 
 # facts
 overlay 1584,152 320x46 opacity 90%
-  fill 1584,152 320x46 r10 #18181cff
+  fill 1584,152 320x46 r10 #18181ce6
   fill 1592,158 18x18 r9 #3a3a44ff
   text 1592,158 18x18 12px bold centre #f2f2f2ff lines 1 "1"
   text 1616,158 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
   text 1616,176 280x16 12px #3ddc84ff lines 1 "Claude, done"
 strip 1584,16 320x130 opacity 90%
-  fill 1584,16 320x130 r10 #18181cff
+  fill 1584,16 320x130 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
@@ -69,13 +69,13 @@ strip 1584,16 320x130 opacity 90%
 
 # scenario preview
 overlay 1584,196 320x46 opacity 90%
-  fill 1584,196 320x46 r10 #18181cff
+  fill 1584,196 320x46 r10 #18181ce6
   fill 1592,202 18x18 r9 #3a3a44ff
   text 1592,202 18x18 12px bold centre #f2f2f2ff lines 1 "1"
   text 1616,202 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
   text 1616,220 280x16 12px #3ddc84ff lines 1 "Claude, done"
 strip 1584,16 320x174 opacity 90%
-  fill 1584,16 320x174 r10 #18181cff
+  fill 1584,16 320x174 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
@@ -91,13 +91,13 @@ strip 1584,16 320x174 opacity 90%
 
 # diff
 overlay 1584,212 320x46 opacity 90%
-  fill 1584,212 320x46 r10 #18181cff
+  fill 1584,212 320x46 r10 #18181ce6
   fill 1592,218 18x18 r9 #3a3a44ff
   text 1592,218 18x18 12px bold centre #f2f2f2ff lines 1 "1"
   text 1616,218 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
   text 1616,236 280x16 12px #3ddc84ff lines 1 "Claude, done"
 strip 1584,16 320x190 opacity 90%
-  fill 1584,16 320x190 r10 #18181cff
+  fill 1584,16 320x190 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
@@ -113,13 +113,13 @@ strip 1584,16 320x190 opacity 90%
 
 # settings
 overlay 1584,252 320x46 opacity 90%
-  fill 1584,252 320x46 r10 #18181cff
+  fill 1584,252 320x46 r10 #18181ce6
   fill 1592,258 18x18 r9 #3a3a44ff
   text 1592,258 18x18 12px bold centre #f2f2f2ff lines 1 "1"
   text 1616,258 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
   text 1616,276 280x16 12px #3ddc84ff lines 1 "Claude, done"
 strip 1584,16 320x230 opacity 90%
-  fill 1584,16 320x230 r10 #18181cff
+  fill 1584,16 320x230 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
@@ -137,13 +137,13 @@ strip 1584,16 320x230 opacity 90%
 
 # error
 overlay 1584,210 320x46 opacity 90%
-  fill 1584,210 320x46 r10 #18181cff
+  fill 1584,210 320x46 r10 #18181ce6
   fill 1592,216 18x18 r9 #3a3a44ff
   text 1592,216 18x18 12px bold centre #f2f2f2ff lines 1 "1"
   text 1616,216 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
   text 1616,234 280x16 12px #3ddc84ff lines 1 "Claude, done"
 strip 1584,16 320x188 opacity 90%
-  fill 1584,16 320x188 r10 #18181cff
+  fill 1584,16 320x188 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
@@ -160,13 +160,13 @@ strip 1584,16 320x188 opacity 90%
 
 # about
 overlay 1584,288 320x46 opacity 90%
-  fill 1584,288 320x46 r10 #18181cff
+  fill 1584,288 320x46 r10 #18181ce6
   fill 1592,294 18x18 r9 #3a3a44ff
   text 1592,294 18x18 12px bold centre #f2f2f2ff lines 1 "1"
   text 1616,294 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
   text 1616,312 280x16 12px #3ddc84ff lines 1 "Claude, done"
 strip 1584,16 320x266 opacity 90%
-  fill 1584,16 320x266 r10 #18181cff
+  fill 1584,16 320x266 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
@@ -186,13 +186,13 @@ strip 1584,16 320x266 opacity 90%
 
 # session question
 overlay 1584,194 320x46 opacity 90%
-  fill 1584,194 320x46 r10 #18181cff
+  fill 1584,194 320x46 r10 #18181ce6
   fill 1592,200 18x18 r9 #3a3a44ff
   text 1592,200 18x18 12px bold centre #f2f2f2ff lines 1 "1"
   text 1616,200 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
   text 1616,218 280x16 12px #3ddc84ff lines 1 "Claude, done"
 strip 1584,16 320x172 opacity 90%
-  fill 1584,16 320x172 r10 #18181cff
+  fill 1584,16 320x172 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"

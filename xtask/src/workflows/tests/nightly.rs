@@ -7,7 +7,7 @@ use super::long::granted;
 use super::{CI, job, jobs, position, steps, try_position};
 
 const NIGHTLY: &str = include_str!("../../../../.github/workflows/nightly.yml");
-const WEEKLY: &str = include_str!("../../../../.github/workflows/weekly.yml");
+pub(super) const WEEKLY: &str = include_str!("../../../../.github/workflows/weekly.yml");
 
 /// Both, by the name of the command that reports on each.
 const LANES: [(&str, &str); 2] = [("nightly-report", NIGHTLY), ("weekly-report", WEEKLY)];
@@ -38,24 +38,41 @@ fn they_run_at_their_time_and_by_hand_without_a_cache() {
 }
 
 #[test]
-fn only_a_report_may_write_and_only_its_last_step_has_the_token() {
+fn only_a_report_may_write_and_nothing_is_built_beside_a_token() {
     for (_, workflow) in LANES {
-        only_the_report_has_a_token(workflow);
+        a_lane_is_careful_with_its_tokens(workflow);
     }
 }
 
-fn only_the_report_has_a_token(workflow: &str) {
+fn a_lane_is_careful_with_its_tokens(workflow: &str) {
     assert!(!workflow.contains("continue-on-error"), "a failure would pass");
     assert!(workflow.contains("\npermissions: {}\n"), "no token beyond what each job names");
+    assert!(!workflow.contains("secrets."), "no job needs one");
+    let mut tokens = workflow.matches("github.token").count();
     for name in jobs(workflow) {
         let job = job(workflow, name);
         let wanted: &[&str] = match name {
             "report" => &["actions: read", "contents: read", "issues: write"],
-            "fuzz" => &["actions: read", "contents: read"],
+            "fuzz" | "plan" | "mutants" => &["actions: read", "contents: read"],
             _ => &["contents: read"],
         };
         assert_eq!(granted(&job), wanted, "{name}");
-        for step in steps(&job) {
+        let steps = steps(&job);
+        // A build script could read it: only a step before any code of the commit is there has
+        // one, and the report's last, for which xtask has been built.
+        let token = "GH_TOKEN: ${{ github.token }}\n";
+        let with: Vec<usize> =
+            (0..steps.len()).filter(|at| steps[*at].contains("github.token")).collect();
+        match name {
+            "report" => {
+                assert_eq!(with, [position(&steps, &[token])], "{steps:#?}");
+                assert_eq!(with, [steps.len() - 1], "{steps:#?}");
+                position(&steps, &["\ncargo --locked xtask help > /dev/null\n"]);
+            }
+            _ => assert!(with.iter().all(|at| *at == 0), "{name}: {steps:#?}"),
+        }
+        tokens -= with.len();
+        for step in steps {
             if step.contains("actions/checkout@") {
                 assert!(step.contains("persist-credentials: false\n"), "{name}: {step}");
             }
@@ -63,13 +80,7 @@ fn only_the_report_has_a_token(workflow: &str) {
             assert!(!script.contains("${{"), "a template in a script of {name}: {script}");
         }
     }
-    // Nothing is built beside the token: a build script could read it.
-    let token = "GH_TOKEN: ${{ github.token }}\n";
-    assert_eq!(workflow.matches("github.token").count(), 1);
-    assert!(!workflow.contains("secrets."), "no job needs one");
-    let steps = steps(&job(workflow, "report"));
-    assert_eq!(position(&steps, &[token]), steps.len() - 1, "{steps:#?}");
-    assert!(position(&steps, &["\ncargo --locked xtask help > /dev/null\n"]) < steps.len() - 1);
+    assert_eq!(tokens, 0, "one for a whole job, or for all of them");
 }
 
 #[test]
@@ -86,14 +97,15 @@ fn a_report_hears_of_every_part_whatever_became_of_it() {
         let report = steps(&report);
         let command = format!(
             "\ncargo --locked xtask {command} --repo \"$GITHUB_REPOSITORY\" \
-             --run \"$GITHUB_RUN_ID\"\n"
+             --run \"$GITHUB_RUN_ID\""
         );
         assert!(report[report.len() - 1].contains(&command), "{report:#?}");
-        // It knows a job's part by the first word of its name.
-        for part in parts {
-            let job = job(workflow, part);
-            let name = job.iter().find_map(|line| line.strip_prefix("    name: ")).unwrap();
-            assert_eq!(name.split(' ').next(), Some(part), "{name}");
+        // It knows a job's part by the first word of its name. A plan is a part of what it plans.
+        for name in &parts {
+            let job = job(workflow, name);
+            let title = job.iter().find_map(|line| line.strip_prefix("    name: ")).unwrap();
+            let part = title.split(' ').next().unwrap();
+            assert!(part == *name || *name == "plan" && parts.contains(&part), "{title}");
         }
     }
 }

@@ -75,7 +75,6 @@ One core process owns the microphone loop, the tray and hotkeys, the event bus, 
 | `eileen-config` | lib | neutral | TOML configuration, the settings model, versions, profiles, secrets through the platform trait |
 | `eileen-hud` | lib and bin | neutral layout | The HUD sidecar |
 | `eileen-hud-win` | lib | Windows | The HUD renderer: DirectWrite, the overlay, the strip, the thumbnail |
-| `eileen-hud-mac` | lib | macOS | The HUD renderer: Core Text, Core Graphics, the overlay, the strip and its clicks |
 | `eileen-fleet` | lib | neutral | The opt-in test fleet runner and result upload |
 | `eileen-e2e` | lib and bin, dev | neutral, Windows fixtures | Benchmarks, soak, fleet ingest and clustering |
 | `eileen-shell-linux` | lib | Linux | The core process's platform implementations on Linux: machine facts, memory samples, toasts, session calls and power over D-Bus (WP10) |
@@ -114,7 +113,7 @@ The drivers that carry out effects and turn the world into inputs, and the binar
 
 **Architecture invariant:** each may crash or be killed at any time and holds no state that is not rebuilt on start.
 **Architecture invariant:** server logic is platform-neutral and tested on Linux; operating-system calls and native libraries live in the `-win`, `-mac` and `-linux` crates and in target tables for one OS, or, for `ort`, for Windows, macOS and Linux x64, behind `eileen-platform` traits.
-**Architecture invariant:** the user's hands win. The desktop server stops synthetic input within one event when physical input arrives, and no click that a program may have made approves anything or has the microphone listen again.
+**Architecture invariant:** the user's hands win. The desktop server stops synthetic input within one event when physical input arrives, and the HUD counts only physical clicks.
 **API boundary:** the speech pipe frames, the MCP tool contracts, the HUD lines.
 
 ### `eileen-intent`, `eileen-skills`, `eileen-learn`, `eileen-config`

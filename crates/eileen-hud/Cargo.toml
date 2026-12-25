@@ -22,36 +22,14 @@ doc = false
 clap.workspace = true
 # The HUD protocol's line types (`hud`).
 eileen-contracts.workspace = true
-# The frame the layout makes, and the trait of the windows that draw it (`hud`).
-eileen-platform.workspace = true
-# The clocks, and the names of the threads that read and write the core's pipes.
-eileen-stdx.workspace = true
-# The names of what goes in the log.
-eileen-trace.workspace = true
 serde.workspace = true
 # The protocol's lines are JSON.
 serde_json.workspace = true
 thiserror.workspace = true
-tracing.workspace = true
-
-[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
-# The windows.
-eileen-hud-mac.workspace = true
 
 [dev-dependencies]
-# The surface that the process's tests draw on.
-eileen-platform = { workspace = true, features = ["fake"] }
-# What a test logged.
-eileen-trace = { workspace = true, features = ["testing"] }
 # The layout's draw-list snapshots.
 insta.workspace = true
-
-[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dev-dependencies]
-# The text engine and the painting, for the layout's samples.
-eileen-hud-mac = { workspace = true, features = ["testing"] }
-# The tests that show the HUD start it, and the programs that look at its windows.
-eileen-supervisor.workspace = true
-tokio.workspace = true
 
 [lints]
 workspace = true

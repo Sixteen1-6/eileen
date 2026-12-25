@@ -5,7 +5,7 @@ expression: "frames(cases.iter().map(|(name, frame)| ((*name).to_owned(), frame)
 # the three choices
 overlay 1584,292 320x0 opacity 90%
 strip 1584,16 320x270 opacity 90%
-  fill 1584,16 320x270 r10 #18181cff
+  fill 1584,16 320x270 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
@@ -27,7 +27,7 @@ strip 1584,16 320x270 opacity 90%
 # the box ticked by voice
 overlay 1584,292 320x0 opacity 90%
 strip 1584,16 320x270 opacity 90%
-  fill 1584,16 320x270 r10 #18181cff
+  fill 1584,16 320x270 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
@@ -50,7 +50,7 @@ strip 1584,16 320x270 opacity 90%
 # bottom left
 overlay 16,748 320x0 opacity 90%
 strip 16,754 320x270 opacity 90%
-  fill 16,754 320x270 r10 #18181cff
+  fill 16,754 320x270 r10 #18181ce6
   fill 24,984 32x32 r16 #3a3a44ff
   icon 30,990 20x20 Mic #f2f2f2ff
   hit 24,984 32x32 "mute"
@@ -72,7 +72,7 @@ strip 16,754 320x270 opacity 90%
 # the tour alone
 overlay 1584,130 320x0 opacity 90%
 strip 1584,16 320x108 opacity 90%
-  fill 1584,16 320x108 r10 #18181cff
+  fill 1584,16 320x108 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
@@ -85,7 +85,7 @@ strip 1584,16 320x108 opacity 90%
 # getting ready
 overlay 1584,104 320x0 opacity 90%
 strip 1584,16 320x82 opacity 90%
-  fill 1584,16 320x82 r10 #18181cff
+  fill 1584,16 320x82 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
@@ -97,7 +97,7 @@ strip 1584,16 320x82 opacity 90%
 # the reveal
 overlay 1584,130 320x0 opacity 90%
 strip 1584,16 320x108 opacity 90%
-  fill 1584,16 320x108 r10 #18181cff
+  fill 1584,16 320x108 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
@@ -107,7 +107,7 @@ strip 1584,16 320x108 opacity 90%
 # picking another voice
 overlay 1584,266 320x0 opacity 90%
 strip 1584,16 320x244 opacity 90%
-  fill 1584,16 320x244 r10 #18181cff
+  fill 1584,16 320x244 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"

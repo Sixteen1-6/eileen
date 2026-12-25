@@ -174,7 +174,10 @@ where
         Ok(cli::Command::Fuzz(command)) => fuzz::main(&repo_root(), &command, out),
         Ok(cli::Command::Failures { log }) => failures::main(&log, out),
         Ok(cli::Command::NightlyReport(options)) => github::main(&options, nightly::report, out),
-        Ok(cli::Command::WeeklyReport(options)) => github::main(&options, weekly::report, out),
+        Ok(cli::Command::WeeklyReport(options)) => {
+            let mutants = options.mutants.as_deref();
+            github::main(&options, |github, run| weekly::report(github, run, mutants), out)
+        }
         Ok(cli::Command::DepsAge { base }) => deps_age::main(&repo_root(), &base, out),
         Ok(cli::Command::TidyDenylistAdd) => {
             tidy::denylist_add(&repo_root(), &mut io::stdin().lock(), tidy::interactive(), out)

@@ -41,7 +41,6 @@ eileen-fleet = { path = "crates/eileen-fleet" }
 eileen-guard = { path = "crates/eileen-guard" }
 eileen-harness = { path = "crates/eileen-harness" }
 eileen-hud = { path = "crates/eileen-hud" }
-eileen-hud-mac = { path = "crates/eileen-hud-mac" }
 eileen-hud-win = { path = "crates/eileen-hud-win" }
 eileen-intent = { path = "crates/eileen-intent" }
 eileen-learn = { path = "crates/eileen-learn" }

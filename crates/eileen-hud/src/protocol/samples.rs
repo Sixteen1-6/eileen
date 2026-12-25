@@ -53,6 +53,7 @@ pub(crate) fn every_input() -> Vec<HudInput> {
         HudInput::StartAnyway(job),
         HudInput::Fix { error: 2 },
         HudInput::Back { show: CallId::from_parts(8, 5) },
+        HudInput::EndBypass,
         HudInput::DropFile { path: Personal::new(r"C:\Users\me\clip.wav".to_owned()) },
     ]
 }

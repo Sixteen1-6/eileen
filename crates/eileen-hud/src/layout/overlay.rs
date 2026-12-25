@@ -36,8 +36,8 @@ pub(super) fn indicators_room(indicators: &Indicators, ctx: Ctx<'_>) -> u32 {
     row.saturating_mul(rows)
 }
 
-/// Whether any indicator shows. `go_back` and `save_test` are left out: they offer buttons on the
-/// strip, not icons here.
+/// Whether any indicator shows. `go_back`, `save_test` and `bypass` are left out: they show on the
+/// strip and have no icon here.
 const fn any_on(indicators: &Indicators) -> bool {
     indicators.recording
         || indicators.off_the_record

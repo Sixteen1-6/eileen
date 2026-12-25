@@ -5,7 +5,7 @@ expression: "frames(cases.iter().map(|(h, f)| (h.clone(), f)))"
 # TopLeft on the desktop
 overlay 16,70 320x0 opacity 90%
 strip 16,16 320x48 opacity 90%
-  fill 16,16 320x48 r10 #18181cff
+  fill 16,16 320x48 r10 #18181ce6
   fill 24,24 32x32 r16 #3a3a44ff
   icon 30,30 20x20 Mic #f2f2f2ff
   hit 24,24 32x32 "mute"
@@ -14,7 +14,7 @@ strip 16,16 320x48 opacity 90%
 # TopRight on the desktop
 overlay 1584,70 320x0 opacity 90%
 strip 1584,16 320x48 opacity 90%
-  fill 1584,16 320x48 r10 #18181cff
+  fill 1584,16 320x48 r10 #18181ce6
   fill 1592,24 32x32 r16 #3a3a44ff
   icon 1598,30 20x20 Mic #f2f2f2ff
   hit 1592,24 32x32 "mute"
@@ -23,7 +23,7 @@ strip 1584,16 320x48 opacity 90%
 # BottomLeft on the desktop
 overlay 16,970 320x0 opacity 90%
 strip 16,976 320x48 opacity 90%
-  fill 16,976 320x48 r10 #18181cff
+  fill 16,976 320x48 r10 #18181ce6
   fill 24,984 32x32 r16 #3a3a44ff
   icon 30,990 20x20 Mic #f2f2f2ff
   hit 24,984 32x32 "mute"
@@ -32,7 +32,7 @@ strip 16,976 320x48 opacity 90%
 # BottomRight on the desktop
 overlay 1584,970 320x0 opacity 90%
 strip 1584,976 320x48 opacity 90%
-  fill 1584,976 320x48 r10 #18181cff
+  fill 1584,976 320x48 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #f2f2f2ff
   hit 1592,984 32x32 "mute"
@@ -41,7 +41,7 @@ strip 1584,976 320x48 opacity 90%
 # BottomRight at 150% on the laptop at 150% DPI
 overlay 4044,1402 720x0 opacity 90%
 strip 4044,1416 720x108 opacity 90%
-  fill 4044,1416 720x108 r23 #18181cff
+  fill 4044,1416 720x108 r23 #18181ce6
   fill 4062,1434 72x72 r36 #3a3a44ff
   icon 4075,1447 45x45 Mic #f2f2f2ff
   hit 4062,1434 72x72 "mute"
@@ -50,7 +50,7 @@ strip 4044,1416 720x108 opacity 90%
 # TopLeft at 75% on the laptop
 overlay 1938,79 360x0 opacity 90%
 strip 1938,18 360x54 opacity 90%
-  fill 1938,18 360x54 r11 #18181cff
+  fill 1938,18 360x54 r11 #18181ce6
   fill 1947,27 36x36 r18 #3a3a44ff
   icon 1953,33 23x23 Mic #f2f2f2ff
   hit 1947,27 36x36 "mute"

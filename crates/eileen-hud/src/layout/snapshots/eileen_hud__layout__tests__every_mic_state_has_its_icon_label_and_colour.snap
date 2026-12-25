@@ -5,7 +5,7 @@ expression: "frames(cases.iter().map(|(h, f)| (h.clone(), f)))"
 # LoadingSpeech
 overlay 1584,970 320x0 opacity 90%
 strip 1584,976 320x48 opacity 90%
-  fill 1584,976 320x48 r10 #18181cff
+  fill 1584,976 320x48 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Hourglass #b4b4bcff
   hit 1592,984 32x32 "mute"
@@ -14,7 +14,7 @@ strip 1584,976 320x48 opacity 90%
 # Listening
 overlay 1584,970 320x0 opacity 90%
 strip 1584,976 320x48 opacity 90%
-  fill 1584,976 320x48 r10 #18181cff
+  fill 1584,976 320x48 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #f2f2f2ff
   hit 1592,984 32x32 "mute"
@@ -23,7 +23,7 @@ strip 1584,976 320x48 opacity 90%
 # Hearing { level_pct: 62 }
 overlay 1584,970 320x0 opacity 90%
 strip 1584,976 320x48 opacity 90%
-  fill 1584,976 320x48 r10 #18181cff
+  fill 1584,976 320x48 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #3ddc84ff
   hit 1592,984 32x32 "mute"
@@ -34,7 +34,7 @@ strip 1584,976 320x48 opacity 90%
 # Muted
 overlay 1584,970 320x0 opacity 90%
 strip 1584,976 320x48 opacity 90%
-  fill 1584,976 320x48 r10 #18181cff
+  fill 1584,976 320x48 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 MicOff #ff5c5cff
   hit 1592,984 32x32 {"unmute":{"epoch":7}}
@@ -43,7 +43,7 @@ strip 1584,976 320x48 opacity 90%
 # Dictating { target: "Notepad" }
 overlay 1584,970 320x0 opacity 90%
 strip 1584,976 320x48 opacity 90%
-  fill 1584,976 320x48 r10 #18181cff
+  fill 1584,976 320x48 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Keyboard #4ea1ffff
   hit 1592,984 32x32 "mute"
@@ -52,7 +52,7 @@ strip 1584,976 320x48 opacity 90%
 # SpeechRestarting
 overlay 1584,970 320x0 opacity 90%
 strip 1584,976 320x48 opacity 90%
-  fill 1584,976 320x48 r10 #18181cff
+  fill 1584,976 320x48 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Hourglass #b4b4bcff
   hit 1592,984 32x32 "mute"

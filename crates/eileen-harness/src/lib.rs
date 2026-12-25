@@ -62,8 +62,9 @@
 //!   that connection or reports an auto-memory folder (D77) ends the session before its first
 //!   message, with a `worker.refused` log. It spawns through `eileen_supervisor` in the Claude
 //!   class with exactly the session's environment, and its hook and shim tokens are registered
-//!   with the process's redactor until its last stderr line is logged; only its scratch
-//!   working folder is created, and a repository named as its working folder must exist; every
+//!   with the process's redactor until its last stderr line is logged; only its scratch working
+//!   folder is created, or a general job's in [`HarnessConfig::jobs_dir`], new for each job
+//!   (`component::job_folders`), and a repository named as its working folder must exist; every
 //!   write to it and every wait for its readiness, its job's first init or its exit has a
 //!   deadline, which a dropped call does not start again; a write that fails or passes its
 //!   deadline ends the session, since part of a line may have reached the CLI; cancel kills its
@@ -337,6 +338,10 @@ pub const INIT_DEADLINE: Duration = Duration::from_secs(120);
 pub struct HarnessConfig {
     /// Eileen's data folder; each session's files go under `run/<session>/` in it.
     pub data_dir: PathBuf,
+    /// The user's jobs folder (section 2.15), a full path, in which each general job gets a folder
+    /// of its own. `None` for a run that may not use one, whose general jobs work in
+    /// `run/<session>/cwd` as every other session does.
+    pub jobs_dir: Option<PathBuf>,
     /// `approvals.hook_hold_s`: how long an `approve` call is held while the user decides,
     /// seconds. `MCP_TOOL_TIMEOUT` is this plus 30 s.
     pub hook_hold_s: u16,
@@ -403,6 +408,7 @@ impl Default for HarnessConfig {
     fn default() -> Self {
         Self {
             data_dir: PathBuf::new(),
+            jobs_dir: None,
             hook_hold_s: ApprovalsConfig::default().hook_hold_s,
             shim_exe: PathBuf::new(),
             mcp: McpConfig::default(),
@@ -446,8 +452,9 @@ pub enum DriverError {
     /// The session's files could not be built.
     #[error(transparent)]
     Session(#[from] session::SessionError),
-    /// The session's run folder could not be written, or the working folder it names outside
-    /// the run folder (the job's repository) is not an existing folder.
+    /// The session's run folder could not be written, its job's folder in the jobs folder could
+    /// not be made, or the working folder it names outside the run folder (that one, or the job's
+    /// repository) is not an existing folder.
     #[error("the session's {what} could not be prepared: {kind}")]
     Files {
         /// What was being written.

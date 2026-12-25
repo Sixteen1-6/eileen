@@ -1,19 +1,27 @@
-//! `cargo xtask weekly-report`: says in an issue, labelled `weekly`, when half of the runs of CI
-//! for pull requests took longer than they may (BUILD.md section 4.6). Each check that is added
-//! takes a little more of everybody's time, and nobody sees it grow. `weekly.yml` runs it.
+//! `cargo xtask weekly-report`: tells in issues, labelled `weekly`, what the weekly run found
+//! (BUILD.md section 4.6). The last job of `weekly.yml` runs it.
+//!
+//! - Each part of the run that failed has an issue of its own, as after a night
+//!   ([`crate::nightly`]).
+//! - One lists the small changes to the code that no test notices ([`mutants`]).
+//! - One says when half of the runs of CI for pull requests took longer than they may. Each check
+//!   that is added takes a little more of everybody's time, and nobody sees it grow.
+
+pub(crate) mod mutants;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use serde_json::Value;
 
 use crate::github::{Found, GitHub, PAGE, Told, all, list, number, tell_if_any, text, time};
-use crate::nightly::{ALL_GREEN, CI};
+use crate::nightly::{ALL_GREEN, CI, failed_parts};
 use crate::report::{grouped, minutes, quoted};
 
-/// The label of the issue.
+/// The label of the issues.
 const WEEKLY: &str = "weekly";
 
-/// Its title.
+/// The title of the issue on how long the checks take.
 const SLOW_TITLE: &str = "Pull requests wait too long for their checks";
 
 /// The seconds that half of the runs of [`CI`] for pull requests may take.
@@ -28,11 +36,22 @@ const LOOKED_AT: usize = 10;
 /// The names of the job in [`CI`] that waits for the others, the second one on a draft.
 pub(crate) const WAITS: [&str; 2] = [ALL_GREEN, "draft-green"];
 
-/// Tells of the week before the weekly run with this id.
-pub(crate) fn report(github: &mut dyn GitHub, run: u64) -> Vec<Told> {
-    let found =
-        github.get(&format!("actions/runs/{run}")).and_then(|week| slow_checks(github, &week));
-    vec![tell_if_any(github, WEEKLY, SLOW_TITLE, found)]
+/// Tells of the weekly run with this id and of the week before it. What cannot be told of does not
+/// keep the rest from it. `mutants` is the folder with what the mutation run has kept.
+pub(crate) fn report(github: &mut dyn GitHub, run: u64, mutants: Option<&Path>) -> Vec<Told> {
+    let week = match github.get(&format!("actions/runs/{run}")) {
+        Ok(week) => week,
+        Err(problem) => return vec![Err(problem)],
+    };
+    let mut told = failed_parts(github, "Weekly", &week);
+    if let Some(folder) = mutants {
+        let (found, problems) = mutants::found(folder, &week);
+        told.push(tell_if_any(github, WEEKLY, mutants::TITLE, found));
+        told.extend(problems.into_iter().map(Err));
+    }
+    let found = slow_checks(github, &week);
+    told.push(tell_if_any(github, WEEKLY, SLOW_TITLE, found));
+    told
 }
 
 /// Whether half of the runs of CI for pull requests took too long, and what they waited for.

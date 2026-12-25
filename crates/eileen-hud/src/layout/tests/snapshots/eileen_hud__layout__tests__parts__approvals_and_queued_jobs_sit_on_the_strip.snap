@@ -4,18 +4,18 @@ expression: "frames(cases.iter().map(|(h, f)| (h.clone(), f)))"
 ---
 # BottomRight
 overlay 1584,692 320x98 opacity 90%
-  fill 1584,744 320x46 r10 #18181cff
+  fill 1584,744 320x46 r10 #18181ce6
   fill 1592,750 18x18 r9 #3a3a44ff
   text 1592,750 18x18 12px bold centre #f2f2f2ff lines 1 "1"
   text 1616,750 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
   text 1616,768 280x16 12px #f2f2f2ff lines 1 "Claude, working"
-  fill 1584,692 320x46 r10 #18181cff
+  fill 1584,692 320x46 r10 #18181ce6
   fill 1592,698 18x18 r9 #3a3a44ff
   text 1592,698 18x18 12px bold centre #f2f2f2ff lines 1 "2"
   text 1616,698 280x18 14px bold #f2f2f2ff lines 1 "summarise the thread"
   text 1616,716 280x16 12px #b4b4bcff lines 1 "Claude, queued"
 strip 1584,796 320x228 opacity 90%
-  fill 1584,796 320x228 r10 #18181cff
+  fill 1584,796 320x228 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #f2f2f2ff
   hit 1592,984 32x32 "mute"
@@ -47,18 +47,18 @@ strip 1584,796 320x228 opacity 90%
 
 # TopLeft
 overlay 16,250 320x98 opacity 90%
-  fill 16,250 320x46 r10 #18181cff
+  fill 16,250 320x46 r10 #18181ce6
   fill 24,256 18x18 r9 #3a3a44ff
   text 24,256 18x18 12px bold centre #f2f2f2ff lines 1 "1"
   text 48,256 280x18 14px bold #f2f2f2ff lines 1 "fix the build"
   text 48,274 280x16 12px #f2f2f2ff lines 1 "Claude, working"
-  fill 16,302 320x46 r10 #18181cff
+  fill 16,302 320x46 r10 #18181ce6
   fill 24,308 18x18 r9 #3a3a44ff
   text 24,308 18x18 12px bold centre #f2f2f2ff lines 1 "2"
   text 48,308 280x18 14px bold #f2f2f2ff lines 1 "summarise the thread"
   text 48,326 280x16 12px #b4b4bcff lines 1 "Claude, queued"
 strip 16,16 320x228 opacity 90%
-  fill 16,16 320x228 r10 #18181cff
+  fill 16,16 320x228 r10 #18181ce6
   fill 24,24 32x32 r16 #3a3a44ff
   icon 30,30 20x20 Mic #f2f2f2ff
   hit 24,24 32x32 "mute"

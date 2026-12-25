@@ -5,7 +5,7 @@ expression: "frames(cases.iter().map(|(name, frame)| ((*name).to_owned(), frame)
 # Back alone
 overlay 1584,932 320x0 opacity 90%
 strip 1584,938 320x86 opacity 90%
-  fill 1584,938 320x86 r10 #18181cff
+  fill 1584,938 320x86 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #f2f2f2ff
   hit 1592,984 32x32 "mute"
@@ -17,7 +17,7 @@ strip 1584,938 320x86 opacity 90%
 # Save a test alone
 overlay 1584,932 320x0 opacity 90%
 strip 1584,938 320x86 opacity 90%
-  fill 1584,938 320x86 r10 #18181cff
+  fill 1584,938 320x86 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #f2f2f2ff
   hit 1592,984 32x32 "mute"
@@ -29,7 +29,7 @@ strip 1584,938 320x86 opacity 90%
 # both, top left
 overlay 16,108 320x0 opacity 90%
 strip 16,16 320x86 opacity 90%
-  fill 16,16 320x86 r10 #18181cff
+  fill 16,16 320x86 r10 #18181ce6
   fill 24,24 32x32 r16 #3a3a44ff
   icon 30,30 20x20 Mic #f2f2f2ff
   hit 24,24 32x32 "mute"
@@ -44,7 +44,7 @@ strip 16,16 320x86 opacity 90%
 # both at 150% on the laptop
 overlay 1944,1398 480x0 opacity 90%
 strip 1944,1407 480x129 opacity 90%
-  fill 1944,1407 480x129 r15 #18181cff
+  fill 1944,1407 480x129 r15 #18181ce6
   fill 1956,1476 48x48 r24 #3a3a44ff
   icon 1965,1485 30x30 Mic #f2f2f2ff
   hit 1956,1476 48x48 "mute"

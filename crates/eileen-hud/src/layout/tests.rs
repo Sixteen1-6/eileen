@@ -8,17 +8,16 @@ use eileen_contracts::hud::{
 use eileen_contracts::ids::{CallId, Personal, TurnId, Untrusted, WallTime};
 use eileen_contracts::jobs::{JobStatus, Tier};
 
-use super::{Ctx, NORMAL, OPACITY_RANGE, SCALE_RANGE, Scale, Screen, Standing, layout};
+use super::{BUTTON, Ctx, NORMAL, OPACITY_RANGE, SCALE_RANGE, Scale, Screen, Standing, layout};
 use crate::draw::snapshot::render;
 use crate::draw::{Frame, Item, Keep, Rect, Text, Weight};
 use crate::text::{FixedWidth, TextMeasure};
 
 mod access;
 mod answers;
+mod bypass;
 mod first_run;
 mod intent;
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-mod mac;
 mod machine;
 mod panels;
 mod parts;
@@ -29,7 +28,6 @@ mod routes;
 mod settings;
 mod speech;
 mod strip_buttons;
-mod time;
 mod whole;
 mod words;
 
@@ -43,7 +41,7 @@ fn lay(state: &HudState, screen: &Screen) -> Frame {
 
 /// What the parts of a frame are built with, at 100 percent.
 fn ctx(text: &dyn TextMeasure) -> Ctx<'_> {
-    let scale = Scale::new(100, &DESKTOP);
+    let scale = Scale::new(100, &DESKTOP, BUTTON);
     Ctx { scale, theme: &NORMAL, standing: Standing::Latest, now: NOW, text }
 }
 
@@ -179,6 +177,7 @@ fn all_on() -> Indicators {
         machine: None,
         go_back: None,
         save_test: None,
+        bypass: None,
     }
 }
 
@@ -292,6 +291,7 @@ fn everything_stays_on_its_window_and_the_screen() {
                         machine: state.indicators.machine.take(),
                         go_back: busy.then(|| CallId::from_parts(8, 5)),
                         save_test: busy.then(|| TurnId::from_parts(9, 4)),
+                        bypass: busy.then(bypass::for_a_task),
                         ..all_on()
                     };
                     let frame = lay(&state, &screen);
