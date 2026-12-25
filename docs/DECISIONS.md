@@ -159,7 +159,7 @@ Architecture decision log for Eileen. One entry per decision, in the order they 
 ## D14. Permission tiers
 
 - Date: 2026-09-19
-- Status: accepted; amended by D40 and D43
+- Status: accepted; amended by D40, D43 and D109
 - Decision: Reversible actions execute immediately; consequential actions confirm first.
 - Why: Moving a window, opening a site, running tests or drafting an email can be undone, so they need no prompt. Sending, deleting and spending money cannot, so they wait for a yes. OpenClaw's approval gates, Hermes's hard-blocked key combos and Cua Driver's foreground escalation ladder show the idea in production.
 - Consequences:
@@ -329,7 +329,7 @@ Architecture decision log for Eileen. One entry per decision, in the order they 
 ## D29. Settings by voice, in versioned TOML
 
 - Date: 2026-10-20
-- Status: accepted (owner answer 1 of 2026-10-20)
+- Status: accepted (owner answer 1 of 2026-10-20); amended by D109
 - Supersedes: D13's YAML policy file and ARCHITECTURE.md's YAML files
 - Decision: Configuration is TOML with comments in `%LOCALAPPDATA%\eileen\config`, generated from documented types. Every setting is reachable by voice and on the HUD through one flow (propose, check when a choice could misfire, confirm in one sentence, apply, version), with "undo that", profiles and hand edits picked up by a watcher. Safety bounds: tier 3 can never be relaxed; skipping a tier-2 confirmation needs an explicit, logged decision and never covers credentials, payments, messages sent as the user or deletes outside a repository.
 - Why: Owner direction "customise anything by just saying it". The Rust YAML options are deprecated or unsound; TOML parsed in 0.4 to 5.1 ms here.
@@ -462,7 +462,7 @@ Architecture decision log for Eileen. One entry per decision, in the order they 
 ## D43. Approvals come only from the user, and the worker route is proven against the real CLI
 
 - Date: 2026-10-20
-- Status: accepted (owner answer of 2026-10-20); amended by D51
+- Status: accepted (owner answer of 2026-10-20); amended by D51, D108 and D109
 - Amends: D14 (approval sources) and D30 (how a worker's tier-2 call reaches the user)
 - Decision: An approval is built only from the user's own input: a physical click on the HUD (synthetic input is ignored), the tray, the approval hotkey, or speech inside the voice window. For tier 2 by voice the user says the action word ("yes, push") or the assistant's name; voice approval is off while other audio plays, while another app uses the microphone, and during fleet and nightly runs. Other media pause while the question is open. An unanswered request waits on the HUD until the job's deadline. Grants cover the exact call that was shown, and an approval is bound to its target. The summary is built by Eileen's code, never by a worker. How a worker's tier-2 call reaches Eileen (the `PermissionRequest` hook held open, `--permission-prompt-tool`, or deny then steer) is decided by WP3's contract test against the real CLI before the harness merges, and re-checked by the weekly and nightly contract tests.
 - Why: The `ask` path through the permission-prompt tool was never tested and the flag no longer appears in `claude --help` on 2.1.304; the earlier rule let any "yes" the microphone heard approve, including a video Eileen had opened itself.
@@ -540,7 +540,7 @@ Architecture decision log for Eileen. One entry per decision, in the order they 
 ## D51. Approvals and the conversation window, revised
 
 - Date: 2026-10-20
-- Status: accepted (architect, after the first verification round; the owner's standing rule applies); amended by D62, D76 and D81
+- Status: accepted (architect, after the first verification round; the owner's standing rule applies); amended by D62, D76, D81, D108 and D109
 - Amends: D42 (who passes inside the conversation window, and what is never suspended), D43 (the forms of a tier-2 voice approval and its order), D47 (the tray is not an approval source)
 - Decision: A tier-2 approval by voice needs the action word, and also a speaker match once the speaker check is adopted and the user enrolled; a bare "yes" or "Eileen, yes" answers only clarifying questions, confirm steps and tier-1 asks. The approve, deny and unmute hotkeys count only when Raw Input saw the chord come from a keyboard, and the desktop server refuses to press any of Eileen's hotkeys. The tray offers no approval. When an approval is asked, the core pauses media first, waits for the pause to be confirmed, then decides the voice mode and speaks; the voice window opens after the question has drained plus an echo tail. Inside the conversation window only commands and replies pass without the local addressee score; media-control and stop words are never suspended while other audio plays. Every resolution records its `ApprovalSource`.
 - Why: `RegisterHotKey` fires on injected keystrokes, so a worker could press "approve"; "Eileen, yes" from any voice was weaker than the action word the other documents promised; a question could be heard as its own answer; the window answered side talk such as "want coffee?"; and the suspension blocked "pause" while a video played.
@@ -1022,7 +1022,7 @@ Architecture decision log for Eileen. One entry per decision, in the order they 
 ## D95. OSINT is open for organisations, infrastructure, media, places, events and the user's own footprint, and closed to targeting private people on every route
 
 - Date: 2026-12-13
-- Status: accepted (owner direction of 2026-12-13, from `amend/osint-framework`; the owner approved the merge on 2026-12-13 after the independent review)
+- Status: accepted (owner direction of 2026-12-13, from `amend/osint-framework`; the owner approved the merge on 2026-12-13 after the independent review); amended by D109
 - Decision:
   - **Shape.** Investigations are a framework that works with or without Eileen's voice layer: a pure crate `eileen-osint` (the gate, parsers, claim and location rules, the evidence chain) and a server crate `eileen-osint-server` (binary `eileen-osint`, stdio MCP through `eileen-mcp`) that Claude Code, Codex, OpenCode, Antigravity, Gemini CLI and Grok Build can each start as an MCP server, plus Agent Skills that carry the method, and a `JobKind::Investigation` in Eileen's core for the voice path. Keyless sources need no account or sign-in; keyed sources use the user's own free or paid key, listed per source.
   - **The line.** Supported: organisations and legal entities, internet infrastructure, verification of media items, places, events, vehicles as objects (for a privately owned aircraft or vessel, only the window of a media item or event under verification, never a pattern over days or a standing watch), public figures in their public role, and the user's own footprint. Blocked at tier 3 on every route and every vendor: locating, profiling, timelining, monitoring or de-anonymising a private individual; account enumeration from any username, email or phone, the user's own included, on an agent path; face matching; inferring special-category data about an identifiable person; bypassing a login, CAPTCHA, paywall or anti-bot barrier. The selector types have no person except the user's own identifiers, which only the server fills from its own proofs and the model can never supply, and a public figure with a captured official role. Every free-text field (a registry or news query, a capture URL) passes the same person classifier, and captures are limited to hosts the confirmed scope allows.
@@ -1045,7 +1045,7 @@ Architecture decision log for Eileen. One entry per decision, in the order they 
 ## D96. Mesh is Eileen's own Rust node and link; the OpenHarness import is not merged
 
 - Date: 2026-12-13
-- Status: accepted (the owner approved it explicitly on 2026-12-13, replacing part of the owner direction of 2026-12-12; the owner confirmed the 20-character pairing code and QR pairing on 2026-12-13)
+- Status: accepted (the owner approved it explicitly on 2026-12-13, replacing part of the owner direction of 2026-12-12; the owner confirmed the 20-character pairing code and QR pairing on 2026-12-13); amended by D108 and D109
 - Supersedes: D91 ("Source and updates", "Kept", "Left out", "Removed from what is kept" and "How Eileen drives it") and D92 (the encryption "as upstream wrote it" and the relay built from upstream's `backend/`). D91's name, tool list, `eileen mesh mcp` and order stay, and so does D92's rule that no company's server and no third party's TURN service is used.
 - Amends: D11 and D37 (the phone is also reached by Eileen's own client over Mesh's link, beside the Telegram and ntfy connector)
 - Decision:
@@ -1259,7 +1259,7 @@ Architecture decision log for Eileen. One entry per decision, in the order they 
 ## D105. An outside agent the user connects may use Eileen's desktop and app tools, under Eileen's own controls
 
 - Date: 2026-12-24
-- Status: accepted (the owner's "Yes that's fine" of 2026-12-24 to "Should outside agents be allowed to use Eileen's desktop and app tools?", and "Merge it" the same day after a summary of this amendment, with the stop changed as the owner asked; the details are Claude's)
+- Status: accepted (the owner's "Yes that's fine" of 2026-12-24 to "Should outside agents be allowed to use Eileen's desktop and app tools?", and "Merge it" the same day after a summary of this amendment, with the stop changed as the owner asked; the details are Claude's); amended by D109
 - Amends: D86 (the caller checks gain one more kind of caller; the rules for the others do not change)
 - Decision:
   - **Who.** An outside agent is any program that speaks MCP and that Eileen did not start: Codex, Claude Code, an editor, a script. The user connects each one: Eileen asks once, and after the user's own yes shows the entry to paste into that agent's settings, with a key of its own. Without that yes it can do nothing.
@@ -1317,3 +1317,51 @@ Architecture decision log for Eileen. One entry per decision, in the order they 
   - A turn whose end arrives before the take's stamp is judged without that call, and a stamp later than the 16-frame guard misses speech in between. Each OS's latency is measured before `TAKE_GUARD` is set from it and the late mark goes.
   - Recorded inputs and simulator regressions name both frames.
 - Source: BUILD.md sections 2.8, 3.3.3 and 3.3.7; D81 and D98; the review of `wp1/call-by-frame`; Home Assistant's [`audio_input.py`](https://github.com/home-assistant/core/blob/825424ff94/homeassistant/components/assist_pipeline/audio_input.py) (stream position), LiveKit Agents' [`audio_recognition.py`](https://github.com/livekit/agents/blob/9592e041/livekit-agents/livekit/agents/voice/audio_recognition.py) (wall-time start) and Pipecat's [`function_call_user_mute_strategy.py`](https://github.com/pipecat-ai/pipecat/blob/bf3cf086/src/pipecat/turns/user_mute/function_call_user_mute_strategy.py) (mutes by arrival).
+
+## D108. The system's own check of the person can answer an approval
+
+- Date: 2026-12-24
+- Status: accepted (the owner's "I should approve it with Touch ID" of 2026-12-24, spelling tidied, to the question whether the yes to an agent on another computer should be Touch ID or a button in a window; the details are Claude's); amended by D109
+- Amends: D43 and D51 (which forms of the user's input answer an approval) and D96 (how a request from another computer is answered)
+- Decision:
+  - **One more form.** Beside the click, the hotkey and the action word, the system's own check of the person answers an approval: Touch ID or the Mac's password, Windows Hello, polkit. It answers whatever a click could, a change of a Safety setting included, and records `ApprovalSource::PersonCheck`.
+  - **One check, one question.** A check passed for one question is the yes to that question only. An earlier one never counts, nor does the finger that has just unlocked the screen.
+  - **Asked by whoever holds the question.** The core, or the Mesh node at home, asks for the check itself, in a sentence that Eileen's code built, and hears the answer from the system alone. The whole request stands in Eileen's own window or terminal at the same time, and one that does not fit the sentence is never cut.
+  - **Opened by the person.** The check opens only when the person opens it on the request, so no agent chooses the moment. One is open at a time on a computer, whichever of Eileen's programs asks, and for two minutes at most; the request itself waits as long as any other. Only a yes or a no ends it before that: a try not recognized, a closed window or an error is no answer.
+  - **Agents on another computer.** Their requests are answered by this check and by nothing else, on the person's own computer. If that computer cannot ask, the agent hears a no at once and is not kept waiting. After three denials in a row its requests are refused without a question, until the person lets it ask again.
+- Why: A request from another computer reaches the person before the Mac has a HUD, hotkeys or a voice approval, and none of them says who is there. The system's check does. Its window belongs to the system, and it takes a finger or the account's password.
+  - Declined: a button in a window of Eileen's. A program that moves the mouse can press it, and an agent that controls the screen is one.
+  - Declined: a word typed in the terminal. A program that can write to the terminal can type it.
+  - Declined: the check for every approval on the person's own computer. A physical click is quicker there and stays.
+  - Declined: a check that opens by itself with each request. The agent would choose when and how often, a finger meant for `sudo` could answer it, and desktop work would stop each time. polkit asks its callers for the same: only for an event that stems from something the user did.
+  - Declined: one check that opens a few minutes of yes, as `sudo` does. A yes that lasts is a choice of its own, never a side effect of answering one question.
+- Consequences:
+  - `eileen-platform` gains the trait `PersonCheck` with a fake. The Mac's implementation comes first, with WP12's requests. Windows and Linux follow, and until then a request that has only this answer is refused there.
+  - It shows that somebody who can unlock this account said yes. It does not show that they read the words. What a program that runs as the user could still do is a risk that BUILD.md section 7 names: a window that looks alike, the request covered in the terminal, code put into Eileen's own process, a known password typed into the system's window.
+  - **macOS**: a context that passed once lets the next question pass unasked, so each question takes a new one, kept until its reply. An empty text ends the program. Asking whether the check is available from inside a reply can hang.
+  - **Windows**: ask whether Windows Hello is available before asking for it, or the request can hang. A desktop program has to say which window the check stands before. Its answer does not say whether the person said no or closed the window, so either one leaves the request open, and Eileen's own window has the no. We found no call that closes the check's window, so a question there counts as open until that window has gone, and what is passed after its time is dropped.
+  - **Linux**: polkit shows the text of an installed policy file and never Eileen's words, and a rule on the machine can say yes without asking anybody, so Eileen checks that the action asks before it relies on it.
+  - The desktop server sends no input and acts on no element while a check is open, which a lock file tells it, since the core and a Mesh node are two programs. It never touches a window in which the system asks for the person's finger or password.
+  - To measure with the Mac's implementation: how much of a long sentence the window shows, and whether a program can type into its password field. If one can, Eileen asks for the finger alone where the Mac has a sensor in reach.
+- Source: [OWNER-DIRECTION.md](OWNER-DIRECTION.md#2026-12-24), entry of 2026-12-24; read in code on 2026-12-24: robius-authentication ([`sys/apple.rs`](https://github.com/project-robius/robius/blob/f5dec09145dfee714387d0c9e92cd872a9d292dc/crates/authentication/src/sys/apple.rs), [`sys/windows/mod.rs`](https://github.com/project-robius/robius/blob/f5dec09145dfee714387d0c9e92cd872a9d292dc/crates/authentication/src/sys/windows/mod.rs), [`sys/linux/mod.rs`](https://github.com/project-robius/robius/blob/f5dec09145dfee714387d0c9e92cd872a9d292dc/crates/authentication/src/sys/linux/mod.rs)), Bitwarden ([`biometric/src`](https://github.com/bitwarden/clients/tree/6fdd01bf2bdcee11012e77942ebdff66062b3296/apps/desktop/desktop_native/biometric/src)) and Secretive ([`AuthenticationHandler.swift`](https://github.com/maxgoedjen/secretive/blob/4a5439939ac42916ed1470f2c5a236a11737004a/Sources/Packages/Sources/SecretAgentKit/AuthenticationHandler.swift): one window at a time, Cancel named Deny, a taken back question closes its window), polkit ([`polkitauthority.c`](https://github.com/polkit-org/polkit/blob/d19a62d5f94add1beb325fe29e5fba4fb5e9f126/src/polkit/polkitauthority.c#L883): interaction only for something the user did); Apple's [LAContext](https://developer.apple.com/documentation/localauthentication/lacontext); BUILD.md sections 2.5, 3.4 and 6.13.
+
+## D109. For a while, the user can allow everything
+
+- Date: 2026-12-24
+- Status: accepted (the owner asked for it on 2026-12-24, confirmed how it is turned on and chose which limits stay; how it works is Claude's design)
+- Amends: D14 and D29 (tier 3 could never be lifted), D43 and D51 (what a call above tier 1 needs), D95 (its line on private people and on anti-bot barriers holds everywhere but in this mode), D96 and D108 (what the home answers to a request from another computer) and D105 (what an outside agent that the user names in this mode is not refused)
+- Decision: The full rules are BUILD.md section 2.20.
+  - **What it does.** For one task, one computer or named paired computers, and for one hour unless the user says otherwise, Eileen asks nothing and refuses nothing. What a call is stays sorted as ever; only what follows changes, in one table.
+  - **Whose switch.** Only the system's check of the person turns it on (D108), for a question that the user's own act brought up, and with the finger alone where the computer has a sensor that works. It is off after a restart, always seen while on, and turned off at once and without a check.
+  - **Two limits**, both the owner's choice. No agent reaches the mode's own switch or its log, which Claude reads as Eileen's own windows, data folder and program files, and wiping the home folder or a whole disk needs the check again each time. Two others that Claude proposed are not in it: the vendors' sign-in files, and the rule against tracking down private people and solving "are you human" tests. In the mode those are left to the agent's own judgment.
+  - **On record.** Every call it lets through is recorded with the tier it has. It leaves no grant, no setting and no skill behind.
+- Why: The owner, spelling tidied: "with bypass permissions, there may be gaps that models cannot accomplish due to passwords etc., but Eileen should be able to fully allow anything and act fully capable at our choice". Other ways:
+  - Declined: the claude CLI's own bypass in place of the mode. It has to be allowed when a session starts, so one that runs already cannot enter it, and it covers one vendor. A session that starts under Eileen's mode enters it as well, for as long as the mode lasts and with Eileen's guard in front of every call, because the CLI refuses more than the two limits otherwise.
+  - Declined: relaxing tiers one by one in the settings. A setting outlives the moment it was wanted for, and a model that edits settings would reach it.
+  - Declined: a permit with an end time, given to another computer. "Off" could not reach it over a cut link.
+- Consequences:
+  - The table of what is allowed is kept apart from the rules that sort calls, so desktop control keeps its rules. The shell parser and the path classes also say two things that change no tier: whether a call wipes, and whether it touches the switch or the log.
+  - With everything allowed, only an agent's own judgment stands between a page that misleads it and the user's files, accounts and money. The mode says so when it is turned on.
+  - `eileen mesh serve` gets it first, since the core's own permission gate is not built.
+  - Windows and Linux can have it once their check of the person is built.
+- Source: [OWNER-DIRECTION.md](OWNER-DIRECTION.md#2026-12-24), entries of 2026-12-24; read in code on 2026-12-24: Codex ([`shared_options.rs`](https://github.com/openai/codex/blob/1c48bf80c58773e3fd012667fa450b66cd5092c0/codex-rs/utils/cli/src/shared_options.rs), [`approval-presets`](https://github.com/openai/codex/blob/1c48bf80c58773e3fd012667fa450b66cd5092c0/codex-rs/utils/approval-presets/src/lib.rs)), Gemini CLI ([`yolo.toml`](https://github.com/google-gemini/gemini-cli/blob/65067659da4db7a7f354379b7aa118b3cf2b749a/packages/core/src/policy/policies/yolo.toml)), Zed ([`tool_permissions.rs`](https://github.com/zed-industries/zed/blob/51241d4560e98778bbf56a645655652b45993e96/crates/agent/src/tool_permissions.rs)), Happy ([`permissionMode.ts`](https://github.com/slopus/happy/blob/ec72c10f565fe8bfbb703b9dd8f93fa2b55c1a33/packages/happy-cli/src/claude/utils/permissionMode.ts)), browser-use ([`session.py`](https://github.com/browser-use/browser-use/blob/68dd14f0b5203a086dac0f50acee6b3322e4bd7f/browser_use/repl/session.py)), Skyvern ([`context_manager.py`](https://github.com/Skyvern-AI/skyvern/blob/689a01adb40399a9b9552e5198ac11a9858aab5d/skyvern/forge/sdk/workflow/context_manager.py)) and Playwright MCP ([`config.d.ts`](https://github.com/microsoft/playwright-mcp/blob/5c51bcf7ed3e6125c0980dffa02faf5257677779/config.d.ts)); what was taken from each and what is better here is in [WP12-mesh.md](wp/WP12-mesh.md#prior-art); Claude Code's [permission modes](https://code.claude.com/docs/en/permission-modes) (read 2026-12-24).

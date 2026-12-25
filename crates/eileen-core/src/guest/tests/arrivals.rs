@@ -1,9 +1,11 @@
 //! The moment in which the core finds out what a call is about.
 
-use super::super::{Act, MAX_CALLS, NotYet, Refusal};
+use eileen_contracts::jobs::Tier;
+
+use super::super::{Act, Answer, MAX_CALLS, Need, NotYet, Refusal};
 use super::{
-    ANSWER, Bench, CODEX, KEEP, MINUTE, SECOND, SHIM, Want, focus, id, key, next_track, not_yet,
-    open, refused, result, still_running,
+    ANSWER, Bench, CODEX, KEEP, MINUTE, QUESTION, SECOND, SHIM, Want, asked, focus, id, key,
+    next_track, not_yet, open, refused, render, result, site, still_running,
 };
 
 const IDLE: u64 = 10 * MINUTE;
@@ -35,6 +37,31 @@ fn a_call_for_what_cannot_be_done_is_told_why() {
 }
 
 #[test]
+fn of_several_same_calls_the_last_waits_for_the_user_whichever_is_found_out_about_first() {
+    let mut bench = Bench::at_work();
+    let made_again = |n| not_yet(n, NotYet::MadeAgain);
+    for n in 2..=4 {
+        bench.arrive(SHIM, n, &render());
+    }
+    assert_eq!(bench.found(2, render()), [made_again(2)], "in the instant it came");
+    let last = [made_again(3), Act::Cancel(id(3)), Act::Ask(asked(4, Need::Yes))];
+    assert_eq!(bench.found(4, render()), last, "the last takes the place of those before it");
+    assert_eq!(bench.found(3, render()), [], "which are over");
+    let next = bench.arrive(SHIM, 5, &render());
+    assert_eq!(next, [made_again(4), Act::LookUp(id(5))], "and the next its place, as it comes");
+    assert_eq!(bench.found(5, render()), [], "to wait for the same question");
+    assert_eq!(bench.answer(&asked(4, Need::Yes), Answer::Yes), [Act::Run(id(5))], "and run");
+    bench.arrive(SHIM, 6, &open("a.example"));
+    bench.arrive(SHIM, 7, &next_track());
+    let other = bench.found(6, open("a.example"));
+    assert_eq!(
+        other,
+        [Act::Ask(site(6, "a.example"))],
+        "a later call for something else is not one"
+    );
+}
+
+#[test]
 fn of_same_calls_that_need_nothing_each_is_an_action() {
     let mut bench = Bench::at_work();
     for n in 2..=4 {
@@ -43,10 +70,49 @@ fn of_same_calls_that_need_nothing_each_is_an_action() {
     for n in [3, 4, 2] {
         assert_eq!(bench.found(n, next_track()), [Act::Run(id(n))], "three tracks, in any order");
     }
+    bench.arrive(SHIM, 5, &next_track());
+    bench.call(6, render());
+    assert_eq!(bench.found(5, next_track()), [Act::Run(id(5))], "a question is about its own call");
+}
+
+#[test]
+fn what_the_user_says_while_a_call_is_looked_into_is_for_that_call() {
+    for (answer, comes) in
+        [(Answer::No, refused(4, Refusal::Denied)), (Answer::Yes, Act::Run(id(4)))]
+    {
+        let mut bench = Bench::at_work();
+        bench.call(2, render());
+        bench.arrive(SHIM, 3, &render());
+        bench.arrive(SHIM, 4, &render());
+        assert_eq!(bench.answer(&asked(2, Need::Yes), answer), [], "nobody can be told yet");
+        let earlier = bench.found(3, render());
+        assert_eq!(earlier, [not_yet(3, NotYet::MadeAgain)], "the last one is to hear it");
+        assert_eq!(bench.found(4, render()), [comes], "and the user is not asked again");
+    }
+    let mut bench = Bench::at_work();
+    bench.call(2, render());
+    bench.until_due(ANSWER);
+    bench.wait(QUESTION - ANSWER - 1);
+    bench.arrive(SHIM, 3, &render());
+    bench.until_due(1);
+    let late = bench.found(3, render());
+    assert_eq!(late, [refused(3, Refusal::NoAnswer)], "nor is what they left open asked anew");
 }
 
 #[test]
 fn a_call_that_comes_in_time_gets_what_is_kept_however_long_finding_out_takes() {
+    for (answer, comes) in
+        [(Answer::No, refused(3, Refusal::Denied)), (Answer::Yes, Act::Run(id(3)))]
+    {
+        let mut bench = Bench::at_work();
+        bench.call(2, render());
+        bench.until_due(ANSWER);
+        bench.answer(&asked(2, Need::Yes), answer);
+        bench.wait(KEEP - 1);
+        bench.arrive(SHIM, 3, &render());
+        bench.wait(ANSWER - 1);
+        assert_eq!(bench.found(3, render()), [comes], "the user is not asked again");
+    }
     let mut bench = Bench::at_work();
     bench.call(2, next_track());
     bench.until_due(ANSWER);
@@ -74,6 +140,22 @@ fn a_call_that_comes_in_time_gets_what_is_kept_however_long_finding_out_takes() 
     assert_eq!(keyed, all, "as with the key");
     let over = [not_yet(3, NotYet::Facts), Act::Cancel(id(3)), Act::Forget(id(2))];
     assert_eq!(bench.until_due(ANSWER - 1), over, "and with the 45 seconds of call 3");
+}
+
+#[test]
+fn a_yes_that_a_call_came_in_time_for_lasts_until_it_has_the_input_lock() {
+    let mut bench = Bench::at_work();
+    let act = Want { tier: Tier::Consequential, ..focus("Notes") };
+    bench.call(2, act.clone());
+    bench.until_due(ANSWER);
+    bench.answer(&asked(2, Need::Yes), Answer::Yes);
+    bench.wait(KEEP - 1);
+    bench.arrive(SHIM, 3, &act);
+    bench.wait(SECOND);
+    assert_eq!(bench.found(3, act.clone()), [Act::Lock(id(3))], "it queues");
+    assert_eq!(bench.clone().take_back(3), [Act::Unlock(id(3))], "and leaves no yes behind");
+    bench.wait(ANSWER - SECOND - 1);
+    assert_eq!(bench.locked(3), [Act::Run(id(3))], "within its own 45 seconds");
 }
 
 #[test]
