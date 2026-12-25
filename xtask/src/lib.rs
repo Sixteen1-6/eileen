@@ -56,8 +56,8 @@
 //! - Layers: unit tests over in-memory trees and repositories for every check, the guard with
 //!   fake memory and a manual clock, and scratch git repositories (they need `git` on `PATH`).
 //!   On Unix, the workflow fixtures run the shell steps with Bash and `jq`.
-//! - `it::public_docs` runs rustdoc with the workspace's lints over a scratch crate (check 11), and
-//!   `it::fuzz_corpus` replays the seeds of the fuzz target `job_log`.
+//! - `it::public_docs` runs rustdoc over a scratch crate (check 11), `it::fuzz_corpus` replays the
+//!   seeds of the fuzz target `job_log`, and on Unix `it::reports` runs a report with a fake `gh`.
 //! - A bug here starts as a fixture test: a tree, description or memory reading misjudged.
 //!
 //! # Traps
