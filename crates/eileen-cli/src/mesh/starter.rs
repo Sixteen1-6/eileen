@@ -7,8 +7,10 @@
 //! - **An agent works in a new folder of its own**, `run/<session>/cwd` in the node's data folder,
 //!   and its home hears where that is. What it makes there stays. A start that names a folder is
 //!   refused for now (`Starter::begin` says what is missing).
-//! - **A question may wait half a day.** The tool, the CLI's own limit for a call and the agent
-//!   take that time from one constant.
+//! - **An agent has the tools of a coding job**, the shell too. Every call of them is judged on this
+//!   computer, and what needs a yes is asked for at the agent's home (`agent/permits.rs`).
+//! - **A question may wait half a day**, a permission half an hour. The tool, the CLI's own limit for
+//!   a call and the agent take each time from one constant.
 //! - **The person's own sessions come in by a [`Door`]** or not at all. Without one a node serves
 //!   none of their tools and takes none of their calls.
 //! - **A program that is installed later** is offered once the node starts again.
@@ -33,13 +35,13 @@ use eileen_contracts::core_io::{Effect, Rung};
 use eileen_contracts::harness::SessionSpec;
 use eileen_contracts::ids::{ConnectorId, JobId, SessionId, TraceCtx, Untrusted, WorkerSessionId};
 use eileen_contracts::jobs::{JobKind, Route, Tier};
-use eileen_contracts::mesh::{AgentEnd, AgentEvent, QuestionPart, RouteOffer, StartAgent};
+use eileen_contracts::mesh::{AgentEnd, AgentEvent, QuestionPart, RouteOffer, StartAgent, Want};
 use eileen_contracts::tools::{ObservesRule, ResultBudget, TierRule, ToolSpec};
 use eileen_core::worker_policy::{Worker, session_spec};
 use eileen_harness::HarnessConfig;
 use eileen_harness::models::is_full_id;
 use eileen_mcp::catalogue::{Op, Tool, specs};
-use eileen_mesh::host::{Running, Session, SessionStarter};
+use eileen_mesh::host::{CannotAsk, Running, Session, SessionStarter};
 use eileen_rt::channel::Sender;
 use eileen_runtime::cli::{CliError, OWNER_PIPE, Root, ServerParts, servers};
 use eileen_runtime::sessions::{OsRandom, TOKEN_BYTES, TokenSource};
@@ -47,7 +49,7 @@ use eileen_stdx::clock::Clock;
 use eileen_trace::names;
 use tokio::time::{Instant, sleep_until};
 
-use super::agent::{APPROVE, ASK_USER, Agent, Out};
+use super::agent::{ANSWER_WITHIN_S, APPROVE, ASK_USER, Agent, Out};
 use super::hub::{Hub, Lines, OwnersCall};
 use super::question::LONGEST_WAIT_S;
 use crate::wiring::endpoints::Registry;
@@ -60,6 +62,14 @@ const CONNECTOR: &str = "pc.mesh";
 /// The model of an agent when neither its home nor the person's routing names one: a name in
 /// `routing.models`.
 const MODEL: &str = "mid";
+/// The built-in tools of a coding job (BUILD.md section 3.3.9) that the core's own workers do not
+/// get yet. An agent gets them, since a node can wait for a person's yes. A line for PowerShell
+/// always needs one.
+const TOOLS: &[&str] = if cfg!(windows) {
+    &["Glob", "Bash", "PowerShell", "WebSearch", "WebFetch"]
+} else {
+    &["Glob", "Bash", "WebSearch", "WebFetch"]
+};
 
 /// The person's own sessions, which reach a node by its [`owner_pipe`].
 ///
@@ -186,8 +196,9 @@ fn tools() -> Result<Vec<ToolSpec>, CliError> {
         name: APPROVE,
         description: "Claude Code itself asks for a permission with this.",
         ops: ops(),
-        timeout_ms: 10_000,
-        budget: 500,
+        timeout_ms: ANSWER_WITHIN_S * 1_000,
+        // A yes brings the whole input of the call back.
+        budget: ResultBudget::MAX.tokens(),
         rung: Rung::AppApi,
     };
     let connector = ConnectorId::new(CONNECTOR).map_err(wiring)?;
@@ -262,7 +273,7 @@ impl Starter {
             return Err(Refused::Model { asked: model, known: known.join(", ") });
         }
         let (session, job) = self.ids()?;
-        let spec = session_spec(Worker {
+        let mut spec = session_spec(Worker {
             session,
             folder: session,
             kind: JobKind::Coding,
@@ -270,6 +281,14 @@ impl Starter {
             model: &model,
             trace: TraceCtx { job: Some(job), ..TraceCtx::default() },
         });
+        // One that is only among the first of these is refused by the CLI itself.
+        for tools in [&mut spec.builtin_tools, &mut spec.allowed_tools] {
+            for tool in TOOLS {
+                if !tools.iter().any(|has| has == tool) {
+                    tools.push((*tool).to_owned());
+                }
+            }
+        }
         // Put together of its parts, so that Windows shows one kind of separator. The harness
         // starts nothing in a folder whose path is not text.
         let folder: PathBuf = self.data_dir.join(&spec.cwd).components().collect();
@@ -388,5 +407,9 @@ impl Out for Says {
 
     fn ask(&mut self, parts: Vec<QuestionPart>) -> Option<u64> {
         self.home.ask(parts)
+    }
+
+    fn want(&mut self, want: Want) -> Result<u64, CannotAsk> {
+        self.home.want(want)
     }
 }

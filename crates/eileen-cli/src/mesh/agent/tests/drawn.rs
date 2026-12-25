@@ -5,23 +5,35 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use eileen_contracts::ids::{AgentId, WallTime};
 use eileen_contracts::mesh::{
-    AgentEntry, AgentPage, AgentState, AnswerAgent, OneAgent, ReadAgent, RouteOffer, StartAgent,
-    TellAgent, name,
+    AgentEntry, AgentPage, AgentState, AnswerAgent, OneAgent, PermitAgent, PermitAnswer, PermitBy,
+    ReadAgent, RouteOffer, StartAgent, TellAgent, WantNeed, name,
 };
 use eileen_mesh::agents::{Agents, Order};
+use eileen_mesh::node::MachineId;
+use eileen_mesh::permit::digest;
 use proptest::prelude::*;
 use serde_json::to_value;
 
+use super::permits::{asks_for, permission, shell_use};
 use super::*;
+
+/// What the session runs in its shell: a line that needs nobody's yes, a build, one that needs a yes
+/// each time, and one that only the bypass mode allows.
+const LINES: [&str; 4] = [FREE, BUILD, "frobnicate all", "sudo ls"];
+const FREE: &str = "ls";
+const BUILD: &str = "cargo test";
 
 #[derive(Debug, Clone, Copy)]
 enum Step {
     /// The session goes on: it gets ready, begins a turn, shows its first init, or is gone once it
     /// was cancelled.
     Go,
-    /// It uses a tool of its own, or `ask_user`. It asks about each use first.
+    /// It uses a tool of its own, one of [`LINES`], or `ask_user`. It asks about each use first.
     Write,
+    Run(usize),
     Ask,
+    /// Somebody asks for a permission in the name of the last line, but for something else.
+    Forge,
     /// It gives up on one of the uses it waits for.
     GiveUp(usize),
     /// It ends its turn.
@@ -38,9 +50,11 @@ enum Step {
     /// The next hook or call arrives, which may overtake what the session wrote before it, or come
     /// long after its turn.
     Arrive,
-    /// The home sends a message, an answer to one of its open questions, or an interrupt.
+    /// The home sends a message, an answer to one of its open questions, a yes or a no to one of
+    /// the open requests, or an interrupt.
     Tell,
     Answer(usize),
+    Permit(usize, bool),
     Interrupt,
     /// The agent reads the next thing its home said.
     Hear,
@@ -56,13 +70,16 @@ fn step() -> impl Strategy<Value = Step> {
         20 => Just(Step::Read),
         14 => Just(Step::Arrive),
         14 => Just(Step::Hear),
-        3 => Just(Step::Write),
-        8 => Just(Step::Ask),
+        2 => Just(Step::Write),
+        8 => (0_usize..4).prop_map(Step::Run),
+        5 => Just(Step::Ask),
+        1 => Just(Step::Forge),
         3 => (0_usize..4).prop_map(Step::GiveUp),
         6 => Just(Step::Done),
         2 => Just(Step::Fail),
         6 => Just(Step::Tell),
-        6 => (0_usize..4).prop_map(Step::Answer),
+        5 => (0_usize..4).prop_map(Step::Answer),
+        6 => (0_usize..4, prop::bool::weighted(0.7)).prop_map(|(which, yes)| Step::Permit(which, yes)),
         4 => Just(Step::Interrupt),
         2 => prop_oneof![1_u32..12, 40_000_u32..50_000].prop_map(Step::Wait),
         1 => prop_oneof![
@@ -75,6 +92,10 @@ fn step() -> impl Strategy<Value = Step> {
 }
 
 const AGENT: AgentId = AgentId::from_parts(1, 9);
+
+fn home() -> MachineId {
+    MachineId::from_random([7; 16])
+}
 
 /// The agent's session and its home.
 #[derive(Default)]
@@ -100,8 +121,12 @@ struct World {
     mute: bool,
     /// The uses its turn waits for, and whether each is one of `ask_user`.
     uses: BTreeMap<u64, bool>,
-    /// The turn that each use of `ask_user` belongs to.
-    asked_in: BTreeMap<u64, usize>,
+    /// The turn that each use belongs to.
+    used_in: BTreeMap<u64, usize>,
+    /// The line of each use of the shell.
+    ran: BTreeMap<u64, &'static str>,
+    /// The calls for a permission that no use of the session's makes.
+    forged: BTreeSet<u64>,
     /// The hooks and calls that have no answer yet.
     hooks: BTreeSet<u64>,
     calls: BTreeMap<CallId, u64>,
@@ -112,7 +137,11 @@ struct World {
     /// The use whose call the agent takes right now, and the uses it read a result of.
     taking: Option<u64>,
     settled: BTreeSet<String>,
-    /// The uses whose question the agent withdrew since the last check.
+    /// The uses for which it asked its home for a permission.
+    wanted: BTreeSet<u64>,
+    /// Whether it let a build run with a yes.
+    built: bool,
+    /// The uses whose question or request the agent withdrew since the last check.
     withdrawn: Vec<u64>,
     /// Whether the agent heard an interrupt for the turn under way.
     told_to_stop: bool,
@@ -124,6 +153,11 @@ struct World {
     /// The use that each question belongs to, and each answer.
     questions: BTreeMap<u64, u64>,
     answers: BTreeMap<String, u64>,
+    /// The requests that the home may answer, each with its use, and the uses it said yes to.
+    wants: BTreeMap<u64, (Want, u64)>,
+    allowed: BTreeSet<u64>,
+    /// Whether it knows the bypass mode.
+    knows_mode: bool,
     /// What the home said and the agent has not read.
     orders: VecDeque<Told>,
     messages: Vec<String>,
@@ -149,6 +183,10 @@ impl Out for World {
             Act::Hook(number, passes) => {
                 assert!(self.hooks.remove(&number), "hook {number} was answered before");
                 assert!(!passes || (self.seen && self.is_at_work()), "a tool passed unchecked");
+                if let Some(line) = self.ran.get(&number).filter(|_| passes) {
+                    let may = *line == FREE || (*line == BUILD && self.built);
+                    assert!(may, "nobody allowed {line:?}");
+                }
                 if passes && self.uses.get(&number) == Some(&true) {
                     // Many of them ask in the same words.
                     let args = json!({ "question": format!("Shall I do {}?", number % 2) });
@@ -157,6 +195,33 @@ impl Out for World {
                 } else {
                     self.result(number, passes);
                 }
+            }
+            Act::Asks(number) => {
+                assert!(self.hooks.remove(&number), "hook {number} was answered before");
+                assert!(self.seen && self.is_at_work(), "nobody would hear the answer");
+                let line = self.ran[&number];
+                assert!(line != FREE && (line != BUILD || !self.built), "{line:?} needs no yes");
+                let asks = asks_for(number, "Bash", &json!({ "command": line }));
+                self.calls.insert(call_id(number), number);
+                self.flight.push_back(call(number, APPROVE, asks));
+            }
+            Act::Reply(call, text, answered) if self.is_for_a_permission(call) => {
+                assert!(answered, "an error is a broken tool to the CLI and no denial");
+                let number = self.calls.remove(&call).expect("it was looked up");
+                let allowed = permission(&text);
+                match &allowed {
+                    Ok(input) => {
+                        assert!(self.allowed.contains(&number), "nobody said yes to use {number}");
+                        let line = self.ran[&number];
+                        assert_eq!(*input, json!({ "command": line }), "that was not shown");
+                        self.built |= line == BUILD;
+                    }
+                    Err(why) if why.starts_with("This was withdrawn") => {
+                        self.withdrawn.push(number)
+                    }
+                    Err(_) => {}
+                }
+                self.result(number, allowed.is_ok());
             }
             Act::Reply(call, text, answered) => {
                 let number = self.calls.remove(&call).expect("a call was answered before");
@@ -173,7 +238,8 @@ impl Out for World {
                 WorkerCmd::Recycle | WorkerCmd::RemoveWorktree | WorkerCmd::RestoreSnapshot { .. },
             )
             | Act::Report(_)
-            | Act::Ask(..) => panic!("an agent has no use for it"),
+            | Act::Ask(..)
+            | Act::Want(..) => panic!("an agent has no use for it"),
         }
     }
 
@@ -185,12 +251,27 @@ impl Out for World {
     fn ask(&mut self, parts: Vec<QuestionPart>) -> Option<u64> {
         let number = self.taking.expect("only a call asks");
         assert!(self.is_at_work(), "nobody waits for this answer");
-        assert_eq!(self.asked_in[&number], self.turns.len(), "this call is an earlier turn's");
+        assert_eq!(self.used_in[&number], self.turns.len(), "this call is an earlier turn's");
         let news = self.book.record(AGENT, AgentEvent::Asked { parts }, WallTime(0));
         self.see(&news);
         let question = news.last()?.seq;
         self.questions.insert(question, number);
         Some(question)
+    }
+
+    fn want(&mut self, want: Want) -> Result<u64, CannotAsk> {
+        let number = self.taking.expect("only a call asks");
+        assert!(!self.forged.contains(&number), "the rule judged something else");
+        assert!(self.is_at_work(), "nobody waits for this answer");
+        assert_eq!(self.used_in[&number], self.turns.len(), "this call is an earlier turn's");
+        assert!(self.wanted.insert(number), "a use asks once");
+        assert_eq!(want.shows[0].text.get(), self.ran[&number], "what is shown is what may run");
+        if want.needs.contains(&WantNeed::Bypass) && !self.knows_mode {
+            return Err(CannotAsk::NoBypass);
+        }
+        let news = self.book.record(AGENT, AgentEvent::Wants(want), WallTime(0));
+        self.see(&news);
+        news.last().map(|entry| entry.seq).ok_or(CannotAsk::TooMany)
     }
 }
 
@@ -198,6 +279,14 @@ impl World {
     /// Whether the agent has a turn under way that it was not told to end.
     fn is_at_work(&self) -> bool {
         self.ended < self.turns.len() && !self.told_to_stop
+    }
+
+    /// Whether the session still waits for what the agent says about use `number`, as far as the
+    /// agent can know.
+    fn waits_for(&self, number: u64) -> bool {
+        self.is_at_work()
+            && self.used_in[&number] == self.turns.len()
+            && !self.settled.contains(&used(number))
     }
 
     /// Whether the agent has something to read of it, its first init or how its turn failed.
@@ -210,6 +299,12 @@ impl World {
         assert!(self.ready && !self.in_turn && self.lines.is_empty(), "one turn at a time");
         self.turns.push(text.clone());
         self.lines.push_back(text);
+    }
+
+    /// Whether this is one that the CLI makes with `approve`, or whoever plays it.
+    fn is_for_a_permission(&self, call: CallId) -> bool {
+        let number = self.calls.get(&call).expect("a call was answered before");
+        self.ran.contains_key(number) || self.forged.contains(number)
     }
 
     fn new_number(&mut self) -> u64 {
@@ -247,21 +342,37 @@ impl World {
         self.uses.clear();
     }
 
-    /// It asks about a use of a tool in its turn.
-    fn uses(&mut self, tool: &str) {
+    /// It asks about a use of a tool in its turn: `line` in its shell, or `tool`.
+    fn uses(&mut self, tool: &str, line: Option<&'static str>) {
         if self.in_turn && self.shown {
             let number = self.new_number();
             let asks = tool == ASK_USER_THERE;
             self.uses.insert(number, asks);
-            self.asked_in.insert(number, self.turns.len());
+            self.used_in.insert(number, self.turns.len());
             self.hooks.insert(number);
             self.written.push_back(WorkerEvent::ToolUse {
                 tool_use_id: used(number),
                 name: tool.to_owned(),
                 input: Untrusted::new(json!({})),
             });
-            self.flight.push_back(Heard::Hook(hook(number, tool, PathClass::JobFolder)));
+            let hook = if let Some(line) = line {
+                self.ran.insert(number, line);
+                shell_use(number, json!({ "command": line }))
+            } else {
+                hook(number, tool, PathClass::JobFolder)
+            };
+            self.flight.push_back(Heard::Hook(hook));
         }
+    }
+
+    /// A call for a permission arrives that fits no use: the last one's with another line.
+    fn forge(&mut self) {
+        let of = self.ran.keys().next_back().copied().unwrap_or_default();
+        let number = self.new_number();
+        self.forged.insert(number);
+        self.calls.insert(call_id(number), number);
+        let asks = asks_for(of, "Bash", &json!({ "command": "frobnicate it" }));
+        self.flight.push_back(call(number, APPROVE, asks));
     }
 
     /// A use is over, if its turn still waits for it.
@@ -298,14 +409,17 @@ impl World {
     fn order(&mut self, asked: &str, with: Value) -> bool {
         let Value::Object(with) = with else { panic!("a request is an object") };
         let offers = [RouteOffer { route: Route::CLAUDE, version: None }];
-        let settled = self.book.ask(None, asked, with, &offers, WallTime(0));
+        let settled = self.book.ask(Some(&home()), asked, with, &offers, WallTime(0));
         let Ok(settled) = settled else { return false };
         self.see(&settled.news);
         let told = match settled.order {
             Some(Order::Tell(tell)) => Told::Message(tell.input, tell.text),
             Some(Order::Answer(answer)) => Told::Answer(answer.question, answer.answers),
             Some(Order::Interrupt(_)) => Told::Interrupt,
-            Some(Order::Start(_) | Order::Stop(_) | Order::Permit(_)) | None => return false,
+            Some(Order::Permit(PermitAgent { request, answer, by, words, .. })) => {
+                Told::Permit { request, allowed: answer == PermitAnswer::Allow, by, words }
+            }
+            Some(Order::Start(_) | Order::Stop(_)) | None => return false,
         };
         self.orders.push_back(told);
         true
@@ -314,9 +428,16 @@ impl World {
     /// Reads what the book has new, as the home does.
     fn see(&mut self, news: &[AgentEntry]) {
         for entry in news {
-            match entry.event {
+            match &entry.event {
                 AgentEvent::Asked { .. } => assert!(self.open.insert(entry.seq)),
-                AgentEvent::Settled { question, .. } => assert!(self.open.remove(&question)),
+                AgentEvent::Settled { question, .. } => assert!(self.open.remove(question)),
+                AgentEvent::Wants(want) => {
+                    let number = self.taking.expect("only a call asks");
+                    self.wants.insert(entry.seq, (want.clone(), number));
+                }
+                AgentEvent::Permitted { request, .. } => {
+                    assert!(self.wants.remove(request).is_some());
+                }
                 AgentEvent::TurnEnded { .. } => {
                     self.ended += 1;
                     self.told_to_stop = false;
@@ -326,8 +447,6 @@ impl World {
                 | AgentEvent::Said { .. }
                 | AgentEvent::ToolUsed { .. }
                 | AgentEvent::ToolDone { .. }
-                | AgentEvent::Wants(_)
-                | AgentEvent::Permitted { .. }
                 | AgentEvent::Ended { .. }
                 | AgentEvent::Other => {}
             }
@@ -349,8 +468,8 @@ struct Run {
 }
 
 impl Run {
-    fn new(deaf: bool, mute: bool) -> Self {
-        let mut world = World { deaf, mute, ..World::default() };
+    fn new(deaf: bool, mute: bool, knows_mode: bool) -> Self {
+        let mut world = World { deaf, mute, knows_mode, ..World::default() };
         let task = "the task".to_owned();
         let start = StartAgent {
             agent: AGENT,
@@ -373,8 +492,10 @@ impl Run {
     fn step(&mut self, step: Step) {
         match step {
             Step::Go => self.world.go(),
-            Step::Write => self.world.uses("Write"),
-            Step::Ask => self.world.uses(ASK_USER_THERE),
+            Step::Write => self.world.uses("Write", None),
+            Step::Run(which) => self.world.uses("Bash", LINES.get(which).copied()),
+            Step::Ask => self.world.uses(ASK_USER_THERE, None),
+            Step::Forge => self.world.forge(),
             Step::GiveUp(which) => {
                 let number = self.world.uses.keys().cycle().nth(which).copied();
                 if let Some(number) = number {
@@ -411,6 +532,7 @@ impl Run {
                 assert!(self.world.order(name::ANSWER, answer), "it was open");
                 self.world.answers.insert(text, self.world.questions[&question]);
             }
+            Step::Permit(which, yes) => self.permit(which, yes),
             Step::Interrupt => {
                 self.world.order(name::INTERRUPT, to_value(OneAgent { agent: AGENT }).unwrap());
             }
@@ -426,6 +548,26 @@ impl Run {
                 self.world.stopped = true;
                 self.agent.end(AgentEnd::Stopped, self.now, &mut self.world);
             }
+        }
+    }
+
+    /// The home answers one of the open requests.
+    fn permit(&mut self, which: usize, yes: bool) {
+        let Some((request, (want, number))) = self.world.wants.iter().cycle().nth(which) else {
+            return;
+        };
+        let (number, needs_mode) = (*number, want.needs.contains(&WantNeed::Bypass));
+        let permit = PermitAgent {
+            agent: AGENT,
+            request: *request,
+            shown: digest(want).unwrap(),
+            answer: if yes { PermitAnswer::Allow } else { PermitAnswer::Deny },
+            by: if needs_mode { PermitBy::Bypass } else { PermitBy::Person },
+            words: None,
+        };
+        assert!(self.world.order(name::PERMIT, to_value(permit).unwrap()), "it was open");
+        if yes {
+            self.world.allowed.insert(number);
         }
     }
 
@@ -445,7 +587,12 @@ impl Run {
                 self.world.taking = self.world.calls.get(id).copied();
             }
             self.heard(heard);
-            self.world.taking = None;
+            if let Some(number) = self.world.taking.take()
+                && self.world.ran.contains_key(&number)
+            {
+                let asked = self.world.wanted.contains(&number) || self.agent.ending.is_some();
+                assert!(asked || !self.world.waits_for(number), "nobody asked for use {number}");
+            }
         }
     }
 
@@ -518,9 +665,7 @@ impl Run {
             return;
         }
         for number in withdrawn {
-            let waits = self.world.is_at_work()
-                && self.world.asked_in[&number] == self.world.turns.len()
-                && !self.world.settled.contains(&used(number));
+            let waits = self.world.waits_for(number);
             assert!(!waits, "the session still waits for the answer to use {number}");
         }
         if !self.world.orders.is_empty() {
@@ -531,6 +676,11 @@ impl Run {
         let left =
             open.iter().find(|open| self.world.settled.contains(&used(self.world.questions[open])));
         assert_eq!(left, None, "the session waits for this answer no more");
+        let wants: Vec<_> = self.world.wants.keys().collect();
+        let open: Vec<_> = self.agent.permits.open.keys().collect();
+        assert_eq!(wants, open, "the home may answer what a call waits for");
+        let left = self.world.wants.values().find(|(_, number)| !self.world.waits_for(*number));
+        assert_eq!(left, None, "the session waits for this permission no more");
         let state = self.world.state();
         assert_eq!(state == AgentState::Idle, self.agent.turn.is_none(), "{state:?}");
     }
@@ -545,8 +695,9 @@ proptest! {
         begun in prop::bool::weighted(0.8),
         deaf in prop::bool::weighted(0.1),
         mute in prop::bool::weighted(0.05),
+        knows_mode in prop::bool::ANY,
     ) {
-        let mut run = Run::new(deaf, mute);
+        let mut run = Run::new(deaf, mute, knows_mode);
         if begun {
             // It is at work on its task, so that more of the steps are about what comes then.
             for step in [Step::Go, Step::Read, Step::Go, Step::Go, Step::Read] {

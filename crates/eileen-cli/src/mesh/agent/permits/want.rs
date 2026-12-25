@@ -1,0 +1,206 @@
+//! What a person reads of a call that waits for their yes: the whole call, and why it waits.
+//!
+//! - **Nothing is left out and nothing is cut.** The main parts of a tool's input have names of
+//!   their own. Whatever else it holds is shown as JSON, also a field that nothing here knows. So
+//!   two calls that look the same are the same.
+//! - **One that is too long to read is not shown at all**, and nobody is asked about it.
+//! - **The agent's own words are marked.** What it says that a command does may be wrong.
+
+#[cfg(test)]
+mod tests;
+
+use eileen_contracts::ids::Untrusted;
+use eileen_contracts::jobs::Tier;
+use eileen_contracts::mesh::{MAX_WANT_BYTES, Want, WantCovers, WantNeed, WantReason, WantText};
+use eileen_core::shell::Access;
+use eileen_core::tiers::{Reason, Verdict, Why};
+use serde_json::Value;
+
+/// How long a person has to answer, in seconds.
+// FIXME(BUILD.md 6.13, S2): this is what `approvals.deadline_min` is unless somebody changed it. A
+// node has to hand on that setting beside `routing` once it reads any.
+pub(in crate::mesh) const ANSWER_WITHIN_S: u32 = 30 * 60;
+/// How long the bypass mode has, which answers at once or not at all.
+pub(super) const MODE_WITHIN_S: u32 = 20;
+
+/// The most reasons that a request names. The strongest come first.
+const MAX_WHY: usize = 8;
+
+/// The parts of a tool's input that have a name of their own, in the order to read them.
+const PARTS: &[(&str, &[(&str, &str)])] = &[
+    ("Bash", &[("command", "command"), ("description", "the agent says")]),
+    ("Write", &[("file_path", "file"), ("content", "content")]),
+    (
+        "Edit",
+        &[
+            ("file_path", "file"),
+            ("old_string", "old text"),
+            ("new_string", "new text"),
+            (REPLACE_ALL, "replace all"),
+        ],
+    ),
+    ("WebFetch", &[("url", "address"), ("prompt", "question")]),
+];
+/// The one of them that is no text.
+const REPLACE_ALL: &str = "replace_all";
+/// The name of a whole input of which no part has one.
+const INPUT: &str = "input";
+/// The name of what is left of any other.
+const REST: &str = "other settings";
+
+/// What the person is asked about the call of `tool` with `input` in `folder`, which the rule found
+/// to be `verdict`. `None` when it is too long for a person to read.
+pub(super) fn want(tool: &str, input: &Value, folder: &str, verdict: &Verdict) -> Option<Want> {
+    // The contract's limit for all of it, so what waits here is small.
+    if tool.len().saturating_add(input.to_string().len()) > MAX_WANT_BYTES {
+        return None;
+    }
+    let reasons = &verdict.reasons;
+    let needs = needs(verdict);
+    let waits_s = if needs == [WantNeed::Bypass] { MODE_WITHIN_S } else { ANSWER_WITHIN_S };
+    // The agent changes the project between two builds, and a yes to it is a yes to that.
+    let builds = !reasons.is_empty() && reasons.iter().all(|one| one.why == Why::RunsProject);
+    Some(Want {
+        tool: text(tool),
+        folder: text(folder),
+        shows: shows(tool, input),
+        needs,
+        covers: if builds { WantCovers::SameCall } else { WantCovers::ThisCall },
+        why: why(reasons),
+        waits_s,
+    })
+}
+
+/// What it takes to allow a call that the rule found to be `verdict`.
+// FIXME(BUILD.md 6.13, S2): a call that wipes a home folder or a disk needs the person's finger
+// too. The rule does not say yet which does.
+fn needs(verdict: &Verdict) -> Vec<WantNeed> {
+    vec![if verdict.tier == Tier::Blocked { WantNeed::Bypass } else { WantNeed::Yes }]
+}
+
+/// The whole `input` of a call of `tool`, in parts.
+fn shows(tool: &str, input: &Value) -> Vec<WantText> {
+    let part = |what, words| WantText { what: text(what), text: Untrusted::new(words) };
+    let named = PARTS.iter().find(|(of, _)| *of == tool).map(|(_, named)| *named);
+    let mut rest = input.clone();
+    let mut shows = Vec::new();
+    if let Value::Object(fields) = &mut rest {
+        for (field, what) in named.unwrap_or_default() {
+            // One that has another type than it should is part of the rest.
+            if let Some(words) = fields.get(*field).and_then(|value| plain(field, value)) {
+                fields.remove(*field);
+                shows.push(part(what, words));
+            }
+        }
+    }
+    if shows.is_empty() {
+        shows.push(part(INPUT, rest.to_string()));
+    } else if rest.as_object().is_some_and(|fields| !fields.is_empty()) {
+        shows.push(part(REST, rest.to_string()));
+    }
+    shows
+}
+
+/// The `value` of a part that has a name, without the marks of JSON.
+fn plain(field: &str, value: &Value) -> Option<String> {
+    if field == REPLACE_ALL {
+        value.as_bool().map(|all| if all { "yes" } else { "no" }.to_owned())
+    } else {
+        value.as_str().map(str::to_owned)
+    }
+}
+
+/// The first of `reasons`, for the person.
+fn why(reasons: &[Reason]) -> Vec<WantReason> {
+    let reason = |reason: &Reason| {
+        let (rule, words) = rule(reason.why);
+        let about = reason.about.get().get();
+        let about = (!about.is_empty()).then(|| text(about));
+        WantReason { rule: text(rule), text: text(words), about }
+    };
+    let mut why: Vec<_> = reasons.iter().take(MAX_WHY).map(reason).collect();
+    let more = reasons.len().saturating_sub(MAX_WHY);
+    if more > 0 {
+        let words = format!("There are more reasons like these ({more}).");
+        why.push(WantReason { rule: text("more"), text: Untrusted::new(words), about: None });
+    }
+    why
+}
+
+/// The same for the agent, in one text.
+pub(super) fn because(reasons: &[Reason]) -> String {
+    let one = |WantReason { rule: _, text, about }| match about {
+        Some(about) => format!("{}: {:?}.", text.get().trim_end_matches('.'), about.get()),
+        None => text.into_inner(),
+    };
+    why(reasons).into_iter().map(one).collect::<Vec<_>>().join(" ")
+}
+
+/// The name of a rule, and what it says of a call that it stopped.
+///
+/// This belongs to [`eileen_core::tiers`], since the core's own approvals have to say the same.
+const fn rule(why: Why) -> (&'static str, &'static str) {
+    match why {
+        Why::EileenData => ("eileen_data", "It uses Eileen's own files."),
+        Why::VendorSignIn => ("vendor_sign_in", "It uses the file with an AI vendor's sign-in."),
+        Why::Credential => ("credential", "It uses a store of passwords, keys or tokens."),
+        Why::BrowserProfile => ("browser_profile", "It uses a browser's cookies and passwords."),
+        Why::Snapshot => ("snapshot", "It changes the skills that Eileen gave the agent."),
+        Why::VendorFolder => {
+            ("vendor_folder", "It changes what other sessions of an AI tool load when they start.")
+        }
+        Why::SecuritySetting => {
+            ("security_setting", "It changes a security setting, or reads what one guards.")
+        }
+        Why::OtherRights => ("other_rights", "It takes the rights of another user."),
+        Why::Subagent => ("subagent", "It starts another agent."),
+        Why::NotItsTool => ("not_its_tool", "It is a tool that agents do not have."),
+
+        Why::Unclear(_) => ("unclear", "Only a shell can tell what this line does."),
+        Why::PowerShell => ("powershell", "Eileen cannot read PowerShell."),
+        Why::Field => ("field", "It has a part that Eileen does not know."),
+        Why::SandboxOff => ("sandbox_off", "It asks to run outside the sandbox."),
+        Why::Unplaced => ("unplaced", "Eileen cannot tell where this path leads."),
+        Why::GitInternals => ("git_internals", "It may change what git keeps for itself."),
+        Why::GitSetting => {
+            ("git_setting", "It sets which configuration, repository or program git uses.")
+        }
+        Why::NoRepository => {
+            ("no_repository", "Eileen cannot tell which repository this git command uses.")
+        }
+        Why::MayWrite => {
+            ("may_write", "Eileen does not know what this does to a place that nothing may change.")
+        }
+        Why::RunsOthers => ("runs_others", "It runs whatever its words or its input say."),
+        Why::UnknownAmongOthers => {
+            ("unknown_among_others", "Eileen does not know this one of its commands.")
+        }
+
+        Why::Outside(Access::Read) => ("outside", "It reads outside the agent's folder."),
+        Why::Outside(Access::Write) => ("outside", "It writes outside the agent's folder."),
+        Why::Outside(Access::Either) => {
+            ("outside", "It may read or write outside the agent's folder.")
+        }
+        Why::Toolchain => ("toolchain", "It changes a folder with programs that builds use."),
+        Why::Hooks => {
+            ("hooks", "It runs the repository's hooks, which the agent may have written.")
+        }
+        Why::OtherRepository => {
+            ("other_repository", "It uses a repository that is not the agent's.")
+        }
+        Why::RunsProject => {
+            ("runs_project", "It runs the project's code, which the agent may have written.")
+        }
+        Why::Network => ("network", "It uses the network."),
+        Why::WebAfterPrivate => {
+            ("web_after_private", "It could tell the web what the agent read outside its folder.")
+        }
+        Why::UnknownCommand => ("unknown_command", "Eileen does not know this command."),
+        Why::EileenTool => ("eileen_tool", "It is a tool of Eileen's that needs a yes."),
+        Why::OtherServer => ("other_server", "It is a tool of another program."),
+    }
+}
+
+fn text(text: &str) -> Untrusted<String> {
+    Untrusted::new(text.to_owned())
+}
