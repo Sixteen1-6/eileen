@@ -1273,6 +1273,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     With the real CLI, not run yet:
     `it::real_claude::bypass::a_session_goes_into_the_bypass_and_back_to_a_mode_that_refuses_what_it_let_through`,
     `every_tool_the_cli_gives_such_a_session_is_sorted`.
+
 - `amend/worker-own-variables` (`type: amendment`): the user's own variables change no line of a
   worker. Found by the last review of the rule that lets some lines run without asking.
   - **What was wrong**, tried with git 2.54, zsh 5.9, ripgrep and macOS' own `grep`: `CDPATH` sends
