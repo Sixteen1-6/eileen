@@ -34,7 +34,7 @@ impl Component for Part {
     }
 }
 
-fn part<E>(
+pub(in crate::mesh) fn part<E>(
     name: &'static str,
     accepts: &'static [EffectFamily],
     does: impl FnOnce(ComponentCtx) -> E + Send + 'static,

@@ -23,7 +23,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use clap::{Args, Subcommand};
 use eileen_mesh::conn::End;
-use eileen_mesh::roster::RosterError;
+use eileen_mesh::roster::{RosterError, is_place};
 use eileen_mesh::serve::NodeError;
 use eileen_runtime::cli::CliError;
 
@@ -84,12 +84,20 @@ pub enum MeshError {
          once more."
     )]
     NotKept(io::ErrorKind),
-    /// Another program listens on the port.
+    /// Another program listens on the port where a computer is to pair.
     #[error(
         "Another program on this computer uses port {0} already. Choose another one with \
          `--listen ADDRESS:PORT`."
     )]
     PortTaken(u16),
+    /// Another program listens on the port where computers that are paired already are to come.
+    #[error(
+        "Another program on this computer uses port {0} already. End that program. Or choose \
+         another port with `--listen ADDRESS:PORT` in both `eileen mesh pair` and `eileen mesh \
+         serve`, and pair your other computers once more, since each keeps the address at which it \
+         paired."
+    )]
+    TheirPortTaken(u16),
     /// This computer cannot give orders yet.
     #[error(
         "Your Claude cannot start agents from this system yet, so this computer can only join \
@@ -139,8 +147,11 @@ const KEEP: &str = "write its Mesh file";
 const fn more(error: RosterError) -> &'static str {
     match error {
         RosterError::Full => " `eileen mesh forget` does that.",
+        RosterError::Damaged(_) => {
+            " The file is `mesh/roster.json` in Eileen's data folder. If you move it away, this \
+             computer begins anew, and every pairing has to be made again."
+        }
         RosterError::Later(_)
-        | RosterError::Damaged(_)
         | RosterError::Itself
         | RosterError::Unknown
         | RosterError::NoPlace
@@ -196,13 +207,8 @@ pub enum MeshCommand {
 
 /// A `HOST:PORT` as it was typed. A pairing code is none.
 fn place(typed: &str) -> Result<String, &'static str> {
-    let port = typed.rsplit_once(':').filter(|(host, _)| !host.is_empty());
-    match port.map(|(_, port)| port.parse::<u16>()) {
-        Some(Ok(1..)) => Ok(typed.to_owned()),
-        Some(Ok(0) | Err(_)) | None => {
-            Err("give HOST:PORT, and type a pairing code only when you are asked for it")
-        }
-    }
+    let place = is_place(typed).then(|| typed.to_owned());
+    place.ok_or("give HOST:PORT, and type a pairing code only when you are asked for it")
 }
 
 /// Runs `eileen mesh <command>`.

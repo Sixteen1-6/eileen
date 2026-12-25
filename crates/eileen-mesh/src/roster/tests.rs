@@ -92,8 +92,10 @@ fn pairing_again_keeps_the_computer_and_forgetting_removes_it() {
 fn no_more_computers_pair_than_a_listener_tries() {
     let mut roster = roster();
     for seed in (2_u8..).take(MAX_PEERS) {
+        assert!(!roster.is_full());
         roster.pair(key(seed), &"é".repeat(MAX_LABEL_BYTES), None).unwrap();
     }
+    assert!(roster.is_full());
     assert_eq!(roster.pair(key(99), "one more", None), Err(RosterError::Full));
     assert_eq!(roster.pair(key(2), "there already", None), Ok(()));
     assert_eq!(roster.paired()[1].label().len(), MAX_LABEL_BYTES, "whole characters");

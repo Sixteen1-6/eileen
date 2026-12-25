@@ -21,7 +21,8 @@ eileen-rt.workspace = true
 # reader on Windows.
 eileen-stdx.workspace = true
 eileen-trace.workspace = true
-# process-group: each child leads a process group of its own on Unix systems other than Linux.
+# process-group: each child leads a process group of its own on Unix systems other than Linux,
+# on macOS as the leader of its own session, killed and reaped through the group's child wrapper.
 # Linux has its own process model in the linux module (docs/LINUX.md section 5).
 process-wrap = { workspace = true, features = ["process-group"] }
 thiserror.workspace = true
@@ -42,7 +43,8 @@ rustix = { workspace = true, features = ["process", "event", "net", "param", "ti
 libc.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# The ipc module's Unix sockets, their folder and the user's id, as safe calls. What only
+# The ipc module's Unix sockets, their folder and the user's id, and each child's setsid, as safe
+# calls. What only
 # libSystem offers is in src/ffi/macos.rs.
 rustix = { workspace = true, features = ["process", "net"] }
 

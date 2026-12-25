@@ -37,13 +37,14 @@ const WINDOW_GOES: Duration = Duration::from_secs(3);
 /// The most ends of checks and answers that wait to be heard.
 const MAX_DONE: NonZeroUsize = NonZeroUsize::new(16).unwrap();
 
-/// Shows in `talk` what `says` makes of each event, until `over`. With an asker it also asks that
-/// person what the agents want, and answers for them. Dropping what this gives stops nothing.
+/// Shows in `talk` what `says` gives, whose first lines come at once, until `over`. With an asker it
+/// also asks that person what the agents want, which it looks for after these lines and after each
+/// of the `events`, and answers for them. Dropping what this gives stops nothing.
 pub(in crate::mesh) fn starts<W: Write + Send + 'static>(
     talk: Talk<W>,
     asker: Option<(Permits, Person)>,
     events: broadcast::Receiver<MeshEvent>,
-    says: impl Fn(&MeshEvent) -> Option<String> + Send + 'static,
+    says: impl AsyncFnMut() -> String + Send + 'static,
     over: impl Future<Output = ()> + Send + 'static,
 ) -> JoinHandle<()> {
     spawn_blocking("mesh.terminal", move || {
@@ -54,8 +55,8 @@ pub(in crate::mesh) fn starts<W: Write + Send + 'static>(
 async fn runs<W: Write>(
     mut talk: Talk<W>,
     asker: Option<(Permits, Person)>,
-    mut events: broadcast::Receiver<MeshEvent>,
-    says: impl Fn(&MeshEvent) -> Option<String>,
+    events: broadcast::Receiver<MeshEvent>,
+    mut says: impl AsyncFnMut() -> String,
     over: impl Future<Output = ()>,
 ) {
     if let Some((permits, person)) = asker {
@@ -66,23 +67,17 @@ async fn runs<W: Write>(
         tokio::select! {
             biased;
             () = &mut over => return,
-            line = next(&mut events, &says) => if let Some(line) = line {
-                // Nobody can read it when it cannot be written.
-                drop(talk.say(&line));
-            },
+            // Nobody can read it when it cannot be written.
+            lines = says() => drop(talk.say(&lines)),
         }
     }
 }
 
-/// What the next event says to a person, if anything.
-async fn next(
-    events: &mut broadcast::Receiver<MeshEvent>,
-    says: &impl Fn(&MeshEvent) -> Option<String>,
-) -> Option<String> {
+/// Waits until something has happened on the other computers.
+async fn happens(events: &mut broadcast::Receiver<MeshEvent>) {
     match events.recv().await {
-        Ok(event) => says(&event),
-        // So much happened that some of it was missed.
-        Err(RecvError::Lagged(_)) => None,
+        // Whatever was missed is there to see as well.
+        Ok(_) | Err(RecvError::Lagged(_)) => {}
         Err(RecvError::Closed) => pending().await,
     }
 }
@@ -153,10 +148,12 @@ impl<W: Write, S: Source> Terminal<W, S> {
     async fn runs(
         mut self,
         mut events: broadcast::Receiver<MeshEvent>,
-        says: impl Fn(&MeshEvent) -> Option<String>,
+        mut says: impl AsyncFnMut() -> String,
         over: impl Future<Output = ()>,
     ) {
         let (mut over, mut listens) = (pin!(over), true);
+        let first = says().await;
+        drop(self.hands.talk.say(&first));
         // What was open before this program started.
         self.looks();
         loop {
@@ -187,12 +184,8 @@ impl<W: Write, S: Source> Terminal<W, S> {
                         }
                     }
                 }
-                line = next(&mut events, &says) => {
-                    if let Some(line) = line {
-                        drop(self.hands.talk.say(&line));
-                    }
-                    self.looks();
-                }
+                lines = says() => drop(self.hands.talk.say(&lines)),
+                () = happens(&mut events) => self.looks(),
                 () = until(due) => {}
             }
         }

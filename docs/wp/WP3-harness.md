@@ -1130,6 +1130,60 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     For the slots at a shutdown, `eileen-harness`'s
     `component::brains::tests::as_the_component_stops_the_slots_go_and_their_tasks_are_still_waited_for`.
 
+- `amend/worker-shell-env` (`type: amendment`): a worker's command runs in the folder it was judged
+  in. Found while the shell commands of agents on another computer were built.
+  - **What was wrong.** The runtime looks every path of a call up from the session's own folder. The
+    CLI lets a `cd` carry over: a foreground `Bash` command that ends well inside the working
+    folders leaves its folder to the commands after it
+    ([its tools reference](https://code.claude.com/docs/en/tools-reference), read on 2026-12-24).
+    No worker has a shell yet. With one, a `cat x` after `cd sub` would open `sub/x` while `x` was
+    judged. Following the folder would not be enough, since two calls can be judged at once before
+    either has run.
+  - **Now** every worker gets `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1`, the CLI's own switch for
+    going back after each command. `cd sub && cat x` in one call works as before.
+  - `git status` and `git diff` are to run without asking. Both write the repository's index as
+    they end, and git then runs its `post-index-change` hook. `GIT_OPTIONAL_LOCKS=0` stops the
+    first. The second asks for its lock without looking at that (git v2.51.0, `builtin/diff.c`,
+    `refresh_index_quietly`), and `diff.autoRefreshIndex=false` stops it. Tried with git 2.54 in a
+    repository with such a hook: each ran it once before, and neither does now.
+  - The price of the last one, tried there too: a file that was written again with the same contents
+    is listed by `git diff --name-only`, `--name-status` and `--raw`, and `git diff --quiet
+    --no-ext-diff` ends with 1, until the next `git add` or commit. Before git 2.46 `--quiet` and
+    `--exit-code` do so by themselves (read in v2.43.0, `diff.c`). `git status` and the text of
+    `git diff` stay right.
+  - Test: `session::env::tests::a_worker_s_command_runs_where_it_was_judged_and_git_writes_nothing_beside_it`.
+    Not tried with the real CLI.
+
+- `amend/worker-own-variables` (`type: amendment`): the user's own variables change no line of a
+  worker. Found by the last review of the rule that lets some lines run without asking.
+  - **What was wrong**, tried with git 2.54, zsh 5.9, ripgrep and macOS' own `grep`: `CDPATH` sends
+    `cd Documents` to the home folder's; `RIPGREP_CONFIG_PATH` can name a file that says
+    `--follow`, and then `rg x` leaves the folder through links; with `GREP_OPTIONS=-r` a `grep`
+    that names a folder reads all of it; `GIT_DIR` makes git use another repository than the one
+    the runtime finds.
+  - **Now** the denylist removes them, `GIT_EXTERNAL_DIFF` too, and what git counts as one
+    repository's own. That list is git's (`environment.c`, `local_repo_env`, read in
+    [v2.51.0](https://github.com/git/git/blob/v2.51.0/environment.c)), which git unsets itself
+    before it works in another repository. `GIT_REFERENCE_BACKEND` is new in git 2.54 and not in
+    that list: with it `git branch x` made the branch in another repository. Later versions add
+    `GIT_REF_STORAGE_FORMAT` and `GIT_OBJECT_STORAGE_FORMAT`, which do the same for branches and
+    contents ([`setup.c` of git 2.98][git-setup], not tried). What the user chose for all their
+    repositories stays: their name, their settings file, how SSH is started, and `GIT_EXEC_PATH`,
+    which like `PATH` says where their programs are.
+  - On Windows the CLI answers some reading commands itself, and
+    `CLAUDE_CODE_DISABLE_IN_PROCESS_SHELL_READS=1` has them run in Git Bash, from 2.1.333 on
+    ([its variables](https://code.claude.com/docs/en/env-vars), read on 2026-12-24; the page does
+    not say since when it answers them itself). Eileen reads a line as Git Bash does, and nothing
+    says how the CLI reads it, so with an older one there every line has to be asked. The price is
+    a shell's start for each `cat`.
+  - Not covered: what the user's own shell files set. The CLI takes aliases, functions and options
+    from `.zshrc` or `.bashrc` once, when it starts, and the shell of each command reads `.zshenv`,
+    or the file that `BASH_ENV` names, again.
+  - Test: `session::env::tests::what_would_give_a_line_another_meaning_does_not_reach_a_worker`.
+    Not tried with the real CLI.
+
+  [git-setup]: https://github.com/git/git/blob/dec13ab65fd1479d0d70a320aeac692fd289dcf2/setup.c
+
 ## Surprises
 
 - CLI 2.1.316 writes nothing on stdout, not even `system/init`, until the first user line

@@ -16,6 +16,10 @@
       "license": "MIT",
       "bin": {
         "esbuild": "bin/esbuild"
+      },
+      "optionalDependencies": {
+        "@esbuild/linux-x64": "0.24.0",
+        "@esbuild/win32-x64": "0.24.0"
       }
     },
     "node_modules/@esbuild/win32-x64": {

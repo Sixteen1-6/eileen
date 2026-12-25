@@ -1,4 +1,5 @@
-//! The supervisor's only unsafe code on macOS, all in libSystem: libproc for what the kernel
+//! The supervisor's only unsafe code on macOS, all in libSystem: the `setsid` each child makes
+//! between fork and exec ([`own_session`]), libproc for what the kernel
 //! records of a process and its sockets, `getsockopt` for the process at the other end of a Unix socket,
 //! `confstr` for the user's cache folder, `sysctl` for the id of this boot, how many processes a
 //! coalition has had, and the access control list of an open file. Every function here is safe to
@@ -15,7 +16,9 @@ use std::mem::size_of;
 use std::net::{Ipv4Addr, SocketAddrV4};
 use std::os::fd::{AsFd, AsRawFd as _};
 use std::os::unix::ffi::OsStringExt as _;
+use std::os::unix::process::CommandExt as _;
 use std::path::PathBuf;
+use std::process::Command;
 
 // From libproc.h, unistd.h, sys/socket.h, sys/sysctl.h and sys/acl.h, and the coalition call from
 // XNU's libsyscall/wrappers/coalition.c. `pid_t`, `int` and `acl_type_t` are 32 bits; an `acl_t`
@@ -94,6 +97,22 @@ impl<const WORDS: usize> Record<WORDS> {
         let half = if offset.is_multiple_of(8) { word } else { word >> 32 };
         u32::try_from(half & 0xffff_ffff).unwrap_or_default()
     }
+}
+
+/// Makes the child of `command` lead a session of its own, which makes it the leader of a new
+/// process group with no controlling terminal: it cannot open `/dev/tty`, and so cannot type into
+/// the terminal of the run that started it with `TIOCSTI`. The command must not also ask for a
+/// process group of its own (`process_group`), which std sets before this runs and which makes
+/// the `setsid` fail.
+pub(crate) fn own_session(command: &mut Command) {
+    let setup = || -> io::Result<()> {
+        rustix::process::setsid()?;
+        Ok(())
+    };
+    // SAFETY: `setup` runs in the forked child before exec, where only async-signal-safe work
+    // is sound. It makes one call, setsid, which POSIX lists as async-signal-safe, and turns a
+    // failure into an `io::Error` from its raw code; it allocates nothing and takes no lock.
+    unsafe { command.pre_exec(setup) };
 }
 
 /// An id as the kernel's `pid_t`, or `ESRCH` for one no process can have.

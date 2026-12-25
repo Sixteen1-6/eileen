@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 use std::future::ready;
 use std::io;
+use std::mem;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, SyncSender, sync_channel};
 use std::sync::{Mutex, PoisonError};
@@ -127,9 +128,25 @@ struct Table {
     runs: JoinHandle<()>,
 }
 
-/// A line for whoever goes. The other events here say only that something is to be looked at.
-fn says(event: &MeshEvent) -> Option<String> {
-    matches!(event.what, Happened::Away).then(|| "studio is away.".to_owned())
+/// What goes on beside it: a line at once, and one for whoever goes. The other events here say only
+/// that something is to be looked at.
+struct Beside {
+    begins: bool,
+    events: broadcast::Receiver<MeshEvent>,
+}
+
+impl Beside {
+    async fn next(&mut self) -> String {
+        if mem::take(&mut self.begins) {
+            return "Mesh runs.".to_owned();
+        }
+        while let Ok(event) = self.events.recv().await {
+            if matches!(event.what, Happened::Away) {
+                return "studio is away.".to_owned();
+            }
+        }
+        pending().await
+    }
 }
 
 impl Table {
@@ -149,7 +166,8 @@ impl Table {
     ) -> Self {
         let agents = Arc::new(Agents { open: Mutex::new(open), ..Agents::default() });
         let (keys, typed) = channel::bounded("test.typed", ROOM);
-        let (events, news) = channel::broadcast(ROOM);
+        let (events, looks) = channel::broadcast(ROOM);
+        let mut beside = Beside { begins: true, events: events.subscribe() };
         let (over, ended) = oneshot::channel();
         let person = Reader::default();
         let opens = Arc::new(Notify::new());
@@ -158,7 +176,8 @@ impl Table {
         let talk = at(Talk::new(typed, person.screen.clone()));
         let terminal = Terminal::new(talk, Arc::clone(&agents), system);
         let ends = async { drop(ended.await) };
-        let runs = spawn("test.terminal", terminal.runs(news, says, ends));
+        let says = async move || beside.next().await;
+        let runs = spawn("test.terminal", terminal.runs(looks, says, ends));
         let keys = Some(keys);
         Self { person, keys, agents, events, asked, opens, _watching: watching, over, runs }
     }
@@ -211,6 +230,7 @@ pub(in crate::mesh) fn run(number: u64) -> Request {
 async fn a_yes_goes_to_the_agent_once_the_system_has_checked_the_person() {
     // Wanted before this program started.
     let mut table = Table::new(vec![run(1)]);
+    table.until("Mesh runs.\n").await;
     assert!(table.until("asks for your yes.").await.starts_with('\u{7}'), "the bell rings");
     table.says_yes().await;
     assert_eq!(table.agents.told(), [], "a typed yes is none");
