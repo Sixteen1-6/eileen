@@ -92,8 +92,13 @@ fn one(command: &Command, alone: bool, call: &Call<'_>, found: &mut Found) {
     }
     if let Some(usage) = known::usage(command) {
         // That it changes the folder it works in, the mark of that folder says.
-        if usage.does == Does::Build && call.taint.untrusted_seen() {
-            found.because(Why::RunsProject, &written(command));
+        match usage.does {
+            Does::Build if call.taint.untrusted_seen() => {
+                found.because(Why::RunsProject, &written(command));
+            }
+            // With git-lfs, the files it puts in place come from where the repository says.
+            Does::Swap => found.web(call, &written(command)),
+            Does::Look | Does::Change | Does::Build => {}
         }
         return;
     }

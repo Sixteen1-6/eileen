@@ -1,7 +1,7 @@
 # What a worker's tool call is, and the commands that are known
 
 `amend/tool-tiers`, 2026-12-24, for acceptance 6 of WP1. The rule of section 2.12 now exists as
-`eileen_core::tiers::claude_tool_tier`. Building it changed three things there:
+`eileen_core::tiers::claude_tool_tier`. Building it changed four things there:
 
 - "Shell commands" names every command that passes without a question. The list had nine that only
   look. A coding agent uses `head`, `sed -n`, `find`, `wc`, `sort` and `git show` just as often, so
@@ -15,6 +15,11 @@
 - The same paragraph now asks about a repository around the job's folder that is not the job's own,
   also before the job has read anything from outside: its history holds files that are not the
   job's.
+- And it counts `switch`, `checkout`, `merge` and `stash` as the web for a job that has read both
+  from outside and something private. With git-lfs in the user's own settings they download from a
+  server that a file in the repository names, and ask it for names the job can choose (seen with
+  git-lfs 3.8). With `GIT_LFS_SKIP_SMUDGE=1` in every worker's environment they ask nobody, and the
+  question can go; that is for WP3 too.
 
 Acceptance 6 in section 6.3 now says that after taint `git diff` in the job's own repository stays
 tier 0 when that has no hook.

@@ -7,7 +7,8 @@
 //! so what is left out needs no entry. Left out on purpose is whatever would
 //!
 //! - start a program: `rg --pre`, `--hostname-bin` and `-z`, `find -exec`, `git grep -O`,
-//!   `sort --compress-program`, `git diff --ext-diff`, `git merge -s`, `cargo --config`;
+//!   `sort --compress-program`, `git diff --ext-diff`, `git merge -s`, `cargo --config`, and
+//!   `git log --format=%G?`, for which git starts `gpg`;
 //! - write a file, or read one, that nothing here would look up: `sort -o` and `-T`, `sed -i`,
 //!   `find -delete` and `-fprint`, `git diff --output` and `--no-index`, `grep -f`;
 //! - walk out of the folder through a link: `rg -L`, `grep -R`, `find -L`;
@@ -534,6 +535,9 @@ impl Known {
     /// `given`. Returns how many words after it are its value; none when it may not be there.
     fn option(&self, text: &str, more: bool, given: &mut Vec<String>) -> Option<usize> {
         let (name, joined) = text.split_once('=').map_or((text, false), |(name, _)| (name, true));
+        if SHOWS.contains(&name) && checks_a_signature(text) {
+            return None;
+        }
         let words = if joined && (has(self.values, name) || has(self.joined, name)) {
             0
         } else if !joined && more && has(self.values, name) {
@@ -610,6 +614,17 @@ impl Known {
             }
         }
     }
+}
+
+/// The options by which git is told what to show of a commit or a branch.
+const SHOWS: &[&str] = &["--format", "--pretty", "--sort"];
+
+/// Whether one of these wants to know who signed: `%G?`, `%+GS`, `%(signature)`, or sorted by it.
+/// Git asks `gpg`, which may look the signer's key up on a server that the signature names.
+fn checks_a_signature(text: &str) -> bool {
+    let mut fields = text.split('%').skip(1);
+    text.contains("signature")
+        || fields.any(|field| field.trim_start_matches(['+', '-', ' ']).starts_with('G'))
 }
 
 /// Whether a `sed` script only prints lines by their numbers: `5p`, `1,40p`, `1,5p;$p`.
