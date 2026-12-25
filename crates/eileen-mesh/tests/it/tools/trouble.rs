@@ -125,6 +125,33 @@ async fn a_list_waits_ten_seconds_for_a_silent_computer_and_shows_the_others() {
     assert_eq!(shown(2), (json!(false), json!("asleep"), none));
     let asked = world.net.computers.iter().map(|one| one.asked.lock().unwrap().len());
     assert_eq!(asked.collect::<Vec<_>>(), [3, 3, 0], "one that is away is not asked");
+
+    // All are asked at the same time.
+    let world = World::new(&["Desk", "Laptop"]);
+    world.net.set(0, Way::Late(6));
+    world.net.set(1, Way::Late(6));
+    let asked = Instant::now();
+    let list = world.call("mesh_list", json!({})).await.unwrap();
+    assert_eq!(asked.elapsed(), SECOND * 6);
+    let whys = [0, 1].map(|computer| &list["machines"][computer]["why"]);
+    assert_eq!(whys, [&json!(null); 2]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_start_that_cannot_learn_what_its_computer_offers_starts_nothing() {
+    let world = World::new(&["Desk"]);
+    let start = json!({"machine": "Desk", "name": "player", "task": "one"});
+    for (way, takes) in [(Way::Silent, 10), (Way::Garbled, 0)] {
+        world.net.set(0, way);
+        let asked = Instant::now();
+        let words = world.call("mesh_start", start.clone()).await.unwrap_err();
+        assert_eq!(asked.elapsed(), SECOND * takes, "{way:?}");
+        assert!(words.contains("Nothing was started"), "{way:?}: {words}");
+    }
+    world.net.set(0, Way::Bare);
+    let words = world.call("mesh_start", start).await.unwrap_err();
+    assert!(words.starts_with("\"Desk\" can start no agent now"), "{words}");
+    assert_eq!(world.net.asked(0, name::START).len(), 0);
 }
 
 #[tokio::test(start_paused = true)]

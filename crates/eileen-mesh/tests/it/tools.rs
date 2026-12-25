@@ -122,6 +122,8 @@ enum Way {
     Forgotten,
     /// It refuses everything until later.
     Busy,
+    /// No AI program is ready there.
+    Bare,
     /// It was started again, and has none of the agents it had.
     Restarted,
     /// It takes nothing in and says nothing.
@@ -229,10 +231,13 @@ impl Carry for Net {
                 }
                 Way::Silent => std::future::pending().await,
                 Way::Late(seconds) => sleep(SECOND * u32::try_from(seconds).unwrap()).await,
-                Way::There | Way::Restarted | Way::Mute | Way::Garbled => {}
+                Way::There | Way::Bare | Way::Restarted | Way::Mute | Way::Garbled => {}
             }
             let host = if way == Way::Restarted { &one.restarted } else { &one.host };
-            let answer = host.ask(name, with)?;
+            let mut answer = host.ask(name, with)?;
+            if way == Way::Bare && name == name::LIST {
+                answer.insert("routes".to_owned(), json!([]));
+            }
             match way {
                 Way::Mute => std::future::pending().await,
                 Way::Garbled => Err(MeshError::Unreadable),
@@ -240,6 +245,7 @@ impl Carry for Net {
                 | Way::Away
                 | Way::Forgotten
                 | Way::Busy
+                | Way::Bare
                 | Way::Restarted
                 | Way::Silent
                 | Way::Late(_) => Ok(answer),

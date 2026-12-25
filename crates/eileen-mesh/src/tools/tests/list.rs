@@ -5,7 +5,7 @@ use eileen_contracts::tools::mesh::{MeshMachine, MeshState};
 use super::*;
 use crate::tools::find::{Known, Machines};
 use crate::tools::fit::{room, written};
-use crate::tools::list::{Listed, list};
+use crate::tools::list::{Listed, Offered, Rooms, list, shown};
 use crate::tools::spec;
 
 const NOW: WallTime = WallTime(1_000_000_000);
@@ -126,6 +126,25 @@ fn the_number_of_agents_left_out_has_its_room_too() {
     for most in 3_000..3_300 {
         let list = AgentList { routes: Vec::new(), agents: agents.clone() };
         assert!(one(Some(Ok(list)), most).left_out > 900);
+    }
+}
+
+#[test]
+fn what_is_shown_of_a_computer_keeps_to_its_share_with_a_comma_after_each() {
+    let machines = Machines(vec![machine(1, "Desk")]);
+    let id = machines.0[0].id.as_ref().unwrap();
+    let agents = (1..4).map(|number| agent(number, AgentState::Idle, None, 1));
+    let agents: Vec<_> =
+        agents.map(|agent| shown(&machines, id, &agent, NOW, Rooms::ONE)).collect();
+    let takes = |shown: &[MeshAgent]| shown.iter().map(|agent| written(agent) + 1).sum::<usize>();
+    let nothing = AgentList { routes: Vec::new(), agents: Vec::new() };
+    let bare = one(Some(Ok(nothing)), 5_000);
+    for share in 0..=takes(&agents) {
+        let mut desk = bare.clone();
+        Offered { routes: Vec::new(), agents: agents.clone() }.fill(&mut desk, share);
+        let (shows, took) = (desk.agents.len(), takes(&desk.agents));
+        assert!(took <= share, "{shows} agents take {took} of {share}");
+        assert_eq!((shows == 3, desk.left_out as usize), (share == takes(&agents), 3 - shows));
     }
 }
 

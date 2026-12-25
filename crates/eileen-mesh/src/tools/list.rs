@@ -94,9 +94,9 @@ pub(super) fn list(
 }
 
 /// What a computer offers and runs, as far as it is to be listed.
-struct Offered {
-    routes: Vec<RouteOffer>,
-    agents: Vec<MeshAgent>,
+pub(super) struct Offered {
+    pub(super) routes: Vec<RouteOffer>,
+    pub(super) agents: Vec<MeshAgent>,
 }
 
 impl Offered {
@@ -106,7 +106,8 @@ impl Offered {
         routes + self.agents.iter().map(|agent| written(agent) + 1).sum::<usize>()
     }
 
-    fn fill(&mut self, machine: &mut MeshMachine, mut room: usize) {
+    /// Shows as much of it as `room` holds.
+    pub(super) fn fill(&mut self, machine: &mut MeshMachine, mut room: usize) {
         let mut fits = |wanted: usize| {
             let fits = wanted < room;
             room = if fits { room - wanted - 1 } else { 0 };
