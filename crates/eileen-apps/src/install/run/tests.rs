@@ -1,3 +1,5 @@
+mod pypi;
+
 use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
@@ -11,13 +13,13 @@ use eileen_contracts::tools::apps::McpToolName;
 use eileen_contracts::tools::worker::{RegistryPackage, RegistryServer};
 use serde_json::{Value, json};
 
-use super::super::failure::InstallFailure;
+use super::super::failure::{InstallFailure, Source};
 use super::super::lock::{LockRefusal, NpmInstall, SkippedScripts, check_lock, ci_args};
 use super::super::platform::Platform;
-use super::super::{InstallPlan, plan_install};
+use super::super::{InstallPlan, plan_install, tree_args};
 use super::{
-    Approval, Ask, Ended, Installed, MAX_READ_BYTES, Read, Run, ServerRung, Step, Task, Write, ask,
-    begin,
+    Approval, Ask, Ended, Installed, MAX_READ_BYTES, Read, Run, ServerRung, Step, Task, Tree,
+    Write, ask, begin,
 };
 
 const FOLDER: &str = "/eileen/mcp/resolve/1.2.0";
@@ -184,7 +186,7 @@ fn an_approved_server_is_installed_step_by_step() {
     ask.stdout(b"arm64\n");
 
     let mut work_out = to_run(ask.ended(WELL));
-    assert_eq!((work_out.program, &work_out.args), ("npm", &plan.args));
+    assert_eq!((work_out.program, &work_out.args), ("npm", &tree_args(&plan)));
     assert_eq!(work_out.time_ns, 120_000_000_000);
     work_out.stderr(b"npm warn deprecated glob@7.2.3: old\n");
 
@@ -220,7 +222,7 @@ fn an_approved_server_is_installed_step_by_step() {
         observes: ObservedSource::Web,
     };
     let mut ask = to_ask(read.done(Some(&own_file())));
-    assert_eq!((&ask.setting, ask.time_ns), (&setting, 60_000_000_000));
+    assert_eq!((&ask.setting, ask.time_ns), (&setting, 120_000_000_000));
     let first: Value = serde_json::from_str(&ask.first).unwrap();
     assert_eq!((&first["method"], ask.first.ends_with('\n')), (&json!("initialize"), true));
     assert!(ask.stdout(BEGUN.as_bytes()).unwrap().is_empty(), "the line has not ended");
@@ -285,7 +287,8 @@ fn a_server_gets_what_it_needs_on_the_platform_of_the_users_node_js() {
     for (answer, packages) in [(MAC, 3), ("win32 x64\r\n", 2), ("linux x64 musl\n", 2)] {
         let read = to_read(to_run(answered(answer)).ended(WELL));
         let write = to_write(read.done(Some(&bytes(&listed()))));
-        assert_eq!(write.tree.packages, packages, "{answer}");
+        let Tree::Npm(tree) = write.tree else { panic!("it is npm's") };
+        assert_eq!(tree.packages, packages, "{answer}");
     }
 }
 
@@ -293,8 +296,12 @@ fn a_server_gets_what_it_needs_on_the_platform_of_the_users_node_js() {
 fn an_install_ends_with_an_npm_that_fails() {
     for (how, stderr, failure) in [
         (Ended::NotStarted, "", InstallFailure::NoNpm),
-        (Ended::TimedOut, "npm warn x\n", InstallFailure::TooSlow),
-        (Ended::Exited(Some(1)), "npm error code ENOTFOUND\n", InstallFailure::Offline),
+        (Ended::TimedOut, "npm warn x\n", InstallFailure::TooSlow(Source::Npm)),
+        (
+            Ended::Exited(Some(1)),
+            "npm error code ENOTFOUND\n",
+            InstallFailure::Offline(Source::Npm),
+        ),
         (Ended::Exited(Some(1)), "", InstallFailure::NoNpm),
         (Ended::Exited(None), "", InstallFailure::Other),
     ] {
@@ -445,9 +452,4 @@ fn a_server_that_is_installed_can_be_asked_again() {
     let done = Installed { setting: setting.clone(), tools: names(&["goto"]), skipped: Vec::new() };
     assert_eq!(told(again, &[]), Step::Done(Box::new(done)));
     assert_eq!(told(told(ask(setting), &[]), &[]), Step::Failed(InstallFailure::NoTools));
-}
-
-#[test]
-fn a_server_on_pypi_is_not_installed_yet() {
-    assert_eq!(begin(plan("pypi"), approval()), Step::Failed(InstallFailure::Pypi));
 }

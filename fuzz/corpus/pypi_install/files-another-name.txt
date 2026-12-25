@@ -1,0 +1,18 @@
+mcp-server-time==2026.12.18
+Name: mcp-server-time
+Version: 2026.12.18
+Location: /mcp/time/env/lib/python3.13/site-packages
+Requires: mcp, pydantic, tzdata, tzlocal
+Required-by:
+Files:
+  ../../../bin/serve-time
+  mcp_server_time-2026.12.18.dist-info/INSTALLER
+  mcp_server_time-2026.12.18.dist-info/METADATA
+  mcp_server_time-2026.12.18.dist-info/RECORD
+  mcp_server_time-2026.12.18.dist-info/REQUESTED
+  mcp_server_time-2026.12.18.dist-info/WHEEL
+  mcp_server_time-2026.12.18.dist-info/entry_points.txt
+  mcp_server_time/__init__.py
+  mcp_server_time/__main__.py
+  mcp_server_time/server.py
+  mcp_server_time/transport.py

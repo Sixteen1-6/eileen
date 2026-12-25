@@ -42,6 +42,8 @@ commands:
              log of a job on GitHub or of a test run
   nightly-report
              tell in issues what failed in a nightly run and in CI on main
+  weekly-report
+             tell in an issue when pull requests wait too long for their checks
   deps-age   fail on a crates.io version Cargo.lock gains that is under 14 days old or yanked,
              unless it is the fix a RustSec advisory against the version it replaces lists, or
              decision D93's way out of a yanked version (check 13)
@@ -85,8 +87,9 @@ cargo xtask failures <log>
   on needs the option `--allow-escape-sequences`, since the log has colors
 
 cargo xtask nightly-report --repo <owner>/<name> --run <id> [--dry-run]
+cargo xtask weekly-report --repo <owner>/<name> --run <id> [--dry-run]
   --repo       the repository on GitHub, which `gh` has to be signed in to
-  --run        the nightly run
+  --run        the nightly or weekly run
   --dry-run    print what it would post
 
 cargo xtask deps-age [--base <rev>]
@@ -124,6 +127,7 @@ pub(crate) const COMMANDS: &[&str] = &[
     "lock",
     "failures",
     "nightly-report",
+    "weekly-report",
     "deps-age",
     "symbolicate",
     "triage",
@@ -192,7 +196,9 @@ pub(crate) enum Command {
         log: PathBuf,
     },
     /// Issues on what failed at night.
-    NightlyReport(NightlyReport),
+    NightlyReport(RunReport),
+    /// An issue on how long pull requests waited in the week before a weekly run.
+    WeeklyReport(RunReport),
     /// The cooling-off period of the crate versions the lock gains since `base`.
     DepsAge {
         /// The commit whose lock the working tree's is compared with.
@@ -363,12 +369,12 @@ pub(crate) struct DesktopLockOptions {
     pub(crate) wait_max: Duration,
 }
 
-/// Options of `cargo xtask nightly-report`.
+/// Options of `cargo xtask nightly-report` and `weekly-report`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NightlyReport {
+pub(crate) struct RunReport {
     /// The repository, as `<owner>/<name>`.
     pub(crate) repo: String,
-    /// The id of the nightly run.
+    /// The id of the run that is reported on.
     pub(crate) run: u64,
     /// Print what it would post.
     pub(crate) dry_run: bool,
@@ -431,7 +437,8 @@ where
             [log] if !log.starts_with('-') => Ok(Command::Failures { log: PathBuf::from(log) }),
             _ => Err("failures takes the file that holds the log".to_owned()),
         },
-        "nightly-report" => parse_nightly_report(rest).map(Command::NightlyReport),
+        "nightly-report" => parse_run_report(&command, rest).map(Command::NightlyReport),
+        "weekly-report" => parse_run_report(&command, rest).map(Command::WeeklyReport),
         "deps-age" => parse_base(&command, rest).map(|base| Command::DepsAge { base }),
         "tidy" => parse_tidy(&rest),
         other => match LATER.iter().find(|(name, _)| *name == other) {
@@ -644,7 +651,7 @@ fn parse_fuzz(rest: Vec<String>) -> Result<FuzzCommand, String> {
     }
 }
 
-fn parse_nightly_report(rest: Vec<String>) -> Result<NightlyReport, String> {
+fn parse_run_report(command: &str, rest: Vec<String>) -> Result<RunReport, String> {
     let (mut repo, mut run, mut dry_run) = (None, None, false);
     let mut args = rest.into_iter();
     while let Some(arg) = args.next() {
@@ -656,17 +663,17 @@ fn parse_nightly_report(rest: Vec<String>) -> Result<NightlyReport, String> {
                 dry_run = true;
                 continue;
             }
-            _ => return Err(format!("nightly-report does not take `{flag}`")),
+            _ => return Err(format!("{command} does not take `{flag}`")),
         };
         if slot.is_some() {
             return Err(format!("`{flag}` is given twice"));
         }
         *slot = Some(value_of(&flag, inline, &mut args)?);
     }
-    let repo = repo.ok_or("nightly-report needs `--repo <owner>/<name>`")?;
-    let run = run.ok_or("nightly-report needs `--run <id>`")?;
+    let repo = repo.ok_or_else(|| format!("{command} needs `--repo <owner>/<name>`"))?;
+    let run = run.ok_or_else(|| format!("{command} needs `--run <id>`"))?;
     let run = run.parse().map_err(|_| format!("`--run` needs a run's id, not `{run}`"))?;
-    Ok(NightlyReport { repo, run, dry_run })
+    Ok(RunReport { repo, run, dry_run })
 }
 
 /// A command whose one option is `--base <rev>`, by default `origin/main`.

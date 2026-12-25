@@ -49,7 +49,8 @@ pub enum LinuxShellEvent {
     /// the bus or a backend went again soon after a restart (`Unavailable`), or the portal left a
     /// new session's calls unanswered (`DeadlineExceeded`): the holder then binds the set again
     /// once a portal answers, within the limits that the shell module's doc gives ("Hotkeys and
-    /// the dictation key").
+    /// the dictation key"). Or the portal closed the session (`Io`): the shortcuts then stay off
+    /// until the next call.
     ///
     /// A changed set is bound in a new session once the one before has closed, so the shortcuts
     /// bound before are off while its dialog waits. Once the desktop refuses the changed set, the

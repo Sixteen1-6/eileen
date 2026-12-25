@@ -11,6 +11,13 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "string",
           "x-eileen-text": "untrusted"
         },
+        "home": {
+          "description": "The computer that started it, by the id in that one's greeting. Only that one can permit\nwhat it wants.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "id": {
           "$ref": "#/$defs/AgentId",
           "description": "Its id."
@@ -53,6 +60,15 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "state": {
           "$ref": "#/$defs/AgentState",
           "description": "What it is doing."
+        },
+        "wants": {
+          "description": "The number of the entry that says what it wants a permission for, the oldest open one's;\n`None` when it waits for none.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
         }
       },
       "required": [
@@ -307,6 +323,45 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "object"
         },
         {
+          "$ref": "#/$defs/Want",
+          "description": "It wants a permission for a call, which waits for it. The entry's number names the request.",
+          "properties": {
+            "kind": {
+              "const": "wants",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "What it wanted is settled.",
+          "properties": {
+            "how": {
+              "$ref": "#/$defs/PermitEnd",
+              "description": "How it ended."
+            },
+            "kind": {
+              "const": "permitted",
+              "type": "string"
+            },
+            "request": {
+              "description": "The number of the entry that wanted it.",
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "request",
+            "how"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Its turn is over.",
           "properties": {
             "failed": {
@@ -413,14 +468,14 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "description": "The agent as it is now. There is more to read while its `last` is past this page's."
         },
         "entries": {
-          "description": "The entries, such an open question first.",
+          "description": "The entries, such open ones first.",
           "items": {
             "$ref": "#/$defs/AgentEntry"
           },
           "type": "array"
         },
         "first_kept": {
-          "description": "The first number from which on the node has every entry. When it is past the one the reader\nwanted next, the entries between them are gone, except for questions that are still open.",
+          "description": "The first number from which on the node has every entry. When it is past the one the reader\nwanted next, the entries between them are gone, except for questions and wants that are\nstill open.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -496,6 +551,129 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ],
       "type": "object"
     },
+    "Bypass": {
+      "description": "One time that the user turned on the bypass mode, for agents on another computer. A node does\nnot show one that says something it does not know.",
+      "properties": {
+        "covers": {
+          "$ref": "#/$defs/BypassCovers",
+          "description": "For which agents it is."
+        },
+        "ends": {
+          "$ref": "#/$defs/BypassEnds",
+          "description": "When it is over by itself. Somebody at either computer can end it before that."
+        },
+        "id": {
+          "$ref": "#/$defs/BypassId",
+          "description": "Its id."
+        }
+      },
+      "required": [
+        "id",
+        "covers",
+        "ends"
+      ],
+      "type": "object"
+    },
+    "BypassCovers": {
+      "description": "For which agents on a node the bypass mode is.",
+      "oneOf": [
+        {
+          "description": "All that the sender started there, later ones too.",
+          "properties": {
+            "kind": {
+              "const": "all",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "This one, which was started there before. It is over with that agent.",
+          "properties": {
+            "agent": {
+              "$ref": "#/$defs/AgentId",
+              "description": "The agent."
+            },
+            "kind": {
+              "const": "one",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "agent"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Agents that this release cannot tell.",
+          "properties": {
+            "kind": {
+              "const": "other",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "BypassEnds": {
+      "description": "When the bypass mode is over by itself.",
+      "oneOf": [
+        {
+          "description": "Never. It lasts until somebody turns it off.",
+          "properties": {
+            "kind": {
+              "const": "turned_off",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "After this time. The two clocks may differ, so it is no time of day.",
+          "properties": {
+            "kind": {
+              "const": "after",
+              "type": "string"
+            },
+            "seconds": {
+              "description": "How many seconds are left.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "seconds"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "At a time that this release cannot tell.",
+          "properties": {
+            "kind": {
+              "const": "other",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "InterruptAgent": {
       "description": "Ends what an agent is doing now.",
       "properties": {
@@ -514,6 +692,35 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ],
       "type": "object"
     },
+    "ModeEnded": {
+      "description": "Somebody at the node ended the bypass mode there, or nothing shows it there any more. The node\ntakes no yes of it from then on.",
+      "properties": {
+        "bypass": {
+          "$ref": "#/$defs/BypassId",
+          "description": "Which one."
+        }
+      },
+      "required": [
+        "bypass"
+      ],
+      "type": "object"
+    },
+    "ModeNow": {
+      "description": "Where the user has turned on the bypass mode for agents on the node (BUILD.md section 2.20).\nThe computer that started them says so when that changes and after each greeting.",
+      "properties": {
+        "bypass": {
+          "description": "Each time it was turned on and is not over; none when it is off. The answer has those that\nthe node shows to whoever sits there, without any that was ended there. Before that answer\nthe mode allows nothing.",
+          "items": {
+            "$ref": "#/$defs/Bypass"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "bypass"
+      ],
+      "type": "object"
+    },
     "OneAgent": {
       "description": "Names one agent.",
       "properties": {
@@ -526,6 +733,128 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "agent"
       ],
       "type": "object"
+    },
+    "PermitAgent": {
+      "description": "Allows or denies what an agent wants.",
+      "properties": {
+        "agent": {
+          "$ref": "#/$defs/AgentId",
+          "description": "The agent."
+        },
+        "answer": {
+          "$ref": "#/$defs/PermitAnswer",
+          "description": "The answer, and what a yes is for."
+        },
+        "by": {
+          "$ref": "#/$defs/PermitBy",
+          "description": "Who gave it."
+        },
+        "request": {
+          "description": "The [`AgentEntry::seq`] of the [`AgentEvent::Wants`] it settles.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "shown": {
+          "description": "The digest of the call as the sender read it, and of what that takes: BLAKE3, in hex, of the\n[`Want`]'s JSON as RFC 8785 writes that, without what is null and without [`Want::covers`],\n[`Want::why`] and [`Want::waits_s`].",
+          "type": "string"
+        },
+        "words": {
+          "description": "What the agent hears beside the answer; `None` for the node's own words.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agent",
+        "request",
+        "shown",
+        "answer",
+        "by"
+      ],
+      "type": "object"
+    },
+    "PermitAnswer": {
+      "description": "The answer to what an agent wants.",
+      "oneOf": [
+        {
+          "const": "allow_once",
+          "description": "It may make this one call.",
+          "type": "string"
+        },
+        {
+          "const": "allow_same",
+          "description": "It may make this call, and the same one again ([`WantCovers::SameCall`]). Only the person\ncan say so, and only to a want that offers it. What the bypass mode or a finger allowed is\none call, so nothing of the mode counts once it is over.",
+          "type": "string"
+        },
+        {
+          "const": "deny",
+          "description": "It may not.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "An answer this release does not know. It allows nothing.",
+          "type": "string"
+        }
+      ]
+    },
+    "PermitBy": {
+      "description": "Who answered what an agent wants.",
+      "oneOf": [
+        {
+          "const": "person",
+          "description": "The person: a yes by the system's check of them, or a no.",
+          "type": "string"
+        },
+        {
+          "const": "bypass",
+          "description": "The bypass mode. Where a call takes that and the finger, the person gave the finger too.",
+          "type": "string"
+        },
+        {
+          "const": "rule",
+          "description": "Eileen by itself, which is always a no: nobody can be asked, or nothing opens it.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "Somebody this release does not know.",
+          "type": "string"
+        }
+      ]
+    },
+    "PermitEnd": {
+      "description": "How what an agent wanted ended.",
+      "oneOf": [
+        {
+          "const": "allowed",
+          "description": "It was allowed.",
+          "type": "string"
+        },
+        {
+          "const": "denied",
+          "description": "It was denied.",
+          "type": "string"
+        },
+        {
+          "const": "expired",
+          "description": "Nobody answered in time, which is a no.",
+          "type": "string"
+        },
+        {
+          "const": "withdrawn",
+          "description": "The agent waits for it no more: its turn is over, or it was interrupted.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "An end this release does not know.",
+          "type": "string"
+        }
+      ]
     },
     "QuestionPart": {
       "description": "One part of a question.",
@@ -658,6 +987,155 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "required": [
         "agent",
         "input",
+        "text"
+      ],
+      "type": "object"
+    },
+    "Want": {
+      "description": "A call that an agent may make only with a permission, as a person is to read it.\n\nA field that a later release adds here counts in [`PermitAgent::shown`] too, so an Eileen that\ndoes not know it cannot say yes to it. Such a field is an `Option`, and null where it says\nnothing. A word that a later release adds carries no data, or an older Eileen could not read the\npage that it is on.",
+      "properties": {
+        "covers": {
+          "$ref": "#/$defs/WantCovers",
+          "description": "The most that a yes can be for. The answer says what it is for."
+        },
+        "folder": {
+          "description": "The folder the call works in.",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        },
+        "needs": {
+          "description": "What it takes, all of it. Nobody can say yes where this is empty.",
+          "items": {
+            "$ref": "#/$defs/WantNeed"
+          },
+          "type": "array"
+        },
+        "shows": {
+          "description": "The whole call, in the order to read it. Nothing of it is cut.",
+          "items": {
+            "$ref": "#/$defs/WantText"
+          },
+          "type": "array"
+        },
+        "tool": {
+          "description": "The tool, by its vendor's name.",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        },
+        "waits_s": {
+          "description": "How long the call waits, in seconds from this entry on. The two clocks may differ, so it is\nno time of day.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "why": {
+          "description": "Why it has to ask, the strongest reason first.",
+          "items": {
+            "$ref": "#/$defs/WantReason"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "tool",
+        "folder",
+        "shows",
+        "needs",
+        "covers",
+        "why",
+        "waits_s"
+      ],
+      "type": "object"
+    },
+    "WantCovers": {
+      "description": "What a yes can be for.",
+      "oneOf": [
+        {
+          "const": "this_call",
+          "description": "This one call.",
+          "type": "string"
+        },
+        {
+          "const": "same_call",
+          "description": "This call, and the same one again, to the letter and in the same folder, until the agent\nends. What an agent only says about its call, as the description of a command, may differ.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "Something that this release does not know. A yes for this one call can still be given.",
+          "type": "string"
+        }
+      ]
+    },
+    "WantNeed": {
+      "description": "Something a call needs before it may run.",
+      "oneOf": [
+        {
+          "const": "yes",
+          "description": "The person's yes, or the bypass mode in its place.",
+          "type": "string"
+        },
+        {
+          "const": "finger",
+          "description": "The person's finger, each time, in the bypass mode too: it wipes a home folder or a disk.\nIt is a yes as well.",
+          "type": "string"
+        },
+        {
+          "const": "bypass",
+          "description": "The bypass mode. No yes stands in for it.",
+          "type": "string"
+        },
+        {
+          "const": "other",
+          "description": "Something this release does not know, so it cannot be given here.",
+          "type": "string"
+        }
+      ]
+    },
+    "WantReason": {
+      "description": "Why a call needs a permission.",
+      "properties": {
+        "about": {
+          "description": "What it is about, as the agent wrote it or as it was looked up: a path, a program's name.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "x-eileen-text": "untrusted"
+        },
+        "rule": {
+          "description": "The rule, as an open name.",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        },
+        "text": {
+          "description": "The same for a person, in the words of the node's own Eileen.",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        }
+      },
+      "required": [
+        "rule",
+        "text"
+      ],
+      "type": "object"
+    },
+    "WantText": {
+      "description": "A part of a call, for a person to read.",
+      "properties": {
+        "text": {
+          "description": "The part, as the agent wrote it.",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        },
+        "what": {
+          "description": "What it is, in a word or two of the node's own: \"command\", \"file\", \"new text\".",
+          "type": "string",
+          "x-eileen-text": "untrusted"
+        }
+      },
+      "required": [
+        "what",
         "text"
       ],
       "type": "object"

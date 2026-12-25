@@ -1,0 +1,9 @@
+mcp-server-time==2026.12.18
+  × Request failed after 3 retries
+  ├─▶ Failed to fetch: `https://pypi.org/simple/mcp-server-time/`
+  ├─▶ error sending request for url
+  │   (https://pypi.org/simple/mcp-server-time/)
+  ├─▶ client error (Connect)
+  ╰─▶ invalid peer certificate: Other(OtherError(CaUsedAsEndEntity))
+  help: Consider enabling use of system TLS certificates with the
+        `--native-tls` command-line flag

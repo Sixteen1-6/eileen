@@ -1,0 +1,60 @@
+# The weekly lane of BUILD.md section 4.6: what looks at a whole week, on `main` early on Sundays
+# and from the Actions tab.
+#
+# - `report`: an issue when half of the week's runs of CI for pull requests took too long.
+#
+# Still to come from section 4.6: the mutation run, and the soak of 4 hours once `cargo xtask soak`
+# exists. The hour of fuzzing for each hot target that the plan has here is spread over the nights,
+# which build on each other: `nightly.yml` gives every target 20 minutes. Dependabot opens its
+# update pull requests by itself (`.github/dependabot.yml`).
+name: weekly
+
+on:
+  schedule:
+    # GitHub starts a scheduled run when it has room for one, here mostly 7 to 10 hours after its
+    # time (see `nightly.yml`).
+    - cron: "23 0 * * 0"
+  workflow_dispatch:
+
+permissions: {}
+
+cache-mode: none
+
+concurrency:
+  group: weekly-${{ github.ref }}
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_RETRY: 10
+  CARGO_TERM_COLOR: always
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  report:
+    name: report
+    # A run on another branch, which only a person starts, posts nothing.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read # the runs of CI and their jobs
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the toolchain rust-toolchain.toml pins and build xtask
+        # Apart from the step below, so that no crate is built beside its token.
+        timeout-minutes: 15
+        run: |
+          rustup toolchain install --no-self-update
+          cargo --locked xtask help > /dev/null
+      - name: Tell in issues what the week was like (cargo xtask weekly-report)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cargo --locked xtask weekly-report --repo "$GITHUB_REPOSITORY" --run "$GITHUB_RUN_ID"

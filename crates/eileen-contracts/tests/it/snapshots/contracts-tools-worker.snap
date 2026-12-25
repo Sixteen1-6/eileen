@@ -250,7 +250,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ]
     },
     "RoutesLookup": {
-      "description": "`routes_lookup`: Eileen's apps sidecar queries the official MCP registry (one fixed host,\nthrough the supervisor, 10 s, 256 KB cap, cached a day). Tier 0; observes `Web`.",
+      "description": "`routes_lookup`: Eileen's apps sidecar queries the official MCP registry (one fixed host,\nthrough the supervisor, 10 s, 256 KB a page, cached a day). Tier 0; observes `Web`.",
       "properties": {
         "app": {
           "description": "The app, a key of Eileen's app index.",
@@ -460,7 +460,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
     },
     "routes_lookup": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
-      "description": "`routes_lookup`: Eileen's apps sidecar queries the official MCP registry (one fixed host,\nthrough the supervisor, 10 s, 256 KB cap, cached a day). Tier 0; observes `Web`.",
+      "description": "`routes_lookup`: Eileen's apps sidecar queries the official MCP registry (one fixed host,\nthrough the supervisor, 10 s, 256 KB a page, cached a day). Tier 0; observes `Web`.",
       "properties": {
         "app": {
           "description": "The app, a key of Eileen's app index.",

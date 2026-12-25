@@ -46,6 +46,8 @@ fn story(after: u64, events: Vec<AgentEvent>) -> Story {
         state: AgentState::Idle,
         since: None,
         question: asked.as_ref().map(|asked| asked.seq),
+        wants: None,
+        home: None,
         last,
     };
     Story { agent, after, task: None, asked, entries, before: Vec::new() }
