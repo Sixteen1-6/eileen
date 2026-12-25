@@ -1841,9 +1841,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
     names another session is not delivered.
   - **Tests.** `loopback::server::tests` and its `lines` are unchanged, down to the last byte: they
     judge the door through the hook endpoint, as they judged the code before it moved. New are
-    those of `door::tests`: that a call that nobody waits for any more leaves nothing behind, neither
-    its place nor its look-up, and that a door that closes leaves nobody waiting, neither for a
-    decision nor for a turn to be looked up.
+    those of `door::tests`: that the core hears of a call as it was told, that a denial tells a door
+    with no room from a decision that did not come, that the disk has a second for each question,
+    that a call that nobody waits for any more leaves nothing behind, neither its place nor its
+    look-up, and that a door that closes leaves nobody waiting, neither for a decision nor for a turn
+    to be looked up.
 
 ## Surprises
 
