@@ -3,7 +3,8 @@
 //! read, each change of the pipe and the time, and writes the lines it gets back.
 //!
 //! - **Handshake.** [`handshake`] answers it at once, with or without a pipe, so the CLI never
-//!   waits for Eileen to start a session.
+//!   waits for Eileen to start a session. A session that the user started is also told when to look
+//!   for the tools ([`Bridge::instructed`]).
 //! - **Tools.** `tools/list` waits for the dispatcher's welcome up to [`Limits::list_within`],
 //!   then gets an empty list, and waits for nothing while no Eileen is running
 //!   ([`Bridge::absent`]). Whenever a welcome brings other tools than the client was last given,
@@ -110,6 +111,8 @@ enum Far {
 #[derive(Default)]
 pub struct Bridge {
     limits: Limits,
+    /// What the client is told of the server.
+    instructions: Option<&'static str>,
     /// The tools of the last welcome, `None` before the first.
     tools: Option<Vec<ToolSpec>>,
     /// The tools the client was last given, `None` before it asked.
@@ -141,6 +144,7 @@ impl Bridge {
     pub const fn new(limits: Limits) -> Self {
         Self {
             limits,
+            instructions: None,
             tools: None,
             given: None,
             far: Far::Down,
@@ -148,6 +152,13 @@ impl Bridge {
             sent: BTreeMap::new(),
             last: 0,
         }
+    }
+
+    /// The same, which tells the client `text` of the server as it starts.
+    #[must_use]
+    pub const fn instructed(mut self, text: &'static str) -> Self {
+        self.instructions = Some(text);
+        self
     }
 
     /// The client wrote `line`, which is not blank.
@@ -171,7 +182,7 @@ impl Bridge {
                     }
                 }
             }
-            _ => out.extend(handshake::answer(&message).map(Out::Client)),
+            _ => out.extend(handshake::answer(&message, self.instructions).map(Out::Client)),
         }
     }
 

@@ -99,7 +99,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   render, and `render_status` every 2 s while one runs. A render found in Resolve's own window
   is announced once with `RenderStarted`; one started through `render_start` is tracked without
   it. Progress is announced only when it rises, and `RenderDone` once, `ok` only for a complete
-  render. Wiring it to the bridge and the scenarios are still open.
+  render.
 - 2026-12-24: the media history (acceptance 4, in part). `eileen_apps::media` keeps every URL
   Eileen opens and every session title, newest first and at most 200. The URL opened last gets
   its title when the browser that opened it starts to show the expected one, and is not offered
@@ -147,10 +147,19 @@ Every pull request also meets the rules section 6.1 sets for every package.
   gives the clip's id, and a grade the colour version that it is for. A change counts only when the
   result shows it, and where Resolve can show nothing the result is empty. `it::resolve` also
   undoes a grade on its own clip after the playhead has moved on, and grades again without touching
-  the version that the user had. The methods about renders are still open.
+  the version that the user had.
+- 2026-12-24: the bridge's three methods about renders, and `RenderWatch` on their answers
+  (acceptance 1, 6 and 7, in part). `render_start` renders nothing onto a file that is there until
+  it is sent again with `overwrite`. How a render ended is read from its numbers and from the job
+  that Resolve is at, never from Resolve's word for it, and it is called done only when Resolve
+  shows that. Each render that is followed has an end, also when the user stops it, clears the list
+  or closes Resolve, and a fall of its percent is told too, since a job that is rendered again
+  starts over. A property test plays all of that in a random order against a made-up Resolve that
+  can be slow, fall silent or hang, and `it::resolve` follows one render that was asked for and one
+  that the user started. Wiring the watch to the sidecar and the scenarios are still open.
 - 2026-12-24: the 10-minute fuzz runs, with `cargo xtask fuzz`: `registry_reply` over 7,807,237
   inputs, `media_link` over 9,578,561, `npm_lock` over 7,820,281, `resolve_settings` over
-  20,192,403 and `resolve_reply` over 4,426,934, no failure.
+  20,192,403 and `resolve_reply` over 4,838,482, no failure.
 
 ## Surprises
 
@@ -573,6 +582,94 @@ Every pull request also meets the rules section 6.1 sets for every package.
     route is for a clip that the user says has none, and a composition, which leaves the grade
     alone, comes first. Whether a clip's id survives closing the project is to be measured on the
     owner's PC.
+- Following a render to its end (`wp6/resolve-renders`), after reading how six programs for Resolve
+  do it:
+  - **Read.** [davinci-resolve-mcp
+    11.12.0](https://www.npmjs.com/package/davinci-resolve-mcp/v/11.12.0) (`render_start.py`,
+    `render_progress.py`, `render_check.py` and `api-limitations.md`, its list of what was
+    measured), [davinci-resolve-ai-bridge-mcp
+    1.15.1](https://www.npmjs.com/package/davinci-resolve-ai-bridge-mcp/v/1.15.1)
+    (`operations.py`), [resolve-mcp 0.1.0](https://www.npmjs.com/package/resolve-mcp/v/0.1.0)
+    (`resolve_bridge.py`) and [pydavinci 0.2.3](https://pypi.org/project/pydavinci/0.2.3/)
+    (`project.py`; all four MIT), [pybmd 2026.7.0](https://pypi.org/project/pybmd/2026.7.0/)
+    (`settings.py`; LGPL-3.0) and [@prestyj/editor
+    0.8.69](https://www.npmjs.com/package/@prestyj/editor/v/0.8.69) (`bridge-source.js`; AGPL-3.0).
+    Ideas only; no code was copied.
+  - **Taken.** `JobStatus` is in the language of Resolve's windows ("Concluso"), so a render's
+    state goes by its numbers. A job has a time left while Resolve renders it, and a time taken
+    once it is done. What Resolve renders is read before the numbers: the other way round, a render
+    that ends in between looks like one that was stopped. A file name that is a path is refused.
+  - **Better here: a render that nobody asked for is followed too.** All six wait to be asked about
+    a job. Here each answer also says which job Resolve is at, so a render that the user started in
+    Resolve's own window is found, and in a queue the next one is found with the end of the last or
+    soon after.
+  - **Better here: following one keeps nothing else waiting.** resolve-mcp and @prestyj/editor wait
+    in a loop, inside the call that started the render, until Resolve renders nothing. Nobody else
+    gets through to Resolve meanwhile, and a render that hangs keeps the call for good. Here each
+    look is a short request of its own, and only one is on its way at a time.
+  - **Better here: "done" is said only when Resolve shows it.** davinci-resolve-mcp calls a job
+    done at 100 percent. But at 100 percent Resolve can still be closing the file, and a render
+    that is stopped then may stay at 100. What tells the two apart is the time that a finished job
+    took, so a render is done once Resolve has left it and shows that time. Only of a Resolve that
+    has not shown any time yet are 100 percent enough. However long the file takes to close, the
+    render goes on until then. With "Network Optimization" on, Resolve [puts the index at the
+    file's start](https://forum.blackmagicdesign.com/viewtopic.php?p=990745), which can mean that
+    it writes a long file a second time.
+  - **Better here: a moment is not taken for an end.** davinci-resolve-mcp calls a job below 100
+    percent `not_rendering` as soon as nothing renders, which is so for a moment between two jobs
+    of a queue. Here it has to show at two looks in a row, 2 s apart, that a render was stopped or
+    that its job has gone from the list.
+  - **Better here: nothing stays "running" for good.** After a project was closed during a render,
+    Resolve went on saying that it renders, as davinci-resolve-mcp's users measured on Studio
+    19.1.3.7. Here every render that is followed ends when Resolve closes, and one that shows no
+    sign of life for 10 minutes ends too: Resolve has to show that it is at it, or another percent.
+    The clock can run on while the computer sleeps, so the time between two looks counts as a
+    minute at most, and a night's sleep ends no render.
+  - **Better here: no render replaces a file unasked.** Resolve does so without a word.
+    davinci-resolve-mcp notes which file was there before, to tell the two apart afterwards. Here
+    `render_start` answers `exists` and renders nothing, until it is sent again with `overwrite`.
+  - **Other than section 2.7 says**, for the same amendment: what `render_start` takes and answers
+    about a file that is there.
+  - **For the contract.** `RenderDone` can say that a render was done or that it was not, and the
+    core calls the second failed. One that the user stopped did not fail, and what became of one
+    whose job is gone nobody knows, so `AppEvent` needs an end for these. Until it has one, the
+    watch says of each that it was not done. `RenderStart` needs the `overwrite`. The core
+    remembers a render's job once it has ended and does not open another for it. So it does not
+    follow a job that the user has rendered again, nor one that shows a sign of life after it was
+    given up.
+  - **For the script**, from what davinci-resolve-mcp's users measured:
+    - `render_start` answers `rendering` when a render runs. It loads the preset, sets the name and
+      queues the job, and then reads the job's entry in the list, which is the only place that says
+      the folder and the file. It takes the job off again and answers `exists` when the file is
+      there, unless it may be replaced, and `refused` when the entry does not have the name or
+      renders single clips.
+    - It starts that job by its id, because `StartRendering` without one renders the whole queue.
+      What that says is no proof, so it looks until Resolve is at the job or done with it.
+      Otherwise it takes the job off again and answers `refused`.
+    - Queueing a job opens the Deliver page, and nothing goes back on its own. Whether a change of
+      page harms a render that runs was never measured, so it stays there until that is.
+    - `render_status` first looks at the job that it is asked about. While that has a time left,
+      Resolve is at it, and there is no need to go through the list. A job that is not in the list
+      is `no_job`, since its status is only empty.
+    - The watch looks every 2 s while the user works on another page. `IsRenderingInProgress` and
+      `GetRenderJobList` were seen to leave the page alone, while `GetCurrentRenderMode` opens the
+      Deliver page. `GetRenderJobStatus` still has to be measured before the watch is switched on.
+      So do the times: whether every finished job shows the time that it took and no stopped one
+      does, whether a stopped one loses the time that it had left, and whether a job that is
+      rendered again loses its first round's time and error. If one keeps the time that it took,
+      it is called done while its file is still being closed; if it keeps the time that it had
+      left, the next render seems to have been stopped until its own time shows.
+    - `SetRenderSettings` stays in the project, so the user's own Deliver settings change. Saving
+      them as a preset first and loading that afterwards may bring them back; this too is to be
+      measured.
+  - **Limits.** Resolve can hang behind one of its windows while it still shows the time that a
+    render has left, or while it closes the file. Both count as a sign of life, so the render stays
+    at its percent until Resolve closes. davinci-resolve-mcp tells by the file, which grows about
+    every second in a healthy render while the percentage may stand for 11 s. Nobody checks the
+    finished file either, whose name the answers hold. Both need the file system, which the sidecar
+    has. In a Resolve that never shows a time, a render ends as not done when its percentage stands
+    for 10 minutes, and one that is stopped at 100 percent counts as done; no such version is
+    known. A Quick Export may not be in the list of jobs, and is not followed then.
 
 ## Outcome
 
