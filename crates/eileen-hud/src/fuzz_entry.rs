@@ -33,7 +33,7 @@ const SCREENS: [Screen; 3] = [
 /// The least opacity of a strip that asks, percent.
 const READABLE: u8 = 85;
 
-/// The most pages of a panel that are read, so that one input stays quick.
+/// The most pages that are read, so that one input stays quick.
 const PAGES: usize = 6;
 
 /// One HUD protocol line, read both ways.

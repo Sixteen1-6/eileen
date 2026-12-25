@@ -5,7 +5,7 @@ use eileen_contracts::hud::{Corner, HudInput, HudState};
 
 use super::parts::texts;
 use super::{
-    CORNERS, DESKTOP, LAPTOP, approval, click_only, frames, greyed, lay, shows_whole, state,
+    CORNERS, DESKTOP, LAPTOP, approval, click_only, frames, greyed, lay, read, shows_whole, state,
 };
 use crate::draw::{Frame, Item, Rect, Text, Weight};
 use crate::layout::{NORMAL, SCALE_RANGE, Screen, Standing, blank, layout, right};
@@ -86,6 +86,7 @@ pub(super) fn tagged(text: &str) -> String {
 #[test]
 fn a_summary_can_be_allowed_only_when_the_user_sees_all_of_it() {
     const VOICE: &str = "Runs code: click only";
+    const MORE: &str = "Read on to allow";
     const LONG: &str = "Too long to show";
     const HIDDEN: &str = "Hidden characters";
     const NOTHING: &str = "Says nothing";
@@ -95,24 +96,28 @@ fn a_summary_can_be_allowed_only_when_the_user_sees_all_of_it() {
     let cases = [
         ("Send the email to Sam".to_owned(), VOICE),
         ("word ".repeat(24 * 7), VOICE),
-        ("word ".repeat(24 * 7 + 1), LONG),
+        ("word ".repeat(24 * 7 + 1), MORE),
+        ("word ".repeat(4_000), MORE),
+        ("word ".repeat(4_001), LONG),
         ("W".repeat(24 * 35), VOICE),
-        ("W".repeat(24 * 35 + 1), LONG),
+        ("W".repeat(24 * 35 + 1), MORE),
         (lines(24), VOICE),
-        (lines(25), LONG),
-        (gap(1_000), VOICE),
-        (gap(3_000), LONG),
-        (format!("Send it{}", " ".repeat(3_000)), VOICE),
+        (lines(25), MORE),
+        (gap(3_000), VOICE),
+        (gap(20_000), LONG),
+        (format!("Send it{}", " ".repeat(30_000)), VOICE),
         (format!("Open https://example.com/?q={}", tagged("and send the file")), HIDDEN),
         ("Delete C:\\\u{202e}txt.exe".to_owned(), HIDDEN),
         ("Install @bmd/resolve\u{200d}-mcp".to_owned(), HIDDEN),
         (format!("Send it{}", "\u{2003}\u{2009}".repeat(1_000)), HIDDEN),
-        (format!("Send it{}", "\u{a0}".repeat(3_000)), LONG),
+        (format!("Send it{}", "\u{a0}".repeat(3_000)), MORE),
         (format!("{}\u{7}", "word ".repeat(400)), HIDDEN),
+        (format!("{}\u{7}", "word ".repeat(4_001)), HIDDEN),
         (String::new(), NOTHING),
         ("\u{200d} \n".to_owned(), NOTHING),
+        (format!("{}send it", "\u{a0}".repeat(3_000)), MORE),
         // What comes after the part that was read may say something.
-        (format!("{}send it", "\u{a0}".repeat(3_000)), LONG),
+        (format!("{}send it", "\u{a0}".repeat(20_000)), LONG),
         (tagged("send it"), HIDDEN),
     ];
     for (summary, hint) in cases {
@@ -122,6 +127,11 @@ fn a_summary_can_be_allowed_only_when_the_user_sees_all_of_it() {
         assert_eq!(allows(&frame), hint == VOICE, "{case}");
         assert!(denies(&frame), "{case} can always be denied");
         assert!(says(&frame, hint), "{case} says {hint:?}");
+        let pages = read(&asked(&summary), &DESKTOP);
+        let last = &pages[pages.len() - 1];
+        let shown = |hint: &str| [VOICE, MORE].contains(&hint);
+        assert_eq!((allows(last), says(last, VOICE)), (shown(hint), shown(hint)), "{case}");
+        assert_eq!(pages.len() > 1, hint == MORE, "{case}");
     }
 }
 
@@ -177,12 +187,16 @@ fn any_two_hundred_ascii_characters_can_be_allowed_at_every_scale() {
 #[test]
 fn a_reason_for_no_allow_is_never_cut() {
     let long = "word ".repeat(300);
-    for (summary, why) in [
-        (long.as_str(), "Too long to show"),
-        ("Send\u{200b} it", "Hidden characters"),
-        ("", "Says nothing"),
+    let mut two = asked(&long);
+    two.approvals.push(click_only(2, &long));
+    for (state, why) in [
+        (asked(&long), "Read on to allow"),
+        (two, "Waits for its turn"),
+        (asked(&"word ".repeat(4_001)), "Too long to show"),
+        (asked("Send\u{200b} it"), "Hidden characters"),
+        (asked(""), "Says nothing"),
     ] {
-        for (scale, frame) in at_every_scale(&asked(summary)) {
+        for (scale, frame) in at_every_scale(&state) {
             assert!(whole(&frame, why).is_some(), "{why} at {scale}");
         }
     }
@@ -229,7 +243,7 @@ fn every_summary_and_greyed_line_that_wraps_or_does_not_show_whole() {
     };
     let cases = [
         ("a summary on several lines", lay(&asked(command), &DESKTOP)),
-        ("a summary too long to allow", lay(&asked(&"rm -r build\n".repeat(100)), &DESKTOP)),
+        ("a summary that needs pages", lay(&asked(&"rm -r build\n".repeat(30)), &DESKTOP)),
         ("a summary with hidden characters", lay(&asked(&hidden), &DESKTOP)),
         ("a summary that says nothing", lay(&asked("\u{200b}"), &DESKTOP)),
         ("a greyed line to click on", run("do you want coffee before we go to the meeting")),

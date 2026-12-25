@@ -1,25 +1,33 @@
-//! Turning the pages of a long panel: which clicks turn one, when they start over, and that a click
-//! approves a draft in pages only after all of it has been on the screen.
+//! Turning the pages of a long text: which clicks turn one, when they start over, and that a click
+//! approves a draft or allows a question in pages only after all of it has been on the screen.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 
-use eileen_contracts::hud::{HudInput, HudPanel, HudState};
+use eileen_contracts::hud::{HudApproval, HudInput, HudPanel, HudState};
 use eileen_contracts::ids::Untrusted;
+use eileen_contracts::jobs::Tier;
 
 use super::{
-    Session, asking, at, click, confirm, draft, draws, email, find, frame, reply, say, server,
-    show, up, with, words,
+    Session, asking, at, click, confirm, delete, draft, draws, email, find, frame, reply, say,
+    server, show, state, up, with, words,
 };
 use crate::draw::{Frame, Item, Keep, Rect};
 use crate::layout::Screen;
 use crate::session::{Click, Does, MIN_SETTLE};
 use crate::text::FixedWidth;
 
-/// A text of six lines that wrap, for which the panels here need a few pages.
+/// A text of six lines that wrap, for which the texts here need a few pages.
 fn steps() -> String {
     let step = |n: usize| format!("Step {n} {}\n", "opens the page and waits ".repeat(n % 3 + 2));
     (0..6).map(step).collect()
+}
+
+/// A state with one open question, which asks this.
+fn question(asks: &str) -> HudState {
+    let mut state = asking(&[email()]);
+    asks.clone_into(&mut state.approvals[0].summary);
+    state
 }
 
 const fn screen(h: u32) -> Screen {
@@ -103,10 +111,11 @@ fn only_the_user_s_own_click_reads_on_where_a_click_can_agree() {
     let mut offer = server("com.example");
     let Some(HudPanel::RouteProposal(route)) = &mut offer.panel else { panic!("another panel") };
     route.note = Untrusted::new(text.clone());
-    let question = Untrusted::new(text.clone());
+    let asked = Untrusted::new(text.clone());
     for (state, asks) in [
         (reply(&text), false),
-        (with(HudPanel::SessionQuestion { id: 1, repo: None, question }), false),
+        (with(HudPanel::SessionQuestion { id: 1, repo: None, question: asked }), false),
+        (question(&text), true),
         (draft(&text, &[]), true),
         (confirm(1, &text), true),
         (error(text.clone(), None), false),
@@ -127,11 +136,16 @@ fn only_the_user_s_own_click_reads_on_where_a_click_can_agree() {
 }
 
 #[test]
-fn a_panel_stays_on_its_page_only_while_what_was_read_of_it_holds() {
+fn a_text_stays_on_its_page_only_while_what_was_read_of_it_holds() {
     let text = steps().repeat(3);
     let more = format!("{text}and more\n");
     let asks = |state: HudState| HudState { approvals: asking(&[email()]).approvals, ..state };
-    for (seen, now, stays) in [
+    let changed = |change: fn(&mut HudApproval)| {
+        let mut state = question(&text);
+        change(&mut state.approvals[0]);
+        state
+    };
+    let cases = vec![
         (reply(&text), reply(&more), true),
         (reply(&more), reply(&text), false),
         (reply(&text), draft(&text, &[]), false),
@@ -140,7 +154,13 @@ fn a_panel_stays_on_its_page_only_while_what_was_read_of_it_holds() {
         (draft(&text, &[]), draft(&more, &[]), false),
         (confirm(1, &text), confirm(2, &text), false),
         (confirm(1, &text), confirm(1, &more), false),
-    ] {
+        (question(&text), HudState { mic: super::muted().mic, ..question(&text) }, true),
+        (question(&text), changed(|asked| asked.seconds_left_voice = None), true),
+        (question(&text), question(&more), false),
+        (question(&text), changed(|asked| asked.tier = Tier::Reversible), false),
+        (question(&text), changed(|asked| asked.id = delete()), false),
+    ];
+    for (seen, now, stays) in cases {
         for drawn in [false, true] {
             let mut session = showing(&seen);
             let next = turn(&session, true).unwrap();
@@ -165,6 +185,28 @@ fn a_panel_stays_on_its_page_only_while_what_was_read_of_it_holds() {
     assert!(page(&session).0 > 1);
     show(&mut session, &draft(&text, &[]), 3_000);
     assert_eq!(frame(&session), &before);
+}
+
+#[test]
+fn a_question_keeps_its_page_while_another_comes_first_and_starts_over_when_it_is_asked_again() {
+    let long = question(&steps());
+    let mut both = long.clone();
+    both.approvals.insert(0, asking(&[delete()]).approvals.remove(0));
+    let mut session = showing(&long);
+    let next = turn(&session, true).unwrap();
+    assert!(turns(&mut session, next, true, 1_000));
+
+    show(&mut session, &both, 2_000);
+    assert!(words(frame(&session)).contains(&"Waits for its turn"));
+    assert_eq!(turn(&session, true), None);
+    show(&mut session, &long, 3_000);
+    assert_eq!(page(&session).0, 2);
+    assert!(!turns(&mut session, next, true, 3_499), "it settles like a new one");
+    assert!(turns(&mut session, next, true, 3_500));
+
+    show(&mut session, &state(), 4_000);
+    show(&mut session, &long, 5_000);
+    assert_eq!(page(&session).0, 1);
 }
 
 #[test]
@@ -201,17 +243,26 @@ fn a_page_that_was_open_comes_back_after_the_hud_hid() {
     assert!(turns(&mut session, next, true, 4_500));
 }
 
-/// What can happen while a draft shows.
+/// What can happen while a long text shows that a click can agree to.
 #[derive(Debug, Clone, Copy)]
 enum Step {
-    /// The user clicks "Next", "Back" or "Approve the draft", where the page has it.
+    /// The user clicks "Next", "Back" or the button that agrees, where the page has it.
     Next,
     Back,
-    Approve,
-    /// The screen gets lower, or as high as before.
-    Room(Drawn),
-    /// The HUD gets larger, or its size is as it was again.
-    Size(Drawn),
+    Agree,
+    /// Something else changes, or is as it was before.
+    Changes(Change, Drawn),
+}
+
+/// What changes beside the text.
+#[derive(Debug, Clone, Copy)]
+enum Change {
+    /// The screen gets lower.
+    Room,
+    /// The HUD gets larger.
+    Size,
+    /// Another question comes before it.
+    Other,
 }
 
 /// Whether what changed was drawn.
@@ -222,8 +273,8 @@ enum Drawn {
     Failed,
 }
 
-/// One line of the draft as it was drawn: the HUD's size, the step that it is a part of, and its
-/// number there.
+/// One line of the text as it was drawn: the HUD's size, the step that its box begins with, and
+/// its number there.
 type Line = (u16, u32, u32);
 
 /// What the user has had before their eyes, by its time in milliseconds.
@@ -237,7 +288,7 @@ struct Seen {
     read: BTreeSet<Line>,
 }
 
-/// The lines of the draft in a frame, by the step and the number in it.
+/// The lines of [`steps`] in a frame, by the step that their box begins with and the number in it.
 fn lines(frame: &Frame) -> impl Iterator<Item = (u32, u32)> {
     let texts = frame.strip.items.iter().filter_map(|item| {
         let Item::Text(text) = item else { return None };
@@ -248,34 +299,53 @@ fn lines(frame: &Frame) -> impl Iterator<Item = (u32, u32)> {
     texts.flatten()
 }
 
-/// The draft at each size, and how the clicks on its button fared.
+/// What the core and the system said last: whether the screen is the lower one, whether the HUD is
+/// the larger one, and whether another question is open.
+#[derive(Debug, Clone, Copy, Default)]
+struct Said {
+    lower: bool,
+    larger: bool,
+    other: bool,
+}
+
+/// A state with a long text, and how the clicks on the button that agrees to it fared.
 struct Walk {
-    draft: HudState,
+    state: HudState,
+    agree: HudInput,
     /// All of its lines at each size.
     whole: BTreeSet<Line>,
-    approved: u32,
+    agreed: u32,
     held: u32,
 }
 
 impl Walk {
-    const ROOM: [u32; 2] = [400, 300];
-    const SIZE: [u16; 2] = [100, 110];
-
-    fn new() -> Self {
-        let draft = draft(&steps(), &[]);
-        let mut whole = BTreeSet::new();
-        for size in Self::SIZE {
+    fn new(state: HudState, agree: HudInput) -> Self {
+        let mut walk = Self { state, agree, whole: BTreeSet::new(), agreed: 0, held: 0 };
+        for larger in [false, true] {
+            let said = Said { larger, ..Said::default() };
             let mut session = Session::new(screen(9_000), MIN_SETTLE, FixedWidth);
-            show(&mut session, &Self::at_size(&draft, size), 0);
-            whole.extend(lines(frame(&session)).map(|(step, line)| (size, step, line)));
+            show(&mut session, &walk.says(said), 0);
+            let all = lines(frame(&session)).map(|(step, line)| (Self::size(said), step, line));
+            walk.whole.extend(all);
         }
-        Self { draft, whole, approved: 0, held: 0 }
+        walk
     }
 
-    fn at_size(draft: &HudState, size: u16) -> HudState {
-        let mut draft = draft.clone();
-        draft.layout.scale_pct = size;
-        draft
+    const fn size(said: Said) -> u16 {
+        if said.larger { 110 } else { 100 }
+    }
+
+    const fn screen(said: Said) -> Screen {
+        screen(if said.lower { 300 } else { 400 })
+    }
+
+    fn says(&self, said: Said) -> HudState {
+        let mut state = self.state.clone();
+        state.layout.scale_pct = Self::size(said);
+        if said.other {
+            state.approvals.splice(..0, asking(&[delete()]).approvals);
+        }
+        state
     }
 
     /// Shows what there is to draw at `ms`. Every line before the page has to have been read.
@@ -292,18 +362,17 @@ impl Walk {
         };
         let since = |line: Line| (line, before.get(&line).copied().unwrap_or(ms));
         (seen.size, seen.there) = (size, page.into_iter().map(since).collect());
-        let first = *seen.there.keys().next().unwrap();
-        let mut left_out = self.whole.range((size, 0, 0)..first);
-        assert_eq!(left_out.find(|line| !seen.read.contains(line)), None, "{seen:?}");
+        if let Some(first) = seen.there.keys().next() {
+            let mut left_out = self.whole.range((size, 0, 0)..*first);
+            assert_eq!(left_out.find(|line| !seen.read.contains(line)), None, "{seen:?}");
+        }
     }
 
     /// Tries every step after `session` at `ms`, then every step after each, `left` steps deep.
-    /// `room` and `size` are what the core and the system said last, by their place in the lists.
     fn on(
         &mut self,
         steps: &[(u32, Step)],
-        (session, seen): (&Session, &Seen),
-        [room, size]: [usize; 2],
+        (session, seen, said): (&Session, &Seen, Said),
         ms: u32,
         left: u32,
     ) {
@@ -311,11 +380,11 @@ impl Walk {
             return;
         }
         for (gap, step) in steps {
-            let (mut session, mut seen, ms) = (session.clone(), seen.clone(), ms + gap);
+            let (mut session, mut seen, mut said) = (session.clone(), seen.clone(), said);
+            let ms = ms + gap;
             let there = seen.there.iter().filter(|(_, since)| **since + 500 <= ms);
             let read: Vec<_> = there.map(|(line, _)| *line).collect();
             seen.read.extend(read);
-            let (mut room, mut size) = (room, size);
             match step {
                 Step::Next | Step::Back => {
                     let next = matches!(step, Step::Next);
@@ -323,34 +392,37 @@ impl Walk {
                     let page = seen.there.keys().all(|line| seen.read.contains(line));
                     let turned = session.click(x, y, true, up(ms), at(0)) == Click::Turned;
                     assert!(!(turned && next) || page, "a page nobody could read: {seen:?}");
-                    self.draw(&mut session, &mut seen, Self::SIZE[size], ms);
+                    self.draw(&mut session, &mut seen, Self::size(said), ms);
                 }
-                Step::Approve => {
-                    let approve = HudInput::ApproveDraft { skill: "open-report".parse().unwrap() };
-                    let sends = Does::Send(approve.clone());
+                Step::Agree => {
+                    let sends = Does::Send(self.agree.clone());
                     let Some(button) = session.controls.iter().find(|button| button.does == sends)
                     else {
                         continue;
                     };
                     let place = (button.rect.x, button.rect.y);
-                    if click(&mut session, place, ms) == Some(approve) {
+                    if click(&mut session, place, ms).as_ref() == Some(&self.agree) {
                         let mut all = self.whole.iter().filter(|(size, ..)| *size == seen.size);
                         assert_eq!(all.find(|line| !seen.read.contains(line)), None, "{seen:?}");
-                        self.approved += 1;
+                        self.agreed += 1;
                     } else {
                         self.held += 1;
                     }
                 }
-                Step::Room(drawn) | Step::Size(drawn) => {
-                    if matches!(step, Step::Room(_)) {
-                        room = 1 - room;
-                        session.move_to(screen(Self::ROOM[room]), at(0));
+                Step::Changes(change, drawn) => {
+                    let changed = match change {
+                        Change::Room => &mut said.lower,
+                        Change::Size => &mut said.larger,
+                        Change::Other => &mut said.other,
+                    };
+                    *changed = !*changed;
+                    if matches!(change, Change::Room) {
+                        session.move_to(Self::screen(said), at(0));
                     } else {
-                        size = 1 - size;
-                        say(&mut session, &Self::at_size(&self.draft, Self::SIZE[size]), 0);
+                        say(&mut session, &self.says(said), 0);
                     }
                     match drawn {
-                        Drawn::Yes => self.draw(&mut session, &mut seen, Self::SIZE[size], ms),
+                        Drawn::Yes => self.draw(&mut session, &mut seen, Self::size(said), ms),
                         Drawn::NotYet => {}
                         // Nobody knows what is on the screen now.
                         Drawn::Failed => {
@@ -361,35 +433,50 @@ impl Walk {
                     }
                 }
             }
-            self.on(steps, (&session, &seen), [room, size], ms, left - 1);
+            self.on(steps, (&session, &seen, said), ms, left - 1);
         }
     }
 
-    /// Every order of `depth` of the `steps`, each so long after the one before.
-    fn every_order(steps: &[(u32, Step)], depth: u32) -> Self {
-        let mut walk = Self::new();
-        let mut session = Session::new(screen(Self::ROOM[0]), MIN_SETTLE, FixedWidth);
-        say(&mut session, &walk.draft, 0);
+    /// Every order of `depth` of the `steps`, each so long after the one before: how many clicks on
+    /// the button that agrees counted, and how many did not.
+    fn every_order(mut self, steps: &[(u32, Step)], depth: u32) -> [u32; 2] {
+        let said = Said::default();
+        let mut session = Session::new(Self::screen(said), MIN_SETTLE, FixedWidth);
+        say(&mut session, &self.says(said), 0);
         let mut seen = Seen::default();
-        walk.draw(&mut session, &mut seen, Self::SIZE[0], 0);
-        walk.on(steps, (&session, &seen), [0, 0], 0, depth);
-        walk
+        self.draw(&mut session, &mut seen, Self::size(said), 0);
+        assert!(page(&session).1 > 1, "one page");
+        self.on(steps, (&session, &seen, said), 0, depth);
+        [self.agreed, self.held]
     }
+}
+
+/// Four steps of everything that can happen, and six of what counts at once.
+fn agrees_only_to_what_was_there_to_read(state: &HudState, agree: &HudInput) {
+    let changes = [Change::Room, Change::Size, Change::Other].into_iter().flat_map(|change| {
+        [Drawn::Yes, Drawn::NotYet, Drawn::Failed].map(|drawn| Step::Changes(change, drawn))
+    });
+    let clicks = [Step::Next, Step::Agree].into_iter().flat_map(|step| [(250, step), (500, step)]);
+    let steps: Vec<_> =
+        clicks.chain([(250, Step::Back)]).chain(changes.map(|step| (250, step))).collect();
+    let walk = Walk::new(state.clone(), agree.clone());
+    let [agreed, held] = walk.every_order(&steps, 4);
+    assert!(agreed > 20 && held > 20, "{agreed} and {held}");
+
+    let [room, size] = [Change::Room, Change::Size].map(|change| Step::Changes(change, Drawn::Yes));
+    let steps = [Step::Next, Step::Agree, room, size];
+    let walk = Walk::new(state.clone(), agree.clone());
+    let [agreed, _] = walk.every_order(&steps.map(|step| (500, step)), 6);
+    assert!(agreed > 100, "{agreed}");
 }
 
 #[test]
 fn every_order_of_turns_and_changes_approves_a_draft_only_once_all_of_it_was_there_to_read() {
-    let changes = [Drawn::Yes, Drawn::NotYet, Drawn::Failed];
-    let changes = changes.into_iter().flat_map(|drawn| [Step::Room(drawn), Step::Size(drawn)]);
-    let clicks =
-        [Step::Next, Step::Approve].into_iter().flat_map(|step| [(250, step), (500, step)]);
-    let steps: Vec<_> =
-        clicks.chain([(250, Step::Back)]).chain(changes.map(|step| (250, step))).collect();
-    let walk = Walk::every_order(&steps, 4);
-    assert!(walk.approved > 20 && walk.held > 20, "{} and {}", walk.approved, walk.held);
+    let approve = HudInput::ApproveDraft { skill: "open-report".parse().unwrap() };
+    agrees_only_to_what_was_there_to_read(&draft(&steps(), &[]), &approve);
+}
 
-    // Longer, with what counts at once.
-    let steps = [Step::Next, Step::Approve, Step::Room(Drawn::Yes), Step::Size(Drawn::Yes)];
-    let walk = Walk::every_order(&steps.map(|step| (500, step)), 6);
-    assert!(walk.approved > 100, "{}", walk.approved);
+#[test]
+fn every_order_of_turns_and_changes_allows_a_question_only_once_all_of_it_was_there_to_read() {
+    agrees_only_to_what_was_there_to_read(&question(&steps()), &HudInput::Approve(email()));
 }

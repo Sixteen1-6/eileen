@@ -87,7 +87,7 @@ is still open. The platform-neutral parts that need no window are built ahead of
   at scales from 75 to 300 percent and DPI from 100 to 250 percent, on work areas down to 200
   pixels wide, where the whole column scales down to fit.
 - Approvals and jobs: the strip holds every control, so it grows from the mic row with up to
-  three approvals (tier stripe, summary, Deny, Allow when the user sees all of the summary
+  three approvals (tier stripe, summary, Deny, Allow when the user has seen all of the summary
   (Decisions), the voice hint and the countdown to the default decline from the HUD's own clock,
   which `layout` now takes) and a count of the rest,
   then "Start anyway" for each queued job. The overlay stacks the jobs (ordinal, name, route,
@@ -213,12 +213,13 @@ is still open. The platform-neutral parts that need no window are built ahead of
   itself, from the rows of the approvals table that the mode wrote, at a click or at "what did you
   let through".
 - Pages (toward acceptances 9 and 10): a panel with no room for all of its blocks shows them in
-  pages, with "Back", "Page 2 of 5" and "Next" under them (`eileen_hud::pages`, Decisions). So a
-  draft, a question or a route that is longer than the screen can be answered from its panel, and
-  the about panel shows every credit it is given. At most 20,000 characters of a text are read. The
-  `hud_line` fuzz entry goes from page to page with "Next", up to six of them, and checks that a
-  control which agrees to something comes after everything that says what. Still to come: pages for
-  the summary of an approval, and turning them by voice.
+  pages, with "Back", "Page 2 of 5" and "Next" under them (`eileen_hud::pages`, Decisions), and so
+  does an approval whose summary takes more than 24 lines, or more than the strip has room for. So
+  an approval, a draft, a question or a route that is longer than the screen can be answered at a
+  click, and the about panel shows every credit it is given. At most 20,000 characters of a text are
+  read. The `hud_line` fuzz entry goes from page to page with "Next", up to six of them, and checks
+  that a control which agrees to something comes after everything that says what. Still to come:
+  turning them by voice.
 - The question the layout asks the engine that draws the text, how many lines a text takes
   (`eileen_hud::text::TextMeasure`), and every text that may wrap moved over to it (Decisions).
   The renderer has to answer it, and to draw a text as `eileen_hud::draw::Text` says.
@@ -305,28 +306,27 @@ is still open. The platform-neutral parts that need no window are built ahead of
   with what it shows (`eileen_contracts::mesh::ModeNow`), and the HUD could do the same once the
   core holds the mode.
 
-- An approval still has no pages: one whose summary takes more than 24 lines, or more than the
-  strip has room for, can only be denied by a click (Decisions). Nor can the user turn a page by
-  voice yet. "Next page" is a phrase for WP7's grammar, and the core has to pass it on in
-  `HudState`, because it does not know which page shows.
+- The user cannot turn a page by voice yet. "Next page" is a phrase for WP7's grammar, and the core
+  has to pass it on in `HudState`, because it does not know which page shows.
 
-- Where no click counts as physical, as on Linux, "Next" does not turn the pages of a panel that a
-  click could agree to, because the session does not know that nobody can click there. The user reads
-  such a panel only as far as its first page until pages turn by voice, or until whoever runs
-  [`eileen_hud::session`] tells it that no click agrees to anything there. Every other panel turns
-  at any click.
+- Where no click counts as physical, as on Linux, "Next" does not turn the pages of an approval or
+  of a panel that a click could agree to, because the session does not know that nobody can click
+  there. The user reads such a text only as far as its first page until pages turn by voice, or
+  until whoever runs [`eileen_hud::session`] tells it that no click agrees to anything there. Every
+  other panel turns at any click.
 
 - Only a click goes through the HUD. "Yes, send" and the approve hotkey still answer an approval
-  whose summary the strip could not show whole, and BUILD.md section 2.12 leaves a command that
-  Eileen cannot parse to the HUD so that the user reads it there. The core builds each summary, so
-  the amendment that pins the `hud` module should give one a longest length: 200 ASCII characters
-  without a line break fit the strip's 24 lines at every scale, even in a font whose letters are
-  all as wide as it is high (`any_two_hundred_ascii_characters_can_be_allowed_at_every_scale`). A
-  longer command could be declined with that reason, so the worker writes it as a script or in
-  parts. The core could also take the unseen characters that nothing beside them needs out of a
-  call before it asks, so that the user can allow it. What passes here all the same is data spread
-  thinly through a text of emoji or of a script that needs such characters, or written in plain
-  spaces and tabs.
+  that the user has not read to its last page, and BUILD.md section 2.12 leaves a command that
+  Eileen cannot parse to the HUD so that the user reads it there. The core does not know which pages
+  were on the screen, so the HUD would have to say when the last one was. The core builds each
+  summary, so the amendment that pins the `hud` module should give one a longest length: 20,000
+  characters can be read in pages, and 200 ASCII characters without a line break show at once at
+  every scale, even in a font whose letters are all as wide as it is high
+  (`any_two_hundred_ascii_characters_can_be_allowed_at_every_scale`). A longer command could be
+  declined with that reason, so the worker writes it as a script or in parts. The core could also
+  take the unseen characters that nothing beside them needs out of a call before it asks, so that
+  the user can allow it. What passes here all the same is data spread thinly through a text of emoji
+  or of a script that needs such characters, or written in plain spaces and tabs.
 
 - BUILD.md section 6.10 asks for settings "including the engine per voice and the brain
   backends". The settings panel shows only what `HudState.layout` holds: which engines each voice
@@ -592,8 +592,9 @@ is still open. The platform-neutral parts that need no window are built ahead of
   - **Better here.** To run a command, Codex and Gemini CLI say how many lines they hide and take a
     yes all the same, and Trezor signs a message nobody read to its end after a longer press. Here
     every click that agrees to someone's words keeps the rule. A thousand line breaks or three
-    thousand spaces before the last word hide nothing: the button goes, and the row says why ("Too
-    long to show"). The place of a missing "Allow" stays empty, so a click meant for it never denies
+    thousand spaces before the last word hide nothing: the button comes after the page that has the
+    word, and until then the row says why ("Read on to allow", or "Too long to show" where nobody
+    can). The place of a missing "Allow" stays empty, so a click meant for it never denies
     (`a_click_meant_for_allow_never_denies`). Gemini CLI takes zero-width and direction characters
     out of a tool's arguments and says nothing of it. Here a text that has something nobody sees
     loses its button and says so ("Hidden characters"): a package whose name has a zero-width joiner
@@ -606,14 +607,18 @@ is still open. The platform-neutral parts that need no window are built ahead of
     is the answer, and "Start anyway" and "Continue" can be clicked beside a cut name, because the
     user asked for that job. The other way round, a text with the flag of England, Scotland or Wales
     cannot be agreed to: those flags are written in the tag characters that can hide a message.
-  - **Later.** An approval gets pages too (Surprises). Gemini CLI also warns of a link whose host
-    has letters from outside ASCII, which can look like another host; the core could say so in a
-    summary.
+  - **Later.** Gemini CLI also warns of a link whose host has letters from outside ASCII, which can
+    look like another host; the core could say so in a summary.
 - Long questions share the strip's room so that nothing which waits for the user is left out without
-  a word. The first that can show whole takes the room it needs. Until it is answered the others
-  show whole or start, with Deny, where room is left, or are counted ("2 more approvals waiting"),
-  and Continue and an open panel's Close keep their places
-  (`long_questions_leave_nothing_out_without_a_word`, on six common screens).
+  a word. One of up to 24 lines shows whole where that leaves room for the start of each one after
+  it, and the first of them even where it does not: the others are then counted ("2 more approvals
+  waiting"). The first with no room to show whole shows in pages, of eight lines or more beside
+  those starts, or of fewer in their place. Any other shows only its start, with Deny, and says that
+  it waits for its turn. Continue and an open panel's Close keep their places
+  (`long_questions_leave_nothing_out_without_a_word`, on six common screens), unless not even four
+  lines of a question fit beside them. So wherever a question's start fits, it can be read to its
+  end and allowed
+  (`a_question_shows_whole_wherever_it_fits_and_can_be_allowed_wherever_its_start_does`).
   - **Read.** Codex's
     [approval_overlay.rs](https://github.com/openai/codex/blob/7a0bcab5565c6d03567ea54057d93ffe0a8bcf56/codex-rs/tui/src/bottom_pane/approval_overlay.rs)
     and Gemini CLI's
@@ -624,9 +629,12 @@ is still open. The platform-neutral parts that need no window are built ahead of
   - **Better here.** Both show one question at a time, Codex the newest of its queue first and
     without a word about the rest. Here jobs ask side by side, and a question waits up to 30
     minutes, so one that takes a while to read does not hold the others back: they can be allowed or
-    denied beside it while there is room. Sharing the room evenly would be worse than either: three
-    questions of 24 lines on a laptop's screen would all be cut, and nobody could allow any of them
-    (`one_question_shows_whole_before_the_next_takes_more_than_its_start`).
+    denied beside it while there is room
+    (`one_question_at_a_time_shows_in_pages_and_a_short_one_beside_it_can_be_denied_and_allowed`).
+    Sharing the room evenly would be worse than either: three questions of 24 lines on a laptop's
+    screen would all be cut, and nobody could allow any of them
+    (`one_question_shows_whole_before_the_next_takes_more_than_its_start`). Only one is in pages at
+    a time, because two would each have half the room and twice the pages.
 - The first run's row comes right after the mic, before approvals: it is the first thing the
   user answers. It keeps its height when the box is ticked or emptied: in the bottom corners a row
   that shrank with the tick would move "Show me something cool" down to where the box was, and a
@@ -747,8 +755,9 @@ is still open. The platform-neutral parts that need no window are built ahead of
   heard words and the thumbnail, which show only in what it leaves: the panel is what the user
   asked to see, or a question to answer, and placing it after them would let them move its
   buttons.
-- A panel with no room for all of its blocks shows them in pages. What a click on a later page
-  agrees to has been on the screen, because the user got there only through every page before it.
+- A panel with no room for all of its blocks shows them in pages, and so does an approval with no
+  room for all of its summary. What a click on a later page agrees to has been on the screen,
+  because the user got there only through every page before it.
   - **Read.** Two devices whose small screen is the last check before a payment, Trezor's
     [paragraphs.rs](https://github.com/trezor/trezor-firmware/blob/core/v2.9.3/core/embed/rust/src/ui/component/text/paragraphs.rs)
     (GPL-3.0) and Ledger's
@@ -769,27 +778,36 @@ is still open. The platform-neutral parts that need no window are built ahead of
     without it. Here there is no way to the button but through the pages. "Next" waits until its
     page has shown for half a second, or the double-click time when that is longer, and where a
     click can agree to what the pages say, only one that a device made turns to the next. A test
-    plays every order of four turns, clicks on "Approve the draft" and changes of the room and the
-    size, drawn, not drawn yet or failed to draw, and finds none where a draft is approved before
-    each of its lines was on the screen for that long
-    (`every_order_of_turns_and_changes_approves_a_draft_only_once_all_of_it_was_there_to_read`).
+    plays every order of four turns, clicks on "Approve the draft", changes of the room and the
+    size, and another question that comes or goes, each drawn, not drawn yet or failed to draw, and
+    finds none where a draft is approved before each of its lines was on the screen for that long
+    (`every_order_of_turns_and_changes_approves_a_draft_only_once_all_of_it_was_there_to_read`). A
+    second one finds the same of an approval
+    (`every_order_of_turns_and_changes_allows_a_question_only_once_all_of_it_was_there_to_read`).
+  - The pages of an approval are of up to 24 lines each, with Deny on every one and Allow on the
+    last (`the_pages_of_a_question_say_all_of_it_once_and_in_order_and_the_last_one_allows_it`). Its
+    place is kept by its id: it stays while another question comes first, and starts over when the
+    question asks anything else or was closed
+    (`a_question_keeps_its_page_while_another_comes_first_and_starts_over_when_it_is_asked_again`).
   - What belongs together is on one page: a heading and what it is about, a list's row, a question
     and its answers. Only what no page has room for is cut: a row goes on on the next under its head
     again, with its button at its end, and a question has its answers after its last line
     (`what_belongs_together_is_on_one_page`). A question's picture is made lower first, down to 96
     pixels, so most questions need no pages.
-  - Every page is as high as the tallest, so "Back", "Next" and Close stay where they are
-    (`nothing_moves_when_a_page_turns`), and the place of "Next" on the last page stays empty, so no
-    double click lands on another button. A reply that streams in changes only the page that was the
-    last (`a_reply_that_streams_in_changes_only_its_last_page`).
+  - Every page is as high as the tallest, so "Back", "Next", Deny and Close stay where they are
+    (`nothing_moves_when_a_page_turns`, `nothing_moves_when_the_page_of_a_question_turns`), and the
+    place of "Next" on the last page stays empty, so no double click lands on another button. A
+    reply that streams in changes only the page that was the last
+    (`a_reply_that_streams_in_changes_only_its_last_page`).
   - Which page shows is the HUD's own, and turning one sends nothing: only the engine that draws the
-    text knows where a line ends. The pages start over when another panel opens, and for a panel
-    that a click can agree to also when it says anything else, or when any of its lines ends
-    elsewhere than when it was read: at another size, in another font, or once the engine can lay
-    out a text that it could not lay out for a moment. For that, each layout adds up all that the
-    engine was asked and answered about the panel, and a place counts only where the sum is the same
-    (`a_panel_that_asks_starts_over_when_the_engine_breaks_its_lines_elsewhere`). "Back" works at
-    once, whoever clicks it.
+    text knows where a line ends. The pages start over when another panel opens, and for an approval
+    or a panel that a click can agree to also when it says anything else, or when any of its lines
+    ends elsewhere than when it was read: at another size, in another font, or once the engine can
+    lay out a text that it could not lay out for a moment. For that, each layout adds up all that
+    the engine was asked and answered about the text, and a place counts only where the sum is the
+    same (`a_panel_that_asks_starts_over_when_the_engine_breaks_its_lines_elsewhere`,
+    `a_question_starts_over_at_another_size_and_when_the_engine_breaks_its_lines_elsewhere`). "Back"
+    works at once, whoever clicks it.
   - The list of what the bypass mode let through gets its new calls at its top. So the place in it
     is counted from its end, and a page stays at the calls that the user reads, while the first page
     always has the newest ones
