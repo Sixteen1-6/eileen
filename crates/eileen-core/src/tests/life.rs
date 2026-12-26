@@ -510,7 +510,8 @@ fn a_reply_longer_than_the_hud_line_is_cut_and_sent_no_more_once_full() {
         let state = h.hud.clone().expect("a HUD state");
         let line = state.speaking.clone().unwrap_or_default();
         assert!(line.len() <= LINE_MAX_BYTES, "{} bytes after {streamed}", line.len());
-        let wire = serde_json::to_string(&HudStateLine { v: 1, state }).unwrap();
+        let wire =
+            serde_json::to_string(&HudStateLine { v: 1, seq: Some(u64::MAX), state }).unwrap();
         assert!(wire.len() < MAX_LINE_BYTES, "{} bytes on the wire", wire.len());
         if line.ends_with(" ...") && sent_when_full.is_none() {
             sent_when_full = Some(h.hud_sent);
