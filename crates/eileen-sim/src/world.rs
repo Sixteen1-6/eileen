@@ -51,7 +51,7 @@ use crate::invariants::{
 };
 use crate::parts::Brain as BrainPart;
 use crate::parts::{
-    BrainReply, BrainTurn, CALLBACK_MS, Device, Due, Process, Speech, WorkerFault, Workers,
+    BrainReply, BrainTurn, CALLBACK_MS, Device, Due, Outage, Process, Speech, WorkerFault, Workers,
 };
 use crate::pc::{EileenUse, Load, MEMORY_SAMPLE_MS, Pc};
 use crate::profile::Profile;
@@ -651,11 +651,7 @@ impl World {
     pub fn step(&mut self, input: Input) -> StepOutcome {
         self.seq = self.seq.saturating_add(1);
         self.steps = self.steps.saturating_add(1);
-        let mono = self.mono();
-        let at =
-            WallTime(EPOCH_US.saturating_add(
-                i64::try_from(self.now_ms.saturating_mul(1_000)).unwrap_or(i64::MAX),
-            ));
+        let (mono, at) = (self.mono(), self.wall());
         let ctx = TraceCtx { turn: turn_of(&input), ..TraceCtx::default() };
         let label = label_of(&input);
         let record = InputRecord { seq: self.seq, mono, at, ctx, input: input.clone() };
@@ -691,6 +687,11 @@ impl World {
 
     const fn mono(&self) -> MonoTime {
         MonoTime(self.now_ms.saturating_mul(NS_PER_MS))
+    }
+
+    fn wall(&self) -> WallTime {
+        let us = i64::try_from(self.now_ms.saturating_mul(1_000)).unwrap_or(i64::MAX);
+        WallTime(EPOCH_US.saturating_add(us))
     }
 
     /// Before the core sees an input, deliver clause samples to the device, retire drained
@@ -897,6 +898,9 @@ impl World {
         }
         let crash = fault!(self, "sim.brain.crash") || no_start;
         let empty = fault!(self, "sim.brain.empty");
+        let taken = stall.is_some() || fail || crash;
+        let outage = (!taken && fault!(self, "sim.brain.no_answer"))
+            .then(|| Outage::kind(self.parts_rng.below(Outage::KINDS), self.wall()));
         BrainTurn {
             first_ms: u64::from(brain.first_ms).saturating_add(jitter),
             delta_ms: u64::from(brain.delta_ms),
@@ -905,6 +909,7 @@ impl World {
             fail,
             crash,
             empty,
+            outage,
         }
     }
 

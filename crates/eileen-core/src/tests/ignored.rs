@@ -19,7 +19,7 @@ use crate::CoreConfig;
 const MARK: &str = "[addressee: unsure]";
 
 /// A core whose conversation window has just opened, after it told the time.
-fn talking() -> Harness {
+pub(super) fn talking() -> Harness {
     talking_about("and lakes")
 }
 
