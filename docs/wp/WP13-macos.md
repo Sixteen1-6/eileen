@@ -850,13 +850,20 @@ has to allow Accessibility.
   other. The window server is asked what exists before the apps are, and what shows after them,
   because an app does not answer while it puts a window away. One that closed in between counts as
   hidden until the next look: a window that is there and not listed would count as closed for good
-  to whoever waits for that. Those of an app that hangs are not listed while it does, which is left
-  to mend.
+  to whoever waits for that. On its way to the Dock a window shrinks to 36 points, which is as small
+  as the helpers of an app that are no windows, so one from Eileen's last list counts at any size.
+- **On another desktop** of the user's a window is hidden too, and there its app names it no more, nor
+  for half a second while it leaves full-screen mode. So Eileen keeps what stands for each window of
+  her last list, and asks the window itself when its app does not name it. It answers on every desktop.
+  Within 25 ms of closing it answers nothing more, also when its app keeps it for the next time. One
+  that was on another desktop before Eileen looked for the first time is not listed until the user has
+  been there.
 - **An app that hangs** answers nothing, since the answer comes from its main thread. All questions
   together have 1.5 s, for the app in front first, and each has 700 ms: an app also says nothing for
-  about half a second while one of its windows minimizes or comes back, on macOS 15 and 26 alike. An
-  app that let its time run out has windows without titles, and is left alone for three seconds. One
-  that has only just started says at once that it has no answer, and is asked again the next time.
+  about half a second while one of its windows minimizes or comes back, on macOS 15, 26 and 27 alike,
+  and now and then for longer. An app that let its time run out is left alone for three seconds. Its
+  windows stay listed as they stood, and without titles, because those may be others by then. One that
+  has only just started says at once that it has no answer, and is asked again the next time.
 - **Browsers.** macOS knows which apps the user can choose as their browser: those that open web
   addresses and the files of web pages too. Each of them counts, and so does an app that does not say
   which one it is. The ones on a list count without that, since macOS leaves out what runs from a folder
@@ -878,8 +885,7 @@ has to allow Accessibility.
   close it, and unlike a film in a small window it has the level of the others.
 - **Without the permission** there is an answer that tells the user where to give it, and nothing
   makes macOS ask for it. Which window is in front is known all the same.
-- **Not read yet.** A window on another desktop of the user's, the address of a browser's page and what
-  is in a window.
+- **Not read yet.** The address of a browser's page and what is in a window.
 - **Read** in code: cua
   ([an app's list with the window in use beside it](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs#L1370-L1420),
   [how the wait tells an app that hangs from one with no answer](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/responsiveness.rs#L4-L11),

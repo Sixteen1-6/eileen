@@ -13,6 +13,7 @@ use crate::browsers::{self, Browser, Mark, PRIVATE_TITLE, SAFARI};
 use crate::ffi::{self, Numbered, Silence};
 use crate::listing::App;
 use crate::patience::{Hung, Patience};
+use crate::seen::Seen;
 use crate::{listing, names, screens};
 
 /// This Mac's screen, read anew for each question.
@@ -26,6 +27,9 @@ pub struct MacGrounding {
     hung: Hung,
     /// How the Safari that this process is marks a private window.
     marks: Mutex<Option<(u32, Arc<[Mark]>)>>,
+    /// What the last list had. Only one list is made at a time: an older one would forget what a newer
+    /// one has found.
+    seen: Mutex<Seen>,
 }
 
 /// The answer to a question that the user has not allowed yet.
@@ -39,7 +43,7 @@ impl MacGrounding {
     /// The screen of the user that this process runs for.
     #[must_use]
     pub const fn system() -> Self {
-        Self { hung: Hung::new(), marks: Mutex::new(None) }
+        Self { hung: Hung::new(), marks: Mutex::new(None), seen: Mutex::new(Seen::new()) }
     }
 
     /// Which window is in front, as far as there is time to ask its app.
@@ -50,7 +54,7 @@ impl MacGrounding {
         let front = ffi::front_process()?;
         let app = front.and_then(|pid| Some((pid, App::new(&ffi::program(pid)?))));
         let apps = self.asked(app.into_iter().collect(), patience)?;
-        let windows = listing::windows(&[], &ffi::on_screen()?, front, &apps);
+        let windows = listing::windows(&[], &ffi::on_screen()?, front, &apps, &Seen::new());
         let front = windows.into_iter().find(|window| window.is_foreground);
         Ok(front.map(|WindowInfo { hwnd, pid, .. }| WindowRef { hwnd, pid }))
     }
@@ -62,19 +66,28 @@ impl MacGrounding {
         patience: &Patience<'_>,
     ) -> Result<BTreeMap<u32, App>, PlatformError> {
         let numbered = Numbered::find()?;
-        let clock = system();
-        for (pid, app) in &mut apps {
-            if !app.is_asked() || self.hung.has(*pid, clock.mono()) {
-                continue;
-            }
-            app.says = ffi::said(*pid, numbered, patience).unwrap_or_else(|silence| {
-                if silence == Silence::Late {
-                    self.hung.note(*pid, clock.mono());
-                }
-                None
-            });
+        for (pid, app) in apps.iter_mut().filter(|(_, app)| app.is_asked()) {
+            let says = self.answer(*pid, || ffi::said(*pid, numbered, patience));
+            app.says = says.unwrap_or_default();
         }
         Ok(apps.into_iter().collect())
+    }
+
+    /// The answer of an app, which is not asked for a while once it had none.
+    fn answer<T>(
+        &self,
+        pid: u32,
+        question: impl FnOnce() -> Result<T, Silence>,
+    ) -> Result<T, Silence> {
+        let clock = system();
+        if self.hung.has(pid, clock.mono()) {
+            return Err(Silence::Unasked);
+        }
+        question().inspect_err(|silence| {
+            if *silence == Silence::Late {
+                self.hung.note(pid, clock.mono());
+            }
+        })
     }
 
     /// How a Safari marks a private window, in every language. An update can change the words, and the
@@ -106,11 +119,13 @@ impl Grounding for MacGrounding {
         if !ffi::is_allowed() {
             return Err(NOT_ALLOWED);
         }
+        let mut seen = self.seen.lock().unwrap_or_else(PoisonError::into_inner);
         let everywhere = ffi::everywhere()?;
         let front = ffi::front_process()?;
+        // Most programs that have windows and show none are helpers, which never do.
         let is_asked =
-            |(pid, shows): &(u32, bool)| *shows || include_minimized && ffi::is_regular(*pid);
-        let owners = listing::owners(&everywhere).filter(is_asked).map(|(pid, _)| pid);
+            |(pid, shows): &(u32, bool)| *shows || ffi::is_regular(*pid) || seen.has_app(*pid);
+        let owners = listing::owners(&everywhere, &seen).filter(is_asked).map(|(pid, _)| pid);
         // The user waits for the one in front first.
         let behind = owners.filter(|pid| Some(*pid) != front);
         let openers = ffi::openers()?;
@@ -124,14 +139,18 @@ impl Grounding for MacGrounding {
             Some((pid, App { browser, ..App::new(&program) }))
         };
         let apps = front.into_iter().chain(behind).filter_map(app).collect();
-        let mut apps = self.asked(apps, &Patience::new(system()))?;
+        let patience = Patience::new(system());
+        let mut apps = self.asked(apps, &patience)?;
+        seen.complete(&mut apps, |pid, window| self.answer(pid, || window.again(&patience)));
         let on_screen = ffi::on_screen()?;
         // An app that has windows on other levels alone is not asked, but known by its name: macOS asks
         // for the user's finger or password there, also while another app is in front.
         for pid in on_screen.iter().map(|window| window.pid) {
             apps.entry(pid).or_insert_with(|| app(pid).map(|(_, app)| app).unwrap_or_default());
         }
-        let mut windows = listing::windows(&everywhere, &on_screen, front, &apps);
+        let mut windows = listing::windows(&everywhere, &on_screen, front, &apps, &seen);
+        seen.keep(&windows, &apps);
+        drop(seen);
         windows.retain(|window| include_minimized || !window.is_minimized);
         Ok(windows)
     }

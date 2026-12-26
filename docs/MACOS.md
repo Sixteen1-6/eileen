@@ -119,8 +119,9 @@ sidecar.
 element. `_AXUIElementGetWindow` gives the number of an element. Apple does not document it, though
 cua's driver, Rectangle and Peekaboo all use it, so Eileen looks it up when she starts. Without it
 there is an error, because a match by app and frame can take one window for another. Accessibility
-leaves out an app's windows on other desktops (Spaces), so Eileen's list has none of them and no call
-reaches one. A second undocumented call would, which cua's driver uses. Nothing needs it yet.
+leaves out an app's windows on other desktops (Spaces), though the element of such a window answers
+there too. So Eileen keeps the elements of the windows that she has listed. A second undocumented call
+would tell her of the others, which cua's driver uses. Nothing needs it yet.
 
 **Closing.** No app says in a way that can be trusted that its work is saved. `AXEdited` on the
 close button stays false in one that saves by itself, [also after typing][cua-edit]. So every close

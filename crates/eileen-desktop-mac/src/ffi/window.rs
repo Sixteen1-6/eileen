@@ -34,7 +34,8 @@ pub(crate) struct Stand {
 
 /// A window, for as long as its app has it. A change answers whether the app took it, which does not
 /// say what came of it.
-pub(crate) struct Window(Owned);
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Window(pub(super) Owned);
 
 impl Window {
     /// The window with this number of the app that a process is, or nothing when the app does not name
