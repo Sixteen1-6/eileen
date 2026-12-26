@@ -46,6 +46,8 @@ const PHRASES: &[&str] = &[
     "want coffee?",
     "Eileen, stop",
     "cancel",
+    "Eileen",
+    "I lean toward the left one",
 ];
 
 /// The kinds of input the generator draws, for the step log.

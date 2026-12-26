@@ -24,7 +24,8 @@
 //!   its own deep answer, when that came before its reply. An empty one is no answer, and nobody
 //!   waits for one that was anticipated. "Go on" does something when it plays what was left of a
 //!   reply that was stopped: aloud, or on the HUD's line if that did not have it already and no
-//!   answer to the question is coming there.
+//!   answer to the question is coming there. Her name said alone does something when it stops her
+//!   talking.
 //!
 //! The rules hold step by step, with no time limit on an answer: how long a brain may be silent is
 //! the harness's own deadline. A core that restarts lets its question go, with its brain. Only the
@@ -163,6 +164,8 @@ struct Step {
     replaced: bool,
     /// "Go on" came, which does something if there is a rest to play.
     goes_on: bool,
+    /// Her name was said alone, which does something if it stops her talking.
+    called: bool,
     /// The HUD shows an answer that it did not show before, not even as a part of its line.
     shown: bool,
     /// The job that came to something, and the question of the deep answer that ended.
@@ -242,6 +245,7 @@ impl QuestionWatch {
             Effect::Hud(state) => self.shows(state),
             Effect::Audio(AudioCmd::Stop { .. }) => {
                 self.stopping = true;
+                self.step.replaced |= self.step.called;
                 if let Some(asked) = &mut self.asked {
                     asked.coming &= !(self.step.timer && turn == Some(asked.turn));
                 }
@@ -306,6 +310,7 @@ impl QuestionWatch {
             match reason.as_str() {
                 // These leave a question alone; the last two were refused.
                 "unmute" | "unmute_by_hand" | "cancel_by_user_only" => {}
+                "called" if !self.stopping => self.step.called = true,
                 "go_on" if !self.stopping => self.step.goes_on = true,
                 _ => {
                     self.routed = None;

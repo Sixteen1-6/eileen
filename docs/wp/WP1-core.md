@@ -865,6 +865,51 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-core::tests::barge_in::go_on_leaves_a_line_with_the_rest_in_it_where_it_is`,
   `eileen-core::tests::barge_in::go_on_says_what_it_could_only_show_before` and
   `eileen-core::tests::barge_in::a_reply_stopped_by_her_name_shows_no_more_once_she_is_muted`.
+- `wp1/name-kept`: requests that began with the name and were dropped as "without her name", from
+  the first live runs. Three causes, each measured or shown by a test, and a rule for each.
+  - **A pause.** A turn ends at a pause, and what follows is a turn of its own with no name. Smart
+    Turn v3.2 scored 56 percent of 164 half sentences 90 or more (room noise at -50 dBFS), so a
+    pause of 0.2 s is often enough. Now speech that starts within 2 s of a request's turn, before
+    she says anything, goes on with it (`addressee::Floor`): it goes to the brain as an unsure turn
+    does, where `send_brain_turn` already joins it to a request with nothing answered yet. Its words
+    stay off the bus, and at most three turns in a row go on with one request, so talk in the room
+    right after it does not reach the brain for long. How long the pause was is judged by the
+    frames the sound was heard in as well as by when the events came (decision D107), so a replay of
+    the ring, which gives minutes of speech at once, joins nothing that was said apart. A start that
+    the speech process repeats inside a turn changes nothing.
+  - **The name said alone**, which nothing planned: it went to the brain as a question, and the
+    question after it was dropped, inside the conversation window too. Now it asks the brain
+    nothing. The earcon says that she listens, she stops talking if she was, an answer that has not
+    begun still comes, and what is said within `conversation.follow_up_s` is for her, until she
+    speaks. An announcement waits that long too. "Okay, Eileen" and "Hi Eileen" still go to the
+    brain, since they say something.
+  - **Other spellings.** Fourteen macOS voices said "Eileen" alone and before two questions, and the
+    recognizer started 0.3 to 1.5 s before the name. In twelve of the voices it wrote a form that the
+    old rule takes in 98 of 108 cases, and in 107 with the new one: one word with the same sounds
+    ("Iolen", "Ilene") is the name (`addressee::sounds`), and two ("I lean") are a near miss, which
+    goes to the brain as unsure. The other two voices, both whispery, came out as "I mean" every
+    time. That is not taken: it starts too many ordinary sentences.
+  - **Prior art read.** Pipecat 1.19.0 (BSD-2-Clause),
+    `turns/user_start/wake_phrase_user_turn_start_strategy.py`: the wake phrase opens a time, 10 s by
+    default, in which every turn counts, or one turn with `single_activation`. `LiveKit` Agents 1.9.7
+    (Apache-2.0), `voice/agent_activity.py`: a user who goes on cancels the reply that has not been
+    heard, and the model sees both messages. Taken: a call opens a time, and one that goes on takes
+    the unheard reply back. Better here: only the name said alone opens the longer time; what goes on
+    with a request joins it in one message, and counts as unsure where it cannot, so the brain may
+    still say that it was for somebody else.
+  - Accepted: talk in the room that starts within 2 s of a request, and goes on as she begins to
+    answer, stops that answer, as `brain/unsure.rs` accepts for a follow-up. Holding her first
+    clause back while somebody still talks would save it, and is the better design once a reply can
+    wait after its brain turn has ended.
+  - Not covered: "I mean" for the name, a name lost because it was spoken quietly (under about -50
+    dBFS, where the gate's 0.3 s before speech starts too late), and a pause of more than about 2 s
+    inside a request.
+  - Tests: `eileen-core::tests::pauses::*`,
+    `eileen-core::tests::ignored::a_near_miss_of_the_name_goes_to_the_brain_marked_unsure`,
+    `eileen-core::addressee::tests::*`,
+    `eileen-sim::it::addressee::a_request_that_a_pause_cut_is_answered_whole` and
+    `eileen-sim::it::addressee::a_question_after_the_name_said_alone_is_answered`. The simulator's
+    user says the name alone and a near miss too, and invariant 19 knows the call by name.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test

@@ -68,12 +68,14 @@ pub(super) const fn terminal_keys(_clock: &Arc<dyn Clock>) -> Option<keys::KeySo
 }
 
 /// Adds the bus to `components` and prints its events on `out`, from the first one on, with what
-/// is new on the screen the core sends, and with `keys` a press of the mute key. Needs the
-/// process's tokio runtime entered.
+/// is new on the screen the core sends, and with `keys` a press of the mute key. With `words` it
+/// prints the words that were not for Eileen, which only a terminal may get. Needs the process's
+/// tokio runtime entered.
 pub(super) fn start(
     components: &mut Vec<Box<dyn Component>>,
     out: impl Write + Send + 'static,
     keys: Option<keys::KeySource>,
+    words: bool,
 ) -> Result<View, CliError> {
     let (bus, handle) = bus::bounded(bus::CAPACITY);
     let mut events = handle.subscribe();
@@ -86,6 +88,9 @@ pub(super) fn start(
         }
         None => (Console::new(out), None),
     };
+    if words {
+        console = console.with_words();
+    }
     let runtime = Handle::current();
     let (running, over) = oneshot::channel::<()>();
     spawn_named(NAME, move || {

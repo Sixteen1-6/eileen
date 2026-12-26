@@ -13,6 +13,7 @@
 use std::collections::VecDeque;
 
 use eileen_contracts::bus::{BusEvent, CancelSource, SpeakCause, TurnRoute};
+use eileen_contracts::core_io::Earcon;
 use eileen_contracts::ids::{MonoTime, Personal, TurnId};
 use eileen_contracts::intent::{
     CoreCommand, FollowUp, LastTurnRefs, Resolution, ResolveCtx, ToolSource,
@@ -20,7 +21,7 @@ use eileen_contracts::intent::{
 use eileen_contracts::jobs::{Depth, TurnAuthority, TurnSource};
 use eileen_contracts::tools::brain::JobRef;
 
-use crate::addressee::{self, Decision, Facts};
+use crate::addressee::{self, Called, Decision, Facts, GoesOn, Stripped};
 use crate::control::cancel_by;
 use crate::speech::{AfterStop, Owner};
 use crate::turn::Verdict;
@@ -28,6 +29,9 @@ use crate::{Core, Cx, LastSpoken, clock, turn_ctx};
 
 /// What Eileen says to a safety or control command the minimal core does not run yet.
 const NOT_BUILT: &str = "I can't do that yet.";
+
+/// How an utterance that only calls Eileen by name is routed.
+const CALLED: &str = "called";
 
 /// How many ended speech turns the core remembers, so a repeated `EndOfTurn` is not routed
 /// again.
@@ -216,26 +220,31 @@ impl Core {
         let voice = matches!(source, TurnSource::Voice);
         let during_call = voice && self.turns.heard_during_call(turn);
         let named = addressee::strip_name(text, &self.names(), during_call);
-        if during_call && !named.named {
+        if during_call && !named.named() {
             return;
         }
         let ctx = self.resolve_ctx(cx.now);
         let resolution = self.ports.resolver.resolve(&named.rest, &ctx);
         self.spans.open_turn(turn, &source);
-        if voice && self.turns.barge_in() && !named.named && addressee::is_backchannel(&named.rest)
+        if voice
+            && self.turns.barge_in()
+            && !named.named()
+            && addressee::is_backchannel(&named.rest)
         {
             self.spans.addressee(turn, Decision::Greyed.name(), "backchannel");
             self.resolve_barge_in(cx, Verdict::Resume);
             self.spans.close_turn_if_done(turn);
             return;
         }
+        let after = self.goes_on(turn, &named);
         let decision = if voice {
             let facts = Facts {
-                named: named.named,
+                called: named.called,
                 in_window: self.window.is_open(cx.now)
                     || self.turns.speaking().is_some()
                     || self.turns.waiting_for_stop(),
                 command: is_full_command(&resolution),
+                after,
             };
             let resolver = &self.ports.resolver;
             addressee::decide(facts, || {
@@ -255,7 +264,8 @@ impl Core {
             self.spans.close_turn_if_done(turn);
             return;
         }
-        let unsure = decision == Decision::Unsure;
+        self.floor.over();
+        let unsure = decision.unsure();
         let authority = if matches!(source, TurnSource::Cli) {
             TurnAuthority::Ambient
         } else {
@@ -263,14 +273,47 @@ impl Core {
         };
         let by = cancel_by(&source);
         cx.emit(turn_ctx(turn), BusEvent::TurnStarted { source, authority });
-        if !unsure {
-            self.engaged(cx.now, turn, authority);
-        }
         let routed = Routed { turn, text, authority, during_call, by, unsure };
-        self.route(cx, routed, &resolution);
+        let live = voice && !during_call;
+        if live && named.only_calls() {
+            self.called(cx, routed);
+        } else {
+            if !unsure {
+                self.engaged(cx.now, turn, authority);
+            }
+            let asked = self.route(cx, routed, &resolution);
+            // Words that may be the room's are no request for more of them to go on with.
+            let goes_on = after == Some(GoesOn::Request) && decision != Decision::Named;
+            if asked && live && (goes_on || !unsure) {
+                self.floor.asked(cx.now, goes_on);
+            }
+        }
         if self.after_stop.as_ref().is_none_or(|next| next.turn() != turn) {
             self.spans.close_turn_if_done(turn);
         }
+    }
+
+    /// What `turn` goes on with, if it says something. A backchannel is no more of a request.
+    fn goes_on(&self, turn: TurnId, said: &Stripped) -> Option<GoesOn> {
+        let says = !said.rest.is_empty() && !addressee::is_backchannel(&said.rest);
+        self.floor.before(turn).filter(|_| says)
+    }
+
+    /// Only the name was said, so there is nothing to ask the brain. Eileen stops talking and
+    /// answers with the earcon, and what the user says next is for her. A reply that has not
+    /// begun comes as it would have, and what they asked last stays the topic.
+    fn called(&mut self, cx: &mut Cx<'_>, routed: Routed<'_>) {
+        emit_routed(cx, routed, TurnRoute::FastPath, CALLED);
+        self.spans.router(routed.turn, "fast_path", CALLED);
+        if self.turns.speaking().is_some() || self.turns.waiting_for_stop() {
+            self.drop_reply(cx);
+            self.stop_speaking(cx, true);
+        }
+        let mut out = Vec::new();
+        self.turns.earcon(Earcon::Routed, &mut out);
+        self.apply(cx, out);
+        self.window.addressed(cx.now);
+        self.floor.called(cx.now, self.config.config.conversation.follow_up_s);
     }
 
     /// The user addressed Eileen with `turn`: the conversation window stays open for longer, and
@@ -283,16 +326,19 @@ impl Core {
     }
 
     /// The fast path for the commands the minimal core answers, a sentence for the safety
-    /// commands it does not run yet, and the brain for the rest.
-    fn route(&mut self, cx: &mut Cx<'_>, routed: Routed<'_>, resolution: &Resolution) {
+    /// commands it does not run yet, and the brain for the rest: true when the brain got it.
+    fn route(&mut self, cx: &mut Cx<'_>, routed: Routed<'_>, resolution: &Resolution) -> bool {
         if let Some(fast) = Fast::of(resolution) {
             self.fast_path(cx, routed, fast);
+            false
         } else if safety_not_built(resolution) {
             self.not_built(cx, routed);
+            false
         } else {
             let depth =
                 if let Resolution::Brain { depth, .. } = resolution { *depth } else { None };
             self.route_to_brain(cx, routed, depth);
+            true
         }
     }
 
@@ -410,12 +456,13 @@ impl Core {
         self.apply(cx, out);
     }
 
-    /// Within 600 ms of a pause: an addressed partial (the name, a full command, a follow-up)
+    /// Within 600 ms of a pause: an addressed partial (the name, a near miss of it with more
+    /// words after it, more of what was just said to her, a full command, a follow-up)
     /// stops Eileen, except "go on"; a backchannel, unaddressed speech or nothing heard resumes.
     fn verdict_from_partial(&self, now: MonoTime) -> Verdict {
-        let Some((_, text)) = &self.partial else { return Verdict::Resume };
+        let Some((turn, text)) = &self.partial else { return Verdict::Resume };
         let named = addressee::strip_name(text, &self.names(), false);
-        if !named.named && addressee::is_backchannel(&named.rest) {
+        if !named.named() && addressee::is_backchannel(&named.rest) {
             return Verdict::Resume;
         }
         let ctx = self.resolve_ctx(now);
@@ -423,7 +470,8 @@ impl Core {
         if Fast::of(&resolution) == Some(Fast::GoOn) {
             return Verdict::Resume;
         }
-        let addressed = named.named
+        let addressed = named.called != Called::No
+            || self.goes_on(*turn, &named).is_some()
             || is_full_command(&resolution)
             || !matches!(self.ports.resolver.follow_up(&named.rest, &ctx), FollowUp::None);
         if addressed { Verdict::Stop } else { Verdict::Resume }

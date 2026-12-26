@@ -71,7 +71,14 @@ fn told(effects: impl IntoIterator<Item = Effect>) -> Vec<String> {
 
 /// [`told`], with the context each event of the bus comes in.
 fn told_in(effects: impl IntoIterator<Item = (TraceCtx, Effect)>) -> Vec<String> {
-    let mut console = Console::new(Vec::new());
+    told_by(Console::new(Vec::new()), effects)
+}
+
+/// [`told_in`], by `console`.
+fn told_by(
+    mut console: Console<Vec<u8>>,
+    effects: impl IntoIterator<Item = (TraceCtx, Effect)>,
+) -> Vec<String> {
     let mut screen = Screen::default();
     for (seq, (ctx, effect)) in (1..).zip(effects) {
         if let Effect::Emit(event) = effect {
@@ -209,6 +216,37 @@ fn words_that_did_not_name_her_are_counted_and_never_printed() {
     let mut screen = Screen::default();
     screen.see(&shown(greyed(1, "want coffee?", Some(false))));
     assert!(!format!("{screen:?}").contains("coffee"), "nor by a log of the screen");
+}
+
+#[test]
+fn words_that_were_not_for_her_are_told_whole_once_the_user_asked_for_them() {
+    let greyed = |turn: u64, text: &str| {
+        let mut state = state(MicState::Listening);
+        let (text, turn) = (Personal::new(text.to_owned()), TurnId::from_parts(turn, 1));
+        state.heard = Some(HeardLine { text, is_final: true, addressed: Some(false), turn });
+        shown(state)
+    };
+    let routed = TraceCtx { turn: Some(TurnId::from_parts(2, 1)), ..TraceCtx::default() };
+    let heard =
+        BusEvent::TurnRouted { route: TurnRoute::Brain, reason: "addressee_unsure".to_owned() };
+    let quiet = TraceCtx::default();
+    let effects = [
+        (quiet, greyed(1, "I lean, what's the capital of France\u{1b}[2J")),
+        (quiet, greyed(1, "I lean, what's the capital of France\u{1b}[2J")),
+        (routed, Effect::Emit(heard)),
+        (quiet, greyed(2, "and in winter?")),
+    ];
+
+    let lines = told_by(Console::new(Vec::new()).with_words(), effects);
+
+    assert_eq!(
+        lines[1..],
+        [
+            "heard  without her name: I lean, what's the capital of France\\u{1b}[2J",
+            "heard  taken as not for her: and in winter?",
+        ],
+        "each once, with what a terminal would obey escaped"
+    );
 }
 
 #[test]
