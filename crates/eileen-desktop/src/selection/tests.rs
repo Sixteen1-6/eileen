@@ -10,6 +10,7 @@ use eileen_trace::redact::Redactor;
 use proptest::prelude::*;
 
 use super::{Clipboard, Focus, Format, MAX_SELECTION_CHARS, NoSelection, OBJECT, selection};
+use crate::guard::Refusal;
 
 const TOKEN: &str = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
 
@@ -17,7 +18,7 @@ const fn marked(text: &str) -> Focus<'_> {
     Focus { selected: Some(text), ..NOTHING }
 }
 
-const NOTHING: Focus<'static> = Focus { selected: None, is_password: false, is_private: false };
+const NOTHING: Focus<'static> = Focus { selected: None, is_password: false, refusal: None };
 
 fn format(name: &str, value: Option<u32>) -> Format {
     Format { name: name.to_owned(), value }
@@ -60,12 +61,15 @@ fn the_marked_text_comes_first_and_the_clipboard_only_when_it_is_needed() {
 }
 
 #[test]
-fn nothing_comes_from_a_password_field_or_a_private_window() {
+fn nothing_comes_from_a_password_field_or_a_window_that_is_left_alone() {
     for selected in [Some("hunter2"), None] {
         let password = Focus { selected, is_password: true, ..NOTHING };
         assert_eq!(from_clipboard(password, copied("hunter2")), Err(NoSelection::Password));
-        let private = Focus { selected, is_private: true, ..NOTHING };
-        assert_eq!(from_clipboard(private, copied("hunter2")), Err(NoSelection::PrivateWindow));
+        for refusal in [Refusal::PrivateWindow, Refusal::ClaudesWindow, Refusal::EileensWindow] {
+            let left_alone = Focus { selected, refusal: Some(refusal), ..NOTHING };
+            let found = from_clipboard(left_alone, copied("hunter2"));
+            assert_eq!(found, Err(NoSelection::LeftAlone(refusal)));
+        }
     }
 }
 
@@ -143,26 +147,31 @@ fn a_selection_that_may_go_on_says_so() {
 }
 
 #[test]
-fn a_secret_on_the_clipboard_is_covered_before_the_text_is_cut() {
-    let (text, ..) = from_clipboard(NOTHING, copied(&format!("deploy key {TOKEN} ok"))).unwrap();
-    assert_eq!(text, "deploy key [redacted:github_token] ok");
-    let at_the_cut = format!("{} {TOKEN}", "a".repeat(MAX_SELECTION_CHARS - 10));
-    let (text, _, partial) = from_clipboard(NOTHING, copied(&at_the_cut)).unwrap();
-    assert!(!text.contains("ghp_") && partial, "{text}");
-    let around_a_picture = TOKEN.replace("mnop", "mn\u{FFFC}op");
-    let (text, ..) = from_clipboard(NOTHING, copied(&around_a_picture)).unwrap();
-    assert_eq!(text, "[redacted:github_token]");
-    let many = format!("{TOKEN} ").repeat(1_000);
-    let (text, ..) = from_clipboard(NOTHING, copied(&many)).unwrap();
-    assert!(!text.contains("ghp_"), "{text}");
-    // What the user marked is what they ask about.
-    assert!(from_pattern(&format!("see {TOKEN}")).unwrap().0.contains(TOKEN));
+fn a_secret_is_covered_before_the_text_is_cut_and_the_answer_is_then_a_part() {
+    for source in [SelectionSource::TextPattern, SelectionSource::ClipboardFallback] {
+        let found = |text: &str| match source {
+            SelectionSource::TextPattern => from_pattern(text).unwrap(),
+            SelectionSource::ClipboardFallback => from_clipboard(NOTHING, copied(text)).unwrap(),
+        };
+        let covered = "deploy key [redacted:github_token] ok".to_owned();
+        assert_eq!(found(&format!("deploy key {TOKEN} ok")), (covered, source, true));
+        let at_the_cut = format!("{} {TOKEN}", "a".repeat(MAX_SELECTION_CHARS - 10));
+        let (text, _, partial) = found(&at_the_cut);
+        assert!(!text.contains("ghp_") && partial, "{text}");
+        let (text, ..) = found(&TOKEN.replace("mnop", "mn\u{FFFC}op"));
+        assert_eq!(text, "[redacted:github_token]", "around a picture");
+        let (text, ..) = found(&format!("{TOKEN} ").repeat(1_000));
+        assert!(!text.contains("ghp_"), "{text}");
+        assert!(!found("deploy key ghp_ ok").2, "no secret, and nothing is missing");
+    }
 
     let redactor = Arc::new(Redactor::new());
     let _guard = redactor.add_literal("correct-horse-battery").unwrap();
-    let clipboard = copied("the password is correct-horse-battery, keep it");
-    let (text, ..) = selection(NOTHING, true, || Some(clipboard), &redactor).map(parts).unwrap();
-    assert!(text.starts_with("the password is [redacted:"), "{text}");
+    let text = "the password is correct-horse-battery, keep it";
+    for focus in [NOTHING, Focus { selected: Some(text), ..NOTHING }] {
+        let found = selection(focus, true, || Some(copied(text)), &redactor).map(parts).unwrap();
+        assert!(found.0.starts_with("the password is [redacted:") && found.2, "{found:?}");
+    }
 }
 
 proptest! {

@@ -9,23 +9,31 @@
 //! - **What is missing is said.** A selection keeps [`MAX_SELECTION_CHARS`], and of a picture or a
 //!   table only the text. When there may be more than the answer has, it says so: a model that
 //!   rewrites what it got, and puts that in the place of the whole, would delete the rest.
-//! - **No secrets.** Nothing comes from a password field or a window that the user keeps private,
-//!   and the clipboard does not stand in for them, because it may hold what they show. Copied data
-//!   with a mark that asks programs to leave it alone ([`Format`]) is not used. Password managers
-//!   set one, and the text that Eileen itself puts on the clipboard to paste it needs one too. All
-//!   other text on the clipboard passes the Redactor as it is shown, and before it is cut, so that
-//!   no half of a secret is left at the end.
+//! - **No secrets.** Nothing comes from a password field or a window that is left alone
+//!   ([`Guard::protects`]), and the clipboard does not stand in for them, because it may hold what
+//!   they show. Copied data with a mark that asks programs to leave it alone ([`Format`]) is not
+//!   used. Password managers set one, and the text that Eileen itself puts on the clipboard to
+//!   paste it needs one too. All other text passes the Redactor as it is shown, and before it is
+//!   cut, so that no half of a secret is left at the end. The marked text does too: a worker can
+//!   ask for it at a time when the user has marked a key for something else. An answer that covers
+//!   a secret has a part of the text.
 //! - **Text a person can see.** The marks that apps put in a text for its objects go, and those for
 //!   its lines become line breaks. A text that shows nothing is no selection.
+//!
+//! [`Guard::protects`]: crate::guard::Guard::protects
+
+use std::borrow::Cow;
 
 use eileen_contracts::desktop::{Selection, SelectionSource, sanitize};
 use eileen_contracts::tools::desktop::SelectionOutput;
 use eileen_trace::redact::Redactor;
 
+use crate::guard::Refusal;
+
 /// The most characters a selection keeps.
 pub const MAX_SELECTION_CHARS: usize = 4_000;
 
-/// The most characters of the clipboard that the Redactor reads.
+/// The most characters of a text that are read.
 const MAX_READ_CHARS: usize = 1_000_000;
 
 /// The mark that stands for a picture or another object in a text.
@@ -59,8 +67,8 @@ pub struct Focus<'a> {
     pub selected: Option<&'a str>,
     /// Whether it is a password field.
     pub is_password: bool,
-    /// Whether it is in a window that the user keeps private ([`crate::guard::Guard::protects`]).
-    pub is_private: bool,
+    /// Why its window is left alone, if it is ([`crate::guard::Guard::protects`]).
+    pub refusal: Option<Refusal>,
 }
 
 /// A format of copied data.
@@ -90,9 +98,9 @@ pub enum NoSelection {
     /// The focus is in a password field.
     #[error("the focus is in a password field, which Eileen does not read")]
     Password,
-    /// The focus is in a window that the user keeps private.
-    #[error("the focus is in a window that the user keeps private")]
-    PrivateWindow,
+    /// The window in front is left alone.
+    #[error("the window in front is not read: {0}")]
+    LeftAlone(Refusal),
     /// The clipboard could not be read.
     #[error("nothing is selected, and the clipboard cannot be read")]
     Unread,
@@ -119,10 +127,10 @@ pub fn selection(
     if focus.is_password {
         return Err(NoSelection::Password);
     }
-    if focus.is_private {
-        return Err(NoSelection::PrivateWindow);
+    if let Some(refusal) = focus.refusal {
+        return Err(NoSelection::LeftAlone(refusal));
     }
-    if let Some(marked) = focus.selected.and_then(marked) {
+    if let Some(marked) = focus.selected.and_then(|text| marked(text, redactor)) {
         return Ok(marked);
     }
     if !allow_clipboard {
@@ -132,15 +140,14 @@ pub fn selection(
     if copied.formats.iter().any(is_private) {
         return Err(NoSelection::Private);
     }
-    let copied = shown(&copied.text.ok_or(NoSelection::NoText)?);
-    let copied = Shown { text: redactor.redact(&copied.text).into_owned(), ..copied };
+    let copied = shown(&copied.text.ok_or(NoSelection::NoText)?, redactor);
     output(&copied, SelectionSource::ClipboardFallback).ok_or(NoSelection::NoText)
 }
 
-/// The text that a text pattern gives as marked, as a person sees it, or `None` when it shows
-/// nothing.
-pub(crate) fn marked(text: &str) -> Option<SelectionOutput> {
-    output(&shown(text), SelectionSource::TextPattern)
+/// The text that a text pattern gives as marked, as a person sees it but for its secrets, or
+/// `None` when it shows nothing.
+pub(crate) fn marked(text: &str, redactor: &Redactor) -> Option<SelectionOutput> {
+    output(&shown(text, redactor), SelectionSource::TextPattern)
 }
 
 /// Whether a format asks programs to leave the data alone. A permission that could not be read
@@ -154,13 +161,13 @@ fn is_private(format: &Format) -> bool {
 /// What a person sees of a text.
 struct Shown {
     text: String,
-    /// Whether it had something that is no text.
-    has_objects: bool,
+    /// Whether something of it is missing: an object, or a secret.
+    lacks: bool,
 }
 
-/// The first [`MAX_READ_CHARS`] of a text as a person sees it. An object on a line of its own goes
-/// with the line.
-fn shown(text: &str) -> Shown {
+/// The first [`MAX_READ_CHARS`] of a text as a person sees it, with its secrets covered. An object
+/// on a line of its own goes with the line.
+fn shown(text: &str, redactor: &Redactor) -> Shown {
     let text: String = text.chars().take(MAX_READ_CHARS).collect();
     let text = text.replace(BREAKS, "\n").replace(CELL_END, "\n\u{FFFC}");
     let text = sanitize(&text, usize::MAX).into_inner();
@@ -173,12 +180,14 @@ fn shown(text: &str) -> Shown {
             chars.next();
         }
     }
-    Shown { text: kept, has_objects: text.contains(OBJECT) }
+    let covered = redactor.redact(&kept);
+    let lacks = text.contains(OBJECT) || matches!(covered, Cow::Owned(_));
+    Shown { text: covered.into_owned(), lacks }
 }
 
 /// The answer with this text, or `None` when it shows nothing.
 fn output(shown: &Shown, source: SelectionSource) -> Option<SelectionOutput> {
-    let partial = shown.has_objects || shown.text.chars().nth(MAX_SELECTION_CHARS - 1).is_some();
+    let partial = shown.lacks || shown.text.chars().nth(MAX_SELECTION_CHARS - 1).is_some();
     let selection = Selection { text: sanitize(&shown.text, MAX_SELECTION_CHARS), source };
     let is_seen = selection.text.get().chars().any(is_visible);
     is_seen.then_some(SelectionOutput { selection: Some(selection), partial })

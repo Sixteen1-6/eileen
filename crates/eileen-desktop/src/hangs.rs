@@ -94,25 +94,33 @@ impl Hangs {
         Self { start, apps: BTreeMap::new(), lost: BTreeMap::new() }
     }
 
-    /// Whether an app may be asked now. Call it when the call's turn has come, since the call
-    /// before it may just have hung on the same app. `is_hung` is what the system says of the
-    /// window.
+    /// Whether an app may be asked now. `is_hung` is what the system says of the window. A call
+    /// that waits too short a time to tell whether the app hangs needs no more than this.
+    ///
+    /// # Errors
+    ///
+    /// [`NotAnswering`] while the app is left alone.
+    pub fn check(&self, app: App, is_hung: bool, now: MonoTime) -> Result<(), NotAnswering> {
+        let left = self.apps.get(&app).map_or(Duration::ZERO, |pause| pause.left(now));
+        let wait = if is_hung { left.max(PAUSE) } else { left };
+        if wait.is_zero() {
+            return Ok(());
+        }
+        let seconds = wait.as_nanos().div_ceil(Duration::from_secs(1).as_nanos());
+        Err(NotAnswering { wait: Duration::from_secs(u64::try_from(seconds).unwrap_or(u64::MAX)) })
+    }
+
+    /// The same for a call whose end is noted with [`Hangs::ended`]. Call it when the call's turn
+    /// has come, since the call before it may just have hung on the same app.
     ///
     /// # Errors
     ///
     /// [`NotAnswering`] while the app is left alone.
     pub fn admit(&mut self, app: App, is_hung: bool, now: MonoTime) -> Result<(), NotAnswering> {
         self.apps.retain(|_, pause| since(pause.from, now) < MEMORY);
-        let pause = self.apps.get_mut(&app);
-        let left = pause.as_ref().map_or(Duration::ZERO, |pause| pause.left(now));
-        let wait = if is_hung { left.max(PAUSE) } else { left };
-        if !wait.is_zero() {
-            let seconds = wait.as_nanos().div_ceil(Duration::from_secs(1).as_nanos());
-            let wait = Duration::from_secs(u64::try_from(seconds).unwrap_or(u64::MAX));
-            return Err(NotAnswering { wait });
-        }
+        self.check(app, is_hung, now)?;
         // One call tries. The others wait for what comes of it.
-        if let Some(pause) = pause {
+        if let Some(pause) = self.apps.get_mut(&app) {
             pause.from = now;
         }
         Ok(())

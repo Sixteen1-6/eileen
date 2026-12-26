@@ -455,11 +455,11 @@ fn a_read_that_is_kept_holds_no_more_text_than_it_has_room_for() {
     let row: Element<'_> = (Some(0), "Text", &long, &long, &[]);
     let mut rows: Vec<Element<'_>> = vec![(None, "Window", "Page", "", &[])];
     rows.extend(vec![row; 1_999]);
-    let whole = tree(&rows);
-    let mut kept = whole.clone();
+    let mut kept = tree(&rows);
     cut(&mut kept);
     assert!((1_000_000..1_500_000).contains(&count(&kept)), "{}", count(&kept));
     // The first of them read as they would without it, and the last can still be told apart.
+    let whole = ElementTree { truncated: true, ..tree(&rows) };
     let text = |tree, at| answer_to(tree, &DesktopTree { subtree: Some(at), ..call() }).text;
     assert_eq!(text(&kept, 100), text(&whole, 100));
     let last = text(&kept, 1_999);
@@ -468,15 +468,35 @@ fn a_read_that_is_kept_holds_no_more_text_than_it_has_room_for() {
     let mut small = calculator();
     cut(&mut small);
     assert_eq!(small, calculator());
-    // An ellipsis means that something is missing.
-    let fits = "a".repeat(4_000);
-    let mut names = tree(&[
-        (None, "Window", &fits, "", &[]),
-        (Some(0), "Text", &(fits.clone() + "b"), "", &[]),
-    ]);
-    cut(&mut names);
-    let names: Vec<_> = names.nodes.iter().map(|node| node.info.name.get().clone()).collect();
-    assert_eq!(names, [fits.clone(), fits + "\u{2026}"]);
+    // A read that a limit cut short stays one.
+    let short = ElementTree { truncated: true, ..small };
+    let mut kept_short = short.clone();
+    cut(&mut kept_short);
+    assert_eq!(kept_short, short);
+    // A name has half of the room at most. An ellipsis means that something is missing, and so does
+    // the mark that nobody can tell what else the window holds.
+    let [first, second] = [500_000, 250_000].map(|length| "a".repeat(length));
+    for (more, cut_to, is_cut) in [("", "", false), ("b", "\u{2026}", true)] {
+        let mut names = tree(&[
+            (None, "Window", &first, "", &[]),
+            (Some(0), "Text", &format!("{second}{more}"), "", &[]),
+        ]);
+        cut(&mut names);
+        let kept: Vec<_> = names.nodes.iter().map(|node| node.info.name.get()).collect();
+        assert!(kept == [&first, &format!("{second}{cut_to}")], "{more:?}");
+        assert_eq!(names.truncated, is_cut, "{more:?}");
+    }
+    assert!(kept.truncated);
+}
+
+#[test]
+fn a_query_finds_what_is_at_the_end_of_a_long_text() {
+    let output = format!("{}BUILD SUCCESSFUL", "Compiling a crate\n".repeat(20_000));
+    let mut build = tree(&[(None, "Window", "Log", "", &[]), (Some(0), "Text", &output, "", &[])]);
+    cut(&mut build);
+    let text = answer_to(&build, &DesktopTree { query: Some("successful".into()), ..call() }).text;
+    assert!(text.contains("\n 1 Text \"Compiling a crate\\n"), "{text}");
+    assert!(text.contains("\u{2026}\" @") && !text.contains("holds more"), "{text}");
 }
 
 #[test]
@@ -490,7 +510,7 @@ fn an_answer_says_when_the_window_holds_more_than_was_read() {
     let outside = mail(0).nodes.len();
     for (read, more) in [(499, ""), (500, more), (2_000, "")] {
         let answer = answer_to(&cut(mail(read - outside)), &call()).text;
-        let note = format!("\nThe window holds more than the {read} elements read.{more}\n");
+        let note = format!("\nOnly {read} elements were read, and the window holds more.{more}\n");
         assert!(answer.ends_with(&note), "{answer}");
     }
     let nothing = answer_to(&ElementTree::default(), &call()).text;

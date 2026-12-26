@@ -38,7 +38,7 @@
 //!   its modifiers, so holding another modifier never lowers a chord's tier (`keys`'s tests and
 //!   the `key_chord` fuzz target check it).
 //! - Every text leaves the server through `eileen_contracts::desktop::sanitize`, and of a private
-//!   window only the name of its app does (`server`'s tests).
+//!   window only its app and its place do (`server`'s tests).
 //!
 //! # Boundaries
 //!

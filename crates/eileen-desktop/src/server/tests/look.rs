@@ -270,10 +270,30 @@ async fn a_private_window_shows_its_app_and_its_place_and_nothing_else() {
             assert!(!whole(&answer).contains("SECRET"), "{}", whole(&answer));
         }
     }
-    let desktop = Desktop::with(&[]);
-    keep_secret(&desktop, &window(1, "", ""));
-    let state = desktop.say("desktop_state", summary()).await;
-    assert_eq!(state.matches("SECRET").count(), 4, "this user keeps nothing private: {state}");
+}
+
+#[tokio::test(start_paused = true)]
+async fn of_a_window_that_is_left_alone_the_title_is_all_that_is_told() {
+    for (app, shown) in [
+        (window(1, "claude.exe", ""), "claude.exe"),
+        (WindowInfo { is_eileen: true, ..window(1, "eileen.exe", "") }, "eileen.exe"),
+        // This user keeps nothing private, but nobody knows whose window it is.
+        (window(1, "", ""), "\"\""),
+    ] {
+        let desktop = Desktop::with(&[]);
+        keep_secret(&desktop, &app);
+        let answer = desktop.call("desktop_state", summary()).await;
+        let state = text(&answer);
+        let expected = format!(
+            "In front: hwnd 1 {shown} \"SECRET title\", in front\n\
+             Not known right now: focused_element, selection.\n"
+        );
+        assert!(state.starts_with(&expected), "{state}");
+        let whole = whole(&answer);
+        assert!(!whole.contains("SECRET name") && !whole.contains("SECRET text"), "{whole}");
+        let asked = desktop.screen.asked();
+        assert!(!asked.contains(&"focus") && !asked.contains(&"selection"), "{asked:?}");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -357,17 +377,30 @@ async fn a_text_that_is_cut_shows_it() {
     desktop.screen.show(&[window(1, &app, "Note")]);
     let state = desktop.say("desktop_state", summary()).await;
     assert!(state.contains(&format!("hwnd 1 {app} \"Note\"")), "{state}");
+    // What a recipe gets has more room, and shows a cut all the same.
+    let long = "\u{4f60}".repeat(4_000);
+    for (title, told) in [
+        (long.clone(), long.clone()),
+        (format!("{long}!"), format!("{}\u{2026}", "\u{4f60}".repeat(3_999))),
+    ] {
+        desktop.screen.show(&[window(1, &app, &title)]);
+        let answer: WindowsOutput = output(desktop.call("desktop_windows", json!({})).await);
+        assert!(*answer.windows[0].title.get() == told, "{}", title.chars().count());
+    }
 }
 
 #[tokio::test(start_paused = true)]
 async fn marked_text_that_leaves_something_out_says_so() {
     let desktop = Desktop::new();
+    let _password = desktop.redactor.add_literal("hunter2-password").unwrap();
     let letter = window(1, "winword.exe", "Letter");
     desktop.screen.show(std::slice::from_ref(&letter));
     for (text, shown) in [
         ("Dear Ann, thank you", "Marked text: \"Dear Ann, thank you\""),
         // A picture stands in the text as one character.
         ("Dear Ann,\u{fffc} thank you", "Marked text, in part: \"Dear Ann, thank you\""),
+        ("key AKIAIOSFODNN7EXAMPLE", "Marked text, in part: \"key [redacted:aws_key]\""),
+        ("it is hunter2-password", "Marked text, in part: \"it is [redacted:secret]\""),
     ] {
         desktop.screen.focus(element(&letter, "Document", "Page 1"), text);
         let state = desktop.say("desktop_state", summary()).await;

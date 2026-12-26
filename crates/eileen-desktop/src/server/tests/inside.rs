@@ -35,7 +35,7 @@ async fn a_window_is_outlined_and_can_be_asked_about_again() {
     let outline = "snapshot_id 40\n0 Window \"Letter\"\n 1 Button \"Save\" click\n \
                    2 Text \"Dear Ann\"\n";
     assert_eq!(text(&first), outline);
-    assert_eq!(desktop.screen.asked(), ["windows", "tree"]);
+    assert_eq!(desktop.screen.asked(), ["windows", "tree", "windows"]);
     let first = output::<TreeOutput>(first);
     assert_eq!((first.snapshot_id, first.elements.len()), (SnapshotId(40), 3));
 
@@ -86,15 +86,21 @@ async fn endless_names_make_neither_an_answer_endless_nor_what_is_kept_for_the_n
     let answer = desktop.call("desktop_tree", inside(1)).await;
     let bytes = whole(&answer).len();
     assert!(bytes < DISPATCH_MAX_LINE_BYTES / 4, "{bytes} bytes");
+    let names = output::<TreeOutput>(answer).elements.into_iter().map(|it| it.info.name);
+    let names: Vec<_> = names.map(Untrusted::into_inner).collect();
+    assert_eq!(names[1], "\u{4f60}".repeat(3_999) + "\u{2026}", "a recipe sees that it goes on");
     let id = SnapshotId(FIRST);
     let kept = lock(&desktop.server.0.snapshots).get(&CallOrigin::Session, 1, id).cloned();
     let kept = kept.unwrap().tree;
     let count: usize = kept.nodes.iter().map(|node| node.info.name.get().chars().count()).sum();
-    assert!(count < 500_000, "{count} characters");
+    assert!(count < 1_050_000, "{count} characters");
 }
 
 /// A window that may not be read, with why.
 type LeftAlone = (WindowInfo, &'static str);
+
+/// How an answer begins that has no marked text, because of the window in front.
+const NOT_READ: &str = "the window in front is not read: ";
 
 #[tokio::test(start_paused = true)]
 async fn nobody_looks_into_a_window_that_is_left_alone() {
@@ -111,13 +117,43 @@ async fn nobody_looks_into_a_window_that_is_left_alone() {
         (WindowInfo { is_cloaked: true, ..some("a.exe") }, "that window is hidden or on another "),
         (window(2, "a.exe", ""), "no window has the hwnd 1 now: list the windows again"),
     ];
-    for (window, why) in cases {
+    for (at, (window, why)) in cases.into_iter().enumerate() {
         let desktop = Desktop::new();
         desktop.screen.show(std::slice::from_ref(&window));
         desktop.screen.fill(&window, &[element(&window, "Text", "SECRET text")]);
+        desktop.screen.focus(element(&window, "Edit", "SECRET name"), "SECRET text");
         let refused = desktop.refuse("desktop_tree", inside(1)).await;
         assert!(refused.starts_with(why) && !refused.contains("SECRET"), "{refused}");
         assert_eq!(desktop.screen.asked(), ["windows"], "{refused}");
+        // The other two are not in front.
+        if at < 5 {
+            let refused = desktop.refuse("desktop_selection", copied(true)).await;
+            assert!(refused.starts_with(&format!("{NOT_READ}{why}")), "{refused}");
+            assert_eq!(desktop.screen.asked(), ["windows"], "{refused}");
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_window_that_turns_private_or_closes_while_it_is_read_gives_nothing() {
+    let tab = window(1, "firefox.exe", "");
+    let private = vec![WindowInfo { is_private: true, ..tab.clone() }];
+    let other = vec![WindowInfo { pid: 7, ..tab.clone() }];
+    for (then, why) in [
+        (private, "the user keeps that window private"),
+        (other, "the desktop changed while it was read: try again"),
+        (Vec::new(), "no window has the hwnd 1 now: list the windows again"),
+    ] {
+        for questions in 1..=2 {
+            let desktop = Desktop::new();
+            desktop.screen.show(std::slice::from_ref(&tab));
+            desktop.screen.fill(&tab, &[element(&tab, "Text", "SECRET text")]);
+            let then = then.clone();
+            desktop.screen.after(questions, move |screen| screen.show(&then));
+            assert_eq!(desktop.refuse("desktop_tree", inside(1)).await, why, "{questions}");
+            let kept = desktop.refuse("desktop_tree", again(1, FIRST, &json!({}))).await;
+            assert!(kept.contains("is not kept any more"), "{kept}");
+        }
     }
 }
 
@@ -189,6 +225,21 @@ async fn an_app_that_hangs_is_left_alone_for_a_while_and_no_other_one() {
     desktop.say("desktop_tree", inside(2)).await;
     tokio::time::advance(PAUSE).await;
     desktop.say("desktop_tree", inside(1)).await;
+    // The marked text is a question to the app like any other.
+    desktop.screen.fail("focus", PlatformError::DeadlineExceeded { call: "focus" });
+    assert_eq!(desktop.refuse("desktop_selection", copied(false)).await, silent);
+    lock(&desktop.screen.fails).clear();
+    desktop.screen.asked();
+    for (tool, args) in [("desktop_selection", copied(false)), ("desktop_tree", inside(1))] {
+        assert_eq!(desktop.refuse(tool, args).await, paused);
+    }
+    let state = desktop.say("desktop_state", summary()).await;
+    assert!(state.contains("\nNot known right now: focused_element, selection.\n"), "{state}");
+    let asked = desktop.screen.asked();
+    assert!(!asked.contains(&"focus") && !asked.contains(&"tree"), "{asked:?}");
+    tokio::time::advance(PAUSE).await;
+    desktop.say("desktop_state", summary()).await;
+    desktop.say("desktop_tree", inside(1)).await;
     // An error is an answer, and the app is asked again at once.
     let gone = PlatformError::NotFound { what: "the window" };
     desktop.screen.fail("tree", gone);
@@ -198,17 +249,51 @@ async fn an_app_that_hangs_is_left_alone_for_a_while_and_no_other_one() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn one_call_finds_out_whether_an_app_is_back_and_no_other_waits_with_it() {
+    let (desktop, _) = with_letter();
+    desktop.screen.fail("tree", PlatformError::DeadlineExceeded { call: "tree" });
+    desktop.refuse("desktop_tree", inside(1)).await;
+    lock(&desktop.screen.fails).clear();
+    tokio::time::advance(PAUSE).await;
+    let (gate, (tries, has_tried)) = (Arc::new(Barrier::new(2)), oneshot::channel());
+    let held = Arc::clone(&gate);
+    // The app is slow with its second question, which is the first that is about its elements.
+    desktop.screen.after(2, move |_| {
+        tries.send(()).unwrap();
+        held.wait();
+    });
+    let meanwhile = async {
+        has_tried.await.unwrap();
+        let other = desktop.call("desktop_tree", inside(1)).await;
+        gate.wait();
+        text(&other)
+    };
+    let (outline, other) = tokio::join!(desktop.say("desktop_tree", inside(1)), meanwhile);
+    assert!(other.starts_with("the app is not answering, so nothing was done"), "{other}");
+    assert!(outline.contains("\"Dear Ann\""), "{outline}");
+    desktop.say("desktop_tree", inside(1)).await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_marked_text_is_read_whole_from_the_window_in_front() {
     let (desktop, letter) = with_letter();
+    let _password = desktop.redactor.add_literal("hunter2-password").unwrap();
     let page = element(&letter, "Document", "Page 1");
     let long = "\u{4f60}".repeat(3_999);
     for (marks, said, is_partial) in [
-        ("Dear Ann,\u{b}thank you", "Marked text: \"Dear Ann,\\nthank you\"\n".to_owned(), false),
-        (&long, format!("Marked text: \"{long}\"\n"), false),
-        ("Dear\u{fffc} Ann", "Marked text, in part: \"Dear Ann\"\n".to_owned(), true),
-        (&"\u{4f60}".repeat(9_000), format!("Marked text, in part: \"{long}\u{4f60}\"\n"), true),
+        ("Dear Ann,\u{b}thank you", "Dear Ann,\\nthank you".to_owned(), false),
+        // What is around a text belongs to it, and so does a bullet of Word.
+        ("\n\t  return x \n", "\\n\\t  return x \\n".to_owned(), false),
+        ("\u{f0b7} First point", "\u{f0b7} First point".to_owned(), false),
+        (&long, long.clone(), false),
+        ("Dear\u{fffc} Ann", "Dear Ann".to_owned(), true),
+        ("a key: AKIAIOSFODNN7EXAMPLE", "a key: [redacted:aws_key]".to_owned(), true),
+        ("hunter2-password it is", "[redacted:secret] it is".to_owned(), true),
+        (&"\u{4f60}".repeat(9_000), format!("{long}\u{4f60}"), true),
     ] {
         desktop.screen.focus(page.clone(), marks);
+        let part = if is_partial { ", in part" } else { "" };
+        let said = format!("Marked text in hwnd 1 winword.exe{part}: \"{said}\"\n");
         for args in [copied(false), json!({ "hwnd": 1, "allow_clipboard": true })] {
             let answer = desktop.call("desktop_selection", args).await;
             assert_eq!(text(&answer), said);
@@ -219,8 +304,38 @@ async fn the_marked_text_is_read_whole_from_the_window_in_front() {
             assert_eq!(partial, is_partial);
         }
     }
+    desktop.screen.asked();
     let why = desktop.refuse("desktop_selection", json!({ "hwnd": 2, "allow_clipboard": true }));
     assert_eq!(why.await, "only the window in front has marked text, and hwnd 2 is not in front");
+    assert_eq!(desktop.screen.asked(), ["windows"], "nobody asks for the text of another one");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_marked_text_fits_whatever_its_window_is_called() {
+    let desktop = Desktop::new();
+    let long = "\u{4f60}".repeat(9_000);
+    let page = WindowInfo { hwnd: i64::MIN, ..window(1, &long, "Page") };
+    desktop.screen.show(std::slice::from_ref(&page));
+    desktop.screen.focus(element(&page, "Document", "Page"), &long);
+    // The call holds the answer to the budget.
+    let said = desktop.say("desktop_selection", copied(false)).await;
+    assert!(said.starts_with(&format!("Marked text in hwnd {} \"\u{4f60}", i64::MIN)), "{said}");
+    assert!(said.contains("\u{2026}\", in part: \"\u{4f60}"), "{said}");
+}
+
+/// A window can turn out to be of another one after the text was read.
+#[tokio::test(start_paused = true)]
+async fn marked_text_that_a_call_did_not_ask_for_is_not_told() {
+    let (desktop, letter) = with_letter();
+    let sums = window(2, "excel.exe", "Sums");
+    desktop.screen.show(&[letter.clone(), sums.clone()]);
+    desktop.screen.focus(element(&letter, "Document", "Page 1"), "Dear Ann");
+    desktop.screen.after(1, move |screen| {
+        screen.show(&[sums.clone(), letter]);
+        screen.focus(element(&sums, "Edit", "A1"), "SECRET");
+    });
+    let why = desktop.refuse("desktop_selection", json!({ "hwnd": 1, "allow_clipboard": false }));
+    assert_eq!(why.await, "only the window in front has marked text, and hwnd 1 is not in front");
 }
 
 #[tokio::test(start_paused = true)]
@@ -231,7 +346,7 @@ async fn a_slow_app_has_more_time_when_only_its_marked_text_is_asked_for() {
     let state = desktop.say("desktop_state", summary()).await;
     assert!(state.contains("\nNot known right now: focused_element, selection.\n"), "{state}");
     let text = desktop.say("desktop_selection", copied(false)).await;
-    assert_eq!(text, "Marked text: \"Dear Ann\"\n");
+    assert_eq!(text, "Marked text in hwnd 1 winword.exe: \"Dear Ann\"\n");
 }
 
 #[tokio::test(start_paused = true)]
@@ -265,7 +380,8 @@ async fn a_caller_learns_why_there_is_no_marked_text() {
     let chat = window(2, "Signal.exe", "SECRET");
     desktop.screen.show(std::slice::from_ref(&chat));
     desktop.screen.focus(element(&chat, "Edit", "SECRET"), "SECRET");
-    assert_eq!(refuse(true).await, "the focus is in a window that the user keeps private");
+    let why = refuse(true).await;
+    assert_eq!(why, format!("{NOT_READ}the user keeps that window private"));
     let asked = desktop.screen.asked();
     assert!(!asked.contains(&"selection"), "{asked:?}");
 }
@@ -299,4 +415,13 @@ async fn marked_text_that_could_not_be_read_is_not_taken_for_none() {
     assert_eq!(refused, "the desktop changed while it was read: try again");
     let asked = desktop.screen.asked();
     assert_eq!(asked.iter().filter(|question| **question == "selection").count(), ROUNDS);
+    // A launcher stands over the letter and takes the keys. To try again would not help.
+    let (desktop, _) = with_letter();
+    let launcher = window(2, "launcher.exe", "");
+    desktop.screen.focus(element(&launcher, "Edit", "Search"), "SECRET");
+    let refused = desktop.refuse("desktop_selection", copied(true)).await;
+    let elsewhere =
+        "what has the focus is not in the window in front, so nothing there counts as marked";
+    assert_eq!(refused, elsewhere);
+    assert!(!desktop.screen.asked().contains(&"selection"));
 }

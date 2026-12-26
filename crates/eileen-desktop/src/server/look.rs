@@ -1,4 +1,4 @@
-//! The tools that only look: `desktop_state` and `desktop_windows`.
+//! The tools that say what is on the desktop: `desktop_state` and `desktop_windows`.
 
 use eileen_contracts::desktop::DesktopDelta;
 use eileen_contracts::tools::brain::DesktopStateArgs;

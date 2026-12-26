@@ -4,6 +4,7 @@
 use eileen_contracts::desktop::DesktopState;
 use eileen_contracts::ids::Personal;
 use eileen_contracts::tools::desktop::StateOutput;
+use eileen_stdx::clock::ManualClock;
 use proptest::prelude::*;
 
 use super::super::desk::{Desk, Look, ROUNDS};
@@ -310,7 +311,9 @@ proptest! {
             }
         });
         let guard = Guard::new(&["Signal".to_owned()]);
-        let desk = Desk::new(Arc::<Screen>::clone(&screen), guard, FIRST);
+        let clock = Arc::new(ManualClock::default());
+        let redactor = Arc::new(Redactor::new());
+        let desk = Desk::new(Arc::<Screen>::clone(&screen), clock, redactor, guard, FIRST);
         let Look { state, refusal, .. } = desk.look(WallTime(1)).unwrap();
         prop_assert_eq!(refusal, None);
         let whole = serde_json::to_string(&state).unwrap();
