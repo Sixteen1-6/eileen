@@ -2,7 +2,7 @@
 
 use std::ffi::c_void;
 
-use super::accessibility::{Numbered, Silence, answers, app, ask, ended, is_element};
+use super::accessibility::{Numbered, Silence, answers, app, ask, is_element, put};
 use super::cf::{Owned, Ref, Value, flag, string};
 use super::window_server::Frame;
 use crate::patience::Patience;
@@ -16,9 +16,6 @@ unsafe extern "C" {
     fn AXValueCreate(kind: u32, value: *const c_void) -> Ref;
     fn AXValueGetValue(value: Ref, kind: u32, room: *mut c_void) -> u8;
 }
-
-/// `kAXErrorFailure`, for what could not even be asked.
-const FAILED: i32 = -25_200;
 
 /// `kAXValueTypeCGPoint`, whose value is a `CGPoint`: two numbers.
 const POINT: u32 = 1;
@@ -66,12 +63,12 @@ impl Window {
         let names = ["AXPosition", "AXSize", "AXMinimized", "AXFullScreen"];
         let Some(answer) = ask(self.0.value(), &names, patience)? else { return Ok(None) };
         let [position, size, minimized, full_screen] = answers(&answer);
-        Ok(position.zip(size).and_then(|(position, size)| frame(position, size)).map(|frame| {
-            Stand {
-                frame,
-                is_minimized: minimized.and_then(Value::flag).unwrap_or_default(),
-                is_full_screen: full_screen.and_then(Value::flag).unwrap_or_default(),
-            }
+        let place = position.and_then(|value| pair(value, POINT));
+        let size = size.and_then(|value| pair(value, SIZE));
+        Ok(place.zip(size).map(|([x, y], [w, h])| Stand {
+            frame: Frame { x, y, w, h },
+            is_minimized: minimized.and_then(Value::flag).unwrap_or_default(),
+            is_full_screen: full_screen.and_then(Value::flag).unwrap_or_default(),
         }))
     }
 
@@ -101,7 +98,7 @@ impl Window {
 
     /// Puts it above every other window. The app in front stays there.
     pub(crate) fn raise(&self, patience: &Patience<'_>) -> Result<bool, Silence> {
-        perform(self.0.value(), "AXRaise", patience).map(is_done)
+        perform(self.0.value(), "AXRaise", patience)
     }
 
     /// The button that closes it, or nothing when it has none, or one that is greyed out: a press on
@@ -119,7 +116,7 @@ impl Window {
     }
 
     fn set_flag(&self, name: &str, is: bool, patience: &Patience<'_>) -> Result<bool, Silence> {
-        set(self.0.value(), name, flag(is), patience).map(is_done)
+        self.set(name, flag(is), patience)
     }
 
     fn set_pair(
@@ -130,26 +127,16 @@ impl Window {
         patience: &Patience<'_>,
     ) -> Result<bool, Silence> {
         let Some(value) = boxed(kind, pair) else { return Ok(false) };
-        set(self.0.value(), name, value.value(), patience).map(is_done)
+        self.set(name, value.value(), patience)
     }
-}
 
-/// Whether the window that the user works in is in full-screen mode, by what the app says that a process
-/// is. One that has no such window, or that just starts or ends, has none.
-pub(crate) fn is_full_screen(pid: u32, patience: &Patience<'_>) -> Result<bool, Silence> {
-    let Some(app) = app(pid) else { return Ok(false) };
-    let names = ["AXFocusedWindow", "AXMainWindow"];
-    let Some(answer) = ask(app.value(), &names, patience)? else { return Ok(false) };
-    let [focused, main] = answers(&answer);
-    // The part of it that gets the typing, such as a sheet, is in no mode itself.
-    for window in focused.into_iter().chain(main) {
-        let Some(says) = ask(window, &["AXFullScreen"], patience)? else { continue };
-        let [is_full] = answers(&says);
-        if is_full.and_then(Value::flag) == Some(true) {
-            return Ok(true);
-        }
+    fn set(&self, name: &str, value: Value<'_>, patience: &Patience<'_>) -> Result<bool, Silence> {
+        let Some(name) = string(name) else { return Ok(false) };
+        put(self.0.value(), patience, |window| {
+            // SAFETY: an element, a text and an object, each of which lives until this is over.
+            unsafe { AXUIElementSetAttributeValue(window, name.value().as_ptr(), value.as_ptr()) }
+        })
     }
-    Ok(false)
 }
 
 /// A button of a window.
@@ -158,46 +145,17 @@ pub(crate) struct Button(Owned);
 impl Button {
     /// Does what a click on it does.
     pub(crate) fn press(&self, patience: &Patience<'_>) -> Result<bool, Silence> {
-        perform(self.0.value(), "AXPress", patience).map(is_done)
+        perform(self.0.value(), "AXPress", patience)
     }
 }
 
-/// Has an element do what it can do under this name, and gives the error that this ended with. It is 0
-/// for none.
-pub(super) fn perform(
-    element: Value<'_>,
-    action: &str,
-    patience: &Patience<'_>,
-) -> Result<i32, Silence> {
-    let Some(action) = string(action) else { return Ok(FAILED) };
-    ended(element, patience, |element| {
+/// Has an element do what it can do under this name.
+fn perform(element: Value<'_>, action: &str, patience: &Patience<'_>) -> Result<bool, Silence> {
+    let Some(action) = string(action) else { return Ok(false) };
+    put(element, patience, |element| {
         // SAFETY: an element, and a text that lives until this is over.
         unsafe { AXUIElementPerformAction(element, action.value().as_ptr()) }
     })
-}
-
-/// Gives an element a value under this name, and answers as [`perform`] does.
-pub(super) fn set(
-    element: Value<'_>,
-    name: &str,
-    value: Value<'_>,
-    patience: &Patience<'_>,
-) -> Result<i32, Silence> {
-    let Some(name) = string(name) else { return Ok(FAILED) };
-    ended(element, patience, |element| {
-        // SAFETY: an element, a text and an object, each of which lives until this is over.
-        unsafe { AXUIElementSetAttributeValue(element, name.value().as_ptr(), value.as_ptr()) }
-    })
-}
-
-const fn is_done(error: i32) -> bool {
-    error == 0
-}
-
-/// The place of an element, or nothing when these are no position and no size.
-pub(super) fn frame(position: Value<'_>, size: Value<'_>) -> Option<Frame> {
-    let ([x, y], [w, h]) = (pair(position, POINT)?, pair(size, SIZE)?);
-    Some(Frame { x, y, w, h })
 }
 
 /// The two numbers of a point or a size, or nothing when the value is of another kind.

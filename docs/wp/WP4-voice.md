@@ -810,20 +810,23 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     5.39 and 25.26 after it, on another corpus and its 80 ms models: the test holds -60 dBFS to
     the fixed 5.39 and -70 dBFS only to the broken 54.04, and that gap at -70 dBFS is open.
     12 of 12 one and two word commands spoken by Phonon (synthetic too, written to WAV files only,
-    never played). With the encoder unpacked, as shipped, one 560 ms chunk takes 56 to 75 ms,
+    never played). With the encoder unpacked, as shipped there, one 560 ms chunk takes 56 to 75 ms,
     0.09 to 0.13 s of compute per second of sound; a settle 210 to 290 ms at p50. Resident memory
     after load and warm-up: 0.99 to 1.01 GB.
   - **Bars the owner's tests hold.** A chunk under its own 560 ms; a settle at p50 under 304 ms,
     section 2.8's final words about 0.4 s after speech ends less the 96 ms after which the settle
-    starts; memory after load under 814 MB on Windows (section 2.8's 740 MB and a tenth, inside
-    the 1.25 GB of the whole process), read as the working set through PowerShell, and elsewhere
-    under 1.1 GB, a tenth over the Mac's reading and a guard against a change, not a budget.
+    starts (360 ms on Linux, where WSL2 does not always reach that); memory after load under 814 MB
+    on Windows (section 2.8's 740 MB and a tenth, inside the 1.25 GB of the whole process), read as
+    the working set through PowerShell, and elsewhere a tenth over the reading, a guard against a
+    change, not a budget: 1.1 GB on macOS, 850 MB on Linux.
   - **Memory.** ONNX Runtime packs a second copy of the encoder's weights for its matrix kernels;
-    that made 1.95 GB. `onnx::open_file` now turns that off (`session.disable_prepacking`), for
-    chunks about a third slower (57 ms against 41 ms with it packed, on a quiet Mac). Through
-    sherpa-onnx on the owner's Windows PC the research read about 740 MB, so the 0.99 to 1.01 GB
-    here has to be measured there too, which the memory test does against 814 MB: with Phonon and
-    the other engines the process is close to the 1.25 GB BUILD.md gives the speech process.
+    that made 1.95 GB. `onnx::open_file` turns that off (`session.disable_prepacking`), for chunks
+    about a third slower (57 ms against 41 ms with it packed, on a quiet Mac), but on Linux, where
+    the first copy is freed instead ([settle-sooner-linux.md](WP10-linux/settle-sooner-linux.md)).
+    Through sherpa-onnx on the owner's Windows PC the research read about 740 MB, so the 0.99 to
+    1.01 GB here has to be measured there too, which the memory test does against 814 MB: with
+    Phonon and the other engines the process is close to the 1.25 GB BUILD.md gives the speech
+    process.
   - **Prior art.** sherpa-onnx at bf08db5e: `online-transducer-nemo-model.cc` and
     `online-transducer-greedy-search-nemo-decoder.cc` (Apache-2.0), whose export made the graphs;
     NeMo at 8e1deee6: `modules/conformer_encoder.py`, its cache-aware step and
@@ -1091,7 +1094,7 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     reply, its first sound 10 ms after `Speak`, written to a WAV file. Resident memory 1.31 GB
     after load and 1.33 GB after the reply: over the 1.25 GB BUILD.md gives the process, as the
     Mac counts it, where Nemotron alone reads 0.99 to 1.01 GB against about 0.74 GB on Windows.
-    The test holds Windows to 1.25 GB and elsewhere to 1.46 GB, a guard, not a budget; the
+    The test holds Windows and Linux to 1.25 GB and macOS to 1.46 GB, a guard, not a budget; the
     owner's PC has to measure it (a cold start too).
   - **Prior art.** `LiveKit` Agents at a1e3c415 (`livekit-agents/livekit/agents/ipc/supervised_proc.py`,
     `worker.py`, Apache-2.0): a child's prewarm answers its parent with an error string or none
@@ -2080,7 +2083,7 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     and `onnx_model.py` (Apache-2.0). Ideas only; no code was copied.
   - **The same.** Windows of 512 samples behind 64 of context, one thread, and the thresholds
     already in `listen`. From Pipecat, that the memory needs clearing and that clearing waits for
-    5 windows in a row under 0.1; from LiveKit, that the runtime's threads must not spin.
+    5 windows in a row under 0.1; from LiveKit, that this model's threads must not spin.
   - **Where they differ.** Silero, sherpa-onnx and LiveKit clear the memory only when told to;
     Pipecat does every 2 s. LiveKit also smooths the score, which delays an onset, so Eileen does
     not. All four start from an empty memory.

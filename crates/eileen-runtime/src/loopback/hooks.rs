@@ -11,7 +11,8 @@
 //!   and `PreToolUse` its `tool_use_id`; a refused body blocks the call, since every gating hook
 //!   is registered with `onFailure: "block"`. Every text the model or a tool wrote stays
 //!   `Untrusted`. `PostToolUse` and `InstructionsLoaded` have no `HookRequest`; they are taken
-//!   and acknowledged.
+//!   and acknowledged. The folder that a shell line starts in is no part of the `HookRequest`:
+//!   [`working_folder`] reads it for the runtime, which looks the line's paths up from there.
 //! - **Replies.** A `PreToolUse` reply is `{}` for no decision, or `ask` or `deny` with a
 //!   reason; there is no way to write `allow`. Beside it can stand Eileen's own words for the
 //!   model (`additionalContext`), which reads them with the result of the call. The
@@ -200,6 +201,13 @@ pub fn parse_body(
     Ok(Some(parsed))
 }
 
+/// The folder in which the tool of a hook's `body` runs, when the body names one.
+#[must_use]
+pub fn working_folder(body: &[u8]) -> Option<String> {
+    let body: Value = serde_json::from_slice(body).ok()?;
+    body.get("cwd")?.as_str().map(str::to_owned)
+}
+
 fn text(body: &Map<String, Value>, field: &'static str) -> Result<String, BodyError> {
     match body.get(field) {
         Some(Value::String(text)) if !text.is_empty() => Ok(text.clone()),
@@ -251,8 +259,7 @@ pub fn pre_tool_use_reply(session: WorkerSessionId, decision: &HookDecision) -> 
         output.insert("permissionDecisionReason".to_owned(), reason.as_str().into());
     }
     if let Some(words) = words {
-        // Part of them could say something else, so they go whole or not at all.
-        if (1..=MAX_HOOK_WORDS).contains(&words.chars().count()) {
+        if may_be_told(words) {
             output.insert("additionalContext".to_owned(), words.as_str().into());
         } else {
             tracing::warn!(ws_id = %session, bytes = words.len(), "a hook's answer had no words, or too many");
@@ -263,6 +270,12 @@ pub fn pre_tool_use_reply(session: WorkerSessionId, decision: &HookDecision) -> 
     }
     output.insert("hookEventName".to_owned(), "PreToolUse".into());
     json!({ "hookSpecificOutput": output }).to_string().into_bytes()
+}
+
+/// Whether the words of a decision go to the model: whole or not at all, since a part of them could
+/// say something else.
+pub(crate) fn may_be_told(words: &str) -> bool {
+    (1..=MAX_HOOK_WORDS).contains(&words.chars().count())
 }
 
 /// The tripwire's reply to a `PermissionRequest`, from any session: `deny`, with `message`.

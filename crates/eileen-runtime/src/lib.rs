@@ -2,9 +2,9 @@
 //! the driver loop that owns `Core`, the store, the bus, the memory sampler, the machine profile,
 //! the loopback endpoint, path classification, the dispatcher pipe, the sidecar clients and the
 //! flight recorder wiring. Built so far: [`driver`], [`bus`], [`console`], [`sampler`],
-//! [`machine`], [`store`], [`sessions`], the hooks of [`loopback`], the server of [`dispatch`],
-//! the speech process and its pipe ([`speech`]), the slice's resolver ([`bootstrap`]) and part of
-//! [`paths`].
+//! [`machine`], [`store`], [`sessions`], the hooks of [`loopback`], the [`door`] a worker's calls
+//! pass, the server of [`dispatch`], the speech process and its pipe ([`speech`]), the slice's
+//! resolver ([`bootstrap`]) and part of [`paths`].
 //!
 //! # Owns
 //!
@@ -12,10 +12,11 @@
 //!   effects routed to components by family, the core's timers), the store, the bus with
 //!   explicit `Lagged` ([`bus`]), the view `eileen run --console` prints from it ([`console`]),
 //!   the sampler and the machine profile.
-//! - The loopback endpoint and the hooks, `PathFact`, `GitFact` and `UrlFact` classification,
-//!   the dispatcher and the `session` and `dev` toolsets.
+//! - The loopback endpoint and the hooks, the [`door`] at which a worker's call waits for the
+//!   core's decision, `PathFact`, `GitFact` and `UrlFact` classification, the dispatcher, the tool
+//!   `guard` that it answers itself, and the `session` and `dev` toolsets.
 //! - The commands of section 3.5 it implements ([`cli`]) and the `fuzz_entry` functions for
-//!   `incident_bundle`, `windows_path`, `worker_hook_payload` and `http_request`.
+//!   `incident_bundle`, `windows_path`, `worker_hook_payload`, `http_request` and `shell_facts`.
 //!
 //! # Does not own
 //!
@@ -61,6 +62,13 @@
 //!   (`loopback::tests::the_guard_s_replies_are_the_recorded_shapes_and_never_allow`).
 //! - A hook reaches the core only from inside its own session's job, with its own token, and
 //!   never a brain's (`loopback::server::tests`).
+//! - A worker's call that nobody decides in time is denied, and so is one that the [`door`] or the
+//!   core has no room for (`loopback::server::tests`), or that waits when the door closes; a call
+//!   that nobody waits for any more keeps no place (`door::tests`).
+//! - A Codex's call runs only when the core lets it pass or a person says yes to the very input
+//!   that was judged, and a call that a model makes of the hook's own tool is refused
+//!   (`dispatch::server::tests::guard`).
+//!   Each such call is on its session's record first, which names it once (`sessions::tests`).
 //! - A shim is admitted only with its own session's token and role, as Eileen's own
 //!   `eileen-shim`, from inside that session's job; the owner's only from outside every job
 //!   (`dispatch::tests::every_role_is_admitted_only_from_its_own_place`,
@@ -81,6 +89,11 @@
 //! - A doubtful path, spelling or scope entry never gets a lower class than an exact one, and a
 //!   credential, browser-profile or data path keeps tier 3 (`paths::tests`); a run-wide list
 //!   holds only full paths, so no variable can make every path `Unknown` (`paths::wide::tests`).
+//! - What a shell line's paths and git commands lead to is looked up without a shell and without
+//!   git, and a doubt is never settled: a path that has two readings is `Unknown`
+//!   (`paths::shell::tests`), and a repository that git might not use has no fact
+//!   (`paths::repository::tests`). No fact that a posted hook brings along reaches the core
+//!   (`loopback::server::tests::lines`).
 //! - Every command here but `run`, `incident show` and `doctor machine` says it is not built
 //!   yet (`eileen-cli`'s `every_command_of_section_3_5_says_not_built_yet`), and so does every
 //!   flag of `run` whose part is not built (`cli::run::tests`).
@@ -102,7 +115,7 @@
 //! - Fast command: `cargo xtask test -p eileen-runtime`.
 //! - Layers: unit and table tests (the driver and the bus on paused tokio time, path classes,
 //!   the HTTP parser), an insta snapshot of the console's lines, shuttle tests of the bus and the supervisor glue, the redaction canary, the
-//!   end-to-end smoke with stubs, and `it::fuzz_corpus`, which replays the seeds of all four
+//!   end-to-end smoke with stubs, and `it::fuzz_corpus`, which replays the seeds of all five
 //!   targets.
 //! - A bug here starts as an event out of order, a lagging subscriber that lost events silently,
 //!   or a path in the wrong class.
@@ -150,6 +163,7 @@ pub mod bus;
 pub mod cli;
 pub mod console;
 pub mod dispatch;
+pub mod door;
 pub mod driver;
 #[doc(hidden)]
 pub mod fuzz_entry;

@@ -423,19 +423,44 @@ fn a_call_passes_on_its_traceparent_its_id_and_empty_arguments() {
     assert_eq!(call.args, Untrusted::new(json!({})));
 }
 
+/// The id that goes along with a call whose request has `meta`.
+fn passed_on(meta: &Value) -> Option<String> {
+    let mut rig = Rig::up(&["jobs_status"]);
+    rig.client(
+        at(0),
+        &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "jobs_status", "_meta": meta}}),
+    );
+    let [call] = &rig.dispatcher_got()[..] else { panic!("not one call") };
+    call.meta.tool_use_id.clone()
+}
+
 #[test]
-fn an_overlong_tool_use_id_is_not_passed_on() {
-    let passed_on = |bytes: usize| {
-        let mut rig = Rig::up(&["jobs_status"]);
-        rig.client(
-            at(0),
-            &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
-                "name": "jobs_status", "_meta": {"claudecode/toolUseId": "t".repeat(bytes)}}}),
-        );
-        let [call] = &rig.dispatcher_got()[..] else { panic!("not one call") };
-        call.meta.tool_use_id.as_ref().map(String::len)
-    };
-    assert_eq!((passed_on(128), passed_on(129)), (Some(128), None));
+fn a_call_that_a_codex_s_model_makes_passes_on_its_id_and_its_hook_s_has_none() {
+    let model = json!({"callId": "call_1", "threadId": "t", "progressToken": 3});
+    assert_eq!(passed_on(&model).as_deref(), Some("call_1"));
+    assert_eq!(passed_on(&json!({"threadId": "t", "progressToken": 3})), None);
+}
+
+#[test]
+fn an_overlong_tool_use_id_is_cut_and_never_dropped() {
+    let long = |name: &str, bytes: usize| passed_on(&json!({name: "t".repeat(bytes)}));
+    for name in ["claudecode/toolUseId", "callId"] {
+        assert_eq!(long(name, 128), Some("t".repeat(128)), "{name}");
+        assert_eq!(long(name, 129), Some("t".repeat(128)), "{name}");
+    }
+    let split = passed_on(&json!({"callId": format!("{}\u{e9}", "t".repeat(127))}));
+    assert_eq!(split, Some("t".repeat(127)), "between two characters");
+}
+
+#[test]
+fn the_guard_is_in_no_list_and_a_call_of_it_passes() {
+    let mut rig = Rig::up(&["report", "guard"]);
+    rig.list(at(0), 1);
+    assert_eq!(listed(&rig.client_got(), 1), ["report"]);
+    rig.call(at(0), "hook", "guard");
+    let [call] = &rig.dispatcher_got()[..] else { panic!("not one call") };
+    assert_eq!(call.tool.as_str(), "guard");
 }
 
 #[test]

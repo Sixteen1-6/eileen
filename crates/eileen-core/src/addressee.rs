@@ -457,7 +457,7 @@ pub(crate) struct Floor {
     ended: u64,
     /// How many turns in a row went on with the last request.
     count: u8,
-    /// Whether Eileen has spoken since it.
+    /// Whether Eileen has spoken since it was said.
     answered: bool,
 }
 
@@ -483,7 +483,6 @@ impl Floor {
 
     /// The brain got a request at `now`, or, when it `goes_on`, more of the last one.
     pub(crate) const fn asked(&mut self, now: MonoTime, goes_on: bool) {
-        self.answered = false;
         self.count = if goes_on { self.count.saturating_add(1) } else { 0 };
         if self.count < GOES_ON_MAX {
             self.last = Some(self.said(GoesOn::Request, now, GOES_ON_S));
@@ -519,6 +518,7 @@ impl Floor {
     /// on with what came before.
     pub(crate) const fn over(&mut self) {
         self.last = None;
+        self.answered = false;
     }
 
     /// The user starts to speak as `turn` at `now`, in `frame`. A turn that has started already

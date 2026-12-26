@@ -44,6 +44,7 @@ mod ends;
 mod find;
 mod fit;
 mod list;
+mod needs;
 mod read;
 mod recap;
 mod spec;
@@ -79,6 +80,7 @@ use self::ends::{End, Interrupt, as_one, beside};
 use self::find::{Known, Machines};
 use self::fit::halves;
 use self::list::{Listed, Rooms, brief, shown};
+use self::needs::Heard;
 use self::read::Reader;
 pub use self::spec::{CONNECTOR, SpecError, specs};
 use self::together::{Asked, all};
@@ -104,6 +106,7 @@ pub struct MeshTools {
     starts: Unanswered<(MachineId, MeshStart), StartAgent>,
     messages: Unanswered<MeshTell, TellAgent>,
     interrupts: Unanswered<(MachineId, AgentId), Interrupt>,
+    heard: Mutex<Heard>,
 }
 
 impl fmt::Debug for MeshTools {
@@ -126,6 +129,7 @@ impl MeshTools {
             starts: Unanswered::default(),
             messages: Unanswered::default(),
             interrupts: Unanswered::default(),
+            heard: Mutex::default(),
         }
     }
 
@@ -267,8 +271,9 @@ impl MeshTools {
         let (machines, machine) = self.on(agent, by).await?;
         let story = self.reader(&machine, agent).story(after, by).await;
         let story = story.map_err(|error| machines.trouble(&machine, Of::Look, error))?;
-        let agent = shown(&machines, &machine, &story.agent, self.clock.wall(), Rooms::FEW);
-        Ok(story.recap(agent, halves(spec::RECAP)))
+        let now = self.clock.wall();
+        let agent = shown(&machines, &machine, &story.agent, now, Rooms::FEW);
+        Ok(story.recap(agent, now, halves(spec::RECAP)))
     }
 
     async fn read(&self, args: MeshRead, by: Instant) -> Result<MeshReadOutput, Trouble> {

@@ -88,6 +88,10 @@ impl SessionEndpoints for Registry {
     fn close(&self, session: WorkerSessionId) {
         self.record(Action::Close(session));
     }
+
+    fn let_through(&self, _session: WorkerSessionId, _call: &str) -> bool {
+        false
+    }
 }
 
 /// A coding worker's spec as the core sends it: no endpoints, and no build slot, which the
@@ -532,6 +536,10 @@ impl SessionEndpoints for Slow {
     fn close(&self, session: WorkerSessionId) {
         self.registry.close(session);
     }
+
+    fn let_through(&self, session: WorkerSessionId, call: &str) -> bool {
+        self.registry.let_through(session, call)
+    }
 }
 
 /// On one runtime thread, so an `open` that held it would keep the test from letting it go.
@@ -581,6 +589,10 @@ impl SessionEndpoints for Broken {
     }
 
     fn close(&self, _: WorkerSessionId) {
+        panic!("nothing was opened");
+    }
+
+    fn let_through(&self, _: WorkerSessionId, _: &str) -> bool {
         panic!("nothing was opened");
     }
 }

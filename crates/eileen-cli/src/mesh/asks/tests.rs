@@ -12,6 +12,7 @@ mod noes;
 mod off;
 mod requests;
 mod system;
+mod turns;
 
 use std::cell::Cell;
 use std::io::{self, ErrorKind};

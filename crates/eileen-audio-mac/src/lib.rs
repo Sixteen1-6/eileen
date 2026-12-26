@@ -8,15 +8,14 @@
 //! - `Microphone` and `Speakers`: the default device, a `Stream` on it through an AUHAL unit, and a
 //!   `Change` when that stream is to be opened again.
 //! - `microphone_access` and `ask_for_microphone`: the state `AVFoundation` keeps, and the dialog;
-//!   `audio_processes`: who captures or plays now, by process id and bundle identifier; and
-//!   `microphone_users`: who of them captures as in a call.
+//!   and `audio_processes`: who captures or plays now, by process id and bundle identifier.
 //! - The private `ffi` module: every Core Audio, Audio Toolbox and Objective-C call.
 //!
 //! # Does not own
 //!
 //! - When a stream opens, closes and opens again, the conversion to 16 kHz, or what a refusal
 //!   means to the user (`eileen-audio`'s `device`); when to ask for the microphone (`eileen-cli`);
-//!   which of the processes are Eileen's own, and what it means that another one uses the microphone.
+//!   which of the processes are Eileen's own, and what another one that captures or plays means.
 //!
 //! # Invariants
 //!
@@ -37,8 +36,7 @@
 //! # Boundaries
 //!
 //! - Called by `eileen-audio` under its macOS target table, and by `eileen-cli`, once it is wired,
-//!   for `ask_for_microphone`. By `eileen-desktop-mac`, in the desktop process, for the
-//!   `microphone_users` alone.
+//!   for `ask_for_microphone`.
 //! - May depend on `eileen-platform`, `eileen-contracts`, `eileen-stdx` and `eileen-trace`; today
 //!   it needs `thiserror` alone. It links system frameworks, and no crate brings one.
 //! - Must not depend on `eileen-audio`, another `-mac` crate or rmcp, nor know vendor CLI flags
@@ -87,7 +85,7 @@ mod processes;
 mod stream;
 
 pub use access::{MicrophoneAccess, ask_for_microphone, microphone_access};
-pub use processes::{AudioProcess, audio_processes, microphone_users};
+pub use processes::{AudioProcess, audio_processes};
 pub use stream::{Change, Microphone, Speakers, Stream};
 
 /// A device's or a stream's rate and channels. Samples are interleaved `f32`.

@@ -33,9 +33,9 @@
 //!
 //! **Memory.** The encoder is opened by its path with its weights kept once (`onnx::open_file`):
 //! ONNX Runtime's packed copy of them for its matrix kernels took the process to 1.95 GB on an
-//! Apple silicon Mac, against 0.99 to 1.01 GB without it, for chunks about a third faster. The
-//! decoder and the joiner, a few megabytes, are handed over as the bytes that were hashed and
-//! keep their packing.
+//! Apple silicon Mac, against 0.99 to 1.01 GB without it, for chunks about a third faster. So only
+//! Linux keeps that copy, and frees the weights it was made from. The decoder and the joiner, a
+//! few megabytes, are handed over as the bytes that were hashed and keep their packing.
 //!
 //! **Prior art.** Read at pinned commits: sherpa-onnx's
 //! [online-transducer-nemo-model.cc](https://github.com/k2-fsa/sherpa-onnx/blob/bf08db5e635a17e2b16fb44fddc115a0c7b87dff/sherpa-onnx/csrc/online-transducer-nemo-model.cc)

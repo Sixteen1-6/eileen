@@ -97,6 +97,10 @@ impl SessionEndpoints for Endpoints {
         let n = self.number(session);
         self.calls.lock().unwrap().push(format!("close {n}"));
     }
+
+    fn let_through(&self, _session: WorkerSessionId, _call: &str) -> bool {
+        false
+    }
 }
 
 /// The component with a brain whose fallback is `fallback`, running against the stub.

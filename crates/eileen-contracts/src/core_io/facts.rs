@@ -11,6 +11,7 @@ use crate::schema::Registry;
 /// tokenizer's path positions; `access` says whether the command reads or writes it) and of an
 /// Eileen tool field marked `x-eileen-path`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[expect(clippy::struct_excessive_bools, reason = "independent facts about one path")]
 pub struct PathFact {
     /// The argument it came from.
     pub arg: String,
@@ -27,6 +28,11 @@ pub struct PathFact {
     /// A component is a git directory or pointer file by the `protectNTFS` rule of section
     /// 2.12; outside `GitInternals` it keeps its class and raises a write to tier 2, HUD only.
     pub git_component: bool,
+    /// A name in it stands for settings from which a program may start by itself later (section
+    /// 2.12, "Settings that start programs"): a path of the class `ProgramSettings`, or one
+    /// `Elsewhere`, which keeps its class and where a write is HUD only. True when nobody says.
+    #[serde(default = "it_may")]
+    pub program_settings: bool,
 }
 
 /// The repository a git command will use (section 2.12, "Git runs code too"), found by the
@@ -43,7 +49,8 @@ pub struct GitFact {
     pub folder: u16,
     /// The git directory.
     pub git_dir: Personal<String>,
-    /// Whether it is the job's own repository.
+    /// Whether it is the job's own: the repository that the job started with, or one whose git
+    /// directory lies below that one's, as a submodule's does.
     pub job_repo: bool,
     /// Whether it has hooks.
     pub has_hooks: bool,
@@ -136,8 +143,8 @@ pub enum UrlRefusal {
 }
 
 /// The class of a path, tried in this order, first match wins (section 2.12): `Credential`,
-/// `BrowserProfile`, `GitInternals`, `SkillSnapshot`, `JobFolder`, `JobTemp`, `EileenData`,
-/// `Toolchain`, `Elsewhere`.
+/// `BrowserProfile`, `GitInternals`, `SkillSnapshot`, `ProgramSettings`, `JobFolder`, `JobTemp`,
+/// `EileenData`, `Toolchain`, `Elsewhere`.
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
 )]
@@ -150,6 +157,9 @@ pub enum PathClass {
     /// A `.git` path component inside the job's own folders, and the job's own git and common
     /// directories.
     GitInternals,
+    /// A name inside the job's own folders that is known for settings from which a program starts
+    /// by itself later: an agent's, an editor's, a shell's or those of a commit's hooks.
+    ProgramSettings,
     /// The session's learned-skill snapshot.
     SkillSnapshot,
     /// A toolchain folder.
