@@ -149,7 +149,7 @@ pub(crate) fn within(event: AgentEvent) -> AgentEvent {
 }
 
 /// Whether a want is within the limits of the contract.
-fn is_within(want: &Want) -> bool {
+pub(crate) fn is_within(want: &Want) -> bool {
     let Want { tool, folder, shows, needs, covers: _, why, waits_s: _ } = want;
     let shown = shows.iter().flat_map(|part| [&part.what, &part.text]);
     let reasons = why.iter().flat_map(|why| [&why.rule, &why.text].into_iter().chain(&why.about));

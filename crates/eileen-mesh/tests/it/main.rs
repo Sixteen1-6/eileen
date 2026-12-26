@@ -7,6 +7,8 @@ mod fuzz_corpus;
 #[cfg(test)]
 mod jobs;
 #[cfg(test)]
+mod permits;
+#[cfg(test)]
 mod sim;
 #[cfg(test)]
 mod tools;

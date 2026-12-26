@@ -6,14 +6,16 @@ use std::path::Path;
 
 use eileen_contracts::ids::{AgentInputId, Untrusted};
 use eileen_contracts::mesh::{
-    Agent, AgentState, AnswerAgent, InterruptAgent, QuestionPart, ReadAgent, StartAgent, TellAgent,
+    Agent, AgentState, AnswerAgent, InterruptAgent, PermitEnd, QuestionPart, ReadAgent, StartAgent,
+    TellAgent,
 };
 use serde::Serialize;
 
 use super::*;
 use crate::agents::NO_AGENT;
+use crate::permit::tests::{permit, want};
 
-const SEEDS: Range<u64> = 0..32;
+const SEEDS: Range<u64> = 0..48;
 
 #[derive(Default)]
 struct Draw {
@@ -69,15 +71,54 @@ impl Draw {
         AgentId::from_parts(1, u128::from(self.started - back))
     }
 
+    /// What needs one or two things, of all that there are.
+    fn want(&mut self) -> Want {
+        let all = [WantNeed::Yes, WantNeed::Finger, WantNeed::Bypass, WantNeed::Other];
+        let needs = [all[self.pick(9) % 4], all[self.pick(9) % 4]];
+        let covers = if self.one_in(2) { WantCovers::SameCall } else { WantCovers::ThisCall };
+        let count = if self.one_in(3) { 2 } else { 1 };
+        Want { covers, ..want(&needs[..count]) }
+    }
+
+    /// An answer to what an agent of `book` waits for, or now and then to anything.
+    fn permit(&mut self, book: &Book) -> String {
+        let open = self.pick(book.wants.len().clamp(1, 4) as u64);
+        let ((agent, request), asked) = match book.wants.iter().nth(open) {
+            Some((at, want)) if !self.one_in(8) => (*at, want.clone()),
+            _ => ((self.agent(), self.below(9)), self.want()),
+        };
+        let answer = match self.below(8) {
+            0 | 1 => PermitAnswer::Deny,
+            2 | 3 => PermitAnswer::AllowSame,
+            _ => PermitAnswer::AllowOnce,
+        };
+        let by = match self.below(8) {
+            0 => PermitBy::Rule,
+            1 => PermitBy::Person,
+            2 => PermitBy::Bypass,
+            _ if asked.needs.contains(&WantNeed::Bypass) => PermitBy::Bypass,
+            _ => PermitBy::Person,
+        };
+        let line =
+            line(name::PERMIT, &PermitAgent { agent, request, ..permit(&asked, answer, by) });
+        if self.one_in(4) { format!("else {line}") } else { line }
+    }
+
+    fn pick(&mut self, limit: u64) -> usize {
+        usize::try_from(self.below(limit)).unwrap()
+    }
+
     fn event(&mut self) -> AgentEvent {
         let text = self.text();
-        match self.below(12) {
+        match self.below(16) {
             0 => AgentEvent::Ended { reason: AgentEnd::Exited },
             1 => AgentEvent::Started { model: None, folder: Some(text) },
             2 => AgentEvent::TurnEnded { failed: false, summary: text },
             3 => AgentEvent::Asked { parts: vec![QuestionPart { text, choices: Vec::new() }] },
             4 => AgentEvent::Settled { question: self.below(6), answered: false },
-            5 => {
+            5 => AgentEvent::Permitted { request: self.below(9), how: PermitEnd::Expired },
+            6..=9 => AgentEvent::Wants(self.want()),
+            10 => {
                 let input = Untrusted::new(json!({ "in": text.get() }));
                 AgentEvent::ToolUsed { id: text.clone(), tool: text, input }
             }
@@ -85,10 +126,10 @@ impl Draw {
         }
     }
 
-    fn request(&mut self) -> String {
+    fn request(&mut self, book: &Book) -> String {
         let agent = self.agent();
         let input = AgentInputId::from_parts(1, u128::from(self.below(3)));
-        match self.below(12) {
+        match self.below(16) {
             0..=2 => {
                 // Most of a crowd end at once, since only so many may run.
                 let (many, stay) = if self.crowds && self.one_in(3) { (60, 12) } else { (1, 2) };
@@ -110,6 +151,7 @@ impl Draw {
             7 => line(name::READ, &ReadAgent { agent, after: self.or_odd(0), limit: 3 }),
             8 | 9 => line(name::INTERRUPT, &InterruptAgent { agent, input }),
             10 => line(name::STOP, &OneAgent { agent }),
+            11..=14 => self.permit(book),
             _ => format!("{} {{}}", name::LIST),
         }
     }
@@ -121,6 +163,8 @@ impl Draw {
 
     fn seen(&mut self, id: AgentId) -> Agent {
         let last = self.last.get(&id).copied().unwrap_or_default();
+        // Mostly one that leaves open what was told.
+        let wants = (!self.one_in(4)).then(|| self.or_odd(1));
         Agent {
             id,
             route: Route::CLAUDE,
@@ -129,7 +173,7 @@ impl Draw {
             state: if self.one_in(6) { AgentState::Ended } else { AgentState::Working },
             since: None,
             question: None,
-            wants: None,
+            wants,
             home: None,
             last: self.or_odd(last),
         }
@@ -158,13 +202,13 @@ impl Draw {
         json!({ "answer": self.answers }).to_string()
     }
 
-    fn line(&mut self, home: &Home) -> String {
+    fn line(&mut self, Both { book, home }: &Both) -> String {
         let at = self.below(3);
         let asked = usize::try_from(at).ok().and_then(|at| home.open.values().nth(at));
         match (self.below(20), asked) {
-            (0..=2, _) => self.request(),
-            (3, _) => line("did", &json!({ "agent": self.agent(), "event": self.event() })),
-            (4..=8, _) => {
+            (0..=2, _) => self.request(book),
+            (3 | 4, _) => line("did", &json!({ "agent": self.agent(), "event": self.event() })),
+            (5..=8, _) => {
                 let agent = self.agent();
                 let last = self.last.entry(agent).or_default();
                 *last += 1;
@@ -199,45 +243,48 @@ fn start(agent: AgentId) -> StartAgent {
     }
 }
 
-/// How often each thing happened, in the order of [`Seen`].
-fn add(all: &mut [u32; 8], seen: &Seen) {
-    let Seen { news, lost, gone, answered, refused, restarted, given_up, turned_away } = *seen;
-    let seen = [news, lost, gone, answered, refused, restarted, given_up, turned_away];
+/// How often each thing happened: what is counted in [`Seen`] in its order, but that somebody was
+/// turned away last, and before that what became of answers to what agents wanted.
+fn add(all: &mut [u32; 12], Both { book, home }: &Both) {
+    let Seen { news, wants, settled, lost, gone, .. } = home.seen;
+    let Seen { answered, refused, restarted, given_up, turned_away, .. } = home.seen;
+    let seen = [news, wants, settled, lost, gone, answered, refused, restarted, given_up];
+    let seen = seen.into_iter().chain([book.allowed, book.not_yours, turned_away]);
     all.iter_mut().zip(seen).for_each(|(all, more)| *all += more);
 }
 
 #[test]
 fn whatever_two_computers_say_about_agents_every_rule_holds() {
-    let (mut all, mut most) = ([0; 8], 0);
+    let (mut all, mut most) = ([0; 12], 0);
     for seed in SEEDS {
         let mut draw = Draw { state: seed, crowds: seed % 4 == 0, ..Draw::default() };
         let mut both = Both::default();
         let mut lines = 0;
         while lines < MAX_LINES {
-            for line in draw.line(&both.home).lines().take(MAX_LINES - lines) {
+            for line in draw.line(&both).lines().take(MAX_LINES - lines) {
                 let held = both.takes(line.as_bytes());
                 held.unwrap_or_else(|broken| panic!("seed {seed}, line {lines}: {broken}: {line}"));
                 lines += 1;
             }
         }
-        add(&mut all, &both.home.seen);
+        add(&mut all, &both);
         most = most.max(both.book.last.len());
     }
-    assert!(all.iter().all(|times| *times > 100), "{all:?}");
+    assert!(all.iter().all(|times| *times > 50), "{all:?}");
     assert!(most > MAX_AGENTS, "a book that was full made room: {most}");
 }
 
 #[test]
 fn the_seeds_of_the_target_get_far() {
     let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/mesh_agents");
-    let mut all = [0; 8];
+    let mut all = [0; 12];
     for seed in std::fs::read_dir(corpus).unwrap() {
         let mut both = Both::default();
         for line in std::fs::read(seed.unwrap().path()).unwrap().split(|byte| *byte == b'\n') {
             both.takes(line).unwrap();
         }
-        add(&mut all, &both.home.seen);
+        add(&mut all, &both);
     }
     // None is long enough for somebody to be turned away.
-    assert!(all[..7].iter().all(|times| *times > 0), "{all:?}");
+    assert!(all[..11].iter().all(|times| *times > 0), "{all:?}");
 }

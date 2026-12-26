@@ -93,7 +93,7 @@ fn a_failed_turn_is_judged_by_the_cause_of_the_message_before_its_result() {
             let line = match worker.cli.on_line(result).await {
                 Some(Output::Service(_)) => worker.cli.held.take(),
                 Some(Output::Line(line)) => Some(line),
-                Some(Output::Refused(_) | Output::Exited { .. }) | None => None,
+                Some(Output::Bypass(_) | Output::Refused(_) | Output::Exited { .. }) | None => None,
             };
             let Some(Line::Result(result)) = line else { panic!("{what}: a result") };
             assert_eq!(result.auth_failed, signed_out, "{what}");

@@ -125,6 +125,9 @@ Read in their code on 2026-12-23.
 | Zed (`crates/agent_servers`, [51241d4](https://github.com/zed-industries/zed/tree/51241d4/crates/agent_servers), read on 2026-12-24) | `acp.rs` | each message finds its session by its id | there all sessions share one queue without a maximum, and somebody has to ask for the end of one that nobody took; here each has a queue of its own with a maximum, and a session that nobody holds is always told to end |
 | vibe-kanban (`crates/executors`, [09576b3e65](https://github.com/BloopAI/vibe-kanban/tree/09576b3e65/crates/executors), read on 2026-12-24) | the executors | each vendor's CLI behind one trait | there a start hands back a process that somebody else has to end, and only the start shows that a CLI is missing; here one future is the whole agent, and a node offers only what is there |
 | Paseo (`packages/server/src/server/agent/providers/claude`, bc15df2, read on 2026-12-24) | `agent.ts` | what comes late from an interrupted turn is nobody's | there a flag and the result's words tell a late one; here a message goes to the CLI only once the turn before it is over, so nothing has to be guessed |
+| Happy (`packages/happy-cli/src/claude/utils`, [ec72c10](https://github.com/slopus/happy/tree/ec72c10f565fe8bfbb703b9dd8f93fa2b55c1a33/packages/happy-cli/src/claude/utils), read on 2026-12-24) | `permissionHandler.ts` | what an agent waits for is a state that both sides hold, not a message that can be lost | a yes carries a digest of what was shown. There, in Paseo and in Codex it names the request and no more, so an app that shows half of a command says yes to all of it |
+| Paseo (`packages/server/src/server/agent`, bc15df2, read on 2026-12-24) | `tools/paseo-tools.ts` | nothing: a tool there lets one agent permit another what it asks for | an answer is a request of its own kind, and what the tools hold refuses to carry it |
+| Codex (`codex-rs/app-server-protocol`, [1c48bf8](https://github.com/openai/codex/blob/1c48bf80c58773e3fd012667fa450b66cd5092c0/codex-rs/app-server-protocol/src/protocol/v2/item.rs), read on 2026-12-24) | `protocol/v2/item.rs` | the reason comes as data beside the call, and every question has a number of its own | what a later release says and this one does not know counts as something that nobody here can allow |
 | Paradev (`packages`, [e593fe5](https://github.com/ParadevAI/Paradev/tree/e593fe57e33f9782ffc95aa4d2ba044650aae57f/packages), read on 2026-12-25) | `tools/src/operations/workspaces/create.ts`, `host-service/src/workers/tasks/checkpoints.ts`, `host-service/src/runtime/git/save-uncommitted-changes.ts` | a start on another computer names a worktree or the folder itself (decision D111); an undo puts back only what still is as the turn left it; the marks by which git overlooks a change are lifted before anything is kept | a removal that somebody asks for keeps what is new as well, where theirs only warns; the work comes home without a remote; and a folder without git can be undone too |
 | OpenHarness (`cli/src/lib`, [da149ec](https://github.com/autonomous-ai/openharness/tree/da149ec3aba3202cd813ea3146dcdcbac33d272f/cli/src/lib), read on 2026-12-25) | `projectFolder.ts`, `gitProject.ts`, `worktreeDeletion.ts` | making a folder reserves its name; the branch comes first, and only where there is none; one worktree at a time, with ten minutes for it | it looks twice before it removes, and something can change after the second look. Here the copy's agents end first, it is looked at where it was moved to, and each file is compared again right before it goes |
 | worktrunk (`src/git`, [df715ed](https://github.com/max-sixty/worktrunk/tree/df715edf81dcbb4a0ba091bc919df9614bda360f/src/git), read on 2026-12-25) | `remove.rs`, `repository/working_tree.rs` | everything is kept before anything is forced, by a copy of the index, so the user's own stays as it is; a branch goes only while it still names the commit that was looked at | what git ignores is kept as well, which its backup leaves out |
@@ -253,6 +256,44 @@ answer.
   without end: a computer that says it is another one, connections that cannot be taken, and faults.
 - **Closing takes 18 s at the most.** The agents end within 12 s, the homes hear how and goodbye within 5,
   and who is paired is stored within 1.
+
+## Permissions between two computers, as built
+
+An agent runs on one computer and its person sits at another (BUILD.md section 3.3.18, rule 4). `agents` and
+`host` keep what it waits for where it runs, `remote::wants` and `serve::permits` where the person is. What
+building it settled:
+
+- **What is open is a state, not a message.** A message can be lost, come twice, or reach a computer that
+  has just started again. So the home keeps what its agents' entries say, and whatever the other computer
+  says of an agent names the oldest thing that it waits for. A question that ended while the home was away
+  is gone here too with the next word about its agent. Whoever asks the person looks at all that is open,
+  after each thing that happens. Known limit: one that ended behind an older one that is still open, in an
+  entry which the other computer no longer keeps, is shown until the older one ends too, or until somebody
+  answers it and hears that it is not open.
+- **A yes names what was shown.** It carries the BLAKE3 digest of the call as this Eileen read it, without
+  the reasons, the time and what more a yes could be for. A release that leaves out a field which it does
+  not know comes to another digest, and its yes is refused, so nobody says yes to a part of a command. A no
+  needs no digest.
+- **A yes says what it is for**: this one call, or the same call again until its agent ends. Only the person
+  gives the second, and only where the request offers it. At first the request alone said that. Then a build
+  that the bypass mode had allowed could run again without a question once the mode was over.
+- **Who may answer is settled at both ends.** The agent's computer takes an answer only from the computer
+  that started the agent, and only to something the agent still waits for. The home sends none that came by
+  way of a tool, so no model can answer for the person.
+- **A question ends once**: with its answer, its time, its turn or its agent, and the first of these counts.
+  A session whose question runs out of time is told when somebody had answered it just before
+  (`Session::give_up`), and takes that answer.
+- **An agent has at most 16 questions open**, and the next is denied at once. So is one that nobody could
+  answer: the home has not been heard since this node started, its Eileen knows no permissions, or the
+  question says of nothing that it would be enough. The home has room for all that a whole computer can have
+  open, 512, or it would leave one out that nobody could settle.
+- **The bypass mode allows nothing yet.** A yes by it counts only where whoever sits at the agent's computer
+  can see that it is on, and nothing shows that so far.
+- **Nothing that is shown is cut.** A call of more than 16 KiB is denied, with words that say why.
+
+`tests/it/permits.rs` lets two whole nodes ask and answer over 30 drawn bad networks, about 600 questions in
+all: each ends once, the same way at both ends. The fuzz target `mesh_agents` holds both books against a
+simpler one that is written beside them.
 
 ## Claude on a node, as built
 

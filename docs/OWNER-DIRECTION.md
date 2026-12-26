@@ -226,6 +226,7 @@ What the owner has asked Eileen to be, in dated entries. Design documents (BUILD
 ## 2026-12-25
 
 - **Real windows next, with only some control of Eileen's own.** Asked whether the program that lets Eileen control real windows should be built next, and whether the last two saved app changes should go in, the owner said, spelling tidied: "Yes, do both. But real windows and stuff, I thought we were handing off to Skydive-like models, but of course we should have some control in there." So Eileen's own control covers the simple, direct actions and comes ahead of slice S1, and harder work on the screen goes to a model that drives it (decision D112).
+- **She asks before answers go on costing extra.** Asked what Eileen should do when the Claude plan's limit is used up and paid usage credits answer in its place, the owner chose "Stop and ask me" over telling them and going on, and over stopping until the limit resets. The first answer past the limit is billed before she can know, and after it she goes on only with a yes (BUILD.md section 2.3).
 
 ## Proposed 2026-10-20 (by the assistant, not yet confirmed by the owner)
 

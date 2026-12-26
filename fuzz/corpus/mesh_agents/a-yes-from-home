@@ -1,0 +1,12 @@
+up 1
+ok 0 {"routes":[{"route":"claude","version":null}],"agents":[]}
+agent.start {"agent":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","model":null,"task":"fix it"}
+ok 0 {"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"wants":null,"home":null,"last":1}
+entry {"agent":"agent_00000000010000000000000001","entry":{"seq":3,"at":0,"event":{"kind":"wants","tool":"Bash","folder":"/home/dana/site","shows":[{"what":"command","text":"echo \"né\"\n\t\\ \u0001 "}],"needs":["yes"],"covers":"this_call","why":[],"waits_s":1800}}}
+ok 0 {"agent":{"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"waiting","since":null,"question":null,"wants":3,"home":null,"last":3},"first_kept":1,"entries":[{"seq":1,"at":0,"event":{"kind":"told","input":null,"text":"fix it"}},{"seq":2,"at":0,"event":{"kind":"started","model":null,"folder":null}},{"seq":3,"at":0,"event":{"kind":"wants","tool":"Bash","folder":"/home/dana/site","shows":[{"what":"command","text":"echo \"né\"\n\t\\ \u0001 "}],"needs":["yes"],"covers":"this_call","why":[],"waits_s":1800}}]}
+did {"agent":"agent_00000000010000000000000001","event":{"covers":"this_call","folder":"/home/dana/site","kind":"wants","needs":["yes"],"shows":[{"text":"echo \"né\"\n\t\\ \u0001 ","what":"command"}],"tool":"Bash","waits_s":1800,"why":[]}}
+else agent.permit {"agent":"agent_00000000010000000000000001","request":3,"shown":"5df8bb5a460b9597fddb1474689d0e322ca2dd12e0427f6a084a4f529fa0146a","answer":"allow_once","by":"person","words":null}
+agent.permit {"agent":"agent_00000000010000000000000001","request":3,"shown":"5df8bb5a460b9597fddb1474689d0e322ca2dd12e0427f6a084a4f529fa0146a","answer":"allow_once","by":"person","words":null}
+ok 0 {"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"wants":null,"home":null,"last":4}
+entry {"agent":"agent_00000000010000000000000001","entry":{"seq":4,"at":0,"event":{"kind":"permitted","request":3,"how":"allowed"}}}
+did {"agent":"agent_00000000010000000000000001","event":{"failed":false,"kind":"turn_ended","summary":"done"}}
