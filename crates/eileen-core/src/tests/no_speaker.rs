@@ -8,7 +8,7 @@ use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
 
 use super::calls::microphone;
 use super::jobs::{finished, worker_ready};
-use super::screen::{at_a_pause, deep_answer};
+use super::screen::{at_a_pause, close, deep_answer};
 use super::steering::start;
 use super::{Harness, ask_brain, brain_turn, cli, delta, done, spoken, timer_set, typed};
 use crate::CoreConfig;
@@ -264,6 +264,27 @@ fn news_that_nobody_can_hear_leaves_with_the_question_after_an_answer_beside_it(
     h.step(typed("stop"));
     h.step(BACK);
     assert!(at_a_pause(&mut h).is_empty(), "it is old news by now");
+}
+
+/// An answer can be for the screen alone, and the user can close it once it is read.
+#[test]
+fn news_leaves_after_an_answer_that_is_on_the_panel_alone() {
+    for closes in [false, true] {
+        let mut h = Harness::new();
+        let (_, session) = working(&mut h, "the report");
+        lose(&mut h);
+        h.step(Input::Worker(session, finished()));
+        let turn = ask_brain(&mut h, "Eileen, which rivers are there?");
+        h.step(delta(turn, "---hud---\n| Nile |\n"));
+        h.step(done(turn));
+        if closes {
+            h.step(close());
+        }
+        assert_eq!(h.hud_line(), Some(REPORT), "beside the answer, which leaves the line free");
+        ask_brain(&mut h, "Eileen, and the lakes?");
+        let news = (h.hud_line(), rows(&h));
+        assert_eq!(news, (Some("Thinking..."), vec![]), "the question after that answer");
+    }
 }
 
 /// The user may be away while a script asks, so it does not say that they saw the news.

@@ -802,10 +802,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   whatever that one is about. She counts as having told of a deep answer as she begins to, though the
   next question can cut her off. A lookup that she started herself, or that found nothing, is still
   told of with a hint, which the HUD draws in quotes as something to say, and which the next deep
-  answer clears. "Go on" after an unmute says what was left when she was
-  muted and ends the reply there: what came on the HUD since is not said. While the device still has
-  to report where she stopped, the check cannot know whether "go on" will have anything to play, and
-  takes it for a command that does something; the core's own tests cover that.
+  answer clears. While the device still has to report where she stopped, the check cannot
+  know whether "go on" will have anything to play, and takes it for a command that does something;
+  the core's own tests cover that.
   Tests: `eileen-sim::invariants::tests::questions::*` (each rule kept, and broken by hand),
   `eileen-sim::world::tests::invariant_19_catches_a_question_that_nobody_ends`,
   `eileen-sim::parts::tests::an_empty_answer_ends_well_after_its_calls_with_no_words`,
@@ -880,6 +879,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   Taken: news has a place of its own and does not leave by the clock. Better here: it is told aloud
   once that is possible.
   Not covered: nothing says that no speaker works, so the words on the HUD are the only sign of it.
+  The HUD draws three short lines of its line and one of a job's row, so of a long answer or of news
+  with the worker's own words only the beginning can be read. "Go on" says all of it once a speaker
+  is back. A computer that started with no speaker at all gets no `DeviceChanged` for the first one
+  that is plugged in, so news waits until a reply plays on it.
   A question that may not be for Eileen gets no sign when an older line is there. News that is told
   once a speaker is back clears the line, as it does after an unmute. A device that is back with
   nothing to say so is noticed at the next reply, and news waits until then. "Go on" while the brain
@@ -894,7 +897,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-sim::it::world::an_answer_that_no_speaker_takes_is_shown_and_the_next_one_is_tried_aloud`,
   `eileen-sim::it::world::a_lost_speaker_says_so_before_a_clause_is_ready`,
   `eileen-sim::it::pr_seeds::the_seeds_lose_the_speaker_under_her_words`,
-  `regressions/no-speaker.toml` and `regressions/no-speaker-newer-command.toml`.
+  `regressions/no-speaker.toml`, `regressions/no-speaker-newer-command.toml` and
+  `regressions/go-on-after-a-call.toml`.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test

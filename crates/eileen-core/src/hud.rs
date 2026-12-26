@@ -367,10 +367,14 @@ impl Hud {
         }
     }
 
-    /// Whether the line has an answer to what the user asked last.
+    /// Whether the line or the panel has an answer to what the user asked last, or had one there
+    /// that the user closed.
     pub(crate) fn answered(&self) -> bool {
-        let asked = self.request.map(|request| Owner::turn(request.turn));
-        self.line.is_some() && asked == Some(self.owner)
+        self.request.is_some_and(|Request { turn, .. }| {
+            (self.line.is_some() && self.owner == Owner::turn(turn))
+                || self.shows_reply_of(turn)
+                || self.closed_reply_of(turn)
+        })
     }
 
     /// The words of the line, without the mark of a cut.

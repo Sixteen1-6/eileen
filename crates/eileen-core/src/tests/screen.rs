@@ -25,7 +25,7 @@ fn panel(h: &Harness) -> Option<String> {
 }
 
 /// The user closes the panel.
-fn close() -> Input {
+pub(super) fn close() -> Input {
     Input::User(UserInput::Hud { input: HudInput::DismissPanel, physical: true })
 }
 

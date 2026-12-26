@@ -170,7 +170,8 @@ struct Step {
     replaced: bool,
     /// "Go on" came, which does something if there is a rest to play.
     goes_on: bool,
-    /// The HUD shows an answer that it did not show before, not even as a part of its line.
+    /// The HUD shows an answer that it did not show before, not even as a part of its line, or "go
+    /// on" brought back what the jobs of a call came to.
     shown: bool,
     /// The question whose answer came on the HUD's line while she could have said it.
     unspoken: Option<TurnId>,
@@ -229,6 +230,15 @@ fn panel_answers(new: &HudState, old: Option<&HudState>) -> bool {
 fn had_the_line(new: &HudState, old: Option<&HudState>) -> bool {
     let old = old.and_then(|old| old.speaking.as_deref());
     line_of(new).is_some_and(|line| old.is_some_and(|old| old.contains(line)))
+}
+
+/// Whether the line of `new` tells again what the jobs of a call came to. It answers nothing, but it
+/// can be what "go on" had left to say or to show.
+fn tells_of_a_call(new: &HudState, old: Option<&HudState>) -> bool {
+    let old = old.and_then(|old| old.speaking.as_deref());
+    new.speaking.as_deref().is_some_and(|line| {
+        line.starts_with(AFTER_A_CALL) && !old.is_some_and(|old| old.contains(line))
+    })
 }
 
 impl QuestionWatch {
@@ -401,6 +411,7 @@ impl QuestionWatch {
         let old = self.hud.as_ref();
         self.aloud &= state.mic == MicState::Listening;
         let line = line_answers(state, old);
+        self.step.shown |= self.step.goes_on && tells_of_a_call(state, old);
         if line || panel_answers(state, old) {
             self.step.shown |= !had_the_line(state, old);
             if self.step.answering {

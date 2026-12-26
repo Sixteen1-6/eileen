@@ -603,6 +603,24 @@ fn a_command_that_changes_nothing_takes_no_questions_place() {
         }
     }
 
+    // What the jobs of a call came to is no answer, but it can be the rest, and it may have stood
+    // beside the cue all along.
+    let summary = "During the call, 1 job failed.";
+    for (before, plays) in
+        [("Thinking...", true), ("Thinking... During the call, 1 job failed.", false)]
+    {
+        let mut after_a_call = History::default();
+        let waits = [asks(1), vec![shows(Some(before), None)]].concat();
+        assert_eq!(after_a_call.step(&other(), waits), Ok(()), "asked while muted");
+        let effects = [command("go_on"), vec![shows(Some(summary), None)]].concat();
+        let taken_back = after_a_call.step(&other(), effects);
+        if plays {
+            assert_eq!(taken_back, Ok(()), "the rest takes its place");
+        } else {
+            broken(taken_back, "taken back from the brain for nothing");
+        }
+    }
+
     let mut effects = command("unmute");
     effects.push(says(2));
     broken(History::asked().step(&other(), effects), "taken back from the brain for nothing");
