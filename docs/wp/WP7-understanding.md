@@ -72,7 +72,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
 
 ## Progress
 
-Not started.
+- `wp7/skill-verdicts` stays in draft until WP7's dependencies are met, S1 passes live on the
+  owner's PC and `wp7/fast-path-controls` merges. That first WP7 pull request replaces
+  `SliceResolver` with `eileen_intent::Resolver` and pins the `intent`, `config`, `learn` and
+  `tools/learn` contracts. The draft covers only the verdict part of item 1. Its `eileen-skills`
+  tests show that a correction overrides both praise and a passed check.
 
 ## Surprises
 
