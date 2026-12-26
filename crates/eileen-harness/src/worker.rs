@@ -183,6 +183,7 @@ impl WorkerDriver for ClaudeWorker {
                 Output::Refused(reason) => return Some(WorkerEvent::Refused { reason }),
                 Output::Bypass(on) => return Some(WorkerEvent::Bypass { on }),
                 Output::Service(News(failed)) => return Some(WorkerEvent::Service { failed }),
+                Output::Plan(usage) => return Some(WorkerEvent::RateLimit(usage)),
                 Output::Line(line) => {
                     if matches!(line, Line::Init(_)) {
                         if self.gave_init {
