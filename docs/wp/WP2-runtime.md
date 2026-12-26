@@ -1841,6 +1841,147 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **Tests.** `bridge::tests::a_tool_is_served_without_what_only_eileen_reads` and
     `bridge::tests::each_toolset_is_served_within_its_ceiling`, whose ceilings sit just above
     today's sizes, rounded up to the next 100 bytes.
+- `amend/shell-facts` (amendment, toward acceptance 10, for the rule of `amend/tool-tiers`): a
+  worker's `Bash` call reaches the core with a `PathFact` for every path its line names and a
+  `GitFact` for every repository its git commands may use. The core's parser (`eileen_core::shell`)
+  says what has to be looked up. `paths::shell` follows it on the disk, `paths::trail` one name
+  after the other, `paths::repository` finds the repository the way git does and without running
+  git, and `paths::repository::starts` says whether git would start hooks or other programs there. A
+  path that not every shell would find in the same place is `Unknown`, and a repository that git
+  might not use, or that keeps its files, objects or branches outside the job's folders, has no
+  fact: the person is asked about both. Git uses none that belongs to another user, no bare one that
+  it merely finds and none above another disk's edge, and then `git diff a b` compares any two
+  files, so the core has each of its words looked up. A submodule of the job's repository is the
+  job's own, with the hooks and programs that it names itself. On Linux a name that nothing has is
+  no short name of Windows' any more, for the file tools too. The loopback endpoint does this for
+  `Bash` where it places the paths of the file tools, on the same pool and within the same deadline;
+  a call past the pool's share now waits for its turn. The facts only wait for now: until the core
+  judges lines by them (its slice W2), it refuses every `Bash` call.
+  - **Read.** git
+    ([dec13ab](https://github.com/git/git/tree/dec13ab65fd1479d0d70a320aeac692fd289dcf2): `setup.c`,
+    `config.c`, `submodule.c`, `run-command.c`, `convert.c`, `diff-no-index.c`, `compat/mingw.c`),
+    gitoxide
+    ([4ef6b6f](https://github.com/GitoxideLabs/gitoxide/tree/4ef6b6f18fa2210e5474b60625531c6784b1557a):
+    `gix-discover`, `gix-config`, `gix/src/config/tree`), Codex
+    ([f8cc658](https://github.com/openai/codex/tree/f8cc658d4616a071489aa0d2d67a04b57cb20412):
+    `git-utils/src/trust.rs` and `worktree.rs`, `shell-command/src/parse_command.rs`,
+    `tui/src/get_git_diff.rs`), Microsoft's git
+    ([4bb6096](https://github.com/microsoft/git/tree/4bb60960027d9e21d2a2770d48332de4cf0e7ca4):
+    `config.c`, `git.c`, `odb.c`, `virtualfilesystem.c`), Gemini CLI
+    ([6506765](https://github.com/google-gemini/gemini-cli/tree/65067659da4db7a7f354379b7aa118b3cf2b749a):
+    `commandSafety.ts`, `fsUtils.ts`, `paths.ts`), the runtime of Git Bash
+    ([a8ad84a](https://github.com/git-for-windows/msys2-runtime/tree/a8ad84a61eae60ca6d792fab917b3ca946e39bed):
+    `mount.cc`, `path.cc`, `strfuncs.cc`, `uinfo.cc`, `msys2_path_conv.cc`), git-lfs
+    ([70ab27b](https://github.com/git-lfs/git-lfs/tree/70ab27b7190ed1ff46675cee08bcac90390f5072):
+    `config/git_fetcher.go`, `lfs/attribute.go`, `git/config.go`, `tq/custom.go`) and nbstripout
+    ([17552c9](https://github.com/kynan/nbstripout/tree/17552c9193044aa2f41b36718c2d37a1de7c7911)).
+    Ideas only; no code was copied.
+  - **Taken.** From git what a git directory is, where it looks for one, whose it has to be, and
+    where in its settings a name may stand. From Codex that a `.git` which leads nowhere is a
+    boundary and not a reason to go on upward. From gitoxide its list of the settings that name a
+    program, to compare with.
+  - **Better here.** Codex and Gemini CLI read `..` by the text alone; here a path goes up only
+    where the text and the disk agree. Neither asks what git starts by itself in an agent's command
+    (Codex does for the one diff that it shows itself). Here the hooks and the programs that the
+    settings name are found before the command runs, in submodules too, and by name alone: a place
+    that only might be a setting counts as one, so no spelling that git takes escapes. Neither
+    knows that Git Bash opens `data.exe`, or a link `data.lnk`, for a `data` that nothing has, nor
+    that git may find a repository and not use it, which a line can bring about by itself with
+    `mkdir objects refs` and `> HEAD`.
+  - **Tried** with git 2.54 and git-lfs 3.8 in scratch repositories: which settings start a program
+    while git reads or writes files (`editor`, without a terminal too, `gc.recentObjectsHook` in a
+    commit, an alias `credential-<name>` and what git-lfs fetches with in a checkout are easy to
+    miss), that `git status` runs the filters of a submodule, that the environment's
+    `core.fsmonitor=false` holds there too, that `extensions.refStorage`, new in 2.54, shows the
+    branches of another repository, and that `git diff a keys` prints the file behind a link `keys`
+    once git uses no repository.
+  - **Tests.** By the same rows in Windows' form and in Linux's, over a disk that is made up in the
+    test: `paths::shell::tests`, `paths::trail::tests` and `paths::repository::tests`.
+    `paths::shell::tests::judged` puts the facts through the core's own rule. Over real folders and
+    links: `paths::shell::tests::folders`, whose `a_submodule_that_git_made_is_the_job_s` lets git
+    make one and whose `what_git_compares_without_a_repository_has_been_looked_up` lets it use none,
+    and
+    `paths::repository::tests::real_git::every_setting_that_git_reads_stands_where_one_is_looked_for`,
+    which writes 2,268 spellings of a setting and asks the real git which of them it reads. Through
+    the endpoint's own server: `loopback::server::tests::lines`. Whose a file is:
+    `tests::ipc::owner` in `eileen-supervisor`. What git's index says is in conflict:
+    `paths::repository::tests::conflicts`, and against the real git in
+    `real_git::git_and_the_index_that_is_read_here_name_the_same_files_in_conflict`. And the fuzz
+    target `shell_facts` with 23 seeds.
+  - **Undone to check.** 295 rules of this code, one at a time: the tests notice 294. The other is
+    whether `objects` in a git directory is a link that leads somewhere else, which a second check
+    answers the same way.
+  - **Not verified.** Real links and the comparison with git's own reading run on Linux and macOS
+    only; on Windows the disk is made up in the tests, and `WinPathProbe`'s tests make the
+    junctions. What Git Bash does is from its code, not tried on Windows, and so is Microsoft's git.
+    No test has the rights of an administrator in use, with which Windows gives what they own to the
+    user. Nobody has run the fuzz target for its ten minutes yet.
+  - **Still open.** `PathScope::git_dirs` is empty (`eileen-harness`' `session.rs`, copied in
+    `eileen-cli`'s `wiring/endpoints.rs`), so no repository is the job's own yet: until the harness
+    fills it, a git command is asked about where its repository does not lie in the folder that it
+    runs in, and everywhere once the job has read something from outside. Whoever fills it adds the
+    folder that `core.hooksPath` names. macOS has no `PathProbe`. In Windows' form a `:` in a word
+    (`HEAD:src/a`) has two readings, a stream of a file and a character of Git Bash's, and both have
+    a fact; a word that Git Bash may change on the way (`a/b:/c`) is `Unknown`, and so is one with a
+    character outside ASCII, until the probe can ask Windows what the code page makes of it. So is a
+    name that ends in dots, also for git, where `main...` is a range of commits, as in `git diff
+    main... -- src`. Git Bash's own mounts are `Unknown` until its mount table is read. One session
+    can take every place of the pool; none has a share of its own. What a repository's own files say
+    comes through `GitFiles`, a second way to the disk beside the `PathProbe` of D86; it opens only
+    what the probe has settled. Those reads have no deadline of their own. The call that waits for
+    them has one, but a file server that stops answering in between keeps one of the pool's threads
+    until it answers.
+- `amend/settings-paths` (amendment, toward acceptance 10, on top of `amend/shell-facts`): a worker
+  no longer writes a file unasked from which a program starts by itself later. Until now it could
+  write `.codex/config.toml`, `.mcp.json`, `.vscode/tasks.json` or `.husky/pre-commit` in the job's
+  folder, and the next agent, editor or commit there would have started what the file names, in a
+  session of the user's own that Eileen does not see. Such a path has a class of its own now,
+  `PathClass::ProgramSettings`: to read it is tier 0, to write it is tier 2 and by hand, for the
+  file tools and in a shell line. The names stand in `paths::program_settings`, 98 of them, each
+  with the program that reads it.
+  - **Read.** What others protect: the claude CLI (its [protected
+    paths](https://code.claude.com/docs/en/permission-modes), on 2026-12-25), VS Code
+    ([f5b2b95](https://github.com/microsoft/vscode/tree/f5b2b95fc582): `chatSettings.ts`), Codex
+    ([f8cc658](https://github.com/openai/codex/tree/f8cc658d4616a071489aa0d2d67a04b57cb20412):
+    `protocol/src/permissions.rs`), Zed
+    ([51241d4](https://github.com/zed-industries/zed/tree/51241d4560e9): `tool_permissions.rs`), Roo
+    Code
+    ([b867ec9](https://github.com/RooCodeInc/Roo-Code/tree/b867ec9145750d0ae1ff7f02d35406e9bf2a0b16):
+    `RooProtectedController.ts`) and Gemini CLI
+    ([6506765](https://github.com/google-gemini/gemini-cli/tree/65067659da4db7a7f354379b7aa118b3cf2b749a):
+    `sandboxManager.ts`). And for each name the code or the documentation of the program that reads
+    it, among them opencode, goose, Crush, Cline, Continue, OpenHands, Aider, pi, mise, direnv,
+    nix-direnv, husky, lefthook, pre-commit, prek, hk, CaptainHook, Vim, coc.nvim, Sublime Text's
+    LSP package, Neovim, Helix, Obsidian and Sapling. Ideas only; no code was copied.
+  - **Taken.** From the claude CLI the list that this one began with. From VS Code that the settings
+    of every other agent count too. From Zed that a path counts as it is written and by where it
+    leads, in any case of its letters.
+  - **Better here.** None of them says why a name is on its list. Here each has the program that
+    reads it for its reason, and one test holds the list and its examples together. A name counts
+    only when something starts with no question about what has changed. So some of the claude CLI's
+    went, which only matter once somebody runs a tool (`.npmrc`, `.cargo`, the wrappers of Gradle
+    and Maven) and would have cost a question for many a harmless edit; and the settings of other
+    agents, of mise and prek and a shell's other start files came in. A name counts from the job's
+    own folder on, so a job whose folder lies below `~/.codex/worktrees` is not asked about every
+    file of its own.
+  - **Tests.** Each name with a path that it finds and one that it does not:
+    `paths::program_settings::tests`. The class in both forms, through links and in a shell line:
+    `paths::tests::a_name_from_which_programs_start_sets_a_path_in_the_job_s_folders_apart`,
+    `paths::shell::tests::judged::settings_that_start_programs_are_asked_about_before_they_are_written`
+    and, over real folders,
+    `paths::shell::tests::folders::settings_that_start_programs_are_found_by_every_name_that_opens_them`.
+    What the core makes of it: `tiers::tests` in `eileen-core`. The fuzz target `windows_path` has
+    five more seeds.
+  - **Undone to check.** 28 rules, one at a time: 21 of the matching and of the class's place in the
+    order, and 7 of what the core makes of it. The tests notice all of them.
+  - **Not verified.** None of these programs was started. What each reads, and whether it asks, is
+    from its code or its documentation, at the commit or on the day named in
+    `paths::program_settings` or above.
+  - **Still open.** A list is no proof, and the module says what it cannot see. Outside the job's
+    folders the start file of a shell (`~/.zshrc`) is `Elsewhere`: there any yes will do, a spoken
+    one too, which is less than the same name takes in the job's folder. A flag beside the class, as
+    `git_component` is one, would close that. Until the core asks about a worker's calls (its slice
+    W2), `worker_policy` refuses to write such a file.
 
 ## Surprises
 
@@ -2289,6 +2430,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `TIOCSTI` (read from the terminal driver's rules, not tried). BUILD.md section 2.9 says an unmute counts only from a device, so this waits on
     an amendment; the pull request names the text, and a supervisor change (a new session for
     each child on macOS) that closes the injection.
+- `wp2/clean-stop`: a run that was told to stop could log that a component "returned before
+  shutdown", or end with an error when one failed while it stopped. A shutdown wakes those who wait
+  for it one after the other, and `Run::drive` looks at the stop before it looks at ended
+  components, so one on another thread could end between the two looks. Now the end of a component
+  asks once more whether the run was told to stop (`driver::ends::after_end`), as Mesh's hub does
+  since pull request 1434, where the race was found. Tests: `driver::ends::tests::*`.
 - `wp2/show-unnamed`: `eileen run --console --show-unnamed` prints the words that were not for
   Eileen, in place of how many there were ("heard  without her name: ..."). The console leaves them
   out otherwise, since most of them are the room's. The first live runs dropped requests that had

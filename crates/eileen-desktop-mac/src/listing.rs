@@ -11,7 +11,6 @@ use eileen_contracts::desktop::{Rect, WindowInfo, sanitize};
 use crate::browsers::Browser;
 use crate::ffi::{Described, Frame, Said, SaidWindow};
 use crate::names;
-use crate::seen::Seen;
 
 /// `kCGNormalWindowLevel`: an ordinary window.
 const ORDINARY: i64 = 0;
@@ -41,9 +40,6 @@ pub(crate) struct App {
     pub(crate) browser: Option<Browser>,
     /// What it says of its windows, if it answered.
     pub(crate) says: Option<Said>,
-    /// Its windows that were listed before and that it does not name, as they are on another desktop
-    /// than the user or as it hangs. Without a title is one that did not answer either.
-    pub(crate) unnamed: Vec<SaidWindow>,
 }
 
 impl App {
@@ -63,21 +59,13 @@ impl App {
         ASK_FOR_THE_PERSON.contains(&self.name.as_str())
     }
 
-    /// What is said of one of its windows, by the app or else by the window itself.
-    pub(crate) fn said(&self, number: u32) -> Option<&SaidWindow> {
-        let named = self.says.as_ref().and_then(|says| of(says, number));
-        named.or_else(|| self.unnamed.iter().find(|said| said.number == number))
-    }
-
-    /// Whether one of its windows is a window to the user, by what the app says, or nothing when that
-    /// does not tell.
-    fn has(&self, window: &Described) -> Option<bool> {
-        if self.unnamed.iter().any(|said| said.number == window.number) {
-            return Some(true);
-        }
-        // An app that has no window by its own account does not tell either.
-        let says = self.says.as_ref().filter(|says| !says.windows.is_empty())?;
-        Some(of(says, window.number).is_some_and(|said| !self.is_part(window, said, says)))
+    /// Whether one of its windows on the screen is a window to the user, by what the app says. An app
+    /// that says nothing, or that has no window by its own account, does not tell.
+    fn has(&self, window: &Described) -> bool {
+        let known = self.says.as_ref().filter(|says| !says.windows.is_empty());
+        known.is_none_or(|says| {
+            of(says, window.number).is_some_and(|said| !self.is_part(window, said, says))
+        })
     }
 
     /// Whether a window is only a part of another one, such as the list under an address bar. It has no
@@ -90,18 +78,17 @@ impl App {
     }
 }
 
-/// The processes to ask for `windows`: those with a window to the user, on the screen or not. `seen` is
-/// the list from before.
-pub(crate) fn owners(everywhere: &[Described], seen: &Seen) -> impl Iterator<Item = (u32, bool)> {
+/// The processes to ask for `windows`: those with a window to the user, on the screen or not.
+pub(crate) fn owners(everywhere: &[Described]) -> impl Iterator<Item = (u32, bool)> {
     let mut owners: BTreeMap<u32, bool> = BTreeMap::new();
-    for window in everywhere.iter().filter(|window| shows(window, seen) && is_one(window)) {
+    for window in everywhere.iter().filter(|window| shows(window) && is_one(window)) {
         *owners.entry(window.pid).or_default() |= window.is_on_screen;
     }
     owners.into_iter()
 }
 
 /// The windows that are ones to the user, front to back, then those that are minimized or hidden.
-/// `front` is the process in front, and `seen` the list from before.
+/// `front` is the process in front.
 ///
 /// `everywhere` was read before the apps were asked and `on_screen` after, because an app that puts a
 /// window away does not answer until it has. One that closed meanwhile counts as hidden until the next
@@ -111,14 +98,14 @@ pub(crate) fn windows(
     on_screen: &[Described],
     front: Option<u32>,
     apps: &BTreeMap<u32, App>,
-    seen: &Seen,
 ) -> Vec<WindowInfo> {
     let nobody = App::default();
     let mut windows: Vec<(WindowInfo, i64)> = Vec::new();
-    for window in on_screen.iter().filter(|window| shows(window, seen)) {
+    for window in on_screen.iter().filter(|window| shows(window)) {
         let app = apps.get(&window.pid).unwrap_or(&nobody);
-        if app.asks_for_the_person() || is_one(window) && app.has(window) != Some(false) {
-            windows.push((info(window, app), window.level));
+        if app.asks_for_the_person() || is_one(window) && app.has(window) {
+            let said = app.says.as_ref().and_then(|says| of(says, window.number));
+            windows.push((info(window, app, said), window.level));
         }
     }
     let is_front = |window: &WindowInfo| Some(window.pid) == front;
@@ -137,11 +124,14 @@ pub(crate) fn windows(
         window.is_foreground = true;
     }
     let is_off = |window: &&Described| on_screen.iter().all(|one| one.number != window.number);
-    let away = everywhere.iter().filter(is_off).filter(|window| shows(window, seen));
-    let away = away.filter_map(|window| {
-        let app = apps.get(&window.pid).filter(|app| app.has(window) == Some(true))?;
-        let is_minimized = app.said(window.number)?.is_minimized;
-        Some(WindowInfo { is_minimized, is_cloaked: !is_minimized, ..info(window, app) })
+    let away = everywhere.iter().filter(is_off).filter_map(|window| {
+        let app = apps.get(&window.pid)?;
+        let says = app.says.as_ref()?;
+        let said = of(says, window.number);
+        let said = said.filter(|said| shows(window) && !app.is_part(window, said, says))?;
+        let hidden = info(window, app, Some(said));
+        let is_minimized = said.is_minimized;
+        Some(WindowInfo { is_minimized, is_cloaked: !is_minimized, ..hidden })
     });
     let listed = windows.into_iter().map(|(window, _)| window).chain(away);
     listed.zip(0..).map(|(window, z_order)| WindowInfo { z_order, ..window }).collect()
@@ -151,8 +141,7 @@ fn of(says: &Said, number: u32) -> Option<&SaidWindow> {
     says.windows.iter().find(|said| said.number == number)
 }
 
-fn info(window: &Described, app: &App) -> WindowInfo {
-    let said = app.said(window.number);
+fn info(window: &Described, app: &App, said: Option<&SaidWindow>) -> WindowInfo {
     let name = if app.name.is_empty() { &window.owner } else { &app.name };
     let is_private = app.browser.as_ref().is_some_and(|browser| {
         // A browser that did not answer said nothing about its windows.
@@ -178,11 +167,9 @@ fn info(window: &Described, app: &App) -> WindowInfo {
     }
 }
 
-/// Whether there is something to see of it. One that was listed before counts at any size, because on
-/// its way to the Dock a window shrinks to 36 points while its app answers nobody.
-fn shows(window: &Described, seen: &Seen) -> bool {
-    let is_large = window.frame.w >= LEAST && window.frame.h >= LEAST;
-    window.alpha > 0.0 && (is_large || seen.has_window(window.number))
+/// Whether there is something to see of it.
+fn shows(window: &Described) -> bool {
+    window.alpha > 0.0 && window.frame.w >= LEAST && window.frame.h >= LEAST
 }
 
 /// Whether it is on a level where apps have their windows.

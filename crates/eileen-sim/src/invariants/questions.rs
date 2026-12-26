@@ -575,6 +575,13 @@ impl QuestionWatch {
                     self.speaker.gives_way();
                 }
             }
+        } else if let BusEvent::TurnRouted { route: TurnRoute::Clarify, .. } = event {
+            // It waits for the user's yes to paid credits ([`super::credits`]), in the place of an
+            // older one.
+            self.routed = None;
+            self.step.replaced = true;
+            self.speaker.asked();
+            self.speaker.gives_way();
         } else if let BusEvent::Heard { .. } = event {
             // The core now takes a question that it was unsure of as meant for Eileen.
             let asked = self.asked.as_mut().filter(|asked| ctx.turn == Some(asked.turn));

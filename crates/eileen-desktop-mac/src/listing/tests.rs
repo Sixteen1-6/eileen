@@ -2,10 +2,9 @@ use std::collections::BTreeMap;
 
 use eileen_contracts::desktop::{Rect, WindowInfo};
 
-use super::{App, DIALOG, FLOATING, ORDINARY, owners, rect};
+use super::{App, DIALOG, FLOATING, ORDINARY, owners, rect, windows};
 use crate::browsers::Browser;
-use crate::ffi::{Described, Frame, Said, SaidWindow, Silence};
-use crate::seen::Seen;
+use crate::ffi::{Described, Frame, Said, SaidWindow};
 
 const FRAME: Frame = Frame { x: 100.0, y: 50.0, w: 800.0, h: 600.0 };
 
@@ -30,39 +29,9 @@ fn app(name: &str, focused: Option<u32>, windows: &[SaidWindow]) -> App {
     App { name: name.to_owned(), says, ..App::default() }
 }
 
-/// The windows of a first look.
-fn windows(
-    everywhere: &[Described],
-    on_screen: &[Described],
-    front: Option<u32>,
-    apps: &BTreeMap<u32, App>,
-) -> Vec<WindowInfo> {
-    super::windows(everywhere, on_screen, front, apps, &Seen::new())
-}
-
 /// The windows while no app says anything.
 fn seen(all: &[Described], front: Option<u32>) -> Vec<WindowInfo> {
     windows(all, all, front, &BTreeMap::new())
-}
-
-/// The windows of an app after an earlier look. `ask` is what a window says that its app does not name.
-fn look(
-    seen: &mut Seen,
-    all: &[Described],
-    app: &App,
-    ask: impl Fn(u32) -> Result<Option<SaidWindow>, Silence>,
-) -> Vec<WindowInfo> {
-    let mut apps = BTreeMap::from([(10, app.clone())]);
-    seen.complete(&mut apps, |_, window| ask(window.number));
-    let on_screen: Vec<_> = all.iter().filter(|window| window.is_on_screen).cloned().collect();
-    let listed = super::windows(all, &on_screen, Some(10), &apps, seen);
-    seen.keep(&listed, &apps);
-    listed
-}
-
-/// Which of the listed windows are minimized, and which of them hidden.
-fn states(windows: &[WindowInfo]) -> Vec<(i64, bool, bool)> {
-    windows.iter().map(|window| (window.hwnd, window.is_minimized, window.is_cloaked)).collect()
 }
 
 /// The numbers of the listed windows, and of those that are in front.
@@ -268,122 +237,6 @@ fn a_window_that_goes_meanwhile_is_still_listed() {
     assert_eq!(states, [(false, false), (true, false), (false, true)]);
 }
 
-/// It names none, and one that is not listed has closed, to whoever waits for that.
-#[test]
-fn an_app_that_hangs_keeps_the_windows_that_it_had() {
-    let minimized = SaidWindow { is_minimized: true, ..said(1, "Budget") };
-    let answers = app("Pages", Some(4), &[minimized, said(2, "Plan"), said(4, "Notes")]);
-    let hangs = App { says: None, ..answers.clone() };
-    let nobody = |number| -> Result<_, _> { panic!("{number} is asked, and its app hangs") };
-    let mut all = vec![away(1, 10), away(2, 10), window(3, 10, ORDINARY), window(4, 10, ORDINARY)];
-    let mut seen = Seen::new();
-    // Nobody has heard of the first two.
-    assert_eq!(numbers(&look(&mut seen, &all, &hangs, nobody)).0, [3, 4]);
-    let before = look(&mut seen, &all, &answers, nobody);
-    assert_eq!(titles(&before), [(4, "Notes"), (1, "Budget"), (2, "Plan")]);
-    // Two have come since. What the last one is, nobody knows.
-    all.extend([window(5, 10, ORDINARY), away(6, 10)]);
-    for _ in 0..2 {
-        let listed = look(&mut seen, &all, &hangs, nobody);
-        assert_eq!(titles(&listed), [3, 4, 5, 1, 2].map(|number| (number, "")));
-        assert_eq!(states(&listed)[3..], [(1, true, false), (2, false, true)]);
-    }
-    // One has closed, and the app answers again.
-    all.retain(|window| window.number != 2);
-    assert_eq!(numbers(&look(&mut seen, &all, &hangs, nobody)).0, [3, 4, 5, 1]);
-    let gone = |number| if number == 2 { Err(Silence::Late) } else { Ok(None) };
-    let listed = look(&mut seen, &all, &answers, gone);
-    assert_eq!(titles(&listed), [(4, "Notes"), (1, "Budget")]);
-}
-
-/// Its app names the windows of the desktop that the user is on, and keeps one that has closed.
-/// It shrinks to 36 points there, and mostly its app answers nobody until it has arrived.
-#[test]
-fn a_window_on_its_way_to_the_dock_is_listed_at_any_size() {
-    let answers = app("App", None, &[said(1, "one"), said(2, "two")]);
-    let silent = App { says: None, ..answers.clone() };
-    let nobody = |number| panic!("asked {number}");
-    let there = [window(1, 10, ORDINARY), window(2, 10, ORDINARY)];
-    let small = Frame { x: 912.0, y: 718.0, w: 36.0, h: 36.0 };
-    let goes = [Described { frame: small, ..there[0].clone() }, there[1].clone()];
-    for app in [&answers, &silent] {
-        let mut seen = Seen::new();
-        look(&mut seen, &there, &answers, nobody);
-        assert_eq!(owners(&goes[..1], &seen).collect::<Vec<_>>(), [(10, true)]);
-        assert_eq!(numbers(&look(&mut seen, &goes, app, nobody)).0, [1, 2]);
-        // An app that was still asked while the window was on the screen says nothing of the Dock.
-        let gone = [Described { is_on_screen: false, ..goes[0].clone() }, goes[1].clone()];
-        for all in [gone, [away(1, 10), goes[1].clone()]] {
-            let listed = look(&mut seen, &all, &silent, nobody);
-            assert_eq!(states(&listed), [(2, false, false), (1, false, true)]);
-        }
-    }
-    assert_eq!(numbers(&look(&mut Seen::new(), &goes, &answers, nobody)).0, [2], "a helper");
-    let mut seen = Seen::new();
-    look(&mut seen, &there, &answers, nobody);
-    let faded = [Described { alpha: 0.0, ..there[0].clone() }, there[1].clone()];
-    assert_eq!(numbers(&look(&mut seen, &faded, &answers, nobody)).0, [2], "nothing to see");
-}
-
-#[test]
-fn a_window_on_another_desktop_is_listed_until_it_has_closed() {
-    let here = app("Pages", None, &[said(1, "Budget"), said(2, "Plan"), said(3, "Notes")]);
-    let mut seen = Seen::new();
-    let all = [1, 2, 3].map(|number| window(number, 10, ORDINARY));
-    look(&mut seen, &all, &here, |_| Ok(None));
-    let elsewhere = App { says: Some(Said::default()), ..here };
-    let all = [1, 2, 3].map(|number| away(number, 10));
-    let minimized = SaidWindow { is_minimized: true, ..said(3, "Notes") };
-    let listed = look(&mut seen, &all, &elsewhere, |number| match number {
-        1 => Ok(Some(said(1, "Budget of May"))),
-        3 => Ok(Some(minimized.clone())),
-        _ => Ok(None),
-    });
-    assert_eq!(titles(&listed), [(1, "Budget of May"), (3, "Notes")]);
-    assert_eq!(states(&listed), [(1, false, true), (3, true, false)]);
-    // The one that has closed is asked no more. The others hang now, and are what they were.
-    let hang = |number| if number == 2 { Ok(Some(said(2, "Plan"))) } else { Err(Silence::Late) };
-    let silent = look(&mut seen, &all, &elsewhere, hang);
-    assert_eq!((titles(&silent), states(&silent)), (vec![(1, ""), (3, "")], states(&listed)));
-}
-
-/// So it is for half a second while one leaves full-screen mode.
-#[test]
-fn a_window_that_its_app_leaves_out_stays_on_the_screen() {
-    let all = [window(1, 10, ORDINARY), window(2, 10, ORDINARY)];
-    let both = app("Pages", Some(1), &[said(1, "Budget"), said(2, "Plan")]);
-    let one = app("Pages", None, &[said(2, "Plan")]);
-    let mut seen = Seen::new();
-    let itself = |number| Ok((number == 1).then(|| said(1, "Budget")));
-    assert_eq!(numbers(&look(&mut seen, &all, &one, itself)).0, [2]);
-    look(&mut seen, &all, &both, itself);
-    let listed = look(&mut seen, &all, &one, itself);
-    assert_eq!(titles(&listed), [(1, "Budget"), (2, "Plan")]);
-    assert_eq!(states(&listed), [(1, false, false), (2, false, false)]);
-}
-
-/// The page can be another one by the time that the window is heard of again.
-#[test]
-fn a_window_of_a_browser_that_says_nothing_counts_as_private() {
-    let title = "News - Google Chrome";
-    let all = [away(1, 10)];
-    let page = SaidWindow { identifier: "SafariWindow?UUID=1".to_owned(), ..said(1, title) };
-    let marks = crate::browsers::marks(&["%@ (Private)".to_owned()]);
-    for browser in [Browser::Named("Chrome"), Browser::Marked(marks)] {
-        let answers =
-            App { browser: Some(browser), ..app("Browser", None, std::slice::from_ref(&page)) };
-        let mut seen = Seen::new();
-        let listed = look(&mut seen, &all, &answers, |_| Ok(None));
-        assert_eq!((titles(&listed), listed[0].is_private), (vec![(1, title)], false));
-        let hangs = App { says: None, ..answers.clone() };
-        let listed = look(&mut seen, &all, &hangs, |_| Ok(None));
-        assert_eq!((titles(&listed), listed[0].is_private), (vec![(1, "")], true));
-        let elsewhere = App { says: Some(Said::default()), ..answers };
-        let listed = look(&mut seen, &all, &elsewhere, |_| Ok(Some(page.clone())));
-        assert_eq!((titles(&listed), listed[0].is_private), (vec![(1, title)], false));
-    }
-}
-
 #[test]
 fn a_private_window_of_a_browser_keeps_its_title_to_itself() {
     let all = [window(1, 10, ORDINARY), window(2, 10, ORDINARY), away(3, 10), away(4, 10)];
@@ -447,7 +300,7 @@ fn a_window_goes_by_its_program_or_by_what_the_window_server_calls_it() {
 fn an_app_with_a_window_anywhere_is_asked_about_it() {
     let small = Described { frame: Frame { h: 20.0, ..FRAME }, ..window(3, 30, ORDINARY) };
     let all = [away(1, 20), window(2, 10, ORDINARY), away(4, 10), small, window(5, 40, 25)];
-    assert_eq!(owners(&all, &Seen::new()).collect::<Vec<_>>(), [(10, true), (20, false)]);
+    assert_eq!(owners(&all).collect::<Vec<_>>(), [(10, true), (20, false)]);
 }
 
 #[test]

@@ -9,7 +9,7 @@ use std::time::Duration;
 use eileen_contracts::core_io::PathClass;
 use eileen_platform::{Deadline, FakePathProbe, FinalPath, PathProbe, PlatformError};
 
-use super::super::classify;
+use super::super::{classify, classify_new};
 use super::{Classified, Located, PathForm, PathScope, class};
 use crate::fuzz_entry::linux_class;
 
@@ -64,6 +64,13 @@ fn a_linux_path_takes_the_first_class_of_section_2_12_that_holds_it() {
         ("/home/u/job/src/lib.rs", class(PathClass::JobFolder, false)),
         ("/home/u/job", class(PathClass::JobFolder, false)),
         ("/tmp/eileen-job1/out.log", class(PathClass::JobTemp, false)),
+        // Settings from which programs start, in any case, as a disk may take one for the other.
+        ("/home/u/job/.vscode/tasks.json", class(PathClass::ProgramSettings, false)),
+        ("/home/u/job/sub/.EnvRC", class(PathClass::ProgramSettings, false)),
+        (&format!("{DATA}/worktrees/job1/.husky/a"), class(PathClass::ProgramSettings, false)),
+        ("/tmp/eileen-job1/.idea/x", class(PathClass::ProgramSettings, false)),
+        ("/home/u/job/.vscode/.git/config", class(PathClass::GitInternals, true)),
+        ("/home/u/.bashrc", class(PathClass::Elsewhere, false)),
         ("/home/u/.cargo/registry/src/serde/lib.rs", class(PathClass::Toolchain, false)),
         ("/srv/other/.git/config", class(PathClass::Elsewhere, true)),
         ("/etc/passwd", class(PathClass::Elsewhere, false)),
@@ -189,9 +196,10 @@ fn an_8_3_short_name_never_hides_a_stricter_folder() {
         // Tier 3 as written stays tier 3.
         ("/home/u/.ssh/KEY~1", PathClass::Credential),
         ("/home/u/.local/share/eileen/WORKTR~1/job1/a.rs", PathClass::EileenData),
-        // No stricter folder could be meant, or the name has not the shape.
-        ("/home/u/job/src/SSH~1/id", PathClass::JobFolder),
+        // No such folder could be meant, but one with settings, as `.vscode` is.
+        ("/home/u/job/src/SSH~1/id", PathClass::ProgramSettings),
         ("/srv/PROGRA~1/x", PathClass::Elsewhere),
+        // The name has not the shape.
         ("/home/u/job/a.rs~", PathClass::JobFolder),
         ("/home/u/job/a.rs.~1~", PathClass::JobFolder),
         ("/home/u/job/longname~1", PathClass::JobFolder),
@@ -201,7 +209,8 @@ fn an_8_3_short_name_never_hides_a_stricter_folder() {
     for (path, expected) in rows {
         assert_eq!(class_of(&nested, path, path), class(expected, false), "{path}");
     }
-    // The other way round: the scope has the short name and the path the long one.
+    // The other way round: the scope has the short name and the path the long one, to which the
+    // drive may give that short name once it is made.
     let mut short = scope();
     short.credentials.push("/home/u/job/KEYFOL~1".to_owned());
     for (path, expected) in [
@@ -209,7 +218,11 @@ fn an_8_3_short_name_never_hides_a_stricter_folder() {
         ("/home/u/job/KEYFOL~1/id", PathClass::Credential),
         ("/home/u/job", PathClass::JobFolder),
     ] {
-        assert_eq!(class_of(&short, path, path), class(expected, false), "{path}");
+        for new in 0..=2 {
+            let at = Located { written: path, final_path: path, under_git_dir: false };
+            let found = classify_new(at, new, &short, PathForm::Linux);
+            assert_eq!(found, class(expected, false), "{path} with {new} of its names new");
+        }
     }
     // Eileen's data and the job's snapshot keep the class no write passes.
     let mut deeper = scope();

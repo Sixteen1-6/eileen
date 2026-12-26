@@ -343,7 +343,8 @@ async fn a_window_closes_unless_its_app_asks_first() {
     app.quit().await;
 }
 
-/// The user can turn to another desktop while the app asks.
+/// The user can turn to another desktop while the app asks. Whether its app still names the window then
+/// is up to the app.
 #[tokio::test]
 async fn a_window_that_asks_first_is_open_on_a_desktop_that_the_user_has_left_too() {
     let mut app = App::open("Asks There", &["sheet:100,340,300,200"]).await;
@@ -352,7 +353,8 @@ async fn a_window_that_asks_first_is_open_on_a_desktop_that_the_user_has_left_to
     let close = spawn_named("close", move || CONTROL.close(window, HANG)).unwrap();
     app.asks().await;
     other.have("fill 0").await;
-    until(|| listed(&app, window).unwrap().is_cloaked.then_some(())).await;
+    let has_left = || listed(&app, window).is_none_or(|listed| listed.is_cloaked);
+    until(|| has_left().then_some(())).await;
     // Time enough for the change to look at the window a few times more.
     ended(ChildSpec::new("sleep", "/bin/sleep").args(["0.2"])).await;
     assert!(!close.is_finished(), "it is open on the other desktop");

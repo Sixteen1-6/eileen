@@ -238,7 +238,9 @@ is still open. The platform-neutral parts that need no window are built ahead of
   that the core does not hear do nothing. A click that only stops something, as one that mutes does,
   counts by where its button was when the click was made, however late the HUD hears of it. The loop
   is tested on a surface that a test plays, also with what the core, the user and the windows do in a
-  random order. The binary runs it once a system has a surface.
+  random order. On a Mac the binary runs it in the windows of `eileen-hud-mac`
+  ([WP13-macos.md](WP13-macos.md), "The HUD's program on a Mac"); elsewhere it says that it is not
+  built yet.
 
 ## Surprises
 

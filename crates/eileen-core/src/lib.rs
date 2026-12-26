@@ -21,6 +21,9 @@
 //!   snapshot's counters, and the compare and set of a `UserInput::MutePress`: it unmutes only
 //!   the mute whose number it names, every other press mutes, and the HUD state names the last
 //!   press taken (`HudState::mute`, `docs/wp/WP2-runtime.md`, `wp2/press-answer`).
+//! - Her question about paid usage credits (`credits`, section 2.3): the limits of the plan that
+//!   credits pay past, what the user said to each, and the question for the brain that waits. A job
+//!   that waits keeps so in `job`.
 //! - [`handoff`], pure and cloneable: handoffs to screen drivers (section 2.18), not used yet.
 //! - [`lifecycle`], pure and cloneable: the job registry `Core::step` keeps, with the job states
 //!   and their one legal graph, names, slugs and fan-out ordinals given at accept, the approval
@@ -36,8 +39,9 @@
 //!   dispatch before routing and admission, its sentence also the call's result.
 //! - [`CorePorts`] and [`CoreConfig`]: what the runtime hands the core at start, with
 //!   [`LocalTime`], the PC's offsets from UTC and when they change.
-//! - [`shell`], pure, not used yet: a worker's command line read as every shell reads it, with
-//!   its folders and paths (section 2.12), and the `shell_command` fuzz target (`fuzz_entry`).
+//! - [`shell`], pure: a worker's command line read as every shell reads it, with its folders and
+//!   paths (section 2.12), which `eileen-runtime` looks up, and the `shell_command` fuzz target
+//!   (`fuzz_entry`).
 //! - [`tiers`], pure, not used yet: what a worker's tool call is, its tier and why (section 2.12),
 //!   what it takes to run, and whether it meets a limit that holds in every mode (section 2.20).
 //!
@@ -70,6 +74,10 @@
 //!   Text without a letter or a digit counts as nothing, since the voice is silent on it. When its
 //!   calls to the model get no answer the HUD says so, and it ends with the reason within ten
 //!   seconds of the first.
+//! - Once paid credits go on in the place of a limit that is used up, no question goes to the brain,
+//!   and no job begins or goes on, until the user says yes to her question: by voice, click or key,
+//!   never with typed words or a tool. The yes holds until that limit resets, and so does a no. At
+//!   the reset the jobs go on by themselves (invariant 19).
 //! - Barge-in ducks at the first window, pauses at the third consecutive one and resolves within
 //!   600 ms of the pause (invariant 2); the brain is told exactly the heard prefix (invariant 3).
 //! - Mute and calls silence speech and earcons (invariant 9). During a call only speech that
@@ -183,6 +191,8 @@
 //!   speech as loading, so strict replay can start only from a checkpoint taken at the core's
 //!   start until the snapshot carries them (section 3.3.16). The latest plan usage is in the
 //!   snapshot; the anticipated lookup a deep answer allows is not.
+//! - The user's yes to paid credits is not in the snapshot, nor is the model whose limit it was: a
+//!   resumed core takes the limit for the brain's, and asks at the first question.
 //! - The HUD's line holds at most 4 KiB, a call's job notice 2 KiB after JSON escaping and the
 //!   answer panel 32 KiB after JSON escaping: model text has no bound, and the whole HUD state
 //!   must fit one line of the HUD pipe. A line, notice or panel cut at its limit ends with
@@ -209,6 +219,7 @@ pub mod call_frames;
 mod clauses;
 mod clock;
 mod control;
+mod credits;
 #[doc(hidden)]
 pub mod fuzz_entry;
 pub mod guest;
@@ -257,6 +268,7 @@ use crate::addressee::{Floor, Window};
 use crate::announce::{Announcement, Queue};
 use crate::brain::Brain;
 use crate::call_frames::CallFrames;
+use crate::credits::Credits;
 use crate::hud::{Hud, ScreenPart};
 use crate::job::Jobs;
 use crate::life::SpeechLife;
@@ -393,6 +405,8 @@ pub struct Core {
     brain: Brain,
     jobs: Jobs,
     plan_usage: PlanUsage,
+    /// Whether paid credits pay for answers, and what the user said to that.
+    credits: Credits,
     held_hooks: VecDeque<worker::HeldHook>,
     announcements: Queue,
     timers: Timers,
@@ -455,6 +469,7 @@ impl Core {
             brain: Brain::default(),
             jobs: Jobs::resumed(resumed.jobs.clone()),
             plan_usage: resumed.plan_usage,
+            credits: Credits::default(),
             held_hooks: VecDeque::new(),
             announcements: Queue::default(),
             timers,
@@ -488,7 +503,9 @@ impl Core {
             self.stepped = true;
             self.interrupt_unfinished(&mut cx);
             self.resume_mute(&mut cx);
+            self.resume_credits(&cx);
         }
+        self.credits_due(&mut cx);
         if !self.life.started() {
             self.boot(&mut cx);
         }
@@ -524,6 +541,8 @@ impl Core {
             | Input::Machine(_) => {}
         }
         self.answer_held_hooks(&mut cx);
+        self.settle_jobs(&mut cx);
+        self.ask_about_credits(&mut cx);
         self.announce(&mut cx);
         self.refresh_hud(&mut cx);
         self.seq = cx.seq;
@@ -536,7 +555,7 @@ impl Core {
         let mut snapshot = self.resumed.clone();
         snapshot.v = 1;
         snapshot.jobs = self.jobs.all().to_vec();
-        snapshot.plan_usage = self.plan_usage;
+        snapshot.plan_usage = self.plan_to_keep();
         snapshot.muted = self.turns.muted();
         snapshot.conversation_until = self.window.closes_at();
         snapshot.counters.insert(COUNTER_SEQ.to_owned(), self.seq);
@@ -588,6 +607,9 @@ impl Core {
             | VoiceEvent::SpeechEnded { turn }
                 if self.handled.contains(turn) => {}
             VoiceEvent::SpeechStarted { turn, replayed, frame, .. } => {
+                // An open turn goes on after a pause here, or its start was lost.
+                let begins = !replayed && self.turns.hearing() != Some(turn);
+                self.credits.hears(turn, begins.then_some(cx.now));
                 self.hear(turn, replayed, Some(frame));
                 self.floor.started(turn, cx.now, frame);
             }
@@ -684,9 +706,15 @@ impl Core {
                     self.typed(cx, &words, TurnSource::Hud);
                 }
             }
-            UserInput::Approve(_)
-            | UserInput::Deny(_)
-            | UserInput::PauseDesktopJobs
+            UserInput::Approve(id) => self.answers_by_hand(cx, id, true, TurnSource::Hotkey),
+            UserInput::Deny(id) => self.answers_by_hand(cx, id, false, TurnSource::Hotkey),
+            UserInput::Hud { input: HudInput::Approve(id), physical: true } => {
+                self.answers_by_hand(cx, id, true, TurnSource::Hud);
+            }
+            UserInput::Hud { input: HudInput::Deny(id), physical: true } => {
+                self.answers_by_hand(cx, id, false, TurnSource::Hud);
+            }
+            UserInput::PauseDesktopJobs
             | UserInput::StartAnyway(_)
             | UserInput::Hud { .. }
             | UserInput::DictationKey(_)
@@ -709,7 +737,9 @@ impl Core {
             Some(TimerKind::Greyed) => self.hud.ungrey(),
             Some(TimerKind::Panel) => self.show_screen(cx, ScreenPart::Lines),
             Some(TimerKind::Patience) => self.brain_patience_over(cx),
-            Some(TimerKind::Announce | TimerKind::WorkerHooks) | None => {}
+            Some(TimerKind::Question) => self.question_timer(cx),
+            Some(TimerKind::Reset) => self.reset_timer(),
+            Some(TimerKind::Announce | TimerKind::WorkerHooks | TimerKind::Answer) | None => {}
         }
     }
 }

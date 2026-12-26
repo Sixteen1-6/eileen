@@ -7,7 +7,6 @@
 //   palette   one that floats above the windows of its app
 //   high      one far above those of every app, where macOS puts its own questions
 //   whole     one that covers the whole screen, the menu bar too, whatever its place says
-//   notch     one that leaves some of the screen free in full-screen mode, as beside a notch
 //   steps     one whose size changes by 90 by 70 points at a time
 //   fixed     one that keeps its size
 //   inside    one that its app keeps on the first screen as a whole
@@ -19,19 +18,13 @@
 //   last      one that closes, and whose app then does nothing until it has an answer
 //   hides     one that its app hides instead of closing it
 //   stuck     one that comes back from being minimized, and whose app then does nothing for 3 seconds
-//   controls  one with a control of each kind that a test reads, and a list of 1,000 rows
 //
 // The first is in front. While the folder holds a file called "open" it keeps a file "state" there:
 // its process, whether it is the app in front, how many orders it has carried out and the numbers of
 // its windows that show. An order is a line of the file "orders" there, such as "minimize 0" for its
 // first window. The app ends when "open" is gone, and after a minute in any case, so that a test which
 // is killed leaves nothing on the screen.
-//
-// With "hold" for its only window it opens nothing. It holds the Shift key down until "open" is gone, as
-// a hand on the keyboard does. With "send" it presses that key for as long, as a program does that types
-// for the user, and with "listen" it has the microphone open, as a call does.
 
-#import <AudioToolbox/AudioToolbox.h>
 #import <Cocoa/Cocoa.h>
 
 static NSString *folder;
@@ -63,17 +56,6 @@ static NSWindow *opened(NSString *description);
 - (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen {
     (void)screen;
     return frame;
-}
-@end
-
-// Has less of the screen than there is.
-@interface Notch : NSObject <NSWindowDelegate>
-@end
-
-@implementation Notch
-- (NSSize)window:(NSWindow *)window willUseFullScreenContentSize:(NSSize)size {
-    (void)window;
-    return NSMakeSize(size.width, size.height - 80);
 }
 @end
 
@@ -140,59 +122,6 @@ static NSWindow *opened(NSString *description);
 }
 @end
 
-// The rows of the list.
-@interface Rows : NSObject <NSTableViewDataSource, NSTableViewDelegate>
-@end
-
-@implementation Rows
-- (NSInteger)numberOfRowsInTableView:(NSTableView *)table {
-    (void)table;
-    return 1000;
-}
-- (NSView *)tableView:(NSTableView *)table
-    viewForTableColumn:(NSTableColumn *)column
-                   row:(NSInteger)row {
-    (void)table, (void)column;
-    return [NSTextField labelWithString:[NSString stringWithFormat:@"Row %ld", (long)row]];
-}
-@end
-
-static NSTableView *list;
-
-static NSView *controls(void) {
-    NSButton *save = [NSButton buttonWithTitle:@"Save" target:nil action:nil];
-    save.identifier = @"save-button";
-    NSButton *grey = [NSButton buttonWithTitle:@"Delete" target:nil action:nil];
-    grey.enabled = NO;
-    NSButton *box = [NSButton checkboxWithTitle:@"Remember me" target:nil action:nil];
-    NSTextField *town = [NSTextField textFieldWithString:@"Boston"];
-    town.placeholderString = @"Town";
-    NSTextField *secret = [NSSecureTextField textFieldWithString:@"hunter2"];
-    secret.placeholderString = @"Password";
-    NSPopUpButton *color = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
-    [color addItemsWithTitles:@[ @"Red", @"Green" ]];
-    NSSlider *slider = [NSSlider sliderWithValue:30 minValue:0 maxValue:100 target:nil action:nil];
-    slider.accessibilityLabel = @"Loudness";
-    static Rows *rows;
-    if (!rows) rows = [[Rows alloc] init];
-    list = [[NSTableView alloc] init];
-    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"name"];
-    column.title = @"Name";
-    [list addTableColumn:column];
-    list.dataSource = rows;
-    list.delegate = rows;
-    NSScrollView *scroll = [[NSScrollView alloc] init];
-    scroll.documentView = list;
-    scroll.hasVerticalScroller = YES;
-    [scroll.widthAnchor constraintEqualToConstant:300].active = YES;
-    [scroll.heightAnchor constraintEqualToConstant:140].active = YES;
-    NSStackView *all = [NSStackView stackViewWithViews:@[
-        save, grey, box, [NSTextField labelWithString:@"Total: 5"], town, secret, color, slider, scroll
-    ]];
-    all.orientation = NSUserInterfaceLayoutOrientationVertical;
-    return all;
-}
-
 static NSWindow *opened(NSString *description) {
     NSArray<NSString *> *parts = [description componentsSeparatedByString:@":"];
     NSArray<NSString *> *place = [parts[1] componentsSeparatedByString:@","];
@@ -222,15 +151,11 @@ static NSWindow *opened(NSString *description) {
     static Asker *asker;
     static Inside *inside;
     static Late *late;
-    static Notch *notch;
     if (!asker) asker = [[Asker alloc] init];
     if (!inside) inside = [[Inside alloc] init];
     if (!late) late = [[Late alloc] init];
-    if (!notch) notch = [[Notch alloc] init];
     if ([@[ @"sheet", @"question", @"last", @"hides", @"stuck" ] containsObject:kind]) window.delegate = asker;
-    if ([kind isEqualToString:@"controls"]) window.contentView = controls();
     if ([kind isEqualToString:@"inside"]) window.delegate = inside;
-    if ([kind isEqualToString:@"notch"]) window.delegate = notch;
     window.title = kind;
     [window setFrame:frame display:YES];
     if ([kind isEqualToString:@"late"]) window.delegate = late;
@@ -248,12 +173,6 @@ static void carryOut(NSString *order, NSArray<NSWindow *> *windows) {
         [window deminiaturize:nil];
     } else if ([verb isEqualToString:@"hide"]) {
         [NSApp hide:nil];
-    } else if ([verb isEqualToString:@"close"]) {
-        // The app keeps the window, as for the next time that somebody opens it.
-        [window close];
-    } else if ([verb isEqualToString:@"undock"]) {
-        // The app has no place in the Dock any more.
-        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
     } else if ([verb isEqualToString:@"type"]) {
         // It gets what the user types, and stays behind the others.
         [window makeKeyWindow];
@@ -261,10 +180,9 @@ static void carryOut(NSString *order, NSArray<NSWindow *> *windows) {
         // The user turns to it.
         [window makeKeyAndOrderFront:nil];
     } else if ([verb isEqualToString:@"ask"]) {
-        // A sheet, as an app asks whether to save something. It gets what the user types.
+        // A sheet, as an app asks whether to save something.
         NSWindow *sheet = opened(@"asks:0,0,300,160");
         [window beginSheet:sheet completionHandler:^(NSModalResponse answer) { (void)answer; }];
-        while (!sheet.isKeyWindow && isWanted()) takeAnEvent();
     } else if ([verb isEqualToString:@"answer"]) {
         // What a sheet of its asks before it closes, and then it does.
         [window endSheet:window.attachedSheet];
@@ -280,9 +198,6 @@ static void carryOut(NSString *order, NSArray<NSWindow *> *windows) {
         [window toggleFullScreen:nil];
         while (!isThere && isWanted()) takeAnEvent();
         [NSNotificationCenter.defaultCenter removeObserver:heard];
-    } else if ([verb isEqualToString:@"scroll"]) {
-        // The list, until this row shows.
-        [list scrollRowToVisible:number];
     } else if ([verb isEqualToString:@"animate"]) {
         // What a screen reader or a tool like it turns on: a new size then shows by and by.
         [NSApp accessibilitySetValue:@YES forAttribute:@"AXEnhancedUserInterface"];
@@ -293,62 +208,10 @@ static void carryOut(NSString *order, NSArray<NSWindow *> *windows) {
     }
 }
 
-// Presses the Shift key or lets go of it: as if the keyboard had said so, or in the session alone.
-static void press(CGEventTapLocation at, BOOL isDown) {
-    CGEventRef event = CGEventCreateKeyboardEvent(NULL, 56, isDown);
-    CGEventPost(at, event);
-    CFRelease(event);
-}
-
-static void heard(void *nothing, AudioQueueRef queue, AudioQueueBufferRef sound,
-                  const AudioTimeStamp *since, UInt32 count, const AudioStreamPacketDescription *packets) {
-    (void)nothing, (void)since, (void)count, (void)packets;
-    AudioQueueEnqueueBuffer(queue, sound, 0, NULL);
-}
-
-static BOOL listens(void) {
-    AudioStreamBasicDescription format = {
-        .mSampleRate = 16000,
-        .mFormatID = kAudioFormatLinearPCM,
-        .mFormatFlags = kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
-        .mBytesPerPacket = 2,
-        .mFramesPerPacket = 1,
-        .mBytesPerFrame = 2,
-        .mChannelsPerFrame = 1,
-        .mBitsPerChannel = 16,
-    };
-    AudioQueueRef queue = NULL;
-    if (AudioQueueNewInput(&format, heard, NULL, NULL, NULL, 0, &queue)) return NO;
-    for (int nth = 0; nth < 3; nth++) {
-        AudioQueueBufferRef sound;
-        if (AudioQueueAllocateBuffer(queue, 3200, &sound)) return NO;
-        AudioQueueEnqueueBuffer(queue, sound, 0, NULL);
-    }
-    return AudioQueueStart(queue, NULL) == 0;
-}
-
 int main(int count, const char **arguments) {
     @autoreleasepool {
         folder = @(arguments[1]);
         end = [NSDate dateWithTimeIntervalSinceNow:60];
-        if (count == 3 && [@(arguments[2]) isEqualToString:@"listen"]) {
-            if (!listens()) return 1;
-            while (isWanted()) [NSThread sleepForTimeInterval:0.02];
-            return 0;
-        }
-        if (count == 3 && [@(arguments[2]) isEqualToString:@"hold"]) {
-            press(kCGHIDEventTap, YES);
-            while (isWanted()) [NSThread sleepForTimeInterval:0.02];
-            press(kCGHIDEventTap, NO);
-            return 0;
-        }
-        if (count == 3 && [@(arguments[2]) isEqualToString:@"send"]) {
-            for (; isWanted(); [NSThread sleepForTimeInterval:0.02]) {
-                press(kCGSessionEventTap, YES);
-                press(kCGSessionEventTap, NO);
-            }
-            return 0;
-        }
         int process = NSProcessInfo.processInfo.processIdentifier;
         NSApplication *app = NSApplication.sharedApplication;
         [app setActivationPolicy:NSApplicationActivationPolicyRegular];

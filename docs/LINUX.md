@@ -273,7 +273,7 @@ The Windows design's safety rests on Job Objects, named-pipe caller checks and p
   - `BrowserProfile`: #648's browsers in Linux's folders. Firefox's `~/.mozilla`, Ubuntu's snap Firefox's whole `~/snap/firefox` (its profile is under `common/.mozilla`) and `~/.config/mozilla` [inferred: where newer Firefox releases keep a new profile]; under `~/.config`, Chrome's channels (`google-chrome`, `google-chrome-beta`, `google-chrome-unstable`), `chromium`, Edge's (`microsoft-edge`, `microsoft-edge-beta`, `microsoft-edge-dev`), `BraveSoftware`, `vivaldi` and `opera`; Ubuntu's snap Chromium's whole `~/snap/chromium`, and the snaps `brave`, `opera` and `vivaldi` the same way; GNOME Web's `~/.local/share/epiphany` and `~/.config/epiphany`; the same names under `~/.cache`, since Linux keeps a browser's cache apart from its profile; and the Flatpak browsers by app ID under `~/.var/app` (`org.mozilla.firefox`, `com.google.Chrome`, `com.google.ChromeDev`, `org.chromium.Chromium`, `com.microsoft.Edge`, `com.microsoft.EdgeDev`, `com.brave.Browser`, `com.opera.Opera`, `com.vivaldi.Vivaldi`, `org.gnome.Epiphany`). Never all of `~/.var/app`, which would raise every Flatpak app's data to tier 3: the lists hold folders, each matching every path under it, and no glob. A folder under `~/.config`, `~/.local/share` or `~/.cache` is listed under `XDG_CONFIG_HOME`, `XDG_DATA_HOME` or `XDG_CACHE_HOME` too when that is set, the default kept, as #648 lists a moved folder in both places.
   - `Toolchain`: #648's toolchains, only the folders a tool keeps its packages in, each where the tool keeps it now: cargo's `registry` and `git` under `CARGO_HOME` (`~/.cargo` by default), rustup's `toolchains` under `RUSTUP_HOME` (`~/.rustup`), npm's global `lib/node_modules` under `NPM_CONFIG_PREFIX` when that is set (a Unix prefix keeps them in `lib/`, where Windows' keeps them at its top), and uv's cache (`UV_CACHE_DIR`, else `uv` under `XDG_CACHE_HOME`, `~/.cache/uv` by default). Never all of `~/.cargo`, which holds cargo's credentials, nor `/usr` or `/opt`, which hold far more than a toolchain and would lower every file in them; a variable that names a root, or a folder that holds the home folder or a tier 3 entry, lists nothing and is named, as #648's `too_wide` has it.
   - Paths are canonicalised with `openat2` and `RESOLVE_NO_SYMLINKS` where a write must stay inside a job folder.
-  - Linux is case-sensitive, except on the mounts that are not: the `/mnt/<drive>` DrvFs mounts under WSL, FAT and exFAT drives, and ext4 directories with casefolding. The classifier has no fact about the mount, so it errs strict both ways (`wp10/path-classes-linux`): the job's folders match by their exact names on every mount, so a job folder on one that folds case, spelled in another case, is asked about; tier 3 folders match in any case on every mount; and a path that would lie in a tier 3 folder, a git directory or the snapshot if an 8.3 short name in it (`SSH~1`) stood for that folder's is `Unknown`, since such a mount opens a file by either name. The `.git` spelling rules of pull request #18 apply on every mount too: they only make a write stricter, and git reads its own (`core.protectNTFS`) the same way on every OS.
+  - Linux is case-sensitive, except on the mounts that are not: the `/mnt/<drive>` DrvFs mounts under WSL, FAT and exFAT drives, and ext4 directories with casefolding. The classifier has no fact about the mount, so it errs strict both ways (`wp10/path-classes-linux`): the job's folders match by their exact names on every mount, so a job folder on one that folds case, spelled in another case, is asked about; tier 3 folders match in any case on every mount; and a path that would lie in a tier 3 folder, a git directory or the snapshot if an 8.3 short name in it (`SSH~1`, when something there has it) stood for that folder's is `Unknown`, since such a mount opens a file by either name. The `.git` spelling rules of pull request #18 apply on every mount too: they only make a write stricter, and git reads its own (`core.protectNTFS`) the same way on every OS.
   - Under WSL, the Windows user's credential folders reach Linux as `/mnt/c/Users/<name>/.ssh` and similar, and are to be `Credential` too. Not built: nothing in Linux's environment names that Windows user, so today they are `Elsewhere`, which the core does not pass.
 
 ## 6. Testing on Linux
@@ -390,10 +390,11 @@ WSL2 is fine for the neutral crates and the D-Bus fakes. It is not a Linux deskt
      - The brain: `wp10/brain-env-unix` (its `HOME`) and `wp10/claude-locator-linux`.
      - The Claude job: `wp10/path-classes-linux`, `wp10/path-places-linux`, `wp10/worker-path-linux`, `wp10/jobs-folder` and `wp10/run-job-linux`.
      - The times: `wp10/answer-times`.
-     - Not there yet, on any OS: echo cancellation, and an interruption that takes effect while the person is still speaking. Both are the voice group's; the first is the owner's open #1288. So the steps below need headphones, and their "stop" works once the word has been said and recognized.
+     - Echo cancellation: the owner's #1469 takes what the speakers play out of what Eileen hears. It works on virtual devices ([echo-merged-linux.md](wp/WP10-linux/echo-merged-linux.md)), and nobody has tried it on Linux in a real room, so the steps below keep their headphones.
+     - Not there yet, on any OS: an interruption that takes effect while the person is still speaking, which is the voice group's. So "stop" in the steps below works once the word has been said and recognized.
    - CI holds the slice on stand-ins alone, a recording, a file, scripted words and the scripted `claude` (`eileen-cli::it::run::e2e`, `eileen-shell-linux::it::run_stop::e2e` and `eileen-shell-linux::it::run_job::e2e`).
-   - **The attended run of S1-L.** A person takes these steps in this order, at a real Ubuntu 26.04 GNOME desktop. Nobody has taken them yet; [live-run-steps-linux.md](wp/WP10-linux/live-run-steps-linux.md) says what of them was checked and how, and has the table for the results.
-     1. **The machine.** Ubuntu 26.04 with GNOME on Wayland, on real hardware and logged in to its desktop: never WSL2 or a virtual machine, and never the owner's PC (BUILD.md 6.12's Desktop). Headphones with a microphone that works, on for the whole run: from open speakers Eileen hears herself. Ubuntu's AppIndicator extension on, without which there is no tray icon and the mute key does not unmute: `gnome-extensions list --enabled` names `ubuntu-appindicators@ubuntu.com`. Nothing else using the microphone, or its indicator in the top bar stays on.
+   - **The attended run of S1-L.** A person takes these steps in this order, at a real Ubuntu 26.04 GNOME desktop. Nobody has taken them yet; [live-run-steps-linux.md](wp/WP10-linux/live-run-steps-linux.md) says what of them was checked and how, and has the table for the results. On a computer with no microphone, take "The run without a microphone" below first.
+     1. **The machine.** Ubuntu 26.04 with GNOME on Wayland, on real hardware and logged in to its desktop: never WSL2 or a virtual machine, and never the owner's PC (BUILD.md 6.12's Desktop). Headphones with a microphone that works, on for the whole run: echo cancellation on open speakers is untried here. Ubuntu's AppIndicator extension on, without which there is no tray icon and the mute key does not unmute: `gnome-extensions list --enabled` names `ubuntu-appindicators@ubuntu.com`. Nothing else using the microphone, or its indicator in the top bar stays on.
      2. **What to install.** The packages first, then Rust and the clone by section 11's step 2, run in the home folder so that the clone is `~/eileen`. No folder above the clone may be named `.claude`: Eileen gives `claude` no path from under one.
 
         ```sh
@@ -451,6 +452,64 @@ WSL2 is fine for the neutral crates and the D-Bus fakes. It is not a Linux deskt
      14. **The end.** Ctrl+C in the first terminal: the shell's prompt comes back, and the tray's icon and the microphone indicator are gone.
 
      What to keep: the console's text from step 7 on, copied from the terminal and read through first, since it holds every word that was heard; the lines of the second terminal; whether each step went as written, and what happened where it did not; the head (`git -C ~/eileen rev-parse --short HEAD`), that it is a debug build, and the date; the versions of Ubuntu (`lsb_release -ds`), GNOME Shell (`gnome-shell --version`), the kernel (`uname -r`) and claude; and whether the headset is wired, USB or Bluetooth. Never the computer's make or model, a user or a host name, or a path under the home folder. They go into the table of [live-run-steps-linux.md](wp/WP10-linux/live-run-steps-linux.md).
+   - **The run without a microphone.** For a computer that has none: Eileen's own voice says three questions into a file, the file takes the microphone's place, and her answers come from the speakers. It tries the recognizer, the end of a turn, the answers and the voice, and gives their times. It tries no microphone, no room and no person's way of speaking, so it stands in for none of the steps above. Nobody has taken it on Ubuntu 26.04 yet; [run-without-microphone.md](wp/WP10-linux/run-without-microphone.md) says what of it was checked, and where the wait for an answer goes.
+     1. **The programs and the models.** Steps 2 to 4 of the attended run, then the stand-in for `claude`, which needs no sign-in:
+
+        ```sh
+        cd ~/eileen && cargo xtask build -p eileen-stub-harness
+        ```
+
+     2. **The questions**, in a folder of their own that borrows the models. The voice writes 24 kHz, which `--audio-source` does not take on Linux, so the Python lines write each sample twice, for 48 kHz, and put 8 s of quiet before, between and after the questions. Nothing here prints anything. `aplay q1.wav` checks the speakers and the volume.
+
+        ```sh
+        mkdir -p ~/eileen-test/data && cd ~/eileen-test
+        ln -sfn ~/.local/share/eileen/models data/models
+        ~/eileen/target/debug/eileen voice render "Eileen, what time is it?" --out q1.wav
+        ~/eileen/target/debug/eileen voice render "What time is it?" --out q2.wav
+        ~/eileen/target/debug/eileen voice render "Eileen, when is my next meeting?" --out q3.wav
+        python3 -I - asked.wav q1.wav q2.wav q3.wav <<'EOF'
+        import sys, wave
+        quiet = bytes(2 * 48_000 * 8)
+        with wave.open(sys.argv[1], "wb") as asked:
+            asked.setparams((1, 2, 48_000, 0, "NONE", ""))
+            asked.writeframes(quiet)
+            for name in sys.argv[2:]:
+                with wave.open(name, "rb") as question:
+                    said = question.readframes(question.getnframes())
+                asked.writeframes(b"".join(said[i : i + 2] * 2 for i in range(0, len(said), 2)) + quiet)
+        EOF
+        ```
+
+     3. **The run**, in GNOME's terminal. Never leave out `--audio-source`, or she opens a real microphone if there is one.
+
+        ```sh
+        ~/eileen/target/debug/eileen run --no-hud --console --data-dir ~/eileen-test/data \
+          --audio-source wav:asked.wav \
+          --stub-harness ~/eileen/tests/harness-scripts/brain-two-turns.ndjson
+        ```
+
+        The file starts with the program. What she could not hear yet is kept and heard late, without a time, so if `listening` takes longer than 8 s, end the run and start it again: a second start is usually quicker. She answers the time herself; the script answers the meeting, always in the same words. GNOME's dialog for the mute shortcut and a warning can come as in step 7 above, and neither stops the test. After the last answer, Ctrl+C brings the prompt back.
+
+        ```text
+        eileen starting: speech and the brain load first, up to a minute
+        speech loading: she hears nothing until it is ready
+        brain  ready: claude-haiku-5-5
+        mic    listening: say her name, then what you want
+        heard  Eileen, what time is it
+        says   It's 8:08 am.
+        heard  What time is it
+        says   It's 8:08 am.
+        heard  Eileen, when is my next meeting
+        says   It is half past three.
+        ```
+
+     4. **The times**, one line for each answer, whose numbers step 7 above explains. The ear waits about 0.1 s longer than `first_sound_ms` says. A `silence_ms` of 1216 means that the vote on the end of the turn never said "finished" and the limit of 1.2 s ended it, which is common for the question without her name.
+
+        ```sh
+        grep -ho '"fields":{[^}]*Eileen answered aloud[^}]*}' data/logs/eileen.*.jsonl | tail -n 3
+        ```
+
+     5. **With the real `claude`**, after step 5 of the attended run: the command of step 3 here, ended after `wav:asked.wav`, so without the script. The last question then goes to Claude and uses a little of the account's limits.
 4. **L3.**
    - Builds:
      - packages: `.deb` first, then Flatpak, whose sandbox already expects the portals. Each restarts a running core on an upgrade, or tells the user to: the clients' check of the core (`ServerFacts`, section 5) finds no `image` for a process whose executable was replaced since it started (`Peer::image`), so after an upgrade the speech process and every shim refuse the running core until it restarts;

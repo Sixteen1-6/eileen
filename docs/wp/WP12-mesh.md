@@ -681,7 +681,8 @@ as well. `allow` reads what is typed, `bypass` turns the mode on and off, `marks
   request that they were asked about meanwhile, the no counts, typed or in the system's window. Where a no does
   not get there, the person is asked again, and the mode does not let that request through instead.
 - **Nothing goes through that is not on record.** The row is on the disk before the yes goes out. Where that
-  fails the mode is over everywhere, and a line says why.
+  fails the mode is over everywhere, and a line says why. A call is there once for each time of the mode that
+  let it through, also where two of them did so in turn, and is counted once for each.
 - **Off is off at once**, for all, without a check and also when it was typed too early to answer a request.
   One call goes through in each turn of the terminal, whatever else that turn brings, so `off` is heard between
   them, however many wait for the disk. The other computers hear of it before anything is written here. What
@@ -844,8 +845,26 @@ What the plan left open:
   So an agent whose computer refuses, or sends what cannot be read, is looked at again every ten seconds,
   and what ended a wait is told even when the look after it fails. A lost agent ends a wait at once, since
   nothing brings it back.
-- **A permission does not end a wait.** Only the person can give it, in Eileen, so the caller would only
-  wait again.
+- **A permission ends a wait, and then no other for ten minutes.** Only the person can give it, in Eileen,
+  so the caller has nothing to decide. But the person may sit in front of their Claude, not of the window
+  that asks them, and an agent waits for half an hour at most. So a wait ends when an agent has needed one
+  for two seconds, and says what it wants, on what, why, and for how much longer it waits. What a rule or
+  the bypass mode answers is over by then, and nothing to tell the person. From then on the caller counts as
+  knowing it: the agent is among those that work, as one that needs a permission. Ten minutes later the same
+  request ends a wait again. The person may have passed it over, and nobody may have read the answer of a
+  wait that was given up, which the tools do not hear. Of two waits side by side, each tells its own caller.
+- **What an agent needs a permission for is told as soon as it can be read.** A wait goes on while that
+  cannot be read yet, and tries again after ten seconds. Once its time is over, or beside something else that
+  it tells, it says that the agent waits, with `wants` null, and a later one says what for. What can never be
+  read is told with null at once, like any other request.
+- **Known limits of these.** Of several things that one agent wants at the same time, a wait tells the oldest,
+  and the next one once that is answered; the window that asks the person shows them all. An agent that
+  another home started asks there, which the tools do not say. If the other computer's clock is wrong, so is
+  `waits_another_s`, and what its agent wants may be told one wait late when another agent is ready, and by
+  no wait of two seconds or less. What takes more than five seconds to read, as a long text over a very slow
+  line, is told with `wants` null once the wait is over. What one wait has told, one that begins after that
+  does not tell for the ten minutes either, though another session may ask: `mesh_recap` says it to each.
+  The ten minutes stop while this computer sleeps, on macOS and Linux.
 - **A recap is computed, from the newest entry back.** However few entries a page brings, the last ones come
   first, so nobody takes old words for them. It covers what can be read in its time, as a rule no more than
   1,000 entries, and counts the others in `older`. How the last turn went can lie before what it covers, and

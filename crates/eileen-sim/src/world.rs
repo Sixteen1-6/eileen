@@ -52,6 +52,7 @@ use crate::invariants::{
 use crate::parts::Brain as BrainPart;
 use crate::parts::{
     BrainReply, BrainTurn, CALLBACK_MS, Device, Due, Outage, Process, Speech, WorkerFault, Workers,
+    paid,
 };
 use crate::pc::{EileenUse, Load, MEMORY_SAMPLE_MS, Pc};
 use crate::profile::Profile;
@@ -216,6 +217,8 @@ pub struct World {
     speeds: invariants::SpeedsWatch,
     /// Invariant 19 over the running core's effects and the brain's events.
     questions: invariants::QuestionWatch,
+    /// Its part about paid credits, which wait for the user's yes.
+    credits: invariants::CreditsWatch,
     bus: Bus,
     inputs: Vec<InputRecord>,
     log: String,
@@ -319,6 +322,7 @@ impl World {
             calls,
             speeds: invariants::SpeedsWatch::default(),
             questions: invariants::QuestionWatch::default(),
+            credits: invariants::CreditsWatch::default(),
             bus,
             inputs: Vec::new(),
             log: String::new(),
@@ -665,6 +669,7 @@ impl World {
         self.calls.input(&input);
         self.speeds.input(&input);
         self.questions.input(self.now_ms, &input);
+        self.credits.input(self.now_ms, at, &input);
         self.jobs.input(&input);
         self.note(AudioEvent::Input(input.clone()));
         self.inputs.push(record);
@@ -781,6 +786,7 @@ impl World {
         let now = self.now_ms;
         self.note(AudioEvent::Effect(effect.body.clone()));
         self.questions.effect(now, &effect, self.brain.instance(BrainSlot::Primary));
+        self.credits.effect(now, &effect);
         match &effect.body {
             Effect::Emit(event) => {
                 self.bus.publish(effect.seq);
@@ -842,7 +848,7 @@ impl World {
 
     /// A worker command reaches the session: a `Start` holds memory until the session exits, and a
     /// `Bind` may crash or slow the session, or the calls to the model of the turn that it or a
-    /// `Prompt` begins may get no answer.
+    /// `Prompt` begins may get no answer or cost extra.
     fn worker_command(&mut self, session: WorkerSessionId, cmd: &WorkerCmd) {
         let fault = match cmd {
             WorkerCmd::Start(_) => {
@@ -856,6 +862,9 @@ impl World {
             {
                 let kind = self.parts_rng.below(Outage::KINDS);
                 WorkerFault::NoAnswer(Outage::kind(kind, self.wall()))
+            }
+            WorkerCmd::Bind(_) | WorkerCmd::Prompt { .. } if fault!(self, "sim.worker.paid") => {
+                WorkerFault::Paid(paid::kind(self.parts_rng.below(paid::KINDS), self.wall()))
             }
             WorkerCmd::Bind(_)
             | WorkerCmd::Prompt { .. }
@@ -914,6 +923,8 @@ impl World {
         let taken = stall.is_some() || fail || crash;
         let outage = (!taken && fault!(self, "sim.brain.no_answer"))
             .then(|| Outage::kind(self.parts_rng.below(Outage::KINDS), self.wall()));
+        let paid = (!taken && outage.is_none() && fault!(self, "sim.brain.paid"))
+            .then(|| paid::kind(self.parts_rng.below(paid::KINDS), self.wall()));
         BrainTurn {
             first_ms: u64::from(brain.first_ms).saturating_add(jitter),
             delta_ms: u64::from(brain.delta_ms),
@@ -923,6 +934,7 @@ impl World {
             crash,
             empty,
             outage,
+            paid,
         }
     }
 
@@ -938,6 +950,7 @@ impl World {
         let restarts = invariants::restarts_interrupt_jobs_and_repeat_no_id(&mut self.rows, step);
         let graph = invariants::job_states_follow_the_graph(&mut self.rows, step);
         let questions = self.questions.check(self.now_ms, &self.collector.waiting(), &self.due);
+        let credits = self.credits.check(self.now_ms);
         let queue_max = usize::try_from(self.profile.speech_queue_max).unwrap_or(usize::MAX);
         self.sound
             .broke(&[2, 3])
@@ -963,6 +976,7 @@ impl World {
             .and(restarts)
             .and_then(|()| self.collector.check().map_or(Ok(()), Err))
             .and(questions)
+            .and(credits)
             .err()
     }
 }

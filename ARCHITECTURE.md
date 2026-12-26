@@ -62,12 +62,12 @@ One core process owns the microphone loop, the tray and hotkeys, the event bus, 
 | `eileen-mesh` | lib | neutral | The encrypted link between a person's computers, the node at each end with its connections, messages and agents, the Mesh tools, and the client of an OpenHarness daemon; `eileen-cli` makes the commands `eileen mesh` of it |
 | `eileen-audio` | lib | neutral logic, Windows, Linux and macOS devices | Capture, playback, loopback, echo cancellation, mute, barge-in accounting, WAV sources and sinks |
 | `eileen-audio-win` | lib | Windows | Audio endpoints, loopback and MMCSS |
-| `eileen-audio-mac` | lib | macOS | The default microphone and speakers through Core Audio, the user's permission for the microphone, and who uses it |
+| `eileen-audio-mac` | lib | macOS | The default microphone and speakers through Core Audio, and the user's permission for the microphone |
 | `eileen-speech` | lib and bin | neutral logic, Windows models | The speech sidecar; every stage (voice activity, recognition, turn detection, voices) behind a plug-in trait |
 | `eileen-dictation` | lib | neutral | Dictation cleanup rules |
 | `eileen-desktop` | lib and bin | neutral logic | The desktop sidecar's tools and safety rules |
 | `eileen-desktop-win` | lib | Windows | UI Automation, capture, input, app index, text insertion and system volume on Windows |
-| `eileen-desktop-mac` | lib | macOS | The open windows with their titles, the app in front and the screens, moving, minimizing and closing a window, the volume, and whether the user presents, is in a call or is away |
+| `eileen-desktop-mac` | lib | macOS | The open windows with their titles, the app in front and the screens, and moving, minimizing and closing a window |
 | `eileen-apps` | lib and bin | neutral logic | The apps sidecar's tools |
 | `eileen-apps-win` | lib | Windows | SMTC, the app hooks (COM targets, the Resolve process gate), recent-work sources |
 | `eileen-intent` | lib | neutral | The layered intent resolver, the grammar, the skill matcher, introspection |

@@ -34,8 +34,7 @@ pub(crate) struct Stand {
 
 /// A window, for as long as its app has it. A change answers whether the app took it, which does not
 /// say what came of it.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Window(pub(super) Owned);
+pub(crate) struct Window(Owned);
 
 impl Window {
     /// The window with this number of the app that a process is, or nothing when the app does not name
@@ -63,12 +62,12 @@ impl Window {
         let names = ["AXPosition", "AXSize", "AXMinimized", "AXFullScreen"];
         let Some(answer) = ask(self.0.value(), &names, patience)? else { return Ok(None) };
         let [position, size, minimized, full_screen] = answers(&answer);
-        Ok(position.zip(size).and_then(|(position, size)| frame(position, size)).map(|frame| {
-            Stand {
-                frame,
-                is_minimized: minimized.and_then(Value::flag).unwrap_or_default(),
-                is_full_screen: full_screen.and_then(Value::flag).unwrap_or_default(),
-            }
+        let place = position.and_then(|value| pair(value, POINT));
+        let size = size.and_then(|value| pair(value, SIZE));
+        Ok(place.zip(size).map(|([x, y], [w, h])| Stand {
+            frame: Frame { x, y, w, h },
+            is_minimized: minimized.and_then(Value::flag).unwrap_or_default(),
+            is_full_screen: full_screen.and_then(Value::flag).unwrap_or_default(),
         }))
     }
 
@@ -139,24 +138,6 @@ impl Window {
     }
 }
 
-/// Whether the window that the user works in is in full-screen mode, by what the app says that a process
-/// is. One that has no such window, or that just starts or ends, has none.
-pub(crate) fn is_full_screen(pid: u32, patience: &Patience<'_>) -> Result<bool, Silence> {
-    let Some(app) = app(pid) else { return Ok(false) };
-    let names = ["AXFocusedWindow", "AXMainWindow"];
-    let Some(answer) = ask(app.value(), &names, patience)? else { return Ok(false) };
-    let [focused, main] = answers(&answer);
-    // The part of it that gets the typing, such as a sheet, is in no mode itself.
-    for window in focused.into_iter().chain(main) {
-        let Some(says) = ask(window, &["AXFullScreen"], patience)? else { continue };
-        let [is_full] = answers(&says);
-        if is_full.and_then(Value::flag) == Some(true) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
 /// A button of a window.
 pub(crate) struct Button(Owned);
 
@@ -174,12 +155,6 @@ fn perform(element: Value<'_>, action: &str, patience: &Patience<'_>) -> Result<
         // SAFETY: an element, and a text that lives until this is over.
         unsafe { AXUIElementPerformAction(element, action.value().as_ptr()) }
     })
-}
-
-/// The place of an element, or nothing when these are no position and no size.
-pub(super) fn frame(position: Value<'_>, size: Value<'_>) -> Option<Frame> {
-    let ([x, y], [w, h]) = (pair(position, POINT)?, pair(size, SIZE)?);
-    Some(Frame { x, y, w, h })
 }
 
 /// The two numbers of a point or a size, or nothing when the value is of another kind.

@@ -60,11 +60,12 @@ use eileen_contracts::harness::{
 use eileen_contracts::ids::{
     ConnectorId, Personal, SpeakId, ToolName, TurnId, Untrusted, WorkerSessionId,
 };
-use eileen_contracts::jobs::{CallOrigin, Cost, JobKind, Route, TurnAuthority};
+use eileen_contracts::jobs::{CallOrigin, Cost, JobKind, PaidCredits, Route, TurnAuthority};
 use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
 use serde_json::{Value, json};
 
 mod outage;
+pub(crate) mod paid;
 
 pub use self::outage::{Came, Outage, Then};
 use crate::invariants::Handed;
@@ -171,6 +172,16 @@ impl Due {
     /// Whether a scheduled item is one `pick` picks.
     pub fn any(&self, pick: impl Fn(&Input) -> bool) -> bool {
         self.items.values().any(pick)
+    }
+
+    /// When the first scheduled item is due that `pick` picks.
+    pub fn first_at(&self, pick: impl Fn(&Input) -> bool) -> Option<u64> {
+        self.items.iter().find(|(_, input)| pick(input)).map(|((at, _), _)| *at)
+    }
+
+    /// Drops every item scheduled until `at_ms` that `drop` picks.
+    pub fn drop_until(&mut self, at_ms: u64, drop: impl Fn(&Input) -> bool) {
+        self.items.retain(|(at, _), input| *at > at_ms || !drop(input));
     }
 
     /// Drops every scheduled item `drop` picks.
@@ -722,6 +733,8 @@ pub struct BrainTurn {
     pub empty: bool,
     /// The turn's calls to the model fail like this, unless its scripted reply says otherwise.
     pub outage: Option<Outage>,
+    /// Paid usage credits pay for the answer, which tells of them.
+    pub paid: Option<PaidCredits>,
 }
 
 impl Default for BrainTurn {
@@ -736,6 +749,7 @@ impl Default for BrainTurn {
             crash: false,
             empty: false,
             outage: None,
+            paid: None,
         }
     }
 }
@@ -1130,6 +1144,9 @@ fn answer(start_ms: u64, sent: Sent, reply: &BrainReply, pace: BrainTurn, due: &
         (deltas.as_slice(), [].as_slice())
     };
     let first = start.saturating_add(pace.first_ms);
+    if let Some(paid) = pace.paid {
+        due.schedule(first, paid::told(paid));
+    }
     let mut at = write(first, before, due);
     let calls = [("jobs_dispatch", &reply.dispatch, 20), ("jobs_control", &reply.control, 40)];
     for (tool, args, after) in calls {
@@ -1204,7 +1221,8 @@ fn of_instance(input: &Input, number: u32, turn: Option<TurnId>) -> bool {
 }
 
 /// How a worker session's job goes wrong (the faults [`crate::faults::WORKER_CRASH`],
-/// [`crate::faults::WORKER_SLOW`] and [`crate::faults::WORKER_NO_ANSWER`]).
+/// [`crate::faults::WORKER_SLOW`], [`crate::faults::WORKER_NO_ANSWER`] and
+/// [`crate::faults::WORKER_PAID`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum WorkerFault {
     /// It does not.
@@ -1217,6 +1235,8 @@ pub enum WorkerFault {
     /// Calls to the model get no answer, from the job's first one on or from the one after its
     /// write.
     NoAnswer(Outage),
+    /// Paid usage credits pay for the turn's first answer, which tells of them.
+    Paid(PaidCredits),
 }
 
 /// The scripted worker sessions.
@@ -1253,7 +1273,7 @@ impl Workers {
         match fault {
             WorkerFault::NoAnswer(outage) => Some(outage),
             WorkerFault::None => self.outage,
-            WorkerFault::Crash | WorkerFault::Slow => None,
+            WorkerFault::Crash | WorkerFault::Slow | WorkerFault::Paid(_) => None,
         }
     }
 
@@ -1279,6 +1299,9 @@ impl Workers {
         let mut from = now_ms.saturating_add(late);
         let first_call = from.saturating_add(WORKER_INIT_MS.min(self.work()));
         due.schedule(first_call, Input::Worker(session, init));
+        if let WorkerFault::Paid(paid) = fault {
+            due.schedule(first_call, paid::told_in(session, paid));
+        }
         let outage = self.outage_of(fault);
         if let Some(outage) = outage.filter(|outage| !outage.came.has_first_text(true)) {
             let Some(lost) = lost_to(outage, first_call, session, due) else { return };
@@ -1328,9 +1351,12 @@ impl Workers {
             }
             WorkerCmd::Prompt { .. } => {
                 let mut from = now_ms;
+                // After the turn that an `Interrupt` ends for it.
+                let first_call = from.saturating_add(WORKER_INIT_MS);
+                if let WorkerFault::Paid(paid) = fault {
+                    due.schedule(first_call, paid::told_in(session, paid));
+                }
                 if let Some(outage) = self.outage_of(fault) {
-                    // After the turn that an `Interrupt` ends for it.
-                    let first_call = from.saturating_add(WORKER_INIT_MS);
                     let Some(lost) = lost_to(outage, first_call, session, due) else { return };
                     from = from.saturating_add(lost);
                 }
@@ -1342,18 +1368,17 @@ impl Workers {
                 due.schedule(from.saturating_add(self.work()), Input::Worker(session, done));
             }
             WorkerCmd::Interrupt => {
-                let of_turn = |input: &Input| {
-                    let told = matches!(
+                let ends = |input: &Input| matches!(input, Input::Worker(s, WorkerEvent::TurnDone { .. }) if *s == session);
+                let tells = |input: &Input| {
+                    let of_calls = matches!(
                         input,
-                        Input::Worker(
-                            _,
-                            WorkerEvent::Service { .. } | WorkerEvent::TurnDone { .. }
-                        )
+                        Input::Worker(_, WorkerEvent::Service { .. } | WorkerEvent::RateLimit(_))
                     );
-                    told && of_session(input, session)
+                    of_calls && of_session(input, session)
                 };
-                if due.any(of_turn) {
-                    due.drop_where(of_turn);
+                // The turn in progress alone: the words of a steer before it wait for their own.
+                if let Some(end) = due.first_at(ends) {
+                    due.drop_until(end, |input| ends(input) || tells(input));
                     let stopped = WorkerEvent::TurnDone {
                         cost: Cost::default(),
                         is_error: true,

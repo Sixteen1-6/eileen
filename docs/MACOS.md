@@ -64,7 +64,7 @@ explain any required restart and never replay a refused action automatically.
 |---|---|---|
 | Microphone | When the user enables listening, the core checks [AVCaptureDevice audio access][mic]. Request only if undecided. Explain listening in `NSMicrophoneUsageDescription`. | Keep capture closed. Listening, dictation and voice enrolment are off. Typed requests, jobs and the menu still work. |
 | System Audio Recording | Explain echo cancellation in `NSAudioCaptureUsageDescription`. Starting the [Core Audio tap][tap] in an aggregate device can prompt separately. | Use Eileen's own playback as the echo reference (BUILD.md 2.8). Warn that other audio can leak through. Disable voice approval when quiet cannot be established. Never ask for screen pixels to recover audio. |
-| Accessibility. macOS 27 calls it Device Control and Data Access, and from [27.3][chosen] on it is System & App Protection Override. | When asked to inspect or operate controls, the desktop process calls [AXIsProcessTrustedWithOptions][trust]. Set `kAXTrustedCheckOptionPrompt` only after the user opts in. Recheck after Settings returns. From macOS 27.3 on the user can choose single apps. The process then counts as trusted, and an app that they have not chosen answers `kAXErrorAPIDisabled`. | No titles, control tree, window moves, field insertion or synthetic input. Voice and permitted app APIs still work, and Eileen still sees which apps have windows open and where. Apps can start, but Eileen cannot verify their main windows. All of this holds for each app that the user has not chosen, and a refusal names the setting. Never use a screenshot to bypass a refusal. |
+| Accessibility | When asked to inspect or operate controls, the desktop process calls [AXIsProcessTrustedWithOptions][trust]. Set `kAXTrustedCheckOptionPrompt` only after the user opts in. Recheck after Settings returns. | No titles, control tree, window moves, field insertion or synthetic input. Voice and permitted app APIs still work, and Eileen still sees which apps have windows open and where. Apps can start, but Eileen cannot verify their main windows. Never use a screenshot to bypass a refusal. |
 | Pasteboard | Before a clipboard paste, explain why the desktop helper needs to read and restore the clipboard. Check [`NSPasteboard.general.accessBehavior`][pasteboard], which came with macOS 15.4. | Skip the clipboard transaction. Direct insertion through Accessibility remains available. If the field cannot accept it, leave the text in the HUD for the user. |
 | Screen Recording | When a chart, canvas or requested live view needs pixels that Accessibility cannot supply, name the target. [Check screen access][cg] with `CGPreflightScreenCaptureAccess`, then offer `CGRequestScreenCaptureAccess` before capture. | Stop the stream and clear its preview. Omit screenshots and live thumbnails. Keep reading accessible controls and drawing the rest of the HUD. |
 | Input Monitoring | Explain the dictation key and how moving the mouse stops a job. Before observing global events, [check listen access][cg] with `CGPreflightListenEventAccess` and offer `CGRequestListenEventAccess`. | No global event watch, hold-to-dictate or input sequence that depends on detecting a takeover. Keep menu mute, typed requests and voice. Never infer physical input from a shortcut alone. |
@@ -103,7 +103,7 @@ sidecar.
 | `PersonCheck` | `eileen-shell-mac` | LocalAuthentication, built in [its module](../crates/eileen-shell-mac/src/person_check.rs), which says how a question runs. An [LAContext][la] for each question, with the policy `deviceOwnerAuthentication`, which takes a finger, an Apple Watch or the account's password, or `deviceOwnerAuthenticationWithBiometrics` for the finger alone. A used context lets the next question pass unasked, so each is invalidated after its one answer, which also closes the window. `canEvaluatePolicy` says whether the person can be asked, and shows nothing. It and most other calls wait for a system service without a limit, so they run on a thread that is given up at a deadline, two at most. The window puts `"Eileen" is trying to` before the words. |
 | `PathProbe` | `eileen-shell-mac` | Darwin `openat`, `fstatat` and `readlinkat` for a component walk without following unchecked links. Use Foundation for file URLs and [Launch Services][ls] for handlers. Refuse ambiguous aliases, mounts or hard links. |
 | `AppHost` | `eileen-apps-mac` | [NSWorkspace][workspace] and `NSRunningApplication` for running apps. Prefer the app's API or MCP server, then its documented Apple events for supported operations. Keep the Resolve process check here. |
-| `Grounding` | `eileen-desktop-mac` | The window server's list (`CGWindowListCopyWindowInfo`) for the windows, their order and their frames, which needs no permission. The [Accessibility API][ax] (`AXUIElement`, `AXObserver`) for titles, hit tests, selection, focus and changes. AppKit screens for the displays. `eileen-audio-mac` says who else uses the microphone, through Core Audio. |
+| `Grounding` | `eileen-desktop-mac` | The window server's list (`CGWindowListCopyWindowInfo`) for the windows, their order and their frames, which needs no permission. The [Accessibility API][ax] (`AXUIElement`, `AXObserver`) for titles, hit tests, selection, focus and changes. AppKit screens for the displays. Check for other microphone users through Core Audio. |
 | `Automation` | `eileen-desktop-mac` | Walk a bounded Accessibility tree. Find by role and attributes, invoke actions or set writable values, then read back the result. Give roles and actions the names UI Automation has for them, so the server's rules hold on both systems. macOS gives elements no id, so a handle's `runtime_id` is the backend's own number for an element that it keeps. Ask Chromium and Electron for a page's tree (`AXManualAccessibility`) only in the app a call names. Refuse secure fields before reading or writing text. Refuse to set the text of a document too, because its app does not take that for an edit, so it would neither save it nor ask about it ([seen in TextEdit][cua-edit]). |
 | `WindowControl` | `eileen-desktop-mac` | Accessibility: `AXPosition` and then `AXSize` for the frame, `AXMinimized`, `AXRaise` for the front, and a press on the window's own close button. The app of a raised window comes forward through `SetFrontProcessWithOptions`, with that window alone. `NSRunningApplication` does the same, but takes a second where the process's first thread takes no events. Read each change back, because an app can refuse it. The window server has the frame that the user sees, but under Stage Manager that is a thumbnail for a window set aside, so where the two differ Accessibility's counts. macOS has no maximized state: maximizing fills the display's free area, never full-screen mode, and the backend remembers the frame from before. |
 | `Input` | `eileen-desktop-mac` | AppKit and Accessibility for focus, Quartz `CGEvent` for one event at a time under the foreground lease. Use physical activity to measure idle time. Abort within one event on takeover or focus loss. Restore only if the user has not moved on. The idle time comes first, and the rest with the tools that need it ([D112](DECISIONS.md#d112-eileens-own-control-of-the-screen-stays-small-and-harder-work-goes-to-a-model-that-drives-it)). |
@@ -119,9 +119,8 @@ sidecar.
 element. `_AXUIElementGetWindow` gives the number of an element. Apple does not document it, though
 cua's driver, Rectangle and Peekaboo all use it, so Eileen looks it up when she starts. Without it
 there is an error, because a match by app and frame can take one window for another. Accessibility
-leaves out an app's windows on other desktops (Spaces), though the element of such a window answers
-there too. So Eileen keeps the elements of the windows that she has listed. A second undocumented call
-would tell her of the others, which cua's driver uses. Nothing needs it yet.
+leaves out an app's windows on other desktops (Spaces), so Eileen's list has none of them and no call
+reaches one. A second undocumented call would, which cua's driver uses. Nothing needs it yet.
 
 **Closing.** No app says in a way that can be trusted that its work is saved. `AXEdited` on the
 close button stays false in one that saves by itself, [also after typing][cua-edit]. So every close
@@ -366,11 +365,12 @@ operation, then repeat with another role's token and require refusal in every ca
 **On the owner's Mac.** Run the same trait conformance cases against fakes and each real
 backend. Record the OS build, app version and results in [WP13](wp/WP13-macos.md).
 Hold `desktop.lock` through `cargo xtask` for every desktop test, including the signed
-permission probes before A2. The [test runner](../xtask/src/cargo_run.rs) takes the
-lock automatically only on Windows. On macOS, run `cargo xtask desktop-lock --hold`
-in a separate terminal and wait for it to confirm the lock before starting. Check
-that a second probe cannot start while the lock is held. Release it only after the
-test ends. Use only windows and devices the test created or the owner agreed to.
+permission probes before A2. `cargo xtask test` takes the lock itself, for the `desktop`
+test group and for a run with `--owner`. For a probe that it does not run, start
+`cargo xtask desktop-lock --hold` in a separate terminal and wait for it to confirm the
+lock before starting. Check that a second probe cannot start while the lock is held.
+Release it only after the test ends. Use only windows and devices the test created or the
+owner agreed to.
 
 1. For [slice S1](BUILD.md#64-wp2-runtime-binaries-shell-and-the-first-slice), run
    `eileen run --console` with real speakers and microphone. Ask the time on the fast
@@ -386,8 +386,6 @@ test ends. Use only windows and devices the test created or the owner agreed to.
    For each row in section 3, check the explanation, the stopped operation and the
    unaffected features. Repeat after revocation while running, then restore access and
    retry only the refused operation on request. No other feature should need a fresh grant.
-   On macOS 27.3 or later, allow a single app too, and see that Eileen refuses to change
-   another app's window and names the setting.
 4. Launch a fixture with a splash and a delayed main window. With Accessibility,
    verify only the main window for the returned PID. In a separate run without
    Accessibility, assert one launch, the fixture's PID and reason in the unverified
@@ -496,7 +494,6 @@ traits, contracts, guidance and workflows go through their owners by amendment.
 [xnu-parent]: https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.101.15/bsd/sys/proc_info_private.h#L50
 [mic]: https://developer.apple.com/documentation/bundleresources/requesting-authorization-for-media-capture-on-macos
 [trust]: https://developer.apple.com/documentation/applicationservices/1459186-axisprocesstrustedwithoptions
-[chosen]: https://developer.apple.com/documentation/macos-release-notes/macos-27_3-release-notes
 [pasteboard]: https://developer.apple.com/documentation/appkit/nspasteboard/accessbehavior-swift.enum
 [cg]: https://developer.apple.com/documentation/coregraphics/core-graphics-functions
 [ae]: https://developer.apple.com/documentation/coreservices/3025784-aedeterminepermissiontoautomatet
