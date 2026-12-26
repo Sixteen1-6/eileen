@@ -1942,7 +1942,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               },
               {
                 "const": "expired",
-                "description": "Nobody answered in time, which is a no.",
+                "description": "No answer came in time, or a yes came too late to count, which is a no.",
                 "type": "string"
               },
               {

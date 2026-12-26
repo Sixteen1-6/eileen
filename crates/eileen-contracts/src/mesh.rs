@@ -542,7 +542,7 @@ pub enum PermitEnd {
     Allowed,
     /// It was denied.
     Denied,
-    /// Nobody answered in time, which is a no.
+    /// No answer came in time, or a yes came too late to count, which is a no.
     Expired,
     /// The agent waits for it no more: its turn is over, or it was interrupted.
     Withdrawn,
