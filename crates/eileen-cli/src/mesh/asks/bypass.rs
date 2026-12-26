@@ -564,7 +564,9 @@ fn no_longer(why: End, marks: &[&Mark], file: &str) -> String {
     let why = match why {
         End::TurnedOff | End::Replaced => ". What runs already goes on",
         End::Time => ": the time is over",
-        End::There => ": somebody ended it there, or Eileen was started again there",
+        End::There => {
+            ": somebody ended it there, its window there stood still, or Eileen was started again there"
+        }
         End::NotShown => {
             return format!(
                 "It cannot begin {whom}, since nothing there would show it. Run `eileen mesh \

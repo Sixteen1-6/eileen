@@ -47,7 +47,8 @@ pub(super) enum End {
     Time,
     /// The person allowed the same again, for another time.
     Replaced,
-    /// Somebody ended it at that computer, or Eileen was started again there.
+    /// It ended at that computer: somebody did that, its terminal stood still, or Eileen was started
+    /// again there.
     There,
     /// Nothing there shows it to whoever sits at that computer.
     NotShown,
