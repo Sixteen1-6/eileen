@@ -13,7 +13,7 @@ use super::steering::start;
 use super::{Harness, ask_brain, brain_turn, cli, delta, done, spoken, timer_set, typed};
 use crate::CoreConfig;
 
-const fn clause_ready(speak: SpeakId) -> Input {
+pub(super) const fn clause_ready(speak: SpeakId) -> Input {
     Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 30, samples: 1_000 })
 }
 

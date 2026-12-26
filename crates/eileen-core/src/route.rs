@@ -592,11 +592,12 @@ impl Core {
     /// "Go on" after a stop: the part the user did not hear is spoken again. Asked during a call,
     /// the part goes to the HUD even when the stop report arrives after the call has ended. A part
     /// that was only shown is still to be said, once Eileen can speak, and so is the end of the
-    /// reply that came on the HUD after it. With no such part, her open question comes again.
+    /// reply that came on the HUD after it. With no such part, her open question comes again. It
+    /// does not take the place of one that the stop report has just brought on the HUD.
     pub(crate) fn go_on(&mut self, cx: &mut Cx<'_>, turn: TurnId, during_call: bool) {
         if self.turns.waiting_for_stop() {
             self.after_stop = Some(AfterStop::GoOn { turn, during_call });
-        } else if !self.says_rest(cx, turn, during_call) {
+        } else if !self.says_rest(cx, turn, during_call) && self.turns.rest().is_none() {
             self.ask_again_aloud(cx, turn, during_call);
         }
     }
