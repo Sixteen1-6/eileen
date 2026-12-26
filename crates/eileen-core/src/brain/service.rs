@@ -14,12 +14,12 @@
 //! does talk that may not have been for her, or she would say it again with each piece of it.
 //!
 //! A call can also fail in the middle of an answer. When the model goes on from there, so does
-//! she. When it gives all of the answer anew, what came of the first one is no part of it.
+//! she. When it gives all of the message anew, what came of the first one is no part of the answer.
 
 use eileen_contracts::bus::BusEvent;
 use eileen_contracts::core_io::Effect;
 use eileen_contracts::harness::{BrainCmd, BrainSlot, FailedCall, ServiceProblem};
-use eileen_contracts::ids::{MonoTime, WallTime};
+use eileen_contracts::ids::{MonoTime, TurnId, WallTime};
 
 use super::{Addressee, Brain, Live, NO_ANSWER, Why};
 use crate::clauses::Cutter;
@@ -58,6 +58,17 @@ impl Anew {
         }
         clauses
     }
+}
+
+/// What an answer had by its last tool call. That was a message of its own, so it stands when the
+/// model gives the one after it anew.
+#[derive(Debug, Default)]
+pub(super) struct Kept {
+    cutter: Cutter,
+    /// How many clauses were held back.
+    held: usize,
+    /// What was on the HUD's line.
+    line: Option<String>,
 }
 
 /// The calls to the model of the turn in flight, since the first that got no answer.
@@ -172,25 +183,44 @@ impl Core {
         }
     }
 
-    /// Text of an answer has come. When the model gives that anew, nothing is left of the first one
-    /// to go on from: the new one takes its place on the HUD, and she says it from its start.
+    /// The model called a tool in `turn`, so it goes on in another message.
+    pub(crate) fn brain_called(&mut self, turn: TurnId) {
+        let Some(live) = self.brain.live.as_mut().filter(|live| live.turn == turn) else { return };
+        live.said = false;
+        live.kept = Kept {
+            cutter: live.cutter.unshown(),
+            held: if let Addressee::Unsure { held } = &live.addressee { held.len() } else { 0 },
+            line: self.hud.line_of(Owner::turn(turn)).filter(|_| live.on_hud).map(str::to_owned),
+        };
+    }
+
+    /// Text of an answer has come. When the model gives a message anew, nothing is left of the first
+    /// one to go on from: the new one takes its place on the HUD, and she says it from its start.
     pub(super) fn answer_anew(&mut self) {
         let live = self.brain.live.as_mut().filter(|live| live.anew == Anew::Next);
         let Some(live) = live else { return };
+        let kept = std::mem::take(&mut live.kept);
         live.anew = Anew::No;
-        live.cutter = Cutter::default();
+        live.cutter = kept.cutter.clone();
         if let Addressee::Unsure { held } = &mut live.addressee {
-            held.clear();
+            held.truncate(kept.held);
         }
-        // On the HUD it is as if nothing had come of it, so she says the new one if she can by now.
+        // What stands of the screen part comes back with the next of it.
         live.panel_at = None;
         self.hud.take_back_reply(live.turn);
-        if std::mem::take(&mut live.on_hud) {
+        if !live.on_hud {
+            live.anew = if live.said { Anew::Unsaid } else { Anew::No };
+        } else if let Some(line) = &kept.line {
+            self.hud.show(Owner::turn(live.turn), line);
+        } else {
+            // On the HUD it is as if nothing had come of it, so she says the new one if she can by
+            // now.
+            live.on_hud = false;
             live.speak = None;
             self.hud.take_back(Owner::turn(live.turn));
-        } else if live.speak.is_some() {
-            live.anew = Anew::Unsaid;
         }
+        live.said = false;
+        live.kept = kept;
     }
 
     /// What she says of the question in flight as it ends for `problem`, after `got` came of its

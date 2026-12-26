@@ -74,6 +74,7 @@ fn kind(line: &Line) -> &'static str {
         Line::TextDelta(_) => "text delta",
         Line::MessageStart => "message start",
         Line::Partial => "partial",
+        Line::PartialEnd => "partial end",
         Line::RateLimit(_) => "rate limit",
         Line::HookStarted(hook) => {
             if hook.event == "PreToolUse" {
@@ -564,8 +565,9 @@ fn partial_text_reaches_the_brain_and_not_the_worker() {
     for (kind, line) in [
         ("message_start", Line::MessageStart),
         ("content_block_start", Line::Partial),
-        ("content_block_stop", Line::Partial),
-        ("message_stop", Line::Partial),
+        ("content_block_stop", Line::PartialEnd),
+        ("message_delta", Line::PartialEnd),
+        ("message_stop", Line::PartialEnd),
     ] {
         let partial = json!({ "type": "stream_event", "event": { "type": kind } });
         assert_eq!(parse_value(&partial), line, "{kind}");

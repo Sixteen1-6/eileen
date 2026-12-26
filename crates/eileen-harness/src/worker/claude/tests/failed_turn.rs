@@ -68,6 +68,7 @@ fn a_failed_turn_is_judged_by_the_cause_of_the_message_before_its_result() {
             (vec![on_hold(), Line::Assistant(Vec::new())], same(), false, "whatever it was"),
             (vec![missing(), Line::MessageStart], same(), false, "a message that begins after it"),
             (vec![missing(), Line::Partial], same(), false, "part of a message after it"),
+            (vec![missing(), Line::PartialEnd], same(), true, "the end of the one that broke off"),
             (
                 vec![missing(), Line::TextDelta(Untrusted::new("Hello".to_owned()))],
                 same(),

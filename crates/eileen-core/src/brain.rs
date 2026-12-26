@@ -41,7 +41,7 @@ mod life;
 mod service;
 mod unsure;
 
-use self::service::{Anew, Calls, Outage};
+use self::service::{Anew, Calls, Kept, Outage};
 use self::unsure::Addressee;
 
 /// What Eileen says when a brain turn ends before she said anything, and no reason is known.
@@ -114,6 +114,10 @@ pub(crate) struct Live {
     on_hud: bool,
     /// Whether the model gives all of the answer again.
     anew: Anew,
+    /// What stands of it then.
+    kept: Kept,
+    /// Whether any of it was said aloud since the last tool call.
+    said: bool,
     /// When the reply last changed the HUD's panel, once it did. Lines that the panel had already
     /// change nothing, so nobody could see that an answer came.
     panel_at: Option<MonoTime>,
@@ -288,6 +292,8 @@ impl Core {
             silenced: false,
             on_hud: false,
             anew: Anew::No,
+            kept: Kept::default(),
+            said: false,
             panel_at: None,
             answers_at_start: self.hud.answers(),
             calls,
@@ -582,6 +588,7 @@ impl Core {
             }
             return;
         }
+        live.said |= !clauses.is_empty();
         match speak {
             Some(speak) if self.turns.speaking() == Some(speak) => {
                 let voice = self.voice_for(SpeakCause::Reply);

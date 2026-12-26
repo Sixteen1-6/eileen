@@ -11,7 +11,8 @@ use eileen_contracts::ids::{MonoTime, TurnId, WallTime};
 use eileen_contracts::jobs::Cost;
 
 use super::ignored::talking;
-use super::jobs::dispatch;
+use super::jobs::{BRAIN, addressed, dispatch, dispatch_from};
+use super::steering::job_args;
 use super::{
     AFTERNOON_US, Harness, ask_brain, brain_turn, delta, done, events, spoken, timer_set, typed,
 };
@@ -521,6 +522,50 @@ fn an_answer_that_starts_over_is_told_from_its_start() {
         assert_eq!(said(&effects), if unmuted { &clauses[..] } else { &[] });
         assert_eq!(h.hud_line(), (!unmuted).then_some(second.trim()));
     }
+}
+
+/// What came before a tool call was a message of its own, which the model does not give again.
+#[test]
+fn what_came_before_a_tool_call_stands_when_the_message_after_it_starts_over() {
+    let called = |h: &mut Harness, turn| {
+        let args = job_args("general", "the road check");
+        h.step(dispatch_from(BRAIN, addressed(turn), args));
+    };
+    // Whether she starts again depends on what was said of that message alone.
+    for (second, before) in [("At f", &[][..]), ("It is two. At f", &[AGAIN])] {
+        let mut h = Harness::new();
+        let turn = ask_brain(&mut h, "Eileen, when do we leave?");
+        assert_eq!(said(&h.step(delta(turn, "Let me check that.\n\n"))), ["Let me check that."]);
+        called(&mut h, turn);
+        for _ in 0..2 {
+            h.step(delta(turn, second));
+            h.step(starts_over(turn));
+        }
+        let effects = h.step(delta(turn, "At four. "));
+        assert_eq!(said(&effects), [before, &["At four."]].concat(), "after {second:?}");
+    }
+
+    // So does what it showed.
+    let mut h = Harness::new();
+    let turn = ask_brain(&mut h, "Eileen, which roads are there?");
+    h.step(delta(turn, "Here.\n---hud---\n| Road |\n\n"));
+    called(&mut h, turn);
+    h.step(delta(turn, "| Hill |\n| Ri"));
+    assert_eq!(panel(&h), Some("| Road |\n\n| Hill |"));
+    h.step(starts_over(turn));
+    h.step(delta(turn, "| River |\n"));
+    assert_eq!(panel(&h), Some("| Road |\n\n| River |"));
+
+    // On the HUD's line, and kept back while nobody knows whether the words were for her.
+    let mut h = muted();
+    let turn = ask(&mut h, "when do we leave?");
+    h.step(delta(turn, "Let me check that.\n\n"));
+    called(&mut h, turn);
+    h.step(delta(turn, "It is two. At f"));
+    assert_eq!(h.hud_line(), Some("Let me check that. It is two."));
+    h.step(starts_over(turn));
+    h.step(delta(turn, "At four. "));
+    assert_eq!(h.hud_line(), Some("Let me check that. At four."));
 }
 
 /// She says that she starts again only before words, and what the first one showed goes with it.

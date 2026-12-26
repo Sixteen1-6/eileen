@@ -925,9 +925,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
     all, with no "ask me again", which would do it twice. A reply that the user stopped or closed
     ends without a word.
   - A call can fail in the middle of an answer. The model then goes on from there, and so does she,
-    or it gives all of the answer again (`FailedCall.starts_over`), in words of its own. Of the first
-    one nothing is left to go on from: its unfinished sentence would run into the second. So she
-    says "Let me start again." when any of it was heard, and the second takes its place on the HUD.
+    or it gives all of the message again (`FailedCall.starts_over`), in words of its own. Of the
+    first one nothing is left to go on from: its unfinished sentence would run into the second. So
+    she says "Let me start again." when any of it was heard, and the second takes its place on the
+    HUD. What came before the turn's last tool call was a message of its own and stands
+    (`brain/service.rs`, `Kept`): "Let me check that." is not said twice, and a table shown before a
+    lookup stays.
   - The bus has the error (`UserErrorKind::NoAnswer`) in the words that she says, once until a call
     gets through or the cause is another one. So the console does not repeat it for each question.
     Talk that may not be for her gets the reason only then too, or she would say it again with each
@@ -943,9 +946,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   (e509dd3f) and hello-halo (7214f228) show a retry with a countdown for as long as it takes. Taken:
   the retry is shown at once and goes with the first sign that a call got through. Codex (f8cc658d)
   names the time of a limit's reset, with the day when it is not today. Taken.
-  Not covered: a network that takes everything and answers nothing gives no such event, so there the
-  harness's 30 s of silence still end the question. And she does not come back to the question by
-  herself once Claude can be reached.
+  A network that takes everything and answers nothing gives the first such event after ten seconds
+  (`wp3/no-answer`), and the question ends ten later. Not covered: she does not come back to the
+  question by herself once Claude can be reached.
   Tests: `eileen-core::tests::service::*`, `eileen-core::clock::tests::*`,
   `eileen-core::user_error::tests::*`, `eileen-sim::invariants::tests::questions::service::*`,
   `parts::outage::tests::*`, `parts::tests::an_answer_waits_for_a_call_that_gets_through` and

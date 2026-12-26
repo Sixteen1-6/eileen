@@ -393,6 +393,11 @@ impl Hud {
         line.strip_suffix(CUT).filter(|_| self.full).or(Some(line))
     }
 
+    /// The words of the line, when it is `owner`'s.
+    pub(crate) fn line_of(&self, owner: Owner) -> Option<&str> {
+        self.words().filter(|_| self.owner == owner)
+    }
+
     /// Whether the line has `text` in it, or begins with as much of it as a line holds.
     pub(crate) fn line_has(&self, text: &str) -> bool {
         let text = text.trim();
