@@ -2,9 +2,9 @@
 
 use std::path::{Path, PathBuf};
 
-use eileen_contracts::hud::HudInput;
+use eileen_contracts::hud::{HudInput, HudLine};
 use eileen_hud::fuzz_entry;
-use eileen_hud::protocol::{decode_input, decode_state};
+use eileen_hud::protocol::{decode_input, decode_state, decode_state_line};
 
 const MAX_SEED_BYTES: u64 = 4096;
 
@@ -48,18 +48,27 @@ fn hud_line_corpus_replays() {
 fn every_seed_reads_as_its_name_says() {
     let corpus = files(&fuzz_dir().join("corpus/hud_line"));
     let mut inputs = Vec::new();
+    let mut numbers = Vec::new();
     for seed in &corpus {
         let bytes = std::fs::read(seed).unwrap();
         let name = name(seed);
         if name.starts_with("state-") {
-            assert!(decode_state(&bytes).is_ok(), "{name}: {:?}", decode_state(&bytes));
+            let line = decode_state_line(&bytes).unwrap_or_else(|e| panic!("{name}: {e}"));
+            numbers.extend(line.seq);
+        } else if name.starts_with("took-") {
+            let line = serde_json::from_slice(&bytes).unwrap();
+            assert!(matches!(line, HudLine::Took(_)), "{name}: {line:?}");
         } else if name.starts_with("input-") {
             inputs.push(decode_input(&bytes).unwrap_or_else(|e| panic!("{name}: {e}")).input);
         } else {
-            assert!(name.starts_with("refused-"), "{name} is not state-, input- or refused-");
+            assert!(
+                name.starts_with("refused-"),
+                "{name} is not state-, input-, took- or refused-"
+            );
             assert!(decode_state(&bytes).is_err() && decode_input(&bytes).is_err(), "{name}");
         }
     }
+    assert_eq!(numbers.len(), 1, "one state asks for an answer");
     let kinds: Vec<_> = inputs.iter().map(kind).collect();
     for kind in ALL_KINDS {
         assert!(kinds.contains(kind), "no input- seed sends {kind}");

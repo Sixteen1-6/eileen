@@ -1,5 +1,6 @@
 //! The HUD's line protocol (BUILD.md section 3.3.6): the core sends a full [`HudState`] as one
-//! `{"v":1,"state":{...}}` line, at most ten times a second, and the HUD answers with one
+//! `{"v":1,"seq":1234,"state":{...}}` line, at most ten times a second, and the HUD answers with
+//! one `{"v":1,"took":1234}` line once it shows that state, and with one
 //! `{"v":1,"input":{...},"physical":true}` line per click or typed answer.
 //!
 //! Both directions are read the same way. A line is refused before any parsing when its body,
@@ -13,7 +14,7 @@
 //! and typed setting values, and serde's messages would copy a field or variant name out of the
 //! input into a log.
 
-use eileen_contracts::hud::{HudInput, HudInputLine, HudState, HudStateLine};
+use eileen_contracts::hud::{HudInput, HudInputLine, HudState, HudStateLine, HudTookLine};
 pub use eileen_contracts::hud::{MAX_LINE_BYTES, PROTOCOL_VERSION};
 use serde::Serialize;
 use serde_json::Value;
@@ -165,12 +166,21 @@ const fn check_counts(state: &HudState) -> Result<(), LineError> {
 /// # Errors
 ///
 /// A [`LineError`] naming the first rule the line broke, in the order of the module doc.
-pub fn decode_state(line: &[u8]) -> Result<HudState, LineError> {
+pub fn decode_state_line(line: &[u8]) -> Result<HudStateLine, LineError> {
     let body = body(line)?;
     let line: HudStateLine =
         serde_json::from_slice(body).map_err(|error| LineError::json(&error))?;
     check_counts(&line.state)?;
-    Ok(line.state)
+    Ok(line)
+}
+
+/// The state of one core-to-HUD line, whatever its number.
+///
+/// # Errors
+///
+/// As [`decode_state_line`].
+pub fn decode_state(line: &[u8]) -> Result<HudState, LineError> {
+    decode_state_line(line).map(|line| line.state)
 }
 
 /// Reads one HUD-to-core line, with or without its line ending.
@@ -183,7 +193,8 @@ pub fn decode_input(line: &[u8]) -> Result<HudInputLine, LineError> {
     serde_json::from_slice(body).map_err(|error| LineError::json(&error))
 }
 
-/// Writes a state as one core-to-HUD line, ending in `\n`.
+/// Writes a state as one core-to-HUD line without a number, which the HUD does not answer, ending
+/// in `\n`.
 ///
 /// # Errors
 ///
@@ -193,6 +204,15 @@ pub fn decode_input(line: &[u8]) -> Result<HudInputLine, LineError> {
 pub fn encode_state(state: &HudState) -> Result<Vec<u8>, LineError> {
     check_counts(state)?;
     finish(serde_json::to_vec(&StateLineRef { v: PROTOCOL_VERSION, state }))
+}
+
+/// Writes the HUD's answer to the state numbered `took` as one HUD-to-core line, ending in `\n`.
+///
+/// # Errors
+///
+/// [`LineError::Json`] if serde could not write it, which two numbers never cause.
+pub fn encode_took(took: u64) -> Result<Vec<u8>, LineError> {
+    finish(serde_json::to_vec(&HudTookLine { v: PROTOCOL_VERSION, took }))
 }
 
 /// Writes an input as one HUD-to-core line, ending in `\n`. `physical` says whether the click

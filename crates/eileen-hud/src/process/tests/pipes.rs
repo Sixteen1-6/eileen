@@ -13,7 +13,7 @@ use eileen_stdx::thread::spawn_named;
 use eileen_trace::names;
 use eileen_trace::test_support::capture;
 
-use super::{click_on, long, reasons, says, surface};
+use super::{click_on, long, numbered, reasons, says, surface};
 use crate::draw::Frame;
 use crate::process::{STATES, read_lines, read_states, run, write_lines};
 use crate::protocol::{LineError, MAX_LINE_BYTES, decode_input, decode_state, encode_state};
@@ -83,12 +83,15 @@ fn the_hud_runs_on_two_pipes_until_the_core_closes_its_own() {
             }
         };
         let _nothing = drawn(0);
-        core_says.write_all(&encode_state(&state()).unwrap()).unwrap();
+        core_says.write_all(&numbered(7, &state())).unwrap();
         let mute = click_on(&drawn(1)[0], &HudInput::Mute);
-        user.try_send(mute).unwrap();
-        wake();
         let mut core_hears = BufReader::new(core_hears);
         let mut heard = Vec::new();
+        core_hears.read_until(b'\n', &mut heard).unwrap();
+        assert_eq!(heard, b"{\"v\":1,\"took\":7}\n");
+        user.try_send(mute).unwrap();
+        wake();
+        heard.clear();
         core_hears.read_until(b'\n', &mut heard).unwrap();
         let line = decode_input(&heard).unwrap();
         assert_eq!((line.input, line.physical), (HudInput::Mute, true));
