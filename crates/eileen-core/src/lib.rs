@@ -7,11 +7,12 @@
 //!
 //! - [`Core`]: turn-taking and barge-in (pause, then decide, then resume or stop), the addressee
 //!   gate's minimal form (the name, what goes on after a pause with something said to her, the
-//!   conversation window, a full built-in command), fast-path dispatch of mute, unmute, stop, cancel, "go on" and "what time is it", one brain turn at a
-//!   time spoken clause by clause, jobs (one or a fan-out of up to eight workers, each with a
-//!   cold worker session, routed by policy or the user's override, steered, rerouted, focused
-//!   and cancelled by name or pronoun, and app tasks that track an app's render with its
-//!   progress), mute, the completion announcement, the speech process's life (`life`: started
+//!   conversation window, a full built-in command, and `beside`: fewer of those while a video or
+//!   music plays), fast-path dispatch of mute, unmute, stop, cancel, "go on" and "what time is it",
+//!   one brain turn at a time spoken clause by clause, jobs (one or a fan-out of up to eight
+//!   workers, each with a cold worker session, routed by policy or the user's override, steered,
+//!   rerouted, focused and cancelled by name or pronoun, and app tasks that track an app's render
+//!   with its progress), mute, the completion announcement, the speech process's life (`life`: started
 //!   on the first step, hang-dumped, killed and restarted with a bounded backoff when it stops
 //!   answering) and the primary brain process's (restarted after an exit with the same
 //!   backoff), deep answers and the HUD's microphone state, reply line, hint and panel
@@ -214,6 +215,7 @@
 mod addressee;
 mod announce;
 mod app_task;
+mod beside;
 mod brain;
 pub mod call_frames;
 mod clauses;
@@ -266,6 +268,7 @@ pub use crate::clock::{LocalOffset, LocalTime};
 
 use crate::addressee::{Floor, Window};
 use crate::announce::{Announcement, Queue};
+use crate::beside::Beside;
 use crate::brain::Brain;
 use crate::call_frames::CallFrames;
 use crate::credits::Credits;
@@ -397,6 +400,8 @@ pub struct Core {
     replay_may_include_call: bool,
     /// The capture frames calls held the microphone in, and the open turn's start frame.
     calls: CallFrames,
+    /// Whether a video or music plays, and the turn it was heard beside.
+    beside: Beside,
     current: Option<Current>,
     /// The answer that a turn cut, while that turn may still turn out not to be for Eileen.
     cut: Option<Cut>,
@@ -462,6 +467,7 @@ impl Core {
             partial: None,
             replay_may_include_call: false,
             calls: CallFrames::default(),
+            beside: Beside::default(),
             current: None,
             after_stop: None,
             cut: None,
@@ -532,6 +538,9 @@ impl Core {
             Input::Activity(ActivityEvent::MicInUseElsewhere(in_use)) => {
                 self.set_mic_in_use_elsewhere(&mut cx, in_use);
             }
+            Input::Activity(ActivityEvent::OtherAudio { playing }) => {
+                self.beside.set(playing, self.turns.hearing());
+            }
             Input::ToolResult(..)
             | Input::Learn(_)
             | Input::Activity(_)
@@ -579,6 +588,7 @@ impl Core {
             self.retire_hearing();
         }
         self.turns.speech_started(turn);
+        self.beside.hears(turn);
         if let Some(frame) = frame {
             self.calls.started(turn, frame);
         }

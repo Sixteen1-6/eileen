@@ -967,6 +967,30 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `eileen-core::tests::ignored::the_rest_of_a_reply_cut_by_words_not_for_eileen_is_said_after_all`,
     `eileen-sim::it::addressee::a_request_goes_on_over_the_answer_to_its_first_part` and
     `eileen-sim::it::addressee::an_answer_that_room_talk_cut_is_finished`.
+- Her name while a video or music plays (`wp1/beside-video`, BUILD.md section 2.8, rules 3 and 4).
+  The core was told of other audio and did nothing with it, so the words of a video were a follow-up
+  like the user's own.
+  - While it plays, the conversation window is suspended, over her own answer too: a video that says
+    "and streams" neither asks the brain nor stops her. What needs no name then is stop, go on, mute,
+    cancel, undo and the words for what plays (`beside::needs_no_name`). "What time is it" needs it.
+  - The name works as ever, and so does what comes right after it: what is said after the name alone,
+    and the rest of a request that a pause cut, which the plan ends for a call and not for a video.
+  - A turn counts as heard beside other audio when any of it was, since the news that a video has
+    ended can come before the end of a turn that it began.
+  - Prior art. Alexa's follow-up mode is off while the speaker plays music or an audiobook, or is in a
+    call ([TechRadar](https://www.techradar.com/how-to/what-is-amazon-follow-up-mode-and-how-it-makes-conversing-with-alexa-easier)).
+    Of the ways to go on without a wake word that Home Assistant's users share, one that listens once
+    more after each reply has no rule for a television at all, and
+    [Wyoming Voice Match](https://community.home-assistant.io/t/i-built-a-speaker-verification-proxy-that-filters-out-tv-noise-from-voice-commands/986233)
+    (MIT) lets only enrolled voices through. Taken: the first. Better here: the commands that somebody
+    wants most while a video plays need no name, a request may still have a pause in it, and what counts
+    is what any program plays, not only the assistant's own player. A check of the voice comes only
+    once it clears its bar (section 2.8).
+  - Not covered: the first second and a half of a video, until `eileen-audio` counts it as playing, and
+    talk from a television or a phone, which no program on the computer plays. A video that talks right
+    after a request can join it, as talk in the room can, and the brain is told that it is unsure.
+  - Tests: `eileen-core::tests::beside::*`, `eileen-core::beside::tests::*` and
+    `eileen-sim::it::addressee::a_follow_up_needs_the_name_while_a_video_plays`.
 - What no speaker plays is on the HUD (`wp1/no-speaker`). The audio component reports
   `PlaybackEvent::Stalled` when the speakers' device took no samples for 2 s, as when the only
   headset is gone, and then at the first samples of each utterance until a device works again. A PC
