@@ -153,14 +153,19 @@ fn information(id: Option<&str>, more: &str) -> String {
     )
 }
 
-/// Runs a program that ends by itself, and well.
-pub(super) async fn ended(spec: ChildSpec) {
+/// Runs a program that ends by itself, and well. The answer is what it prints.
+pub(super) async fn ended(spec: ChildSpec) -> String {
     let spec = ChildSpec { raw_stderr: true, ..spec.class(ChildClass::Tool) };
     let mut child = spawn(&spec).unwrap();
-    let (mut said, mut stderr) = (String::new(), child.take_stderr().unwrap());
-    timeout(HANG, stderr.read_to_string(&mut said)).await.expect("a hang").unwrap();
+    let (mut out, mut err) = (child.take_stdout().unwrap(), child.take_stderr().unwrap());
+    let (mut told, mut wrong) = (String::new(), String::new());
+    let read = async {
+        tokio::try_join!(out.read_to_string(&mut told), err.read_to_string(&mut wrong)).unwrap()
+    };
+    timeout(HANG, read).await.expect("a hang");
     let status = timeout(HANG, child.wait()).await.expect("a hang").unwrap();
-    assert!(status.success(), "{}: {status:?}: {said}", spec.name);
+    assert!(status.success(), "{}: {status:?}: {wrong}", spec.name);
+    told
 }
 
 /// Looks until there is something, twenty times a second, so that the wait leaves the processor to the
