@@ -33,8 +33,14 @@ struct Run {
 impl Run {
     fn step(&mut self, step: Step) {
         self.turns();
-        // After a sleep whatever wakes this computer comes before any timer, and `off` always does.
-        let is_first = matches!(step, Step::Types(line, _) if is_off(line));
+        // After a sleep whatever wakes this computer comes before any timer. `off` always does, and
+        // so does a no to what stands, how a check ended, and that nobody can type any more.
+        let is_first = if let Step::Types(line, ago) = step {
+            let at = self.world.now.saturating_sub(Duration::from_millis(ago));
+            is_off(line) || self.asks.is_no_to_what_stands(line, at)
+        } else {
+            matches!(step, Step::Ends(_) | Step::Leaves)
+        };
         if !mem::take(&mut self.world.slept) && !is_first {
             self.is_due();
         }
@@ -201,7 +207,7 @@ impl Run {
         let Some(number) = is_read.filter(is_sure) else { return };
         let is_always = line == "always" && world.all[&number].want.covers == WantCovers::SameCall;
         // The mode may let it through before that yes is heard, and it never goes before a no.
-        let is_covered = world.is_covered(number) && !world.needs(number, WantNeed::Finger);
+        let is_covered = world.goes_through(number);
         if has_room && (line == "yes" || is_always) && !is_covered {
             let of = world.window.and_then(|window| window.of).map(|(number, _)| number);
             assert_eq!(of, Some(number), "{line} is lost");
@@ -275,6 +281,11 @@ impl Run {
         let said = answer.said();
         if went.is_err() {
             world.again.insert(number);
+            match said {
+                Some(Said::No) => world.lost_noes.insert(number),
+                Some(Said::Yes(_)) => world.lost_noes.remove(&number),
+                None => false,
+            };
         }
         if let (Some(said), Way::IsLost(_)) = (said, way) {
             let lost = world.lost.entry(number).or_insert(said);

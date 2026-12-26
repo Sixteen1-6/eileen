@@ -29,7 +29,7 @@ use super::check::{CheckOf, IS_OPEN};
 use super::marks::{Cover, Mark, Marks, Showed};
 use super::record::{End, Row};
 use super::words::{LEAST_COLUMNS, Reply, came_to_nothing, may_run, time as in_words, unasked};
-use super::{Ask, Asks, Gone, Key, NEAR, Noes, Out, PATIENCE, READ, width};
+use super::{Ask, Asks, Gone, Key, NEAR, Noes, Out, PATIENCE, READ, Stage, width};
 use crate::mesh::mode::{On, SAYS_AGAIN};
 use crate::wiring::person::Unasked;
 
@@ -316,17 +316,30 @@ impl Asks {
         let began: io::Result<()> = targets.iter().try_for_each(|target| {
             let bypass = out.id();
             out.records(&Row::Began { bypass, target, time })?;
-            let (target, shows, file) = (target.clone(), Showed::NotYet, out.record_file());
-            let mark = Mark { id: bypass, target, begun: now, until, calls: 0, shows, file };
-            replaced.extend(self.mode.marks.add(mark));
+            let mark = Mark {
+                id: bypass,
+                target: target.clone(),
+                begun: now,
+                until,
+                calls: 0,
+                earlier: 0,
+                has_begun: false,
+                shows: Showed::NotSince(now),
+                file: out.record_file(),
+            };
+            replaced.extend(self.mode.marks.add(mark).into_iter().map(|old| (old, bypass)));
             Ok(())
         });
         match &began {
             Ok(()) => self.tells(targets.iter(), now, out),
             Err(error) => self.loses_record(error, now, out),
         }
-        for mark in &replaced {
+        for (mark, by) in &replaced {
             drop(out.records(&ended(End::Replaced, mark)));
+            // What is on its way by the old one runs there under the new one.
+            for ask in self.open.iter_mut().filter(|ask| ask.runs_by == Some(mark.id)) {
+                ask.runs_by = Some(*by);
+            }
         }
         if began.is_err() {
             return;
@@ -370,8 +383,8 @@ impl Asks {
         self.tells_of_late_ones(now, out);
         if self.mode.is_on() && self.mode.says <= now {
             self.mode.says = now + SAYS_AGAIN;
-            if let Some(words) = self.mode.marks.words_of_begun(now) {
-                let calls = self.mode.marks.iter().map(|mark| mark.calls).sum();
+            if let Some(words) = self.mode.marks.words_of_shown(now) {
+                let calls = self.mode.marks.iter().map(Mark::all_calls).sum();
                 let let_through = let_through(calls);
                 let says = format!(
                     "Everything is still allowed {words}. {let_through} so far. Type `off` to end \
@@ -379,27 +392,36 @@ impl Asks {
                 );
                 self.say(&says, out);
             }
-            let is_late = |mark: &&Mark| mark.shows == Showed::IsLate;
-            let late = self.mode.marks.iter().filter(is_late).map(|mark| &mark.target);
-            if let Some(says) = not_begun(&late.collect::<Vec<_>>()) {
+            let late = self.mode.marks.iter().filter(|mark| mark.shows == Showed::IsLate);
+            for says in not_shown(&late.collect::<Vec<_>>()) {
                 self.say(&says, out);
             }
         }
         self.mode.looks = now + LOOKS;
     }
 
-    /// Says where it has not begun, since nobody who types here would know.
+    /// Says where nothing goes through by it for now, since nobody who types here would know.
     fn tells_of_late_ones(&mut self, now: Duration, out: &mut impl Out) {
         let mut late = Vec::new();
-        for mark in self.mode.marks.iter_mut().filter(|mark| mark.shows != Showed::Once) {
+        for mark in self.mode.marks.iter_mut() {
             if out.shown(&mark.target.machine, mark.id) == Shows::Yes {
-                mark.shows = Showed::Once;
-            } else if mark.shows == Showed::NotYet && mark.begun + PATIENCE <= now {
+                (mark.has_begun, mark.shows) = (true, Showed::Now);
+                continue;
+            }
+            let since = match mark.shows {
+                Showed::Now => now,
+                Showed::NotSince(since) => since,
+                Showed::IsLate => continue,
+            };
+            mark.shows = Showed::NotSince(since);
+            // Once it has begun, a connection that breaks is no news while nothing waits for it.
+            let waits = |ask: &Ask| ask.stage == Stage::New && mark.target.is_of(&ask.request);
+            if since + PATIENCE <= now && (!mark.has_begun || self.open.iter().any(waits)) {
                 mark.shows = Showed::IsLate;
-                late.push(&mark.target);
+                late.push(&*mark);
             }
         }
-        if let Some(says) = not_begun(&late) {
+        for says in not_shown(&late) {
             self.say(&says, out);
         }
     }
@@ -470,7 +492,7 @@ impl Asks {
             self.loses_record(&error, now, out);
             return false;
         }
-        ask.on_record = Some(id);
+        (ask.on_record, ask.runs_by) = (Some(id), Some(id));
         self.mode.marks.counts(id);
         self.mode.let_through = true;
         true
@@ -499,10 +521,24 @@ impl Asks {
     }
 }
 
-/// Where it has not begun, since nobody who types here would know; `None` for nowhere.
-fn not_begun(targets: &[&Target]) -> Option<String> {
-    let whom = (!targets.is_empty()).then(|| whom(targets))?;
-    Some(format!("It has not begun {whom} yet. It begins once a window there shows it."))
+/// Where nothing goes through by it for now: where it has not begun, and where it is not shown any
+/// more. Gives no line for nowhere.
+fn not_shown(marks: &[&Mark]) -> Vec<String> {
+    let whom = |has_begun| {
+        let these = marks.iter().filter(|mark| mark.has_begun == has_begun);
+        let these: Vec<_> = these.map(|mark| &mark.target).collect();
+        (!these.is_empty()).then(|| whom(&these))
+    };
+    let not_yet = whom(false).map(|whom| {
+        format!("It has not begun {whom} yet. It begins once a window there shows it.")
+    });
+    let no_more = whom(true).map(|whom| {
+        format!(
+            "It rests {whom}, where nothing shows it just now, so you are asked again. It goes on \
+             once a window there shows it."
+        )
+    });
+    not_yet.into_iter().chain(no_more).collect()
 }
 
 /// Why it is over for `mark`, which its computer does not show, or not any more.
@@ -511,7 +547,7 @@ fn why_over(mark: &Mark, there: &There) -> End {
         End::Unpaired
     } else if !there.has(&mark.target) {
         End::AgentEnded
-    } else if mark.shows == Showed::Once {
+    } else if mark.has_begun {
         End::There
     } else {
         End::NotShown
@@ -547,9 +583,10 @@ fn no_longer(why: End, marks: &[&Mark], file: &str) -> String {
         End::Nobody => ", since nobody could see or end it here",
         End::Stopped => ", since `eileen mesh serve` ends here",
     };
-    let calls = marks.iter().map(|mark| mark.calls).sum();
+    let calls = marks.iter().map(|mark| mark.all_calls()).sum();
     // Each day has a file of its own.
-    let first = marks.iter().filter(|mark| mark.calls > 0).map(|mark| mark.file.as_str()).min();
+    let these = marks.iter().filter(|mark| mark.all_calls() > 0);
+    let first = these.map(|mark| mark.file.as_str()).min();
     let read = match first {
         None => String::new(),
         Some(first) if first == file => format!(", as “{file}” says"),

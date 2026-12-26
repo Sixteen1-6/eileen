@@ -6,6 +6,8 @@ use eileen_contracts::mesh::{BypassCovers, BypassEnds};
 use eileen_mesh::roster::Roster;
 
 use super::*;
+use crate::mesh::asks::PATIENCE;
+use crate::mesh::asks::bypass::LOOKS;
 
 /// What a terminal is sent for its window to have this title.
 fn titled(title: &str) -> String {
@@ -106,6 +108,70 @@ async fn the_mode_lets_a_call_through_once_its_computer_shows_it_and_that_is_on_
     let [(_, CheckBy::Finger, _)] = asked.check.asked()[..] else { panic!("one finger for all") };
     let shown = screen.shown();
     assert!(shown.rfind(&titled("")) > shown.rfind(&title), "the old title is not back: {shown:?}");
+}
+
+/// Each of these comes at the very moment at which the terminal would look at the mode again, which
+/// begins to cover the request just then.
+#[tokio::test(start_paused = true)]
+async fn what_the_person_types_comes_before_whatever_is_due() {
+    let begins = |table: &Table| *table.agents.shows.lock().unwrap() = Shows::Yes;
+    let mut table = Table::new(Vec::new());
+    table.allows_everything().await;
+    table.agents.says(Shows::NotYet);
+    table.wants(run(1));
+    table.until("a few words for the agent.").await;
+    sleep(READ).await;
+    begins(&table);
+    let no = Typed { line: "no".to_owned(), at: Instant::now() + LOOKS };
+    table.keys.as_ref().unwrap().try_send(no).unwrap();
+    advance(LOOKS).await;
+    assert_eq!(table.told().await, [Answer::No(None)]);
+    // Nobody can end it any more.
+    let mut table = Table::new(Vec::new());
+    table.allows_everything().await;
+    table.agents.says(Shows::NotYet);
+    table.wants(run(1));
+    sleep(LOOKS).await;
+    begins(&table);
+    drop(table.keys.take());
+    advance(LOOKS).await;
+    assert_eq!(table.told().await, [Answer::Rule(Rule::Nobody)]);
+}
+
+/// The same with a no in the system's window. What is new comes by hand here, since a thread of its
+/// own waits for that window.
+#[tokio::test(start_paused = true)]
+async fn a_no_in_the_systems_window_comes_before_whatever_is_due() {
+    let (agents, asked, person) =
+        (Arc::new(Agents::new(Vec::new())), Asked::new(), Reader::default());
+    // Those windows go at once.
+    asked.check.set_person(FakePerson::Answers(CheckAnswer::Closed));
+    let (_keys, typed) = channel::bounded("test.typed", ROOM);
+    let mut talk = Talk::new(typed, person.screen.clone());
+    let mut side = agents.asking(asked.person());
+    let mut comes = async |line: Option<&str>, ended: Option<Done>, then: Duration| {
+        if let Some(line) = line {
+            side.types(&Typed::now(line), &mut talk);
+        } else {
+            side.ended = ended;
+            side.shows(&mut talk);
+        }
+        advance(then).await;
+    };
+    let shows = |shows| *agents.shows.lock().unwrap() = shows;
+    let checked = |answer| Some(Done::Checked(Ok(answer)));
+    comes(Some("allow everything on studio"), None, READ).await;
+    comes(None, None, Duration::ZERO).await;
+    comes(None, checked(CheckAnswer::Allowed), Duration::ZERO).await;
+    shows(Shows::NotYet);
+    agents.open.lock().unwrap().push(run(1));
+    comes(None, None, PATIENCE).await;
+    comes(None, None, Duration::ZERO).await;
+    comes(None, Some(Done::Looked(Ok(()))), READ).await;
+    comes(Some("yes"), None, LOOKS).await;
+    shows(Shows::Yes);
+    comes(None, checked(CheckAnswer::Denied), Duration::ZERO).await;
+    assert_eq!(agents.hear().await, [Answer::No(None)]);
 }
 
 /// Another side of the terminal, which counts in each of its turns what these agents have on record.

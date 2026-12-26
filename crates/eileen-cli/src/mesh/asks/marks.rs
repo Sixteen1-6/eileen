@@ -28,19 +28,23 @@ pub(super) struct Mark {
     pub(super) until: Option<Duration>,
     /// How many calls it let through.
     pub(super) calls: u32,
+    /// How many went through by the ones in whose place it stands.
+    pub(super) earlier: u32,
+    /// Whether its computer ever showed it, so whatever ends it there came after that.
+    pub(super) has_begun: bool,
     pub(super) shows: Showed,
-    /// The file of the record that says when it began, and what it let through on that day.
+    /// The file of the record that says when it began, or the first of those calls.
     pub(super) file: String,
 }
 
-/// Whether its computer has shown it by now.
+/// Whether its computer shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Showed {
-    NotYet,
-    /// It has not, and the person here was told so.
+    Now,
+    /// Not since then.
+    NotSince(Duration),
+    /// Not for so long that the person here was told so.
     IsLate,
-    /// It has, so whatever ended it there came after that.
-    Once,
 }
 
 /// Whether the mode covers a call.
@@ -91,10 +95,14 @@ impl Marks {
     }
 
     /// Adds `new`, and gives those in whose place it stands from now on.
-    pub(super) fn add(&mut self, new: Mark) -> Vec<Mark> {
+    pub(super) fn add(&mut self, mut new: Mark) -> Vec<Mark> {
         let goes = |old: &Mark| new.target.holds(&old.target) && outlasts(new.until, old.until);
         let (gone, stay) = mem::take(&mut self.0).into_iter().partition(goes);
         self.0 = stay;
+        for old in gone.iter().filter(|old: &&Mark| old.all_calls() > 0) {
+            new.earlier = new.earlier.saturating_add(old.all_calls());
+            new.file = new.file.min(old.file.clone());
+        }
         self.0.push(new);
         gone
     }
@@ -175,10 +183,10 @@ impl Marks {
         words(self.iter(), now)
     }
 
-    /// The same of those that have begun, if any has.
-    pub(super) fn words_of_begun(&self, now: Duration) -> Option<String> {
-        let begun = || self.iter().filter(|mark| mark.shows == Showed::Once);
-        begun().next().map(|_| words(begun(), now))
+    /// The same of those that their computers show, or did until just now, if there are any.
+    pub(super) fn words_of_shown(&self, now: Duration) -> Option<String> {
+        let shown = || self.iter().filter(|mark| mark.has_begun && mark.shows != Showed::IsLate);
+        shown().next().map(|_| words(shown(), now))
     }
 }
 
@@ -205,6 +213,11 @@ fn together<'a>(marks: impl Iterator<Item = &'a Mark>) -> Vec<(Option<Duration>,
 }
 
 impl Mark {
+    /// How many calls went through by it and by the ones in whose place it stands.
+    pub(super) const fn all_calls(&self) -> u32 {
+        self.calls.saturating_add(self.earlier)
+    }
+
     pub(super) fn is_over(&self, now: Duration) -> bool {
         self.until.is_some_and(|until| until <= now)
     }
@@ -252,7 +265,9 @@ mod tests {
             begun: Duration::ZERO,
             until: until.map(|seconds| seconds * SECOND),
             calls: 0,
-            shows: Showed::NotYet,
+            earlier: 0,
+            has_begun: false,
+            shows: Showed::NotSince(Duration::ZERO),
             file: "record".to_owned(),
         }
     }

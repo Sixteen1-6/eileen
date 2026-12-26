@@ -1,7 +1,7 @@
 //! `off` at home, for the bypass mode: what it ends, what comes after it, and what it can no longer
 //! call back.
 
-use super::bypass::{is_over, needs, on};
+use super::bypass::{allows, is_over, needs, on, on_laptop, paired};
 use super::*;
 
 #[test]
@@ -56,9 +56,9 @@ fn off_comes_before_whatever_else_is_due_by_then() {
     let mut home = on();
     home.did.shows.insert(1, Shows::NotYet);
     home.wants(run(1));
-    home.did.now += 30 * MINUTE;
+    home.did.now += SECOND;
     home.wants(run(2));
-    home.did.now += MINUTE;
+    home.did.now += (30 * MINUTE).checked_sub(SECOND).unwrap();
     assert_eq!(home.types_at_once("off"), over("asks 2"));
 }
 
@@ -101,6 +101,17 @@ fn one_call_goes_through_in_each_turn_of_the_terminal() {
     home.asks.settled(&Key::of(&run(1)), Ok(()), home.did.now, &mut home.did);
     assert_eq!(home.did(), all(["record: 2 by 1", "2 runs by 1"]), "`off` may have been typed");
     assert_eq!(home.asks.due(), Some(Duration::ZERO), "the next turn comes at once");
+    // So does the person's own yes to a wipe, before whatever waits for its turn.
+    let mut home = paired();
+    home.did.shows.insert(2, Shows::NotYet);
+    allows(&mut home, "allow everything");
+    home.wants(needs(run(1), [WantNeed::Bypass, WantNeed::Finger]));
+    home.wants(on_laptop(run_of(3, 2)));
+    home.types("yes");
+    home.did.shows.insert(2, Shows::Yes);
+    let did = home.checked(Ok(CheckAnswer::Allowed));
+    assert_eq!(did, all(["record: 1 by 1", "yes to 1"]));
+    assert_eq!(home.later(Duration::ZERO), all(["record: 2 by 2", "2 runs by 2"]));
     // A yes that goes again takes a turn too, although its row is there.
     let mut home = on();
     for number in 1..=2 {
@@ -150,6 +161,21 @@ fn off_names_the_calls_that_may_still_run() {
     home.types("yes");
     home.checked(Ok(CheckAnswer::Allowed));
     assert!(home.types_at_once("off")[3].starts_with(one));
+    // One that went out before the person allowed everything for longer runs there under that. All
+    // that went through since they first did is counted.
+    let mut home = on();
+    for number in 1..=2 {
+        home.wants(run(number));
+    }
+    home.went(1, Ok(()));
+    home.did.file = "record of the next day";
+    allows(&mut home, "allow everything on studio for 2 hours");
+    let did = home.types_at_once("off");
+    let files = "as the files from “record” to “record of the next day” say";
+    let calls = format!("It let 2 calls through, {files}");
+    assert_eq!(did[1], "record: 2 ended, TurnedOff, 0", "each row is of its own time");
+    assert_eq!(did[2], is_over(". What runs already goes on", &calls));
+    assert!(did[3].starts_with(one) && did[3].ends_with("Bash: run 2"), "{did:?}");
     // Hundreds of them do not push the line above off the screen.
     let mut home = on();
     for number in 1..=8 {

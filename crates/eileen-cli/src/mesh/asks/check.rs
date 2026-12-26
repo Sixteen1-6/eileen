@@ -79,8 +79,9 @@ impl Asks {
         now: Duration,
         out: &mut impl Out,
     ) {
-        // What the check is for may be over since.
-        self.minds(now, out);
+        // The mode may be over since. Whatever else is due comes after what the person did, or the
+        // mode could let through what they have just said no to.
+        self.watches(now, out);
         match self.check.take() {
             Some(Check { of: CheckOf::Mode, back: false }) => self.mode_is_checked(ended, now, out),
             Some(Check { of: CheckOf::Request(key, yes), back: false }) => {

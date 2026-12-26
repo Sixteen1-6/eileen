@@ -628,10 +628,11 @@ as well. `allow` reads what is typed, `bypass` turns the mode on and off, `marks
   it. What an agent there wants waits for that, since a moment later nobody has to be asked. After three
   seconds a line says where the mode has not begun, whatever holds it up: no connection, or a terminal there
   that takes no line just now. From then on the person is asked again about whatever they can allow, since a
-  request that waits in silence is one that nobody knows of. A computer that never shows it is told of with the
-  way out.
-- **A typed `no` comes before the mode.** Where it begins on the other computer just as the person says no to a
-  request that they were asked about meanwhile, the no counts.
+  request that waits in silence is one that nobody knows of. The same goes where the mode was shown and is not
+  any more, as soon as something waits for it. A computer that never shows it is told of with the way out.
+- **A no comes before the mode.** Where the mode begins on the other computer just as the person says no to a
+  request that they were asked about meanwhile, the no counts, typed or in the system's window. Where a no does
+  not get there, the person is asked again, and the mode does not let that request through instead.
 - **Nothing goes through that is not on record.** The row is on the disk before the yes goes out. Where that
   fails the mode is over everywhere, and a line says why.
 - **Off is off at once**, for all, without a check and also when it was typed too early to answer a request.
@@ -640,7 +641,8 @@ as well. `allow` reads what is typed, `bypass` turns the mode on and off, `marks
   waits is judged again. What runs goes on.
 - **`off` names what may still run.** A yes can be on its way by then, and nobody can call it back. So the line
   that says how many calls the mode let through is followed by the first five of these, and the record names the
-  rest. The same goes wherever this computer is the first to know that the mode is over.
+  rest. One that went out before the person allowed everything anew is among them. The same goes wherever this
+  computer is the first to know that the mode is over.
 - **What is left of `off` ends it too.** The terminal throws away what was typed just before a question comes
   up. Where that takes the first letter or two, `ff` or `f` arrives. While the mode is on, that is `off`.
 - **One terminal has one title and one `off`.** A computer can give orders to some agents and run those of
@@ -648,8 +650,8 @@ as well. `allow` reads what is typed, `bypass` turns the mode on and off, `marks
   terminal is a `Side` of it (`asks::terminal`). The title tells of what is on with any of them, and `off` goes
   to each.
 - **It is seen for as long as it is on**: in the window's title with the time that is left, and in a line when
-  it begins, every five minutes, and when it ends. The line every five minutes says apart where the mode has
-  not begun. The last one says why it ended, how many calls it let through, and in which files they stand.
+  it begins, every five minutes, and when it ends. The line every five minutes says apart where nothing
+  goes through by it for now. The last one says why it ended, how many calls it let through, and in which files they stand.
 - **The clock is looked at, not waited for.** No timer rings while a computer sleeps. So the time is read before
   anything is let through, and each second.
 - **The record is a file for each day** in Mesh's folder, kept for 30 days, which only this user can read. Its

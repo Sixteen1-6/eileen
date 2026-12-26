@@ -178,8 +178,13 @@ struct Ask {
     unsure: Option<Said>,
     /// By which time of the bypass mode it is let through, as the record says.
     on_record: Option<BypassId>,
+    /// By which time of it a yes that is on its way counts there. Another one than that row's
+    /// where the person allowed everything anew since.
+    runs_by: Option<BypassId>,
     /// Whether a yes that this mode gave may have got there, though nobody heard so.
     may_run: bool,
+    /// Whether the last word of the person was a no, which did not get there.
+    refused: bool,
 }
 
 impl Ask {
@@ -195,7 +200,7 @@ impl Ask {
     /// Whether it may still run by a yes that went out under this time of the bypass mode.
     fn may_run_by(&self, id: BypassId) -> bool {
         let is_on_its_way = matches!(&self.stage, Stage::Sent(answer, _) if !answer.is_no());
-        self.on_record == Some(id) && (is_on_its_way || self.may_run)
+        self.runs_by == Some(id) && (is_on_its_way || self.may_run)
     }
 
     /// Whether the person's answer is on its way.
@@ -248,7 +253,7 @@ impl Asks {
             let (who, takes) = (self.meets(&request, now), takes(&request.want));
             let until = now + Duration::from_secs(request.want.waits_s.into());
             let (told, stage, closed, unsure, on_record) = (None, Stage::New, false, None, None);
-            let may_run = false;
+            let (runs_by, may_run, refused) = (None, false, false);
             self.open.push_back(Ask {
                 key,
                 request,
@@ -260,7 +265,9 @@ impl Asks {
                 closed,
                 unsure,
                 on_record,
+                runs_by,
                 may_run,
+                refused,
             });
         }
         self.goes_on(now, out);
@@ -292,7 +299,7 @@ impl Asks {
     fn typed(&mut self, line: &str, at: Duration, now: Duration, out: &mut impl Out) {
         self.shares.clear();
         self.tells_of_stopped(out);
-        // A no to what stands counts, also where the mode begins to cover that only now.
+        // A no to what stands counts, also where the mode begins to cover it only now.
         if !self.is_no_to_what_stands(line, at) {
             self.minds(now, out);
         }
@@ -421,8 +428,12 @@ impl Asks {
                 // That computer knows best, also where it seemed to show it until now.
                 let cover = self.mode.covers(&ask, now, out);
                 ask.stage = Stage::New;
+                let by = ask.on_record;
                 self.open.insert(at, ask);
-                if let Cover::Yes(id) = cover {
+                // Not where the person allowed everything anew while that yes was on its way.
+                if let Cover::Yes(id) = cover
+                    && by == Some(id)
+                {
                     self.ends_marks(&[(id, End::There)], now, out);
                 }
             }
@@ -450,7 +461,8 @@ impl Asks {
     }
 
     /// Puts `ask` behind the others that wait, since what the person `said` did not get there.
-    fn asks_again(&mut self, ask: Ask, said: Said, error: &MeshError, out: &mut impl Out) {
+    fn asks_again(&mut self, mut ask: Ask, said: Said, error: &MeshError, out: &mut impl Out) {
+        ask.refused = said == Said::No;
         let who = &ask.who;
         let failed = if may_have_got_there(error) {
             format!("Your {said} may not have got through to {who}.")
@@ -619,6 +631,8 @@ impl Asks {
         let Some(takes) = ask.takes else { return Verdict::No(Rule::Unknown) };
         let (without, with) = (decide(takes, false), decide(takes, true));
         let decided = match self.mode.covers(ask, now, out) {
+            // Only the person takes a no of theirs back.
+            _ if ask.refused && without != Decision::Refuse => without,
             Cover::Yes(_) if with == Decision::Run && self.mode.waits() => return Verdict::Later,
             Cover::Yes(id) if with == Decision::Run => return Verdict::Run(id),
             Cover::Yes(_) => with,

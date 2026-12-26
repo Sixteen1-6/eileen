@@ -263,29 +263,32 @@ fn nothing_goes_through_before_its_computer_shows_it() {
     assert_eq!(home.look(), all(["record: 1 by 1", "1 runs by 1"]));
     let runs = ["record: 2 by 1", "2 runs by 1", "record: 4 by 1", "4 runs by 1"];
     assert_eq!(home.later(Duration::ZERO), all(runs));
+}
+
+#[test]
+fn nothing_waits_in_silence_where_it_is_not_shown_any_more() {
+    let mut home = on();
+    home.later(SECOND);
+    home.did.shows.insert(1, Shows::NotYet);
+    assert_eq!(home.later(MINUTE), all([]), "nothing waits for it");
+    let rests = "It rests on studio, where nothing shows it just now, so you are asked again. It \
+                 goes on once a window there shows it.";
+    assert_eq!(home.wants(run(1)), all([rests, "rings", "asks 1"]));
+    assert_eq!(home.wants(needs(run(2), [WantNeed::Bypass])), all([]), "nobody can allow that");
+    // A line that says what is allowed says that as well.
+    assert_eq!(home.later(4 * MINUTE), all([rests]));
+    home.did.shows.insert(1, Shows::Yes);
+    let mut did = home.later(SECOND);
+    did.extend(home.later(Duration::ZERO));
+    assert_eq!(did, all(["record: 1 by 1", "1 runs by 1", "record: 2 by 1", "2 runs by 1"]));
     // Where a connection comes back quickly nobody has to know.
     let mut home = on();
     home.later(SECOND);
     home.did.shows.insert(1, Shows::NotYet);
-    assert_eq!(home.later(MINUTE), all([]));
-}
-
-#[test]
-fn a_no_counts_although_the_mode_begins_there_at_that_moment() {
-    let begins = |line: &str| {
-        let mut home = paired();
-        home.did.shows.insert(1, Shows::NotYet);
-        home.wants(run(1));
-        allows(&mut home, "allow everything on studio");
-        assert_eq!(home.later(PATIENCE).last().unwrap(), "asks 1");
-        home.later(READ);
-        home.did.shows.insert(1, Shows::Yes);
-        home.types_at_once(line)
-    };
-    assert_eq!(begins("no"), all(["no to 1"]));
-    assert_eq!(begins("no, not in there"), all(["no to 1: not in there"]));
-    // Whoever wanted it to run has what they wanted.
-    assert_eq!(begins("yes")[..2], all(["record: 1 by 1", "1 runs by 1"]));
+    home.wants(run(1));
+    assert_eq!(home.later(PATIENCE.checked_sub(MOMENT).unwrap()), all([]));
+    home.did.shows.insert(1, Shows::Yes);
+    assert_eq!(home.look(), all(["record: 1 by 1", "1 runs by 1"]));
 }
 
 #[test]
@@ -555,6 +558,12 @@ fn a_computer_that_takes_no_yes_by_it_has_ended_it() {
     let did = home.went(1, Err(refused(NO_MODE)));
     assert_eq!(did[..4], all([NO_MORE, "studio hears:", ends, &says]));
     assert_eq!(did.last().unwrap(), &format!("rule for 1: {}", Rule::Blocked.for_the_agent()));
+    // Not one that began while that yes was on its way.
+    let mut home = on();
+    home.wants(run(1));
+    allows(&mut home, "allow everything on studio for 2 hours");
+    let did = home.went(1, Err(refused(NO_MODE)));
+    assert_eq!(did, all(["record: 1 by 2", "1 runs by 2"]));
     // One that is over there by then is not asked for again.
     let mut home = on();
     let request = run(1);

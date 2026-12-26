@@ -125,6 +125,27 @@ impl Agents {
         }
     }
 
+    /// The side that asks this `person` for them.
+    fn asking(self: &Arc<Self>, person: Person) -> Asking<Arc<Self>> {
+        let keeps = Keeps {
+            record: Record::new(&self.folder.0),
+            clock: Arc::new(ManualClock::new(NOW)),
+            ids: Arc::new(SeqIds::new(1)),
+        };
+        Asking::new(Arc::clone(self), person, keeps)
+    }
+
+    /// What they were told, once that is anything.
+    async fn hear(&self) -> Vec<Answer> {
+        let told = async {
+            while self.told().is_empty() {
+                yield_now().await;
+            }
+        };
+        timeout(HANG, told).await.unwrap();
+        self.told()
+    }
+
     fn told(&self) -> Vec<Answer> {
         self.told.lock().unwrap().clone()
     }
@@ -274,12 +295,7 @@ impl Table {
         let opened = Arc::clone(&opens);
         let watching = asked.check.watch(Box::new(move |_| opened.notify_one()));
         let talk = at(Talk::new(typed, person.screen.clone()));
-        let keeps = Keeps {
-            record: Record::new(&agents.folder.0),
-            clock: Arc::new(ManualClock::new(NOW)),
-            ids: Arc::new(SeqIds::new(1)),
-        };
-        sides.push(Box::new(Asking::new(Arc::clone(&agents), system, keeps)));
+        sides.push(Box::new(agents.asking(system)));
         let ends = async { drop(ended.await) };
         let says = async move || beside.next().await;
         let runs = spawn("test.terminal", runs(talk, sides, looks, says, ends));
@@ -332,13 +348,7 @@ impl Table {
 
     /// What the agents were told, once they were.
     async fn told(&self) -> Vec<Answer> {
-        let told = async {
-            while self.agents.told().is_empty() {
-                yield_now().await;
-            }
-        };
-        timeout(HANG, told).await.unwrap();
-        self.agents.told()
+        self.agents.hear().await
     }
 
     async fn ends(self) -> (Arc<Agents>, Asked) {

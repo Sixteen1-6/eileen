@@ -341,9 +341,12 @@ impl<W: Write, S: Source> Side<W> for Asking<S> {
 
     fn shows(&mut self, talk: &mut Talk<W>) {
         self.asks.hears();
-        let now = self.catches_up(talk);
+        let ended = self.ended.take();
+        // Nothing that is due comes before what the person did.
+        let is_theirs = matches!(ended, Some(Done::Checked(_)));
+        let now = if is_theirs { self.hands.elapsed.now() } else { self.catches_up(talk) };
         let mut out = self.hands.at(talk);
-        match self.ended.take() {
+        match ended {
             Some(Done::Looked(says)) => self.asks.can_ask(&says, now, &mut out),
             Some(Done::Checked(ended)) => self.asks.checked(ended, now, &mut out),
             Some(Done::Settled(key, went)) => self.asks.settled(&key, went, now, &mut out),
@@ -369,14 +372,17 @@ impl<W: Write, S: Source> Side<W> for Asking<S> {
             return true;
         }
         self.asks.hears();
-        let (now, at) = (self.catches_up(talk), self.hands.time_of(typed.at));
+        let at = self.hands.time_of(typed.at);
+        // Nor before a no, which could be for just that.
+        let is_no = self.asks.is_no_to_what_stands(&typed.line, at);
+        let now = if is_no { self.hands.elapsed.now() } else { self.catches_up(talk) };
         self.asks.typed(&typed.line, at, now, &mut self.hands.at(talk));
         true
     }
 
     fn leaves(&mut self, talk: &mut Talk<W>) {
-        self.asks.hears();
-        let now = self.catches_up(talk);
+        // Nor before this, since nobody can end it any more.
+        let now = self.hands.elapsed.now();
         self.asks.leave(now, &mut self.hands.at(talk));
     }
 

@@ -81,6 +81,8 @@ pub(super) struct World {
     pub(super) again: BTreeSet<u64>,
     /// Those with an answer that was lost, and what may count of it now.
     pub(super) lost: BTreeMap<u64, Said>,
+    /// Those to which the person said no last, which did not get there.
+    pub(super) lost_noes: BTreeSet<u64>,
     /// What the person read of such answers. No line says which request of the agent it was.
     told: Vec<(AgentId, Said)>,
     /// Those whose yes came back since something in them was not shown.
@@ -130,6 +132,8 @@ pub(super) struct Known {
     /// What began by a row, and what of it each of them was told last.
     pub(super) began: BTreeMap<BypassId, Allowed>,
     pub(super) on: BTreeSet<BypassId>,
+    /// Those that another one took the place of, and which.
+    replaced: BTreeMap<BypassId, BypassId>,
     /// Whether they do not show the next one at once.
     pub(super) late: bool,
     /// Whether one of them said something that nobody has looked at yet.
@@ -142,6 +146,8 @@ pub(super) struct Disk {
     pub(super) full: bool,
     /// The requests, each with what let it through.
     recorded: BTreeSet<(u64, BypassId)>,
+    /// The same, with the last one alone.
+    last: BTreeMap<u64, BypassId>,
 }
 
 /// How the row begins that names a call that may still run.
@@ -193,8 +199,14 @@ impl World {
         on.filter(move |id| self.is_for(number, *id) && says(*id))
     }
 
-    pub(super) fn is_covered(&self, number: u64) -> bool {
+    fn is_covered(&self, number: u64) -> bool {
         self.covered(number, Shows::Yes).next().is_some()
+    }
+
+    /// Whether the mode lets it through without the person.
+    pub(super) fn goes_through(&self, number: u64) -> bool {
+        let is_asked = self.needs(number, WantNeed::Finger) || self.lost_noes.contains(&number);
+        self.is_covered(number) && !is_asked
     }
 
     /// Whether it is on record that this one lets this request through, and it still may.
@@ -256,12 +268,11 @@ impl World {
     /// The calls with a yes on its way that one of the modes that are on lets through.
     pub(super) fn may_run(&self) -> BTreeSet<u64> {
         let is_one = |(request, answer): &&(Request, Answer)| {
-            let is_let = |id: &BypassId| self.disk.recorded.contains(&(request.number, *id));
-            match answer {
-                Answer::Mode(id) => self.known.on.contains(id),
-                Answer::Yes(_) => self.known.on.iter().any(is_let),
-                Answer::No(_) | Answer::Rule(_) => false,
+            let mut by = self.disk.last.get(&request.number);
+            while let Some(new) = by.and_then(|by| self.known.replaced.get(by)) {
+                by = Some(new);
             }
+            !answer.is_no() && by.is_some_and(|by| self.known.on.contains(by))
         };
         self.flight.iter().filter(is_one).map(|(request, _)| request.number).collect()
     }
@@ -475,8 +486,7 @@ impl Out for World {
         let is_stopped = self.stopped.contains(&self.all[&number].agent);
         assert!(*self.noes_of(number) < MAX_NOES && !is_stopped, "its agent was stopped: {number}");
         assert!(!self.rests(&self.all[&number].machine), "nobody was there for the ones before");
-        let is_wipe = self.needs(number, WantNeed::Finger);
-        assert!(!self.is_covered(number) || is_wipe, "nobody has to be asked about {number}");
+        assert!(!self.goes_through(number), "nobody has to be asked about {number}");
         // That can have ended since, while the terminal stood still.
         let shows = |id: &BypassId| self.known.began[id].shows == Shows::Yes;
         let was_covered = self.known.on.iter().any(|id| self.is_for(number, *id) && shows(id));
@@ -559,6 +569,7 @@ impl Out for World {
                 assert!(!is_second, "`off` could not be heard before {number}");
                 assert!(self.is_let_through(number, *id), "{number} is not let through by {id}");
                 assert!(!self.needs(number, WantNeed::Finger), "{number} takes the finger");
+                assert!(!self.lost_noes.contains(&number), "the person said no to {number}");
                 assert!(!self.needs(number, WantNeed::Other), "nobody knows what {number} takes");
             }
             Answer::No(_) => {
@@ -614,6 +625,7 @@ impl Out for World {
                     "{number} is on record twice"
                 );
                 assert!(self.is_let_through(number, *bypass), "{number} is let through by nothing");
+                self.disk.last.insert(number, *bypass);
             }
             Row::Ended { bypass, why, .. } => {
                 assert!(!self.known.on.contains(bypass), "its computer hears of the end first");
@@ -624,7 +636,18 @@ impl Out for World {
                     End::There | End::NotShown | End::TooOld => {
                         assert!(!is_over(Duration::ZERO), "its time is over, and not only there");
                     }
-                    End::TurnedOff | End::Replaced | End::NoRecord | End::Nobody => {}
+                    End::Replaced => {
+                        let old = &self.known.began[bypass];
+                        let holds = |id: &&BypassId| {
+                            let new = &self.known.began[id];
+                            let covers = [&BypassCovers::All, &old.covers].contains(&&new.covers);
+                            new.machine == old.machine && covers
+                        };
+                        // The newest is the last one.
+                        let new = *self.known.on.iter().rfind(holds).unwrap();
+                        self.known.replaced.insert(*bypass, new);
+                    }
+                    End::TurnedOff | End::NoRecord | End::Nobody => {}
                     End::AgentEnded | End::Unpaired | End::Stopped => {
                         panic!("nothing did: {why:?}")
                     }
