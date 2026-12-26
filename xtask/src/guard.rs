@@ -41,7 +41,7 @@ pub(crate) struct Step {
     pub(crate) label: String,
     /// The invocation, before the ticket's variables are added.
     pub(crate) invocation: CargoInvocation,
-    /// Whether it runs the `desktop` test group, which takes `desktop.lock` on Windows.
+    /// Whether it runs tests on this computer's desktop, and so under `desktop.lock`.
     pub(crate) desktop: bool,
 }
 
@@ -59,12 +59,13 @@ impl Step {
 /// How a guarded command ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Ran {
-    /// No slot: exit 75.
+    /// No slot, or nothing had run when `desktop.lock` could not be taken: exit 75.
     NoSlot,
     /// The steps that ran, in order, each with whether it passed.
     Steps(Vec<(String, bool)>),
-    /// The steps [`run_side_by_side`] ran, in order, before memory ran out for the rest: exit
-    /// 75, or 1 when one of these failed.
+    /// The steps that ran, in order, before `desktop.lock` could not be taken for the next, or
+    /// memory ran out for the rest of those that [`run_side_by_side`] had: exit 75, or 1 when one
+    /// of these failed.
     CutShort(Vec<(String, bool)>),
 }
 
@@ -216,7 +217,9 @@ fn run_in(
         if !still_admitted(request, &mut ticket, env, out)? {
             return Ok(Ran::NoSlot);
         }
-        let passed = run_step(&step, &mut ticket, env, request.wait_max, out)?;
+        let Some(passed) = run_step(&step, &mut ticket, env, request.wait_max, out)? else {
+            return Ok(if ran.is_empty() { Ran::NoSlot } else { Ran::CutShort(ran) });
+        };
         ran.push((step.label, passed));
         if !passed && !matches!(order, Order::All) {
             return Ok(Ran::Steps(ran));
@@ -252,16 +255,16 @@ fn still_admitted(
     Ok(false)
 }
 
-/// Runs one step and says whether it passed. A desktop step that cannot take `desktop.lock`
-/// within `wait_max` fails.
+/// Runs one step and says whether it passed, or nothing for a desktop step that did not run,
+/// because `desktop.lock` could not be taken within `wait_max`.
 fn run_step(
     step: &Step,
     ticket: &mut Ticket,
     env: &mut Env<'_>,
     wait_max: Duration,
     out: &mut dyn Write,
-) -> io::Result<bool> {
-    let _desktop = if step.desktop && cfg!(windows) {
+) -> io::Result<Option<bool>> {
+    let _desktop = if step.desktop {
         let holder = Holder {
             pid: env.pid,
             worktree: crate::repo_root().display().to_string(),
@@ -273,7 +276,7 @@ fn run_step(
             Ok(held) => Some(held),
             Err(refusal) => {
                 writeln!(out, "xtask: {}", refusal_text(&refusal))?;
-                return Ok(false);
+                return Ok(None);
             }
         }
     } else {
@@ -285,7 +288,7 @@ fn run_step(
     if !status.success() {
         writeln!(out, "xtask: {} failed ({status})", step.label)?;
     }
-    Ok(status.success())
+    Ok(Some(status.success()))
 }
 
 /// Starts one step with the ticket's variables, saying what it runs and where its output goes.
@@ -454,12 +457,28 @@ mod tests {
         order: Order<'_>,
     ) -> (Ran, String, String) {
         let scratch = ScratchGit::new(label);
+        run_at(&machine(&scratch), memory, request, steps, order)
+    }
+
+    /// A scratch machine root.
+    fn machine(scratch: &ScratchGit) -> Store {
         let store = Store::at(scratch.path().join("machine"));
         std::fs::create_dir_all(store.root()).unwrap();
+        store
+    }
+
+    /// Runs `steps` against `store`'s machine root with `memory`.
+    fn run_at(
+        store: &Store,
+        memory: &mut dyn MemorySource,
+        request: &Request,
+        steps: Vec<Step>,
+        order: Order<'_>,
+    ) -> (Ran, String, String) {
         let clock = ManualClock::new(1_000_000);
         let mut report = quiet;
         let mut env = Env {
-            store: &store,
+            store,
             memory,
             clock: &clock,
             free_disk_gb: Some(100),
@@ -533,6 +552,45 @@ mod tests {
         assert!(out.contains("exit code 75"), "it says why it stops: {out}");
         assert!(log.contains("\"event\":\"refused\""), "the refusal is logged: {log}");
         assert!(log.contains("\"event\":\"waiting\""), "and the waits before it: {log}");
+    }
+
+    #[test]
+    fn a_desktop_step_runs_only_while_nobody_else_holds_the_desktop() {
+        let scratch = ScratchGit::new("guard-desktop");
+        let store = machine(&scratch);
+        let holder = Holder {
+            pid: std::process::id(),
+            worktree: "worktree".to_owned(),
+            command: "cargo xtask desktop-lock --hold".to_owned(),
+            started_ms: 0,
+        };
+        let run = |labels: &[&str]| {
+            let mut memory = FakeMemory::steady(8_000, 16_000, 100);
+            let request =
+                Request::new("cargo xtask test", "worktree").wait_max(Duration::from_secs(60));
+            let step = |label: &&str| Step {
+                desktop: *label == "desktop",
+                ..Step::cargo(label, ["--version"])
+            };
+            let steps = labels.iter().map(step).collect();
+            let (ran, out, _) = run_at(&store, &mut memory, &request, steps, Order::UntilOneFails);
+            (ran, out)
+        };
+        let passed = |label: &str| (label.to_owned(), true);
+        let held = slots::try_take(store.root(), slots::DESKTOP, &holder).unwrap().unwrap();
+        for (labels, expected) in [
+            (&["desktop"][..], Ran::NoSlot),
+            (&["rest", "desktop", "after"], Ran::CutShort(vec![passed("rest")])),
+        ] {
+            let (ran, out) = run(labels);
+            assert_eq!(ran, expected, "{out}");
+            assert!(out.contains("running `cargo xtask desktop-lock --hold`"), "{out}");
+            assert!(out.contains("exit code 75"), "it says why it stops: {out}");
+        }
+        drop(held);
+        let (ran, out) = run(&["rest", "desktop"]);
+        assert_eq!(ran, Ran::Steps(vec![passed("rest"), passed("desktop")]), "{out}");
+        assert!(!slots::is_held(store.root(), slots::DESKTOP).unwrap(), "it is free again");
     }
 
     #[test]
