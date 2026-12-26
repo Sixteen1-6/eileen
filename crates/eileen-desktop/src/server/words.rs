@@ -10,11 +10,13 @@ use eileen_contracts::desktop::{
 };
 use eileen_contracts::tools::ResultBudget;
 use eileen_contracts::tools::brain::Detail;
+use eileen_contracts::tools::desktop::SelectionOutput;
 
 use super::desk::Look;
+use crate::selection::MAX_SELECTION_CHARS;
 use crate::specs::BUDGET;
 use crate::state::Field;
-use crate::tree::{LONGEST_WORD, quoted, word};
+use crate::tree::{LONGEST_WORD, quoted, quoted_whole, word};
 
 /// The longest title and element name in a line, in characters.
 const SHORT: usize = 120;
@@ -130,7 +132,8 @@ pub(super) fn state(seq: u64, look: &Look, detail: Detail) -> String {
     );
     let mut lines = vec![format!("seq {seq}"), front];
     lines.extend(state.focused_element.as_ref().map(focused));
-    lines.extend(state.selection.as_ref().map(|it| marked(it, *is_partial, GLIMPSE)));
+    let marked = state.selection.as_ref();
+    lines.extend(marked.map(|it| format!("Marked text{}", marks_of(it, *is_partial, GLIMPSE))));
     lines.extend(presenting(state.presentation).map(str::to_owned));
     if state.mic_in_use_elsewhere {
         lines.push("Another app is using the microphone.".to_owned());
@@ -154,10 +157,18 @@ fn focused(element: &ElementInfo) -> String {
     format!("Focus: {kind} {}{secret}", quoted(element.name.get(), SHORT))
 }
 
-/// The first `longest` characters of the marked text. There may be more than it holds at all.
-pub(super) fn marked(selection: &Selection, is_partial: bool, longest: usize) -> String {
+/// The marked text, and in which window it is, so that a caller can act on that one.
+pub(super) fn selection(front: Option<&WindowInfo>, found: &SelectionOutput) -> String {
+    let window = front.map(|it| format!(" in hwnd {} {}", it.hwnd, word(&it.process)));
+    let marks = found.selection.as_ref();
+    let marks = marks.map(|it| marks_of(it, found.partial, MAX_SELECTION_CHARS));
+    format!("Marked text{}{}\n", window.unwrap_or_default(), marks.unwrap_or_default())
+}
+
+/// The first `longest` characters of the marked text, and whether there may be more than it holds.
+fn marks_of(selection: &Selection, is_partial: bool, longest: usize) -> String {
     let part = if is_partial { ", in part" } else { "" };
-    format!("Marked text{part}: {}", quoted(selection.text.get(), longest))
+    format!("{part}: {}", quoted_whole(selection.text.get(), longest))
 }
 
 fn screen(monitor: &Monitor) -> String {

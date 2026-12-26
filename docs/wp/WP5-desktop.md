@@ -192,9 +192,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - `eileen_desktop::selection` gives `desktop_selection` its answer: the marked text, or the text on
   the clipboard when nothing is marked and the call allows it. It says when the selection may hold
   more than the answer, keeps the line breaks of Word and Outlook, gives nothing of a password
-  field, a private window or copied data that asks to be left alone, and covers secrets before the
-  cut. A property test checks that the clipboard is opened only when it is allowed and needed.
-  Reading both needs the backend.
+  field, a window that is left alone or copied data that asks for it, and covers secrets before the
+  cut, in the marked text too. A property test checks that the clipboard is opened only when it is
+  allowed and needed. Reading both needs the backend.
 - `eileen_desktop::hangs` says when an app that did not answer UI Automation is asked again, and
   when the process needs a restart. An app that hangs is left alone for 5 s, then twice as long
   after each further hang, up to five minutes, unless a call that was given up on comes back with an
@@ -882,18 +882,35 @@ Every pull request also meets the rules section 6.1 sets for every package.
     the whole state again, which is short, and not as a list of changes: nobody would keep that true
     between two looks. The contract still says that `since_seq` gives the changes alone. An
     amendment corrects it.
-  - **Bounds.** A read that is kept has a million characters of names at most, and after that 120
-    for each, because a page can give an element any name.
+  - **What is never told.** Nobody asks what has the focus or what is marked in a window that is not
+    read: Eileen's own, the Claude app's, a private one, or one whose app is not known. A window can
+    turn private while it is read, because a browser names it as such a moment after it opened. So
+    each read looks at the window again when it ends, and nothing of it is told if it may not be
+    read any more, has closed, or belongs to another app by then. Secrets in the marked text are
+    covered like those from the clipboard, although the user marked them: a worker can ask at a time
+    when a key is marked for something else. The answer then says that it holds a part, and a part
+    must not be written back in the place of the whole. It also names the window that the text is
+    in. When the focus is in a panel over the window in front, the call is told so.
+  - **Bounds.** A read that is kept has about a million characters of names, because a page can give
+    an element any name. One name takes at most half of the room that is left, so a long log leaves
+    some to what comes after it, and each keeps 120. A read that had to cut one says that the window
+    holds more, since nothing finds what was cut off.
   - For the backend: a window that cannot be read is an error, never a tree without elements, and a
-    tree starts with the window itself. So does what has the focus: an error, not nothing, when the
-    app has not said. `Automation::tree` and the marked text give an app's own words, already
-    through `sanitize`. The server asks `hangs` before each read and notes how it ended, by the
-    process alone, since the port does not say which thread answers for a window. The app in front
-    has 2 s for each question about the marked text when a call asks for that alone.
+    tree starts with the window itself. What has the focus is an error too, and not nothing, when
+    the app has not said. `Automation::tree` and the marked text give an app's own words, already
+    through `sanitize`. The kind of an element and what it can do are the backend's own words, never
+    the app's, because nothing here bounds them. A backend that cuts a name says `truncated`. The
+    server asks `hangs` before each question to an app and notes how it ended, by the process alone,
+    since the port does not say which thread answers for a window. The app in front has 2 s for each
+    question about the marked text when a call asks for that alone. For `desktop_state` it has half
+    a second, which does not tell an app that hangs from one that is busy: such a question is not
+    asked while the app is left alone, and it notes nothing.
   - **Stays open.** The clipboard: the port has to give the marks that keep copied data private with
     the text, in one open, and until it does a call that allows the clipboard is told that it cannot
     be read. Whose the marked text is: a method that takes the window, or the element that had the
-    focus, would let the backend read the text from that element alone, as Peekaboo does. Both are
+    focus, would let the backend read the text from that element alone, as Peekaboo does. Until
+    then, a user who turns to a private window and back within one question can have its marked text
+    told as that of the window in front. So this one comes before any backend is connected. Both are
     for the amendment that comes with the backend.
 
 ## Outcome

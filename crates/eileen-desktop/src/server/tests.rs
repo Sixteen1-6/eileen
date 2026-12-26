@@ -249,6 +249,7 @@ impl Automation for Screen {
 /// A server with the desktop that it looks at.
 struct Desktop {
     screen: Arc<Screen>,
+    redactor: Arc<Redactor>,
     server: Server,
 }
 
@@ -260,16 +261,16 @@ impl Desktop {
 
     /// One for a user who keeps these apps private.
     fn with(private_apps: &[&str]) -> Self {
-        let screen = Arc::<Screen>::default();
+        let (screen, redactor) = (Arc::<Screen>::default(), Arc::new(Redactor::new()));
         let server = Server::new(Setup {
             grounding: Arc::<Screen>::clone(&screen),
             automation: Arc::<Screen>::clone(&screen),
             clock: Arc::new(TokioClock(Instant::now())),
-            redactor: Arc::new(Redactor::new()),
+            redactor: Arc::clone(&redactor),
             private_apps: private_apps.iter().map(|app| (*app).to_owned()).collect(),
             first: FIRST,
         });
-        Self { screen, server: server.unwrap() }
+        Self { screen, redactor, server: server.unwrap() }
     }
 
     /// Calls a tool as the user's own session does.

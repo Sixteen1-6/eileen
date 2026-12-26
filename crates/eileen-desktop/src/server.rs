@@ -36,7 +36,7 @@ use tokio::time::timeout;
 
 use crate::categories::{AppCategories, CategoriesError, Category, WindowFacts};
 use crate::guard::{Guard, Refusal};
-use crate::hangs::{Hangs, NotAnswering};
+use crate::hangs::NotAnswering;
 use crate::selection::{MAX_SELECTION_CHARS, NoSelection};
 use crate::snapshots::{SnapshotError, Snapshots};
 use crate::specs::LONGEST;
@@ -113,6 +113,8 @@ enum Failure {
     NotInFront(i64),
     #[error("the desktop changed while it was read: try again")]
     Unsettled,
+    #[error("what has the focus is not in the window in front, so nothing there counts as marked")]
+    Elsewhere,
     #[error("the app did not answer in time: try again, or ask the user to look at it")]
     NoAnswer,
     #[error(transparent)]
@@ -158,10 +160,18 @@ impl Reply {
     }
 }
 
-/// Takes out of every text what hides it from the user ([`sanitize`]).
+/// Takes out of every text what hides it from the user ([`sanitize`]). An ellipsis stands for the
+/// end of a long one.
 fn clean(value: &mut Value) {
     match value {
-        Value::String(text) => *text = sanitize(text, MAX_SELECTION_CHARS).into_inner(),
+        Value::String(text) => {
+            let whole = sanitize(text, usize::MAX).into_inner();
+            *text = if whole.chars().nth(MAX_SELECTION_CHARS).is_some() {
+                whole.chars().take(MAX_SELECTION_CHARS - 1).chain(['\u{2026}']).collect()
+            } else {
+                whole
+            };
+        }
         Value::Array(values) => values.iter_mut().for_each(clean),
         Value::Object(fields) => fields.values_mut().for_each(clean),
         Value::Null | Value::Bool(_) | Value::Number(_) => {}
@@ -186,7 +196,6 @@ struct Shared {
     redactor: Arc<Redactor>,
     categories: AppCategories,
     snapshots: Mutex<Snapshots>,
-    hangs: Mutex<Hangs>,
 }
 
 impl Server {
@@ -197,11 +206,12 @@ impl Server {
     /// [`CategoriesError`] when the compiled-in list of apps is broken, which its tests rule out.
     pub fn new(setup: Setup) -> Result<Self, CategoriesError> {
         let Setup { grounding, automation, clock, redactor, private_apps, first } = setup;
+        let guard = Guard::new(&private_apps);
+        let desk = Desk::new(grounding, Arc::clone(&clock), Arc::clone(&redactor), guard, first);
         Ok(Self(Arc::new(Shared {
-            desk: Desk::new(grounding, Guard::new(&private_apps), first),
+            desk,
             categories: AppCategories::builtin()?,
             snapshots: Mutex::new(Snapshots::new(first)),
-            hangs: Mutex::new(Hangs::new(clock.mono())),
             automation,
             clock,
             redactor,
