@@ -22,13 +22,13 @@
 //!   `system/permission_denied`, and counts an `approve` call that errored, timed out or lost its
 //!   server as a denial, though the CLI reports it as a tool error, for a call the guard asked
 //!   about.
-//! - `system/api_retry` is [`Line::ApiRetry`] (the `retry` module), with no event of its own yet.
-//!   An `assistant` message in which the CLI itself says that a call to the model failed is
-//!   [`Line::CallFailed`], and no word of the model's.
+//! - `system/api_retry` is [`Line::ApiRetry`]. An `assistant` message in which the CLI itself says
+//!   that a call to the model failed is [`Line::CallFailed`], and no word of the model's (the
+//!   `retry` module). The driver tells from both why a call got no answer (the `service` module).
 //! - `system/compact_boundary` is [`Line::Compacted`], and `system/init` keeps the plugins and MCP
 //!   servers the CLI did not load (the `notices` module). The driver logs both.
-//! - A `rate_limit_event` reports one window of the plan; [`PlanWindows`] keeps both and gives
-//!   the contract's [`PlanUsage`], so the mappings give no event for it.
+//! - A `rate_limit_event` reports one window of the plan; [`PlanWindows`] keeps each and gives
+//!   the contract's `PlanUsage`, so the mappings give no event for it.
 //! - A failed sign-in is read from the `result` event and the CLI's message before it (the
 //!   `sign_in` module), never from the exit code.
 //! - The drivers check every turn's `system/init`. Only the worker passes on its first `Init`.
@@ -39,19 +39,22 @@
 
 pub mod control;
 mod notices;
+mod plan;
 mod retry;
+pub(crate) mod service;
 mod sign_in;
 mod streamed;
 
 use std::borrow::Cow;
 
 use eileen_contracts::harness::{BrainEvent, BrainSlot, WorkerEvent};
-use eileen_contracts::ids::{Personal, TurnId, Untrusted, WallTime};
-use eileen_contracts::jobs::{Cost, PlanUsage};
+use eileen_contracts::ids::{Personal, TurnId, Untrusted};
+use eileen_contracts::jobs::Cost;
 use eileen_trace::Redactor;
 use serde_json::Value;
 
 pub use notices::{Compaction, CompactionTrigger, LoadError, MAX_LOAD_ERRORS};
+pub use plan::{PlanWindow, PlanWindows, RateLimit};
 pub use retry::{ApiRetry, CallFailed, RetryCause};
 pub(crate) use streamed::Streamed;
 
@@ -101,7 +104,7 @@ pub enum Line {
     MessageStart,
     /// Any other partial message: a message's end, block starts and stops, tool input and thinking.
     Partial,
-    /// A `rate_limit_event` for the five-hour or the seven-day window of the plan.
+    /// A `rate_limit_event` for a window of the plan.
     RateLimit(RateLimit),
     /// `system/hook_started`.
     HookStarted(Hook),
@@ -297,63 +300,6 @@ pub struct TurnResult {
     pub auth_failed: bool,
 }
 
-/// A window of the plan that a `rate_limit_event` reports.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PlanWindow {
-    /// `five_hour`.
-    FiveHour,
-    /// `seven_day`, the whole plan's. The per-model seven-day windows (`seven_day_opus`,
-    /// `seven_day_sonnet`) are another quantity, which [`PlanUsage`] has no field for.
-    SevenDay,
-}
-
-/// One `rate_limit_event`: one window's use and reset.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RateLimit {
-    /// The window.
-    pub window: PlanWindow,
-    /// How much of it is used, in percent; 100 when the CLI says the plan refused a request.
-    pub pct: Option<u8>,
-    /// When it resets.
-    pub resets_at: Option<WallTime>,
-}
-
-/// The plan's windows as the rate-limit events last reported them. Each event reports one
-/// window, and the contract's [`PlanUsage`] holds both with the nearer reset, so the driver keeps
-/// one of these for the account and sends what [`PlanWindows::update`] gives.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct PlanWindows {
-    five_hour: Option<RateLimit>,
-    seven_day: Option<RateLimit>,
-}
-
-impl PlanWindows {
-    /// Takes in one event and gives the plan's usage at `now`: each window's last percent and
-    /// the nearer of their resets. A window whose reset is not after `now` has started again,
-    /// so its old percent and reset are left out until an event reports it again.
-    pub fn update(&mut self, limit: RateLimit, now: WallTime) -> PlanUsage {
-        match limit.window {
-            PlanWindow::FiveHour => self.five_hour = Some(limit),
-            PlanWindow::SevenDay => self.seven_day = Some(limit),
-        }
-        let current = |window: Option<RateLimit>| {
-            window.filter(|window| window.resets_at.is_none_or(|resets_at| resets_at > now))
-        };
-        let five_hour = current(self.five_hour);
-        let seven_day = current(self.seven_day);
-        PlanUsage {
-            five_hour_pct: five_hour.and_then(|window| window.pct),
-            seven_day_pct: seven_day.and_then(|window| window.pct),
-            resets_at: [five_hour, seven_day]
-                .into_iter()
-                .filter_map(|window| window?.resets_at)
-                .min(),
-            // `overageStatus` and `isUsingOverage` say it, and are not read yet.
-            on_credits: false,
-        }
-    }
-}
-
 impl Line {
     /// The denials this line reports (section 2.5): an errored `tool_result` whose text names a
     /// refusal or a failed `approve` call, a `system/permission_denied` event, or the calls a
@@ -415,7 +361,7 @@ pub fn parse(line: &[u8], redactor: &Redactor) -> Line {
         "assistant" => assistant(&value, redactor),
         "user" => user(&value),
         "stream_event" => Ok(partial(&value)),
-        "rate_limit_event" => rate_limit(&value),
+        "rate_limit_event" => plan::rate_limit(&value),
         "result" => result(&value),
         "control_request" | "control_response" | "control_cancel_request" => {
             control::from_value(&value, redactor).map(Line::Control)
@@ -801,41 +747,6 @@ fn partial(value: &Value) -> Line {
         return Line::TextDelta(Untrusted::new(text.to_owned()));
     }
     if is("/event/type", "message_start") { Line::MessageStart } else { Line::Partial }
-}
-
-/// A `rate_limit_event`: `rate_limit_info` with `status`, `rateLimitType`, `utilization` (a
-/// fraction) and `resetsAt` (Unix seconds), as the Agent SDK's parser reads it. A window other
-/// than `five_hour` and `seven_day` is [`Line::Unknown`].
-fn rate_limit(value: &Value) -> Result<Line, &'static str> {
-    let info = value.get("rate_limit_info").ok_or("a rate_limit_event without rate_limit_info")?;
-    let window = match str_at(info, "rateLimitType") {
-        "five_hour" => PlanWindow::FiveHour,
-        "seven_day" => PlanWindow::SevenDay,
-        other => {
-            let kind = format!("rate_limit_event/{}", cut(other, MAX_KIND_BYTES));
-            return Ok(Line::Unknown { kind });
-        }
-    };
-    let pct = info
-        .get("utilization")
-        .and_then(Value::as_f64)
-        .and_then(percent)
-        .or_else(|| (str_at(info, "status") == "rejected").then_some(100));
-    let resets_at = info
-        .get("resetsAt")
-        .and_then(Value::as_i64)
-        .and_then(|seconds| seconds.checked_mul(1_000_000))
-        .map(WallTime);
-    Ok(Line::RateLimit(RateLimit { window, pct, resets_at }))
-}
-
-/// A fraction of the plan as a whole percent, rounded half up and held to 0 to 100.
-fn percent(fraction: f64) -> Option<u8> {
-    if !fraction.is_finite() {
-        return None;
-    }
-    let pct = fraction * 100.0;
-    Some((0..=100_u8).find(|&whole| f64::from(whole) + 0.5 > pct).unwrap_or(100))
 }
 
 /// A `result` line.

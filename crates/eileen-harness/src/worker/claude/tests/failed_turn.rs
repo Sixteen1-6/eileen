@@ -2,11 +2,14 @@
 
 use std::sync::Arc;
 
+use eileen_contracts::harness::{FailedCall, ServiceProblem, WorkerEvent};
 use eileen_contracts::ids::Untrusted;
 use eileen_trace::Redactor;
 use serde_json::{Value, json};
 
 use super::{init, quiet_process, runtime, session_of, worker_with};
+use crate::WorkerDriver as _;
+use crate::stream::service::News;
 use crate::stream::{Line, parse};
 use crate::worker::claude::Output;
 
@@ -86,11 +89,40 @@ fn a_failed_turn_is_judged_by_the_cause_of_the_message_before_its_result() {
                 let own = matches!(line, Line::CallFailed(_));
                 assert_eq!(given.is_none(), own, "the driver's own: {line:?}");
             }
-            let Some(Output::Line(Line::Result(result))) = worker.cli.on_line(result).await else {
-                panic!("a result")
+            // What failed is told first, when it is neither the sign-in nor the account.
+            let line = match worker.cli.on_line(result).await {
+                Some(Output::Service(_)) => worker.cli.held.take(),
+                Some(Output::Line(line)) => Some(line),
+                Some(Output::Refused(_) | Output::Exited { .. }) | None => None,
             };
+            let Some(Line::Result(result)) = line else { panic!("{what}: a result") };
             assert_eq!(result.auth_failed, signed_out, "{what}");
         }
         worker.cli.kill().await;
+    });
+}
+
+#[test]
+fn why_a_call_failed_comes_just_before_the_line_that_says_it() {
+    runtime().block_on(async {
+        for killed in [false, true] {
+            let mut worker = worker_with(session_of(quiet_process(), Vec::new()), Arc::default());
+            let overloaded = failed_result(&json!({ "api_error_status": 529 }));
+            let news = worker.cli.on_line(overloaded).await;
+            let busy =
+                FailedCall { problem: ServiceProblem::Busy, retry_in_ms: None, starts_over: false };
+            assert!(matches!(news, Some(Output::Service(News(Some(call)))) if call == busy));
+            if killed {
+                worker.cli.kill().await;
+            }
+            let next = worker.next_event().await;
+            assert_eq!(
+                matches!(next, Some(WorkerEvent::TurnDone { is_error: true, .. })),
+                !killed,
+                "{next:?}"
+            );
+            assert_eq!(matches!(next, Some(WorkerEvent::Exited { .. })), killed, "{next:?}");
+            worker.cli.kill().await;
+        }
     });
 }

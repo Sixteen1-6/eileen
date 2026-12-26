@@ -38,23 +38,28 @@ pub(super) const ACCOUNTS: [(AccountProblem, &str, &str); 4] = [
     ),
 ];
 
-/// A turn whose call to the model failed: `text` in a failed `result`, as recorded for a CLI that
-/// is signed out (`docs/research/2026-10-subscription-harnesses.md`, lesson 2), after a message of
-/// the CLI's own that it marks with `cause`, as projects that drive the CLI read it
-/// (`docs/wp/WP3-harness.md`, `wp3/worker-signed-out`), and the process stays up. Without
-/// `init_first` it writes no init for that turn. `turns` is a recorded script, for its first user
-/// line and init.
-pub(super) fn failed_turn(turns: &str, init_first: bool, cause: &str, text: &str) -> String {
-    let event = |json: Value| json!({ "kind": "event", "json": json }).to_string();
-    let message = event(json!({
+/// The end of a turn whose call to the model failed: `text` in a failed `result`, as recorded for a
+/// CLI that is signed out (`docs/research/2026-10-subscription-harnesses.md`, lesson 2), after a
+/// message of the CLI's own that it marks with `cause`, as projects that drive the CLI read it
+/// (`docs/wp/WP3-harness.md`, `wp3/worker-signed-out`).
+pub(super) fn given_up(cause: &str, text: &str) -> [Value; 2] {
+    let message = json!({
         "type": "assistant", "error": cause,
         "message": { "role": "assistant", "model": "<synthetic>",
                      "content": [{ "type": "text", "text": text }] },
-    }));
-    let result = event(json!({
+    });
+    let result = json!({
         "type": "result", "subtype": "success", "is_error": true, "num_turns": 1,
         "duration_ms": 120, "duration_api_ms": 0, "api_error_status": null, "result": text,
-    }));
+    });
+    [message, result]
+}
+
+/// A turn that ends as [`given_up`] has it, after which the process stays up. Without `init_first`
+/// it writes no init for that turn. `turns` is a recorded script, for its first user line and init.
+pub(super) fn failed_turn(turns: &str, init_first: bool, cause: &str, text: &str) -> String {
+    let event = |json: Value| json!({ "kind": "event", "json": json }).to_string();
+    let [message, result] = given_up(cause, text).map(event);
     let stays_up = json!({ "kind": "delay", "ms": 600_000 }).to_string();
     let mut turns = turns.lines().map(str::to_owned);
     let (question, init) = (turns.next().unwrap(), turns.next().unwrap());

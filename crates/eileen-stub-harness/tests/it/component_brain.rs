@@ -341,6 +341,8 @@ async fn the_primary_starts_with_the_component_and_answers_turns_in_their_contex
 /// The id of the tool call [`CALL_LINE`] makes.
 const CALL: &str = "toolu_01TurnOne";
 const CALL_LINE: &str = r#"{"kind":"event","json":{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu_01TurnOne","name":"mcp__eileen__jobs_control","input":{}}]},"parent_tool_use_id":null}}"#;
+/// The CLI's line that a call to the model got no response and is tried again.
+const RETRY: &str = r#"{"kind":"event","json":{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":512,"error_status":null,"error":"unknown"}}"#;
 /// Holds a turn for longer than any test, unless an interrupt ends the wait.
 const HOLD: &str = r#"{"kind":"delay","ms":600000}"#;
 /// Holds a turn back for far longer than a test takes to replace its question.
@@ -371,6 +373,27 @@ fn interrupted() -> String {
 /// A script of these lines, for as long as the test runs.
 fn script(lines: &[&str]) -> &'static str {
     lines.join("\n").leak()
+}
+
+#[tokio::test]
+async fn a_call_that_got_no_answer_is_told_in_its_turns_context() {
+    let dir = Scratch::new();
+    let [(one, rest), _] = turns();
+    let (asked, words) = one.rsplit_once('\n').unwrap();
+    let lines = script(&[asked, RETRY, words, &rest, HOLD]);
+    let mut harness = Harness::playing(&dir, None, lines, HANG);
+    harness.expect(&["ready Primary 1"]).await;
+    harness.turn(BrainSlot::Primary, TURN_ONE, "What time is it?").await;
+    harness
+        .expect(&[
+            "service 1 Some(FailedCall { problem: Unreachable, retry_in_ms: Some(512), starts_over: false })",
+            "service 1 None",
+            "text 1 It is ",
+            "text 1 half past three.",
+            "done 1 error=false",
+        ])
+        .await;
+    harness.stop().await;
 }
 
 #[tokio::test]

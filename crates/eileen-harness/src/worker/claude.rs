@@ -26,7 +26,8 @@
 //!   (`init::check_init`, `control::check_mode`). Only the worker sends the first init on to the
 //!   core. Section 3.3.8 also requires the core to hold the worker's `PreToolUse` until then, since
 //!   the stdout reader can fall behind the CLI. A turn that failed because the vendor does not
-//!   serve the account kills the session too (`stream::sign_in`).
+//!   serve the account kills the session too (`stream::sign_in`). What a line says of the turn's
+//!   calls to the model comes just before it (`stream::service`).
 //! - Interrupts still open when the next turn's init arrives are abandoned, so a CLI that
 //!   drops a reply never fills `stream::control::MAX_OPEN_REQUESTS`, while a reply written
 //!   after its turn's `result` still settles its request.
@@ -53,6 +54,7 @@ use std::time::Duration;
 
 use eileen_contracts::harness::{SessionSpec, SessionToken, WorkerRefusal};
 use eileen_contracts::ids::WorkerSessionId;
+use eileen_stdx::clock::{self, Clock as _};
 use eileen_supervisor::watch::with_deadline;
 use eileen_supervisor::{Child, ChildClass, ChildSpec, spawn};
 use eileen_trace::Redactor;
@@ -66,7 +68,8 @@ use tokio::time::Instant;
 
 use crate::session::{EILEEN_SERVER, SessionFiles, is_brain, session_files, starts_in_bypass};
 use crate::stream::control::{Message, Requests, SET_MODE};
-use crate::stream::{self, CallFailed, Init, Line};
+use crate::stream::service::{News, Service};
+use crate::stream::{self, Init, Line};
 use crate::{DriverError, HarnessConfig};
 
 use self::control::{Modes, abandon_interrupts, check_mode, mode_due};
@@ -85,11 +88,13 @@ const EXIT_DEADLINE: Duration = Duration::from_secs(10);
 const STATUS_POLL: Duration = Duration::from_millis(250);
 
 /// The shared driver passes on checked lines and exactly one exit per started session. Just before
-/// that exit comes why the session was ended, when it was for an init or a `result` held back or for
-/// its silence. The exit carries the error the session was ended for, none when it exited by itself
-/// or was told to stop. `Bypass` says whether the session is in the CLI's own bypass, after the
-/// CLI answered a request for a mode.
+/// a line comes what it says of the turn's calls to the model, when that is new. Just before the
+/// exit comes why the session was ended, when it was for an init or a `result` held back or for its
+/// silence. The exit carries the error the session was ended for, none when it exited by itself or
+/// was told to stop. `Bypass` says whether the session is in the CLI's own bypass, after the CLI
+/// answered a request for a mode.
 pub(crate) enum Output {
+    Service(News),
     Line(Line),
     Bypass(bool),
     Refused(WorkerRefusal),
@@ -104,6 +109,8 @@ struct Exit {
 #[derive(Debug)]
 pub(crate) struct ClaudeSession {
     session: Option<Session>,
+    /// The line to give next, whose news was given just now.
+    held: Option<Line>,
     /// A dropped call must lose neither the process nor the deadline for its exit.
     ending: Option<Ending>,
     /// Set before awaiting the kill so a dropped read cannot lose the reason for the exit.
@@ -115,7 +122,7 @@ pub(crate) struct ClaudeSession {
 
 impl ClaudeSession {
     pub(crate) const fn new() -> Self {
-        Self { session: None, ending: None, refusal: None, fault: None, exit: None }
+        Self { session: None, held: None, ending: None, refusal: None, fault: None, exit: None }
     }
 
     pub(crate) const fn running(&self) -> bool {
@@ -134,8 +141,9 @@ impl ClaudeSession {
         self.session.as_mut().ok_or(DriverError::NoSession)
     }
 
-    /// Kills the session, if there is one, and queues its `Exited`.
+    /// Kills the session, if there is one, and queues its `Exited`, which is then what comes next.
     pub(crate) async fn kill(&mut self) {
+        self.held = None;
         self.end(true).await;
     }
 
@@ -207,6 +215,8 @@ impl ClaudeSession {
     /// Handles control replies and validates every init before the driver sees the line.
     async fn on_line(&mut self, line: Line) -> Option<Output> {
         let session = self.session.as_mut()?;
+        let now = clock::system().wall();
+        let news = session.service.on_line(&line, now);
         match line {
             Line::Init(init) => {
                 abandon_interrupts(session);
@@ -219,16 +229,14 @@ impl ClaudeSession {
                 if session.init.replace((*init).clone()).is_none() {
                     log_unsorted_tools(session.id, &init);
                 }
-                session.failed = None;
                 Some(Output::Line(Line::Init(init)))
             }
             Line::Control(Message::Response { request_id, mode, error }) => {
                 self.on_reply(&request_id, mode, error).await
             }
             Line::Compacted(compaction) => {
-                session.failed = None;
                 log_compaction(session.id, compaction);
-                Some(Output::Line(Line::Compacted(compaction)))
+                Some(self.give(news, Line::Compacted(compaction)))
             }
             // v0.1 answers no request the CLI makes.
             Line::Control(_) => None,
@@ -236,35 +244,36 @@ impl ClaudeSession {
             Line::CallFailed(failed) => {
                 let fault = format!("a call to the model failed: {}", failed.cause.name());
                 tracing::warn!(name: names::WORKER_FAULT, ws_id = %session.id, fault);
-                session.failed = Some(failed);
                 None
             }
-            Line::Result(mut result) => {
-                let failed = session.failed.take();
+            Line::Result(mut result) => match session.service.ends(&mut result, now) {
+                Ok(news) => Some(self.give(news, Line::Result(result))),
                 // No later turn of this session can do better, and the CLI may stay up.
-                if let Some(problem) = failed.and_then(|failed| result.after(&failed)) {
+                Err(problem) => {
                     self.refuse_as(WorkerRefusal::Account(problem)).await;
-                    return None;
+                    None
                 }
-                Some(Output::Line(Line::Result(result)))
-            }
-            // The turn went on, so that call is not what ends it.
+            },
             line @ (Line::Assistant(_)
             | Line::ToolResults(_)
             | Line::TextDelta(_)
             | Line::ApiRetry(_)
             | Line::MessageStart
-            | Line::Partial) => {
-                session.failed = None;
-                Some(Output::Line(line))
-            }
-            line @ (Line::RateLimit(_)
+            | Line::Partial
+            | Line::RateLimit(_)
             | Line::HookStarted(_)
             | Line::HookResponse(..)
             | Line::PermissionDenied(_)
             | Line::Unknown { .. }
-            | Line::Malformed { .. }) => Some(Output::Line(line)),
+            | Line::Malformed { .. }) => Some(self.give(news, line)),
         }
+    }
+
+    /// Gives `line`, or first the news in it.
+    fn give(&mut self, news: Option<News>, line: Line) -> Output {
+        let Some(news) = news else { return Output::Line(line) };
+        self.held = Some(line);
+        Output::Service(news)
     }
 
     /// Starts the session `spec` describes, waits until it is ready and gives its process id.
@@ -296,6 +305,9 @@ impl ClaudeSession {
         redactor: &Redactor,
         until: Option<Instant>,
     ) -> Option<Output> {
+        if let Some(line) = self.held.take() {
+            return Some(Output::Line(line));
+        }
         loop {
             self.finish_ending().await;
             if let Some(reason) = self.refusal.take() {
@@ -344,8 +356,8 @@ struct Session {
     /// The newest `system/init`, `None` before the first turn's: its capabilities say whether
     /// an interrupt may be sent.
     init: Option<Init>,
-    /// The CLI's word that a call to the model failed, while nothing of the turn's came after it.
-    failed: Option<CallFailed>,
+    /// What its lines have said of its calls to the model.
+    service: Service,
     requests: Requests,
     modes: Modes,
     /// The session's tokens, registered with the redactor while it lives, and in `Ending`
@@ -383,8 +395,9 @@ impl Session {
                 }
             });
         }
-        let (requests, modes) = (Requests::default(), Modes::ready(bypass));
-        Ok(Self { id, process, init: None, failed: None, requests, modes, _secrets: secrets })
+        let (service, requests, modes) =
+            (Service::default(), Requests::default(), Modes::ready(bypass));
+        Ok(Self { id, process, init: None, service, requests, modes, _secrets: secrets })
     }
 }
 

@@ -16,6 +16,7 @@ use tokio::time::Instant;
 
 use crate::session::{is_brain, mcp_tool_timeout_ms};
 use crate::stream::control::SendError;
+use crate::stream::service::News;
 use crate::stream::{self, Block, BrainAt, Line, Streamed};
 use crate::worker::claude::{ClaudeSession, Output, start_failed};
 use crate::{Doing, DriverError, HarnessConfig};
@@ -92,9 +93,12 @@ struct Turn {
     until: Instant,
     calls: BTreeMap<String, Instant>,
     awaiting_init: bool,
+    /// The newest attempt of the CLI's to repeat the last call, until a call gets through.
     last_retry: u32,
     /// Its text as far as it came word by word, to end it and to add what did not.
     streamed: Streamed,
+    /// Whether it was told to stop, so that nobody waits for its calls any more.
+    interrupted: bool,
 }
 
 impl Turn {
@@ -106,6 +110,7 @@ impl Turn {
             awaiting_init: true,
             last_retry: 0,
             streamed: Streamed::default(),
+            interrupted: false,
         }
     }
 
@@ -123,14 +128,17 @@ impl Turn {
             | Line::Malformed { .. } => return,
             Line::Init(_) => self.awaiting_init = false,
             // A retry counts as work only while its attempt rises within the CLI's own limit,
-            // so the CLI's retries, not a repeated or replayed line, bound how long it lasts.
+            // so the CLI's retries, not a repeated or replayed line, bound how long it lasts. In an
+            // interrupted turn it counts as none: the next question waits for that turn's end.
             Line::ApiRetry(retry) => {
-                if retry.attempt <= self.last_retry || retry.attempt > retry.max_retries {
+                let rises = retry.attempt > self.last_retry && retry.attempt <= retry.max_retries;
+                if self.interrupted || !rises {
                     return;
                 }
                 self.last_retry = retry.attempt;
             }
             Line::Assistant(blocks) => {
+                self.last_retry = 0;
                 for block in blocks {
                     if let Block::ToolUse(call) = block
                         && self.calls.len() < MAX_CALLS
@@ -151,10 +159,8 @@ impl Turn {
                     self.calls.remove(id);
                 }
             }
-            Line::TextDelta(_)
-            | Line::MessageStart
-            | Line::Partial
-            | Line::RateLimit(_)
+            Line::TextDelta(_) | Line::MessageStart | Line::Partial => self.last_retry = 0,
+            Line::RateLimit(_)
             | Line::HookStarted(_)
             | Line::HookResponse(..)
             | Line::Result(_) => {}
@@ -297,6 +303,16 @@ impl ClaudeBrain {
                 }
                 // A brain's exit says why it is gone (section 3.3.8), and it never changes its mode.
                 Output::Refused(_) | Output::Bypass(_) => {}
+                Output::Service(News(failed)) => {
+                    // Between turns the user waits for none of its calls.
+                    if let Some(turn) = &mut active.turn {
+                        if failed.is_some_and(|call| call.starts_over) {
+                            turn.streamed = Streamed::default();
+                        }
+                        let (instance, turn) = (active.instance, turn.id);
+                        return Some(Heard::Event(BrainEvent::Service { instance, turn, failed }));
+                    }
+                }
                 Output::Line(line) => match active.on_line(line) {
                     Ok(Some(heard)) => return Some(heard),
                     Ok(None) => {}
@@ -332,9 +348,10 @@ impl BrainBackend for ClaudeBrain {
     async fn interrupt(&mut self) -> Result<(), DriverError> {
         let active = self.active.as_mut().ok_or(DriverError::NoSession)?;
         // The session keeps an earlier turn's offer, which says nothing about one not begun.
-        if active.turn.as_ref().is_none_or(|turn| turn.awaiting_init) {
+        let Some(turn) = active.turn.as_mut().filter(|turn| !turn.awaiting_init) else {
             return Err(SendError::NotBegun.into());
-        }
+        };
+        turn.interrupted = true;
         active.cli.interrupt().await
     }
 
@@ -766,5 +783,34 @@ pub(crate) mod tests {
         );
         turn.progress(&over, Duration::from_secs(150));
         assert_eq!(turn.until, until, "nor an attempt past the CLI's own limit");
+        turn.progress(&Line::Partial, Duration::from_secs(150));
+        advance(Duration::from_secs(20)).await;
+        turn.progress(&line, Duration::from_secs(150));
+        let next_call = Instant::now() + Duration::from_secs(30);
+        assert_eq!(turn.until, next_call, "a call after one that got through has its own tries");
+    }
+
+    /// The next question waits until the turn has ended, so a CLI that goes on with its tries in
+    /// spite of the interrupt is ended like one that says nothing.
+    #[tokio::test(start_paused = true)]
+    async fn a_retry_line_of_an_interrupted_turn_is_no_progress() {
+        let AnyBrain::Claude(mut brain) = brain_on(ClaudeSession::new()) else {
+            return;
+        };
+        let turn = Turn { awaiting_init: false, ..Turn::new(TurnId::from_parts(1, 1)) };
+        let until = turn.until;
+        brain.active.as_mut().unwrap().turn = Some(turn);
+        let sent = brain.interrupt().await;
+        assert!(sent.is_err(), "no process runs here, which makes no difference: {sent:?}");
+        let turn = brain.active.as_mut().unwrap().turn.as_mut().unwrap();
+        let retry = parse(
+            br#"{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":500,"error_status":null,"error":"unknown"}"#,
+            &Redactor::new(),
+        );
+        advance(Duration::from_secs(20)).await;
+        turn.progress(&retry, Duration::from_secs(150));
+        assert_eq!(turn.until, until);
+        turn.progress(&Line::Partial, Duration::from_secs(150));
+        assert!(turn.until > until, "a line of an answer still is, since that comes to an end");
     }
 }
