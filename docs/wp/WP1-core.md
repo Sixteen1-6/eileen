@@ -1099,6 +1099,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   between its tries to the job's deadline and to its fan-out's, wants the cause of a call that was
   given up in the job's failure and one that all failed agents share in the fan-out's, and allows a
   cause in no other.
+  The core's timers moved out of `lib.rs` into `timers.rs` as they are, since that file was full.
   Read first: Orca (stablyai/orca at 6a13c380, `src/main/bots/bot-item-usage-limit-wait.ts`) says
   one line for an item once all of its workers have stopped on their plan's limit, and none while
   one goes on. Taken for a fan-out. takt (nrslib/takt at 111e0282, `ParallelRunner.ts`) ends a

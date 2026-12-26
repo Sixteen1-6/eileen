@@ -224,6 +224,7 @@ pub mod shell;
 mod spans;
 mod speech;
 pub mod tiers;
+mod timers;
 mod tool_answer;
 pub mod turn;
 mod unserved;
@@ -263,6 +264,7 @@ use crate::mute::MuteEpoch;
 use crate::route::Handled;
 use crate::spans::Spans;
 use crate::speech::AfterStop;
+use crate::timers::{TimerKind, Timers};
 use crate::turn::Turns;
 
 /// The ports the core calls inside [`Core::step`] (section 3.3.15).
@@ -297,66 +299,6 @@ pub struct CoreConfig {
     /// zone's rules at start: the fast path's "what time is it" speaks the offset in force at
     /// the turn's wall time.
     pub local_time: LocalTime,
-}
-
-/// The kinds of timer the core sets; each has at most one live timer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum TimerKind {
-    /// The barge-in decision.
-    BargeIn,
-    /// The final playback position after an interruption.
-    Stop,
-    /// The conversation window closing.
-    Window,
-    /// An announcement's second of quiet.
-    Announce,
-    /// The earliest deadline of a hook waiting for its session's first init.
-    WorkerHooks,
-    /// The speech process: its load deadline, its heartbeat check, or its restart.
-    Speech,
-    /// The primary brain's restart after it exited.
-    Brain,
-    /// The greyed words leaving the HUD.
-    Greyed,
-    /// The reply's screen lines held back by the panel's limit of ten changes a second.
-    Panel,
-    /// A question's calls to the model have failed for long enough.
-    Patience,
-}
-
-/// The core's timers.
-#[derive(Debug, Default)]
-struct Timers {
-    next: u64,
-    live: BTreeMap<TimerKind, (TimerId, MonoTime)>,
-}
-
-impl Timers {
-    /// Sets the timer of `kind` for `at`, replacing a live one; nothing when it is set already.
-    fn set(&mut self, cx: &mut Cx<'_>, kind: TimerKind, at: MonoTime) {
-        if self.live.get(&kind).is_some_and(|(_, when)| *when == at) {
-            return;
-        }
-        self.cancel(cx, kind);
-        self.next = self.next.saturating_add(1);
-        let id = TimerId(self.next);
-        self.live.insert(kind, (id, at));
-        cx.push(TraceCtx::default(), Effect::SetTimer { id, at });
-    }
-
-    /// Cancels the live timer of this kind, if any. A late firing then does nothing.
-    fn cancel(&mut self, cx: &mut Cx<'_>, kind: TimerKind) {
-        if let Some((id, _)) = self.live.remove(&kind) {
-            cx.push(TraceCtx::default(), Effect::CancelTimer(id));
-        }
-    }
-
-    /// The kind of the timer `id`, which has fired.
-    fn fired(&mut self, id: TimerId) -> Option<TimerKind> {
-        let kind = self.live.iter().find(|(_, (live, _))| *live == id).map(|(kind, _)| *kind)?;
-        self.live.remove(&kind);
-        Some(kind)
-    }
 }
 
 /// One step's context: the time, the random numbers and where effects go.
@@ -501,7 +443,7 @@ impl Core {
     pub fn new(config: CoreConfig, ports: CorePorts, snapshot: Option<CoreSnapshotV1>) -> Self {
         let resumed = snapshot.unwrap_or_else(fresh_snapshot);
         let counter = |name: &str| resumed.counters.get(name).copied().unwrap_or(0);
-        let timers = Timers { next: counter(COUNTER_TIMERS), live: BTreeMap::new() };
+        let timers = Timers::after(counter(COUNTER_TIMERS));
         let minted_ms = counter(COUNTER_MINTED).max(latest_id_ms(&resumed.jobs));
         Self {
             config,
@@ -603,7 +545,7 @@ impl Core {
         snapshot.muted = self.turns.muted();
         snapshot.conversation_until = self.window.closes_at();
         snapshot.counters.insert(COUNTER_SEQ.to_owned(), self.seq);
-        snapshot.counters.insert(COUNTER_TIMERS.to_owned(), self.timers.next);
+        snapshot.counters.insert(COUNTER_TIMERS.to_owned(), self.timers.last());
         snapshot.counters.insert(COUNTER_MINTED.to_owned(), self.minted_ms);
         snapshot.counters.insert(COUNTER_MUTE.to_owned(), self.mute_epoch.0);
         snapshot
