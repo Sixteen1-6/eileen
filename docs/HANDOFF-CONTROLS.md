@@ -159,7 +159,7 @@ maker. Reading the screen, clicking and typing take a second yes.
   (`eileen-core::tests::jobs::a_dispatch_from_an_ambient_turn_is_refused_whatever_it_claims`,
   `eileen-core::tests::refusals::jobs_control_from_an_ambient_turn_or_a_worker_is_refused`).
   Going on to answer with usage credits, which Claude bills once your plan's limit is used up, takes
-  a yes by voice, a key or a real click, and nothing a program can send counts
+  a yes by voice, a key or a real click, and nothing a program sends as text or as a click counts
   (`eileen-core::tests::credits::a_click_and_the_key_count_and_what_a_program_sends_does_not`).
   Eileen does not check whose voice it hears: anyone who speaks to it counts as you.
 - **6.** `eileen-core::tests::jobs::cancel_ends_the_job_with_no_announcement` and

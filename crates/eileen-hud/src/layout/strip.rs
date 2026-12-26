@@ -5,8 +5,11 @@
 //! no room, the lease's countdown, what was heard, and the live thumbnail of a window a job works
 //! in (a DWM thumbnail, which BUILD.md section 2.9 places in the strip). The rows that change most
 //! often come last, so streaming words never move a button under the pointer. The strip sends what
-//! a click hits with the click's `physical` flag; the core ignores an approval, a mute change,
-//! "start it anyway" or first-run consent that was not physical.
+//! a click hits with the click's `physical` flag. A click that was not physical can stop something,
+//! as one that mutes does, but the core takes no approval, unmute, "start it anyway" or first-run
+//! consent from it.
+
+use std::time::Duration;
 
 use eileen_contracts::bus::{HudOnlyReason, VoiceApproval};
 use eileen_contracts::hud::{
@@ -624,6 +627,18 @@ pub(super) fn declines(deadline: WallTime, now: WallTime) -> String {
     } else {
         format!("Declines in {} min", seconds.saturating_add(59) / 60)
     }
+}
+
+/// How long [`declines`] stays as it is.
+pub(super) fn declines_for(deadline: WallTime, now: WallTime) -> Option<Duration> {
+    let micros = deadline.0.saturating_sub(now.0);
+    if micros <= 0 {
+        return None;
+    }
+    let seconds = micros.saturating_add(999_999) / 1_000_000;
+    let next = if seconds < 100 { seconds - 1 } else { ((seconds + 59) / 60 * 60 - 60).max(99) };
+    let left = micros.saturating_sub(next.saturating_mul(1_000_000));
+    u64::try_from(left).ok().map(Duration::from_micros)
 }
 
 /// A queued job's row: its name, and "Start anyway", which admits it without waiting for

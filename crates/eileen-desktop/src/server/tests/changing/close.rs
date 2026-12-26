@@ -81,7 +81,7 @@ async fn a_close_without_an_answer_may_still_come_and_is_told_so() {
     let desktop = at_work();
     let yes = desktop.close(2, None).await.question;
     for (error, why) in [
-        (PlatformError::DeadlineExceeded { call: "the app" }, "the app did not answer in time"),
+        (PlatformError::DeadlineExceeded { call: "the app" }, "no answer came in time"),
         (PlatformError::Os { call: "IsWindow", code: 5 }, "IsWindow failed with OS error 5"),
     ] {
         desktop.screen.fail("close", error);

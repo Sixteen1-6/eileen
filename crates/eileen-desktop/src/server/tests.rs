@@ -1,7 +1,7 @@
 //! The tools as a caller sees them, over the platform's stand-ins and a clock that a test moves.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 use std::time::Duration;
 
@@ -18,7 +18,7 @@ use eileen_platform::{
     Automation, Deadline, ElementCandidate, ElementHandle, ElementNode, ElementTree,
     FakeAutomation, FakeGrounding, FakeWindow, FakeWindowControl, ForegroundGuard,
     ForegroundOutcome, Grounding, Input, InputEvent, PlatformError, RestoreToken, SendOutcome,
-    Subscription, TreeLimits, WindowControl, WindowPlacement,
+    Subscription, SystemVolume, TreeLimits, VolumeState, WindowControl, WindowPlacement,
 };
 use eileen_stdx::clock::Clock;
 use eileen_trace::redact::Redactor;
@@ -70,6 +70,10 @@ struct Screen {
     control: FakeWindowControl,
     /// What every change of a window ends in, when its app has a mind of its own.
     ends_in: Mutex<Option<WindowPlacement>>,
+    /// How loud the computer is, and whether it is muted.
+    sound: Mutex<(u8, bool)>,
+    /// Whether it stays as loud as it is, whatever it is told.
+    is_fixed: AtomicBool,
     /// Since when the user has touched neither keyboard nor mouse.
     idle_ms: AtomicU32,
     /// What it answers to a question instead.
@@ -332,6 +336,21 @@ impl WindowControl for Screen {
     }
 }
 
+impl SystemVolume for Screen {
+    fn get(&self) -> Result<VolumeState, PlatformError> {
+        let (percent, muted) = *lock(&self.sound);
+        self.answer("volume", Ok(VolumeState { percent, muted }))
+    }
+
+    fn set(&self, state: &VolumeState) -> Result<(), PlatformError> {
+        assert!(state.percent <= 100, "{state:?}");
+        if !self.is_fixed.load(Ordering::SeqCst) {
+            *lock(&self.sound) = (state.percent, state.muted);
+        }
+        self.answer("set volume", Ok(()))
+    }
+}
+
 /// The keyboard and the mouse, which stay the user's own.
 impl Input for Screen {
     fn user_idle_ms(&self) -> Result<u32, PlatformError> {
@@ -377,6 +396,7 @@ impl Desktop {
             grounding: Arc::<Screen>::clone(&screen),
             automation: Arc::<Screen>::clone(&screen),
             control: Arc::<Screen>::clone(&screen),
+            volume: Arc::<Screen>::clone(&screen),
             input: Arc::<Screen>::clone(&screen),
             clock: Arc::new(TokioClock(Instant::now(), Arc::clone(&screen))),
             redactor: Arc::clone(&redactor),
@@ -413,7 +433,7 @@ impl Desktop {
         }
         assert_eq!(answer.result.is_error, answer.result.output.is_none());
         // What only acts says nothing but Eileen's own values.
-        let looks = tool != "desktop_window";
+        let looks = !matches!(tool, "desktop_window" | "desktop_volume");
         assert_eq!(answer.observed.is_some(), looks && !answer.result.is_error);
         answer
     }
@@ -544,6 +564,7 @@ async fn every_tool_that_is_listed_is_answered_and_no_other() {
         ("desktop_selection", copied(false)),
         ("desktop_wait_for", for_window("notepad", 0)),
         ("desktop_window", json!({ "hwnd": 1, "action": "minimize" })),
+        ("desktop_volume", json!({ "action": "get" })),
     ];
     let listed = specs(&ConnectorId::new(CONNECTOR).unwrap()).unwrap();
     let listed: Vec<_> = listed.iter().map(|spec| spec.name.as_str().to_owned()).collect();

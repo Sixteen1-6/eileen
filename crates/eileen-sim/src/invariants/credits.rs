@@ -9,22 +9,23 @@
 //!   limit that holds.
 //! - A yes is the user's: a press of the key, a click that no program made up, or a yes aloud that
 //!   began after she had asked and within [`ANSWER_MS`]. It holds until the limit resets.
+//! - The yes or the reset sends a question that was held back, unless nobody answered hers in time.
 //! - Nothing is held back without a limit.
 //! - Jobs wait for the same yes: none starts or goes on whose model the limit counts, a turn at work
 //!   is interrupted in the step that brings the news, and no job waits longer than it has to. A
 //!   limit that counts one model alone holds only what uses that model, and each question is about
 //!   the calls of one model: the brain's, or the one of the job that asks.
 //!
-//! A core that restarts knows the limit that it heard of last and not the user's yes, so it asks
-//! once more, when a question comes.
+//! A core that restarts knows one limit, the plan's own if it can, and not the user's yes, so it
+//! asks once more, when a question comes.
 
 use std::collections::BTreeMap;
 
 use eileen_contracts::bus::{ApprovalSource, BusEvent, QueueReason, SpeakCause, TurnRoute};
 use eileen_contracts::config::RoutingConfig;
-use eileen_contracts::core_io::{ActivityEvent, Effect, Input, UserInput};
+use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent, UserInput};
 use eileen_contracts::harness::{BrainCmd, BrainEvent, WorkerCmd, WorkerEvent};
-use eileen_contracts::hud::{HudInput, HudState};
+use eileen_contracts::hud::{HudApproval, HudInput, HudState};
 use eileen_contracts::ids::{
     ApprovalId, Envelope, JobId, SpeakId, TurnId, WallTime, WorkerSessionId,
 };
@@ -38,8 +39,9 @@ use super::jobs::terminal;
 const ECHO_MS: u64 = 300;
 /// How long after that an answer aloud can begin, ms: `approvals.voice_window_s`.
 const ANSWER_MS: u64 = 20_000;
-/// The longest that she waits to ask, ms: until the device reports where she stopped.
-const ASKS_WITHIN_MS: u64 = 100;
+/// The longest that she waits to ask, or to send a question, ms: until the device reports where she
+/// stopped.
+const WAITS_MS: u64 = 100;
 /// How long a limit counts whose reset nobody knows, us.
 const UNKNOWN_US: i64 = 5 * 60 * 60 * 1_000_000;
 /// Two resets that are no further apart are of one limit, us.
@@ -47,8 +49,9 @@ const SAME_RESET_US: i64 = 10 * 60 * 1_000_000;
 
 /// How each of her questions about it begins.
 const ASKS: &str = "Shall I go on with";
-/// The words of a yes that a run has.
+/// The words of a yes that a run has, and of a no.
 const YES: &[&str] = &["eileen", "yes", "yeah", "go", "on", "ahead", "please"];
+const NO: &[&str] = &["eileen", "no", "not", "now", "thanks"];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Limit {
@@ -61,8 +64,12 @@ struct Limit {
 }
 
 impl Limit {
+    fn counts(&self, model: &str) -> bool {
+        self.model.as_deref().is_none_or(|only| only == model)
+    }
+
     fn holds(&self, model: &str) -> bool {
-        !self.allowed && self.model.as_deref().is_none_or(|only| only == model)
+        !self.allowed && self.counts(model)
     }
 }
 
@@ -82,6 +89,10 @@ struct Session {
 struct Step {
     /// A question was held back, or an answer that did not count was.
     held: bool,
+    /// The same, unless it may not have been for her.
+    clarified: Option<TurnId>,
+    /// Something had to wait for the yes before the step.
+    holds: bool,
     wrong: Option<String>,
 }
 
@@ -89,8 +100,6 @@ struct Step {
 #[derive(Debug, Default)]
 pub(crate) struct CreditsWatch {
     limits: Vec<Limit>,
-    /// What was heard last, which a snapshot has.
-    last: Option<PaidCredits>,
     /// Questions that the core still waits for: one on its way, and one that was sent.
     routed: Option<TurnId>,
     sent: Option<TurnId>,
@@ -104,9 +113,19 @@ pub(crate) struct CreditsWatch {
     asked_ms: Option<u64>,
     /// She is still to say why the turn is held back that came then.
     owes: Option<(TurnId, u64)>,
+    /// The turn that was heard last, if it is a question that she keeps: no yes or no, and no part
+    /// of a call.
+    kept: Option<TurnId>,
+    /// A question waits for the yes, and since when it has been free to go.
+    waits: bool,
+    free_ms: Option<u64>,
     /// The turn being heard, and when it began unless that is unknown.
     began: Option<(TurnId, Option<u64>)>,
     in_call: bool,
+    /// Whether a call went on when it began.
+    began_in_call: bool,
+    /// No speaker works.
+    no_speaker: bool,
     input: Option<Input>,
     /// When the step is.
     at: Option<WallTime>,
@@ -120,20 +139,32 @@ impl CreditsWatch {
     /// Its name in [`super::CHECKED`].
     pub(crate) const NAME: &'static str = "paid_credits_wait_for_a_yes";
 
-    /// The core restarted, from a snapshot that has the plan as it was last heard of.
+    /// The core restarted, from a snapshot that has room for one limit.
     pub(crate) fn core_restarted(&mut self, at: WallTime) {
-        let (in_call, last) = (self.in_call, self.last);
-        let limits = last.map(|paid| Limit { asked: true, ..limit(paid, &brain(), at) });
-        *self = Self { limits: limits.into_iter().collect(), last, in_call, ..Self::default() };
+        let brain = brain();
+        let kept = self.limits.iter().filter(|limit| limit.counts(&brain));
+        let kept = kept.min_by_key(|limit| limit.model.is_some()).map(|old| {
+            let (model_only, resets_at) = (old.model.is_some(), old.resets_at);
+            Limit { asked: true, ..limit(PaidCredits { model_only, resets_at }, &brain, at) }
+        });
+        let limits = kept.into_iter().filter(|limit| limit.until > at).collect();
+        *self = Self { limits, in_call: self.in_call, ..Self::default() };
     }
 
     /// Follows an input at `now_ms`, which is `at`, before the core steps on it.
     pub(crate) fn input(&mut self, now_ms: u64, at: WallTime, input: &Input) {
         self.step = Step::default();
+        let deadline = self.row().map(|row| row.deadline).filter(|deadline| *deadline <= at);
+        if self.limits.iter().any(|limit| {
+            limit.holds(&brain()) && deadline.is_some_and(|deadline| deadline < limit.until)
+        }) {
+            self.waits = false;
+        }
         self.limits.retain(|limit| limit.until > at);
         self.at = Some(at);
+        self.step.holds = self.holds(&brain());
+        self.goes(now_ms);
         if let Input::Brain(BrainEvent::RateLimit(usage)) = input {
-            self.last = usage.on_credits;
             if let Some(paid) = usage.on_credits {
                 self.goes_on(limit(paid, &brain(), at), at);
             }
@@ -149,6 +180,15 @@ impl CreditsWatch {
             && self.began.is_none_or(|(open, _)| open != *turn)
         {
             self.began = Some((*turn, (!replayed).then_some(now_ms)));
+            self.began_in_call = self.in_call;
+        } else if let Input::Playback(event) = input {
+            self.no_speaker = match event {
+                PlaybackEvent::Stalled => true,
+                PlaybackEvent::Played { .. } | PlaybackEvent::DeviceChanged => false,
+                PlaybackEvent::Paused { .. }
+                | PlaybackEvent::Stopped { .. }
+                | PlaybackEvent::Drained { .. } => self.no_speaker,
+            };
         }
         self.input = Some(input.clone());
     }
@@ -157,7 +197,6 @@ impl CreditsWatch {
     fn worker(&mut self, id: WorkerSessionId, event: &WorkerEvent, at: WallTime) {
         let Some(session) = self.sessions.get_mut(&id) else { return };
         if let WorkerEvent::RateLimit(usage) = event {
-            self.last = usage.on_credits;
             if let Some(paid) = usage.on_credits {
                 let new = limit(paid, &session.model, at);
                 self.goes_on(new, at);
@@ -168,6 +207,20 @@ impl CreditsWatch {
             (session.turns, session.stopped) = (session.turns.saturating_sub(1), false);
         } else if let WorkerEvent::Exited { .. } = event {
             self.sessions.remove(&id);
+        }
+    }
+
+    /// The question on the HUD.
+    fn row(&self) -> Option<&HudApproval> {
+        self.hud.as_ref()?.approvals.first()
+    }
+
+    /// A question that waits goes to the brain once nothing holds it.
+    fn goes(&mut self, now_ms: u64) {
+        if !self.waits {
+            self.free_ms = None;
+        } else if !self.holds(&brain()) {
+            self.free_ms.get_or_insert(now_ms);
         }
     }
 
@@ -224,11 +277,11 @@ impl CreditsWatch {
         if let Effect::Emit(event) = &effect.body {
             self.event(now_ms, effect.ctx.turn, event);
         } else if let Effect::Brain(BrainCmd::Turn { turn, .. }) = &effect.body {
-            if self.holds(&brain()) {
+            if self.step.holds && self.holds(&brain()) {
                 let limits = &self.limits;
                 self.is_wrong(format!("{turn} was sent before the user's yes to {limits:?}"));
             }
-            (self.routed, self.sent) = (None, Some(*turn));
+            (self.routed, self.sent, self.waits) = (None, Some(*turn), false);
         } else if let Effect::Brain(BrainCmd::Interrupt { .. }) = &effect.body {
             self.sent = None;
         } else if let Effect::Worker(id, cmd) = &effect.body {
@@ -290,7 +343,10 @@ impl CreditsWatch {
         if let BusEvent::TurnRouted { route, reason } = event {
             let held = reason == "paid_credits";
             self.step.held |= held;
-            self.owes = turn.filter(|_| held && *route == TurnRoute::Clarify).map(|t| (t, now_ms));
+            self.step.clarified = turn.filter(|_| held && *route == TurnRoute::Clarify);
+            self.owes = self.step.clarified.map(|turn| (turn, now_ms));
+            // Whatever comes after the yes takes the question's place, or merges with it.
+            self.waits &= self.free_ms.is_none() || reason.starts_with("credits_");
             self.routed = turn.filter(|_| *route == TurnRoute::Brain && reason != "no_answer");
             if held && !self.holds(&brain()) {
                 self.is_wrong(format!("{turn:?} was held back, and nothing costs extra"));
@@ -302,7 +358,7 @@ impl CreditsWatch {
                 self.is_wrong(format!("she asked again about {:?}", self.limits));
             }
             self.asked(&model, true);
-            self.open = Some((*approval, model, *deadline));
+            (self.open, self.asked_ms) = (Some((*approval, model, *deadline)), None);
         } else if let BusEvent::ApprovalResolved { approval, allowed, by } = event {
             if !self.is_the_users(*approval, *allowed, by) {
                 let input = &self.input;
@@ -315,16 +371,24 @@ impl CreditsWatch {
                 });
             }
             self.over(true);
+            self.waits &= allowed;
+            self.goes(now_ms);
         } else if let BusEvent::ApprovalExpired { .. } = event {
             let late =
                 self.open.as_ref().zip(self.at).is_some_and(|((_, _, until), at)| *until <= at);
             self.over(late);
         } else if let BusEvent::Speaking { speak, cause: SpeakCause::Approval, .. } = event {
             (self.asking, self.asked_ms) = (Some(*speak), None);
-        } else if let BusEvent::SpeakingStopped { speak, .. } = event
+        } else if let BusEvent::SpeakingStopped { speak, interrupted, .. } = event
             && self.asking == Some(*speak)
         {
-            (self.asking, self.asked_ms) = (None, Some(now_ms));
+            // What no speaker plays is on the HUD, to read.
+            let asked = !interrupted || self.no_speaker;
+            (self.asking, self.asked_ms) = (None, asked.then_some(now_ms));
+        } else if let BusEvent::Heard { text } = event {
+            let answers = are(text.get(), YES) || are(text.get(), NO);
+            let calls = self.in_call || self.began_in_call;
+            self.kept = turn.filter(|_| !answers && !calls);
         } else {
             self.job_event(event);
         }
@@ -340,10 +404,7 @@ impl CreditsWatch {
                 let began = self.began.filter(|(heard, _)| heard == turn).and_then(|(_, at)| at);
                 let after = began.zip(self.asked_ms).and_then(|(at, asked)| at.checked_sub(asked));
                 let in_time = after.is_some_and(|ms| (ECHO_MS..ECHO_MS + ANSWER_MS).contains(&ms));
-                let words = text.get().to_lowercase();
-                let mut words = words.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty());
-                let yes = words.all(|word| YES.contains(&word));
-                (!self.in_call && in_time).then_some((id, yes))
+                (!self.in_call && in_time).then_some((id, are(text.get(), YES)))
             }
             (ApprovalSource::Hotkey, Some(Input::User(UserInput::Approve(id)))) => {
                 Some((*id, true))
@@ -372,6 +433,7 @@ impl CreditsWatch {
         // The line can have said it already, for the question before.
         let line = self.hud.as_ref().and_then(|hud| hud.speaking.as_deref()).unwrap_or_default();
         self.owes.take_if(|_| line.contains(ASKS));
+        self.waits |= step.clarified.is_some() && step.clarified == self.kept;
         self.stands(now_ms, step).map_err(|detail| Violation::new(Self::N, Self::NAME, detail))
     }
 
@@ -383,7 +445,7 @@ impl CreditsWatch {
         if open.is_some_and(|(_, model, _)| !self.holds(model)) {
             return Err("her question is open, and nothing costs extra any more".to_owned());
         }
-        let shown = self.hud.as_ref().and_then(|hud| hud.approvals.first());
+        let shown = self.row();
         if shown.map(|row| row.id) != open.map(|(id, ..)| *id) {
             return Err(format!("the HUD shows {shown:?}, and {open:?} is open"));
         }
@@ -394,9 +456,14 @@ impl CreditsWatch {
         }
         self.jobs_stand()?;
         if let Some((turn, at_ms)) = self.owes
-            && now_ms > at_ms.saturating_add(ASKS_WITHIN_MS)
+            && now_ms > at_ms.saturating_add(WAITS_MS)
         {
             return Err(format!("{turn} was held back at {at_ms} ms, and nobody said why"));
+        }
+        if let Some(free_ms) = self.free_ms.filter(|_| self.waits)
+            && now_ms > free_ms.saturating_add(WAITS_MS)
+        {
+            return Err(format!("a question was free to go at {free_ms} ms, and was not sent"));
         }
         Ok(())
     }
@@ -416,6 +483,13 @@ impl CreditsWatch {
         }
         Ok(())
     }
+}
+
+/// Whether all of `said` is among `words`.
+fn are(said: &str, words: &[&str]) -> bool {
+    let said = said.to_lowercase();
+    let mut said = said.split(|c: char| !c.is_alphabetic()).filter(|word| !word.is_empty());
+    said.all(|word| words.contains(&word))
 }
 
 /// The limit in whose place `paid` go on, told at `at` by a session with `model`.

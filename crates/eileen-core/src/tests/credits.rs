@@ -15,7 +15,7 @@ use eileen_contracts::speech::VoiceEvent;
 use super::calls::microphone;
 use super::jobs::{finished, worker_ready};
 use super::no_speaker::lose;
-use super::screen::at_a_pause;
+use super::screen::{at_a_pause, deep_answer};
 use super::service::{muted, said};
 use super::steering::start;
 use super::{
@@ -248,6 +248,29 @@ fn only_the_newest_question_waits() {
     assert!(message.contains("how cold is it?") && !message.contains("deep"), "{message}");
 }
 
+/// Nor does it keep her from hearing the answer.
+#[test]
+fn what_a_program_asks_takes_no_place_of_what_the_user_asked() {
+    let mut h = asked();
+    let effects = h.say("Eileen, how deep is it?");
+    h.hear(&effects);
+    h.wait(1_000);
+    let effects = h.step(cli("Eileen, what does this log say?"));
+    assert_eq!(routed(&effects), [(TurnRoute::Clarify, "paid_credits")]);
+    assert_eq!((said(&effects), h.hud_line()), (Vec::new(), Some(ANSWERS)), "she listens");
+    h.wait(21_000);
+    let effects = h.step(cli("Eileen, what does this log say?"));
+    assert_eq!(heard(&mut h, &effects), ANSWERS);
+    h.wait(1_000);
+    let (_, message) = brain_turn(&h.say("yes")).expect("sent");
+    assert!(message.contains("how deep is it?") && !message.contains("log"), "{message}");
+
+    let mut h = asked();
+    h.step(cli("Eileen, what does this log say?"));
+    let (_, message) = brain_turn(&h.say("yes")).expect("sent");
+    assert!(message.contains("what does this log say?"), "{message}");
+}
+
 /// A pause cut the question, and she begins to say why it waits.
 #[test]
 fn the_rest_of_a_question_joins_the_part_that_waits() {
@@ -367,15 +390,68 @@ fn speech_heard_late_is_no_answer() {
 
 #[test]
 fn a_yes_in_the_middle_of_her_question_lets_her_finish_it() {
+    // Heard as an interruption, for which she pauses, or not.
+    for interrupts in [false, true] {
+        let mut h = Harness::new();
+        let speak = asking(&mut h);
+        h.step(Input::Playback(PlaybackEvent::Played { speak, clause: 0, samples_played: 50 }));
+        if interrupts {
+            for window in [1, 2] {
+                h.step(Input::Voice(VoiceEvent::BargeInWindow { speak, window, prob_pct: 90 }));
+            }
+        }
+        assert_eq!(h.core.turns().barge_in(), interrupts);
+        let effects = say_for(&mut h, 200, "Yes.");
+        assert_eq!((resolved(&effects), said(&effects)), (None, Vec::new()));
+        assert_eq!(h.core.turns().speaking(), Some(speak), "she goes on");
+        assert!(!h.core.turns().barge_in());
+        h.step(Input::Playback(PlaybackEvent::Drained { speak }));
+        h.wait(1_000);
+        assert!(resolved(&h.say("Yes.")).is_some());
+    }
+}
+
+/// Her own "Shall I go on" makes "go on" an answer, and one that does not count brings the question
+/// back rather than nothing at all, or her words without her ears.
+#[test]
+fn go_on_has_her_ask_again_and_listen() {
     let mut h = Harness::new();
     let speak = asking(&mut h);
     h.step(Input::Playback(PlaybackEvent::Played { speak, clause: 0, samples_played: 50 }));
-    let effects = say_for(&mut h, 200, "Yes.");
-    assert_eq!((resolved(&effects), said(&effects)), (None, Vec::new()));
-    assert_eq!(h.core.turns().speaking(), Some(speak), "she goes on");
-    h.step(Input::Playback(PlaybackEvent::Drained { speak }));
+    h.say("Eileen, stop");
+    h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 50 }));
+    let effects = h.say("Eileen, go on");
+    assert_eq!((resolved(&effects), heard(&mut h, &effects).as_str()), (None, ANSWERS));
     h.wait(1_000);
-    assert!(resolved(&h.say("Yes.")).is_some());
+    assert!(resolved(&h.say("yes")).is_some(), "she listens again");
+
+    let mut h = asked();
+    h.wait(21_000);
+    let effects = h.say("Eileen, go on");
+    assert_eq!((resolved(&effects), heard(&mut h, &effects).as_str()), (None, AGAIN), "too late");
+    h.wait(1_000);
+    assert!(resolved(&h.say("go on")).is_some());
+}
+
+/// A yes to what it says would be taken for the one to her question.
+#[test]
+fn a_deep_answer_is_not_said_while_she_listens() {
+    let mut h = Harness::new();
+    let (_, session) = start(&mut h, "deep_answer", "the sky");
+    h.step(Input::Worker(session, worker_ready()));
+    h.step(paid(RESET));
+    let words = "Your Claude plan's limit is used up until 3:45 pm, and answers cost usage credits \
+                 until then. The sky waits. Shall I go on with credits?";
+    assert_eq!(at_the_pause(&mut h), words);
+    h.wait(1_000);
+    // What had come before she stopped it.
+    let effects = h.step(deep_answer(session));
+    assert_eq!(said(&effects), Vec::<String>::new());
+    assert!(h.hud.as_ref().is_some_and(|hud| hud.panel.is_some()), "it is there to read");
+    let effects = h.say("Yes.");
+    assert!(resolved(&effects).is_some());
+    h.hear(&effects);
+    assert!(!at_a_pause(&mut h).is_empty(), "now she says that it is there");
 }
 
 #[test]
@@ -397,14 +473,45 @@ fn a_yes_holds_until_the_limit_resets_and_the_next_limit_asks_again() {
 #[test]
 fn once_the_limit_has_reset_she_goes_on_by_herself() {
     let mut h = asked();
+    h.wait(20 * 60_000);
     let effects = h.say("Eileen, how deep is it?");
     h.hear(&effects);
-    h.wait(40 * 60_000);
+    h.wait(20 * 60_000);
     let effects = h.step(microphone(false));
     assert!(expired(&effects), "{effects:?}");
-    assert_eq!(brain_turn(&effects), None, "nobody waits for that answer by now");
+    assert_eq!(routed(&effects), [(TurnRoute::Brain, "credits_reset")]);
+    let (turn, message) = brain_turn(&effects).expect("sent");
+    assert!(message.contains("how deep is it?"), "{message}");
     assert_eq!(row(&h), None);
+    let mut effects = h.step(delta(turn, "Ten fathoms."));
+    effects.extend(h.step(done(turn)));
+    assert_eq!(heard(&mut h, &effects), "Ten fathoms.");
     ask_brain(&mut h, "Eileen, how cold is it?");
+
+    // The computer slept past the half hour in which somebody waits for the answer.
+    let mut h = asked();
+    let effects = h.say("Eileen, how deep is it?");
+    h.hear(&effects);
+    h.wait(50 * 60_000);
+    let effects = h.step(microphone(false));
+    assert!(expired(&effects), "{effects:?}");
+    assert_eq!(brain_turn(&effects), None, "nobody does any more");
+    ask_brain(&mut h, "Eileen, how cold is it?");
+}
+
+/// Not from the first one, which can be a moment from being over.
+#[test]
+fn the_half_hour_counts_from_the_question_that_waits() {
+    let mut h = asked();
+    let id = open(&h);
+    h.wait(29 * 60_000);
+    let effects = h.say("Eileen, how deep is it?");
+    assert_eq!(heard(&mut h, &effects), ANSWERS);
+    h.wait(5 * 60_000);
+    let effects = h.step(microphone(false));
+    assert!(!expired(&effects), "{effects:?}");
+    let (_, message) = brain_turn(&h.step(click(id, true, true))).expect("sent");
+    assert!(message.contains("how deep is it?"), "{message}");
 }
 
 #[test]
@@ -415,7 +522,7 @@ fn a_question_that_nobody_answers_is_a_no_after_half_an_hour() {
     let deadline = row(&h).expect("open").deadline;
     let (_, at) = h.now();
     let left_ms = u64::try_from((deadline.0 - at.0) / 1_000).unwrap();
-    assert!((29 * 60_000..30 * 60_000).contains(&left_ms), "{left_ms}");
+    assert_eq!(left_ms, 30 * 60_000);
     h.wait(left_ms - 1);
     h.step(microphone(false));
     assert!(row(&h).is_some());
@@ -588,6 +695,26 @@ fn a_restarted_core_asks_again_at_the_first_question() {
     assert_eq!((brain_turn(&effects), heard(&mut h, &effects).as_str()), (None, ANSWERS));
     h.wait(1_000);
     assert!(brain_turn(&h.say("yes")).is_some());
+}
+
+/// The snapshot has room for one limit. What another session heard last says nothing of it.
+#[test]
+fn a_restarted_core_knows_what_the_brain_waits_for_and_no_more() {
+    let of_the_job = on_credits(true, NEXT_RESET);
+    for heard_last in [PlanUsage { on_credits: None, ..of_the_job }, of_the_job] {
+        for (brains, waits) in [(None, false), (Some(false), true), (Some(true), true)] {
+            let mut h = Harness::new();
+            let (_, session) = start(&mut h, "general", "Write a note");
+            if let Some(model_only) = brains {
+                let usage = on_credits(model_only, RESET);
+                h.step(Input::Brain(BrainEvent::RateLimit(usage)));
+            }
+            h.step(Input::Worker(session, WorkerEvent::RateLimit(heard_last)));
+            let (mut h, _) = Harness::resumed(h.core.snapshot());
+            let effects = h.say("Eileen, how deep is it?");
+            assert_eq!(brain_turn(&effects).is_none(), waits, "{brains:?}, {heard_last:?}");
+        }
+    }
 }
 
 /// The news comes while a question waits for her to stop speaking.

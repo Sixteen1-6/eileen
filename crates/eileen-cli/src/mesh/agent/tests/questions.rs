@@ -102,8 +102,6 @@ fn an_answer_that_crosses_with_the_end_of_its_question_comes_with_the_next_messa
 
 #[test]
 fn a_question_closes_when_the_session_gives_up_on_its_use() {
-    let result =
-        |number, ok| WorkerEvent::ToolResult { tool_use_id: used(number), ok, observed: None };
     let tells = |number, ok| Act::Report(AgentEvent::ToolDone { id: words(&used(number)), ok });
     let mut bench = Bench::working();
     for number in 1..=3 {

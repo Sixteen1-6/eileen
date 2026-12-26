@@ -1131,23 +1131,27 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - The answer that told her is given to its end. At the next pause she asks: "Your Claude plan's
     limit is used up until 3:45 pm, and that answer cost usage credits. Shall I go on with them?"
     The question is an approval of tier 1 and stands on the HUD (`HudState.approvals`, which nothing
-    filled until now) for `approvals.deadline_min`. It has a row in the approvals table.
-  - A question for the brain meanwhile hears why it waits, and the newest one is kept. A yes sends it,
-    with the authority that it came with. A no, the deadline or the reset lets it go. Whatever needs
-    no model works as before, and no lookup is begun ahead of time.
+    filled until now) for `approvals.deadline_min` after the user's last question that waits for the
+    answer. It has a row in the approvals table. While she listens for the answer she says nothing
+    else, a deep answer neither: a yes to what that one asks would count for hers.
+  - A question for the brain meanwhile hears why it waits, and the newest one is kept, but none of a
+    program's in the place of the user's. The yes or the reset sends it, with the authority that it
+    came with. A no or the deadline lets it go. Whatever needs no model works as before, and no lookup
+    is begun ahead of time.
   - Yes and no count with a click, with the key, or aloud: for 20 s after she has asked and 300 ms
     more have gone, by when the words began, and only when they are nothing but a yes or a no.
     "Okay" is neither. An answer that comes while she still asks gets "Shall I go on with usage
     credits? Say yes or no once I have asked, or click it." Typed words, `eileen say`, a turn heard
-    late and speech in a call never count.
+    late and speech in a call never count. "Go on" after that time, or after she was stopped in the
+    middle of her question, has her ask again and listen.
   - More of a question that a pause cut (#1425) joins the part that waits, and stops her so that she
     says why the whole of it does. Other talk without her name, and words that only sound like it, are
     greyed meanwhile: the brain would say whether they are for her, and it is not asked.
   - There are two new timers: the question's deadline and the seconds left for an answer aloud.
   - The simulator has a brain whose answers begin to cost extra (`sim.brain.paid`), in four ways, and
     a user who answers aloud, with the key and with a click. Invariant 19 has the rule: from the step
-    after the news, nothing goes to the brain without a yes that counts, and by the end of the step
-    that took a question the user has read or heard why it waits.
+    after the news, nothing goes to the brain without a yes that counts, by the end of the step that
+    took a question the user has read or heard why it waits, and the yes or the reset sends it.
   Read first: Hermes' official plugin (NousResearch/hermes-official-plugins at 4ee5f2e9,
   `claude-subscription-directsdk/extra_usage.py`) has four modes, and its `ask` refuses every call
   until the user allows this limit's window. Taken: one yes for each limit, until it resets. Better
@@ -1159,6 +1163,14 @@ Every pull request also meets the rules section 6.1 sets for every package.
   the first question.
   Not covered: media is not paused for her question, and other sound does not turn the voice off,
   since nothing in the core does that for any approval yet (section 2.5).
+  that begins ahead of time; jobs come next.
+  Chosen where the plan leaves it open: a question waits for half an hour at most, reset or not,
+  since nobody waits for its answer any more hours later. A restart forgets the yes, so she asks again
+  at the first question. The snapshot has room for one limit and not for the model that it counts, so
+  the core keeps the one there that the brain waits for, and not the last that any session heard of.
+  Not covered: a job still starts and goes on while credits pay (`wp1/jobs-ask-credits`, next). Media
+  is not paused for her question, and other sound does not turn the voice off, since nothing in the
+  core does that for any approval yet (section 2.5).
   Tests: `eileen-core::tests::credits::*`, `eileen-sim::invariants::tests::credits::*` and
   `eileen-sim::it::world::questions_wait_for_a_yes_once_paid_credits_go_on`.
 - No job goes on to paid usage credits without the user's yes either (`wp1/jobs-ask-credits`, BUILD.md
@@ -1524,6 +1536,29 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `clauses::pause::tests::*` (102 replies), `clauses::tests::only_a_doubtful_end_waits_and_never_long`,
   `clauses::tests::a_reply_split_anywhere_gives_the_same_clauses_and_screen` and
   `clauses::tests::a_screen_marker_counts_only_as_a_line`.
+- `wp1/whole-sentences` (2026-12-26): a reply is spoken sentence by sentence, not in scraps of one
+  (`clauses/pause.rs`). The owner heard the speech "broken up" in the first live run.
+  - **What was wrong.** With no comma in it, a first sentence was cut after three to six words, and
+    a later one at any comma from its sixth word on. The voice reads each clause as a sentence of
+    its own (`ptts` gives it a capital and a full stop), so "I'd start with the login page / because
+    that's where most of the errors come from" was heard as two. The short first clause was for
+    Kokoro, which gave no sound until the clause was done. Phonon gives its first frame in under
+    10 ms whatever the length (decision D101).
+  - **Now.** The first clause ends with its sentence, or at a comma from its third word on as
+    before, and is cut by words only after sixteen. A comma ends a later clause from its twentieth
+    word on. At least four words follow every cut by words, since "at noon." alone would be read as
+    a sentence too.
+  - **What it costs.** A first sentence of more than six words without a comma waits for up to
+    thirteen words more of the brain's text. What Eileen says before a tool call does not wait for
+    the call: since #1399 the harness ends each text with an empty line.
+  - **Read.** Pipecat 1.19.0 (BSD-2-Clause, `services/tts_service.py`) and `LiveKit` Agents 1.9.7
+    (Apache-2.0, `tts/stream_adapter.py`, `tts/stream_pacer.py`) give the voice whole sentences,
+    however long. Taken: the sentence as the unit. Better: a long one still starts before it is
+    written to its end, and the cut never leaves a scrap.
+  - **Tests.** `clauses::pause::tests::a_first_sentence_is_whole_unless_it_is_long`,
+    `clauses::tests::the_first_clause_ends_where_a_person_first_pauses`, and the older rows, whose
+    sentences got more words around them so that the cut still falls in them.
+  - The lengths and known misses in `wp1/clause-cut` above are those of its day.
 - While speech is down announcements wait in their bounded queue, as they do while muted,
   rather than going to the HUD; a reply goes to the HUD because the user is waiting for it.
 - Simulator invariant 8 bounds each restart to 1 to 60 s after the child went down (its kill or

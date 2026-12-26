@@ -365,6 +365,7 @@ pub(crate) mod owner_pc {
 
     use super::super::{FRAME, Options, PIECE_MAX, Phonon, RATE, TAIL};
     use super::beat;
+    use crate::edges::Edges;
     use crate::lane::Beat;
     use crate::synth::{Clause, Stop, Synth, SynthError};
     use crate::voice::conformance::{self, Ids};
@@ -454,6 +455,34 @@ pub(crate) mod owner_pc {
         assert_eq!(said(&mut phonon, SENTENCE, &stopped), (Ok(()), Vec::new()));
         let (how, again) = said(&mut phonon, "Still here.", &Stop::default());
         assert!(how.is_ok() && again.last().is_some_and(|&(_, last)| last));
+    }
+
+    /// The pause between two clauses is the one their mark asks for, as if the voice had read them
+    /// in one text.
+    #[test]
+    fn the_clauses_of_a_reply_follow_each_other_like_speech() {
+        let Some(mut phonon) = opened(2) else { return };
+        let (mut reply, mut quiet, mut gaps) = (Vec::new(), None, Vec::new());
+        for text in [
+            "I'd start with the login page because that's where most of the errors come from.",
+            "After that, I'd look at the slow query on the dashboard,",
+            "which takes nine seconds.",
+            "Half of it is one missing index.",
+            "Want me to open both?",
+        ] {
+            let (how, pieces) = said(&mut phonon, text, &Stop::default());
+            assert_eq!(how, Ok(()));
+            let mut edges = Edges::of(text);
+            let sound = pieces.iter().filter_map(|(samples, last)| edges.take(samples, *last));
+            let sound: Vec<i16> = sound.flatten().collect();
+            let hushed = |sample: &&i16| sample.unsigned_abs() <= 32;
+            let before = sound.iter().take_while(hushed).count();
+            gaps.extend(quiet.map(|after| (after + before) * 1_000 / 24_000));
+            quiet = Some(sound.iter().rev().take_while(hushed).count());
+            reply.extend(sound);
+        }
+        keep("reply.wav", &reply);
+        assert_eq!(gaps, [300, 160, 300, 300], "milliseconds between the clauses");
     }
 
     /// Time to the first piece and the real-time factor, the best and the median of 5 runs.

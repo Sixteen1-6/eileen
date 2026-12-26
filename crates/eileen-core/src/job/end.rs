@@ -173,7 +173,10 @@ impl Core {
             return Delivery::Count(Outcome::Completed);
         }
         let relevant = self.hud.relevant(job, cx.now);
-        let brief = if relevant && self.turns.quiet() && self.can_be_heard() {
+        // While she listens for the yes to paid credits, one would be taken for it that is meant
+        // for what the answer asks.
+        let may_speak = self.can_be_heard() && !self.credits.listens(cx.now);
+        let brief = if relevant && self.turns.quiet() && may_speak {
             announce::better_answer(summary)
         } else {
             None

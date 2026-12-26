@@ -304,7 +304,7 @@ impl Core {
     }
 
     /// `turn` was routed, and is over unless it waits for what she is saying to stop.
-    fn close_routed(&mut self, turn: TurnId) {
+    pub(crate) fn close_routed(&mut self, turn: TurnId) {
         if self.after_stop.as_ref().is_none_or(|next| next.turn() != turn) {
             self.spans.close_turn_if_done(turn);
         }
@@ -436,7 +436,10 @@ impl Core {
                     self.cancel_spoken(cx, routed.turn, by, job.as_ref());
                 }
             }
-            Fast::GoOn if keeps_reply => self.resolve_barge_in(cx, Verdict::Resume),
+            Fast::GoOn if keeps_reply => {
+                self.resolve_barge_in(cx, Verdict::Resume);
+                self.ask_again_aloud(cx, routed.turn, routed.during_call);
+            }
             Fast::GoOn => self.go_on(cx, routed.turn, routed.during_call),
             Fast::WhatTime => {
                 self.stop_speaking(cx, true);
@@ -489,7 +492,7 @@ impl Core {
     /// "Go on" after a stop: the part the user did not hear is spoken again. Asked during a call,
     /// the part goes to the HUD even when the stop report arrives after the call has ended. A part
     /// that was only shown is still to be said, once Eileen can speak, and so is the end of the
-    /// reply that came on the HUD after it.
+    /// reply that came on the HUD after it. With no such part, her open question comes again.
     pub(crate) fn go_on(&mut self, cx: &mut Cx<'_>, turn: TurnId, during_call: bool) {
         if self.turns.waiting_for_stop() {
             self.after_stop = Some(AfterStop::GoOn { turn, during_call });
@@ -502,6 +505,8 @@ impl Core {
                 let rest = self.hud.line_with(&rest).map_or(rest, str::to_owned);
                 self.say(cx, Owner::turn(turn), SpeakCause::Reply, &rest);
             }
+        } else {
+            self.ask_again_aloud(cx, turn, during_call);
         }
     }
 
