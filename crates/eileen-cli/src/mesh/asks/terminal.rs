@@ -1,6 +1,6 @@
 //! The terminal of `eileen mesh serve` while that runs: who comes and goes, and beside it what each
 //! [`Side`] has to show. The one here asks the person what the agents elsewhere want a permission
-//! for, as [`Asks`] says.
+//! for, as [`Asks`] says. `mode::node` has the one that shows what is allowed for those here.
 //!
 //! - **One title and one `off` for all sides.** A computer can be the home of some agents and run
 //!   those of another home, so everything can be allowed there and here at the same time. Whoever
@@ -55,7 +55,7 @@ const WINDOW_GOES: Duration = Duration::from_secs(3);
 const MAX_DONE: NonZeroUsize = NonZeroUsize::new(16).unwrap();
 
 /// What a person hears who types `off` while nothing is on.
-const IS_OFF: &str = "Nothing is allowed without you now.";
+const IS_OFF: &str = "The bypass mode is not on, so there is nothing to end here.";
 
 /// One of those that have something to show in this terminal.
 pub(in crate::mesh) trait Side<W: Write>: Send {

@@ -157,9 +157,15 @@ fn wipe(if_empty: bool, about: &str) -> Wipe {
 }
 
 /// What a person is asked about a shell command of this `length`.
-fn asks(length: usize, verdict: &Verdict, has_read: bool) -> Result<Want, &'static str> {
+fn asks(
+    length: usize,
+    verdict: &Verdict,
+    has_read: bool,
+    under_mode: bool,
+) -> Result<Want, &'static str> {
     let input = json!({ "command": "x".repeat(length) });
-    want("Bash", &input, "/there", verdict, vec![WantNeed::Yes], has_read)
+    let around = Around { folder: "/there", has_read, under_mode };
+    want("Bash", &input, verdict, vec![WantNeed::Yes], around)
 }
 
 #[test]
@@ -168,7 +174,7 @@ fn a_request_has_all_reasons_or_nobody_is_asked() {
     for (wipes, has_read) in [(false, false), (true, false), (false, true), (true, true)] {
         let most = MAX_WANT_ITEMS - usize::from(wipes) - usize::from(has_read);
         let wipes = wipes.then(|| wipe(false, "rm"));
-        let asks = |count| asks(1, &verdict(many(count), wipes.clone()), has_read);
+        let asks = |count| asks(1, &verdict(many(count), wipes.clone()), has_read, false);
         let all = asks(most).unwrap().why;
         assert_eq!(all.len(), MAX_WANT_ITEMS);
         let about = |at: usize| all[at].about.clone();
@@ -179,13 +185,35 @@ fn a_request_has_all_reasons_or_nobody_is_asked() {
     }
 }
 
+/// Nobody judges by its reasons there. Some are missing, so no person may see it after the mode.
+#[test]
+fn in_the_bypass_mode_a_call_can_have_more_reasons_and_is_for_the_mode_alone() {
+    let input = json!({ "command": "x" });
+    let around = Around { folder: "/there", has_read: false, under_mode: true };
+    let asks = |count, needs| {
+        let verdict = verdict(many(count), None);
+        let want = want("Bash", &input, &verdict, needs, around)?;
+        Ok((want.why.len(), want.needs, want.waits_s))
+    };
+    let (yes, bypass, finger) = (WantNeed::Yes, WantNeed::Bypass, WantNeed::Finger);
+    let most = MAX_WANT_ITEMS;
+    assert_eq!(asks(most, vec![yes]), Ok((most, vec![yes], ANSWER_WITHIN_S)));
+    assert_eq!(asks(most + 1, vec![yes]), Ok((most, vec![bypass], MODE_WITHIN_S)));
+    // A person does see what takes a finger there too, so it has to name them all.
+    assert_eq!(asks(most, vec![finger]), Ok((most, vec![finger], ANSWER_WITHIN_S)));
+    assert_eq!(asks(most + 1, vec![finger]), Err(TOO_MUCH));
+    assert_eq!(asks(most + 1, vec![bypass, finger]), Err(TOO_MUCH));
+}
+
 #[test]
 fn a_request_holds_as_much_as_the_contract_takes() {
     let around = r#"Bash{"command":""}"#.len();
     let most = MAX_WANT_BYTES - around;
     let verdict = verdict(many(1), None);
-    assert!(asks(most, &verdict, false).is_ok());
-    assert_eq!(asks(most + 1, &verdict, false), Err(TOO_LONG));
+    for under_mode in [false, true] {
+        assert!(asks(most, &verdict, false, under_mode).is_ok());
+        assert_eq!(asks(most + 1, &verdict, false, under_mode), Err(TOO_LONG));
+    }
 }
 
 /// The bypass mode is no yes, and a wipe takes the finger beside it.
