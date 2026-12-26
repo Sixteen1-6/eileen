@@ -1,6 +1,6 @@
 [package]
 name = "eileen-hud-mac"
-description = "Eileen's HUD on macOS: the pictures of its windows, through Core Text, Core Graphics and the system's symbols"
+description = "Eileen's HUD renderer on macOS: the texts through Core Text, the frame through Core Graphics, and the two panels that show it"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -20,8 +20,8 @@ testing = []
 
 # Apple silicon only, as the -win and -linux crates are Windows and Linux only: elsewhere the
 # crate is empty and has no dependencies (docs/MACOS.md section 2). The frameworks it links
-# (Core Foundation, Core Graphics, Core Text and AppKit) are part of macOS, so no crate brings
-# them.
+# (Core Foundation, Core Graphics, Core Text, AppKit and QuartzCore) are part of macOS, so no
+# crate brings them.
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
 eileen-platform.workspace = true
 
