@@ -1484,6 +1484,18 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   and a wrong guess would lose the CLI again. The error of a search that passes over every copy
   names them and says why, because a run logs that error alone: the log of that second run said
   "1 passed over", and only `eileen doctor claude` told which.
+- Each start of a Claude process looks for `claude` again (`locate/again.rs`): a brain, a worker and
+  the lookup of a model's full id. Eileen runs for days, and Claude Code updates itself meanwhile
+  and in time removes old releases, so the path found as she starts stops being true. Someone who
+  installs or updates it after a refusal no longer has to start her again either. Read for it:
+  claude-agent-sdk 0.2.205, which searches at each `connect`, off its event loop
+  (`_internal/transport/subprocess_cli.py`). Taken from it: the search at every start, on a
+  blocking thread. Added: the program from Eileen's start is used when the search finds none she
+  can use, as with a release in a layout she does not know yet, and the search ends at the
+  session's init deadline, so a folder on a dead network drive cannot hold a brain for ever. Left as
+  it is: the version under which model ids are kept is the one from her start, so a new release is
+  asked for them once she starts again; full ids stay good meanwhile. `eileen mesh serve` still
+  decides at its start whether it offers Claude.
 - `wp3/text-ends` (`type: fix`): each text of a brain's turn has an end, and one that did not stream
   is told.
   - **What was wrong:** the core got the words of the partial messages and nothing else, and they do
