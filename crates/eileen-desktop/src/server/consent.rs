@@ -1,8 +1,14 @@
-//! What a change needs before it is made: the user's leave when it would get in their way.
+//! What a change needs before it is made: the user's yes when work could be lost, and their leave
+//! when it would get in their way.
 //!
+//! - **A yes is for what was shown.** A call that needs one does nothing and brings its [`Question`]
+//!   back. The core shows that, and once the user has said yes it sends the call again with the
+//!   question in it. The call is judged anew then, and is done only while the window still has the
+//!   same title and nothing speaks against it that the question did not say.
 //! - **Nobody else gets in the user's way** ([`crate::show`]). What they have just asked for is done
-//!   at once. Anybody else's idea, a worker's or a recipe's, waits for a pause of theirs when it
-//!   would bring a window forward or change one of the app that is in front. In a call or a
+//!   at once, and so is what they have just said yes to. Anybody else's idea, a worker's or a
+//!   recipe's, waits for a pause of theirs when it would bring a window forward or change one of the
+//!   app that is in front. So does what they allowed in advance ([`Yes::Before`]). In a call or a
 //!   presentation other people may see the screen, so it waits then wherever its window is.
 //! - **Nothing comes in front of a question for the user's password that they have before them,**
 //!   whoever asks, because they would type it into something else. Nobody but the user changes any
@@ -18,17 +24,76 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use eileen_contracts::desktop::{WindowInfo, WindowRef};
+use eileen_contracts::ids::Untrusted;
 use eileen_contracts::jobs::{CallOrigin, Tier, TurnAuthority};
 
 use super::desk::front;
+use super::words::one_line;
 use super::{Failure, Shared, lock};
 use crate::guard::{Delivery, Event, Refusal};
 use crate::show::{ShowConditions, decide, decide_behind};
 use crate::state::reference_to;
+use crate::tiers::Reason;
+
+/// What a call needs the user's yes for. Nothing was done.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Question {
+    /// The window that the call would change.
+    pub window: WindowRef,
+    /// Why it needs a yes.
+    pub reasons: Vec<Reason>,
+    /// The window's app, on one line and without what cannot be read.
+    pub process: Untrusted<String>,
+    /// The window's title, in the same way. A yes counts only while the window still has it, so it
+    /// can be longer than what anybody shows of it: 4,000 characters.
+    pub title: Untrusted<String>,
+}
+
+/// The user's yes to a [`Question`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Yes {
+    /// They have just said it, so what comes of it is not in their way.
+    Now(Question),
+    /// They said it in advance, for a job or for a time. What it allows still waits for a pause of
+    /// theirs.
+    Before(Question),
+}
+
+impl Question {
+    /// The question whether something may be done to this window.
+    pub(super) fn about(window: &WindowInfo, reasons: Vec<Reason>) -> Self {
+        let shown = |text: &str| Untrusted::new(one_line(text));
+        Self {
+            window: reference_to(window),
+            reasons,
+            process: shown(&window.process),
+            title: shown(window.title.get()),
+        }
+    }
+
+    /// How risky the call is.
+    #[must_use]
+    pub fn tier(&self) -> Tier {
+        self.reasons.iter().map(|reason| reason.tier()).max().unwrap_or(Tier::Reversible)
+    }
+
+    /// Whether a yes to this one is a yes to `other` too.
+    fn covers(&self, other: &Self) -> bool {
+        let has_said = |reason: &Reason| {
+            self.reasons.contains(reason)
+                || *reason == Reason::MaybeUnsavedWork
+                    && self.reasons.contains(&Reason::UnsavedWork)
+        };
+        self.window == other.window
+            && self.process == other.process
+            && self.title == other.title
+            && other.reasons.iter().all(has_said)
+    }
+}
 
 /// What a change does to what the user has in front of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Touch {
+pub(super) enum Touch<'a> {
     /// It leaves the window where it is among the others, unless the window is minimized.
     Stays,
     /// It brings the window forward, or can do so on the way.
@@ -36,6 +101,13 @@ pub(super) enum Touch {
     /// It brings the window forward for the user to look at. Whoever asks, that is not what they
     /// have asked for themselves.
     Shows,
+    /// It closes the window, which was judged by this title. Its app can ask something then, in
+    /// front of the others.
+    Closes {
+        title: &'a str,
+        /// Whether the user has just said yes to it.
+        is_wanted: bool,
+    },
 }
 
 /// How far a change has come.
@@ -49,9 +121,10 @@ enum Stage {
     Over,
 }
 
-/// Who asks for a change.
+/// Who asks for a change, and what the user has said yes to.
 pub(super) struct Asker {
     caller: CallOrigin,
+    yes: Option<Yes>,
     stage: Arc<Mutex<Stage>>,
 }
 
@@ -72,9 +145,9 @@ impl Drop for Waits {
 }
 
 impl Asker {
-    pub(super) fn new(caller: CallOrigin) -> (Self, Waits) {
+    pub(super) fn new(caller: CallOrigin, yes: Option<Yes>) -> (Self, Waits) {
         let stage = Arc::new(Mutex::new(Stage::Waits));
-        (Self { caller, stage: Arc::clone(&stage) }, Waits(stage))
+        (Self { caller, yes, stage: Arc::clone(&stage) }, Waits(stage))
     }
 
     /// Whether the user has just asked for this themselves, in words or with a click. The core
@@ -87,6 +160,18 @@ impl Asker {
                 | CallOrigin::FastPath { .. }
                 | CallOrigin::Core
         )
+    }
+
+    /// Whether the user has just said yes to this. When there is a reason to ask and they have said
+    /// no yes at all, the call ends with the question.
+    pub(super) fn has_just_agreed(&self, question: Question) -> Result<bool, Failure> {
+        match &self.yes {
+            Some(Yes::Now(yes)) if yes.covers(&question) => Ok(true),
+            Some(Yes::Before(yes)) if yes.covers(&question) => Ok(false),
+            _ if question.reasons.is_empty() => Ok(false),
+            Some(_) => Err(Failure::AsksAgain(Box::new(question))),
+            None => Err(Failure::Asks(Box::new(question))),
+        }
     }
 
     /// That somebody still waits. A change begins now.
@@ -124,18 +209,27 @@ impl Shared {
         &self,
         named: WindowRef,
         by: &Asker,
-        touch: Touch,
+        touch: Touch<'_>,
     ) -> Result<Option<WindowRef>, Failure> {
         // The system can take a while to answer these, so they come before the last look.
-        let is_wanted = touch != Touch::Shows && by.is_the_user();
+        let is_wanted = match touch {
+            Touch::Shows => false,
+            Touch::Closes { is_wanted: true, .. } => true,
+            Touch::Stays | Touch::Raises | Touch::Closes { .. } => by.is_the_user(),
+        };
         let others = (!is_wanted).then(|| (self.desk.is_in_call(), self.desk.presentation()));
         let windows = self.still(named)?;
+        let window = windows.iter().find(|window| window.hwnd == named.hwnd);
+        let window = window.ok_or(Refusal::Closed)?;
+        if let Touch::Closes { title, .. } = touch
+            && window.title.get() != title
+        {
+            return Err(Failure::Unsettled);
+        }
         let front = front(&windows);
         let is_asked = self.is_asked_for_the_person(&windows);
         // A window comes out of being minimized over the others.
-        let is_named = |window: &&WindowInfo| window.hwnd == named.hwnd;
-        let is_minimized = windows.iter().find(is_named).is_some_and(|window| window.is_minimized);
-        let is_raised = touch != Touch::Stays || is_minimized;
+        let is_raised = touch != Touch::Stays || window.is_minimized;
         if is_raised && is_asked {
             return Err(Failure::PersonCheck);
         }
