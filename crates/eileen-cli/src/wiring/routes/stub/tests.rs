@@ -104,9 +104,12 @@ fn the_harness_starts_the_stub_in_place_of_claude_only_when_the_run_has_one() {
     };
     let scripted = config(Some(&stub));
     assert_eq!(scripted.claude_exe, folder.stub());
+    assert_eq!(scripted.search, None, "no search finds the installed CLI in its place");
     assert_eq!(scripted.claude_version, None, "so no model id of the stub's is kept");
     let last = scripted.host.vars.iter().rfind(|(name, _)| name == SCRIPT_VAR);
     let copy = probe_copy(&folder).display().to_string();
     assert_eq!(last.map(|(_, value)| value), Some(&copy), "the last one a worker is given");
-    assert!(config(None).claude_exe.as_os_str().is_empty(), "no claude on an empty PATH");
+    let real = config(None);
+    assert!(real.claude_exe.as_os_str().is_empty(), "no claude on an empty PATH");
+    assert!(real.search.is_some(), "one installed later is found");
 }

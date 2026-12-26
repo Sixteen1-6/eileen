@@ -27,9 +27,11 @@ use std::path::{Component, MAIN_SEPARATOR_STR, Path, PathBuf};
 
 use crate::session::under_claude_folder;
 
+mod again;
 mod toolchains;
 mod unix;
 
+pub(crate) use again::current;
 pub use toolchains::toolchain_dirs;
 
 /// The oldest CLI Eileen runs, checked at every session's init. 2.1.295 is the first to read
