@@ -8,7 +8,8 @@ use crate::session::session_files;
 use crate::tools::{KEPT_OUT_TOOLS, is_kept_out};
 
 /// The variables only the brain sets.
-pub(super) const BRAIN_VARS: [&str; 1] = ["DISABLE_AUTO_COMPACT"];
+pub(super) const BRAIN_VARS: [&str; 2] =
+    ["DISABLE_AUTO_COMPACT", "CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS"];
 
 #[test]
 fn no_session_gets_a_subagent_tool_or_a_workflow() {
@@ -54,6 +55,19 @@ fn no_session_looks_for_a_mod_that_its_agent_writes_whatever_the_user_set() {
             let files = session_files(&spec, &config(), &theirs).unwrap();
             assert_eq!(files.env.get(watch), Some("0"), "{kind}, under the mode: {bypass}");
         }
+    }
+}
+
+/// A job can wait for a network that comes back, and a person cannot.
+#[test]
+fn only_the_brain_gives_up_soon_on_a_call_that_gets_no_answer_at_all() {
+    let wait = "CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS";
+    let mut theirs = host();
+    theirs.vars.push((wait.to_owned(), "600000".to_owned()));
+    for (kind, spec) in all_three().into_iter().chain([("librarian", librarian())]) {
+        let files = session_files(&spec, &config(), &theirs).unwrap();
+        let is_brain = crate::session::is_brain(&spec);
+        assert_eq!(files.env.get(wait), is_brain.then_some("10000"), "{kind}");
     }
 }
 

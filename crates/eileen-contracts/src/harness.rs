@@ -76,7 +76,7 @@ pub enum BrainEvent {
         is_error: bool,
     },
     /// Whether the turn's calls to the model get answers. The first comes with a call that got
-    /// none, so a turn without this event had no trouble.
+    /// none for a [`ServiceProblem`], so a turn without this event had no such trouble.
     Service {
         /// The instance that answers the turn.
         instance: u32,

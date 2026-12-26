@@ -147,7 +147,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "$ref": "#/$defs/PlanUsage",
           "default": {
             "five_hour_pct": null,
-            "on_credits": false,
+            "on_credits": null,
             "resets_at": null,
             "seven_day_pct": null
           },

@@ -15,7 +15,7 @@ use eileen_contracts::harness::{
 };
 use eileen_contracts::hud::{HudInput, HudInputLine, MAX_LINE_BYTES, PROTOCOL_VERSION};
 use eileen_contracts::ids::{Envelope, MonoTime, Personal, TraceCtx, TurnId, Untrusted, WallTime};
-use eileen_contracts::jobs::PlanUsage;
+use eileen_contracts::jobs::{PaidCredits, PlanUsage};
 use eileen_contracts::record::{HookAnswerRecord, RecordLine};
 use eileen_contracts::speech::{SpeechCmd, SpeechCommandFrame, VoiceEvent};
 use eileen_contracts::tools::apps::{AppsMedia, AppsResolve, MediaAction, ResolveOp};
@@ -174,14 +174,17 @@ fn a_failed_call_says_its_problem_and_when_it_is_tried_again() {
 
 #[test]
 fn plan_usage_from_before_credits_were_known_still_reads() {
-    let usage = PlanUsage { five_hour_pct: Some(100), on_credits: true, ..PlanUsage::default() };
+    let paid = PaidCredits { model_only: true, resets_at: Some(WallTime(5)) };
+    let usage =
+        PlanUsage { five_hour_pct: Some(100), on_credits: Some(paid), ..PlanUsage::default() };
     let form = json!({
-        "five_hour_pct": 100, "seven_day_pct": null, "resets_at": null, "on_credits": true
+        "five_hour_pct": 100, "seven_day_pct": null, "resets_at": null,
+        "on_credits": { "model_only": true, "resets_at": 5 }
     });
     round_trip(&usage, &form);
     let before = json!({ "five_hour_pct": 100, "seven_day_pct": null, "resets_at": null });
     let read = serde_json::from_value::<PlanUsage>(before).unwrap();
-    assert_eq!(read, PlanUsage { on_credits: false, ..usage });
+    assert_eq!(read, PlanUsage { on_credits: None, ..usage });
 }
 
 #[test]

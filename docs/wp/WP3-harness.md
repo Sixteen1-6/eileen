@@ -1103,22 +1103,31 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   - A refused call (`rate_limit`, or status 429) is the plan's limit while a window that the
     session's `rate_limit_event`s reported as `rejected` has yet to reset, or when the CLI's words
     name a limit. Any other is a burst of calls that the vendor turns away for a moment, and
-    `Busy`. A window that usage credits pay for refuses nothing. The windows of one model family are
-    kept too (`PlanWindow::OneModel`); they were `Unknown` before.
+    `Busy`, as are 408 and 409, which the vendor's own libraries try again. A window that usage
+    credits pay for refuses nothing, and none does once a call got through: a session can go on with
+    another model than the one whose limit is used up, and no event says so. The windows of one
+    model family are kept too (`PlanWindow::OneModel`); they were `Unknown` before.
   - A call that never reached the vendor is marked `unknown` on its retry line, with no HTTP status,
     and one that was sent and got no response in time has `no_response` there. When the CLI gives
     such a call up, its message can have any mark, so without a status of its own it failed for what
     the tries before it did. A certificate that is not trusted is not tried again, and there only
     the words say it.
+  - A network that swallows calls without a word gave no retry line for about three minutes, the
+    CLI's own wait for the first byte, so the brain's 30 seconds of silence ended the question with
+    the wrong reason. A brain now sets that wait to ten seconds
+    (`CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS`), the least the CLI takes, which it lengthens by one for
+    each 32 KB it sends. A job keeps the CLI's own.
   - A call can fail in the middle of its answer. Until a block of the message was complete, a thought
     included, the CLI asks for all of it again, and the words that came would be told twice. The
     failed call says so (`starts_over`), and the end that `stream::streamed` puts after a text is
     left out there. After a complete block the model goes on from what it has. What came between two
     tries is counted from the last one, so only a try that gave words says it.
-  - A retry starts the brain's 30 seconds of silence again, but not in a turn that was interrupted.
-    The next question waits for that turn's end, and a CLI that goes on with its tries in spite of
-    the interrupt held it for up to three minutes. The attempts of each call of a turn count from
-    one: those of a later call counted as repeated lines before, and could end a brain at work.
+  - A retry starts the brain's 30 seconds of silence again when the core was told of its cause, but
+    not in a turn that was interrupted. The next question waits for that turn's end, and a CLI that
+    goes on with its tries in spite of the interrupt held it for up to three minutes. For a cause
+    that the core is not told of, nothing else would end the question before the CLI gives up. The
+    attempts of each call of a turn count from one: those of a later call counted as repeated lines
+    before, and could end a brain at work.
   - **Read**, on 2026-12-25. The vendor's pages on
     [errors](https://code.claude.com/docs/en/errors) and
     [retries](https://code.claude.com/docs/en/headless#handle-api-retries), and its Agent SDK's
@@ -1149,6 +1158,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     `worker::claude::tests::failed_turn::why_a_call_failed_comes_just_before_the_line_that_says_it`,
     `brain::tests::a_retry_line_restarts_the_silence_interval`,
     `brain::tests::a_retry_line_of_an_interrupted_turn_is_no_progress`,
+    `brain::tests::a_retry_line_the_core_was_not_told_of_is_no_progress`,
+    `session::tests::off_switches::only_the_brain_gives_up_soon_on_a_call_that_gets_no_answer_at_all`,
     `eileen-stub-harness::it::service::*`,
     `it::component_brain::a_call_that_got_no_answer_is_told_in_its_turns_context` and
     `it::brain::a_failed_call_that_is_no_missing_sign_in_is_not_told_as_one`. The `stream_json_line`
