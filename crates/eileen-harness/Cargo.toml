@@ -24,6 +24,8 @@ eileen-stdx.workspace = true
 eileen-supervisor.workspace = true
 # The Redactor, which every tool input passes through before it leaves the stream parser.
 eileen-trace.workspace = true
+# The types of Codex's messages, which are read and written by their fields.
+serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 # The doctor's deadlines and its read of a probe's output.

@@ -1656,6 +1656,30 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   [pipecat-tts]: https://github.com/pipecat-ai/pipecat/blob/7d96b511273d93a84ba1a1c762a89ea3a70477e1/src/pipecat/services/tts_service.py
   [vibe-claude]: https://github.com/BloopAI/vibe-kanban/blob/09576b3e6589abe3ee11d090fc1abd506bc39272/crates/executors/src/executors/claude.rs
 
+- `wp3/codex-wire` (`type: feature`): the messages of the Codex app server, without the driver that
+  will send and read them (BUILD.md section 3.3.8, decision D110).
+  - `codex::wire` reads a line that Codex writes and makes the ones that Eileen sends. Of some 300
+    messages it knows the few that the driver will use, each with only the fields it uses
+    (`requests`, `events`, `questions`). `config/read` answers with the keys in the person's
+    settings and `account/read` with their e-mail address. Neither is kept, not even in an error.
+  - A message that a newer Codex adds is unknown and costs nothing. One that is known and cannot be
+    read stands there without its content, since taking it for unknown could let a call through that
+    nobody was asked about. A question that Eileen would only half understand cannot be answered
+    with a yes at all: a command that asks for a host or for rights besides its own, a patch that
+    wants a whole folder, a server's form that has something to fill in or is about no call it names
+    (`Question::takes_a_yes`).
+  - Read first on 2026-12-24, all at the commits in WP12-mesh.md's table: Codex's own
+    `app-server-protocol` and its two SDKs (`sdk`), Happy, Paseo, vibe-kanban and the ACP adapter for
+    Codex. Taken: an unknown request gets the error -32601 (Codex's TypeScript SDK). Better here:
+    vibe-kanban links Codex's own crates and so follows one release of them, and the Python SDK
+    says yes to everything unless told otherwise.
+  - Not covered: nothing here compares the names with the schema that Codex prints of itself. For the
+    design that was done by hand, with codex-cli 0.180.0-alpha.5.1. A command of `cargo xtask` for it
+    is still to come, with the driver, and no run with a real Codex is recorded yet. What a session
+    may do without asking is in the settings that the driver will give it, so nothing here sets it.
+  - Tests: `codex::wire::tests` with those of `requests`, `events` and `questions`, and the fuzz
+    target `codex_line`, whose corpus has one line of each kind.
+
 ## Surprises
 
 - CLI 2.1.316 writes nothing on stdout, not even `system/init`, until the first user line
