@@ -6,8 +6,7 @@
 //! hands it each [`Call`]. What asks the platform something runs on the blocking pool, and nobody
 //! waits for it longer than the tool may take.
 //!
-//! Every tool that [`crate::specs`] lists is answered here. So is `desktop_window`, which is listed
-//! once it closes windows too.
+//! Every tool that [`crate::specs`] lists is answered here.
 //!
 //! - **What is told is true now.** Every call reads the desktop anew, and names what it could not
 //!   read (`desk`).
@@ -16,7 +15,8 @@
 //!   an answer.
 //! - **An answer fits its budget.** A list holds whole lines and counts those that do not fit. A long
 //!   text ends in an ellipsis.
-//! - **Nobody but the user changes what they are at** (`consent`).
+//! - **What could lose work waits for a yes.** Such a call does nothing and brings back what to ask
+//!   the user (`consent`).
 //!
 //! What is in a window is read for one caller and kept for its next calls (`inside`).
 
@@ -56,6 +56,7 @@ mod window;
 mod words;
 
 use consent::Asker;
+pub use consent::{Question, Yes};
 use desk::Desk;
 
 /// How much of why a call has no answer the model reads, in characters. It can repeat an argument,
@@ -98,6 +99,8 @@ pub struct Call {
     pub tool: ToolName,
     /// Its arguments, as they came.
     pub args: Untrusted<Value>,
+    /// The user's yes to what an earlier [`Answer`] to the same call asked. Only the core says so.
+    pub yes: Option<Yes>,
 }
 
 /// What a call gave.
@@ -107,6 +110,8 @@ pub struct Answer {
     pub result: ToolResult,
     /// What it counts as having seen (section 2.12).
     pub observed: Option<ObservedSource>,
+    /// What to ask the user first. Nothing was done then.
+    pub question: Option<Question>,
     /// What Eileen says with it. It has an app's name, and nothing of a title or a model's text.
     pub says: Option<String>,
 }
@@ -148,8 +153,14 @@ enum Failure {
     Wait(#[from] WaitError),
     #[error(transparent)]
     Cannot(#[from] Cannot),
-    #[error("closing a window is not built yet")]
-    NoClosing,
+    #[error(
+        "work that is not saved could be lost: the user has to say yes first, so nothing was done"
+    )]
+    Asks(Box<Question>),
+    #[error(
+        "what the user said yes to has changed: they have to be asked again, so nothing was done"
+    )]
+    AsksAgain(Box<Question>),
     #[error("{0}, so nothing gets in their way now: try again later")]
     InTheWay(#[from] ShowRefusal),
     #[error(
@@ -296,7 +307,7 @@ impl Server {
                     duration_ms,
                     rung: Some(rung),
                 };
-                Answer { result, observed, says }
+                Answer { result, observed, question: None, says }
             }
             Err(failure) => {
                 let result = ToolResult {
@@ -307,13 +318,19 @@ impl Server {
                     duration_ms,
                     rung: None,
                 };
-                Answer { result, observed: None, says: None }
+                let question =
+                    if let Failure::Asks(question) | Failure::AsksAgain(question) = failure {
+                        Some(*question)
+                    } else {
+                        None
+                    };
+                Answer { result, observed: None, question, says: None }
             }
         }
     }
 
     async fn answer(&self, call: Call) -> Result<Reply, Failure> {
-        let Call { caller, tool, args } = call;
+        let Call { caller, tool, args, yes } = call;
         let args = args.into_inner();
         match tool.as_str() {
             "desktop_state" => {
@@ -335,7 +352,7 @@ impl Server {
             "desktop_wait_for" => self.0.wait_for(caller, read(args)?).await,
             "desktop_window" => {
                 let args = read(args)?;
-                self.0.act(caller, move |shared, by| shared.window(args, by)).await
+                self.0.act(caller, yes, move |shared, by| shared.window(args, by)).await
             }
             _ => Err(Failure::NoTool(tool)),
         }
@@ -369,9 +386,10 @@ impl Shared {
     async fn act<T: Send + 'static>(
         self: &Arc<Self>,
         caller: CallOrigin,
+        yes: Option<Yes>,
         work: impl FnOnce(&Self, &Asker) -> Result<T, Failure> + Send + 'static,
     ) -> Result<T, Failure> {
-        let (by, waits) = Asker::new(caller);
+        let (by, waits) = Asker::new(caller, yes);
         let done = self.apart(move |shared| work(shared, &by)).await;
         match done {
             Err(Failure::Slow) if waits.end() => Err(Failure::Unsure(LATE.to_owned())),

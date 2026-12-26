@@ -44,8 +44,15 @@ const WAIT_TOKENS: u16 = tree::BUDGET.tokens() + 100;
 /// [`CatalogueError`] for a tool that does not match its contract, which this crate's tests rule
 /// out.
 pub fn specs(connector: &ConnectorId) -> Result<Vec<ToolSpec>, CatalogueError> {
+    let mut tools = looking();
+    tools.extend(acting());
+    catalogue::specs(connector, tools)
+}
+
+/// What only looks.
+fn looking() -> Vec<Tool> {
     let by_target = |name, description| read(name, description, ObservesRule::ByTarget);
-    let tools = vec![
+    vec![
         by_target(
             "desktop_state",
             "Says what the user is looking at: the window in front, what has the focus, the marked \
@@ -95,13 +102,48 @@ pub fn specs(connector: &ConnectorId) -> Result<Vec<ToolSpec>, CatalogueError> {
                  ends after timeout_ms, at most 30,000, and then says what it could not tell.",
             )
         },
-    ];
-    catalogue::specs(connector, tools)
+    ]
 }
+
+/// What changes something.
+fn acting() -> Vec<Tool> {
+    vec![changes(
+        "desktop_window",
+        "Moves, sizes, snaps, minimizes, maximizes, restores, focuses or closes a window. Name it \
+         by its hwnd. snap puts it in a part of a screen, by the number of the screen. The answer \
+         says where the window is afterwards, because an app can refuse a size. close needs the \
+         user's yes when work could be lost, and a window that asks something stays open. show is \
+         focus with a word to the user, for when they should look at the window. It is refused \
+         while they type, are in a call or present. So is all that would get in their way, unless \
+         they have just asked for it.",
+        vec![
+            Op { idempotent: true, inverse: FRONT, ..action("focus") },
+            Op { idempotent: true, inverse: STATE, ..action("minimize") },
+            Op { idempotent: true, inverse: PLACE, ..action("maximize") },
+            // One that was maximized before it was minimized comes back in two steps.
+            Op { inverse: STATE, ..action("restore") },
+            Op { idempotent: true, inverse: PLACE, ..action("move") },
+            Op { idempotent: true, inverse: PLACE, ..action("snap") },
+            Op { tier: TierRule::ByArgs, ..action("close") },
+            Op { idempotent: true, inverse: FRONT, ..action("show") },
+        ],
+    )]
+}
+
+/// The tier of what changes nothing.
+const OBSERVE: TierRule = TierRule::Fixed(Tier::Observe);
+
+/// What takes an action back.
+const FRONT: Option<&str> = Some("restore previous foreground");
+const STATE: Option<&str> = Some("restore previous window state");
+const PLACE: Option<&str> = Some("restore previous window rect and state");
+
+/// How much text the answer to an action may hold: a line or two.
+const ACTION_TOKENS: u16 = 300;
 
 /// A tool that changes nothing.
 fn read(name: &'static str, description: &'static str, observes: ObservesRule) -> Tool {
-    let op = Op::new("", TierRule::Fixed(Tier::Observe), observes);
+    let op = Op::new("", OBSERVE, observes);
     Tool {
         name,
         description,
@@ -112,9 +154,21 @@ fn read(name: &'static str, description: &'static str, observes: ObservesRule) -
     }
 }
 
+/// A tool that changes something, and whose answers hold only Eileen's own values.
+const fn changes(name: &'static str, description: &'static str, ops: Vec<Op>) -> Tool {
+    let (timeout_ms, budget, rung) = (ONE_APP_MS, ACTION_TOKENS, Rung::AppApi);
+    Tool { name, description, ops, timeout_ms, budget, rung }
+}
+
+/// One of its actions, which can be taken back.
+const fn action(tag: &'static str) -> Op {
+    Op::new(tag, TierRule::Fixed(Tier::Reversible), ObservesRule::None)
+}
+
 #[cfg(test)]
 mod tests {
     use eileen_contracts::ids::ConnectorId;
+    use eileen_contracts::tools::{ObservesRule, TierRule};
 
     use super::{CONNECTOR, specs};
 
@@ -128,6 +182,7 @@ mod tests {
             "desktop_tree",
             "desktop_selection",
             "desktop_wait_for",
+            "desktop_window",
         ];
         assert_eq!(names, expected, "what is built, and nothing else");
         let mut read = 0;
@@ -138,5 +193,34 @@ mod tests {
             read += spec.input_schema.to_string().len();
         }
         assert!(read < 15_000, "every model reads the whole list: {read} bytes");
+    }
+
+    #[test]
+    fn what_changes_something_says_how_risky_it_is_and_what_takes_it_back() {
+        let specs = specs(&ConnectorId::new(CONNECTOR).unwrap()).unwrap();
+        let ops = specs.iter().flat_map(|spec| &spec.ops).filter(|op| !op.op.is_empty());
+        let told: Vec<_> = ops
+            .map(|op| {
+                let tier = match op.tier {
+                    TierRule::Fixed(tier) => format!("{tier:?}"),
+                    TierRule::ByArgs => "by its window".to_owned(),
+                };
+                let again = if op.idempotent { "can be repeated" } else { "not twice" };
+                let inverse = op.inverse.as_deref().unwrap_or("nothing");
+                assert_eq!(op.observes, ObservesRule::None, "{}", op.op);
+                format!("{}: {tier}, {again}, {inverse}", op.op)
+            })
+            .collect();
+        let expected = [
+            "focus: Reversible, can be repeated, restore previous foreground",
+            "minimize: Reversible, can be repeated, restore previous window state",
+            "maximize: Reversible, can be repeated, restore previous window rect and state",
+            "restore: Reversible, not twice, restore previous window state",
+            "move: Reversible, can be repeated, restore previous window rect and state",
+            "snap: Reversible, can be repeated, restore previous window rect and state",
+            "close: by its window, not twice, nothing",
+            "show: Reversible, can be repeated, restore previous foreground",
+        ];
+        assert_eq!(told, expected);
     }
 }
