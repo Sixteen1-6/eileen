@@ -132,8 +132,8 @@ pub(super) struct Known {
     /// What began by a row, and what of it each of them was told last.
     pub(super) began: BTreeMap<BypassId, Allowed>,
     pub(super) on: BTreeSet<BypassId>,
-    /// Those that another one took the place of, and which.
-    replaced: BTreeMap<BypassId, BypassId>,
+    /// The requests with a yes by it that may have got there, though nobody heard so.
+    may_have: BTreeSet<u64>,
     /// Whether they do not show the next one at once.
     pub(super) late: bool,
     /// Whether one of them said something that nobody has looked at yet.
@@ -146,8 +146,6 @@ pub(super) struct Disk {
     pub(super) full: bool,
     /// The requests, each with what let it through.
     recorded: BTreeSet<(u64, BypassId)>,
-    /// The same, with the last one alone.
-    last: BTreeMap<u64, BypassId>,
 }
 
 /// How the row begins that names a call that may still run.
@@ -265,16 +263,14 @@ impl World {
         }
     }
 
-    /// The calls with a yes on its way that one of the modes that are on lets through.
-    pub(super) fn may_run(&self) -> BTreeSet<u64> {
-        let is_one = |(request, answer): &&(Request, Answer)| {
-            let mut by = self.disk.last.get(&request.number);
-            while let Some(new) = by.and_then(|by| self.known.replaced.get(by)) {
-                by = Some(new);
-            }
-            !answer.is_no() && by.is_some_and(|by| self.known.on.contains(by))
-        };
-        self.flight.iter().filter(is_one).map(|(request, _)| request.number).collect()
+    /// Those of the `open` calls that may run by a yes of the mode that is on its way, or that nobody
+    /// heard of, while one that is on is for them.
+    pub(super) fn may_run(&self, open: &BTreeSet<u64>) -> BTreeSet<u64> {
+        let flight = self.flight.iter().map(|(request, answer)| (request.number, answer));
+        let flight = flight.filter(|(number, answer)| self.goes_by_the_mode(*number, answer));
+        let lost = self.known.may_have.intersection(open).copied();
+        let all = flight.map(|(number, _)| number).chain(lost);
+        all.filter(|number| self.known.on.iter().any(|id| self.is_for(*number, *id))).collect()
     }
 
     /// Whether the person read of each of these, or of as many as are shown.
@@ -317,6 +313,13 @@ impl World {
         };
         self.all.insert(number, request.clone());
         self.open.push(request);
+    }
+
+    /// Nobody hears whether this answer to it got there.
+    pub(super) fn loses(&mut self, number: u64, answer: &Answer) {
+        if self.goes_by_the_mode(number, answer) {
+            self.known.may_have.insert(number);
+        }
     }
 
     /// This computer sees what is open now. What stands leaves if its computer closed it.
@@ -625,10 +628,11 @@ impl Out for World {
                     "{number} is on record twice"
                 );
                 assert!(self.is_let_through(number, *bypass), "{number} is let through by nothing");
-                self.disk.last.insert(number, *bypass);
             }
-            Row::Ended { bypass, why, .. } => {
+            Row::Ended { bypass, why, calls, .. } => {
                 assert!(!self.known.on.contains(bypass), "its computer hears of the end first");
+                let rows = self.disk.recorded.iter().filter(|(_, by)| by == bypass).count();
+                assert_eq!(usize::try_from(*calls), Ok(rows), "each call counts once");
                 let ends = self.known.began[bypass].until;
                 let is_over = |by: Duration| ends.is_some_and(|ends| ends <= self.now + by);
                 match why {
@@ -643,9 +647,7 @@ impl Out for World {
                             let covers = [&BypassCovers::All, &old.covers].contains(&&new.covers);
                             new.machine == old.machine && covers
                         };
-                        // The newest is the last one.
-                        let new = *self.known.on.iter().rfind(holds).unwrap();
-                        self.known.replaced.insert(*bypass, new);
+                        assert!(self.known.on.iter().any(|id| holds(&id)), "nothing did");
                     }
                     End::TurnedOff | End::NoRecord | End::Nobody => {}
                     End::AgentEnded | End::Unpaired | End::Stopped => {
