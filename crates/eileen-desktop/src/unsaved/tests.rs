@@ -61,8 +61,8 @@ fn tabbed(tabs: &[&str]) -> ElementTree {
 }
 
 /// The report of a window whose elements nobody should have to read.
-fn at_a_glance(window: &WindowInfo, aumid: Option<&str>) -> Report {
-    report(window, aumid, || panic!("read the elements of {window:?}"))
+fn at_a_glance(window: &WindowInfo, app_id: Option<&str>) -> Report {
+    report(window, app_id, || panic!("read the elements of {window:?}"))
 }
 
 #[test]
@@ -147,6 +147,18 @@ fn some_windows_hold_no_documents() {
         assert_eq!(at_a_glance(&frame, Some(aumid)), Report::NoDocuments, "{aumid}");
     }
     assert_eq!(at_a_glance(&frame, None), Report::Silent, "a frame of an unknown app");
+    for (process, id, expected) in [
+        ("System Settings", "com.apple.systempreferences", Report::NoDocuments),
+        ("Calculator", "com.apple.calculator", Report::NoDocuments),
+        ("App Store", "com.apple.AppStore", Report::NoDocuments),
+        ("Activity Monitor", "com.apple.ActivityMonitor", Report::NoDocuments),
+        ("Dictionary", "com.apple.Dictionary", Report::NoDocuments),
+        ("TextEdit", "com.apple.TextEdit", Report::Silent),
+        ("Notes", "com.apple.Notes", Report::Silent),
+    ] {
+        let window = window(process, "", process);
+        assert_eq!(at_a_glance(&window, Some(id)), expected, "{id}");
+    }
 }
 
 #[test]

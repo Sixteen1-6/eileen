@@ -84,6 +84,17 @@ Every pull request also meets the rules section 6.1 sets for every package.
   the page's breadcrumb), the recorders (OBS, ShareX, Loom and others) and the browsers. A
   window is matched by process, package family or class, and a browser page by its address
   bar's host, or by the site name in its title when the host is unknown or on no listed site.
+  On macOS an app goes by its bundle identifier, which also covers those that go on from it
+  after a dot: a beta of the app, or a page that a browser installed as an app of its own.
+  All of System Settings is a system tool there, not its security pages alone.
+  Apple's own were looked up on macOS 15, 26 and 27. The others come from
+  [Homebrew's casks](https://github.com/Homebrew/homebrew-cask/tree/92bcb1fa0461157b451ebdd5a7f72536d64e62b2/Casks)
+  (BSD-2-Clause), from Hyprnote's
+  [apps for calls](https://github.com/fastrepl/hyprnote/blob/2f863454b7f526d8f4a38799668ca194dd82ebe9/apps/desktop/src/meeting/automation/apps.rs)
+  and cua's
+  [terminals](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/terminal.rs#L27-L38)
+  and [windows in which macOS asks something](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/security_prompt.rs#L94-L113)
+  (both MIT).
 - `send-like-words.toml` and `eileen_desktop::send_like` hold section 2.6's send-like words
   with their forms in German, French, Spanish, Italian, Portuguese, Dutch, Polish, Russian,
   Japanese, Chinese (both scripts) and Korean, and read a control's name or automation id word

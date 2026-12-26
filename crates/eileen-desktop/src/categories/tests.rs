@@ -1,5 +1,7 @@
 //! Tests of the categories file and the window matcher.
 
+use std::collections::BTreeSet;
+
 use eileen_contracts::desktop::{Rect, WindowInfo};
 use eileen_contracts::ids::{Personal, Untrusted};
 use proptest::prelude::*;
@@ -115,7 +117,7 @@ fn classifies_packaged_apps_by_family_and_terminals_by_class() {
     let categories = builtin();
     let packaged = WindowFacts {
         process: "ApplicationFrameHost.exe",
-        aumid: Some("5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"),
+        app_id: Some("5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App"),
         ..WindowFacts::default()
     };
     assert_eq!(categories.classify(&packaged), Some(Category::Chat), "WhatsApp by package");
@@ -127,6 +129,67 @@ fn classifies_packaged_apps_by_family_and_terminals_by_class() {
     assert_eq!(categories.classify(&terminal), Some(Category::Terminal), "a console by class");
     let cascadia = WindowFacts { class: "CASCADIA_HOSTING_WINDOW_CLASS", ..WindowFacts::default() };
     assert_eq!(categories.classify(&cascadia), Some(Category::Terminal), "Windows Terminal");
+}
+
+#[test]
+fn names_the_apps_of_a_mac_by_their_bundle_identifiers() {
+    let categories = builtin();
+    for (process, id, category) in [
+        ("Mail", "com.apple.mail", Some(Category::Mail)),
+        ("Microsoft Outlook", "com.microsoft.Outlook", Some(Category::Mail)),
+        ("Messages", "com.apple.MobileSMS", Some(Category::Chat)),
+        ("MSTeams", "com.microsoft.teams2", Some(Category::Chat)),
+        ("WhatsApp", "net.whatsapp.WhatsApp", Some(Category::Chat)),
+        ("Telegram", "ru.keepcoder.Telegram", Some(Category::Chat)),
+        ("Phone", "com.apple.mobilephone", Some(Category::Chat)),
+        ("Slack", "com.tinyspeck.slackmacgap", Some(Category::Chat)),
+        ("zoom.us", "us.zoom.xos", Some(Category::Chat)),
+        ("Terminal", "com.apple.Terminal", Some(Category::Terminal)),
+        ("iTerm2", "com.googlecode.iterm2", Some(Category::Terminal)),
+        ("Script Editor", "com.apple.ScriptEditor2", Some(Category::System)),
+        ("System Settings", "com.apple.systempreferences", Some(Category::System)),
+        ("Erase Assistant", "com.apple.EraseAssistant", Some(Category::System)),
+        ("UserNotificationCenter", "com.apple.UserNotificationCenter", Some(Category::System)),
+        ("Safari", "com.apple.Safari", Some(Category::Browser)),
+        ("Google Chrome", "com.google.Chrome", Some(Category::Browser)),
+        ("Google Chrome Canary", "com.google.Chrome.canary", Some(Category::Browser)),
+        ("remoting_me2me_host", "com.google.ChromeRemoteDesktop", None),
+        ("QQMusic", "com.tencent.QQMusicMac", None),
+        ("TextEdit", "com.apple.TextEdit", None),
+        ("Finder", "com.apple.finder", None),
+    ] {
+        let window = WindowFacts { app_id: Some(id), ..app(process) };
+        assert_eq!(categories.classify(&window), category, "{id}");
+        let same = WindowFacts { app_id: Some(id), ..WindowFacts::default() };
+        assert_eq!(categories.classify(&same), category, "{id} without its process name");
+    }
+}
+
+#[test]
+fn a_page_that_a_browser_installed_as_an_app_is_a_page_of_that_browser() {
+    let categories = builtin();
+    let chrome = "com.google.Chrome.app.cinhimbnkkaeohfgghhklpknlkffjgod";
+    let safari = "com.apple.Safari.WebApp.0F1D2C3B-5A69-4788-9FAE-B0C1D2E3F405";
+    for (id, title, category) in [
+        (chrome, "YouTube Music", Category::Browser),
+        (chrome, "Slack | general | Acme", Category::Chat),
+        (safari, "Inbox (3) - Gmail", Category::Mail),
+    ] {
+        let window = WindowFacts { app_id: Some(id), title, ..app("app_mode_loader") };
+        assert_eq!(categories.classify(&window), Some(category), "{title}");
+    }
+}
+
+/// The first entry that matches wins, so a name that a later one has too would never count there.
+#[test]
+fn no_entry_names_what_another_one_does() {
+    let categories = builtin();
+    let mut seen = BTreeSet::new();
+    for app in categories.apps.iter().filter(|app| app.titles.is_empty()) {
+        for name in app.processes.iter().chain(&app.packages) {
+            assert!(seen.insert(name), "{name} of {:?} is there twice", app.name);
+        }
+    }
 }
 
 #[test]
@@ -175,7 +238,7 @@ fn knows_recorders_and_the_settings_security_pages() {
     assert!(categories.is_settings(&app("SystemSettings.exe")), "Settings by process");
     let framed = WindowFacts {
         process: "ApplicationFrameHost.exe",
-        aumid: Some(
+        app_id: Some(
             "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel",
         ),
         title: "Settings",
@@ -277,7 +340,7 @@ proptest! {
     #[test]
     fn no_window_makes_the_matcher_panic(
         process in any::<String>(),
-        aumid in proptest::option::of(any::<String>()),
+        app_id in proptest::option::of(any::<String>()),
         class in any::<String>(),
         title in any::<String>(),
         host in proptest::option::of(any::<String>()),
@@ -285,7 +348,7 @@ proptest! {
         let categories = builtin();
         let window = WindowFacts {
             process: &process,
-            aumid: aumid.as_deref(),
+            app_id: app_id.as_deref(),
             class: &class,
             title: &title,
             url_host: host.as_deref(),
