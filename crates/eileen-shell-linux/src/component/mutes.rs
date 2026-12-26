@@ -469,4 +469,14 @@ mod tests {
         let (_hotkey, tray) = told(&news).expect("both have answered");
         assert_eq!(tray, "ready", "the item is there, though the call gave up");
     }
+
+    #[test]
+    fn a_tray_call_that_failed_before_the_holder_told_is_the_trays_answer() {
+        let news = Arc::new(News::default());
+        news.unbound();
+        assert_eq!(told(&news), None, "the tray has yet to answer");
+        news.tray_failed(PlatformError::DeadlineExceeded { call: "tray" });
+        let (_hotkey, tray) = told(&news).expect("both have answered");
+        assert!(tray.contains("did not take the icon in time"), "{tray}");
+    }
 }

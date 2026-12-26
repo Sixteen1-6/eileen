@@ -5371,6 +5371,14 @@ For WP4, from opening ONNX Runtime on Linux (`wp10/speech-engines-linux`):
   `pipewire-pulse`'s own configuration (`pipewire-pulse.conf`) loads the placeholder's module,
   `module-always-sink`, in 1.0.5 on Ubuntu 24.04 and in 1.6.2 on 26.04: the first is seen on a
   server (Measured), the second read alone (Not yet verified).
+- quick-xml 0.42 drops a UTF-8 byte order mark only when the first fill of its buffer holds all
+  three bytes (`remove_utf8_bom` in its `reader/buffered_reader.rs`). Through a smaller buffer
+  the mark is read as text and every offset after it moves by three, so the nightly fuzzer found a
+  `recently-used.xbel` whose error named another byte read a byte at a time (#1188). Since
+  `amend/recent-xbel-bom` the reader takes the first three bytes whole and hands them to quick-xml
+  from memory
+  (`eileen-apps-linux::recent::xbel::tests::a_byte_order_mark_reads_the_same_through_any_buffer`,
+  `fuzz/regressions/recent_xbel/crash-8150a3c2ca7cf8a3f7c238c99d5abab169261446`).
 
 ## Decisions to record
 
