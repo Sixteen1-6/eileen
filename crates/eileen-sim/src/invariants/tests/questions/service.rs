@@ -4,7 +4,7 @@
 use eileen_contracts::bus::{BusEvent, TurnRoute};
 use eileen_contracts::core_io::{Caller, Effect, Input, ShimRole, ToolResult, UserInput};
 use eileen_contracts::harness::{BrainEvent, FailedCall, ServiceProblem};
-use eileen_contracts::hud::HudInput;
+use eileen_contracts::hud::{HudInput, MicState};
 use eileen_contracts::ids::{CallId, Personal, TraceCtx, TurnId};
 
 use super::{
@@ -562,4 +562,24 @@ fn a_question_is_not_given_up_while_a_try_comes_in_time() {
     }
     // No try comes at all after the CLI gave up.
     assert_eq!(given_up(BUSY).step(&other(), core_gives_up(1)), Ok(()));
+}
+
+/// What the HUD says when another question takes its place is about that one: here the time, asked
+/// while another app had the microphone, so she does not say it aloud.
+#[test]
+fn the_answer_to_the_question_that_took_its_place_is_none_to_it() {
+    let listens = |line| {
+        let (ctx, mut effect) = shows(line, None);
+        if let Effect::Hud(state) = &mut effect {
+            state.mic = MicState::Listening;
+        }
+        (ctx, effect)
+    };
+    let mut history = History::default();
+    assert_eq!(history.step(&other(), vec![listens(None)]), Ok(()));
+    assert_eq!(history.step(&other(), asks(1)), Ok(()));
+    assert_eq!(history.step(&tries(1, 512), vec![listens(Some(TRYING))]), Ok(()));
+    let what_time = routed(2, TurnRoute::FastPath, "what_time");
+    let time = listens(Some("It's 12:02 am."));
+    assert_eq!(history.step(&other(), vec![what_time, takes_back(1), time]), Ok(()));
 }
