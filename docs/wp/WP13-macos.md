@@ -857,15 +857,29 @@ has to allow Accessibility.
   about half a second while one of its windows minimizes or comes back, on macOS 15 and 26 alike. An
   app that let its time run out has windows without titles, and is left alone for three seconds. One
   that has only just started says at once that it has no answer, and is asked again the next time.
-- **Browsers.** Nothing says yet which of their windows is a private one. So each of them counts as
-  private, and keeps its title. macOS knows which apps the user can choose as their browser: those
-  that open web addresses and the files of web pages too. Each of them counts, and so does an app that
-  does not say which one it is. The ones on a list count without that, since macOS leaves out what runs
-  from a folder for temporary files. iTerm2 opens both and is a terminal, so it does not count.
+- **Browsers.** macOS knows which apps the user can choose as their browser: those that open web
+  addresses and the files of web pages too. Each of them counts, and so does an app that does not say
+  which one it is. The ones on a list count without that, since macOS leaves out what runs from a folder
+  for temporary files. iTerm2 opens both and is a terminal, so it does not count.
+- **Private windows of a browser.** Neither the window server nor Accessibility says which they are.
+  So every window of a browser counts as one, and keeps its title, until that title shows that it is
+  none. Chrome, Edge and Brave put their own name after the page's title. In a private window a word for
+  that comes next, in brackets, in each of the 55 languages that Chrome 159 has and in the 68 of Brave.
+  In any other the title ends there, or a dash or a colon and the user's profile come next, whose name
+  can end in brackets too. Russian has brackets around it as well, so there a title is kept once there
+  are several profiles. Safari has the page's title alone, and in a private window words around it. They
+  come from Safari's own table, for all of its languages at once, and when that cannot be read all of
+  its windows count as private. So do those of every other browser, those of a guest, and those that
+  show no page. Vivaldi and Opera, for example, give a private window the title that any other has. A
+  beta of Chrome has more words in its name, which some languages bend or put around it, so it is such
+  a browser too.
+- **What a browser asks about a page**, such as whether to translate it, is in a window with a title
+  and can get the typing. It is a part of the window with the page: it has no kind and no button to
+  close it, and unlike a film in a small window it has the level of the others.
 - **Without the permission** there is an answer that tells the user where to give it, and nothing
   makes macOS ask for it. Which window is in front is known all the same.
-- **Not read yet.** A window on another desktop of the user's, the page of a browser and what is in a
-  window.
+- **Not read yet.** A window on another desktop of the user's, the address of a browser's page and what
+  is in a window.
 - **Read** in code: cua
   ([an app's list with the window in use beside it](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs#L1370-L1420),
   [how the wait tells an app that hangs from one with no answer](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/responsiveness.rs#L4-L11),
@@ -873,11 +887,19 @@ has to allow Accessibility.
   [the window that LibreOffice names and never shows](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/exact_target.rs#L1600-L1611),
   MIT) and Rectangle
   ([a window's number](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/General/AccessibilityElement.swift#L277-L294),
-  MIT).
+  MIT). For private windows also screenpipe
+  ([its words for them](https://github.com/screenpipe/screenpipe/blob/a9950dad63153f8bfbfcd7509b72ebd3753a43ec/crates/screenpipe-a11y/src/incognito/titles.rs#L57-L172),
+  a commercial licence, so for the ideas alone) and ActivityWatch
+  ([what it asks Chrome, Safari and Firefox](https://github.com/ActivityWatch/aw-watcher-window/blob/80d572820a9ae805bbd53ebf722afd5c2b03af90/aw_watcher_window/macos.swift#L968-L1030),
+  MPL-2.0).
 - **Taken.** cua's test for an app that hangs and its signs of a popup.
 - **Better here.** cua gives each question two seconds, and one list of windows puts many of them.
-  Here five questions to a window are one, and no answer waits for longer than 1.5 s. cua and
-  Peekaboo tell a private browser window from no other, so its title goes to the model.
+  Here six questions to a window are one, and no answer waits for longer than 1.5 s. cua and
+  Peekaboo tell a private browser window from no other, so its title goes to the model. screenpipe
+  looks for its words anywhere in a title. So a private window whose words it lacks counts as none,
+  such as Safari's in Japanese, and a page about private browsing counts as one. It and ActivityWatch
+  also ask Chrome by script, which the user has to allow for each browser, and for Safari that brings
+  nothing: ActivityWatch keeps the titles of its private windows.
 - **Tests** have the app of their own minimize a window, hide, take the typing in another window and
   hang, and compare what the crate says with what the app did.
 

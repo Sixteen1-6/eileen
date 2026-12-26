@@ -1,6 +1,7 @@
 //! What is on the screen, for `eileen-platform`'s `Grounding`.
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use eileen_contracts::desktop::{
     DesktopChange, ElementInfo, Monitor, Point, PresentationState, Selection, WindowInfo, WindowRef,
@@ -8,10 +9,11 @@ use eileen_contracts::desktop::{
 use eileen_platform::{Deadline, Grounding, PlatformError, Subscription};
 use eileen_stdx::clock::{Clock as _, system};
 
+use crate::browsers::{self, Browser, Mark, PRIVATE_TITLE, SAFARI};
 use crate::ffi::{self, Numbered, Silence};
 use crate::listing::App;
 use crate::patience::{Hung, Patience};
-use crate::{browsers, listing, names, screens};
+use crate::{listing, names, screens};
 
 /// This Mac's screen, read anew for each question.
 ///
@@ -22,6 +24,8 @@ use crate::{browsers, listing, names, screens};
 #[derive(Debug, Default)]
 pub struct MacGrounding {
     hung: Hung,
+    /// How the Safari that this process is marks a private window.
+    marks: Mutex<Option<(u32, Arc<[Mark]>)>>,
 }
 
 /// The answer to a question that the user has not allowed yet.
@@ -35,7 +39,7 @@ impl MacGrounding {
     /// The screen of the user that this process runs for.
     #[must_use]
     pub const fn system() -> Self {
-        Self { hung: Hung::new() }
+        Self { hung: Hung::new(), marks: Mutex::new(None) }
     }
 
     /// Which window is in front, as far as there is time to ask its app.
@@ -72,6 +76,20 @@ impl MacGrounding {
         }
         Ok(apps.into_iter().collect())
     }
+
+    /// How a Safari marks a private window, in every language. An update can change the words, and the
+    /// Safari that runs keeps those that it started with.
+    fn marks(&self, pid: u32) -> Arc<[Mark]> {
+        let mut known = self.marks.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((_, marks)) = known.as_ref().filter(|(of, _)| *of == pid) {
+            return Arc::clone(marks);
+        }
+        let titles: Vec<_> =
+            SAFARI.iter().flat_map(|folder| ffi::words(folder, PRIVATE_TITLE)).collect();
+        let marks = browsers::marks(&titles);
+        *known = Some((pid, Arc::clone(&marks)));
+        marks
+    }
 }
 
 /// The answer to what this crate does not read yet.
@@ -98,12 +116,12 @@ impl Grounding for MacGrounding {
         let openers = ffi::openers()?;
         let app = |pid| {
             let program = ffi::program(pid)?;
-            // An app that does not say which one it is may be a browser.
-            let is_browser = ffi::bundle_id(pid).map_or_else(
-                || names::app(&program).is_some(),
-                |id| browsers::is_one(&id, &openers),
-            );
-            Some((pid, App { is_browser, ..App::new(&program) }))
+            let browser = match ffi::bundle_id(pid) {
+                Some(id) => Browser::find(&id, &openers, || self.marks(pid)),
+                // An app that does not say which one it is may be a browser.
+                None => names::app(&program).map(|_| Browser::Other),
+            };
+            Some((pid, App { browser, ..App::new(&program) }))
         };
         let apps = front.into_iter().chain(behind).filter_map(app).collect();
         let mut apps = self.asked(apps, &Patience::new(system()))?;
