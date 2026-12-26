@@ -1,13 +1,20 @@
 //! A computer and its home over connections that are slow, stand still for a while or are cut.
 
 use std::pin::pin;
+use std::sync::Arc;
 
+use eileen_contracts::ids::{Untrusted, WallTime};
 use eileen_contracts::mesh::{AgentEntry, MAX_ENTRIES};
+use eileen_stdx::clock::ManualClock;
+use eileen_stdx::ids::SeqIds;
+use serde_json::json;
 
 use super::*;
 use crate::agents::MAX_AGENTS;
+use crate::backend::{Carried, Carry, Machine, Pending, Reach};
 use crate::host::tests::{interrupt, said};
 use crate::remote::AWAY_DEADLINE;
+use crate::tools::MeshTools;
 
 const SECOND: Duration = Duration::from_secs(1);
 
@@ -340,4 +347,50 @@ async fn many_long_orders_over_a_slow_connection_are_each_made_once() {
     during(linked_over(slow(20 * 1024)).await, (&remote, &host), answers).await;
     // One after the other takes them 51 s. Another copy of any would take three seconds more.
     assert!(began.elapsed() < 53 * SECOND, "{:?}", began.elapsed());
+}
+
+/// The way to one computer, and to no other.
+struct Way(Remote);
+
+impl Carry for Way {
+    fn machines(&self) -> Pending<'_, Vec<Machine>> {
+        let reach = Reach::Up { since: WallTime(0), release: Untrusted::new(String::new()) };
+        let id = Some(MachineId::from_random([2; 16]));
+        Box::pin(async { Ok(vec![Machine { id, label: "Desk".to_owned(), reach }]) })
+    }
+
+    fn carry<'a>(&'a self, _: &'a MachineId, name: &'a str, with: Body) -> Pending<'a, Body> {
+        Box::pin(self.0.carry(name, with))
+    }
+
+    fn events(&self) -> Receiver<MeshEvent> {
+        broadcast::channel(1).1
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn over_a_slow_connection_a_recap_of_much_still_tells_the_last_words() {
+    // Over the slowest one a whole page is late, and over the next it takes six seconds.
+    for (rate, covers) in [(6, 1), (20, 20), (40, 50), (1024, 80)] {
+        let (remote, host) = (remote(), host());
+        host.ask(name::START, start(1, "two megabytes")).unwrap();
+        host.ask(name::TELL, tell(1, 1, "the last words")).unwrap();
+        settle().await;
+        let last = page(&host, 1).agent.last;
+        let clock = Arc::new(ManualClock::new(WallTime(0)));
+        let way = Arc::new(Carried(Way(remote.clone())));
+        let tools = MeshTools::new(way, clock, Arc::new(SeqIds::new(1)));
+        let asks = async {
+            let asked = Instant::now();
+            let args = Untrusted::new(json!({"agent": id(1)}));
+            let recap = tools.call("mesh_recap", &args).await;
+            assert!(asked.elapsed() < 48 * SECOND, "{rate} KiB/s: {:?}", asked.elapsed());
+            recap.output.unwrap_or_else(|| panic!("{rate} KiB/s: {:?}", recap.content))
+        };
+        let recap = during(linked_over(slow(rate * 1024)).await, (&remote, &host), asks).await;
+        let recap = recap.into_inner();
+        assert_eq!((&recap["said"], &recap["until"]), (&json!("the last words"), &json!(last)));
+        let covered = last - recap["older"].as_u64().unwrap();
+        assert!(covered >= covers, "{rate} KiB/s: {covered}");
+    }
 }

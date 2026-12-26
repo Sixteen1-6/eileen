@@ -1,20 +1,21 @@
 //! The accessibility test's half on the drawn strip (BUILD.md section 2.9): every input a click
-//! sends, in a crowded HUD in each corner, a muted mic, every panel, a greyed heard line and the
-//! first run's choices, is one the table in `access` answers for.
+//! sends, in a crowded HUD in each corner, a muted mic, every panel, a greyed heard line, the
+//! first run's choices, Back and "Save a test", and the bypass mode's bar, is one the table in
+//! `access` answers for.
 
 use std::collections::BTreeSet;
 
 use eileen_contracts::hud::{Corner, HudInput, HudPanel, HudState, MicState};
-use eileen_contracts::ids::{SkillId, Untrusted};
+use eileen_contracts::ids::{CallId, SkillId, TurnId, Untrusted};
 
 use super::{CORNERS, DESKTOP, crowded, lay, machine, state};
-use crate::access::{Reach, reach};
+use crate::access::{Reach, reach, turn};
 use crate::protocol::samples::kind;
 
 /// Every state whose strip has something to click: a crowded HUD in each corner, a muted mic,
 /// every panel, drafts held both ways, the machine panel, the settings panel twice so that every
-/// choice is one to click, a greyed heard line, and the first run with the consent box empty and
-/// ticked.
+/// choice is one to click, a greyed heard line, the first run with the consent box empty and
+/// ticked, Back with "Save a test", and the bypass mode.
 pub(super) fn states() -> Vec<HudState> {
     let mut states: Vec<_> = CORNERS.into_iter().map(crowded).collect();
     states.push(HudState { mic: MicState::Muted, ..state(Corner::TopRight) });
@@ -46,6 +47,13 @@ pub(super) fn states() -> Vec<HudState> {
         first_run.first_run = Some(super::first_run::view(&super::first_run::ALL, ticked));
         states.push(first_run);
     }
+    let mut offered = state(Corner::TopRight);
+    offered.indicators.go_back = Some(CallId::from_parts(8, 5));
+    offered.indicators.save_test = Some(TurnId::from_parts(9, 4));
+    states.push(offered);
+    let mut allowed = state(Corner::TopRight);
+    allowed.indicators.bypass = Some(super::bypass::for_a_task());
+    states.push(allowed);
     states
 }
 
@@ -83,15 +91,19 @@ fn every_click_the_hud_draws_is_in_the_accessibility_table() {
             "approve",
             "approve_draft",
             "approve_skill_line",
+            "back",
             "consent_own_voice",
             "continue_desktop_jobs",
             "deny",
             "dismiss_panel",
+            "end_bypass",
             "first_run",
             "fix",
             "mute",
             "run_heard_line",
+            "save_scenario",
             "set_setting",
+            "show_bypassed",
             "start_anyway",
             "unmute",
         ]
@@ -99,4 +111,15 @@ fn every_click_the_hud_draws_is_in_the_accessibility_table() {
         .into(),
         "every input the strip draws today"
     );
+}
+
+#[test]
+fn every_page_turns_by_voice_with_words_that_nothing_else_has() {
+    let ways = [false, true].map(turn);
+    assert_eq!(ways, [Reach::Say("previous page"), Reach::Say("next page")]);
+    for state in states() {
+        for (_, input) in lay(&state, &DESKTOP).strip.hits() {
+            assert!(!ways.contains(&reach(input).unwrap()), "{input:?}");
+        }
+    }
 }

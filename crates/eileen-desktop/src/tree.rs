@@ -33,6 +33,7 @@ use std::fmt::{self, Write as _};
 use std::ops::Range;
 
 use eileen_contracts::desktop::{ElementInfo, Rect, sanitize};
+use eileen_contracts::ids::Untrusted;
 use eileen_contracts::tools::ResultBudget;
 use eileen_contracts::tools::desktop::{DesktopTree, IndexedElement, SnapshotId, TreeOutput};
 use eileen_platform::{ElementTree, TreeLimits};
@@ -71,8 +72,13 @@ const SHORT: usize = 120;
 /// The longest name when everything fits, and of the element a call asks about.
 const WHOLE: usize = 4_000;
 
-/// The longest automation id.
-const LONGEST_ID: usize = 60;
+/// How much text of one read is kept, in characters. No name takes more than half of the room that
+/// is left, so that one endless text leaves some to those after it. When little is left, they keep
+/// [`SHORT`] ones.
+const MOST_TEXT: usize = 1_000_000;
+
+/// The longest automation id, and the longest name of a type, an app or a screen.
+pub(crate) const LONGEST_WORD: usize = 60;
 
 /// How many of the elements that hold one are listed to show its place.
 const PLACE: usize = 8;
@@ -154,17 +160,17 @@ pub fn answer(id: SnapshotId, tree: &ElementTree, call: &DesktopTree) -> Result<
 }
 
 /// An element of the read, in reading order: each one is followed by what it holds.
-struct Placed<'a> {
-    index: u32,
-    info: &'a ElementInfo,
+pub(crate) struct Placed<'a> {
+    pub(crate) index: u32,
+    pub(crate) info: &'a ElementInfo,
     /// Where the element it is in comes.
-    parent: Option<usize>,
+    pub(crate) parent: Option<usize>,
     is_empty: bool,
 }
 
 /// The elements of a read in reading order. A read may list them level by level, and it promises
 /// each one after the one it is in. One that is not stands on its own.
-fn in_reading_order(tree: &ElementTree) -> Vec<Placed<'_>> {
+pub(crate) fn in_reading_order(tree: &ElementTree) -> Vec<Placed<'_>> {
     let mut held: BTreeMap<Option<u32>, Vec<(u32, &ElementInfo)>> = BTreeMap::new();
     for (index, node) in (0_u32..).zip(&tree.nodes) {
         let parent = node.parent.filter(|parent| *parent < index);
@@ -384,19 +390,19 @@ impl<'a> Page<'a> {
         let (Some(info), Some(line)) = (self.outline.info(at), lines.get(&at)) else {
             return Ok(());
         };
-        write!(f, " {}", clean(&info.control_type, LONGEST_ID).replace(['\n', '\t'], " "))?;
+        write!(f, " {}", word(&info.control_type))?;
         if !line.name.is_empty() {
             let longest = if *top == Some(at) { WHOLE } else { self.longest };
             write!(f, " {}", Quoted { text: &line.name, longest })?;
         }
         let is_close = top.is_some() || query.is_some();
         let id = info.automation_id.as_ref().filter(|_| is_close || line.name.is_empty());
-        let id = id.map(|id| clean(id.get(), LONGEST_ID + 1)).unwrap_or_default();
+        let id = id.map(|id| clean(id.get(), usize::MAX)).unwrap_or_default();
         let is_plain = |c: char| c.is_ascii_alphanumeric() || "_-.:".contains(c);
-        if id.chars().all(is_plain) && id.len() <= LONGEST_ID {
+        if id.chars().all(is_plain) && id.len() <= LONGEST_WORD {
             write!(f, "{}{id}", if id.is_empty() { "" } else { " #" })?;
         } else {
-            write!(f, " #{}", Quoted { text: &id, longest: LONGEST_ID })?;
+            write!(f, " #{}", Quoted { text: &id, longest: LONGEST_WORD })?;
         }
         for tool in tools(info) {
             write!(f, " {tool}")?;
@@ -445,7 +451,7 @@ impl<'a> Page<'a> {
         }
         if self.outline.is_cut {
             let read = elements.len();
-            write!(f, "The window holds more than the {read} elements read.")?;
+            write!(f, "Only {read} elements were read, and the window holds more.")?;
             // With fewer, something else than their number ended the read.
             let fewest = TreeLimits::default().max_nodes;
             if u32::try_from(read).is_ok_and(|read| (fewest..MAX_READ).contains(&read)) {
@@ -480,7 +486,29 @@ impl fmt::Display for Page<'_> {
 
 /// An element's name as it is worth showing.
 fn name(info: &ElementInfo) -> String {
-    clean(info.name.get(), WHOLE + 1)
+    clean(info.name.get(), usize::MAX)
+}
+
+/// Cuts the names and the ids of a read that is to be kept, because an app can give them any length.
+/// An ellipsis stands for the rest. What is cut off cannot be found any more, so the read then counts
+/// as one that a limit cut short.
+pub(crate) fn cut(tree: &mut ElementTree) {
+    let mut room = MOST_TEXT;
+    let mut is_cut = false;
+    let mut cut = |text: &mut Untrusted<String>| {
+        let longest = SHORT.max(room / 2);
+        if text.get().chars().nth(longest).is_some() {
+            let kept = text.get().chars().take(longest).chain(['\u{2026}']);
+            *text = Untrusted::new(kept.collect());
+            is_cut = true;
+        }
+        room = room.saturating_sub(text.get().chars().count());
+    };
+    for node in &mut tree.nodes {
+        cut(&mut node.info.name);
+        node.info.automation_id.iter_mut().for_each(&mut cut);
+    }
+    tree.truncated |= is_cut;
 }
 
 /// The first `longest` characters of a text from the screen, without what cannot be read: control
@@ -538,7 +566,28 @@ impl Query {
     }
 }
 
-/// A [`clean`] text in quotes on one line, cut after `longest` characters. A character takes at
+/// Text from the screen in quotes on one line, cut after `longest` characters.
+pub(crate) fn quoted(text: &str, longest: usize) -> String {
+    quoted_whole(&clean(text, usize::MAX), longest)
+}
+
+/// The same for a text that went through [`sanitize`], with the spaces at its ends and all else that
+/// it has.
+pub(crate) fn quoted_whole(text: &str, longest: usize) -> String {
+    Quoted { text, longest }.to_string()
+}
+
+/// A name that an app or a system gives, in quotes unless it is one plain word.
+pub(crate) fn word(text: &str) -> String {
+    let is_plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_');
+    if (1..=LONGEST_WORD).contains(&text.len()) && text.chars().all(is_plain) {
+        text.to_owned()
+    } else {
+        quoted(text, LONGEST_WORD)
+    }
+}
+
+/// A clean text in quotes on one line, cut after `longest` characters. A character takes at
 /// most one token of the budget, whatever it is.
 struct Quoted<'a> {
     text: &'a str,

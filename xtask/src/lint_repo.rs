@@ -24,9 +24,12 @@
 //!   ([`playbook`]).
 //!
 //! Their data lives in `xtask/tidy/`, read through the same [`Tree`] as the code, so every
-//! check runs over an in-memory tree in the tests.
+//! check runs over an in-memory tree in the tests. The problems `main` already had are listed in
+//! `xtask/tidy/baseline.toml` ([`baseline`]): those pass, a new one fails, and a fixed one fails
+//! until its entry is removed.
 
 mod actions;
+mod baseline;
 mod code;
 mod crate_docs;
 mod decisions;
@@ -44,6 +47,7 @@ pub(crate) use fuzz::Entry as FuzzEntry;
 pub(crate) use style::{MAX_PHRASE, entry_hash, word_count};
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fmt;
 use std::fs;
 use std::io::{self, Read, Write};
@@ -239,12 +243,15 @@ pub(crate) fn run(tree: &dyn Tree) -> Result<Vec<Finding>, TreeError> {
 
 /// Runs `cargo xtask lint-repo` over the tree at `root` and writes its report.
 pub(crate) fn main(root: &Path, out: &mut dyn Write) -> io::Result<ExitCode> {
-    let outcome = FsTree::open(root).and_then(|tree| Ok((tree.files.len(), run(&tree)?)));
+    let outcome = FsTree::open(root).and_then(|tree| {
+        let known = baseline::load(&tree)?;
+        Ok((tree.files.len(), baseline::sort(run(&tree)?, &known)))
+    });
     match outcome {
-        Ok((files, findings)) => {
-            let annotate = std::env::var_os("GITHUB_ACTIONS").is_some_and(|value| value == "true");
-            render(files, &findings, annotate, out)?;
-            Ok(if findings.is_empty() {
+        Ok((files, sorted)) => {
+            let annotate = annotates(std::env::var_os("GITHUB_ACTIONS").as_deref());
+            render(files, &sorted, annotate, out)?;
+            Ok(if sorted.new.is_empty() && sorted.fixed.is_empty() {
                 ExitCode::SUCCESS
             } else {
                 ExitCode::from(crate::EXIT_FINDINGS)
@@ -258,10 +265,11 @@ pub(crate) fn main(root: &Path, out: &mut dyn Write) -> io::Result<ExitCode> {
 }
 
 /// Writes the report: each finding with its check, place and fix, and the command that
-/// reproduces it. On GitHub Actions each finding is also an error annotation on its line.
+/// reproduces it, then each fixed baseline entry and how many problems the baseline still lists.
+/// On GitHub Actions each finding is also an error annotation on its line.
 fn render(
     files: usize,
-    findings: &[Finding],
+    sorted: &baseline::Sorted,
     annotate: bool,
     out: &mut dyn Write,
 ) -> io::Result<()> {
@@ -270,6 +278,7 @@ fn render(
         "lint-repo: checks 1, 2, 4, 6, 10, 12, 14, 16, 17, 20, 21 and 29 over {}",
         crate::count(files, "file", "files")
     )?;
+    let findings = &sorted.new;
     for finding in findings {
         let number = finding.check.number();
         let place = match finding.line {
@@ -289,12 +298,41 @@ fn render(
             )?;
         }
     }
-    if findings.is_empty() {
+    let file = baseline::BASELINE;
+    for entry in &sorted.fixed {
+        let what = format!("check {} at {}: {}", entry.check, entry.path, entry.problem);
+        writeln!(out, "fixed: {what}")?;
+        writeln!(out, "  fix: remove its entry from {file}, so the problem cannot come back")?;
+        if annotate {
+            let message = format!("Fixed: {what}. Remove its entry, so it cannot come back.");
+            writeln!(
+                out,
+                "::error file={file},title=lint-repo baseline::{}",
+                escape_annotation(&message)
+            )?;
+        }
+    }
+    if sorted.known > 0 {
+        let known = crate::count(sorted.known, "known problem", "known problems");
+        writeln!(out, "lint-repo: {known} in {file} not counted; fix one, then remove its entry")?;
+    }
+    if findings.is_empty() && sorted.fixed.is_empty() {
         writeln!(out, "lint-repo: passed")
     } else {
         writeln!(out, "reproduce: cargo xtask lint-repo")?;
-        writeln!(out, "lint-repo: {}", crate::count(findings.len(), "problem", "problems"))
+        let fixed = crate::count(sorted.fixed.len(), "fixed entry", "fixed entries");
+        writeln!(
+            out,
+            "lint-repo: {}, {fixed} to remove",
+            crate::count(findings.len(), "problem", "problems")
+        )
     }
+}
+
+/// Whether each finding is also an error annotation, by what `GITHUB_ACTIONS` holds: only a step
+/// there can show them.
+pub(crate) fn annotates(github_actions: Option<&OsStr>) -> bool {
+    github_actions.is_some_and(|value| value == "true")
 }
 
 fn escape_annotation(text: &str) -> String {
@@ -323,7 +361,7 @@ pub(crate) fn under(path: &str, dir: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::mem::MemTree;
-    use super::{Check, FsTree, Tree, render, run, under};
+    use super::{Check, FsTree, Tree, annotates, baseline, render, run, under};
 
     #[test]
     fn the_clean_fixture_passes_every_check() {
@@ -338,7 +376,8 @@ mod tests {
         let findings = run(&tree).unwrap();
         assert_eq!(findings.first().map(|f| f.check), Some(Check::Style), "check 6");
         let mut out = Vec::new();
-        render(3, &findings, true, &mut out).unwrap();
+        let sorted = baseline::sort(findings, &[]);
+        render(3, &sorted, true, &mut out).unwrap();
         let report = String::from_utf8(out).unwrap();
         assert!(report.contains("check 6 failed at docs/a.md:2"), "check and place: {report}");
         assert!(report.contains("  fix: "), "a fix: {report}");
@@ -347,6 +386,13 @@ mod tests {
             "an annotation: {report}"
         );
         assert!(report.contains("reproduce: cargo xtask lint-repo"), "the command: {report}");
+    }
+
+    #[test]
+    fn findings_are_annotated_on_github_only() {
+        let annotated =
+            [None, Some("false"), Some("true")].map(|v| annotates(v.map(AsRef::as_ref)));
+        assert_eq!(annotated, [false, false, true], "without the variable, `false` and `true`");
     }
 
     #[test]

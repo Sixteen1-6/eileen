@@ -1,0 +1,1 @@
+{"jsonrpc":"2.0","id":"server-discover-probe-1","error":{"code":-32022,"message":"Unsupported protocol version","data":{"supported":["2027-01-31"],"requested":"2026-07-28"}}}

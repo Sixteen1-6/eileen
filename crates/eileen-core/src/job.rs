@@ -5,9 +5,9 @@
 //! are announced. A deep answer goes to the HUD with a brief reply only when the conversation
 //! allows it (section 2.3). States, names, slugs, ordinals and the focus job come from
 //! [`crate::lifecycle`]; a kind v0.1 does not run is refused with a `UserError` before anything
-//! else is decided. Every job works in its session's own folder until the harness records an
-//! in-place snapshot and creates worktrees. Steering, rerouting and cancelling by name are in
-//! `control`, the render a Resolve bridge reports in `app_task`.
+//! else is decided. A job works where [`crate::work_folder`] says, a coding job there too until
+//! the harness records an in-place snapshot and creates worktrees. Steering, rerouting and
+//! cancelling by name are in `control`, the render a Resolve bridge reports in `app_task`.
 //!
 //! Only the brain's own shim may dispatch, only for the brain turn in flight, and the job takes
 //! the authority the core sent that turn with, never the authority the request claims (section
@@ -21,9 +21,7 @@
 use std::collections::{BTreeMap, VecDeque};
 
 use eileen_contracts::bus::{BusEvent, CancelSource, SpeakCause};
-use eileen_contracts::core_io::{
-    Caller, Content, Effect, Record, ShimRole, ToolCallRequest, ToolResult,
-};
+use eileen_contracts::core_io::{Caller, Effect, Record, ShimRole, ToolCallRequest, ToolResult};
 use eileen_contracts::harness::WorkerCmd;
 use eileen_contracts::ids::{
     CallId, JobId, Personal, TraceCtx, TurnId, Untrusted, WallTime, WorkerSessionId,
@@ -34,9 +32,12 @@ use eileen_contracts::jobs::{
 use eileen_contracts::tools::brain::{DispatchedJob, JobsDispatch, JobsDispatchOutput};
 
 use crate::announce::{self, Announcement, Outcome};
+use crate::clauses::says_something;
 use crate::lifecycle::{self, Naming, Registry, Step};
 use crate::router::{Ask, Routed};
 use crate::speech::Owner;
+use crate::tool_answer::{Did, Done, refusal, text_result, what_starts};
+use crate::work_folder::WorkFolder;
 use crate::worker_policy::{Worker, session_spec};
 use crate::{Core, Cx, job_ctx, user_error};
 
@@ -105,9 +106,9 @@ impl Jobs {
 pub(crate) struct Live {
     pub(crate) kind: JobKind,
     pub(crate) session: WorkerSessionId,
-    /// The session whose folder the job works in: its own, or that of the job it was
-    /// rerouted from, so a reroute keeps the working folder (section 2.5).
-    pub(crate) folder: WorkerSessionId,
+    /// The folder the job works in: one of its own, or that of the job it was rerouted from, so
+    /// a reroute keeps the working folder (section 2.5).
+    pub(crate) folder: WorkFolder,
     pub(crate) bound: bool,
     /// The first turn's init passed the harness checks, so the guard can answer hooks.
     pub(crate) initialized: bool,
@@ -176,27 +177,6 @@ pub(crate) enum End {
     },
 }
 
-/// A tool result holding one sentence.
-pub(crate) fn text_result(
-    text: String,
-    is_error: bool,
-    output: Option<serde_json::Value>,
-) -> ToolResult {
-    ToolResult {
-        content: vec![Content::Text(Untrusted::new(text))],
-        is_error,
-        verification: None,
-        output: output.map(Untrusted::new),
-        duration_ms: 0,
-        rung: None,
-    }
-}
-
-/// A refusal holding one sentence.
-pub(crate) fn refusal(text: &str) -> ToolResult {
-    text_result(text.to_owned(), true, None)
-}
-
 /// Whether the brain may dispatch a job of `kind`: the core's own kinds (act, app task,
 /// librarian, replay) and the reserved one are not dispatched.
 const fn dispatchable(kind: JobKind) -> bool {
@@ -216,13 +196,13 @@ pub(crate) fn cut(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
 }
 
-/// A job a worker is to run: what it asks for, its name, the session whose folder it works in
-/// when not its own (a reroute's), and whether it takes the focus.
+/// A job a worker is to run: what it asks for, its name, the folder it works in when not one of
+/// its own (a reroute's), and whether it takes the focus.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NewWorker {
     pub(crate) spec: JobSpec,
     pub(crate) naming: Naming,
-    pub(crate) folder: Option<WorkerSessionId>,
+    pub(crate) folder: Option<WorkFolder>,
     pub(crate) focus: bool,
     /// What the user told the job it replaces, given with the task at the bind.
     pub(crate) told: Option<String>,
@@ -240,15 +220,8 @@ impl NewWorker {
 
 /// The result of a dispatch that accepted `jobs`, the first being the one job or the fan-out's
 /// parent: a sentence, and the structured output with the ack the brain says.
-fn started(jobs: &[Job]) -> Option<ToolResult> {
+fn started(jobs: &[Job]) -> Option<Done> {
     let first = jobs.first()?;
-    let ack = if first.spec.fanout > 1 {
-        let count = lifecycle::ORDINALS.get(usize::from(first.spec.fanout).saturating_sub(1));
-        let count = count.copied().unwrap_or("several");
-        format!("Starting {count} {} workers on {}.", first.route.display_name(), first.name)
-    } else {
-        format!("Starting {}.", first.name)
-    };
     let output = JobsDispatchOutput {
         jobs: jobs
             .iter()
@@ -259,10 +232,11 @@ fn started(jobs: &[Job]) -> Option<ToolResult> {
                 queued: false,
             })
             .collect(),
-        ack,
+        ack: format!("Starting {}.", what_starts(first)),
     };
     let text = format!("Started {} ({}).", first.name, first.id);
-    Some(text_result(text, false, serde_json::to_value(output).ok()))
+    let result = text_result(text, false, serde_json::to_value(output).ok());
+    Some(Done { result, did: (!first.spec.anticipated).then_some(Did::Started(first.id)) })
 }
 
 /// A new job's row, `queued` and not yet the focus.
@@ -319,7 +293,11 @@ impl Core {
             tool => Err(text_result(format!("{tool} is not available yet."), true, None)),
         };
         let result = match outcome {
-            Ok(result) | Err(result) => result,
+            Ok(Done { result, did }) => {
+                self.brain.did(did);
+                result
+            }
+            Err(result) => result,
         };
         let reply_ctx = TraceCtx { turn, job: None, call: Some(call) };
         let caller: Caller = request.caller;
@@ -371,7 +349,7 @@ impl Core {
         cx: &mut Cx<'_>,
         request: &ToolCallRequest,
         call: CallId,
-    ) -> Result<ToolResult, ToolResult> {
+    ) -> Result<Done, ToolResult> {
         let turn =
             self.acting_turn(request, "A job can only start from something the user asked.")?;
         let args: JobsDispatch = serde_json::from_value(request.args.get().clone())
@@ -449,9 +427,9 @@ impl Core {
                 })
                 .map(|job| vec![job])
         };
-        let result = jobs.as_deref().and_then(started).ok_or_else(|| refusal(FULL))?;
+        let done = jobs.as_deref().and_then(started).ok_or_else(|| refusal(FULL))?;
         self.jobs.follow_up_available &= !args.anticipated;
-        Ok(result)
+        Ok(done)
     }
 
     /// A fan-out: its parent, which takes the focus, then one child per worker, each with its
@@ -500,11 +478,12 @@ impl Core {
         let mut job = new_job(id, naming, spec, routed, Some(session), cx.at);
         job.taint = taint;
         let job = self.admit(cx, job, Some(turn), &routed.reason, focus)?;
-        let folder = folder.unwrap_or(session);
+        let own = || WorkFolder::of(&job, session, &self.config.local_time);
+        let folder = folder.unwrap_or_else(own);
         self.spans.open_session(id, job.route);
         let spec = session_spec(Worker {
             session,
-            folder,
+            folder: &folder,
             kind: job.spec.kind,
             route: job.route,
             model: &job.model,
@@ -610,13 +589,13 @@ impl Core {
                 announce::completed(&job.name, job.route.display_name(), summary),
             );
         }
-        let found = !summary.trim().is_empty();
+        let found = says_something(summary);
         if job.spec.anticipated || !found {
             self.hud.lookup_hint(&job.name, found);
             return Delivery::Silent;
         }
         self.jobs.follow_up_available = true;
-        self.hud.show_answer(summary);
+        self.hud.show_answer(&job.name, summary);
         // Retire the stale promise to check before testing quiet. A user who started
         // talking while the brain was thinking still holds the floor.
         if self.brain.pending_reply(job.spec.authorized_by) {
@@ -641,6 +620,9 @@ impl Core {
         let talking = relevant && self.turns.hearing().is_some();
         let notice = brief.is_none() && !talking && self.can_speak();
         self.announcements.panel_notice(notice.then_some(job.id));
+        if brief.is_some() {
+            self.hud.told_of_answer();
+        }
         brief.map_or(Delivery::Silent, Delivery::Reply)
     }
 

@@ -1,9 +1,9 @@
 //! The `eileen-sim` command line, which `cargo xtask sim` runs as
 //! `cargo run --locked -p eileen-sim --bin eileen-sim -- <args>`.
 //!
-//! With no arguments it runs the pull request seed set with every profile, [`HANDOFFS`] among
-//! them. Exit codes: 0 every run passed, 1 an invariant broke or `--doublecheck` found two traces,
-//! 2 a usage or IO error.
+//! With no arguments it runs the pull request seed set with every profile, [`HANDOFFS`] and
+//! [`GUESTS`] among them. Exit codes: 0 every run passed, 1 an invariant broke or `--doublecheck`
+//! found two traces, 2 a usage or IO error.
 
 use std::ffi::OsString;
 use std::io::{self, Write};
@@ -11,9 +11,9 @@ use std::path::PathBuf;
 
 use eileen_contracts::record::SimRegression;
 
-use crate::handoff::{self, Broken, Fault, Seeded};
 use crate::profile::{self, Profile};
 use crate::run::{self, PR_SEEDS, RunError, RunReport};
+use crate::{guest, handoff};
 
 /// Every run passed.
 pub const EXIT_PASS: u8 = 0;
@@ -24,6 +24,9 @@ pub const EXIT_ERROR: u8 = 2;
 /// The name `--profile` takes for the handoffs to screen drivers. They run in a world of their
 /// own ([`crate::handoff`]), so no file in `profiles/` tunes them.
 pub const HANDOFFS: &str = "handoffs";
+/// The name it takes for the outside agents, which run on a bench of their own
+/// ([`crate::guest`]).
+pub const GUESTS: &str = "guests";
 /// The variable that names the commit a run is at, for the replay line of a failure.
 pub const COMMIT_ENV: &str = "EILEEN_SIM_COMMIT";
 
@@ -34,7 +37,8 @@ usage: eileen-sim [options]
 With no options, runs the pull request seed set with every profile.
 
   --seed <n>        run this seed (with the default profile unless --profile names one)
-  --profile <name>  use only this profile, or `handoffs` for the handoffs to screen drivers
+  --profile <name>  use only this profile, or `handoffs` for the handoffs to screen drivers, or
+                    `guests` for the outside agents
   --steps <n>       take this many steps instead of the profile's
   --doublecheck     run each seed twice and compare the trace hashes
   --replay <file>   replay a stored SimRegression (crates/eileen-sim/regressions/<name>.toml)
@@ -204,14 +208,14 @@ fn run_options(options: &Options, out: &mut dyn Write) -> Result<u8, CliError> {
     let names: Vec<&str> = match (&options.profile, options.seed) {
         (Some(name), _) => vec![name.as_str()],
         (None, Some(_)) => vec!["default"],
-        (None, None) => profile::names().into_iter().chain([HANDOFFS]).collect(),
+        (None, None) => profile::names().into_iter().chain([HANDOFFS, GUESTS]).collect(),
     };
     let seeds: Vec<u64> = options.seed.map_or_else(|| PR_SEEDS.to_vec(), |seed| vec![seed]);
     let mut code = EXIT_PASS;
     for name in names {
-        if name == HANDOFFS {
+        if [HANDOFFS, GUESTS].contains(&name) {
             for &seed in &seeds {
-                if run_handoffs(seed, options, out)? != EXIT_PASS {
+                if run_apart(name, seed, options, out)? != EXIT_PASS {
                     code = EXIT_FAIL;
                 }
             }
@@ -253,37 +257,56 @@ fn run_one(
     Ok(report_one(&report, options.verbose, out)?)
 }
 
-/// Runs the handoffs of `seed` (twice with `--doublecheck`) and reports them.
-fn run_handoffs(seed: u64, options: &Options, out: &mut dyn Write) -> io::Result<u8> {
-    let turns = options.steps.unwrap_or(handoff::TURNS);
-    let run = handoff::run_seed(seed, turns, Fault::Off);
-    if options.doublecheck && run != handoff::run_seed(seed, turns, Fault::Off) {
-        writeln!(out, "seed {seed}: FAIL doublecheck of profile `{HANDOFFS}`, two runs differ")?;
-        return Ok(EXIT_FAIL);
-    }
-    report_handoffs(seed, turns, &run, out)
+/// A run apart from the world of the profiles: what it did and the hash of its trace, or the turn
+/// it broke in and how.
+type Apart = Result<(String, u64), (u32, String)>;
+
+fn handoffs(run: Result<handoff::Seeded, handoff::Broken>) -> Apart {
+    run.map(|run| (format!("{} handoffs", run.handoffs), run.hash))
+        .map_err(|broken| (broken.turn, broken.to_string()))
 }
 
-fn report_handoffs(
+fn guests(run: Result<guest::Seeded, guest::Broken>) -> Apart {
+    run.map(|run| (format!("{} calls", run.calls), run.hash))
+        .map_err(|broken| (broken.turn, broken.to_string()))
+}
+
+/// Runs `seed` of the handoffs or the guests (twice with `--doublecheck`) and reports it.
+fn run_apart(name: &str, seed: u64, options: &Options, out: &mut dyn Write) -> io::Result<u8> {
+    let its_own = if name == GUESTS { guest::TURNS } else { handoff::TURNS };
+    let turns = options.steps.unwrap_or(its_own);
+    let run = || {
+        if name == GUESTS {
+            return guests(guest::run_seed(seed, turns, guest::Fault::Off));
+        }
+        handoffs(handoff::run_seed(seed, turns, handoff::Fault::Off))
+    };
+    let first = run();
+    if options.doublecheck && first != run() {
+        writeln!(out, "seed {seed}: FAIL doublecheck of profile `{name}`, two runs differ")?;
+        return Ok(EXIT_FAIL);
+    }
+    report_apart(name, seed, turns, &first, out)
+}
+
+fn report_apart(
+    name: &str,
     seed: u64,
     turns: u32,
-    run: &Result<Seeded, Broken>,
+    run: &Apart,
     out: &mut dyn Write,
 ) -> io::Result<u8> {
     match run {
-        Ok(run) => {
+        Ok((did, hash)) => {
             writeln!(
                 out,
-                "seed {seed}: pass, {turns} steps of profile `{HANDOFFS}`, {} handoffs, trace \
-                 {:#018x}",
-                run.handoffs, run.hash
+                "seed {seed}: pass, {turns} steps of profile `{name}`, {did}, trace {hash:#018x}"
             )?;
             Ok(EXIT_PASS)
         }
-        Err(broken) => {
+        Err((turn, broken)) => {
             writeln!(out, "seed {seed}: FAIL at {broken}")?;
-            let steps = broken.turn;
-            let replay = format!("--seed {seed} --profile {HANDOFFS} --steps {steps}");
+            let replay = format!("--seed {seed} --profile {name} --steps {turn}");
             write_replay(&format!("cargo xtask sim {replay}"), out)?;
             Ok(EXIT_FAIL)
         }
@@ -327,10 +350,13 @@ fn report_one(report: &RunReport, verbose: bool, out: &mut dyn Write) -> io::Res
 mod tests {
     use std::ffi::OsString;
 
-    use super::{EXIT_ERROR, EXIT_FAIL, EXIT_PASS, HANDOFFS, USAGE, main, report_handoffs};
-    use crate::handoff::{self, Fault};
+    use super::{
+        Apart, EXIT_ERROR, EXIT_FAIL, EXIT_PASS, GUESTS, HANDOFFS, USAGE, guests, handoffs, main,
+        report_apart,
+    };
     use crate::profile::names;
     use crate::run::PR_SEEDS;
+    use crate::{guest, handoff};
 
     fn run(args: &[&str]) -> (u8, String, String) {
         let mut out = Vec::new();
@@ -350,7 +376,7 @@ mod tests {
     fn with_no_seed_every_profile_runs_the_pull_request_seeds() {
         let (code, out, _) = run(&["--steps", "5"]);
         assert_eq!(code, EXIT_PASS, "{out}");
-        let profiles: Vec<&str> = names().into_iter().chain([HANDOFFS]).collect();
+        let profiles: Vec<&str> = names().into_iter().chain([HANDOFFS, GUESTS]).collect();
         assert_eq!(out.lines().count(), profiles.len() * PR_SEEDS.len(), "one line a run: {out}");
         for name in profiles {
             let profile = format!("profile `{name}`");
@@ -363,20 +389,35 @@ mod tests {
         assert!(USAGE.contains("every profile"), "the usage says so");
     }
 
-    #[test]
-    fn a_seed_of_handoffs_reports_what_it_did_or_how_to_run_its_failure_again() {
-        let args = ["--profile", HANDOFFS, "--seed", "3", "--steps", "5000", "--doublecheck"];
+    /// `broken` runs a seed of a core that never hears a stop, for so many turns.
+    #[track_caller]
+    fn reports(name: &str, did: &str, invariant: &str, broken: impl Fn(u32) -> Apart) {
+        let args = ["--profile", name, "--seed", "3", "--steps", "5000", "--doublecheck"];
         let (code, out, _) = run(&args);
         assert_eq!(code, EXIT_PASS, "{out}");
-        assert!(out.starts_with("seed 3: pass, 5000 steps of profile `handoffs`, "), "{out}");
-        let broken = handoff::run_seed(3, 5_000, Fault::DeafToStop);
-        let turn = broken.as_ref().expect_err("it never hears the stop").turn;
+        let passes = format!("seed 3: pass, 5000 steps of profile `{name}`, ");
+        assert!(out.starts_with(&passes) && out.contains(did), "{out}");
+        let first = broken(5_000);
+        let (turn, _) = first.as_ref().expect_err("it never hears the stop");
         let mut out = Vec::new();
-        assert_eq!(report_handoffs(3, 5_000, &broken, &mut out).unwrap(), EXIT_FAIL, "it failed");
+        let code = report_apart(name, 3, 5_000, &first, &mut out).unwrap();
+        assert_eq!(code, EXIT_FAIL, "it failed");
         let out = String::from_utf8(out).unwrap();
-        let replay = format!("cargo xtask sim --seed 3 --profile handoffs --steps {turn}");
-        assert!(out.contains("invariant 17") && out.contains(&replay), "{out}");
-        assert_eq!(handoff::run_seed(3, turn, Fault::DeafToStop), broken, "and fails so again");
+        let replay = format!("cargo xtask sim --seed 3 --profile {name} --steps {turn}");
+        assert!(out.contains(invariant) && out.contains(&replay), "{out}");
+        assert_eq!(broken(*turn), first, "and fails so again");
+    }
+
+    #[test]
+    fn a_seed_of_handoffs_reports_what_it_did_or_how_to_run_its_failure_again() {
+        let deaf = |turns| handoffs(handoff::run_seed(3, turns, handoff::Fault::DeafToStop));
+        reports(HANDOFFS, " handoffs, trace 0x", "invariant 17", deaf);
+    }
+
+    #[test]
+    fn a_seed_of_guests_reports_what_it_did_or_how_to_run_its_failure_again() {
+        let deaf = |turns| guests(guest::run_seed(3, turns, guest::Fault::DeafToStop));
+        reports(GUESTS, " calls, trace 0x", "invariant 18", deaf);
     }
 
     #[test]

@@ -49,7 +49,9 @@ impl FrameBody {
         }
     }
 
-    /// Reads the body of a frame of `kind` whose length its header check allowed.
+    /// Reads the body of a frame of `kind` whose length its header check allowed. A command,
+    /// event or PCM body is refused when what the writer would write for it is over the kind's
+    /// limit, which a body in serde's array form or with short `f32`s can be (see the module doc).
     fn read(kind: FrameKind, body: &[u8]) -> Result<Self, FrameError> {
         let bad_json = |_| FrameError::BadJson { kind };
         Ok(match kind {
@@ -64,8 +66,16 @@ impl FrameBody {
                 }
                 Self::Audio(samples)
             }
-            FrameKind::Command => Self::Command(serde_json::from_slice(body).map_err(bad_json)?),
-            FrameKind::Event => Self::Event(serde_json::from_slice(body).map_err(bad_json)?),
+            FrameKind::Command => {
+                let frame = serde_json::from_slice(body).map_err(bad_json)?;
+                fits(kind, json_len(&frame, kind)?)?;
+                Self::Command(frame)
+            }
+            FrameKind::Event => {
+                let frame = serde_json::from_slice(body).map_err(bad_json)?;
+                fits(kind, json_len(&frame, kind)?)?;
+                Self::Event(frame)
+            }
             FrameKind::Pcm => {
                 let end = body
                     .iter()
@@ -74,8 +84,15 @@ impl FrameBody {
                     .ok_or(FrameError::MissingPcmTerminator)?;
                 let (json, rest) = body.split_at(end);
                 let header = serde_json::from_slice(json).map_err(bad_json)?;
-                let samples = read_samples(rest.get(1..).unwrap_or_default())?;
-                Self::Pcm { header, samples }
+                let sample_bytes = rest.get(1..).unwrap_or_default();
+                // What `write_pcm` writes: the header, its newline, then the samples, checked
+                // before the samples are gathered.
+                let written = json_len(&header, kind)? + 1;
+                if written > PCM_HEADER_MAX {
+                    return Err(FrameError::MissingPcmTerminator);
+                }
+                fits(kind, written.saturating_add(sample_bytes.len()))?;
+                Self::Pcm { header, samples: read_samples(sample_bytes)? }
             }
             FrameKind::Ping => Self::Ping,
             FrameKind::Pong => Self::Pong,
@@ -99,6 +116,34 @@ fn read_hello(body: &[u8]) -> Result<SpeechHelloFrame, FrameError> {
         return Err(bad_json);
     }
     serde_json::from_slice(body).map_err(|_| bad_json)
+}
+
+/// Refuses a body read as `kind` whose written form would take `written` bytes, more than the
+/// kind allows, as [`Frame::encode_into`] would refuse to write it.
+fn fits(kind: FrameKind, written: usize) -> Result<(), FrameError> {
+    let len = u32::try_from(written).unwrap_or(u32::MAX);
+    if len > kind.max_len() { Err(FrameError::BadLength { kind, len }) } else { Ok(()) }
+}
+
+/// Counts the bytes written to it and keeps none of them.
+struct Counter(usize);
+
+impl std::io::Write for Counter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.saturating_add(buf.len());
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The length of the JSON [`write_json`] writes for `value`, counted without writing it.
+fn json_len<T: Serialize>(value: &T, kind: FrameKind) -> Result<usize, FrameError> {
+    let mut counter = Counter(0);
+    serde_json::to_writer(&mut counter, value).map_err(|_| FrameError::BadJson { kind })?;
+    Ok(counter.0)
 }
 
 fn write_json<T: Serialize>(
@@ -797,6 +842,124 @@ mod tests {
         let frame = read(&format!(r#"{{"token":"{token}"}}"#)).unwrap();
         assert_eq!(frame, hello(&token), "the longest token");
         assert_eq!(frame.encode().unwrap().len(), FrameHeader::SIZE + 256, "written at the limit");
+    }
+
+    /// Reads `body` as the whole body of a frame of `kind`.
+    fn decode(kind: FrameKind, body: &[u8]) -> Result<Frame, FrameError> {
+        let header = FrameHeader { len: u32::try_from(body.len()).unwrap(), ..bare(kind) };
+        Frame::decode(&header, body)
+    }
+
+    /// The length of the JSON the writer writes for `value`.
+    fn json_len<T: serde::Serialize>(value: &T) -> u32 {
+        u32::try_from(serde_json::to_vec(value).unwrap().len()).unwrap()
+    }
+
+    #[test]
+    fn an_event_whose_embedding_would_outgrow_its_limit_is_refused() {
+        let kind = FrameKind::Event;
+        let max = usize::try_from(JSON_BODY_MAX).unwrap();
+        let body = |numbers: &[&str]| {
+            let vector = numbers.join(",");
+            let event = format!(r#"{{"embedding":{{"request":0,"vector":[{vector}]}}}}"#);
+            format!(r#"{{"ctx":{{"turn":null,"job":null,"call":null}},"span":0,"event":{event}}}"#)
+        };
+        let embedding = |vector: Vec<f32>| SpeechEventFrame {
+            ctx: TraceCtx::default(),
+            span: 0,
+            event: VoiceEvent::Embedding { request: 0, vector },
+        };
+
+        // A `0` takes two bytes with its comma and is written back as `0.0`, four.
+        let zeros = (max - body(&[]).len()).div_ceil(2);
+        let read = body(&vec!["0"; zeros]);
+        assert!(read.len() <= max, "the body fits: {}", read.len());
+        let written = json_len(&embedding(vec![0.0; zeros]));
+        assert!(written > JSON_BODY_MAX, "the event written back does not: {written}");
+        assert_eq!(
+            decode(kind, read.as_bytes()).err(),
+            Some(FrameError::BadLength { kind, len: written }),
+            "the vector that could not be written back"
+        );
+
+        let short = decode(kind, body(&["0", "1e12", "-0.5"]).as_bytes()).unwrap();
+        let bytes = short.encode().unwrap();
+        let text = String::from_utf8_lossy(&bytes[FrameHeader::SIZE..]).into_owned();
+        assert!(text.contains("[0.0,1000000000000.0,-0.5]"), "written longer: {text}");
+        let again = read_all(FrameReader::for_core_after_hello(), &bytes, bytes.len()).unwrap();
+        assert_eq!(again, [short], "a shorter vector reads, writes and reads back");
+    }
+
+    #[test]
+    fn a_command_in_array_form_that_would_outgrow_its_limit_is_refused() {
+        let kind = FrameKind::Command;
+        let max = usize::try_from(JSON_BODY_MAX).unwrap();
+        let hotwords = |word: &str| SpeechCommandFrame {
+            ctx: TraceCtx::default(),
+            span: 0,
+            cmd: SpeechCmd::SetHotwords { words: vec![word.to_owned()] },
+        };
+        // The command in serde's array form at every depth, then only below the top, which a
+        // check of the first byte would not see.
+        let arrays: [fn(&str) -> String; 2] = [
+            |word| format!(r#"[[null,null,null],0,{{"set_hotwords":[["{word}"]]}}]"#),
+            |word| {
+                format!(
+                    r#"{{"ctx":[null,null,null],"span":0,"cmd":{{"set_hotwords":[["{word}"]]}}}}"#
+                )
+            },
+        ];
+        for (depth, array) in ["every depth", "below the top"].into_iter().zip(arrays) {
+            let word = "x".repeat(max - array("").len());
+            let read = array(&word);
+            assert_eq!(read.len(), max, "the body is at the limit");
+            let written = json_len(&hotwords(&word));
+            assert!(written > JSON_BODY_MAX, "the object written back is over it: {written}");
+            assert_eq!(
+                decode(kind, read.as_bytes()).err(),
+                Some(FrameError::BadLength { kind, len: written }),
+                "an array at {depth}"
+            );
+        }
+
+        let object = |word: &str| {
+            let cmd = format!(r#"{{"set_hotwords":{{"words":["{word}"]}}}}"#);
+            format!(r#"{{"ctx":{{"turn":null,"job":null,"call":null}},"span":0,"cmd":{cmd}}}"#)
+        };
+        let word = "x".repeat(max - object("").len());
+        let frame = decode(kind, object(&word).as_bytes()).unwrap();
+        assert_eq!(frame.body, FrameBody::Command(hotwords(&word)), "the object at the limit");
+        assert_eq!(frame.encode().unwrap().len(), FrameHeader::SIZE + max, "written at the limit");
+    }
+
+    #[test]
+    fn a_pcm_header_in_array_form_that_would_outgrow_its_limit_is_refused() {
+        let kind = FrameKind::Pcm;
+        let max = usize::try_from(PCM_BODY_MAX).unwrap();
+        // `json`, its newline, and as many zero samples as fill the body to the limit.
+        let filled = |json: &str| {
+            let bytes = max - json.len() - 1;
+            assert_eq!(bytes % 2, 0, "{json}: whole samples");
+            (cat(&[json.as_bytes(), b"\n", &vec![0; bytes]]), bytes / 2)
+        };
+
+        let header = PcmHeader { speak: speak(), clause: 10, sample_rate: 24_000 };
+        let (body, samples) = filled(r#"["speak_01K8ZQ3V2X4Y5Z6A7B8C9D0E1F",10,24000]"#);
+        let written = json_len(&header) + 1 + u32::try_from(samples * 2).unwrap();
+        assert!(written > PCM_BODY_MAX, "the header written back as an object: {written}");
+        assert_eq!(
+            decode(kind, &body).err(),
+            Some(FrameError::BadLength { kind, len: written }),
+            "the array header that could not be written back"
+        );
+
+        // A one-digit clause keeps the samples whole at the limit.
+        let header = PcmHeader { clause: 1, ..header };
+        let json = r#"{"speak":"speak_01K8ZQ3V2X4Y5Z6A7B8C9D0E1F","clause":1,"sample_rate":24000}"#;
+        let (body, samples) = filled(json);
+        let frame = decode(kind, &body).unwrap();
+        assert_eq!(frame.body, FrameBody::Pcm { header, samples: vec![0; samples] }, "read");
+        assert_eq!(frame.encode().unwrap().len(), FrameHeader::SIZE + max, "written at the limit");
     }
 
     #[test]

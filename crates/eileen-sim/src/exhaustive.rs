@@ -51,7 +51,7 @@ use crate::invariants::{
 /// The depth pull requests run (section 4.7).
 pub const PR_DEPTH: u8 = 6;
 /// The depth the nightly lane runs.
-pub const NIGHTLY_DEPTH: u8 = 8;
+pub const NIGHTLY_DEPTH: u8 = 12;
 /// The environment variable that sets the depth of `turn::exhaustive`; the nightly lane sets it
 /// to [`NIGHTLY_DEPTH`].
 pub const DEPTH_ENV: &str = "EILEEN_EXHAUSTIVE_DEPTH";
@@ -395,7 +395,7 @@ impl Search {
 }
 
 /// A [`Hasher`] over [`TraceHash`], so state keys are the same on every OS and in every build.
-struct Fnv(TraceHash);
+pub(crate) struct Fnv(pub(crate) TraceHash);
 
 impl Hasher for Fnv {
     fn finish(&self) -> u64 {

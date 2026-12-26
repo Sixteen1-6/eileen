@@ -2,6 +2,7 @@ use eileen_contracts::core_io::{PathAccess, PathClass, PathFact, ShimRole};
 use eileen_contracts::harness::{HookDecision, HookReply, PermissionDecision, WorkerRefusal};
 use eileen_contracts::ids::{AgentInputId, Personal, ToolName, TraceCtx};
 use eileen_contracts::jobs::{CallOrigin, Cost};
+use eileen_core::work_folder::WorkFolder;
 use eileen_core::worker_policy::{Worker, session_spec};
 use eileen_trace::test_support::capture;
 use serde_json::json;
@@ -195,7 +196,7 @@ const fn caller() -> Caller {
 fn spec() -> SessionSpec {
     session_spec(Worker {
         session: session(),
-        folder: session(),
+        folder: &WorkFolder::Session(session()),
         kind: JobKind::Coding,
         route: Route::CLAUDE,
         model: "mid",

@@ -12,9 +12,21 @@
 //! - The brain's prompt replaces the CLI's default one (`--system-prompt`, section 2.3); a
 //!   worker's is appended to it (`--append-system-prompt`, section 2.5).
 //! - `--tools` names the kind's built-in tools (none for the brain), `--disallowedTools` names
-//!   [`SUBAGENT_TOOLS`], and neither `--tools` nor `--allowedTools` ever lists them.
+//!   those that start subagents, and neither `--tools` nor `--allowedTools` ever lists a tool that
+//!   no session gets ([`crate::tools`]).
 //! - Permissions run under `--permission-mode dontAsk` with `--permission-prompt-tool
 //!   mcp__eileen__approve`, the route WP3's approval contract test picked.
+//! - A session that starts under the user's bypass mode ([`starts_in_bypass`], section 2.20)
+//!   gets every built-in tool but those of [`crate::tools::KEPT_OUT_TOOLS`], and the flag that lets
+//!   the driver put it into the CLI's own bypass. It starts in `dontAsk` like any other, so a driver
+//!   that fails to put it there leaves it in the narrower mode. Its settings leave out the
+//!   `PermissionRequest` tripwire: in its bypass the CLI still asks about a deletion it holds
+//!   critical, runs that hook beside the prompt tool and takes whichever answers first
+//!   (<https://code.claude.com/docs/en/hooks#permissionrequest>), and the tripwire's answer is
+//!   always no. They turn the CLI's bundled skills off, some of which start agents of their own.
+//!   Its MCP config has Eileen's tools loaded up front, as the brain's does: with every built-in
+//!   tool it has the CLI's tool search, which would hide them until the agent looks for them.
+//!   Nothing else of it differs, and the guard stays in front.
 //! - The hook and shim tokens travel only in the environment: the settings file names them as
 //!   `$EILEEN_HOOK_TOKEN` through `allowedEnvVars`, and the MCP config as
 //!   `${EILEEN_SHIM_TOKEN}`, so neither file holds a secret. The core's process id, which the
@@ -51,13 +63,15 @@ pub use self::env::{
     mcp_tool_timeout_ms,
 };
 pub(crate) use self::env::{probe_env, worker_env};
+use crate::HarnessConfig;
 use crate::models::is_full_id;
-use crate::{HarnessConfig, SUBAGENT_TOOLS};
+use crate::stream::control::Mode;
+use crate::tools::{denied_tools, is_kept_out};
 
 /// Every flag Eileen passes to `claude` that `claude --help` lists. The nightly CLI drift job
 /// (section 4.6) checks each against the help of the pinned and the latest CLI; a test checks
 /// that every flag [`session_files`] writes is here or in [`CLAUDE_UNLISTED_FLAGS`].
-pub const CLAUDE_FLAGS: [&str; 24] = [
+pub const CLAUDE_FLAGS: [&str; 25] = [
     "-p",
     "--input-format",
     "--output-format",
@@ -76,6 +90,7 @@ pub const CLAUDE_FLAGS: [&str; 24] = [
     "--allowedTools",
     "--disallowedTools",
     "--permission-mode",
+    ALLOW_BYPASS,
     "--plugin-dir",
     "--no-session-persistence",
     "--resume",
@@ -88,6 +103,10 @@ pub const CLAUDE_FLAGS: [&str; 24] = [
 /// `--permission-prompt-tool` left the help on 2.1.304 (section 2.5). The drift job checks
 /// these by behaviour, not against the help.
 pub const CLAUDE_UNLISTED_FLAGS: [&str; 1] = ["--permission-prompt-tool"];
+
+/// Lets a session enter the CLI's own bypass later, without starting in it: one that starts
+/// without it never can (<https://code.claude.com/docs/en/permission-modes>).
+pub const ALLOW_BYPASS: &str = "--allow-dangerously-skip-permissions";
 
 /// The name of Eileen's own MCP server, so Claude sees its tools as `mcp__eileen__<tool>`.
 pub const EILEEN_SERVER: &str = "eileen";
@@ -131,7 +150,8 @@ pub struct SessionFiles {
     /// The session's run folder, `<data_dir>/run/<session>`.
     pub run_dir: PathBuf,
     /// The folder the CLI starts in: the spec's `cwd`, under the data folder when it is
-    /// relative (section 2.5: the job's repository, or `run/<session>/cwd`).
+    /// relative (section 2.5: the job's repository, its folder in the jobs folder, which the
+    /// component puts there as a full path, or `run/<session>/cwd`).
     pub cwd: PathBuf,
     /// The arguments after the executable.
     pub argv: Vec<String>,
@@ -296,6 +316,13 @@ pub fn needs_allowlist(spec: &SessionSpec) -> bool {
     is_brain(spec) || spec.kind == JobKind::Librarian
 }
 
+/// Whether `spec`'s session starts under the user's bypass mode (section 2.20). The brain and the
+/// librarian, which have no built-in tool, never do.
+#[must_use]
+pub fn starts_in_bypass(spec: &SessionSpec) -> bool {
+    spec.bypass && !needs_allowlist(spec)
+}
+
 /// The role the session's shim names in its hello (section 3.3.9).
 #[must_use]
 pub fn shim_role(spec: &SessionSpec) -> ShimRole {
@@ -381,13 +408,14 @@ fn argv(
         let flag = if brain { "--system-prompt" } else { "--append-system-prompt" };
         argv.extend([flag.to_owned(), spec.append_system_prompt.clone()]);
     }
+    let bypass = starts_in_bypass(spec);
     let (tools, allowed) = if brain {
         (String::new(), BRAIN_ALLOWED_TOOLS.to_owned())
+    } else if bypass {
+        ("default".to_owned(), tool_list(&spec.allowed_tools))
     } else {
         (tool_list(&spec.builtin_tools), tool_list(&spec.allowed_tools))
     };
-    let mut disallowed: Vec<String> = SUBAGENT_TOOLS.map(str::to_owned).into();
-    disallowed.extend(spec.disallowed_tools.iter().filter(|tool| !disallowed_has(tool)).cloned());
     argv.extend(
         [
             "--setting-sources",
@@ -402,14 +430,17 @@ fn argv(
             "--allowedTools",
             &allowed,
             "--disallowedTools",
-            &disallowed.join(","),
+            &disallowed(spec, bypass),
             "--permission-mode",
-            "dontAsk",
+            Mode::DontAsk.as_str(),
             "--permission-prompt-tool",
             APPROVE_TOOL,
         ]
         .map(str::to_owned),
     );
+    if bypass {
+        argv.push(ALLOW_BYPASS.to_owned());
+    }
     for dir in plugin_dirs {
         argv.extend(["--plugin-dir".to_owned(), (*dir).to_owned()]);
     }
@@ -429,14 +460,27 @@ const fn effort_text(effort: Effort) -> &'static str {
     }
 }
 
-fn disallowed_has(tool: &str) -> bool {
-    SUBAGENT_TOOLS.contains(&tool)
+/// The CLI's built-in agent that reads web pages, which takes the place of `WebFetch` for a
+/// signed-in account and is started through `Agent`. Denied by its own name, `WebFetch` is there
+/// again (<https://code.claude.com/docs/en/tools-reference#the-web-fetch-subagent>).
+const WEB_FETCH_AGENT: &str = "Agent(web-fetch)";
+
+/// `--disallowedTools`: what no session gets, then what `spec` names itself, each once.
+fn disallowed(spec: &SessionSpec, bypass: bool) -> String {
+    let mut tools = denied_tools(bypass);
+    if bypass {
+        tools.push(WEB_FETCH_AGENT);
+    }
+    let own = spec.disallowed_tools.iter().map(String::as_str);
+    let own: Vec<&str> = own.filter(|tool| !tools.contains(tool)).collect();
+    [tools, own].concat().join(",")
 }
 
-/// The tools comma-separated, without any subagent tool: a spec that lists one still never
-/// gets it.
+/// The tools comma-separated, without those that no session gets: a spec that lists one still
+/// never gets it.
 fn tool_list(tools: &[String]) -> String {
-    tools.iter().filter(|tool| !disallowed_has(tool)).cloned().collect::<Vec<_>>().join(",")
+    let given = tools.iter().filter(|tool| !is_kept_out(tool));
+    given.cloned().collect::<Vec<_>>().join(",")
 }
 
 /// The headers every hook sends: the bearer token and the session id, interpolated by the CLI
@@ -467,19 +511,26 @@ fn settings(spec: &SessionSpec) -> Value {
         "PreToolUse".to_owned(),
         hook(&format!("{base}/pre-tool-use"), GUARD_TIMEOUT_S, true),
     );
-    hooks.insert(
-        "PermissionRequest".to_owned(),
-        hook(&format!("{base}/permission-request"), GUARD_TIMEOUT_S, true),
-    );
+    let bypass = starts_in_bypass(spec);
+    if !bypass {
+        hooks.insert(
+            "PermissionRequest".to_owned(),
+            hook(&format!("{base}/permission-request"), GUARD_TIMEOUT_S, true),
+        );
+    }
     for (event, path) in BUS_HOOKS {
         hooks.insert(event.to_owned(), hook(&format!("{base}/{path}"), BUS_HOOK_TIMEOUT_S, false));
     }
-    json!({
+    let mut settings = json!({
         "crossSessionInbound": "refuse",
         "disableSkillShellExecution": true,
         "fileCheckpointingEnabled": false,
         "hooks": hooks,
-    })
+    });
+    if bypass && let Value::Object(settings) = &mut settings {
+        settings.insert("disableBundledSkills".to_owned(), Value::Bool(true));
+    }
+    settings
 }
 
 fn mcp_config(
@@ -511,8 +562,9 @@ fn mcp_config(
     eileen.insert("command".to_owned(), json!(shim));
     eileen.insert("args".to_owned(), json!(args));
     eileen.insert("env".to_owned(), Value::Object(shim_env));
-    if is_brain(spec) {
-        // Tool search must never hide the brain's tools behind a search step (section 3.3.8).
+    if is_brain(spec) || starts_in_bypass(spec) {
+        // Tool search must never hide Eileen's tools behind a search step (section 3.3.8). Any
+        // other session has none.
         eileen.insert("alwaysLoad".to_owned(), Value::Bool(true));
     }
     let mut servers = Map::new();

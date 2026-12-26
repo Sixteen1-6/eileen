@@ -7,12 +7,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::desktop::{
-    DesktopDelta, DesktopState, ElementInfo, FieldCategory, Point, Rect, Selection, WindowInfo,
-    WindowRef,
+    DesktopDelta, DesktopState, ElementInfo, FieldCategory, Point, Rect, Selection, Selector,
+    WindowInfo, WindowRef,
 };
 use crate::ids::{Personal, Untrusted};
 use crate::schema::Registry;
-use crate::tools::desktop::SnapshotId;
+use crate::tools::desktop::{ElementRef, SnapshotId};
 use crate::tools::tool_schema;
 
 mod result_windows;
@@ -20,10 +20,11 @@ mod result_windows;
 /// What `desktop_state` returns.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct StateOutput {
-    /// The cached snapshot, or `None` when only changes were requested.
+    /// What the user is looking at, or `None` when nothing has changed since `since_seq`.
     #[serde(serialize_with = "result_windows::snapshot")]
     pub state: Option<DesktopState>,
-    /// The sequence to use for the next call and the changes since `since_seq`, if requested.
+    /// The number of this state, for `since_seq` in a later call. It lists no changes: when there
+    /// are some, `state` has all that is so now.
     #[serde(serialize_with = "result_windows::delta")]
     pub delta: DesktopDelta,
 }
@@ -54,10 +55,10 @@ pub struct WindowsOutput {
     pub windows: Vec<WindowInfo>,
 }
 
-/// An element a later action can address by window and index.
+/// An element that a later action can name.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct IndexedElement {
-    /// The index accepted by `desktop_click_element` and the text tools.
+    /// Its index in the read, which names it together with the read's `snapshot_id`.
     pub index: u32,
     /// The index of the nearest element above it in the same result.
     pub parent: Option<u32>,
@@ -91,26 +92,30 @@ pub struct ScreenshotOutput {
 }
 
 /// What `desktop_click_element` returns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct ClickElementOutput {
-    /// The element actually invoked, which can change after a selector match.
-    pub element: u32,
+    /// What the element is known by, for a step that is recorded. `None` when nothing but its place
+    /// tells it from another one.
+    pub selector: Option<Selector>,
     /// Whether the invocation changed the foreground window.
     pub foreground_changed: bool,
 }
 
 /// What `desktop_set_value` returns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct SetValueOutput {
-    /// The element whose value was replaced.
-    pub element: u32,
+    /// What the element is known by, as in [`ClickElementOutput::selector`].
+    pub selector: Option<Selector>,
     /// Whether the read-back matched the requested value.
     pub verified: bool,
 }
 
 /// What `desktop_type_text` returns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct TypeTextOutput {
+    /// What the element that was focused first is known by, as in
+    /// [`ClickElementOutput::selector`]. `None` when the call named none.
+    pub selector: Option<Selector>,
     /// Characters typed.
     pub chars: u32,
     /// Whether the read-back matched the text.
@@ -313,8 +318,9 @@ pub struct WaitForOutput {
 pub struct SelectionOutput {
     /// The text and its source, if anything was selected.
     pub selection: Option<Selection>,
-    /// Whether the selection may hold more than this text: what comes after it, or something that
-    /// is no text, such as a picture or a table. To put a new text in its place would delete that.
+    /// Whether the selection may hold more than this text: what comes after it, a secret that is
+    /// covered, or something that is no text, such as a picture or a table. To put a new text in its
+    /// place would delete that.
     #[serde(default)]
     pub partial: bool,
 }
@@ -324,8 +330,8 @@ pub struct SelectionOutput {
 pub struct InsertTextOutput {
     /// The window that received the insertion, even for a focused target.
     pub window: WindowRef,
-    /// The element index when known.
-    pub element: Option<u32>,
+    /// The element, when the call named one.
+    pub element: Option<ElementRef>,
     /// Characters inserted.
     pub chars: u32,
     /// The kind of field, when known.

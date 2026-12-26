@@ -1,0 +1,124 @@
+---
+source: crates/eileen-hud/src/layout/tests/bypass.rs
+expression: "frames(cases.iter().map(|(name, frame)| ((*name).to_owned(), frame)))"
+---
+# while the mode is on
+overlay 1584,464 320x0 opacity 90%
+strip 1584,16 320x442 opacity 90%
+  fill 1584,16 320x442 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  fill 1592,62 304x78 r6 #ffb020ff
+  text 1598,66 292x18 14px bold #101014ff lines 1 "Everything allowed: no time limit"
+  text 1598,84 292x16 12px #101014ff lines 1 "For 2: desk, fix the build"
+  fill 1598,104 182x32 r6 #3a3a44ff
+  text 1598,104 182x32 12px bold centre #f2f2f2ff lines 1 "12 calls let through"
+  hit 1598,104 182x32 "show_bypassed"
+  fill 1786,104 104x32 r6 #3a3a44ff
+  text 1786,104 104x32 12px bold centre #f2f2f2ff lines 1 "Ask me again"
+  hit 1786,104 104x32 "end_bypass"
+  text 1592,146 234x32 14px bold #f2f2f2ff lines 1 "What I let through"
+  fill 1832,146 64x32 r6 #3a3a44ff
+  text 1832,146 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,146 64x32 "dismiss_panel"
+  text 1592,184 304x16 12px bold #b4b4bcff lines 1 "Allowed now"
+  text 1592,206 304x16 12px #f2f2f2ff lines 1 "desk: no time limit"
+  text 1592,228 304x16 12px #f2f2f2ff lines 1 "fix the build: 10 min left"
+  text 1592,250 304x16 12px bold #b4b4bcff lines 1 "Let through"
+  fill 1592,272 3x48 r1 #ff5c5cff
+  text 1601,272 295x16 12px #f2f2f2ff lines 1 "Open the sign-in page of the bank"
+  text 1601,288 295x32 12px #b4b4bcff lines 2 "I would have refused. Just now, by fix the build"
+  fill 1592,326 3x48 r1 #ffb020ff
+  text 1601,326 295x16 12px #f2f2f2ff lines 1 "Send the email to Sam: \"See you at 9\""
+  text 1601,342 295x32 12px #b4b4bcff lines 2 "I would have asked. 2 min ago, by fix the build"
+  fill 1592,380 3x48 r1 #4ea1ffff
+  text 1601,380 295x16 12px #f2f2f2ff lines 1 "Move 212 files from Downloads to Videos"
+  text 1601,396 295x32 12px #b4b4bcff lines 2 "I would have asked. 2 h ago, by fix the build"
+  text 1592,434 304x16 12px #b4b4bcff lines 1 "9 older calls are not listed."
+
+# the same out of date
+overlay 1584,376 320x0 opacity 90%
+strip 1584,16 320x354 opacity 90%
+  fill 1584,16 320x354 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Hourglass #ffb020ff
+  hit 1592,24 32x32 "mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Display out of date"
+  fill 1592,62 304x78 r6 #ffb020ff
+  text 1598,66 292x18 14px bold #101014ff lines 1 "Everything may be allowed"
+  text 1598,84 292x16 12px #101014ff lines 1 "For 2: desk, fix the build"
+  text 1598,104 182x32 12px #101014ff lines 1 "Display out of date"
+  fill 1786,104 104x32 r6 #3a3a44ff
+  text 1786,104 104x32 12px bold centre #f2f2f2ff lines 1 "Ask me again"
+  hit 1786,104 104x32 "end_bypass"
+  text 1592,146 234x32 14px bold #f2f2f2ff lines 1 "What I let through"
+  fill 1832,146 64x32 r6 #3a3a44ff
+  text 1832,146 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,146 64x32 "dismiss_panel"
+  fill 1592,184 3x48 r1 #ff5c5cff
+  text 1601,184 295x16 12px #f2f2f2ff lines 1 "Open the sign-in page of the bank"
+  text 1601,200 295x32 12px #b4b4bcff lines 2 "I would have refused. Just now, by fix the build"
+  fill 1592,238 3x48 r1 #ffb020ff
+  text 1601,238 295x16 12px #f2f2f2ff lines 1 "Send the email to Sam: \"See you at 9\""
+  text 1601,254 295x32 12px #b4b4bcff lines 2 "I would have asked. 2 min ago, by fix the build"
+  fill 1592,292 3x48 r1 #4ea1ffff
+  text 1601,292 295x16 12px #f2f2f2ff lines 1 "Move 212 files from Downloads to Videos"
+  text 1601,308 295x32 12px #b4b4bcff lines 2 "I would have asked. 2 h ago, by fix the build"
+  text 1592,346 304x16 12px #b4b4bcff lines 1 "9 older calls are not listed."
+
+# before the first call
+overlay 1584,302 320x0 opacity 90%
+strip 1584,16 320x280 opacity 90%
+  fill 1584,16 320x280 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  fill 1592,62 304x78 r6 #ffb020ff
+  text 1598,66 292x18 14px bold #101014ff lines 1 "Everything allowed: no time limit"
+  text 1598,84 292x16 12px #101014ff lines 1 "For 2: desk, fix the build"
+  fill 1598,104 182x32 r6 #3a3a44ff
+  text 1598,104 182x32 12px bold centre #f2f2f2ff lines 1 "12 calls let through"
+  hit 1598,104 182x32 "show_bypassed"
+  fill 1786,104 104x32 r6 #3a3a44ff
+  text 1786,104 104x32 12px bold centre #f2f2f2ff lines 1 "Ask me again"
+  hit 1786,104 104x32 "end_bypass"
+  text 1592,146 234x32 14px bold #f2f2f2ff lines 1 "What I let through"
+  fill 1832,146 64x32 r6 #3a3a44ff
+  text 1832,146 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,146 64x32 "dismiss_panel"
+  text 1592,184 304x16 12px bold #b4b4bcff lines 1 "Allowed now"
+  text 1592,206 304x16 12px #f2f2f2ff lines 1 "desk: no time limit"
+  text 1592,228 304x16 12px #f2f2f2ff lines 1 "fix the build: 10 min left"
+  text 1592,250 304x16 12px bold #b4b4bcff lines 1 "Let through"
+  text 1592,272 304x16 12px #b4b4bcff lines 1 "Nothing was let through."
+
+# after the mode, with no call
+overlay 1584,130 320x0 opacity 90%
+strip 1584,16 320x108 opacity 90%
+  fill 1584,16 320x108 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "What I let through"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  text 1592,100 304x16 12px #b4b4bcff lines 1 "Nothing was let through."
+
+# one too many for the line
+overlay 1584,130 320x0 opacity 90%
+strip 1584,16 320x108 opacity 90%
+  fill 1584,16 320x108 r10 #18181ce6
+  fill 1592,24 32x32 r16 #3a3a44ff
+  icon 1598,30 20x20 Mic #f2f2f2ff
+  hit 1592,24 32x32 "mute"
+  text 1630,24 266x32 14px bold #f2f2f2ff lines 1 "Listening"
+  text 1592,62 234x32 14px bold #f2f2f2ff lines 1 "What I let through"
+  fill 1832,62 64x32 r6 #3a3a44ff
+  text 1832,62 64x32 12px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1832,62 64x32 "dismiss_panel"
+  text 1592,100 304x16 12px #b4b4bcff lines 1 "1 older call is not listed."

@@ -1,0 +1,472 @@
+//! The tools as a caller sees them, over the platform's stand-ins and a clock that a test moves.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Barrier, Mutex};
+use std::time::Duration;
+
+use eileen_contracts::core_io::{Content, Rung, Verification};
+use eileen_contracts::desktop::{
+    DesktopChange, ElementInfo, Monitor, Point, PresentationState, Rect, Selection,
+    SelectionSource, Selector, WindowInfo, WindowRef,
+};
+use eileen_contracts::ids::{ConnectorId, MonoTime, Untrusted, WallTime};
+use eileen_contracts::jobs::{CallOrigin, ObservedSource};
+use eileen_contracts::tools::ResultBudget;
+use eileen_platform::{
+    Automation, Deadline, ElementCandidate, ElementHandle, ElementNode, ElementTree,
+    FakeAutomation, FakeGrounding, Grounding, PlatformError, Subscription, TreeLimits,
+};
+use eileen_stdx::clock::Clock;
+use eileen_trace::redact::Redactor;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+use tokio::sync::oneshot;
+use tokio::time::Instant;
+
+use super::{Answer, Call, Server, Setup, lock};
+use crate::specs::{CONNECTOR, LONGEST, specs};
+use crate::state::reference_to;
+
+mod inside;
+mod look;
+mod moments;
+
+/// The number before that of the first state, and that of the first read.
+const FIRST: u32 = 40;
+
+/// Time as tokio has it, which stands still in a test until everything waits.
+struct TokioClock(Instant);
+
+impl Clock for TokioClock {
+    fn mono(&self) -> MonoTime {
+        MonoTime(u64::try_from(self.0.elapsed().as_nanos()).unwrap() + 1_000_000_000)
+    }
+
+    fn wall(&self) -> WallTime {
+        WallTime(1_800_000_000_000_000 + i64::try_from(self.0.elapsed().as_micros()).unwrap())
+    }
+}
+
+/// The desktop that a test describes. It keeps a list of what it was asked.
+#[derive(Default)]
+struct Screen {
+    fake: FakeGrounding,
+    /// What is in the windows.
+    inside: FakeAutomation,
+    /// What it answers to a question instead.
+    fails: Mutex<BTreeMap<&'static str, PlatformError>>,
+    asked: Mutex<Vec<&'static str>>,
+    /// How long the app in front takes for each question.
+    takes: Mutex<Duration>,
+    /// What happens right after it has found an answer, with how many questions there were by then.
+    happens: Mutex<Option<Happens>>,
+}
+
+type Happens = Box<dyn FnMut(&Screen, usize) + Send>;
+
+impl Screen {
+    /// Answers a question.
+    fn answer<T>(
+        &self,
+        question: &'static str,
+        answer: Result<T, PlatformError>,
+    ) -> Result<T, PlatformError> {
+        lock(&self.asked).push(question);
+        let count = lock(&self.asked).len();
+        let happens = lock(&self.happens).take();
+        if let Some(mut happens) = happens {
+            happens(self, count);
+            *lock(&self.happens) = Some(happens);
+        }
+        lock(&self.fails).get(question).cloned().map_or(answer, Err)
+    }
+
+    /// What the app in front answers, if the caller waits long enough for it.
+    fn in_time<T>(&self, deadline: Deadline, answer: T) -> Result<T, PlatformError> {
+        let is_late = *lock(&self.takes) > deadline.budget();
+        if is_late { Err(PlatformError::DeadlineExceeded { call: "the app" }) } else { Ok(answer) }
+    }
+
+    /// The questions asked since the last time.
+    fn asked(&self) -> Vec<&'static str> {
+        std::mem::take(&mut *lock(&self.asked))
+    }
+
+    fn fail(&self, question: &'static str, error: PlatformError) {
+        lock(&self.fails).insert(question, error);
+    }
+
+    /// From now on this happens after every question.
+    fn always(&self, happens: impl FnMut(&Self, usize) + Send + 'static) {
+        lock(&self.asked).clear();
+        *lock(&self.happens) = Some(Box::new(happens));
+    }
+
+    /// This happens once, after so many questions from now.
+    fn after(&self, questions: usize, happens: impl FnOnce(&Self) + Send + 'static) {
+        let mut happens = Some(happens);
+        self.always(move |screen, count| {
+            if let Some(happens) = happens.take_if(|_| count == questions) {
+                happens(screen);
+            }
+        });
+    }
+
+    /// Shows these windows from now on. The first is in front, and what had the focus in another one
+    /// has it no more.
+    fn show(&self, windows: &[WindowInfo]) {
+        let front = windows.first().map(reference_to);
+        let mut focused = lock(&self.fake.focused);
+        *focused = focused.take().filter(|element| Some(element.window) == front);
+        drop(focused);
+        let mut windows = windows.to_vec();
+        for (window, at) in windows.iter_mut().zip(0_u32..) {
+            window.z_order = at;
+            window.is_foreground = at == 0;
+        }
+        *lock(&self.fake.windows) = windows;
+    }
+
+    /// The user clicks on the desktop, or minimizes what is in front.
+    fn leave(&self) {
+        lock(&self.fake.windows).iter_mut().for_each(|window| window.is_foreground = false);
+    }
+
+    /// Gives an element of a window the focus, with marked text in it.
+    fn focus(&self, element: ElementInfo, text: &str) {
+        *lock(&self.fake.focused) = Some(element);
+        *lock(&self.fake.selection) = Some(marked(text));
+    }
+
+    /// Puts these elements in a window, right under it.
+    fn fill(&self, window: &WindowInfo, elements: &[ElementInfo]) {
+        let whole = element(window, "Window", window.title.get());
+        let nodes = [&whole].into_iter().chain(elements).zip(0_i32..).map(|(info, at)| {
+            let handle = ElementHandle { hwnd: window.hwnd, runtime_id: vec![at] };
+            ElementNode { handle, parent: (at > 0).then_some(0), info: info.clone() }
+        });
+        let tree = ElementTree { nodes: nodes.collect(), truncated: false };
+        lock(&self.inside.trees).insert(window.hwnd, tree);
+    }
+}
+
+impl Grounding for Screen {
+    fn monitors(&self) -> Result<Vec<Monitor>, PlatformError> {
+        self.answer("monitors", self.fake.monitors())
+    }
+
+    fn windows(&self, include_minimized: bool) -> Result<Vec<WindowInfo>, PlatformError> {
+        self.answer("windows", self.fake.windows(include_minimized))
+    }
+
+    fn foreground(&self) -> Result<Option<WindowRef>, PlatformError> {
+        self.answer("foreground", self.fake.foreground())
+    }
+
+    fn window_from_point(&self, p: Point) -> Result<Option<WindowRef>, PlatformError> {
+        self.fake.window_from_point(p)
+    }
+
+    fn focused_element(&self, deadline: Deadline) -> Result<Option<ElementInfo>, PlatformError> {
+        assert!(deadline.budget() * 3 < LONGEST, "the caller still waits");
+        let focused = self.in_time(deadline, self.fake.focused_element(deadline)?);
+        self.answer("focus", focused)
+    }
+
+    fn element_from_point(
+        &self,
+        p: Point,
+        deadline: Deadline,
+    ) -> Result<Option<ElementInfo>, PlatformError> {
+        self.fake.element_from_point(p, deadline)
+    }
+
+    fn selection(
+        &self,
+        allow_clipboard: bool,
+        deadline: Deadline,
+    ) -> Result<Option<Selection>, PlatformError> {
+        assert!(!allow_clipboard, "nobody opens the clipboard");
+        assert!(deadline.budget() * 3 < LONGEST, "the caller still waits");
+        let marked = self.in_time(deadline, self.fake.selection(allow_clipboard, deadline)?);
+        self.answer("selection", marked)
+    }
+
+    fn presentation_state(&self) -> Result<PresentationState, PlatformError> {
+        self.answer("presentation", self.fake.presentation_state())
+    }
+
+    fn mic_in_use_elsewhere(&self) -> Result<bool, PlatformError> {
+        self.answer("microphone", self.fake.mic_in_use_elsewhere())
+    }
+
+    fn app_id(&self, window: WindowRef) -> Result<Option<String>, PlatformError> {
+        self.fake.app_id(window)
+    }
+
+    fn subscribe(
+        &self,
+        _sink: Box<dyn Fn(DesktopChange) + Send + Sync>,
+    ) -> Result<Subscription, PlatformError> {
+        Err(PlatformError::Unavailable { what: "word of what changes" })
+    }
+}
+
+impl Automation for Screen {
+    fn tree(
+        &self,
+        hwnd: i64,
+        limits: TreeLimits,
+        deadline: Deadline,
+    ) -> Result<ElementTree, PlatformError> {
+        assert!(deadline.budget() < LONGEST, "the caller still waits");
+        self.answer("tree", self.inside.tree(hwnd, limits, deadline))
+    }
+
+    fn invoke(&self, _: &ElementHandle, _: Deadline) -> Result<Verification, PlatformError> {
+        panic!("what only looks presses nothing")
+    }
+
+    fn set_value(
+        &self,
+        _: &ElementHandle,
+        _: &str,
+        _: Deadline,
+    ) -> Result<Verification, PlatformError> {
+        panic!("what only looks writes nothing")
+    }
+
+    fn find(
+        &self,
+        _: i64,
+        _: &Selector,
+        _: Deadline,
+    ) -> Result<Vec<ElementCandidate>, PlatformError> {
+        panic!("an element is found in what was read")
+    }
+}
+
+/// A server with the desktop that it looks at.
+struct Desktop {
+    screen: Arc<Screen>,
+    redactor: Arc<Redactor>,
+    server: Server,
+}
+
+impl Desktop {
+    /// One for a user who keeps Signal private.
+    fn new() -> Self {
+        Self::with(&["Signal.exe"])
+    }
+
+    /// One for a user who keeps these apps private.
+    fn with(private_apps: &[&str]) -> Self {
+        let (screen, redactor) = (Arc::<Screen>::default(), Arc::new(Redactor::new()));
+        let server = Server::new(Setup {
+            grounding: Arc::<Screen>::clone(&screen),
+            automation: Arc::<Screen>::clone(&screen),
+            clock: Arc::new(TokioClock(Instant::now())),
+            redactor: Arc::clone(&redactor),
+            private_apps: private_apps.iter().map(|app| (*app).to_owned()).collect(),
+            first: FIRST,
+        });
+        Self { screen, redactor, server: server.unwrap() }
+    }
+
+    /// Calls a tool as the user's own session does.
+    async fn call(&self, tool: &str, args: Value) -> Answer {
+        self.call_as(CallOrigin::Session, tool, args).await
+    }
+
+    /// Calls a tool, and holds its answer to the tool's budget.
+    async fn call_as(&self, caller: CallOrigin, tool: &str, args: Value) -> Answer {
+        let call = Call { caller, tool: tool.parse().unwrap(), args: Untrusted::new(args) };
+        let answer = self.server.call(call).await;
+        let specs = specs(&ConnectorId::new(CONNECTOR).unwrap()).unwrap();
+        if let Some(spec) = specs.iter().find(|spec| spec.name.as_str() == tool) {
+            let count = ResultBudget::count(&numbered(&answer));
+            assert!(count <= usize::from(spec.budget.tokens()), "{tool}: {count} tokens");
+        }
+        assert_eq!(answer.result.is_error, answer.result.output.is_none());
+        assert_eq!(answer.result.is_error, answer.observed.is_none());
+        answer
+    }
+
+    /// The text of an answer that has one.
+    async fn say(&self, tool: &str, args: Value) -> String {
+        let answer = self.call(tool, args).await;
+        assert!(!answer.result.is_error, "{}", text(&answer));
+        text(&answer)
+    }
+
+    /// Why a call has no answer.
+    async fn refuse(&self, tool: &str, args: Value) -> String {
+        let answer = self.call(tool, args).await;
+        assert!(answer.result.is_error, "{}", text(&answer));
+        text(&answer)
+    }
+}
+
+fn numbered(answer: &Answer) -> String {
+    let [Content::Text(text)] = answer.result.content.as_slice() else {
+        panic!("{:?}", answer.result.content)
+    };
+    text.get().clone()
+}
+
+/// The text of an answer. A state has its number on a line of its own before that.
+fn text(answer: &Answer) -> String {
+    let text = numbered(answer);
+    let rest = text.strip_prefix("seq ").and_then(|text| text.split_once('\n'));
+    rest.map(|(_, rest)| rest.to_owned()).unwrap_or(text)
+}
+
+/// All that an answer holds, for the model and for a recipe.
+fn whole(answer: &Answer) -> String {
+    serde_json::to_string(&answer.result).unwrap()
+}
+
+/// The result struct of an answer that has one.
+fn output<T: DeserializeOwned>(answer: Answer) -> T {
+    let output = answer.result.output.unwrap_or_else(|| panic!("an error"));
+    serde_json::from_value(output.into_inner()).unwrap()
+}
+
+fn window(hwnd: i64, process: &str, title: &str) -> WindowInfo {
+    WindowInfo {
+        hwnd,
+        pid: u32::try_from(hwnd).unwrap() + 1_000,
+        process: process.to_owned(),
+        exe_version: None,
+        title: Untrusted::new(title.to_owned()),
+        class: "Window".to_owned(),
+        monitor_ordinal: None,
+        frame_rect: Rect { x: 100, y: 50, w: 800, h: 600 },
+        z_order: 0,
+        is_minimized: false,
+        is_cloaked: false,
+        is_foreground: false,
+        is_eileen: false,
+        is_private: false,
+        url_host: None,
+    }
+}
+
+fn screen(device: &str, name: &str, x: i32) -> Monitor {
+    let rect = Rect { x, y: 0, w: 1_920, h: 1_080 };
+    Monitor {
+        ordinal: 0,
+        device_path: device.to_owned(),
+        friendly_name: name.to_owned(),
+        rect,
+        work_rect: rect,
+        dpi: 96,
+        is_primary: x == 0,
+    }
+}
+
+fn element(window: &WindowInfo, kind: &str, name: &str) -> ElementInfo {
+    ElementInfo {
+        control_type: kind.to_owned(),
+        name: Untrusted::new(name.to_owned()),
+        automation_id: None,
+        rect: Rect { x: 110, y: 60, w: 90, h: 30 },
+        patterns: if kind == "Button" { vec!["Invoke".to_owned()] } else { Vec::new() },
+        is_password: false,
+        window: reference_to(window),
+    }
+}
+
+fn marked(text: &str) -> Selection {
+    Selection { text: Untrusted::new(text.to_owned()), source: SelectionSource::TextPattern }
+}
+
+fn summary() -> Value {
+    json!({ "detail": "summary" })
+}
+
+fn full() -> Value {
+    json!({ "detail": "full" })
+}
+
+fn every_window() -> Value {
+    json!({ "include_minimized": true })
+}
+
+/// A call for the marked text, and whether what was copied will do.
+fn copied(allow_clipboard: bool) -> Value {
+    json!({ "allow_clipboard": allow_clipboard })
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_tool_that_is_listed_is_answered_and_no_other() {
+    let desktop = Desktop::new();
+    let notes = window(1, "notepad.exe", "Notes");
+    desktop.screen.show(std::slice::from_ref(&notes));
+    desktop.screen.fill(&notes, &[]);
+    desktop.screen.focus(element(&notes, "Edit", "Body"), "milk");
+    let calls = [
+        ("desktop_state", summary()),
+        ("desktop_windows", every_window()),
+        ("desktop_tree", json!({ "hwnd": 1 })),
+        ("desktop_selection", copied(false)),
+    ];
+    let listed = specs(&ConnectorId::new(CONNECTOR).unwrap()).unwrap();
+    let listed: Vec<_> = listed.iter().map(|spec| spec.name.as_str().to_owned()).collect();
+    assert_eq!(listed, calls.iter().map(|(tool, _)| *tool).collect::<Vec<_>>());
+    for (tool, args) in calls {
+        desktop.say(tool, args).await;
+        // What is wrong can repeat what the caller wrote, as it is.
+        let text = "\u{202e}x".repeat(5_000);
+        let wrong = json!({
+            "detail": text, "include_minimized": text, "hwnd": text, "allow_clipboard": text,
+        });
+        for args in [json!(text), wrong] {
+            let why = desktop.refuse(tool, args).await;
+            assert!(why.starts_with("the arguments do not fit the tool: "), "{tool}: {why}");
+            assert!(why.len() < 400 && !why.contains('\u{202e}'), "{tool}: {why}");
+        }
+    }
+    let why = desktop.refuse("desktop_drag", json!({})).await;
+    assert_eq!(why, "there is no tool desktop_drag here");
+}
+
+#[tokio::test(start_paused = true)]
+async fn what_the_system_says_went_wrong_is_as_clean_and_as_short_as_an_answer() {
+    let desktop = Desktop::new();
+    let detail = "\u{202e}x".repeat(5_000);
+    desktop.screen.fail("windows", PlatformError::Io { what: "the windows", detail });
+    for (tool, args) in [
+        ("desktop_state", summary()),
+        ("desktop_windows", every_window()),
+        ("desktop_tree", json!({ "hwnd": 1 })),
+        ("desktop_selection", copied(false)),
+    ] {
+        let why = desktop.refuse(tool, args).await;
+        assert!(why.contains("the windows") && why.contains("xxx"), "{tool}: {why}");
+        assert!(why.len() <= 300 && !why.contains('\u{202e}'), "{tool}: {why}");
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_platform_that_hangs_keeps_no_caller_waiting() {
+    let desktop = Desktop::new();
+    desktop.screen.show(&[window(1, "notepad.exe", "Notes")]);
+    let (gate, (hangs, has_hung)) = (Arc::new(Barrier::new(2)), oneshot::channel());
+    let held = Arc::clone(&gate);
+    desktop.screen.after(1, move |_| {
+        hangs.send(()).unwrap();
+        held.wait();
+    });
+    let meanwhile = async {
+        has_hung.await.unwrap();
+        let other = desktop.say("desktop_state", summary()).await;
+        tokio::time::advance(LONGEST + Duration::from_millis(1)).await;
+        other
+    };
+    let (answer, other) = tokio::join!(desktop.call("desktop_state", summary()), meanwhile);
+    assert_eq!(text(&answer), "the desktop took too long to answer: try again");
+    assert_eq!(answer.result.duration_ms, 7_501);
+    assert!(other.starts_with("In front: hwnd 1 notepad.exe \"Notes\""), "{other}");
+    gate.wait();
+}

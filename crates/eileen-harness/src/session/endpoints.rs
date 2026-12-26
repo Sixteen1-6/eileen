@@ -14,6 +14,9 @@
 //!   the session's [`SessionGrounds`], which the caller builds with
 //!   `session::session_grounds` from the same rules as the session's files,
 //!   so the registry places a path against the folder and environment the process starts with.
+//! - A worker's `open` runs on the blocking pool, since it can wait on a disk for a job whose
+//!   folder is outside Eileen's data folder. A start dropped meanwhile closes what it registers as
+//!   soon as it ends. A brain works in the data folder, so its `open` has nothing to wait for.
 //! - A refused `open` spawns nothing and closes nothing, since the `ws_` id may belong to a live
 //!   process whose endpoints the registry holds ([`EndpointError::AlreadyOpen`]).
 //! - After a successful `open`, `close` runs once that process has ended, on every path: a
@@ -23,20 +26,26 @@
 //!   once it has ended or its kill has begun.
 //! - A worker's recycle ends the old process with `WorkerCmd::Cancel`, drops its driver and
 //!   closes its endpoints, then opens fresh ones under the same `ws_` id and role before the
-//!   new spawn.
+//!   new spawn. A process that starts while the user's bypass mode is over starts outside it, and
+//!   so does every later one of that session, whatever its spec says.
 //! - A start refused before its driver is logged here as `worker.fault`, under the session's
 //!   `ws_` id. A driver's start error goes back to the caller unlogged, since the driver logs
 //!   every start of its own that fails, and the caller turns it into the core's events (section
 //!   3.3.8's readiness rule).
+
+use std::ops::Deref;
+use std::sync::Arc;
 
 use eileen_contracts::core_io::ShimRole;
 use eileen_contracts::harness::{
     BrainExit, HookEndpoint, SessionSpec, ShimEndpoint, WorkerCmd, WorkerEvent, WorkerRefusal,
 };
 use eileen_contracts::ids::WorkerSessionId;
+use eileen_rt::task::spawn_blocking;
 use eileen_trace::names;
 
 use super::shim_role;
+use crate::stream::control::SET_MODE;
 use crate::{DriverError, WorkerDriver, WorkerSession};
 
 /// What one session's path arguments are placed against (section 2.12's path classes), as only
@@ -52,7 +61,8 @@ pub struct SessionGrounds {
     /// The environment the process gets, without its two tokens, which the registry keeps
     /// already. Names as the host spells them.
     pub env: Vec<(String, String)>,
-    /// The job's repository or worktree and its scratch folder (`run\<session>\cwd`).
+    /// The job's repository or worktree and its scratch folder (`run\<session>\cwd`), or a general
+    /// job's own folder in the jobs folder.
     pub job_folders: Vec<String>,
     /// The job's temporary folders.
     pub job_temp: Vec<String>,
@@ -124,6 +134,9 @@ pub enum StartError {
     /// `open` registered nothing, so nothing was spawned.
     #[error(transparent)]
     Endpoints(#[from] EndpointError),
+    /// `open` gave no answer: it panicked, or the process was ending. Nothing was spawned.
+    #[error("the session's endpoints were not opened to the end")]
+    Unfinished,
     /// The driver's start failed: the spawn or the readiness check. The endpoints were closed.
     #[error(transparent)]
     Driver(#[from] DriverError),
@@ -140,14 +153,15 @@ impl StartError {
     #[must_use]
     pub const fn brain_end(self) -> BrainEnd {
         let reason = match self {
-            Self::SpecKind | Self::Endpoints(_) => BrainExit::Other,
+            Self::SpecKind | Self::Endpoints(_) | Self::Unfinished => BrainExit::Other,
             Self::Driver(error) => error.brain_exit(),
         };
         BrainEnd { code: self.exit_code(), reason }
     }
 
-    /// The core's inputs for it (section 3.3.8): a failed connection and a missed deadline give
-    /// `Refused` then `Exited`, anything else only `Exited` with the code [`Self::exit_code`] gives.
+    /// The core's inputs for it (section 3.3.8): a failed connection, a missed deadline and a CLI
+    /// that did not enter its own bypass give `Refused` then `Exited`, anything else only
+    /// `Exited` with the code [`Self::exit_code`] gives.
     #[must_use]
     pub fn events(self) -> Vec<WorkerEvent> {
         let refused = match self {
@@ -155,7 +169,10 @@ impl StartError {
                 Some(WorkerRefusal::EileenNotConnected)
             }
             Self::Driver(DriverError::ReadyDeadline { .. }) => Some(WorkerRefusal::TimedOut),
-            Self::SpecKind | Self::Endpoints(_) | Self::Driver(_) => None,
+            Self::Driver(
+                DriverError::PermissionMode | DriverError::ControlRefused { request: SET_MODE },
+            ) => Some(WorkerRefusal::PermissionMode),
+            Self::SpecKind | Self::Endpoints(_) | Self::Unfinished | Self::Driver(_) => None,
         };
         let exited = WorkerEvent::Exited { code: self.exit_code() };
         refused.map(|reason| WorkerEvent::Refused { reason }).into_iter().chain([exited]).collect()
@@ -167,7 +184,11 @@ impl StartError {
 pub enum WorkerEnd {
     /// The core asked for a fresh process in this one's place (`WorkerCmd::Recycle`): the old
     /// one is cancelled, and a new one starts under the same `ws_` id with fresh endpoints.
-    Recycle,
+    Recycle {
+        /// Whether the user's bypass mode may still cover the session: false when the last
+        /// `WorkerCmd::SetBypass` said that it does not.
+        covered: bool,
+    },
     /// The process ended (it exited, or a cancel killed it), with its exit code when it had
     /// one.
     Exited {
@@ -193,14 +214,14 @@ pub struct BrainEnd {
 ///
 /// Gives the last process's exit code, or why the last start had no process to drive.
 pub async fn run_worker<E, D>(
-    endpoints: &E,
+    endpoints: &Arc<E>,
     spec: &SessionSpec,
     grounds: &SessionGrounds,
     mut new_driver: impl FnMut() -> D,
     mut run: impl AsyncFnMut(&mut D, WorkerSession) -> WorkerEnd,
 ) -> Result<Option<i32>, StartError>
 where
-    E: SessionEndpoints + ?Sized,
+    E: SessionEndpoints + ?Sized + 'static,
     D: WorkerDriver,
 {
     let session = spec.session;
@@ -208,15 +229,17 @@ where
     if role == ShimRole::Brain {
         return Err(not_opened(session, StartError::SpecKind));
     }
+    let mut bypass = spec.bypass;
     loop {
-        let launch = open(endpoints, spec, role, grounds)?;
         // Declared before the driver, so the driver is dropped first on every path.
-        let _opened = Opened { endpoints, session };
+        let (launch, _opened) = open_apart(endpoints, spec, role, grounds).await?;
+        let launch = SessionSpec { bypass, ..launch };
         let mut driver = new_driver();
         let started = driver.start(launch).await?;
         match run(&mut driver, started).await {
             WorkerEnd::Exited { code } => return Ok(code),
-            WorkerEnd::Recycle => {
+            WorkerEnd::Recycle { covered } => {
+                bypass &= covered;
                 // A failed cancel leaves the process to the driver's drop, which kills it.
                 if let Err(fault) = driver.send(WorkerCmd::Cancel).await {
                     tracing::warn!(name: names::WORKER_FAULT, ws_id = %session, fault = %fault);
@@ -269,6 +292,27 @@ where
     }
 }
 
+/// [`open`] on the blocking pool, with what closes the endpoints once it is dropped. That is made
+/// there too, so it closes them even when nobody waits for this any more.
+async fn open_apart<E>(
+    endpoints: &Arc<E>,
+    spec: &SessionSpec,
+    role: ShimRole,
+    grounds: &SessionGrounds,
+) -> Result<(SessionSpec, Opened<Arc<E>>), StartError>
+where
+    E: SessionEndpoints + ?Sized + 'static,
+{
+    let session = spec.session;
+    let (endpoints, spec, grounds) = (Arc::clone(endpoints), spec.clone(), grounds.clone());
+    let opening = spawn_blocking("harness.open", move || {
+        let launch = open(&*endpoints, &spec, role, &grounds)?;
+        Ok((launch, Opened { endpoints, session }))
+    });
+    let unfinished = |_ended| Err(not_opened(session, StartError::Unfinished));
+    opening.await.unwrap_or_else(unfinished)
+}
+
 /// Logs a start that ended before any spawn, and gives its error back.
 fn not_opened(session: WorkerSessionId, error: StartError) -> StartError {
     tracing::warn!(name: names::WORKER_FAULT, ws_id = %session, fault = %error);
@@ -276,12 +320,12 @@ fn not_opened(session: WorkerSessionId, error: StartError) -> StartError {
 }
 
 /// A session whose `open` succeeded: dropping it closes the session's endpoints.
-struct Opened<'a, E: SessionEndpoints + ?Sized> {
-    endpoints: &'a E,
+struct Opened<R: Deref<Target: SessionEndpoints>> {
+    endpoints: R,
     session: WorkerSessionId,
 }
 
-impl<E: SessionEndpoints + ?Sized> Drop for Opened<'_, E> {
+impl<R: Deref<Target: SessionEndpoints>> Drop for Opened<R> {
     fn drop(&mut self) {
         self.endpoints.close(self.session);
     }

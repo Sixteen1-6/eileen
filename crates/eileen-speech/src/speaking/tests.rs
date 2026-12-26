@@ -36,9 +36,10 @@ enum Sent {
     Sound(u128, u16, usize),
     Ready(u128, u16, u32),
     Done(u128),
+    Lost(VoiceLoss),
 }
 
-use Sent::{Done, Ready, Sound};
+use Sent::{Done, Lost, Ready, Sound};
 
 /// Speaking, and all around it.
 struct Rig {
@@ -66,7 +67,7 @@ impl Rig {
         let (bell, beat) = (Bell::default(), Beat::new(Arc::<ManualClock>::clone(&clock)));
         let voice = Voice { says, bell: bell.clone(), beat: beat.clone(), cost: None };
         Self {
-            speaking: Some(Speaking::new(Some(voice), repair_from)),
+            speaking: Some(Speaking::new(Ok(voice), repair_from)),
             asked: Some(asked),
             bell,
             beat,
@@ -154,7 +155,7 @@ impl Rig {
                         if (of, number) == (speak, clause) && tail >= 2_400);
                     assert!(samples == 0 || with_sound, "clause {clause} after {before:?}");
                 }
-                Done(_) => {}
+                Done(_) | Lost(_) => {}
             }
         }
         sent
@@ -179,6 +180,10 @@ fn sent_as(frame: &Frame) -> Option<Sent> {
         return Some(Sound(header.speak.ulid().random(), header.clause, samples.len()));
     }
     let FrameBody::Event(SpeechEventFrame { ctx, event, .. }) = &frame.body else { return None };
+    if let VoiceEvent::VoiceLost { why } = *event {
+        assert_eq!(*ctx, TraceCtx::default(), "it belongs to no turn");
+        return Some(Lost(why));
+    }
     assert_eq!(*ctx, asked_by(), "it belongs to the turn that asked");
     if let VoiceEvent::ClauseReady { speak, clause, samples, .. } = *event {
         return Some(Ready(speak.ulid().random(), clause, samples));
@@ -455,10 +460,12 @@ async fn after_three_failures_in_a_row_the_voice_is_not_asked_any_more() {
     rig.fail();
     rig.fail();
     assert!(rig.asked().is_none());
-    let ready: Vec<Sent> = (0..6).map(|clause| Ready(1, clause, 0)).chain([Done(1)]).collect();
-    assert_eq!(rig.sent(), ready, "nothing to say in one of them says nothing of the voice");
+    let ready = |clauses: std::ops::Range<u16>| clauses.map(|clause| Ready(1, clause, 0));
+    let sent: Vec<Sent> =
+        ready(0..4).chain([Lost(VoiceLoss::Stopped)]).chain(ready(4..6)).chain([Done(1)]).collect();
+    assert_eq!(rig.sent(), sent, "nothing to say in one of them says nothing of the voice");
     rig.speak(2, &["Six."]);
-    assert_eq!(rig.sent(), [Ready(2, 0, 0), Done(2)], "at once");
+    assert_eq!(rig.sent(), [Ready(2, 0, 0), Done(2)], "at once, and the core was told already");
 }
 
 #[tokio::test(start_paused = true)]
@@ -471,6 +478,7 @@ async fn a_voice_that_is_not_there_is_no_broken_engine() {
     }
     rig.run_for(seconds(60)).await;
     assert_eq!(rig.speaking().fit(true), Ok(()));
+    assert!(!rig.sent().iter().any(|sent| matches!(sent, Lost(_))), "nor is the voice lost");
 }
 
 #[tokio::test(start_paused = true)]
@@ -598,7 +606,10 @@ async fn three_runs_past_their_limit_are_enough() {
             clock.advance(seconds(20));
             rig.pump();
         });
-        assert_eq!(rig.sent(), [Ready(n, 0, 0), Done(n)]);
+        // A run that is late can come back, so the first two are no word of a voice that is gone.
+        let lost = (n == 3).then_some(Lost(VoiceLoss::Stopped));
+        let sent: Vec<Sent> = [Ready(n, 0, 0)].into_iter().chain(lost).chain([Done(n)]).collect();
+        assert_eq!(rig.sent(), sent);
         rig.end(say, Ok(()));
     }
     rig.speak(4, &["Hm."]);
@@ -639,8 +650,9 @@ async fn a_thread_that_is_gone_leaves_no_clause_without_an_answer_and_is_noticed
             drop(say);
             rig.bell.ring();
             rig.pump();
-            let answered = [Ready(1, 0, 0), Done(1)];
-            let answered = if when == "speaking" { &answered[..] } else { &[] };
+            let lost = Lost(VoiceLoss::Stopped);
+            let answered = [Ready(1, 0, 0), lost, Done(1)];
+            let answered = if when == "speaking" { &answered[..] } else { &[lost] };
             assert_eq!(rig.sent(), answered, "{when}");
             sleep(seconds(60)).await;
             assert!(rig.speaking().fit(true).is_err(), "{when}: before the next is asked for");
@@ -648,7 +660,9 @@ async fn a_thread_that_is_gone_leaves_no_clause_without_an_answer_and_is_noticed
         rig.sent();
         rig.asked = None;
         rig.speak(1, &["Two."]);
-        assert_eq!(rig.sent(), [Ready(1, 1, 0), Done(1)], "{when}");
+        let lost = (when == "idle").then_some(Lost(VoiceLoss::Stopped));
+        let sent: Vec<Sent> = [Ready(1, 1, 0)].into_iter().chain(lost).chain([Done(1)]).collect();
+        assert_eq!(rig.sent(), sent, "{when}: told once");
         sleep(seconds(60)).await;
         assert!(rig.speaking().fit(true).is_err(), "{when}");
     }
@@ -740,9 +754,15 @@ async fn speaking_that_is_dropped_stops_its_clause_and_closes_the_queue() {
 #[tokio::test(start_paused = true)]
 async fn without_a_voice_every_reply_is_shown_and_the_process_stays() {
     let mut rig = Rig::new();
-    rig.speaking = Some(Speaking::new(None, Instant::now()));
-    rig.speak(1, &["One.", "Two."]);
-    assert_eq!(rig.sent(), [Ready(1, 0, 0), Ready(1, 1, 0), Done(1)]);
+    let why = VoiceLoss::FilesMissing;
+    rig.speaking = Some(Speaking::new(Err(why), Instant::now()));
+    assert!(rig.is_ready(), "the core is told before it asks for anything");
+    rig.pump();
+    assert_eq!(rig.sent(), [Lost(why)]);
+    for n in 1..=2 {
+        rig.speak(n, &["One.", "Two."]);
+        assert_eq!(rig.sent(), [Ready(n, 0, 0), Ready(n, 1, 0), Done(n)], "told once");
+    }
     assert!(timeout(seconds(3_600), rig.speaking().ready()).await.is_err());
     assert_eq!(rig.speaking().fit(true), Ok(()), "loading it again would not find it");
 }

@@ -3,12 +3,12 @@
 //! killed process's exit, the turn open when speech went down, and replies on the HUD while
 //! speech is down or the microphone is muted, with the HUD line's limit.
 
-use eileen_contracts::bus::BusEvent;
+use eileen_contracts::bus::{BusEvent, UserError, UserErrorKind};
 use eileen_contracts::connectors::{SidecarCmd, SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{Effect, Input, PlaybackEvent, TimerId, UserInput};
 use eileen_contracts::hud::{HudStateLine, MAX_LINE_BYTES, MicState};
 use eileen_contracts::ids::{MonoTime, TurnId};
-use eileen_contracts::speech::VoiceEvent;
+use eileen_contracts::speech::{EXIT_LIBRARY_MISSING, EXIT_MODELS_MISSING, VoiceEvent, VoiceLoss};
 
 use super::{
     Harness, ask_brain, brain_turn, delta, done, end_of_turn, events, ports, ready, speech, spoken,
@@ -123,6 +123,80 @@ fn an_exit_restarts_without_a_dump() {
     assert_eq!(effects.first(), Some(&RESTART), "{effects:?}");
     h.step(speech(ready()));
     assert_eq!(h.mic(), Some(&MicState::Listening), "back");
+}
+
+/// Code 4 is a missing model, 5 a missing ONNX Runtime. An unknown code and an end by a signal,
+/// which has none, say only that the process ended.
+#[test]
+fn a_speech_process_without_its_models_says_so_when_it_starts_again() {
+    for (code, why) in [
+        (Some(i32::from(EXIT_MODELS_MISSING)), "speech models missing"),
+        (Some(i32::from(EXIT_LIBRARY_MISSING)), "ONNX Runtime missing"),
+        (Some(1), "exited"),
+        (Some(256 + i32::from(EXIT_MODELS_MISSING)), "exited"),
+        (None, "exited"),
+    ] {
+        let mut h = Harness::booting(CoreConfig::default(), Vec::new());
+        h.step(Input::User(UserInput::SetMute(false)));
+        let effects = h.step(speech(SidecarEvent::Exited { code }));
+        let restart = timer_at(&effects, h.now_ms + 1_000).expect("restarted after 1 s");
+        let at = h.now_ms + 1_000;
+        let effects = fire(&mut h, restart, at);
+        let told: Vec<_> = events(&effects)
+            .into_iter()
+            .filter_map(|event| {
+                if let BusEvent::SidecarRestarted { which: SidecarId::Speech, reason } = event {
+                    Some(reason)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(told, [why], "{code:?}");
+    }
+}
+
+/// The sentences of the errors about the voice in `effects`.
+fn voice_errors(effects: &[Effect]) -> Vec<&str> {
+    fn of_the_voice(event: &BusEvent) -> Option<&str> {
+        let BusEvent::UserError(UserError { kind, sentence, fix }) = event else { return None };
+        assert_eq!(*fix, None, "the sentence names what to run");
+        (*kind == UserErrorKind::VoiceLost).then_some(sentence.as_str())
+    }
+    events(effects).into_iter().filter_map(of_the_voice).collect()
+}
+
+/// The speech process says it once in its life, so the core does too. The next process says it
+/// again if it has no voice either; of one that has its voice there is nothing to say.
+#[test]
+fn a_speech_process_without_its_voice_is_told_once_and_after_a_restart_only_if_it_says_so() {
+    for (why, says) in [
+        (VoiceLoss::FilesMissing, "run `eileen-speech setup`"),
+        (VoiceLoss::NotLoaded, "run `eileen-speech setup`"),
+        (VoiceLoss::Stopped, "I load it again by myself"),
+    ] {
+        let lost = || Input::Voice(VoiceEvent::VoiceLost { why });
+        let (mut h, _) = up();
+        let effects = h.step(lost());
+        let told = voice_errors(&effects);
+        assert!(told.len() == 1 && told[0].contains(says), "{why:?}: {told:?}");
+        assert!(!told[0].contains(['/', '\\']), "no path: {told:?}");
+        assert_eq!(h.mic(), Some(&MicState::Listening), "{why:?}: she hears as before");
+        let effects = h.step(typed("what time is it"));
+        assert_eq!(voice_errors(&effects), [""; 0], "{why:?}: not at a reply");
+
+        for again in [false, true] {
+            let effects = h.step(exited());
+            let at = h.now_ms + 1_000 * (1 + u64::from(again));
+            let restart = timer_at(&effects, at).expect("restarted after a backoff step");
+            let mut effects = fire(&mut h, restart, at);
+            effects.extend(h.step(speech(ready())));
+            assert_eq!(voice_errors(&effects), [""; 0], "{why:?}: the next one may have a voice");
+            if again {
+                assert_eq!(voice_errors(&h.step(lost())).len(), 1, "{why:?}: it has none either");
+            }
+        }
+    }
 }
 
 #[test]
@@ -514,4 +588,21 @@ fn muting_after_speech_went_down_keeps_what_was_lost_on_the_hud() {
         h.hud_line(),
         Some("Rivers carry water to the sea. They shape valleys. They feed lakes. And they end.")
     );
+}
+
+/// Asked before the device has reported where the mute cut her, "go on" is about words that are on
+/// the HUD by then, with the end that her speech process lost after them.
+#[test]
+fn go_on_right_after_a_mute_leaves_what_speech_lost_on_the_hud() {
+    let (mut h, _) = up();
+    let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
+    let effects = h.step(delta(turn, "Rivers carry water to the sea. They shape valleys. "));
+    let (speak, _) = spoken(&effects).remove(0);
+    h.step(Input::Voice(VoiceEvent::ClauseReady { speak, clause: 0, chars: 20, samples: 900 }));
+    h.step(done(turn));
+    h.step(exited());
+    h.step(Input::User(UserInput::SetMute(true)));
+    h.step(typed("go on"));
+    h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 0 }));
+    assert_eq!(h.hud_line(), Some("Rivers carry water to the sea. They shape valleys."));
 }

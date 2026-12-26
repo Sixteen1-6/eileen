@@ -21,20 +21,24 @@ strip 1584,860 320x164 opacity 90%
   text 1741,946 155x16 12px #b4b4bcff lines 1 "Runs code: click only"
   text 1741,962 155x16 12px #b4b4bcff lines 1 "Declines in 40 s"
 
-# a summary too long to allow
-overlay 1584,854 320x0 opacity 90%
-strip 1584,860 320x164 opacity 90%
-  fill 1584,860 320x164 r10 #18181ce6
+# a summary that needs pages
+overlay 1584,456 320x0 opacity 90%
+strip 1584,462 320x562 opacity 90%
+  fill 1584,462 320x562 r10 #18181ce6
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #f2f2f2ff
   hit 1592,984 32x32 "mute"
   text 1630,984 266x32 14px bold #f2f2f2ff lines 1 "Listening"
-  fill 1592,868 3x110 r1 #4ea1ffff
+  fill 1592,470 3x508 r1 #4ea1ffff
   fill 1671,946 64x32 r6 #3a3a44ff
   text 1671,946 64x32 12px bold centre #f2f2f2ff lines 1 "Deny"
   hit 1671,946 64x32 {"deny":"appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E01"}
-  text 1601,868 295x72 14px bold #f2f2f2ff lines 4 "rm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build"
-  text 1741,946 155x16 12px #ffb020ff lines 1 "Too long to show"
+  fill 1832,908 64x32 r6 #3a3a44ff
+  text 1832,908 64x32 12px bold centre #f2f2f2ff lines 1 "Next"
+  turn 1832,908 64x32 next of appr_01K8ZQ3V2X4Y5Z6A7B8C9D0E01 to block 0 line 24 by hand
+  text 1665,908 167x32 12px centre #b4b4bcff lines 1 "Page 1 of 2"
+  text 1601,470 295x432 14px bold #f2f2f2ff from 0 lines 24 "rm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build\nrm -r build"
+  text 1741,946 155x16 12px #ffb020ff lines 1 "Read on to allow"
   text 1741,962 155x16 12px #b4b4bcff lines 1 "Declines in 40 s"
 
 # a summary with hidden characters

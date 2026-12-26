@@ -129,50 +129,53 @@ strip 12,12 240x331 opacity 85%
   text 18,313 228x24 9px #b4b4bcff lines 2 "Each change applies at once. Say \"undo that\" to go back."
 
 # so large that the end is cut
-overlay 912,176 960x0 opacity 90%
-strip 912,194 960x798 opacity 90%
-  fill 912,194 960x798 r30 #18181ce6
+overlay 912,62 960x0 opacity 90%
+strip 912,80 960x912 opacity 90%
+  fill 912,80 960x912 r30 #18181ce6
   fill 936,872 96x96 r48 #3a3a44ff
   icon 954,890 60x60 Mic #f2f2f2ff
   hit 936,872 96x96 "mute"
   text 1050,872 798x96 42px bold #f2f2f2ff lines 1 "Listening"
-  text 936,218 702x96 42px bold #f2f2f2ff lines 1 "Settings"
-  fill 1656,218 192x96 r18 #3a3a44ff
-  text 1656,218 192x96 36px bold centre #f2f2f2ff lines 1 "Close"
-  hit 1656,218 192x96 "dismiss_panel"
-  text 936,332 912x48 36px #f2f2f2ff lines 1 "Size: 300 percent"
-  fill 936,398 168x96 r18 #3a3a44ff
-  text 936,398 168x96 36px bold centre #f2f2f2ff lines 1 "75%"
-  hit 936,398 168x96 {"set_setting":{"key":"hud.scale_pct","value":75}}
-  fill 1122,398 168x96 r18 #3a3a44ff
-  text 1122,398 168x96 36px bold centre #f2f2f2ff lines 1 "100%"
-  hit 1122,398 168x96 {"set_setting":{"key":"hud.scale_pct","value":100}}
-  fill 1308,398 168x96 r18 #3a3a44ff
-  text 1308,398 168x96 36px bold centre #f2f2f2ff lines 1 "125%"
-  hit 1308,398 168x96 {"set_setting":{"key":"hud.scale_pct","value":125}}
-  fill 1494,398 168x96 r18 #3a3a44ff
-  text 1494,398 168x96 36px bold centre #f2f2f2ff lines 1 "150%"
-  hit 1494,398 168x96 {"set_setting":{"key":"hud.scale_pct","value":150}}
-  fill 1680,398 168x96 r18 #3a3a44ff
-  text 1680,398 168x96 36px bold centre #f2f2f2ff lines 1 "200%"
-  hit 1680,398 168x96 {"set_setting":{"key":"hud.scale_pct","value":200}}
-  text 936,512 912x48 36px #f2f2f2ff lines 1 "Opacity: 90 percent"
-  fill 936,578 168x96 r18 #3a3a44ff
-  text 936,578 168x96 36px bold centre #f2f2f2ff lines 1 "30%"
-  hit 936,578 168x96 {"set_setting":{"key":"hud.opacity_pct","value":30}}
-  fill 1122,578 168x96 r18 #3a3a44ff
-  text 1122,578 168x96 36px bold centre #f2f2f2ff lines 1 "50%"
-  hit 1122,578 168x96 {"set_setting":{"key":"hud.opacity_pct","value":50}}
-  fill 1308,578 168x96 r18 #3a3a44ff
-  text 1308,578 168x96 36px bold centre #f2f2f2ff lines 1 "70%"
-  hit 1308,578 168x96 {"set_setting":{"key":"hud.opacity_pct","value":70}}
-  fill 1494,578 168x96 r18 #4ea1ffff
-  text 1494,578 168x96 36px bold centre #101014ff lines 1 "90%"
-  fill 1680,578 168x96 r18 #3a3a44ff
-  text 1680,578 168x96 36px bold centre #f2f2f2ff lines 1 "100%"
-  hit 1680,578 168x96 {"set_setting":{"key":"hud.opacity_pct","value":100}}
-  text 936,692 912x96 36px #b4b4bcff lines 2 "Questions and panels show at 85 percent or more, to stay readable."
-  text 936,806 912x48 36px #b4b4bcff lines 1 "3 more rows did not fit"
+  text 936,104 702x96 42px bold #f2f2f2ff lines 1 "Settings"
+  fill 1656,104 192x96 r18 #3a3a44ff
+  text 1656,104 192x96 36px bold centre #f2f2f2ff lines 1 "Close"
+  hit 1656,104 192x96 "dismiss_panel"
+  text 936,218 912x48 36px #f2f2f2ff lines 1 "Size: 300 percent"
+  fill 936,284 168x96 r18 #3a3a44ff
+  text 936,284 168x96 36px bold centre #f2f2f2ff lines 1 "75%"
+  hit 936,284 168x96 {"set_setting":{"key":"hud.scale_pct","value":75}}
+  fill 1122,284 168x96 r18 #3a3a44ff
+  text 1122,284 168x96 36px bold centre #f2f2f2ff lines 1 "100%"
+  hit 1122,284 168x96 {"set_setting":{"key":"hud.scale_pct","value":100}}
+  fill 1308,284 168x96 r18 #3a3a44ff
+  text 1308,284 168x96 36px bold centre #f2f2f2ff lines 1 "125%"
+  hit 1308,284 168x96 {"set_setting":{"key":"hud.scale_pct","value":125}}
+  fill 1494,284 168x96 r18 #3a3a44ff
+  text 1494,284 168x96 36px bold centre #f2f2f2ff lines 1 "150%"
+  hit 1494,284 168x96 {"set_setting":{"key":"hud.scale_pct","value":150}}
+  fill 1680,284 168x96 r18 #3a3a44ff
+  text 1680,284 168x96 36px bold centre #f2f2f2ff lines 1 "200%"
+  hit 1680,284 168x96 {"set_setting":{"key":"hud.scale_pct","value":200}}
+  text 936,398 912x48 36px #f2f2f2ff lines 1 "Opacity: 90 percent"
+  fill 936,464 168x96 r18 #3a3a44ff
+  text 936,464 168x96 36px bold centre #f2f2f2ff lines 1 "30%"
+  hit 936,464 168x96 {"set_setting":{"key":"hud.opacity_pct","value":30}}
+  fill 1122,464 168x96 r18 #3a3a44ff
+  text 1122,464 168x96 36px bold centre #f2f2f2ff lines 1 "50%"
+  hit 1122,464 168x96 {"set_setting":{"key":"hud.opacity_pct","value":50}}
+  fill 1308,464 168x96 r18 #3a3a44ff
+  text 1308,464 168x96 36px bold centre #f2f2f2ff lines 1 "70%"
+  hit 1308,464 168x96 {"set_setting":{"key":"hud.opacity_pct","value":70}}
+  fill 1494,464 168x96 r18 #4ea1ffff
+  text 1494,464 168x96 36px bold centre #101014ff lines 1 "90%"
+  fill 1680,464 168x96 r18 #3a3a44ff
+  text 1680,464 168x96 36px bold centre #f2f2f2ff lines 1 "100%"
+  hit 1680,464 168x96 {"set_setting":{"key":"hud.opacity_pct","value":100}}
+  text 936,578 912x96 36px #b4b4bcff lines 2 "Questions and panels show at 85 percent or more, to stay readable."
+  fill 1656,758 192x96 r18 #3a3a44ff
+  text 1656,758 192x96 36px bold centre #f2f2f2ff lines 1 "Next"
+  turn 1656,758 192x96 next to block 3 line 0
+  text 1128,758 528x96 36px centre #b4b4bcff lines 1 "Page 1 of 3"
 
 # high contrast
 overlay 1584,594 320x0 opacity 100%

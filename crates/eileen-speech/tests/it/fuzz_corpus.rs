@@ -51,8 +51,9 @@ fn download_head_corpus_replays() {
 #[test]
 fn every_kind_has_a_valid_seed() {
     let corpus = fuzz_dir().join("corpus/speech_frame");
-    for kind in FrameKind::ALL {
-        let seed = corpus.join(format!("{kind:?}").to_ascii_lowercase());
+    let kinds = FrameKind::ALL.map(|kind| (format!("{kind:?}").to_ascii_lowercase(), kind));
+    for (name, kind) in kinds.into_iter().chain([("event-voice-lost".into(), FrameKind::Event)]) {
+        let seed = corpus.join(name);
         let bytes = std::fs::read(&seed).unwrap();
         let (header, body) = bytes.split_first_chunk().unwrap();
         let (found, header) = FrameHeader::decode(header).unwrap();

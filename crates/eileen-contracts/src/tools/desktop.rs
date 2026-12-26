@@ -90,6 +90,16 @@ impl fmt::Display for SnapshotId {
     }
 }
 
+/// An element that `desktop_tree` or `desktop_wait_for` listed. An index means nothing without the
+/// read it is from: in the next one it can be another element's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+pub struct ElementRef {
+    /// The `snapshot_id` of that answer.
+    pub snapshot_id: SnapshotId,
+    /// The element's index in it.
+    pub index: u32,
+}
+
 /// `desktop_screenshot`. Tier 0.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 pub struct DesktopScreenshot {
@@ -131,9 +141,10 @@ pub enum ShotTarget {
 pub struct DesktopClickElement {
     /// The window.
     pub hwnd: i64,
-    /// The element's index from `desktop_tree`.
-    pub element: u32,
-    /// How to find it again if the index moved.
+    /// The element, which only a replay may leave out. When it no longer reads as it did, the call
+    /// is refused.
+    pub element: Option<ElementRef>,
+    /// The element as a recorded step knows it, in place of `element`. Only a replay may give one.
     pub selector: Option<Selector>,
 }
 
@@ -142,8 +153,11 @@ pub struct DesktopClickElement {
 pub struct DesktopSetValue {
     /// The window.
     pub hwnd: i64,
-    /// The element's index.
-    pub element: u32,
+    /// The element, which only a replay may leave out. When it no longer reads as it did, the call
+    /// is refused.
+    pub element: Option<ElementRef>,
+    /// The element as a recorded step knows it, in place of `element`. Only a replay may give one.
+    pub selector: Option<Selector>,
     /// The value.
     pub value: String,
 }
@@ -153,8 +167,10 @@ pub struct DesktopSetValue {
 pub struct DesktopTypeText {
     /// The window.
     pub hwnd: i64,
-    /// The element to focus first.
-    pub element: Option<u32>,
+    /// The element to focus first. When it no longer reads as it did, the call is refused.
+    pub element: Option<ElementRef>,
+    /// The same as a recorded step knows it, in place of `element`. Only a replay may give one.
+    pub selector: Option<Selector>,
     /// The text, at most 2,000 characters.
     #[schemars(length(max = TEXT_MAX_CHARS))]
     pub text: String,
@@ -405,8 +421,8 @@ pub enum InsertTarget {
     Element {
         /// The window.
         hwnd: i64,
-        /// The element's index.
-        element: u32,
+        /// The element. When it no longer reads as it did, the call is refused.
+        element: ElementRef,
     },
     /// A window's focused element.
     Window {
@@ -466,6 +482,7 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<DesktopWindows>();
     r.add::<DesktopTree>();
     r.add::<SnapshotId>();
+    r.add::<ElementRef>();
     r.add::<DesktopScreenshot>();
     r.add::<ShotTarget>();
     r.add::<DesktopClickElement>();

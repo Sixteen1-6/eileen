@@ -19,17 +19,17 @@ const BACK_WIDTH: u32 = 128;
 
 /// The machine panel's title and blocks.
 pub(super) fn panel(view: &MachineView, ctx: Ctx<'_>) -> Panel {
-    let mut blocks = vec![Block::body(&view.summary, 3, ctx)];
+    let mut blocks = vec![Block::body(&view.summary, ctx)];
     if !view.paused.is_empty() {
-        blocks.push(Block::Heading("Paused now".to_owned()));
+        blocks.push(Block::heading("Paused now", ctx));
         blocks.extend(view.paused.iter().map(|pause| paused(pause, ctx)));
     }
     if !view.choices.is_empty() {
-        blocks.push(Block::Heading("The plan".to_owned()));
+        blocks.push(Block::heading("The plan", ctx));
         blocks.extend(view.choices.iter().map(|row| choice(row, ctx)));
     }
     if !view.staged.is_empty() {
-        blocks.push(Block::Heading("Optional features".to_owned()));
+        blocks.push(Block::heading("Optional features", ctx));
         blocks.extend(view.staged.iter().map(|feature| staged(feature, ctx)));
     }
     let lines = [
@@ -38,16 +38,17 @@ pub(super) fn panel(view: &MachineView, ctx: Ctx<'_>) -> Panel {
     ];
     for (heading, lines) in lines {
         if !lines.is_empty() {
-            blocks.push(Block::Heading(heading.to_owned()));
-            blocks.extend(lines.into_iter().map(|line| Block::line(line, Tone::Plain, 2, ctx)));
+            blocks.push(Block::heading(heading, ctx));
+            blocks.extend(lines.into_iter().map(|line| Block::line(line, Tone::Plain, ctx)));
         }
     }
     if !view.benches.is_empty() {
-        blocks.push(Block::Heading("Last measurements".to_owned()));
-        let line = |bench| Block::line(&measured(bench), Tone::Plain, 2, ctx);
+        blocks.push(Block::heading("Last measurements", ctx));
+        let line = |bench| Block::line(&measured(bench), Tone::Plain, ctx);
         blocks.extend(view.benches.iter().map(line));
     }
-    Panel { title: format!("This PC: {}", class(view.class)), blocks }
+    // The rows of what is paused come and go at any time.
+    Panel { unlisted: Some(0), ..Panel::new(format!("This PC: {}", class(view.class)), blocks) }
 }
 
 /// The class in words.

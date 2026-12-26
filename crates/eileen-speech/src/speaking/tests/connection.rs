@@ -84,7 +84,7 @@ async fn a_voice_that_hangs_never_stops_the_listening_and_ends_the_process_once_
     let clock = Arc::new(Paused { runtime: Handle::current(), start });
     let (voice, thread) = Voice::start(synth, clock).unwrap();
     let heard = Rc::new(Cell::new(0));
-    let speaking = Speaking::new(Some(voice), start + seconds(60));
+    let speaking = Speaking::new(Ok(voice), start + seconds(60));
     let mut stages = Voiced { speaking, heard: Rc::clone(&heard) };
 
     let (core_side, speech_side) = tokio::io::duplex(64 * 1024);

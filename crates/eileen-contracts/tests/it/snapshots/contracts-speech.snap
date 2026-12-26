@@ -1369,6 +1369,48 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "mic_elsewhere_at"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Eileen has no voice for as long as this speech process lives, so replies are only shown:\nsent once, at the start of the connection or when the voice stops working. Listening goes on.",
+          "properties": {
+            "voice_lost": {
+              "properties": {
+                "why": {
+                  "$ref": "#/$defs/VoiceLoss",
+                  "description": "Why."
+                }
+              },
+              "required": [
+                "why"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "voice_lost"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "VoiceLoss": {
+      "description": "Why the speech process has no voice, as far as it matters to what the person can do.",
+      "oneOf": [
+        {
+          "const": "files_missing",
+          "description": "Files of its model are not in the data folder; `eileen-speech setup` fetches them.",
+          "type": "string"
+        },
+        {
+          "const": "not_loaded",
+          "description": "Its files are there, and it did not load, or not in time.",
+          "type": "string"
+        },
+        {
+          "const": "stopped",
+          "description": "It loaded and then failed too often. The process ends for it once nothing is said, and the\nnext one loads the voice again.",
+          "type": "string"
         }
       ]
     }

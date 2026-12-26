@@ -9,7 +9,7 @@ expression: table
 {"cancel_job":"job_00000000050000000000000001"}: after 500 ms
 "pause_desktop_jobs": at once
 "continue_desktop_jobs": after 500 ms, never while the display is out of date
-"save_scenario": after 500 ms, never while the display is out of date
+{"save_scenario":{"turn":"turn_00000000070000000000000003"}}: after 500 ms
 "dismiss_panel": after 500 ms, never while the display is out of date
 {"approve_skill_line":{"line":3,"skill":"rename-photos"}}: after 500 ms, never while the display is out of date
 {"approve_draft":{"skill":"rename-photos"}}: after 500 ms, never while the display is out of date
@@ -32,5 +32,8 @@ expression: table
 {"first_run":{"choice":"surprise","consent_own_voice":true}}: after 500 ms
 {"start_anyway":"job_00000000050000000000000001"}: after 500 ms
 {"fix":{"error":2}}: after 500 ms, never while the display is out of date
-"back": after 500 ms, never while the display is out of date
+{"back":{"show":"call_00000000080000000000000005"}}: after 500 ms
+"end_bypass": at once
+"show_bypassed": after 500 ms
+{"pages":{"back":true,"next":false}}: after 500 ms
 {"drop_file":{"path":"C:\\Users\\me\\clip.wav"}}: after 500 ms

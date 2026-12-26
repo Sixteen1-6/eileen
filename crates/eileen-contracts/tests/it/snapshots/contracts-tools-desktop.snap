@@ -6,19 +6,23 @@ source: crates/eileen-contracts/tests/it/schemas.rs
     "ClickElementOutput": {
       "description": "What `desktop_click_element` returns.",
       "properties": {
-        "element": {
-          "description": "The element actually invoked, which can change after a selector match.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
-        },
         "foreground_changed": {
           "description": "Whether the invocation changed the foreground window.",
           "type": "boolean"
+        },
+        "selector": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Selector"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the element is known by, for a step that is recorded. `None` when nothing but its place\ntells it from another one."
         }
       },
       "required": [
-        "element",
         "foreground_changed"
       ],
       "type": "object"
@@ -82,10 +86,15 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "`desktop_click_element`: invoke an element through UI Automation. Tier 1, or 2 for\nsend-like names.",
       "properties": {
         "element": {
-          "description": "The element's index from `desktop_tree`.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElementRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The element, which only a replay may leave out. When it no longer reads as it did, the call\nis refused."
         },
         "hwnd": {
           "description": "The window.",
@@ -101,12 +110,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "type": "null"
             }
           ],
-          "description": "How to find it again if the index moved."
+          "description": "The element as a recorded step knows it, in place of `element`. Only a replay may give one."
         }
       },
       "required": [
-        "hwnd",
-        "element"
+        "hwnd"
       ],
       "type": "object"
     },
@@ -304,15 +312,31 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "`desktop_set_value`. Tier 1; refuses password fields.",
       "properties": {
         "element": {
-          "description": "The element's index.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElementRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The element, which only a replay may leave out. When it no longer reads as it did, the call\nis refused."
         },
         "hwnd": {
           "description": "The window.",
           "format": "int64",
           "type": "integer"
+        },
+        "selector": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Selector"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The element as a recorded step knows it, in place of `element`. Only a replay may give one."
         },
         "value": {
           "description": "The value.",
@@ -321,7 +345,6 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       },
       "required": [
         "hwnd",
-        "element",
         "value"
       ],
       "type": "object"
@@ -401,18 +424,31 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "`desktop_type_text`. Tier 1 (2 in terminals and unknown targets); takes the foreground.",
       "properties": {
         "element": {
-          "description": "The element to focus first.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElementRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The element to focus first. When it no longer reads as it did, the call is refused."
         },
         "hwnd": {
           "description": "The window.",
           "format": "int64",
           "type": "integer"
+        },
+        "selector": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Selector"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The same as a recorded step knows it, in place of `element`. Only a replay may give one."
         },
         "text": {
           "description": "The text, at most 2,000 characters.",
@@ -541,6 +577,26 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ],
       "type": "object"
     },
+    "ElementRef": {
+      "description": "An element that `desktop_tree` or `desktop_wait_for` listed. An index means nothing without the\nread it is from: in the next one it can be another element's.",
+      "properties": {
+        "index": {
+          "description": "The element's index in it.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_id": {
+          "$ref": "#/$defs/SnapshotId",
+          "description": "The `snapshot_id` of that answer."
+        }
+      },
+      "required": [
+        "snapshot_id",
+        "index"
+      ],
+      "type": "object"
+    },
     "ImageMapping": {
       "description": "How to map a pixel in a capture to the virtual screen.",
       "properties": {
@@ -569,10 +625,10 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "type": "object"
     },
     "IndexedElement": {
-      "description": "An element a later action can address by window and index.",
+      "description": "An element that a later action can name.",
       "properties": {
         "index": {
-          "description": "The index accepted by `desktop_click_element` and the text tools.",
+          "description": "Its index in the read, which names it together with the read's `snapshot_id`.",
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
@@ -620,10 +676,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "element": {
               "properties": {
                 "element": {
-                  "description": "The element's index.",
-                  "format": "uint32",
-                  "minimum": 0,
-                  "type": "integer"
+                  "$ref": "#/$defs/ElementRef",
+                  "description": "The element. When it no longer reads as it did, the call is refused."
                 },
                 "hwnd": {
                   "description": "The window.",
@@ -689,13 +743,15 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "integer"
         },
         "element": {
-          "description": "The element index when known.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElementRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The element, when the call named one."
         },
         "verified": {
           "description": "Whether a read-back confirmed the insertion.",
@@ -877,7 +933,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "properties": {
         "partial": {
           "default": false,
-          "description": "Whether the selection may hold more than this text: what comes after it, or something that\nis no text, such as a picture or a table. To put a new text in its place would delete that.",
+          "description": "Whether the selection may hold more than this text: what comes after it, a secret that is\ncovered, or something that is no text, such as a picture or a table. To put a new text in its\nplace would delete that.",
           "type": "boolean"
         },
         "selection": {
@@ -897,11 +953,16 @@ source: crates/eileen-contracts/tests/it/schemas.rs
     "SetValueOutput": {
       "description": "What `desktop_set_value` returns.",
       "properties": {
-        "element": {
-          "description": "The element whose value was replaced.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
+        "selector": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Selector"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the element is known by, as in [`ClickElementOutput::selector`]."
         },
         "verified": {
           "description": "Whether the read-back matched the requested value.",
@@ -909,7 +970,6 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         }
       },
       "required": [
-        "element",
         "verified"
       ],
       "type": "object"
@@ -1075,7 +1135,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "properties": {
         "delta": {
           "$ref": "#/$defs/DesktopDelta",
-          "description": "The sequence to use for the next call and the changes since `since_seq`, if requested."
+          "description": "The number of this state, for `since_seq` in a later call. It lists no changes: when there\nare some, `state` has all that is so now."
         },
         "state": {
           "anyOf": [
@@ -1086,7 +1146,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "type": "null"
             }
           ],
-          "description": "The cached snapshot, or `None` when only changes were requested."
+          "description": "What the user is looking at, or `None` when nothing has changed since `since_seq`."
         }
       },
       "required": [
@@ -1135,6 +1195,17 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "format": "uint32",
           "minimum": 0,
           "type": "integer"
+        },
+        "selector": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Selector"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "What the element that was focused first is known by, as in\n[`ClickElementOutput::selector`]. `None` when the call named none."
         },
         "verified": {
           "description": "Whether the read-back matched the text.",
@@ -1944,6 +2015,26 @@ source: crates/eileen-contracts/tests/it/schemas.rs
     },
     "desktop_click_element": {
       "$defs": {
+        "ElementRef": {
+          "description": "An element that `desktop_tree` or `desktop_wait_for` listed. An index means nothing without the\nread it is from: in the next one it can be another element's.",
+          "properties": {
+            "index": {
+              "description": "The element's index in it.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "snapshot_id": {
+              "$ref": "#/$defs/SnapshotId",
+              "description": "The `snapshot_id` of that answer."
+            }
+          },
+          "required": [
+            "snapshot_id",
+            "index"
+          ],
+          "type": "object"
+        },
         "Selector": {
           "additionalProperties": false,
           "description": "How an element is found again: by its process, window and its own identity. Unknown fields\nare refused, so a misspelt field never widens the match.",
@@ -2025,16 +2116,27 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             }
           },
           "type": "object"
+        },
+        "SnapshotId": {
+          "description": "One read of a window, which element indexes belong to. Only the session it was given to can use\nit, until its job ends or it has read four more windows.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "`desktop_click_element`: invoke an element through UI Automation. Tier 1, or 2 for\nsend-like names.",
       "properties": {
         "element": {
-          "description": "The element's index from `desktop_tree`.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElementRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The element, which only a replay may leave out. When it no longer reads as it did, the call\nis refused."
         },
         "hwnd": {
           "description": "The window.",
@@ -2050,12 +2152,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "type": "null"
             }
           ],
-          "description": "How to find it again if the index moved."
+          "description": "The element as a recorded step knows it, in place of `element`. Only a replay may give one."
         }
       },
       "required": [
-        "hwnd",
-        "element"
+        "hwnd"
       ],
       "title": "DesktopClickElement",
       "type": "object"
@@ -2135,6 +2236,26 @@ source: crates/eileen-contracts/tests/it/schemas.rs
     },
     "desktop_insert_text": {
       "$defs": {
+        "ElementRef": {
+          "description": "An element that `desktop_tree` or `desktop_wait_for` listed. An index means nothing without the\nread it is from: in the next one it can be another element's.",
+          "properties": {
+            "index": {
+              "description": "The element's index in it.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "snapshot_id": {
+              "$ref": "#/$defs/SnapshotId",
+              "description": "The `snapshot_id` of that answer."
+            }
+          },
+          "required": [
+            "snapshot_id",
+            "index"
+          ],
+          "type": "object"
+        },
         "FieldCategory": {
           "description": "What kind of field text goes into, for dictation and insertion.",
           "oneOf": [
@@ -2195,10 +2316,8 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "element": {
                   "properties": {
                     "element": {
-                      "description": "The element's index.",
-                      "format": "uint32",
-                      "minimum": 0,
-                      "type": "integer"
+                      "$ref": "#/$defs/ElementRef",
+                      "description": "The element. When it no longer reads as it did, the call is refused."
                     },
                     "hwnd": {
                       "description": "The window.",
@@ -2242,6 +2361,12 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               "type": "object"
             }
           ]
+        },
+        "SnapshotId": {
+          "description": "One read of a window, which element indexes belong to. Only the session it was given to can use\nit, until its job ends or it has read four more windows.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
         }
       },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -2533,19 +2658,145 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "type": "object"
     },
     "desktop_set_value": {
+      "$defs": {
+        "ElementRef": {
+          "description": "An element that `desktop_tree` or `desktop_wait_for` listed. An index means nothing without the\nread it is from: in the next one it can be another element's.",
+          "properties": {
+            "index": {
+              "description": "The element's index in it.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "snapshot_id": {
+              "$ref": "#/$defs/SnapshotId",
+              "description": "The `snapshot_id` of that answer."
+            }
+          },
+          "required": [
+            "snapshot_id",
+            "index"
+          ],
+          "type": "object"
+        },
+        "Selector": {
+          "additionalProperties": false,
+          "description": "How an element is found again: by its process, window and its own identity. Unknown fields\nare refused, so a misspelt field never widens the match.",
+          "properties": {
+            "ancestors": {
+              "default": [],
+              "description": "Its ancestors, nearest first.",
+              "items": {
+                "$ref": "#/$defs/SelectorStep"
+              },
+              "type": "array"
+            },
+            "automation_id": {
+              "description": "The element's automation id (a page sets it in a browser).",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-eileen-text": "untrusted"
+            },
+            "control_type": {
+              "description": "The element's control type.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "description": "The element's name.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-eileen-text": "untrusted"
+            },
+            "process": {
+              "description": "The process name.",
+              "type": "string"
+            },
+            "window_class": {
+              "description": "The window class.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "process"
+          ],
+          "type": "object"
+        },
+        "SelectorStep": {
+          "additionalProperties": false,
+          "description": "One ancestor of a selected element.",
+          "properties": {
+            "automation_id": {
+              "description": "Its automation id (a page sets it in a browser).",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-eileen-text": "untrusted"
+            },
+            "control_type": {
+              "description": "Its control type.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "description": "Its name.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-eileen-text": "untrusted"
+            }
+          },
+          "type": "object"
+        },
+        "SnapshotId": {
+          "description": "One read of a window, which element indexes belong to. Only the session it was given to can use\nit, until its job ends or it has read four more windows.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "`desktop_set_value`. Tier 1; refuses password fields.",
       "properties": {
         "element": {
-          "description": "The element's index.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": "integer"
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElementRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The element, which only a replay may leave out. When it no longer reads as it did, the call\nis refused."
         },
         "hwnd": {
           "description": "The window.",
           "format": "int64",
           "type": "integer"
+        },
+        "selector": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Selector"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The element as a recorded step knows it, in place of `element`. Only a replay may give one."
         },
         "value": {
           "description": "The value.",
@@ -2554,7 +2805,6 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       },
       "required": [
         "hwnd",
-        "element",
         "value"
       ],
       "title": "DesktopSetValue",
@@ -2642,22 +2892,145 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "type": "object"
     },
     "desktop_type_text": {
+      "$defs": {
+        "ElementRef": {
+          "description": "An element that `desktop_tree` or `desktop_wait_for` listed. An index means nothing without the\nread it is from: in the next one it can be another element's.",
+          "properties": {
+            "index": {
+              "description": "The element's index in it.",
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "snapshot_id": {
+              "$ref": "#/$defs/SnapshotId",
+              "description": "The `snapshot_id` of that answer."
+            }
+          },
+          "required": [
+            "snapshot_id",
+            "index"
+          ],
+          "type": "object"
+        },
+        "Selector": {
+          "additionalProperties": false,
+          "description": "How an element is found again: by its process, window and its own identity. Unknown fields\nare refused, so a misspelt field never widens the match.",
+          "properties": {
+            "ancestors": {
+              "default": [],
+              "description": "Its ancestors, nearest first.",
+              "items": {
+                "$ref": "#/$defs/SelectorStep"
+              },
+              "type": "array"
+            },
+            "automation_id": {
+              "description": "The element's automation id (a page sets it in a browser).",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-eileen-text": "untrusted"
+            },
+            "control_type": {
+              "description": "The element's control type.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "description": "The element's name.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-eileen-text": "untrusted"
+            },
+            "process": {
+              "description": "The process name.",
+              "type": "string"
+            },
+            "window_class": {
+              "description": "The window class.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "process"
+          ],
+          "type": "object"
+        },
+        "SelectorStep": {
+          "additionalProperties": false,
+          "description": "One ancestor of a selected element.",
+          "properties": {
+            "automation_id": {
+              "description": "Its automation id (a page sets it in a browser).",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-eileen-text": "untrusted"
+            },
+            "control_type": {
+              "description": "Its control type.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "name": {
+              "description": "Its name.",
+              "type": [
+                "string",
+                "null"
+              ],
+              "x-eileen-text": "untrusted"
+            }
+          },
+          "type": "object"
+        },
+        "SnapshotId": {
+          "description": "One read of a window, which element indexes belong to. Only the session it was given to can use\nit, until its job ends or it has read four more windows.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "description": "`desktop_type_text`. Tier 1 (2 in terminals and unknown targets); takes the foreground.",
       "properties": {
         "element": {
-          "description": "The element to focus first.",
-          "format": "uint32",
-          "minimum": 0,
-          "type": [
-            "integer",
-            "null"
-          ]
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ElementRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The element to focus first. When it no longer reads as it did, the call is refused."
         },
         "hwnd": {
           "description": "The window.",
           "format": "int64",
           "type": "integer"
+        },
+        "selector": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Selector"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "The same as a recorded step knows it, in place of `element`. Only a replay may give one."
         },
         "text": {
           "description": "The text, at most 2,000 characters.",
@@ -3294,22 +3667,110 @@ source: crates/eileen-contracts/tests/it/schemas.rs
     },
     "desktop_click_element": {
       "": {
+        "$defs": {
+          "Selector": {
+            "additionalProperties": false,
+            "description": "How an element is found again: by its process, window and its own identity. Unknown fields\nare refused, so a misspelt field never widens the match.",
+            "properties": {
+              "ancestors": {
+                "default": [],
+                "description": "Its ancestors, nearest first.",
+                "items": {
+                  "$ref": "#/$defs/SelectorStep"
+                },
+                "type": "array"
+              },
+              "automation_id": {
+                "description": "The element's automation id (a page sets it in a browser).",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              },
+              "control_type": {
+                "description": "The element's control type.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "description": "The element's name.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              },
+              "process": {
+                "description": "The process name.",
+                "type": "string"
+              },
+              "window_class": {
+                "description": "The window class.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "process"
+            ],
+            "type": "object"
+          },
+          "SelectorStep": {
+            "additionalProperties": false,
+            "description": "One ancestor of a selected element.",
+            "properties": {
+              "automation_id": {
+                "description": "Its automation id (a page sets it in a browser).",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              },
+              "control_type": {
+                "description": "Its control type.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "description": "Its name.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              }
+            },
+            "type": "object"
+          }
+        },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "description": "What `desktop_click_element` returns.",
         "properties": {
-          "element": {
-            "description": "The element actually invoked, which can change after a selector match.",
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
-          },
           "foreground_changed": {
             "description": "Whether the invocation changed the foreground window.",
             "type": "boolean"
+          },
+          "selector": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Selector"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the element is known by, for a step that is recorded. `None` when nothing but its place\ntells it from another one."
           }
         },
         "required": [
-          "element",
           "foreground_changed"
         ],
         "title": "ClickElementOutput",
@@ -3358,6 +3819,26 @@ source: crates/eileen-contracts/tests/it/schemas.rs
     "desktop_insert_text": {
       "": {
         "$defs": {
+          "ElementRef": {
+            "description": "An element that `desktop_tree` or `desktop_wait_for` listed. An index means nothing without the\nread it is from: in the next one it can be another element's.",
+            "properties": {
+              "index": {
+                "description": "The element's index in it.",
+                "format": "uint32",
+                "minimum": 0,
+                "type": "integer"
+              },
+              "snapshot_id": {
+                "$ref": "#/$defs/SnapshotId",
+                "description": "The `snapshot_id` of that answer."
+              }
+            },
+            "required": [
+              "snapshot_id",
+              "index"
+            ],
+            "type": "object"
+          },
           "FieldCategory": {
             "description": "What kind of field text goes into, for dictation and insertion.",
             "oneOf": [
@@ -3403,6 +3884,12 @@ source: crates/eileen-contracts/tests/it/schemas.rs
               }
             ]
           },
+          "SnapshotId": {
+            "description": "One read of a window, which element indexes belong to. Only the session it was given to can use\nit, until its job ends or it has read four more windows.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "WindowRef": {
             "description": "A window, by handle and process.",
             "properties": {
@@ -3446,13 +3933,15 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "type": "integer"
           },
           "element": {
-            "description": "The element index when known.",
-            "format": "uint32",
-            "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ElementRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The element, when the call named one."
           },
           "verified": {
             "description": "Whether a read-back confirmed the insertion.",
@@ -3823,7 +4312,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "properties": {
           "partial": {
             "default": false,
-            "description": "Whether the selection may hold more than this text: what comes after it, or something that\nis no text, such as a picture or a table. To put a new text in its place would delete that.",
+            "description": "Whether the selection may hold more than this text: what comes after it, a secret that is\ncovered, or something that is no text, such as a picture or a table. To put a new text in its\nplace would delete that.",
             "type": "boolean"
           },
           "selection": {
@@ -3844,14 +4333,103 @@ source: crates/eileen-contracts/tests/it/schemas.rs
     },
     "desktop_set_value": {
       "": {
+        "$defs": {
+          "Selector": {
+            "additionalProperties": false,
+            "description": "How an element is found again: by its process, window and its own identity. Unknown fields\nare refused, so a misspelt field never widens the match.",
+            "properties": {
+              "ancestors": {
+                "default": [],
+                "description": "Its ancestors, nearest first.",
+                "items": {
+                  "$ref": "#/$defs/SelectorStep"
+                },
+                "type": "array"
+              },
+              "automation_id": {
+                "description": "The element's automation id (a page sets it in a browser).",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              },
+              "control_type": {
+                "description": "The element's control type.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "description": "The element's name.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              },
+              "process": {
+                "description": "The process name.",
+                "type": "string"
+              },
+              "window_class": {
+                "description": "The window class.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "process"
+            ],
+            "type": "object"
+          },
+          "SelectorStep": {
+            "additionalProperties": false,
+            "description": "One ancestor of a selected element.",
+            "properties": {
+              "automation_id": {
+                "description": "Its automation id (a page sets it in a browser).",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              },
+              "control_type": {
+                "description": "Its control type.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "description": "Its name.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              }
+            },
+            "type": "object"
+          }
+        },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "description": "What `desktop_set_value` returns.",
         "properties": {
-          "element": {
-            "description": "The element whose value was replaced.",
-            "format": "uint32",
-            "minimum": 0,
-            "type": "integer"
+          "selector": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Selector"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the element is known by, as in [`ClickElementOutput::selector`]."
           },
           "verified": {
             "description": "Whether the read-back matched the requested value.",
@@ -3859,7 +4437,6 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           }
         },
         "required": [
-          "element",
           "verified"
         ],
         "title": "SetValueOutput",
@@ -4298,7 +4875,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "description": "One monitor.",
             "properties": {
               "device_path": {
-                "description": "Its device path, for example `\\\\.\\DISPLAY1`.",
+                "description": "Its device path, for example `\\\\?\\DISPLAY#GSM5B09#...`. The short name `\\\\.\\DISPLAY1` can go\nto another monitor.",
                 "type": "string"
               },
               "dpi": {
@@ -4650,7 +5227,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "properties": {
           "delta": {
             "$ref": "#/$defs/DesktopDelta",
-            "description": "The sequence to use for the next call and the changes since `since_seq`, if requested."
+            "description": "The number of this state, for `since_seq` in a later call. It lists no changes: when there\nare some, `state` has all that is so now."
           },
           "state": {
             "anyOf": [
@@ -4661,7 +5238,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
                 "type": "null"
               }
             ],
-            "description": "The cached snapshot, or `None` when only changes were requested."
+            "description": "What the user is looking at, or `None` when nothing has changed since `since_seq`."
           }
         },
         "required": [
@@ -4725,10 +5302,10 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "type": "object"
           },
           "IndexedElement": {
-            "description": "An element a later action can address by window and index.",
+            "description": "An element that a later action can name.",
             "properties": {
               "index": {
-                "description": "The index accepted by `desktop_click_element` and the text tools.",
+                "description": "Its index in the read, which names it together with the read's `snapshot_id`.",
                 "format": "uint32",
                 "minimum": 0,
                 "type": "integer"
@@ -4860,6 +5437,90 @@ source: crates/eileen-contracts/tests/it/schemas.rs
     },
     "desktop_type_text": {
       "": {
+        "$defs": {
+          "Selector": {
+            "additionalProperties": false,
+            "description": "How an element is found again: by its process, window and its own identity. Unknown fields\nare refused, so a misspelt field never widens the match.",
+            "properties": {
+              "ancestors": {
+                "default": [],
+                "description": "Its ancestors, nearest first.",
+                "items": {
+                  "$ref": "#/$defs/SelectorStep"
+                },
+                "type": "array"
+              },
+              "automation_id": {
+                "description": "The element's automation id (a page sets it in a browser).",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              },
+              "control_type": {
+                "description": "The element's control type.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "description": "The element's name.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              },
+              "process": {
+                "description": "The process name.",
+                "type": "string"
+              },
+              "window_class": {
+                "description": "The window class.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "process"
+            ],
+            "type": "object"
+          },
+          "SelectorStep": {
+            "additionalProperties": false,
+            "description": "One ancestor of a selected element.",
+            "properties": {
+              "automation_id": {
+                "description": "Its automation id (a page sets it in a browser).",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              },
+              "control_type": {
+                "description": "Its control type.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "description": "Its name.",
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "x-eileen-text": "untrusted"
+              }
+            },
+            "type": "object"
+          }
+        },
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "description": "What `desktop_type_text` returns.",
         "properties": {
@@ -4868,6 +5529,17 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
+          },
+          "selector": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Selector"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the element that was focused first is known by, as in\n[`ClickElementOutput::selector`]. `None` when the call named none."
           },
           "verified": {
             "description": "Whether the read-back matched the text.",
@@ -5090,10 +5762,10 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "type": "object"
           },
           "IndexedElement": {
-            "description": "An element a later action can address by window and index.",
+            "description": "An element that a later action can name.",
             "properties": {
               "index": {
-                "description": "The index accepted by `desktop_click_element` and the text tools.",
+                "description": "Its index in the read, which names it together with the read's `snapshot_id`.",
                 "format": "uint32",
                 "minimum": 0,
                 "type": "integer"

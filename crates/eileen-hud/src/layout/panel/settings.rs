@@ -10,7 +10,7 @@ use eileen_contracts::hud::{Corner, HudInput, HudLayout};
 use eileen_contracts::ids::Personal;
 use serde_json::Value;
 
-use super::{Block, Choice, Ctx, GAP, Panel, Tone, setting_height};
+use super::{Block, Choice, Ctx, Panel, Tone};
 use crate::layout::{ASKING_OPACITY, OPACITY_RANGE, SCALE_RANGE};
 
 /// The sizes to choose from, in percent.
@@ -21,22 +21,16 @@ const OPACITIES: [u8; 5] = [30, 50, 70, 90, 100];
 const CORNERS: [Corner; 4] =
     [Corner::TopLeft, Corner::TopRight, Corner::BottomLeft, Corner::BottomRight];
 
-/// The least height of the panel, with its row of sizes: a click on a size can leave less room, and
-/// only another one takes it back.
-pub(super) const LEAST: u32 = super::LEAST + GAP + setting_height(1);
-
-/// The other sizes on offer, for a strip without room for them at `scale_pct`: the next smaller
-/// one first, and the larger ones last. On a low screen a larger one can have the room where the
-/// smaller ones have not, because the first run's row does not fit beside the panel there.
-pub(in crate::layout) fn sizes_instead_of(scale_pct: u16) -> impl Iterator<Item = u16> {
-    let smaller = SCALES.into_iter().rev().filter(move |pct| *pct < scale_pct);
-    smaller.chain(SCALES.into_iter().filter(move |pct| *pct > scale_pct))
+/// The sizes on offer that are smaller than `scale_pct`, for a strip without room for them there:
+/// the next smaller one first. A larger one never has more room for them.
+pub(in crate::layout) fn sizes_under(scale_pct: u16) -> impl Iterator<Item = u16> {
+    SCALES.into_iter().rev().filter(move |pct| *pct < scale_pct)
 }
 
 /// The panel for `layout`. The size comes first: at a large one the work area can be too short for
-/// the whole panel, which is then cut from the end, and the way back to a smaller size has to stay.
-/// When the strip has no room even for that, the HUD is drawn at another size while the panel is
-/// open, and the caption says that the one now waits for room.
+/// the whole panel, and the way back to a smaller size is then on the first page. When the strip
+/// has no room for a page of it, the HUD is drawn at another size while the panel is open, and the
+/// caption says that the one now waits for room.
 pub(super) fn panel(layout: HudLayout, ctx: Ctx<'_>) -> Panel {
     let scale = layout.scale_pct.clamp(SCALE_RANGE.0, SCALE_RANGE.1);
     let opacity = layout.opacity_pct.clamp(OPACITY_RANGE.0, OPACITY_RANGE.1);
@@ -62,7 +56,7 @@ pub(super) fn panel(layout: HudLayout, ctx: Ctx<'_>) -> Panel {
     } else {
         format!("Questions and panels show at {ASKING_OPACITY} percent or more, to stay readable.")
     };
-    blocks.push(Block::line(&note, Tone::Dim, 2, ctx));
+    blocks.push(Block::line(&note, Tone::Dim, ctx));
     blocks.push(choices(
         "Where the HUD sits".to_owned(),
         "hud.corner",
@@ -81,8 +75,8 @@ pub(super) fn panel(layout: HudLayout, ctx: Ctx<'_>) -> Panel {
         }),
     ));
     let undo = "Each change applies at once. Say \"undo that\" to go back.";
-    blocks.push(Block::line(undo, Tone::Dim, 2, ctx));
-    Panel { title: "Settings".to_owned(), blocks }
+    blocks.push(Block::line(undo, Tone::Dim, ctx));
+    Panel::new("Settings", blocks)
 }
 
 /// The setting `key`: its caption, then its choices as label, value and whether that is the value

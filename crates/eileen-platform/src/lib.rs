@@ -20,8 +20,8 @@
 //!
 //! # Does not own
 //!
-//! - Any implementation that touches the OS: those are the `-win` crates (`eileen-shell-win`,
-//!   `eileen-desktop-win`, `eileen-apps-win`, `eileen-audio-win`, `eileen-hud-win`).
+//! - Any implementation that touches the OS: those are the `-win`, `-linux` and `-mac` crates,
+//!   such as `eileen-desktop-win` and `eileen-desktop-mac`.
 //! - Types that cross a process: those are `eileen-contracts` (an owning package moves a type
 //!   there by amendment when it starts crossing one).
 //!
@@ -42,7 +42,7 @@
 //!
 //! # Boundaries
 //!
-//! - Called by the `-win` and `-linux` crates (implementations), `eileen-runtime`
+//! - Called by the `-win`, `-linux` and `-mac` crates (implementations), `eileen-runtime`
 //!   (`SystemMemory`, `MachineIdentity`, `MachineProbe`, `machine`, `PathProbe` and the two path
 //!   rules), `eileen-config` (`SecretStore`) and the sidecars' servers.
 //! - May depend on `eileen-contracts`, `serde_json`, `secrecy`, `blake3` and `thiserror`, and,
@@ -99,6 +99,7 @@ mod person_check;
 mod secrets;
 mod shell;
 pub mod shell_component;
+mod window_control;
 
 pub use apps::{
     AppEntry, AppHost, AppKind, AppOp, AppProcess, Apps, MediaSessions, RecentItem, RecentSources,
@@ -109,7 +110,7 @@ pub use audio::{AudioEndpoints, EndpointInfo, StreamCategory, SystemVolume, Volu
 #[cfg(any(test, feature = "fake"))]
 pub use audio::{FakeAudioEndpoints, FakeSystemVolume};
 pub use desktop::{
-    Automation, Capture, ElementCandidate, ElementHandle, ElementNode, ElementTree,
+    Automation, Capture, ElementCandidate, ElementHandle, ElementNode, ElementState, ElementTree,
     ForegroundGuard, ForegroundOutcome, Grounding, Input, InputEvent, InsertMethod, InsertOutcome,
     RestoreToken, SendOutcome, TextInsertion, TreeLimits,
 };
@@ -134,7 +135,9 @@ pub use paths::FakePathProbe;
 pub use paths::{
     FileHandler, FinalPath, PathForm, PathProbe, ShareKind, path_allow_listed, path_fully_qualified,
 };
-pub use person_check::{CheckAnswer, CheckQuestion, CheckWords, LONGEST_CHECK, PersonCheck};
+pub use person_check::{
+    CheckAnswer, CheckBy, CheckQuestion, CheckWords, LONGEST_CHECK, PersonCheck,
+};
 #[cfg(any(test, feature = "fake"))]
 pub use person_check::{FakePerson, FakePersonCheck};
 pub use secrecy::SecretString;
@@ -144,3 +147,6 @@ pub use secrets::SecretStore;
 #[cfg(any(test, feature = "fake"))]
 pub use shell::FakeShellHost;
 pub use shell::{ShellHost, ShellInputEvent, TrayItem, TrayState, VirtualKey};
+#[cfg(any(test, feature = "fake"))]
+pub use window_control::{FakeWindow, FakeWindowControl};
+pub use window_control::{WindowControl, WindowPlacement};

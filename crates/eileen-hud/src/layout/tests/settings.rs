@@ -7,11 +7,10 @@ use eileen_contracts::jobs::JobStatus;
 use serde_json::{Value, json};
 
 use super::parts::texts;
-use super::whole::{at_every_scale, takes, whole};
+use super::whole::{at_every_scale, whole};
 use super::{DESKTOP, approval, first_run, frames, job, lay, state};
 use crate::draw::{Frame, Item, Rect};
-use crate::layout::strip::CONTROL;
-use crate::layout::{ASKING_OPACITY, GAP, SMALL_LINE, Screen};
+use crate::layout::{ASKING_OPACITY, Screen};
 
 /// The panel on `screen`, with the layout changed by `set`.
 fn open_on(screen: &Screen, set: impl Fn(&mut HudLayout)) -> Frame {
@@ -172,8 +171,11 @@ fn no_size_takes_the_other_sizes_off_the_screen() {
             let others = if scale_pct == 300 { 5 } else { 4 };
             let sizes = sent_for(&frame, "hud.scale_pct");
             assert_eq!(sizes.len(), others, "{scale_pct} percent on {screen:?}");
-            let said = format!("Size: {scale_pct} percent");
-            assert!(texts(&frame.strip.items).contains(&said.as_str()), "at the size it is set to");
+            let texts = texts(&frame.strip.items);
+            let says = |line: String| texts.contains(&line.as_str());
+            // The largest leaves some of them no room for a page, so they show it at a smaller one.
+            let waits = says(format!("Size: {scale_pct} percent, once there is room"));
+            assert!(says(format!("Size: {scale_pct} percent")) || (waits && scale_pct == 300));
         }
     }
 }
@@ -200,8 +202,8 @@ fn crowds() -> Vec<HudState> {
 #[test]
 fn every_size_on_offer_shows_the_sizes_or_none_can() {
     const ON_OFFER: [u32; 5] = [75, 100, 125, 150, 200];
-    let low = [520, 440, 360, 280].map(|h| screen(1366, h, 100));
-    let (mut lost, mut fitted, mut larger) = (0, 0, 0);
+    let low = [520, 440, 360, 296].map(|h| screen(1366, h, 100));
+    let (mut lost, mut fitted) = (0, 0);
     let screens = SCREENS.into_iter().chain(low);
     for (state, screen) in screens.flat_map(|at| crowds().into_iter().map(move |on| (on, at))) {
         let frames = [75, 100, 125, 150, 200, 90, 110, 175, 300].map(|scale_pct| {
@@ -229,12 +231,9 @@ fn every_size_on_offer_shows_the_sizes_or_none_can() {
             assert!(shows == 0 || set != waits, "{scale_pct}: {case}");
             fitted += usize::from(waits);
             // It is drawn at the size that is set when that has room, or else at the next smaller
-            // one on offer that has, or the next larger one.
-            let mut others = ON_OFFER.into_iter().filter(has_room);
-            let smaller = others.clone().rfind(|pct| pct < scale_pct);
-            larger += usize::from(waits && smaller.is_none());
-            let next = smaller.or_else(|| others.find(|pct| pct > scale_pct));
-            let expected = if waits { next } else { Some(*scale_pct) };
+            // one on offer that has.
+            let smaller = ON_OFFER.into_iter().filter(has_room).rfind(|pct| pct < scale_pct);
+            let expected = if waits { smaller } else { Some(*scale_pct) };
             let width = 320 * u32::from(screen.dpi_pct) / 100;
             let pct = frame.strip.bounds.w * 100 / width;
             assert_eq!(Some(pct), expected, "{scale_pct}: {case}");
@@ -244,25 +243,7 @@ fn every_size_on_offer_shows_the_sizes_or_none_can() {
             }
         }
     }
-    let counts = (lost, fitted, larger);
-    assert!(lost > 10 && fitted > 100 && larger > 0, "{counts:?}");
-}
-
-#[test]
-fn a_question_leaves_room_for_the_sizes_only_while_the_settings_panel_is_open() {
-    // The lowest work area from which on a question shows whole beside the panel.
-    let least = |panel: HudPanel| {
-        let approvals = vec![approval(1, &"word ".repeat(60))];
-        let state = HudState { approvals, panel: Some(panel), ..state(Corner::BottomRight) };
-        let cut = |h: &u32| {
-            let frame = lay(&state, &screen(1366, *h, 100));
-            !takes(&frame, |input| matches!(input, HudInput::Approve(_)))
-        };
-        (100..600).rfind(cut).unwrap() + 1
-    };
-    let error = HudPanel::Error { id: 9, sentence: "It failed.".to_owned(), fix_label: None };
-    let sizes = SMALL_LINE + GAP + CONTROL;
-    assert_eq!(least(HudPanel::CommonSettings) - least(error), GAP + sizes);
+    assert!(lost > 10 && fitted > 100, "{lost} and {fitted}");
 }
 
 #[test]
