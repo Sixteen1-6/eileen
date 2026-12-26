@@ -67,7 +67,7 @@ One core process owns the microphone loop, the tray and hotkeys, the event bus, 
 | `eileen-dictation` | lib | neutral | Dictation cleanup rules |
 | `eileen-desktop` | lib and bin | neutral logic | The desktop sidecar's tools and safety rules |
 | `eileen-desktop-win` | lib | Windows | UI Automation, capture, input, app index, text insertion and system volume on Windows |
-| `eileen-desktop-mac` | lib | macOS | The open windows with their titles, and the app in front |
+| `eileen-desktop-mac` | lib | macOS | The open windows with their titles, the app in front and the screens |
 | `eileen-apps` | lib and bin | neutral logic | The apps sidecar's tools |
 | `eileen-apps-win` | lib | Windows | SMTC, the app hooks (COM targets, the Resolve process gate), recent-work sources |
 | `eileen-intent` | lib | neutral | The layered intent resolver, the grammar, the skill matcher, introspection |
