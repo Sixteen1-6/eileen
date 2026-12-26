@@ -1,7 +1,7 @@
 //! What counts as an answer to her question about paid usage credits, whose it is and until when.
 
-use eileen_contracts::bus::ApprovalSource;
-use eileen_contracts::core_io::{Input, PlaybackEvent, UserInput};
+use eileen_contracts::bus::{ApprovalSource, HudOnlyReason, VoiceApproval};
+use eileen_contracts::core_io::{ActivityEvent, Input, PlaybackEvent, UserInput};
 use eileen_contracts::ids::{ApprovalId, Personal, TurnId};
 use eileen_contracts::speech::VoiceEvent;
 
@@ -133,6 +133,44 @@ fn an_answer_counts_by_when_it_began() {
     assert_eq!(heard(&mut h, &effects), AGAIN);
     h.wait(1_000);
     assert!(resolved(&h.say("Eileen, yes.")).is_some());
+}
+
+/// A video can say yes too, and it would be the user's money.
+#[test]
+fn a_yes_does_not_count_while_other_audio_plays() {
+    let plays = |playing| Input::Activity(ActivityEvent::OtherAudio { playing });
+    let again = format!("{AGAIN} Something is playing, so pause it before you answer aloud.");
+    let mut h = asked();
+    h.step(plays(true));
+    let only = VoiceApproval::HudOnly { reason: HudOnlyReason::OtherAudio };
+    assert_eq!(row(&h).unwrap().voice, only);
+    for word in ["Yes.", "No."] {
+        let effects = h.say(word);
+        assert_eq!((resolved(&effects), said(&effects)), (None, Vec::new()), "{word}");
+        assert_eq!(h.greyed().map(|(_, words)| words), Some(word));
+    }
+    let effects = h.say("Eileen, yes.");
+    assert_eq!((resolved(&effects), heard(&mut h, &effects)), (None, again.clone()), "by name");
+    let effects = h.say("go on");
+    assert_eq!((resolved(&effects), heard(&mut h, &effects)), (None, again), "she asks again");
+
+    h.step(plays(false));
+    h.wait(1_000);
+    assert!(resolved(&h.say("yes")).is_some(), "it is over, and she listens");
+
+    let mut h = asked();
+    h.step(plays(true));
+    let effects = h.step(click(open(&h), true, true));
+    assert_eq!(resolved(&effects), Some((true, &ApprovalSource::HudClick)), "a click counts");
+
+    // The news that it is over comes before the end of what it said.
+    let mut h = asked();
+    let turn = TurnId::from_parts(60, 60);
+    h.step(plays(true));
+    let begins = VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 };
+    h.step(Input::Voice(begins));
+    h.step(plays(false));
+    assert_eq!(resolved(&h.step(Input::Voice(end_of_turn(turn, "Yes.")))), None);
 }
 
 /// Speech from the ring, after the speech process was away, may have begun at any time.

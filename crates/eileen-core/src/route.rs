@@ -308,7 +308,10 @@ impl Core {
         let authority = TurnAuthority::Addressed;
         let by = cancel_by(&TurnSource::Voice);
         let routed = Routed { turn, text, authority, during_call: false, by, unsure: false };
-        let answers = self.answers_aloud(cx, routed, &said.rest);
+        // A yes with no name may be the video's.
+        let beside = self.beside.during(turn);
+        let hers = !beside || said.named();
+        let answers = hers && self.answers_aloud(cx, routed, &said.rest, beside);
         if answers {
             self.floor.over();
             self.close_routed(turn);

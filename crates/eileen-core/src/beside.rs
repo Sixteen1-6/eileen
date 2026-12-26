@@ -1,7 +1,7 @@
 //! Other audio that plays beside the user, a video or music (BUILD.md section 2.8, rules 3 and 4):
 //! its words can come through the microphone too, so while it plays the conversation window is
 //! suspended. A turn is for Eileen then by her name, by what was just said to her by name, or by a
-//! command that is small and easy to take back.
+//! command that is small and easy to take back. No voice says yes to anything then.
 //!
 //! A turn counts as heard beside it when any of it was, though a video may end before the turn does.
 
@@ -26,6 +26,11 @@ impl Beside {
         if playing {
             self.turn = hearing.or(self.turn);
         }
+    }
+
+    /// Whether it plays now.
+    pub(crate) const fn playing(&self) -> bool {
+        self.playing
     }
 
     /// The user starts to speak, or goes on, as `turn`.

@@ -8,8 +8,8 @@
 //! - Her question is on the HUD from then on until it is answered or over, and never without a
 //!   limit that holds.
 //! - A yes is the user's: a press of the key, a click that no program made up, or a yes aloud that
-//!   began after she had asked, within [`ANSWER_MS`] and before she said anything else. It holds
-//!   until the limit resets.
+//!   began after she had asked, within [`ANSWER_MS`] and before she said anything else, with no
+//!   video or music playing while it was heard. It holds until the limit resets.
 //! - The yes or the reset sends a question that was held back, unless nobody answered hers in time.
 //! - Nothing is held back without a limit.
 //! - Jobs wait for the same yes: none starts or goes on whose model the limit counts, a turn at work
@@ -136,6 +136,9 @@ pub(crate) struct CreditsWatch {
     in_call: bool,
     /// Whether a call went on when it began.
     began_in_call: bool,
+    /// Other audio plays, and the last turn that was heard while it did.
+    playing: bool,
+    beside: Option<TurnId>,
     /// No speaker works.
     no_speaker: bool,
     input: Option<Input>,
@@ -158,7 +161,8 @@ impl CreditsWatch {
             Limit { asked: true, ..limit(PaidCredits { model_only, resets_at }, &brain, at) }
         });
         let limits = kept.into_iter().filter(|limit| limit.until > at).collect();
-        *self = Self { limits, in_call: self.in_call, ..Self::default() };
+        let (in_call, playing) = (self.in_call, self.playing);
+        *self = Self { limits, in_call, playing, ..Self::default() };
     }
 
     /// Follows an input at `now_ms`, which is `at`, before the core steps on it.
@@ -194,6 +198,8 @@ impl CreditsWatch {
             self.sent = None;
         } else if let Input::Activity(ActivityEvent::MicInUseElsewhere(on)) = input {
             self.in_call = *on;
+        } else if let Input::Activity(ActivityEvent::OtherAudio { playing }) = input {
+            self.playing = *playing;
         } else if let Input::Voice(VoiceEvent::SpeechStarted { turn, replayed, .. }) = input
             && self.began.is_none_or(|(open, _)| open != *turn)
         {
@@ -207,6 +213,9 @@ impl CreditsWatch {
                 | PlaybackEvent::Stopped { .. }
                 | PlaybackEvent::Drained { .. } => self.no_speaker,
             };
+        }
+        if self.playing {
+            self.beside = self.began.map(|(turn, _)| turn);
         }
         self.input = Some(input.clone());
     }
@@ -434,7 +443,8 @@ impl CreditsWatch {
             ) => {
                 let began = self.began.filter(|(heard, _)| heard == turn).and_then(|(_, at)| at);
                 let in_time = began.is_some_and(|at| self.listens.contains(&at));
-                (!self.in_call && in_time).then_some((id, are(text.get(), YES)))
+                let quiet = !self.in_call && self.beside != Some(*turn);
+                (quiet && in_time).then_some((id, are(text.get(), YES)))
             }
             (ApprovalSource::Hotkey, Some(Input::User(UserInput::Approve(id)))) => {
                 Some((*id, true))

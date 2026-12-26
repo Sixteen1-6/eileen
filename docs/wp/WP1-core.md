@@ -977,6 +977,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
     and the rest of a request that a pause cut, which the plan ends for a call and not for a video.
   - A turn counts as heard beside other audio when any of it was, since the news that a video has
     ended can come before the end of a turn that it began.
+  - No voice says yes to paid credits meanwhile (section 2.5). A video's "yes" within twenty seconds
+    of her question went on with the user's money. A bare yes or no is greyed now, one with her name
+    gets the question again, and while something plays the question ends with "Something is playing,
+    so pause it before you answer aloud." The HUD's row says "Audio playing: click only", which it
+    could show already. The key and a click count as before. Invariant 19 has the rule, and random
+    runs of the simulator reach it too seldom to find it broken (none of 460), so a scripted run does.
   - Prior art. Alexa's follow-up mode is off while the speaker plays music or an audiobook, or is in a
     call ([TechRadar](https://www.techradar.com/how-to/what-is-amazon-follow-up-mode-and-how-it-makes-conversing-with-alexa-easier)).
     Of the ways to go on without a wake word that Home Assistant's users share, one that listens once
@@ -989,8 +995,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - Not covered: the first second and a half of a video, until `eileen-audio` counts it as playing, and
     talk from a television or a phone, which no program on the computer plays. A video that talks right
     after a request can join it, as talk in the room can, and the brain is told that it is unsure.
-  - Tests: `eileen-core::tests::beside::*`, `eileen-core::beside::tests::*` and
-    `eileen-sim::it::addressee::a_follow_up_needs_the_name_while_a_video_plays`.
+  - Tests: `eileen-core::tests::beside::*`, `eileen-core::beside::tests::*`,
+    `eileen-core::tests::credits::answers::a_yes_does_not_count_while_other_audio_plays`,
+    `eileen-sim::invariants::tests::credits::a_yes_aloud_beside_other_audio_is_none`,
+    `eileen-sim::it::addressee::a_follow_up_needs_the_name_while_a_video_plays` and
+    `eileen-sim::it::world::a_video_does_not_say_yes_to_paid_credits`.
 - What no speaker plays is on the HUD (`wp1/no-speaker`). The audio component reports
   `PlaybackEvent::Stalled` when the speakers' device took no samples for 2 s, as when the only
   headset is gone, and then at the first samples of each utterance until a device works again. A PC
@@ -1221,12 +1230,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   since nobody waits for its answer any more hours later. A restart forgets the yes, so she asks again
   at the first question. The snapshot has room for one limit and not for the model that it counts, so
   the core keeps the one there that the brain waits for, and not the last that any session heard of.
-  Not covered: media is not paused for her question, and other sound does not turn the voice off,
-  since nothing in the core does that for any approval yet (section 2.5).
   A question that is open when the core restarts keeps its row in the approvals table without an end.
   Not covered: a job still starts and goes on while credits pay (`wp1/jobs-ask-credits`, next). Media
-  is not paused for her question, and other sound does not turn the voice off, since nothing in the
-  core does that for any approval yet (section 2.5).
+  is not paused for her question, since nothing in the core does that for any approval yet (section
+  2.5). Other audio turns the voice off since `wp1/beside-video`.
   Tests: `eileen-core::tests::credits::*`, `eileen-sim::invariants::tests::credits::*` and
   `eileen-sim::it::world::questions_wait_for_a_yes_once_paid_credits_go_on`.
 - No job goes on to paid usage credits without the user's yes either (`wp1/jobs-ask-credits`, BUILD.md
