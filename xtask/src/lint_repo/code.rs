@@ -128,7 +128,7 @@ fn check_unsafe(path: &str, code: &str, findings: &mut Vec<Finding>) {
 
 /// The native libraries a `-mac` crate's `ffi` module may link: a `name`, its `kind`, and the one
 /// crate that may, or `None` for each of them. A library that two crates may link has two rows.
-const MAC_LINKS: [(&str, Option<&str>, Option<&str>); 9] = [
+const MAC_LINKS: [(&str, Option<&str>, Option<&str>); 15] = [
     ("\"CoreAudio\"", Some("\"framework\""), None),
     ("\"AudioToolbox\"", Some("\"framework\""), None),
     ("\"AVFoundation\"", Some("\"framework\""), None),
@@ -137,6 +137,12 @@ const MAC_LINKS: [(&str, Option<&str>, Option<&str>); 9] = [
     ("\"AppKit\"", Some("\"framework\""), Some("eileen-desktop-mac")),
     ("\"CoreFoundation\"", Some("\"framework\""), Some("eileen-desktop-mac")),
     ("\"CoreGraphics\"", Some("\"framework\""), Some("eileen-desktop-mac")),
+    ("\"AppKit\"", Some("\"framework\""), Some("eileen-hud-mac")),
+    ("\"CoreFoundation\"", Some("\"framework\""), Some("eileen-hud-mac")),
+    ("\"CoreGraphics\"", Some("\"framework\""), Some("eileen-hud-mac")),
+    ("\"CoreText\"", Some("\"framework\""), Some("eileen-hud-mac")),
+    ("\"IOKit\"", Some("\"framework\""), Some("eileen-hud-mac")),
+    ("\"QuartzCore\"", Some("\"framework\""), Some("eileen-hud-mac")),
     ("\"objc\"", None, None),
 ];
 
@@ -230,8 +236,9 @@ fn check_links(path: &str, text: &str, code: &str, findings: &mut Vec<Finding>) 
                     args.join(", ")
                 ),
                 "link only CoreAudio, AudioToolbox or AVFoundation with `kind = \"framework\"`, \
-                 LocalAuthentication so in `eileen-shell-mac` alone and ApplicationServices, \
-                 AppKit, CoreFoundation or CoreGraphics in `eileen-desktop-mac` alone, or \
+                 LocalAuthentication so in `eileen-shell-mac` alone, ApplicationServices in \
+                 `eileen-desktop-mac` alone, CoreText, IOKit or QuartzCore in `eileen-hud-mac` \
+                 alone, AppKit, CoreFoundation or CoreGraphics in one of those two, or \
                  `name = \"objc\"`; any other native library needs a crate and a row in BUILD.md \
                  section 4.1's native table",
             ));
