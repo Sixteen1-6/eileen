@@ -16,12 +16,13 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::iter::once;
 
-use eileen_contracts::ids::Untrusted;
+use eileen_contracts::ids::{Untrusted, WallTime};
 use eileen_contracts::mesh::{Agent, AgentEnd, AgentEntry, AgentEvent, AgentState, QuestionPart};
 use eileen_contracts::tools::mesh::{MeshAgent, MeshQuestion, MeshRecap, MeshToolUse};
 use serde_json::Value;
 
 use super::fit::{name, room, shares, text, written};
+use super::needs::want;
 
 /// The most room for a tool's name.
 pub(super) const TOOL_ROOM: usize = 80;
@@ -58,6 +59,8 @@ pub(super) struct Story {
     pub(super) task: Option<Untrusted<String>>,
     /// The entry that asks its open question.
     pub(super) asked: Option<AgentEntry>,
+    /// The entry that says what it waits for the person's permission for.
+    pub(super) wanted: Option<AgentEntry>,
     /// What it did, oldest first.
     pub(super) entries: Vec<AgentEntry>,
     /// What it did before that, as far as it was read. A recap does not cover it, but it says which
@@ -70,7 +73,8 @@ impl Story {
     /// covered.
     pub(super) const fn unread(agent: Agent) -> Self {
         let entries = Vec::new();
-        Self { agent, after: 0, task: None, asked: None, entries, before: Vec::new() }
+        let (task, asked, wanted) = (None, None, None);
+        Self { agent, after: 0, task, asked, wanted, entries, before: Vec::new() }
     }
 
     /// The same from the last message on that the agent was given. When that is not among the
@@ -101,8 +105,8 @@ impl Story {
         first.unwrap_or_else(|| self.after.min(self.agent.last))
     }
 
-    /// The recap, within `most`. `agent` is this agent as the tools show it.
-    pub(super) fn recap(&self, agent: MeshAgent, most: usize) -> MeshRecap {
+    /// The recap, within `most`. `agent` is this agent as the tools show it `now`.
+    pub(super) fn recap(&self, agent: MeshAgent, now: WallTime, most: usize) -> MeshRecap {
         let (gist, past) = (Gist::of(&self.entries), Gist::of(&self.before));
         // When it is gone and cannot be read, at least that is known.
         let gone = (self.agent.state == AgentState::Ended).then_some(AgentEnd::Other);
@@ -123,6 +127,7 @@ impl Story {
             task: None,
             told: None,
             question: None,
+            wants: None,
             said: None,
             failed: turn.map(|turn| turn.is_err()),
             ended: gist.ended.or(past.ended).or(gone),
@@ -146,6 +151,9 @@ impl Story {
         let share = (whole / 2).max(whole.saturating_sub(others));
         recap.question = self.asked.as_ref().and_then(|asked| question(asked, share));
         left.spend(written(&recap.question));
+        let share = left.0 / 4;
+        recap.wants = self.wanted.as_ref().and_then(|wanted| want(wanted, now, share));
+        left.spend(written(&recap.wants));
         recap.task = left.text(task, few);
         recap.told = left.text(gist.told, few);
         let share = (left.0 / 3).max(left.0.saturating_sub(report));
