@@ -151,9 +151,8 @@ aplay asked.wav
 - **`core::owner_pc` prints no figures when it passes** (WP4). `runs_within` in
   `crates/eileen-speech/tests/it/core.rs` shows the child's output only in a failure, so the load
   time, memory and first sound above came from running the test's core side by hand.
-- **Echo cancellation and the loopback are joined to no device** (WP4, WP2). `eileen-audio`'s `aec`
-  is unused outside tests, `loopback()` has no caller and `AudioConfig` no field for it. The owner's
-  open #1288 joins them; until it merges a talk needs headphones on every OS.
+- **Echo cancellation and the loopback were joined to no device** (WP4, WP2). The owner's #1469 has
+  joined them since; [echo-merged-linux.md](echo-merged-linux.md) has what it does on Linux.
 - **Lines that #1005, #1108, #888, #930, #982, #1028 and #1287 made false** (their owners). The
   crate doc of `crates/eileen-cli/src/wiring/sound.rs` says nothing listens to the microphone yet;
   that of `crates/eileen-runtime/src/cli/run/speech.rs` says only setup reads the data folder's
