@@ -154,6 +154,12 @@ const fn width_of(c: char) -> usize {
     if c.is_ascii() { 1 } else { WIDEST }
 }
 
+/// Whether `c` can stand in what this module makes of a text: a blank, what draws something, and an
+/// accent.
+pub(in crate::mesh) fn is_seen(c: char) -> bool {
+    matches!(c, ' ' | '«' | '·' | '»') || draws(c) || is_accent(c)
+}
+
 /// Whether `c` draws something of its own.
 fn draws(c: char) -> bool {
     c.is_ascii_graphic() || (!c.is_ascii() && !TOLD.contains(&c) && c.escape_debug().eq([c]))
@@ -400,12 +406,11 @@ mod tests {
             0xe0000..=0xe0fff,
         ];
         for c in hidden.into_iter().flatten().filter_map(char::from_u32) {
-            assert!(!draws(c) && !is_accent(c), "U+{:04X}", u32::from(c));
+            assert!(!is_seen(c), "U+{:04X}", u32::from(c));
         }
         // Nor is any that Eileen takes out of a text elsewhere.
         for c in '\0'..=char::MAX {
-            let stays = draws(c) || is_accent(c);
-            assert!(!stays || sanitize(&String::from(c), 1).get().chars().eq([c]), "{c:?}");
+            assert!(!is_seen(c) || sanitize(&String::from(c), 1).get().chars().eq([c]), "{c:?}");
         }
     }
 
@@ -508,8 +513,7 @@ mod tests {
             for row in &rows {
                 prop_assert!(columns(row) <= width, "{row:?}");
                 prop_assert!(!row.ends_with(' '), "{row:?}");
-                let seen = |c| c == ' ' || draws(c) || is_accent(c) || "«·»".contains(c);
-                prop_assert!(row.chars().all(seen), "{row:?}");
+                prop_assert!(row.chars().all(is_seen), "{row:?}");
             }
             prop_assert_eq!(read(&rows, text.split('\n').count()), text);
         }
@@ -518,8 +522,7 @@ mod tests {
         fn a_name_is_short_and_on_one_line(text in any::<String>()) {
             let named = name(&text);
             prop_assert!(columns(&named) <= NAME + columns("“”"), "{named:?}");
-            let seen = |c| c == ' ' || draws(c) || is_accent(c) || "«·»".contains(c);
-            prop_assert!(named.chars().all(seen), "{named:?}");
+            prop_assert!(named.chars().all(is_seen), "{named:?}");
         }
     }
 }

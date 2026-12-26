@@ -11,6 +11,7 @@ mod client;
 pub mod door;
 pub mod folder;
 pub mod hub;
+pub mod mode;
 pub mod paired;
 pub mod pairing;
 mod question;
