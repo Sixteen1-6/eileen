@@ -140,6 +140,8 @@ aplay asked.wav
 - **Nemotron's settle misses its bar on this machine** (WP4). It is 470 ms at the median against
   the 304 ms of `SETTLE_BAR`, in release as in debug, and only the test that needs the corpus holds
   the bar, so nothing failed. It is one x86-64 machine under WSL2, so measure the owner's PC first.
+  `wp10/settle-sooner-linux` made it shorter and gave Linux a bar of its own; it does not reach
+  304 ms in every run yet ([settle-sooner-linux.md](settle-sooner-linux.md)).
 - **Phonon's int8 kernels are chosen at compile time on x86-64** (WP4; Windows too). `xn` 0.2.15
   picks them by `cfg(target_feature = "avx")`, which a default build lacks, so they run as scalar
   code. Built for x86-64-v3, Phonon's first piece took 26 to 29 ms here in place of 126 to 136.
