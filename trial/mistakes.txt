@@ -1,0 +1,42 @@
+control.rs
+==
+        self.settled(|frame| (frame.x, frame.y) == (to.x, to.y))?;
+
+==
+
+==
+a_window_whose_app_animates
+==
+15 26 27
+--
+control.rs
+==
+if is_so(now) && shown.is_none_or(&is_so) {
+==
+if is_so(now) {
+==
+a_window_whose_app_animates
+==
+15 26 27
+--
+ffi/window.rs
+==
+for window in focused.into_iter().chain(main) {
+        let Some(says)
+==
+let _ = main; for window in focused.into_iter() {
+        let Some(says)
+==
+full_screen_mode_counts_also
+==
+15 26 27
+--
+grounding.rs
+==
+if ffi::is_filmed()? {
+==
+if false && ffi::is_filmed()? {
+==
+a_film_of_the_screen
+==
+15 26 27

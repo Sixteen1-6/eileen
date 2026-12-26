@@ -1,8 +1,11 @@
 //! An app of the tests' own, `app.m`, with windows where a test wants them.
 
-use std::path::PathBuf;
+use std::env::temp_dir;
+use std::panic::Location;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use eileen_platform::Grounding as _;
 use eileen_supervisor::{Child, ChildClass, ChildSpec, spawn};
 use tokio::io::AsyncReadExt as _;
 use tokio::time::timeout;
@@ -13,12 +16,20 @@ const HANG: Duration = Duration::from_secs(20);
 /// An open app of this name. It ends with its folder, so a test that fails leaves nothing behind.
 pub(super) struct App {
     folder: PathBuf,
+    /// The app itself, in a folder of its own.
+    bundle: PathBuf,
     opened: Child,
     /// What it was told to do, each on a line.
     orders: String,
     pub(super) pid: u32,
     /// The numbers of its windows, in the order that it was given them.
     pub(super) windows: Vec<i64>,
+}
+
+/// Something that goes on until it is let go.
+pub(super) struct Held {
+    folder: PathBuf,
+    hand: Child,
 }
 
 /// What the app says of itself.
@@ -38,15 +49,41 @@ impl App {
     /// Opens it and waits until it is in front and shows all of these windows (`app.m` says how each
     /// is described).
     pub(super) async fn open(name: &str, windows: &[&str]) -> Self {
-        let folder = std::env::temp_dir().join(format!("eileen-{name}-{}", std::process::id()));
-        let bundle = folder.join(format!("{name}.app"));
+        Self::open_in(&temp_dir(), name, windows, &information(Some(Self::ID), "")).await
+    }
+
+    /// The same for an app that does not say which one it is.
+    pub(super) async fn open_unnamed(name: &str, windows: &[&str]) -> Self {
+        Self::open_in(&temp_dir(), name, windows, &information(None, "")).await
+    }
+
+    /// The same for an app that can open web pages, by what it says of itself.
+    pub(super) async fn open_browser(name: &str, windows: &[&str]) -> Self {
+        let opens = "<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array>\
+                     <string>http</string><string>https</string></array></dict></array>\
+                     <key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeRole</key>\
+                     <string>Viewer</string><key>LSItemContentTypes</key><array>\
+                     <string>public.html</string></array></dict></array>";
+        // macOS keeps by the identifier what an app opens, so this one has its own. It counts none that
+        // is in a folder for temporary files.
+        let id = format!("{}-browser", Self::ID);
+        let place = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        Self::open_in(place, name, windows, &information(Some(&id), opens)).await
+    }
+
+    async fn open_in(place: &Path, name: &str, windows: &[&str], information: &str) -> Self {
+        let own = format!("eileen-{name}-{}", std::process::id());
+        let (folder, bundle) =
+            (temp_dir().join(&own), place.join(&own).join(format!("{name}.app")));
+        std::fs::create_dir_all(&folder).unwrap();
         std::fs::create_dir_all(bundle.join("Contents/MacOS")).unwrap();
-        std::fs::write(bundle.join("Contents/Info.plist"), information()).unwrap();
+        std::fs::write(bundle.join("Contents/Info.plist"), information).unwrap();
         std::fs::write(folder.join("open"), "").unwrap();
         let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/it/mac/desktop/app.m");
         // The program is not called what the app is, as in many an app of the user's.
         let program = bundle.join("Contents/MacOS/program");
-        let line = ["-fobjc-arc", "-framework", "Cocoa", "-o", program.to_str().unwrap(), source];
+        let line = ["-fobjc-arc", "-framework", "Cocoa", "-framework", "AudioToolbox", "-o"];
+        let line = line.into_iter().chain([program.to_str().unwrap(), source]);
         ended(ChildSpec::new("cc", "/usr/bin/cc").args(line)).await;
         // It starts as a click in the Dock starts one: macOS lets no other app come to the front by
         // itself.
@@ -54,7 +91,7 @@ impl App {
         let open = ChildSpec::new("open", "/usr/bin/open").args(line).args(windows);
         let opened = spawn(&open.class(ChildClass::Tool)).unwrap();
         let orders = String::new();
-        let mut app = Self { folder, opened, orders, pid: 0, windows: Vec::new() };
+        let mut app = Self { folder, bundle, opened, orders, pid: 0, windows: Vec::new() };
         let is_open = |state: &State| state.is_front && state.shown.len() == windows.len();
         let State { pid, shown, .. } = until(|| app.state().filter(is_open)).await;
         (app.pid, app.windows) = (pid, shown);
@@ -75,6 +112,24 @@ impl App {
         until(|| self.state().filter(|state| state.done == given)).await;
     }
 
+    /// Has it do nothing at all for this many seconds, and waits until that has begun.
+    pub(super) async fn hang(&mut self, seconds: u32) {
+        self.order(&format!("hang {seconds}"));
+        until(|| self.folder.join("hangs").exists().then_some(())).await;
+    }
+
+    /// Has a hand hold a key down ("hold"), or an ear at the microphone ("listen"). It is a child of the
+    /// test, which may do that where the test may ask other apps for their windows. The app itself may do
+    /// neither.
+    pub(super) fn hold(&self, what: &str) -> Held {
+        let folder = self.folder.join(what);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("open"), "").unwrap();
+        let hand = ChildSpec::new("hand", self.bundle.join("Contents/MacOS/program"));
+        let hand = hand.args([folder.to_str().unwrap(), what]).class(ChildClass::Tool);
+        Held { folder, hand: spawn(&hand).unwrap() }
+    }
+
     fn state(&self) -> Option<State> {
         let says = std::fs::read_to_string(self.folder.join("state")).ok()?;
         let mut words = says.split(' ');
@@ -93,24 +148,36 @@ impl App {
     }
 }
 
-impl Drop for App {
-    fn drop(&mut self) {
-        let _gone = std::fs::remove_dir_all(&self.folder);
+impl Held {
+    pub(super) async fn let_go(mut self) {
+        std::fs::remove_file(self.folder.join("open")).unwrap();
+        let status = timeout(HANG, self.hand.wait()).await.expect("a hang").unwrap();
+        assert!(status.success(), "{status:?}");
     }
 }
 
-fn information() -> String {
-    let entries = [("CFBundleExecutable", "program"), ("CFBundleIdentifier", App::ID)];
-    let entries = entries.map(|(key, value)| format!("<key>{key}</key><string>{value}</string>"));
+impl Drop for App {
+    fn drop(&mut self) {
+        for folder in [Some(self.folder.as_path()), self.bundle.parent()].into_iter().flatten() {
+            let _gone = std::fs::remove_dir_all(folder);
+        }
+    }
+}
+
+/// What an app says of itself, with entries of its own at the end.
+fn information(id: Option<&str>, more: &str) -> String {
+    let entry = |key, value| format!("<key>{key}</key><string>{value}</string>");
+    let id = id.map(|id| entry("CFBundleIdentifier", id)).unwrap_or_default();
+    let program = entry("CFBundleExecutable", "program");
+    let kind = entry("CFBundlePackageType", "APPL");
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict>{}\
-         <key>CFBundlePackageType</key><string>APPL</string></dict></plist>",
-        entries.concat()
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\
+         <plist version=\"1.0\"><dict>{program}{id}{kind}{more}</dict></plist>"
     )
 }
 
 /// Runs a program that ends by itself, and well.
-async fn ended(spec: ChildSpec) {
+pub(super) async fn ended(spec: ChildSpec) {
     let spec = ChildSpec { raw_stderr: true, ..spec.class(ChildClass::Tool) };
     let mut child = spawn(&spec).unwrap();
     let (mut said, mut stderr) = (String::new(), child.take_stderr().unwrap());
@@ -120,9 +187,11 @@ async fn ended(spec: ChildSpec) {
 }
 
 /// Looks until there is something, twenty times a second, so that the wait leaves the processor to the
-/// app.
-pub(super) async fn until<T>(look: impl Fn() -> Option<T>) -> T {
-    let found = async {
+/// app. When nothing comes, the test fails with the line that waited for it.
+#[track_caller]
+pub(super) fn until<T>(look: impl Fn() -> Option<T>) -> impl Future<Output = T> {
+    let waits = Location::caller();
+    let found = async move {
         loop {
             if let Some(found) = look() {
                 return found;
@@ -130,5 +199,19 @@ pub(super) async fn until<T>(look: impl Fn() -> Option<T>) -> T {
             ended(ChildSpec::new("sleep", "/bin/sleep").args(["0.05"])).await;
         }
     };
-    timeout(HANG, found).await.expect("it never came")
+    async move {
+        if let Ok(found) = timeout(HANG, found).await {
+            return found;
+        }
+        eprintln!("now in front: {:?}", super::SCREEN.foreground());
+        for window in super::SCREEN.windows(true).unwrap() {
+            eprintln!("now listed: {window:?}");
+        }
+        for folder in std::fs::read_dir(temp_dir()).unwrap().flatten() {
+            if let Ok(says) = std::fs::read_to_string(folder.path().join("state")) {
+                eprintln!("state of {:?}: {says}", folder.file_name());
+            }
+        }
+        panic!("it never came: {waits}")
+    }
 }

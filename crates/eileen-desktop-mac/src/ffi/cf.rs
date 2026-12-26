@@ -18,6 +18,7 @@ struct Range {
 // CoreFoundation/CFBase.h, CFString.h, CFNumber.h, CFArray.h and CFDictionary.h.
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
+    fn CFRetain(object: Ref) -> Ref;
     fn CFRelease(object: Ref);
     fn CFGetTypeID(object: Ref) -> usize;
     fn CFStringGetTypeID() -> usize;
@@ -38,10 +39,17 @@ unsafe extern "C" {
 
     /// A `CFArrayCallBacks`, for an array that keeps its objects.
     static kCFTypeArrayCallBacks: c_void;
+    static kCFBooleanTrue: NonNull<c_void>;
+    static kCFBooleanFalse: NonNull<c_void>;
 }
 
 /// One reference to an object, given back when this goes.
+#[derive(Debug, PartialEq)]
 pub(super) struct Owned(NonNull<c_void>);
+
+// SAFETY: any thread may hold an object of Core Foundation's and give it back. None of them changes here,
+// and a window that is kept is asked by one thread at a time.
+unsafe impl Send for Owned {}
 
 impl Owned {
     /// Takes over the reference that a `Create` or a `Copy` function gave, or `None` for null.
@@ -55,6 +63,14 @@ impl Owned {
     /// The object, to look at while this holds it.
     pub(super) const fn value(&self) -> Value<'_> {
         Value(self.0, PhantomData)
+    }
+}
+
+impl Clone for Owned {
+    fn clone(&self) -> Self {
+        // SAFETY: an object, which gets one reference more. It answers the object itself.
+        let _same = unsafe { CFRetain(self.0.as_ptr()) };
+        Self(self.0)
     }
 }
 
@@ -86,6 +102,12 @@ impl<'a> Value<'a> {
 
     pub(super) const fn as_ptr(self) -> Ref {
         self.0.as_ptr()
+    }
+
+    /// The object for longer than what holds it now.
+    pub(super) fn keep(self) -> Option<Owned> {
+        // SAFETY: an object, which gets one reference more.
+        Owned::new(unsafe { CFRetain(self.as_ptr()) })
     }
 
     /// The text, or as much of a long one as anybody here reads.
@@ -181,7 +203,19 @@ impl<'a> Value<'a> {
     }
 }
 
-fn string(text: &str) -> Option<Owned> {
+/// A flag, which lives as long as the process.
+pub(super) fn flag(is_set: bool) -> Value<'static> {
+    let flag = if is_set {
+        // SAFETY: a constant that the framework sets as it loads.
+        unsafe { kCFBooleanTrue }
+    } else {
+        // SAFETY: as above.
+        unsafe { kCFBooleanFalse }
+    };
+    Value(flag, PhantomData)
+}
+
+pub(super) fn string(text: &str) -> Option<Owned> {
     let units: Vec<u16> = text.encode_utf16().collect();
     let count = isize::try_from(units.len()).ok()?;
     // SAFETY: `count` units, which the string copies.
@@ -200,7 +234,7 @@ pub(super) fn strings(texts: &[&str]) -> Option<Owned> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Owned, string, strings};
+    use super::{Owned, Value, flag, string, strings};
 
     fn text_of(text: &str) -> Owned {
         string(text).unwrap()
@@ -226,9 +260,17 @@ mod tests {
     }
 
     #[test]
-    fn an_array_keeps_its_texts() {
+    fn an_array_keeps_its_texts_and_a_text_outlives_it() {
         let array = strings(&["AXTitle", "AXWindows"]).unwrap();
-        let texts: Vec<_> = array.value().items().filter_map(super::Value::text).collect();
+        let texts: Vec<_> = array.value().items().filter_map(Value::text).collect();
         assert_eq!(texts, ["AXTitle", "AXWindows"]);
+        let kept = array.value().items().next().and_then(Value::keep).unwrap();
+        drop(array);
+        assert_eq!(kept.value().text().as_deref(), Some("AXTitle"));
+    }
+
+    #[test]
+    fn a_flag_is_what_it_says() {
+        assert_eq!([flag(true).flag(), flag(false).flag()], [Some(true), Some(false)]);
     }
 }

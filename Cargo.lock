@@ -1208,6 +1208,7 @@ dependencies = [
 name = "eileen-desktop-mac"
 version = "0.0.0"
 dependencies = [
+ "eileen-audio-mac",
  "eileen-contracts",
  "eileen-platform",
  "eileen-stdx",
