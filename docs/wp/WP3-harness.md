@@ -922,7 +922,10 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     has begun, so none is lost.
   - **Not recorded yet**, for the owner-run check of acceptance 3: the `result` of an interrupted
     turn in Eileen's own session, and what an interrupt does before the turn's init. The stub plays
-    the worst case for the second, in which it does nothing.
+    the worst case for the second, in which it does nothing. For the first, CLI 2.1.358 against a
+    model played by a script on the same computer ended an interrupted turn with a `result` whose
+    `is_error` is true, both while it wrote and during a tool call (2026-12-26). The core takes a job's
+    turn that ended so for one that was stopped, and one without an error for one that was done.
   - **Left.** claude-agent-acp also has interrupted turns that end with no `result` at all, and
     others whose `result` comes late because the interrupt crossed the turn's start, which is when
     many of Eileen's now go out. Such a turn ends the brain after its 30 s of silence, as it did

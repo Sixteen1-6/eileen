@@ -127,6 +127,9 @@ pub(crate) struct Live {
     pub(crate) stage: Stage,
     /// Its calls to the model would cost extra, so it waits (`credits::jobs`).
     pub(crate) held: bool,
+    /// Its last turn ended by itself before it was interrupted for that, so what the user added
+    /// meanwhile is all that there is to go on with.
+    pub(crate) rests: bool,
     /// The worker turns still to end: the bound task's and one per steer since. The job ends
     /// with the last; the turn a steer interrupted ends first. None while it waits and the turn
     /// that was interrupted for that has ended.
@@ -464,6 +467,7 @@ impl Core {
             folder: folder.unwrap_or_else(own),
             stage: Stage::Unstarted,
             held: false,
+            rests: false,
             owed: 0,
             told: told.clone().unwrap_or_default(),
             steer: told,
@@ -472,7 +476,7 @@ impl Core {
         self.jobs.live.insert(id, live);
         if self.model_waits(&job.model) {
             self.hold_job(cx, id);
-            self.ask_again(&job.model);
+            self.ask_again(id);
         } else {
             self.start_session(cx, id);
         }

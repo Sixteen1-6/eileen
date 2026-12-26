@@ -70,12 +70,12 @@ fn turn_failed(last: Option<FailedCall>) -> End {
 }
 
 /// Whether the turn that ended is not the job's last one: a steer interrupted it, whose own turn is
-/// still to come, or it was interrupted since the job waits. One that ended by itself is the last,
-/// and so is one whose call was given up.
+/// still to come, or it was interrupted since the job waits. One that ended by itself is the last
+/// unless the user added something since, and so is one whose call was given up.
 fn goes_on_after(live: &Live, is_error: bool) -> bool {
     let given_up = live.failed_call.is_some_and(|call| call.retry_in_ms.is_none());
-    let stopped = live.held && (live.owed == 0 || (is_error && !given_up));
-    live.stage >= Stage::Bound && (live.owed > 1 || stopped)
+    let more = if is_error { !given_up } else { live.steer.is_some() };
+    live.stage >= Stage::Bound && (live.owed > 1 || (live.held && (live.owed == 0 || more)))
 }
 
 impl Core {
@@ -119,6 +119,7 @@ impl Core {
                 if let Some(live) = self.jobs.live.get_mut(&id) {
                     live.owed = live.owed.saturating_sub(1);
                     live.failed_call = None;
+                    live.rests = live.held && live.owed == 0 && !is_error;
                     // The turn of a steer begins now.
                     if live.held && live.owed > 0 {
                         cx.push(job_ctx(id), Effect::Worker(session, WorkerCmd::Interrupt));

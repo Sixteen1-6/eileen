@@ -33,9 +33,10 @@ impl Core {
         self.credits.holds(self.model_id(model)).is_some()
     }
 
-    /// The user asked for work with `model` and it waits, so she asks again after a no.
-    pub(crate) fn ask_again(&mut self, model: &str) {
-        let model = self.model_id(model).to_owned();
+    /// The user asked for work that the job `id` waits with, so she asks again after a no.
+    pub(crate) fn ask_again(&mut self, id: JobId) {
+        let Some(job) = self.jobs.registry.get(id) else { return };
+        let model = self.model_id(&job.model).to_owned();
         if self.credits.open.as_ref().is_none_or(|open| open.model != model) {
             self.credits.asked(&model, false);
         }
@@ -150,6 +151,7 @@ impl Core {
     fn let_go(&mut self, cx: &mut Cx<'_>, id: JobId) {
         let Some(live) = self.jobs.live.get_mut(&id) else { return };
         live.held = false;
+        let rests = std::mem::take(&mut live.rests);
         let ctx = job_ctx(id);
         let line = if live.stage < Stage::Bound { STARTS } else { GOES_ON };
         let line = Untrusted::new(line.to_owned());
@@ -163,6 +165,7 @@ impl Core {
                 // A turn that waits for its init was not interrupted.
                 let text = match (live.stage, live.steer.take()) {
                     (Stage::Bound, words) => words,
+                    (_, Some(words)) if rests => Some(words),
                     (_, Some(words)) => Some(format!("{GO_ON}{ADDED}{words}")),
                     (_, None) => Some(GO_ON.to_owned()),
                 };

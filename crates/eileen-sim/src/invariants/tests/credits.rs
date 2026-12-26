@@ -1,7 +1,9 @@
 //! The part of invariant 19 about paid credits, on hand-built steps: what a core may do before the
 //! user's yes and after it, and the ones that ask too late, too often or not the user.
 
-use eileen_contracts::bus::{ApprovalSource, BusEvent, SpeakCause, TurnRoute, VoiceApproval};
+use eileen_contracts::bus::{
+    ApprovalSource, BusEvent, QueueReason, SpeakCause, TurnRoute, VoiceApproval,
+};
 use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent, TimerId, UserInput};
 use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot, WorkerCmd, WorkerEvent};
 use eileen_contracts::hud::{HudApproval, HudInput};
@@ -274,6 +276,7 @@ fn the_user_is_asked_once_and_as_soon_as_no_question_waits() {
     let mut history = History::asked();
     assert_eq!(history.step(&paid(HOUR_MS * 6), asks(1)), Ok(()), "a new limit");
     let mut history = History::asked();
+    history.now_ms = HOUR_MS / 2;
     let over = emit(BusEvent::ApprovalExpired { approval: id() });
     assert_eq!(history.step(&other(), vec![over, shows(false)]), Ok(()));
     let mut again = vec![held(2)];
@@ -590,4 +593,48 @@ fn a_yes_to_one_limit_is_none_to_another() {
     assert_eq!(asked_of_the_brains().step(&yes, effects.clone()), Ok(()));
     effects.extend(goes_on(1));
     fails(asked_of_the_brains().step(&yes, effects), "was put to work before");
+}
+
+/// Nobody knows when it resets, so she asks again rather than let the job go on at a guess.
+#[test]
+fn no_job_goes_on_at_a_guess() {
+    let stopped = || {
+        let mut history = History::at_work();
+        let on_credits = Some(PaidCredits { model_only: true, resets_at: None });
+        let usage = PlanUsage { on_credits, ..PlanUsage::default() };
+        let mut effects = stops(1);
+        effects.extend(asks_for(1));
+        let told = Input::Worker(worker(), WorkerEvent::RateLimit(usage));
+        assert_eq!(history.step(&told, effects), Ok(()));
+        history.now_ms = HOUR_MS;
+        let over = emit(BusEvent::ApprovalExpired { approval: id() });
+        assert_eq!(history.step(&other(), vec![over, shows(false)]), Ok(()), "nobody answered");
+        history.now_ms = 5 * HOUR_MS;
+        history
+    };
+    fails(stopped().step(&other(), goes_on(1)), "was put to work before");
+    fails(stopped().step(&other(), Vec::new()), "nobody was asked");
+    assert_eq!(stopped().step(&other(), asks_for(1)), Ok(()));
+}
+
+#[test]
+fn a_model_is_the_same_by_each_of_its_names() {
+    for (name, waits) in [
+        ("fast", true),
+        ("haiku", true),
+        ("claude-haiku-5-5[1m]", true),
+        ("claude-opus-5-6", false),
+    ] {
+        let mut job_accepted = accepted(1);
+        if let (_, Effect::Emit(BusEvent::JobAccepted { model, .. })) = &mut job_accepted {
+            name.clone_into(model);
+        }
+        let queued = BusEvent::JobQueued { job: job(1), reason: QueueReason::Plan };
+        let mut effects = vec![job_accepted, emit(queued)];
+        effects.extend(asks(1));
+        let on_credits = Some(PaidCredits { model_only: true, resets_at: Some(wall(HOUR_MS)) });
+        let usage = PlanUsage { on_credits, ..PlanUsage::default() };
+        let told = Input::Brain(BrainEvent::RateLimit(usage));
+        assert_eq!(History::default().step(&told, effects).is_ok(), waits, "{name}");
+    }
 }

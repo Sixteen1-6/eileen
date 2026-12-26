@@ -44,8 +44,8 @@ const SAME_RESET_US: i64 = 10 * 60 * 1_000_000;
 /// How long a limit is taken to last after it was last told, when the vendor names no reset: the
 /// shorter one of a plan lasts five hours.
 const UNKNOWN_US: i64 = 5 * 60 * 60 * 1_000_000;
-/// The most limits kept. The vendor has two of a plan, told as one, and one for each of a few models.
-const LIMITS_MAX: usize = 4;
+/// The most limits kept. The vendor has one of each of a few models beside the plan's.
+const LIMITS_MAX: usize = 8;
 /// The end of her question can still be in the room for this long, and is no answer to it.
 const ECHO_NS: u64 = 300_000_000;
 const NS_PER_S: u64 = 1_000_000_000;
@@ -133,7 +133,9 @@ impl Credits {
         let limit = Limit { model, resets_at, until, allowed: false, asked: false };
         let Some(old) = self.limits.iter_mut().find(|old| old.model == limit.model) else {
             if self.limits.len() >= LIMITS_MAX {
-                self.limits.remove(0);
+                // Without a limit that waits for the yes, the jobs that it holds would go on.
+                let allowed = self.limits.iter().position(|limit| limit.allowed);
+                self.limits.remove(allowed.unwrap_or(0));
             }
             self.limits.push(limit);
             return true;
@@ -248,9 +250,18 @@ impl Core {
         self.model_id(&self.config.config.routing.brain.model)
     }
 
-    /// The vendor's own name of a model.
+    /// A model as the vendor's limits count it: "opus", whether it is named in the settings ("strong"),
+    /// by the vendor's short name, or as one version of it ("claude-opus-5-6[1m]").
     fn model_id<'m>(&'m self, name: &'m str) -> &'m str {
-        self.config.config.routing.models.get(name).map_or(name, String::as_str)
+        let name = self.config.config.routing.models.get(name).map_or(name, String::as_str);
+        let Some((_, version)) = name.split_once("claude") else {
+            return name.split_once('[').map_or(name, |(short, _)| short);
+        };
+        let mut parts = version.split(|c: char| !c.is_ascii_alphanumeric());
+        let family = |part: &&str| {
+            !part.is_empty() && part.chars().all(|letter| letter.is_ascii_alphabetic())
+        };
+        parts.find(family).unwrap_or(name)
     }
 
     /// How much of the plan is used, for the snapshot. It has room for one limit, and no name of a
@@ -316,12 +327,32 @@ impl Core {
             self.credits.declined(&model);
             self.forget_waiting();
         }
+        self.outlast_guess(cx.at);
         self.credits.limits.retain(|limit| limit.until > cx.at);
         let open = self.credits.open.as_ref();
-        if open.is_some_and(|open| self.credits.holds(&open.model).is_none()) {
+        if open
+            .is_some_and(|open| open.deadline <= cx.at || self.credits.holds(&open.model).is_none())
+        {
             self.close_question(cx, None, None);
         }
         self.send_after_reset(cx);
+    }
+
+    /// When nobody told when a limit resets, its end is a guess. A job that waits for it does not go
+    /// on by itself at a guess: she asks again, and the limit lasts as long once more.
+    fn outlast_guess(&mut self, now: WallTime) {
+        let guessed =
+            |limit: &Limit| limit.until <= now && limit.resets_at.is_none() && !limit.allowed;
+        if !self.credits.limits.iter().any(guessed) {
+            return;
+        }
+        let held: Vec<String> = self.held_models().map(str::to_owned).collect();
+        for limit in self.credits.limits.iter_mut().filter(|limit| guessed(limit)) {
+            if held.iter().any(|model| limit.counts(model)) {
+                limit.until = WallTime(now.0.saturating_add(UNKNOWN_US));
+                limit.asked = false;
+            }
+        }
     }
 
     /// The model that she is to ask about next: the brain's while the user's questions wait, or that
@@ -677,4 +708,23 @@ fn persist(
         resolved,
     };
     cx.push(question.ctx(), Effect::Persist(Record::ApprovalRow(row)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Without its limit, a job that waits for the user's yes would go on.
+    #[test]
+    fn a_limit_that_waits_for_the_yes_makes_no_room_for_another_while_an_allowed_one_can() {
+        let mut credits = Credits::default();
+        let model = |n: usize| format!("model{n}");
+        for n in 0..LIMITS_MAX {
+            assert!(credits.begins(Some(model(n)), None, WallTime(0)));
+        }
+        credits.allow(&model(1));
+        assert!(credits.begins(Some("another".to_owned()), None, WallTime(0)));
+        assert!(credits.holds(&model(0)).is_some() && credits.holds("another").is_some());
+        assert_eq!(credits.limits.len(), LIMITS_MAX);
+    }
 }

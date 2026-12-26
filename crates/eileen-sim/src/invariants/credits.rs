@@ -160,6 +160,13 @@ impl CreditsWatch {
         }) {
             self.waits = false;
         }
+        for limit in self.limits.iter_mut().filter(|limit| limit.until <= at) {
+            let mut waiting = self.jobs.values().filter(|(_, waits)| *waits);
+            let guessed = limit.resets_at.is_none();
+            if guessed && waiting.any(|(model, _)| limit.holds(model)) {
+                (limit.until, limit.asked) = (WallTime(at.0.saturating_add(UNKNOWN_US)), false);
+            }
+        }
         self.limits.retain(|limit| limit.until > at);
         self.at = Some(at);
         self.step.holds = self.holds(&brain());
@@ -500,9 +507,12 @@ fn limit(paid: PaidCredits, model: &str, at: WallTime) -> Limit {
     Limit { model, resets_at, until, allowed: false, asked: false }
 }
 
-/// The vendor's own name of a model, which a run leaves as the settings have it.
-fn named(model: &str) -> String {
-    RoutingConfig::default().models.get(model).cloned().unwrap_or_else(|| model.to_owned())
+/// The model that `name` is of, as the limits count it, with the names that the settings give to them.
+fn named(name: &str) -> String {
+    let given = RoutingConfig::default().models.get(name).cloned();
+    let name = given.unwrap_or_else(|| name.to_owned());
+    let known = ["opus", "sonnet", "haiku"].into_iter().find(|model| name.contains(model));
+    known.map_or(name, str::to_owned)
 }
 
 /// The model that answers the user's questions.

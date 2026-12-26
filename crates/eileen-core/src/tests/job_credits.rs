@@ -169,6 +169,27 @@ fn a_no_leaves_it_waiting_until_the_limit_resets() {
     assert_eq!(row(&h, job).status, JobStatus::Running);
 }
 
+/// The end that is taken for it is a guess, and nothing that the user has not allowed is paid for on
+/// a guess.
+#[test]
+fn a_job_does_not_go_on_by_itself_when_nobody_knows_the_reset() {
+    let mut h = Harness::new();
+    let (job, session) = report(&mut h);
+    let usage = on_credits(false, None);
+    h.step(Input::Worker(session, WorkerEvent::RateLimit(usage)));
+    h.step(Input::Worker(session, interrupted()));
+    at_the_pause(&mut h);
+    no(&mut h);
+    h.wait(5 * 60 * 60_000);
+    let effects = h.step(Input::User(UserInput::SetMute(false)));
+    assert!(commands(&effects).is_empty());
+    assert_eq!(row(&h, job).status, JobStatus::Blocked);
+    let words = "Your Claude plan's limit is used up, and answers cost usage credits until it \
+                 resets. The report waits. Shall I go on with credits?";
+    assert_eq!(h.hear(&effects).join(" "), words, "she asks again");
+    assert_eq!(commands(&yes(&mut h)), [prompt(session, GO_ON)]);
+}
+
 /// Nothing else has to happen for that.
 #[test]
 fn a_timer_is_set_for_the_reset_that_a_job_waits_for() {
@@ -272,7 +293,7 @@ fn a_limit_of_a_jobs_model_stops_that_job_alone() {
     let effects = h.step(control(turn, args));
     let (is_error, text) = tool_reply(&effects).unwrap();
     assert!(
-        !is_error && text.starts_with("Told the report. The plan's limit is used up"),
+        !is_error && text.starts_with("Told the report, which waits. The plan's limit is used up"),
         "{text}"
     );
     assert!(commands(&effects).is_empty(), "the words wait too");
@@ -282,6 +303,43 @@ fn a_limit_of_a_jobs_model_stops_that_job_alone() {
     let text = format!("{GO_ON}\n\nThe user added: Add a chart.");
     assert_eq!(commands(&effects), [prompt(session, &text)]);
     assert_eq!(row(&h, report).status, JobStatus::Running);
+}
+
+/// The settings and the user can call it by its short name, or as the vendor does in full.
+#[test]
+fn a_limit_of_a_model_counts_it_by_each_of_its_names() {
+    for (model, waits) in
+        [("haiku", true), ("claude-haiku-5-5[1m]", true), ("claude-opus-5-6", false)]
+    {
+        let mut h = Harness::new();
+        let turn = ask_brain(&mut h, "Eileen, write the report");
+        let mut args = job_args("general", "the report");
+        args["model"] = json!(model);
+        let effects = h.step(dispatch_from(BRAIN, addressed(turn), args));
+        let (job, _, _) = accepted_all(&effects).remove(0);
+        let effects = h.step(Input::Brain(BrainEvent::RateLimit(on_credits(true, RESET))));
+        assert_eq!(!queued(&effects).is_empty(), waits, "{model} of {job}");
+    }
+}
+
+/// Its turn ended before the interrupt came, so there is nothing to go on with but what the user
+/// added.
+#[test]
+fn what_the_user_adds_to_a_job_that_was_done_in_time_is_not_lost() {
+    let mut h = Harness::new();
+    let (job, session) = report(&mut h);
+    h.step(paid_in(session, true));
+    let turn = ask_brain(&mut h, "Eileen, tell the report to add a chart");
+    let args = json!({ "job": { "name": "the report" }, "action": { "steer": { "text": "Add a chart." } } });
+    h.step(control(turn, args));
+    h.step(done(turn));
+    h.step(Input::Worker(session, finished()));
+    assert_eq!(row(&h, job).status, JobStatus::Blocked);
+    at_the_pause(&mut h);
+    assert_eq!(commands(&yes(&mut h)), [prompt(session, "Add a chart.")]);
+    assert_eq!(row(&h, job).status, JobStatus::Running);
+    h.step(Input::Worker(session, finished()));
+    assert_eq!(row(&h, job).status, JobStatus::Completed);
 }
 
 #[test]
@@ -363,6 +421,48 @@ fn a_fan_out_waits_under_its_own_name_and_all_of_it_goes_on() {
     let words = at_the_pause(&mut h);
     assert!(words.contains("until then. Flaky login tests waits. Shall I go on"), "{words}");
     assert_eq!(commands(&yes(&mut h)), all(&WorkerCmd::Prompt { text: GO_ON.to_owned() }));
+}
+
+/// The user hears which agent has the words and which one waits, and is asked about that one's model
+/// again, not about the model of the whole.
+#[test]
+fn a_steer_to_a_fan_out_names_the_agents_that_wait() {
+    let mut h = Harness::new();
+    let (_, sessions) = launch(&mut h, 2);
+    for session in &sessions {
+        h.step(Input::Worker(*session, worker_ready()));
+        h.step(Input::Worker(*session, init()));
+    }
+    let turn = ask_brain(&mut h, "Eileen, send agent two to a stronger model");
+    let args =
+        json!({ "job": { "name": "agent two" }, "action": { "reroute": { "depth": "deep" } } });
+    let effects = h.step(control(turn, args));
+    let (strong, _) = starts(&effects).remove(0);
+    let effects = h.step(done(turn));
+    h.hear(&effects);
+    h.step(Input::Worker(strong, worker_ready()));
+    h.step(Input::Worker(strong, init()));
+    h.step(paid_in(strong, true));
+    h.step(Input::Worker(strong, interrupted()));
+    at_the_pause(&mut h);
+    no(&mut h);
+    let turn = ask_brain(&mut h, "Eileen, tell the login agents to skip the slow tests");
+    let text = "Skip the slow tests.";
+    let args =
+        json!({ "job": { "name": "flaky login tests" }, "action": { "steer": { "text": text } } });
+    let effects = h.step(control(turn, args));
+    assert_eq!(
+        commands(&effects),
+        [(sessions[0], WorkerCmd::Interrupt), prompt(sessions[0], text)]
+    );
+    let (is_error, reply) = tool_reply(&effects).unwrap();
+    let told = "Told flaky login tests; agent two waits. The plan's limit is used up";
+    assert!(!is_error && reply.starts_with(told), "{reply}");
+    let effects = h.step(done(turn));
+    assert_eq!(replies(&effects), ["Told flaky login tests; agent two waits."]);
+    h.hear(&effects);
+    let words = at_the_pause(&mut h);
+    assert!(words.contains("for the model that flaky login tests uses"), "{words}");
 }
 
 #[test]

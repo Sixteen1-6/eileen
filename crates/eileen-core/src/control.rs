@@ -173,7 +173,8 @@ impl Core {
         let mut sent: Vec<(JobId, WorkerSessionId, bool)> = Vec::new();
         let mut told_any = false;
         let mut behind: Vec<JobId> = Vec::new();
-        for worker in workers {
+        let mut waiting: Vec<JobId> = Vec::new();
+        for &worker in &workers {
             let Some(live) = self.jobs.live.get_mut(&worker) else { continue };
             let told_now = live.stage >= Stage::Bound && !live.held;
             if told_now && live.owed >= STEERS_OWED {
@@ -185,6 +186,9 @@ impl Core {
                 sent.push((worker, live.session, live.stage == Stage::Checked));
             } else {
                 live.steer = Some(added(live.steer.as_deref().unwrap_or_default(), &text));
+                if live.held {
+                    waiting.push(worker);
+                }
             }
             live.told = added(&live.told, &text);
             told_any = true;
@@ -202,25 +206,32 @@ impl Core {
             cx.push(job_ctx(worker), Effect::Worker(session, prompt));
         }
         self.focus(cx, id);
-        if self.job_waits(id) {
-            let model = self.jobs.registry.get(id).map(|job| job.model.clone()).unwrap_or_default();
-            self.ask_again(&model);
-            return Ok(Done {
-                result: text_result(format!("Told {name}. {WAITS}"), false, None),
-                did: Some(Did::Changed(format!("Told {name}, which waits."))),
-            });
-        }
-        let behind: Vec<String> = behind
-            .iter()
-            .filter_map(|worker| self.jobs.registry.get(*worker))
-            .map(|job| job.name.clone())
-            .collect();
-        let said = match behind.as_slice() {
-            [] => format!("Told {name}."),
-            [one] => format!("Told {name}; {one} is still catching up."),
-            many => format!("Told {name}; {} are still catching up.", spoken_list(many)),
+        let said = if waiting.len() == workers.len() {
+            format!("Told {name}, which waits.")
+        } else {
+            let waiting = self.clause(&waiting, "waits", "wait");
+            let behind = self.clause(&behind, "is still catching up", "are still catching up");
+            format!("Told {name}{waiting}{behind}.")
         };
-        Ok(Done::changed(said))
+        if waiting.is_empty() {
+            return Ok(Done::changed(said));
+        }
+        for worker in waiting {
+            self.ask_again(worker);
+        }
+        let result = text_result(format!("{said} {WAITS}"), false, None);
+        Ok(Done { result, did: Some(Did::Changed(said)) })
+    }
+
+    /// What `jobs` do, after a sentence that is about more than them; nothing when there are none.
+    fn clause(&self, jobs: &[JobId], one: &str, many: &str) -> String {
+        let jobs = jobs.iter().filter_map(|id| self.jobs.registry.get(*id));
+        let names: Vec<String> = jobs.map(|job| job.name.clone()).collect();
+        match names.as_slice() {
+            [] => String::new(),
+            [name] => format!("; {name} {one}"),
+            names => format!("; {} {many}", spoken_list(names)),
+        }
     }
 
     /// Reroutes the job `id`: the old worker's session ends, then a new job starts with its
