@@ -5,6 +5,8 @@
 //! readiness, refusal and bypass events, why a brain ended, why a call to the model got no answer
 //! and the plan's usage (3.3.3), and a recording line (3.3.16).
 
+mod hud;
+
 use eileen_contracts::core_io::{Content, Input, ShimRole, UserInput};
 use eileen_contracts::desktop::{
     DesktopChange, DesktopDelta, DesktopState, PresentationState, Rect, WindowInfo,
@@ -13,7 +15,6 @@ use eileen_contracts::harness::{
     AccountProblem, BrainEvent, BrainExit, BrainSlot, FailedCall, HookDecision, HookReply,
     HookRequest, ServiceProblem, SessionSpec, SessionToken, WorkerCmd, WorkerEvent, WorkerRefusal,
 };
-use eileen_contracts::hud::{HudInput, HudInputLine, MAX_LINE_BYTES, PROTOCOL_VERSION};
 use eileen_contracts::ids::{Envelope, MonoTime, Personal, TraceCtx, TurnId, Untrusted, WallTime};
 use eileen_contracts::jobs::{PaidCredits, PlanUsage};
 use eileen_contracts::record::{HookAnswerRecord, RecordLine};
@@ -335,18 +336,6 @@ fn desktop_volume_checks_percentages_on_write() {
         assert!(serde_json::to_value(VolumeStepOutput { current, previous }).is_err(), "step");
         assert!(serde_json::to_value(VolumeMuteOutput { current, previous }).is_err(), "mute");
     }
-}
-
-#[test]
-fn a_hud_input_line_has_the_documented_shape() {
-    let job = "job_01K8ZQ3V2X4Y5Z6A7B8C9D0E1F".parse().unwrap();
-    let line =
-        HudInputLine { v: PROTOCOL_VERSION, input: HudInput::CancelJob(job), physical: true };
-    round_trip(
-        &line,
-        &json!({ "v": 1, "input": { "cancel_job": "job_01K8ZQ3V2X4Y5Z6A7B8C9D0E1F" }, "physical": true }),
-    );
-    assert!(serde_json::to_vec(&line).unwrap().len() < MAX_LINE_BYTES, "within a line");
 }
 
 #[test]

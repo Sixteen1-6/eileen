@@ -69,6 +69,7 @@ fn hud(line: Option<&str>, panel: Option<&str>) -> Effect {
         lease: None,
         watch: None,
         panel: panel.map(|text| HudPanel::Markdown(Untrusted::new(text.to_owned()))),
+        hint: None,
         suggestions: Vec::new(),
         first_run: None,
         indicators: Indicators::default(),

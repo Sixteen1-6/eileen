@@ -321,7 +321,7 @@ pub(super) fn notify(title: &str) -> Envelope<Effect> {
 
 /// The core's snapshot with the microphone `mic` and nothing else to show.
 pub(super) fn hud(mic: MicState) -> Envelope<Effect> {
-    let state = HudState {
+    effect(Effect::Hud(Box::new(HudState {
         v: 1,
         layout: HudLayout {
             corner: Corner::default(),
@@ -342,11 +342,11 @@ pub(super) fn hud(mic: MicState) -> Envelope<Effect> {
         lease: None,
         watch: None,
         panel: None,
+        hint: None,
         suggestions: Vec::new(),
         first_run: None,
         indicators: Indicators::default(),
-    };
-    effect(Effect::Hud(Box::new(state)))
+    })))
 }
 
 /// `body` as the core sends an effect, for the driver to have stamped.

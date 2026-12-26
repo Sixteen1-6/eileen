@@ -148,6 +148,7 @@ fn hud_body(mic: MicState, mute: MuteMark) -> Effect {
         lease: None,
         watch: None,
         panel: None,
+        hint: None,
         suggestions: Vec::new(),
         first_run: None,
         indicators: Indicators::default(),
