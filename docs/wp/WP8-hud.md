@@ -71,14 +71,14 @@ Every pull request also meets the rules section 6.1 sets for every package.
 The renderer probe (the first pull request in BUILD.md's order) needs the owner's Windows PC and
 is still open. The platform-neutral parts that need no window are built ahead of it, on Linux:
 
-- The protocol (#311): `eileen_hud::protocol`, the HUD's reader and writer for both line kinds.
-  A blank line, one over `MAX_LINE_BYTES` without its ending, holding a second line break, not
-  valid JSON throughout, of another version or of the wrong shape, or a state with more than 8
-  jobs or 3 suggestions, is refused whole with an error that never quotes the line. The `hud_line`
-  fuzz entry reads every input both ways and checks that an accepted line writes back to one line
-  that reads the same, with a seed corpus of every `HudInput` kind, of states that ask for each
-  kind of agreement and of seven refused lines, replayed by `it::fuzz_corpus` (acceptance 8 still
-  needs its 10 minute `long.yml` run).
+- The protocol (#311): `eileen_hud::protocol`, the HUD's reader and writer for both line kinds. A
+  blank line, one over `MAX_LINE_BYTES` without its ending, holding a second line break, not valid
+  JSON throughout, of another version or of the wrong shape, or a state with more than 8 jobs or 3
+  suggestions, is refused whole with an error that never quotes the line. The `hud_line` fuzz entry
+  reads every input both ways and checks that an accepted line writes back to one line that reads
+  the same, with a seed corpus of every `HudInput` kind, of states that ask for each kind of
+  agreement, of the HUD's answer and of seven refused lines, replayed by `it::fuzz_corpus`
+  (acceptance 8 still needs its 10 minute `long.yml` run).
 - The draw list and the layout's first part: `eileen_hud::draw` (two layers, the overlay and the
   strip, of fills, strokes, text boxes, icons and the strip's hit areas, in physical pixels) and
   `eileen_hud::layout` (the column in each corner, scaled by DPI and `hud.scale` together, with
@@ -226,21 +226,21 @@ is still open. The platform-neutral parts that need no window are built ahead of
 - The HUD process's loop (`eileen_hud::process`): it reads the core's state lines from one pipe,
   draws each new frame on any `HudSurface`, waits for the next event or for the next step of a
   countdown, and writes the clicks that count to another pipe, and which ways the pages of a long
-  text turn. While an app has the screen, it leaves only the bypass mode's bar there, or takes the
-  windows off it. A monitor that changed gets the frame again even when it stays the same, because
-  the system may have moved the windows. When something else moved one, all that shows counts as new
-  too, because a click finds its button by the place that the frame gave it. While a frame cannot be
-  drawn, the bypass mode's bar shows without the rest, or the windows go when that mode is off, and
-  the frame is tried again each second. After five failures in a row, each a second or more after
-  the last, the process ends, so that the core starts another. A frame that the surface has no way to
-  draw does not count, since another process could not draw it either, but a bar that it cannot draw
-  does. The process also ends once the core has closed one of the pipes, since the buttons of a HUD
-  that the core does not hear do nothing. A click that only stops something, as one that mutes does,
-  counts by where its button was when the click was made, however late the HUD hears of it. The loop
-  is tested on a surface that a test plays, also with what the core, the user and the windows do in a
-  random order. On a Mac the binary runs it in the windows of `eileen-hud-mac`
-  ([WP13-macos.md](WP13-macos.md), "The HUD's program on a Mac"); elsewhere it says that it is not
-  built yet.
+  text turn. It answers each state that has a number once it shows it (Decisions). While an app has
+  the screen, it leaves only the bypass mode's bar there, or takes the windows off it. A monitor
+  that changed gets the frame again even when it stays the same, because the system may have moved
+  the windows. When something else moved one, all that shows counts as new too, because a click
+  finds its button by the place that the frame gave it. While a frame cannot be drawn, the bypass
+  mode's bar shows without the rest, or the windows go when that mode is off, and the frame is tried
+  again each second. After five failures in a row, each a second or more after the last, the process
+  ends, so that the core starts another. A frame that the surface has no way to draw does not count,
+  since another process could not draw it either, but a bar that it cannot draw does. The process
+  also ends once the core has closed one of the pipes, since the buttons of a HUD that the core does
+  not hear do nothing. A click that only stops something, as one that mutes does, counts by where
+  its button was when the click was made, however late the HUD hears of it. The loop is tested on a
+  surface that a test plays, also with what the core, the user and the windows do in a random order.
+  On a Mac the binary runs it in the windows of `eileen-hud-mac` ([WP13-macos.md](WP13-macos.md),
+  "The HUD's program on a Mac"); elsewhere it says that it is not built yet.
 
 ## Surprises
 
@@ -838,6 +838,28 @@ is still open. The platform-neutral parts that need no window are built ahead of
     that the HUD shows what the core said last, or the bypass mode's bar while the rest hides or
     cannot be drawn, that no click on the mic or the bar is lost, and that no other counts too soon
     (`process::tests::walk`).
+- The HUD answers a state that has a number with `took` and that number, once it shows the state. So
+  whoever started it can tell that it hangs, and when it has room for the next state.
+  - **Read.** Receipts in the
+    [STOMP 1.2](https://github.com/stomp/stomp-spec/blob/master/src/stomp-specification-1.2.md)
+    protocol, the two bars above, the watch over the thread of Chromium's GPU process,
+    [gpu_watchdog_thread.cc](https://github.com/chromium/chromium/blob/140.0.7339.80/gpu/ipc/service/gpu_watchdog_thread.cc)
+    (BSD-3-Clause), and the pings to Zed's server on another computer,
+    [remote_client.rs](https://github.com/zed-industries/zed/blob/v0.200.4/crates/remote/src/remote_client.rs)
+    (read for its limits only, since it is GPL). No code was copied.
+  - **The same.** As in STOMP, a line that asks with a number gets one answer with that number, a
+    line without one gets none, and the answer stands for all that came before it. As in Chromium,
+    the thread that does the work shows that it goes on, not one beside it.
+  - **Better here.** Neither bar can tell that its program hangs, and both would show its last words
+    for ever. The HUD's last words can be "Muted" while Eileen listens. A ping of its own, as Zed's,
+    would be answered by the thread that reads the pipe while the windows hang. Here the answer
+    comes once the state is on the screen and after everything else that the HUD has to say about it
+    (`a_state_is_answered_once_it_shows_and_as_often_as_it_comes`), so one line is both the sign of
+    life and the brake on a core that is faster than the screen
+    (`of_the_states_that_came_at_once_only_the_last_is_answered`). A HUD that hides or cannot draw a
+    state answers it too, because another process could show no more
+    (`a_hud_that_hides_or_cannot_draw_a_state_answers_it`), and an answer that finds the pipe full
+    is sent later and not lost (`a_core_that_was_busy_gets_the_last_answer_later`).
 
 - On the strip, the rows that change most often come last: controls first (the mic, approvals,
   the lease, queued jobs, the open panel, Back and "Save a test"), then the heard words, which
