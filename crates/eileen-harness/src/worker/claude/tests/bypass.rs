@@ -48,6 +48,7 @@ async fn told(cli: &mut ClaudeSession, line: &str) -> Option<bool> {
         None => None,
         Some(Output::Bypass(on)) => Some(on),
         Some(Output::Line(line)) => panic!("passed on: {line:?}"),
+        Some(Output::Service(news)) => panic!("told of a call: {news:?}"),
         Some(Output::Refused(_) | Output::Exited { .. }) => panic!("not of a line"),
     }
 }

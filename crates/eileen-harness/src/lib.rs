@@ -72,6 +72,12 @@
 //!   own exit; `next_event` is cancel-safe; a spec asking for what the driver does not carry out
 //!   yet (snapshots, worktrees, build slots, a job memory limit) is refused
 //!   (`eileen-stub-harness::it::worker` and `it::first_turn`, `worker::claude::tests`).
+//! - A session tells of a call to the model that got no answer by what the CLI itself marks or
+//!   says, never by the model's words, and just before the line that says it. A call that is tried
+//!   again has the CLI's wait, and one that ended its turn has none. That a call got through is
+//!   told once, and only after one that failed. A limit that is used up is never told with a reset
+//!   that is past (`stream::service::tests`, `stream::plan::tests`, the `stream_json_line` fuzz
+//!   target, `worker::claude::tests::failed_turn`, `eileen-stub-harness::it::service`).
 //! - `--model` carries only a full id: `session_files` refuses any other model text; the
 //!   component resolves a session's model name in that session's task, before its spawn, one
 //!   resolution at a time and only for that session's alias, while a name already resolved

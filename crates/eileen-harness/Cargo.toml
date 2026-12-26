@@ -18,6 +18,8 @@ clap.workspace = true
 eileen-contracts.workspace = true
 # The runtime `eileen doctor claude` runs its probes on.
 eileen-rt.workspace = true
+# The wall clock, which says whether a window of the plan has reset.
+eileen-stdx.workspace = true
 # Every probe the doctor starts (`claude auth status`, `claude --version`, vswhere).
 eileen-supervisor.workspace = true
 # The Redactor, which every tool input passes through before it leaves the stream parser.

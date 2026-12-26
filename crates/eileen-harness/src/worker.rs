@@ -16,6 +16,7 @@ use tokio::time::Instant;
 
 use self::claude::{ClaudeSession, Output};
 use crate::session::endpoints::StartError;
+use crate::stream::service::News;
 use crate::stream::{self, Line};
 use crate::{DriverError, HarnessConfig};
 
@@ -181,6 +182,7 @@ impl WorkerDriver for ClaudeWorker {
                 Output::Exited { code, .. } => return Some(WorkerEvent::Exited { code }),
                 Output::Refused(reason) => return Some(WorkerEvent::Refused { reason }),
                 Output::Bypass(on) => return Some(WorkerEvent::Bypass { on }),
+                Output::Service(News(failed)) => return Some(WorkerEvent::Service { failed }),
                 Output::Line(line) => {
                     if matches!(line, Line::Init(_)) {
                         if self.gave_init {
@@ -208,6 +210,7 @@ fn needs_init(line: &Line) -> bool {
         | Line::TextDelta(_)
         | Line::MessageStart
         | Line::Partial
+        | Line::PartialEnd
         | Line::Malformed { .. } => true,
         Line::Result(result) => !result.is_error,
         Line::Init(_)

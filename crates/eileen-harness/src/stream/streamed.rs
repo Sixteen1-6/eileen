@@ -49,6 +49,7 @@ impl Streamed {
             | Line::CallFailed(_)
             | Line::ToolResults(_)
             | Line::Partial
+            | Line::PartialEnd
             | Line::RateLimit(_)
             | Line::HookStarted(_)
             | Line::HookResponse(..)
