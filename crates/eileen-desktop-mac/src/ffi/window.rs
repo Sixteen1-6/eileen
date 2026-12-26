@@ -94,13 +94,18 @@ impl Window {
         perform(self.0.value(), "AXRaise", patience)
     }
 
-    /// The button that closes it, or nothing when it has none.
+    /// The button that closes it, or nothing when it has none, or one that is greyed out: a press on
+    /// that does nothing, and says that it did.
     pub(crate) fn close_button(&self, patience: &Patience<'_>) -> Result<Option<Button>, Silence> {
         let Some(answer) = ask(self.0.value(), &["AXCloseButton"], patience)? else {
             return Ok(None);
         };
         let [button] = answers(&answer);
-        Ok(button.filter(|button| is_element(*button)).and_then(Value::keep).map(Button))
+        let Some(button) = button.filter(|button| is_element(*button)) else { return Ok(None) };
+        let Some(says) = ask(button, &["AXEnabled"], patience)? else { return Ok(None) };
+        let [is_enabled] = answers(&says);
+        let is_greyed_out = is_enabled.and_then(Value::flag) == Some(false);
+        Ok(if is_greyed_out { None } else { button.keep().map(Button) })
     }
 
     fn set_flag(&self, name: &str, is: bool, patience: &Patience<'_>) -> Result<bool, Silence> {
@@ -131,7 +136,7 @@ impl Window {
 pub(crate) struct Button(Owned);
 
 impl Button {
-    /// Does what a click on it does. One that is greyed out does nothing.
+    /// Does what a click on it does.
     pub(crate) fn press(&self, patience: &Patience<'_>) -> Result<bool, Silence> {
         perform(self.0.value(), "AXPress", patience)
     }

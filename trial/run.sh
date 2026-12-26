@@ -12,27 +12,11 @@ build probe; build fixture
 probe() { cap 20 "$T/probe" "$@"; }
 sw_vers | tr '\n' ' '; echo; probe
 E=target/debug/eileen-desktop
-make_ours() { title "building eileen-desktop"; cargo build -q -p eileen-desktop --locked 2>&1 | tail -20; ls -la "$E"; }
-told() { cap 20 "$E" call desktop_windows '{"include_minimized":true}' 2>&1 | python3 -I trial/told.py "$@"; }
-
-ours() {
+make_ours() {
   title "the tests of the Mac crate"
   cargo nextest run -p eileen-desktop-mac --locked --no-fail-fast 2>&1 | grep -v -E "^ *(Compiling|Downloaded|Downloading)" | tail -230
-  title "how long the words of Safari take"
-  cargo nextest run -p eileen-desktop-mac --locked --no-capture trial_ 2>&1 | grep -v -E "^ *(Compiling|Downloaded|Downloading)" | tail -60
-  title "where Safari's framework is"
-  find -x /System/Library /System/Volumes/Preboot/Cryptexes /System/Cryptexes /Library/Apple -name "Safari.framework" 2>/dev/null
-  make_ours
-  title "the program's own test"; cargo nextest run -p eileen-desktop --locked desktop:: 2>&1 | tail -15
-  title "the command"; time "$E" call desktop_state '{"detail":"full"}'; time "$E" call desktop_windows; time "$E" call desktop_windows > /dev/null
-  "$E" call desktop_volume '{"action":"get"}'; "$E" call desktop_nothing
-  title "the enhanced interface, in several orders"
-  begin
-  tell open Alpha 100 300 500 300; sleep 1; A=$(numbered Alpha); echo "Alpha $A"
-  probe enhanced "$P" 1
-  watching 2500; probe place "$P" "$A" 40 60 700 500; probe place "$P" "$A" 40 60 700 500; wait $W
-  watching 2500; probe place "$P" "$A" 200 160 420 320; sleep 0.45; probe place "$P" "$A" 200 160 420 320; wait $W
-  tell quit
+  title "how long each change takes"
+  cargo nextest run -p eileen-desktop-mac --locked --no-capture trial_times 2>&1 | grep -v -E "^ *(Compiling|Downloaded|Downloading)" | tail -80
 }
 
 begin() {
@@ -113,25 +97,26 @@ chromium() { # the app's name, its bundle id, its own word for private, its lang
 
 safari() {
   make_ours
+  title "Safari's own words"; cap 60 python3 -I trial/strings.py
   local language w pid
-  for language in en ja ko de; do
+  for language in ja en zh-Hans fr; do
     title "Safari in $language"
     cap 20 open -a Safari --args -AppleLanguages "($language)"; sleep 5
     pid=$(probe pid com.apple.Safari); [ -z "$pid" ] && { echo "did not start"; continue; }
     [ "$(probe state "$pid" | grep -c 'Title=')" -gt 0 ] || { probe menu "$pid" N 0; sleep 1.5; }
     both "$pid"
-    title "private, from its first moment"; "$T/probe" watch "$pid" 5000 > "$T/watched" & w=$!; sleep 0.5; probe menu "$pid" N 1; wait $w; grep -o "Title='[^']*'" "$T/watched" | sort | uniq -c
-    title "private pages that change"; "$T/probe" watch "$pid" 9000 > "$T/watched" & w=$!; sleep 0.3
-    for address in "https://example.com" "https://www.iana.org/help/example-domains" "https://no-such-place.example" "https://example.org"; do cap 20 open -a Safari "$address"; sleep 2; done; wait $w; grep -o "Title='[^']*'" "$T/watched" | sort | uniq -c
+    title "private, from its first moment"; "$T/probe" watch "$pid" 5000 & w=$!; sleep 0.5; probe menu "$pid" N 1; wait $w | cut -c1-330
     both "$pid"
-    if [ "$language" = en ]; then
-      title "its tabs side by side"; probe menu "$pid" '\' 1; sleep 2; both "$pid"; probe menu "$pid" '\' 1; sleep 1
-      title "its settings"; probe menu "$pid" , 0; sleep 2; both "$pid"; probe list | grep "pid=$pid "; probe menu "$pid" W 0; sleep 1
-      title "in full screen"; local n; n=$(probe state "$pid" | grep "SafariWindow" | head -1 | sed 's/.*window \([0-9]*\) .*/\1/'); probe full "$pid" "$n"; sleep 2.5; both "$pid"; probe unfull "$pid" "$n"; sleep 2
-      title "how long the list takes, the first time and then"; time told "$pid"; time told "$pid"
-    fi
+    title "private pages that change"; "$T/probe" watch "$pid" 8000 > "$T/watched" & w=$!; sleep 0.3
+    for address in "https://example.com" "https://no-such-place.example" "https://example.org"; do cap 20 open -a Safari "$address"; sleep 2; done; wait $w; grep -E "ms \(at|Title=" "$T/watched" | cut -c1-120
+    both "$pid"
+    title "another private tab"; probe menu "$pid" T 0; sleep 1.5; both "$pid"
     kill "$pid"; sleep 2
   done
+}
+
+words() {
+  cap 100 python3 -I trial/words.py "Microsoft Edge" "/Applications/Microsoft Edge.app/Contents/Frameworks" "Microsoft Edge"
 }
 
 more() {
@@ -158,5 +143,6 @@ for one in $part; do case $one in
   edge) make_ours; cap 100 python3 -I trial/words.py "Microsoft Edge" "/Applications/Microsoft Edge.app/Contents/Frameworks" "Microsoft Edge"; chromium "Microsoft Edge" com.microsoft.edgemac --inprivate en he ja ;;
   safari) safari ;;
   more) more ;;
+  words) words ;;
 esac; done
 echo; echo "=== done ($(date +%T))"

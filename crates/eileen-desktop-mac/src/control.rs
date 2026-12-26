@@ -21,8 +21,12 @@ use crate::patience::Patience;
 use crate::screens;
 use crate::standing::{self, Filled, free_area, has_place, has_size, is_near};
 
-/// How long the window server may take to show what an app has done to a window.
+/// How long an app may take to begin with a change, and the window server to show what came of it.
 const SETTLED: Duration = Duration::from_millis(250);
+
+/// How long a window stays as it is before that counts as the answer to a new frame. An app that shows
+/// it by and by draws the window at least every 50 ms on the way.
+const STILL: Duration = Duration::from_millis(150);
 
 const GONE: PlatformError = PlatformError::NotFound { what: "the window" };
 
@@ -183,7 +187,7 @@ impl WindowControl for MacWindowControl {
         let button = target.answered(target.window.close_button(&patience))?;
         let button = button.ok_or(PlatformError::Refused {
             what: "closing it",
-            reason: "it has no button for that",
+            reason: "it has no button for that, or its app has greyed it out",
         })?;
         // An app that asks about unsaved work can stop everything else until the user has said what to
         // do, the answer to this press too, though it still answers what it is asked.
@@ -239,26 +243,49 @@ impl<'a> Target<'a> {
         let place = || self.answered(self.window.go_to(to.x.into(), to.y.into(), self.patience));
         let size = || self.answered(self.window.resize(to.w.into(), to.h.into(), self.patience));
         place()?;
-        size()?;
-        let took = rect(self.stand()?.frame);
-        if is_near(took, to) {
-            return Ok(took);
-        }
-        if !has_size(took, to) {
+        let is_resized = size()?;
+        let mut took = self.settled(to)?;
+        if is_resized && !has_size(took, to) {
             size()?;
+            took = self.settled(to)?;
         }
-        // One that shows its new size on the way there has gone back to its old place for it.
+        // An app that shows its new size by and by goes back to its old place for that. So the place
+        // comes last, when nothing moves any more.
         if !has_place(took, to) {
             place()?;
+            took = self.settled(to)?;
         }
-        Ok(rect(self.stand()?.frame))
+        Ok(took)
     }
 
-    /// Minimizes it, or brings it back above every other window, and waits until that is over.
+    /// Waits until it shows where it was to go, or stands still elsewhere. The answer is where it is.
+    fn settled(&self, to: Rect) -> Result<Rect, PlatformError> {
+        let mut last = None;
+        let mut still = Patience::until(system(), STILL);
+        loop {
+            let now = rect(self.stand()?.frame);
+            // The window server does not show a minimized one.
+            let shown = self.shown()?.map(|window| rect(window.frame));
+            if is_near(now, to) && shown.is_none_or(|shown| is_near(shown, to)) {
+                return Ok(now);
+            }
+            if last != Some((now, shown)) {
+                last = Some((now, shown));
+                still = Patience::until(system(), STILL);
+            }
+            if !still.rest() {
+                return Ok(now);
+            }
+        }
+    }
+
+    /// Minimizes it, or brings it back above every other window, and waits until that is over. One
+    /// whose app does not do it stays as it is.
     fn set_minimized(&self, is_minimized: bool) -> Result<(), PlatformError> {
         self.answered(self.window.set_minimized(is_minimized, self.patience))?;
-        // Its app has no time for this before the window is where it goes.
-        if self.stand()?.is_minimized == is_minimized {
+        // Its app can still answer before it begins, and has no time for that until it is done.
+        let is_so = || Ok(self.stand()?.is_minimized == is_minimized);
+        if until(&Patience::until(system(), SETTLED), is_so)? {
             let is_there = || Ok(self.shown()?.is_some() != is_minimized);
             until(&Patience::until(system(), SETTLED), is_there)?;
         }

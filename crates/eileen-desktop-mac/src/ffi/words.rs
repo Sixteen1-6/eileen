@@ -66,15 +66,4 @@ mod tests {
         assert_eq!(words(finder, "no such key of ours"), [""; 0]);
         assert_eq!(words("/no/such/folder", "OK"), [""; 0]);
     }
-
-    #[test]
-    fn trial_words_of_safari() {
-        for folder in crate::browsers::SAFARI {
-            for _ in 0..2 {
-                let from = std::time::Instant::now();
-                let found = words(folder, crate::browsers::PRIVATE_TITLE);
-                println!("{folder}: {} words in {:?}: {found:?}", found.len(), from.elapsed());
-            }
-        }
-    }
 }

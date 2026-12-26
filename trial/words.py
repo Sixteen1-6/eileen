@@ -30,14 +30,20 @@ def text(of, key):
     start, after = places[key]
     return data[start:after].decode(coding, "replace")
 
-name, folder = sys.argv[1], sys.argv[2]
-files = sorted(glob.glob(f"{folder}/**/*.lproj/locale.pak", recursive=True))
-print(f"=== the words of {name}: {len(files)} files")
-words = {os.path.basename(os.path.dirname(path))[:-6]: table(path) for path in files}
-english = words.get("en") or words.get("en_US") or words.get("en-US")
-if english:
-    brand = re.escape(sys.argv[3])
-    wanted = re.compile(rf"^\$1\W{{1,4}}{brand}$|^\$1 ?[\[(](InPrivate|Incognito|Private|Guest|Private Browsing)[\])]$|^\$1 - \$2$|^\$1 - {brand}.{{0,24}}$|^{brand} - \$1$")
+name, folder, brand = sys.argv[1], sys.argv[2], re.escape(sys.argv[3])
+files = {os.path.realpath(path) for path in glob.glob(f"{folder}/**/*.lproj/locale.pak", recursive=True)}
+folders = sorted({os.path.dirname(os.path.dirname(path)) for path in files})
+print(f"=== the words of {name}: {len(files)} files in {len(folders)} folders")
+wanted = re.compile(
+    rf"^\$1\W{{1,4}}{brand}$|^\$1 ?[\[(](InPrivate|Incognito|Private|Guest|Private Browsing)[\])]$|^\$1 - \$2$"
+    rf"|^\$1 - {brand}.{{0,24}}$|^{brand} - \$1$|^\$1\W.{{0,20}}InPrivate\W{{0,3}}$"
+)
+for one in folders:
+    words = {os.path.basename(os.path.dirname(path))[:-6]: table(path) for path in sorted(files) if path.startswith(one + "/")}
+    english = words.get("en") or words.get("en_US") or words.get("en-US")
+    print(f"--- {one.replace(folder, '')}: {len(words)} languages, {len(english[2]) if english else 'no'} English texts")
+    if not english:
+        continue
     for key in sorted(english[2]):
         start, after = english[2][key]
         if after - start > 200:

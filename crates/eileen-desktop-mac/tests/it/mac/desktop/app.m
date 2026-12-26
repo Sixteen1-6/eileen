@@ -7,7 +7,8 @@
 //   palette   one that floats above the windows of its app
 //   steps     one whose size changes by 90 by 70 points at a time
 //   fixed     one that keeps its size
-//   bare      one that has no button to close it
+//   bare      one that has no buttons
+//   grey      one whose button to close it is greyed out
 //   sheet     one that asks before it closes, in a sheet
 //   question  one that asks before it closes, and does nothing else until it has an answer
 //
@@ -70,7 +71,8 @@ static NSWindow *opened(NSString *description) {
     BOOL isPalette = [kind isEqualToString:@"palette"];
     if (isPalette) style |= NSWindowStyleMaskUtilityWindow;
     if ([kind isEqualToString:@"fixed"]) style &= ~NSWindowStyleMaskResizable;
-    if ([kind isEqualToString:@"bare"]) style &= ~NSWindowStyleMaskClosable;
+    if ([kind isEqualToString:@"bare"]) style = NSWindowStyleMaskTitled;
+    if ([kind isEqualToString:@"grey"]) style &= ~NSWindowStyleMaskClosable;
     Class class = isPalette ? NSPanel.class : NSWindow.class;
     NSWindow *window = [[class alloc] initWithContentRect:frame
                                                 styleMask:style

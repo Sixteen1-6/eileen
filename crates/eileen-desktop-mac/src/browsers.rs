@@ -122,6 +122,15 @@ fn is_edition(bundle_id: &str, browser: &str) -> bool {
     rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('.') && !is_app(rest))
 }
 
+/// The marks of a private window, from what Safari has for [`PRIVATE_TITLE`] in each language. There
+/// are none when one of them cannot be read, because that one could be the user's.
+pub(crate) fn marks(titles: &[String]) -> Arc<[Mark]> {
+    // In a language that has no words of its own for it, Safari shows the key.
+    let key = titles.first().map(|_| PRIVATE_TITLE);
+    let titles = titles.iter().map(String::as_str).chain(key);
+    titles.map(Mark::new).collect::<Option<_>>().unwrap_or_default()
+}
+
 /// What a browser writes around a page's title in a private window, in one language.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Mark {
@@ -148,7 +157,7 @@ impl Mark {
 mod tests {
     use std::sync::Arc;
 
-    use super::{Browser, Mark, PRIVATE_TITLE};
+    use super::{Browser, Mark, marks};
     use crate::ffi::SaidWindow;
 
     fn window(title: &str) -> SaidWindow {
@@ -159,14 +168,13 @@ mod tests {
     /// Safari, with its words in some of the languages that it has.
     fn safari() -> Browser {
         let titles = [
-            PRIVATE_TITLE,
             "%@, \u{201E}Privates Surfen\u{201C}",
             "\u{200F}%@\u{60C} \u{627}\u{644}\u{62A}\u{635}\u{641}\u{62D} \u{627}\u{644}\u{62E}\u{627}\u{635}",
             "%@ con navegación privada",
             "%@、プライベートブラウズ",
             "ท่องเว็บแบบส่วนตัวเรื่อง%[tt]@",
         ];
-        Browser::Marked(titles.iter().filter_map(|title| Mark::new(title)).collect())
+        Browser::Marked(marks(&titles.map(str::to_owned)))
     }
 
     fn no_marks() -> Arc<[Mark]> {
@@ -272,9 +280,12 @@ mod tests {
     }
 
     #[test]
-    fn a_title_without_a_place_for_the_page_s_is_no_mark() {
+    fn a_language_whose_mark_cannot_be_read_leaves_none_for_the_others() {
+        let german = "%@, \u{201E}Privates Surfen\u{201C}";
+        assert_eq!(marks(&[]).len(), 0, "no words of Safari at all");
+        assert_eq!(marks(&[german.to_owned()]).len(), 2, "German, and what the others show");
         for title in ["Private Browsing", "100 %", "", "me@example.com"] {
-            assert_eq!(Mark::new(title), None, "{title}");
+            assert_eq!(marks(&[german, title].map(str::to_owned)).len(), 0, "{title}");
         }
         let everything = Mark::new("%@").unwrap();
         assert!(everything.is_on("Start Page"), "a language without a mark tells nothing");

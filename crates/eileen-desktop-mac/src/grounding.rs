@@ -9,7 +9,7 @@ use eileen_contracts::desktop::{
 use eileen_platform::{Deadline, Grounding, PlatformError, Subscription};
 use eileen_stdx::clock::{Clock as _, system};
 
-use crate::browsers::{Browser, Mark, PRIVATE_TITLE, SAFARI};
+use crate::browsers::{self, Browser, Mark, PRIVATE_TITLE, SAFARI};
 use crate::ffi::{self, Numbered, Silence};
 use crate::listing::App;
 use crate::patience::{Hung, Patience};
@@ -82,9 +82,7 @@ impl MacGrounding {
         }
         let titles: Vec<_> =
             SAFARI.iter().flat_map(|folder| ffi::words(folder, PRIVATE_TITLE)).collect();
-        // One that cannot be read could be the user's, so then nobody knows the marks.
-        let marks: Option<Arc<[Mark]>> = titles.iter().map(|title| Mark::new(title)).collect();
-        let marks = marks.unwrap_or_default();
+        let marks = browsers::marks(&titles);
         *known = Some((pid, Arc::clone(&marks)));
         marks
     }

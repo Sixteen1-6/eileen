@@ -17,7 +17,7 @@ use super::{front, of};
 static CONTROL: MacWindowControl = MacWindowControl::with_screens(screens);
 
 /// The free area of a screen that is smaller than the real one.
-const FREE: Rect = Rect { x: 40, y: 60, w: 900, h: 600 };
+const FREE: Rect = Rect { x: 40, y: 60, w: 900, h: 640 };
 
 /// A guard against a hang, never a measurement.
 const HANG: Deadline = Deadline::after(Duration::from_secs(10));
@@ -67,11 +67,10 @@ async fn a_window_goes_where_it_is_asked_to_go() {
     let app = App::open("Goes There", &windows).await;
     let [ordinary, steps, fixed] = [app.windows[0], app.windows[1], app.windows[2]];
     let there = Rect { x: 300, y: 200, w: 480, h: 360 };
-    assert_eq!(CONTROL.place(steps, there, HANG).unwrap().state, Normal);
-    // It took the size that it can have and the answer says which.
-    let took = now(steps).frame;
-    assert!((took.x, took.y) == (there.x, there.y) && took.w < there.w, "{took:?}");
-    seen_at(&app, steps, took).await;
+    // The nearest size that it can have.
+    let next = Rect { w: 500, h: 330, ..there };
+    assert_eq!(CONTROL.place(steps, there, HANG), Ok(normal(next)));
+    seen_at(&app, steps, next).await;
     let kept = Rect { w: 300, h: 200, ..there };
     assert_eq!(CONTROL.place(fixed, there, HANG), Ok(normal(kept)));
     seen_at(&app, fixed, kept).await;
@@ -212,12 +211,14 @@ async fn a_window_closes_unless_its_app_asks_first() {
     let windows = [
         "window:100,120,300,200",
         "window:420,120,300,200",
-        "bare:100,340,300,200",
-        "sheet:420,340,300,200",
-        "question:740,120,250,200",
+        "sheet:100,340,300,200",
+        "question:420,340,300,200",
+        "bare:740,120,250,200",
+        "grey:740,340,250,200",
     ];
     let app = App::open("Asks First", &windows).await;
-    let [plain, minimized, bare] = [app.windows[0], app.windows[1], app.windows[2]];
+    let [plain, minimized, sheet, question] =
+        [app.windows[0], app.windows[1], app.windows[2], app.windows[3]];
     CONTROL.minimize(minimized, HANG).unwrap();
     for window in [plain, minimized] {
         assert_eq!(CONTROL.close(window, HANG), Ok(true));
@@ -226,11 +227,14 @@ async fn a_window_closes_unless_its_app_asks_first() {
         assert_eq!(CONTROL.placement(window, HANG), Err(gone.clone()));
         assert_eq!(CONTROL.close(window, HANG), Err(gone));
     }
-    let refused = CONTROL.close(bare, HANG).unwrap_err();
-    assert!(matches!(refused, PlatformError::Refused { .. }), "{refused:?}");
-    for asks in [app.windows[3], app.windows[4]] {
+    for asks in [sheet, question] {
         assert_eq!(CONTROL.close(asks, Deadline::after(Duration::from_secs(2))), Ok(false));
         assert!(listed(&app, asks).is_some());
+    }
+    // The first one has a question before it now.
+    for window in [app.windows[4], app.windows[5], sheet] {
+        let refused = CONTROL.close(window, HANG).unwrap_err();
+        assert!(matches!(refused, PlatformError::Refused { .. }), "{refused:?}");
     }
     app.quit().await;
 }
@@ -263,4 +267,35 @@ fn a_window_that_is_none_is_not_found() {
         let gone = PlatformError::NotFound { what: "the window" };
         assert_eq!(CONTROL.placement(window, HANG), Err(gone));
     }
+}
+
+/// Of the trial alone.
+#[tokio::test]
+async fn trial_times() {
+    let windows = ["window:100,120,500,400", "steps:160,180,500,400", "fixed:220,240,300,200"];
+    let mut app = App::open("Times", &windows).await;
+    let took = |what: &str, change: &dyn Fn() -> String| {
+        let from = system().mono();
+        let came = change();
+        eprintln!("  {what}: {:?} {came}", Duration::from_nanos(system().mono().0 - from.0));
+    };
+    let shown = |place: Result<WindowPlacement, PlatformError>| match place {
+        Ok(WindowPlacement { state, frame, .. }) => format!("{state:?} {frame:?}"),
+        Err(error) => format!("{error:?}"),
+    };
+    for round in ["", " animated"] {
+        for (window, kind) in app.windows.clone().into_iter().zip(["window", "steps", "fixed"]) {
+            let kind = format!("{kind}{round}");
+            let there = Rect { x: 300, y: 200, w: 480, h: 360 };
+            took(&format!("{kind} place"), &|| shown(CONTROL.place(window, there, HANG)));
+            took(&format!("{kind} place again"), &|| shown(CONTROL.place(window, there, HANG)));
+            took(&format!("{kind} maximize"), &|| shown(CONTROL.maximize(window, HANG)));
+            took(&format!("{kind} restore"), &|| shown(CONTROL.restore(window, HANG)));
+            took(&format!("{kind} minimize"), &|| shown(CONTROL.minimize(window, HANG)));
+            took(&format!("{kind} restore"), &|| shown(CONTROL.restore(window, HANG)));
+            took(&format!("{kind} focus"), &|| format!("{:?}", CONTROL.focus(window, HANG)));
+        }
+        app.have("animate 0").await;
+    }
+    app.quit().await;
 }

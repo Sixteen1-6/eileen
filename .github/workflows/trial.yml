@@ -12,12 +12,10 @@ jobs:
       max-parallel: 3
       matrix:
         include:
-          - { image: macos-15, part: ours }
-          - { image: macos-15, part: chrome edge }
-          - { image: xcode-27, part: ours safari }
-          - { image: macos-15, part: mistakes }
-          - { image: macos-26, part: ours safari }
-          - { image: macos-15, part: safari more }
+          - { image: xcode-27, part: ours }
+          - { image: macos-15, part: ours words }
+          - { image: xcode-27, part: safari }
+          - { image: macos-26, part: ours }
     runs-on: ${{ matrix.image }}
     timeout-minutes: 30
     steps:

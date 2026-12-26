@@ -1,5 +1,5 @@
 //! What Eileen sees and does on a Mac's screen (BUILD.md sections 2.6 and 3.4, docs/MACOS.md section
-//! 4), behind `eileen-platform`'s traits: `Grounding` so far, then `Automation`, `WindowControl`,
+//! 4), behind `eileen-platform`'s traits: `Grounding` and `WindowControl` so far, then `Automation`,
 //! `SystemVolume`, `Apps` and the idle time of `Input`, for the ten tools of decision D112.
 //!
 //! # Owns
@@ -7,6 +7,8 @@
 //! - `MacGrounding`: the open windows with their titles, front to back, which of them is in front, the
 //!   bundle identifier of a window's app, and the screens (`screens`) with what the menu bar and the
 //!   Dock leave free. `beside_the_screens` does a program's work so that these can be read.
+//!   `MacWindowControl`: where a window goes and how it stands (`standing`), bringing one to the front
+//!   and closing one.
 //! - Which of the window server's windows are windows to the user (`listing`), which of a browser's may
 //!   be private (`browsers`), what a process is called (`names`) and how long an app is waited for
 //!   (`patience`).
@@ -27,8 +29,9 @@
 //! - Nothing here moves the pointer or presses a key.
 //! - No call makes macOS ask the user for something, a look at an app's files included.
 //! - A window in which macOS asks for the user's finger or password is always listed
-//!   (`listing::tests::a_question_for_the_person_is_listed_on_any_level`).
-//! - No app that hangs keeps an answer waiting for longer than about 1.5 s (`patience`).
+//!   (`listing::tests::a_question_for_the_person_is_listed_on_any_level`), and never changed.
+//! - No app that hangs keeps an answer waiting for longer than about 1.5 s, or a change for longer than
+//!   its caller waits (`patience`). A change answers with what came of it.
 //! - What cannot be read is an error, never an empty answer. A title that an app did not give in time
 //!   is empty, and a window that may be a private one says so.
 //!
