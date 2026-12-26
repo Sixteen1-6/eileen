@@ -180,8 +180,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - `eileen_desktop::guard` says right before each input event whether it may still be sent: the
   window is the one the call names and stands where it stood, takes input at all, has nothing of
   another window over the point, is in front when the event goes by the input queue, and what the
-  event would reach needs no more than was allowed. A property test compares it with those rules.
-  Reading the desktop needs the backend.
+  event would reach needs no more than was allowed. A window in which the system asks for the user's
+  finger or password takes none. A property test compares it with those rules. Reading the desktop
+  needs the backend.
 - `eileen_desktop::lease` lends a job the screen for a phase of work: it asks the user, or says so
   and counts down when they are away, waits until their hands are off after a yes, pauses at their
   first own input until they say "continue", ends when the time is up, after ten minutes at most,
@@ -975,6 +976,25 @@ Every pull request also meets the rules section 6.1 sets for every package.
     needs none, so a "Send" with a joiner inside it reads as "Send" everywhere.
   - **What it costs.** A rare form of an ideograph, as some Japanese names have it, reads as the
     common one, because 240 of those marks are enough to write any byte.
+
+- The windows in which the system asks for the user's finger or password (`wp5/password-windows`),
+  which section 2.6 leaves to the user alone:
+  - **Read.** cua
+    ([the processes that ask](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/security_prompt.rs#L94-L113),
+    [the check before each input](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/security_prompt.rs#L50-L72),
+    MIT) and Peekaboo
+    ([the system's own dialogs](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/Core/Protocols/DialogDiscoveryModels.swift#L3-L23),
+    MIT). Ideas and the names of the processes; no code was copied.
+  - **Taken.** From cua, that they are known by their process, and that a prompt is left alone
+    whichever program brought it up.
+  - **Better here.** cua lets an agent read such a window and refuses it input alone, and does not
+    know Windows' own password window yet. Peekaboo presses a button of the system's prompts at a
+    call's word. Here they are neither read nor changed, on both systems, and the refusal says what
+    the window is, so that a model can tell the user what waits for them.
+  - **What stays open.** The windows in which the system asks for a permission are system tools
+    (tier 2, section 2.6), and their bundle identifiers come with the Mac backend. A password that an
+    app asks for in a window of its own is a password field, which nothing reads or fills. What asks
+    on Linux, such as a polkit agent, comes with its backend.
 
 ## Outcome
 
