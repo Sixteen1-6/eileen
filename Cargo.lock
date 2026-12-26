@@ -1300,6 +1300,8 @@ version = "0.0.0"
 dependencies = [
  "eileen-contracts",
  "eileen-platform",
+ "eileen-trace",
+ "tracing",
 ]
 
 [[package]]
