@@ -9,10 +9,11 @@ use eileen_contracts::harness::{
     FailedCall, HookRequest, JobBinding, WorkerCmd, WorkerEvent, WorkerRefusal,
 };
 use eileen_contracts::ids::{JobId, MonoTime, TraceCtx, WorkerSessionId};
+use eileen_contracts::jobs::Route;
 
 use crate::job::{End, Live, Stage, TASK_CHARS, cut};
 use crate::lifecycle::Step;
-use crate::unserved::Cause;
+use crate::unserved::{Cause, Trouble};
 use crate::worker_policy::{passes, permission_answer, refusal, tool_answer};
 use crate::{Core, Cx, TimerKind, job_ctx};
 
@@ -44,26 +45,31 @@ fn with_words(task: &str, words: &str) -> String {
     format!("{}{ADDED}{words}", cut(task, room))
 }
 
-/// The end of a job whose session the harness killed for `reason`.
-fn refused(reason: WorkerRefusal) -> End {
+/// The end of a job that failed for `trouble` with the vendor of `route`.
+const fn unserved(route: Route, trouble: Trouble) -> End {
+    End::Unserved { cause: Cause { route, trouble } }
+}
+
+/// The end of a job on `route` whose session the harness killed for `reason`.
+fn refused(reason: WorkerRefusal, route: Route) -> End {
     match reason {
         WorkerRefusal::CliNotFound | WorkerRefusal::CliTooOld | WorkerRefusal::Account(_) => {
-            End::Unserved { cause: Cause::Refused(reason) }
+            unserved(route, Trouble::Refused(reason))
         }
         WorkerRefusal::EileenNotConnected
         | WorkerRefusal::MemoryPathReported
         | WorkerRefusal::TimedOut
-        | WorkerRefusal::PermissionMode => End::Failed { why: refusal(reason).to_owned() },
+        | WorkerRefusal::PermissionMode => End::Failed { why: refusal(reason, route) },
     }
 }
 
-/// The end of a job whose worker's turn failed, after `last`, its last call to the model if that
-/// got no answer. Only one that was given up explains the end: one that would be tried again may
-/// have got through since.
-fn turn_failed(last: Option<FailedCall>) -> End {
+/// The end of a job on `route` whose worker's turn failed, after `last`, its last call to the model
+/// if that got no answer. Only one that was given up explains the end: one that would be tried
+/// again may have got through since.
+fn turn_failed(last: Option<FailedCall>, route: Route) -> End {
     match last {
         Some(FailedCall { problem, retry_in_ms: None, .. }) => {
-            End::Unserved { cause: Cause::Service(problem) }
+            unserved(route, Trouble::Service(problem))
         }
         _ => End::Failed { why: "the worker reported an error".to_owned() },
     }
@@ -97,6 +103,7 @@ impl Core {
         event: WorkerEvent,
     ) {
         let Some((id, live)) = self.jobs.by_session(session) else { return };
+        let route = self.jobs.registry.get(id).map_or(Route::CLAUDE, |job| job.route);
         let end = match event {
             WorkerEvent::Ready { .. } => return self.session_ready(cx, id),
             WorkerEvent::Init { .. } => {
@@ -114,7 +121,7 @@ impl Core {
                 live.stage = Stage::Checked;
                 return;
             }
-            WorkerEvent::Refused { reason } => refused(reason),
+            WorkerEvent::Refused { reason } => refused(reason, route),
             WorkerEvent::TurnDone { is_error, .. } if goes_on_after(&live, is_error) => {
                 if let Some(live) = self.jobs.live.get_mut(&id) {
                     live.owed = live.owed.saturating_sub(1);
@@ -139,11 +146,11 @@ impl Core {
             WorkerEvent::TurnDone { is_error: false, .. } => {
                 End::Failed { why: "the worker ended before it was given the job".to_owned() }
             }
-            WorkerEvent::TurnDone { is_error: true, .. } => turn_failed(live.failed_call),
+            WorkerEvent::TurnDone { is_error: true, .. } => turn_failed(live.failed_call, route),
             WorkerEvent::Exited { .. } => {
                 End::Failed { why: "the worker stopped before it finished".to_owned() }
             }
-            WorkerEvent::AuthFailed { .. } => End::Unserved { cause: Cause::SignedOut },
+            WorkerEvent::AuthFailed { .. } => unserved(route, Trouble::SignedOut),
             WorkerEvent::MemoryLimit { limit_mb } => {
                 End::Failed { why: format!("it hit its memory limit of {limit_mb} MB") }
             }
