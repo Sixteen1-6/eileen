@@ -1,4 +1,4 @@
-# Tries the Mac crate and the program on the hosted Macs, and reads real apps there. It never merges.
+# Runs tests of the Mac crate many times on the hosted Macs. It never merges.
 name: Trial
 on:
   push:
@@ -12,14 +12,9 @@ jobs:
       max-parallel: 3
       matrix:
         include:
-          - { image: macos-15, part: ours program mistakes }
-          - { image: macos-26, part: ours program mistakes }
-          - { image: xcode-27, part: ours program mistakes }
-          - { image: macos-15, part: appkit swift launch apps }
-          - { image: macos-26, part: appkit swift launch apps }
-          - { image: xcode-27, part: appkit swift launch apps }
-          - { image: macos-15, part: pages electron }
-          - { image: macos-26, part: pages electron }
+          - { image: macos-26, part: way again all program }
+          - { image: xcode-27, part: way again all program }
+          - { image: macos-15, part: way again all program }
     runs-on: ${{ matrix.image }}
     timeout-minutes: 45
     steps:

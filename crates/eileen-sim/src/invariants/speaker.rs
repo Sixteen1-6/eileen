@@ -5,8 +5,7 @@
 //!   stopped ([`STOP_WITHIN_MS`]).
 //! - What she had not said by then is on the HUD's line, and what the brain still writes of that
 //!   reply follows there. It stays until the user asks or tells her something newer, or she says it
-//!   again. Once a speaker works, she may say something else too. Her question about paid credits
-//!   she can ask again in fewer words, since the HUD has all of it in a place of its own.
+//!   again. Once a speaker works, she may say something else too.
 //! - News of a job waits for a speaker, whole if one went in the middle of it. Until then the HUD
 //!   has it, on the line or in a row, and has it still beside what the user asks for next.
 //!
@@ -16,7 +15,6 @@ use eileen_contracts::core_io::PlaybackEvent;
 use eileen_contracts::hud::HudState;
 use eileen_contracts::ids::{JobId, SpeakId, TraceCtx, TurnId};
 
-use super::credits::ASKS;
 use super::says_something;
 
 /// The longest that the core waits for the device to report where her speech stopped, ms.
@@ -194,12 +192,7 @@ impl Speaker {
             saying.text.push_str(clause.trim());
             saying.text.push(' ');
         }
-        let asks = saying.text.contains(ASKS);
-        self.unheard.take_if(|unheard| {
-            let again =
-                saying.text.contains(&unheard.rest) || (asks && unheard.said.contains(ASKS));
-            !self.gone || again
-        });
+        self.unheard.take_if(|unheard| !self.gone || saying.text.contains(&unheard.rest));
     }
 
     /// `speak` is over, and the user heard its first `heard` characters. If the speaker went under

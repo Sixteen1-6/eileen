@@ -29,8 +29,6 @@ struct TurnSpans {
     turn: Span,
     brain: Option<Span>,
     reply: Option<SpeakId>,
-    /// It waits for the user's yes to paid credits.
-    waits: bool,
 }
 
 #[derive(Debug)]
@@ -68,7 +66,7 @@ impl Spans {
             source = ?source,
             outcome = Empty,
         );
-        self.turns.insert(turn, TurnSpans { turn: span, brain: None, reply: None, waits: false });
+        self.turns.insert(turn, TurnSpans { turn: span, brain: None, reply: None });
         true
     }
 
@@ -116,18 +114,9 @@ impl Spans {
         self.close_turn_if_done(turn);
     }
 
-    /// Whether `turn` waits for the user's yes to paid credits, which leaves its span open.
-    pub(crate) fn turn_waits(&mut self, turn: TurnId, waits: bool) {
-        if let Some(spans) = self.turns.get_mut(&turn) {
-            spans.waits = waits;
-        }
-    }
-
     /// Closes `turn`'s span once neither a brain turn nor a reply is open under it.
     pub(crate) fn close_turn_if_done(&mut self, turn: TurnId) {
-        let open =
-            |spans: &TurnSpans| spans.brain.is_some() || spans.reply.is_some() || spans.waits;
-        let done = self.turns.get(&turn).is_some_and(|spans| !open(spans));
+        let done = self.turns.get(&turn).is_some_and(|s| s.brain.is_none() && s.reply.is_none());
         if done {
             self.turns.remove(&turn);
         }

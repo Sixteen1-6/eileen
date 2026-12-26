@@ -134,7 +134,7 @@ fn ask(setup: Setup, tool: ToolName, args: Value) -> Result<String, CliError> {
     // An app that hangs can still keep a thread waiting, and nobody waits for that one.
     runtime.shutdown_background();
     let texts = answer.result.content.iter().filter_map(|content| match content {
-        Content::Text(text) => Some(text.get().as_str()),
+        Content::Text(text) => Some(text.get().trim_end()),
         Content::Image { .. } => None,
     });
     let text = texts.collect::<Vec<_>>().join("\n");
@@ -239,9 +239,9 @@ mod tests {
     #[test]
     fn a_call_changes_a_window_and_the_volume() {
         let away = called("desktop_window", json!({ "hwnd": 12, "action": "minimize" }));
-        assert_eq!(away, Ok("hwnd 12 is minimized.\n".to_owned()));
+        assert_eq!(away, Ok("hwnd 12 is minimized.".to_owned()));
         let quieter = called("desktop_volume", json!({ "action": { "set": { "pct": 30 } } }));
-        let told = "The volume is at 30 percent, and it is muted.\n";
+        let told = "The volume is at 30 percent, and it is muted.";
         assert_eq!(quieter, Ok(told.to_owned()));
     }
 

@@ -111,9 +111,9 @@ operating system's credential store, never in a file in the repository.
 
 ## Troubleshooting
 
-**`cargo xtask` exits with code 75.** No build slot came within `--wait-max`, or another run kept the
-desktop from tests that need it. The message says who holds it. Run `cargo xtask slots` to see who
-holds the slots, wait, and try again; `--kill-stale` frees a slot whose holder died.
+**`cargo xtask` exits with code 75.** No build slot came within `--wait-max`. Run
+`cargo xtask slots` to see who holds them, wait, and try again; `--kill-stale` frees a slot whose
+holder died.
 
 **cargo says a workspace member has no manifest.** Every folder under `crates/` is a member; a
 folder there without a `Cargo.toml` breaks the workspace.

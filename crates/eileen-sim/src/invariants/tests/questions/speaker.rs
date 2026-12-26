@@ -351,26 +351,6 @@ fn the_rest_begins_at_its_first_word() {
     }
 }
 
-/// Her question about paid credits has a place of its own on the HUD, so it can be asked anew in
-/// fewer words.
-#[test]
-fn her_question_about_credits_is_said_again_in_other_words() {
-    let question = "Your plan's limit is used up. Shall I go on with them?";
-    for (words, there) in [("Shall I go on with usage credits?", true), ("It's noon.", false)] {
-        let mut history = History::asked();
-        assert_eq!(history.step(&answers(turn(1)), vec![says_text(1, question)]), Ok(()));
-        let cut = question.get(4..).unwrap();
-        let over = vec![stops_reply(1), stopped_reply(1), shows(Some(cut), None)];
-        assert_eq!(history.step(&LOST, over), Ok(()));
-        let again = history.step(&other(), vec![says_text(1, words), shows(None, None)]);
-        if there {
-            assert_eq!(again, Ok(()));
-        } else {
-            broken(again, "no speaker took");
-        }
-    }
-}
-
 /// A device can be back with nothing to say so. Only her voice finds that out.
 #[test]
 fn an_answer_goes_to_her_voice_before_the_line() {

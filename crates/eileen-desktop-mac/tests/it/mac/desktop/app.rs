@@ -117,6 +117,11 @@ impl App {
         until(|| self.folder.join("hangs").exists().then_some(())).await;
     }
 
+    /// Waits until it asks before it closes a window.
+    pub(super) async fn asks(&self) {
+        until(|| self.folder.join("asks").exists().then_some(())).await;
+    }
+
     /// Has a hand hold a key down ("hold"), a program send one ("send") or an ear at the microphone
     /// ("listen"). It is a child of the test, which may do that where the test may ask other apps for
     /// their windows. The app itself may do neither.

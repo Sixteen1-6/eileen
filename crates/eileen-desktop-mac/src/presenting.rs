@@ -96,6 +96,9 @@ mod tests {
             let (x, y, w, h) =
                 (display.x - 9.0, display.y - 9.0, display.w + 18.0, display.h + 18.0);
             assert!(fills(window(Frame { x, y, w, h })));
+            // Half a point on each side is a rounding.
+            let (x, y, w, h) = (display.x + 0.5, display.y + 0.5, display.w - 1.0, display.h - 1.0);
+            assert!(fills(window(Frame { x, y, w, h })));
         }
         let both = Frame { x: 0.0, y: -98.0, w: 3432.0, h: 1080.0 };
         assert!(fills(window(both)));
@@ -104,9 +107,10 @@ mod tests {
     #[test]
     fn a_maximized_window_a_wallpaper_and_a_tool_that_nobody_sees_do_not() {
         let below_the_menu_bar = Frame { y: 33.0, h: 949.0, ..LAPTOP };
+        let above_the_dock = Frame { h: 900.0, ..LAPTOP };
         let beside_the_dock = Frame { w: 1430.0, ..LAPTOP };
         let across = Frame { x: 756.0, ..LAPTOP };
-        for frame in [below_the_menu_bar, beside_the_dock, across] {
+        for frame in [below_the_menu_bar, above_the_dock, beside_the_dock, across] {
             assert!(!fills(window(frame)), "{frame:?}");
         }
         assert!(!fills(Described { level: -1, ..window(LAPTOP) }));

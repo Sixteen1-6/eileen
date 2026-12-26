@@ -23,14 +23,6 @@ const USUAL: u64 = 64;
 /// The most pages read in a row.
 const MOST_PAGES: usize = 12;
 
-/// What became of something an agent wanted.
-pub(super) enum Wanted {
-    /// It waits for it still, and says so in this entry.
-    Open(AgentEntry),
-    /// It does not any more. This is the agent as it is now.
-    Over(Agent),
-}
-
 /// One agent on one computer.
 #[derive(Clone, Copy)]
 pub(super) struct Reader<'a> {
@@ -85,8 +77,6 @@ impl Reader<'_> {
         // One page shows most turns whole.
         let near = ask(by, Box::pin(self.since(Some(last.saturating_sub(USUAL))))).await?;
         let mut story = Story { after: 0, ..near };
-        // What the person is asked for comes first.
-        drop(timeout_at(by, self.what_it_wants(&mut story)).await);
         // It was ready, which is what ended the wait. So this is told even if it is lost meanwhile.
         drop(timeout_at(by, self.and_before(&mut story, was_told)).await);
         let mut story = story.since_it_was_told();
@@ -98,8 +88,6 @@ impl Reader<'_> {
     /// to read until `by`.
     pub(super) async fn story(self, after: Option<u64>, by: Instant) -> Result<Story, MeshError> {
         let mut story = ask(by, Box::pin(self.since(after))).await?;
-        // What the person is asked for comes first.
-        unless_lost(by, self.what_it_wants(&mut story)).await?;
         // How the last turn went matters more than what is older.
         unless_lost(by, self.explain(&mut story)).await?;
         let mut story = story.with_all_that_was_read();
@@ -107,15 +95,6 @@ impl Reader<'_> {
         // More may have failed among those.
         unless_lost(by, self.explain(&mut story)).await?;
         Ok(story)
-    }
-
-    /// Reads what the agent needs a permission for, unless that is among the story's entries. If it
-    /// cannot be read, a recap says all the rest.
-    async fn what_it_wants(self, story: &mut Story) -> Result<(), MeshError> {
-        if let Some(number) = story.agent.wants.filter(|_| story.wanted.is_none()) {
-            story.wanted = self.entry(number).await?;
-        }
-        Ok(())
     }
 
     /// Reads what came before the story's entries until that explains them.
@@ -133,24 +112,15 @@ impl Reader<'_> {
         let task = if after.is_some() { None } else { first_task(&page.entries) };
         let brings = many(&page.entries);
         let page = self.to_the_end(page, from, brings).await?;
-        let asked = self.open(page.agent.question, &page).await?;
-        let wants = page.agent.wants;
-        let wanted = page.entries.iter().find(|entry| Some(entry.seq) == wants).cloned();
+        let asked = match page.agent.question {
+            None => None,
+            Some(number) => match page.entries.iter().find(|entry| entry.seq == number) {
+                Some(asked) => Some(asked.clone()),
+                None => self.entry(number).await?,
+            },
+        };
         let AgentPage { agent, entries, .. } = page;
-        Ok(Story { agent, after: from, task, asked, wanted, entries, before: Vec::new() })
-    }
-
-    /// The entry with this number, which is still open: from the page, or else read by itself.
-    async fn open(
-        self,
-        number: Option<u64>,
-        page: &AgentPage,
-    ) -> Result<Option<AgentEntry>, MeshError> {
-        let Some(number) = number else { return Ok(None) };
-        match page.entries.iter().find(|entry| entry.seq == number) {
-            Some(open) => Ok(Some(open.clone())),
-            None => self.entry(number).await,
-        }
+        Ok(Story { agent, after: from, task, asked, entries, before: Vec::new() })
     }
 
     /// Reads what the story's entries leave out before them, until they are `enough`. A recap says
@@ -206,16 +176,6 @@ impl Reader<'_> {
     async fn entry(self, number: u64) -> Result<Option<AgentEntry>, MeshError> {
         let page = self.page(number.saturating_sub(1), 1).await?;
         Ok(page.entries.into_iter().find(|entry| entry.seq == number))
-    }
-
-    /// The entry with this number, in which the agent says what it wants.
-    pub(super) async fn wanted(self, number: u64) -> Result<Wanted, MeshError> {
-        let page = self.page(number.saturating_sub(1), 1).await?;
-        if page.agent.wants != Some(number) {
-            return Ok(Wanted::Over(page.agent));
-        }
-        let entry = page.entries.into_iter().find(|entry| entry.seq == number);
-        entry.map(Wanted::Open).ok_or(MeshError::Unreadable)
     }
 
     /// `page`, which begins after `from`, and all that comes after it. Of more than `window`

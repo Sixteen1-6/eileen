@@ -10,8 +10,6 @@
 #[cfg(test)]
 mod deep_answer;
 #[cfg(test)]
-mod paid;
-#[cfg(test)]
 mod restart;
 #[cfg(test)]
 mod unserved;

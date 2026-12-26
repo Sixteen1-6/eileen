@@ -10,8 +10,9 @@ use eileen_platform::{
 };
 use eileen_stdx::clock::{Clock as _, system};
 use eileen_stdx::thread::spawn_named;
+use eileen_supervisor::ChildSpec;
 
-use super::app::{App, until};
+use super::app::{App, ended, until};
 use super::{front, of};
 
 /// A test never runs on its process's first thread, which alone hears of the real screens.
@@ -344,17 +345,19 @@ async fn a_window_closes_unless_its_app_asks_first() {
 /// The user can turn to another desktop while the app asks, and its app names the window no more then.
 #[tokio::test]
 async fn a_window_that_asks_first_is_open_on_a_desktop_that_the_user_has_left_too() {
-    let app = App::open("Asks There", &["sheet:100,340,300,200"]).await;
+    let mut app = App::open("Asks There", &["sheet:100,340,300,200"]).await;
     let mut other = App::open("Goes Away", &["window:160,180,500,400"]).await;
     let window = app.windows[0];
-    let is_hidden = || listed(&app, window).unwrap().is_cloaked;
-    assert!(!is_hidden());
-    // It takes a second, in which the window is asked to close.
-    other.order("fill 0");
-    assert_eq!(CONTROL.close(window, Deadline::after(Duration::from_secs(3))), Ok(false));
-    assert!(is_hidden(), "it is on the other desktop");
+    let close = spawn_named("close", move || CONTROL.close(window, HANG)).unwrap();
+    app.asks().await;
+    other.have("fill 0").await;
+    until(|| listed(&app, window).unwrap().is_cloaked.then_some(())).await;
+    // Time enough for the change to look at the window a few times more.
+    ended(ChildSpec::new("sleep", "/bin/sleep").args(["0.2"])).await;
+    assert!(!close.is_finished(), "it is open on the other desktop");
+    app.have("answer 0").await;
+    assert_eq!(close.join().unwrap(), Ok(true));
     other.quit().await;
-    until(|| (!is_hidden()).then_some(())).await;
     app.quit().await;
 }
 

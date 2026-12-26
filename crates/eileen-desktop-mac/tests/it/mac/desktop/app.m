@@ -102,6 +102,8 @@ static NSWindow *opened(NSString *description);
     }
     if ([window.title isEqualToString:@"last"]) [window close];
     NSWindow *asks = opened(@"asks:300,300,300,160");
+    // From this moment on there is a file "asks".
+    [NSFileManager.defaultManager createFileAtPath:file(@"asks") contents:nil attributes:nil];
     if ([window.title isEqualToString:@"sheet"]) {
         [window beginSheet:asks completionHandler:^(NSModalResponse answer) { (void)answer; }];
     } else {
@@ -208,6 +210,10 @@ static void carryOut(NSString *order, NSArray<NSWindow *> *windows) {
         NSWindow *sheet = opened(@"asks:0,0,300,160");
         [window beginSheet:sheet completionHandler:^(NSModalResponse answer) { (void)answer; }];
         while (!sheet.isKeyWindow && isWanted()) takeAnEvent();
+    } else if ([verb isEqualToString:@"answer"]) {
+        // What a sheet of its asks before it closes, and then it does.
+        [window endSheet:window.attachedSheet];
+        [window close];
     } else if ([verb isEqualToString:@"fill"]) {
         // Full-screen mode. While the window is on its way there it goes nowhere else.
         __block BOOL isThere = NO;
