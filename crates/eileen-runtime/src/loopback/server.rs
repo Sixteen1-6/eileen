@@ -507,11 +507,11 @@ async fn route_hook(
         }
         (Role::Brain, Some(HookRequest::PreToolUse { tool_name, .. })) => {
             if tool_name.starts_with(BRAIN_TOOL_PREFIX) {
-                (Status::Ok, hooks::pre_tool_use_reply(&HookDecision::None))
+                (Status::Ok, hooks::pre_tool_use_reply(route.session, &HookDecision::None))
             } else {
                 tracing::warn!(ws_id = %route.session, tool = ?tool_name, "contract drift: the brain called a tool it does not have");
                 let deny = HookDecision::Deny { reason: DENY_BRAIN.to_owned() };
-                (Status::Ok, hooks::pre_tool_use_reply(&deny))
+                (Status::Ok, hooks::pre_tool_use_reply(route.session, &deny))
             }
         }
         (Role::Brain, _) => {
@@ -520,7 +520,7 @@ async fn route_hook(
         }
         (Role::Worker | Role::Librarian, Some(request @ HookRequest::PreToolUse { .. })) => {
             let decision = decide((route, grounds), request, answer_by, shared).await;
-            (Status::Ok, hooks::pre_tool_use_reply(&decision))
+            (Status::Ok, hooks::pre_tool_use_reply(route.session, &decision))
         }
         (Role::Worker | Role::Librarian, Some(request)) => {
             if let Err(full) = shared.inputs.send(envelope(Input::Hook(route.session, request))) {
