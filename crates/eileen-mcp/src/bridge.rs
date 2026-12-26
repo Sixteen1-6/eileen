@@ -8,7 +8,8 @@
 //! - **Tools.** `tools/list` waits for the dispatcher's welcome up to [`Limits::list_within`],
 //!   then gets an empty list, and waits for nothing while no Eileen is running
 //!   ([`Bridge::absent`]). Whenever a welcome brings other tools than the client was last given,
-//!   the client is told that the list changed, so it asks again.
+//!   the client is told that the list changed, so it asks again. A tool's schema is served
+//!   without the keys only Eileen reads (`served`), since the list is in every turn.
 //! - **Calls.** Each goes to the dispatcher under a number of the bridge's own, and its result
 //!   comes back under the client's id. With no pipe, or while [`Limits::sent`] others are
 //!   unanswered, it waits up to [`Limits::call_within`], then gets an error result. Once sent it
@@ -341,11 +342,62 @@ fn shown(tool: &ToolSpec) -> Value {
     json!({
         "name": tool.name.as_str(),
         "description": tool.description,
-        "inputSchema": tool.input_schema,
+        "inputSchema": served(&tool.input_schema),
         "annotations": {
             "readOnlyHint": !tool.ops.is_empty() && tool.ops.iter().all(|op| op.read_only),
         },
     })
+}
+
+/// The copy of a contract schema a model is given, without what only Eileen reads, since every
+/// byte of it is in every turn of the session (section 2.6). The contract schema, its hash and
+/// the dispatcher's checks are unchanged: they read their own copy, never this one.
+///
+/// - `$schema`: MCP takes a schema without one as 2020-12, the dialect schemars writes.
+/// - `title`: the argument struct's Rust name, which tells the model nothing.
+/// - The top level's `description`: the argument struct's doc, written for Eileen's developers
+///   about the whole tool (its tier, its section). The tool's own `description`, which
+///   [`crate::catalogue::specs`] requires, says it to the model. rmcp drops both the same way.
+///   A limit the model must keep (`session_ask`'s 200 characters, say) therefore belongs in the
+///   tool's description, not only in the struct's doc.
+/// - `x-eileen-*` at any depth: marks for the dispatcher, the privacy walk and the share
+///   serializer, which read them from the contracts.
+///
+/// Everything else stays, `$defs` and every `$ref` into them included.
+fn served(schema: &Value) -> Value {
+    let mut schema = schema.clone();
+    if let Value::Object(top) = &mut schema {
+        for key in ["$schema", "title", "description"] {
+            top.remove(key);
+        }
+    }
+    unmark(&mut schema);
+    schema
+}
+
+/// Drops the `x-eileen-*` keywords from a schema and every schema in it.
+fn unmark(schema: &mut Value) {
+    match schema {
+        Value::Object(fields) => {
+            fields.retain(|key, _| !key.starts_with("x-eileen-"));
+            for (key, value) in fields {
+                match key.as_str() {
+                    // Values, not schemas: a default or a constant keeps every key it has.
+                    "const" | "default" | "enum" | "examples" => {}
+                    // Maps from a name to a schema: every name stays, whatever it is.
+                    "$defs" | "definitions" | "properties" | "patternProperties"
+                    | "dependentSchemas" => {
+                        if let Value::Object(named) = value {
+                            named.values_mut().for_each(unmark);
+                        }
+                    }
+                    _ => unmark(value),
+                }
+            }
+        }
+        Value::Array(items) => items.iter_mut().for_each(unmark),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+    }
 }
 
 /// A call's result as MCP has it.
