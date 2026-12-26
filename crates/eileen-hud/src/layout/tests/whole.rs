@@ -184,6 +184,38 @@ fn any_two_hundred_ascii_characters_can_be_allowed_at_every_scale() {
     }
 }
 
+/// An engine that ends a line only at a space, as each does with signs that join into one letter.
+#[derive(Debug)]
+struct Unbroken;
+
+impl TextMeasure for Unbroken {
+    fn measure(&self, content: &str, width: u32, size: u32, weight: Weight) -> Option<Extent> {
+        let alone = |word| FixedWidth.measure(word, u32::MAX, size, weight);
+        let widest = content.split_whitespace().filter_map(alone).map(|word| word.width).max();
+        let extent = FixedWidth.measure(content, width, size, weight)?;
+        Some(Extent { width: extent.width.max(widest.unwrap_or(0)), ..extent })
+    }
+}
+
+#[test]
+fn a_word_that_runs_out_of_its_line_can_be_denied_but_not_allowed() {
+    // 35 characters fit on a line.
+    for (letters, allowed) in [(35, true), (36, false), (300, false)] {
+        for lines in [1, 30] {
+            let summary = format!("Send it to {}{}", "W".repeat(letters), "\nand on".repeat(lines));
+            let lay = |pages| {
+                layout(&asked(&summary), Standing::Latest, &DESKTOP, super::NOW, &Unbroken, pages)
+            };
+            let frame = lay(Pages::default());
+            let more = lines > 24;
+            assert_eq!(allows(&frame), allowed && !more, "{letters} letters, {lines} lines");
+            assert_eq!(says(&frame, "Read on to allow"), allowed && more);
+            assert_eq!(says(&frame, "Too long to show"), !allowed);
+            assert!(denies(&frame));
+        }
+    }
+}
+
 #[test]
 fn a_reason_for_no_allow_is_never_cut() {
     let long = "word ".repeat(300);

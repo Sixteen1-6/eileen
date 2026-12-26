@@ -52,8 +52,8 @@ impl Face {
 pub(super) enum Shows {
     /// All of it.
     Whole,
-    /// Not its end: there is no room for that, it was not read so far, or the engine could not
-    /// lay the text out.
+    /// Not its end or not the end of a line: there is no room for that, it was not read so far, or
+    /// the engine could not lay the text out.
     Cut,
     /// Not the characters in it that draw nothing.
     Hidden,
@@ -135,13 +135,20 @@ impl Words {
 
     /// `content` as the engine lays it out. One that it cannot lay out gets the most lines, or
     /// [`WHOLE_LINES`] of them on pages.
+    ///
+    /// No engine ends a line inside a letter, and in some scripts any number of signs join into
+    /// one. Such a line is wider than its box, which cuts off its end without an ellipsis. A line
+    /// that ends inside a word may be some pixels too wide as well, because its last letter no
+    /// longer moves up to the next one. That is less than any letter and hides none.
     fn laid_out(content: String, width: u32, face: Face, most: u32, ctx: Ctx<'_>) -> Self {
         let size = ctx.px(face.size);
         let extent = ctx.text.measure(&content, width, size, face.weight);
         let needed = extent.map(|extent| extent.lines.max(1));
         let unknown = if most == ON_PAGES { WHOLE_LINES } else { most };
         let lines = needed.map_or(unknown, |needed| needed.min(most));
-        let fits = needed.is_some_and(|needed| needed <= most);
+        let widest = width.saturating_add(size / 4);
+        let fits =
+            extent.is_some_and(|extent| extent.lines.max(1) <= most && extent.width <= widest);
         let shows = if fits { Shows::Whole } else { Shows::Cut };
         Self { content, width, size, face, lines, keep: Keep::First, shows }
     }
