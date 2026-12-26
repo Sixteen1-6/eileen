@@ -21,6 +21,8 @@ doc = false
 [dependencies]
 clap.workspace = true
 eileen-audio.workspace = true
+# Says where the machine-wide files are, `person-check.lock` among them.
+eileen-buildguard.workspace = true
 eileen-config.workspace = true
 eileen-contracts.workspace = true
 eileen-core.workspace = true
@@ -32,6 +34,8 @@ eileen-learn.workspace = true
 eileen-mcp.workspace = true
 # What tells an agent here what its home says, and the numbers its questions go under.
 eileen-mesh.workspace = true
+# The system's check of the person, whichever system it is.
+eileen-platform.workspace = true
 eileen-record.workspace = true
 eileen-replay.workspace = true
 # The tasks and the queues of a Mesh node.
@@ -51,9 +55,10 @@ tokio.workspace = true
 tracing.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-# rustix's termios feature gives when a terminal has shown a question, and the end of what was typed
-# before that.
-rustix = { workspace = true, features = ["termios"] }
+# rustix's termios feature gives how wide a terminal is, when it has shown a question, and the end
+# of what was typed before that. Its process feature gives the group that a shell runs a program in,
+# which tells whether that may read the terminal.
+rustix = { workspace = true, features = ["process", "termios"] }
 
 [target.'cfg(windows)'.dependencies]
 eileen-shell-win.workspace = true
