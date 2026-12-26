@@ -329,11 +329,15 @@ fn servers(jobs: &Jobs) -> ([Box<dyn Component>; 2], String) {
     let pipe =
         |name| Box::new(OsPipe { server: PipeServer::bind(name).unwrap(), jobs: jobs.clone() });
     let image = current_exe().unwrap().into_os_string().into_string().unwrap();
+    let callers = Arc::new(OsCallers(jobs.clone()));
+    let limits = loopback::Limits::default();
+    let hooks = Loopback::new(listener, sessions.clone(), callers, Arc::new(NoProbe), limits);
     let setup = Setup {
-        sessions: sessions.clone(),
+        sessions,
         owner,
         shim: Image::new(image),
         origins: Arc::new(NoOrigins),
+        door: hooks.door(),
         tools: Vec::new(),
         clock: Arc::new(SystemClock::new()),
         random,
@@ -341,9 +345,6 @@ fn servers(jobs: &Jobs) -> ([Box<dyn Component>; 2], String) {
     };
     let dispatcher =
         Dispatcher::new(Pipes { sessions: pipe(SESSIONS_PIPE), owner: pipe(OWNER_PIPE) }, setup);
-    let callers = Arc::new(OsCallers(jobs.clone()));
-    let hooks =
-        Loopback::new(listener, sessions, callers, Arc::new(NoProbe), loopback::Limits::default());
     ([Box::new(dispatcher), Box::new(hooks)], doors)
 }
 

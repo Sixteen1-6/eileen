@@ -133,6 +133,7 @@ fn the_registrys_refusals_are_the_harnesss_and_a_closed_session_opens_again() {
     assert!(sessions.is_empty(), "a refused open holds nothing");
 
     endpoints.open(worker, ShimRole::Worker(worker), &grounds()).unwrap();
+    assert!(!endpoints.let_through(worker, "call_1"), "nobody asked the guard about it");
     let again = endpoints.open(worker, ShimRole::Brain, &grounds());
     assert_eq!(again, Err(EndpointError::AlreadyOpen));
     endpoints.close(worker);

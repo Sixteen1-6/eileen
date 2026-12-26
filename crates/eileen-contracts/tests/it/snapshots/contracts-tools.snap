@@ -37,7 +37,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "description": "The part of an MCP request's `_meta` the shim passes on.",
       "properties": {
         "tool_use_id": {
-          "description": "The vendor's own id for the tool use, when its program sent one: from the claude CLI\n`_meta[\"claudecode/toolUseId\"]`, the id of a `tool_use` block on its output; from Codex\n`_meta.callId`, which it puts on every call a model makes and on none its hook makes. The\nshim passes it on unchecked, so it can only take an origin from a call, never give one,\nand a call of [`GUARD`] that has one is refused.",
+          "description": "The vendor's own id for the tool use, when its program sent one: from the claude CLI\n`_meta[\"claudecode/toolUseId\"]`, the id of a `tool_use` block on its output; from Codex\n`_meta.callId`, which it puts on every call a model makes and on none its hook makes. The\nshim passes it on unchecked, so it can only take an origin from a call, never give one,\nand a call of [`GUARD`] that has one is refused. A call without one need not be a hook's:\nany program that has the session's token can leave it out.",
           "type": [
             "string",
             "null"

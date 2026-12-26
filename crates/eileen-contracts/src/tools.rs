@@ -344,7 +344,8 @@ pub struct CallMeta {
     /// `_meta["claudecode/toolUseId"]`, the id of a `tool_use` block on its output; from Codex
     /// `_meta.callId`, which it puts on every call a model makes and on none its hook makes. The
     /// shim passes it on unchecked, so it can only take an origin from a call, never give one,
-    /// and a call of [`GUARD`] that has one is refused.
+    /// and a call of [`GUARD`] that has one is refused. A call without one need not be a hook's:
+    /// any program that has the session's token can leave it out.
     pub tool_use_id: Option<String>,
 }
 
