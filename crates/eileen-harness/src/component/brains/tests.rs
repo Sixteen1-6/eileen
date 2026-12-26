@@ -107,6 +107,10 @@ impl SessionEndpoints for Closed {
     fn close(&self, session: WorkerSessionId) {
         panic!("{session} closed")
     }
+
+    fn let_through(&self, _session: WorkerSessionId, _call: &str) -> bool {
+        false
+    }
 }
 
 /// A question as the component puts it in a slot.

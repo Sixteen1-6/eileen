@@ -13,8 +13,8 @@ use eileen_supervisor::ipc::{JobKey, PeerFacts};
 use crate::paths::place::Grounds;
 
 use super::{
-    CallerRefusal, OpenError, OsRandom, RandomFailed, Role, Sessions, TOKEN_BYTES, TokenSource,
-    hook_caller, other_caller,
+    CALL_ID_BYTES, CallerRefusal, LET_THROUGH, OpenError, OsRandom, RandomFailed, Role, Sessions,
+    TOKEN_BYTES, TokenSource, hook_caller, other_caller,
 };
 
 const PIPE: &str = "eileen-dispatch-test";
@@ -157,6 +157,50 @@ fn a_closed_session_s_tokens_open_nothing_and_it_can_open_again() {
     let (again, _) = sessions.open(ws(1), ShimRole::Worker(ws(1)), Grounds::default()).unwrap();
     assert_ne!(again.token.expose(), hook.token.expose(), "a recycle gets fresh tokens");
     assert_eq!(sessions.hook_role(ws(1), hook.token.expose()), None, "the old one stays dead");
+}
+
+#[test]
+fn a_call_that_was_let_through_is_told_of_once_and_only_for_its_session() {
+    let sessions = registry();
+    let open = |n: u128| {
+        sessions.open(ws(n), ShimRole::Worker(ws(n)), Grounds::default()).unwrap().1.token
+    };
+    let (one, two) = (open(1), open(2));
+    assert!(sessions.guarded(ws(1), two.expose()).is_none(), "another session's token");
+    let (_grounds, record) = sessions.guarded(ws(1), one.expose()).unwrap();
+    for call in ["call_1", "call_2", "call_1"] {
+        assert!(record.note(call.to_owned()));
+    }
+    assert!(!sessions.let_through(ws(2), "call_1"), "another session's");
+    assert!(!sessions.let_through(ws(3), "call_1"), "a session that is not open");
+    assert!(sessions.let_through(ws(1), "call_2"), "in any order");
+    let twice = [(); 3].map(|()| sessions.let_through(ws(1), "call_1"));
+    assert_eq!(twice, [true, true, false], "as often as it was let through");
+
+    assert!(record.note("call_3".to_owned()));
+    sessions.close(ws(1));
+    assert!(!sessions.let_through(ws(1), "call_3"), "closed");
+    let _again = open(1);
+    assert!(record.note("call_4".to_owned()), "a connection of the session's that is ending");
+    for call in ["call_3", "call_4"] {
+        assert!(!sessions.let_through(ws(1), call), "nothing of it counts for the next");
+    }
+}
+
+#[test]
+fn the_record_of_calls_has_a_maximum_in_both_directions() {
+    let sessions = registry();
+    let shim = sessions.open(ws(1), ShimRole::Worker(ws(1)), Grounds::default()).unwrap().1;
+    let (_grounds, record) = sessions.guarded(ws(1), shim.token.expose()).unwrap();
+    let longest = "c".repeat(CALL_ID_BYTES);
+    assert!(!record.note(format!("{longest}c")), "too long to keep");
+    assert!(record.note(longest.clone()));
+    for call in 1..LET_THROUGH {
+        assert!(record.note(call.to_string()));
+    }
+    assert!(record.note("one more".to_owned()));
+    assert!(!sessions.let_through(ws(1), &longest), "the oldest made room");
+    assert!(sessions.let_through(ws(1), "1") && sessions.let_through(ws(1), "one more"));
 }
 
 #[tokio::test(start_paused = true)]
