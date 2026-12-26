@@ -25,6 +25,12 @@ pub(super) struct App {
     pub(super) windows: Vec<i64>,
 }
 
+/// Something that goes on until it is let go.
+pub(super) struct Held {
+    folder: PathBuf,
+    hand: Child,
+}
+
 /// What the app says of itself.
 struct State {
     pid: u32,
@@ -115,6 +121,17 @@ impl App {
         until(|| self.folder.join("asks").exists().then_some(())).await;
     }
 
+    /// Has a hand hold a key down ("hold"), or a program send one ("send"). It is a child of the test, which
+    /// may do that where the test may ask other apps for their windows. The app itself may do neither.
+    pub(super) fn hold(&self, what: &str) -> Held {
+        let folder = self.folder.join(what);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("open"), "").unwrap();
+        let hand = ChildSpec::new("hand", self.bundle.join("Contents/MacOS/program"));
+        let hand = hand.args([folder.to_str().unwrap(), what]).class(ChildClass::Tool);
+        Held { folder, hand: spawn(&hand).unwrap() }
+    }
+
     fn state(&self) -> Option<State> {
         let says = std::fs::read_to_string(self.folder.join("state")).ok()?;
         let mut words = says.split(' ');
@@ -129,6 +146,14 @@ impl App {
     pub(super) async fn quit(mut self) {
         std::fs::remove_file(self.folder.join("open")).unwrap();
         let status = timeout(HANG, self.opened.wait()).await.expect("a hang").unwrap();
+        assert!(status.success(), "{status:?}");
+    }
+}
+
+impl Held {
+    pub(super) async fn let_go(mut self) {
+        std::fs::remove_file(self.folder.join("open")).unwrap();
+        let status = timeout(HANG, self.hand.wait()).await.expect("a hang").unwrap();
         assert!(status.success(), "{status:?}");
     }
 }

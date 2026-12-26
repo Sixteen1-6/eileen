@@ -1,14 +1,16 @@
 //! What Eileen sees and does on a Mac's screen (BUILD.md sections 2.6 and 3.4, docs/MACOS.md section
-//! 4), behind `eileen-platform`'s traits: `Grounding`, `WindowControl` and `SystemVolume` so far, then
-//! `Automation`, `Apps` and the idle time of `Input`, for the ten tools of decision D112.
+//! 4), behind `eileen-platform`'s traits: `Grounding`, `WindowControl`, `SystemVolume` and the idle time
+//! of `Input` so far, then `Automation` and `Apps`, for the ten tools of decision D112.
 //!
 //! # Owns
 //!
 //! - `MacGrounding`: the open windows with their titles, front to back, which of them is in front, the
 //!   bundle identifier of a window's app, and the screens (`screens`) with what the menu bar and the
-//!   Dock leave free. `beside_the_screens` does a program's work so that these can be read.
+//!   Dock leave free. `beside_the_screens` does a program's work so that these can be read. Whether
+//!   somebody films the screen or an app has a whole display (`presenting`).
 //!   `MacWindowControl`: where a window goes and how it stands (`standing`), bringing one to the front
-//!   and closing one. `MacSystemVolume`: how loud the Mac is.
+//!   and closing one. `MacSystemVolume`: how loud the Mac is. `MacInput`: how long the user has been
+//!   away.
 //! - Which of the window server's windows are windows to the user (`listing`), which of a browser's may
 //!   be private (`browsers`), what a process is called (`names`) and how long an app is waited for
 //!   (`patience`).
@@ -85,9 +87,11 @@ mod control;
 )]
 mod ffi;
 mod grounding;
+mod input;
 mod listing;
 mod names;
 mod patience;
+mod presenting;
 mod screens;
 mod seen;
 mod standing;
@@ -96,4 +100,5 @@ mod volume;
 pub use control::MacWindowControl;
 pub use ffi::beside_the_screens;
 pub use grounding::MacGrounding;
+pub use input::MacInput;
 pub use volume::MacSystemVolume;
