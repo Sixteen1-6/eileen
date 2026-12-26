@@ -229,7 +229,11 @@ impl Core {
         let Routed { turn, text, authority, during_call, by, mut unsure } = routed;
         let old = self.interrupt_reply(cx);
         let calls = Calls::after(old.as_ref());
-        let unanswered = old.filter(|old| !old.begun()).filter(|old| match old.addressee {
+        // Unsure words come this far only as more of the question that waits for the yes to paid
+        // credits, once there is one.
+        let waits = self.brain.waiting.take_if(|_| unsure).map(|waiting| *waiting);
+        let unanswered = waits.or(old);
+        let unanswered = unanswered.filter(|old| !old.begun()).filter(|old| match old.addressee {
             Addressee::Unsure { .. } => true,
             Addressee::Sure { acted } | Addressee::Taken { acted } => !acted,
             Addressee::NotEileen => false,

@@ -225,17 +225,18 @@ Every pull request also meets the rules section 6.1 sets for every package.
   Reading a few elements again needs a port method, which the amendment proposes, and calling all
   this needs the server.
 - `eileen_desktop::server` answers calls over the platform's traits, and `eileen_desktop::specs`
-  lists the tools it has, the five that only look: `desktop_state`, `desktop_windows`,
-  `desktop_tree`, `desktop_selection` and `desktop_wait_for`. An answer is text for the model,
-  within the tool's budget, and the tool's result struct. Each call reads the desktop anew, and what
-  it tells was so at one moment. A private window shows its app and its place alone, and what could
-  not be read is named. A property test compares it with a user who turns to other windows, pages
-  and fields while it reads. A state has a number, and a caller who gives it back learns whether
-  anything has changed. What was read of a window is kept for its caller, and an app that hangs is
-  left alone for a while. A wait goes on listing the windows meanwhile. `desktop_window` moves,
-  snaps, minimizes and shows a window and says what came of it, but does not close one yet, so it is
-  not listed. Next come closing, the volume, opening an app, pressing an element and filling in a
-  field, and the sidecar's wire. Until then the binary says that it is not built yet.
+  lists the tools it has. Five only look: `desktop_state`, `desktop_windows`, `desktop_tree`,
+  `desktop_selection` and `desktop_wait_for`. One acts: `desktop_window`. An answer is text for the
+  model, within the tool's budget, and the tool's result struct. Each call reads the desktop anew,
+  and what it tells was so at one moment. A private window shows its app and its place alone, and
+  what could not be read is named. A property test compares it with a user who turns to other
+  windows, pages and fields while it reads. A state has a number, and a caller who gives it back
+  learns whether anything has changed. What was read of a window is kept for its caller, and an app
+  that hangs is left alone for a while. A wait goes on listing the windows meanwhile. A window that
+  is moved, snapped, brought forward or closed is read back, and the answer says what came of it.
+  Closing one whose work could be lost brings back what to ask the user, and is done with their yes.
+  Next come the volume, opening an app, pressing an element and filling in a field, and the
+  sidecar's wire. Until then the binary says that it is not built yet.
 
 ## Surprises
 
@@ -1040,23 +1041,43 @@ Every pull request also meets the rules section 6.1 sets for every package.
     it is seen there and not when the system has taken the request. From Peekaboo, that a change
     which was accepted and changed nothing is no success, and that one without an answer may still
     have come.
-  - **Better here.** cua waits for a pause of the user before it presses a menu that would flash a
-    window, and brings a window to the front without one. Here nobody but the user has a window
-    brought to the front, or one of the app they are at changed, while they are at the keyboard, and
-    in a call or a presentation nobody but the user has any changed. When an app does not take a
-    frame, cua gives it up to six more times and then says that it does not match. Here the window
-    goes where one of its size belongs.
+  - **Better here.** Peekaboo closes a window at a call's word, and asks whether a document is
+    edited of a minimized one alone. cua has no tool for it. A model presses the button there, and
+    for an app that then asks whether to save, cua names
+    [ending it by force](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/kill_app.rs#L4-L14)
+    as the way on. Here a close that could lose work does nothing until the user has said yes. cua
+    waits for a pause of the user before it presses a menu that would flash a window, and brings a
+    window to the front without one. Here nobody but the user has a window brought to the front, or
+    one of the app they are at changed, while they are at the keyboard, and in a call or a
+    presentation nobody but the user has any changed. When an app does not take a frame, cua gives
+    it up to six more times and then says that it does not match. Here the window goes where one of
+    its size belongs.
+  - **A yes is for one question.** The answer to a call that needs one holds the question: the
+    window, the reason, the app and the title, on one line each. The core shows it and sends the
+    call again with it. The call is judged anew then. The yes counts only for what asked, while
+    window, app and title are the same and nothing worse is known by then, so another text in the
+    window is a new question, and the answer says that what they said yes to has changed. The title
+    is compared once more at the last look, because an app can take seconds to say what its tabs
+    hold, and in up to 4,000 characters, because two texts far down in one folder begin alike. A yes
+    to a text that was saved in the meantime counts too. Of a window with tabs the question names
+    the one in front, so what the user begins in another tab before they answer goes with their yes.
+    The price: a window whose title never stands still, such as a player's with the time in it, is
+    asked about once more each time, and a page can do that on purpose.
+  - **A yes of now, or one from before.** What the user has just said yes to does not wait for a
+    pause of theirs, because saying it takes the keyboard, the mouse or a word. A yes for a whole
+    job, or under the bypass mode, says nothing about this moment, so what it allows waits like
+    anybody else's idea.
   - **Who is the user.** A turn that was said to Eileen, the fast path, and the core, which changes
     a window on its own only because of a click on something of Eileen's. A session, a worker, a
     recipe and a turn that was only overheard are somebody else. `show` is Eileen's idea, whoever
     asks.
   - **What gets in the way while they are at the keyboard.** Bringing a window forward. Maximizing
     or restoring one, and whatever brings one out of being minimized, because the system can raise
-    it on the way. And every change to a window of the app in front, or while nothing says what is
-    in front: a dialog is a window of its own, so the app counts and not the window. While a
-    question for the user's password is in front, it is every change, because the question goes away
-    with the window of the app that it is about, and nobody knows which that is. All of that waits
-    for a pause of 2 s.
+    it on the way. Closing one, because its app can ask something then, in front of the others. And
+    every change to a window of the app in front, or while nothing says what is in front: a dialog
+    is a window of its own, so the app counts and not the window. While a question for the user's
+    password is in front, it is every change, because the question goes away with the window of the
+    app that it is about, and nobody knows which that is. All of that waits for a pause of 2 s.
   - **What gets in the way in a call or a presentation.** Every change, wherever the window is.
     Other people may see the screen, and the window behind the user's can be the slides on the other
     screen, or the call itself. The price: a worker does not arrange windows during a call.
@@ -1080,7 +1101,11 @@ Every pull request also meets the rules section 6.1 sets for every package.
     the system reports an error then, or the platform breaks off, the answer says that nobody knows
     what came of it, so that a caller looks before it tries again.
   - **What was checked goes with the answer,** for the learning loop to take as the check of a step
-    (section 2.6): where the window is and how it stands, or that it is in front.
+    (section 2.6): where the window is and how it stands, that it is in front, or that it has
+    closed. One that stays open to ask something has no such check.
+  - **`restore` is not to be repeated.** A window that was maximized before it was minimized comes
+    back maximized with the first and in its normal size with the second, so a recipe does not retry
+    it.
   - **An app that hangs keeps no other window from moving.** What moves a window has times of its
     own and does not ask `hangs`, which knows only about reads of elements (section 2.6).
   - For the backend: a change that is refused is refused before it is made, and an error that is no
@@ -1092,9 +1117,16 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - For the core: who is refused because the user is busy is told to try later, and the core could
     hold such a call until their pause, as cua does for 8 s. "Back" returns the front to the window
     that had it. The guard refuses that for a private window or the Claude app's, so the core needs
-    a way of its own there.
-  - **Stays open.** Closing a window, which needs the user's yes when work could be lost, is refused
-    so far and comes next. The tool is listed with it, because a model plans with what is listed.
+    a way of its own there. Of a long title it shows the start. Under the bypass mode (section 2.20)
+    it gives the yes itself, as one from before. The word that the mode covers a call, which section
+    2.6 plans because it lifts more than a yes does, comes with the sidecar's wire. When a second
+    yes no longer fits, the title keeps changing, and the user is told to close that window
+    themselves.
+  - **Stays open.** `Question` and its reasons become contract types before they cross to the core,
+    which is an amendment. The mark of a window in which Eileen has set text comes with
+    `desktop_set_value`. No Mac app says in a way that can be trusted that its work is saved
+    ([MACOS.md](../MACOS.md), section 4), so each close there asks, save of apps that hold none, and
+    which apps those are comes with the Mac backend.
 
 ## Outcome
 

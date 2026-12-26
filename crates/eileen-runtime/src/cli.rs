@@ -130,6 +130,10 @@ pub struct RunArgs {
     /// Print what is heard, what Eileen says and the jobs, one line each.
     #[arg(long)]
     pub console: bool,
+    /// With `--console`: also print the words that were not for Eileen, to see how she wrote her
+    /// name. Only in a terminal, never into a file or a pipe.
+    #[arg(long, requires = "console")]
+    pub show_unnamed: bool,
     /// Enable the scenario runner's tool endpoint (never in normal runs).
     #[arg(long)]
     pub test_harness: bool,

@@ -22,6 +22,12 @@ fn callers() -> [(CallOrigin, bool); 7] {
     ]
 }
 
+/// Both windows are of an app that holds no documents, so either closes without a yes.
+fn hold_nothing(screen: &Screen) {
+    let calculator = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".to_owned();
+    lock(&screen.fake.app_ids).extend([(1, calculator.clone()), (2, calculator)]);
+}
+
 /// What it is about, how the windows stand, one of them, what is to be done to it, and whether that
 /// would be in the way of a user who is at it.
 type Way<'a> = (&'a str, &'a dyn Fn(&Screen), i64, Value, bool);
@@ -50,7 +56,7 @@ async fn nobody_but_the_user_changes_what_they_are_at() {
     };
     let minimized = stands(WindowState::Minimized, frame(100, 50, 800, 600));
     let maximized = stands(WindowState::Maximized, frame(0, 0, 1_920, 1_080));
-    let cases: [Way<'_>; 15] = [
+    let cases: [Way<'_>; 17] = [
         ("the window in front", &nothing, 1, "minimize".into(), true),
         ("the window in front", &nothing, 1, snap("left"), true),
         ("the app has a dialog in front", &dialog, 1, "minimize".into(), true),
@@ -66,6 +72,8 @@ async fn nobody_but_the_user_changes_what_they_are_at() {
         ("it stays behind", &maximized, 2, snap("left"), false),
         ("it goes away behind", &nothing, 2, "minimize".into(), false),
         ("another one is minimized", &another, 2, snap("left"), false),
+        ("the window in front needs no yes", &hold_nothing, 1, "close".into(), true),
+        ("its app can ask something in front", &hold_nothing, 2, "close".into(), true),
     ];
     for (caller, is_the_user) in callers() {
         for (case, stands, hwnd, action, is_in_the_way) in &cases {
@@ -85,17 +93,16 @@ async fn nobody_but_the_user_changes_what_they_are_at() {
 }
 
 /// What it is about, why nothing changes then, and how it comes about.
-type Case = (&'static str, Option<&'static str>, Box<dyn Fn(&Screen)>);
+pub(super) type Case = (&'static str, Option<&'static str>, Box<dyn Fn(&Screen)>);
 
-/// The window behind the user's can be the slides on the other screen, or the call itself.
-#[tokio::test(start_paused = true)]
-async fn nothing_changes_in_a_call_or_a_presentation_or_when_nobody_knows() {
+/// What the user can be at, or what nobody knows of it.
+pub(super) fn company() -> [Case; 9] {
     let presents = |state| move |screen: &Screen| *lock(&screen.fake.presentation) = state;
     let fails = |question| {
         move |screen: &Screen| screen.fail(question, PlatformError::Unavailable { what: "it" })
     };
     let busy = "the user is presenting or recording, or an app fills the whole screen";
-    let cases: [Case; 9] = [
+    [
         ("nothing", None, Box::new(|_| {})),
         ("quiet hours", None, Box::new(presents(PresentationState::QuietHours))),
         ("slides", Some(busy), Box::new(presents(PresentationState::Presentation))),
@@ -125,8 +132,13 @@ async fn nothing_changes_in_a_call_or_a_presentation_or_when_nobody_knows() {
             Some("nothing says whether the user is presenting"),
             Box::new(fails("presentation")),
         ),
-    ];
-    for (case, why, happens) in cases {
+    ]
+}
+
+/// The window behind the user's can be the slides on the other screen, or the call itself.
+#[tokio::test(start_paused = true)]
+async fn nothing_changes_in_a_call_or_a_presentation_or_when_nobody_knows() {
+    for (case, why, happens) in company() {
         let desktop = at_work();
         happens(&desktop.screen);
         // Not even the user is shown something then. They can still have it brought forward.
@@ -173,7 +185,7 @@ async fn nothing_comes_in_front_of_a_question_for_the_users_password() {
                front of that: try again when they have answered";
     for process in ["CredentialUIBroker.exe", "SecurityAgent"] {
         for (caller, _) in callers() {
-            for action in actions() {
+            for action in actions().into_iter().filter(|action| action != "close") {
                 let desktop = at_work();
                 let (notes, film) = (window(1, "notepad.exe", "Notes"), window(2, "a.exe", "A"));
                 let asks = window(3, process, "Your password");
@@ -271,6 +283,8 @@ async fn is_seen(happens: fn(&Screen), caller: CallOrigin, action: &Value, why: 
         let desktop = at_work();
         if action == "restore" {
             desktop.screen.minimize_by_hand(2);
+        } else if action == "close" {
+            hold_nothing(&desktop.screen);
         }
         desktop
     };
@@ -301,7 +315,8 @@ async fn what_happens_while_a_call_is_under_way_is_seen_by_the_last_look() {
         is_seen(closes, somebody.clone(), action, closed).await;
         is_seen(is_typed_into, somebody.clone(), action, types).await;
     }
-    for action in &["focus".into(), "maximize".into(), json!({ "show": { "reason": "result" } })] {
+    let show = json!({ "show": { "reason": "result" } });
+    for action in &["focus".into(), "maximize".into(), show, "close".into()] {
         is_seen(asks_for_the_password, user.clone(), action, password).await;
         is_seen(asks_for_the_password, somebody.clone(), action, password).await;
     }
@@ -328,11 +343,14 @@ async fn no_change_begins_once_nobody_waits_and_one_that_has_begun_is_told() {
     let slow = "the desktop took too long to answer: try again";
     let unsure = "the app did not answer in time, so nobody knows what came of the change: look \
                   before you retry";
-    for action in ["minimize".into(), "maximize".into(), "focus".into(), snap("right")] {
+    for action in
+        ["minimize".into(), "maximize".into(), "focus".into(), snap("right"), "close".into()]
+    {
         let asks = |desktop: &Desktop| {
+            hold_nothing(&desktop.screen);
             let args = Untrusted::new(json!({ "hwnd": 2, "action": action }));
             let (tool, server) = ("desktop_window".parse().unwrap(), desktop.server.clone());
-            async move { server.call(Call { caller: CallOrigin::Session, tool, args }).await }
+            async move { server.call(Call { caller: CallOrigin::Session, tool, args, yes: None }).await }
         };
         // Half a screen is too narrow for it, so it would go on to a second place.
         let at_work = || {

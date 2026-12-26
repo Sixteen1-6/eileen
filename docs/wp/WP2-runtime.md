@@ -2289,6 +2289,13 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `TIOCSTI` (read from the terminal driver's rules, not tried). BUILD.md section 2.9 says an unmute counts only from a device, so this waits on
     an amendment; the pull request names the text, and a supervisor change (a new session for
     each child on macOS) that closes the injection.
+- `wp2/show-unnamed`: `eileen run --console --show-unnamed` prints the words that were not for
+  Eileen, in place of how many there were ("heard  without her name: ..."). The console leaves them
+  out otherwise, since most of them are the room's. The first live runs dropped requests that had
+  begun with the name, and only the words tell why. They go to a terminal and nowhere else: with
+  stdout sent to a file the flag changes nothing. The HUD shows the same words greyed (section 2.8,
+  rule 6), but a run with `--no-hud` has none.
+  Tests: `eileen-runtime::console::tests::screen::words_that_were_not_for_her_are_told_whole_once_the_user_asked_for_them`.
 
 ## Outcome
 

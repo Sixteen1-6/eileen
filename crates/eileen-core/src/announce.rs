@@ -182,7 +182,7 @@ impl Queue {
     }
 
     /// Whether a question, a line or a call summary waits to be spoken.
-    fn waiting(&self) -> bool {
+    pub(crate) fn waiting(&self) -> bool {
         self.question || !self.items.is_empty() || self.call != CallOutcomes::default()
     }
 

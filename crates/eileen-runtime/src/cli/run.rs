@@ -17,10 +17,11 @@
 //!   step, which the driver gives it before any component starts, turns capture off before it
 //!   starts the speech process, so nothing the microphone gave until then is ever heard, and the
 //!   composition root keeps a real one closed until the unmute. `--console` runs the view of
-//!   [`view`]. The composition root reads the flags that put a test's part in place of a real one
-//!   (`--audio-source`, `--audio-sink`, `--stub-speech` and `--stub-harness`): a run with any of
-//!   them never opens the real microphone, and one with `--audio-sink` not the real speakers
-//!   either. `--replay-models` and `--test-harness` say they are not built yet rather than being
+//!   [`view`], and `--show-unnamed` lets it print the words that were not for Eileen, when the
+//!   output is a terminal. The composition root reads the flags that put a test's part in place of
+//!   a real one (`--audio-source`, `--audio-sink`, `--stub-speech` and `--stub-harness`): a run
+//!   with any of them never opens the real microphone, and one with `--audio-sink` not the real
+//!   speakers either. `--replay-models` and `--test-harness` say they are not built yet rather than being
 //!   ignored.
 //!
 //! Prior art read: Vector's `src/app.rs` (commit d34b1fc3b6, MPL-2.0; nothing taken), which
@@ -32,7 +33,7 @@
 //! [`Driver`]: crate::driver::Driver
 //! [`Limits::stop_within`]: crate::driver::Limits
 
-use std::io;
+use std::io::{self, IsTerminal as _};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -88,7 +89,8 @@ pub fn run(
             let mut wired = wire(args, root)?;
             let shown = args.console.then(|| {
                 let keys = view::terminal_keys(root.clock);
-                view::start(&mut wired.components, io::stdout(), keys)
+                let words = args.show_unnamed && io::stdout().is_terminal();
+                view::start(&mut wired.components, io::stdout(), keys, words)
             });
             let setup = Setup {
                 data_dir: root.data_dir.to_path_buf(),

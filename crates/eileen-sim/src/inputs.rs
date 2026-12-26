@@ -47,6 +47,8 @@ const PHRASES: &[&str] = &[
     "want coffee?",
     "Eileen, stop",
     "cancel",
+    "Eileen",
+    "I lean toward the left one",
 ];
 
 /// What the user says to her question whether paid credits may go on.

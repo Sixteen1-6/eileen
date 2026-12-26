@@ -3,7 +3,9 @@
 //! question goes to the brain before the yes, and only the user can say it.
 
 use eileen_contracts::bus::{ApprovalSource, BusEvent, HudOnlyReason, TurnRoute, VoiceApproval};
-use eileen_contracts::core_io::{ApprovalRow, Effect, Input, PlaybackEvent, Record, UserInput};
+use eileen_contracts::core_io::{
+    ApprovalRow, AudioCmd, Effect, Input, PlaybackEvent, Record, UserInput,
+};
 use eileen_contracts::harness::{BrainEvent, WorkerEvent};
 use eileen_contracts::hud::{HudApproval, HudInput};
 use eileen_contracts::ids::{ApprovalId, SpeakId, TurnId, WallTime};
@@ -246,6 +248,25 @@ fn only_the_newest_question_waits() {
     assert!(message.contains("how cold is it?") && !message.contains("deep"), "{message}");
 }
 
+/// A pause cut the question, and she begins to say why it waits.
+#[test]
+fn the_rest_of_a_question_joins_the_part_that_waits() {
+    let mut h = asked();
+    h.wait(30_000);
+    let effects = h.say("Eileen, how deep is it");
+    let (speak, why) = spoken(&effects).remove(0);
+    assert_eq!(why.join(" "), ANSWERS);
+    h.wait(900);
+    let effects = h.say("at the harbour?");
+    assert_eq!(routed(&effects), [(TurnRoute::Clarify, "paid_credits")]);
+    assert!(effects.contains(&Effect::Audio(AudioCmd::Stop { speak })), "{effects:?}");
+    assert_eq!(h.greyed(), None, "not shown as words for somebody else");
+    assert_eq!(heard(&mut h, &effects), ANSWERS, "why the whole of it waits");
+    h.wait(1_000);
+    let (_, message) = brain_turn(&h.say("yes")).expect("sent");
+    assert!(message.contains("[heard] Eileen, how deep is it at the harbour?"), "{message}");
+}
+
 #[test]
 fn a_click_and_the_key_count_and_what_a_program_sends_does_not() {
     for (source, by) in [(None, ApprovalSource::Hotkey), (Some(()), ApprovalSource::HudClick)] {
@@ -459,8 +480,30 @@ fn talk_that_may_not_be_for_her_is_greyed_while_questions_wait() {
     assert_eq!((said(&effects), brain_turn(&effects)), (Vec::new(), None));
     assert_eq!(h.greyed().map(|(_, words)| words), Some("and how deep"));
     assert_eq!(h.core.brain.waiting_authority(), None);
+    let effects = h.say("I lean on the rail there");
+    assert_eq!((said(&effects), brain_turn(&effects)), (Vec::new(), None), "near her name");
+    assert_eq!(h.greyed().map(|(_, words)| words), Some("I lean on the rail there"));
     let effects = h.say("Eileen, and how deep");
     assert_eq!(heard(&mut h, &effects), ANSWERS);
+}
+
+/// Her name said alone stops her question, which stays to be read, and a word after it is no yes.
+#[test]
+fn her_name_alone_in_the_middle_of_her_question_answers_nothing() {
+    let mut h = Harness::new();
+    let speak = asking(&mut h);
+    h.step(Input::Playback(PlaybackEvent::Played { speak, clause: 0, samples_played: 50 }));
+    let effects = say_for(&mut h, 200, "Eileen!");
+    assert!(effects.contains(&Effect::Audio(AudioCmd::Stop { speak })), "{effects:?}");
+    let stopped = PlaybackEvent::Stopped { speak, clause: 0, samples_played: 50 };
+    h.step(Input::Playback(stopped));
+    assert!(row(&h).is_some(), "it is still open");
+    h.wait(500);
+    let effects = h.say("Yes.");
+    assert_eq!(resolved(&effects), None, "she had not asked to the end");
+    assert_eq!(heard(&mut h, &effects), AGAIN);
+    h.wait(1_000);
+    assert!(resolved(&h.say("Yes.")).is_some());
 }
 
 #[test]
