@@ -1279,6 +1279,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - More of a question that a pause cut (#1425) joins the part that waits, and stops her so that she
     says why the whole of it does. Other talk without her name, and words that only sound like it, are
     greyed meanwhile: the brain would say whether they are for her, and it is not asked.
+  - She names a time only when each limit that the calls wait for has told its reset, since a yes
+    holds for all of them. If one has not, her question says "Your Claude plan's limits are used up,
+    and answers cost usage credits until they reset": the reset that nobody told can be days after
+    the one that somebody did.
   - There are two new timers: the question's deadline and the seconds left for an answer aloud.
   - The simulator has a brain whose answers begin to cost extra (`sim.brain.paid`), in four ways, and
     a user who answers aloud, with the key and with a click. Invariant 19 has the rule: from the step
