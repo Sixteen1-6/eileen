@@ -681,7 +681,10 @@ has to allow Accessibility.
   app that let its time run out has windows without titles, and is left alone for three seconds. One
   that has only just started says at once that it has no answer, and is asked again the next time.
 - **Browsers.** Nothing says yet which of their windows is a private one. So each of them counts as
-  private, and keeps its title.
+  private, and keeps its title. macOS knows which apps the user can choose as their browser: those
+  that open web addresses and the files of web pages too. Each of them counts, and so does an app that
+  does not say which one it is. The ones on a list count without that, since macOS leaves out what runs
+  from a folder for temporary files. iTerm2 opens both and is a terminal, so it does not count.
 - **Without the permission** there is an answer that tells the user where to give it, and nothing
   makes macOS ask for it. Which window is in front is known all the same.
 - **Not read yet.** A window on another desktop of the user's, the page of a browser and what is in a

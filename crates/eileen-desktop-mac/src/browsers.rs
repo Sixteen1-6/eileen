@@ -1,4 +1,7 @@
 //! The apps that open web pages, whose windows can be private ones.
+//!
+//! macOS knows which apps the user can choose as their browser. Those that are listed here count as
+//! browsers without its word, such as one that runs from a folder for temporary files.
 
 /// The bundle identifier of each, without what a beta or another edition of it adds.
 const BROWSERS: [&str; 29] = [
@@ -33,9 +36,17 @@ const BROWSERS: [&str; 29] = [
     "org.torproject.torbrowser",
 ];
 
-/// Whether an app is a browser. A page that a browser installed as an app of its own is none: it opens
-/// in no private window.
-pub(crate) fn is_one(bundle_id: &str) -> bool {
+/// iTerm2 opens web pages too. It is a terminal, and its windows are named after what runs there.
+const TERMINAL: &str = "com.googlecode.iterm2";
+
+/// Whether an app is a browser. `openers` are the apps that open web pages, as macOS says. A page that
+/// a browser installed as an app of its own is none: it opens in no private window.
+pub(crate) fn is_one(bundle_id: &str, openers: &[String]) -> bool {
+    let is_it = |id: &str| id.eq_ignore_ascii_case(bundle_id);
+    openers.iter().any(|opener| is_it(opener)) && !is_it(TERMINAL) || is_known(bundle_id)
+}
+
+fn is_known(bundle_id: &str) -> bool {
     BROWSERS.iter().any(|browser| {
         let edition = bundle_id
             .get(..browser.len())
@@ -68,7 +79,25 @@ mod tests {
             ("com.apple.TextEdit", false),
             ("", false),
         ] {
-            assert_eq!(is_one(id), is, "{id}");
+            assert_eq!(is_one(id, &[]), is, "{id}");
+        }
+    }
+
+    /// These are what macOS 15 says of Helium, a browser that few people have, and of iTerm2.
+    #[test]
+    fn an_app_that_opens_web_pages_counts_unless_it_is_a_terminal() {
+        let openers = ["com.apple.Safari", "net.imput.helium", "com.googlecode.iterm2"];
+        let openers = openers.map(str::to_owned);
+        for (id, is) in [
+            ("net.imput.helium", true),
+            ("net.imput.Helium", true),
+            ("net.imput", false),
+            ("com.googlecode.iterm2", false),
+            ("com.apple.Safari", true),
+            ("com.google.Chrome", true),
+            ("com.apple.TextEdit", false),
+        ] {
+            assert_eq!(is_one(id, &openers), is, "{id}");
         }
     }
 }

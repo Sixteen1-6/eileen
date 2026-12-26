@@ -181,7 +181,7 @@ impl<'a> Value<'a> {
     }
 }
 
-fn string(text: &str) -> Option<Owned> {
+pub(super) fn string(text: &str) -> Option<Owned> {
     let units: Vec<u16> = text.encode_utf16().collect();
     let count = isize::try_from(units.len()).ok()?;
     // SAFETY: `count` units, which the string copies.
