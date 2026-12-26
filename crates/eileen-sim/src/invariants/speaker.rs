@@ -5,7 +5,8 @@
 //!   stopped ([`STOP_WITHIN_MS`]).
 //! - What she had not said by then is on the HUD's line, and what the brain still writes of that
 //!   reply follows there. It stays until the user asks or tells her something newer, or she says it
-//!   again. Once a speaker works, she may say something else too.
+//!   again. Once a speaker works, she may say something else too. Her question about paid credits
+//!   she can ask again in fewer words, since the HUD has all of it in a place of its own.
 //! - News of a job waits for a speaker, whole if one went in the middle of it. Until then the HUD
 //!   has it, on the line or in a row, and has it still beside what the user asks for next.
 //!
@@ -15,6 +16,7 @@ use eileen_contracts::core_io::PlaybackEvent;
 use eileen_contracts::hud::HudState;
 use eileen_contracts::ids::{JobId, SpeakId, TraceCtx, TurnId};
 
+use super::credits::ASKS;
 use super::says_something;
 
 /// The longest that the core waits for the device to report where her speech stopped, ms.
@@ -153,6 +155,11 @@ impl Speaker {
         self.unheard.take_if(|unheard| unheard.turn != Some(turn));
     }
 
+    /// The brain gives the answer to `turn` anew, which takes the place of what is left of it.
+    pub(super) fn starts_over(&mut self, turn: TurnId) {
+        self.unheard.take_if(|unheard| unheard.turn == Some(turn));
+    }
+
     /// The brain takes back what it wrote for `turn`.
     pub(super) fn takes_back(&mut self, turn: TurnId) {
         self.unheard.take_if(|unheard| unheard.turn == Some(turn));
@@ -187,7 +194,12 @@ impl Speaker {
             saying.text.push_str(clause.trim());
             saying.text.push(' ');
         }
-        self.unheard.take_if(|unheard| !self.gone || saying.text.contains(&unheard.rest));
+        let asks = saying.text.contains(ASKS);
+        self.unheard.take_if(|unheard| {
+            let again =
+                saying.text.contains(&unheard.rest) || (asks && unheard.said.contains(ASKS));
+            !self.gone || again
+        });
     }
 
     /// `speak` is over, and the user heard its first `heard` characters. If the speaker went under
@@ -208,7 +220,9 @@ impl Speaker {
                 self.news.insert(0, News { job: of.job, words, asked: 0 });
             }
         } else if !given_up {
-            let rest = rest.trim().to_owned();
+            // What was cut before its first word, such as a comma, is no loss.
+            let rest = rest.trim_start_matches(|c: char| !c.is_alphanumeric()).trim_end();
+            let rest = rest.to_owned();
             self.unheard = Some(Unheard { turn: of.turn, said: text, rest });
         }
     }

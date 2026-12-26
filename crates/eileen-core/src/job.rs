@@ -16,30 +16,32 @@
 //!
 //! A fan-out is a parent job with no session and one child per worker, "agent one" to "agent
 //! eight" in accept order. The parent runs once a child runs and ends once every child has
-//! ended: completed when any child completed, with one announcement for the whole fan-out.
+//! ended (`end`): completed when any child completed, with one announcement for the whole
+//! fan-out. A child that fails for a cause outside it says nothing until then, since the others may
+//! be about to fail for the same: the parent's announcement names a cause that all of these share.
 
 use std::collections::{BTreeMap, VecDeque};
 
-use eileen_contracts::bus::{BusEvent, CancelSource, SpeakCause};
+use eileen_contracts::bus::BusEvent;
 use eileen_contracts::core_io::{Caller, Effect, Record, ShimRole, ToolCallRequest, ToolResult};
-use eileen_contracts::harness::WorkerCmd;
-use eileen_contracts::ids::{
-    CallId, JobId, Personal, TraceCtx, TurnId, Untrusted, WallTime, WorkerSessionId,
-};
+use eileen_contracts::harness::{FailedCall, WorkerCmd};
+use eileen_contracts::ids::{CallId, JobId, Personal, TraceCtx, TurnId, WallTime, WorkerSessionId};
 use eileen_contracts::jobs::{
     CallOrigin, Cost, FanoutMode, Job, JobKind, JobSpec, JobStatus, Taint, TurnAuthority,
 };
 use eileen_contracts::tools::brain::{DispatchedJob, JobsDispatch, JobsDispatchOutput};
 
-use crate::announce::{self, Announcement, Outcome};
-use crate::clauses::says_something;
-use crate::lifecycle::{self, Naming, Registry, Step};
+use crate::lifecycle::{self, Naming, Registry};
 use crate::router::{Ask, Routed};
-use crate::speech::Owner;
 use crate::tool_answer::{Did, Done, refusal, text_result, what_starts};
 use crate::work_folder::WorkFolder;
 use crate::worker_policy::{Worker, session_spec};
 use crate::{Core, Cx, job_ctx, user_error};
+
+mod end;
+
+pub(crate) use self::end::End;
+use self::end::Tally;
 
 /// Why a `jobs_dispatch` or `jobs_control` call that did not come from the brain's own shim,
 /// for a brain turn, was refused.
@@ -117,64 +119,11 @@ pub(crate) struct Live {
     pub(crate) owed: u8,
     /// What the user added before the session was ready, given with the task at the bind.
     pub(crate) steer: Option<String>,
+    /// The last call to the model of the turn in progress, if it got no answer.
+    pub(crate) failed_call: Option<FailedCall>,
     /// Everything the user has told this worker, at most [`STEER_CHARS`] with the newest
     /// kept, which a job that replaces it (a reroute) is given with the task.
     pub(crate) told: String,
-}
-
-/// How a fan-out's children have ended so far, kept beside the registry, so a finished child
-/// dropped to make room still counts when the last one ends.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct Tally {
-    /// The children accepted, a rerouted agent's successor included.
-    accepted: usize,
-    completed: usize,
-    cancelled: usize,
-    /// The children that ended any other way.
-    failed: usize,
-    /// The source that cancelled the last child cancelled.
-    last_cancel: Option<CancelSource>,
-}
-
-impl Tally {
-    /// How many children have ended.
-    const fn ended(&self) -> usize {
-        self.completed.saturating_add(self.cancelled).saturating_add(self.failed)
-    }
-}
-
-/// Only announcements can wait for a pause. A reply belongs to the current conversation.
-/// During a call every outcome the user would hear about waits as a count for one summary.
-enum Delivery {
-    Announce(Outcome, String),
-    Reply(String),
-    /// Nothing to say beyond the panel, which already shows it; a call still counts it.
-    Count(Outcome),
-    Silent,
-}
-
-/// How a job ended.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum End {
-    /// Its worker, or its app, finished.
-    Completed {
-        summary: Untrusted<String>,
-    },
-    /// Every child of a fan-out ended, and `finished` of its `total` workers completed.
-    Gathered {
-        finished: usize,
-        total: usize,
-    },
-    Failed {
-        why: String,
-    },
-    /// Eileen can no longer follow it: an app task whose app's bridge stopped.
-    Lost {
-        why: String,
-    },
-    Cancelled {
-        by: CancelSource,
-    },
 }
 
 /// Whether the brain may dispatch a job of `kind`: the core's own kinds (act, app task,
@@ -287,6 +236,9 @@ impl Core {
             | CallOrigin::Session
             | CallOrigin::Core => None,
         };
+        if let CallOrigin::Brain { turn, .. } = &request.origin {
+            self.brain_called(cx, *turn);
+        }
         let outcome = match request.tool.as_str() {
             "jobs_dispatch" => self.dispatch(cx, &request, call),
             "jobs_control" => self.control(cx, &request),
@@ -330,10 +282,12 @@ impl Core {
         Ok(turn)
     }
 
-    /// Only an opted-in follow-up with known room in the current plan window may run.
+    /// Only an opted-in follow-up with known room in the current plan window may run, and none that
+    /// would cost extra.
     fn can_anticipate(&self, at: WallTime) -> bool {
         let policy = self.config.config.anticipation;
         policy.enabled
+            && !self.credits.pay()
             && self.jobs.follow_up_available
             && self.plan_usage.five_hour_pct.is_some_and(|pct| pct < policy.max_plan_pct)
             && self.plan_usage.resets_at.is_none_or(|reset| reset > at)
@@ -500,6 +454,7 @@ impl Core {
             initialized: false,
             owed: 0,
             steer: told,
+            failed_call: None,
             told: said,
         };
         self.jobs.live.insert(id, live);
@@ -563,204 +518,6 @@ impl Core {
     pub(crate) fn refocus(&mut self, cx: &mut Cx<'_>) {
         let moved = self.jobs.registry.refocus(cx.at);
         self.persist_rows(cx, moved);
-    }
-}
-
-impl Core {
-    /// The job reaches its terminal state, once (`finish`), then its fan-out's parent ends when
-    /// it was the last child running, and the focus moves on.
-    pub(crate) fn end_job(&mut self, cx: &mut Cx<'_>, id: JobId, end: End) {
-        let Some(job) = self.finish(cx, id, end) else { return };
-        if let Some(parent) = job.spec.parent {
-            self.settle_parent(cx, parent);
-        }
-        self.refocus(cx);
-    }
-
-    /// A fan-out speaks through its parent. A deep answer belongs to the conversation at
-    /// arrival. Only a brief notice about its panel may wait for a pause.
-    fn completion(&mut self, cx: &mut Cx<'_>, job: &Job, summary: &str) -> Delivery {
-        if job.spec.parent.is_some() {
-            return Delivery::Silent;
-        }
-        if job.spec.kind != JobKind::DeepAnswer {
-            return Delivery::Announce(
-                Outcome::Completed,
-                announce::completed(&job.name, job.route.display_name(), summary),
-            );
-        }
-        let found = says_something(summary);
-        if job.spec.anticipated || !found {
-            self.hud.lookup_hint(&job.name, found);
-            return Delivery::Silent;
-        }
-        self.jobs.follow_up_available = true;
-        self.hud.show_answer(&job.name, summary);
-        // Retire the stale promise to check before testing quiet. A user who started
-        // talking while the brain was thinking still holds the floor.
-        if self.brain.pending_reply(job.spec.authorized_by) {
-            // It started this job, so it is not unsure.
-            drop(self.interrupt_brain(cx));
-        }
-        if self.turns.mic_in_use_elsewhere() {
-            // Nothing is said during a call, not even the notice. The panel holds the answer,
-            // and the summary after release counts it (sections 2.5 and 2.8).
-            self.announcements.panel_notice(None);
-            return Delivery::Count(Outcome::Completed);
-        }
-        let relevant = self.hud.relevant(job, cx.now);
-        let brief = if relevant && self.turns.quiet() && self.can_be_heard() {
-            announce::better_answer(summary)
-        } else {
-            None
-        };
-        // An answer shown but not spoken gets a short line at the next pause. A user already
-        // talking while the request is current keeps the floor, and the answer stays on the HUD
-        // alone (acceptance 7).
-        let talking = relevant && self.turns.hearing().is_some();
-        let notice = brief.is_none() && !talking && self.can_be_heard();
-        self.announcements.panel_notice(notice.then_some(job.id));
-        if brief.is_some() {
-            self.hud.told_of_answer();
-        }
-        brief.map_or(Delivery::Silent, Delivery::Reply)
-    }
-
-    /// The job reaches its terminal state once, with its event, row, session's end, message
-    /// and fan-out tally. Returns nothing when it cannot take that step from where it is.
-    fn finish(&mut self, cx: &mut Cx<'_>, id: JobId, end: End) -> Option<Job> {
-        let step = match &end {
-            End::Completed { .. } | End::Gathered { .. } => Step::Complete,
-            End::Failed { .. } | End::Lost { .. } => Step::Fail,
-            End::Cancelled { .. } => Step::Cancel,
-        };
-        let taken = self.jobs.registry.step(id, step, cx.at).ok().cloned();
-        // A job that cannot take this step from where it is stays live, so a later event of its
-        // session still ends it; one already finished is live no longer.
-        let finished = self.jobs.registry.get(id).is_none_or(|job| job.status.is_terminal());
-        let live = if finished { self.jobs.live.remove(&id) } else { None };
-        let job = taken?;
-        if let Some(parent) = job.spec.parent {
-            let tally = self.jobs.fanouts.entry(parent).or_default();
-            match &end {
-                End::Completed { .. } | End::Gathered { .. } => {
-                    tally.completed = tally.completed.saturating_add(1);
-                }
-                End::Cancelled { by } => {
-                    tally.cancelled = tally.cancelled.saturating_add(1);
-                    tally.last_cancel = Some(*by);
-                }
-                End::Failed { .. } | End::Lost { .. } => {
-                    tally.failed = tally.failed.saturating_add(1);
-                }
-            }
-        }
-        self.jobs.fanouts.remove(&id);
-        let (event, delivery) = match end {
-            End::Completed { summary } => {
-                let delivery = self.completion(cx, &job, summary.get());
-                (BusEvent::JobCompleted { job: id, summary, artifacts: Vec::new() }, delivery)
-            }
-            End::Gathered { finished, total } => {
-                let summary = Untrusted::new(format!("{finished} of {total} agents finished."));
-                let spoken = announce::gathered(&job.name, finished, total);
-                (
-                    BusEvent::JobCompleted { job: id, summary, artifacts: Vec::new() },
-                    Delivery::Announce(Outcome::Completed, spoken),
-                )
-            }
-            End::Failed { why } => {
-                let delivery = if job.spec.anticipated {
-                    self.hud.lookup_hint(&job.name, false);
-                    Delivery::Silent
-                } else {
-                    Delivery::Announce(Outcome::Failed, announce::failed(&job.name, &why))
-                };
-                (BusEvent::JobFailed { job: id, error: why }, delivery)
-            }
-            End::Lost { why } => {
-                let spoken = announce::lost(&job.name, &why);
-                (
-                    BusEvent::JobFailed { job: id, error: why },
-                    Delivery::Announce(Outcome::Lost, spoken),
-                )
-            }
-            End::Cancelled { by } => (BusEvent::JobCancelled { job: id, by }, Delivery::Silent),
-        };
-        let ctx = job_ctx(id);
-        cx.emit(ctx, event);
-        cx.push(ctx, Effect::Persist(Record::JobUpsert(Box::new(job.clone()))));
-        if let Some(live) = live {
-            cx.push(ctx, Effect::Worker(live.session, WorkerCmd::Cancel));
-        }
-        self.spans.close_job(id);
-        match delivery {
-            Delivery::Announce(outcome, text) => {
-                if self.turns.mic_in_use_elsewhere() {
-                    self.hud.job_notice(&job, &text);
-                    self.announcements.hold(outcome);
-                } else {
-                    self.announcements.push(Announcement { job: Some(id), text });
-                }
-            }
-            Delivery::Count(outcome) => self.announcements.hold(outcome),
-            Delivery::Reply(text) => {
-                self.say(cx, Owner::job(id), SpeakCause::Reply, &text);
-            }
-            Delivery::Silent => {}
-        }
-        Some(job)
-    }
-
-    /// A fan-out ends once every child it accepted has, counted from its tally rather than
-    /// from the children still kept: completed when any child completed, cancelled when the
-    /// user cancelled every child (by the source that cancelled the last), and failed
-    /// otherwise.
-    fn settle_parent(&mut self, cx: &mut Cx<'_>, parent: JobId) {
-        let Some(of) = self.jobs.registry.get(parent).filter(|job| !job.status.is_terminal())
-        else {
-            return;
-        };
-        let total = usize::from(of.spec.fanout);
-        let Some(tally) = self.jobs.fanouts.get(&parent).copied() else { return };
-        if tally.ended() < tally.accepted {
-            return;
-        }
-        let end = if tally.completed > 0 {
-            End::Gathered { finished: tally.completed.min(total), total }
-        } else if tally.cancelled == tally.ended() {
-            End::Cancelled { by: tally.last_cancel.unwrap_or(CancelSource::Voice) }
-        } else {
-            End::Failed { why: "no agent finished".to_owned() }
-        };
-        self.end_job(cx, parent, end);
-    }
-
-    /// Cancels the job `id` by `by`. A fan-out's unfinished children are cancelled first, by
-    /// their parent, and the parent then ends once, after its last child.
-    pub(crate) fn cancel(&mut self, cx: &mut Cx<'_>, id: JobId, by: CancelSource) {
-        let children: Vec<JobId> = self
-            .jobs
-            .all()
-            .iter()
-            .filter(|job| job.spec.parent == Some(id) && !job.status.is_terminal())
-            .map(|job| job.id)
-            .collect();
-        for child in children {
-            self.finish(cx, child, End::Cancelled { by: CancelSource::Parent });
-        }
-        self.end_job(cx, id, End::Cancelled { by });
-    }
-
-    /// The first step after a restart: every job the snapshot held unfinished is interrupted,
-    /// with its event and its row (invariant 12).
-    pub(crate) fn interrupt_unfinished(&mut self, cx: &mut Cx<'_>) {
-        for id in self.jobs.registry.restart(cx.at) {
-            let Some(job) = self.jobs.registry.get(id) else { continue };
-            let row = Record::JobUpsert(Box::new(job.clone()));
-            cx.emit(job_ctx(id), BusEvent::JobInterrupted { job: id });
-            cx.push(job_ctx(id), Effect::Persist(row));
-        }
     }
 }
 

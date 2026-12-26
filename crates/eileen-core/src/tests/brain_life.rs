@@ -48,8 +48,8 @@ enum Fix {
 const REASONS: [(BrainExit, &str, Fix); 10] = [
     (
         BrainExit::CliNotFound,
-        "I can't find Claude Code, so I can't answer: make sure it is installed, then start me \
-         again.",
+        "I can't find a Claude Code that I know how to start, so I can't answer: install it, or \
+         update me if you have it, then start me again.",
         Fix::Doctor,
     ),
     (

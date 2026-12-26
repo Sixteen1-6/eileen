@@ -148,7 +148,7 @@ pub const fn refusal(reason: WorkerRefusal) -> &'static str {
             "the worker reported a notes folder Eileen did not give it"
         }
         // v0.1's workers are all Claude's.
-        WorkerRefusal::CliNotFound => "Eileen can't find Claude Code",
+        WorkerRefusal::CliNotFound => "Eileen found no Claude Code to start",
         WorkerRefusal::CliTooOld => {
             "the worker's program needs an update before Eileen can use it safely"
         }

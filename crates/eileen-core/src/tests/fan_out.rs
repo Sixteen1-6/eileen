@@ -35,10 +35,11 @@ fn flaky(fanout: u8) -> Value {
 
 /// A fan-out of `fanout` agents on the flaky login tests, dispatched in a turn of its own;
 /// returns its jobs, the parent first, and its sessions.
-fn launch(h: &mut Harness, fanout: u8) -> (Vec<JobId>, Vec<WorkerSessionId>) {
+pub(super) fn launch(h: &mut Harness, fanout: u8) -> (Vec<JobId>, Vec<WorkerSessionId>) {
     let turn = ask_brain(h, "Eileen, launch agents to fix the flaky login tests");
     let effects = h.step(dispatch_from(BRAIN, addressed(turn), flaky(fanout)));
-    h.step(done(turn));
+    let said = h.step(done(turn));
+    h.hear(&said);
     let jobs = accepted_all(&effects).into_iter().map(|(job, _, _)| job).collect();
     let sessions = starts(&effects).into_iter().map(|(session, _)| session).collect();
     (jobs, sessions)

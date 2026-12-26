@@ -10,9 +10,13 @@
 //!   [`Talk::pose`] and takes the lines as they come ([`Talk::typed`]). Each says when it was begun,
 //!   so the first rule holds there too, also when the terminal stood still for a while and took no
 //!   question.
+//! - **The window's title** can say what goes on ([`Talk::title`]). The old one comes back.
 
+mod title;
 mod tty;
 
+use std::env;
+use std::ffi::OsString;
 use std::io::{self, BufRead, IsTerminal, Stdout, Write};
 use std::num::NonZeroUsize;
 
@@ -20,6 +24,7 @@ use eileen_rt::channel::{self, Receiver, Sender, TrySendError};
 use eileen_stdx::thread::spawn_named;
 use tokio::time::Instant;
 
+use self::title::Title;
 pub(super) use self::tty::{Tty, may_read};
 use super::{MeshError, cannot};
 
@@ -46,13 +51,17 @@ impl Typed {
     }
 }
 
-/// A person at a terminal.
+/// A person at a terminal. Dropping it gives the window its old title back.
 #[derive(Debug)]
-pub struct Talk<W> {
+pub struct Talk<W: Write> {
     typed: Receiver<Typed>,
     shown: W,
     /// The terminal itself, where there is one and somebody types there.
     tty: Option<Box<dyn Tty>>,
+    /// The title of its window, where that has one.
+    title: Option<Title>,
+    /// Whether what it shows goes to a terminal.
+    seen: bool,
 }
 
 /// Whether there is a person at this process's terminal. An agent that runs a command has none, so
@@ -80,10 +89,29 @@ impl Talk<Stdout> {
         // would wait for it before the program ends.
         let reads = move || read_lines(io::stdin().lock(), &lines);
         drop(spawn_named("mesh.typed", reads).map_err(cannot(USE))?);
-        let talk = Self::new(typed, io::stdout());
+        let talk = Self::new(typed, io::stdout()).on_screen();
         #[cfg(unix)]
         let talk = talk.at(Box::new(tty::Ends { typed: io::stdin(), shown: io::stdout() }));
         Ok(talk)
+    }
+
+    /// Whoever reads what this process writes, where nobody can type.
+    #[must_use]
+    pub fn output() -> Self {
+        Self::nobody(io::stdout()).on_screen()
+    }
+
+    /// The same, and it knows of the terminal that the output goes to, if it is one.
+    fn on_screen(self) -> Self {
+        if !io::stdout().is_terminal() {
+            return self;
+        }
+        let talk = self.seen();
+        #[cfg(unix)]
+        let talk = talk.at(Box::new(tty::Screen(io::stdout())));
+        // FIXME(BUILD.md 2.20, S2): a Windows console shows what sets a title as text, until a call
+        // of the system that nothing here makes yet.
+        if cfg!(windows) { talk } else { talk.titled(|name| env::var_os(name)) }
     }
 }
 
@@ -91,13 +119,27 @@ impl<W: Write> Talk<W> {
     /// Whoever types the lines of `typed` and reads `shown`.
     #[must_use]
     pub const fn new(typed: Receiver<Typed>, shown: W) -> Self {
-        Self { typed, shown, tty: None }
+        Self { typed, shown, tty: None, title: None, seen: false }
     }
 
     /// The same person, at this terminal.
     #[cfg(any(unix, test))]
-    pub(super) fn at(self, tty: Box<dyn Tty>) -> Self {
-        Self { tty: Some(tty), ..self }
+    pub(super) fn at(mut self, tty: Box<dyn Tty>) -> Self {
+        self.tty = Some(tty);
+        self
+    }
+
+    /// The same, and what it shows goes to a terminal.
+    #[must_use]
+    pub(super) const fn seen(mut self) -> Self {
+        self.seen = true;
+        self
+    }
+
+    /// The same person, at a terminal whose window has a title, if one with these variables has any.
+    pub(super) fn titled(mut self, var: impl Fn(&str) -> Option<OsString>) -> Self {
+        self.title = Title::of(var);
+        self
     }
 
     /// Whoever reads `shown`, where nobody can type.
@@ -105,6 +147,13 @@ impl<W: Write> Talk<W> {
     pub fn nobody(shown: W) -> Self {
         let (_, typed) = channel::bounded("mesh.typed", MAX_TYPED);
         Self::new(typed, shown)
+    }
+
+    /// Whether somebody can see what it shows, as far as this program can tell: a terminal shows
+    /// it. A file or another program does not.
+    #[must_use]
+    pub const fn is_seen(&self) -> bool {
+        self.seen
     }
 
     /// Whether somebody can type, now or later.
@@ -122,6 +171,17 @@ impl<W: Write> Talk<W> {
     /// Rings the terminal's bell, which matters to nobody who cannot hear it.
     pub fn ring(&mut self) {
         drop(self.shown.write_all(b"\x07").and_then(|()| self.shown.flush()));
+    }
+
+    /// Shows this title on the terminal's window, or gives back the one that stood there before.
+    /// Another computer's name in it has to have gone through `asks::name`. It matters to nobody
+    /// whose window has none.
+    pub fn title(&mut self, title: Option<&str>) {
+        // The way that each line goes, so that it never stands within one.
+        let written = self.title.as_mut().and_then(|shown| shown.turn(title));
+        if let Some(written) = written {
+            drop(self.shown.write_all(written.as_bytes()).and_then(|()| self.shown.flush()));
+        }
     }
 
     /// How many columns the terminal has, if it says so.
@@ -143,6 +203,21 @@ impl<W: Write> Talk<W> {
     /// When they cannot be written.
     pub fn say(&mut self, lines: &str) -> Result<(), MeshError> {
         writeln!(self.shown, "{lines}").and_then(|()| self.shown.flush()).map_err(cannot(USE))
+    }
+
+    /// Waits until all of it is on the screen, where the terminal can say so.
+    ///
+    /// # Errors
+    ///
+    /// When there is no terminal any more.
+    pub(super) fn drains(&self) -> Result<(), MeshError> {
+        self.tty.as_ref().map_or(Ok(()), |tty| tty.drains()).map_err(cannot(USE))
+    }
+
+    /// Whether what it shows still goes to somebody, as far as the terminal can say. A shell can
+    /// leave a program behind when its window closes, and nothing tells that one of it.
+    pub(super) fn is_there(&self) -> bool {
+        self.tty.as_ref().is_none_or(|tty| tty.is_there())
     }
 
     /// Shows a question whose answer comes with [`Self::typed`], and says since when it can be read.
@@ -190,6 +265,12 @@ impl<W: Write> Talk<W> {
     }
 }
 
+impl<W: Write> Drop for Talk<W> {
+    fn drop(&mut self) {
+        self.title(None);
+    }
+}
+
 /// Passes on the text of each line of `input` until that ends.
 fn read_lines(mut input: impl BufRead, lines: &Sender<Typed>) {
     let mut line = Vec::new();
@@ -226,7 +307,8 @@ fn text(line: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use std::hint::spin_loop;
-    use std::io::{BufReader, Read};
+    use std::io::{BufReader, LineWriter, Read};
+    use std::mem;
     use std::sync::{Arc, Mutex};
 
     use super::*;
@@ -334,7 +416,15 @@ mod tests {
             ticks();
             let shown = String::from_utf8(self.shown.lock().unwrap().clone()).unwrap();
             self.settled.lock().unwrap().push((shown, Instant::now()));
+            self.drains()
+        }
+
+        fn drains(&self) -> io::Result<()> {
             if self.gone { Err(io::ErrorKind::NotConnected.into()) } else { Ok(()) }
+        }
+
+        fn is_there(&self) -> bool {
+            !self.gone
         }
     }
 
@@ -357,9 +447,10 @@ mod tests {
 
         let gone = Kept { gone: true, ..Kept::default() };
         let mut talk = Talk::nobody(gone.clone()).at(Box::new(gone));
-        assert!(talk.pose("Is it you?").is_err());
+        assert!(talk.pose("Is it you?").is_err() && talk.drains().is_err() && !talk.is_there());
         assert!(talk.ask("Name:").await.is_err());
         let nobody = Talk::nobody(Vec::new());
+        assert!(nobody.drains().is_ok() && nobody.is_there(), "it cannot say");
         assert_eq!((nobody.columns(), nobody.rows()), (None, None));
     }
 
@@ -385,6 +476,14 @@ mod tests {
             *self.begun.lock().unwrap() = Some(ticks());
             ticks();
             Ok(())
+        }
+
+        fn drains(&self) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn is_there(&self) -> bool {
+            true
         }
     }
 
@@ -471,6 +570,28 @@ mod tests {
         });
         read_lines(BufReader::new(person), &lines);
         assert_eq!(typed.try_recv().unwrap().line, "late");
+    }
+
+    #[test]
+    fn whoever_leaves_gives_the_window_its_title_back() {
+        let kept = Kept::default();
+        let shown = || String::from_utf8(mem::take(&mut *kept.shown.lock().unwrap())).unwrap();
+        let var = |name: &str| (name == "TERM").then(|| "xterm".into());
+        // It keeps what ends no line until somebody flushes it, as the output of a process does.
+        let mut talk = Talk::nobody(LineWriter::new(kept.clone())).titled(var);
+        talk.say("Hello.").unwrap();
+        talk.title(Some("42 minutes left"));
+        assert_eq!(shown(), "Hello.\n\x1b[22;0t\x1b]0;42 minutes left\x07");
+        talk.say("Goodbye.").unwrap();
+        assert_eq!(shown(), "Goodbye.\n");
+        drop(talk);
+        assert_eq!(shown(), "\x1b]0;\x07\x1b[23;0t");
+
+        // One without a title reads nothing of it.
+        let mut talk = Talk::nobody(kept.clone());
+        talk.title(Some("42 minutes left"));
+        drop(talk);
+        assert_eq!(shown(), "");
     }
 
     #[test]

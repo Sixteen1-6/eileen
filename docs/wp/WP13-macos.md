@@ -427,10 +427,10 @@ one on, each as it is in the whole
 
 `eileen-hud-mac` draws each layer of a frame into a picture of its window: the shapes with Core
 Graphics, the texts in the lines that they were measured in, and for icons the system's own symbols
-in the item's colour. The windows that show the pictures come next. Until then `eileen-hud`'s tests
-draw with it whatever the strip can click on, each thing the microphone does, every indicator, an
-outline with its label, all of it at once, also in the colours for more contrast, and each page of a
-long question and of a long reply, at one and at two pixels a point (`every_sample_can_be_drawn`).
+in the item's colour. `eileen-hud`'s tests draw with it whatever the strip can click on, each thing
+the microphone does, every indicator, an outline with its label, all of it at once, also in the
+colours for more contrast, and each page of a long question and of a long reply, at one and at two
+pixels a point (`every_sample_can_be_drawn`).
 
 - **Read.** The Core Graphics backend of piet 0.7.0
   ([lib.rs](https://github.com/linebender/piet/blob/v0.7.0/piet-coregraphics/src/lib.rs), Apache-2.0
@@ -454,6 +454,115 @@ long question and of a long reply, at one and at two pixels a point (`every_samp
   - Core Graphics ends the process when it is asked for round corners larger than the rectangle.
     Here they are the largest that fit
     (`corners_are_round_and_never_more_than_the_rectangle_has_room_for`).
+### Which programs use the microphone
+
+`eileen-audio-mac` reads which processes capture or play at this moment, by process id and bundle
+identifier, and `eileen doctor audio` prints it on a Mac beside the microphone's permission. The
+core knows what to do when another program uses the microphone (section 2.8: stay silent, and answer
+only to the name), but nothing on a Mac tells it so yet. That follows once the list has been read on
+a real Mac in a call, with a paused video, with dictation and with "Hey Siri" on: a listener of
+macOS' own must not count as a call, and which of them show up is not written anywhere.
+
+Core Audio keeps an object for each process that uses audio since macOS 14.2
+(`kAudioHardwarePropertyProcessObjectList`), with whether it runs input and output. Read for it:
+side-huddle 0.2.1, a meeting recorder, whose macOS part polls the same list, and an article by the
+author of another on the listeners for it, which fire in bursts and have to be told apart from one's
+own process. Taken from both: the process list and not "the device runs somewhere", which is always
+true while Eileen keeps the microphone open herself. Different here: one plain read that says who,
+with an error when the list cannot be read, so that not known never passes for nobody. The caller
+leaves out Eileen's own processes, since the core and the desktop process both read it.
+
+The bundle identifier comes as a `CFString`. Section 4.1 lets this crate link no Core Foundation, so
+it is read as the `NSString` that it is too, through the Objective-C runtime the crate links already.
+
+### The HUD's windows (`claude/project-thread-4aet1j`)
+
+`MacHudSurface` makes the HUD's process an app without an icon in the Dock and shows a frame in two
+panels (`NSPanel`) that have neither a frame nor a shadow: the overlay, which lets every click
+through, and above it the strip, which takes them. Both stand on every space, above every app's
+windows, the Dock and the menu bar, and leave the keyboard and the front to the user's app. A panel
+holds a finished picture, and gets a new one only when its layer changed, so nothing is drawn while
+the HUD stands still. The tests of the program show the windows, once there is one on a Mac: they
+need the first thread of a process, which a test does not have.
+
+- **Read.** Handy 0.10.3, whose overlay shows while the user dictates
+  ([overlay.rs](https://github.com/cjpais/Handy/blob/v0.10.3/src-tauri/src/overlay.rs), MIT); the
+  popups of Zed's gpui 0.2.2
+  ([window.rs](https://docs.rs/crate/gpui/0.2.2/source/src/platform/mac/window.rs), Apache-2.0);
+  and what Electron says of keeping a window out of captures
+  ([browser-window.md](https://github.com/electron/electron/blob/main/docs/api/browser-window.md),
+  MIT). Ideas only; no code was copied.
+- **The same.** From Handy and gpui, panels of the kind that can be clicked while another app stays
+  in front (`nonactivatingPanel`), on every space and beside an app in full-screen mode.
+- **Better here.**
+  - Handy's overlay is one window, which takes every click on it. Here what only informs lets the
+    click through to the app below, and only the strip with the buttons keeps its own.
+  - gpui puts a popup above the menus that the user opens (`NSPopUpMenuWindowLevel`). Here both
+    panels are above the menu bar and below an open menu.
+  - Neither keeps its window out of screenshots and screen shares. Here `sharingType` is `none`.
+    Electron sets the same and warns that an app which captures with ScreenCaptureKit shows such a
+    window all the same. On GitHub's Macs none did (macOS 15.8, 26.7 and 27.0, on 2026-12-25):
+    `screencapture`, a screenshot by ScreenCaptureKit and a live stream by it left both panels out,
+    and showed them when they were shared. The apps that the owner calls with are still to be tried
+    ([MACOS.md](../MACOS.md#9-risks-to-verify-on-the-owners-mac)).
+  - The pictures of both panels change in one transaction, which is on its way to the screen before
+    the call returns. So a button does not stand beside the text of the state before it, and the HUD
+    knows from when on the user could see what a click agrees to. Apple says that of what the panels
+    show, and not of where they are and how strong they show.
+  - Handy and gpui show a panel of an app that the user opened. The HUD starts behind the user's
+    work, and a process that may come to the front does so when its first window shows: with the
+    policy `accessory`, which hides the icon in the Dock too, in 29 of 30 starts on GitHub's Macs,
+    ten each with macOS 15, 26 and 27. With `prohibited` it did in none of 30, and its panels show
+    and take clicks all the same. The library behind Handy's panel sets that policy for the moment in
+    which it makes one
+    ([builder.rs](https://github.com/ahkohd/tauri-nspanel/blob/v2.1/src/builder.rs), MIT or
+    Apache-2.0), and Firefox gave it to its helper processes
+    ([bug 1812567](https://bugzilla.mozilla.org/show_bug.cgi?id=1812567)). Here it stays for good, so
+    the HUD cannot come to the front later either.
+
+### The HUD's clicks and wakes (`claude/project-thread-4aet1j`)
+
+`MacHudSurface` waits for the next event as `HudSurface` has it: a press of the main button on the
+strip, a change to the display, a call of the waker from another thread, or the end of the time. A
+wait costs nothing until one of them comes. Every click says `physical: false`, because nothing here
+can yet tell a press of the user's hand from one that a program made.
+
+- **Read.** GLFW 3.4
+  ([cocoa_window.m](https://github.com/glfw/glfw/blob/3.4/src/cocoa_window.m), zlib) and SDL 3.2.0
+  ([SDL_cocoaevents.m](https://github.com/libsdl-org/SDL/blob/release-3.2.0/src/video/cocoa/SDL_cocoaevents.m),
+  zlib). Ideas only; no code was copied.
+- **The same.** The app waits in `nextEventMatchingMask` until a date, and another thread ends that
+  with an event of the program's own, which it posts before all others. Each entry has an
+  autorelease pool of its own, because no loop of `AppKit`'s runs that would empty one.
+- **Better here.**
+  - GLFW posts an event for every call. Here one is on its way at a time, however often the core's
+    lines wake the HUD before it looks.
+  - Both hand every event on to `AppKit`. Here a press of the main button goes no further than the
+    HUD, so it can make no window the one with the keyboard.
+  - A click is where and when the button went down, and not where the pointer is by the time the HUD
+    looks. Both take the place inside the window, which counts from a corner of the window as it was
+    then: after a strip that grew or shrank since, the click would answer another button. Here it is
+    the place on the display, whatever the strip did since (`every_pixel_of_a_window_comes_back`).
+  - Both wait until a date. A wait here goes by the time since the Mac started, which nobody sets
+    back.
+  - The system tells of a change to the displays many times a second while it makes room for an HDR
+    picture. Chromium waits a twelfth of a second between two of those
+    ([screen_mac.mm](https://github.com/chromium/chromium/blob/140.0.7339.80/ui/display/mac/screen_mac.mm),
+    BSD-3-Clause). Here the frame is drawn again only when the first display has another size, place
+    or scale. Nobody can drag the panels, and the system leaves such windows where they are.
+  - A program that the user lets control the computer can move them all the same, as it can those of
+    every app, and on GitHub's Macs both stayed where one had put them (macOS 15.8, 26.7 and 27.0,
+    2026-12-25). `AppKit` tells the program whose window moved, so the HUD puts both back at once, and
+    all that they show counts as new then, since a click finds its button by the place where the strip
+    belongs. Chromium's dialogs wait again after such a move too
+    ([windows_stationarity_monitor_mac.mm](https://github.com/chromium/chromium/blob/140.0.7339.80/ui/views/windows_stationarity_monitor_mac.mm),
+    BSD-3-Clause), and stay where they were moved.
+- **Left.** A program can lay a window over the strip that lets clicks through, and a click then
+  agrees to something that the user does not see. Android drops a touch that went through the window
+  of another app, unless that one is faint
+  ([tapjacking](https://developer.android.com/privacy-and-security/risks/tapjacking)). On a Mac no
+  click counts as the user's yet. The first that does has to settle this too, and a tool that dims
+  the whole screen must not take every answer from the user.
 
 ## Surprises
 
@@ -515,16 +624,15 @@ Open.
 
 The Mac's half of the ten direct actions
 ([D112](../DECISIONS.md#d112-eileens-own-control-of-the-screen-stays-small-and-harder-work-goes-to-a-model-that-drives-it)),
-behind the rules of `eileen-desktop` ([WP5](WP5-desktop.md)). It comes in steps, and no server
-answers from it before titles and private windows are read.
+behind the rules of `eileen-desktop` ([WP5](WP5-desktop.md)). It comes in steps.
 
-**The windows and the app in front** come first, since they take no permission and wait for no app.
+**The windows and the app in front** come from the window server, which waits for no app.
 
 - **Which windows.** The window server lists all that is on the screen, front to back, with its own
   bars, menus and helpers. A window to the user is an ordinary one, a dialog that its app waits for
   or one that floats above the others (levels 0, 8 and 3), which shows and is at least 40 points
   wide and high. Where macOS asks for the user's finger or password the window counts on any level,
-  because nothing may come in front of that question.
+  also while another app is in front, because nothing may come in front of that question.
 - **The one in front** is the first window of the process in front that is no palette, and with
   Accessibility the one that has the keys. `NSWorkspace` knows the app in front only as of the last
   time that the process ran its main loop. So this asks `GetFrontProcess`, which Apple has had
@@ -535,8 +643,6 @@ answers from it before titles and private windows are read.
   [only to one that may record the screen](https://developer.apple.com/forums/thread/839069). The
   bundle identifier comes from Launch Services: reading it from the app's files would make macOS ask
   the user for their Downloads folder when the app is there.
-- **Not read yet.** The screens, titles, minimized windows, the page of a browser and whether it is
-  a private one, and every answer that takes Accessibility.
 - **Read** in code: cua
   ([which levels it lists](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/windows.rs#L758-L799),
   [the small mark on a window that is recorded](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/windows.rs#L657-L713),
@@ -553,3 +659,76 @@ answers from it before titles and private windows are read.
   which it does not get on macOS 26 before the user lets it record the screen.
 - **Tests** open an app of their own on GitHub's Mac, with a palette, and compare every number and
   place with what the app says of itself.
+
+**Titles, and windows that are not on the screen**, come from the apps themselves, for which the user
+has to allow Accessibility.
+
+- **Who tells what.** The window server says where the windows are and in which order. Each app says
+  what its own are called, which are minimized, which one gets what the user types, and which of them
+  is only a part of another one, such as the list under a browser's address bar. The two are joined
+  by the window's number, through a function that Apple's headers do not have. It is looked up at run
+  time, and a macOS without it gives an error and no guess.
+- **Minimized and hidden.** A window that its app names and that is not on the screen is one or the
+  other. The window server is asked what exists before the apps are, and what shows after them,
+  because an app does not answer while it puts a window away. One that closed in between counts as
+  hidden until the next look: a window that is there and not listed would count as closed for good
+  to whoever waits for that. Those of an app that hangs are not listed while it does, which is left
+  to mend.
+- **An app that hangs** answers nothing, since the answer comes from its main thread. All questions
+  together have 1.5 s, for the app in front first, and each has 700 ms: an app also says nothing for
+  about half a second while one of its windows minimizes or comes back, on macOS 15 and 26 alike. An
+  app that let its time run out has windows without titles, and is left alone for three seconds. One
+  that has only just started says at once that it has no answer, and is asked again the next time.
+- **Browsers.** Nothing says yet which of their windows is a private one. So each of them counts as
+  private, and keeps its title.
+- **Without the permission** there is an answer that tells the user where to give it, and nothing
+  makes macOS ask for it. Which window is in front is known all the same.
+- **Not read yet.** A window on another desktop of the user's, the page of a browser and what is in a
+  window.
+- **Read** in code: cua
+  ([an app's list with the window in use beside it](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs#L1370-L1420),
+  [how the wait tells an app that hangs from one with no answer](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/responsiveness.rs#L4-L11),
+  [the list under Chrome's address bar](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/events.rs#L275-L299),
+  [the window that LibreOffice names and never shows](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/exact_target.rs#L1600-L1611),
+  MIT) and Rectangle
+  ([a window's number](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/General/AccessibilityElement.swift#L277-L294),
+  MIT).
+- **Taken.** cua's test for an app that hangs and its signs of a popup.
+- **Better here.** cua gives each question two seconds, and one list of windows puts many of them.
+  Here five questions to a window are one, and no answer waits for longer than 1.5 s. cua and
+  Peekaboo tell a private browser window from no other, so its title goes to the model.
+- **Tests** have the app of their own minimize a window, hide, take the typing in another window and
+  hang, and compare what the crate says with what the app did.
+
+**The screens** are `AppKit`'s to tell: which there are, what each is called, and which part of it the
+menu bar and the Dock leave free.
+
+- **On the first thread alone.** `AppKit` answers nowhere else, and it hears that something changed only
+  while that thread takes the events that the system sends the process. On macOS 15 and 26 the free
+  area followed a Dock that hides itself there, and stayed what it was in a program that ran a plain
+  loop. So `beside_the_screens` does a program's work on a thread of its own, and the first one takes
+  events. The process counts as an app from then on, with neither an icon in the Dock nor menus, and
+  never comes to the front.
+- **Without a way to the screen**, as over SSH, `AppKit` ends the process. So the session is asked
+  for first, and a program that has none does its work without the screens.
+- **Known again.** A display has an identifier that stays the same when it is plugged in again. When
+  two have the same one or none, the window server's number stands for it.
+- **Lengths** are in points on every display of a Mac, so each has the same scale here. `AppKit` counts
+  them from the lower left corner of the first display, and they are turned to the upper left.
+- **Read** in code: Peekaboo
+  ([its list](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/System/ScreenService.swift#L36-L63),
+  MIT), cua
+  ([the size of the main display alone](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/get_desktop_state.rs#L102-L126),
+  [work for the main thread, which fails fast behind one that hangs](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/main_thread.rs#L28-L31),
+  MIT) and Rectangle
+  ([the free area, mended after the Dock moved](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/General/ScreenDetection.swift#L212-L343),
+  MIT).
+- **Taken.** From Peekaboo, that the first in the list is the one with the menu bar, where the main one
+  follows the keys. From cua, that nobody waits behind a question that the first thread does not
+  answer.
+- **Better here.** cua tells a model the size of the main display and nothing of the others, since the
+  thread that answers it may not ask `AppKit`.
+- **Stays open.** Rectangle finds that macOS can go on giving the old free area after the Dock has
+  changed, and reads the Dock's own place then. That belongs to the step that moves windows.
+- **Tests** compare what `eileen-desktop call desktop_state` prints with what another program reads of
+  the first display, because a test never runs on a process's first thread.

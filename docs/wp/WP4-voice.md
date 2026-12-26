@@ -1201,6 +1201,188 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     talk, teach a gain as loud as the command and hold its onset back 350 ms; it rises 1 dB a
     window instead. Judging the microphone alone broke a command's run in a syllable gap where
     the output, a few samples behind, still carried it, so the louder of the two is judged.
+- `wp4/aec-in-run`: echo cancellation runs in a run's capture path. What the speech process hears
+  has what the speakers played taken out: against the system's loopback where `eileen run` has
+  one (Windows and Linux), and against Eileen's own PCM, the render callback's buffers, where it
+  has none (macOS, BUILD.md section 2.8 and docs/MACOS.md section 3). The canceller runs where it
+  hears and speaks; a component with a microphone and no speakers, as most of this crate's
+  tests, passes its frames as before. `eileen run`'s first line says what is taken out
+  (`sound::heard_line`): with a loopback, her voice and whatever the computer plays; without one,
+  her voice, and it still suggests headphones while music or a video plays. The new `echo`
+  module: a `Tap` in the render (or loopback) callback converts each buffer to 16 kHz mono and
+  queues it with its time; a `Line` on the reader's side places those samples on a 16 kHz
+  timeline by their stamps; `Echo` sits between the ring's handoff and its store, cuts each frame
+  into 10 ms chunks, runs `EchoCanceller` against the lines at the same time, and puts the frame
+  back with its number, time and capture flags. Logic about 330 lines.
+  - **Tests.** `echo::tests`: `her_reply_heard_by_the_microphone_is_taken_out_past_the_erle_floor`
+    (her reply as the microphone hears it 30 ms later at -10 dB, with that reply as the reference:
+    ERLE past 20 dB from 4 s, the playback flag on each frame she sounds in),
+    `a_voice_over_her_reply_keeps_its_energy` (a command over her reply keeps -6 to +1 dB of its
+    energy), `every_frame_comes_out_in_order_with_its_number_and_time_at_most_one_frame_late`,
+    `a_frame_after_a_gap_completes_the_one_before_it`,
+    `a_reference_is_placed_by_its_time_and_silence_fills_where_none_came`,
+    `stamps_within_5_ms_run_on_and_further_ones_move_the_line`, `a_tap_allocates_nothing`,
+    `a_running_loopback_is_the_reference_and_her_pcm_once_it_stops` and
+    `a_tap_that_falls_behind_counts_what_it_lost`; in `eileen-cli`,
+    `sound::tests::the_loopback_goes_with_the_real_microphone_alone_and_the_first_line_says_what_it_takes_out`.
+  - **Prior art, read in the code.** `PulseAudio`'s echo canceller
+    (`src/modules/echo-cancel/module-echo-cancel.c`, commit `5ec2aec56abe`): the playback and
+    the capture each go into a queue, and `do_push` takes a block of each in step, with silence
+    when playback has run dry; `calc_diff` works out from the two latencies how far apart they
+    are, and `apply_diff_time` drops samples from one side to line them up, but only at a resync
+    (after a playback underrun, or past a 5 ms tolerance with drift compensation). `PipeWire`'s
+    (`src/modules/module-echo-cancel.c`, commit `318141257335`): ring buffers for the record and
+    the play side, a second "delayed" play ring a fixed delay behind, and the play side's
+    excess over what was recorded this cycle dropped as too old. Zed
+    (`crates/audio/src/audio_pipeline.rs` and `audio_pipeline/echo_canceller.rs`, commit
+    `51241d4560e9`): WebRTC's APM behind a mutex, `process_reverse_stream` in the output path
+    and `process_stream` in the input callback, lined up by nothing but the order the two
+    threads call in, and AEC3's delay estimate for the rest.
+  - **Taken.** A queue from each reference into the canceller with silence where none came
+    (`PulseAudio`, `PipeWire`), and `PulseAudio`'s 5 ms tolerance before a timeline takes a stamp
+    again. AEC3's own delay estimate for the acoustic delay, as all three leave to WebRTC.
+  - **Better here.** Every 10 ms of reference is placed by its device stamp on a timeline, and the
+    canceller asks for the reference of the microphone chunk's own time, so a reader that runs
+    late (a write waited 2 s) or a render thread that runs early pairs nothing wrongly; Zed's
+    call order pairs whatever came last, and `PulseAudio` lines the two up only at a resync.
+    Each side keeps its own sample count between stamps, so a late wakeup moves nothing, and a
+    stamp further off than 5 ms moves the timeline at once, not only after an underrun. No lock
+    is shared with an audio thread (Zed's mutex sits in both callbacks); the callbacks only
+    convert and queue, allocating nothing, and AEC3, which allocates, runs on the reader. The
+    loopback stops while she is muted, so it records nothing then; her own PCM goes on being
+    queued, and each second with no microphone frame throws it away uncounted.
+  - **Costs and limits.** A frame is 512 samples and a chunk 160, so four frames in five wait
+    32 ms for the next frame's first samples before they leave: about 26 ms more from a word to
+    the speech process on average, which barge-in's 150 ms budget (acceptance 2) must now carry,
+    and the 14 ms that the canceller itself takes.
+    Carrying 10 ms chunks through the handoff instead of frames would remove it, at the cost of
+    changing the ring's capture side and its loom models; left for a later part. Noise
+    suppression and the high-pass filter run on every frame of a run that hears and speaks, a
+    test's recording included, as section 2.2 step 1 asks, so a recording's DC or steady tone
+    reaches the speech process changed. Not verified: the Windows and Linux lines (the loopback in
+    `sound::devices`), which this Mac cannot compile, and any real device: the lag of the
+    loopback behind her PCM (acceptance 2) and the ERLE on open speakers are measured on the
+    owner's PC, not here. Left: the energy fallback while no speech connection is up; the
+    loopback on macOS (a Core Audio tap, which needs System Audio Recording); the HUD notice
+    and the first-run calibration's echo figures.
+  - **Review answered (2026-12-25).** Four findings of the review of #1288. (1) While capture
+    is stopped nothing read her line, so the queue filled, `channel.full` was logged every second
+    of a mute, and the first reference after it was lost: `Echo::take_counts` now throws the
+    lines' queues away, uncounted, when no frame came since the last look (a mute, a failed or
+    refused microphone). (2) A loopback buffer that came after its microphone chunk was read was
+    dropped (at 30 ms late, ERLE 18.9 dB and the reference fell back to her PCM): a chunk now
+    waits until the loopback's line holds its end, or until the microphone has run
+    `echo::LOOPBACK_WAIT` (one frame, 32 ms, a guess to be measured on the PC) past it. At most
+    one frame more wait in `Echo`. (3) `QUEUE_PIECES` held 5.12 s only for 480-frame buffers
+    (2.7 s for Core Audio's 512): the tap now packs every piece full across buffers, breaking
+    only where the stamps jump past the 5 ms tolerance, so the queue holds 5.12 s whatever the
+    buffer size. (5) A loopback that does not start is said once at warn under `sound.device`
+    with headphones (`device = "loopback"`), and so is echo cancellation that does not start
+    (`device = "speakers"`, a format the tap cannot convert: no test reaches it, since every
+    rate playback takes the tap takes too). Tests:
+    `echo::tests::while_no_frame_comes_her_reference_is_thrown_away_uncounted_and_found_after`,
+    `capture::tests::a_muted_run_logs_no_full_reference_queue`,
+    `echo::tests::a_late_loopback_is_waited_for_and_stays_the_reference` (10, 20 and 30 ms
+    late: ERLE past 20 dB, the loopback the reference),
+    `echo::tests::a_loopback_that_gives_nothing_holds_a_frame_one_frame_at_most`,
+    `echo::tests::four_seconds_of_512_frame_buffers_fit_the_queue` and
+    `capture::tests::a_loopback_that_does_not_start_says_once_to_wear_headphones`. The real
+    loopback's lag still has to be measured on the PC before `LOOPBACK_WAIT` is trusted.
+  - **On main with main's newest devices (2026-12-26).** The work of #1288 on top of the Linux and
+    macOS devices that changed since. A Linux trial of it on virtual devices, written up in #1288,
+    heard none of the 6 or 7 turns a run that main took from her own echo, and every request; what
+    it found:
+    - A device that opens and then fails at once reports it later, on its stream, and the warning
+      to wear headphones looked only at the start. `capture` now reads the loopback's health at
+      each look and says the same once
+      (`capture::tests::a_loopback_that_fails_once_started_says_once_to_wear_headphones`).
+    - Turns seemed to end later. Measured with Smart Turn alone on 154 whole requests in 14 macOS
+      voices: at -50 dBFS of room noise 87.7 percent end at the first look (200 ms of silence)
+      with no filter and with the high-pass filter, 85.7 with low noise suppression and 81.8 with
+      the moderate one used here; at -65 dBFS 77.9, 80.5, 77.3 and 77.3. So the filters move a few
+      turns in a hundred to a later look, and the trial's larger difference is not from them alone.
+      Section 2.2 asks for noise suppression, so it stays until a measurement in a real room says
+      otherwise.
+    - Buffers that come unevenly (`PulseAudio`, or `PipeWire` with every processor busy) move the
+      timelines at each stamp further off than 5 ms, and the echo was only 16 to 23 dB down
+      instead of 50. Left: a line that follows the stamps' trend and not each of them.
+    - On `PulseAudio` the loopback stays on the old speakers when the default changes, as
+      `pulse.rs` says. Left.
+  - **A second review (2026-12-26)** found no severe bug. What it found, each fixed with a test
+    that fails without its fix:
+    - Headphones. With no echo to learn from, AEC3 takes the reference for one as loud as itself
+      until its "transparent mode" finds that there is none. sonora's default detector had not
+      found it after 10 s of her voice, and cut a command spoken over her reply by 10 to 60 dB for
+      tenths of a second at a time. Its other detector, WebRTC's hidden Markov model, finds it
+      after 2 to 3 s, and then all of the command comes through. The two cancel the same within
+      1 dB in a room with 150 ms of echoes and speakers that distort; only where a badly distorted
+      echo is also 26 dB down does the model leave 1 to 4 dB more of it
+      (`echo::tests::with_headphones_a_voice_over_her_reply_comes_through_whole`).
+    - The last samples of a render buffer stay in the tap until the next one, and a microphone
+      with little delay reached them first: up to 8 ms of silence in her reference a few times a
+      second, in about a third of runs by a model of the timing. A chunk now waits for them as it
+      does for the loopback's
+      (`echo::tests::a_frame_that_ends_in_what_the_tap_still_holds_waits_for_it`).
+    - A look after a write that blocked threw away the reference of frames still waiting
+      (`capture::tests::a_look_keeps_the_reference_of_frames_that_still_wait`), and a chunk that
+      ended with its frame could flag the next one
+      (`echo::tests::a_chunk_that_ends_with_its_frame_flags_no_other`).
+    - Nothing held the wiring: with the taps taken out of both callbacks every test passed.
+      `tests/it/open_speakers.rs` runs the whole component in a `RoomMixer`: her voice, and with a
+      loopback a video, are more than 20 dB down in what the speech process reads.
+  - **A voice over hers with headphones (2026-12-26).** A rehearsal with real models: the user
+    paused after "Eileen, can you tell me", she began her first answer, and the rest of the
+    question, said over it, reached the recognizer as "There is" or not at all. The model above
+    needs 2 to 3 s of her voice to find that there is no echo, and a first exchange is over by
+    then. Recordings showed more: AEC3's delay estimate takes two voices at once for an echo in
+    about one overlap in four, at any time in a run, and then starts over and muffles the user
+    for the next seconds. sonora offers no setting for either. Now `aec::likeness` compares the
+    microphone's wave with the reference's by itself, and a sound that is loud and unlike it goes
+    on without AEC3, whose pipeline runs on beside it.
+    - Measured with two stretches of her recorded voice and four recorded requests, begun from
+      0.5 s before to 6 s after her first word, over headphones: of 900 tenths of a second of
+      request, 401 lost more than 10 dB before and 17 do now, 13 of them in the first 0.6 s of a
+      request that began with her first word. In the rehearsal the rest of the question is heard
+      and answered.
+    - On open speakers, through a small speaker that plays nothing under 20, 200, 600 or 1500 Hz
+      and a room with seven reflections, 0 to 30 dB down, 20 to 200 ms late, and with a room's
+      noise at -62, -50 and -45 dBFS, her echo never passed AEC3 by for more than 50 ms in 360 runs
+      of 10 s. In a harder set, 144 runs with a reverberant tail as loud as the direct sound or louder, an
+      echo 14 to 18 dB down and noise at -50 and -45 dBFS, some passed in 4: 1.4 s in all, each in
+      the loudest noise.
+    - A review of the first version, by someone who had not written it, found what those sets had
+      missed. One look without an echo ruled it out at the start of a run (19 of the 144 runs, and
+      7.8 s): it takes three now. Under a reference too quiet to compare, a voice once found went
+      on for ever, echo and all: it ends now. A click, a hum or a fan before her first word
+      counted as somebody talking: now it takes 50 ms as loud as speech after noise suppression.
+      And the pipeline without AEC3 is 8 ms faster than the one with it, so each switch skipped or
+      repeated that much: its sound waits now. The microphone is compared after noise suppression,
+      which hides fewer echoes than its raw sound (4 of the 144 runs, not 10).
+    - A second review found that two real voices at once, alike by chance for one syllable, handed
+      the user back to AEC3 for 1.7 to 3.9 s: the looks share two thirds of their sound, so one
+      syllable fills three of them. Three unsure looks now count only until three without an echo,
+      and one that finds the echo where the room's was before counts in full: chance does not
+      choose that lag.
+      In 256 runs of 20 s with her voice and four requests over it, 23 such finds last 0.3 s in the
+      median and 0.8 s at most, and cost 8 tenths of a second of request, not 41. It also found
+      that looks without an echo did not have to come in a row, and that AEC3's pipeline still gave
+      14 ms from before a bypass when it came back.
+    - Weighed and not taken. LiveKit Agents 1.9.7 (`voice/agent_session.py`) ignores every
+      interruption for the first 3 s its agent speaks (`aec_warmup_duration`), which loses the
+      words here. Letting AEC3 hear 3 s of noise without echo before the first chunk makes it
+      start as with headphones, and with it 15 of 64 overlaps still lost words and a speaker in
+      a room let her first word through. The quietest moments of the microphone bound the echo
+      from above, but a small speaker is quiet in some of her words. The name of the output
+      device tells wired headphones from speakers, and not a headset from a speaker on Bluetooth.
+    - Left: a request that begins within the first half second of the first answer of a run may lose
+      its first 0.6 s. After a change from speakers to headphones a voice over hers is muffled
+      for 1.4 to 1.8 s more, once (3.1 s in one run of eight). After one to speakers up to 0.4 s
+      of her echo passes, and AEC3 needs as long again to learn it. A voice more than 20 dB
+      under her loudest words is left to AEC3, which muffles a good part of it over headphones:
+      a microphone that quiet needs its level raised. On open speakers, a user who talks over a
+      faint echo for more than a second can rule it out for a moment: in 7 of 128 runs with an
+      echo 10 to 18 dB down, 0.5 s of it in all came through in the pauses between their words,
+      at about -39 dBFS.
 
 - `wp4/clause-pauses` (2026-12-26): the clauses of a reply follow each other like speech (`edges`).
   The owner heard the sentences "broken up" in the first live run.

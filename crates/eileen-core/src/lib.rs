@@ -21,6 +21,8 @@
 //!   snapshot's counters, and the compare and set of a `UserInput::MutePress`: it unmutes only
 //!   the mute whose number it names, every other press mutes, and the HUD state names the last
 //!   press taken (`HudState::mute`, `docs/wp/WP2-runtime.md`, `wp2/press-answer`).
+//! - Her question about paid usage credits (`credits`, section 2.3): the limits of the plan that
+//!   credits pay past, what the user said to each, and the question for the brain that waits.
 //! - [`handoff`], pure and cloneable: handoffs to screen drivers (section 2.18), not used yet.
 //! - [`lifecycle`], pure and cloneable: the job registry `Core::step` keeps, with the job states
 //!   and their one legal graph, names, slugs and fan-out ordinals given at accept, the approval
@@ -31,8 +33,9 @@
 //!   cloneable: the key and the level of each, what becomes of its calls, and how a stop closes
 //!   the tools to it and tells it to stop. `Core::step` does not use it yet.
 //! - The `UserError`s the core builds, with their sentences (`user_error`), put on the bus: the
-//!   primary brain stopped by itself, speech has no voice, and `JobKindUnavailable`, the refusal of
-//!   an `ml_project` dispatch before routing and admission, its sentence also the call's result.
+//!   primary brain process stopped by itself, speech has no voice, a question ended since the model
+//!   gave it no answer or not all of one, and `JobKindUnavailable`, the refusal of an `ml_project`
+//!   dispatch before routing and admission, its sentence also the call's result.
 //! - [`CorePorts`] and [`CoreConfig`]: what the runtime hands the core at start, with
 //!   [`LocalTime`], the PC's offsets from UTC and when they change.
 //! - [`shell`], pure, not used yet: a worker's command line read as every shell reads it, with
@@ -66,7 +69,12 @@
 //!   was cut off by a command with nothing said show the same way.
 //! - Every question to the brain ends, and by then something was said or shown for it: the answer,
 //!   what the brain did, why there is none, or the words of an unsure turn greyed (invariant 19).
-//!   Text without a letter or a digit counts as nothing, since the voice is silent on it.
+//!   Text without a letter or a digit counts as nothing, since the voice is silent on it. When its
+//!   calls to the model get no answer the HUD says so, and it ends with the reason within ten
+//!   seconds of the first.
+//! - Once paid credits go on in the place of a limit that is used up, no question goes to the brain
+//!   until the user says yes to her question: by voice, click or key, never with typed words or a
+//!   tool. The yes holds until that limit resets, and so does a no (invariant 19).
 //! - Barge-in ducks at the first window, pauses at the third consecutive one and resolves within
 //!   600 ms of the pause (invariant 2); the brain is told exactly the heard prefix (invariant 3).
 //! - Mute and calls silence speech and earcons (invariant 9). During a call only speech that
@@ -180,6 +188,8 @@
 //!   speech as loading, so strict replay can start only from a checkpoint taken at the core's
 //!   start until the snapshot carries them (section 3.3.16). The latest plan usage is in the
 //!   snapshot; the anticipated lookup a deep answer allows is not.
+//! - The user's yes to paid credits is not in the snapshot, nor is the model whose limit it was: a
+//!   resumed core takes the limit for the brain's, and asks at the first question.
 //! - The HUD's line holds at most 4 KiB, a call's job notice 2 KiB after JSON escaping and the
 //!   answer panel 32 KiB after JSON escaping: model text has no bound, and the whole HUD state
 //!   must fit one line of the HUD pipe. A line, notice or panel cut at its limit ends with
@@ -206,6 +216,7 @@ pub mod call_frames;
 mod clauses;
 mod clock;
 mod control;
+mod credits;
 #[doc(hidden)]
 pub mod fuzz_entry;
 pub mod guest;
@@ -221,8 +232,10 @@ pub mod shell;
 mod spans;
 mod speech;
 pub mod tiers;
+mod timers;
 mod tool_answer;
 pub mod turn;
+mod unserved;
 mod user_error;
 pub mod work_folder;
 mod worker;
@@ -249,16 +262,18 @@ pub use crate::addressee::sounds_like;
 pub use crate::clock::{LocalOffset, LocalTime};
 
 use crate::addressee::{Floor, Window};
-use crate::announce::Queue;
+use crate::announce::{Announcement, Queue};
 use crate::brain::Brain;
 use crate::call_frames::CallFrames;
+use crate::credits::Credits;
 use crate::hud::{Hud, ScreenPart};
 use crate::job::Jobs;
 use crate::life::SpeechLife;
 use crate::mute::MuteEpoch;
 use crate::route::Handled;
 use crate::spans::Spans;
-use crate::speech::AfterStop;
+use crate::speech::{AfterStop, Cut, LastSpoken};
+use crate::timers::{TimerKind, Timers};
 use crate::turn::Turns;
 
 /// The ports the core calls inside [`Core::step`] (section 3.3.15).
@@ -293,64 +308,6 @@ pub struct CoreConfig {
     /// zone's rules at start: the fast path's "what time is it" speaks the offset in force at
     /// the turn's wall time.
     pub local_time: LocalTime,
-}
-
-/// The kinds of timer the core sets; each has at most one live timer.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum TimerKind {
-    /// The barge-in decision.
-    BargeIn,
-    /// The final playback position after an interruption.
-    Stop,
-    /// The conversation window closing.
-    Window,
-    /// An announcement's second of quiet.
-    Announce,
-    /// The earliest deadline of a hook waiting for its session's first init.
-    WorkerHooks,
-    /// The speech process: its load deadline, its heartbeat check, or its restart.
-    Speech,
-    /// The primary brain's restart after it exited.
-    Brain,
-    /// The greyed words leaving the HUD.
-    Greyed,
-    /// The reply's screen lines held back by the panel's limit of ten changes a second.
-    Panel,
-}
-
-/// The core's timers.
-#[derive(Debug, Default)]
-struct Timers {
-    next: u64,
-    live: BTreeMap<TimerKind, (TimerId, MonoTime)>,
-}
-
-impl Timers {
-    /// Sets the timer of `kind` for `at`, replacing a live one; nothing when it is set already.
-    fn set(&mut self, cx: &mut Cx<'_>, kind: TimerKind, at: MonoTime) {
-        if self.live.get(&kind).is_some_and(|(_, when)| *when == at) {
-            return;
-        }
-        self.cancel(cx, kind);
-        self.next = self.next.saturating_add(1);
-        let id = TimerId(self.next);
-        self.live.insert(kind, (id, at));
-        cx.push(TraceCtx::default(), Effect::SetTimer { id, at });
-    }
-
-    /// Cancels the live timer of this kind, if any. A late firing then does nothing.
-    fn cancel(&mut self, cx: &mut Cx<'_>, kind: TimerKind) {
-        if let Some((id, _)) = self.live.remove(&kind) {
-            cx.push(TraceCtx::default(), Effect::CancelTimer(id));
-        }
-    }
-
-    /// The kind of the timer `id`, which has fired.
-    fn fired(&mut self, id: TimerId) -> Option<TimerKind> {
-        let kind = self.live.iter().find(|(_, (live, _))| *live == id).map(|(kind, _)| *kind)?;
-        self.live.remove(&kind);
-        Some(kind)
-    }
 }
 
 /// One step's context: the time, the random numbers and where effects go.
@@ -411,7 +368,7 @@ const fn job_ctx(job: JobId) -> TraceCtx {
 }
 
 /// The utterance and its owner, kept through the final playback report.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Current {
     speak: SpeakId,
     cause: SpeakCause,
@@ -419,14 +376,8 @@ struct Current {
     job: Option<JobId>,
     /// A mute, a call or a lost device stopped this reply, so its unheard part belongs on the HUD.
     show_rest: bool,
-}
-
-/// What Eileen last said, for the follow-up feature.
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct LastSpoken {
-    at: MonoTime,
-    words: Vec<String>,
-    job: Option<JobId>,
+    /// The announcement it is, which waits again when a lost speaker cut it off.
+    news: Option<Announcement>,
 }
 
 /// The core: every decision Eileen makes, as one state machine.
@@ -444,11 +395,15 @@ pub struct Core {
     /// The capture frames calls held the microphone in, and the open turn's start frame.
     calls: CallFrames,
     current: Option<Current>,
+    /// The answer that a turn cut, while that turn may still turn out not to be for Eileen.
+    cut: Option<Cut>,
     after_stop: Option<AfterStop>,
     last_spoken: Option<LastSpoken>,
     brain: Brain,
     jobs: Jobs,
     plan_usage: PlanUsage,
+    /// Whether paid credits pay for answers, and what the user said to that.
+    credits: Credits,
     held_hooks: VecDeque<worker::HeldHook>,
     announcements: Queue,
     timers: Timers,
@@ -493,7 +448,7 @@ impl Core {
     pub fn new(config: CoreConfig, ports: CorePorts, snapshot: Option<CoreSnapshotV1>) -> Self {
         let resumed = snapshot.unwrap_or_else(fresh_snapshot);
         let counter = |name: &str| resumed.counters.get(name).copied().unwrap_or(0);
-        let timers = Timers { next: counter(COUNTER_TIMERS), live: BTreeMap::new() };
+        let timers = Timers::after(counter(COUNTER_TIMERS));
         let minted_ms = counter(COUNTER_MINTED).max(latest_id_ms(&resumed.jobs));
         Self {
             config,
@@ -506,10 +461,12 @@ impl Core {
             calls: CallFrames::default(),
             current: None,
             after_stop: None,
+            cut: None,
             last_spoken: None,
             brain: Brain::default(),
             jobs: Jobs::resumed(resumed.jobs.clone()),
             plan_usage: resumed.plan_usage,
+            credits: Credits::default(),
             held_hooks: VecDeque::new(),
             announcements: Queue::default(),
             timers,
@@ -543,7 +500,9 @@ impl Core {
             self.stepped = true;
             self.interrupt_unfinished(&mut cx);
             self.resume_mute(&mut cx);
+            self.resume_credits(&cx);
         }
+        self.credits_due(&mut cx);
         if !self.life.started() {
             self.boot(&mut cx);
         }
@@ -579,6 +538,7 @@ impl Core {
             | Input::Machine(_) => {}
         }
         self.answer_held_hooks(&mut cx);
+        self.ask_about_credits(&mut cx);
         self.announce(&mut cx);
         self.refresh_hud(&mut cx);
         self.seq = cx.seq;
@@ -591,11 +551,11 @@ impl Core {
         let mut snapshot = self.resumed.clone();
         snapshot.v = 1;
         snapshot.jobs = self.jobs.all().to_vec();
-        snapshot.plan_usage = self.plan_usage;
+        snapshot.plan_usage = self.plan_to_keep();
         snapshot.muted = self.turns.muted();
         snapshot.conversation_until = self.window.closes_at();
         snapshot.counters.insert(COUNTER_SEQ.to_owned(), self.seq);
-        snapshot.counters.insert(COUNTER_TIMERS.to_owned(), self.timers.next);
+        snapshot.counters.insert(COUNTER_TIMERS.to_owned(), self.timers.last());
         snapshot.counters.insert(COUNTER_MINTED.to_owned(), self.minted_ms);
         snapshot.counters.insert(COUNTER_MUTE.to_owned(), self.mute_epoch.0);
         snapshot
@@ -643,6 +603,9 @@ impl Core {
             | VoiceEvent::SpeechEnded { turn }
                 if self.handled.contains(turn) => {}
             VoiceEvent::SpeechStarted { turn, replayed, frame, .. } => {
+                // An open turn goes on after a pause here, or its start was lost.
+                let begins = !replayed && self.turns.hearing() != Some(turn);
+                self.credits.hears(turn, begins.then_some(cx.now));
                 self.hear(turn, replayed, Some(frame));
                 self.floor.started(turn, cx.now, frame);
             }
@@ -739,9 +702,15 @@ impl Core {
                     self.typed(cx, &words, TurnSource::Hud);
                 }
             }
-            UserInput::Approve(_)
-            | UserInput::Deny(_)
-            | UserInput::PauseDesktopJobs
+            UserInput::Approve(id) => self.answers_by_hand(cx, id, true, TurnSource::Hotkey),
+            UserInput::Deny(id) => self.answers_by_hand(cx, id, false, TurnSource::Hotkey),
+            UserInput::Hud { input: HudInput::Approve(id), physical: true } => {
+                self.answers_by_hand(cx, id, true, TurnSource::Hud);
+            }
+            UserInput::Hud { input: HudInput::Deny(id), physical: true } => {
+                self.answers_by_hand(cx, id, false, TurnSource::Hud);
+            }
+            UserInput::PauseDesktopJobs
             | UserInput::StartAnyway(_)
             | UserInput::Hud { .. }
             | UserInput::DictationKey(_)
@@ -763,7 +732,9 @@ impl Core {
             Some(TimerKind::Brain) => self.brain_timer(cx),
             Some(TimerKind::Greyed) => self.hud.ungrey(),
             Some(TimerKind::Panel) => self.show_screen(cx, ScreenPart::Lines),
-            Some(TimerKind::Announce | TimerKind::WorkerHooks) | None => {}
+            Some(TimerKind::Patience) => self.brain_patience_over(cx),
+            Some(TimerKind::Question) => self.question_timer(cx),
+            Some(TimerKind::Announce | TimerKind::WorkerHooks | TimerKind::Answer) | None => {}
         }
     }
 }

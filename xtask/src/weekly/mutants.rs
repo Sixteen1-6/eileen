@@ -118,9 +118,8 @@ fn told(plan: &Value, tried: &BTreeMap<String, (Value, Came)>, week: &Value) -> 
          `{}`, one at a time and at most one for each line, such as `>=` for `>` or another return \
          value. After {} of them every test still passed, so none would notice such a mistake \
          either. Each asks for a test that fails with the change, or for simpler code. Two kinds say \
-         nothing here: code for Windows or macOS that stands beside code for Linux, which is not \
-         compiled, and what only a doc test or a test in a desktop session checks, which do not \
-         run.{rest}\n",
+         nothing: what `cfg!` keeps for Windows or macOS, which does not run here, and what only a \
+         doc test or a test in a desktop session checks, which do not run here either.{rest}\n",
         short(text(plan, "since")),
         grouped(count(Came::Unnoticed)),
     )];

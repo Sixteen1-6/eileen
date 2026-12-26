@@ -1,13 +1,15 @@
-//! The calls into macOS' frameworks: the audio devices' properties (`hal`), the AUHAL units their
-//! audio runs through (`unit`) and the microphone's access state (`objc`). Each becomes a safe
-//! function that answers [`CoreAudioError`].
+//! The calls into macOS' frameworks: the audio devices' properties (`hal`), the processes that use
+//! them (`processes`), the AUHAL units their audio runs through (`unit`), and the microphone's
+//! access state and texts (`objc`). Each becomes a safe function that answers [`CoreAudioError`].
 
 mod hal;
 mod objc;
+mod processes;
 mod unit;
 
 pub(crate) use hal::{Listening, Way, capture_delay, default_device, is_alive, layout};
 pub(crate) use objc::{microphone_status, request_microphone};
+pub(crate) use processes::processes;
 pub(crate) use unit::{Heard, Played, Unit};
 
 use crate::{CoreAudioError, Status};

@@ -920,9 +920,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
     the unheard reply back. Better here: only the name said alone opens the longer time; what goes on
     with a request joins it in one message, and counts as unsure where it cannot, so the brain may
     still say that it was for somebody else.
-  - Accepted: talk in the room that starts within 2 s of a request, and goes on as she begins to
-    answer, stops that answer, as `brain/unsure.rs` accepts for a follow-up. Holding her first
-    clause back while somebody still talks would save it, and is the better design once a reply can
+  - Accepted: talk in the room that starts within 2 s of a request stops the answer that she has
+    begun, until the brain says that it was not for her (`wp1/talk-over`). Holding her first clause
+    back while somebody still talks would save the stop, and is the better design once a reply can
     wait after its brain turn has ended.
   - Not covered: "I mean" for the name, a name lost because it was spoken quietly (under about -50
     dBFS, where the gate's 0.3 s before speech starts too late), and a pause of more than about 2 s
@@ -933,6 +933,40 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `eileen-sim::it::addressee::a_request_that_a_pause_cut_is_answered_whole` and
     `eileen-sim::it::addressee::a_question_after_the_name_said_alone_is_answered`. The simulator's
     user says the name alone and a near miss too, and invariant 19 knows the call by name.
+- `wp1/talk-over`: the rest of a request that comes once she has begun to answer the first part.
+  Found in a rehearsal with the real voice and recognizer: "Eileen, can you tell me", 0.9 s of pause,
+  "what the weather is like tomorrow?". Her answer to the first part began 0.6 s into the pause, and
+  the rest was "without her name", since `wp1/name-kept` ended a request as soon as she spoke.
+  - **Now** an answer leaves the request open for the same 2 s, so its rest goes to the brain as an
+    unsure turn, with the words of hers that were heard before she stopped. Anything else she says
+    (an announcement, an error) still ends it, and so does any speech after a call by name.
+  - **Her own voice.** Once she has begun to answer, the microphone may pick her up. So what is heard
+    does not go on with the request when at least two in three of its words are among those she has
+    said so far, in her order (`addressee::is_echo`).
+  - **Talk that was not for her.** When the brain ignores an unsure turn that cut her answer, or ends
+    it with nothing said, or when she stopped for first words that came to nothing, she says the rest
+    of that answer (`Core::finish_answer`), once nobody talks. She does not after anything else was
+    said or typed to her, "stop" and her name alone among it, nor after a mute or a call. That holds
+    for a follow-up in the conversation window too, where the user had to say "go on". What comes
+    after ignored words goes on with nothing.
+  - **Prior art read.** voiceloop 0.1.44 (MIT), `src/tuning.js`: words heard while the agent speaks
+    are its echo when 70 percent of them occur in the reply so far, and only new words interrupt it. In its
+    makers' benchmark with no echo cancellation it never interrupted itself in 30 turns, where
+    Pipecat 1.8.1 did in 20 and OpenAI's realtime voice in 17 (`voice-agent-bench`,
+    `results/RESULTS.md`). `LiveKit` Agents, turn handling options: `resume_false_interruption` goes on
+    from where the agent stopped when no words came within 2 s. Taken: both ideas. Better here: the
+    order of the words counts, so a request that shares common words with her answer is kept ("what
+    the weather is like tomorrow" over "I can tell you the time, the weather or what is next"), and
+    she also goes on when words did come and the brain says that they were for somebody else.
+  - Not covered: with a reply cut while the brain still writes it, the rest is what had come by then.
+    A user who says her own words back to her within those 2 s is taken for her echo, unless they say
+    the name, and so is a turn that holds more of her voice than of the user's. The spoken part of a
+    deep answer is not finished; the panel has all of it.
+  - Tests: `eileen-core::tests::talk_over::*`,
+    `eileen-core::addressee::tests::her_own_words_are_told_from_what_the_user_says_over_them`,
+    `eileen-core::tests::ignored::the_rest_of_a_reply_cut_by_words_not_for_eileen_is_said_after_all`,
+    `eileen-sim::it::addressee::a_request_goes_on_over_the_answer_to_its_first_part` and
+    `eileen-sim::it::addressee::an_answer_that_room_talk_cut_is_finished`.
 - What no speaker plays is on the HUD (`wp1/no-speaker`). The audio component reports
   `PlaybackEvent::Stalled` when the speakers' device took no samples for 2 s, as when the only
   headset is gone, and then at the first samples of each utterance until a device works again. A PC
@@ -1005,6 +1039,170 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-sim::it::pr_seeds::the_seeds_lose_the_speaker_under_her_words`,
   `regressions/no-speaker.toml`, `regressions/no-speaker-newer-command.toml` and
   `regressions/go-on-after-a-call.toml`.
+- A question whose calls to the model get no answer ends with the reason (`wp1/why-no-answer`,
+  BUILD.md section 2.3, "When the model gives no answer"). The vendor's CLI tries a failed call
+  again ten times, which takes about three minutes, and the core heard nothing of that. On a
+  computer that was offline the user got silence for about a minute. Then the harness took the brain
+  for one that hangs and ended it, and she said that Claude Code took too long to respond, which
+  mends nothing. The harness now tells of each such call (`BrainEvent::Service`, WP3), and the core
+  uses it (`brain/service.rs`):
+  - From the first call that fails the HUD's line says what is wrong and that it is tried again,
+    such as "Can't reach Claude, trying again". It does so while she can speak too, since there is
+    nothing else to hear or see, but leaves a line that has her words.
+  - The question ends 10 s after the first call that failed since one got through, or as soon as the
+    next try would come only after that. With the CLI's waits that is after some 7.5 s, or five
+    tries. She says what is wrong and what the user can do. The reset of a plan's limit is said the
+    way people say a time: "3:45 pm", "tomorrow at 9:00 am", "Saturday at 3:45 pm" or "January 8 at
+    9:00 am" (`clock.rs`, `spoken_end`).
+  - The brain's process is not at fault. It gets `BrainCmd::Interrupt` and stays, so the next
+    question needs no cold start. That one has at least 2 s, three tries, since the user knows by
+    then and wants to hear whether it works. One that takes the place of a question that still
+    waited has only that one's time left, or a user who keeps asking would never hear why. A minute
+    after the last call that failed, also by the clock of a laptop that slept, it is 10 s again: its
+    network may need a moment.
+  - When part of the answer was heard or shown, she says that this is all she has, without the
+    sentence that broke off. When she did something for the question she tells what, and that this is
+    all, with no "ask me again", which would do it twice. A reply that the user stopped or closed
+    ends without a word.
+  - A call can fail in the middle of an answer. The model then goes on from there, and so does she,
+    or it gives all of the message again (`FailedCall.starts_over`), in words of its own. Of the
+    first one nothing is left to go on from: its unfinished sentence would run into the second. So
+    she says "Let me start again." when any of it was heard, and the second takes its place on the
+    HUD. What came before the turn's last tool call was a message of its own and stands
+    (`brain/service.rs`, `Message`): "Let me check that." is not said twice, and a table shown before
+    a lookup stays. A message begins with the first text after a tool call and not with the call,
+    since what was held back is given out in between. And a new message can be a tool call alone.
+    Then what broke off goes at once, and what follows the call is not glued to it.
+  - The bus has the error (`UserErrorKind::NoAnswer`) in the words that she says, once for each cause
+    until a call gets through. So the console does not repeat it for each question.
+    Talk that may not be for her gets the reason only then too, or she would say it again with each
+    sentence spoken in the room.
+  The calls of the simulated brain fail in fifteen ways (`parts/outage.rs`), drawn at the fault
+  site `sim.brain.no_answer`; in some of them its answer comes anew, in other words. Invariant 19 has
+  the rules (`invariants/service.rs`): such a question ends in time and not sooner, the HUD's line
+  says that it is tried again and says so no longer than that, at its end she names the cause, and
+  nothing is left of a message that came anew, before which she says that she starts again
+  (`invariants/anew.rs`).
+  Read first: LiveKit Agents (a1e3c415), a voice agent that gives a model's call three more tries, 2
+  s apart, with 10 s for each. Taken: a limit in seconds. Better here: it counts from the first
+  failure and not for each try, whichever question it was for. Cherry Studio
+  (e509dd3f) and hello-halo (7214f228) show a retry with a countdown for as long as it takes. Taken:
+  the retry is shown at once and goes with the first sign that a call got through. Codex (f8cc658d)
+  names the time of a limit's reset, with the day when it is not today. Taken.
+  Runs in which a quarter of the calls fail found two older mistakes. The name above a deep answer
+  that came back on the panel stayed when another answer had the same words, and news of a job left
+  the HUD one question too early when it came while the brain decided whom an earlier one was for.
+  A network that takes everything and answers nothing gives the first such event after ten seconds
+  (`wp3/no-answer`), and the question ends ten later. Not covered: she does not come back to the
+  question by herself once Claude can be reached.
+  Tests: `eileen-core::tests::service::*`, `eileen-core::tests::starts_over::*`,
+  `eileen-core::clock::tests::*`, `eileen-core::user_error::tests::*`, `eileen-sim::invariants::tests::questions::service::*`,
+  `parts::outage::tests::*`, `parts::tests::an_answer_waits_for_a_call_that_gets_through` and
+  `it::world::a_question_ends_soon_while_claude_cannot_be_reached_and_the_brain_stays`, and for the
+  older mistakes `tests::screen::the_same_words_from_another_answer_lose_the_name_above_them` and
+  `tests::no_speaker::a_question_that_proves_to_be_for_her_leaves_what_came_after_it_on_the_hud`.
+  The file
+  `no-answer-go-on.toml` keeps a run that is right: "go on" plays the rest of an older reply in place
+  of a question whose calls fail.
+- A job whose calls to the model get no answer says why it failed (`wp1/job-no-answer`, BUILD.md
+  section 2.3). It said "the worker reported an error", whatever was wrong:
+  - The core keeps the last failed call of a worker's turn (`WorkerEvent::Service`). When the turn
+    ends in an error after one that the CLI gave up, that call is the cause: "The report failed:
+    your Claude plan's limit is used up until 3:45 pm", "Claude could not be reached", or "Claude
+    was having trouble". One that would be tried again explains nothing, since it may have got
+    through since, and neither does one of a turn that a steer interrupted. A job has no patience
+    of its own: it waits for as long as its CLI tries.
+  - Such a call is a cause outside the job (`unserved.rs`), and so are a CLI that is missing, too old
+    or signed out and an account that the vendor does not serve. Others are about to fail for the
+    same, so an agent of a fan-out that fails for one gets no line while others work on. The
+    fan-out's own line says it once, with how the others ended: "Flaky login tests is done: 2 of 3
+    agents finished. The other failed: Claude could not be reached." When the agents failed for
+    several such causes, the same line says first who failed for which: "Agent one and agent three
+    failed: Claude could not be reached." It is one piece of news, since the queue has room for four.
+    What went wrong with an agent itself is told at once.
+  - The causes are compared, not their sentences: two agents can hear of one limit with different
+    times, or with none, and it is one limit.
+  - A line can wait for hours, for a mute or a speaker, and stay on the HUD through a long call. One
+    that names a time is put into words when it is said or shown, and each time it is: "until
+    tomorrow at 3:00 am" at midnight, "until 3:00 am" after it, and "was used up" once that has
+    passed. What is left on the HUD of a line that a mute cut short stays in the words she began.
+  - The one line after a call names the cause too, when one explains every job that failed. It
+    counts a fan-out that failed as one job, and of one that is done the agents that failed too:
+    "During the call, 1 job completed and 2 jobs failed: Claude could not be reached."
+  - A lookup that nobody asked for says on the HUD what kept it from looking, and nothing aloud.
+    That line stays until the next question, so its time too is put into words at each new state.
+  - A missing CLI has its own words, "Eileen found no Claude Code to start". It was "the worker
+    stopped before it finished". The answer to a question says no longer that the user should make
+    sure it is installed: one with its files in another place than Eileen looked counts as missing
+    too, and then an update of hers helps.
+  Some turns of the simulator's workers meet a brain's kinds of outage (fault site
+  `sim.worker.no_answer`, drawn at each `Bind` and `Prompt`). Invariant 4 adds what a CLI waits
+  between its tries to the job's deadline and to its fan-out's, wants the cause of a call that was
+  given up in the job's failure and one that all failed agents share in the fan-out's, and allows a
+  cause in no other.
+  The core's timers moved out of `lib.rs` into `timers.rs` as they are, since that file was full.
+  Read first: Orca (stablyai/orca at 6a13c380, `src/main/bots/bot-item-usage-limit-wait.ts`) says
+  one line for an item once all of its workers have stopped on their plan's limit, and none while
+  one goes on. Taken for a fan-out. takt (nrslib/takt at 111e0282, `ParallelRunner.ts`) ends a
+  parallel step as limited when one of its agents is, whatever the others did, because it then
+  moves the step to another provider. Better here while there is one provider: what the others
+  finished counts, and is said in the same line.
+  Not covered: a fan-out that is cancelled whole drops what it held back of its agents' causes, and
+  so does a restart of the core, which interrupts the fan-out. The simulated user asks for a fan-out
+  only in the scenarios, not in the random runs. A job does not wait for the limit's reset to go on
+  by itself, which Orca offers. The HUD shows no tries of a job, since the core fills no job rows
+  yet.
+  Tests: `eileen-core::tests::job_service::*`, `eileen-sim::invariants::tests::jobs::*`,
+  `eileen-sim::parts::outage::tests::a_jobs_work_waits_for_the_call_that_gets_through` and
+  `eileen-sim::it::jobs::unserved::*`.
+- No question goes on to paid usage credits without the user's yes (`wp1/ask-credits`, BUILD.md
+  section 2.3, "When answers begin to cost extra"). Past a limit of the plan that is used up, a
+  vendor with credits turned on goes on and bills. Nothing here noticed:
+  - The core has the limits that credits pay past (`credits.rs`): the plan's own and one for each
+    model that is counted alone, each until its reset, or for five hours after it was last told when
+    the vendor names none. A limit is new once for each reset, so an event that comes again, or that
+    names the same reset a second later, asks nothing.
+  - The answer that told her is given to its end. At the next pause she asks: "Your Claude plan's
+    limit is used up until 3:45 pm, and that answer cost usage credits. Shall I go on with them?"
+    The question is an approval of tier 1 and stands on the HUD (`HudState.approvals`, which nothing
+    filled until now) for `approvals.deadline_min` after the user's last question that waits for the
+    answer. It has a row in the approvals table. While she listens for the answer she says nothing
+    else, a deep answer neither: a yes to what that one asks would count for hers.
+  - A question for the brain meanwhile hears why it waits, and the newest one is kept, but none of a
+    program's in the place of the user's. The yes or the reset sends it, with the authority that it
+    came with. A no or the deadline lets it go. Whatever needs no model works as before, and no lookup
+    is begun ahead of time.
+  - Yes and no count with a click, with the key, or aloud: for 20 s after she has asked and 300 ms
+    more have gone, by when the words began, only when they are nothing but a yes or a no, and only
+    while her question is the last thing that she said, since a yes can be to something else then.
+    "Okay" alone is neither, and takes no waiting question's place. An answer that comes while she still asks gets "Shall I go on with usage
+    credits? Say yes or no once I have asked, or click it." Typed words, `eileen say`, a turn heard
+    late and speech in a call never count. "Go on" after that time, or after she was stopped in the
+    middle of her question, has her ask again and listen.
+  - More of a question that a pause cut (#1425) joins the part that waits, and stops her so that she
+    says why the whole of it does. Other talk without her name, and words that only sound like it, are
+    greyed meanwhile: the brain would say whether they are for her, and it is not asked.
+  - There are two new timers: the question's deadline and the seconds left for an answer aloud.
+  - The simulator has a brain whose answers begin to cost extra (`sim.brain.paid`), in four ways, and
+    a user who answers aloud, with the key and with a click. Invariant 19 has the rule: from the step
+    after the news, nothing goes to the brain without a yes that counts, by the end of the step that
+    took a question the user has read or heard why it waits, and the yes or the reset sends it.
+  Read first: Hermes' official plugin (NousResearch/hermes-official-plugins at 4ee5f2e9,
+  `claude-subscription-directsdk/extra_usage.py`) has four modes, and its `ask` refuses every call
+  until the user allows this limit's window. Taken: one yes for each limit, until it resets. Better
+  here: the question that was refused is kept and sent with the yes. clodfarm (matank001/clodfarm at
+  2c839ec9, `governor.py`) starts no agent while the account draws on credits. Taken for the lookup
+  that begins ahead of time; jobs come next.
+  Chosen where the plan leaves it open: a question waits for half an hour at most, reset or not,
+  since nobody waits for its answer any more hours later. A restart forgets the yes, so she asks again
+  at the first question. The snapshot has room for one limit and not for the model that it counts, so
+  the core keeps the one there that the brain waits for, and not the last that any session heard of.
+  A question that is open when the core restarts keeps its row in the approvals table without an end.
+  Not covered: a job still starts and goes on while credits pay (`wp1/jobs-ask-credits`, next). Media
+  is not paused for her question, and other sound does not turn the voice off, since nothing in the
+  core does that for any approval yet (section 2.5).
+  Tests: `eileen-core::tests::credits::*`, `eileen-sim::invariants::tests::credits::*` and
+  `eileen-sim::it::world::questions_wait_for_a_yes_once_paid_credits_go_on`.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
@@ -1292,7 +1490,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   lets the app's own hook drop a finished user turn, cancelling any reply begun early and leaving
   the words out of the conversation; it is the app that decides there, not the model. LiveKit also
   resumes speech a false interruption paused; here the plan decides a barge-in within 600 ms, before
-  the brain can answer, so the user says "go on".
+  the brain can answer, so she says the rest after it did (`wp1/talk-over`).
   Not here: greying words the gate itself turned away (rule 6), "that was for you" by voice, and
   the rest of rule 5's score, all with the full gate of item 4 above. The recorder keeps the brain's
   own text about such a turn (`TextDelta`), which may repeat the words: before anything writes its

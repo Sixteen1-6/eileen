@@ -41,6 +41,14 @@ pub const BRAIN_EMPTY: &str = "sim.brain.empty";
 /// of its `Ready`, as when the sign-in runs out: each time for the next reason a start can fail
 /// for. Reached at each `BrainCmd::Turn`, since a run starts too few processes to reach it there.
 pub const BRAIN_NO_START: &str = "sim.brain.no_start";
+/// Calls to the model get no answer though the brain runs, in one of the ways an
+/// [`Outage`](crate::parts::Outage) can go, which is drawn. Reached at each `BrainCmd::Turn` that
+/// no other fault of the brain's takes.
+pub const BRAIN_NO_ANSWER: &str = "sim.brain.no_answer";
+/// Paid usage credits go on in the place of a used-up limit of the plan, and the answer tells of
+/// them, with one of a few resets, which is drawn. Reached at each `BrainCmd::Turn` that no other
+/// fault of the brain's takes.
+pub const BRAIN_PAID: &str = "sim.brain.paid";
 /// The speech process crashes. Reached at each heartbeat it sends.
 pub const SPEECH_CRASH: &str = "sim.speech.crash";
 /// The speech process hangs and sends nothing more. Reached at each heartbeat it sends.
@@ -53,6 +61,10 @@ pub const WORKER_CRASH: &str = "sim.worker.crash";
 /// A worker session takes [`crate::parts::SLOW_WORKER_MS`] longer over its job. Reached at
 /// each `WorkerCmd::Bind`.
 pub const WORKER_SLOW: &str = "sim.worker.slow";
+/// A worker's calls to the model get no answer though its session runs, in one of the ways an
+/// [`Outage`](crate::parts::Outage) can go, which is drawn. Reached at each `WorkerCmd::Bind` that
+/// no other fault of a worker's takes, and at each `WorkerCmd::Prompt`.
+pub const WORKER_NO_ANSWER: &str = "sim.worker.no_answer";
 /// The slow bus subscriber takes nothing off its queue this step. Reached once a step.
 pub const BUS_STALL: &str = "sim.bus.stall";
 /// The core restarts from its snapshot, and its children go with it
@@ -67,11 +79,14 @@ pub const SITES: &[(&str, &str)] = &[
     (BRAIN_CRASH, "the brain's process exited part way through an answer"),
     (BRAIN_EMPTY, "the brain's turn ended with no words and no error"),
     (BRAIN_NO_START, "the brain's process exited, and the next one as it started"),
+    (BRAIN_NO_ANSWER, "calls to the model got no answer"),
+    (BRAIN_PAID, "paid usage credits paid for the answer"),
     (SPEECH_CRASH, "the speech process crashed"),
     (SPEECH_HANG, "the speech process hung"),
     (SPEECH_SLOW_LOAD, "the speech process loaded slowly"),
     (WORKER_CRASH, "the worker session stopped part way"),
     (WORKER_SLOW, "the worker session ran slowly"),
+    (WORKER_NO_ANSWER, "a worker's calls to the model got no answer"),
     (BUS_STALL, "the bus subscriber took nothing this step"),
     (CORE_RESTART, "the core restarted from its snapshot"),
 ];

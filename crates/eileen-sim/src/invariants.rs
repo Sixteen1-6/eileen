@@ -19,8 +19,12 @@
 //!   [`KILL_BOUND_MS`], and a running job that a worker runs is never without its live session
 //!   for more than [`HUNG_KILL_MS`]. The job contract gives a deadline only to approvals, so
 //!   the job deadline is the simulator's, and workers send no heartbeat, so the timeout is the
-//!   sidecars'. A session is live from its `Start` to its `Exited`. The world keeps the
-//!   check's state between steps, so it reads only each step's effects.
+//!   sidecars'. What a worker's CLI waits between calls to the model that got no answer comes on
+//!   top of the deadline, and of that of the fan-out it is an agent of. A job whose turn fails
+//!   after a call that was given up names the cause, a fan-out names the one that all its failed
+//!   agents share, and no other failure names any. A session is live from its `Start` to its
+//!   `Exited`. The world keeps the check's state between steps, so it reads only each step's
+//!   input and effects.
 //! - 5, `job_states_follow_the_graph`: every job row the core saves is checked against the job
 //!   graph, `eileen_core::lifecycle::legal`, which `eileen-core`'s reference model checks in
 //!   turn: a job is first saved `queued`, and each later row keeps its state or takes one edge
@@ -87,15 +91,18 @@ use eileen_trace::names;
 use eileen_trace::{EventRecord, SpanRecord};
 use serde_json::Value;
 
+mod anew;
 mod audio;
 mod audio_watch;
 mod brain;
+mod credits;
 mod guests;
 mod handoffs;
 mod heard;
 mod jobs;
 mod questions;
 mod rows;
+mod service;
 mod speaker;
 mod speeds;
 
@@ -107,6 +114,7 @@ pub use audio::{
 };
 pub(crate) use audio_watch::AudioWatch;
 pub(crate) use brain::BrainWatch;
+pub(crate) use credits::CreditsWatch;
 pub(crate) use guests::{GuestWatch, Limits};
 pub use handoffs::{ENDED_AFTER_MS, HandoffWatch, STOP_BOUND_MS, Truth};
 pub use heard::{HEARD_MARKER, HeardWatch, heard_prefix_matches_playback};
@@ -134,6 +142,7 @@ pub const CHECKED: &[(u8, &str)] = &[
     (12, "restarts_interrupt_jobs_and_repeat_no_id"),
     (13, "spans_follow_the_table"),
     (19, QuestionWatch::NAME),
+    (19, CreditsWatch::NAME),
 ];
 
 /// The invariants `turn::exhaustive` checks after every input, by number and name (section

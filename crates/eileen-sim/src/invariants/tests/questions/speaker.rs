@@ -2,15 +2,15 @@
 //! has to be on the HUD.
 
 use eileen_contracts::bus::{BusEvent, SpeakCause, TurnRoute};
-use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent};
+use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent, Record};
 use eileen_contracts::hud::{HudJob, MicState};
 use eileen_contracts::ids::{Personal, TraceCtx, Untrusted};
 use eileen_contracts::jobs::{JobKind, JobStatus};
 
 use super::{
     History, answers, asks, broken, done, greys, hud, in_job, job, other, report, routed, saved,
-    says, says_text, sent, sent_with, shows, speak, stopped, stopped_reply, stops, stops_reply,
-    takes, turn, writes,
+    says, says_clauses, says_text, sent, sent_with, shows, speak, stopped, stopped_reply, stops,
+    stops_reply, takes, turn, writes,
 };
 
 /// The device that played her is gone, and there is no other.
@@ -331,6 +331,46 @@ fn the_end_of_an_answer_follows_what_no_speaker_took_of_it() {
     }
 }
 
+/// Only the comma of the first clause was cut, which nobody misses.
+#[test]
+fn the_rest_begins_at_its_first_word() {
+    for (line, there) in [("and lakes hold it.", true), ("lakes hold it.", false)] {
+        let mut history = History::asked();
+        let says = says_clauses(1, &["Rivers carry water,", "and lakes hold it."]);
+        assert_eq!(history.step(&answers(turn(1)), vec![says]), Ok(()));
+        let mut over = stopped_reply(1);
+        if let Effect::Emit(BusEvent::SpeakingStopped { heard_chars, .. }) = &mut over.1 {
+            *heard_chars = 18;
+        }
+        let rest = history.step(&LOST, vec![stops_reply(1), over, shows(Some(line), None)]);
+        if there {
+            assert_eq!(rest, Ok(()), "{line}");
+        } else {
+            broken(rest, "no speaker took \"and lakes hold it.\"");
+        }
+    }
+}
+
+/// Her question about paid credits has a place of its own on the HUD, so it can be asked anew in
+/// fewer words.
+#[test]
+fn her_question_about_credits_is_said_again_in_other_words() {
+    let question = "Your plan's limit is used up. Shall I go on with them?";
+    for (words, there) in [("Shall I go on with usage credits?", true), ("It's noon.", false)] {
+        let mut history = History::asked();
+        assert_eq!(history.step(&answers(turn(1)), vec![says_text(1, question)]), Ok(()));
+        let cut = question.get(4..).unwrap();
+        let over = vec![stops_reply(1), stopped_reply(1), shows(Some(cut), None)];
+        assert_eq!(history.step(&LOST, over), Ok(()));
+        let again = history.step(&other(), vec![says_text(1, words), shows(None, None)]);
+        if there {
+            assert_eq!(again, Ok(()));
+        } else {
+            broken(again, "no speaker took");
+        }
+    }
+}
+
 /// A device can be back with nothing to say so. Only her voice finds that out.
 #[test]
 fn an_answer_goes_to_her_voice_before_the_line() {
@@ -384,6 +424,19 @@ fn an_answer_goes_to_her_voice_before_the_line() {
         assert_eq!(history.step(&other(), effects), Ok(()), "asked");
         assert_eq!(history.step(&answers(one), vec![listens(rivers)]), Ok(()), "{mic:?}");
     }
+    // One that began on the HUD, muted, goes on there. The earcon that answers her name said alone
+    // is for another turn.
+    let mut history = History::default();
+    let mut effects = asks(1);
+    effects.push(state(None, None, &MicState::Muted));
+    assert_eq!(history.step(&other(), effects), Ok(()), "asked");
+    let began = state(rivers, None, &MicState::Muted);
+    assert_eq!(history.step(&answers(one), vec![began]), Ok(()));
+    let mut called = vec![listens(rivers), routed(2, TurnRoute::FastPath, "called")];
+    called.push(takes(2).remove(1));
+    assert_eq!(history.step(&other(), called), Ok(()), "unmuted and called");
+    let whole = listens(Some("Rivers carry water. They feed lakes."));
+    assert_eq!(history.step(&answers(one), vec![whole]), Ok(()), "the rest of it");
 }
 
 /// The job `n` of this `name` and `kind`, which turn 1 asked for, ends well or fails.
@@ -486,6 +539,27 @@ fn news_is_on_the_hud_while_no_speaker_works() {
     }
 }
 
+/// Others of the fan-out may still fail for the same, so its own end tells of all of them.
+#[test]
+fn an_agent_that_failed_for_a_cause_outside_it_is_no_news_of_its_own() {
+    for (error, parent, there) in [
+        ("Claude could not be reached", Some(job(9)), true),
+        ("Claude could not be reached", None, false),
+        ("the worker reported an error", Some(job(9)), false),
+    ] {
+        let mut ends = ends_job(1, "agent one", JobKind::General, false);
+        for (_, effect) in &mut ends {
+            if let Effect::Emit(BusEvent::JobFailed { error: why, .. }) = effect {
+                error.clone_into(why);
+            } else if let Effect::Persist(Record::JobUpsert(row)) = effect {
+                row.spec.parent = parent;
+            }
+        }
+        let steps = vec![(LOST, vec![]), (other(), ends)];
+        judge(History::default(), &steps, (!there).then_some(NO_NEWS));
+    }
+}
+
 /// Two jobs of one name have the same news, so a row of the same words may stay beside it.
 #[test]
 fn news_that_takes_the_line_from_a_row_is_no_answer() {
@@ -515,6 +589,21 @@ fn news_stays_on_the_hud_until_the_question_after_next() {
             steps.push((other(), [asks(n), vec![last]].concat()));
         }
         judge(History::default(), &steps, (asked == 1 && !stays).then_some(NO_NEWS));
+    }
+    // It came after a question that proved to be for her only then.
+    let mut unsure = takes(1);
+    unsure[0] = routed(1, TurnRoute::Brain, "addressee_unsure");
+    unsure.push(sent(1));
+    let news = [completes(1, "the report"), vec![shows(Some("The report is done."), None)]];
+    for (last, stays) in [(beside(), true), (cue(), false)] {
+        let steps = vec![
+            (other(), unsure.clone()),
+            (LOST, vec![]),
+            (other(), news.concat()),
+            (other(), vec![hears(1)]),
+            (other(), [asks(2), vec![last]].concat()),
+        ];
+        judge(History::default(), &steps, (!stays).then_some(NO_NEWS));
     }
 }
 

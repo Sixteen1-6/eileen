@@ -12,7 +12,10 @@
 
 use std::collections::VecDeque;
 
-use eileen_contracts::ids::{JobId, MonoTime};
+use eileen_contracts::ids::{JobId, MonoTime, WallTime};
+
+use crate::clock::LocalTime;
+use crate::unserved::{Cause, Common};
 
 /// The most announcements held; a new one past it drops the oldest (invariant 10).
 pub(crate) const CAPACITY: usize = 4;
@@ -32,8 +35,29 @@ const PANEL_NOTICE: &str = "The answer is on the HUD.";
 pub(crate) struct Announcement {
     /// The job it is about; none for what the jobs of a call came to.
     pub(crate) job: Option<JobId>,
-    /// What Eileen says.
+    /// The agents of a fan-out who failed and why, when that was not the same for each. What Eileen
+    /// says of them comes first.
+    pub(crate) agents: Vec<(String, Cause)>,
+    /// What Eileen says, up to who failed when there is a `cause`.
     pub(crate) text: String,
+    /// Why they failed, for something outside them.
+    pub(crate) cause: Option<Cause>,
+}
+
+impl Announcement {
+    /// The line about `job` with nothing to add to it.
+    pub(crate) const fn new(job: JobId, text: String) -> Self {
+        Self { job: Some(job), agents: Vec::new(), text, cause: None }
+    }
+
+    /// What Eileen says at `now`.
+    pub(crate) fn words(&self, now: WallTime, local: &LocalTime) -> String {
+        let why = |who: &str, cause: Cause| failed(who, &cause.why(now, local));
+        let mut words: String =
+            self.agents.iter().map(|(who, cause)| why(who, *cause) + " ").collect();
+        words += &self.cause.map_or_else(|| self.text.clone(), |cause| why(&self.text, cause));
+        words
+    }
 }
 
 #[cfg(any(test, feature = "testing"))]
@@ -41,7 +65,7 @@ impl crate::Core {
     /// Supply a live job's line until the core produces progress announcements itself.
     /// The normal queue, speech and playback still determine when the user hears it.
     pub fn queue_test_announcement(&mut self, job: JobId, text: &str) {
-        self.announcements.push(Announcement { job: Some(job), text: text.to_owned() });
+        self.announcements.push(Announcement::new(job, text.to_owned()));
     }
 }
 
@@ -50,7 +74,8 @@ impl crate::Core {
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Outcome {
     Completed,
-    Failed,
+    /// For a cause outside it, or for something of its own.
+    Failed(Option<Cause>),
     Lost,
 }
 
@@ -59,6 +84,8 @@ struct CallOutcomes {
     completed: u32,
     failed: u32,
     lost: u32,
+    /// Why those that failed did.
+    why: Common,
 }
 
 /// When the next announcement may be spoken.
@@ -77,6 +104,8 @@ pub(crate) enum Due {
 enum Pending {
     Job {
         line: Announcement,
+        /// How many had come with it, all told.
+        nth: u64,
         /// The user asked for something while it was on the HUD.
         asked: bool,
     },
@@ -87,6 +116,10 @@ enum Pending {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Queue {
     items: VecDeque<Pending>,
+    /// Her question about paid credits waits to be asked aloud (`credits`), before any news.
+    question: bool,
+    /// How many lines about jobs came, those put back included.
+    came: u64,
     call: CallOutcomes,
     quiet_since: Option<MonoTime>,
 }
@@ -94,15 +127,27 @@ pub(crate) struct Queue {
 impl Queue {
     /// Queues an announcement, dropping the oldest when full.
     pub(crate) fn push(&mut self, line: Announcement) {
-        self.enqueue(Pending::Job { line, asked: false });
+        let item = self.news(line);
+        self.enqueue(item);
     }
 
     /// Nobody heard `line` to its end, for want of a speaker: it is the next one again, unless
     /// newer ones fill the queue. The panel itself says what a notice about it does.
     pub(crate) fn put_back(&mut self, line: Announcement) {
         if self.items.len() < CAPACITY && line.text != PANEL_NOTICE {
-            self.items.push_front(Pending::Job { line, asked: false });
+            let item = self.news(line);
+            self.items.push_front(item);
         }
+    }
+
+    const fn news(&mut self, line: Announcement) -> Pending {
+        self.came = self.came.saturating_add(1);
+        Pending::Job { line, nth: self.came, asked: false }
+    }
+
+    /// How many lines about jobs came, all told.
+    pub(crate) const fn came(&self) -> u64 {
+        self.came
     }
 
     /// The lines that wait about jobs, as the HUD shows them while no speaker works.
@@ -113,13 +158,14 @@ impl Queue {
         })
     }
 
-    /// The user asks for something, with these lines on the HUD, and what they asked for before is
-    /// `answered` there or not. Those that were beside that answer from the question on leave.
-    pub(crate) fn asked(&mut self, answered: bool) {
+    /// The user asks for something, with the lines on the HUD that came as one of the first
+    /// `there`, and what they asked for before is `answered` there or not. Those that were beside
+    /// that answer from the question on leave.
+    pub(crate) fn asked(&mut self, answered: bool, there: u64) {
         self.items.retain(|item| !(answered && matches!(item, Pending::Job { asked: true, .. })));
         for item in &mut self.items {
-            if let Pending::Job { asked, .. } = item {
-                *asked = true;
+            if let Pending::Job { asked, nth, .. } = item {
+                *asked |= *nth <= there;
             }
         }
     }
@@ -148,36 +194,54 @@ impl Queue {
         matches!(self.items.front(), Some(Pending::Panel(_)))
     }
 
-    /// Whether a line or a call summary waits to be spoken.
+    /// Whether her question about paid credits is still to be asked aloud.
+    pub(crate) const fn ask(&mut self, waits: bool) {
+        self.question = waits;
+    }
+
+    /// Takes that question, if it waits.
+    pub(crate) const fn take_question(&mut self) -> bool {
+        std::mem::replace(&mut self.question, false)
+    }
+
+    /// Whether a question, a line or a call summary waits to be spoken.
     pub(crate) fn waiting(&self) -> bool {
-        !self.items.is_empty() || self.call != CallOutcomes::default()
+        self.question || !self.items.is_empty() || self.call != CallOutcomes::default()
     }
 
     /// Constant space even if more jobs end during the call than the queue holds.
-    pub(crate) const fn hold(&mut self, outcome: Outcome) {
+    pub(crate) fn hold(&mut self, outcome: Outcome) {
         let count = match outcome {
             Outcome::Completed => &mut self.call.completed,
-            Outcome::Failed => &mut self.call.failed,
+            Outcome::Failed(cause) => {
+                self.call.why.add(cause);
+                &mut self.call.failed
+            }
             Outcome::Lost => &mut self.call.lost,
         };
         *count = count.saturating_add(1);
     }
 
     /// The first quiet moment after release consumes all the counts together.
-    pub(crate) fn take_summary(&mut self) -> Option<String> {
-        let CallOutcomes { completed, failed, lost } = std::mem::take(&mut self.call);
+    pub(crate) fn take_summary(&mut self) -> Option<Announcement> {
+        let CallOutcomes { completed, failed, lost, why } = std::mem::take(&mut self.call);
         let jobs = |n| if n == 1 { "1 job".to_owned() } else { format!("{n} jobs") };
         let mut parts = Vec::new();
         if completed > 0 {
             parts.push(format!("{} completed", jobs(completed)));
         }
-        if failed > 0 {
-            parts.push(format!("{} failed", jobs(failed)));
-        }
         if lost > 0 {
             parts.push(format!("I lost track of {}", jobs(lost)));
         }
-        (!parts.is_empty()).then(|| format!("During the call, {}.", parts.join(" and ")))
+        // Last, since why they did comes after it.
+        let cause = why.one();
+        if failed > 0 {
+            let failed = jobs(failed);
+            parts.push(if cause.is_some() { failed } else { format!("{failed} failed") });
+        }
+        let text = format!("During the call, {}", parts.join(" and "));
+        let text = if cause.is_some() { text } else { format!("{text}.") };
+        (!parts.is_empty()).then_some(Announcement { job: None, agents: Vec::new(), text, cause })
     }
 
     /// Records whether the conversation is quiet at `now`.
@@ -204,7 +268,7 @@ impl Queue {
     pub(crate) fn pop(&mut self) -> Option<Announcement> {
         Some(match self.items.pop_front()? {
             Pending::Job { line, .. } => line,
-            Pending::Panel(job) => Announcement { job: Some(job), text: PANEL_NOTICE.to_owned() },
+            Pending::Panel(job) => Announcement::new(job, PANEL_NOTICE.to_owned()),
         })
     }
 }
@@ -234,10 +298,30 @@ pub(crate) fn nothing_found(name: &str) -> String {
     format!("I couldn't find an answer for {name}.")
 }
 
+/// What Eileen shows when a lookup that nobody asked for failed for something outside it.
+pub(crate) fn not_looked_up(name: &str, why: &str) -> String {
+    format!("I couldn't look up {name}: {why}.")
+}
+
 /// What Eileen says when every worker of a fan-out has ended and at least one completed.
 pub(crate) fn gathered(name: &str, finished: usize, total: usize) -> String {
     let agents = if total == 1 { "agent" } else { "agents" };
     format!("{} is done: {finished} of {total} {agents} finished.", capitalised(name))
+}
+
+/// Who `n` agents are that failed for one cause, after what Eileen says of a fan-out of which
+/// `finished` of `total` agents finished.
+pub(crate) fn failed_agents(n: usize, finished: usize, total: usize) -> String {
+    let others = total.saturating_sub(finished);
+    match n {
+        1 if finished > 0 && others == 1 => "The other".to_owned(),
+        _ if finished > 0 && others == n => "The others".to_owned(),
+        _ => {
+            let of = if finished > 0 { "the others" } else { "them" };
+            let n = if n == 1 { "One".to_owned() } else { n.to_string() };
+            format!("{n} of {of}")
+        }
+    }
 }
 
 /// What Eileen says when a job fails.
@@ -306,8 +390,7 @@ mod tests {
     };
 
     fn line(n: u64) -> Announcement {
-        let job = Some(JobId::from_parts(n, u128::from(n)));
-        Announcement { job, text: format!("line {n}") }
+        Announcement::new(JobId::from_parts(n, u128::from(n)), format!("line {n}"))
     }
 
     #[test]
@@ -367,7 +450,7 @@ mod tests {
         queue.put_back(Announcement { text: PANEL_NOTICE.to_owned(), ..line(5) });
         queue.put_back(line(0));
         queue.put_back(line(6));
-        queue.asked(true); // the first question since, so all of them stay beside its answer
+        queue.asked(true, queue.came()); // the first question since, so all of them stay beside its answer
         let kept: Vec<Announcement> = std::iter::from_fn(|| queue.pop()).collect();
         assert_eq!(kept, [0, 1, 2, 3].map(line));
     }
@@ -403,7 +486,7 @@ mod tests {
         }
         queue.hold(Outcome::Lost);
         assert_eq!(
-            queue.take_summary().as_deref(),
+            queue.take_summary().map(|summary| summary.text).as_deref(),
             Some("During the call, 10 jobs completed and I lost track of 1 job.")
         );
         assert_eq!(queue.take_summary(), None);

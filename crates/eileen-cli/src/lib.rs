@@ -33,8 +33,8 @@
 //!   `it::process::a_stub_is_refused_in_the_data_folder_of_a_normal_run`).
 //! - A test never opens the real microphone, nor with `--audio-sink` the speakers, and `--muted`
 //!   holds before the first sample ([`wiring::sound`] names the tests).
-//! - What an agent on another computer wants gets a yes only from the system's check of the person
-//!   for just that. Nothing it wrote passes for a line of Eileen's (`mesh::asks` has the tests).
+//! - What an agent on another computer wants gets a yes only from the system's check of the person,
+//!   for just that or for all, and no text of its passes for Eileen's (`mesh::asks` has the tests).
 //! - The shipped `eileen` binary links no ONNX Runtime and no app automation (section 3.1's
 //!   table keeps `eileen-speech` and `eileen-apps` out of this crate's row; check 15 keeps `ort`
 //!   in their Windows target tables).
@@ -344,6 +344,10 @@ pub fn run(cli: Cli) -> Result<(), CommandError> {
         Command::Setup => eileen_runtime::cli::setup().map_err(CommandError::from),
         Command::Doctor { check: Some(DoctorCommand::Claude) } => {
             eileen_harness::cli::doctor_claude().map_err(CommandError::from)
+        }
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        Command::Doctor { check: Some(DoctorCommand::Runtime(DoctorCheck::Audio)) } => {
+            wiring::sound::check::show().map_err(CommandError::from)
         }
         Command::Doctor { check: Some(DoctorCommand::Runtime(check)) } => {
             eileen_runtime::cli::doctor(Some(check)).map_err(CommandError::from)

@@ -1,24 +1,35 @@
-//! What the tests of [`Asks`] play: the person's computer with what is open there. `requests` takes
-//! one rule at a time, `gone` what follows from a request that left by itself, `system` what the
-//! system says when one comes, and `many` agents that have one name or never stop. `drawn` runs
-//! everything in any order.
+//! What the tests of [`Asks`] play: the person's computer with what is open there. `requests` and
+//! `bypass` take one rule at a time, `off` what ends that,
+//! `gone` what follows from a request that left by itself, `system`
+//! what the system says when one comes, and `many` agents that have one name or never stop. `drawn`
+//! runs everything in any order.
 
+mod bypass;
 mod drawn;
 mod gone;
 mod many;
+mod noes;
+mod off;
 mod requests;
 mod system;
 
-use std::io::ErrorKind;
+use std::cell::Cell;
+use std::io::{self, ErrorKind};
 
 use eileen_contracts::ids::{Untrusted, WallTime};
 use eileen_contracts::jobs::Route;
-use eileen_contracts::mesh::{Want, WantCovers, WantText};
+use eileen_contracts::mesh::{Bypass, BypassEnds, Want, WantCovers, WantNeed, WantText};
 use eileen_mesh::agents::{ENDED, NO_AGENT, NOT_OPEN, NOT_YOURS};
 use eileen_mesh::node::Refusal;
-use eileen_platform::CheckWords;
+use eileen_mesh::serve::Shows;
+use eileen_platform::{CheckAnswer, CheckBy, CheckWords};
 
+use super::allow::There;
+use super::check::{IS_OPEN, OPENS, closing};
+use super::record::Row;
 use super::*;
+use crate::mesh::mode::{is_off, title};
+use crate::wiring::person::Unasked;
 
 const SECOND: Duration = Duration::from_secs(1);
 const MINUTE: Duration = Duration::from_mins(1);
@@ -102,11 +113,34 @@ struct Did {
     looks: bool,
     /// Why it cannot, if it says so.
     cannot: Option<PlatformError>,
-    /// The whole of the request that was shown last.
+    /// The whole of what was shown last for the person to answer.
     posed: String,
+    /// Whoever everything can be allowed for.
+    there: There,
+    /// How many ids were drawn.
+    ids: u128,
+    /// Whether the disk takes no row.
+    full: bool,
+    /// The file that takes the rows of today, if it is not `record`.
+    file: &'static str,
+    /// What each computer was told last that is allowed there, and until when.
+    told: BTreeMap<MachineId, Vec<(BypassId, Option<Duration>)>>,
+    /// What it says of each. Without a word here it shows it at once, until its time is over.
+    shows: BTreeMap<u128, Shows>,
+    /// After how many more looks none of them shows any, if that changes between two of them.
+    until_none: Cell<Option<u8>>,
+}
+
+/// The number of an id that [`Did`] drew.
+fn number_of(id: BypassId) -> u128 {
+    id.ulid().random()
 }
 
 impl Out for Did {
+    fn now(&mut self) -> Duration {
+        self.now
+    }
+
     fn columns(&self) -> Option<usize> {
         self.columns
     }
@@ -124,7 +158,9 @@ impl Out for Did {
     fn pose(&mut self, lines: &str) -> Option<Duration> {
         let mut commands =
             lines.lines().filter_map(|line| line.strip_prefix("  command        | run "));
-        self.all.push(format!("asks {}", commands.next().unwrap()));
+        let asks = commands.next().map(|number| format!("asks {number}"));
+        // The one of the bypass mode begins with an empty line too.
+        self.all.push(asks.unwrap_or_else(|| lines.lines().nth(1).unwrap().to_owned()));
         lines.clone_into(&mut self.posed);
         self.now += mem::take(&mut self.stands_still);
         (!self.torn).then_some(self.now)
@@ -153,8 +189,74 @@ impl Out for Did {
             Answer::Yes(Yes::Always) => format!("always to {number}"),
             Answer::No(None) => format!("no to {number}"),
             Answer::No(Some(words)) => format!("no to {number}: {words}"),
+            Answer::Mode(id) => format!("{number} runs by {}", number_of(id)),
             Answer::Rule(rule) => format!("rule for {number}: {}", rule.for_the_agent()),
         });
+    }
+
+    fn there(&self) -> There {
+        self.there.clone()
+    }
+
+    fn id(&mut self) -> BypassId {
+        self.ids += 1;
+        BypassId::from_parts(1, self.ids)
+    }
+
+    fn can_record(&mut self) -> io::Result<()> {
+        if self.full { Err(ErrorKind::StorageFull.into()) } else { Ok(()) }
+    }
+
+    fn records(&mut self, row: &Row<'_>) -> io::Result<()> {
+        self.can_record()?;
+        self.all.push(match row {
+            Row::Began { bypass, target, time } => {
+                let time = time.map(|time| time.as_secs());
+                format!("record: {} began for {}, {time:?}", number_of(*bypass), target.name)
+            }
+            Row::Allowed { bypass, request } => {
+                format!("record: {} by {}", request.number, number_of(*bypass))
+            }
+            Row::Ended { bypass, target: _, why, calls } => {
+                format!("record: {} ended, {why:?}, {calls}", number_of(*bypass))
+            }
+        });
+        Ok(())
+    }
+
+    fn record_file(&self) -> String {
+        if self.file.is_empty() { "record".to_owned() } else { self.file.to_owned() }
+    }
+
+    fn allows(&mut self, machine: &MachineId, all: Vec<Bypass>) {
+        let words = all.iter().map(|one| match one.ends {
+            BypassEnds::After { seconds } => format!(" {} for {seconds}", number_of(one.id)),
+            BypassEnds::TurnedOff => format!(" {}", number_of(one.id)),
+            BypassEnds::Other => panic!("nothing here says that"),
+        });
+        let words: String = words.collect();
+        let computers = &self.there.computers;
+        let label = computers.iter().find(|one| one.machine == *machine).map(|one| &one.label);
+        self.all.push(format!("{} hears:{words}", label.map_or("nobody", String::as_str)));
+        let until = |one: &Bypass| match one.ends {
+            BypassEnds::After { seconds } => Some(self.now + Duration::from_secs(seconds.into())),
+            BypassEnds::TurnedOff | BypassEnds::Other => None,
+        };
+        let told = all.iter().map(|one| (one.id, until(one))).collect();
+        self.told.insert(machine.clone(), told);
+    }
+
+    fn shown(&self, machine: &MachineId, id: BypassId) -> Shows {
+        let mut told = self.told.get(machine).into_iter().flatten();
+        let Some((_, until)) = told.find(|(told, _)| *told == id) else { return Shows::No };
+        match self.until_none.get() {
+            None => {}
+            Some(0) => return Shows::No,
+            Some(looks) => self.until_none.set(Some(looks - 1)),
+        }
+        let is_over = until.is_some_and(|until| until <= self.now);
+        let by_itself = if is_over { Shows::No } else { Shows::Yes };
+        self.shows.get(&number_of(id)).copied().unwrap_or(by_itself)
     }
 }
 
@@ -169,6 +271,7 @@ impl Home {
     }
 
     fn look(&mut self) -> Vec<String> {
+        self.asks.hears();
         self.asks.look(self.open.clone(), self.did.now, &mut self.did);
         self.did()
     }
@@ -207,11 +310,25 @@ impl Home {
     }
 
     fn types_at_once(&mut self, line: &str) -> Vec<String> {
+        if is_off(line) || self.asks.means_off(line) {
+            self.asks.off(self.did.now, &mut self.did);
+            // As the terminal does.
+            let mut did = self.later(Duration::ZERO);
+            did.extend(self.look());
+            return did;
+        }
+        self.asks.hears();
         self.asks.typed(line, self.did.now, self.did.now, &mut self.did);
         self.did()
     }
 
+    /// What the title of the window says.
+    fn title(&self) -> Option<String> {
+        title(&self.asks.on(self.did.now))
+    }
+
     fn checked(&mut self, ended: Result<CheckAnswer, Unasked>) -> Vec<String> {
+        self.asks.hears();
         self.asks.checked(ended, self.did.now, &mut self.did);
         self.did()
     }
@@ -221,6 +338,7 @@ impl Home {
         let request = self.open.iter().find(|request| request.number == number);
         let key = Key::of(request.unwrap());
         let is_over = went.as_ref().map_or_else(is_over, |()| true);
+        self.asks.hears();
         self.asks.settled(&key, went, self.did.now, &mut self.did);
         let mut did = self.did();
         if is_over {
@@ -234,6 +352,7 @@ impl Home {
         let end = self.did.now + by;
         while let Some(due) = self.asks.due().filter(|due| *due <= end) {
             self.did.now = due.max(self.did.now);
+            self.asks.hears();
             self.asks.tick(self.did.now, &mut self.did);
         }
         self.did.now = end;

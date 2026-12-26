@@ -8,12 +8,12 @@ use eileen_contracts::core_io::{AudioCmd, Effect};
 use eileen_contracts::ids::{JobId, MonoTime, SpeakId, TraceCtx, TurnId};
 
 use crate::addressee::content_words;
-use crate::announce::{Announcement, Due};
+use crate::announce::Due;
 use crate::brain::Live;
 use crate::clauses::Cutter;
 use crate::spans::SpeakParent;
 use crate::turn::{Out, Verdict};
-use crate::{Core, Current, Cx, LastSpoken, TimerKind};
+use crate::{Core, Current, Cx, TimerKind};
 
 /// Nanoseconds in a millisecond.
 const NS_PER_MS: u64 = 1_000_000;
@@ -38,6 +38,26 @@ impl AfterStop {
             Self::Say { turn, .. } | Self::GoOn { turn, .. } => *turn,
         }
     }
+}
+
+/// An answer that Eileen did not finish, since the turn `by` started to talk over it. She says the
+/// rest when that turn was not for her, unless she was told anything else, was muted or could not
+/// speak in between ([`Core::finish_answer`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Cut {
+    pub(crate) by: TurnId,
+    /// The turn she was answering.
+    pub(crate) of: TurnId,
+}
+
+/// What Eileen last said, for the follow-up feature.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LastSpoken {
+    pub(crate) at: MonoTime,
+    /// What was heard of it.
+    pub(crate) heard: String,
+    pub(crate) words: Vec<String>,
+    pub(crate) job: Option<JobId>,
 }
 
 /// What an utterance belongs to: a turn it answers, or a job it announces.
@@ -118,10 +138,13 @@ impl Core {
         if !self.turns.speak(speak, cause, &voice, clauses, &mut out) {
             return None;
         }
-        self.floor.over();
+        self.floor.speaks(cause == SpeakCause::Reply);
         self.hud.clear();
+        if cause != SpeakCause::Approval {
+            self.credits.says_something_else(cx.now);
+        }
         let Owner { turn, job } = owner;
-        self.current = Some(Current { speak, cause, turn, job, show_rest: false });
+        self.current = Some(Current { speak, cause, turn, job, show_rest: false, news: None });
         let parent = owner.turn.map_or(SpeakParent::Root, SpeakParent::Turn);
         self.spans.open_speak(speak, parent, cause, chars);
         self.apply(cx, out);
@@ -148,13 +171,23 @@ impl Core {
     /// What the utterance `speak` belongs to, while it holds the floor.
     fn owner_of(&self, speak: SpeakId) -> Owner {
         self.current
+            .as_ref()
             .filter(|current| current.speak == speak)
             .map_or_else(Owner::default, |current| Owner { turn: current.turn, job: current.job })
     }
 
+    /// The turn that Eileen is answering aloud.
+    pub(crate) fn answering(&self) -> Option<TurnId> {
+        self.current
+            .as_ref()
+            .filter(|current| current.cause == SpeakCause::Reply)
+            .filter(|current| self.turns.speaking() == Some(current.speak))
+            .and_then(|current| current.turn)
+    }
+
     /// The correlation of the utterance holding the floor.
     fn current_ctx(&self) -> TraceCtx {
-        self.current.map_or_else(TraceCtx::default, |current| TraceCtx {
+        self.current.as_ref().map_or_else(TraceCtx::default, |current| TraceCtx {
             turn: current.turn,
             job: current.job,
             call: None,
@@ -206,12 +239,17 @@ impl Core {
         // While a question waits for this report, the line is what says that it was taken. Talk
         // that may not be for her takes no line.
         let asked = matches!(&self.after_stop, Some(AfterStop::Brain(live)) if !live.unsure());
+        // No speaker took her question about paid credits, so the user reads it on the HUD.
+        let approval = self.current.as_ref().is_some_and(|now| now.cause == SpeakCause::Approval);
+        if approval && (!interrupted || self.no_speaker) {
+            self.credits.asked_aloud(cx.now, self.config.config.approvals.voice_window_s);
+        }
         if let Some(current) = self.current.take().filter(|current| current.show_rest)
             && let Some(rest) = self.turns.rest()
         {
-            if self.no_speaker && current.cause == SpeakCause::Announcement {
+            if let Some(line) = current.news.filter(|_| self.no_speaker) {
                 // It waits for a speaker with the other news, to be told from its beginning.
-                self.announcements.put_back(Announcement { job: owner.job, text: text.clone() });
+                self.announcements.put_back(line);
                 self.turns.forget_rest();
             } else if !asked {
                 // A mute or a call cut playback short. More of the reply may have reached the HUD
@@ -220,8 +258,16 @@ impl Core {
                 self.hud.lead(owner, rest);
             }
         }
-        self.last_spoken =
-            Some(LastSpoken { at: cx.now, words: content_words(&text), job: owner.job });
+        if approval {
+            // "Go on" has her ask it whole, and listen for the answer.
+            self.turns.forget_rest();
+        }
+        self.last_spoken = Some(LastSpoken {
+            at: cx.now,
+            heard: text.chars().take(heard_chars as usize).collect(),
+            words: content_words(&text),
+            job: owner.job,
+        });
         let conversation = self.config.config.conversation;
         let until = self.window.spoke(cx.now, conversation.follow_up_s, conversation.window_s);
         let until_ms =
@@ -274,6 +320,7 @@ impl Core {
     /// known, what the user had not heard goes to the HUD, and when it was the reply in flight, the
     /// rest of the reply follows it there. A stop already owed keeps its rest for "go on".
     fn silence_to_hud(&mut self) {
+        self.cut = None;
         if let Some(speak) = self.turns.speaking() {
             if let Some(current) = self.current.as_mut() {
                 current.show_rest = true;
@@ -345,11 +392,12 @@ impl Core {
         // Without a speaker the HUD shows what waits, so this waits for no pause.
         if self.no_speaker
             && !self.turns.mic_in_use_elsewhere()
-            && let Some(text) = self.announcements.take_summary()
+            && let Some(summary) = self.announcements.take_summary()
         {
-            self.announcements.push(Announcement { job: None, text });
+            self.announcements.push(summary);
         }
-        let quiet = self.turns.quiet() && self.can_be_heard();
+        // While the user can answer her aloud she says nothing else.
+        let quiet = self.turns.quiet() && self.can_be_heard() && !self.credits.listens(cx.now);
         let called = self.floor.open_call(cx.now).filter(|_| quiet && self.announcements.waiting());
         self.announcements.note_quiet(quiet && called.is_none(), cx.now);
         if let Some(until) = called {
@@ -358,16 +406,20 @@ impl Core {
         match self.announcements.due(cx.now) {
             Due::Never => {}
             Due::At(at) => self.timers.set(cx, TimerKind::Announce, at),
+            Due::Now if self.announcements.take_question() => self.ask_aloud(cx),
             Due::Now => {
                 let of_the_panel = self.announcements.next_is_of_the_panel();
-                if let Some(summary) = self.announcements.take_summary() {
-                    self.say(cx, Owner::default(), SpeakCause::Announcement, &summary);
-                } else if let Some(next) = self.announcements.pop() {
-                    let owner = Owner { turn: None, job: next.job };
-                    self.say(cx, owner, SpeakCause::Announcement, &next.text);
-                    if of_the_panel {
-                        self.hud.told_of_answer();
-                    }
+                let summary = self.announcements.take_summary();
+                let of_the_panel = of_the_panel && summary.is_none();
+                let Some(next) = summary.or_else(|| self.announcements.pop()) else { return };
+                let owner = Owner { turn: None, job: next.job };
+                let words = next.words(cx.at, &self.config.local_time);
+                let said = self.say(cx, owner, SpeakCause::Announcement, &words);
+                if let Some(current) = self.current.as_mut().filter(|_| said.is_some()) {
+                    current.news = Some(next);
+                }
+                if of_the_panel {
+                    self.hud.told_of_answer();
                 }
             }
         }

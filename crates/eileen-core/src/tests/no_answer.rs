@@ -279,7 +279,7 @@ fn found(session: WorkerSessionId, summary: &str) -> Input {
 
 /// The user says `words`, and all the brain does about them so far is to start a lookup that nobody
 /// asked for, which it may do once she has answered a deep question.
-fn looked_up_unasked(words: &str) -> (Harness, TurnId, WorkerSessionId) {
+pub(super) fn looked_up_unasked(words: &str) -> (Harness, TurnId, WorkerSessionId) {
     let mut config = CoreConfig::default();
     config.config.anticipation.enabled = true;
     let mut h = Harness::with(config, vec!["and streams"]);

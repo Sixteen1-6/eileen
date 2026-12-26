@@ -252,7 +252,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   then carry it. Since `wp3/question-while-starting` an interrupt after a turn's init also ends
   that turn's delays. A `permission_request` line ends the run with `RunError::NotPlayed` and
   plays nothing after it, never a silent allow, until `wp3/approval-contract` plays the
-  guard and `approve` (above). The first five scripts in `tests/harness-scripts/` (a worker
+  guard and `approve` (above); since `amend/hook-words` the guard is asked, and the run ends only
+  when it decides something or gives no answer. The first five scripts in `tests/harness-scripts/` (a worker
   job that writes `hello.txt` and narrates, a `Skill` call, a crash mid-turn, a malformed line
   and a two-turn brain conversation with text deltas) are derived from the approval contract
   test's recorded runs, and the folder's README names each one's source. Their `system/init`
@@ -1089,7 +1090,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     and
     `eileen-harness::session::endpoints::tests::a_start_error_the_user_can_be_told_is_refused_before_its_exit_and_others_only_exit`.
 
-- `wp3/service-events` (feature, the code behind `amend/turn-failures`): a session says when a call
+- `wp3/service-events` (feature, the code behind #1410): a session says when a call
   to the model gets no answer, and why, so that the core can tell the user.
   - **What was wrong.** The CLI's retry lines gave no event, and a turn that failed came to the core
     without a reason. A plan whose limit is used up, a computer that is offline and a vendor that is
@@ -1157,9 +1158,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     read too, but not their time: they give an hour in the computer's own zone and no day.
   - **Not recorded yet**: none of these lines in Eileen's own session. The stand-in plays them in the
     shapes of those pages.
-  - **Left.** The plan's usage does not reach the core yet: the driver has to keep one `PlanWindows`
-    for the account (section 2.3, "Plan usage"). What becomes of the words before a `starts_over` is
-    the core's to say. hello-halo takes them back at the retry line, which words that were spoken do
+  - **Left.** The plan's usage does not reach the core yet (`wp3/plan-usage` does that). What becomes
+    of the words before a `starts_over` is the core's to say. hello-halo takes them back at the retry line, which words that were spoken do
     not allow.
   - Tests: `eileen-harness::stream::service::tests::*`, `stream::plan::tests::*`,
     `worker::claude::tests::failed_turn::why_a_call_failed_comes_just_before_the_line_that_says_it`,
@@ -1172,6 +1172,40 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     `it::brain::a_failed_call_that_is_no_missing_sign_in_is_not_told_as_one`. The `stream_json_line`
     target reads each line as a session does, before and after a call that was refused, with three
     new seeds.
+- `wp3/missing-cli` (feature, the code behind #1410): a job whose CLI is not there says so. A brain
+  that finds none says "I can't find a Claude Code that I know how to start" and offers
+  `eileen doctor claude`. A worker gave only `Exited`, and its job failed with "the worker stopped before it
+  finished". Now `refused_start` judges a start that failed as `StartError::brain_end` does for a
+  brain, and a failed lookup of the model's name, which comes before the session and uses the same
+  CLI, goes through it too. Both give `Refused { reason: CliNotFound }`, then `Exited`.
+  Tests: `eileen-stub-harness::it::component::a_cli_that_is_not_there_is_refused_then_exits`,
+  `eileen-harness::worker::claude::tests::a_worker_without_a_located_cli_refuses_to_start` and
+  `eileen-harness::session::endpoints::tests::a_start_error_the_user_can_be_told_is_refused_before_its_exit_and_others_only_exit`.
+- `wp3/plan-usage` (feature, BUILD.md section 2.3, "Plan usage" and "When answers begin to cost
+  extra"): the core hears how much of the plan is used, and that credits pay for an answer.
+  - **What was wrong.** The driver read each `rate_limit_event` and gave the core nothing. So the core
+    could not know that a limit was used up before a call was refused, nor that the vendor went on
+    and billed for it, and `anticipation` never had the percentage that it asks for.
+  - **Now.** The driver gives a `RateLimit` for each event, as it comes, so before the end of the
+    answer that credits paid for. `stream::Plan` has the account's windows for all sessions, since
+    each hears of one window at a time and only when something about it is new to that session. The
+    window that counts one model alone stays with the session: another one can have another model.
+    An event without a percentage leaves the one that was known until the reset. One that is about
+    the credits and no window of the plan (`overage`), or about a window that the driver doesn't
+    know, says that they pay too, with no time, since only the limit's own reset would be one.
+    `PaidCredits` has room for one limit. So an event about the window of one model tells of that one
+    when credits pay for it, and any other event of the plan's own first: each has its own reset.
+  - Such an event is no sign of life: it does not restart the brain's 30 seconds of silence.
+  - Read first: claude-agent-acp (agentclientprotocol/claude-agent-acp at 05afa93d,
+    `quota-status.ts`) keeps the windows for each session, so a new one knows nothing of a limit that
+    the others ran into. Better here: one record for the account.
+  - **Left.** The plan's two windows are told as one limit, until the later reset. A restart begins
+    with an empty record until the next event. A limit that ends before its reset, as when the user
+    moves to a bigger plan, counts as paid for until an event about the same window comes (BUILD.md
+    section 3.3.8).
+  - Tests: `eileen-harness::stream::plan::tests::sessions_share_the_plans_windows_and_not_the_one_of_their_model`,
+    `eileen-stub-harness::it::service::a_brain_tells_of_paid_credits_before_the_end_of_the_answer_they_paid_for`
+    and `it::service::two_workers_share_what_they_hear_of_the_plan`.
 
 - `amend/session-input` (`type: amendment`): two ways into a session that went past Eileen, found
   while an agent on a Mesh node was reviewed.
@@ -1236,6 +1270,51 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     `git diff` stay right.
   - Test: `session::env::tests::a_worker_s_command_runs_where_it_was_judged_and_git_writes_nothing_beside_it`.
     Not tried with the real CLI.
+- `amend/hook-words` (`type: amendment`): the guard's answer to `PreToolUse` can bring words for the
+  model (sections 2.5, 2.20 and 3.3.3, decision D109). Nothing says any yet: the Mesh node does so
+  in a pull request of its own.
+  - **What was missing.** An agent in the middle of a task could not hear that the user's bypass
+    mode began or ended. The CLI would read a user line in the turn that is under way, with one
+    result for both ([Agent SDK](https://code.claude.com/docs/en/agent-sdk/typescript#sdkusermessage),
+    `priority`), so Eileen holds one back until that turn is over. And a decision's reason reaches
+    the model only when the call is refused.
+  - **Now** `HookDecision::Tell { words }` decides nothing and says something, and `Ask` has `words`
+    of its own. A `deny` needs none, since the model reads its reason. `loopback/hooks.rs` writes
+    the words as the CLI's `additionalContext`, whole or, when there are none or more than 1,000
+    characters, not at all: a part of them could say something else. The log then says for which
+    session. They stand inside the decision, so whatever hands a decision on hands them on too.
+  - **A known limit: words can be lost.** The endpoint gives a call its own `deny` when no decision
+    came in time. One that comes later is dropped with its words, and nobody is told. So words count
+    as said only when the result of their call has come and is not that `deny`. Until then whoever
+    has them says them again with the next call.
+  - **Which CLI.** The field works for `PreToolUse` since 2.1.9, and since 2.1.110 also when the
+    call fails ([changelog](https://github.com/anthropics/claude-code/blob/main/CHANGELOG.md)). The
+    oldest CLI that Eileen takes is 2.1.295.
+  - **Read**, on 2026-12-25, how others tell a model that what it may do has changed. Codex
+    ([`permissions_instructions.rs`](https://github.com/openai/codex/blob/f8cc658d46/codex-rs/prompts/src/permissions_instructions.rs),
+    [its tests](https://github.com/openai/codex/blob/f8cc658d46/codex-rs/core/tests/suite/permissions_messages.rs))
+    adds a message of its own to the next turn, and none when nothing changed. Gemini CLI
+    ([`setApprovalMode`](https://github.com/google-gemini/gemini-cli/blob/65067659da/packages/core/src/config/config.ts#L2837))
+    writes its system prompt anew. opencode
+    ([`instruction-state.ts`](https://github.com/sst/opencode/blob/16cf4bee32b7d609fbd7e6116464d10e2fff60dc/packages/core/src/session/instruction-state.ts))
+    keeps what the model was last told, compares before every request, and says only what differs, so
+    its model hears it in the middle of a turn.
+  - **Taken**: opencode's rule that a change is said once, by whoever knows what was said last, and
+    in a turn that is under way. **Better than** a message for the next turn: the first call after a
+    change brings the words, so the agent hears of it when it matters, and no turn begins for it.
+  - **The stub** asks the guard about a `permission_request` line, by the session's own settings
+    file and environment, and writes the CLI's `hook_started` and `hook_response`, which hold the
+    answer as it came. `it::guard` reads the words there. About an answer it is as strict as the
+    CLI, by [its page](https://code.claude.com/docs/en/hooks#http-response-handling) and the recorded runs:
+    the hook must be registered as `session.rs` does, its timeout is for the whole exchange, an
+    answer with nothing in it decides nothing, and one that is not the output of such a hook stops
+    the call. With no decision only a tool that `--allowedTools` lists runs, as in
+    `pr-unlisted-dontAsk`, and in the CLI's bypass each that `--disallowedTools` does not name.
+    What the CLI keeps back by itself, as a write to `.git` or an `rm` of a home folder, the stub
+    lets run. That and what else differs stands in `guard.rs`.
+  - **Not seen yet**: what a real CLI does with the field beside an `ask` that `approve` then
+    answers. Its page gives the field for every decision. The owner-run contract test
+    (`wp3/approval-contract`) should look.
 
 - `amend/bypass-session` (`type: amendment`): a worker's session goes into the CLI's own bypass
   while the user's bypass mode covers it, and back (sections 2.5, 2.20 and 3.3.8, decision D109).
@@ -1475,6 +1554,18 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   and a wrong guess would lose the CLI again. The error of a search that passes over every copy
   names them and says why, because a run logs that error alone: the log of that second run said
   "1 passed over", and only `eileen doctor claude` told which.
+- Each start of a Claude process looks for `claude` again (`locate/again.rs`): a brain, a worker and
+  the lookup of a model's full id. Eileen runs for days, and Claude Code updates itself meanwhile
+  and in time removes old releases, so the path found as she starts stops being true. Someone who
+  installs or updates it after a refusal no longer has to start her again either. Read for it:
+  claude-agent-sdk 0.2.205, which searches at each `connect`, off its event loop
+  (`_internal/transport/subprocess_cli.py`). Taken from it: the search at every start, on a
+  blocking thread. Added: the program from Eileen's start is used when the search finds none she
+  can use, as with a release in a layout she does not know yet, and the search ends at the
+  session's init deadline, so a folder on a dead network drive cannot hold a brain for ever. Left as
+  it is: the version under which model ids are kept is the one from her start, so a new release is
+  asked for them once she starts again; full ids stay good meanwhile. `eileen mesh serve` still
+  decides at its start whether it offers Claude.
 - `wp3/text-ends` (`type: fix`): each text of a brain's turn has an end, and one that did not stream
   is told.
   - **What was wrong:** the core got the words of the partial messages and nothing else, and they do
@@ -1608,12 +1699,13 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   serialized. An input whose text is over 2 KB becomes the first 2 KB of that text as a JSON
   string.
 - A `rate_limit_event` reports one window, and `PlanUsage.resets_at` is the nearer window's
-  reset, so the mappings give no `RateLimit` event; the driver (`wp3/worker-brain`) keeps one
-  `PlanWindows` for the account, passes each `RateLimit` line and the current time to
-  `PlanWindows::update`, and sends the merged `PlanUsage`. A window past its reset is left out
+  reset, so the mappings give no `RateLimit` event; the driver (`wp3/plan-usage`) keeps one
+  `PlanWindows` for the account in `stream::Plan`, puts each `RateLimit` line into it with the
+  current time, and sends the merged `PlanUsage`. A window past its reset is left out
   until an event reports it again. The per-model windows (`seven_day_opus`,
   `seven_day_sonnet`) say only whether calls are refused or paid for with credits, since `PlanUsage`
-  has no percentage for them. Any other window is `Unknown`.
+  has no percentage for them, and so does an event about the credits themselves. Any other window is
+  `Unknown` unless credits pay for the call.
 - Worker text and narration come from the whole assistant message, because narration needs
   whole lines; the brain speaks from partial deltas, and the whole message then ends its text and
   adds what did not come that way (`wp3/text-ends`), so nothing is spoken twice or lost.

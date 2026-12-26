@@ -23,9 +23,9 @@
 //!   config and environment, the flag constants the nightly CLI drift job reads
 //!   ([`session::CLAUDE_FLAGS`], [`session::CLAUDE_UNLISTED_FLAGS`]), and its endpoints'
 //!   lifecycle over [`SessionEndpoints`] ([`session::endpoints`]).
-//! - Finding the real `claude` executable ([`locate`]): through npm's shim or the native
-//!   installer's layout, with its version and the oldest Eileen runs ([`locate::MIN_CLI`]); and the full
-//!   id each model alias names under that version, from the CLI's own model list or a one-turn
+//! - Finding the real `claude` executable ([`locate`]), again at every start of a process, since an
+//!   update can move it: through npm's shim or the native installer's layout, with its version and
+//!   the oldest Eileen runs ([`locate::MIN_CLI`]); and the full id each model alias names under that version, from the CLI's own model list or a one-turn
 //!   probe, resolved when a session first needs it and kept in `run/models.json` under a known
 //!   CLI version, or for the run only when the version is unknown ([`models`]). Off Windows, the
 //!   toolchain folders a coding worker's `PATH` gets too ([`locate::toolchain_dirs`]).
@@ -315,7 +315,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::locate::ClaudeVersion;
+use crate::locate::{ClaudeVersion, LocateEnv};
+use crate::stream::Plan;
 pub use brain::{
     AnyBrain, BrainBackend, BrainBenchResult, BrainSuite, ClaudeBrain, CodexBrain, DeepSeekBrain,
     LocalBrain, brain_benchmark, brain_for,
@@ -360,6 +361,10 @@ pub struct HarnessConfig {
     /// The absolute path of the real `claude` executable, which the runtime fills from
     /// [`locate`]. Empty until then, and a worker refuses to start without it.
     pub claude_exe: PathBuf,
+    /// Where each start looks for `claude` again, since an update can move it while Eileen runs;
+    /// `claude_exe` is for when that finds nothing. `None` for a run that names its CLI, as a
+    /// test's stub does, which then starts `claude_exe` alone.
+    pub search: Option<LocateEnv>,
     /// What the runtime read from the user's machine, from which each session's environment is
     /// built (section 2.12).
     pub host: session::HostEnv,
@@ -372,6 +377,8 @@ pub struct HarnessConfig {
     /// a worker has. The composition root answers the dispatcher from a clone of it, which asks
     /// for the origin of each session's tool calls (section 2.12).
     pub doing: Doing,
+    /// What the sessions hear of the account's plan, kept for all of them together.
+    pub plan: Plan,
     /// How long a session may take from its spawn to being ready for its job, and then a worker to
     /// begin it ([`INIT_DEADLINE`]).
     pub init_deadline: Duration,
@@ -419,9 +426,11 @@ impl Default for HarnessConfig {
             shim_exe: PathBuf::new(),
             mcp: McpConfig::default(),
             claude_exe: PathBuf::new(),
+            search: None,
             host: session::HostEnv::default(),
             jobs: None,
             doing: Doing::default(),
+            plan: Plan::default(),
             init_deadline: INIT_DEADLINE,
             brain: None,
             models: RoutingConfig::default().models,
@@ -452,7 +461,8 @@ pub enum DriverError {
         /// The command.
         command: &'static str,
     },
-    /// `HarnessConfig::claude_exe` is not an absolute path: the CLI was not located.
+    /// No search finds a CLI, and `HarnessConfig::claude_exe` is not an absolute path: there was
+    /// none as Eileen started either.
     #[error("the claude executable has not been located")]
     NoExecutable,
     /// The session's files could not be built.

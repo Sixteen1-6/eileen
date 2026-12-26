@@ -14,11 +14,14 @@ use eileen_contracts::core_io::Effect;
 use eileen_contracts::hud::{
     HeardLine, HudJob, HudLayout, HudPanel, HudState, Indicators, MAX_LINE_BYTES, MuteMark,
 };
-use eileen_contracts::ids::{JobId, MonoTime, Personal, TraceCtx, TurnId, Untrusted};
+use eileen_contracts::ids::{JobId, MonoTime, Personal, TraceCtx, TurnId, Untrusted, WallTime};
 use eileen_contracts::jobs::Job;
 
+use crate::announce::Announcement;
+use crate::clock::LocalTime;
 use crate::speech::Owner;
 use crate::turn::Phase;
+use crate::unserved::Cause;
 use crate::{Core, Cx, announce};
 
 /// The HUD state's own version (section 3.3.6): 2 since `MuteMark`.
@@ -105,8 +108,8 @@ pub(crate) struct Hud {
     line: Option<String>,
     /// What the line belongs to: text is added only to a line of the same owner.
     owner: Owner,
-    /// The line was cut at its limit and takes no more.
-    full: bool,
+    /// How many bytes of its text the line had no room for. It takes no more once there are any.
+    cut_off: usize,
     /// The current topic determines whether an answer stays on the screen alone.
     request: Option<Request>,
     /// The panel is independent of the fallback line for speech.
@@ -121,15 +124,36 @@ pub(crate) struct Hud {
     /// started.
     answers: u64,
     /// One lookup hint beside the panel, independent of a reply still streaming in.
-    hint: Option<String>,
+    hint: Option<Hint>,
     /// Words that were not for Eileen, whole, while they show greyed. In memory only.
     greyed: Option<(TurnId, String)>,
-    /// The latest job notice during a call, separate from the streamed reply.
-    notice: Option<HudJob>,
+    /// The latest job notice during a call, separate from the streamed reply: the job's row, and
+    /// its line, which is put into words each time it is shown.
+    notice: Option<(HudJob, Announcement)>,
     /// The state last sent without the panel. A panel change invalidates it.
     sent: Option<HudState>,
     /// Whether the panel last sent had the deep answer under the reply.
     sent_both: bool,
+}
+
+/// What came of the last lookup that nobody asked for, with its name.
+#[derive(Debug, Clone, PartialEq)]
+enum Hint {
+    Found(String),
+    Nothing(String),
+    /// It failed for a cause outside it.
+    Failed(String, Cause),
+}
+
+impl Hint {
+    /// What the HUD shows of it at `now`: a cause can name a time.
+    fn words(&self, now: WallTime, local: &LocalTime) -> String {
+        match self {
+            Self::Found(name) => format!("Also looked up {name}."),
+            Self::Nothing(name) => announce::nothing_found(name),
+            Self::Failed(name, cause) => announce::not_looked_up(name, &cause.why(now, local)),
+        }
+    }
 }
 
 impl Hud {
@@ -178,11 +202,12 @@ impl Hud {
     /// A title is at most four words, but any one word can be arbitrarily long.
     pub(crate) fn lookup_hint(&mut self, name: &str, found: bool) {
         let name = crate::job::cut(name, 80);
-        self.hint = Some(if found {
-            format!("Also looked up {name}.")
-        } else {
-            announce::nothing_found(&name)
-        });
+        self.hint = Some(if found { Hint::Found(name) } else { Hint::Nothing(name) });
+    }
+
+    /// A lookup that nobody asked for failed, for a cause outside it.
+    pub(crate) fn lookup_failed(&mut self, name: &str, cause: Cause) {
+        self.hint = Some(Hint::Failed(crate::job::cut(name, 80), cause));
     }
 
     /// Closes the panel, and tells whether it is empty now. A deep answer under the reply there
@@ -208,9 +233,10 @@ impl Hud {
         self.hint = None;
         self.under = None;
         let name = crate::job::cut(name, 80);
+        let named = self.names_the_answer();
         self.answer_by = Some(PanelOf::Job { name, told: false, named: false });
         self.answers = self.answers.wrapping_add(1);
-        self.set_answer(text);
+        self.set_answer(text, named);
     }
 
     /// Eileen has said what the deep answer on the panel tells, or that it is there.
@@ -222,7 +248,7 @@ impl Hud {
         }
     }
 
-    /// Shows the screen part of `turn`'s reply on the panel, and tells whether the panel changed.
+    /// Shows the screen part of `turn`'s reply on the panel, and tells whether its text changed.
     /// Unless that is the whole of it, a panel that begins with it and has more stays: a table
     /// shown twice would shrink to its first line and grow again, or stay so. A deep answer that
     /// Eileen has not told of stays under the reply: the user asked for it too and may not have
@@ -239,6 +265,7 @@ impl Hud {
             return false;
         }
         let same = panel == text;
+        let named = self.names_the_answer();
         let mut whole = part == ScreenPart::Whole;
         self.under = match self.answer_by.take() {
             Some(PanelOf::Job { name, told, .. }) => {
@@ -253,7 +280,7 @@ impl Hud {
             None => None,
         };
         self.answer_by = Some(PanelOf::Reply { turn, whole });
-        self.set_answer(text)
+        self.set_answer(text, named)
     }
 
     /// How many deep answers the panel has shown: a reply that started before the latest leaves
@@ -287,10 +314,27 @@ impl Hud {
         self.closed == Some(turn)
     }
 
-    fn set_answer(&mut self, text: &str) -> bool {
+    /// Takes `turn`'s reply off the panel, as if it had not come. The user has not closed it, so
+    /// more of it may.
+    pub(crate) fn take_back_reply(&mut self, turn: TurnId) {
+        if self.shows_reply_of(turn) {
+            let closed = self.closed;
+            self.dismiss_panel();
+            self.closed = closed;
+        }
+    }
+
+    /// Whether the answer on the panel has its job's name above it.
+    const fn names_the_answer(&self) -> bool {
+        matches!(self.answer_by, Some(PanelOf::Job { named: true, .. }))
+    }
+
+    /// Puts `text` on the panel, and tells whether that is another one. The HUD gets the same text
+    /// again without the name that stood above it (`named`).
+    fn set_answer(&mut self, text: &str, named: bool) -> bool {
         let panel = Some(Untrusted::new(escaped_within(text, ANSWER_MAX_BYTES)));
         let changed = self.answer != panel;
-        if changed {
+        if changed || named {
             self.answer = panel;
             self.sent = None;
         }
@@ -315,8 +359,8 @@ impl Hud {
     }
 
     /// Keep the reply's owner and all its clauses when a job ends mid-answer.
-    pub(crate) fn job_notice(&mut self, job: &Job, text: &str) {
-        self.notice = Some(row(job, escaped_within(text, NOTICE_MAX_BYTES)));
+    pub(crate) fn job_notice(&mut self, job: &Job, line: Announcement) {
+        self.notice = Some((row(job, String::new()), line));
     }
 
     /// Shows `text` as a new line belonging to `owner`; empty text changes nothing.
@@ -327,7 +371,7 @@ impl Hud {
         }
         self.line = None;
         self.owner = owner;
-        self.full = false;
+        self.cut_off = 0;
         self.push(text);
     }
 
@@ -351,16 +395,17 @@ impl Hud {
         if self.line.is_some() && self.owner != owner {
             return;
         }
-        let rest = self.line.take();
+        let (rest, cut_off) = (self.line.take(), self.cut_off);
         self.show(owner, text);
         if let Some(rest) = rest {
             self.push(&rest);
+            self.cut_off = self.cut_off.saturating_add(cut_off);
         }
     }
 
     /// Shows `text` before the line when the line is `owner`'s, and as a new line otherwise.
     pub(crate) fn first(&mut self, owner: Owner, text: &str) {
-        if self.line.is_some() && self.owner == owner {
+        if self.has_line_of(owner) {
             self.lead(owner, text);
         } else {
             self.show(owner, text);
@@ -371,7 +416,7 @@ impl Hud {
     /// that the user closed.
     pub(crate) fn answered(&self) -> bool {
         self.request.is_some_and(|Request { turn, .. }| {
-            (self.line.is_some() && self.owner == Owner::turn(turn))
+            self.has_line_of(Owner::turn(turn))
                 || self.shows_reply_of(turn)
                 || self.closed_reply_of(turn)
         })
@@ -380,13 +425,19 @@ impl Hud {
     /// The words of the line, without the mark of a cut.
     fn words(&self) -> Option<&str> {
         let line = self.line.as_deref()?;
-        line.strip_suffix(CUT).filter(|_| self.full).or(Some(line))
+        line.strip_suffix(CUT).filter(|_| self.cut_off > 0).or(Some(line))
+    }
+
+    /// Whether the line is `owner`'s.
+    pub(crate) fn has_line_of(&self, owner: Owner) -> bool {
+        self.line.is_some() && self.owner == owner
     }
 
     /// Whether the line has `text` in it, or begins with as much of it as a line holds.
     pub(crate) fn line_has(&self, text: &str) -> bool {
         let text = text.trim();
-        self.words().is_some_and(|line| line.contains(text) || self.full && text.starts_with(line))
+        self.words()
+            .is_some_and(|line| line.contains(text) || self.cut_off > 0 && text.starts_with(line))
     }
 
     /// The words of the line, when all of `text` is among them.
@@ -396,7 +447,8 @@ impl Hud {
 
     /// Adds `text` after a space, cutting the line at its limit on a character boundary.
     fn push(&mut self, text: &str) {
-        if self.full {
+        if self.cut_off > 0 {
+            self.cut_off = self.cut_off.saturating_add(1 + text.len());
             return;
         }
         let line = self.line.get_or_insert_with(String::new);
@@ -405,16 +457,37 @@ impl Hud {
         }
         line.push_str(text);
         if line.len() > LINE_MAX_BYTES {
-            let mut end = LINE_MAX_BYTES.saturating_sub(CUT.len());
-            while !line.is_char_boundary(end) {
-                end = end.saturating_sub(1);
-            }
-            line.truncate(end);
-            let kept = line.trim_end().len();
-            line.truncate(kept);
+            let all = line.len();
+            cut_at(line, LINE_MAX_BYTES.saturating_sub(CUT.len()));
+            self.cut_off = all.saturating_sub(line.len());
             line.push_str(CUT);
-            self.full = true;
         }
+    }
+
+    /// Takes the last `bytes` that were put on the line off it when it is `owner`'s, counting one
+    /// for the space before each text, and tells whether it had them all.
+    pub(crate) fn take_back_last(&mut self, owner: Owner, bytes: usize) -> bool {
+        if bytes == 0 {
+            return true;
+        }
+        let Some(mut line) = self.words().filter(|_| self.owner == owner).map(str::to_owned) else {
+            return false;
+        };
+        let shown = bytes.saturating_sub(self.cut_off);
+        self.cut_off = self.cut_off.saturating_sub(bytes);
+        // The first text there has no space before it.
+        let had_all = shown <= line.len() + 1;
+        let end = line.len().saturating_sub(shown);
+        cut_at(&mut line, end);
+        if line.is_empty() {
+            self.clear();
+            return had_all;
+        }
+        if self.cut_off > 0 {
+            line.push_str(CUT);
+        }
+        self.line = Some(line);
+        had_all
     }
 
     /// Takes back the line when it is `owner`'s.
@@ -427,7 +500,7 @@ impl Hud {
     /// Clears the line for a new reply.
     pub(crate) fn clear(&mut self) {
         self.line = None;
-        self.full = false;
+        self.cut_off = 0;
     }
 
     /// The line, for tests.
@@ -435,6 +508,15 @@ impl Hud {
     pub(crate) fn line(&self) -> Option<&str> {
         self.line.as_deref()
     }
+}
+
+/// Cuts `line` to `end` bytes at most, on a character boundary and with no space at its end.
+fn cut_at(line: &mut String, mut end: usize) {
+    while !line.is_char_boundary(end) {
+        end = end.saturating_sub(1);
+    }
+    line.truncate(end);
+    line.truncate(line.trim_end().len());
 }
 
 /// The longest prefix of `text` that takes at most `max` bytes once JSON escapes it, ending
@@ -496,26 +578,30 @@ impl Core {
     /// What the line shows, and the rows of jobs beside it. News hides no words of a reply and no
     /// other news, since the HUD may be all that the user gets of either. It takes the line, which
     /// shows more of it than a row does, only when that is free and not about to have an answer.
-    fn line_and_rows(&self) -> (Option<String>, Vec<HudJob>) {
+    fn line_and_rows(&self, now: WallTime) -> (Option<String>, Vec<HudJob>) {
         // The visual routing cue lasts until the first clause, even across release. It is all that
         // says that a question was taken when neither an earcon nor her voice can.
         let quiet = !self.can_be_heard() || self.brain_during_call();
         let mut line = self.hud.line.clone().or_else(|| {
-            (quiet && self.turns.thinking().is_some() && self.brain.may_answer())
-                .then(|| "Thinking...".to_owned())
+            let thinking = quiet && self.turns.thinking().is_some() && self.brain.may_answer();
+            let trying_again = self.brain.trying_again();
+            trying_again.or_else(|| thinking.then_some("Thinking...")).map(str::to_owned)
         });
         let mut rows = Vec::new();
-        if let Some(notice) = &self.hud.notice {
+        if let Some((row, notice)) = &self.hud.notice {
+            let text = notice.words(now, &self.config.local_time);
+            let text = escaped_within(&text, NOTICE_MAX_BYTES);
             if line.is_some() {
-                rows.push(notice.clone());
+                rows.push(HudJob { line: Some(Untrusted::new(text)), ..row.clone() });
             } else {
-                line = notice.line.as_ref().map(|line| line.get().clone());
+                line = Some(text);
             }
         }
         let answering = matches!(self.turns.phase(), Phase::Thinking | Phase::Speaking)
             || self.turns.waiting_for_stop();
         for news in self.announcements.lines().filter(|_| self.no_speaker) {
-            let text = escaped_within(&news.text, NEWS_MAX_BYTES);
+            let text = news.words(now, &self.config.local_time);
+            let text = escaped_within(&text, NEWS_MAX_BYTES);
             let job = news.job.and_then(|job| self.jobs.registry.get(job));
             match (&mut line, job) {
                 (Some(_), Some(job)) => rows.push(row(job, text)),
@@ -534,7 +620,8 @@ impl Core {
         if !in_call {
             self.hud.notice = None;
         }
-        let (speaking, jobs) = self.line_and_rows();
+        let (speaking, jobs) = self.line_and_rows(cx.at);
+        let hint = self.hud.hint.as_ref().map(|hint| hint.words(cx.at, &self.config.local_time));
         let mut state = HudState {
             v: STATE_VERSION,
             layout: layout(self.config.config.hud),
@@ -550,13 +637,13 @@ impl Core {
             }),
             speaking,
             jobs,
-            approvals: Vec::new(),
+            approvals: self.credits_row(cx).into_iter().collect(),
             intent: None,
             input_lock: None,
             lease: None,
             watch: None,
             panel: None,
-            suggestions: self.hud.hint.iter().cloned().collect(),
+            suggestions: hint.into_iter().collect(),
             first_run: None,
             indicators: Indicators::default(),
         };

@@ -105,10 +105,12 @@ const READ_BYTES: usize = 16 * 1024;
 const MICROPHONE: u16 = 0;
 
 /// The audio component: capture into the speech ring, playback and the core end of the speech
-/// pipe. Echo cancellation and the energy fallback join it in later parts.
+/// pipe, with the echo taken out of what it captures while it also plays (`echo`). The energy
+/// fallback joins it in a later part.
 pub(crate) struct AudioComponent {
     speech: Option<Arc<dyn SpeechTransport>>,
     capture: Option<SharedSource>,
+    loopback: Option<SharedSource>,
     playback: Option<SharedSink>,
 }
 
@@ -116,9 +118,10 @@ impl AudioComponent {
     pub(crate) const fn new(
         speech: Option<Arc<dyn SpeechTransport>>,
         capture: Option<SharedSource>,
+        loopback: Option<SharedSource>,
         playback: Option<SharedSink>,
     ) -> Self {
-        Self { speech, capture, playback }
+        Self { speech, capture, loopback, playback }
     }
 }
 
@@ -141,8 +144,11 @@ impl Component for AudioComponent {
 
 async fn run(component: AudioComponent, ctx: ComponentCtx) -> Result<(), ComponentError> {
     let ComponentCtx { inputs, effects, shutdown, .. } = ctx;
-    let speakers = Speakers::start(component.playback.as_ref());
-    let mut speech = Link::new(inputs, effects, component.speech, component.capture, speakers);
+    // Echo cancellation runs where Eileen both hears and speaks, against her own PCM.
+    let echo = component.capture.is_some();
+    let (speakers, own) = Speakers::start(component.playback.as_ref(), echo);
+    let capture = Capture::new(component.capture, component.loopback, own);
+    let mut speech = Link::new(inputs, effects, component.speech, capture, speakers);
     // The core steps before its components start, so the mute of a run that starts muted is the
     // first effect here already, and the microphone is not opened only to be closed.
     speech.incoming.waiting(&mut speech.capture, &mut speech.speakers).await;
@@ -263,13 +269,13 @@ impl Link {
         inputs: Box<dyn InputSink>,
         effects: Box<dyn EffectSource>,
         transport: Option<Arc<dyn SpeechTransport>>,
-        source: Option<SharedSource>,
+        capture: Capture,
         speakers: Speakers,
     ) -> Self {
         Self {
             inputs,
             incoming: Incoming::new(effects),
-            capture: Capture::new(source),
+            capture,
             speakers,
             transport,
             accepting: None,

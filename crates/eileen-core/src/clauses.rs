@@ -139,6 +139,11 @@ impl Cutter {
         part.get(..end).map(str::trim).filter(|text| says_something(text))
     }
 
+    /// The same, with none of the screen part given out.
+    pub(crate) fn unshown(&self) -> Self {
+        Self { shown: 0, ..self.clone() }
+    }
+
     /// Whether `---ignore---` came before the screen part.
     pub(crate) const fn ignored(&self) -> bool {
         self.ignored

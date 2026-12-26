@@ -25,7 +25,7 @@ const BACK: Input = Input::Playback(PlaybackEvent::DeviceChanged);
 
 /// The speakers' device is lost. It answers no stop, so the core's wait for its last position ends
 /// on the core's own timer.
-fn lose(h: &mut Harness) -> Vec<Effect> {
+pub(super) fn lose(h: &mut Harness) -> Vec<Effect> {
     let mut effects = h.step(Input::Playback(PlaybackEvent::Stalled));
     if h.core.turns().waiting_for_stop() {
         let (timer, at) = timer_set(&effects).expect("the wait has an end");
@@ -264,6 +264,36 @@ fn news_that_nobody_can_hear_leaves_with_the_question_after_an_answer_beside_it(
     h.step(typed("stop"));
     h.step(BACK);
     assert!(at_a_pause(&mut h).is_empty(), "it is old news by now");
+}
+
+/// The question may have been for somebody else until its answer came. What counts is
+/// the news that was on the HUD when the user asked it.
+#[test]
+fn a_question_that_proves_to_be_for_her_leaves_what_came_after_it_on_the_hud() {
+    for gone in [true, false] {
+        let mut h = Harness::with(CoreConfig::default(), vec!["and the lakes too"]);
+        let (report, session) = working(&mut h, "the report");
+        let (letter, other) = working(&mut h, "the letter");
+        if gone {
+            lose(&mut h);
+        }
+        h.step(Input::Worker(session, finished()));
+        let (turn, message) = brain_turn(&h.say("and the lakes too")).expect("asked");
+        assert!(message.contains("[addressee: unsure]"), "{message}");
+        lose(&mut h);
+        h.step(Input::Worker(other, finished()));
+        h.step(delta(turn, "They are deep. "));
+        h.step(done(turn));
+        lose(&mut h);
+        let both = vec![(report, REPORT), (letter, LETTER)];
+        assert_eq!((h.hud_line(), rows(&h)), (Some("They are deep."), both.clone()));
+        h.step(typed("what time is it"));
+        lose(&mut h);
+        let left = if gone { both[1..].to_vec() } else { both };
+        assert_eq!((h.hud_line(), rows(&h)), (Some("It's 3:05 pm."), left), "gone: {gone}");
+        h.step(typed("what time is it"));
+        assert_eq!(rows(&h), [], "gone: {gone}");
+    }
 }
 
 /// An answer can be for the screen alone, and the user can close it once it is read.

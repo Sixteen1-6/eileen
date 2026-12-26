@@ -22,10 +22,11 @@ use eileen_contracts::jobs::{Depth, TurnAuthority, TurnSource};
 use eileen_contracts::tools::brain::JobRef;
 
 use crate::addressee::{self, Called, Decision, Facts, GoesOn, Stripped};
+use crate::brain::PAID;
 use crate::control::cancel_by;
-use crate::speech::{AfterStop, Owner};
+use crate::speech::{AfterStop, Cut, LastSpoken, Owner};
 use crate::turn::Verdict;
-use crate::{Core, Cx, LastSpoken, clock, turn_ctx};
+use crate::{Core, Cx, clock, turn_ctx};
 
 /// What Eileen says to a safety or control command the minimal core does not run yet.
 const NOT_BUILT: &str = "I can't do that yet.";
@@ -131,7 +132,7 @@ pub(crate) const fn is_full_command(resolution: &Resolution) -> bool {
 
 /// Only routed turns reach the bus. Speech heard during a call stays out of the event log, and
 /// so do an unsure turn's words until the brain takes them as meant for Eileen (section 2.12).
-fn emit_routed(cx: &mut Cx<'_>, routed: Routed<'_>, route: TurnRoute, reason: &str) {
+pub(crate) fn emit_routed(cx: &mut Cx<'_>, routed: Routed<'_>, route: TurnRoute, reason: &str) {
     let ctx = turn_ctx(routed.turn);
     cx.emit(ctx, BusEvent::TurnRouted { route, reason: reason.to_owned() });
     if !routed.during_call && !routed.unsure {
@@ -191,7 +192,8 @@ impl Core {
         let stopping = self.turns.stopping_text().map(|text| LastSpoken {
             at: now,
             words: addressee::content_words(&text),
-            job: self.current.and_then(|current| current.job),
+            heard: text,
+            job: self.current.as_ref().and_then(|current| current.job),
         });
         let last_turn = stopping.as_ref().or(self.last_spoken.as_ref()).map(|last| LastTurnRefs {
             age_ms: u32::try_from(now.0.saturating_sub(last.at.0) / 1_000_000).unwrap_or(u32::MAX),
@@ -226,30 +228,20 @@ impl Core {
         let ctx = self.resolve_ctx(cx.now);
         let resolution = self.ports.resolver.resolve(&named.rest, &ctx);
         self.spans.open_turn(turn, &source);
-        if voice
-            && self.turns.barge_in()
-            && !named.named()
-            && addressee::is_backchannel(&named.rest)
-        {
-            self.spans.addressee(turn, Decision::Greyed.name(), "backchannel");
-            self.resolve_barge_in(cx, Verdict::Resume);
-            self.spans.close_turn_if_done(turn);
+        if voice && !during_call && self.answers_her(cx, turn, text, &named) {
             return;
         }
         let after = self.goes_on(turn, &named);
         let decision = if voice {
             let facts = Facts {
-                called: named.called,
+                called: self.name_in(&named),
                 in_window: self.window.is_open(cx.now)
                     || self.turns.speaking().is_some()
                     || self.turns.waiting_for_stop(),
                 command: is_full_command(&resolution),
                 after,
             };
-            let resolver = &self.ports.resolver;
-            addressee::decide(facts, || {
-                !matches!(resolver.follow_up(&named.rest, &ctx), FollowUp::None)
-            })
+            addressee::decide(facts, || self.follows_up(&named.rest, &ctx))
         } else {
             Decision::Typed
         };
@@ -257,6 +249,8 @@ impl Core {
         if !decision.addressed() {
             if self.turns.barge_in() {
                 self.resolve_barge_in(cx, Verdict::Resume);
+            } else {
+                self.finish_answer(cx, turn);
             }
             // On the HUD only, never on the bus (section 2.8, rule 6). What is said during a call
             // without the name never comes this far.
@@ -273,6 +267,9 @@ impl Core {
         };
         let by = cancel_by(&source);
         cx.emit(turn_ctx(turn), BusEvent::TurnStarted { source, authority });
+        // The rest of an answer is only for after words that the brain may ignore.
+        let of = self.cut.take().map(|cut| cut.of).or_else(|| self.answering());
+        self.cut = of.filter(|_| unsure).map(|of| Cut { by: turn, of });
         let routed = Routed { turn, text, authority, during_call, by, unsure };
         let live = voice && !during_call;
         if live && named.only_calls() {
@@ -288,15 +285,73 @@ impl Core {
                 self.floor.asked(cx.now, goes_on);
             }
         }
+        self.close_routed(turn);
+    }
+
+    /// Whether the spoken `turn` only answers what she says: an "uh-huh" in the middle of it, or
+    /// the yes or no to her question about paid credits.
+    fn answers_her(&mut self, cx: &mut Cx<'_>, turn: TurnId, text: &str, said: &Stripped) -> bool {
+        let resumes = addressee::is_backchannel(&said.rest) || self.answers_too_early(&said.rest);
+        if self.turns.barge_in() && !said.named() && resumes {
+            self.spans.addressee(turn, Decision::Greyed.name(), "backchannel");
+            self.resolve_barge_in(cx, Verdict::Resume);
+            self.spans.close_turn_if_done(turn);
+            return true;
+        }
+        let authority = TurnAuthority::Addressed;
+        let by = cancel_by(&TurnSource::Voice);
+        let routed = Routed { turn, text, authority, during_call: false, by, unsure: false };
+        let answers = self.answers_aloud(cx, routed, &said.rest);
+        if answers {
+            self.floor.over();
+            self.close_routed(turn);
+        }
+        answers
+    }
+
+    /// `turn` was routed, and is over unless it waits for what she is saying to stop.
+    pub(crate) fn close_routed(&mut self, turn: TurnId) {
         if self.after_stop.as_ref().is_none_or(|next| next.turn() != turn) {
             self.spans.close_turn_if_done(turn);
         }
     }
 
-    /// What `turn` goes on with, if it says something. A backchannel is no more of a request.
+    /// What `turn` goes on with, if it says something. A backchannel is no more of a request, and
+    /// neither is what the microphone picked up of her answer. While questions wait for the yes to
+    /// paid credits, only one that waits is gone on with.
     fn goes_on(&self, turn: TurnId, said: &Stripped) -> Option<GoesOn> {
         let says = !said.rest.is_empty() && !addressee::is_backchannel(&said.rest);
-        self.floor.before(turn).filter(|_| says)
+        let asks = !self.brain_waits() || self.brain.waiting_authority().is_some();
+        let may = |what: &GoesOn| says && (asks || *what == GoesOn::Call);
+        let after = self.floor.before(turn).filter(may)?;
+        let hers = self.floor.answered().then(|| {
+            let ended = || self.last_spoken.as_ref().map(|last| last.heard.clone());
+            self.turns.said_so_far().or_else(ended).unwrap_or_default()
+        });
+        hers.is_none_or(|hers| !addressee::is_echo(&said.rest, &hers)).then_some(after)
+    }
+
+    /// How `said` calls Eileen. Whether words that only sound like her name do, the brain would
+    /// say, and it is not asked before the user's yes to paid credits. Her question in the place of
+    /// its answer could take a word to somebody else for that yes.
+    fn name_in(&self, said: &Stripped) -> Called {
+        if said.called == Called::Near && self.brain_waits() { Called::No } else { said.called }
+    }
+
+    /// Whether `said` may be a follow-up, which the brain would say too.
+    fn follows_up(&self, said: &str, ctx: &ResolveCtx) -> bool {
+        !self.brain_waits() && !matches!(self.ports.resolver.follow_up(said, ctx), FollowUp::None)
+    }
+
+    /// Eileen says the rest of the answer that the turn `by` cut, if it did, since that turn was not
+    /// for her. While somebody talks she waits for the end of that turn, which may be for her.
+    pub(crate) fn finish_answer(&mut self, cx: &mut Cx<'_>, by: TurnId) {
+        let Some(cut) = self.cut.take_if(|cut| cut.by == by) else { return };
+        if let Some(talking) = self.turns.hearing().filter(|talking| *talking != by) {
+            self.cut = Some(Cut { by: talking, ..cut });
+        } else if self.after_stop.is_none() {
+            self.go_on(cx, cut.of, false);
+        }
     }
 
     /// Only the name was said, so there is nothing to ask the brain. Eileen stops talking and
@@ -316,20 +371,39 @@ impl Core {
         self.floor.called(cx.now, self.config.config.conversation.follow_up_s);
     }
 
-    /// The user addressed Eileen with `turn`: the conversation window stays open for longer, and
+    /// The user addresses Eileen with `turn`: the conversation window stays open for longer, and
     /// the turn is the current topic.
     pub(crate) fn engaged(&mut self, now: MonoTime, turn: TurnId, authority: TurnAuthority) {
+        self.engaged_beside(now, turn, authority, self.news_on_the_hud());
+    }
+
+    /// The same for a turn that the user began when this much news was on the HUD
+    /// ([`Self::news_on_the_hud`]).
+    pub(crate) fn engaged_beside(
+        &mut self,
+        now: MonoTime,
+        turn: TurnId,
+        authority: TurnAuthority,
+        news: u64,
+    ) {
         self.window.addressed(now);
+        self.credits.goes_on();
         if matches!(authority, TurnAuthority::Addressed) {
             if self.no_speaker {
-                self.announcements.asked(self.hud.answered());
+                self.announcements.asked(self.hud.answered(), news);
             }
             self.hud.asked(turn, now);
         }
     }
 
+    /// How much news had come, all told, if the HUD has what still waits of it.
+    pub(crate) const fn news_on_the_hud(&self) -> u64 {
+        if self.no_speaker { self.announcements.came() } else { 0 }
+    }
+
     /// The fast path for the commands the minimal core answers, a sentence for the safety
-    /// commands it does not run yet, and the brain for the rest: true when the brain got it.
+    /// commands it does not run yet, and the brain for the rest: true for a request to the brain,
+    /// though it may wait for the user's yes to paid credits.
     fn route(&mut self, cx: &mut Cx<'_>, routed: Routed<'_>, resolution: &Resolution) -> bool {
         if let Some(fast) = Fast::of(resolution) {
             self.fast_path(cx, routed, fast);
@@ -386,7 +460,14 @@ impl Core {
                     self.cancel_spoken(cx, routed.turn, by, job.as_ref());
                 }
             }
-            Fast::GoOn if keeps_reply => self.resolve_barge_in(cx, Verdict::Resume),
+            Fast::GoOn if keeps_reply => {
+                self.resolve_barge_in(cx, Verdict::Resume);
+                // She does not talk over the answer that she listens for because of a program.
+                let of_a_program = routed.authority == TurnAuthority::Ambient;
+                if !(of_a_program && self.credits.listens(cx.now)) {
+                    self.ask_again_aloud(cx, routed.turn, routed.during_call);
+                }
+            }
             Fast::GoOn => self.go_on(cx, routed.turn, routed.during_call),
             Fast::WhatTime => {
                 self.stop_speaking(cx, true);
@@ -408,9 +489,14 @@ impl Core {
 
     /// The brain, with the depth the user's words set (an L1 override), if any.
     fn route_to_brain(&mut self, cx: &mut Cx<'_>, routed: Routed<'_>, depth: Option<Depth>) {
-        let reason = if routed.unsure { "addressee_unsure" } else { "brain" };
-        emit_routed(cx, routed, TurnRoute::Brain, reason);
-        self.spans.router(routed.turn, "brain", "not a core command");
+        if self.brain_waits() {
+            emit_routed(cx, routed, TurnRoute::Clarify, PAID);
+            self.spans.router(routed.turn, "clarify", "its answer would cost paid credits");
+        } else {
+            let reason = if routed.unsure { "addressee_unsure" } else { "brain" };
+            emit_routed(cx, routed, TurnRoute::Brain, reason);
+            self.spans.router(routed.turn, "brain", "not a core command");
+        }
         self.stop_speaking(cx, true);
         self.send_brain_turn(cx, routed, depth);
     }
@@ -434,7 +520,7 @@ impl Core {
     /// "Go on" after a stop: the part the user did not hear is spoken again. Asked during a call,
     /// the part goes to the HUD even when the stop report arrives after the call has ended. A part
     /// that was only shown is still to be said, once Eileen can speak, and so is the end of the
-    /// reply that came on the HUD after it.
+    /// reply that came on the HUD after it. With no such part, her open question comes again.
     pub(crate) fn go_on(&mut self, cx: &mut Cx<'_>, turn: TurnId, during_call: bool) {
         if self.turns.waiting_for_stop() {
             self.after_stop = Some(AfterStop::GoOn { turn, during_call });
@@ -447,6 +533,8 @@ impl Core {
                 let rest = self.hud.line_with(&rest).map_or(rest, str::to_owned);
                 self.say(cx, Owner::turn(turn), SpeakCause::Reply, &rest);
             }
+        } else {
+            self.ask_again_aloud(cx, turn, during_call);
         }
     }
 
@@ -455,10 +543,11 @@ impl Core {
     pub(crate) fn barge_in_deadline(&mut self, cx: &mut Cx<'_>) {
         let mut out = Vec::new();
         if self.turns.barge_in_deadline(&mut out) {
-            let verdict = self.verdict_from_partial(cx.now);
+            let (verdict, unsure) = self.verdict_from_partial(cx.now);
             if verdict == Verdict::Stop
                 && let Some(speak) = self.turns.speaking()
             {
+                self.cut = unsure.zip(self.answering()).map(|(by, of)| Cut { by, of });
                 self.brain_reply_stopped(speak);
             }
             self.turns.resolve_barge_in(verdict, &mut out);
@@ -469,21 +558,26 @@ impl Core {
     /// Within 600 ms of a pause: an addressed partial (the name, a near miss of it with more
     /// words after it, more of what was just said to her, a full command, a follow-up)
     /// stops Eileen, except "go on"; a backchannel, unaddressed speech or nothing heard resumes.
-    fn verdict_from_partial(&self, now: MonoTime) -> Verdict {
-        let Some((turn, text)) = &self.partial else { return Verdict::Resume };
+    /// With a stop comes the turn, if its words so far may yet turn out not to be for her.
+    fn verdict_from_partial(&self, now: MonoTime) -> (Verdict, Option<TurnId>) {
+        const RESUME: (Verdict, Option<TurnId>) = (Verdict::Resume, None);
+        let Some((turn, text)) = &self.partial else { return RESUME };
         let named = addressee::strip_name(text, &self.names(), false);
-        if !named.named() && addressee::is_backchannel(&named.rest) {
-            return Verdict::Resume;
+        let resumes = addressee::is_backchannel(&named.rest) || self.answers_too_early(&named.rest);
+        if !named.named() && resumes {
+            return RESUME;
         }
         let ctx = self.resolve_ctx(now);
         let resolution = self.ports.resolver.resolve(&named.rest, &ctx);
         if Fast::of(&resolution) == Some(Fast::GoOn) {
-            return Verdict::Resume;
+            return RESUME;
         }
-        let addressed = named.called != Called::No
+        if named.named() || is_full_command(&resolution) {
+            return (Verdict::Stop, None);
+        }
+        let maybe = self.name_in(&named) == Called::Near
             || self.goes_on(*turn, &named).is_some()
-            || is_full_command(&resolution)
-            || !matches!(self.ports.resolver.follow_up(&named.rest, &ctx), FollowUp::None);
-        if addressed { Verdict::Stop } else { Verdict::Resume }
+            || self.follows_up(&named.rest, &ctx);
+        if maybe { (Verdict::Stop, Some(*turn)) } else { RESUME }
     }
 }

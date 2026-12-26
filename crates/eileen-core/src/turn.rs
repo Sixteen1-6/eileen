@@ -180,7 +180,8 @@ impl Utterance {
     }
 
     /// The heard prefix (the clauses played in full, then the playing clause's characters in
-    /// proportion to its samples played) and the rest, from the start of the cut word.
+    /// proportion to its samples played) and the rest, from the start of the cut word unless only
+    /// its full stop was cut.
     fn split_heard(&self) -> (String, String) {
         let (mut heard, mut rest): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
         for (index, clause) in self.clauses.iter().enumerate() {
@@ -191,7 +192,7 @@ impl Utterance {
                     let chars: Vec<char> = clause.text.chars().collect();
                     let cut = heard_chars_of(chars.len(), self.samples, clause.samples);
                     heard.push(chars.iter().take(cut).collect());
-                    if cut == chars.len() {
+                    if !chars.iter().skip(cut).any(|c| c.is_alphanumeric()) {
                         continue;
                     }
                     let mut start = cut.min(chars.len());
@@ -326,6 +327,13 @@ impl Turns {
     /// A follow-up can refer to the interrupted reply before the final sample is known.
     pub(crate) fn stopping_text(&self) -> Option<String> {
         self.stopping.as_ref().map(Utterance::text)
+    }
+
+    /// What was said so far of the utterance holding the floor, or of the one that is stopping, and
+    /// the next two words, since the device's last report may be a word old.
+    pub(crate) fn said_so_far(&self) -> Option<String> {
+        let (heard, rest) = self.utterance.as_ref().or(self.stopping.as_ref())?.split_heard();
+        Some(join([heard.as_str()].into_iter().chain(rest.split_whitespace().take(2))))
     }
 
     /// The utterance holding the floor.

@@ -51,7 +51,8 @@ use crate::invariants::{
 };
 use crate::parts::Brain as BrainPart;
 use crate::parts::{
-    BrainReply, BrainTurn, CALLBACK_MS, Device, Due, Process, Speech, WorkerFault, Workers,
+    BrainReply, BrainTurn, CALLBACK_MS, Device, Due, Outage, Process, Speech, WorkerFault, Workers,
+    paid,
 };
 use crate::pc::{EileenUse, Load, MEMORY_SAMPLE_MS, Pc};
 use crate::profile::Profile;
@@ -216,6 +217,8 @@ pub struct World {
     speeds: invariants::SpeedsWatch,
     /// Invariant 19 over the running core's effects and the brain's events.
     questions: invariants::QuestionWatch,
+    /// Its part about paid credits, which wait for the user's yes.
+    credits: invariants::CreditsWatch,
     bus: Bus,
     inputs: Vec<InputRecord>,
     log: String,
@@ -319,6 +322,7 @@ impl World {
             calls,
             speeds: invariants::SpeedsWatch::default(),
             questions: invariants::QuestionWatch::default(),
+            credits: invariants::CreditsWatch::default(),
             bus,
             inputs: Vec::new(),
             log: String::new(),
@@ -503,6 +507,11 @@ impl World {
         self.workers.set_work_ms(ms);
     }
 
+    /// Makes the calls to the model of each worker's turn from now on go as `outage` says.
+    pub const fn set_worker_outage(&mut self, outage: Outage) {
+        self.workers.set_outage(outage);
+    }
+
     /// Queues the scripted brain's reply to the next turn it is sent.
     pub fn script_brain(&mut self, reply: BrainReply) {
         self.brain.script(reply);
@@ -651,11 +660,7 @@ impl World {
     pub fn step(&mut self, input: Input) -> StepOutcome {
         self.seq = self.seq.saturating_add(1);
         self.steps = self.steps.saturating_add(1);
-        let mono = self.mono();
-        let at =
-            WallTime(EPOCH_US.saturating_add(
-                i64::try_from(self.now_ms.saturating_mul(1_000)).unwrap_or(i64::MAX),
-            ));
+        let (mono, at) = (self.mono(), self.wall());
         let ctx = TraceCtx { turn: turn_of(&input), ..TraceCtx::default() };
         let label = label_of(&input);
         let record = InputRecord { seq: self.seq, mono, at, ctx, input: input.clone() };
@@ -664,6 +669,8 @@ impl World {
         self.calls.input(&input);
         self.speeds.input(&input);
         self.questions.input(self.now_ms, &input);
+        self.credits.input(self.now_ms, at, &input);
+        self.jobs.input(&input);
         self.note(AudioEvent::Input(input.clone()));
         self.inputs.push(record);
         let envelope = Envelope { seq: self.seq, at, mono, ctx, body: input };
@@ -691,6 +698,11 @@ impl World {
 
     const fn mono(&self) -> MonoTime {
         MonoTime(self.now_ms.saturating_mul(NS_PER_MS))
+    }
+
+    fn wall(&self) -> WallTime {
+        let us = i64::try_from(self.now_ms.saturating_mul(1_000)).unwrap_or(i64::MAX);
+        WallTime(EPOCH_US.saturating_add(us))
     }
 
     /// Before the core sees an input, deliver clause samples to the device, retire drained
@@ -774,6 +786,7 @@ impl World {
         let now = self.now_ms;
         self.note(AudioEvent::Effect(effect.body.clone()));
         self.questions.effect(now, &effect, self.brain.instance(BrainSlot::Primary));
+        self.credits.effect(now, &effect);
         match &effect.body {
             Effect::Emit(event) => {
                 self.bus.publish(effect.seq);
@@ -833,8 +846,9 @@ impl World {
         self.effects.push(effect);
     }
 
-    /// A worker command reaches the session: a `Start` holds memory until the session exits,
-    /// and a `Bind` may crash or slow the session.
+    /// A worker command reaches the session: a `Start` holds memory until the session exits, and a
+    /// `Bind` may crash or slow the session, or the calls to the model of the turn that it or a
+    /// `Prompt` begins may get no answer.
     fn worker_command(&mut self, session: WorkerSessionId, cmd: &WorkerCmd) {
         let fault = match cmd {
             WorkerCmd::Start(_) => {
@@ -843,6 +857,12 @@ impl World {
             }
             WorkerCmd::Bind(_) if fault!(self, "sim.worker.crash") => WorkerFault::Crash,
             WorkerCmd::Bind(_) if fault!(self, "sim.worker.slow") => WorkerFault::Slow,
+            WorkerCmd::Bind(_) | WorkerCmd::Prompt { .. }
+                if fault!(self, "sim.worker.no_answer") =>
+            {
+                let kind = self.parts_rng.below(Outage::KINDS);
+                WorkerFault::NoAnswer(Outage::kind(kind, self.wall()))
+            }
             WorkerCmd::Bind(_)
             | WorkerCmd::Prompt { .. }
             | WorkerCmd::Interrupt
@@ -897,6 +917,11 @@ impl World {
         }
         let crash = fault!(self, "sim.brain.crash") || no_start;
         let empty = fault!(self, "sim.brain.empty");
+        let taken = stall.is_some() || fail || crash;
+        let outage = (!taken && fault!(self, "sim.brain.no_answer"))
+            .then(|| Outage::kind(self.parts_rng.below(Outage::KINDS), self.wall()));
+        let paid = (!taken && outage.is_none() && fault!(self, "sim.brain.paid"))
+            .then(|| paid::kind(self.parts_rng.below(paid::KINDS), self.wall()));
         BrainTurn {
             first_ms: u64::from(brain.first_ms).saturating_add(jitter),
             delta_ms: u64::from(brain.delta_ms),
@@ -905,6 +930,8 @@ impl World {
             fail,
             crash,
             empty,
+            outage,
+            paid,
         }
     }
 
@@ -920,6 +947,7 @@ impl World {
         let restarts = invariants::restarts_interrupt_jobs_and_repeat_no_id(&mut self.rows, step);
         let graph = invariants::job_states_follow_the_graph(&mut self.rows, step);
         let questions = self.questions.check(self.now_ms, &self.collector.waiting(), &self.due);
+        let credits = self.credits.check(self.now_ms);
         let queue_max = usize::try_from(self.profile.speech_queue_max).unwrap_or(usize::MAX);
         self.sound
             .broke(&[2, 3])
@@ -945,6 +973,7 @@ impl World {
             .and(restarts)
             .and_then(|()| self.collector.check().map_or(Ok(()), Err))
             .and(questions)
+            .and(credits)
             .err()
     }
 }

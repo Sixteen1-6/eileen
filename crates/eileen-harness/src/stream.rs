@@ -54,7 +54,7 @@ use eileen_trace::Redactor;
 use serde_json::Value;
 
 pub use notices::{Compaction, CompactionTrigger, LoadError, MAX_LOAD_ERRORS};
-pub use plan::{PlanWindow, PlanWindows, RateLimit};
+pub use plan::{Plan, PlanWindow, PlanWindows, RateLimit};
 pub use retry::{ApiRetry, CallFailed, RetryCause};
 pub(crate) use streamed::Streamed;
 

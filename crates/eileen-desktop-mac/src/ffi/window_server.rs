@@ -33,6 +33,7 @@ pub(crate) struct Described {
     /// How much of it shows, from 0 to 1.
     pub(crate) alpha: f64,
     pub(crate) frame: Frame,
+    pub(crate) is_on_screen: bool,
 }
 
 // CoreGraphics/CGWindow.h and CGGeometry.h.
@@ -53,11 +54,22 @@ unsafe extern "C" {
 
 /// Every window on the screen, front to back, whatever it is for. What the user minimized, hid or
 /// has on another desktop is not on the screen.
-pub(crate) fn described() -> Result<Vec<Described>, PlatformError> {
+pub(crate) fn on_screen() -> Result<Vec<Described>, PlatformError> {
     /// `kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements`.
     const ON_SCREEN: u32 = 1 | 1 << 4;
+    described(ON_SCREEN)
+}
+
+/// Every window that there is, in no order that means something.
+pub(crate) fn everywhere() -> Result<Vec<Described>, PlatformError> {
+    /// `kCGWindowListOptionAll | kCGWindowListExcludeDesktopElements`.
+    const ALL: u32 = 1 << 4;
+    described(ALL)
+}
+
+fn described(which: u32) -> Result<Vec<Described>, PlatformError> {
     // SAFETY: flags of the header's, and no window to start from. The list is the caller's.
-    let list = Owned::new(unsafe { CGWindowListCopyWindowInfo(ON_SCREEN, 0) });
+    let list = Owned::new(unsafe { CGWindowListCopyWindowInfo(which, 0) });
     // A process that has no way to the screen, such as one over SSH, gets no list.
     let list = list.ok_or(PlatformError::Unavailable { what: "the window server" })?;
     Ok(list.value().items().filter_map(description).collect())
@@ -81,6 +93,7 @@ fn description(entry: Value<'_>) -> Option<Described> {
         level: entry.get("kCGWindowLayer")?.integer()?,
         alpha: entry.get("kCGWindowAlpha")?.number()?,
         frame,
+        is_on_screen: entry.get("kCGWindowIsOnscreen").and_then(Value::flag).unwrap_or_default(),
     })
 }
 
@@ -119,7 +132,7 @@ pub(crate) fn front_process() -> Result<Option<u32>, PlatformError> {
 }
 
 /// A function that some library of this process has, or null.
-fn found(name: &CStr) -> *mut c_void {
+pub(super) fn found(name: &CStr) -> *mut c_void {
     /// `RTLD_DEFAULT`, which is -2.
     const ANY: *mut c_void = ptr::without_provenance_mut(usize::MAX - 1);
     // SAFETY: a handle of the header's, and a C string.
