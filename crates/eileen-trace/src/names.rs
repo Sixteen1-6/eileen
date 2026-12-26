@@ -268,9 +268,12 @@ names! {
     HUD_UNDRAWN = "hud.undrawn", Event, "hud", parents: [Any], outlives: false, fields: ["error"];
     /// A click that counted did not get to the core.
     HUD_CLICK_LOST = "hud.click_lost", Event, "hud", parents: [Any], outlives: false, fields: ["error"];
-    /// What macOS says of where a press on the HUD came from: the `pid` of the process that made it,
-    /// 0 for none, and whether it carries the event of a `device`. At debug level.
-    HUD_CLICK_SOURCE = "hud.click_source", Event, "hud", parents: [Any], outlives: false, fields: ["pid", "device"];
+    /// What macOS says of where a press on the HUD's demo came from: the `pid` of the process that
+    /// made it, 0 for none, and whether the `device` whose event it carries is `attached`, `virtual`
+    /// (made up by a program) or `gone`. It is `absent` without such an event, and `unknown` where
+    /// this macOS does not say. The `sender` is the number that the press has for the device, and the
+    /// `chain` the classes that this and all that it is attached to go by. At debug level.
+    HUD_CLICK_SOURCE = "hud.click_source", Event, "hud", parents: [Any], outlives: false, fields: ["pid", "device", "sender", "chain"];
     /// The core's states can no longer be read, so the HUD's process ends.
     HUD_PIPE_BROKEN = "hud.pipe_broken", Event, "hud", parents: [Any], outlives: false, fields: ["error"];
 }
