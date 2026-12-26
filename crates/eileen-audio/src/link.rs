@@ -423,7 +423,8 @@ impl Link {
         }
         let ctx = command.ctx;
         match command.cmd {
-            SpeechCmd::SetMode(_) | SpeechCmd::SetHotwords { .. } => {}
+            // Nobody waits for a judge that is gone: its turn is over by the time one is back.
+            SpeechCmd::SetMode(_) | SpeechCmd::SetHotwords { .. } | SpeechCmd::Judge { .. } => {}
             SpeechCmd::Speak { speak, .. } => {
                 self.send(Input::Voice(VoiceEvent::SpeakDone { speak }), ctx);
             }

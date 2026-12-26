@@ -505,6 +505,9 @@ pub struct Indicators {
     /// The last request, while "save that as a test" can save it, so the strip offers "Save a
     /// test" for it (section 1, E15). The offer ends once it is saved.
     pub save_test: Option<TurnId>,
+    /// Why what is said without the name is not judged now, so that the name is needed, while
+    /// `conversation.unnamed` asks for the judge (section 2.8).
+    pub name_needed: Option<JudgeGap>,
     /// The bypass mode while it is on, so the strip shows its bar, which stays when the rest of the
     /// HUD hides (section 2.20).
     pub bypass: Option<HudBypass>,
@@ -512,6 +515,20 @@ pub struct Indicators {
     /// one page for it, however many states carry it, as at the user's own click. So the core sends
     /// it only for words that it takes for the user's: a click can agree to what the pages say.
     pub turned: Option<HudTurned>,
+}
+
+/// Why the judge of unnamed speech is not asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum JudgeGap {
+    /// Files of its model are missing.
+    FilesMissing,
+    /// Its model did not load.
+    NotLoaded,
+    /// The computer has no memory to spare for its model.
+    NoRoom,
+    /// It answered too late too often, and gets a minute's rest.
+    Late,
 }
 
 /// A page that the user turned by voice.
@@ -742,6 +759,7 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<FirstRunView>();
     r.add::<Indicators>();
     r.add::<HudTurned>();
+    r.add::<JudgeGap>();
     r.add::<MachineView>();
     r.add::<MachineChip>();
     r.add::<HudBypass>();
