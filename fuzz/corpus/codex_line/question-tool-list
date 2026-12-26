@@ -1,0 +1,1 @@
+{"id":1,"method":"mcpServer/elicitation/request","params":{"threadId":"thr_1","serverName":"docs","mode":"form","requestedSchema":{},"_meta":["mcp_tool_call","search",null]}}

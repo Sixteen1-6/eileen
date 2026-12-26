@@ -11,7 +11,8 @@
 //! Only the user says yes: with a click on the HUD, with the key, or aloud. Aloud it counts for
 //! [`ECHO_NS`] after her question has ended and as long as `approvals.voice_window_s` from there,
 //! by when the words began, only when they are nothing but a yes or a no ([`yes_or_no`]), and only
-//! while her question is the last thing that she said: a yes can be to something else then. Typed
+//! while her question is the last thing that she said: a yes can be to something else then. While
+//! other audio plays (`beside`) none counts aloud, since a video can say yes too. Typed
 //! words and `eileen say` never count, since a program can send them. Her question leaves the HUD
 //! `approvals.deadline_min` after the user's last one that waits for the answer, and nothing goes on
 //! for it then. The next one for the brain brings it back.
@@ -49,11 +50,16 @@ const UNKNOWN_US: i64 = 5 * 60 * 60 * 1_000_000;
 const LIMITS_MAX: usize = 8;
 /// The end of her question can still be in the room for this long, and is no answer to it.
 const ECHO_NS: u64 = 300_000_000;
+/// How long before the news that other audio is over the user can have paused it to answer her.
+const DROPPED_NS: u64 = 3_000_000_000;
 const NS_PER_S: u64 = 1_000_000_000;
 
 /// What she says to a yes or a no that does not count: typed, or said too early or too late.
 const AGAIN: &str =
     "Shall I go on with usage credits? Say yes or no once I have asked, or click it.";
+/// What she adds to the question while other audio plays, whose yes could be taken for the user's.
+/// "Pause it" would have the user ask her to, which waits for the yes too.
+const NOT_BESIDE: &str = "I can't take an answer aloud while something else plays.";
 /// What she says to a yes when no question waits for it.
 const GOING_ON: &str = "Okay, I'll go on.";
 
@@ -93,6 +99,10 @@ struct Question {
     /// From when on an answer aloud counts, and until when it has to begin. None until she has
     /// asked aloud.
     voice: Option<(MonoTime, MonoTime)>,
+    /// She said that no answer aloud counts, since other audio plays.
+    beside: bool,
+    /// The last answer aloud that was dropped for that, and when.
+    dropped: Option<(TurnId, MonoTime)>,
 }
 
 impl Question {
@@ -418,7 +428,9 @@ impl Core {
         self.credits.asked(&model, true);
         let id = ApprovalId::from_parts(cx.mint(), cx.random());
         let job = self.asking_job(&model);
-        let open = Question { id, model, job, asked: cx.at, deadline, summary, voice: None };
+        let asked = cx.at;
+        let (voice, beside, dropped) = (None, false, None);
+        let open = Question { id, model, job, asked, deadline, summary, voice, beside, dropped };
         cx.emit(
             open.ctx(),
             BusEvent::ApprovalRequested {
@@ -535,10 +547,15 @@ impl Core {
     }
 
     fn asks(&mut self, cx: &mut Cx<'_>, owner: Owner, words: &str) {
+        let beside = self.beside.playing();
         if let Some(open) = &mut self.credits.open {
-            open.voice = None;
+            (open.voice, open.beside, open.dropped) = (None, beside, None);
         }
-        self.say(cx, owner, SpeakCause::Approval, words);
+        if beside {
+            self.say(cx, owner, SpeakCause::Approval, &format!("{words} {NOT_BESIDE}"));
+        } else {
+            self.say(cx, owner, SpeakCause::Approval, words);
+        }
     }
 
     /// `turn` is for the brain and waits: she says why, and asks. Not again in full when it was only
@@ -574,13 +591,27 @@ impl Core {
         self.asks_aloud() && yes_or_no(said).is_some()
     }
 
+    /// The user may have paused what played to answer her, and the news of that comes a moment after:
+    /// she asks again after a yes or a no that was dropped just before.
+    pub(crate) fn answers_can_count(&mut self, cx: &mut Cx<'_>) {
+        let dropped = self.credits.open.as_mut().and_then(|open| open.dropped.take());
+        if let Some((turn, at)) = dropped
+            && cx.now.0.saturating_sub(at.0) < DROPPED_NS
+        {
+            self.ask_again_aloud(cx, turn, false);
+        }
+    }
+
     /// Takes `routed`, spoken words that are `said` without her name, as the answer to her question,
-    /// and tells whether they are one. She asks again after one that began before she had asked.
+    /// and tells whether they are one. She asks again after one that began before she had asked, and
+    /// after one beside other audio, but not each time that a video says yes: with no name (`named`)
+    /// only once.
     pub(crate) fn answers_aloud(
         &mut self,
         cx: &mut Cx<'_>,
         routed: Routed<'_>,
         said: &str,
+        named: bool,
     ) -> bool {
         let Routed { turn, authority, .. } = routed;
         let voice = self.credits.open.as_ref().and_then(|open| open.voice);
@@ -592,14 +623,30 @@ impl Core {
         if began >= closes {
             return false;
         }
+        let beside = self.beside.during(turn);
+        if beside
+            && !named
+            && self.beside.playing()
+            && let Some(open) = self.credits.open.as_mut().filter(|open| open.beside)
+        {
+            open.dropped = Some((turn, cx.now));
+            return false;
+        }
         self.spans.addressee(turn, "question", "an answer to her question");
         cx.emit(turn_ctx(turn), BusEvent::TurnStarted { source: TurnSource::Voice, authority });
         self.engaged(cx.now, turn, authority);
         self.stop_speaking(cx, true);
-        if began < opens {
-            emit_routed(cx, routed, TurnRoute::Clarify, "paid_credits");
-            self.spans.router(turn, "clarify", "an answer before the question was over");
-            self.why_it_waits(cx, turn, false, true);
+        if began < opens || beside {
+            let why = if beside { "beside other audio" } else { "before the question was over" };
+            self.spans.router(turn, "clarify", &format!("an answer {why}"));
+            let brain = self.brain_model();
+            if self.credits.open.as_ref().is_some_and(|open| open.model == brain) {
+                emit_routed(cx, routed, TurnRoute::Clarify, "paid_credits");
+                self.why_it_waits(cx, turn, false, true);
+            } else {
+                emit_routed(cx, routed, TurnRoute::Clarify, "credits_again");
+                self.asks(cx, Owner::turn(turn), AGAIN);
+            }
             return true;
         }
         let sends = yes && self.brain.waiting_authority().is_some();
@@ -666,10 +713,14 @@ impl Core {
         }
     }
 
-    /// Whether the question can be answered aloud. No voice counts in a call.
+    /// Whether the question can be answered aloud. No voice counts in a call, nor while other audio
+    /// plays.
     fn credits_by_voice(&self) -> VoiceApproval {
         if self.turns.mic_in_use_elsewhere() {
             return VoiceApproval::HudOnly { reason: HudOnlyReason::MicInUse };
+        }
+        if self.beside.playing() {
+            return VoiceApproval::HudOnly { reason: HudOnlyReason::OtherAudio };
         }
         VoiceApproval::ActionWord { word: "yes".to_owned(), speaker_match_required: false }
     }

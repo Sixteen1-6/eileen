@@ -477,7 +477,7 @@ proptest! {
         let mut wait = IntentWait::start(at(0), wait_ms);
         let mut open = BTreeSet::new();
         let ends = u64::from(wait_ms);
-        for now in 0..=ends + u64::from(ANSWER_MS) {
+        for now in 0..=ends + ANSWER_MS {
             for (_, number, is_speech) in says.iter().filter(|(ms, ..)| *ms == now) {
                 if *is_speech {
                     wait.hold(at(now), turn(*number));

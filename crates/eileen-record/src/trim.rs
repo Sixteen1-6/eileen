@@ -66,6 +66,8 @@ pub enum SetupKind {
     /// A call's edge stamped in capture frames (`MicElsewhereAt`, decision D107). The core keeps
     /// every call's span, so all of them are kept, not only the latest.
     CallStamps,
+    /// Whether the judge of speech without the name can be asked.
+    Judge,
 }
 
 /// The standing state `input` sets that the next turn is judged by and a fresh core started
@@ -106,6 +108,7 @@ pub const fn setup_kind(input: &Input) -> Option<SetupKind> {
         Input::Voice(voice) => match voice {
             VoiceEvent::Calibration(_) => Some(SetupKind::Calibration),
             VoiceEvent::MicElsewhereAt { .. } => Some(SetupKind::CallStamps),
+            VoiceEvent::Judge(_) => Some(SetupKind::Judge),
             VoiceEvent::SpeechStarted { .. }
             | VoiceEvent::Partial { .. }
             | VoiceEvent::SpeechEnded { .. }
@@ -117,7 +120,8 @@ pub const fn setup_kind(input: &Input) -> Option<SetupKind> {
             | VoiceEvent::CheckResult { .. }
             | VoiceEvent::SpeakerMatch { .. }
             | VoiceEvent::Health { .. }
-            | VoiceEvent::VoiceLost { .. } => None,
+            | VoiceEvent::VoiceLost { .. }
+            | VoiceEvent::Judged { .. } => None,
         },
         Input::Memory(_) => Some(SetupKind::Memory),
         Input::Playback(_)

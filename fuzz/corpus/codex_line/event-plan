@@ -1,0 +1,1 @@
+{"method":"turn/plan/updated","params":{"threadId":"thr_1","turnId":"turn_1","plan":[{"step":"read","status":"completed"},{"step":"write","status":"inProgress"}]}}

@@ -38,6 +38,9 @@ pub struct MacHudSurface {
     /// Whether the HUD was told that an app has the display for itself. It is until the first wait,
     /// since the system takes a moment to say that none has.
     covered: bool,
+    /// Whether a click with both marks of the user's own hand counts as one. Without the feature
+    /// `testing` none does, whatever this is.
+    by_marks: bool,
 }
 
 /// One of the two windows and the layer it shows, if any.
@@ -76,6 +79,7 @@ impl MacHudSurface {
             strip: Window::new(Part::Strip)?,
             film: None,
             covered: true,
+            by_marks: false,
         })
     }
 
@@ -85,6 +89,15 @@ impl MacHudSurface {
         let _pool = Pool::new();
         self.overlay.panel.share();
         self.strip.panel.share();
+    }
+
+    /// Has a click count as the user's own when it has both marks of that (docs/MACOS.md section 4).
+    /// Whether they are right shows only on a Mac that somebody sits at, which is what the demo is
+    /// for. Until then the HUD itself makes no use of this, and every click on it counts as a
+    /// program's.
+    #[cfg(feature = "testing")]
+    pub const fn go_by_marks(&mut self) {
+        self.by_marks = true;
     }
 
     /// What changed about the windows, the display or who has it since the HUD was last told: one thing
@@ -136,17 +149,19 @@ impl MacHudSurface {
             return Some(event);
         }
         let look = self.film.map_or(until, |(_, look)| until.min(look));
-        match self.app.next(look) {
+        match self.app.next(look, cfg!(feature = "testing") && self.by_marks) {
             None => until.is_over().then_some(HudEvent::Nothing),
             Some(Event::Woken) => Some(HudEvent::Nothing),
-            Some(Event::Down { window, at, age, source: Source { pid, device } })
+            Some(Event::Down { window, at, age, source })
                 if window == self.strip.panel.number() =>
             {
-                tracing::debug!(name: names::HUD_CLICK_SOURCE, pid, device);
-                // Nothing here can yet tell a press of the user's hand from one that a program made,
-                // so none passes for the first.
+                let physical = source.as_ref().is_some_and(Source::is_a_hand);
+                if let Some(Source { pid, device, sender, chain }) = source {
+                    let (device, sender) = (device.as_str(), format_args!("{sender:#x}"));
+                    tracing::debug!(name: names::HUD_CLICK_SOURCE, pid, device, sender, chain);
+                }
                 let at = self.display.pixel(at);
-                Some(HudEvent::Click(HudClick { at, physical: false, age }))
+                Some(HudEvent::Click(HudClick { at, physical, age }))
             }
             Some(Event::Down { .. } | Event::Other) => None,
         }

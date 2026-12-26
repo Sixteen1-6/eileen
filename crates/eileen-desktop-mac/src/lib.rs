@@ -1,17 +1,16 @@
-//! What Eileen sees and does on a Mac's screen, behind `eileen-platform`'s traits, for the ten tools of
-//! decision D112 (BUILD.md sections 2.6 and 3.4, docs/MACOS.md section 4). Filling in a field, the text
-//! that is marked and `Apps` are still to come.
+//! What Eileen sees and does on a Mac's screen (BUILD.md sections 2.6 and 3.4, docs/MACOS.md section
+//! 4), behind `eileen-platform`'s traits: `Grounding`, `WindowControl`, `SystemVolume` and the idle time
+//! of `Input` so far, then `Automation` and `Apps`, for the ten tools of decision D112.
 //!
 //! # Owns
 //!
 //! - `MacGrounding`: the open windows with their titles, front to back, which of them is in front, the
-//!   bundle identifier of a window's app, whether the user presents or is in a call (`presenting`), and
-//!   the screens (`screens`) with what the menu bar and the Dock leave free. `beside_the_screens` does
-//!   a program's work so that these can be read. `MacAutomation`: what is in a window and what can be
-//!   done with it (`reading`, `roles`, `elements`), each with a number (`kept`), and what a click on it
-//!   does (`pressing`). `MacWindowControl`: where a window goes and how it stands (`standing`),
-//!   bringing one to the front and closing one. `MacSystemVolume`: how loud the Mac is. `MacInput`: how
-//!   long the user has been away.
+//!   bundle identifier of a window's app, and the screens (`screens`) with what the menu bar and the
+//!   Dock leave free. `beside_the_screens` does a program's work so that these can be read. Whether the
+//!   user presents or is in a call (`presenting`).
+//!   `MacWindowControl`: where a window goes and how it stands (`standing`), bringing one to the front
+//!   and closing one. `MacSystemVolume`: how loud the Mac is. `MacInput`: how long the user has been
+//!   away.
 //! - Which of the window server's windows are windows to the user (`listing`), which of a browser's may
 //!   be private (`browsers`), what a process is called (`names`) and how long an app or a service of
 //!   macOS is waited for (`patience`, `aside`).
@@ -26,17 +25,18 @@
 //!
 //! # Invariants
 //!
-//! - Apple silicon only (decision D90): elsewhere the crate compiles to an empty library with no
-//!   dependencies. `logic-macos` in CI builds and tests it.
+//! - Apple silicon only (decision D90): the crate is `cfg(all(target_os = "macos", target_arch =
+//!   "aarch64"))` and compiles to an empty library with no dependencies elsewhere; `logic-macos` in
+//!   CI builds and tests it.
 //! - Unsafe code only in the private `ffi` module, one operation per block (check 10).
-//! - Nothing here moves the pointer or presses a key, or presses what is behind a question of its app.
+//! - Nothing here moves the pointer or presses a key.
 //! - No call makes macOS ask the user for something, a look at an app's files included.
 //! - A window in which macOS asks for the user's finger or password is always listed
 //!   (`listing::tests::a_question_for_the_person_is_listed_on_any_level`), and never changed.
 //! - No app that hangs keeps an answer waiting for longer than about 1.5 s, or a change for longer than
 //!   its caller waits (`patience`). A change answers with what came of it.
 //! - What cannot be read is an error, never an empty answer. A title that an app did not give in time
-//!   is empty, and a window that may be a private one says so. Nobody asks what is in a field.
+//!   is empty, and a window that may be a private one says so.
 //!
 //! # Boundaries
 //!
@@ -57,7 +57,6 @@
 //!
 //! # Traps
 //!
-//! - An app answers a press on what is greyed out, or behind its alert, as if it had done it.
 //! - `NSWorkspace.frontmostApplication` stays what it was until the process's main loop runs. So the
 //!   process in front comes from `GetFrontProcess`, which asks.
 //! - macOS 26 has the window server name a process only to one that may record the screen, and a
@@ -82,10 +81,8 @@
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
 mod aside;
-mod automation;
 mod browsers;
 mod control;
-mod elements;
 #[expect(
     unsafe_code,
     reason = "the calls into Core Foundation, Core Graphics, AppKit and libSystem"
@@ -93,20 +90,15 @@ mod elements;
 mod ffi;
 mod grounding;
 mod input;
-mod kept;
 mod listing;
 mod names;
 mod patience;
 mod presenting;
-mod pressing;
-mod reading;
-mod roles;
 mod screens;
 mod seen;
 mod standing;
 mod volume;
 
-pub use automation::MacAutomation;
 pub use control::MacWindowControl;
 pub use ffi::beside_the_screens;
 pub use grounding::MacGrounding;

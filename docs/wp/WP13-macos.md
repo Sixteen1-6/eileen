@@ -559,8 +559,8 @@ of a process, which a test does not have.
 
 `MacHudSurface` waits for the next event as `HudSurface` has it: a press of the main button on the
 strip, a change to the display, a call of the waker from another thread, or the end of the time. A
-wait costs nothing until one of them comes. Every click says `physical: false`, because nothing here
-can yet tell a press of the user's hand from one that a program made.
+wait costs nothing until one of them comes. Every click says `physical: false` until the click of a
+real hand has been seen to carry the marks that tell it from a program's (below).
 
 - **Read.** GLFW 3.4
   ([cocoa_window.m](https://github.com/glfw/glfw/blob/3.4/src/cocoa_window.m), zlib) and SDL 3.2.0
@@ -757,12 +757,12 @@ the windows are the program's own,
 with two pipes between them and the story. With the word `shared` after its name, screenshots and
 screen shares show the demo too.
 
-Eileen takes some clicks only from the user's own hand, and nothing on a Mac can tell that yet. The
-story takes such a click all the same and says that it would not do for real. The terminal gets the
-line of each click, and with it the two marks of [section 4](../MACOS.md#4-each-trait-on-macos) that
-tell the user's hand from a program, as `pid=` and `device=` (`hud.click_source` in the log). So one
-sitting at the owner's Mac shows what section 9 has to find out about them. Until then they decide
-nothing.
+Eileen takes some clicks only from the user's own hand. The story takes such a click from anyone, and
+says whether it had both marks that tell the user's hand from a program (below). The terminal gets
+the line of each click, and what macOS says of where it came from: the marks as `pid=` and
+`device=`, the number that the press has for the device as `sender=`, and all that this is attached
+to as `chain=` (`hud.click_source` in the log). So one sitting at the owner's Mac shows what
+[section 9](../MACOS.md#9-risks-to-verify-on-the-owners-mac) has to find out about them.
 
 - **Read.** egui 0.33's demos
   ([demo_app_windows.rs](https://github.com/emilk/egui/blob/0.33.0/crates/egui_demo_lib/src/demo/demo_app_windows.rs),
@@ -775,6 +775,90 @@ nothing.
   so no button of the demo is dead (`the_hud_shows_every_step_and_no_control_is_dead`). And on a Mac
   the demo is started, clicked and looked at on the real screen
   (`the_demo_shows_its_words_and_takes_a_click`).
+
+### Telling the user's hand from a program (`claude/project-thread-4aet1j`)
+
+A press names the process that made it, or none, and one that a device made carries that device's own
+event. `ffi/source.rs` reads both, and climbs in the kernel's registry from that device to the
+computer, by all that it is attached to ([section 4](../MACOS.md#4-each-trait-on-macos)). The first
+tells a program's press, and the second a device without hardware behind it. Nobody has seen yet what
+the click of a real hand carries. So in the HUD's program every click still counts as a program's, and
+only the demo goes by the marks.
+
+- **Read.** LinearMouse 0.11.4
+  ([DeviceManager.swift](https://github.com/linearmouse/linearmouse/blob/v0.11.4/LinearMouse/Device/DeviceManager.swift),
+  MIT) and Mac Mouse Fix 3.0.8
+  ([ButtonInputReceiver.m](https://github.com/noah-nuebling/mac-mouse-fix/blob/3.0.8/Helper/Core/Buttons/ButtonInputReceiver.m),
+  its own licence), which both find the mouse behind a click to treat each as its user has set it.
+  Keycord ([README.md](https://github.com/Olivia295/keycord/blob/main/README.md), MIT) and Trackpad
+  Rotator
+  ([MTBridge.c](https://github.com/lazycatlabs/trackpad_rotator/blob/main/Sources/Engine/MTBridge.c),
+  no licence), whose authors looked at the events of a real trackpad: they name an entry of the
+  driver for touches (`AppleMultitouchDevice`), where those of a mouse name one of the driver for its
+  events. And Apple's code of macOS 15.4 and 26.2 (APSL-2.0): the kernel writes a device's number into
+  each of its events
+  ([IOHIDEventService.cpp](https://github.com/apple-oss-distributions/IOHIDFamily/blob/IOHIDFamily-2222.60.11/IOHIDFamily/IOHIDEventService.cpp)),
+  and attaches a device that a program made up to that program's connection
+  ([IOHIDResourceUserClient.cpp](https://github.com/apple-oss-distributions/IOHIDFamily/blob/IOHIDFamily-2222.60.11/IOHIDFamily/IOHIDResourceUserClient.cpp)),
+  which hangs on `IOResources`
+  ([Info-IOHIDFamily.plist](https://github.com/apple-oss-distributions/IOHIDFamily/blob/IOHIDFamily-2222.60.11/IOHIDFamily/Info-IOHIDFamily.plist)).
+  Ideas only; no code was copied.
+- **The same.** As in LinearMouse, the device is the one whose event the click carries. Mac Mouse
+  Fix reads its number from a field of the click itself
+  ([EventUtility.m](https://github.com/noah-nuebling/mac-mouse-fix/blob/3.0.8/Helper/Utility/EventUtility.m)),
+  since it found drags without such an event. Any program can write into that field, so here it only
+  goes into the log.
+- **Better here.**
+  - LinearMouse takes a click without such an event for one of the mouse used last, and Mac Mouse
+    Fix, as it is released, for one of a strange device. Here it is nobody's, since an approval may
+    hang on it.
+  - Both look among the devices that they know of. Here the registry is asked at each press, so a
+    mouse that is gone counts for nothing (`source::tests::a_number_that_nothing_has_is_no_device`).
+    What kind of entry the number is of counts for nothing either, since a program can choose the
+    number that its press has, and would take a real mouse's.
+  - None of them tells a device that a program made up from a real one. Here what it is attached to
+    does (`source::tests::what_programs_make_up_hangs_on_no_hardware`). The kernel does mark such a
+    device (`HIDVirtualDevice`), and lets its maker take the mark off again (`setPropertiesGated` in
+    IOHIDResourceUserClient.cpp). The maker can have it go by any class's name too, since
+    `IOObjectGetClass` gives out what a property of the entry says
+    ([IOKitLib.c](https://github.com/apple-oss-distributions/IOKitUser/blob/IOKitUser-100222.60.2/IOKitLib.c)).
+    What it hangs on no program can change, nor the number that the kernel gives each entry. Apple's
+    kernel goes by the same two entries on its other systems, where the drivers of others may have
+    real hardware only
+    ([IOService.cpp](https://github.com/apple-oss-distributions/xnu/blob/xnu-12377.61.12/iokit/Kernel/IOService.cpp),
+    "Third party driver may only match real hardware").
+- **Tried.** On macOS 15.8, 26.7 and 27.0 at GitHub, as the user and as root (2026-12-26):
+  - A press posted from inside an event tap, and a raw record posted to the app itself, as window
+    managers do to give a window the keyboard, leave the program's number and no device's event.
+  - A program can put the event of the Mac's own mouse on a press that it posts, with a function of
+    the window server's library that Apple does not document (`SLEventSetIOHIDEvent`). The press
+    arrives with that event, and with the program's number over the 0 that it had written there. A
+    test on the screen clicks the demo like that (`the_demo_shows_its_words_and_takes_a_click`), so
+    it would show a macOS that leaves the 0.
+  - A press handed to the HID system with the number of the Mac's own mouse on it never arrives, by
+    any of the seven kinds of client. A device of the program's own is refused there.
+  - Root can have `IOResources` go by the name of the computer's class. Its number stays, so what
+    hangs on it still counts for nothing.
+  - A program that the user has allowed nothing can move the pointer, and neither a window nor an
+    event tap hears of it. Its presses do not arrive.
+- **Left.**
+  - The marks say whose press it was, and not that it was meant for the strip. Any program can move
+    the pointer under the user's finger, for instance between the two presses of a double click in
+    its own window (`CGWarpMouseCursorPosition`, and on Windows `SetCursorPos`). In an event tap,
+    which the user has to allow, it can move the press itself or make one of a movement, and
+    `CGGetEventTapList` names the programs that have one. The first click that counts has to settle
+    both, with the windows that let clicks through (above). It could ask that a device brought the
+    pointer onto the strip some moments before, which belongs into the half that both systems share.
+  - A press that the trackpad's driver makes at a program's word would have both marks. Whether it
+    does that for any program shows only on a Mac with a trackpad
+    ([section 9](../MACOS.md#9-risks-to-verify-on-the-owners-mac)).
+  - A mouse over Bluetooth may read `virtual`, if a program of macOS' own speaks for it. The rule
+    has to know that program then. `chain=` names the program that opened the connection.
+  - The tools that make the clicks of a mouse anew, and the mouse of Karabiner-Elements, whose driver
+    hangs on `IOUserResources`
+    ([Info.plist.in](https://github.com/pqrs-org/Karabiner-DriverKit-VirtualHIDDevice/blob/main/src/DriverKit/Karabiner-DriverKit-VirtualHIDDevice/Info.plist.in)),
+    count as programs. So did Mouse Keys in CI, where a program pressed the keys. Voice, and the check
+    of the person, answer in their place.
 
 ## Surprises
 
@@ -919,16 +1003,7 @@ has to allow Accessibility.
   close it, and unlike a film in a small window it has the level of the others.
 - **Without the permission** there is an answer that tells the user where to give it, and nothing
   makes macOS ask for it. Which window is in front is known all the same.
-- **With the permission for some apps alone.** From macOS 27.3 on the user can
-  [choose the apps](https://developer.apple.com/documentation/macos-release-notes/macos-27_3-release-notes)
-  that a program may control. It then counts as allowed, and each question to any other app fails at
-  once. The windows of such an app stay listed, without titles, and whoever wants to change one hears
-  which setting is in the way. While it is in front nobody knows whether it is in full-screen mode, so
-  nobody but the user changes anything. No Mac of GitHub's has that macOS yet, so this is not tried on
-  a screen. Rectangle
-  ([the apps it may move](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/AccessibilityAuthorization/AppControlAccess.swift#L5-L42),
-  MIT) asks macOS about the app in front before each change, and shows a question of its own.
-- **Not read yet.** The address of a browser's page.
+- **Not read yet.** The address of a browser's page and what is in a window.
 - **Read** in code: cua
   ([an app's list with the window in use beside it](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs#L1370-L1420),
   [how the wait tells an app that hangs from one with no answer](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/responsiveness.rs#L4-L11),
@@ -1120,133 +1195,3 @@ shares the screen, nobody but the user changes a window or the volume.
   seconds of a call are no better a time for a window to move. cua and Peekaboo ask nothing of the
   kind.
 - **Tests** open the microphone of GitHub's Mac and close it again.
-
-**What is in a window**, such as its buttons, fields, lists and texts, each app says of its own, for
-one element at a time.
-
-- **In the words of UI Automation.** The rules of `eileen-desktop` go by the control types of
-  Windows. So a role, its subrole and what the element is in become the type that toolkits and
-  browsers give the same control there. A radio button in a tab view is a `TabItem`, for example,
-  and a text in a list a `ListItem`. A cell alone is no item, because it would count as one beside
-  its own row.
-- **A name** is what the element says of itself, or else the text beside it that is there for it,
-  its hint, or what shows when the pointer rests on it. `AppKit` has a button's name in the title,
-  and SwiftUI has every name in the description. One with both keeps both, because a button that
-  says `OK` can be the one that sends.
-- **What the user has put in a field** is never asked for. It can be a letter, or a password that
-  its app forgot to hide.
-- **The top comes first.** An app answers on its main thread, which took 0.35 to 0.5 ms for an
-  element in sight on GitHub's Macs. So the levels come in turn, and every ten elements side by side
-  count as one level. A read that stops at its limit still has the buttons below a long list.
-- **Rows in sight.** `AppKit` makes the views of a row for whoever asks what is in it. That took 2
-  to 10 ms for each element, and only to name the rows of a table with 20,000 of them took 31 to 83
-  ms. So of an app's own table or outline the rows in sight are read, as on Windows. A page has all
-  of its rows at hand.
-- **A closed menu** is not looked into. `AppKit` would fill it for that, which runs code of the app.
-- **The same element has the same number** in every read, so that a later call can name it. macOS
-  gives it none, and says only whether two are the same. So Eileen keeps the last 20,000 that she
-  has read.
-- **Read** in code: cua
-  ([one question for all that an element says](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/batch.rs#L4-L12),
-  [which menus it looks into](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/menu_reads.rs#L6-L20),
-  [the room that it keeps for what stands beside a long list](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/accessibility/walk.rs#L174-L191),
-  MIT), Peekaboo
-  ([its walk](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/AXTreeCollector.swift#L93-L131),
-  [an app without an answer for one of many attributes](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/AXDescriptorReader.swift#L39-L53),
-  MIT) and AccessKit
-  ([what it calls a control on a Mac](https://github.com/AccessKit/accesskit/blob/e3d1bcfb7e71853f182666d8bd9d8c4cdc0bad63/adapters/macos/src/node.rs#L36-L231) and
-  [on Windows](https://github.com/AccessKit/accesskit/blob/e3d1bcfb7e71853f182666d8bd9d8c4cdc0bad63/adapters/windows/src/node.rs#L58-L265),
-  MIT or Apache-2.0).
-- **Taken.** From cua, the one question for an element and the rule for menus. From Peekaboo, that
-  an element is read once, however many others name it, and that an attribute without an answer
-  costs no more than itself. From AccessKit, what one control is called on both systems.
-- **Better here.** cua and Peekaboo go down one branch at a time. cua keeps room for eight elements
-  in each of up to 16 that stand side by side, and Peekaboo goes no deeper than 12 levels. So what
-  is below a list can be missing for the list's sake, and both read rows that nobody sees. Here a
-  list takes no more room than the rest of its window leaves it.
-- **Tests** read a window of an app of their own on GitHub's Mac, with a control of each kind and a
-  list of 1,000 rows, and check what has to be there and what must not.
-
-**What can be done with an element** stands beside it in the same read, in the words of UI
-Automation again: `Invoke`, `Toggle`, `SelectionItem`, `ExpandCollapse`, `Value` or `RangeValue`.
-
-- **By what the app says of it.** An element can be pressed when it names the action for that. A row
-  can be chosen, and a field filled in, when macOS says that this can be set. macOS answers a press
-  on an element without that action, or on one that is greyed out, as if it were done. So neither is
-  said to take one.
-- **A row** is chosen in an app, and pressed in a page. `WebKit` says of every row that it can be
-  chosen, and does nothing then.
-- **Behind a sheet** no element says that it is greyed out, and the app does what a press there asks
-  for, though a click there does nothing. So all that stands behind a sheet counts as greyed out
-  until that is gone.
-- **A page** comes into its window only once somebody has asked what is there. The first question
-  starts `WebKit`'s side of it
-  ([in the app](https://github.com/WebKit/WebKit/blob/3bc7b87e74f910e378d0e62caa24a0109f04ace4/Source/WebKit/UIProcess/mac/WebViewImpl.mm#L4518-L4537)),
-  and the page's place holds nothing until the page's own process has sent what it shows
-  ([the place](https://github.com/WebKit/WebKit/blob/3bc7b87e74f910e378d0e62caa24a0109f04ace4/Source/WebKit/UIProcess/mac/WebViewImpl.mm#L4539-L4575),
-  [the process](https://github.com/WebKit/WebKit/blob/3bc7b87e74f910e378d0e62caa24a0109f04ace4/Source/WebKit/WebProcess/WebPage/mac/WebPageMac.mm#L141-L167)).
-  On GitHub's Macs that took 0.4 to 0.6 s for a page that had loaded, and 2.2 s in a Safari that had
-  just started. So a read looks once more at each large part of a window that holds nothing, for
-  half a second, and for 2.5 s at the part that Safari has for its page. Many an app has such a part
-  with nothing to show, so nobody waits for the same one twice.
-- **Not there yet.** Chrome, and the apps that are built on it, make the elements of a page only for a
-  program that asks them to by an attribute
-  ([how cua does](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/enablement.rs#L4-L12)).
-- **Read** in code: WebKit (above), cua
-  ([what it says to a press behind a sheet](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs#L73-L90),
-  [the pages that it waits for](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/enablement.rs#L4-L12),
-  MIT) and Peekaboo
-  ([what can be pressed by its role alone](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/ElementClassifier.swift#L45-L53),
-  [the page that it presses to see more](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/WebFocusFallback.swift#L18-L43),
-  MIT).
-- **Taken.** From cua, that nothing behind a sheet is pressed. From Peekaboo, that a question about
-  actions is worth its time only where the answer is open: a list, a field or a scroll bar is not
-  asked.
-- **Better here.** cua tells of the sheet when somebody presses, and Peekaboo takes every button for
-  one that can be pressed. Here the read says both, so nobody chooses what would do nothing. Neither
-  of the two waits for a page of `WebKit`'s, which is what Safari shows, and Peekaboo presses a page
-  to get at what is in it. Here a read changes nothing.
-- **Tests** read the same window with one button that is greyed out, and a page that nobody has
-  asked for before.
-
-**Pressing what is in a window** has its app do what a click does, through Accessibility. The
-pointer stays where the user has it, and the window where it stands among the others.
-
-- **Asked once more.** Right before the press the element says whether it is greyed out and what can
-  be done with it, and what it is in has to lead up to its window. An app can keep an element that
-  it has taken out of a window, and that one goes on saying what it said before.
-- **Behind a question of the app.** An app does what a press behind a sheet asks for, though a click
-  there does nothing. Behind an alert it answers that it did, and does nothing. So neither is
-  pressed, and the answer says that the question comes first. What stands on the sheet or the alert
-  can be pressed.
-- **A row** of an app's own list answers no press. It is chosen, as by a click.
-- **The app's word is not enough.** What can be on, off or chosen is read back, and so is whether
-  the element is still there. An error is none when the element has gone or reads differently since:
-  the button that closes its own sheet can end with -25205, which means that there is no such thing.
-- **An app that asks the user first** keeps the press until they have answered, and answers
-  everything else meanwhile. It takes one question after the other. So once it has answered a later
-  one, it has begun with the press, and nobody waits for the rest.
-- **Times.** On GitHub's Macs a button of `AppKit` takes 100 ms, for as long as it lights up, and
-  one of SwiftUI 0.4 to 120 ms.
-- **What it does not do.** A button that changes the marked text, such as `Bold` in TextEdit, shows
-  as on while its window is not the one in use, and the text stays as it was. The rows of Finder's
-  sidebar show as chosen, and the window goes on showing the old folder. For both the window has to
-  come forward, or a model that drives the screen has to take over.
-- **Read** in code: cua
-  ([a press on what names no such action](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs#L689-L699),
-  [whether a control is greyed out, asked right before the press](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/input/ax_actions.rs#L300-L311),
-  [the sheet in front](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/exact_target.rs#L546-L557),
-  [errors after a press that was made](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs#L708-L723),
-  [the window that a format button needs](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs#L2747-L2784),
-  MIT) and Peekaboo
-  ([a press, and the focus for a field that takes none](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/ActionInputDriver.swift#L169-L187),
-  [errors after which a press may have been made](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/ActionInputDriver.swift#L480-L487),
-  MIT).
-- **Taken.** From cua, the questions right before the press and the way up to a sheet, and from
-  both, that an error can come after a press that was made.
-- **Better here.** cua looks for a sheet and not for an alert, so there a press behind one counts as
-  made. Here an app that asks the user first is known by its next answer, and not by the end of a
-  wait or by what opens. cua gets a format button to work by a private call that makes its window
-  the one with the keys. That is left out: Eileen takes no keyboard from anybody (decision D112).
-- **Tests** press the controls of an app of their own while another app is in front, and compare
-  with what that app has heard.

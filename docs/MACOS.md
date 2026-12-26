@@ -64,7 +64,7 @@ explain any required restart and never replay a refused action automatically.
 |---|---|---|
 | Microphone | When the user enables listening, the core checks [AVCaptureDevice audio access][mic]. Request only if undecided. Explain listening in `NSMicrophoneUsageDescription`. | Keep capture closed. Listening, dictation and voice enrolment are off. Typed requests, jobs and the menu still work. |
 | System Audio Recording | Explain echo cancellation in `NSAudioCaptureUsageDescription`. Starting the [Core Audio tap][tap] in an aggregate device can prompt separately. | Use Eileen's own playback as the echo reference (BUILD.md 2.8). Warn that other audio can leak through. Disable voice approval when quiet cannot be established. Never ask for screen pixels to recover audio. |
-| Accessibility. macOS 27 calls it Device Control and Data Access, and from [27.3][chosen] on it is System & App Protection Override. | When asked to inspect or operate controls, the desktop process calls [AXIsProcessTrustedWithOptions][trust]. Set `kAXTrustedCheckOptionPrompt` only after the user opts in. Recheck after Settings returns. From macOS 27.3 on the user can choose single apps. The process then counts as trusted, and an app that they have not chosen answers `kAXErrorAPIDisabled`. | No titles, control tree, window moves, field insertion or synthetic input. Voice and permitted app APIs still work, and Eileen still sees which apps have windows open and where. Apps can start, but Eileen cannot verify their main windows. All of this holds for each app that the user has not chosen, and a refusal names the setting. Never use a screenshot to bypass a refusal. |
+| Accessibility | When asked to inspect or operate controls, the desktop process calls [AXIsProcessTrustedWithOptions][trust]. Set `kAXTrustedCheckOptionPrompt` only after the user opts in. Recheck after Settings returns. | No titles, control tree, window moves, field insertion or synthetic input. Voice and permitted app APIs still work, and Eileen still sees which apps have windows open and where. Apps can start, but Eileen cannot verify their main windows. Never use a screenshot to bypass a refusal. |
 | Pasteboard | Before a clipboard paste, explain why the desktop helper needs to read and restore the clipboard. Check [`NSPasteboard.general.accessBehavior`][pasteboard], which came with macOS 15.4. | Skip the clipboard transaction. Direct insertion through Accessibility remains available. If the field cannot accept it, leave the text in the HUD for the user. |
 | Screen Recording | When a chart, canvas or requested live view needs pixels that Accessibility cannot supply, name the target. [Check screen access][cg] with `CGPreflightScreenCaptureAccess`, then offer `CGRequestScreenCaptureAccess` before capture. | Stop the stream and clear its preview. Omit screenshots and live thumbnails. Keep reading accessible controls and drawing the rest of the HUD. |
 | Input Monitoring | Explain the dictation key and how moving the mouse stops a job. Before observing global events, [check listen access][cg] with `CGPreflightListenEventAccess` and offer `CGRequestListenEventAccess`. | No global event watch, hold-to-dictate or input sequence that depends on detecting a takeover. Keep menu mute, typed requests and voice. Never infer physical input from a shortcut alone. |
@@ -189,16 +189,36 @@ terminal takes the key `m` there as a press of the mute hotkey, by
 the console has shown for a second, and counts only from the run's own foreground terminal,
 never from piped input. Eileen's children start in sessions of their own, with no controlling
 terminal, so none of them can type into that terminal.
-A click on the HUD is told from a program's by two marks. The window server writes the number of
-the process that made an event into it (`kCGEventSourceUnixProcessID`), over whatever that process
-wrote there, and only an event that comes from a device carries that device's own event
-(`CGEventCopyIOHIDEvent`, which Apple does not document). So a click is physical when it names no
-process and carries the event of a device that is attached at that moment, and never where one of
-the two cannot be read. In CI each way that a program has of clicking left its number and no
-device's event: `CGEvent` at each tap, a second press on top of the first, as root too, the HID
-system's own call and Mouse Keys. A program that makes up a device needs an entitlement of Apple's,
-and macOS ended each one that signed itself with it. What a hand's click carries is still to be seen
-(section 9), so until then every click counts as a program's.
+A click on the HUD is told from a program's by the process that made it. The window server writes
+the number of that process into an event (`kCGEventSourceUnixProcessID`), over whatever the process
+wrote there, and 0 when none made it. An event of a device also carries that device's own event,
+with the device's number in it (`CGEventCopyIOHIDEvent` and `IOHIDEventGetSenderID`, which Apple
+does not document). That proves nothing by itself: any program can put the event of a real mouse on
+a click of its own (`SLEventSetIOHIDEvent`), and it arrives there. But it says whether there is
+hardware behind a click that no process made. So a click is physical when it names no process and
+its device is attached to the computer at that moment, and never where the device cannot be told.
+The kernel's registry says what a device is attached to, up to the computer itself. A device that a
+program made up, and a driver of another maker's that has no hardware, hang there on an entry that
+stands in for hardware (`IOResources`, `IOUserResources`), so they do not count. The numbers of the
+entries tell that and not their names, because an entry can go by any name (`IOClassNameOverride`).
+
+In CI, on macOS 15, 26 and 27, every click of a program's that arrived had the program's number. For
+the user and for root those were `CGEvent` at each tap, at the app itself and from inside a tap,
+also with the number and the event of the Mac's own mouse on it, and a raw record for the app
+itself; for the user alone also a second press on top of the first, the HID system's own call, and
+Mouse Keys with a program at the keys. An event handed to the HID system as a device's never
+arrived. To make up a device in the kernel a program needs an entitlement of Apple's, and macOS
+ended each one that signed itself with it.
+
+What no mark shows is that a program steers the user's own press. It can move the pointer under the
+finger, for which it needs no permission and of which no event tells (`CGWarpMouseCursorPosition`).
+In an event tap that the user has allowed it, it can change a device's event on its way or make a
+press of a movement. It can also lay a window over the strip that lets the press through. Nor does a
+mark show that a device clicked at a program's word, as a mouse can that takes commands over its
+cable, or a driver that the user has allowed for some hardware. So these have to be settled before a
+click counts. What a hand's click carries is still to be seen too, and whether a program can have
+the trackpad's own driver click (section 9). Until then every click counts as a program's. Only the
+HUD's demo goes by the marks, and says of a click whether it has them.
 `PersonCheck` needs no such evidence for a finger, which the system itself takes. Whether a program can
 type the password there is one of the risks of section 9.
 Keep the desktop input lock and block Eileen's own hotkeys and windows as in
@@ -387,8 +407,6 @@ owner agreed to.
    For each row in section 3, check the explanation, the stopped operation and the
    unaffected features. Repeat after revocation while running, then restore access and
    retry only the refused operation on request. No other feature should need a fresh grant.
-   On macOS 27.3 or later, allow a single app too, and see that Eileen refuses to change
-   another app's window and names the setting.
 4. Launch a fixture with a splash and a delayed main window. With Accessibility,
    verify only the main window for the returned PID. In a separate run without
    Accessibility, assert one launch, the fixture's PID and reason in the unverified
@@ -442,8 +460,13 @@ traits, contracts, guidance and workflows go through their owners by amendment.
   unattended runs off if the session cannot be checked and locked reliably.
 - **The HUD.** Its windows were shown on GitHub's Macs only, which nobody looks at or clicks. These
   are **to verify on the owner's Mac**:
-  - What a click carries that a hand makes, with a mouse, on the trackpad with a press and with a
-    tap, over Screen Sharing and from an iPad with Sidecar, against the marks of section 4.
+  - What a click carries that a hand makes, with a mouse on a cable and one over Bluetooth, on the
+    trackpad with a press and with a tap, over Screen Sharing, from an iPad with Sidecar and from
+    another Mac with Universal Control, against the marks of section 4. The demo says of each whether
+    it has them, and its terminal what the device is attached to.
+  - Whether a program can click through the trackpad's own driver. The library that gives out touches
+    has functions named for it (`MTDeviceDispatchButtonEvent` and `MTDeviceInjectFrame` in
+    `MultitouchSupport`), and GitHub's Macs have no trackpad.
   - That a live share in the apps the owner calls with leaves both windows out.
   - When the HUD hides: for slides in Keynote, in PowerPoint and in a browser, for a film in
     full-screen mode, maybe for a call there, and not for an editor; beside the camera housing, and
@@ -497,7 +520,6 @@ traits, contracts, guidance and workflows go through their owners by amendment.
 [xnu-parent]: https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.101.15/bsd/sys/proc_info_private.h#L50
 [mic]: https://developer.apple.com/documentation/bundleresources/requesting-authorization-for-media-capture-on-macos
 [trust]: https://developer.apple.com/documentation/applicationservices/1459186-axisprocesstrustedwithoptions
-[chosen]: https://developer.apple.com/documentation/macos-release-notes/macos-27_3-release-notes
 [pasteboard]: https://developer.apple.com/documentation/appkit/nspasteboard/accessbehavior-swift.enum
 [cg]: https://developer.apple.com/documentation/coregraphics/core-graphics-functions
 [ae]: https://developer.apple.com/documentation/coreservices/3025784-aedeterminepermissiontoautomatet

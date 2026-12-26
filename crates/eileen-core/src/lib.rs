@@ -7,11 +7,12 @@
 //!
 //! - [`Core`]: turn-taking and barge-in (pause, then decide, then resume or stop), the addressee
 //!   gate's minimal form (the name, what goes on after a pause with something said to her, the
-//!   conversation window, a full built-in command), fast-path dispatch of mute, unmute, stop, cancel, "go on" and "what time is it", one brain turn at a
-//!   time spoken clause by clause, jobs (one or a fan-out of up to eight workers, each with a
-//!   cold worker session, routed by policy or the user's override, steered, rerouted, focused
-//!   and cancelled by name or pronoun, and app tasks that track an app's render with its
-//!   progress), mute, the completion announcement, the speech process's life (`life`: started
+//!   conversation window, a full built-in command, and `beside`: fewer of those while a video or
+//!   music plays), fast-path dispatch of mute, unmute, stop, cancel, "go on" and "what time is it",
+//!   one brain turn at a time spoken clause by clause, jobs (one or a fan-out of up to eight
+//!   workers, each with a cold worker session, routed by policy or the user's override, steered,
+//!   rerouted, focused and cancelled by name or pronoun, and app tasks that track an app's render
+//!   with its progress), mute, the completion announcement, the speech process's life (`life`: started
 //!   on the first step, hang-dumped, killed and restarted with a bounded backoff when it stops
 //!   answering) and the primary brain process's (restarted after an exit with the same
 //!   backoff), deep answers and the HUD's microphone state, reply line, hint and panel
@@ -20,7 +21,8 @@
 //! - The mute's number (`mute`): every change of the core's mute counts once, kept in the
 //!   snapshot's counters, and the compare and set of a `UserInput::MutePress`: it unmutes only
 //!   the mute whose number it names, every other press mutes, and the HUD state names the last
-//!   press taken (`HudState::mute`, `docs/wp/WP2-runtime.md`, `wp2/press-answer`).
+//!   press taken (`HudState::mute`, `docs/wp/WP2-runtime.md`, `wp2/press-answer`). A click on the
+//!   HUD's mic button mutes, or ends the mute it names when the person's own hand made it.
 //! - Her question about paid usage credits (`credits`, section 2.3): the limits of the plan that
 //!   credits pay past, what the user said to each, and the question for the brain that waits. A job
 //!   that waits keeps so in `job`.
@@ -214,6 +216,7 @@
 mod addressee;
 mod announce;
 mod app_task;
+mod beside;
 mod brain;
 pub mod call_frames;
 mod clauses;
@@ -251,7 +254,6 @@ use eileen_contracts::bus::{BusEvent, CancelSource, SpeakCause};
 use eileen_contracts::config::Config;
 use eileen_contracts::connectors::{ConnectorEvent, SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent, TimerId, UserInput};
-use eileen_contracts::hud::HudInput;
 use eileen_contracts::ids::{
     Envelope, JobId, MonoTime, PressId, SpeakId, TraceCtx, TurnId, WallTime, WorkerSessionId,
 };
@@ -266,6 +268,7 @@ pub use crate::clock::{LocalOffset, LocalTime};
 
 use crate::addressee::{Floor, Window};
 use crate::announce::{Announcement, Queue};
+use crate::beside::Beside;
 use crate::brain::Brain;
 use crate::call_frames::CallFrames;
 use crate::credits::Credits;
@@ -397,6 +400,8 @@ pub struct Core {
     replay_may_include_call: bool,
     /// The capture frames calls held the microphone in, and the open turn's start frame.
     calls: CallFrames,
+    /// Whether a video or music plays, and the turn it was heard beside.
+    beside: Beside,
     current: Option<Current>,
     /// The answer that a turn cut, while that turn may still turn out not to be for Eileen.
     cut: Option<Cut>,
@@ -462,6 +467,7 @@ impl Core {
             partial: None,
             replay_may_include_call: false,
             calls: CallFrames::default(),
+            beside: Beside::default(),
             current: None,
             after_stop: None,
             cut: None,
@@ -532,6 +538,9 @@ impl Core {
             Input::Activity(ActivityEvent::MicInUseElsewhere(in_use)) => {
                 self.set_mic_in_use_elsewhere(&mut cx, in_use);
             }
+            Input::Activity(ActivityEvent::OtherAudio { playing }) => {
+                self.other_audio(&mut cx, playing);
+            }
             Input::ToolResult(..)
             | Input::Learn(_)
             | Input::Activity(_)
@@ -579,6 +588,7 @@ impl Core {
             self.retire_hearing();
         }
         self.turns.speech_started(turn);
+        self.beside.hears(turn, replayed);
         if let Some(frame) = frame {
             self.calls.started(turn, frame);
         }
@@ -660,7 +670,9 @@ impl Core {
             | VoiceEvent::Embedding { .. }
             | VoiceEvent::CheckResult { .. }
             | VoiceEvent::SpeakerMatch { .. }
-            | VoiceEvent::Health { .. } => {}
+            | VoiceEvent::Health { .. }
+            | VoiceEvent::Judge(_)
+            | VoiceEvent::Judged { .. } => {}
         }
     }
 
@@ -695,28 +707,11 @@ impl Core {
             UserInput::Typed { text } => self.typed(cx, text.get(), TurnSource::Typed),
             UserInput::Cli { text } => self.typed(cx, text.get(), TurnSource::Cli),
             UserInput::CancelJob(id) => self.cancel(cx, id, CancelSource::Hud),
-            UserInput::Hud { input: HudInput::DismissPanel, .. } => {
-                if self.hud.dismiss_panel() {
-                    self.announcements.panel_notice(None);
-                }
-            }
-            // The user's own click on the greyed words: they run as if they had been addressed.
-            UserInput::Hud { input: HudInput::RunHeardLine { turn }, physical: true } => {
-                if let Some(words) = self.hud.take_greyed(turn) {
-                    self.typed(cx, &words, TurnSource::Hud);
-                }
-            }
+            UserInput::Hud { input, physical } => self.clicked(cx, &input, physical),
             UserInput::Approve(id) => self.answers_by_hand(cx, id, true, TurnSource::Hotkey),
             UserInput::Deny(id) => self.answers_by_hand(cx, id, false, TurnSource::Hotkey),
-            UserInput::Hud { input: HudInput::Approve(id), physical: true } => {
-                self.answers_by_hand(cx, id, true, TurnSource::Hud);
-            }
-            UserInput::Hud { input: HudInput::Deny(id), physical: true } => {
-                self.answers_by_hand(cx, id, false, TurnSource::Hud);
-            }
             UserInput::PauseDesktopJobs
             | UserInput::StartAnyway(_)
-            | UserInput::Hud { .. }
             | UserInput::DictationKey(_)
             | UserInput::SaveIncident
             | UserInput::SaveScenario => {}

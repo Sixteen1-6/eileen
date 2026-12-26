@@ -4,8 +4,7 @@
 //! - **A yes is for what was shown.** A call that needs one does nothing and brings its [`Question`]
 //!   back. The core shows that, and once the user has said yes it sends the call again with the
 //!   question in it. The call is judged anew then, and is done only while the window still has the
-//!   same title, or what is to be pressed still reads the same, and nothing speaks against it that
-//!   the question did not say.
+//!   same title and nothing speaks against it that the question did not say.
 //! - **Nobody else gets in the user's way** ([`crate::show`]). What they have just asked for is done
 //!   at once, and so is what they have just said yes to. Anybody else's idea, a worker's or a
 //!   recipe's, waits for a pause of theirs when it would bring a window forward or change one of the
@@ -14,8 +13,7 @@
 //!   nor any window changes then.
 //! - **Nothing comes in front of a question for the user's password that they have before them,**
 //!   whoever asks, because they would type it into something else. Nobody but the user changes any
-//!   window while they type it: the question goes away with the app that it is about. And nothing at
-//!   all is pressed while one is open.
+//!   window while they type it: the question goes away with the app that it is about.
 //! - **The last look is as late as it can be.** A handle can go to another window, a question can
 //!   come up and the user can minimize the window or turn to it, all while a call is under way.
 //! - **No change begins once nobody waits for the call.** The platform may have kept it for so long
@@ -23,52 +21,25 @@
 //!   time is up is told so.
 
 use std::mem;
-use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use eileen_contracts::desktop::{PresentationState, WindowInfo, WindowRef};
 use eileen_contracts::ids::Untrusted;
 use eileen_contracts::jobs::{CallOrigin, Tier, TurnAuthority};
-use eileen_contracts::tools::desktop::ElementRef;
 
 use super::desk::front;
 use super::words::one_line;
-use super::{Failure, LATE, Shared, lock};
+use super::{Failure, Shared, lock};
 use crate::guard::{Delivery, Event, Refusal};
 use crate::show::{ShowConditions, decide, decide_behind};
 use crate::state::reference_to;
 use crate::tiers::Reason;
 
-/// What a call would do once the user has said yes.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Deed {
-    /// It closes the window.
-    Close,
-    /// It presses this in the window.
-    Press(Control),
-}
-
-/// What a call would press, as its caller has seen it. Each text is on one line and without what
-/// cannot be read.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Control {
-    /// How the call names it. A yes counts for no other read, and for nothing else in this one.
-    pub element: ElementRef,
-    /// What it is, such as `Button`.
-    pub kind: Untrusted<String>,
-    /// What it is called. Empty when it has no name.
-    pub name: Untrusted<String>,
-    /// What its row says when it is in one, such as the file that a `Delete` stands beside.
-    pub row: Option<Untrusted<String>>,
-}
-
 /// What a call needs the user's yes for. Nothing was done.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Question {
-    /// What the call would do.
-    pub deed: Deed,
-    /// The window that it is about.
+    /// The window that the call would change.
     pub window: WindowRef,
     /// Why it needs a yes.
     pub reasons: Vec<Reason>,
@@ -91,10 +62,9 @@ pub enum Yes {
 
 impl Question {
     /// The question whether something may be done to this window.
-    pub(super) fn about(window: &WindowInfo, deed: Deed, reasons: Vec<Reason>) -> Self {
+    pub(super) fn about(window: &WindowInfo, reasons: Vec<Reason>) -> Self {
         let shown = |text: &str| Untrusted::new(one_line(text));
         Self {
-            deed,
             window: reference_to(window),
             reasons,
             process: shown(&window.process),
@@ -115,8 +85,7 @@ impl Question {
                 || *reason == Reason::MaybeUnsavedWork
                     && self.reasons.contains(&Reason::UnsavedWork)
         };
-        self.deed == other.deed
-            && self.window == other.window
+        self.window == other.window
             && self.process == other.process
             && self.title == other.title
             && other.reasons.iter().all(has_said)
@@ -139,13 +108,6 @@ pub(super) enum Touch<'a> {
         title: &'a str,
         /// Whether the user has just said yes to it.
         is_wanted: bool,
-    },
-    /// It presses something in the window, which stays where it is among the others.
-    Presses {
-        /// Whether the user has just said yes to it.
-        is_wanted: bool,
-        /// Whether this has brought a window forward before.
-        raises: bool,
     },
 }
 
@@ -175,19 +137,8 @@ pub(super) struct Waits(Arc<Mutex<Stage>>);
 
 impl Waits {
     /// From now on nobody waits. Says whether a change had begun.
-    fn end(&self) -> bool {
+    pub(super) fn end(&self) -> bool {
         mem::replace(&mut *lock(&self.0), Stage::Over) == Stage::Began
-    }
-
-    /// What came of the work. Whoever got no answer from it hears that a change had begun.
-    pub(super) fn ended<T>(self, done: Result<T, Failure>) -> Result<T, Failure> {
-        match done {
-            Err(Failure::Slow) if self.end() => Err(Failure::Unsure(LATE.to_owned())),
-            Err(failure @ Failure::Broken) if self.end() => {
-                Err(Failure::Unsure(failure.to_string()))
-            }
-            done => done,
-        }
     }
 }
 
@@ -203,15 +154,10 @@ impl Asker {
         (Self { caller, yes, stage: Arc::clone(&stage) }, Waits(stage))
     }
 
-    /// Who asks.
-    pub(super) const fn caller(&self) -> &CallOrigin {
-        &self.caller
-    }
-
     /// Whether the user has just asked for this themselves, in words or with a click. The core
     /// changes a window on its own only when they have clicked on something of Eileen's, such as
     /// her Back button.
-    pub(super) const fn is_the_user(&self) -> bool {
+    const fn is_the_user(&self) -> bool {
         matches!(
             self.caller,
             CallOrigin::Brain { authority: TurnAuthority::Addressed, .. }
@@ -275,32 +221,11 @@ impl Shared {
         by: &Asker,
         touch: Touch<'_>,
     ) -> Result<Option<WindowRef>, Failure> {
-        let windows = self.leave(named, by, touch)?;
-        self.begin(by)?;
-        Ok(front(&windows).map(reference_to))
-    }
-
-    /// A change begins, when somebody still waits for it. Gives its number.
-    pub(super) fn begin(&self, by: &Asker) -> Result<u64, Failure> {
-        by.begin()?;
-        Ok(self.changes.fetch_add(1, Ordering::SeqCst) + 1)
-    }
-
-    /// The windows as they are now, when the one that was judged is still there and the user does
-    /// not mind the change.
-    pub(super) fn leave(
-        &self,
-        named: WindowRef,
-        by: &Asker,
-        touch: Touch<'_>,
-    ) -> Result<Vec<WindowInfo>, Failure> {
         // The system can take a while to answer these, so they come before the last look.
         let is_wanted = match touch {
             Touch::Shows => false,
-            Touch::Closes { is_wanted: true, .. } | Touch::Presses { is_wanted: true, .. } => true,
-            Touch::Stays | Touch::Raises | Touch::Closes { .. } | Touch::Presses { .. } => {
-                by.is_the_user()
-            }
+            Touch::Closes { is_wanted: true, .. } => true,
+            Touch::Stays | Touch::Raises | Touch::Closes { .. } => by.is_the_user(),
         };
         let company = (!is_wanted).then(|| self.company());
         let windows = self.still(named)?;
@@ -313,14 +238,9 @@ impl Shared {
         }
         let front = front(&windows);
         let is_asked = self.is_asked_for_the_person(&windows);
-        let is_raised = match touch {
-            // A window comes out of being minimized over the others.
-            Touch::Stays => window.is_minimized,
-            Touch::Raises | Touch::Shows | Touch::Closes { .. } => true,
-            Touch::Presses { raises, .. } => raises,
-        };
-        let is_press = matches!(touch, Touch::Presses { .. });
-        if is_raised && is_asked || is_press && self.asks_for_the_person(&windows) {
+        // A window comes out of being minimized over the others.
+        let is_raised = touch != Touch::Stays || window.is_minimized;
+        if is_raised && is_asked {
             return Err(Failure::PersonCheck);
         }
         if let Some(company) = company {
@@ -334,7 +254,8 @@ impl Shared {
             let is_at_it = is_asked || is_its_own;
             if is_raised || is_at_it { decide(&now) } else { decide_behind(&now) }?;
         }
-        Ok(windows)
+        by.begin()?;
+        Ok(front.map(reference_to))
     }
 
     /// Whether the volume may change now. In a call or a presentation the user, and others with
@@ -361,15 +282,8 @@ impl Shared {
     /// Whether the user has a question of the system for their finger or password before them. While
     /// nothing says what is in front, it is any that shows.
     fn is_asked_for_the_person(&self, windows: &[WindowInfo]) -> bool {
-        front(windows).map_or_else(
-            || self.asks_for_the_person(windows),
-            |front| self.desk.protects(front) == Some(Refusal::PersonCheck),
-        )
-    }
-
-    /// Whether any window shows in which the system asks for that.
-    pub(super) fn asks_for_the_person(&self, windows: &[WindowInfo]) -> bool {
-        let mut shown = windows.iter().filter(|it| !it.is_minimized && !it.is_cloaked);
-        shown.any(|window| self.desk.protects(window) == Some(Refusal::PersonCheck))
+        let asks = |window: &WindowInfo| self.desk.protects(window) == Some(Refusal::PersonCheck);
+        let shows = |window: &WindowInfo| !window.is_minimized && !window.is_cloaked;
+        front(windows).map_or_else(|| windows.iter().any(|it| shows(it) && asks(it)), asks)
     }
 }

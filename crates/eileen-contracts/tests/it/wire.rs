@@ -31,7 +31,7 @@ use eileen_contracts::tools::{
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
-fn round_trip<T>(value: &T, expected: &Value)
+pub(crate) fn round_trip<T>(value: &T, expected: &Value)
 where
     T: serde::Serialize + serde::de::DeserializeOwned + PartialEq + std::fmt::Debug,
 {
