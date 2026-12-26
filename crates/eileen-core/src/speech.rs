@@ -6,6 +6,7 @@
 use eileen_contracts::bus::{BusEvent, SpeakCause};
 use eileen_contracts::core_io::{AudioCmd, Effect};
 use eileen_contracts::ids::{JobId, MonoTime, SpeakId, TraceCtx, TurnId};
+use eileen_contracts::speech::SaidBy;
 
 use crate::addressee::content_words;
 use crate::announce::Due;
@@ -273,12 +274,10 @@ impl Core {
             // "Go on" has her ask it whole, and listen for the answer.
             self.turns.forget_rest();
         }
-        self.last_spoken = Some(LastSpoken {
-            at: cx.now,
-            heard: text.chars().take(heard_chars as usize).collect(),
-            words: content_words(&text),
-            job: owner.job,
-        });
+        let heard: String = text.chars().take(heard_chars as usize).collect();
+        self.keep_line(None, SaidBy::Eileen, &heard, cx.now);
+        self.last_spoken =
+            Some(LastSpoken { at: cx.now, heard, words: content_words(&text), job: owner.job });
         let conversation = self.config.config.conversation;
         let until = self.window.spoke(cx.now, conversation.follow_up_s, conversation.window_s);
         let until_ms =
@@ -355,6 +354,7 @@ impl Core {
         if muted {
             self.floor.over();
             self.retire_hearing();
+            self.judge_muted(cx);
             self.silence_to_hud();
         }
         let mut out = Vec::new();
@@ -382,6 +382,7 @@ impl Core {
         if in_use {
             self.replay_may_include_call = true;
             self.partial = None;
+            self.judge_in_call(cx);
             self.silence_to_hud();
         }
         let mut out = Vec::new();
@@ -408,8 +409,10 @@ impl Core {
         {
             self.announcements.push(summary);
         }
-        // While the user can answer her aloud she says nothing else.
-        let quiet = self.turns.quiet() && self.can_be_heard() && !self.credits.listens(cx.now);
+        // While the user can answer her aloud she says nothing else, and words that wait for the
+        // judge may be a question.
+        let waits = self.credits.listens(cx.now) || self.judge.holds();
+        let quiet = self.turns.quiet() && self.can_be_heard() && !waits;
         let called = self.floor.open_call(cx.now).filter(|_| quiet && self.announcements.waiting());
         self.announcements.note_quiet(quiet && called.is_none(), cx.now);
         if let Some(until) = called {

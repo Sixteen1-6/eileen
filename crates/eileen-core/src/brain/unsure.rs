@@ -69,8 +69,9 @@ const HELD_MAX_WORDS: usize = 30;
 pub(super) enum Addressee {
     /// Eileen: the gate was sure. Whether the brain asked for a job, or to change one.
     Sure { acted: bool },
-    /// The brain was asked and has not said yet: the reply's clauses so far.
-    Unsure { held: Vec<String> },
+    /// The brain was asked and has not said yet: the reply's clauses so far, and whether the judge
+    /// of unnamed speech let any of the turn through.
+    Unsure { held: Vec<String>, judged: bool },
     /// Eileen: the brain was asked, and answered or acted. Whether it acted, as above.
     Taken { acted: bool },
     /// Not Eileen: the brain ignored it.
@@ -116,7 +117,7 @@ impl Core {
                 None
             }
             Addressee::Sure { .. } | Addressee::Taken { .. } => Some(clauses),
-            Addressee::Unsure { held } => {
+            Addressee::Unsure { held, .. } => {
                 held.extend(clauses);
                 let answer =
                     cutter.has_screen() || is_answer(held, cutter) || (done && !held.is_empty());
@@ -165,13 +166,14 @@ impl Core {
     /// turn already settled.
     fn brain_took(&mut self, cx: &mut Cx<'_>) -> Vec<String> {
         let Some(live) = self.brain.live.as_mut() else { return Vec::new() };
-        let Addressee::Unsure { held } = &mut live.addressee else { return Vec::new() };
-        let held = std::mem::take(held);
+        let Addressee::Unsure { held, judged } = &mut live.addressee else { return Vec::new() };
+        let (held, judged) = (std::mem::take(held), *judged);
         live.addressee = Addressee::Taken { acted: false };
         let (turn, authority, news) = (live.turn, live.authority, live.news_at_start);
         if let Some(said) = live.known.clone() {
             cx.emit(turn_ctx(turn), BusEvent::Heard { text: Personal::new(said) });
         }
+        self.judge.was_for_eileen(turn, judged);
         self.engaged_beside(cx.now, turn, authority, news);
         self.hud.clear();
         held
@@ -186,9 +188,12 @@ impl Core {
         live.silenced = true;
         let (turn, speak, on_hud, words) = (live.turn, live.speak, live.on_hud, live.take_words());
         self.grey_words(cx, turn, words);
-        if matches!(was, Addressee::Unsure { .. }) {
+        if let Addressee::Unsure { judged, .. } = was {
             self.unsure_routed(cx, turn, TurnRoute::Ignored, "not_for_eileen");
             self.floor.ignored();
+            if judged {
+                self.judge.was_ignored(cx.now);
+            }
         }
         if on_hud {
             self.hud.take_back(Owner::turn(turn));

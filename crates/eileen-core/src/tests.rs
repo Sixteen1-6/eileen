@@ -4,7 +4,7 @@
 //! `cancels`, turns that may not be for Eileen in `ignored`, turns the brain ends with nothing said
 //! in `no_answer`, a model that gives none in `service`, or none to a job in `job_service`, a
 //! speaker that is gone in `no_speaker`, answers that cost extra in `credits`, the speech process in
-//! `life`, and a mute press that names what it saw in `mute`.
+//! `life`, a mute press that names what it saw in `mute`, and speech without the name in `unnamed`.
 
 use eileen_contracts::bus::{BusEvent, TurnRoute};
 use eileen_contracts::connectors::{ConnectorManifest, Platform, RunsIn, SidecarEvent, SidecarId};
@@ -140,7 +140,7 @@ impl Harness {
     /// A turn of `text` from `source`, for the sources no input makes yet (a scenario, a job
     /// event, the owner's Claude session): taken as `Core::step` takes typed text, without the
     /// HUD's refresh.
-    fn turn_from(&mut self, source: TurnSource, text: &str) -> Vec<Effect> {
+    fn turn_from(&mut self, source: &TurnSource, text: &str) -> Vec<Effect> {
         let (now, at) = self.now();
         let mut effects = Vec::new();
         let core = &mut self.core;
@@ -700,6 +700,7 @@ mod service;
 mod starts_over;
 mod steering;
 mod talk_over;
+mod unnamed;
 
 #[test]
 fn every_change_of_the_mute_is_numbered_and_kept_in_the_snapshot() {

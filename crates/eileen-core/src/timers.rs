@@ -36,6 +36,8 @@ pub(crate) enum TimerKind {
     Answer,
     /// A limit resets for which a job waits.
     Reset,
+    /// The judge of unnamed speech is late, or has rested.
+    Judge,
 }
 
 /// The core's timers.

@@ -3,6 +3,7 @@
 //! come with the full core: until then a follow-up that resolves is the score, worth the two points
 //! it needs (rule 5), so it passes as unsure. During a call the name must come first, even for a
 //! built-in command, and while other audio plays only a few commands pass without it (`beside`).
+//! What these rules leave undecided in quiet waits for the judge (`judge`).
 //!
 //! The name matches phonetically: a word matches when its Soundex code equals the name's
 //! (two leading vowels count as one letter, since recognizers swap them) and its normalised
@@ -351,8 +352,16 @@ pub(crate) enum Decision {
     GoesOn,
     /// Rule 4: a full built-in command, outside the window.
     Command,
+    /// Nothing addressed it, and the judge of unnamed speech said yes. The brain has the last word.
+    JudgeYes,
+    /// The same, and the judge could not tell or did not answer in time.
+    JudgeUnsure,
+    /// Nothing addressed it, and the user lets the brain hear all such speech.
+    Unjudged,
     /// Typed in Eileen's own UI or sent from the command line: no gate.
     Typed,
+    /// The judge said that it was not for Eileen: shown greyed, as [`Self::Greyed`].
+    JudgeNo,
     /// Nothing addressed it: shown greyed, never stored, never a bus event.
     Greyed,
 }
@@ -360,12 +369,23 @@ pub(crate) enum Decision {
 impl Decision {
     /// Whether the turn was addressed.
     pub(crate) const fn addressed(self) -> bool {
-        !matches!(self, Self::Greyed)
+        !matches!(self, Self::Greyed | Self::JudgeNo)
     }
 
     /// Whether the brain decides if it was meant for Eileen.
     pub(crate) const fn unsure(self) -> bool {
-        matches!(self, Self::Unsure | Self::Near | Self::GoesOn)
+        matches!(self, Self::Unsure | Self::Near | Self::GoesOn | Self::Unjudged) || self.judged()
+    }
+
+    /// Whether the judge of unnamed speech let it through.
+    pub(crate) const fn judged(self) -> bool {
+        matches!(self, Self::JudgeYes | Self::JudgeUnsure)
+    }
+
+    /// Whether it may well be talk in the room, which Eileen does not answer with a sound before the
+    /// brain has said that it was for her.
+    pub(crate) const fn silent(self) -> bool {
+        matches!(self, Self::JudgeUnsure | Self::Unjudged)
     }
 
     /// The decision as the `addressee` span records it.
@@ -378,7 +398,11 @@ impl Decision {
             Self::Called => "called",
             Self::GoesOn => "goes_on",
             Self::Command => "command",
+            Self::JudgeYes => "judge_yes",
+            Self::JudgeUnsure => "judge_unsure",
+            Self::Unjudged => "unjudged",
             Self::Typed => "typed",
+            Self::JudgeNo => "judge_no",
             Self::Greyed => "greyed",
         }
     }
@@ -393,7 +417,11 @@ impl Decision {
             Self::Called => "the name was said alone just before",
             Self::GoesOn => "it goes on with the request just before",
             Self::Command => "a full built-in command",
+            Self::JudgeYes => "the judge says that it was meant for Eileen",
+            Self::JudgeUnsure => "the judge cannot tell, or was late",
+            Self::Unjudged => "the user lets the brain hear all that is said",
             Self::Typed => "typed or sent, not spoken",
+            Self::JudgeNo => "the judge says that it was not meant for Eileen",
             Self::Greyed => "not addressed",
         }
     }
