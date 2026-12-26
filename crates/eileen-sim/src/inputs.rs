@@ -20,7 +20,8 @@
 
 use arbitrary::Unstructured;
 use eileen_contracts::core_io::{ActivityEvent, Input, KeyEdge, PlaybackEvent, UserInput};
-use eileen_contracts::ids::{Personal, SpeakId, TurnId};
+use eileen_contracts::hud::HudInput;
+use eileen_contracts::ids::{ApprovalId, Personal, SpeakId, TurnId};
 use eileen_contracts::speech::{TurnEndReason, VoiceEvent};
 use eileen_stdx::rng::CoreRng;
 
@@ -49,6 +50,9 @@ const PHRASES: &[&str] = &[
     "Eileen",
     "I lean toward the left one",
 ];
+
+/// What the user says to her question whether paid credits may go on.
+const ANSWERS: &[&str] = &["yes", "Eileen, yes", "yes, go ahead", "no", "no, thanks", "not now"];
 
 /// The kinds of input the generator draws, for the step log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,6 +101,8 @@ pub struct Generator {
     barge_in_pct: u8,
     other_audio: bool,
     mic_elsewhere: bool,
+    /// Her question that the HUD shows, which the user can answer.
+    question: Option<ApprovalId>,
 }
 
 impl Default for Generator {
@@ -118,7 +124,13 @@ impl Generator {
             barge_in_pct,
             other_audio,
             mic_elsewhere: false,
+            question: None,
         }
+    }
+
+    /// The HUD shows `question`, or none: what is drawn next can answer it.
+    pub const fn sees(&mut self, question: Option<ApprovalId>) {
+        self.question = question;
     }
 
     /// The turn the next voice event belongs to, if one is open.
@@ -184,7 +196,7 @@ impl Generator {
         let kind = pick_kind(bytes, mix)?;
         let input = match kind {
             InputKind::Voice => Some(self.voice(bytes, now_ms, rng, speaking)?),
-            InputKind::User => Some(user(bytes)?),
+            InputKind::User => Some(self.user(bytes)?),
             InputKind::Playback => Some(playback(bytes)?),
             InputKind::Timer => None,
             InputKind::Activity => Some(self.activity(bytes)?),
@@ -247,9 +259,11 @@ impl Generator {
             }
             _ => {
                 self.end_turn();
+                let answers = self.question.is_some() && bytes.ratio(1, 2)?;
+                let words = if answers { ANSWERS } else { PHRASES };
                 VoiceEvent::EndOfTurn {
                     turn,
-                    text: phrase(bytes)?,
+                    text: Personal::new((*bytes.choose(words)?).to_owned()),
                     smart_turn_pct: bytes.int_in_range(0..=100)?,
                     silence_ms: bytes.int_in_range(0..=2_000)?,
                     asr_confidence_pct: bytes.int_in_range(0..=100)?,
@@ -266,6 +280,23 @@ impl Generator {
             }
         };
         Ok(Input::Voice(event))
+    }
+
+    /// What the user does with the keyboard and the mouse. While her question is on the HUD that
+    /// can be its answer, or a click that a program made up, which is none.
+    fn user(&self, bytes: &mut Unstructured<'_>) -> arbitrary::Result<Input> {
+        let Some(id) = self.question else { return user(bytes) };
+        if !bytes.ratio(1, 3)? {
+            return user(bytes);
+        }
+        let hud = |input, physical| UserInput::Hud { input, physical };
+        Ok(Input::User(match bytes.int_in_range(0_u8..=5)? {
+            0 => UserInput::Approve(id),
+            1 => UserInput::Deny(id),
+            2 | 3 => hud(HudInput::Approve(id), true),
+            4 => hud(HudInput::Deny(id), true),
+            _ => hud(HudInput::Approve(id), false),
+        }))
     }
 
     /// Other audio starts or stops, the user's hands touch the keyboard or mouse, or another
