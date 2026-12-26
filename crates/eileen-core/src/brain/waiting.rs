@@ -111,6 +111,7 @@ impl Core {
         let answers_at_start = self.hud.answers();
         let news_at_start = self.news_on_the_hud();
         self.hud.clear();
-        self.send(cx, Live { calls: Calls::default(), answers_at_start, news_at_start, ..next });
+        let next = Live { calls: Calls::default(), answers_at_start, news_at_start, ..next };
+        self.send(cx, next, false);
     }
 }

@@ -170,6 +170,13 @@ impl Brain {
         self.live.as_ref().is_none_or(|live| !live.silenced)
     }
 
+    /// Whether the turn in flight is a question that has no word of an answer yet.
+    fn owes_an_answer(&self) -> bool {
+        self.live.as_ref().is_some_and(|live| {
+            !live.begun() && !live.silenced && live.addressee != Addressee::NotEileen
+        })
+    }
+
     /// Whether any of the reply in flight was said or shown, and more of it may come.
     pub(crate) fn reply_begun(&self) -> bool {
         self.live.as_ref().is_some_and(|live| live.begun() && !live.silenced)
@@ -201,6 +208,11 @@ impl Brain {
 }
 
 impl Core {
+    /// Whether the brain has yet to begin its answer to a question, sent or about to be.
+    pub(crate) fn answer_is_due(&self) -> bool {
+        matches!(self.after_stop, Some(AfterStop::Brain(_))) || self.brain.owes_an_answer()
+    }
+
     /// Whether the brain request in flight, or the one waiting for a stop report, came from a
     /// call, even if the call has ended.
     pub(crate) fn brain_during_call(&self) -> bool {
@@ -228,7 +240,8 @@ impl Core {
         routed: Routed<'_>,
         depth: Option<Depth>,
     ) {
-        let Routed { turn, text, authority, during_call, by, mut unsure } = routed;
+        let Routed { turn, text, authority, during_call, by, decision } = routed;
+        let mut unsure = decision.unsure();
         let old = self.interrupt_reply(cx);
         let calls = Calls::after(old.as_ref());
         // Unsure words come this far only as more of the question that waits for the yes to paid
@@ -240,6 +253,7 @@ impl Core {
             Addressee::Sure { acted } | Addressee::Taken { acted } => !acted,
             Addressee::NotEileen => false,
         });
+        let mut judged = decision.judged();
         // `Ambient` orders after `Addressed`, so the larger is the weaker. A part whose source
         // cannot cancel keeps the merged turn from cancelling, as the weaker authority wins.
         let mut known = text.to_owned();
@@ -247,12 +261,16 @@ impl Core {
             && let Transcript::Words(first) = &old.transcript
         {
             let was_unsure = old.unsure();
+            judged |= matches!(old.addressee, Addressee::Unsure { judged: true, .. });
             if let Some(sure) = old.known.filter(|_| !was_unsure) {
                 known = if unsure { sure } else { format!("{sure} {text}") };
                 if unsure {
                     unsure = false;
                     self.engaged(cx.now, turn, old.authority.max(authority));
+                    self.judge.was_for_eileen(turn, false);
                 }
+            } else if unsure {
+                self.judge.joined(old.turn, turn);
             }
             (
                 format!("{first} {text}"),
@@ -282,7 +300,7 @@ impl Core {
             },
             known: (!during_call).then_some(known),
             addressee: if unsure {
-                Addressee::Unsure { held: Vec::new() }
+                Addressee::Unsure { held: Vec::new(), judged }
             } else {
                 Addressee::Sure { acted: false }
             },
@@ -302,15 +320,15 @@ impl Core {
         if self.brain_waits() {
             self.hold(cx, next);
         } else {
-            self.send(cx, next);
+            self.send(cx, next, decision.silent());
         }
     }
 
-    /// The earcon says that `next` was taken, and it goes to the brain once her own words before it
-    /// are over.
-    fn send(&mut self, cx: &mut Cx<'_>, next: Live) {
+    /// The earcon says that `next` was taken, unless that is to be `silent`, and it goes to the
+    /// brain once her own words before it are over.
+    fn send(&mut self, cx: &mut Cx<'_>, next: Live, silent: bool) {
         let during_call = matches!(next.transcript, Transcript::DuringCall { .. });
-        if !during_call && self.turns.audio_allowed() {
+        if !silent && !during_call && self.turns.audio_allowed() {
             cx.push(turn_ctx(next.turn), Effect::Audio(AudioCmd::Earcon(Earcon::Routed)));
         }
         self.turns.think(next.turn);

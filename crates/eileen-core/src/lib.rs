@@ -7,10 +7,11 @@
 //!
 //! - [`Core`]: turn-taking and barge-in (pause, then decide, then resume or stop), the addressee
 //!   gate's minimal form (the name, what goes on after a pause with something said to her, the
-//!   conversation window, a full built-in command, and `beside`: fewer of those while a video or
-//!   music plays), fast-path dispatch of mute, unmute, stop, cancel, "go on" and "what time is it",
-//!   one brain turn at a time spoken clause by clause, jobs (one or a fan-out of up to eight
-//!   workers, each with a cold worker session, routed by policy or the user's override, steered,
+//!   conversation window, a full built-in command, `beside`: fewer of those while a video or music
+//!   plays, and `judge`: what a small model says of the rest), fast-path dispatch of mute, unmute,
+//!   stop, cancel, "go on" and "what time is it", one brain turn at a time spoken clause by clause,
+//!   jobs (one or a fan-out of up to eight workers, each with a cold worker session, routed by
+//!   policy or the user's override, steered,
 //!   rerouted, focused and cancelled by name or pronoun, and app tasks that track an app's render
 //!   with its progress), mute, the completion announcement, the speech process's life (`life`: started
 //!   on the first step, hang-dumped, killed and restarted with a bounded backoff when it stops
@@ -63,7 +64,8 @@
 //!   `crates/eileen-core/clippy.toml` bans `HashMap`).
 //! - One utterance holds the floor at a time; the announcement queue is bounded (invariant 10).
 //! - No unaddressed speech becomes a bus event, and `Heard` follows `TurnRouted` (invariant 6).
-//!   Outside calls its words show greyed on the HUD, for 30 s and in no other place.
+//!   Outside calls its words show greyed on the HUD for 30 s. Nothing else has them but the judge
+//!   (`judge`), on this computer, with the last lines before what it is asked about.
 //!   A follow-up passes the gate on a score, so the brain is asked with `[addressee: unsure]`:
 //!   its `Heard` waits until the brain answers or acts. Only there does `---ignore---`, never
 //!   spoken on any turn, say that the words were not for Eileen: nothing is shown, no job starts,
@@ -229,6 +231,7 @@ pub mod guest;
 pub mod handoff;
 mod hud;
 mod job;
+mod judge;
 mod life;
 pub mod lifecycle;
 mod mute;
@@ -274,6 +277,7 @@ use crate::call_frames::CallFrames;
 use crate::credits::Credits;
 use crate::hud::{Hud, ScreenPart};
 use crate::job::Jobs;
+use crate::judge::Judge;
 use crate::life::SpeechLife;
 use crate::mute::MuteEpoch;
 use crate::route::Handled;
@@ -402,6 +406,8 @@ pub struct Core {
     calls: CallFrames,
     /// Whether a video or music plays, and the turn it was heard beside.
     beside: Beside,
+    /// The judge of speech without the name, and the words that wait for it.
+    judge: Judge,
     current: Option<Current>,
     /// The answer that a turn cut, while that turn may still turn out not to be for Eileen.
     cut: Option<Cut>,
@@ -468,6 +474,7 @@ impl Core {
             replay_may_include_call: false,
             calls: CallFrames::default(),
             beside: Beside::default(),
+            judge: Judge::default(),
             current: None,
             after_stop: None,
             cut: None,
@@ -622,6 +629,7 @@ impl Core {
                 self.credits.hears(turn, begins.then_some(cx.now));
                 self.hear(turn, replayed, Some(frame));
                 self.floor.started(turn, cx.now, frame);
+                self.judge.hears(turn, replayed, cx.now);
             }
             // The audio link can lose a start. Retain just the ID of speech observed
             // during a call, even if the next event is a fresh start for the same turn.
@@ -635,13 +643,14 @@ impl Core {
                     self.partial = Some((turn, text.into_inner()));
                 }
             }
-            VoiceEvent::EndOfTurn { turn, text, frame, .. } => {
+            VoiceEvent::EndOfTurn { turn, text, frame, level_db, .. } => {
                 // By its frames, whenever its events came (decision D107); the rule by arrival
                 // stays beside it, either saying "call" winning.
                 if self.turns.hearing() == Some(turn) && self.calls.ended(turn, frame) {
                     self.turns.mark_call_overlap();
                 }
                 self.floor.ended(frame);
+                self.judge_level(turn, level_db);
                 self.end_of_turn(cx, turn, text.get());
             }
             VoiceEvent::MicElsewhereAt { held: true, frame } => self.calls.taken(frame),
@@ -662,6 +671,8 @@ impl Core {
                 self.turns.speak_done(speak, &mut out);
                 self.apply(cx, out);
             }
+            VoiceEvent::Judge(state) => self.judge_state(state),
+            VoiceEvent::Judged { turn, verdict } => self.judged(cx, turn, verdict),
             VoiceEvent::VoiceLost { why } => {
                 let error = user_error::voice_lost(why);
                 cx.emit(TraceCtx::default(), BusEvent::UserError(error));
@@ -670,9 +681,7 @@ impl Core {
             | VoiceEvent::Embedding { .. }
             | VoiceEvent::CheckResult { .. }
             | VoiceEvent::SpeakerMatch { .. }
-            | VoiceEvent::Health { .. }
-            | VoiceEvent::Judge(_)
-            | VoiceEvent::Judged { .. } => {}
+            | VoiceEvent::Health { .. } => {}
         }
     }
 
@@ -704,8 +713,8 @@ impl Core {
                 self.set_mute(cx, muted, false);
             }
             UserInput::MutePress { press, seen } => self.mute_press(cx, press, seen),
-            UserInput::Typed { text } => self.typed(cx, text.get(), TurnSource::Typed),
-            UserInput::Cli { text } => self.typed(cx, text.get(), TurnSource::Cli),
+            UserInput::Typed { text } => self.typed(cx, text.get(), &TurnSource::Typed),
+            UserInput::Cli { text } => self.typed(cx, text.get(), &TurnSource::Cli),
             UserInput::CancelJob(id) => self.cancel(cx, id, CancelSource::Hud),
             UserInput::Hud { input, physical } => self.clicked(cx, &input, physical),
             UserInput::Approve(id) => self.answers_by_hand(cx, id, true, TurnSource::Hotkey),
@@ -734,6 +743,7 @@ impl Core {
             Some(TimerKind::Patience) => self.brain_patience_over(cx),
             Some(TimerKind::Question) => self.question_timer(cx),
             Some(TimerKind::Reset) => self.reset_timer(),
+            Some(TimerKind::Judge) => self.judge_timer(cx),
             Some(TimerKind::Announce | TimerKind::WorkerHooks | TimerKind::Answer) | None => {}
         }
     }

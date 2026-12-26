@@ -224,7 +224,7 @@ impl Core {
         if let Some(live) = self.brain.live.as_mut().filter(|live| live.message.over) {
             // Only now, since what was held back is given out as the tool call is accepted.
             let held =
-                if let Addressee::Unsure { held } = &live.addressee { held.len() } else { 0 };
+                if let Addressee::Unsure { held, .. } = &live.addressee { held.len() } else { 0 };
             let Message { broken, again, .. } = live.message;
             live.message = Message {
                 before: live.cutter.unshown(),
@@ -246,7 +246,7 @@ impl Core {
         let message = &mut live.message;
         message.broken = false;
         live.cutter = message.before.clone();
-        if let Addressee::Unsure { held } = &mut live.addressee {
+        if let Addressee::Unsure { held, .. } = &mut live.addressee {
             held.truncate(message.held);
         }
         let given = std::mem::take(&mut message.given);

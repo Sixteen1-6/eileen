@@ -381,7 +381,7 @@ fn a_question_shows_that_it_was_taken_only_while_she_can_not_speak() {
 fn a_command_that_changes_nothing_leaves_the_question_to_be_answered() {
     let refused: [fn(&mut Harness) -> Vec<Effect>; 4] = [
         |h| h.step(cli("unmute")),
-        |h| h.turn_from(TurnSource::ClaudeSession, "cancel the hello file"),
+        |h| h.turn_from(&TurnSource::ClaudeSession, "cancel the hello file"),
         |h| h.step(typed("unmute")),
         |h| h.step(typed("go on")),
     ];

@@ -1012,6 +1012,33 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `eileen-sim::invariants::tests::credits::a_yes_aloud_beside_other_audio_is_none`,
     `eileen-sim::it::addressee::a_follow_up_needs_the_name_while_a_video_plays` and
     `eileen-sim::it::world::a_video_does_not_say_yes_to_paid_credits`.
+- Speech without the name goes to the judge (`wp1/judge`, BUILD.md section 2.8 "Speech without the
+  name", decision D113). What rules 1 to 5 left undecided was greyed, so on the first live run the
+  owner had to say the name for nearly everything. The core now holds it (`judge`), sends the speech
+  process `SpeechCmd::Judge` and goes by the `VoiceEvent::Judged` that comes back. The setting
+  `brain` sends such a turn to the brain at once, and `window` keeps things as they were.
+  - A turn that ends while words are held joins them, three at most, and an answer for an older ID is
+    dropped. No answer within 600 ms is a not sure. Three late ones of the last ten give the judge a
+    minute's rest, and the HUD says why the name is needed (`Indicators::name_needed`).
+  - The judge reads at most four lines of the minute before. They are kept only while it can be asked,
+    so a computer without it keeps none, and a mute and a call drop them.
+  - Turns that make a command only together ("cancel the", "job") go to the brain too: what may be the
+    room's runs none. A typed or sent turn ends the wait as a named one does, which section 2.8 does
+    not say.
+  - Nothing sends `VoiceEvent::Judge` yet, so the core asks nobody and nothing changes for a user
+    until the speech process has a model.
+  - Prior art. Apple's "Device-Directed Speech Detection for Follow-up Conversations Using Large
+    Language Models" ([arXiv 2411.00023](https://arxiv.org/abs/2411.00023)) judges a follow-up by its
+    words and by what was asked before it: that context takes the false accepts at 5% false rejects
+    from 30% to 18%. LiveKit's turn detector shows that a small model beside the recognizer can answer
+    in time. Taken: the words, the lines before them and a threshold of its own for each answer.
+    Better here: three answers in place of two, so that what is hard to tell costs one question to
+    the brain, which may ignore it, and not a request.
+  - Not covered: the brake while the user's bypass mode is on, which the core is not told of and which
+    must come before the judge does. The level that a quiet voice is measured against without a
+    calibration. And an answer to a command that still waits to be said is lost when an unsure turn
+    comes within the 100 ms that a stop may take, as before.
+  - Tests: `eileen-core::tests::unnamed::*`.
 - What no speaker plays is on the HUD (`wp1/no-speaker`). The audio component reports
   `PlaybackEvent::Stalled` when the speakers' device took no samples for 2 s, as when the only
   headset is gone, and then at the first samples of each utterance until a device works again. A PC

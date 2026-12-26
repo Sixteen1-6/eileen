@@ -243,6 +243,7 @@ impl Core {
         self.life.life = Life::Down { why, since: cx.now, exit };
         self.timers.set(cx, TimerKind::Speech, after(cx.now, backoff_ns(self.life.failures)));
         self.retire_hearing();
+        self.judge_lost(cx);
         if let Some(speak) = self.turns.speaking() {
             // The utterance can take no more clauses, so the rest of a reply goes to the HUD.
             self.brain_reply_on_hud(speak);
