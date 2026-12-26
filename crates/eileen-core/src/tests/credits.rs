@@ -114,7 +114,7 @@ fn routed(effects: &[Effect]) -> Vec<(TurnRoute, &str)> {
     let mut routes = Vec::new();
     for event in events(effects) {
         if let BusEvent::TurnRouted { route, reason } = event {
-            routes.push((route.clone(), reason.as_str()));
+            routes.push((*route, reason.as_str()));
         }
     }
     routes
@@ -528,7 +528,7 @@ fn the_seconds_left_to_answer_count_down_and_other_news_waits() {
     h.now_ms = at.0 / 1_000_000;
     h.step(Input::Timer(timer));
     assert_eq!(row(&h).map(|row| row.seconds_left_voice), Some(None), "a click still counts");
-    assert_eq!(at_a_pause(&mut h).is_empty(), false, "now the news");
+    assert!(!at_a_pause(&mut h).is_empty(), "now the news");
 }
 
 #[test]

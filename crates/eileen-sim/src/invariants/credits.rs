@@ -38,7 +38,7 @@ const SAME_RESET_US: i64 = 10 * 60 * 1_000_000;
 /// How each of her questions about it begins.
 const ASKS: &str = "Shall I go on with";
 /// The words of a yes that a run has.
-const YES: &[&str] = &["eileen", "yes", "yeah", "go", "on", "ahead"];
+const YES: &[&str] = &["eileen", "yes", "yeah", "go", "on", "ahead", "please"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Limit {
@@ -98,24 +98,21 @@ impl CreditsWatch {
     pub(crate) fn input(&mut self, now_ms: u64, at: WallTime, input: &Input) {
         self.step = Step::default();
         self.limits.retain(|limit| limit.until > at);
-        match input {
-            Input::Brain(BrainEvent::RateLimit(usage)) => {
-                self.last = usage.on_credits;
-                if let Some(paid) = usage.on_credits {
-                    self.goes_on(paid, at);
-                }
+        if let Input::Brain(BrainEvent::RateLimit(usage)) = input {
+            self.last = usage.on_credits;
+            if let Some(paid) = usage.on_credits {
+                self.goes_on(paid, at);
             }
-            Input::Brain(BrainEvent::TurnDone { turn, .. }) => {
-                self.sent.take_if(|sent| sent == turn);
-            }
-            Input::Brain(BrainEvent::Exited { .. }) => self.sent = None,
-            Input::Activity(ActivityEvent::MicInUseElsewhere(on)) => self.in_call = *on,
-            Input::Voice(VoiceEvent::SpeechStarted { turn, replayed, .. })
-                if self.began.is_none_or(|(open, _)| open != *turn) =>
-            {
-                self.began = Some((*turn, (!replayed).then_some(now_ms)));
-            }
-            _ => {}
+        } else if let Input::Brain(BrainEvent::TurnDone { turn, .. }) = input {
+            self.sent.take_if(|sent| sent == turn);
+        } else if let Input::Brain(BrainEvent::Exited { .. }) = input {
+            self.sent = None;
+        } else if let Input::Activity(ActivityEvent::MicInUseElsewhere(on)) = input {
+            self.in_call = *on;
+        } else if let Input::Voice(VoiceEvent::SpeechStarted { turn, replayed, .. }) = input
+            && self.began.is_none_or(|(open, _)| open != *turn)
+        {
+            self.began = Some((*turn, (!replayed).then_some(now_ms)));
         }
         self.input = Some(input.clone());
     }
@@ -149,79 +146,58 @@ impl CreditsWatch {
 
     /// Follows an effect of the step at `now_ms`.
     pub(crate) fn effect(&mut self, now_ms: u64, effect: &Envelope<Effect>) {
-        match &effect.body {
-            Effect::Emit(event) => self.event(now_ms, effect.ctx.turn, event),
-            Effect::Brain(BrainCmd::Turn { turn, .. }) => {
-                if self.holds() {
-                    let limits = &self.limits;
-                    self.is_wrong(format!("{turn} was sent before the user's yes to {limits:?}"));
-                }
-                (self.routed, self.sent) = (None, Some(*turn));
+        if let Effect::Emit(event) = &effect.body {
+            self.event(now_ms, effect.ctx.turn, event);
+        } else if let Effect::Brain(BrainCmd::Turn { turn, .. }) = &effect.body {
+            if self.holds() {
+                let limits = &self.limits;
+                self.is_wrong(format!("{turn} was sent before the user's yes to {limits:?}"));
             }
-            Effect::Brain(BrainCmd::Interrupt { .. }) => self.sent = None,
-            Effect::Speech(SpeechCmd::Speak { clauses, .. })
-                if clauses.join(" ").contains(ASKS) =>
-            {
-                self.owes = None;
-            }
-            Effect::Hud(state) => {
-                if state.speaking.as_ref().is_some_and(|line| line.contains(ASKS)) {
-                    self.owes = None;
-                }
-                self.hud = Some((**state).clone());
-            }
-            _ => {}
+            (self.routed, self.sent) = (None, Some(*turn));
+        } else if let Effect::Brain(BrainCmd::Interrupt { .. }) = &effect.body {
+            self.sent = None;
+        } else if let Effect::Speech(SpeechCmd::Speak { clauses, .. }) = &effect.body {
+            self.owes.take_if(|_| clauses.join(" ").contains(ASKS));
+        } else if let Effect::Hud(state) = &effect.body {
+            self.hud = Some((**state).clone());
         }
     }
 
     fn event(&mut self, now_ms: u64, turn: Option<TurnId>, event: &BusEvent) {
-        match event {
-            BusEvent::TurnRouted { route, reason } => {
-                self.owes = None;
-                let held = reason == "paid_credits";
-                self.routed = turn.filter(|_| *route == TurnRoute::Brain && reason != "no_answer");
-                self.step.held |= held;
-                if held && *route == TurnRoute::Clarify {
-                    self.owes = turn.map(|turn| (turn, now_ms));
-                }
-                if held && !self.holds() {
-                    self.is_wrong(format!("{turn:?} was held back, and nothing costs extra"));
-                }
+        if let BusEvent::TurnRouted { route, reason } = event {
+            let held = reason == "paid_credits";
+            self.step.held |= held;
+            self.owes = turn.filter(|_| held && *route == TurnRoute::Clarify).map(|t| (t, now_ms));
+            self.routed = turn.filter(|_| *route == TurnRoute::Brain && reason != "no_answer");
+            if held && !self.holds() {
+                self.is_wrong(format!("{turn:?} was held back, and nothing costs extra"));
             }
-            BusEvent::ApprovalRequested { approval, .. } => {
-                if !self.step.held && self.limits.iter().all(|limit| limit.asked) {
-                    self.is_wrong(format!("she asked again about {:?}", self.limits));
-                }
-                self.open = Some(*approval);
-                self.limits.iter_mut().for_each(|limit| limit.asked = true);
+        } else if let BusEvent::ApprovalRequested { approval, .. } = event {
+            if !self.step.held && self.limits.iter().all(|limit| limit.asked) {
+                self.is_wrong(format!("she asked again about {:?}", self.limits));
             }
-            BusEvent::ApprovalResolved { approval, allowed, by } => {
-                if !self.is_the_users(now_ms, *approval, *allowed, by) {
-                    let input = &self.input;
-                    self.is_wrong(format!("{by:?} answered {approval} with {allowed}: {input:?}"));
-                }
-                (self.open, self.owes) = (None, None);
-                self.limits.iter_mut().for_each(|limit| limit.allowed |= allowed);
+            self.open = Some(*approval);
+            self.limits.iter_mut().for_each(|limit| limit.asked = true);
+        } else if let BusEvent::ApprovalResolved { approval, allowed, by } = event {
+            if !self.is_the_users(*approval, *allowed, by) {
+                let input = &self.input;
+                self.is_wrong(format!("{by:?} answered {approval} with {allowed}: {input:?}"));
             }
-            BusEvent::ApprovalExpired { .. } => (self.open, self.owes) = (None, None),
-            BusEvent::Speaking { speak, cause: SpeakCause::Approval, .. } => {
-                (self.asking, self.asked_ms) = (Some(*speak), None);
-            }
-            BusEvent::SpeakingStopped { speak, .. } if self.asking == Some(*speak) => {
-                (self.asking, self.asked_ms) = (None, Some(now_ms));
-            }
-            _ => {}
+            (self.open, self.owes) = (None, None);
+            self.limits.iter_mut().for_each(|limit| limit.allowed |= allowed);
+        } else if let BusEvent::ApprovalExpired { .. } = event {
+            (self.open, self.owes) = (None, None);
+        } else if let BusEvent::Speaking { speak, cause: SpeakCause::Approval, .. } = event {
+            (self.asking, self.asked_ms) = (Some(*speak), None);
+        } else if let BusEvent::SpeakingStopped { speak, .. } = event
+            && self.asking == Some(*speak)
+        {
+            (self.asking, self.asked_ms) = (None, Some(now_ms));
         }
     }
 
     /// Whether the input of the step is the user's own answer to the open question.
-    fn is_the_users(
-        &self,
-        now_ms: u64,
-        id: ApprovalId,
-        allowed: bool,
-        by: &ApprovalSource,
-    ) -> bool {
+    fn is_the_users(&self, id: ApprovalId, allowed: bool, by: &ApprovalSource) -> bool {
         let answered = match (by, &self.input) {
             (
                 ApprovalSource::Voice { .. },
@@ -233,7 +209,7 @@ impl CreditsWatch {
                 let words = text.get().to_lowercase();
                 let mut words = words.split(|c: char| !c.is_alphabetic()).filter(|w| !w.is_empty());
                 let yes = words.all(|word| YES.contains(&word));
-                (!self.in_call && in_time && now_ms > 0).then_some((id, yes))
+                (!self.in_call && in_time).then_some((id, yes))
             }
             (ApprovalSource::Hotkey, Some(Input::User(UserInput::Approve(id)))) => {
                 Some((*id, true))
@@ -242,11 +218,15 @@ impl CreditsWatch {
             (
                 ApprovalSource::HudClick,
                 Some(Input::User(UserInput::Hud { input, physical: true })),
-            ) => match input {
-                HudInput::Approve(id) => Some((*id, true)),
-                HudInput::Deny(id) => Some((*id, false)),
-                _ => None,
-            },
+            ) => {
+                if let HudInput::Approve(id) = input {
+                    Some((*id, true))
+                } else if let HudInput::Deny(id) = input {
+                    Some((*id, false))
+                } else {
+                    None
+                }
+            }
             _ => None,
         };
         self.open == Some(id) && answered == Some((id, allowed))
@@ -255,6 +235,9 @@ impl CreditsWatch {
     /// After the step at `now_ms`.
     pub(crate) fn check(&mut self, now_ms: u64) -> Result<(), Violation> {
         let step = std::mem::take(&mut self.step);
+        // The line can have said it already, for the question before.
+        let line = self.hud.as_ref().and_then(|hud| hud.speaking.as_deref()).unwrap_or_default();
+        self.owes.take_if(|_| line.contains(ASKS));
         self.stands(now_ms, step).map_err(|detail| Violation::new(Self::N, Self::NAME, detail))
     }
 

@@ -21,6 +21,8 @@
 //!   snapshot's counters, and the compare and set of a `UserInput::MutePress`: it unmutes only
 //!   the mute whose number it names, every other press mutes, and the HUD state names the last
 //!   press taken (`HudState::mute`, `docs/wp/WP2-runtime.md`, `wp2/press-answer`).
+//! - Her question about paid usage credits (`credits`, section 2.3): the limits of the plan that
+//!   credits pay past, what the user said to each, and the question for the brain that waits.
 //! - [`handoff`], pure and cloneable: handoffs to screen drivers (section 2.18), not used yet.
 //! - [`lifecycle`], pure and cloneable: the job registry `Core::step` keeps, with the job states
 //!   and their one legal graph, names, slugs and fan-out ordinals given at accept, the approval
@@ -69,6 +71,9 @@
 //!   Text without a letter or a digit counts as nothing, since the voice is silent on it. When its
 //!   calls to the model get no answer the HUD says so, and it ends with the reason within ten
 //!   seconds of the first.
+//! - Once paid credits go on in the place of a limit that is used up, no question goes to the brain
+//!   until the user says yes to her question: by voice, click or key, never with typed words or a
+//!   tool. The yes holds until that limit resets, and so does a no (invariant 19).
 //! - Barge-in ducks at the first window, pauses at the third consecutive one and resolves within
 //!   600 ms of the pause (invariant 2); the brain is told exactly the heard prefix (invariant 3).
 //! - Mute and calls silence speech and earcons (invariant 9). During a call only speech that
@@ -182,6 +187,8 @@
 //!   speech as loading, so strict replay can start only from a checkpoint taken at the core's
 //!   start until the snapshot carries them (section 3.3.16). The latest plan usage is in the
 //!   snapshot; the anticipated lookup a deep answer allows is not.
+//! - The user's yes to paid credits is not in the snapshot, nor is the model whose limit it was: a
+//!   resumed core takes the limit for the brain's, and asks at the first question.
 //! - The HUD's line holds at most 4 KiB, a call's job notice 2 KiB after JSON escaping and the
 //!   answer panel 32 KiB after JSON escaping: model text has no bound, and the whole HUD state
 //!   must fit one line of the HUD pipe. A line, notice or panel cut at its limit ends with

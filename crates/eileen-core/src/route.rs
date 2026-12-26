@@ -223,21 +223,8 @@ impl Core {
         let ctx = self.resolve_ctx(cx.now);
         let resolution = self.ports.resolver.resolve(&named.rest, &ctx);
         self.spans.open_turn(turn, &source);
-        let resumes = addressee::is_backchannel(&named.rest) || self.answers_too_early(&named.rest);
-        if voice && self.turns.barge_in() && !named.named && resumes {
-            self.spans.addressee(turn, Decision::Greyed.name(), "backchannel");
-            self.resolve_barge_in(cx, Verdict::Resume);
-            self.spans.close_turn_if_done(turn);
+        if voice && !during_call && self.answers_her(cx, turn, text, &named) {
             return;
-        }
-        if voice && !during_call {
-            let authority = TurnAuthority::Addressed;
-            let by = cancel_by(&source);
-            let routed = Routed { turn, text, authority, during_call, by, unsure: false };
-            if self.answers_aloud(cx, routed, &named.rest) {
-                self.close_routed(turn);
-                return;
-            }
         }
         let decision = if voice {
             let facts = Facts {
@@ -248,17 +235,15 @@ impl Core {
                 command: is_full_command(&resolution),
             };
             let resolver = &self.ports.resolver;
+            // The brain would say whether a follow-up is for her, and it is not asked before the
+            // user's yes to paid credits. Her question in its place could take a word to somebody
+            // else for that yes.
             addressee::decide(facts, || {
-                !matches!(resolver.follow_up(&named.rest, &ctx), FollowUp::None)
+                !self.brain_waits()
+                    && !matches!(resolver.follow_up(&named.rest, &ctx), FollowUp::None)
             })
         } else {
             Decision::Typed
-        };
-        // The brain would say whether it is for her, and it is not asked before the user's yes. Her
-        // question in its place could take a word to somebody else for that yes.
-        let decision = match decision {
-            Decision::Unsure if self.brain_waits() => Decision::Greyed,
-            other => other,
         };
         self.spans.addressee(turn, decision.name(), decision.reason());
         if !decision.addressed() {
@@ -285,6 +270,32 @@ impl Core {
         let routed = Routed { turn, text, authority, during_call, by, unsure };
         self.route(cx, routed, &resolution);
         self.close_routed(turn);
+    }
+
+    /// Whether the spoken `turn` only answers what she says: an "uh-huh" in the middle of it, or
+    /// the yes or no to her question about paid credits.
+    fn answers_her(
+        &mut self,
+        cx: &mut Cx<'_>,
+        turn: TurnId,
+        text: &str,
+        said: &addressee::Stripped,
+    ) -> bool {
+        let resumes = addressee::is_backchannel(&said.rest) || self.answers_too_early(&said.rest);
+        if self.turns.barge_in() && !said.named && resumes {
+            self.spans.addressee(turn, Decision::Greyed.name(), "backchannel");
+            self.resolve_barge_in(cx, Verdict::Resume);
+            self.spans.close_turn_if_done(turn);
+            return true;
+        }
+        let authority = TurnAuthority::Addressed;
+        let by = cancel_by(&TurnSource::Voice);
+        let routed = Routed { turn, text, authority, during_call: false, by, unsure: false };
+        let answers = self.answers_aloud(cx, routed, &said.rest);
+        if answers {
+            self.close_routed(turn);
+        }
+        answers
     }
 
     /// `turn` was routed, and is over unless it waits for what she is saying to stop.

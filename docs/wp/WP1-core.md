@@ -1042,6 +1042,45 @@ Every pull request also meets the rules section 6.1 sets for every package.
   Tests: `eileen-core::tests::job_service::*`, `eileen-sim::invariants::tests::jobs::*`,
   `eileen-sim::parts::outage::tests::a_jobs_work_waits_for_the_call_that_gets_through` and
   `eileen-sim::it::jobs::unserved::*`.
+- No question goes on to paid usage credits without the user's yes (`wp1/ask-credits`, BUILD.md
+  section 2.3, "When answers begin to cost extra"). Past a limit of the plan that is used up, a
+  vendor with credits turned on goes on and bills. Nothing here noticed:
+  - The core has the limits that credits pay past (`credits.rs`): the plan's own and one for each
+    model that is counted alone, each until its reset, or for five hours after it was last told when
+    the vendor names none. A limit is new once for each reset, so an event that comes again, or that
+    names the same reset a second later, asks nothing.
+  - The answer that told her is given to its end. At the next pause she asks: "Your Claude plan's
+    limit is used up until 3:45 pm, and that answer cost usage credits. Shall I go on with them?"
+    The question is an approval of tier 1 and stands on the HUD (`HudState.approvals`, which nothing
+    filled until now) for `approvals.deadline_min`. It has a row in the approvals table.
+  - A question for the brain meanwhile hears why it waits, and the newest one is kept. A yes sends it,
+    with the authority that it came with. A no, the deadline or the reset lets it go. Whatever needs
+    no model works as before, and no lookup is begun ahead of time.
+  - Yes and no count with a click, with the key, or aloud: for 20 s after she has asked and 300 ms
+    more have gone, by when the words began, and only when they are nothing but a yes or a no.
+    "Okay" is neither. An answer that comes while she still asks gets "Shall I go on with usage
+    credits? Say yes or no once I have asked, or click it." Typed words, `eileen say`, a turn heard
+    late and speech in a call never count.
+  - The timers moved out of `lib.rs` into `timers.rs`, with two new ones: the question's deadline and
+    the seconds left for an answer aloud.
+  - The simulator has a brain whose answers begin to cost extra (`sim.brain.paid`), in four ways, and
+    a user who answers aloud, with the key and with a click. Invariant 19 has the rule: from the step
+    after the news, nothing goes to the brain without a yes that counts, and by the end of the step
+    that took a question the user has read or heard why it waits.
+  Read first: Hermes' official plugin (NousResearch/hermes-official-plugins at 4ee5f2e9,
+  `claude-subscription-directsdk/extra_usage.py`) has four modes, and its `ask` refuses every call
+  until the user allows this limit's window. Taken: one yes for each limit, until it resets. Better
+  here: the question that was refused is kept and sent with the yes. clodfarm (matank001/clodfarm at
+  2c839ec9, `governor.py`) starts no agent while the account draws on credits. Taken for the lookup
+  that begins ahead of time; jobs come next.
+  Chosen where the plan leaves it open: what waited is not sent at the reset, which can be hours
+  later, when nobody waits for its answer any more. Talk without her name is greyed while questions
+  wait, as it may not be for her. A restart forgets the yes, so she asks again at the first question.
+  Not covered: a job still starts and goes on while credits pay (`wp1/jobs-ask-credits`, next). Media
+  is not paused for her question, and other sound does not turn the voice off, since nothing in the
+  core does that for any approval yet (section 2.5).
+  Tests: `eileen-core::tests::credits::*`, `eileen-sim::invariants::tests::credits::*` and
+  `eileen-sim::it::world::questions_wait_for_a_yes_once_paid_credits_go_on`.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test
