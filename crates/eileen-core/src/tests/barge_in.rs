@@ -208,7 +208,7 @@ fn go_on_lets_an_answer_that_was_cut_finish_on_the_hud() {
 
 /// What a mute cut from an answer is on the HUD, with the end of that answer after it, and its screen
 /// part on the panel. While Eileen is muted "go on" has nothing to add to that: it takes none of it
-/// away, and leaves a question that waits alone. Once she can speak, it is there to be said.
+/// away, and leaves a question that waits alone. Once she can speak, all of it is there to be said.
 #[test]
 fn go_on_leaves_a_rest_that_the_hud_shows_where_it_is() {
     let mute = |muted| Input::User(UserInput::SetMute(muted));
@@ -228,9 +228,8 @@ fn go_on_leaves_a_rest_that_the_hud_shows_where_it_is() {
     assert!(!effects.iter().any(|e| matches!(e, Effect::Brain(_))), "the question: {effects:?}");
     assert_eq!(h.hud_line(), shown);
     h.step(mute(false));
-    let effects = h.say("go on");
-    let rest = Some(vec!["water to the sea.".to_owned()]);
-    assert_eq!(spoken(&effects).first().map(|s| s.1.clone()), rest, "said once she can");
+    let said = spoken(&h.say("go on"));
+    assert_eq!(said.first().map(|(_, words)| words.join(" ")).as_deref(), shown, "once she can");
 }
 
 /// While Eileen cannot speak, "go on" shows what was left of a reply that was stopped. That does not

@@ -15,7 +15,7 @@ use eileen_contracts::speech::SpeechCmd;
 use serde_json::Value;
 
 use super::jobs::{report, saved};
-use super::{hud, in_turn, job, speak, turn};
+use super::{hud, in_job, in_turn, job, speak, turn};
 use crate::invariants::{QuestionWatch, Violation};
 use crate::parts::Due;
 
@@ -52,7 +52,7 @@ impl History {
 
     /// One step: what came, and what the core did about it.
     fn step(&mut self, input: &Input, effects: Vec<(TraceCtx, Effect)>) -> Result<(), Violation> {
-        self.watch.input(input);
+        self.watch.input(self.now_ms, input);
         if let Input::Brain(
             BrainEvent::TurnDone { instance: PROCESS, .. }
             | BrainEvent::Exited { instance: PROCESS, .. },
@@ -198,7 +198,12 @@ fn stops_reply(n: u64) -> (TraceCtx, Effect) {
 
 /// The device reported where her speech stopped, or did not in time.
 fn stopped() -> (TraceCtx, Effect) {
-    let speak = speak(9);
+    stopped_reply(9)
+}
+
+/// What she says to turn `n` is over, with its first four characters heard.
+fn stopped_reply(n: u64) -> (TraceCtx, Effect) {
+    let speak = speak(n);
     let (heard_chars, interrupted, resumed) = (4, true, false);
     let event = BusEvent::SpeakingStopped { speak, heard_chars, interrupted, resumed };
     (TraceCtx::default(), Effect::Emit(event))
@@ -598,6 +603,24 @@ fn a_command_that_changes_nothing_takes_no_questions_place() {
         }
     }
 
+    // What the jobs of a call came to is no answer, but it can be the rest, and it may have stood
+    // beside the cue all along.
+    let summary = "During the call, 1 job failed.";
+    for (before, plays) in
+        [("Thinking...", true), ("Thinking... During the call, 1 job failed.", false)]
+    {
+        let mut after_a_call = History::default();
+        let waits = [asks(1), vec![shows(Some(before), None)]].concat();
+        assert_eq!(after_a_call.step(&other(), waits), Ok(()), "asked while muted");
+        let effects = [command("go_on"), vec![shows(Some(summary), None)]].concat();
+        let taken_back = after_a_call.step(&other(), effects);
+        if plays {
+            assert_eq!(taken_back, Ok(()), "the rest takes its place");
+        } else {
+            broken(taken_back, "taken back from the brain for nothing");
+        }
+    }
+
     let mut effects = command("unmute");
     effects.push(says(2));
     broken(History::asked().step(&other(), effects), "taken back from the brain for nothing");
@@ -633,7 +656,7 @@ fn a_question_has_its_end_on_its_way_from_the_start() {
         (answers(turn(1)), false),
     ] {
         let mut history = History::default();
-        history.watch.input(&other());
+        history.watch.input(0, &other());
         for (ctx, body) in asks(1) {
             let effect = Envelope { seq: 1, at: WallTime(0), mono: MonoTime(0), ctx, body };
             history.watch.effect(0, &effect, Some(PROCESS));
@@ -693,3 +716,5 @@ fn a_core_that_restarts_lets_its_question_go() {
     assert_eq!(history.step(&other(), asks(1)), Ok(()), "the new core asks its own");
     broken(history.step(&done(turn(1)), vec![]), "the user was told nothing");
 }
+
+mod speaker;

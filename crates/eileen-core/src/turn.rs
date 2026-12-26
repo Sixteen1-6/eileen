@@ -623,12 +623,6 @@ impl Turns {
         }
     }
 
-    /// The device stopped taking samples: the utterance is stopped rather than left holding
-    /// the floor.
-    pub fn stalled(&mut self, out: &mut Vec<Out>) {
-        self.stop(false, out);
-    }
-
     /// One barge-in window while `speak` plays: duck at the first, pause at the third
     /// consecutive one.
     pub fn barge_in_window(

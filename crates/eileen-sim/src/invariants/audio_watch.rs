@@ -1,8 +1,10 @@
 //! Invariants 2, 3 and 9's mute and microphone parts as the world checks them after every
-//! step: the watches of [`super::audio`] fed each record as it comes, with no trace kept.
+//! step: the watches of [`super::audio`] and [`super::heard`] fed each record as it comes, with no
+//! trace kept.
 
 use super::Violation;
-use super::audio::{AudioEvent, BargeInWatch, HeardWatch, MuteWatch};
+use super::audio::{AudioEvent, BargeInWatch, MuteWatch};
+use super::heard::HeardWatch;
 
 /// Invariants 2, 3 and 9's mute and microphone parts as the world follows the running core's
 /// audio path: every input, effect and playback callback, one record at a time, so a seeded run
