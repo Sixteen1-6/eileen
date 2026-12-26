@@ -210,7 +210,7 @@ fn a_fan_out_whose_agents_all_fail_for_one_cause_says_it_once() {
         (|| gives_up(OFFLINE), NOT_REACHED),
         (|| gives_up(LIMIT), LIMIT_TOLD),
         (signed_out, "Claude is not signed in"),
-        (|| refused(WorkerRefusal::CliNotFound), "Eileen can't find Claude Code"),
+        (|| refused(WorkerRefusal::CliNotFound), "Eileen found no Claude Code to start"),
         (
             || refused(WorkerRefusal::CliTooOld),
             "the worker's program needs an update before Eileen can use it safely",

@@ -1089,7 +1089,7 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     and
     `eileen-harness::session::endpoints::tests::a_start_error_the_user_can_be_told_is_refused_before_its_exit_and_others_only_exit`.
 
-- `wp3/service-events` (feature, the code behind `amend/turn-failures`): a session says when a call
+- `wp3/service-events` (feature, the code behind #1410): a session says when a call
   to the model gets no answer, and why, so that the core can tell the user.
   - **What was wrong.** The CLI's retry lines gave no event, and a turn that failed came to the core
     without a reason. A plan whose limit is used up, a computer that is offline and a vendor that is
@@ -1172,9 +1172,9 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     `it::brain::a_failed_call_that_is_no_missing_sign_in_is_not_told_as_one`. The `stream_json_line`
     target reads each line as a session does, before and after a call that was refused, with three
     new seeds.
-- `wp3/missing-cli` (feature, the code behind `amend/turn-failures`): a job whose CLI is not there
-  says so. A brain that finds none says "Eileen can't find Claude Code" and offers the page that
-  helps. A worker gave only `Exited`, and its job failed with "the worker stopped before it
+- `wp3/missing-cli` (feature, the code behind #1410): a job whose CLI is not there says so. A brain
+  that finds none says "I can't find a Claude Code that I know how to start" and offers the page
+  that helps. A worker gave only `Exited`, and its job failed with "the worker stopped before it
   finished". Now `refused_start` judges a start that failed as `StartError::brain_end` does for a
   brain, and a failed lookup of the model's name, which comes before the session and uses the same
   CLI, goes through it too. Both give `Refused { reason: CliNotFound }`, then `Exited`.
