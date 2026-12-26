@@ -1,5 +1,7 @@
-//! A request that left by itself, and the answer that the person may have had in mind for it.
+//! A request that left by itself, or the question of the bypass mode, and the answer that the person
+//! may have had in mind for it.
 
+use super::bypass::{allows, needs, on_laptop, paired};
 use super::*;
 
 /// What comes of an answer that may have been for the request before this one.
@@ -116,4 +118,65 @@ fn an_answer_is_in_doubt_only_after_what_the_person_could_have_answered() {
         home.did();
     };
     assert_eq!(of_the_first(late), opens(2));
+}
+
+#[test]
+fn an_answer_that_may_be_for_the_question_about_everything_answers_no_request() {
+    for line in ["yes", "always", "no", "no, use the tests"] {
+        let mut home = paired();
+        home.wants(run(1));
+        home.types("allow everything");
+        home.later(READ);
+        let ended = home.checked(Ok(CheckAnswer::Closed));
+        assert_eq!(ended[1..], all(["rings", "asks 1"]));
+        home.later(20 * MINUTE);
+        assert_eq!(home.types(line), all([FOR_MODE, "rings", "asks 1"]), "{line}");
+        assert_eq!(home.types("no"), all(["no to 1"]));
+    }
+}
+
+#[test]
+fn a_request_that_the_question_about_everything_hides_leaves_by_itself_too() {
+    for closes in [true, false] {
+        let mut home = paired();
+        let mut first = run(1);
+        first.want.waits_s = 60;
+        home.wants(first);
+        home.wants(run_of(2, 2));
+        home.types("allow everything");
+        if closes {
+            home.closes(1)
+        } else {
+            home.later(MINUTE)
+        };
+        // This answers the question, and the person has not read that the first one is gone.
+        assert_eq!(home.types("no").last().unwrap(), "asks 2");
+        assert_eq!(home.types("yes"), was_for_another(2), "{closes}");
+    }
+}
+
+/// Deleting a disk needs both the bypass mode and the finger.
+#[test]
+fn what_only_the_mode_opens_leaves_once_that_is_over_or_not_shown() {
+    for (is_hidden, is_over) in [(false, true), (false, false), (true, true), (true, false)] {
+        let mut home = paired();
+        allows(&mut home, "allow everything on studio for 5 minutes");
+        home.wants(needs(run(1), [WantNeed::Bypass, WantNeed::Finger]));
+        home.wants(on_laptop(run_of(3, 2)));
+        if is_hidden {
+            home.types("allow everything on laptop");
+        }
+        if is_over {
+            home.later(5 * MINUTE);
+        } else {
+            home.did.shows.insert(1, Shows::NotYet);
+            home.look();
+        }
+        if is_hidden {
+            home.types("no");
+            home.checked(Ok(CheckAnswer::Closed));
+        }
+        assert_eq!(home.types("yes"), was_for_another(2), "{is_hidden} {is_over}");
+        assert!(home.yes_opens());
+    }
 }

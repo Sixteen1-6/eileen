@@ -6,9 +6,10 @@
 //!   and the shim answers only to a program named `eileen`. So each test copies this binary and
 //!   the shim into a folder of its own and runs there again, with nothing of the user's in its
 //!   environment.
-//! - **What the stub does not do.** It starts no MCP server and asks no hook. The test does both in
-//!   its stead, from the session's own job, as the files and the environment of the session say. So
-//!   no tool of a script may have run, or its agent is ended ([`hello`]).
+//! - **What the stub does not do.** It starts no MCP server, and it asks the guard's hook only about
+//!   a `permission_request` line of its script. The test does both in its stead, from the session's
+//!   own job, as the files and the environment of the session say. So no tool of a script may have
+//!   run, or its agent is ended ([`hello`]).
 //! - **No test waits for a length of time.** Each wait ends with what it waits for, or with
 //!   [`HANG`].
 

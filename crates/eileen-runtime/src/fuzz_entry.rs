@@ -9,7 +9,7 @@
 
 use eileen_contracts::core_io::PathClass;
 use eileen_contracts::harness::{HookDecision, HookRequest};
-use eileen_contracts::ids::IncidentId;
+use eileen_contracts::ids::{IncidentId, WorkerSessionId};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::time::Duration;
@@ -18,6 +18,7 @@ use eileen_platform::{
     Deadline, FileHandler, FinalPath, PathProbe, PlatformError, ShareKind, path_allow_listed,
     path_fully_qualified,
 };
+use serde_json::Value;
 
 use crate::cli::incident;
 use crate::loopback::hooks::{self, HookEvent};
@@ -392,21 +393,30 @@ pub fn worker_hook_payload(data: &[u8]) -> Result<(), &'static str> {
             return Err("a route that does not reproduce its path");
         }
     }
-    for decision in [
-        HookDecision::None,
-        HookDecision::Ask { reason: text.to_string() },
-        HookDecision::Deny { reason: text.to_string() },
+    guard_replies(&text)
+}
+
+/// Every reply of the guard with `text` as its reason and its words says what was decided, and
+/// brings `text` whole or not at all.
+fn guard_replies(text: &str) -> Result<(), &'static str> {
+    let owned = || text.to_owned();
+    for (decision, expected) in [
+        (HookDecision::None, None),
+        (HookDecision::Tell { words: owned() }, None),
+        (HookDecision::Ask { reason: owned(), words: Some(owned()) }, Some("ask")),
+        (HookDecision::Deny { reason: owned() }, Some("deny")),
     ] {
-        let reply = hooks::pre_tool_use_reply(&decision);
-        let Ok(reply) = serde_json::from_slice::<serde_json::Value>(&reply) else {
+        let reply = hooks::pre_tool_use_reply(WorkerSessionId::from_parts(1, 1), &decision);
+        let Ok(reply) = serde_json::from_slice::<Value>(&reply) else {
             return Err("a guard reply that is not JSON");
         };
-        if reply
-            .pointer("/hookSpecificOutput/permissionDecision")
-            .and_then(serde_json::Value::as_str)
-            == Some("allow")
-        {
-            return Err("a guard reply that says allow");
+        let said = |field: &str| reply.pointer(&format!("/hookSpecificOutput/{field}"));
+        if said("permissionDecision") != expected.map(Value::from).as_ref() {
+            return Err("a guard reply with another decision than the guard's");
+        }
+        let texts = ["permissionDecisionReason", "additionalContext"].map(said);
+        if texts.into_iter().flatten().any(|said| said != text) {
+            return Err("a guard reply with other words than the guard's");
         }
     }
     Ok(())

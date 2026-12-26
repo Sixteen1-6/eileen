@@ -483,22 +483,39 @@ pub enum HookReply {
 }
 
 /// The tier guard's answer before a tool runs. Never `Allow`.
+///
+/// It can bring the model something to know, which the CLI puts beside the result of the call: the
+/// `words` of [`Self::Tell`] and [`Self::Ask`], and the reason of [`Self::Deny`]. The `words` are
+/// Eileen's own, and the model takes them for that, so nothing that an agent, a page or a tool
+/// wrote stands in them. A reason can name a part of the call that it is about. Nothing is allowed
+/// by any of them. Words of more than [`MAX_HOOK_WORDS`] are left out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum HookDecision {
     /// No decision: the CLI's own rules apply.
     None,
+    /// No decision either, and words for the model.
+    Tell {
+        /// The words.
+        words: String,
+    },
     /// Ask the user.
     Ask {
-        /// Why.
+        /// Why, for the user. The model reads it only when nobody can be asked.
         reason: String,
+        /// Words for the model.
+        words: Option<String>,
     },
     /// Refuse.
     Deny {
-        /// Why.
+        /// Why, for the model.
         reason: String,
     },
 }
+
+/// The most characters of the words that go with a [`HookDecision`]. The CLI takes 10,000, and puts
+/// a longer text into a file that the model does not read by itself.
+pub const MAX_HOOK_WORDS: usize = 1_000;
 
 /// The answer to a permission request. `Allow` only from a `UserInput` approval.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -758,43 +775,4 @@ pub(crate) fn register(r: &mut Registry) {
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::BTreeMap;
-
-    use serde_json::json;
-
-    use super::{ResolvedModels, SessionToken};
-
-    #[test]
-    fn a_token_compares_by_its_whole_text_and_never_shows_it() {
-        let token = SessionToken::new("c0ffee-01".to_owned());
-        assert_eq!(token, SessionToken::new("c0ffee-01".to_owned()), "the same text");
-        assert_ne!(token, SessionToken::new("c0ffee-02".to_owned()), "one byte differs");
-        assert_ne!(token, SessionToken::new("c0ffee-0".to_owned()), "a prefix");
-        assert_ne!(token, SessionToken::new("c0ffee-011".to_owned()), "a longer token");
-        assert_eq!(token.expose(), "c0ffee-01", "the deliberate accessor");
-        assert_eq!(format!("{token:?}"), "SessionToken([hidden])", "Debug hides it");
-        assert_eq!(serde_json::to_value(&token).unwrap(), "c0ffee-01", "the wire form");
-    }
-
-    #[test]
-    fn resolved_models_have_the_file_s_form_and_refuse_unknown_fields() {
-        let resolved = ResolvedModels {
-            cli_version: "2.1.316".to_owned(),
-            models: BTreeMap::from([
-                ("haiku".to_owned(), "claude-haiku-5-5".to_owned()),
-                ("sonnet".to_owned(), "claude-sonnet-5-5".to_owned()),
-            ]),
-        };
-        let text = json!({
-            "cli_version": "2.1.316",
-            "models": { "haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5" },
-        });
-        assert_eq!(serde_json::to_value(&resolved).unwrap(), text, "the file's form");
-        assert_eq!(serde_json::from_value::<ResolvedModels>(text).unwrap(), resolved, "read back");
-        let extra = json!({ "cli_version": "2.1.316", "models": {}, "route": "claude" });
-        assert!(serde_json::from_value::<ResolvedModels>(extra).is_err(), "an unknown field");
-        let missing = json!({ "models": {} });
-        assert!(serde_json::from_value::<ResolvedModels>(missing).is_err(), "no CLI version");
-    }
-}
+mod tests;

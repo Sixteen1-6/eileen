@@ -53,10 +53,13 @@
 //!   that gives nothing but silence, as a switch on a headset makes it, is missing or refused on
 //!   Windows and Linux, where the audio component gets one kind of failure for both. None of it
 //!   reaches the HUD or a `UserError`, since no contract carries it.
-//! - **Headphones for now.** Nothing takes Eileen's own voice out of what the microphone hears:
-//!   the loopback of the speakers and the echo canceller are a later part. On open speakers she
-//!   would hear her own answer, take it for the user and answer that, or be stopped by it. The
-//!   first line of a run with both real devices says so.
+//! - **Her own voice is taken out.** The audio component cancels the echo of what the speakers
+//!   play in what the microphone hears (`eileen-audio`'s `echo`), against the system's loopback
+//!   where [`devices`] gives one (Windows and Linux), and her own PCM where it does not (macOS,
+//!   whose loopback, a Core Audio tap, needs a permission of its own, docs/MACOS.md section 3).
+//!   The first line of a run with both real devices says what is taken out ([`heard_line`]):
+//!   without a loopback, music or a video the computer plays still reaches her, so it suggests
+//!   headphones while one plays. A test's recording never comes with the real loopback.
 //!
 //! Prior art read, ideas only: Handy (`src-tauri/src/managers/audio.rs` and `notices.rs`, commit
 //! da0efb5e43), Zed (`crates/audio/src/audio_pipeline.rs` and
@@ -96,6 +99,10 @@ pub struct Sound {
     pub capture: Option<SharedSource>,
     /// The speakers, or the file that stands in for them.
     pub playback: Option<SharedSink>,
+    /// What the speakers play, echo cancellation's reference of all this computer sounds: the
+    /// real loopback where the system has one (Windows and Linux), taken only with the real
+    /// microphone. Without it, as on macOS, Eileen's own PCM is the reference.
+    pub loopback: Option<SharedSource>,
 }
 
 impl fmt::Debug for Sound {
@@ -103,6 +110,7 @@ impl fmt::Debug for Sound {
         f.debug_struct("Sound")
             .field("capture", &self.capture.is_some())
             .field("playback", &self.playback.is_some())
+            .field("loopback", &self.loopback.is_some())
             .finish()
     }
 }
@@ -157,8 +165,9 @@ const MADE: (bool, bool) = (true, true);
 #[must_use]
 pub fn devices(_platform: &Platform) -> Devices {
     let (capture, playback) = (eileen_audio::microphone(), eileen_audio::speakers());
+    let loopback = Some(eileen_audio::loopback());
     Devices {
-        sound: Sound { capture: Some(capture), playback: Some(playback) },
+        sound: Sound { capture: Some(capture), playback: Some(playback), loopback },
         privacy: "Settings > Privacy & security > Microphone, desktop apps included",
         asking: None,
     }
@@ -178,8 +187,9 @@ pub fn devices(platform: &Platform) -> Devices {
     let threads = eileen_audio::AudioThreads::on(platform.bridge());
     let capture = eileen_audio::microphone(&threads);
     let playback = eileen_audio::speakers(&threads);
+    let loopback = Some(eileen_audio::loopback(&threads));
     Devices {
-        sound: Sound { capture: Some(capture), playback: Some(playback) },
+        sound: Sound { capture: Some(capture), playback: Some(playback), loopback },
         privacy: "the desktop's sound settings",
         asking: None,
     }
@@ -204,7 +214,9 @@ const ASKS: bool = false;
 pub fn devices(_platform: &Platform) -> Devices {
     let (capture, playback) = (eileen_audio::microphone(), eileen_audio::speakers());
     Devices {
-        sound: Sound { capture: Some(capture), playback: Some(playback) },
+        // No loopback: macOS' Core Audio tap is not built, and needs its own permission
+        // (docs/MACOS.md section 3), so her own PCM is the reference.
+        sound: Sound { capture: Some(capture), playback: Some(playback), loopback: None },
         privacy: "System Settings > Privacy & Security > Microphone, under the app this run was \
                   started from, such as its terminal",
         asking: Some(Box::new(Mac)),
@@ -308,7 +320,13 @@ pub fn of(
     // A run that wants the microphone has no `--audio-sink`, so it wants the speakers too.
     let real =
         if wants.speakers { real(wants, speech, clock, devices()) } else { Sound::default() };
-    Sound { capture: named.capture.or(real.capture), playback: named.playback.or(real.playback) }
+    // The real loopback goes only with the real microphone, never beside a test's recording.
+    let loopback = if named.capture.is_none() { real.loopback } else { None };
+    Sound {
+        capture: named.capture.or(real.capture),
+        playback: named.playback.or(real.playback),
+        loopback,
+    }
 }
 
 /// The ends no flag names, which a run takes from its devices.
@@ -330,8 +348,9 @@ struct Start {
 
 /// The real `devices` a run `wants`, for a run with a speech process, and nothing without one.
 fn real(wants: Wants, speech: bool, clock: &Arc<dyn Clock>, devices: Devices) -> Sound {
-    let Devices { sound: Sound { capture, playback }, privacy, asking } = devices;
+    let Devices { sound: Sound { capture, playback, loopback }, privacy, asking } = devices;
     let capture = capture.filter(|_| wants.microphone);
+    let loopback = loopback.filter(|_| capture.is_some());
     let playback = playback.filter(|_| wants.speakers);
     if !speech && (capture.is_some() || playback.is_some()) {
         tracing::warn!(
@@ -344,11 +363,7 @@ fn real(wants: Wants, speech: bool, clock: &Arc<dyn Clock>, devices: Devices) ->
     }
     missing(wants.microphone && capture.is_none(), wants.speakers && playback.is_none());
     if capture.is_some() && playback.is_some() {
-        tracing::warn!(
-            name: names::SOUND_DEVICE,
-            "Eileen listens to the default microphone and speaks through the default speakers. \
-             Wear headphones for now: on open speakers she would hear herself.",
-        );
+        tracing::warn!(name: names::SOUND_DEVICE, "{}", heard_line(loopback.is_some()));
     }
     // Before the audio component opens the microphone, so the question is up when it first looks.
     let asked = capture.is_some() && asking.is_some_and(|system| ask(wants.start, &*system));
@@ -391,6 +406,24 @@ fn real(wants: Wants, speech: bool, clock: &Arc<dyn Clock>, devices: Devices) ->
         playback: playback.map(|end| -> SharedSink {
             shared(Told { end, words: speakers, clock: Arc::clone(clock) })
         }),
+        loopback,
+    }
+}
+
+/// The first line of a run that hears and speaks through real devices: what echo cancellation
+/// takes out of what she hears, with the `loopback` (everything this computer plays) or without
+/// it (her own voice alone).
+#[must_use]
+pub const fn heard_line(loopback: bool) -> &'static str {
+    if loopback {
+        "Eileen listens to the default microphone and speaks through the default speakers. She \
+         takes her own voice and whatever else this computer plays out of what she hears, once \
+         she has spoken for a few seconds and learned the room."
+    } else {
+        "Eileen listens to the default microphone and speaks through the default speakers. She \
+         takes her own voice out of what she hears, once she has spoken for a few seconds and \
+         learned the room. Other sound this computer plays still reaches her: wear headphones \
+         while music or a video plays."
     }
 }
 

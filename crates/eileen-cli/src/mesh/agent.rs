@@ -500,7 +500,7 @@ impl Agent {
         } else {
             HookDecision::Deny { reason: NO_TURN.to_owned() }
         };
-        if decision == HookDecision::None {
+        if matches!(decision, HookDecision::None | HookDecision::Tell { .. }) {
             self.uses.may_run(id);
         }
         out.effect(Effect::Hook(self.session, HookReply::PreToolUse { request, decision }));
