@@ -105,9 +105,14 @@ fn plan(asked_for: &str, last: &str, changes: &[String]) -> Plan {
   esac
 }
 cargo() {
-  # Without the option its names are in color, as all of the output on GitHub is.
-  [ \"$*\" = 'mutants --list --colors never --config mutants.toml --in-diff new.diff' ] || return 2
-  cat all
+  case \"$*\" in
+    'mutants --list --json --config mutants.toml --in-diff new.diff')
+      jq --raw-input --null-input '[inputs | {name: .}]' all ;;
+    '--locked xtask weekly-plan')
+      jq --raw-output '.[].name | select(contains(\"/windows.rs:\") | not)
+        | if contains(\"gone.rs\") then error else . end' ;;
+    *) return 2 ;;
+  esac
 }";
     let mut step = bash_step_of(WEEKLY, "plan", "id: plan\n", setup);
     step.env("ASKED_FOR", asked_for).env("LAST", last).env("MOST", "3").env("SIZE", "200");
@@ -159,6 +164,23 @@ fn the_changes_are_split_over_as_many_runners_as_there_may_be() {
         assert_eq!((plan.changes.len(), &plan.says["changes"]), (made, &count.into()));
         assert!(plan.changes.is_sorted(), "neighbors go together: {:?}", plan.changes);
     }
+}
+
+#[test]
+fn a_change_to_what_linux_does_not_compile_is_none() {
+    let mut all = changes(601);
+    all.extend((0..100).map(|line| format!("crates/a/src/windows.rs:{line}:5: replace a with b")));
+    let plan = plan("", "", &all);
+    assert_eq!((plan.code, &plan.says["changes"]), (Some(0), &601.into()));
+    assert_eq!(plan.changes.len(), 600);
+    assert!(plan.changes.iter().all(|change| !change.contains("windows")), "{:?}", plan.changes);
+}
+
+/// Or the run would say that there was nothing to change.
+#[test]
+fn a_list_that_cannot_be_read_ends_the_run() {
+    let plan = plan("", "", &["crates/a/src/gone.rs:1:5: replace a with b".to_owned()]);
+    assert_eq!((plan.code, plan.outputs.as_str()), (Some(5), ""));
 }
 
 /// What is said of one of them is mostly what is to say of the others too.
