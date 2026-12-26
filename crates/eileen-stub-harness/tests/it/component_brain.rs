@@ -315,13 +315,16 @@ async fn the_primary_starts_with_the_component_and_answers_turns_in_their_contex
     let key = JobKey::Session(opened);
     assert_eq!(harness.jobs.count(key), 1, "in the run's jobs under the id it opened with");
     harness.turn(BrainSlot::Primary, TURN_ONE, "What time is it?").await;
-    harness.expect(&["text 1 It is ", "text 1 half past three.", "done 1 error=false"]).await;
+    harness
+        .expect(&["text 1 It is ", "text 1 half past three.", "text 1 \n\n", "done 1 error=false"])
+        .await;
     harness.turn(BrainSlot::Primary, TURN_TWO, "What's next?").await;
     harness
         .expect(&[
             "text 1 You have ",
             "text 1 one meeting ",
             "text 1 at four.",
+            "text 1 \n\n",
             "done 1 error=false",
         ])
         .await;
@@ -445,7 +448,9 @@ async fn a_recycle_ends_the_instance_and_starts_a_fresh_one_under_a_new_session(
     calls.sort();
     assert_eq!(calls, ["close 1", "open 1", "open 2"], "the old one closed, the fresh one open");
     harness.turn(BrainSlot::Primary, TURN_ONE, "What time is it?").await;
-    harness.expect(&["text 2 It is ", "text 2 half past three.", "done 2 error=false"]).await;
+    harness
+        .expect(&["text 2 It is ", "text 2 half past three.", "text 2 \n\n", "done 2 error=false"])
+        .await;
     harness.send(BrainCmd::Stop { slot: BrainSlot::Primary }, TraceCtx::default()).await;
     harness.expect(&["exited Primary 2 Ordered"]).await;
     harness.turn(BrainSlot::Primary, TURN_TWO, "What's next?").await;
@@ -478,7 +483,9 @@ async fn a_promoted_spare_answers_as_the_primary_and_a_new_spare_takes_its_place
     let expected = ["exited Primary 1 Ordered", "ready Primary 2", "ready Spare 3"];
     assert_eq!(seen, expected, "the spare says it is the primary, the old one goes, a spare comes");
     harness.turn(BrainSlot::Primary, TURN_ONE, "What time is it?").await;
-    harness.expect(&["text 2 It is ", "text 2 half past three.", "done 2 error=false"]).await;
+    harness
+        .expect(&["text 2 It is ", "text 2 half past three.", "text 2 \n\n", "done 2 error=false"])
+        .await;
     harness.send(BrainCmd::Start { slot: BrainSlot::Fallback }, TraceCtx::default()).await;
     harness.expect(&["ready Fallback 4"]).await;
     harness.send(BrainCmd::Stop { slot: BrainSlot::Primary }, TraceCtx::default()).await;
@@ -558,7 +565,7 @@ async fn of_the_questions_asked_while_the_brain_starts_only_the_newest_reaches_i
         harness.turn(BrainSlot::Primary, TURN_ONE, "What time is it?").await;
         harness.expect(&["ready Primary 1"]).await;
         // The script's first answer, so no other question had reached the process.
-        let answer = (TURN_ONE, "It is half past three.".to_owned(), false);
+        let answer = (TURN_ONE, "It is half past three.\n\n".to_owned(), false);
         assert_eq!(harness.answer().await, answer, "{replaced} replaced");
         harness.stop().await;
     }
@@ -572,7 +579,7 @@ async fn a_question_taken_back_while_the_brain_starts_is_never_asked() {
     harness.interrupt().await;
     harness.expect(&["ready Primary 1"]).await;
     harness.turn(BrainSlot::Primary, TURN_ONE, "What time is it?").await;
-    let answer = (TURN_ONE, "It is half past three.".to_owned(), false);
+    let answer = (TURN_ONE, "It is half past three.\n\n".to_owned(), false);
     assert_eq!(harness.answer().await, answer, "the script's first");
     harness.stop().await;
 }
@@ -594,7 +601,7 @@ async fn a_question_replaced_before_its_turn_begins_is_interrupted_once_it_has()
     harness.turn(BrainSlot::Primary, TURN_THREE, "What is next?").await;
     assert_eq!(harness.answer().await, (TURN_ONE, "It is ".to_owned(), true));
     // The script's second answer, so turn two never reached the process.
-    let answer = (TURN_THREE, "You have one meeting at four.".to_owned(), false);
+    let answer = (TURN_THREE, "You have one meeting at four.\n\n".to_owned(), false);
     assert_eq!(harness.answer().await, answer);
     harness.stop().await;
 }
@@ -615,9 +622,9 @@ fn a_question_waits_for_the_one_before_it_when_the_cli_takes_no_interrupt() {
         harness.turn(BrainSlot::Primary, TURN_TWO, "What's next?").await;
         // It goes on, but a call it makes now is nobody's.
         harness.origin(None).await;
-        let one = (TURN_ONE, "It is half past three.".to_owned(), false);
+        let one = (TURN_ONE, "It is half past three.\n\n".to_owned(), false);
         assert_eq!(harness.answer().await, one);
-        let two = (TURN_TWO, "You have one meeting at four.".to_owned(), false);
+        let two = (TURN_TWO, "You have one meeting at four.\n\n".to_owned(), false);
         assert_eq!(harness.answer().await, two);
         harness.stop().await;
     });
@@ -691,14 +698,19 @@ async fn a_turn_sent_right_after_a_recycle_waits_for_the_fresh_process() {
     // The old process may still be closing while the fresh one answers, so its exit can come
     // anywhere among the fresh one's inputs; those keep their own order.
     let mut fresh = Vec::new();
-    for _ in 0..5 {
+    for _ in 0..6 {
         fresh.push(harness.next_short().await);
     }
     let exit =
         fresh.iter().position(|input| input == "exited Primary 1 Ordered").expect("the old exit");
     fresh.remove(exit);
-    let expected =
-        ["ready Primary 2", "text 2 It is ", "text 2 half past three.", "done 2 error=false"];
+    let expected = [
+        "ready Primary 2",
+        "text 2 It is ",
+        "text 2 half past three.",
+        "text 2 \n\n",
+        "done 2 error=false",
+    ];
     assert_eq!(fresh, expected, "the turn waited for the fresh process");
     let mut calls = harness.stop().await;
     calls.sort();

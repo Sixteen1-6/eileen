@@ -16,7 +16,7 @@ use tokio::time::Instant;
 
 use crate::session::{is_brain, mcp_tool_timeout_ms};
 use crate::stream::control::SendError;
-use crate::stream::{self, Block, BrainAt, Line};
+use crate::stream::{self, Block, BrainAt, Line, Streamed};
 use crate::worker::claude::{ClaudeSession, Output, start_failed};
 use crate::{Doing, DriverError, HarnessConfig};
 
@@ -93,6 +93,8 @@ struct Turn {
     calls: BTreeMap<String, Instant>,
     awaiting_init: bool,
     last_retry: u32,
+    /// Its text as far as it came word by word, to end it and to add what did not.
+    streamed: Streamed,
 }
 
 impl Turn {
@@ -103,6 +105,7 @@ impl Turn {
             calls: BTreeMap::new(),
             awaiting_init: true,
             last_retry: 0,
+            streamed: Streamed::default(),
         }
     }
 
@@ -149,6 +152,7 @@ impl Turn {
                 }
             }
             Line::TextDelta(_)
+            | Line::MessageStart
             | Line::Partial
             | Line::RateLimit(_)
             | Line::HookStarted(_)
@@ -206,8 +210,13 @@ impl Active {
         if begins && !turn.awaiting_init {
             return Ok(Some(Heard::Begun));
         }
-        let at = BrainAt { which: self.which, instance: self.instance, turn: Some(turn.id) };
-        let event = stream::brain_events(line, at).pop();
+        let (instance, turn_id) = (self.instance, turn.id);
+        let event = if let Some(text) = turn.streamed.completed_by(&line) {
+            Some(BrainEvent::TextDelta { instance, turn: turn_id, text })
+        } else {
+            let at = BrainAt { which: self.which, instance, turn: Some(turn_id) };
+            stream::brain_events(line, at).pop()
+        };
         if matches!(event, Some(BrainEvent::TurnDone { .. })) {
             self.turn = None;
         }
