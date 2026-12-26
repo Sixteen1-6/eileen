@@ -46,6 +46,11 @@ fn control_message_corpus_replays() {
 }
 
 #[test]
+fn codex_line_corpus_replays() {
+    replay("codex_line", fuzz_entry::codex_line);
+}
+
+#[test]
 fn git_answer_corpus_replays() {
     replay("git_answer", fuzz_entry::git_answer);
 }

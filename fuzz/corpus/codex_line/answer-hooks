@@ -1,0 +1,1 @@
+{"id":3,"result":{"data":[{"cwd":"/work","errors":[],"warnings":[],"hooks":[{"key":"/x:pre_tool_use:0:0","eventName":"preToolUse","enabled":true,"isManaged":false,"currentHash":"sha256:1","trustStatus":"trusted","source":"sessionFlags","sourcePath":"/x","displayOrder":0,"timeoutSec":60,"handlerType":"mcpTool","server":"eileen","tool":"guard"}]}]}}

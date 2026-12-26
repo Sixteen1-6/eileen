@@ -33,8 +33,9 @@
 //!   by exit code, the running sessions' versions and the toolchains a worker sees.
 //! - Coding jobs' git ([`git`]): a fan-out child's worktree, and the snapshot ref under
 //!   `refs/eileen/` a job editing in place records and restores.
-//! - The `stream_json_line`, `control_message`, `cli_locate` and `git_answer` targets in
-//!   `fuzz_entry`.
+//! - The messages of `codex app-server` ([`codex::wire`]), for a driver that is still to come.
+//! - The `stream_json_line`, `control_message`, `codex_line`, `cli_locate` and `git_answer` targets
+//!   in `fuzz_entry`.
 //!
 //! # Does not own
 //!
@@ -300,6 +301,7 @@
 
 mod brain;
 pub mod cli;
+pub mod codex;
 pub mod component;
 pub mod contract;
 mod doing;

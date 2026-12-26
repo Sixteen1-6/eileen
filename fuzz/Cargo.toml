@@ -17,8 +17,9 @@
 # Linux `ipc` forms decision D86 gives it, `audioserver_packet`, which WP10 adds for the
 # audio-server client's packets in `eileen-audioserver-linux`, `download_head`, which WP4 adds
 # for the answers to `eileen-speech setup`'s downloads, `job_log`, which WP0 adds for the logs
-# that `cargo xtask failures` reads, and `git_answer`, which WP3 adds for what git says of a
-# repository's settings and index (nor are those two in the table yet). Each target calls
+# that `cargo xtask failures` reads, and `codex_line` and `git_answer`, which WP3 adds for the
+# lines of `codex app-server` and for what git says of a repository's settings and index (nor are
+# those three in the table yet). Each target calls
 # `fuzz_entry::<target>` in a crate that builds on Linux, owned by the package section 4.7's table
 # names (`speech_frame`'s is in `eileen-speech`, its parser in `eileen-contracts`); that crate's
 # corpus replay test runs the same function on every OS (on Linux only for the Linux targets).
@@ -78,6 +79,13 @@ bench = false
 [[bin]]
 name = "cli_locate"
 path = "fuzz_targets/cli_locate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "codex_line"
+path = "fuzz_targets/codex_line.rs"
 test = false
 doc = false
 bench = false
