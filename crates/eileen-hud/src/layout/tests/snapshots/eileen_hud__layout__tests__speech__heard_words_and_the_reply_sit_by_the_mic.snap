@@ -5,7 +5,7 @@ expression: "frames(cases.iter().map(|(h, f)| (h.clone(), f)))"
 # BottomRight while hearing
 overlay 1584,946 320x0 opacity 90%
 strip 1584,952 320x72 opacity 90%
-  fill 1584,952 320x72 r10 #18181ce6
+  fill 1584,952 320x72 r10 #18181cff
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #3ddc84ff
   hit 1592,984 32x32 "mute"
@@ -16,10 +16,10 @@ strip 1584,952 320x72 opacity 90%
 
 # BottomRight answering, window open
 overlay 1584,894 320x52 opacity 90%
-  fill 1584,894 320x52 r10 #18181ce6
+  fill 1584,894 320x52 r10 #18181cff
   text 1592,902 304x36 14px #f2f2f2ff lines 2 "Opening the Resolve project you had open last night."
 strip 1584,952 320x72 opacity 90%
-  fill 1584,952 320x72 r10 #18181ce6
+  fill 1584,952 320x72 r10 #18181cff
   fill 1592,984 32x32 r16 #3a3a44ff
   stroke 1592,984 32x32 r16 w2 #4ea1ffff
   icon 1598,990 20x20 Mic #f2f2f2ff
@@ -30,7 +30,7 @@ strip 1584,952 320x72 opacity 90%
 # BottomRight with words not for Eileen
 overlay 1584,930 320x0 opacity 90%
 strip 1584,936 320x88 opacity 90%
-  fill 1584,936 320x88 r10 #18181ce6
+  fill 1584,936 320x88 r10 #18181cff
   fill 1592,984 32x32 r16 #3a3a44ff
   stroke 1592,984 32x32 r16 w2 #4ea1ffff
   icon 1598,990 20x20 Mic #f2f2f2ff
@@ -43,7 +43,7 @@ strip 1584,936 320x88 opacity 90%
 # TopLeft while hearing
 overlay 16,94 320x0 opacity 90%
 strip 16,16 320x72 opacity 90%
-  fill 16,16 320x72 r10 #18181ce6
+  fill 16,16 320x72 r10 #18181cff
   fill 24,24 32x32 r16 #3a3a44ff
   icon 30,30 20x20 Mic #3ddc84ff
   hit 24,24 32x32 "mute"
@@ -54,10 +54,10 @@ strip 16,16 320x72 opacity 90%
 
 # TopLeft answering, window open
 overlay 16,94 320x52 opacity 90%
-  fill 16,94 320x52 r10 #18181ce6
+  fill 16,94 320x52 r10 #18181cff
   text 24,102 304x36 14px #f2f2f2ff lines 2 "Opening the Resolve project you had open last night."
 strip 16,16 320x72 opacity 90%
-  fill 16,16 320x72 r10 #18181ce6
+  fill 16,16 320x72 r10 #18181cff
   fill 24,24 32x32 r16 #3a3a44ff
   stroke 24,24 32x32 r16 w2 #4ea1ffff
   icon 30,30 20x20 Mic #f2f2f2ff
@@ -68,7 +68,7 @@ strip 16,16 320x72 opacity 90%
 # TopLeft with words not for Eileen
 overlay 16,110 320x0 opacity 90%
 strip 16,16 320x88 opacity 90%
-  fill 16,16 320x88 r10 #18181ce6
+  fill 16,16 320x88 r10 #18181cff
   fill 24,24 32x32 r16 #3a3a44ff
   stroke 24,24 32x32 r16 w2 #4ea1ffff
   icon 30,30 20x20 Mic #f2f2f2ff

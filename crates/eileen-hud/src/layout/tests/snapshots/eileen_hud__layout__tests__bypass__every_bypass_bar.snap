@@ -5,7 +5,7 @@ expression: "frames(cases.iter().map(|(name, frame)| ((*name).to_owned(), frame)
 # one task
 overlay 1584,886 320x0 opacity 90%
 strip 1584,892 320x132 opacity 90%
-  fill 1584,892 320x132 r10 #18181ce6
+  fill 1584,892 320x132 r10 #18181cff
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Mic #f2f2f2ff
   hit 1592,984 32x32 "mute"
@@ -23,7 +23,7 @@ strip 1584,892 320x132 opacity 90%
 # several, at 150% on the laptop
 overlay 4296,231 480x0 opacity 90%
 strip 4296,24 480x198 opacity 90%
-  fill 4296,24 480x198 r15 #18181ce6
+  fill 4296,24 480x198 r15 #18181cff
   fill 4308,36 48x48 r24 #3a3a44ff
   icon 4317,45 30x30 Mic #f2f2f2ff
   hit 4308,36 48x48 "mute"
@@ -64,7 +64,7 @@ strip 16,16 320x132 opacity 100%
 # one task, out of date
 overlay 1584,886 320x0 opacity 90%
 strip 1584,892 320x132 opacity 90%
-  fill 1584,892 320x132 r10 #18181ce6
+  fill 1584,892 320x132 r10 #18181cff
   fill 1592,984 32x32 r16 #3a3a44ff
   icon 1598,990 20x20 Hourglass #ffb020ff
   hit 1592,984 32x32 "mute"
@@ -80,7 +80,7 @@ strip 1584,892 320x132 opacity 90%
 # while the HUD hides
 overlay 1584,946 320x0 opacity 90%
 strip 1584,946 320x78 opacity 90%
-  fill 1584,946 320x78 r10 #18181ce6
+  fill 1584,946 320x78 r10 #18181cff
   fill 1592,954 304x62 r6 #ffb020ff
   text 1598,958 292x18 14px bold #101014ff lines 1 "Everything allowed: 42 min left"
   text 1598,980 182x32 12px #101014ff lines 1 "12 calls let through"
@@ -105,7 +105,7 @@ strip 16,16 320x78 opacity 100%
 # the same out of date
 overlay 1584,946 320x0 opacity 90%
 strip 1584,946 320x78 opacity 90%
-  fill 1584,946 320x78 r10 #18181ce6
+  fill 1584,946 320x78 r10 #18181cff
   fill 1592,954 304x62 r6 #ffb020ff
   text 1598,958 292x18 14px bold #101014ff lines 1 "Everything may be allowed"
   text 1598,980 182x32 12px #101014ff lines 1 "Display out of date"
