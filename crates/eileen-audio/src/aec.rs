@@ -24,6 +24,12 @@
 //! fallback counts no speech in that time, since what AEC3 leaves of the echo then is as loud as
 //! a voice.
 //!
+//! With headphones there is no echo to learn, and AEC3 takes the user's voice for one until it has
+//! found that out, over the first 2 to 3 s of sounding reference, and again whenever two voices at
+//! once look like an echo to it. So a voice that no echo can be goes on without AEC3, through the
+//! pipeline of the bypass, which runs all the time for it: a sound whose wave is not the
+//! reference's (`likeness`). What comes out of either is 14 ms behind the microphone.
+//!
 //! Each chunk also yields the capture flags the speech frames carry (decision D81), each true of
 //! the chunk's own time:
 //!
@@ -54,10 +60,16 @@
 //! allocates nothing: the callbacks hand their 16 kHz chunks on, and the component part runs the
 //! canceller where the ring's reader runs.
 
-use sonora::config::{EchoCanceller as Aec3, HighPassFilter, NoiseSuppression};
+use sonora::config::{
+    EchoCanceller as Aec3, HighPassFilter, NoiseSuppression, TransparentModeType,
+};
 use sonora::{AudioProcessing, Config, StreamConfig};
 
 use crate::ring::CaptureFlags;
+
+mod likeness;
+
+use likeness::Likeness;
 
 /// The rate the canceller runs at: the speech pipe's.
 pub(crate) const RATE_HZ: u32 = 16_000;
@@ -78,6 +90,14 @@ pub(crate) const MISSING_CHUNKS: u32 = 5;
 
 /// Chunks of sounding reference after which AEC3 has learned the room: 3 s.
 pub(crate) const LEARNING_CHUNKS: u32 = 300;
+
+/// Samples by which AEC3's pipeline is later than the one without it: 8 ms. The latter's output
+/// waits as long, so a switch between the two neither skips nor repeats sound.
+const AEC3_DELAY: usize = 128;
+
+/// Chunks that AEC3's pipeline still gives of what it held when a bypass began: 20 ms, past the
+/// 14 ms it holds.
+const STALE_CHUNKS: u32 = 2;
 
 /// The largest sample taken as sound: 24 dB over full scale. A float device stream can go a
 /// little past 1.0; nothing near this is audio.
@@ -141,7 +161,7 @@ pub(crate) struct AecError(#[source] sonora::Error);
 pub(crate) struct EchoCanceller {
     /// High-pass filter, AEC3 and noise suppression.
     full: AudioProcessing,
-    /// High-pass filter and noise suppression, for the bypass.
+    /// High-pass filter and noise suppression, for the bypass and for a voice that no echo can be.
     light: AudioProcessing,
     /// Where sonora writes the render side's copy, which nothing reads.
     render_out: [f32; CHUNK],
@@ -161,6 +181,13 @@ pub(crate) struct EchoCanceller {
     /// Chunks of sounding reference AEC3 heard since it started or since its reference changed,
     /// up to [`LEARNING_CHUNKS`].
     learned: u32,
+    /// The last samples of the pipeline without AEC3, which [`AEC3_DELAY`] holds back.
+    held: [f32; AEC3_DELAY],
+    likeness: Likeness,
+    /// The last chunk was given without AEC3.
+    past_aec3: bool,
+    /// Chunks AEC3 ran since the last bypass, up to one more than [`STALE_CHUNKS`].
+    resumed: u32,
     other: OtherAudio,
 }
 
@@ -181,8 +208,12 @@ impl EchoCanceller {
                 .render_config(mono)
                 .build()
         };
+        // How AEC3 finds that there is no echo, as with headphones, and stops taking the user's
+        // voice for one: its default went on for over 10 s of her voice, and this one takes 2 to
+        // 3 s (`echo::tests`, docs/wp/WP4-voice.md).
+        let aec3 = Aec3 { transparent_mode: TransparentModeType::Hmm, ..Aec3::default() };
         Self {
-            full: pipeline(Some(Aec3::default())),
+            full: pipeline(Some(aec3)),
             light: pipeline(None),
             render_out: [0.0; CHUNK],
             mic: [0.0; CHUNK],
@@ -193,6 +224,10 @@ impl EchoCanceller {
             missing: 0,
             last_reference: None,
             learned: 0,
+            held: [0.0; AEC3_DELAY],
+            likeness: Likeness::new(),
+            past_aec3: true,
+            resumed: 0,
             other: OtherAudio::new(),
         }
     }
@@ -242,27 +277,34 @@ impl EchoCanceller {
             Reference::Bypassed
         };
 
-        let processed = if reference == Reference::Bypassed {
-            self.light.process_capture_f32(&[self.mic.as_slice()], &mut [out.as_mut_slice()])
+        let (far, energy) = if reference == Reference::Loopback {
+            (&self.loopback, loopback_energy)
         } else {
-            let (far, sounds) = if reference == Reference::Loopback {
-                (&self.loopback, loopback_sounds)
-            } else {
-                (&self.own, own_sounds)
-            };
+            (&self.own, own_energy)
+        };
+        let light =
+            self.light.process_capture_f32(&[self.mic.as_slice()], &mut [out.as_mut_slice()]);
+        let bypassed = reference == Reference::Bypassed;
+        let voice = self.likeness.update((out, mean_square(out)), (far, energy));
+        hold(&mut self.held, out);
+        self.resumed = if bypassed { 0 } else { (self.resumed + 1).min(STALE_CHUNKS + 1) };
+        let past_aec3 = voice || self.resumed <= STALE_CHUNKS;
+        let processed = if bypassed {
+            light
+        } else {
             if self.last_reference != Some(reference) {
                 self.last_reference = Some(reference);
                 self.learned = 0;
             }
-            if sounds {
+            if energy >= SILENT_MEAN_SQUARE {
                 self.learned = self.learned.saturating_add(1).min(LEARNING_CHUNKS);
             }
-            self.full
-                .process_render_f32(&[far.as_slice()], &mut [self.render_out.as_mut_slice()])
-                .and_then(|()| {
-                    self.full.process_capture_f32(&[self.mic.as_slice()], &mut [out.as_mut_slice()])
-                })
+            let mut cancelled = [0.0; CHUNK];
+            light
+                .and_then(|()| self.cancel(reference, &mut cancelled))
+                .map(|()| fade(&cancelled, out, self.past_aec3, past_aec3))
         };
+        self.past_aec3 = past_aec3;
         if let Err(error) = processed {
             out.copy_from_slice(&self.mic);
             return Err(AecError(error));
@@ -275,6 +317,17 @@ impl EchoCanceller {
         };
         Ok(ChunkReport { reference, reference_power, learning, repaired, flags })
     }
+
+    /// Runs AEC3 over the chunk's microphone and `reference`.
+    fn cancel(
+        &mut self,
+        reference: Reference,
+        out: &mut [f32; CHUNK],
+    ) -> Result<(), sonora::Error> {
+        let far = if reference == Reference::Loopback { &self.loopback } else { &self.own };
+        self.full.process_render_f32(&[far.as_slice()], &mut [self.render_out.as_mut_slice()])?;
+        self.full.process_capture_f32(&[self.mic.as_slice()], &mut [out.as_mut_slice()])
+    }
 }
 
 impl std::fmt::Debug for EchoCanceller {
@@ -285,8 +338,30 @@ impl std::fmt::Debug for EchoCanceller {
             .field("missing", &self.missing)
             .field("last_reference", &self.last_reference)
             .field("learned", &self.learned)
+            .field("likeness", &self.likeness)
             .field("other", &self.other)
             .finish_non_exhaustive()
+    }
+}
+
+/// Hands out the samples held back before `chunk`'s own, and holds back as many of its last ones.
+fn hold(held: &mut [f32; AEC3_DELAY], chunk: &mut [f32; CHUNK]) {
+    chunk.rotate_right(AEC3_DELAY);
+    for (held, sample) in held.iter_mut().zip(chunk) {
+        std::mem::swap(held, sample);
+    }
+}
+
+/// Leaves in `light` the chunk to give, from AEC3's and the one without it: over the chunk from
+/// the one the last chunk came from to the one this chunk comes from.
+fn fade(cancelled: &[f32; CHUNK], light: &mut [f32; CHUNK], from_light: bool, to_light: bool) {
+    let share = |light: bool| if light { 1.0 } else { 0.0 };
+    let (from, to) = (share(from_light), share(to_light));
+    let step = (to - from) / CHUNK_LEN;
+    let mut share = from;
+    for (sample, cancelled) in light.iter_mut().zip(cancelled) {
+        share += step;
+        *sample = share * *sample + (1.0 - share) * cancelled;
     }
 }
 
@@ -367,4 +442,4 @@ fn finite_into(from: &[f32; CHUNK], to: &mut [f32; CHUNK]) -> bool {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
