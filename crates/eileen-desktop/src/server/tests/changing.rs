@@ -4,6 +4,7 @@ use super::*;
 
 mod close;
 mod leave;
+mod sound;
 
 /// Two screens, with a text in front and a film behind it.
 fn at_work() -> Desktop {
@@ -28,7 +29,8 @@ impl Desktop {
 }
 
 /// What it is asked to change.
-const CHANGES: [&str; 6] = ["bring forward", "minimize", "maximize", "restore", "place", "close"];
+const CHANGES: [&str; 7] =
+    ["bring forward", "minimize", "maximize", "restore", "place", "close", "set volume"];
 
 impl Screen {
     /// What it was asked to change since the last time.
@@ -373,7 +375,7 @@ async fn what_happens_between_two_places_is_not_passed_over() {
         ),
         (
             "the second place comes late",
-            "the app did not answer in time, so nobody knows what came of the change",
+            "no answer came in time, so nobody knows what came of the change",
             2,
             second_fails(|| PlatformError::DeadlineExceeded { call: "place" }),
         ),
@@ -592,7 +594,7 @@ async fn a_change_without_an_answer_may_still_come_and_is_told_so() {
     let failed = || PlatformError::Os { call: "GetWindowPlacement", code: 1_400 };
     let no_window = "no window has the hwnd 2 now: list the windows again";
     let look = "so nobody knows what came of the change: look before you retry";
-    let unsure = format!("the app did not answer in time, {look}");
+    let unsure = format!("no answer came in time, {look}");
     let unsure = unsure.as_str();
     let os_error = format!("GetWindowPlacement failed with OS error 1400, {look}");
     for (question, action, error, why) in [

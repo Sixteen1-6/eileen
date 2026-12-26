@@ -135,7 +135,9 @@ impl Served {
         let tools = tools::specs().map_err(|error| CliError::Wiring(error.to_string()))?;
         let session_file = Some(held.folder().session_file());
         let door = opens.then(|| Door { session_file, tools, calls });
-        let (hub, starter) = starter::make(root, &core_config().config.routing, pipe, door, stub)?;
+        let eileens = held.folder().eileens();
+        let (hub, starter) =
+            starter::make(root, eileens, &core_config().config.routing, pipe, door, stub)?;
         let clock = Arc::clone(root.clock);
         let (node, service) = Node::new(Parts {
             roster,

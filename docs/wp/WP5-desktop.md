@@ -226,17 +226,17 @@ Every pull request also meets the rules section 6.1 sets for every package.
   this needs the server.
 - `eileen_desktop::server` answers calls over the platform's traits, and `eileen_desktop::specs`
   lists the tools it has. Five only look: `desktop_state`, `desktop_windows`, `desktop_tree`,
-  `desktop_selection` and `desktop_wait_for`. One acts: `desktop_window`. An answer is text for the
-  model, within the tool's budget, and the tool's result struct. Each call reads the desktop anew,
-  and what it tells was so at one moment. A private window shows its app and its place alone, and
-  what could not be read is named. A property test compares it with a user who turns to other
-  windows, pages and fields while it reads. A state has a number, and a caller who gives it back
-  learns whether anything has changed. What was read of a window is kept for its caller, and an app
-  that hangs is left alone for a while. A wait goes on listing the windows meanwhile. A window that
-  is moved, snapped, brought forward or closed is read back, and the answer says what came of it.
-  Closing one whose work could be lost brings back what to ask the user, and is done with their yes.
-  Next come the volume, opening an app, pressing an element and filling in a field, and the
-  sidecar's wire. Until then the binary says that it is not built yet.
+  `desktop_selection` and `desktop_wait_for`. Two act: `desktop_window` and `desktop_volume`. An
+  answer is text for the model, within the tool's budget, and the tool's result struct. Each call
+  reads the desktop anew, and what it tells was so at one moment. A private window shows its app and
+  its place alone, and what could not be read is named. A property test compares it with a user who
+  turns to other windows, pages and fields while it reads. A state has a number, and a caller who
+  gives it back learns whether anything has changed. What was read of a window is kept for its
+  caller, and an app that hangs is left alone for a while. A wait goes on listing the windows
+  meanwhile. A window that is moved, snapped, brought forward or closed is read back, and the answer
+  says what came of it. Closing one whose work could be lost brings back what to ask the user, and
+  is done with their yes. Next come opening an app, pressing an element and filling in a field, and
+  the sidecar's wire. Until then the binary says that it is not built yet.
 
 ## Surprises
 
@@ -1127,6 +1127,42 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `desktop_set_value`. No Mac app says in a way that can be trusted that its work is saved
     ([MACOS.md](../MACOS.md), section 4), so each close there asks, save of apps that hold none, and
     which apps those are comes with the Mac backend.
+
+- How the server changes the volume (`wp5/server-volume`):
+  - **Read.** Hammerspoon
+    ([the level of an output](https://github.com/Hammerspoon/hammerspoon/blob/f3928953b584a91ed74d0402ddd6dfb2f9b97629/extensions/audiodevice/libaudiodevice.m#L967-L1011),
+    MIT), EarTrumpet
+    ([a level that is set](https://github.com/File-New-Project/EarTrumpet/blob/3e76d9128c4d6279edcbcc421396dd8cd0097d85/EarTrumpet/DataModel/WindowsAudio/Internal/AudioDevice.cs#L96-L127),
+    MIT) and AutoHotkey
+    ([a level, a step and the mute](https://github.com/AutoHotkey/AutoHotkey/blob/f8ac9a2e1377c1bf30c7c6ecc08d569f2ee331e2/source/lib/sound.cpp#L379-L418),
+    GPL, read for what it does). Ideas only; no code was copied. cua and Peekaboo have no tool for
+    it.
+  - **Taken.** From Hammerspoon, that an output may have no level that can be set, or one that moves
+    in larger steps than it is asked for, so the answer is read back. From AutoHotkey, that a step
+    ends at 0 or 100, and that the level and the mute are two things.
+  - **Nobody but the user ends a mute.** EarTrumpet unmutes with every level above 0, because a
+    person moves its slider and hears at once what they do. Here a model sets the level, and the
+    user may have muted a laptop in a meeting that neither a call nor a presentation shows. So a
+    muted computer sounds again only when the user has asked for that, themselves or in a recipe
+    they agreed to: with a step up, as with the key for it, or by unmuting it. A level that is set
+    leaves it muted, whoever sets it, and the answer says so.
+  - **One change after the other.** A model can ask for two steps at once, and both would start from
+    the same level. A call waits up to 400 ms for the one before it. Each takes moments, so one that
+    takes longer hangs, and the next caller is told so at once.
+  - **In a call or a presentation nobody but the user changes it,** by the same rule as for windows.
+    The user hears the others by it, and others may hear what they play. Anybody may ask how loud it
+    is. The system can take a while to say whether they are in one, so that is asked before the turn
+    and the level. A step then starts from the level as it is by now, and somebody else's call that
+    hangs there does not keep the user from muting.
+  - For the core: an undo mutes before it sets the level when the computer was muted, and unmutes
+    after that when it was not. Then nothing sounds louder on the way than it did before.
+  - For the backend: `set` comes back once `get` says what was set, and gives an error when the
+    output has no level or no mute of its own. Some have neither, such as a screen's speakers.
+    Neither call has a deadline, so each has to end by itself.
+  - **Stays open.** An answer does not say which output it is about, so an undo after the user has
+    put on their headphones would set those. `SystemVolume` has to name the output for that, which
+    is an amendment. A call that begins, or a mute that the user presses, in the moment between the
+    last look and the change goes unnoticed.
 
 ## Outcome
 
