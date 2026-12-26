@@ -8,6 +8,7 @@
 
 use std::collections::BTreeSet;
 
+use eileen_contracts::core_io::{Input, PlaybackEvent};
 use eileen_sim::faults::SITES;
 use eileen_sim::profile::names;
 use eileen_sim::run::{PR_SEEDS, doublecheck, run_seed};
@@ -150,6 +151,24 @@ fn the_seeds_reach_every_fault_of_the_brain() {
         }
     }
     assert_eq!(left, BTreeSet::new(), "no seed reaches these");
+}
+
+/// What the invariants say of words that no speaker plays holds for nothing unless a seed loses the
+/// speaker under some.
+#[test]
+fn the_seeds_lose_the_speaker_under_her_words() {
+    let profile = Profile::load("default").unwrap();
+    let lost = PR_SEEDS.iter().any(|seed| {
+        // The device reports how far it is until the utterance is over.
+        let mut playing = false;
+        run_seed(&profile, *seed, None).unwrap().inputs.iter().any(|record| {
+            let Input::Playback(event) = &record.input else { return false };
+            let was_playing = playing;
+            playing = matches!(event, PlaybackEvent::Played { .. });
+            was_playing && matches!(event, PlaybackEvent::Stalled)
+        })
+    });
+    assert!(lost, "none does");
 }
 
 #[test]
