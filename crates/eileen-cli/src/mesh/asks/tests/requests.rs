@@ -255,7 +255,9 @@ fn what_this_eileen_cannot_show_or_blocks_is_a_no_at_once() {
         "{WHO} wants something that this Eileen cannot show you, so it is told no. Update Eileen \
          here."
     );
-    let blocked = format!("{WHO} wants something that Eileen blocks, so it is told no.");
+    let blocked = format!(
+        "{WHO} wants something that Eileen blocks unless you allow everything, so it is told no."
+    );
     for (needs, line, rule) in [
         (vec![WantNeed::Yes, WantNeed::Other], &unknown, Rule::Unknown),
         (vec![], &unknown, Rule::Unknown),
