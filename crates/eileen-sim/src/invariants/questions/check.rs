@@ -1,11 +1,10 @@
 //! What invariant 19 looks at after each step, over what [`QuestionWatch`] followed in it.
 
 use eileen_contracts::core_io::Input;
-use eileen_contracts::hud::HudPanel;
 
 use super::{
     ASKED_WITHIN_MS, Asked, CUE, QuestionWatch, Routed, Step, TRYING, cause, is_waiting, line_of,
-    words,
+    panel_of, words,
 };
 use crate::invariants::Violation;
 use crate::invariants::service::trying;
@@ -32,6 +31,14 @@ impl QuestionWatch {
         waiting: &[String],
         due: &Due,
     ) -> Result<(), String> {
+        let panel = self.hud.as_ref().and_then(panel_of);
+        if let Some(asked) = &mut self.asked {
+            if step.sent {
+                asked.panel_before = panel.map(str::to_owned);
+            } else if asked.panel_before.as_deref() != panel {
+                asked.panel_before = None;
+            }
+        }
         self.ends(now_ms, step)?;
         if let Some((wrong, turn)) = step.wrong {
             return Err(format!("the answer to {turn} {wrong}: {:?}", step.words));
@@ -66,7 +73,8 @@ impl QuestionWatch {
         }
         let Some(ended) = step.ended.as_ref().or(given_up) else { return Ok(()) };
         let turn = ended.turn;
-        let there = ended.unsure && line.is_some_and(|line| ended.is_told_by(line));
+        let there = ended.unsure && line.is_some_and(|line| ended.is_told_by(line))
+            || self.hud.as_ref().and_then(panel_of).is_some_and(|p| ended.is_shown_by_older(p));
         // The first answer was, and the second had nothing to tell.
         let first_only = ended.messages.any_lost() && !ended.has_an_answer();
         if !ended.told && !there && !first_only {
@@ -99,11 +107,11 @@ impl QuestionWatch {
     /// Nothing is told any more of a message that came anew.
     fn nothing_is_left(&self, step: &Step) -> Result<(), String> {
         let line = self.hud.as_ref().and_then(line_of);
-        let panel = self.hud.as_ref().and_then(|hud| hud.panel.as_ref());
-        let panel = if let Some(HudPanel::Markdown(text)) = panel { text.get() } else { "" };
-        let shown = [step.words.as_str(), line.unwrap_or_default(), panel];
+        let panel = self.hud.as_ref().and_then(panel_of);
         for asked in self.asked.iter().chain(&step.ended).filter(|asked| !asked.is_stopped()) {
-            let mut left = shown.iter().filter_map(|s| asked.messages.left_in(&asked.text, s));
+            let panel = panel.filter(|panel| !asked.is_older(panel));
+            let shown = [Some(step.words.as_str()), line, panel].into_iter().flatten();
+            let mut left = shown.filter_map(|shown| asked.messages.left_in(&asked.text, shown));
             if let Some(left) = left.next() {
                 let turn = asked.turn;
                 return Err(format!("the answer to {turn} came anew, and {left:?} is still told"));

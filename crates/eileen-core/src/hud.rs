@@ -231,9 +231,10 @@ impl Hud {
         self.hint = None;
         self.under = None;
         let name = crate::job::cut(name, 80);
+        let named = self.names_the_answer();
         self.answer_by = Some(PanelOf::Job { name, told: false, named: false });
         self.answers = self.answers.wrapping_add(1);
-        self.set_answer(text);
+        self.set_answer(text, named);
     }
 
     /// Eileen has said what the deep answer on the panel tells, or that it is there.
@@ -245,7 +246,7 @@ impl Hud {
         }
     }
 
-    /// Shows the screen part of `turn`'s reply on the panel, and tells whether the panel changed.
+    /// Shows the screen part of `turn`'s reply on the panel, and tells whether its text changed.
     /// Unless that is the whole of it, a panel that begins with it and has more stays: a table
     /// shown twice would shrink to its first line and grow again, or stay so. A deep answer that
     /// Eileen has not told of stays under the reply: the user asked for it too and may not have
@@ -262,6 +263,7 @@ impl Hud {
             return false;
         }
         let same = panel == text;
+        let named = self.names_the_answer();
         let mut whole = part == ScreenPart::Whole;
         self.under = match self.answer_by.take() {
             Some(PanelOf::Job { name, told, .. }) => {
@@ -276,7 +278,7 @@ impl Hud {
             None => None,
         };
         self.answer_by = Some(PanelOf::Reply { turn, whole });
-        self.set_answer(text)
+        self.set_answer(text, named)
     }
 
     /// How many deep answers the panel has shown: a reply that started before the latest leaves
@@ -320,10 +322,17 @@ impl Hud {
         }
     }
 
-    fn set_answer(&mut self, text: &str) -> bool {
+    /// Whether the answer on the panel has its job's name above it.
+    const fn names_the_answer(&self) -> bool {
+        matches!(self.answer_by, Some(PanelOf::Job { named: true, .. }))
+    }
+
+    /// Puts `text` on the panel, and tells whether that is another one. The HUD gets the same text
+    /// again without the name that stood above it (`named`).
+    fn set_answer(&mut self, text: &str, named: bool) -> bool {
         let panel = Some(Untrusted::new(escaped_within(text, ANSWER_MAX_BYTES)));
         let changed = self.answer != panel;
-        if changed {
+        if changed || named {
             self.answer = panel;
             self.sent = None;
         }
