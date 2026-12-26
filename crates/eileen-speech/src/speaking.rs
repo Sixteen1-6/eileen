@@ -62,7 +62,7 @@ const FRAME_MAX: usize = 24_000;
 
 /// The least that leaves with a clause's `ClauseReady`: 0.1 s, longer than the core takes from the
 /// one frame to the other, so playback cannot run dry between them.
-const TAIL_MIN: usize = 2_400;
+pub(crate) const TAIL_MIN: usize = 2_400;
 
 /// The most sound that is sent ahead of playback, half of what it holds.
 const AHEAD_MAX: Duration = Duration::from_secs(15);

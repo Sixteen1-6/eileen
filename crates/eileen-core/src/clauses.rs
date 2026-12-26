@@ -1,6 +1,7 @@
 //! Cutting the brain's streamed text into clauses to speak (BUILD.md section 2.8, the TTS row,
-//! and section 2.3, "Turn output"): a first clause of about three to six words, so speech starts
-//! early, then whole clauses; `pause` finds where each ends. A line starting with `---` ends the
+//! and section 2.3, "Turn output"): a first clause that ends where a person first pauses, after
+//! sixteen words or so at the latest, so speech starts early, then whole sentences; `pause` finds
+//! where each ends. A line starting with `---` ends the
 //! spoken part; inside a line, after a clause or not, `---` is spoken text. What follows a line
 //! `---hud---` is for the screen, kept up to [`SCREEN_MAX`] and given out a whole line at
 //! a time, so a half-written table row is never shown. `---ignore---` before that part, in
@@ -243,8 +244,8 @@ mod tests {
         let mut clauses = Vec::new();
         for delta in deltas {
             clauses.extend(cutter.push(delta));
-            // Nine words, or thirty-three later on, and those that tell where the last one ends.
-            let most = if clauses.is_empty() { 11 } else { 35 };
+            // Nineteen words, or thirty-three later on, and those that tell where the last one ends.
+            let most = if clauses.is_empty() { 21 } else { 35 };
             let waiting = cutter.pending().split_whitespace().count();
             assert!(waiting <= most, "{waiting} words wait: {:?}", cutter.pending());
         }
@@ -304,18 +305,6 @@ mod tests {
             ("On Dec. 21, 2026, ", "w", "On Dec. 21, 2026,"),
             // One word.
             ("It is 3 p.m. You", " ", "It is 3 p.m."),
-            // The sixth word, the seventh and the ninth.
-            ("I put the file in the", " ", "I put the file"),
-            (
-                "I have moved your dentist appointment to",
-                " ",
-                "I have moved your dentist appointment",
-            ),
-            (
-                "Rivers carry cold fresh water toward salty seas somewhere",
-                " ",
-                "Rivers carry cold fresh water toward salty seas",
-            ),
             // The line is over.
             ("It is for Dr.", "\n", "It is for Dr."),
             ("It is for Dr. ", "\n", "It is for Dr."),
@@ -327,19 +316,27 @@ mod tests {
             assert!(cutter.push(waits).is_empty(), "{waits:?}");
             assert_eq!(cutter.push(then), [clause], "{waits:?}");
         }
+        // The sixteenth word, the seventeenth and the nineteenth.
+        let seven = "Anna Bella Clara Dora Emma Fiona Greta";
+        for (clause, goes_on) in [
+            ("Put the file", "in the shared folder before lunch"),
+            ("Move your dentist appointment", "to Friday noon or later then"),
+            ("Rivers carry cold fresh water toward salty seas", "somewhere past nine hills"),
+        ] {
+            let mut cutter = Cutter::default();
+            assert!(cutter.push(&format!("{seven} {clause} {goes_on}")).is_empty(), "{clause:?}");
+            assert_eq!(cutter.push(" "), [format!("{seven} {clause}")]);
+        }
         let mut cutter = Cutter::default();
         assert!(cutter.push("It is at 3 p.m. ").is_empty(), "the brain pauses there");
         assert_eq!(cutter.finish().as_deref(), Some("It is at 3 p.m."), "the end gives it out");
     }
 
     #[test]
-    fn the_first_clause_is_three_to_six_words() {
+    fn the_first_clause_ends_where_a_person_first_pauses() {
         let mut cutter = Cutter::default();
-        assert_eq!(
-            cutter.push("It is a quarter past three in the afternoon"),
-            ["It is a quarter past three"],
-            "cut after six words with no punctuation"
-        );
+        assert!(cutter.push("It is a quarter past three in the afternoon").is_empty(), "not yet");
+        assert_eq!(cutter.push(". Anna"), ["It is a quarter past three in the afternoon."]);
         let mut cutter = Cutter::default();
         assert_eq!(
             cutter.push("Yes, I can, "),
@@ -359,7 +356,7 @@ mod tests {
         assert_eq!(
             clauses,
             ["Hello there.", "The render is at half, and it should finish soon.", "Then"],
-            "a short comma clause stays whole; the rest comes at the end"
+            "a comma does not end a short one; the rest comes at the end"
         );
     }
 

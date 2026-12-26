@@ -67,6 +67,12 @@ impl Folder {
         &self.0
     }
 
+    /// Eileen's data folder, which holds it.
+    #[must_use]
+    pub fn eileens(&self) -> &Path {
+        self.0.parent().unwrap_or(&self.0)
+    }
+
     /// The file by which a session of the person's finds the node.
     #[must_use]
     pub fn session_file(&self) -> PathBuf {

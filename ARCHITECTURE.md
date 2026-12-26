@@ -67,6 +67,7 @@ One core process owns the microphone loop, the tray and hotkeys, the event bus, 
 | `eileen-dictation` | lib | neutral | Dictation cleanup rules |
 | `eileen-desktop` | lib and bin | neutral logic | The desktop sidecar's tools and safety rules |
 | `eileen-desktop-win` | lib | Windows | UI Automation, capture, input, app index, text insertion and system volume on Windows |
+| `eileen-desktop-mac` | lib | macOS | The windows on the screen and the app in front, from the window server |
 | `eileen-apps` | lib and bin | neutral logic | The apps sidecar's tools |
 | `eileen-apps-win` | lib | Windows | SMTC, the app hooks (COM targets, the Resolve process gate), recent-work sources |
 | `eileen-intent` | lib | neutral | The layered intent resolver, the grammar, the skill matcher, introspection |
@@ -75,6 +76,7 @@ One core process owns the microphone loop, the tray and hotkeys, the event bus, 
 | `eileen-config` | lib | neutral | TOML configuration, the settings model, versions, profiles, secrets through the platform trait |
 | `eileen-hud` | lib and bin | neutral layout | The HUD sidecar |
 | `eileen-hud-win` | lib | Windows | The HUD renderer: DirectWrite, the overlay, the strip, the thumbnail |
+| `eileen-hud-mac` | lib | macOS | The HUD renderer: Core Text, Core Graphics and the system's symbols; the overlay and the strip to come |
 | `eileen-fleet` | lib | neutral | The opt-in test fleet runner and result upload |
 | `eileen-e2e` | lib and bin, dev | neutral, Windows fixtures | Benchmarks, soak, fleet ingest and clustering |
 | `eileen-shell-linux` | lib | Linux | The core process's platform implementations on Linux: machine facts, memory samples, toasts, session calls and power over D-Bus (WP10) |

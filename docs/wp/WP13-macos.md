@@ -390,6 +390,71 @@ the tests check the terminal itself, not only the ids. Left: std's `CommandExt::
 (`process_setsid`, unstable) would let the spawn use `posix_spawn` with `POSIX_SPAWN_SETSID`
 again instead of fork and exec; take it once it is stable.
 
+### The HUD's texts (`claude/project-thread-4aet1j`)
+
+`eileen-hud-mac` starts with the engine that the layout asks how much room a text takes
+(`eileen_platform::hud::TextMeasure`), on Core Text with the system's own font. It shapes each
+paragraph once and takes its lines from Core Text's typesetter. The lines it counted are the very
+lines it hands out to be drawn, each with its place in the text's box; a text that does not fit ends
+in an ellipsis, a caption shows its last lines, and a page of a long text the lines from its first
+one on, each as it is in the whole
+(`the_pages_of_a_text_show_each_of_its_lines_once_and_as_it_is_in_the_whole`).
+
+- **Read.** Zed's gpui 0.2.2
+  ([line_layout.rs](https://docs.rs/crate/gpui/0.2.2/source/src/text_system/line_layout.rs),
+  [line_wrapper.rs](https://docs.rs/crate/gpui/0.2.2/source/src/text_system/line_wrapper.rs),
+  Apache-2.0) and the Core Graphics backend of piet 0.7.0
+  ([text.rs](https://github.com/linebender/piet/blob/v0.7.0/piet-coregraphics/src/text.rs),
+  [ct_helpers.rs](https://github.com/linebender/piet/blob/v0.7.0/piet-coregraphics/src/ct_helpers.rs),
+  Apache-2.0 or MIT). Ideas only; no code was copied.
+- **The same.** From gpui, a text stays laid out for as long as each frame, or the one before it,
+  asks for it. From piet, one layout answers both the measuring and the drawing.
+- **Better here.**
+  - gpui finds where a line ends by adding up the widths of single letters, which is wrong for
+    letters that join or move closer, and it may break a Thai word anywhere. The typesetter knows
+    each script's rules and measures the shaped line.
+  - piet takes a text's direction from its first letter that has one. A name in Hebrew at the start
+    of an approval would then move the rest of the question to its other side, so here a text reads
+    from left to right as a whole, and the words in it as their script does.
+  - The width a text says it takes is tried again. The space between two letters depends on both, so
+    a line can need a little more room before it is cut from the next one than after, and a button
+    as wide as its text would then wrap it (`a_text_fits_in_the_room_the_engine_says_it_takes`,
+    over 14 texts, Hebrew, Arabic, Japanese, Thai and emoji among them).
+  - A text that Core Text calls too much work to lay out has no answer. It shows as an ellipsis, and
+    the layout offers no click that agrees to it.
+
+### The HUD's pictures (`claude/project-thread-4aet1j`)
+
+`eileen-hud-mac` draws each layer of a frame into a picture of its window: the shapes with Core
+Graphics, the texts in the lines that they were measured in, and for icons the system's own symbols
+in the item's colour. The windows that show the pictures come next. Until then `eileen-hud`'s tests
+draw with it whatever the strip can click on, each thing the microphone does, every indicator, an
+outline with its label, all of it at once, also in the colours for more contrast, and each page of a
+long question and of a long reply, at one and at two pixels a point (`every_sample_can_be_drawn`).
+
+- **Read.** The Core Graphics backend of piet 0.7.0
+  ([lib.rs](https://github.com/linebender/piet/blob/v0.7.0/piet-coregraphics/src/lib.rs), Apache-2.0
+  or MIT) and what Alacritty draws its letters with, crossfont 0.9.0
+  ([darwin/mod.rs](https://github.com/alacritty/crossfont/blob/v0.9.0/src/darwin/mod.rs),
+  Apache-2.0). Ideas only; no code was copied.
+- **The same.** A letter is drawn by the main processor into a picture in memory, as in crossfont,
+  and what a clip or a text changed about the context is set back after it, as in piet.
+- **Better here.**
+  - A layer with something in it that cannot be drawn is refused whole, because a click may agree
+    only to what shows; a live thumbnail alone may be missing, since no click agrees to anything by
+    it. A picture that the system has no memory for is refused as a fault, not as something that
+    cannot be drawn, because the next try may get it. piet leaves out an image with nothing in it
+    without a word, and its `finish` says that all went well whatever happened.
+  - piet draws a line along the middle of a rectangle's edge, so half of it lies outside. Here all
+    of it lies inside, and a button never shows where a click on it would miss
+    (`a_stroke_stays_inside_its_rectangle_and_leaves_the_middle`).
+  - crossfont lets macOS thicken the letters, as it does by default, over a background that it
+    paints first. The HUD's windows let what is behind them through, for which that is not made, so
+    here it is off, and a letter is as strong as the part of the pixel that it covers.
+  - Core Graphics ends the process when it is asked for round corners larger than the rectangle.
+    Here they are the largest that fit
+    (`corners_are_round_and_never_more_than_the_rectangle_has_room_for`).
+
 ## Surprises
 
 On macOS 27.2.1 arm64, `cargo xtask pre-push` stopped before formatting with
@@ -445,3 +510,46 @@ waited for the program to say it runs.
 ## Outcome
 
 Open.
+
+### The screen (`eileen-desktop-mac`)
+
+The Mac's half of the ten direct actions
+([D112](../DECISIONS.md#d112-eileens-own-control-of-the-screen-stays-small-and-harder-work-goes-to-a-model-that-drives-it)),
+behind the rules of `eileen-desktop` ([WP5](WP5-desktop.md)). It comes in steps, and no server
+answers from it before titles and private windows are read.
+
+**The windows and the app in front** come first, since they take no permission and wait for no app.
+
+- **Which windows.** The window server lists all that is on the screen, front to back, with its own
+  bars, menus and helpers. A window to the user is an ordinary one, a dialog that its app waits for
+  or one that floats above the others (levels 0, 8 and 3), which shows and is at least 40 points
+  wide and high. Where macOS asks for the user's finger or password the window counts on any level,
+  because nothing may come in front of that question.
+- **The one in front** is the first window of the process in front that is no palette, and with
+  Accessibility the one that has the keys. `NSWorkspace` knows the app in front only as of the last
+  time that the process ran its main loop. So this asks `GetFrontProcess`, which Apple has had
+  deprecated since macOS 10.9. It is looked up at run time, and a macOS without it gives an error.
+- **What an app is called.** Its folder's name, without `.app`, from the path that the kernel has
+  of the process's program. The program itself is called `Electron` in Visual Studio Code, and macOS
+  26 has the window server name a process
+  [only to one that may record the screen](https://developer.apple.com/forums/thread/839069). The
+  bundle identifier comes from Launch Services: reading it from the app's files would make macOS ask
+  the user for their Downloads folder when the app is there.
+- **Not read yet.** The screens, titles, minimized windows, the page of a browser and whether it is
+  a private one, and every answer that takes Accessibility.
+- **Read** in code: cua
+  ([which levels it lists](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/windows.rs#L758-L799),
+  [the small mark on a window that is recorded](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/windows.rs#L657-L713),
+  [the process in front](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs#L1160-L1179),
+  MIT), Peekaboo
+  ([which windows it lists](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Utilities/WindowFiltering.swift),
+  MIT) and Rectangle
+  ([its list](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/Utilities/WindowUtil.swift),
+  MIT).
+- **Taken.** cua's levels 0 and 8 with a least size, and its question to the window server for the
+  process in front, here through a public function in place of a private one.
+- **Better here.** cua and Peekaboo leave out windows that float, such as a small player, and those of
+  every other level, whatever they ask of the user. cua goes by the window server's name for an app,
+  which it does not get on macOS 26 before the user lets it record the screen.
+- **Tests** open an app of their own on GitHub's Mac, with a palette, and compare every number and
+  place with what the app says of itself.

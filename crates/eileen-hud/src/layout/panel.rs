@@ -18,11 +18,15 @@ mod settings;
 mod text;
 
 use std::fmt;
+use std::time::Duration;
 
 use eileen_contracts::hud::{HudInput, HudPanel, HudState};
+use eileen_contracts::ids::WallTime;
 use eileen_contracts::jobs::Tier;
 use eileen_contracts::record::BlobRef;
 
+pub(super) use self::bypassed::let_through_for;
+pub(super) use self::machine::paused_for;
 use self::pages::Lines;
 pub(super) use self::settings::sizes_under;
 use super::pager::Pager;
@@ -63,6 +67,20 @@ pub(super) struct Panel {
     /// Where rows come and go at its top, how many it has beyond its last block. They are then
     /// counted from the end, so that a page stays at the same rows.
     unlisted: Option<usize>,
+}
+
+/// A minute in the microseconds of a [`WallTime`].
+const MINUTE: i64 = 60_000_000;
+
+/// The whole minutes from `since` to `now`, none when the clock was set back since.
+fn minutes_since(since: WallTime, now: WallTime) -> i64 {
+    now.0.saturating_sub(since.0).max(0) / MINUTE
+}
+
+/// How long from `now` until `minutes` have passed since `since`.
+fn until(since: WallTime, minutes: i64, now: WallTime) -> Option<Duration> {
+    let then = since.0.saturating_add(minutes.saturating_mul(MINUTE));
+    u64::try_from(then.saturating_sub(now.0)).ok().map(Duration::from_micros)
 }
 
 /// One block of a panel.
