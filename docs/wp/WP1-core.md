@@ -1046,6 +1046,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   sign at a question that the judge was not sure of. The profile
   `room-talk` is a room that talks: no other audio and no call, so most of what is said there goes to
   the judge, and turns often end while one still waits. It is not one of section 4.7's eight.
+  With it a run of every profile takes 68 minutes at 30 minutes each, so `simulator.yml` gives that
+  run 120 minutes and a profile at most 120 instead of 150, or the longest would not end before
+  GitHub's limit.
   About 5,000 random runs of it found nothing wrong with the judge itself, and three older faults in
   what the HUD shows when the speakers' device is lost, the first and the last kept as the
   regressions `no-speaker-rest-after-command` and `no-speaker-news-left`:
