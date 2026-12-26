@@ -33,7 +33,7 @@ use super::{ApiRetry, Block, CallFailed, Line, PlanWindows, RetryCause, TurnResu
 /// Words that name a limit that is used up: how the messages about one begin, as the Agent SDK
 /// lists them (`USAGE_LIMIT_ERROR_PREFIXES`, 0.3.358), without their apostrophes, since the CLI has
 /// written both kinds.
-const LIMITS: [&str; 9] = [
+const LIMITS: [&str; 10] = [
     "ve hit your ",
     "ve reached your ",
     "out of usage",
@@ -43,14 +43,24 @@ const LIMITS: [&str; 9] = [
     "usage allocation has been disabled",
     "usage limit is set to",
     "requires usage credits",
+    // Not in that list, but in the vendor's error reference.
+    "fable limit reached",
 ];
 
 /// The ones among them that hold for one model family alone.
-const ONE_MODEL: [&str; 3] = ["opus limit", "sonnet limit", "requires usage credits"];
+const ONE_MODEL: [&str; 4] =
+    ["opus limit", "sonnet limit", "fable limit", "requires usage credits"];
 
-/// Words of a connection that failed and was not tried again: its certificate is not trusted, or
-/// it broke after the model had thought.
-const UNREACHABLE: [&str; 2] = ["unable to connect to api", "connection lost"];
+/// Words of a connection that failed: its certificate is not trusted, or it broke or fell silent.
+/// Tries that failed for the same say nothing of it once the last one had begun to answer.
+const UNREACHABLE: [&str; 6] = [
+    "unable to connect to api",
+    "connection lost",
+    "response stalled",
+    "response stopped arriving",
+    "computer went to sleep",
+    "no response from api",
+];
 
 /// Something new about a turn's calls: the one that got no answer, or none once one gets through.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,15 +125,18 @@ impl Service {
                 }
                 self.gets_through()
             }
-            Line::Assistant(blocks) => {
-                // A block that is nothing to Eileen, such as a thought, is a line without any.
-                if !blocks.iter().any(|block| matches!(block, Block::Own(_))) {
-                    self.answer = Answer::Kept;
-                }
+            // The CLI wrote that one itself.
+            Line::Assistant(blocks) if blocks.iter().any(|own| matches!(own, Block::Own(_))) => {
+                None
+            }
+            // A block that is nothing to Eileen, such as a thought, is a line without any.
+            Line::Assistant(_) => {
+                self.answer = Answer::Kept;
                 self.gets_through()
             }
             Line::Partial | Line::Compacted(_) => self.gets_through(),
-            Line::Result(_)
+            Line::PartialEnd
+            | Line::Result(_)
             | Line::HookStarted(_)
             | Line::HookResponse(..)
             | Line::PermissionDenied(_)
@@ -148,7 +161,7 @@ impl Service {
         if !result.is_error || result.auth_failed {
             return Ok(None);
         }
-        let problem = self.why(given_up.as_ref(), tried, result.error_status, now);
+        let problem = self.why(given_up.as_ref(), tried, result.error_status.filter(is_error), now);
         let news =
             |problem| News(Some(FailedCall { problem, retry_in_ms: None, starts_over: false }));
         Ok(problem.map(news))
@@ -162,12 +175,13 @@ impl Service {
     }
 
     fn tries_again(&mut self, retry: &ApiRetry, now: WallTime) -> Option<News> {
-        let failed_to_connect = retry.cause == RetryCause::Unknown && retry.error_status.is_none();
-        let problem = if retry.no_response || failed_to_connect {
-            ServiceProblem::Unreachable
-        } else {
-            self.marked(Some(&retry.cause), retry.error_status, "", now)?
-        };
+        let status = retry.error_status.filter(is_error);
+        let problem =
+            if retry.no_response || (retry.cause == RetryCause::Unknown && status.is_none()) {
+                ServiceProblem::Unreachable
+            } else {
+                self.marked(Some(&retry.cause), status, "", now)?
+            };
         self.failing = Some(problem);
         let retry_in_ms = Some(u32::try_from(retry.retry_delay_ms).unwrap_or(u32::MAX));
         let starts_over = self.answer == Answer::Begun;
@@ -241,6 +255,11 @@ impl Service {
     }
 }
 
+/// Whether an HTTP status says why a call failed. An answer that broke off had begun with a good one.
+const fn is_error(status: &u16) -> bool {
+    *status >= 400
+}
+
 /// Whether the CLI's `words`, in lower case, name a limit that is used up.
 pub(super) fn names_a_limit(words: &str) -> bool {
     LIMITS.iter().any(|known| words.contains(known))
@@ -311,6 +330,7 @@ mod tests {
     fn a_call_that_is_tried_again_failed_for_its_mark_or_its_status() {
         for (cause, status, problem) in [
             (RetryCause::Unknown, None, Some(UNREACHABLE)),
+            (RetryCause::Unknown, Some(200), Some(UNREACHABLE)),
             (RetryCause::Unknown, Some(408), Some(BUSY)),
             (RetryCause::Unknown, Some(409), Some(BUSY)),
             (RetryCause::Unknown, Some(413), None),
@@ -346,6 +366,11 @@ mod tests {
         let burst = "API Error: Server is temporarily limiting requests (not your usage limit)";
         let untrusted = "Unable to connect to API: Self-signed certificate detected";
         let broken = "Connection lost before a response was produced";
+        let stalled = "The response stalled before a response was produced";
+        let slept = "API Error: Your computer went to sleep mid-response.";
+        let silence = "API Error: The response stopped arriving.";
+        let unanswered = "API Error: No response from API (waited 10s, then 10m on the retry).";
+        let fable = "Fable limit reached \u{b7} continuing on Fable 5.1 uses usage credits";
         let offline = "Can't reach the API server \u{2014} check your internet or DNS (ENOTFOUND)";
         let new = "words nobody has seen";
         let (silent, busy) = (|| retry(Unknown, None), || retry(RetryCause::Overloaded, Some(529)));
@@ -361,6 +386,11 @@ mod tests {
             (None, ServerError, None, new, Some(BUSY)),
             (Some(silent()), ServerError, None, new, Some(UNREACHABLE)),
             (None, ServerError, None, broken, Some(UNREACHABLE)),
+            (Some(Line::MessageStart), ServerError, None, stalled, Some(UNREACHABLE)),
+            (Some(Line::MessageStart), Unknown, None, slept, Some(UNREACHABLE)),
+            (Some(Line::MessageStart), Unknown, Some(200), silence, Some(UNREACHABLE)),
+            (Some(busy()), Unknown, None, unanswered, Some(UNREACHABLE)),
+            (None, RateLimit, None, fable, Some(limit(true, None))),
             (None, Unknown, Some(502), new, Some(BUSY)),
             (None, Unknown, None, untrusted, Some(UNREACHABLE)),
             (Some(busy()), Unknown, None, broken, Some(UNREACHABLE)),
@@ -466,6 +496,23 @@ mod tests {
         service.on_line(&silent(), NOW);
         assert_eq!(service.ends(&mut failed(None), NOW), Ok(None));
         assert_eq!(service.on_line(&Line::Partial, NOW), None, "that call ended with its turn");
+    }
+
+    /// The CLI ends a message that was cut off as well, and can write words of its own.
+    #[test]
+    fn the_end_of_a_message_that_broke_off_is_no_answer() {
+        let own = Block::Own(Untrusted::new("No response requested.".to_owned()));
+        for line in [Line::PartialEnd, Line::Assistant(vec![own])] {
+            let mut service = Service::default();
+            service.on_line(&Line::MessageStart, NOW);
+            service.on_line(&retry(RetryCause::Unknown, None), NOW);
+            assert_eq!(service.on_line(&line, NOW), None, "between two tries: {line:?}");
+            assert_eq!(service.on_line(&Line::Partial, NOW), Some(News(None)), "{line:?}");
+            service.on_line(&given_up(RetryCause::ServerError, "API Error: 500"), NOW);
+            assert_eq!(service.on_line(&line, NOW), None, "{line:?}");
+            let news = service.ends(&mut failed(None), NOW);
+            assert_eq!(news, Ok(told(Some(BUSY), None)), "after its last word: {line:?}");
+        }
     }
 
     #[test]

@@ -102,8 +102,11 @@ pub enum Line {
     TextDelta(Untrusted<String>),
     /// A message of the model's begins to come in partial messages (`message_start`).
     MessageStart,
-    /// Any other partial message: a message's end, block starts and stops, tool input and thinking.
+    /// Any other part of a partial message: the start of a block, tool input or thinking.
     Partial,
+    /// The end of a partial message or of a block of one, which the CLI writes for one that was cut
+    /// off too ("Handle a stream that's cut off" in the Agent SDK's documentation).
+    PartialEnd,
     /// A `rate_limit_event` for a window of the plan.
     RateLimit(RateLimit),
     /// `system/hook_started`.
@@ -331,6 +334,7 @@ impl Line {
             | Self::TextDelta(_)
             | Self::MessageStart
             | Self::Partial
+            | Self::PartialEnd
             | Self::RateLimit(_)
             | Self::HookStarted(_)
             | Self::HookResponse(..)
@@ -410,6 +414,7 @@ pub fn worker_events(line: Line) -> Vec<WorkerEvent> {
         | Line::TextDelta(_)
         | Line::MessageStart
         | Line::Partial
+        | Line::PartialEnd
         | Line::RateLimit(_)
         | Line::HookStarted(_)
         | Line::HookResponse(..)
@@ -504,6 +509,7 @@ pub fn brain_events(line: Line, at: BrainAt) -> Vec<BrainEvent> {
         | Line::ToolResults(_)
         | Line::MessageStart
         | Line::Partial
+        | Line::PartialEnd
         | Line::HookStarted(_)
         | Line::HookResponse(..)
         | Line::PermissionDenied(_)
@@ -746,7 +752,11 @@ fn partial(value: &Value) -> Line {
     {
         return Line::TextDelta(Untrusted::new(text.to_owned()));
     }
-    if is("/event/type", "message_start") { Line::MessageStart } else { Line::Partial }
+    match value.pointer("/event/type").and_then(Value::as_str) {
+        Some("message_start") => Line::MessageStart,
+        Some("content_block_stop" | "message_delta" | "message_stop") => Line::PartialEnd,
+        _ => Line::Partial,
+    }
 }
 
 /// A `result` line.

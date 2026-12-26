@@ -210,6 +210,7 @@ fn needs_init(line: &Line) -> bool {
         | Line::TextDelta(_)
         | Line::MessageStart
         | Line::Partial
+        | Line::PartialEnd
         | Line::Malformed { .. } => true,
         Line::Result(result) => !result.is_error,
         Line::Init(_)

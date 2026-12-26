@@ -1116,7 +1116,14 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     CLI's own wait for the first byte, so the brain's 30 seconds of silence ended the question with
     the wrong reason. A brain now sets that wait to ten seconds
     (`CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS`), the least the CLI takes, which it lengthens by one for
-    each 32 KB it sends. A job keeps the CLI's own.
+    each 32 KB it sends. It holds for a call's first try only: the CLI gives the next one ten
+    minutes, which the core will not wait for, and until it knows better the silence still ends that
+    question. A job keeps the CLI's own.
+  - The CLI ends a message that was cut off as it ends any other, with a `message_stop` "before the
+    turn ends", so one can come after the retry line or after the CLI's last word on the call. The
+    three lines that end a block or a message are `Line::PartialEnd` and say nothing of a call. When
+    the last try had begun to answer and then broke off, only the CLI's words say that the
+    connection was lost, stalled, or slept with the computer.
   - A call can fail in the middle of its answer. Until a block of the message was complete, a thought
     included, the CLI asks for all of it again, and the words that came would be told twice. The
     failed call says so (`starts_over`), and the end that `stream::streamed` puts after a text is
@@ -1592,8 +1599,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `PlanWindows` for the account, passes each `RateLimit` line and the current time to
   `PlanWindows::update`, and sends the merged `PlanUsage`. A window past its reset is left out
   until an event reports it again. The per-model windows (`seven_day_opus`,
-  `seven_day_sonnet`) and any other window are `Unknown`, since `PlanUsage` has no field for
-  them; a field would be an amendment to the pinned contract.
+  `seven_day_sonnet`) say only whether calls are refused or paid for with credits, since `PlanUsage`
+  has no percentage for them. Any other window is `Unknown`.
 - Worker text and narration come from the whole assistant message, because narration needs
   whole lines; the brain speaks from partial deltas, and the whole message then ends its text and
   adds what did not come that way (`wp3/text-ends`), so nothing is spoken twice or lost.

@@ -96,7 +96,9 @@ impl Turn {
                 }
             }
             Line::TextDelta(_) | Line::MessageStart | Line::Partial => self.last_retry = 0,
-            Line::RateLimit(_)
+            // The end of a message that was cut off can come after the retry line for it.
+            Line::PartialEnd
+            | Line::RateLimit(_)
             | Line::HookStarted(_)
             | Line::HookResponse(..)
             | Line::Result(_) => {}

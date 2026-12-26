@@ -387,7 +387,7 @@ impl Core {
                 }
             }
             BrainEvent::RateLimit(usage) => self.plan_usage = usage,
-            // The harness sends none yet (BUILD.md section 2.3, "When the model gives no answer").
+            // Nothing comes of it yet (BUILD.md section 2.3, "When the model gives no answer").
             BrainEvent::Service { .. } => {}
         }
     }

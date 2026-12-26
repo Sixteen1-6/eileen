@@ -260,6 +260,7 @@ impl ClaudeSession {
             | Line::ApiRetry(_)
             | Line::MessageStart
             | Line::Partial
+            | Line::PartialEnd
             | Line::RateLimit(_)
             | Line::HookStarted(_)
             | Line::HookResponse(..)
