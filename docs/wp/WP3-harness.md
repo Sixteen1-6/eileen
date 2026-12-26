@@ -1089,6 +1089,90 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     and
     `eileen-harness::session::endpoints::tests::a_start_error_the_user_can_be_told_is_refused_before_its_exit_and_others_only_exit`.
 
+- `wp3/service-events` (feature, the code behind `amend/turn-failures`): a session says when a call
+  to the model gets no answer, and why, so that the core can tell the user.
+  - **What was wrong.** The CLI's retry lines gave no event, and a turn that failed came to the core
+    without a reason. A plan whose limit is used up, a computer that is offline and a vendor that is
+    overloaded were all the same to it.
+  - **Now.** `stream::service` judges the lines of each session, for the brain and for a worker, and
+    the driver gives a `Service` just before the line that says it: for each call that is tried
+    again, with the CLI's wait before that; once, when one gets through, which can be long before
+    the first word of the answer; and at the end of a turn whose call the CLI gave up. The core does
+    nothing with it yet. Only the CLI's marks, its HTTP status and its own words count, never the
+    model's.
+  - A refused call (`rate_limit`, or status 429) is the plan's limit while a window that the
+    session's `rate_limit_event`s reported as `rejected` has yet to reset, or when the CLI's words
+    name a limit. Any other is a burst of calls that the vendor turns away for a moment, and
+    `Busy`, as are 408 and 409, which the vendor's own libraries try again. A window that usage
+    credits pay for refuses nothing, and none does once a call got through: a session can go on with
+    another model than the one whose limit is used up, and no event says so. The windows of one
+    model family are kept too (`PlanWindow::OneModel`); they were `Unknown` before.
+  - A call that never reached the vendor is marked `unknown` on its retry line, with no HTTP status,
+    and one that was sent and got no response in time has `no_response` there. When the CLI gives
+    such a call up, its message can have any mark, so without a status of its own it failed for what
+    the tries before it did. A certificate that is not trusted is not tried again, and there only
+    the words say it.
+  - A network that swallows calls without a word gave no retry line for about three minutes, the
+    CLI's own wait for the first byte, so the brain's 30 seconds of silence ended the question with
+    the wrong reason. A brain now sets that wait to ten seconds
+    (`CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS`), the least the CLI takes, which it lengthens by one for
+    each 32 KB it sends. It holds for a call's first try only: the CLI gives the next one ten
+    minutes, which the core will not wait for, and until it knows better the silence still ends that
+    question. A job keeps the CLI's own.
+  - The CLI ends a message that was cut off as it ends any other, with a `message_stop` "before the
+    turn ends", so one can come after the retry line or after the CLI's last word on the call. The
+    three lines that end a block or a message are `Line::PartialEnd` and say nothing of a call. When
+    the last try had begun to answer and then broke off, only the CLI's words say that the
+    connection was lost, stalled, or slept with the computer.
+  - A call can fail in the middle of its answer. Until a block of the message was complete, a thought
+    included, the CLI asks for all of it again, and the words that came would be told twice. The
+    failed call says so (`starts_over`), and the end that `stream::streamed` puts after a text is
+    left out there. After a complete block the model goes on from what it has. What came between two
+    tries is counted from the last one, so only a try that gave words says it.
+  - A retry starts the brain's 30 seconds of silence again when the core was told of its cause, but
+    not in a turn that was interrupted. The next question waits for that turn's end, and a CLI that
+    goes on with its tries in spite of the interrupt held it for up to three minutes. For a cause
+    that the core is not told of, nothing else would end the question before the CLI gives up. The
+    attempts of each call of a turn count from one: those of a later call counted as repeated lines
+    before, and could end a brain at work.
+  - **Read**, on 2026-12-25. The vendor's pages on
+    [errors](https://code.claude.com/docs/en/errors) and
+    [retries](https://code.claude.com/docs/en/headless#handle-api-retries), and its Agent SDK's
+    types (0.3.358: `SDKRateLimitInfo`, `USAGE_LIMIT_ERROR_PREFIXES`). claude-agent-acp
+    (`agentclientprotocol/claude-agent-acp` at 05afa93d, `src/quota-status.ts` and
+    `src/session-failure-extension.ts`), takt (`nrslib/takt` at 111e0282,
+    `src/infra/claude/executor.ts`), hello-halo (`openkursar/hello-halo` at 7214f228,
+    `api-retry.ts` and `stream-processor.ts` in `src/main/services/agent`), Cherry Studio
+    (`CherryHQ/cherry-studio` at e509dd3f,
+    `src/main/ai/agentSession/AgentSessionRuntimeService.ts`) and Orca (`stablyai/orca` at 6a13c380,
+    `src/main/claude/structured/journal/claude-usage-limits.ts`).
+  - **Taken.** The mark alone does not tell a used-up plan from a burst, the event does, and the time
+    that counts is the last reset of the windows that are used up (claude-agent-acp). A rejected
+    window that credits pay for is no refusal (takt). A failed call is a state, which ends with the
+    first line of an answer, before any of its text (hello-halo; Cherry Studio waits for a part of
+    the answer).
+  - **Better than.** claude-agent-acp and Orca need the event for the turn that failed, and the CLI
+    sends one only when something about the window changed. Here a window that refused calls refuses
+    them until its reset. And the CLI can write its message with no event at all, so its words are
+    read too, but not their time: they give an hour in the computer's own zone and no day.
+  - **Not recorded yet**: none of these lines in Eileen's own session. The stand-in plays them in the
+    shapes of those pages.
+  - **Left.** The plan's usage does not reach the core yet: the driver has to keep one `PlanWindows`
+    for the account (section 2.3, "Plan usage"). What becomes of the words before a `starts_over` is
+    the core's to say. hello-halo takes them back at the retry line, which words that were spoken do
+    not allow.
+  - Tests: `eileen-harness::stream::service::tests::*`, `stream::plan::tests::*`,
+    `worker::claude::tests::failed_turn::why_a_call_failed_comes_just_before_the_line_that_says_it`,
+    `brain::turn::tests::a_retry_line_restarts_the_silence_interval`,
+    `brain::tests::a_retry_line_of_an_interrupted_turn_is_no_progress`,
+    `brain::turn::tests::a_retry_line_the_core_was_not_told_of_is_no_progress`,
+    `session::tests::off_switches::only_the_brain_gives_up_soon_on_a_call_that_gets_no_answer_at_all`,
+    `eileen-stub-harness::it::service::*`,
+    `it::component_brain::a_call_that_got_no_answer_is_told_in_its_turns_context` and
+    `it::brain::a_failed_call_that_is_no_missing_sign_in_is_not_told_as_one`. The `stream_json_line`
+    target reads each line as a session does, before and after a call that was refused, with three
+    new seeds.
+
 - `amend/session-input` (`type: amendment`): two ways into a session that went past Eileen, found
   while an agent on a Mesh node was reviewed.
   - The CLI gives a session under `dontAsk` what the user's other Claude sessions send it, as a turn
@@ -1412,10 +1496,9 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     once the call has started. Here the words need not wait for the call.
   - The parser gives a text as it was written, so the split into narration moved to `worker_events`,
     and what the CLI writes in place of the model is a block of its own, which is no answer.
-  - Not covered: an answer that starts over is heard twice as far as it had come. After a connection
-    that drops early the CLI asks for all of it again and streams it. One that broke off later goes
-    on from there, and when that is in the middle of a word or a row, the empty line parts the two
-    halves. A message that replaces another one (`supersedes` in the Agent SDK's types) is told as
+  - Not covered: an answer that starts over after a dropped connection is heard twice as far as it
+    had come (`wp3/service-events` tells the core of it). One that broke off later goes on from
+    there, and when that is in the middle of a word or a row, the empty line parts the two halves. A message that replaces another one (`supersedes` in the Agent SDK's types) is told as
     well as the first. After an answer that broke off and came whole but shorter, a second one
     without streaming can lose its first letters. A brain has no subagents, so nothing looks at whose
     a whole text is. Words that follow a marker for the screen in the same turn, after a tool call too,
@@ -1529,8 +1612,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `PlanWindows` for the account, passes each `RateLimit` line and the current time to
   `PlanWindows::update`, and sends the merged `PlanUsage`. A window past its reset is left out
   until an event reports it again. The per-model windows (`seven_day_opus`,
-  `seven_day_sonnet`) and any other window are `Unknown`, since `PlanUsage` has no field for
-  them; a field would be an amendment to the pinned contract.
+  `seven_day_sonnet`) say only whether calls are refused or paid for with credits, since `PlanUsage`
+  has no percentage for them. Any other window is `Unknown`.
 - Worker text and narration come from the whole assistant message, because narration needs
   whole lines; the brain speaks from partial deltas, and the whole message then ends its text and
   adds what did not come that way (`wp3/text-ends`), so nothing is spoken twice or lost.

@@ -9,7 +9,7 @@ use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use eileen_contracts::harness::{BrainEvent, BrainSlot, WorkerEvent};
+use eileen_contracts::harness::{BrainEvent, BrainSlot, FailedCall, ServiceProblem, WorkerEvent};
 use eileen_contracts::ids::{TurnId, WallTime};
 use eileen_trace::Redactor;
 use serde_json::Value;
@@ -19,6 +19,7 @@ use crate::contract::{self, Shapes};
 use crate::locate::{self, ClaudeVersion, MAX_SMALL_FILE};
 use crate::models;
 use crate::stream::control::{self, INTERRUPT_CAPABILITY, MAX_REQUEST_ID_BYTES, Message, Requests};
+use crate::stream::service::{News, Service};
 use crate::stream::{
     self, ApiRetry, Block, BrainAt, CallFailed, Init, Line, MAX_KIND_BYTES, MAX_LINE_BYTES,
     MAX_LOAD_ERRORS, MAX_SKILL_NAME_BYTES, MAX_TOOL_INPUT_BYTES, NARRATION_PREFIX, PlanWindows,
@@ -136,8 +137,8 @@ fn shim_targets_hold(
 
 /// One stream-json line from `claude -p`: the parser's typed line, its denials and both
 /// mappings must keep the line cap, the caps on tool inputs and skill calls, the redaction of a
-/// registered secret and of every token the redactor finds, and the narration split; its event
-/// shapes must keep theirs.
+/// registered secret and of every token the redactor finds, and the narration split; what a session
+/// tells of its calls to the model must fit the line, and its event shapes must keep their caps.
 pub fn stream_json_line(data: &[u8]) -> Result<(), &'static str> {
     let line_len = u32::try_from(data.len()).unwrap_or(u32::MAX);
     let redactor = Arc::new(Redactor::new());
@@ -186,6 +187,7 @@ pub fn stream_json_line(data: &[u8]) -> Result<(), &'static str> {
             return Err("plan usage is over 100 percent");
         }
     }
+    service_holds(&line, &redactor)?;
     for event in stream::worker_events(line.clone()) {
         worker_event_holds(&event, malformed, line_len, &redactor)?;
     }
@@ -204,6 +206,41 @@ fn only_text(data: &[u8]) -> bool {
     let blocks = line.pointer("/message/content").and_then(Value::as_array);
     let is_text = |block: &Value| block.get("type").and_then(Value::as_str) == Some("text");
     blocks.is_some_and(|blocks| !blocks.is_empty() && blocks.iter().all(is_text))
+}
+
+/// What a session tells of its calls to the model when it reads `line` first, again after a call
+/// that the vendor refused, and then the end of its turn: only a retry line gives a call that is
+/// tried again, only a failed turn one that was given up, a call that gets through is told once and
+/// after one that failed, and a limit never with a reset that is past.
+fn service_holds(line: &Line, redactor: &Redactor) -> Result<(), &'static str> {
+    const NOW: WallTime = WallTime(1);
+    let refused = br#"{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":1,"error":"rate_limit"}"#;
+    let refused = stream::parse(refused, redactor);
+    let ends = stream::parse(br#"{"type":"result","is_error":true}"#, redactor);
+    let mut service = Service::default();
+    let first = service.on_line(line, NOW);
+    let is_retry = matches!(line, Line::ApiRetry(_));
+    let waits = |news| matches!(news, News(Some(FailedCall { retry_in_ms: Some(_), .. })));
+    if first.is_some_and(|news| !is_retry || !waits(news)) {
+        return Err("a line that is no retry told of a call, or a retry gave no wait");
+    }
+    let Some(News(Some(FailedCall { problem, .. }))) = service.on_line(&refused, NOW) else {
+        return Err("a call that the vendor refused was not told");
+    };
+    if matches!(problem, ServiceProblem::LimitReached { resets_at: Some(at), .. } if at <= NOW) {
+        return Err("a limit was told with a reset that is past");
+    }
+    if service.on_line(line, NOW) == Some(News(None)) && service.on_line(line, NOW).is_some() {
+        return Err("a call that got through was told twice");
+    }
+    let ((Line::Result(result), _) | (_, Line::Result(result))) = (line, &ends) else {
+        return Err("a failed result was not read");
+    };
+    match service.ends(&mut result.clone(), NOW) {
+        Ok(Some(News(Some(FailedCall { retry_in_ms: None, .. })))) if result.is_error => Ok(()),
+        Ok(Some(_)) => Err("a turn's end told of more than the call that failed it"),
+        Ok(None) | Err(_) => Ok(()),
+    }
 }
 
 /// The same line as a live run's line for `cargo xtask contract-claude`: its shapes stay within

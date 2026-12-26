@@ -1,0 +1,1 @@
+{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":0,"rateLimitType":"five_hour","overageStatus":"allowed","isUsingOverage":true},"uuid":"00000000-0000-4000-8000-000000000004","session_id":"s"}
