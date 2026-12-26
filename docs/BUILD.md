@@ -450,6 +450,8 @@ A call can also fail in the middle of the answer. When the CLI then goes on from
 
 A job leaves the tries to its CLI, shows the same line while they last, and names the cause when it fails: "The report failed: your Claude plan's limit is used up until 3:45 pm." A line can wait for hours until the user hears it, so its time is put into words only as she says it. An agent of a fan-out that fails for such a cause, or because the CLI is missing, too old or signed out or the vendor does not serve the account, gets no line of its own while others work on, since they may be about to fail for the same. The fan-out's own line then says it once: "Flaky login tests failed: Claude could not be reached." or "Flaky login tests is done: 2 of 3 agents finished. The other could not reach Claude." Only agents that failed for different causes of this kind get a line each.
 
+**When answers begin to cost extra.** If paid [usage credits](https://support.claude.com/en/articles/12429409-manage-usage-credits-for-paid-claude-plans) are turned on for the account, the vendor goes on answering past a used-up limit and bills for it. The CLI says so only together with an answer (`PlanUsage.on_credits`, section 3.3.3), so the first one is paid for before anyone can be asked. Eileen gives that one, stops, and asks: "Your Claude plan's limit is used up until 3:45 pm, and that answer cost usage credits. Shall I go on with them?" Until the user says yes, no question goes to the brain and no job starts, and a job that runs is held at its next tool call as it is for an approval. Whatever needs no model works as before. Only the user can say yes, by voice, click or key as for a tier-1 ask, and the yes holds until the limit resets. After a no, or with no answer yet, whoever asks for something that needs the model hears why it waits and can still say yes. Once the limit has reset she goes on by herself. She asks once for each limit that runs out.
+
 ### 2.4 The deterministic fast path
 
 L1 of the resolver. The grammar lives in `eileen-intent` as data: a table of patterns with typed slots, each producing a tool call or a core command. Utterances are normalised (lower case, fillers dropped, spoken numbers and times parsed by the slot resolvers `Offset`, `Count`, `Text`, `App`, `File`, `Url`, `Media`, `Position`, `Choice`, `Monitor`, `Voice`, `Name`, `Depth`). A slot resolver returns `Ambiguous` instead of guessing: a bare "go to 15" with no unit is "15 seconds, 15 minutes or 15:00?", never silently 15:00.
@@ -1849,7 +1851,7 @@ pub enum ObservedSource { Tree, Screen, Selection, Web, File, Notification }
 /// started so because the dispatching turn held ledger lines or the task repeats an out-of-scope fact (section 2.12).
 pub struct Taint { pub sources: BTreeSet<ObservedSource>, pub private_read: bool }
 pub struct PlanUsage { pub five_hour_pct: Option<u8>, pub seven_day_pct: Option<u8>, pub resets_at: Option<WallTime>,
-                       pub on_credits: bool }   // a limit is used up, and paid usage credits go on in its place
+                       pub on_credits: bool }   // a limit is used up, and paid usage credits go on in its place (2.3)
 pub struct MemoryPressure {
     pub available_mb: u32,                // GlobalMemoryStatusEx ullAvailPhys (free plus standby)
     pub commit_headroom_mb: u32,          // commit limit minus commit charge
