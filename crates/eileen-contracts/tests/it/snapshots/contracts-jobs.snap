@@ -857,6 +857,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
             "null"
           ]
         },
+        "on_credits": {
+          "default": false,
+          "description": "Whether a limit is used up and paid usage credits go on in its place. Usage recorded before\nthis was known reads as `false`.",
+          "type": "boolean"
+        },
         "resets_at": {
           "anyOf": [
             {

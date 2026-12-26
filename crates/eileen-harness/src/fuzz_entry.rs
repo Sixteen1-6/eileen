@@ -438,6 +438,7 @@ fn brain_event_holds(event: &BrainEvent) -> Result<(), &'static str> {
         BrainEvent::Ready { instance, .. }
         | BrainEvent::TextDelta { instance, .. }
         | BrainEvent::TurnDone { instance, .. }
+        | BrainEvent::Service { instance, .. }
         | BrainEvent::Exited { instance, .. } => Some(*instance),
         BrainEvent::RateLimit(usage) => {
             let over = |pct: Option<u8>| pct.is_some_and(|pct| pct > 100);

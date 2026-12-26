@@ -1,0 +1,20 @@
+# Why the model gave no answer
+
+`amend/turn-failures`, 2026-12-25, for `wp1/no-answer` and the pull requests after it, which build it.
+The plan named a reason for a CLI that is missing, too old or signed out, and for an account that the
+vendor does not serve. A failed call to the model had none. For a plan whose limit is used up the
+user heard "Sorry, I could not get an answer to that". On a computer that is offline, the CLI's
+documented waits outlast the brain's 30 seconds of silence after about a minute: the user heard
+nothing until then, and next that Claude Code took too long and is being restarted, which mends
+nothing.
+
+- Section 2.3 says what Eileen tells the user in each of the three cases, and that a question ends ten
+  seconds after the first failed call if none gets through. The CLI goes on for about three minutes.
+- Section 2.3, "Plan usage", has her say when an answer costs paid usage credits.
+- Section 3.3.3 gains a `Service` event for the brain and for a worker, with `FailedCall` and
+  `ServiceProblem`, and `PlanUsage.on_credits`. Section 3.3.4 gains the error kind `NoAnswer`.
+- Section 3.3.8 says what gives each problem, and that a retry no longer extends the 30 seconds of
+  silence of a turn that was interrupted.
+- Invariant 19 (section 4.7) and WP3's second acceptance line (section 6.5) check both.
+
+Contract change: the items above. `TurnDone` stays as it is, so everything recorded before still reads.

@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::core_io::{GitFact, PathFact, UrlFact};
-use crate::ids::{ApprovalId, JobId, Personal, TraceCtx, TurnId, Untrusted, WorkerSessionId};
+use crate::ids::{
+    ApprovalId, JobId, Personal, TraceCtx, TurnId, Untrusted, WallTime, WorkerSessionId,
+};
 use crate::jobs::{Cost, JobKind, PlanUsage, PoolClass, Route, Toolset, TurnAuthority};
 use crate::learn::{SkillRef, SnapshotManifest};
 use crate::schema::Registry;
@@ -73,6 +75,17 @@ pub enum BrainEvent {
         /// Whether the vendor reported an error.
         is_error: bool,
     },
+    /// Whether the turn's calls to the model get answers. The first comes with a call that got
+    /// none, so a turn without this event had no trouble.
+    Service {
+        /// The instance that answers the turn.
+        instance: u32,
+        /// The turn.
+        turn: TurnId,
+        /// The call that got no answer, or `None` once one gets through, which can be long before
+        /// the first text.
+        failed: Option<FailedCall>,
+    },
     /// The vendor's rate-limit event.
     RateLimit(PlanUsage),
     /// A brain process exited.
@@ -129,6 +142,35 @@ pub enum AccountProblem {
     Unverified,
     /// Its organization has turned off subscription access for the CLI.
     SubscriptionOff,
+}
+
+/// A call to the model that got no answer. A turn that ends with an error after one that is not
+/// tried again failed for its problem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct FailedCall {
+    /// Why it got none.
+    pub problem: ServiceProblem,
+    /// How long the CLI waits before it tries again, or `None` when it gave up.
+    pub retry_in_ms: Option<u32>,
+}
+
+/// Why a call to the model got no answer though the CLI runs and the vendor serves its account,
+/// without any vendor text. A cause has a variant of its own only where the user is told, or can
+/// do, something else about it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceProblem {
+    /// The plan's limit is used up.
+    LimitReached {
+        /// Whether it holds for this model only, so that another one still answers.
+        model_only: bool,
+        /// When a call can pass again, if the vendor said.
+        resets_at: Option<WallTime>,
+    },
+    /// No response came: this computer is offline, or something on the way fails.
+    Unreachable,
+    /// The vendor is overloaded or fails, or it turns away a burst of calls.
+    Busy,
 }
 
 /// To the brain driver; every command names a slot.
@@ -247,6 +289,11 @@ pub enum WorkerEvent {
         is_error: bool,
         /// The final message.
         summary: Untrusted<String>,
+    },
+    /// Whether the turn's calls to the model get answers, as in [`BrainEvent::Service`].
+    Service {
+        /// The call that got no answer, or `None` once one gets through.
+        failed: Option<FailedCall>,
     },
     /// The vendor's rate-limit event.
     RateLimit(PlanUsage),
@@ -683,6 +730,8 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<BrainEvent>();
     r.add::<BrainExit>();
     r.add::<AccountProblem>();
+    r.add::<FailedCall>();
+    r.add::<ServiceProblem>();
     r.add::<BrainCmd>();
     r.add::<WorkerEvent>();
     r.add::<WorkerRefusal>();

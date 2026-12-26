@@ -254,6 +254,10 @@ impl Harness {
                 assert_eq!(ctx, turn_ctx(turn), "the turn's own context");
                 format!("done {instance} error={is_error}")
             }
+            BrainEvent::Service { instance, turn, failed } => {
+                assert_eq!(ctx, turn_ctx(turn), "the turn's own context");
+                format!("service {instance} {failed:?}")
+            }
             BrainEvent::RateLimit(usage) => format!("rate limit {usage:?}"),
         }
     }
@@ -281,6 +285,7 @@ impl Harness {
                 BrainEvent::TextDelta { text, .. } => words.push_str(text.get()),
                 BrainEvent::TurnDone { turn, is_error, .. } => return (turn, words, is_error),
                 other @ (BrainEvent::Ready { .. }
+                | BrainEvent::Service { .. }
                 | BrainEvent::RateLimit(_)
                 | BrainEvent::Exited { .. }) => panic!("before an answer's end: {other:?}"),
             }

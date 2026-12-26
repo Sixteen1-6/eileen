@@ -342,6 +342,46 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "additionalProperties": false,
+          "description": "Whether the turn's calls to the model get answers. The first comes with a call that got\nnone, so a turn without this event had no trouble.",
+          "properties": {
+            "service": {
+              "properties": {
+                "failed": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/FailedCall"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "The call that got no answer, or `None` once one gets through, which can be long before\nthe first text."
+                },
+                "instance": {
+                  "description": "The instance that answers the turn.",
+                  "format": "uint32",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "turn": {
+                  "$ref": "#/$defs/TurnId",
+                  "description": "The turn."
+                }
+              },
+              "required": [
+                "instance",
+                "turn"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "service"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "description": "The vendor's rate-limit event.",
           "properties": {
             "rate_limit": {
@@ -528,6 +568,28 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "string"
         }
       ]
+    },
+    "FailedCall": {
+      "description": "A call to the model that got no answer. A turn that ends with an error after one that is not\ntried again failed for its problem.",
+      "properties": {
+        "problem": {
+          "$ref": "#/$defs/ServiceProblem",
+          "description": "Why it got none."
+        },
+        "retry_in_ms": {
+          "description": "How long the CLI waits before it tries again, or `None` when it gave up.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "problem"
+      ],
+      "type": "object"
     },
     "HookDecision": {
       "description": "The tier guard's answer before a tool runs. Never `Allow`.",
@@ -1039,6 +1101,54 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "models"
       ],
       "type": "object"
+    },
+    "ServiceProblem": {
+      "description": "Why a call to the model got no answer though the CLI runs and the vendor serves its account,\nwithout any vendor text. A cause has a variant of its own only where the user is told, or can\ndo, something else about it.",
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "description": "The plan's limit is used up.",
+          "properties": {
+            "limit_reached": {
+              "properties": {
+                "model_only": {
+                  "description": "Whether it holds for this model only, so that another one still answers.",
+                  "type": "boolean"
+                },
+                "resets_at": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/WallTime"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "When a call can pass again, if the vendor said."
+                }
+              },
+              "required": [
+                "model_only"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "limit_reached"
+          ],
+          "type": "object"
+        },
+        {
+          "const": "unreachable",
+          "description": "No response came: this computer is offline, or something on the way fails.",
+          "type": "string"
+        },
+        {
+          "const": "busy",
+          "description": "The vendor is overloaded or fails, or it turns away a burst of calls.",
+          "type": "string"
+        }
+      ]
     },
     "SessionSpec": {
       "description": "Everything a driver needs to spawn a session.",
@@ -1630,6 +1740,32 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           },
           "required": [
             "turn_done"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Whether the turn's calls to the model get answers, as in [`BrainEvent::Service`].",
+          "properties": {
+            "service": {
+              "properties": {
+                "failed": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/FailedCall"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "The call that got no answer, or `None` once one gets through."
+                }
+              },
+              "type": "object"
+            }
+          },
+          "required": [
+            "service"
           ],
           "type": "object"
         },

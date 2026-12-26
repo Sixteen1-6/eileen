@@ -491,6 +491,10 @@ pub struct PlanUsage {
     pub seven_day_pct: Option<u8>,
     /// When the nearer window resets.
     pub resets_at: Option<WallTime>,
+    /// Whether a limit is used up and paid usage credits go on in its place. Usage recorded before
+    /// this was known reads as `false`.
+    #[serde(default)]
+    pub on_credits: bool,
 }
 
 /// The machine's memory, sampled every 5 s.
