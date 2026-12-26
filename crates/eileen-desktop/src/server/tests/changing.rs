@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod close;
 mod leave;
 
 /// Two screens, with a text in front and a film behind it.
@@ -74,8 +75,8 @@ fn snap(zone: &str) -> Value {
     json!({ "snap": { "zone": zone } })
 }
 
-/// Every action on a window that is built.
-fn actions() -> [Value; 7] {
+/// Every action on a window.
+fn actions() -> [Value; 8] {
     [
         "focus".into(),
         "minimize".into(),
@@ -83,6 +84,7 @@ fn actions() -> [Value; 7] {
         "restore".into(),
         move_to(frame(0, 0, 640, 480)),
         snap("left"),
+        "close".into(),
         json!({ "show": { "reason": "result" } }),
     ]
 }
@@ -554,9 +556,8 @@ async fn a_window_that_is_left_alone_is_not_moved_either() {
             assert!(text(&answer).contains(why), "{action}: {}", text(&answer));
         }
     }
-    let gone = text(&desktop.change(7, "focus").await);
+    let gone = text(&desktop.change(7, "close").await);
     assert_eq!(gone, "no window has the hwnd 7 now: list the windows again");
-    assert_eq!(text(&desktop.change(1, "close").await), "closing a window is not built yet");
     assert_eq!(desktop.screen.changes(), [""; 0]);
 }
 

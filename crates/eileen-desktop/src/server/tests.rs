@@ -27,7 +27,7 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
-use super::{Answer, Call, Server, Setup, lock};
+use super::{Answer, Call, Question, Server, Setup, Yes, lock};
 use crate::specs::{CONNECTOR, LONGEST, specs};
 use crate::state::reference_to;
 
@@ -393,7 +393,18 @@ impl Desktop {
 
     /// Calls a tool, and holds its answer to the tool's budget.
     async fn call_as(&self, caller: CallOrigin, tool: &str, args: Value) -> Answer {
-        let call = Call { caller, tool: tool.parse().unwrap(), args: Untrusted::new(args) };
+        self.call_with(None, caller, tool, args).await
+    }
+
+    /// The same, with what the user has said yes to.
+    async fn call_with(
+        &self,
+        yes: Option<Yes>,
+        caller: CallOrigin,
+        tool: &str,
+        args: Value,
+    ) -> Answer {
+        let call = Call { caller, tool: tool.parse().unwrap(), args: Untrusted::new(args), yes };
         let answer = self.server.call(call).await;
         let specs = specs(&ConnectorId::new(CONNECTOR).unwrap()).unwrap();
         if let Some(spec) = specs.iter().find(|spec| spec.name.as_str() == tool) {
@@ -535,9 +546,7 @@ async fn every_tool_that_is_listed_is_answered_and_no_other() {
         ("desktop_window", json!({ "hwnd": 1, "action": "minimize" })),
     ];
     let listed = specs(&ConnectorId::new(CONNECTOR).unwrap()).unwrap();
-    let mut listed: Vec<_> = listed.iter().map(|spec| spec.name.as_str().to_owned()).collect();
-    // This one is listed once it closes windows too.
-    listed.push("desktop_window".to_owned());
+    let listed: Vec<_> = listed.iter().map(|spec| spec.name.as_str().to_owned()).collect();
     assert_eq!(listed, calls.iter().map(|(tool, _)| *tool).collect::<Vec<_>>());
     for (tool, args) in calls {
         desktop.say(tool, args).await;
@@ -568,7 +577,7 @@ async fn what_the_system_says_went_wrong_is_as_clean_and_as_short_as_an_answer()
         ("desktop_tree", json!({ "hwnd": 1 })),
         ("desktop_selection", copied(false)),
         ("desktop_wait_for", for_window("notepad", 0)),
-        ("desktop_window", json!({ "hwnd": 1, "action": "minimize" })),
+        ("desktop_window", json!({ "hwnd": 1, "action": "close" })),
     ] {
         let why = desktop.refuse(tool, args).await;
         assert!(why.contains("the windows") && why.contains("xxx"), "{tool}: {why}");
