@@ -90,6 +90,7 @@ mod asr;
 pub mod cli;
 mod connect;
 mod decoder;
+mod edges;
 mod engines;
 #[doc(hidden)]
 pub mod fuzz_entry;
