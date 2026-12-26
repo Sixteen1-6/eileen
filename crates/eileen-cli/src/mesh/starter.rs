@@ -48,7 +48,7 @@ use eileen_harness::locate::ClaudeVersion;
 use eileen_harness::models::is_full_id;
 use eileen_harness::session::session_grounds;
 use eileen_mcp::catalogue::{Op, Tool, specs};
-use eileen_mesh::host::{CannotAsk, Running, Session, SessionStarter};
+use eileen_mesh::host::{CannotAsk, Covered, Running, Session, SessionStarter};
 use eileen_rt::channel::Sender;
 use eileen_runtime::cli::{CliError, OWNER_PIPE, Root, ServerParts, servers};
 use eileen_runtime::sessions::{OsRandom, TOKEN_BYTES, TokenSource};
@@ -484,5 +484,9 @@ impl Out for Says {
 
     fn give_up(&mut self, request: u64, how: PermitEnd) -> bool {
         self.home.give_up(request, how)
+    }
+
+    fn covered(&mut self) -> Covered {
+        self.home.covered()
     }
 }

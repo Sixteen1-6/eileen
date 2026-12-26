@@ -5,7 +5,8 @@
 //!   two calls that look the same are the same.
 //! - **Each reason stands there.** The one left out could be the one that matters.
 //! - **One that is too long to read is not shown at all**, and nobody is asked about it. The same
-//!   holds for one with more reasons than a request can name.
+//!   holds for one with more reasons than a request can name, except that the bypass mode can allow
+//!   that one: nobody judges by its reasons there.
 //! - **The agent's own words are marked.** What it says that a command does may be wrong.
 
 #[cfg(test)]
@@ -53,6 +54,8 @@ const PARTS: &[(&str, &[(&str, &str)])] = &[
 ];
 /// The one of them that is no text.
 const REPLACE_ALL: &str = "replace_all";
+/// Why the CLI asks for what Eileen would let run.
+pub(super) const CLI_ASKS: &str = "Claude Code itself asks before it does this.";
 /// The name of a whole input of which no part has one.
 const INPUT: &str = "input";
 /// The name of what is left of any other.
@@ -62,19 +65,29 @@ const REST: &str = "other settings";
 const HAS_READ: &str =
     "The agent may have read something outside its folder before, and could pass it on.";
 
-/// What the person is asked about the call of `tool` with `input` in `folder`, which the rule found to
-/// be `verdict` and which needs `needs`, or what the agent hears when that is more than a person can
-/// judge. `has_read` says whether the agent may have read before it what is not its own.
+/// What stands around a call of an agent.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Around<'a> {
+    /// The agent's folder.
+    pub(super) folder: &'a str,
+    /// Whether the agent may have read before it what is not its own.
+    pub(super) has_read: bool,
+    /// Whether the bypass mode is on.
+    pub(super) under_mode: bool,
+}
+
+/// What the person is asked about the call of `tool` with `input`, which the rule found to be
+/// `verdict` and which needs `needs`, or what the agent hears when that is more than a person can
+/// judge.
 pub(super) fn want(
     tool: &str,
     input: &Value,
-    folder: &str,
     verdict: &Verdict,
-    needs: Vec<WantNeed>,
-    has_read: bool,
+    mut needs: Vec<WantNeed>,
+    around: Around<'_>,
 ) -> Result<Want, &'static str> {
-    // The contract's limit for all of it, so what waits here is small.
-    if tool.len().saturating_add(input.to_string().len()) > MAX_WANT_BYTES {
+    let Around { folder, has_read, under_mode } = around;
+    if is_too_long(tool, input) {
         return Err(TOO_LONG);
     }
     let reasons = &verdict.reasons;
@@ -83,8 +96,14 @@ pub(super) fn want(
     if has_read && !reasons.iter().any(|one| one.why == Why::WebAfterPrivate) {
         why.push(WantReason { rule: text("has_read"), text: text(HAS_READ), about: None });
     }
-    if why.len() > MAX_WANT_ITEMS {
+    let too_much = why.len() > MAX_WANT_ITEMS;
+    if too_much && (!under_mode || needs.contains(&WantNeed::Finger)) {
         return Err(TOO_MUCH);
+    }
+    why.truncate(MAX_WANT_ITEMS);
+    if too_much {
+        // No person gets to see the one that names only some of its reasons.
+        needs = vec![WantNeed::Bypass];
     }
     let waits_s = if needs == [WantNeed::Bypass] { MODE_WITHIN_S } else { ANSWER_WITHIN_S };
     // The agent changes the project between two builds, and a yes to it is a yes to that.
@@ -100,6 +119,30 @@ pub(super) fn want(
         why,
         waits_s,
     })
+}
+
+/// What the home is asked about the call of `tool` with `input` in `folder`, which the CLI asks for by
+/// itself. `None` when it is too long. That is for the bypass mode alone: outside its own bypass, the
+/// CLI refuses it and asks nobody.
+pub(super) fn of_the_cli(tool: &str, input: &Value, folder: &str) -> Option<Want> {
+    if is_too_long(tool, input) {
+        return None;
+    }
+    Some(Want {
+        tool: text(tool),
+        folder: text(folder),
+        shows: shows(tool, input),
+        needs: vec![WantNeed::Bypass],
+        covers: WantCovers::ThisCall,
+        why: vec![WantReason { rule: text("cli_asks"), text: text(CLI_ASKS), about: None }],
+        waits_s: MODE_WITHIN_S,
+    })
+}
+
+/// Whether nobody can be asked about a call of `tool` with `input`: it is over the contract's limit
+/// for all of it. So what waits here is small.
+fn is_too_long(tool: &str, input: &Value) -> bool {
+    tool.len().saturating_add(input.to_string().len()) > MAX_WANT_BYTES
 }
 
 /// What the call of `want` is known by when it comes again: all of it but what the agent says about

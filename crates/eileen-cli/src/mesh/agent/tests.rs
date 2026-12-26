@@ -10,6 +10,8 @@ use super::*;
 use crate::mesh::question::LONGEST_WAIT;
 
 mod drawn;
+mod ends;
+mod mode;
 mod permits;
 mod questions;
 mod uses;
@@ -41,10 +43,14 @@ struct Notes {
     nobody: bool,
     /// Why nobody can be asked for a permission, if so.
     cannot: Option<CannotAsk>,
+    /// Whether the bypass mode covers it; `None` for no.
+    mode: Option<Covered>,
     /// Whether the home has answered its requests, and the agent has yet to hear so.
     answered: bool,
     /// Why the last use that did not run did not.
     why: String,
+    /// What the model reads beside the result of the last use that was not refused, if anything.
+    beside: Option<String>,
     /// How long the last answered call took, in milliseconds.
     took: u32,
 }
@@ -54,10 +60,15 @@ impl Out for Notes {
         if let Effect::ToolReply { result, .. } = &effect {
             self.took = result.duration_ms;
         }
-        if let Effect::Hook(_, HookReply::PreToolUse { decision, .. }) = &effect
-            && let HookDecision::Ask { reason, .. } | HookDecision::Deny { reason } = decision
-        {
-            self.why.clone_from(reason);
+        if let Effect::Hook(_, HookReply::PreToolUse { decision, .. }) = &effect {
+            if let HookDecision::Ask { reason, .. } | HookDecision::Deny { reason } = decision {
+                self.why.clone_from(reason);
+            }
+            self.beside = match decision {
+                HookDecision::Tell { words } => Some(words.clone()),
+                HookDecision::Ask { words, .. } => words.clone(),
+                HookDecision::None | HookDecision::Deny { .. } => None,
+            };
         }
         self.acts.push(read(effect));
     }
@@ -87,6 +98,10 @@ impl Out for Notes {
     fn give_up(&mut self, request: u64, how: PermitEnd) -> bool {
         self.acts.push(Act::GivesUp(request, how));
         !self.answered
+    }
+
+    fn covered(&mut self) -> Covered {
+        self.mode.unwrap_or(Covered::No)
     }
 }
 
@@ -141,22 +156,23 @@ struct Bench {
 
 impl Bench {
     fn new() -> Self {
-        Self::of(begin())
+        Self::of(begin(), None)
     }
 
-    fn of(begin: Begin) -> Self {
-        let mut out = Notes::default();
+    /// One that the bypass mode has covered from its start.
+    fn of(begin: Begin, mode: Option<Covered>) -> Self {
+        let mut out = Notes { mode, ..Notes::default() };
         let agent = Agent::begin(begin, &mut out);
         Self { agent, out, now: Duration::ZERO }
     }
 
     /// An agent whose first turn is under way, and what it did until then forgotten.
     fn working() -> Self {
-        Self::working_on(begin())
+        Self::working_on(begin(), None)
     }
 
-    fn working_on(begin: Begin) -> Self {
-        let mut bench = Self::of(begin);
+    fn working_on(begin: Begin, mode: Option<Covered>) -> Self {
+        let mut bench = Self::of(begin, mode);
         bench.did(WorkerEvent::Ready { pid: 1 });
         bench.did(init());
         bench.acts();
@@ -373,6 +389,14 @@ fn asked(question: &str, number: u64) -> Act {
 fn started() -> Act {
     let [model, folder] = ["a-model", "/there/cwd"].map(|text| Some(words(text)));
     Act::Report(AgentEvent::Started { model, folder })
+}
+
+/// Why the agent's last turn failed.
+fn failure(acts: &[Act]) -> &str {
+    let [.., Act::Report(AgentEvent::TurnEnded { failed: true, summary })] = acts else {
+        panic!("{acts:?}")
+    };
+    summary.get()
 }
 
 #[test]
@@ -691,108 +715,4 @@ fn an_interrupted_turn_has_one_end_also_when_the_cli_passes_over_the_interrupt()
     }
     let acts = bench.acts();
     assert_eq!((ends(&acts), acts.last()), (1, Some(&Act::Command(WorkerCmd::Cancel))));
-}
-
-/// Why the agent's last turn failed.
-fn failure(acts: &[Act]) -> &str {
-    let [.., Act::Report(AgentEvent::TurnEnded { failed: true, summary })] = acts else {
-        panic!("{acts:?}")
-    };
-    summary.get()
-}
-
-#[test]
-fn a_session_that_exits_ends_its_agent_with_why() {
-    let mut bench = Bench::new();
-    bench.message("more");
-    bench.hook(1, "Write");
-    bench.acts();
-    bench.did(WorkerEvent::Exited { code: Some(3) });
-    let mut acts = bench.acts();
-    assert_eq!(acts.pop(), Some(Act::Hook(1, false)), "what still waited has its answer");
-    assert!(failure(&acts).starts_with("Claude did not start (exit code 3)."), "{acts:?}");
-    assert_eq!(bench.agent.over(), Some(AgentEnd::NotStarted));
-
-    let mut bench = Bench::new();
-    bench.acts();
-    bench.did(WorkerEvent::Refused { reason: WorkerRefusal::EileenNotConnected });
-    bench.did(WorkerEvent::Exited { code: None });
-    let why = "Claude could not go on: the worker could not reach Eileen's tools.";
-    assert_eq!(failure(&bench.acts()), why);
-    assert_eq!(bench.agent.over(), Some(AgentEnd::NotStarted));
-
-    let mut bench = Bench::working();
-    bench.ask(1, "Which one?");
-    bench.acts();
-    bench.did(WorkerEvent::Exited { code: Some(1) });
-    let acts = bench.acts();
-    assert_eq!(acts[..2], [refused(1, WITHDRAWN), unanswered(1)]);
-    assert_eq!(failure(&acts), "Claude ended in the middle of its turn (exit code 1).");
-    assert_eq!(bench.agent.over(), Some(AgentEnd::Exited));
-
-    let mut bench = Bench::working();
-    bench.did(WorkerEvent::MemoryLimit { limit_mb: 2048 });
-    bench.did(WorkerEvent::Exited { code: None });
-    let why = "Claude could not go on: it reached its memory limit of 2048 MB.";
-    assert_eq!(failure(&bench.acts()), why);
-
-    let mut bench = Bench::idle();
-    bench.did(WorkerEvent::Exited { code: Some(0) });
-    assert_eq!((bench.acts(), bench.agent.over()), (vec![], Some(AgentEnd::Exited)));
-    bench.message("still there?");
-    bench.hook(2, "Write");
-    assert_eq!(bench.acts(), [Act::Hook(2, false)], "nothing begins any more");
-}
-
-#[test]
-fn a_missing_sign_in_ends_the_agent_and_says_what_to_do() {
-    // A CLI that nobody signed in to may write no init at all.
-    let mut without_init = Bench::new();
-    without_init.did(WorkerEvent::Ready { pid: 1 });
-    without_init.acts();
-    for mut bench in [Bench::working(), without_init] {
-        bench.did(WorkerEvent::AuthFailed { message: words("Please run /login") });
-        let mut acts = bench.acts();
-        assert_eq!(acts.pop(), Some(Act::Command(WorkerCmd::Cancel)));
-        assert!(failure(&acts).starts_with("Claude is not signed in on the agent's computer"));
-        bench.did(done(true, "Please run /login"));
-        assert_eq!((bench.acts(), bench.agent.over()), (vec![], None));
-        bench.did(WorkerEvent::Exited { code: None });
-        assert_eq!((bench.acts(), bench.agent.over()), (vec![], Some(AgentEnd::SignIn)));
-    }
-}
-
-#[test]
-fn an_agent_that_is_ended_is_over_when_its_session_is_gone() {
-    let mut bench = Bench::working();
-    bench.ask(1, "Which one?");
-    bench.message("more");
-    bench.acts();
-    bench.agent.end(AgentEnd::Stopped, bench.now, &mut bench.out);
-    bench.agent.end(AgentEnd::Exited, bench.now, &mut bench.out);
-    let cancel = Act::Command(WorkerCmd::Cancel);
-    assert_eq!(bench.acts(), [cancel, refused(1, WITHDRAWN), unanswered(1)]);
-    bench.message("still there?");
-    bench.told(Told::Interrupt);
-    bench.did(WorkerEvent::Text { delta: words("Yes") });
-    bench.did(done(false, "Yes"));
-    assert_eq!(bench.acts(), []);
-    bench.hook(2, "Write");
-    bench.call(3, ASK_USER, json!({"question": "Really?"}));
-    assert_eq!(bench.acts(), [Act::Hook(2, false), refused(3, NOT_NOW)]);
-    assert_eq!(bench.agent.over(), None);
-    bench.did(WorkerEvent::Exited { code: None });
-    assert_eq!((bench.acts(), bench.agent.over()), (vec![], Some(AgentEnd::Stopped)));
-
-    // One whose exit never comes does not stay for ever.
-    let mut bench = Bench::new();
-    bench.hook(1, "Write");
-    bench.acts();
-    bench.agent.end(AgentEnd::Stopped, bench.now, &mut bench.out);
-    assert_eq!(bench.acts(), [Act::Command(WorkerCmd::Cancel), Act::Hook(1, false)]);
-    bench.hook(2, "Write");
-    assert_eq!(bench.acts(), [Act::Hook(2, false)], "nothing waits for an init any more");
-    assert_eq!(bench.agent.due(), Some(GONE_WITHIN));
-    bench.pass(GONE_WITHIN);
-    assert_eq!(bench.agent.over(), Some(AgentEnd::Stopped));
 }
