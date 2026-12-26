@@ -42,7 +42,7 @@
 //!   then `TurnDone` (three sentences for a deep answer; later when slow, or `Exited` when it
 //!   crashes), `Prompt` with a `TurnDone` after the same work, `Interrupt` with an errored
 //!   `TurnDone` in place of the turn in progress, if one is, and `Cancel` with `Exited`. The calls
-//!   to the model of a job's first turn can fail as a brain's can ([`Outage`]). A test can make
+//!   to the model of any of a job's turns can fail as a brain's can ([`Outage`]). A test can make
 //!   every turn's work take longer ([`Workers::set_work_ms`]), so jobs overlap.
 
 use std::collections::{BTreeMap, VecDeque};

@@ -1173,8 +1173,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     target reads each line as a session does, before and after a call that was refused, with three
     new seeds.
 - `wp3/missing-cli` (feature, the code behind #1410): a job whose CLI is not there says so. A brain
-  that finds none says "I can't find a Claude Code that I know how to start" and offers the page
-  that helps. A worker gave only `Exited`, and its job failed with "the worker stopped before it
+  that finds none says "I can't find a Claude Code that I know how to start" and offers
+  `eileen doctor claude`. A worker gave only `Exited`, and its job failed with "the worker stopped before it
   finished". Now `refused_start` judges a start that failed as `StartError::brain_end` does for a
   brain, and a failed lookup of the model's name, which comes before the session and uses the same
   CLI, goes through it too. Both give `Refused { reason: CliNotFound }`, then `Exited`.

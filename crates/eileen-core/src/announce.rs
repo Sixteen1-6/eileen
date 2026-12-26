@@ -35,6 +35,9 @@ const PANEL_NOTICE: &str = "The answer is on the HUD.";
 pub(crate) struct Announcement {
     /// The job it is about; none for what the jobs of a call came to.
     pub(crate) job: Option<JobId>,
+    /// The agents of a fan-out who failed and why, when that was not the same for each. What Eileen
+    /// says of them comes first.
+    pub(crate) agents: Vec<(String, Cause)>,
     /// What Eileen says, up to who failed when there is a `cause`.
     pub(crate) text: String,
     /// Why they failed, for something outside them.
@@ -44,13 +47,16 @@ pub(crate) struct Announcement {
 impl Announcement {
     /// The line about `job` with nothing to add to it.
     pub(crate) const fn new(job: JobId, text: String) -> Self {
-        Self { job: Some(job), text, cause: None }
+        Self { job: Some(job), agents: Vec::new(), text, cause: None }
     }
 
     /// What Eileen says at `now`.
     pub(crate) fn words(&self, now: WallTime, local: &LocalTime) -> String {
-        self.cause
-            .map_or_else(|| self.text.clone(), |cause| failed(&self.text, &cause.why(now, local)))
+        let why = |who: &str, cause: Cause| failed(who, &cause.why(now, local));
+        let mut words: String =
+            self.agents.iter().map(|(who, cause)| why(who, *cause) + " ").collect();
+        words += &self.cause.map_or_else(|| self.text.clone(), |cause| why(&self.text, cause));
+        words
     }
 }
 
@@ -223,7 +229,7 @@ impl Queue {
         }
         let text = format!("During the call, {}", parts.join(" and "));
         let text = if cause.is_some() { text } else { format!("{text}.") };
-        (!parts.is_empty()).then_some(Announcement { job: None, text, cause })
+        (!parts.is_empty()).then_some(Announcement { job: None, agents: Vec::new(), text, cause })
     }
 
     /// Records whether the conversation is quiet at `now`.
