@@ -18,11 +18,15 @@ fn every_kind() -> Vec<(&'static str, SessionSpec)> {
     all_three().into_iter().chain([("librarian", librarian())]).collect()
 }
 
-/// The environment a session starts with, without the id of the process that runs this test.
+/// The environment a session starts with, without the id of the process that runs this test. Only
+/// the variable that holds the id is changed: on Windows the id can be 10000, as a wait is.
 fn environment(files: &SessionFiles) -> Vec<String> {
     let own = std::process::id().to_string();
-    let shown = |value: &str| if value == own { "<own pid>" } else { value }.to_owned();
-    files.env.vars().map(|(name, value)| format!("{name}={}", shown(value))).collect()
+    let shown = |name: &str, value: &str| {
+        let is_own = name == "EILEEN_CORE_PID" && value == own;
+        if is_own { "<own pid>" } else { value }.to_owned()
+    };
+    files.env.vars().map(|(name, value)| format!("{name}={}", shown(name, value))).collect()
 }
 
 /// The snapshots beside this one's parent hold the arguments of the other three and the settings,
