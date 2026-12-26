@@ -3,12 +3,13 @@
 use std::collections::BTreeSet;
 use std::ffi::OsStr;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
+use super::quiet::{MAX_SUBMODULES, Quiet};
 use super::{
     GIT_DEADLINE, Git, GitError, MAX_LEFT, MAX_NAME_BYTES, MAX_OUTPUT_BYTES, MAX_RESTORES,
-    REPLACED_SUFFIX, Restored, Snapshot, TREE_DEADLINE, check_repo, object_id, succeeded,
-    valid_snapshot_name,
+    REPLACED_SUFFIX, Restored, Snapshot, TREE_DEADLINE, check_repo, check_top, object_id,
+    succeeded, valid_snapshot_name,
 };
 
 /// The first line of a snapshot's manifest.
@@ -77,16 +78,16 @@ impl Git {
         if !restorable(name) {
             return Err(GitError::BadSnapshotName);
         }
-        self.hooks_ready().await?;
-        self.check_checkout(repo).await?;
-        let head = self.rev(repo, "HEAD^{commit}").await?.ok_or(GitError::NoCommit)?;
+        let mut git = self.quiet(repo).await?;
+        git.check_checkout(repo).await?;
+        let head = git.rev(repo, "HEAD^{commit}").await?.ok_or(GitError::NoCommit)?;
         // Applying the stash deletes a file staged for deletion, though the user kept it.
-        for file in self.changed(repo, &["--cached", &head]).await?.removed {
+        for file in git.changed(repo, &["--cached", &head]).await?.removed {
             if spot(repo, &file).await != Spot::Free {
                 return Err(GitError::PathTaken);
             }
         }
-        self.record(repo, name).await
+        git.record(repo, name).await
     }
 
     /// Restores the checkout at `repo` to the snapshot `name`, after recording what it replaces
@@ -104,40 +105,40 @@ impl Git {
         if !restorable(name) {
             return Err(GitError::BadSnapshotName);
         }
-        self.hooks_ready().await?;
-        self.check_checkout(repo).await?;
-        if self.rev(repo, &format!("{name}^{{commit}}")).await?.is_none() {
+        let mut git = self.quiet(repo).await?;
+        git.check_checkout(repo).await?;
+        if git.rev(repo, &format!("{name}^{{commit}}")).await?.is_none() {
             return Err(GitError::NoSnapshot);
         }
         let not_one = GitError::Unexpected { step: "rev-parse" };
-        let head = self.rev(repo, &format!("{name}^1")).await?.ok_or(not_one)?;
-        let stash = self.rev(repo, &format!("{name}^2")).await?;
-        let recorded = self.manifest_of(repo, name).await?;
-        if self.branch(repo).await? != recorded.branch {
+        let head = git.rev(repo, &format!("{name}^1")).await?.ok_or(not_one)?;
+        let stash = git.rev(repo, &format!("{name}^2")).await?;
+        let recorded = git.manifest_of(repo, name).await?;
+        if git.branch(repo).await? != recorded.branch {
             return Err(GitError::BranchMoved);
         }
-        let index = self.changed(repo, &["--cached", &head]).await?;
+        let index = git.changed(repo, &["--cached", &head]).await?;
         let mut created = BTreeSet::new();
         if let Some(stash) = &stash {
-            created.extend(self.changed(repo, &[&head, stash]).await?.added);
+            created.extend(git.changed(repo, &[&head, stash]).await?.added);
             let staged = format!("{stash}^2");
-            created.extend(self.changed(repo, &[&head, &staged]).await?.added);
+            created.extend(git.changed(repo, &[&head, &staged]).await?.added);
         }
-        self.check_room(repo, &head, &index, &created).await?;
-        let replaced_name = self.next_replaced(repo, name).await?;
-        let replaced = self.record(repo, &replaced_name).await?;
+        git.check_room(repo, &head, &index, &created).await?;
+        let replaced_name = git.next_replaced(repo, name).await?;
+        let replaced = git.record(repo, &replaced_name).await?;
         // Tracked only since the snapshot: the reset would delete it and nothing put it back.
         let only_since: BTreeSet<Vec<u8>> = index.added.difference(&created).cloned().collect();
-        self.untrack(repo, &only_since).await?;
+        git.untrack(repo, &only_since).await?;
         let reset = ["reset", "--hard", "--quiet", head.as_str()];
-        let answer = self.run(repo, "reset", &reset, None, TREE_DEADLINE).await?;
+        let answer = git.run(repo, "reset", &reset, None, TREE_DEADLINE).await?;
         succeeded("reset", &answer)?;
         if let Some(stash) = &stash {
             let apply = ["stash", "apply", "--index", "--quiet", stash.as_str()];
-            let answer = self.run(repo, "stash apply", &apply, None, TREE_DEADLINE).await?;
+            let answer = git.run(repo, "stash apply", &apply, None, TREE_DEADLINE).await?;
             succeeded("stash apply", &answer)?;
         }
-        let (left, left_count) = match (recorded.untracked, self.untracked(repo).await?) {
+        let (left, left_count) = match (recorded.untracked, git.untracked(repo).await?) {
             (Some(before), Some(now)) => {
                 let new: Vec<String> = now
                     .difference(&before)
@@ -150,7 +151,9 @@ impl Git {
         };
         Ok(Restored { replaced_name, replaced, left, left_count })
     }
+}
 
+impl Quiet<'_> {
     /// Records the snapshot `name`, which must not exist yet.
     async fn record(&self, repo: &Path, name: &str) -> Result<Snapshot, GitError> {
         let head = self.rev(repo, "HEAD^{commit}").await?.ok_or(GitError::NoCommit)?;
@@ -180,7 +183,7 @@ impl Git {
     }
 
     /// Refuses a checkout the module doc says cannot be recorded or put back whole.
-    async fn check_checkout(&self, repo: &Path) -> Result<(), GitError> {
+    async fn check_checkout(&mut self, repo: &Path) -> Result<(), GitError> {
         let step = "rev-parse";
         let mut args = vec!["rev-parse", "--show-toplevel"];
         for file in UNDER_WAY {
@@ -196,18 +199,38 @@ impl Git {
         if found.len() != UNDER_WAY.len() {
             return Err(unread);
         }
-        let top = tokio::fs::canonicalize(top).await.ok();
-        if top.is_none() || top != tokio::fs::canonicalize(repo).await.ok() {
-            return Err(GitError::NotTopLevel);
-        }
+        check_top(top, repo).await?;
         for path in found {
             // Relative to `repo`, or absolute in a linked worktree.
             if tokio::fs::try_exists(repo.join(path)).await.unwrap_or(true) {
                 return Err(GitError::InProgress);
             }
         }
+        let submodules = self.check_marks(repo, &[]).await?;
+        if self.filtered(repo).await? {
+            return Err(GitError::Filtered);
+        }
+        self.enter_submodules(repo, &submodules, MAX_SUBMODULES).await?;
+        // A tracked file the working tree lacks: `git stash create` records a folder or an
+        // untracked file in its place as no change, and the reset would delete it.
+        for file in self.changed(repo, &[]).await?.removed {
+            if spot(repo, &file).await != Spot::Free {
+                return Err(GitError::PathTaken);
+            }
+        }
+        Ok(())
+    }
+
+    /// Refuses a working tree with a tracked file whose edits git does not look at, and gives the
+    /// paths of its submodules; asked with `first` before git's command.
+    pub(super) async fn check_marks(
+        &self,
+        repo: &Path,
+        first: &[&str],
+    ) -> Result<Vec<Vec<u8>>, GitError> {
         let step = "ls-files";
-        let answer = self.entries(repo, step, &["ls-files", "-v", "-z"], TREE_DEADLINE).await?;
+        let args = [first, &["ls-files", "-v", "-s", "-z"]].concat();
+        let answer = self.entries(repo, step, &args, TREE_DEADLINE).await?;
         succeeded(step, &answer)?;
         if answer.stdout.marked {
             return Err(GitError::AssumeUnchanged);
@@ -221,14 +244,7 @@ impl Git {
                 return Err(GitError::SkipWorktree);
             }
         }
-        // A tracked file the working tree lacks: `git stash create` records a folder or an
-        // untracked file in its place as no change, and the reset would delete it.
-        for file in self.changed(repo, &[]).await?.removed {
-            if spot(repo, &file).await != Spot::Free {
-                return Err(GitError::PathTaken);
-            }
-        }
-        Ok(())
+        Ok(answer.stdout.links)
     }
 
     /// Refuses a restore that would write over a file whose content no commit holds: one where
@@ -453,6 +469,13 @@ async fn spot(repo: &Path, file: &[u8]) -> Spot {
         }
     }
     Spot::Free
+}
+
+/// The working tree path `file`, whose parts git separates with `/`; `None` when this module cannot
+/// name it.
+pub(super) fn place(repo: &Path, file: &[u8]) -> Option<PathBuf> {
+    let parts: Option<Vec<&OsStr>> = file.split(|byte| *byte == b'/').map(os_part).collect();
+    Some(parts?.into_iter().fold(repo.to_path_buf(), |path, part| path.join(part)))
 }
 
 /// One part of a path git printed; `None` when it is empty, `.` or `..`.
