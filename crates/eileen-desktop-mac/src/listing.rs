@@ -168,7 +168,7 @@ const fn is_one(window: &Described) -> bool {
 
 /// The place in whole points. Its edges are rounded and not its size, so that two windows side by side
 /// stay so.
-fn rect(Frame { x, y, w, h }: Frame) -> Rect {
+pub(crate) fn rect(Frame { x, y, w, h }: Frame) -> Rect {
     let (left, top, right, bottom) = (whole(x), whole(y), whole(x + w), whole(y + h));
     Rect { x: left, y: top, w: left.abs_diff(right), h: top.abs_diff(bottom) }
 }
