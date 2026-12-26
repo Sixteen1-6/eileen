@@ -19,6 +19,7 @@ use tokio::time::timeout;
 use other_app::OtherApp;
 
 mod other_app;
+mod trial;
 
 /// A guard against a hang, never a measurement.
 const HANG: Duration = Duration::from_secs(20);
@@ -80,8 +81,13 @@ impl Hud {
 
     /// The next click it sends.
     async fn click(&mut self) -> HudInputLine {
-        let line = timeout(HANG, self.clicks.next_line()).await.expect("a hang").unwrap();
-        serde_json::from_str(&line.expect("the HUD ended")).unwrap()
+        let Ok(line) = timeout(HANG, self.clicks.next_line()).await else {
+            let mut log = Vec::new();
+            let _late = timeout(Duration::from_secs(1), self.log.read_to_end(&mut log)).await;
+            let windows = self.listed().await;
+            panic!("no click came: {windows:?}, {}", String::from_utf8_lossy(&log));
+        };
+        serde_json::from_str(&line.unwrap().expect("the HUD ended")).unwrap()
     }
 
     /// Its windows on the screen, the front one first.
