@@ -105,7 +105,13 @@ impl PlanWindows {
 
     /// Takes in one event. One without a percentage leaves the one that was known of the window,
     /// since use only grows until the reset, unless calls were refused then and are not any more.
+    ///
+    /// An event of the credits themselves names no limit, and so no reset. It holds until any event
+    /// says that they do not pay.
     pub(super) fn note(&mut self, mut limit: RateLimit) {
+        if !limit.on_credits {
+            self.credits = None;
+        }
         let window = match limit.window {
             PlanWindow::FiveHour => &mut self.five_hour,
             PlanWindow::SevenDay => &mut self.seven_day,
@@ -425,6 +431,10 @@ mod tests {
         assert_eq!(plan.update(session, at(1_000)).on_credits, paid(Some(at(5_000))));
         assert_eq!(plan.update(in_use, at(5_000)).on_credits, paid(None), "that one has reset");
         assert_eq!(plan.update(credits, at(5_000)).on_credits, None, "not in use");
+        // Any other event that says so ends it too: nobody knows which limit it was, nor its reset.
+        plan.note(in_use);
+        let next = open(PlanWindow::FiveHour, 1, 23_000);
+        assert_eq!(plan.update(next, at(5_001)).on_credits, None, "the plan's calls again");
         plan.note(refused);
         assert_eq!(plan.used_up(at(5_000)), None, "the credits are no limit of the plan");
     }
