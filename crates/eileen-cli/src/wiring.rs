@@ -21,6 +21,8 @@
 //!   has them. A run refused before then has neither.
 //! - **Speech.** [`speech::parts`]: the component that runs `eileen-speech`, and its connections
 //!   for the audio component, or neither where the OS has no pipes for Eileen.
+//! - **Person.** [`person`]: the system's own check of the person, for whatever needs a yes that no
+//!   message, page or agent can bring.
 //! - **Harness.** [`harness::component`]: its configuration from this machine and the core's
 //!   `routing` (the brain's slots and the model names), the user's jobs folder of
 //!   [`jobs::folder`], and the registry as its [`endpoints::Endpoints`]. The core's configuration
@@ -45,6 +47,7 @@ use eileen_runtime::cli::{CliError, Root, RunArgs, Wired, servers};
 pub mod endpoints;
 pub mod harness;
 pub mod jobs;
+pub mod person;
 pub mod routes;
 mod servers;
 pub mod sound;
