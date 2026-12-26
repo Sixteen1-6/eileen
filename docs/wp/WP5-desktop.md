@@ -580,8 +580,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - **What stays open.** `ElementInfo` does not say whether an element is greyed out, so a wait
     cannot be for a button to become usable. A structure-changed event for the window that is
     waited on would replace most of the reads.
-  - For the backend: a read cut short does not show that something is gone. A Chromium window shows
-    only its frame until its page has been asked for, so mark such a read `truncated`.
+  - For the backend: a read cut short does not show that something is gone, so mark it `truncated`.
+    The server does that itself for a browser's window that shows only its frame.
 - What the user sees before input (`wp5/intent`), after reading how six projects show what they do:
   - **Read.** cua
     ([when an action waits for its cursor](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cursor-overlay/src/render_state.rs#L443-L449),
@@ -918,6 +918,18 @@ Every pull request also meets the rules section 6.1 sets for every package.
     an element any name. One name takes at most half of the room that is left, so a long log leaves
     some to what comes after it, and each keeps 120. A read that had to cut one says that the window
     holds more, since nothing finds what was cut off.
+  - **What a read could not see** is said at the end of its answer, so that nobody takes it for a
+    thing that is not there. cua
+    ([its note on a page that is missing](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/get_window_state.rs#L369-L382),
+    [its words on rows](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/os_backend/schema.rs#L202))
+    says so of a page in Chromium and Electron alone, and asks every caller to compare long lists
+    with a picture. Here it goes by what was read. Any browser's window that shows nothing on its
+    page counts as one that was cut short, so a wait does not take what it lacks for gone. A list
+    that can have rows out of sight is named by its number, and a wait that finds something gone
+    from its window adds `unless it is in a row out of sight`. Such a list is known by
+    [the pattern that UI Automation has for it](https://learn.microsoft.com/en-us/windows/win32/winauto/uiauto-implementingitemcontainer),
+    which one must have that makes elements for some of its rows only. One that makes them all may
+    have it too, so the answer says that there can be more.
   - For the backend: a window that cannot be read is an error, never a tree without elements, and a
     tree starts with the window itself. What has the focus is an error too, and not nothing, when
     the app has not said. `Automation::tree` and the marked text give an app's own words, already

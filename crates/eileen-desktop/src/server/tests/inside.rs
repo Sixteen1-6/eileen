@@ -208,6 +208,33 @@ async fn an_outline_counts_as_from_the_web_when_strangers_can_have_written_it() 
     }
 }
 
+/// The bars of a browser alone look like a whole window.
+#[tokio::test(start_paused = true)]
+async fn a_browsers_window_without_its_page_says_so() {
+    let told = "Only 3 elements were read, and the window holds more.\nNothing on this browser's \
+                page was read: it is blank, or the browser has not said yet what is there. Read \
+                the window again in a few seconds.\n";
+    for (process, title, kinds, is_missing) in [
+        ("chrome.exe", "News", ["Button", "Text"], true),
+        ("chrome.exe", "News", ["Button", "Document"], true),
+        ("chrome.exe", "Inbox - ann@example.com - Gmail", ["Button", "Text"], true),
+        ("chrome.exe", "News", ["Document", "Text"], false),
+        ("winword.exe", "Letter", ["Button", "Document"], false),
+    ] {
+        let desktop = Desktop::new();
+        let app = window(1, process, title);
+        desktop.screen.show(std::slice::from_ref(&app));
+        desktop.screen.fill(&app, &kinds.map(|kind| element(&app, kind, "Something")));
+        // The second stands in the first.
+        lock(&desktop.screen.inside.trees).get_mut(&1).unwrap().nodes[2].parent = Some(1);
+        let first = desktop.call("desktop_tree", inside(1)).await;
+        assert_eq!(text(&first).ends_with(told), is_missing, "{}", text(&first));
+        assert_eq!(output::<TreeOutput>(first).truncated, is_missing, "{process} {kinds:?}");
+        let later = desktop.say("desktop_tree", again(1, FIRST, &json!({ "subtree": 1 }))).await;
+        assert_eq!(later.ends_with(told), is_missing, "{later}");
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_app_that_hangs_is_left_alone_for_a_while_and_no_other_one() {
     let (desktop, letter) = with_letter();
