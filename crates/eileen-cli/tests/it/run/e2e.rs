@@ -210,6 +210,33 @@ impl Run {
         Err(format!("eileen ended: {said}"))
     }
 
+    /// Every line of the run in `folder` until its talk was what `expected` says, line by line. What
+    /// she is doing is told in between; only the talk has an order.
+    async fn talks(&mut self, folder: &Folder, expected: &[&dyn Fn(&str) -> bool]) -> Vec<String> {
+        let mut lines = Vec::new();
+        for is_expected in expected {
+            loop {
+                let line = self.line().await;
+                let is_talk = |line: &str| line.starts_with("heard") || line.starts_with("says");
+                let ends = !line.as_deref().is_ok_and(|line| !is_talk(line));
+                let right = !ends || line.as_deref().is_ok_and(is_expected);
+                lines.push(line.unwrap_or_else(|why| why));
+                // A process started again hears the script from its first line, so on a machine that
+                // stood still for seconds a turn can get the wrong words: more than one start tells
+                // that apart.
+                assert!(
+                    right,
+                    "{lines:#?}\neileen-speech was started {} times",
+                    folder.starts_of("eileen-speech")
+                );
+                if ends {
+                    break;
+                }
+            }
+        }
+        lines
+    }
+
     /// Everything it writes to stderr until it ends.
     async fn complaint(&mut self) -> String {
         let mut said = String::new();
@@ -272,36 +299,19 @@ async fn eileen_answers_the_time_itself_and_a_question_through_the_brain() {
     }
 
     let mut run = folder.starts(&stubs);
-    let expected: [fn(&str) -> bool; 4] = [
-        |line| line == format!("heard  {}", HEARD[0]),
-        |line| line.starts_with("says   It's ") && line.ends_with("m."),
-        |line| line == format!("heard  {}", HEARD[1]),
-        // The script's first answer, so the time took no turn of the brain's.
-        |line| line == format!("says   {BRAIN_SAYS}"),
-    ];
-    let mut lines = Vec::new();
-    for is_expected in expected {
-        // What she is doing is told in between; only the talk has an order.
-        let line = loop {
-            let line = run.line().await;
-            let talk = |line: &String| line.starts_with("heard") || line.starts_with("says");
-            if !line.as_ref().is_ok_and(|line| !talk(line)) {
-                break line;
-            }
-            lines.push(line);
-        };
-        let right = line.as_deref().is_ok_and(is_expected);
-        lines.push(line);
-        // A process started again hears the script from its first line, so on a machine that stood
-        // still for seconds a turn can get the wrong words: more than one start tells that apart.
-        assert!(
-            right,
-            "{lines:#?}\neileen-speech was started {} times",
-            folder.starts_of("eileen-speech")
-        );
-    }
-    let told =
-        |start: &str| lines.iter().position(|line| line.as_ref().unwrap().starts_with(start));
+    let lines = run
+        .talks(
+            &folder,
+            &[
+                &|line| line == format!("heard  {}", HEARD[0]),
+                &|line| line.starts_with("says   It's ") && line.ends_with("m."),
+                &|line| line == format!("heard  {}", HEARD[1]),
+                // The script's first answer, so the time took no turn of the brain's.
+                &|line| line == format!("says   {BRAIN_SAYS}"),
+            ],
+        )
+        .await;
+    let told = |start: &str| lines.iter().position(|line| line.starts_with(start));
     assert_eq!(told("eileen starting"), Some(0), "{lines:#?}");
     let listening = told("mic    listening").expect("she says when she listens");
     assert!(told("heard").is_some_and(|heard| listening < heard), "{lines:#?}");
@@ -317,6 +327,32 @@ async fn eileen_answers_the_time_itself_and_a_question_through_the_brain() {
         let least = says.format().sample_rate_hz as usize / 2;
         assert!(voiced(&says) > least, "the time was spoken: {} samples", voiced(&says));
     }
+}
+
+/// What nobody addressed goes by the judge of unnamed speech, which the script speaks for: its no
+/// stays here, and its yes goes to the brain. The test above says what an OS needs for it.
+#[tokio::test]
+async fn words_without_her_name_go_to_the_brain_only_when_the_judge_lets_them() {
+    let folder = Folder::new("unnamed");
+    fs::write(folder.file("said.txt"), "@no we need milk\n@yes and the one after lunch").unwrap();
+    let (said, script) = (folder.file("said.txt"), folder.file("script.ndjson"));
+    let me = Peer::open(std::process::id(), Moment::now());
+    if !support::beside_eileen(&["eileen-speech", "eileen-stub-harness"])
+        || me.and_then(|me| me.facts(&Jobs::new())).is_err()
+    {
+        return;
+    }
+    let stubs = [SPEECH, said.to_str().unwrap(), HARNESS, script.to_str().unwrap()];
+    let mut run = folder.starts(&stubs);
+    let nameless = "heard  3 words without her name, so she does not answer: say her name first";
+    run.talks(
+        &folder,
+        &[&|line| line == nameless, &|line| line == "heard  and the one after lunch", &|line| {
+            line == format!("says   {BRAIN_SAYS}")
+        }],
+    )
+    .await;
+    run.stops().await;
 }
 
 /// In this process, which starts nothing: it holds one of the run's own pipes, so the run is

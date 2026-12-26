@@ -38,9 +38,10 @@ async fn the_stub_s_threads_end_with_the_process() {
 /// The speaking half goes first, so the voice's queue closes and its thread comes out.
 #[tokio::test]
 async fn the_stages_give_back_their_engines_with_the_voice_let_go() {
-    let Loaded { ears, detector, voice, threads } = stub(Script::default(), &clock()).unwrap();
+    let Loaded { ears, detector, voice, judge, threads } =
+        stub(Script::default(), &clock()).unwrap();
     let speaking = Speaking::new(voice, Instant::now());
-    let stages = Speech::new(Listening::new(ears, detector, Turns), speaking);
+    let stages = Speech::new(Listening::new(ears, detector, Turns), speaking, judge);
     assert!(ended(Some(stages.into_engines().into_asr()), threads).await);
 }
 
