@@ -10,9 +10,13 @@
 //!   [`Talk::pose`] and takes the lines as they come ([`Talk::typed`]). Each says when it was begun,
 //!   so the first rule holds there too, also when the terminal stood still for a while and took no
 //!   question.
+//! - **The window's title** can say what goes on ([`Talk::title`]). The old one comes back.
 
+mod title;
 mod tty;
 
+use std::env;
+use std::ffi::OsString;
 use std::io::{self, BufRead, IsTerminal, Stdout, Write};
 use std::num::NonZeroUsize;
 
@@ -20,6 +24,7 @@ use eileen_rt::channel::{self, Receiver, Sender, TrySendError};
 use eileen_stdx::thread::spawn_named;
 use tokio::time::Instant;
 
+use self::title::Title;
 pub(super) use self::tty::{Tty, may_read};
 use super::{MeshError, cannot};
 
@@ -46,13 +51,15 @@ impl Typed {
     }
 }
 
-/// A person at a terminal.
+/// A person at a terminal. Dropping it gives the window its old title back.
 #[derive(Debug)]
-pub struct Talk<W> {
+pub struct Talk<W: Write> {
     typed: Receiver<Typed>,
     shown: W,
     /// The terminal itself, where there is one and somebody types there.
     tty: Option<Box<dyn Tty>>,
+    /// The title of its window, where that has one.
+    title: Option<Title>,
 }
 
 /// Whether there is a person at this process's terminal. An agent that runs a command has none, so
@@ -81,6 +88,10 @@ impl Talk<Stdout> {
         let reads = move || read_lines(io::stdin().lock(), &lines);
         drop(spawn_named("mesh.typed", reads).map_err(cannot(USE))?);
         let talk = Self::new(typed, io::stdout());
+        // FIXME(BUILD.md 2.20, S2): a Windows console shows what sets a title as text, until a call
+        // of the system that nothing here makes yet.
+        let has_window = io::stdout().is_terminal() && !cfg!(windows);
+        let talk = if has_window { talk.titled(|name| env::var_os(name)) } else { talk };
         #[cfg(unix)]
         let talk = talk.at(Box::new(tty::Ends { typed: io::stdin(), shown: io::stdout() }));
         Ok(talk)
@@ -91,13 +102,20 @@ impl<W: Write> Talk<W> {
     /// Whoever types the lines of `typed` and reads `shown`.
     #[must_use]
     pub const fn new(typed: Receiver<Typed>, shown: W) -> Self {
-        Self { typed, shown, tty: None }
+        Self { typed, shown, tty: None, title: None }
     }
 
     /// The same person, at this terminal.
     #[cfg(any(unix, test))]
-    pub(super) fn at(self, tty: Box<dyn Tty>) -> Self {
-        Self { tty: Some(tty), ..self }
+    pub(super) fn at(mut self, tty: Box<dyn Tty>) -> Self {
+        self.tty = Some(tty);
+        self
+    }
+
+    /// The same person, at a terminal whose window has a title, if one with these variables has any.
+    pub(super) fn titled(mut self, var: impl Fn(&str) -> Option<OsString>) -> Self {
+        self.title = Title::of(var);
+        self
     }
 
     /// Whoever reads `shown`, where nobody can type.
@@ -122,6 +140,17 @@ impl<W: Write> Talk<W> {
     /// Rings the terminal's bell, which matters to nobody who cannot hear it.
     pub fn ring(&mut self) {
         drop(self.shown.write_all(b"\x07").and_then(|()| self.shown.flush()));
+    }
+
+    /// Shows this title on the terminal's window, or gives back the one that stood there before.
+    /// Another computer's name in it has to have gone through `asks::name`. It matters to nobody
+    /// whose window has none.
+    pub fn title(&mut self, title: Option<&str>) {
+        // The way that each line goes, so that it never stands within one.
+        let written = self.title.as_mut().and_then(|shown| shown.turn(title));
+        if let Some(written) = written {
+            drop(self.shown.write_all(written.as_bytes()).and_then(|()| self.shown.flush()));
+        }
     }
 
     /// How many columns the terminal has, if it says so.
@@ -190,6 +219,12 @@ impl<W: Write> Talk<W> {
     }
 }
 
+impl<W: Write> Drop for Talk<W> {
+    fn drop(&mut self) {
+        self.title(None);
+    }
+}
+
 /// Passes on the text of each line of `input` until that ends.
 fn read_lines(mut input: impl BufRead, lines: &Sender<Typed>) {
     let mut line = Vec::new();
@@ -226,7 +261,8 @@ fn text(line: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use std::hint::spin_loop;
-    use std::io::{BufReader, Read};
+    use std::io::{BufReader, LineWriter, Read};
+    use std::mem;
     use std::sync::{Arc, Mutex};
 
     use super::*;
@@ -471,6 +507,28 @@ mod tests {
         });
         read_lines(BufReader::new(person), &lines);
         assert_eq!(typed.try_recv().unwrap().line, "late");
+    }
+
+    #[test]
+    fn whoever_leaves_gives_the_window_its_title_back() {
+        let kept = Kept::default();
+        let shown = || String::from_utf8(mem::take(&mut *kept.shown.lock().unwrap())).unwrap();
+        let var = |name: &str| (name == "TERM").then(|| "xterm".into());
+        // It keeps what ends no line until somebody flushes it, as the output of a process does.
+        let mut talk = Talk::nobody(LineWriter::new(kept.clone())).titled(var);
+        talk.say("Hello.").unwrap();
+        talk.title(Some("42 minutes left"));
+        assert_eq!(shown(), "Hello.\n\x1b[22;0t\x1b]0;42 minutes left\x07");
+        talk.say("Goodbye.").unwrap();
+        assert_eq!(shown(), "Goodbye.\n");
+        drop(talk);
+        assert_eq!(shown(), "\x1b]0;\x07\x1b[23;0t");
+
+        // One without a title reads nothing of it.
+        let mut talk = Talk::nobody(kept.clone());
+        talk.title(Some("42 minutes left"));
+        drop(talk);
+        assert_eq!(shown(), "");
     }
 
     #[test]

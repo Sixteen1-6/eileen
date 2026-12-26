@@ -55,9 +55,17 @@ impl Noes {
 }
 
 /// The last characters of an agent's id, which are drawn at random.
-fn piece(agent: AgentId) -> String {
+pub(super) fn piece(agent: AgentId) -> String {
     let id = agent.to_string();
     id.get(id.len().saturating_sub(PIECE)..).unwrap_or(&id).to_owned()
+}
+
+/// Whether the person means this agent of this `label` when they type `named`, by the piece of its id
+/// that they read.
+pub(super) fn is_by_piece(named: &str, label: &str, agent: AgentId) -> bool {
+    let (label, piece) = (name(label), piece(agent));
+    let all = [format!("{label} #{piece}"), format!("#{piece}"), piece];
+    all.iter().any(|one| one.eq_ignore_ascii_case(named))
 }
 
 impl Asks {
@@ -123,9 +131,10 @@ impl Asks {
     pub(super) fn tells_of(&mut self, rule: Rule, ask: &Ask, now: Duration, out: &mut impl Out) {
         let who = &ask.who;
         let line = match rule {
-            Rule::Blocked => {
-                format!("{who} wants something that Eileen blocks, so it is told no.")
-            }
+            Rule::Blocked => format!(
+                "{who} wants something that Eileen blocks unless you allow everything, so it is \
+                 told no."
+            ),
             Rule::Unknown => format!(
                 "{who} wants something that this Eileen cannot show you, so it is told no. Update \
                  Eileen here."
@@ -177,12 +186,10 @@ impl Asks {
             return "You are asked about every agent already.".to_owned();
         }
         let is_named = |agent: &AgentKey, noes: &Noes| {
-            let (label, piece) = (name(&noes.label), piece(agent.1));
-            let by_piece = [format!("{label} #{piece}"), format!("#{piece}"), piece];
             named.is_empty()
                 || noes.label == named
-                || label == named
-                || by_piece.iter().any(|one| one.eq_ignore_ascii_case(named))
+                || name(&noes.label) == named
+                || is_by_piece(named, &noes.label, agent.1)
         };
         let meant = stopped.iter().filter(|(agent, noes)| is_named(agent, noes));
         let (meant, who): (Vec<_>, Vec<_>) =
