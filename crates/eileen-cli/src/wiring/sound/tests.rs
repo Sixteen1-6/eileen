@@ -169,7 +169,7 @@ fn machine() -> (Fake, Fake, Devices) {
     let sound = Sound {
         capture: Some(shared(microphone.clone())),
         playback: Some(shared(speakers.clone())),
-        loopback: None,
+        ..Sound::default()
     };
     (microphone, speakers, Devices { sound, privacy: "Settings > Microphone", asking: None })
 }
@@ -255,9 +255,31 @@ fn this_system_s_devices_are_made_and_none_opened() {
     assert_eq!(made, MADE, "what this system's own `devices` says it makes");
     let loopback = cfg!(any(windows, target_os = "linux"));
     assert_eq!(sound.loopback.is_some(), loopback, "a loopback where the system has one");
+    let tells = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+    assert_eq!(sound.elsewhere.is_some(), tells, "a look at other programs where it tells");
     assert!(!made.0 || !privacy.is_empty(), "a microphone comes with where to allow it");
     // Only made: neither read nor asked, which could bring up the system's dialog.
     assert_eq!(asking.is_some(), ASKS, "whether this system asks the person for the microphone");
+}
+
+/// What else runs on this computer matters to a run with its real microphone, and to no test.
+#[test]
+fn other_programs_are_looked_at_with_the_real_microphone_alone() {
+    let with_look = || {
+        let (_, _, mut devices) = machine();
+        devices.sound.elsewhere = Some(Arc::new(|| None));
+        devices
+    };
+    let sound = of(&RunArgs::default(), Sound::default(), true, with_look);
+    assert!(sound.elsewhere.is_some(), "a normal run looks");
+
+    let recording = Sound { capture: Some(shared(Fake::default())), ..Sound::default() };
+    let args = RunArgs { audio_source: Some("wav:said.wav".to_owned()), ..RunArgs::default() };
+    let sound = of(&args, recording, true, with_look);
+    assert!(sound.elsewhere.is_none(), "not beside a recording");
+
+    let sound = of(&RunArgs::default(), Sound::default(), false, with_look);
+    assert!(sound.elsewhere.is_none(), "nor in a run with no speech process");
 }
 
 /// Every case of the one rule: a person who starts a run at a terminal, not muted, is turning
@@ -515,9 +537,9 @@ fn a_recording_alone_is_answered_aloud_and_a_capture_alone_hears_nothing() {
     for (flag, args) in &tests()[..2] {
         let (recording, file) = (Fake::default(), Fake::default());
         let named = if args.audio_source.is_some() {
-            Sound { capture: Some(shared(recording.clone())), playback: None, loopback: None }
+            Sound { capture: Some(shared(recording.clone())), ..Sound::default() }
         } else {
-            Sound { capture: None, playback: Some(shared(file.clone())), loopback: None }
+            Sound { playback: Some(shared(file.clone())), ..Sound::default() }
         };
         let (_, speakers, devices) = machine();
         let given = || {

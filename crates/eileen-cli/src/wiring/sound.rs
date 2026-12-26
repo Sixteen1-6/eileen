@@ -60,6 +60,9 @@
 //!   The first line of a run with both real devices says what is taken out ([`heard_line`]):
 //!   without a loopback, music or a video the computer plays still reaches her, so it suggests
 //!   headphones while one plays. A test's recording never comes with the real loopback.
+//! - **Other programs that use sound.** On a Mac a run with the real microphone also gets a look
+//!   at who else captures or plays (`eileen_audio::elsewhere`), so a call in another app keeps
+//!   Eileen quiet. Windows and Linux have no such look yet.
 //!
 //! Prior art read, ideas only: Handy (`src-tauri/src/managers/audio.rs` and `notices.rs`, commit
 //! da0efb5e43), Zed (`crates/audio/src/audio_pipeline.rs` and
@@ -76,6 +79,7 @@ use std::io::IsTerminal;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use eileen_audio::elsewhere::Look;
 use eileen_audio::{
     AudioError, AudioSink, AudioSource, AudioStream, CaptureCallback, Refusal, RenderCallback,
     SharedSink, SharedSource, StreamFormat, StreamHealth,
@@ -106,6 +110,10 @@ pub struct Sound {
     /// real loopback where the system has one (Windows and Linux), taken only with the real
     /// microphone. Without it, as on macOS, Eileen's own PCM is the reference.
     pub loopback: Option<SharedSource>,
+    /// What other programs do with sound, where this system tells (macOS), taken only with the
+    /// real microphone: a call there keeps Eileen quiet, and a test must not depend on what else
+    /// runs on the computer.
+    pub elsewhere: Option<Look>,
 }
 
 impl fmt::Debug for Sound {
@@ -114,6 +122,7 @@ impl fmt::Debug for Sound {
             .field("capture", &self.capture.is_some())
             .field("playback", &self.playback.is_some())
             .field("loopback", &self.loopback.is_some())
+            .field("elsewhere", &self.elsewhere.is_some())
             .finish()
     }
 }
@@ -170,7 +179,12 @@ pub fn devices(_platform: &Platform) -> Devices {
     let (capture, playback) = (eileen_audio::microphone(), eileen_audio::speakers());
     let loopback = Some(eileen_audio::loopback());
     Devices {
-        sound: Sound { capture: Some(capture), playback: Some(playback), loopback },
+        sound: Sound {
+            capture: Some(capture),
+            playback: Some(playback),
+            loopback,
+            elsewhere: None,
+        },
         privacy: "Settings > Privacy & security > Microphone, desktop apps included",
         asking: None,
     }
@@ -192,7 +206,12 @@ pub fn devices(platform: &Platform) -> Devices {
     let playback = eileen_audio::speakers(&threads);
     let loopback = Some(eileen_audio::loopback(&threads));
     Devices {
-        sound: Sound { capture: Some(capture), playback: Some(playback), loopback },
+        sound: Sound {
+            capture: Some(capture),
+            playback: Some(playback),
+            loopback,
+            elsewhere: None,
+        },
         privacy: "the desktop's sound settings",
         asking: None,
     }
@@ -219,7 +238,12 @@ pub fn devices(_platform: &Platform) -> Devices {
     Devices {
         // No loopback: macOS' Core Audio tap is not built, and needs its own permission
         // (docs/MACOS.md section 3), so her own PCM is the reference.
-        sound: Sound { capture: Some(capture), playback: Some(playback), loopback: None },
+        sound: Sound {
+            capture: Some(capture),
+            playback: Some(playback),
+            loopback: None,
+            elsewhere: Some(eileen_audio::elsewhere::programs()),
+        },
         privacy: "System Settings > Privacy & Security > Microphone, under the app this run was \
                   started from, such as its terminal",
         asking: Some(Box::new(Mac)),
@@ -324,11 +348,13 @@ pub fn of(
     let real =
         if wants.speakers { real(wants, speech, clock, devices()) } else { Sound::default() };
     // The real loopback goes only with the real microphone, never beside a test's recording.
-    let loopback = if named.capture.is_none() { real.loopback } else { None };
+    let (loopback, elsewhere) =
+        if named.capture.is_none() { (real.loopback, real.elsewhere) } else { (None, None) };
     Sound {
         capture: named.capture.or(real.capture),
         playback: named.playback.or(real.playback),
         loopback,
+        elsewhere,
     }
 }
 
@@ -351,9 +377,11 @@ struct Start {
 
 /// The real `devices` a run `wants`, for a run with a speech process, and nothing without one.
 fn real(wants: Wants, speech: bool, clock: &Arc<dyn Clock>, devices: Devices) -> Sound {
-    let Devices { sound: Sound { capture, playback, loopback }, privacy, asking } = devices;
+    let Devices { sound: Sound { capture, playback, loopback, elsewhere }, privacy, asking } =
+        devices;
     let capture = capture.filter(|_| wants.microphone);
     let loopback = loopback.filter(|_| capture.is_some());
+    let elsewhere = elsewhere.filter(|_| capture.is_some());
     let playback = playback.filter(|_| wants.speakers);
     if !speech && (capture.is_some() || playback.is_some()) {
         tracing::warn!(
@@ -410,6 +438,7 @@ fn real(wants: Wants, speech: bool, clock: &Arc<dyn Clock>, devices: Devices) ->
             shared(Told { end, words: speakers, clock: Arc::clone(clock) })
         }),
         loopback,
+        elsewhere,
     }
 }
 

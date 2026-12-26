@@ -11,7 +11,7 @@ use eileen_audio::{AudioConfig, component};
 use eileen_contracts::core_io::{Effect, Input};
 use eileen_contracts::ids::{Envelope, MonoTime, SessionId, TraceCtx, WallTime};
 use eileen_contracts::ports::{
-    Backpressure, ComponentCtx, ComponentError, EffectSource, InputSink, ShutdownSignal,
+    Backpressure, Component, ComponentCtx, ComponentError, EffectSource, InputSink, ShutdownSignal,
 };
 use eileen_rt::channel::{self, Receiver, Sender};
 use eileen_stdx::soft_assert::{self, Mode};
@@ -107,7 +107,11 @@ impl Running {
     /// Starts the component on `config`, with an input queue of `inputs` that the test empties
     /// only when it reads it. The task first runs at the test's next wait.
     pub(crate) fn start(config: &AudioConfig, inputs: usize) -> Self {
-        let audio = component(config);
+        Self::of(component(config), inputs)
+    }
+
+    /// Starts any `component` of this crate in the same way.
+    pub(crate) fn of(component: Box<dyn Component>, inputs: usize) -> Self {
         let (effects, effects_rx) = channel::bounded("test.effects", nz(64));
         let (inputs_tx, inputs) = channel::bounded("test.inputs", nz(inputs));
         let (stop, stop_rx) = watch::channel(false);
@@ -118,7 +122,7 @@ impl Running {
             session: SessionId::from_parts(1, 1),
             shutdown: Box::new(Stop(stop_rx)),
         };
-        let task = eileen_rt::task::spawn("test.audio", audio.start(ctx));
+        let task = eileen_rt::task::spawn("test.audio", component.start(ctx));
         Self { effects, inputs, stop, task }
     }
 
