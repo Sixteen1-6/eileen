@@ -329,12 +329,15 @@ async fn a_worker_s_pre_tool_use_waits_for_the_core_s_decision() {
         panic!("a PreToolUse for the core");
     };
     assert_eq!((session, tool_name.as_str()), (ws(1), "Bash"));
-    let ask = HookDecision::Ask { reason: "Eileen: tier 2, asking the user".to_owned() };
+    let reason = "Eileen: tier 2, asking the user".to_owned();
+    let ask = HookDecision::Ask { reason, words: Some("Eileen: for you".to_owned()) };
     let reply = HookReply::PreToolUse { request, decision: ask };
     rig.effects.send(effect(Effect::Hook(ws(1), reply))).await.unwrap();
     let (code, reply) = answer(conn).await;
     assert_eq!(code, 200);
     assert_eq!(decision(&reply), Some("ask"), "the core's decision, as the CLI reads it");
+    let words = reply.pointer("/hookSpecificOutput/additionalContext").and_then(Value::as_str);
+    assert_eq!(words, Some("Eileen: for you"), "with its words for the model");
 }
 
 #[tokio::test]
@@ -618,7 +621,7 @@ async fn two_waiting_hooks_each_get_their_own_decision() {
     assert_ne!(first_number, second_number);
     for (number, decision) in [
         (second_number, HookDecision::Deny { reason: "Eileen: second".to_owned() }),
-        (first_number, HookDecision::Ask { reason: "Eileen: first".to_owned() }),
+        (first_number, HookDecision::Ask { reason: "Eileen: first".to_owned(), words: None }),
     ] {
         let reply = HookReply::PreToolUse { request: number, decision };
         rig.effects.send(effect(Effect::Hook(ws(1), reply))).await.unwrap();
@@ -640,7 +643,7 @@ async fn a_decision_naming_another_session_does_not_answer_the_hook() {
     let (_, number) = next_pre_tool_use(&mut rig).await;
     let ask = |reason: &str| HookReply::PreToolUse {
         request: number,
-        decision: HookDecision::Ask { reason: reason.to_owned() },
+        decision: HookDecision::Ask { reason: reason.to_owned(), words: None },
     };
     rig.effects.send(effect(Effect::Hook(ws(2), ask("Eileen: wrong session")))).await.unwrap();
     rig.effects.send(effect(Effect::Hook(ws(1), ask("Eileen: right session")))).await.unwrap();

@@ -11,6 +11,7 @@ use eileen_contracts::record::StubScriptLine;
 use eileen_stdx::clock::{self, Clock as _};
 use serde_json::{Value, json};
 
+use crate::guard::{Call, DONT_ASK, Guard};
 use crate::{RunError, Script};
 
 /// The longest stdin line read, the same cap the harness puts on the CLI's stdout lines; a
@@ -31,11 +32,15 @@ const NOT_ANSWERED: &str = "the stub harness answers only the initialize, mcp_st
 const BYPASS: &str = "bypassPermissions";
 
 /// The CLI's permission modes (<https://code.claude.com/docs/en/permission-modes>).
-const MODES: [&str; 6] = ["default", "acceptEdits", "plan", "auto", "dontAsk", BYPASS];
+const MODES: [&str; 6] = ["default", "acceptEdits", "plan", "auto", DONT_ASK, BYPASS];
 
 /// The text of the error the stub refuses a permission mode with. The CLI's own words for it are
 /// not recorded, so no driver may read them.
 const MODE_REFUSED: &str = "the stub harness does not enter that permission mode";
+
+/// Why no guard is asked in the modes that Eileen puts no session into.
+const OTHER_MODE: &str = "the stub plays a call only in the permission mode dontAsk or the CLI's \
+                          own bypass";
 
 /// How a played script ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,11 +173,13 @@ pub(crate) fn read_input(mut reader: impl BufRead, queue: &SyncSender<Input>) {
 /// Plays `script` to `out`, serving `input` as it plays: an interrupt is answered between any
 /// two lines and during a delay or a wait, and ends the delays of a turn that has begun
 /// ([`Turn`]), and a user line is kept for the next `AwaitUser`. `may_bypass` says whether the
-/// session was started so that it may enter the CLI's own bypass.
+/// session was started so that it may enter the CLI's own bypass. The `guard` is asked about each
+/// `PermissionRequest`, or the run ends there with why there is none.
 pub(crate) fn play(
     script: &Script,
     may_bypass: bool,
     input: &Receiver<Input>,
+    guard: Result<&Guard, &'static str>,
     out: &mut impl Write,
 ) -> Result<Ending, RunError> {
     let servers = script
@@ -195,6 +202,7 @@ pub(crate) fn play(
         servers,
         may_bypass,
         mode: None,
+        guard,
     };
     for (line, step, event) in script.steps() {
         player.drain()?;
@@ -221,8 +229,8 @@ pub(crate) fn play(
                     return Ok(Ending::InputClosed);
                 }
             }
-            StubScriptLine::PermissionRequest { .. } => {
-                return Err(RunError::NotPlayed { line });
+            StubScriptLine::PermissionRequest { tool_name, tool_input } => {
+                player.asks(line, tool_name, tool_input)?;
             }
         }
     }
@@ -247,8 +255,8 @@ enum Turn {
 struct Player<'a, W> {
     input: &'a Receiver<Input>,
     out: &'a mut W,
-    /// User lines read and not yet taken by an `AwaitUser`: the CLI queues a message sent
-    /// during a turn for the next one.
+    /// User lines read and not yet taken by an `AwaitUser`. The CLI reads one that comes during a
+    /// turn in that turn or in the next. Here it always waits.
     users: usize,
     /// Whether stdin has closed.
     closed: bool,
@@ -262,6 +270,8 @@ struct Player<'a, W> {
     may_bypass: bool,
     /// The permission mode a control request put the session into, once one did.
     mode: Option<&'static str>,
+    /// Whom the session's settings have the CLI ask before a tool runs, or why nobody is.
+    guard: Result<&'a Guard, &'static str>,
 }
 
 /// Whether `event` is a `system/init`.
@@ -316,6 +326,32 @@ impl<W: Write> Player<'_, W> {
             "session_id": self.session_id,
         });
         self.write(event.to_string().as_bytes())
+    }
+
+    /// Asks the guard about a call before it runs. The script goes on only when that decides
+    /// nothing and the CLI's own rules let the call run. The next lines then say what it did.
+    fn asks(&mut self, line: usize, tool: &str, input: &Value) -> Result<(), RunError> {
+        let guard = self.guard.map_err(|why| RunError::NoGuard { line, why })?;
+        let mode = self.mode.unwrap_or(DONT_ASK);
+        if ![DONT_ASK, BYPASS].contains(&mode) {
+            return Err(RunError::NoGuard { line, why: OTHER_MODE });
+        }
+        let session = self.session_id.clone();
+        let call = Call { line, session: session.as_deref(), mode, tool, input };
+        if guard.seen {
+            self.write(call.started().to_string().as_bytes())?;
+        }
+        let answer = guard
+            .asks(&call, clock::system())
+            .map_err(|source| RunError::Guard { line, source })?;
+        if guard.seen {
+            self.write(call.response(&answer).to_string().as_bytes())?;
+        }
+        match answer.decision {
+            Some(decision) => Err(RunError::NotPlayed { line, decision }),
+            None if guard.leaves(tool, mode == BYPASS) => Ok(()),
+            None => Err(RunError::NotListed { line, tool: tool.to_owned() }),
+        }
     }
 
     /// Acts on one stdin line. Each reply is the `control_response` envelope Eileen sends the
