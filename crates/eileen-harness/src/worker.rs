@@ -206,6 +206,7 @@ fn needs_init(line: &Line) -> bool {
         Line::Assistant(_)
         | Line::ToolResults(_)
         | Line::TextDelta(_)
+        | Line::MessageStart
         | Line::Partial
         | Line::Malformed { .. } => true,
         Line::Result(result) => !result.is_error,

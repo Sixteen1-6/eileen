@@ -414,6 +414,17 @@ mod tests {
         assert_eq!(ignored.screen(true), None, "and nothing for the screen");
     }
 
+    /// The harness puts an empty line after each of a turn's texts. So what comes before a tool
+    /// call does not wait for the words after it, and a marker there stands at a line's start.
+    #[test]
+    fn an_empty_line_ends_a_text_for_what_is_spoken_and_for_the_marker_after_it() {
+        let mut cutter = Cutter::default();
+        assert_eq!(cutter.push("Let me check that."), Vec::<String>::new(), "it may go on");
+        assert_eq!(cutter.push("\n\n"), ["Let me check that."]);
+        assert_eq!(cutter.push("---hud---\n| Four |\n"), Vec::<String>::new());
+        assert_eq!(cutter.screen(false), Some("| Four |"));
+    }
+
     #[test]
     fn the_ignore_marker_is_taken_out_and_noted_wherever_it_stands() {
         for (text, ignored, spoken) in [

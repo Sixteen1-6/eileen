@@ -107,12 +107,17 @@ impl RetryCause {
     }
 }
 
+/// Whether the CLI wrote an `assistant` line itself: its own name stands in place of a model's.
+pub(super) fn written_by_the_cli(line: &Value) -> bool {
+    line.pointer("/message/model").and_then(Value::as_str) == Some(SYNTHETIC)
+}
+
 /// An `assistant` line with `content` as the CLI's own word that a call to the model failed, if it
-/// is one: marked with a cause, under the CLI's own name in place of a model's, and nothing but
-/// text. Anything else is the model's, whatever the mark says.
+/// is one: marked with a cause, written by the CLI, and nothing but text. Anything else is not,
+/// whatever the mark says.
 pub(super) fn call_failed(value: &Value, content: &[Value]) -> Option<CallFailed> {
     let cause = value.get("error").and_then(Value::as_str)?;
-    let own = value.pointer("/message/model").and_then(Value::as_str) == Some(SYNTHETIC);
+    let own = written_by_the_cli(value);
     let words = content
         .iter()
         .map(|block| (str_at(block, "type") == "text").then(|| str_at(block, "text")))
@@ -148,7 +153,7 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::{CallFailed, MAX_KIND_BYTES, RetryCause};
-    use crate::stream::{Line, parse, worker_events};
+    use crate::stream::{Block, Line, parse, worker_events};
 
     fn read(line: &Value) -> Line {
         parse(line.to_string().as_bytes(), &Redactor::new())
@@ -188,10 +193,15 @@ mod tests {
             (json!([words, skill]), "a skill's call after words"),
         ]
         .map(|(content, what)| (line(billing(), own, &content), what));
-        let named = (line(billing(), "a-model", &json!([words])), "words under a model's name");
-        let unmarked = (line(Value::Null, own, &json!([words])), "words without a mark");
-        for (model, what) in models.into_iter().chain([named, unmarked]) {
+        for (model, what) in models {
             assert!(matches!(model, Line::Assistant(_)), "{what}: {model:?}");
+        }
+        let said = || Untrusted::new("> API Error".to_owned());
+        for (message, block, what) in [
+            (line(billing(), "a-model", &json!([words])), Block::Text(said()), "a model's words"),
+            (line(Value::Null, own, &json!([words])), Block::Own(said()), "words without a mark"),
+        ] {
+            assert_eq!(message, Line::Assistant(vec![block]), "{what}");
         }
     }
 }
