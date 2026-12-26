@@ -568,7 +568,7 @@ behind the rules of `eileen-desktop` ([WP5](WP5-desktop.md)). It comes in steps.
   bars, menus and helpers. A window to the user is an ordinary one, a dialog that its app waits for
   or one that floats above the others (levels 0, 8 and 3), which shows and is at least 40 points
   wide and high. Where macOS asks for the user's finger or password the window counts on any level,
-  because nothing may come in front of that question.
+  also while another app is in front, because nothing may come in front of that question.
 - **The one in front** is the first window of the process in front that is no palette, and with
   Accessibility the one that has the keys. `NSWorkspace` knows the app in front only as of the last
   time that the process ran its main loop. So this asks `GetFrontProcess`, which Apple has had

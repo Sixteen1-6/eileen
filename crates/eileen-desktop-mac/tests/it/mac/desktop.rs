@@ -160,6 +160,19 @@ async fn an_app_that_hangs_keeps_nobody_waiting() {
     other.quit().await;
 }
 
+/// The list knows such an app by its name alone, and the user can turn to another one while it asks.
+#[tokio::test]
+async fn a_question_for_the_person_is_listed_behind_another_app_too() {
+    let asks = App::open("coreautha", &["high:100,120,300,200"]).await;
+    let other = App::open("Comes After", &["window:160,380,500,300"]).await;
+    assert_eq!(front().map(|front| front.pid), Some(other.pid));
+    let listed = of(&asks);
+    let there: Vec<_> = listed.iter().map(|one| (one.process.as_str(), one.frame_rect)).collect();
+    assert_eq!(there, [("coreautha", Rect { x: 100, y: 120, w: 300, h: 200 })]);
+    other.quit().await;
+    asks.quit().await;
+}
+
 /// While nothing asks for the user's finger or password, no window says that something does: such a
 /// one keeps Eileen from every other window.
 #[test]
