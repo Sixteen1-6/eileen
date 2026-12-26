@@ -7,16 +7,20 @@
 //!
 //! The classes are tried in one fixed order on the final path, and the first that matches
 //! wins: `Credential` and `BrowserProfile`, then `GitInternals`, then `SkillSnapshot`, then
-//! `JobFolder` and `JobTemp`, then `EileenData`, then `Toolchain`, then `Elsewhere`. A path is
-//! `GitInternals` when it is flagged and its final path lies inside the job's folders, or when
-//! its final path lies inside the job repository's git or common directory. It is flagged when
-//! a component of either string is `.git` by git's `core.protectNTFS` rule (`.git` in any ASCII
-//! case, then only dots and spaces up to the end of the component or a colon, which covers
-//! `::$INDEX_ALLOCATION`), or one of the short names NTFS gives `.git` (`GIT~<n>`, and `GI`,
-//! four hex digits and `~<n>`), or when the caller found an ancestor of the final path that
-//! holds a git directory. A flagged path of any other class keeps that class and sets
-//! `git_component`, so another repository's `.git\config` is `Elsewhere` and another job's
-//! worktree's `.git` file is `EileenData`.
+//! `ProgramSettings`, then `JobFolder` and `JobTemp`, then `EileenData`, then `Toolchain`, then
+//! `Elsewhere`. A path is `GitInternals` when it is flagged and its final path lies inside the
+//! job's folders, or when its final path lies inside the job repository's git or common
+//! directory. It is flagged when a component of either string is `.git` by git's
+//! `core.protectNTFS` rule (`.git` in any ASCII case, then only dots and spaces up to the end of
+//! the component or a colon, which covers `::$INDEX_ALLOCATION`), or one of the short names NTFS
+//! gives `.git` (`GIT~<n>`, and `GI`, four hex digits and `~<n>`), or when the caller found an
+//! ancestor of the final path that holds a git directory. A flagged path of any other class keeps
+//! that class and sets `git_component`, so another repository's `.git\config` is `Elsewhere` and
+//! another job's worktree's `.git` file is `EileenData`.
+//!
+//! A path whose final path lies inside the job's folders is `ProgramSettings` when it has a name
+//! from which programs start by themselves, such as `.vscode` or `.envrc`. `program_settings` has
+//! the list with its reasons and says which names of either string count.
 //!
 //! How a path matches a folder errs strict both ways. The classes that can give a lower tier
 //! than `Elsewhere` (the job's folders, its temporary folders, its git directories, the
@@ -82,6 +86,7 @@ use eileen_contracts::core_io::PathClass;
 pub use eileen_platform::{PathForm, PathProbe};
 
 pub mod place;
+mod program_settings;
 pub(crate) mod repository;
 pub(crate) mod shell;
 mod trail;
@@ -164,8 +169,9 @@ pub(crate) fn classify_new(
             Some(class) => class,
             None if unclear => PathClass::Unknown,
             None => {
-                let class = class_in(&at, git_component, scope, form);
+                let written = Parsed::new(path.written, form);
                 let there = at.parts.len().saturating_sub(new);
+                let class = class_in(&at, there, &written, git_component, scope, form);
                 if !short_name_hides(&at, there, scope, form) {
                     class
                 } else if matches!(class, PathClass::SkillSnapshot | PathClass::EileenData) {
@@ -229,8 +235,15 @@ fn tier_three(
 }
 
 /// The rest of the class order, for a clear final path that is no credential or browser
-/// profile.
-fn class_in(at: &Parsed, git_component: bool, scope: &PathScope, form: PathForm) -> PathClass {
+/// profile, of which the first `there` components exist, and the path as `written`.
+fn class_in(
+    at: &Parsed,
+    there: usize,
+    written: &Parsed,
+    git_component: bool,
+    scope: &PathScope,
+    form: PathForm,
+) -> PathClass {
     let matched = |folders: &[String], how: Match| {
         folders.iter().any(|folder| at.within(&Parsed::new(folder, form), how))
     };
@@ -247,7 +260,7 @@ fn class_in(at: &Parsed, git_component: bool, scope: &PathScope, form: PathForm)
     } else if near(snapshot) {
         PathClass::EileenData
     } else if job {
-        job_class(at, scope, form)
+        job_class(at, there, written, scope, form)
     } else if matched(scope.data(), Match::Broad) {
         PathClass::EileenData
     } else if strict(&scope.toolchains) {
@@ -305,10 +318,23 @@ impl PathScope {
     }
 }
 
-/// `JobFolder` or `JobTemp` for a path inside the job's folders: the folder that holds it most
+/// The class of a path inside the job's folders: `ProgramSettings` for one with a name from which
+/// programs start by themselves, else `JobFolder` or `JobTemp`. The folder that holds it most
 /// closely decides, so a temporary folder inside the worktree is `JobTemp`.
-fn job_class(at: &Parsed, scope: &PathScope, form: PathForm) -> PathClass {
-    match (depth(at, &scope.job_folders, form), depth(at, &scope.job_temp, form)) {
+fn job_class(
+    at: &Parsed,
+    there: usize,
+    written: &Parsed,
+    scope: &PathScope,
+    form: PathForm,
+) -> PathClass {
+    let folder = depth(at, &scope.job_folders, form);
+    let temp = depth(at, &scope.job_temp, form);
+    let root = folder.max(temp).unwrap_or_default();
+    if program_settings::has_one(&written.parts, &at.parts, root..there, form) {
+        return PathClass::ProgramSettings;
+    }
+    match (folder, temp) {
         (Some(folder), Some(temp)) if folder > temp => PathClass::JobFolder,
         (_, Some(_)) => PathClass::JobTemp,
         _ => PathClass::JobFolder,
