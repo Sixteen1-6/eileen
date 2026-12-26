@@ -1,136 +1,89 @@
 #!/bin/bash
-# Tries the Mac crate on a hosted Mac, plants mistakes in it, and shows it real browsers. It never merges.
+# Asks the hosted Macs two things: which apps count as openers of web pages, by where they are and how they are
+# signed, and how long it takes to bring a window forward. It never merges.
 cd "$(dirname "$0")/.." || exit 1
 T=$(mktemp -d)
 export LC_ALL=C
 cap() { perl -e 'alarm shift; exec @ARGV or exit 127' "$@"; }
 title() { echo; echo "=== $* ($(date +%T))"; }
-build() { # a program and the frameworks that it needs
-  local name=$1; shift
-  cc -fobjc-arc -Wno-deprecated-declarations -framework AppKit -framework ApplicationServices -framework CoreAudio -framework AudioToolbox -framework CoreServices "$@" -o "$T/$name" "trial/$name.m" || exit 1
-}
-build probe; build fixture
+build() { local name=$1; shift; cc -fobjc-arc -Wno-deprecated-declarations -framework AppKit -framework ApplicationServices -framework CoreAudio -framework AudioToolbox -framework CoreServices "$@" -o "$T/$name" "trial/$name.m" || exit 1; }
+build probe; build fixture; build front
 probe() { cap 20 "$T/probe" "$@"; }
 sw_vers | tr '\n' ' '; echo; probe
-E=target/debug/eileen-desktop
-make_ours() { [ -x "$E" ] && return; title "building eileen-desktop"; cargo build -q -p eileen-desktop --locked 2>&1 | tail -20; ls -la "$E"; }
-told() { cap 20 "$E" call desktop_windows '{"include_minimized":true}' 2>&1 | python3 -I trial/told.py "$@"; }
-tests() { cargo nextest run -p eileen-desktop-mac --locked --no-fail-fast "$@" 2>&1 | grep -v -E "^ *(Compiling|Downloaded|Downloading)"; }
+L=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
-ours() {
-  title "the tests of the Mac crate"; tests -E 'not test(/how_long/)' | tail -200
-  local round
-  for round in 2 3; do title "once more: $round"; tests -E 'not test(/how_long/)' | grep -E "^ *(FAIL|TIMEOUT|SIG|SLOW|LEAK)|panicked|left:|right:|Summary" | cut -c1-260 | head -40; done
-  title "how long each change takes"; tests --no-capture -E 'test(/how_long/)' | grep -E "^  [a-z]|panicked|Summary" | cut -c1-200
-}
-
-begin() { # an app of our own, by this name
-  local name=$1
-  mkdir -p "$T/$name.app/Contents/MacOS"
-  cp "$T/fixture" "$T/$name.app/Contents/MacOS/fixture"
-  cat > "$T/$name.app/Contents/Info.plist" <<PLIST
+plist() { # id, name, what it opens
+  cat <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>dev.eileen.$name</string>
-<key>CFBundleName</key><string>$name</string>
+<key>CFBundleIdentifier</key><string>$1</string>
+<key>CFBundleName</key><string>$2</string>
 <key>CFBundleExecutable</key><string>fixture</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
+$3
 </dict></plist>
 PLIST
+}
+LEAN='<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array></dict></array><key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeRole</key><string>Viewer</string><key>LSItemContentTypes</key><array><string>public.html</string></array></dict></array>'
+FULL='<key>CFBundleShortVersionString</key><string>1.0</string><key>CFBundleVersion</key><string>1</string><key>CFBundleURLTypes</key><array><dict><key>CFBundleTypeRole</key><string>Viewer</string><key>CFBundleURLName</key><string>Web site URL</string><key>CFBundleURLSchemes</key><array><string>http</string><string>https</string></array></dict></array><key>CFBundleDocumentTypes</key><array><dict><key>CFBundleTypeName</key><string>HTML document</string><key>CFBundleTypeRole</key><string>Viewer</string><key>LSHandlerRank</key><string>Default</string><key>LSItemContentTypes</key><array><string>public.html</string></array></dict></array>'
+
+begin() { # folder, name, what it opens, whether to sign
+  local folder=$1 name=$2 opens=$3 sign=$4 app="$1/$2.app"
+  mkdir -p "$app/Contents/MacOS"
+  cp "$T/fixture" "$app/Contents/MacOS/fixture"
+  plist "dev.eileen.$name" "$name" "$opens" > "$app/Contents/Info.plist"
+  [ "$sign" = sign ] && codesign -f -s - "$app" 2>&1 | tail -1
   O="$T/$name.orders"; : > "$O"
-  open -n "$T/$name.app" --args "$O"
+  open -n "$app" --args "$O"
   for _ in $(seq 50); do [ -s "$O.pid" ] && break; sleep 0.1; done
-  P=$(cat "$O.pid"); echo "$name is $P"
+  P=$(cat "$O.pid"); echo "$name is $P in $app"
 }
 tell() { local app=$1; shift; echo "$*" >> "$T/$app.orders"; }
+known() { probe browsers | tr ' ' '\n' | grep -c "dev.eileen.$1$"; }
+
+openers() {
+  local one folder name opens sign
+  mkdir -p "$PWD/target/tmp" "$HOME/Applications" "$HOME/Library/Caches/trial"
+  for one in "$T|InTemp|$LEAN|none" "$PWD/target/tmp|InTarget|$LEAN|none" "$PWD/target/tmp|InTargetSigned|$LEAN|sign" \
+             "$PWD/target/tmp|InTargetFull|$FULL|none" "$PWD/target/tmp|InTargetBoth|$FULL|sign" "$T|InTempBoth|$FULL|sign" \
+             "$HOME/Applications|InHome|$LEAN|none" "$HOME/Library/Caches/trial|InCaches|$FULL|sign" "/Applications|InApplications|$LEAN|none" \
+             "/Applications|InApplicationsBoth|$FULL|sign"; do
+    IFS='|' read -r folder name opens sign <<< "$one"
+    title "$name"
+    begin "$folder" "$name" "$opens" "$sign"
+    echo "  known at once $(known "$name"), "; sleep 1; echo "  after 1 s $(known "$name")"; sleep 3; echo "  after 4 s $(known "$name")"
+  done
+  title "all of them now"
+  probe browsers | cut -c1-900
+  title "told to register them"
+  for one in "$T/InTemp.app" "$PWD/target/tmp/InTarget.app" "$PWD/target/tmp/InTargetBoth.app"; do "$L" -f "$one"; done
+  sleep 1; for name in InTemp InTarget InTargetBoth; do echo "  $name $(known "$name")"; done
+  title "what Launch Services has of them"
+  cap 60 "$L" -dump | grep -A 40 -E "path: .*In(Temp|Target|TargetBoth|Applications)\.app" | grep -E "path:|flags:|bundle flags|trust|claimed|reg date|identifier:|bindings|plist flags|directory:" | head -60
+  for name in InTemp InTarget InTargetSigned InTargetFull InTargetBoth InTempBoth InHome InCaches InApplications InApplicationsBoth; do tell "$name" quit; done
+}
+
 number() { probe state "$(cat "$T/$1.orders.pid")" | grep "'$2'" | sed 's/.*window \([0-9]*\).*/\1/' | head -1; }
-following() { "$T/probe" follow "$1" "$2" "$3" & F=$!; sleep 0.5; }
 
-out() { # what a window's own element says once its app shows it no more
-  begin Own; local own=$P
-  begin Other; local other=$P
-  tell Own open Hides 100 300 400 240; sleep 0.3
-  tell Own open Left 200 260 400 240; sleep 0.3
-  tell Own open Right 300 220 400 240; sleep 0.3
-  tell Other open Far 500 200 400 300; sleep 0.8
-  probe front "$own"; sleep 0.5; tell Own panel Tools; sleep 0.5
-  local hides left right tools
-  hides=$(number Own Hides); left=$(number Own Left); right=$(number Own Right); tools=$(number Own Tools)
-  echo "hides $hides, left $left, right $right, tools $tools"
-  title "a window that its app takes off the screen, and shows again"
-  following "$own" "$hides" 3500; tell Own out Hides; sleep 1.5; tell Own back Hides; wait $F
-  title "a panel that shows only while its app is in front"
-  following "$own" "$tools" 4000; probe front "$other"; sleep 1.5; probe front "$own"; wait $F
-  title "a window that becomes a tab behind another one, and is chosen"
-  following "$own" "$left" 5000; tell Own tab Right Left; sleep 1; tell Own choose Right; sleep 1.5; tell Own choose Left; wait $F
-  probe list | grep -E "Own|active"
-  tell Own quit; tell Other quit; sleep 0.5
+fronts() {
+  begin "$T" Own ""; local own=$P
+  begin "$T" Other ""; local other=$P
+  tell Own open One 100 300 400 240; tell Own open Two 200 260 400 240; sleep 0.5
+  tell Other open Far 300 200 400 300; sleep 1
+  local one two far how round
+  one=$(number Own One); two=$(number Own Two); far=$(number Other Far)
+  echo "one $one, two $two of $own; far $far of $other"
+  for round in 1 2 3; do for how in plain ignoring carbon none; do
+    title "$how, round $round"
+    cap 20 "$T/front" "$other" "$far" ignoring; sleep 0.6
+    echo " from another app:"; cap 20 "$T/front" "$own" "$one" "$how"; sleep 0.6
+    echo " within the app:"; cap 20 "$T/front" "$own" "$two" "$how"; sleep 0.6
+    echo " to the one that is in front:"; cap 20 "$T/front" "$own" "$two" "$how"; sleep 0.6
+  done; done
+  tell Own quit; tell Other quit
 }
 
-mistakes() { title "planted mistakes, $1"; RUSTFLAGS="--cap-lints warn" python3 -I trial/mistakes.py "$1"; }
-
-both() { # what the system says of a process's windows, and what eileen-desktop makes of it
-  probe state "$1" | cut -c1-420; told "$1"
-}
-
-chromium() { # the app's name, its bundle id, its own word for private, its languages
-  local app=$1 id=$2 flag=$3; shift 3
-  local program="/Applications/$app.app/Contents/MacOS/$app"
-  "$program" --version
-  run() { "$program" --user-data-dir="$dir" --no-first-run --no-default-browser-check --disable-search-engine-choice-screen --use-mock-keychain --password-store=basic --remote-debugging-port=9222 "$@" > /dev/null 2>&1 & }
-  for language in "$@"; do
-    title "$app in $language"
-    defaults write "$id" AppleLanguages -array "$language"
-    local dir="$T/$id-$language" pid=
-    run "https://example.com/?ordinary"
-    for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 1; pid=$(probe pid "$id"); [ -n "$pid" ] && [ "$(probe state "$pid" | grep -c 'Title=')" -gt 0 ] && break; done
-    [ -z "$pid" ] && { echo "did not start"; continue; }
-    sleep 1; both "$pid"
-    run "$flag" "https://example.com/?private"; sleep 2.5; both "$pid"
-    run --guest "https://example.com/?guest"; sleep 2.5
-    run --profile-directory="Profile 1" "https://example.com/?profile"; sleep 4; both "$pid"
-    kill "$pid"; sleep 1.5
-    defaults delete "$id" AppleLanguages
-  done
-}
-
-brave() {
-  export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1
-  title "installing Brave"; (cap 240 brew install --cask brave-browser 2>&1 | tail -3)
-  make_ours; chromium "Brave Browser" com.brave.Browser --incognito en he
-  title "Brave with Tor"
-  local dir="$T/tor" pid= program="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
-  "$program" --user-data-dir="$dir" --no-first-run --no-default-browser-check --use-mock-keychain "https://example.com/?ordinary" > /dev/null 2>&1 &
-  for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 1; pid=$(probe pid com.brave.Browser); [ -n "$pid" ] && [ "$(probe state "$pid" | grep -c 'Title=')" -gt 0 ] && break; done
-  "$program" --user-data-dir="$dir" --use-mock-keychain --tor "https://example.com/?tor" > /dev/null 2>&1 & sleep 5
-  "$program" --user-data-dir="$dir" --use-mock-keychain --incognito "https://example.com/?private" > /dev/null 2>&1 & sleep 3; both "$pid"
-  kill "$pid"
-}
-
-safari() {
-  make_ours
-  local language pid
-  for language in en ja; do
-    title "Safari in $language"
-    cap 20 open -a Safari --args -AppleLanguages "($language)"; sleep 5
-    pid=$(probe pid com.apple.Safari); [ -z "$pid" ] && { echo "did not start"; continue; }
-    [ "$(probe state "$pid" | grep -c 'Title=')" -gt 0 ] || { probe menu "$pid" N 0; sleep 1.5; }
-    cap 20 open -a Safari "https://example.com"; sleep 2; both "$pid"
-    probe menu "$pid" N 1; sleep 2; both "$pid"
-    cap 20 open -a Safari "https://example.org"; sleep 2; both "$pid"
-    kill "$pid"; sleep 2
-  done
-}
-
-for one in $1; do case $one in
-  ours) ours ;;
-  out) out ;;
-  mistakes*) mistakes "${one#mistakes}" ;;
-  chrome) make_ours; chromium "Google Chrome" com.google.Chrome --incognito en he ;;
-  edge) make_ours; chromium "Microsoft Edge" com.microsoft.edgemac --inprivate en he ;;
-  brave) brave ;;
-  safari) safari ;;
-esac; done
+for one in $1; do "$one"; done
 title "done"

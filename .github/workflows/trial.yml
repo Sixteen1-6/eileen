@@ -12,24 +12,15 @@ jobs:
       max-parallel: 3
       matrix:
         include:
-          - { image: macos-15, part: ours out }
-          - { image: macos-26, part: ours out }
-          - { image: xcode-27, part: ours out mistakes0of1 }
-          - { image: macos-15, part: mistakes0of2 }
-          - { image: macos-15, part: mistakes1of2 }
-          - { image: macos-26, part: mistakes0of1 }
-          - { image: macos-15, part: brave chrome }
-          - { image: macos-15, part: edge safari }
+          - { image: macos-15, part: openers fronts }
+          - { image: macos-26, part: openers fronts }
+          - { image: xcode-27, part: openers fronts }
     runs-on: ${{ matrix.image }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: rustup toolchain install --no-self-update && rustup show active-toolchain
-      - uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
-        with:
-          tool: cargo-nextest@0.9.148
       - name: Look
         shell: bash
         env:
