@@ -48,7 +48,7 @@ fn placed(disk: &dyn PathProbe, text: &str) -> Vec<(PathClass, bool, String)> {
     let at = Place { form: PathForm::Windows, cwd: r"C:\job", env: &env, scope: &scope };
     let all = place(text, at, disk, DEADLINE);
     all.into_iter()
-        .map(|Placed { class, git_component, canonical }| (class, git_component, canonical))
+        .map(|Placed { class, git_component, canonical, .. }| (class, git_component, canonical))
         .collect()
 }
 
@@ -123,6 +123,33 @@ fn a_share_is_settled_by_name_and_opened_only_as_a_local_drive() {
         let disk = Disk { shares: disk.shares.clone(), ..Disk::default() };
         assert_eq!(placed(&disk, path).first().map(|placed| placed.0), Some(class), "{path}");
         assert!(disk.opened().iter().all(|call| call.starts_with(r"\\")), "{path} was opened");
+    }
+}
+
+#[test]
+fn another_machine_s_share_is_classed_by_its_name() {
+    // The user's home is on a share, and so is the credential folder in it.
+    let (mut scope, env) = (scope(), env());
+    scope.credentials.push(r"\\server\home\u\.ssh".to_owned());
+    let at = Place { form: PathForm::Windows, cwd: r"C:\job", env: &env, scope: &scope };
+    let elsewhere = PathClass::Elsewhere;
+    for (path, class, git_component, program_settings) in [
+        (r"\\server\home\u\notes.md", elsewhere, false, false),
+        (r"\\server\home\u\.ssh\id", PathClass::Credential, false, false),
+        (r"\\?\UNC\Server\home\u\.SSH\id", PathClass::Credential, false, false),
+        (r"\\server\home\u\SSH~1\id", PathClass::Unknown, false, false),
+        // What no worker reaches stays that, whatever stands below it.
+        (r"\\server\home\u\.ssh\KEYS~1\id", PathClass::Credential, false, false),
+        (r"\\server\home\u\x\.git\config", elsewhere, true, false),
+        (r"\\wsl$\Ubuntu\home\u\.bashrc", elsewhere, false, true),
+        (r"\\nas\etc\cron.d\job", elsewhere, false, true),
+        (r"\\nas\files\cron.d\job", elsewhere, false, false),
+    ] {
+        let disk = Disk::default();
+        let expected =
+            Placed { class, git_component, program_settings, canonical: path.to_owned() };
+        assert_eq!(place(path, at, &disk, DEADLINE), [expected], "{path}");
+        assert_eq!(disk.opened(), Vec::<String>::new(), "{path} was opened");
     }
 }
 

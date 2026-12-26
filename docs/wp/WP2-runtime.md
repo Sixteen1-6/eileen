@@ -2060,6 +2060,54 @@ Every pull request also meets the rules section 6.1 sets for every package.
     rules that no test noticed before have one now: the door closes with the loopback server
     (`loopback::server::tests::door`), and a call that the core has no room for gives its place back
     (`dispatch::server::tests::calls`).
+  - **Still open.** A list is no proof, and the module says what it cannot see. Until the core asks
+    about a worker's calls (its slice W2), `worker_policy` refuses to write such a file.
+- `amend/settings-outside` (amendment, toward acceptance 10, on top of `amend/settings-paths`): the
+  same kind of file outside the job's folders takes a yes by hand too. `~/.zshrc`, VS Code's
+  `tasks.json` for every project and a cron table were `Elsewhere` like a letter in the user's
+  documents, so a spoken yes was enough to write what the next shell runs. Such a path keeps its class
+  and has a flag now, `PathFact.program_settings`; a call that only reads it is what it was. The names
+  stand in `paths::program_settings`, a second list beside the first.
+  - **Read.** VS Code ([f5b2b95](https://github.com/microsoft/vscode/tree/f5b2b95fc582):
+    `extensions/copilot/src/extension/tools/node/editFileToolUtils.tsx`), Falco's rules
+    ([e7b066b](https://github.com/falcosecurity/rules/tree/e7b066bfbc8d)) and BlockBlock
+    ([9d53e22](https://github.com/objective-see/BlockBlock/tree/9d53e2230633): `watchList.plist`). For
+    where a program keeps such settings, the documentation of VS Code
+    ([98fd20e](https://github.com/microsoft/vscode-docs/tree/98fd20ed40df)), Windows Terminal
+    ([886e4d1](https://github.com/MicrosoftDocs/terminal/tree/886e4d1083ad)), Neovim
+    ([bbb9088](https://github.com/neovim/neovim/tree/bbb90883dd79)) and systemd
+    ([2f7372e](https://github.com/systemd/systemd/tree/2f7372ec33f4)). Ideas only; no code was
+    copied.
+  - **Taken.** From VS Code that whole folders count where a list of programs would never end:
+    whatever is hidden in the user's home, `AppData` and `Library`. From Falco all of `/etc` ("Write
+    below etc"). From BlockBlock what starts by itself on a Mac.
+  - **Better here.** VS Code takes all of `Library` and of `AppData\Local`, where the documents of
+    iCloud Drive and temporary files lie as well; here only the folders for settings count. Falco and
+    BlockBlock tell of a write that has happened, and here the question comes before it. A hidden
+    folder above the job's own does not count, so a link out of a worktree in `~/.local/share` is what
+    it leads to. A path with `..` in it counts as it stands and with them applied: from a job in
+    `~/.config/sway`, `../nvim/init.lua` is Neovim's file, wherever `~/.config/nvim` leads.
+  - **Along the way.** A path on another machine's share is classed by its name. It was `Elsewhere`
+    whatever it was called, so with the user's home on a share a file in its `.ssh` was asked about
+    and not refused, and `\\wsl$\Ubuntu\home\u\.bashrc` would have had no flag. The share's own name
+    counts for the flag (`\\nas\etc`). And `worker_policy` reads the flag, so a write whose facts do
+    not say no longer passes.
+  - **Tests.** Each name with a path that it finds and one that it does not, and which part of a path
+    counts: `paths::program_settings::tests`. The flag in both forms and through links:
+    `paths::tests::a_name_from_which_programs_start_flags_a_path_elsewhere` and
+    `paths::tests::linux::where_the_job_s_folder_stands_flags_nothing_that_a_link_in_it_leads_to`. In
+    a shell line, with the core's rule:
+    `paths::shell::tests::judged::settings_that_start_programs_are_asked_about_before_they_are_written`.
+    A share: `paths::place::tests::another_machine_s_share_is_classed_by_its_name`. What the core
+    makes of the flag: `tiers::tests` and `worker_policy::tests` in `eileen-core`. The fuzz target `windows_path` holds the flag
+    true, with two more seeds.
+  - **Undone to check.** 15 rules, one at a time: 10 of the matching and of the flag, 3 of what comes of
+    a path, one of the core's rule and one of the contract. The tests notice all of them.
+  - **Not verified.** None of these programs was started. Where each keeps its settings is from its
+    documentation or from the lists above.
+  - **Still open.** A command that arranges such a start itself (`crontab`, `systemctl --user
+    enable`, `launchctl`, `schtasks`) is one that the rule does not know: alone it takes any yes. A
+    program that is written to where the user's shell finds it (`~/bin`) takes any yes too.
 
 ## Surprises
 

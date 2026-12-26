@@ -1615,6 +1615,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "description": "Its registered handler is a web browser, or it is a `.url` or `.website` file.",
           "type": "boolean"
         },
+        "program_settings": {
+          "default": true,
+          "description": "A name in it stands for settings from which a program may start by itself later (section\n2.12, \"Settings that start programs\"): a path of the class `ProgramSettings`, or one\n`Elsewhere`, which keeps its class and where a write is HUD only. True when nobody says.",
+          "type": "boolean"
+        },
         "runs_code": {
           "description": "An executable, script, installer or a shortcut to one.",
           "type": "boolean"

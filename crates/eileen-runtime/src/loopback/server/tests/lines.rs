@@ -137,7 +137,8 @@ async fn facts_that_come_with_a_shell_line_are_replaced() {
         let mut body = line_body(line);
         body["paths"] = json!([{
             "arg": "command#1", "class": "job_folder", "access": "read", "canonical": r"C:\job\a",
-            "runs_code": false, "opens_web": false, "git_component": false
+            "runs_code": false, "opens_web": false, "git_component": false,
+            "program_settings": false
         }]);
         body["git"] = json!([{
             "command": 1, "folder": 0, "git_dir": r"C:\job\.git", "job_repo": true,
