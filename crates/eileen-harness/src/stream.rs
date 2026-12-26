@@ -15,7 +15,7 @@
 //!   its own raw text until the redactor finds nothing more, and only then serialized and capped
 //!   at [`MAX_TOOL_INPUT_BYTES`]; a `Skill` call becomes [`Block::SkillInvoked`].
 //! - A worker's text is split into text and narration: each line that starts with
-//!   [`NARRATION_PREFIX`] is one narration line. A brain's comes word by word, and [`Streamed`]
+//!   [`NARRATION_PREFIX`] is one narration line. A brain's comes word by word, and `streamed`
 //!   adds what the words leave out: the end of each text, and an answer that did not stream.
 //! - Denials come from the stream, because the CLI's denial hooks never fired (section 2.5):
 //!   [`Line::denials`] reads the errored `tool_result`, `result.permission_denials` and
@@ -529,7 +529,7 @@ pub struct BrainAt {
 }
 
 /// The brain events a line gives. The brain speaks from partial messages, so text comes only
-/// from [`Line::TextDelta`], and what the other lines add to it is for the turn's [`Streamed`] to
+/// from [`Line::TextDelta`], and what the other lines add to it is for the turn's `Streamed` to
 /// say; a delta or a result with no turn in progress gives nothing, and a rate-limit line goes
 /// through [`PlanWindows`] first.
 #[must_use]
