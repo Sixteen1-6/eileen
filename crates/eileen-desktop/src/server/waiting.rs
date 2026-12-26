@@ -128,7 +128,9 @@ impl Shared {
         };
         let mut text = match &end {
             End::Matched { condition, found, at_first } => {
-                words::happened(*condition, found, *at_first)
+                let mut read = last.iter().flat_map(|(_, _, read)| &read.tree.nodes);
+                let can_be_hidden = read.any(|node| tree::can_hide_rows(&node.info));
+                words::happened(*condition, found, *at_first, can_be_hidden)
             }
             End::TimedOut { after_ms, doubts } => {
                 let failed =

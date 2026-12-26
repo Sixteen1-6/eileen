@@ -607,7 +607,7 @@ pub fn look_again(
         subtree: around,
         page: None,
     };
-    let Answer { text, output } = answer(id, now, &call)?;
+    let Answer { text, output } = answer(id, now, &call, "")?;
     Ok(Answer { text: format!("{why}. This is there now:\n{text}"), output })
 }
 

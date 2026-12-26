@@ -51,7 +51,7 @@ fn call() -> DesktopTree {
 }
 
 fn answer_to(tree: &ElementTree, call: &DesktopTree) -> Answer {
-    let answer = answer(ID, tree, call).unwrap();
+    let answer = answer(ID, tree, call, "").unwrap();
     let count = ResultBudget::count(&answer.text);
     assert!(count <= usize::from(BUDGET.tokens()), "{count} tokens");
     answer
@@ -342,7 +342,7 @@ fn pages_go_on_through_a_list_and_say_when_there_is_no_more() {
         assert_eq!(answer.text.contains(&next), number < 6, "{}", answer.text);
     }
     assert_eq!(rows, (5..1_005).collect::<Vec<_>>());
-    let missing = answer(ID, &window, &page(7)).unwrap_err();
+    let missing = answer(ID, &window, &page(7), "").unwrap_err();
     assert_eq!(missing, TreeError::PastLastPage { asked: 7, last: 6 });
     assert_eq!(answer_to(&window, &page(0)), answer_to(&window, &page(1)));
 }
@@ -499,6 +499,38 @@ fn a_query_finds_what_is_at_the_end_of_a_long_text() {
     assert!(text.contains("\u{2026}\" @") && !text.contains("holds more"), "{text}");
 }
 
+/// Files in a list without a name, of which its app gives only those in sight.
+#[test]
+fn a_list_that_can_have_rows_out_of_sight_is_named() {
+    let files = tree(&[
+        (None, "Window", "Files", "", &[]),
+        (Some(0), "Pane", "", "", &[]),
+        (Some(1), "List", "", "", &["ItemContainer"]),
+        (Some(2), "ListItem", "Notes", "", &["SelectionItem"]),
+        (Some(0), "Tree", "Folders", "", &["Scroll", "ItemContainer"]),
+        (Some(4), "TreeItem", "Letters", "", &["SelectionItem"]),
+        (Some(0), "List", "Tags", "", &[]),
+    ]);
+    let ask = |call: DesktopTree| answer_to(&files, &call).text;
+    let answer = ask(call());
+    let lines = "\n 2 List @24,-17 9x6\n  3 ListItem \"Notes\" click\n 4 Tree \"Folders\" scroll\n";
+    assert!(answer.contains(lines), "{answer}");
+    let named = "Rows out of sight were not read. These can have some:";
+    assert!(answer.ends_with(&format!("\n{named} 2 4\n")), "{answer}");
+    // Also when nothing in it matches, and only for the part that is asked for.
+    let none = ask(DesktopTree { query: Some("photos".to_owned()), ..call() });
+    assert!(none.ends_with(&format!(" elements read matches.\n{named} 2 4\n")), "{none}");
+    let part = |at| ask(DesktopTree { subtree: Some(at), ..call() });
+    assert!(part(4).ends_with(&format!("\n{named} 4\n")), "{}", part(4));
+    assert!(!part(3).contains(named) && !part(6).contains(named));
+    // The first few of many are enough to know that there are such lists.
+    let list: Element<'_> = (Some(0), "List", "", "", &["ItemContainer"]);
+    let mut lists: Vec<Element<'_>> = vec![(None, "Window", "Boards", "", &[])];
+    lists.extend(vec![list; 9]);
+    let many = answer_to(&tree(&lists), &call()).text;
+    assert!(many.ends_with(&format!("\n{named} 1 2 3 4 5 6 7 8 ...\n")), "{many}");
+}
+
 #[test]
 fn an_answer_says_when_the_window_holds_more_than_was_read() {
     let cut = |window| ElementTree { truncated: true, ..window };
@@ -513,6 +545,8 @@ fn an_answer_says_when_the_window_holds_more_than_was_read() {
         let note = format!("\nOnly {read} elements were read, and the window holds more.{more}\n");
         assert!(answer.ends_with(&note), "{answer}");
     }
+    let noted = answer(ID, &cut(mail(0)), &call(), "It is blank.\n").unwrap().text;
+    assert!(noted.ends_with(" holds more.\nIt is blank.\n"), "{noted}");
     let nothing = answer_to(&ElementTree::default(), &call()).text;
     assert_eq!(nothing, "snapshot_id 41\nNone of the 0 elements read matches.\n");
 }
@@ -533,7 +567,7 @@ fn a_read_takes_more_than_an_answer_lists_and_a_part_needs_its_snapshot() {
         assert_eq!(read_limits(&part), Err(TreeError::WithoutSnapshot));
     }
     let missing = DesktopTree { subtree: Some(12), ..call() };
-    let missing = answer(ID, &calculator(), &missing);
+    let missing = answer(ID, &calculator(), &missing, "");
     assert_eq!(missing, Err(TreeError::UnknownElement { id: ID, index: 12 }));
 }
 
