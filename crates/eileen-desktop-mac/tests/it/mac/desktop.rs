@@ -12,6 +12,7 @@ use app::{App, until};
 
 mod app;
 mod changing;
+mod presenting;
 mod volume;
 
 static SCREEN: MacGrounding = MacGrounding::system();
