@@ -206,6 +206,13 @@ async fn a_window_that_is_to_fill_the_screen_may_end_up_maximized() {
     let told = text(&desktop.change(2, move_to(whole)).await);
     assert_eq!(told, "hwnd 2 is maximized, at 0,0 1920x1080.\n");
     assert_eq!(desktop.screen.changes(), ["place"]);
+    // It covered the menu bar too, and comes back to where it left that alone.
+    let below = WindowPlacement { frame: frame(0, 40, 1_920, 1_040), ..full };
+    let desktop = at_work();
+    desktop.screen.alter(2, |film| film.placement = full);
+    *lock(&desktop.screen.ends_in) = Some(below);
+    let told = text(&desktop.change(2, "restore").await);
+    assert_eq!(told, "hwnd 2 is maximized, at 0,40 1920x1040.\n");
 }
 
 /// An app that takes no window narrower than 1200 pixels or lower than 300.

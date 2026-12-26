@@ -25,7 +25,7 @@ pub struct MacGrounding {
 }
 
 /// The answer to a question that the user has not allowed yet.
-const NOT_ALLOWED: PlatformError = PlatformError::Refused {
+pub(crate) const NOT_ALLOWED: PlatformError = PlatformError::Refused {
     what: "reading what is open",
     reason: "macOS asks for the user's permission first: System Settings, Privacy & Security, \
              Accessibility",
@@ -38,39 +38,40 @@ impl MacGrounding {
         Self { hung: Hung::new() }
     }
 
-    /// What these processes are and say of their windows, as far as there is time to ask. `openers` are
-    /// the apps that open web pages.
-    fn apps(
+    /// Which window is in front, as far as there is time to ask its app.
+    pub(crate) fn front(
         &self,
-        processes: impl IntoIterator<Item = u32>,
-        openers: &[String],
+        patience: &Patience<'_>,
+    ) -> Result<Option<WindowRef>, PlatformError> {
+        let front = ffi::front_process()?;
+        let app = front.and_then(|pid| Some((pid, App::new(&ffi::program(pid)?))));
+        let apps = self.asked(app.into_iter().collect(), patience)?;
+        let windows = listing::windows(&[], &ffi::on_screen()?, front, &apps);
+        let front = windows.into_iter().find(|window| window.is_foreground);
+        Ok(front.map(|WindowInfo { hwnd, pid, .. }| WindowRef { hwnd, pid }))
+    }
+
+    /// Asks apps for their windows, in this order, as far as there is time.
+    fn asked(
+        &self,
+        mut apps: Vec<(u32, App)>,
+        patience: &Patience<'_>,
     ) -> Result<BTreeMap<u32, App>, PlatformError> {
         let numbered = Numbered::find()?;
         let clock = system();
-        let patience = Patience::new(clock);
-        let known = processes.into_iter().filter_map(|pid| Some((pid, app(pid, openers)?)));
-        let apps = known.map(|(pid, mut app)| {
-            if app.is_asked() && !self.hung.has(pid, clock.mono()) {
-                app.says = ffi::said(pid, numbered, &patience).unwrap_or_else(|silence| {
-                    if silence == Silence::Late {
-                        self.hung.note(pid, clock.mono());
-                    }
-                    None
-                });
+        for (pid, app) in &mut apps {
+            if !app.is_asked() || self.hung.has(*pid, clock.mono()) {
+                continue;
             }
-            (pid, app)
-        });
-        Ok(apps.collect())
+            app.says = ffi::said(*pid, numbered, patience).unwrap_or_else(|silence| {
+                if silence == Silence::Late {
+                    self.hung.note(*pid, clock.mono());
+                }
+                None
+            });
+        }
+        Ok(apps.into_iter().collect())
     }
-}
-
-/// The app that a process runs, by what the system knows of it.
-fn app(pid: u32, openers: &[String]) -> Option<App> {
-    let program = ffi::program(pid)?;
-    // An app that does not say which one it is may be a browser.
-    let is_browser = ffi::bundle_id(pid)
-        .map_or_else(|| names::app(&program).is_some(), |id| browsers::is_one(&id, openers));
-    Some(App { is_browser, ..App::new(&program) })
 }
 
 /// The answer to what this crate does not read yet.
@@ -80,7 +81,7 @@ const fn not_yet<T>(what: &'static str) -> Result<T, PlatformError> {
 
 impl Grounding for MacGrounding {
     fn monitors(&self) -> Result<Vec<Monitor>, PlatformError> {
-        Ok(screens::monitors(&ffi::displays()?))
+        screens::system()
     }
 
     fn windows(&self, include_minimized: bool) -> Result<Vec<WindowInfo>, PlatformError> {
@@ -95,12 +96,22 @@ impl Grounding for MacGrounding {
         // The user waits for the one in front first.
         let behind = owners.filter(|pid| Some(*pid) != front);
         let openers = ffi::openers()?;
-        let mut apps = self.apps(front.into_iter().chain(behind), &openers)?;
+        let app = |pid| {
+            let program = ffi::program(pid)?;
+            // An app that does not say which one it is may be a browser.
+            let is_browser = ffi::bundle_id(pid).map_or_else(
+                || names::app(&program).is_some(),
+                |id| browsers::is_one(&id, &openers),
+            );
+            Some((pid, App { is_browser, ..App::new(&program) }))
+        };
+        let apps = front.into_iter().chain(behind).filter_map(app).collect();
+        let mut apps = self.asked(apps, &Patience::new(system()))?;
         let on_screen = ffi::on_screen()?;
         // An app that has windows on other levels alone is not asked, but known by its name: macOS asks
         // for the user's finger or password there, also while another app is in front.
-        for window in &on_screen {
-            apps.entry(window.pid).or_insert_with(|| app(window.pid, &openers).unwrap_or_default());
+        for pid in on_screen.iter().map(|window| window.pid) {
+            apps.entry(pid).or_insert_with(|| app(pid).map(|(_, app)| app).unwrap_or_default());
         }
         let mut windows = listing::windows(&everywhere, &on_screen, front, &apps);
         windows.retain(|window| include_minimized || !window.is_minimized);
@@ -108,12 +119,7 @@ impl Grounding for MacGrounding {
     }
 
     fn foreground(&self) -> Result<Option<WindowRef>, PlatformError> {
-        let front = ffi::front_process()?;
-        // Which window it is does not depend on whether its app is a browser.
-        let apps = self.apps(front, &[])?;
-        let windows = listing::windows(&[], &ffi::on_screen()?, front, &apps);
-        let front = windows.into_iter().find(|window| window.is_foreground);
-        Ok(front.map(|WindowInfo { hwnd, pid, .. }| WindowRef { hwnd, pid }))
+        self.front(&Patience::new(system()))
     }
 
     fn window_from_point(&self, _: Point) -> Result<Option<WindowRef>, PlatformError> {

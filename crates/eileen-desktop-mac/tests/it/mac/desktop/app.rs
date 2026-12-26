@@ -1,6 +1,7 @@
 //! An app of the tests' own, `app.m`, with windows where a test wants them.
 
 use std::env::temp_dir;
+use std::panic::Location;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -103,6 +104,12 @@ impl App {
         until(|| self.state().filter(|state| state.done == given)).await;
     }
 
+    /// Has it do nothing at all for this many seconds, and waits until that has begun.
+    pub(super) async fn hang(&mut self, seconds: u32) {
+        self.order(&format!("hang {seconds}"));
+        until(|| self.folder.join("hangs").exists().then_some(())).await;
+    }
+
     fn state(&self) -> Option<State> {
         let says = std::fs::read_to_string(self.folder.join("state")).ok()?;
         let mut words = says.split(' ');
@@ -152,9 +159,11 @@ async fn ended(spec: ChildSpec) {
 }
 
 /// Looks until there is something, twenty times a second, so that the wait leaves the processor to the
-/// app.
-pub(super) async fn until<T>(look: impl Fn() -> Option<T>) -> T {
-    let found = async {
+/// app. When nothing comes, the test fails with the line that waited for it.
+#[track_caller]
+pub(super) fn until<T>(look: impl Fn() -> Option<T>) -> impl Future<Output = T> {
+    let waits = Location::caller();
+    let found = async move {
         loop {
             if let Some(found) = look() {
                 return found;
@@ -162,5 +171,5 @@ pub(super) async fn until<T>(look: impl Fn() -> Option<T>) -> T {
             ended(ChildSpec::new("sleep", "/bin/sleep").args(["0.05"])).await;
         }
     };
-    timeout(HANG, found).await.expect("it never came")
+    async move { timeout(HANG, found).await.unwrap_or_else(|_| panic!("it never came: {waits}")) }
 }
