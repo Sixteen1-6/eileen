@@ -1,7 +1,7 @@
 //! The HUD process's logic, without windows or pipes (BUILD.md section 2.9): it reads the core's
 //! state lines, keeps the frame to draw, and turns a click on the strip into an input line with
-//! the click's `physical` flag. `eileen-hud-win` gives it the screen, the clocks and each click, and
-//! draws the frames that [`Session::draw`] hands it; the binary moves lines between it and the pipe.
+//! the click's `physical` flag. [`crate::process`] gives it the screen, the clocks and each click,
+//! draws the frames that [`Session::draw`] hands it, and moves lines between it and the pipes.
 //!
 //! **What shows is the core's.** The frame comes only from the last state the core sent, so a
 //! restarted HUD draws nothing until the core sends its state again, then the same frame as before
@@ -14,22 +14,25 @@
 //! allows, answers, starts, changes or closes something counts only on a control that has settled:
 //!
 //! - It has been on screen in the same place, with the same meaning, for the system's double-click
-//!   time, or [`MIN_SETTLE`] when that is longer, and no other click came within that time. The time
-//!   starts when the frame was drawn, not when it was laid out, and a click is judged by when the
-//!   button went down, not by when the HUD got to it. After a drawing that failed, nobody knows
+//!   time, or [`MIN_SETTLE`] when that is longer, and no other click came within that time. The
+//!   time starts when the frame was drawn, not when it was laid out, and a click is judged by when
+//!   the button went down, not by when the HUD got to it. After a drawing that failed, nobody knows
 //!   what is on screen, and every control starts again with the next one.
 //! - Close alone keeps its time when it moves, because a reply that streams in moves it with every
 //!   line, but not onto a place where the last frame had another control.
 //! - Nothing the core has said since then changes what the click would do, whether or not that has
 //!   been drawn. After a line the HUD could not read, only an input that names all it acts on still
-//!   counts, as Allow names its question.
+//!   counts, as Allow names its question. While the HUD is behind with the core's lines, it cannot
+//!   know, and none counts.
 //!
 //! **In doubt, the mic is muted.** A click lets the mic listen again only on a "Muted" that has
 //! settled and has shown for [`UNMUTE_SETTLE`]. It names that mute, so one that came since then
 //! stands, and is new here, though the strip says "Muted" all along. Any other click on the mic
 //! mutes, as at the tray (`eileen_platform::shell_component`): it may have been made for a mic that
 //! was on. What only stops or takes something back (muting, pausing the desktop jobs, emptying the
-//! consent box, ending the bypass mode) works at once, and sent twice it changes nothing more.
+//! consent box, ending the bypass mode) works at once, and sent twice it changes nothing more. When
+//! the HUD hears of such a click only once the control has moved or gone, as of one that is made
+//! just as slides start, the click counts by where the control was then.
 //!
 //! **A long text shows in pages, and which one shows is the HUD's own** ([`crate::pages`]). It
 //! turns at a click, sends nothing, and starts over when another panel opens, or when a question or
@@ -37,19 +40,21 @@
 //! its page has shown for as long as a control has to settle, however quick the clicks are, so a
 //! double click turns one page, and where a click can agree to what the pages say, only the user's
 //! own turns it. "Next page" and "previous page" turn the first text on the strip that turns that
-//! way, as the user's own click would, once for each time that they were said. It must have been the
-//! first when the user began to say them, and its page must have shown for that long then, so words
-//! for one text never turn another. So whoever answers with the approve hotkey needs no mouse to
-//! read to the end either. The core takes these words for the HUD only while a page there turns, so
-//! the session says when that changes ([`Session::pages_line`]).
+//! way, as the user's own click would, once for each time that they were said. It must have been
+//! the first when the user began to say them, and its page must have shown for that long then, so
+//! words for one text never turn another. So whoever answers with the approve hotkey needs no mouse
+//! to read to the end either. The core takes these words for the HUD only while a page there turns,
+//! so the session says when that changes ([`Session::pages_line`]).
 //!
 //! **The bypass mode is always seen** (BUILD.md section 2.20). While the HUD hides, as for a film,
-//! the mode's bar stays, or comes when the mode begins, and its button works throughout.
+//! or cannot draw all that it has to show, the mode's bar stays, or comes when the mode begins, and
+//! its button works throughout.
 //!
 //! A click that counts is sent whether it was physical or not, with its flag, and the core ignores
 //! the inputs that need a physical one (section 3.3.6). One that no device made never holds back
 //! the user's own.
 
+use std::collections::VecDeque;
 use std::mem::{discriminant, take};
 use std::time::Duration;
 
@@ -58,7 +63,7 @@ use eileen_contracts::ids::{ApprovalId, TurnId, WallTime};
 use eileen_contracts::jobs::Tier;
 
 use crate::draw::{Frame, Rect};
-use crate::layout::{Screen, Standing, asks, layout, while_hidden};
+use crate::layout::{Screen, Standing, asks, changes_in, layout, while_hidden};
 use crate::pages::{Paged, Pages, Turn};
 use crate::protocol::{LineError, decode_state, encode_input};
 use crate::text::TextMeasure;
@@ -69,6 +74,9 @@ pub const MIN_SETTLE: Duration = Duration::from_millis(500);
 /// The least time the strip says "Muted" before a click lets the mic listen again: until then the
 /// user may still be answering a mic that was on. The tray and the mute key wait as long.
 pub const UNMUTE_SETTLE: Duration = Duration::from_secs(1);
+
+/// The most places from which a control that works at once has gone that are kept for a late click.
+const GONE: usize = 8;
 
 /// The HUD process's state between events. What it is told happened "at" a time is on one clock,
 /// the time since the process started, which never goes back; the wall clock is only for the
@@ -87,6 +95,8 @@ pub struct Session<T> {
     standing: Standing,
     /// The frame to show for it, if there is anything to show.
     frame: Option<Frame>,
+    /// The time that frame was laid out for.
+    laid_out: WallTime,
     /// Whether that frame is on screen.
     on_screen: bool,
     /// Whether the HUD hides, all but the bypass mode's bar.
@@ -95,6 +105,8 @@ pub struct Session<T> {
     pages: Pages,
     /// The strip's controls in the frame that was drawn last, in drawing order.
     controls: Vec<Control>,
+    /// Where the controls that work at once were in the frames before, the last [`GONE`] of them.
+    gone: VecDeque<Gone>,
     /// When it was drawn.
     drawn_at: Duration,
     /// When the last click on a control was made, whether or not it counted.
@@ -119,9 +131,17 @@ struct Control {
     does: Does,
     /// Since when it has shown in this place with this meaning.
     since: Duration,
-    /// Whether a click still does what the user read there, by all the core has said since, and no
-    /// drawing has failed since.
+    /// Whether a click still does what the user read there, by all the core has said since, and the
+    /// HUD has read all of that and shown each frame since.
     still: bool,
+}
+
+/// A control that is no longer in this place. The user may have clicked it while it was.
+#[derive(Debug, Clone, PartialEq)]
+struct Gone {
+    control: Control,
+    /// When the frame without it showed.
+    until: Duration,
 }
 
 /// What a click on a control does.
@@ -161,10 +181,12 @@ impl<T: TextMeasure> Session<T> {
             state: None,
             standing: Standing::Latest,
             frame: None,
+            laid_out: WallTime(0),
             on_screen: false,
             hidden: false,
             pages: Pages::default(),
             controls: Vec::new(),
+            gone: VecDeque::new(),
             drawn_at: Duration::ZERO,
             clicked: None,
             clicked_by_hand: None,
@@ -225,9 +247,11 @@ impl<T: TextMeasure> Session<T> {
         accepted
     }
 
-    /// Moves the HUD to another monitor, or keeps it on one whose size or DPI changed.
+    /// Moves the HUD to another monitor, or keeps it on one whose size, DPI or place changed. The
+    /// frame is drawn again even when it stays the same, because the system may have moved the
+    /// windows with the monitor.
     pub fn move_to(&mut self, screen: Screen, now: WallTime) {
-        self.screen = screen;
+        (self.screen, self.on_screen) = (screen, false);
         self.tick(now);
     }
 
@@ -239,19 +263,53 @@ impl<T: TextMeasure> Session<T> {
         } else {
             Some(layout(state, self.standing, &self.screen, now, &self.text, self.pages))
         };
+        self.put(frame, now);
+    }
+
+    /// Makes this the frame to show, which was laid out at `now`.
+    fn put(&mut self, frame: Option<Frame>, now: WallTime) {
         self.on_screen &= self.frame == frame;
-        self.frame = frame;
+        (self.frame, self.laid_out) = (frame, now);
+    }
+
+    /// How long after `now` the frame stays as it is while the core says nothing, or `None` when it
+    /// does until the core speaks, as the bypass mode's bar does while the rest hides.
+    pub fn changes_in(&self, now: WallTime) -> Option<Duration> {
+        let shown = self.state.as_ref().filter(|_| !self.hidden)?;
+        // A step of a countdown may have passed since the frame was laid out, while it was drawn.
+        let past = u64::try_from(now.0.saturating_sub(self.laid_out.0)).unwrap_or(0);
+        let stays = changes_in(shown, self.laid_out)?;
+        Some(stays.saturating_sub(Duration::from_micros(past)))
+    }
+
+    /// The HUD does not know everything the core has said by now, or what is on the screen. So
+    /// nothing that shows there is sure to mean what it did, and every control settles anew once it
+    /// is drawn again.
+    pub fn unsettle(&mut self) {
+        self.controls.iter_mut().for_each(|control| control.still = false);
+        self.on_screen = false;
     }
 
     /// The HUD hides, as for a full-screen app, or shows again, laid out at `now`: all of it but
     /// the bar of the bypass mode. A control that comes back under the pointer settles like a new
-    /// one.
+    /// one. Those that work at once still take a click, which was then made before.
     pub fn hide(&mut self, hidden: bool, now: WallTime) {
         if hidden != self.hidden {
             self.hidden = hidden;
-            self.controls.retain(|control| control.does == Does::Send(HudInput::EndBypass));
+            self.controls.retain(|control| control.does.is_never_late());
+            self.controls.iter_mut().for_each(|control| control.still = false);
             self.tick(now);
         }
+    }
+
+    /// Leaves nothing in the frame but the bar of the bypass mode, laid out at `now`, for when all of
+    /// it could not be drawn. The rest is back with the next state or [`Session::tick`]. It answers
+    /// whether there is a bar.
+    pub fn leave_the_bar(&mut self, now: WallTime) -> bool {
+        let Some(state) = &self.state else { return false };
+        let left = while_hidden(state, self.standing, &self.screen, now, &self.text);
+        self.put(left, now);
+        self.shows()
     }
 
     /// Whether there is anything to show. The windows are off the screen while there is not: before
@@ -276,7 +334,7 @@ impl<T: TextMeasure> Session<T> {
         let up = match draw(frame) {
             Ok(up) => up.max(self.drawn_at),
             Err(error) => {
-                self.controls.iter_mut().for_each(|control| control.still = false);
+                self.unsettle();
                 return Err(error);
             }
         };
@@ -294,6 +352,14 @@ impl<T: TextMeasure> Session<T> {
         let sends = frame.strip.hits().map(|(rect, input)| (rect, Does::Send(input.clone())));
         let turns = frame.strip.turns().map(|(rect, turn)| (rect, Does::Turn(*turn)));
         self.controls = sends.chain(turns).map(control).collect();
+        let there = |it: &Control| (it.rect, it.since);
+        let stays = |old: &Control| self.controls.iter().any(|new| there(new) == there(old));
+        let gone = last.iter().filter(|old| old.does.is_never_late() && !stays(old)).cloned();
+        // The mic mutes for a click that comes so late, whatever it was for.
+        let gone =
+            gone.map(|control| Gone { control: Control { still: false, ..control }, until: up });
+        self.gone.extend(gone);
+        self.gone.drain(..self.gone.len().saturating_sub(GONE));
         for (since, next) in self.about.iter_mut().zip([false, true]) {
             let [before, now] = [&last, &self.controls].map(|controls| first(controls, next));
             // Going back passes over nothing, so any page of the same text will do.
@@ -310,7 +376,10 @@ impl<T: TextMeasure> Session<T> {
     /// says whether it passed the check of BUILD.md section 2.9. `at` is when the button went
     /// down, by the event's own time, and `now` lays out the page that the click turns to.
     pub fn click(&mut self, x: i32, y: i32, physical: bool, at: Duration, now: WallTime) -> Click {
-        let hit = self.controls.iter_mut().rev().find(|control| holds(&control.rect, x, y));
+        let there = |control: &&Control| holds(&control.rect, x, y);
+        let gone = self.gone.iter().rev().filter(|gone| at <= gone.until).map(|gone| &gone.control);
+        let late = gone.filter(|control| at >= control.since).find(there);
+        let hit = late.or_else(|| self.controls.iter().rev().find(there));
         let Some(control) = hit else { return Click::Nothing };
         let before = if physical { self.clicked_by_hand } else { self.clicked };
         self.clicked = self.clicked.max(Some(at));
@@ -415,6 +484,13 @@ fn settles_in(input: &HudInput, settle: Duration) -> Option<Duration> {
 }
 
 impl Does {
+    /// Whether a click counts however late it is heard of, since it stops something: each that works
+    /// at once, and one on the mic while it is off, which mutes when it is not sure to be for that.
+    fn is_never_late(&self) -> bool {
+        let Self::Send(input) = self else { return false };
+        matches!(input, HudInput::Unmute { .. }) || settles_in(input, Duration::ZERO).is_none()
+    }
+
     /// Whether a click still does what it did in the `last` state, now that the core has sent `now`,
     /// or a line the HUD could not read (`None`), which leaves the panel on the screen as it was.
     fn means_the_same(&self, last: &HudState, now: Option<&HudState>) -> bool {
@@ -535,4 +611,4 @@ const fn far_edges(rect: &Rect) -> (i32, i32) {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

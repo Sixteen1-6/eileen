@@ -3,7 +3,7 @@
 use std::fs;
 use std::future::pending;
 use std::io::{self, Write};
-use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpListener, UdpSocket};
 use std::num::NonZeroUsize;
 use std::path::Path;
 use std::pin::Pin;
@@ -171,11 +171,29 @@ pub(super) fn computer(place: &Path, name: &str) -> Held {
 }
 
 /// Where a computer can listen on this one, and nobody else can reach it. No system gives such a
-/// port to a program that asks for any, and each process that runs tests has some of its own.
+/// port to a program that asks for any. Each is given once: the same port of UDP, which nothing here
+/// uses, stays taken until this process ends, so the tests of other processes pass it over.
 pub(super) fn free() -> SocketAddr {
-    let first = 20_000 + u16::try_from(id() % 1_500).unwrap() * 8;
-    let mut places = (first..32_000).map(|port| SocketAddr::from((Ipv4Addr::LOCALHOST, port)));
-    places.find(|at| TcpListener::bind(at).is_ok()).expect("a port")
+    static GIVEN: Mutex<Vec<UdpSocket>> = Mutex::new(Vec::new());
+    let first = 20_000 + u16::try_from(id() % 12_000).unwrap();
+    let mut places = (first..32_000).chain(20_000..first);
+    let place = places.find_map(|port| {
+        let at = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
+        let given = UdpSocket::bind(at).ok()?;
+        TcpListener::bind(at).ok()?;
+        Some((at, given))
+    });
+    let (at, given) = place.expect("a port");
+    GIVEN.lock().unwrap().push(given);
+    at
+}
+
+#[test]
+fn a_port_is_given_to_one_test_alone() {
+    let (one, other) = (free(), free());
+    assert_ne!(one, other);
+    let taken = UdpSocket::bind(one).unwrap_err();
+    assert_eq!(taken.kind(), io::ErrorKind::AddrInUse, "this is what another process sees");
 }
 
 fn paired(held: &Held) -> Vec<Paired> {

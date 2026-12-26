@@ -1,0 +1,78 @@
+//! What Eileen sees and does on a Mac's screen (BUILD.md sections 2.6 and 3.4, docs/MACOS.md section
+//! 4), behind `eileen-platform`'s traits: `Grounding` so far, then `Automation`, `WindowControl`,
+//! `SystemVolume`, `Apps` and the idle time of `Input`, for the ten tools of decision D112.
+//!
+//! # Owns
+//!
+//! - `MacGrounding`: the windows on the screen, front to back, which of them is in front, and the
+//!   bundle identifier of a window's app.
+//! - Which of the window server's windows are windows to the user (`listing`), and what a process is
+//!   called (`names`).
+//! - The private `ffi` module, every call into macOS that the crate makes.
+//!
+//! # Does not own
+//!
+//! - The traits (`eileen-platform`), or the tools, their rules and the numbers of the screens
+//!   (`eileen-desktop`).
+//! - Asking the user for a permission, or for a finger or password (`eileen-shell-mac`).
+//!
+//! # Invariants
+//!
+//! - Apple silicon only (decision D90): the crate is `cfg(all(target_os = "macos", target_arch =
+//!   "aarch64"))` and compiles to an empty library with no dependencies elsewhere; `logic-macos` in
+//!   CI builds and tests it.
+//! - Unsafe code only in the private `ffi` module, one operation per block (check 10).
+//! - Nothing here moves the pointer or presses a key.
+//! - No call makes macOS ask the user for something, a look at an app's files included.
+//! - A window in which macOS asks for the user's finger or password is always listed
+//!   (`listing::tests::a_question_for_the_person_is_listed_on_any_level`).
+//! - What cannot be read is an error, never an empty answer.
+//!
+//! # Boundaries
+//!
+//! - For `eileen-desktop` (under its macOS target table), whose server asks for each call anew.
+//! - May depend on `eileen-platform`, `eileen-contracts`, `eileen-stdx`, `eileen-trace` and
+//!   `eileen-supervisor`'s `user_launch`.
+//! - Must not depend on `eileen-desktop`, another `-mac` crate or rmcp (section 3.1).
+//! - Wire types: none of its own.
+//!
+//! # Testing
+//!
+//! - Fast command: `cargo xtask test -p eileen-desktop-mac` on a Mac; elsewhere it runs no test. From
+//!   Linux, `cargo xtask clippy -p eileen-desktop-mac --all-targets --target aarch64-apple-darwin`
+//!   checks it.
+//! - Layers: unit tests of the rules on made-up lists, and `tests/it`, whose app of its own opens
+//!   windows on the real screen. They touch no other app. nextest runs those one at a time.
+//! - A bug here starts as a window that Eileen does not see, or as one that she takes for another.
+//!
+//! # Traps
+//!
+//! - `NSWorkspace.frontmostApplication` stays what it was until the process's main loop runs. So the
+//!   process in front comes from `GetFrontProcess`, which asks.
+//! - macOS 26 has the window server name a process only to one that may record the screen, and a
+//!   program inside an app can be called anything. So a window goes by the folder of its app.
+//! - Lengths are in points and not in pixels, from the upper left corner of the display with the menu
+//!   bar, as the window server and Accessibility have them. `AppKit` counts from the lower left.
+//! - Titles, minimized windows and which browser window is private take Accessibility, and are not
+//!   read yet. Until they are, no server may answer from this crate.
+//!
+//! # Logs and tracing
+//!
+//! - None: errors return to the caller as `PlatformError`.
+//!
+//! # Do not change without a decision record
+//!
+//! - That Eileen takes neither the pointer nor the keyboard (decision D112).
+
+#![cfg(all(target_os = "macos", target_arch = "aarch64"))]
+
+#[expect(
+    unsafe_code,
+    reason = "the calls into Core Foundation, Core Graphics, AppKit and libSystem"
+)]
+mod ffi;
+mod grounding;
+mod listing;
+mod names;
+
+pub use grounding::MacGrounding;

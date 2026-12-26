@@ -1202,6 +1202,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "eileen-desktop-mac"
+version = "0.0.0"
+dependencies = [
+ "eileen-contracts",
+ "eileen-platform",
+ "eileen-stdx",
+ "eileen-supervisor",
+ "tokio",
+]
+
+[[package]]
 name = "eileen-desktop-win"
 version = "0.0.0"
 dependencies = [
@@ -1266,11 +1277,24 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "eileen-contracts",
+ "eileen-hud-mac",
  "eileen-platform",
+ "eileen-stdx",
+ "eileen-trace",
  "insta",
+ "proptest",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
+name = "eileen-hud-mac"
+version = "0.0.0"
+dependencies = [
+ "eileen-contracts",
+ "eileen-platform",
 ]
 
 [[package]]

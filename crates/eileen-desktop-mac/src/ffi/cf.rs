@@ -1,0 +1,201 @@
+//! Core Foundation, whose objects the system answers with: one reference to an object, and what
+//! texts, numbers, arrays and dictionaries hold.
+
+use std::ffi::c_void;
+use std::marker::PhantomData;
+use std::ptr::{self, NonNull};
+
+/// A `CFTypeRef`, or a pointer to an object of one of its kinds.
+pub(super) type Ref = *const c_void;
+
+/// `CFRange`.
+#[repr(C)]
+struct Range {
+    start: isize,
+    length: isize,
+}
+
+// CoreFoundation/CFBase.h, CFString.h, CFNumber.h, CFArray.h and CFDictionary.h.
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFRelease(object: Ref);
+    fn CFGetTypeID(object: Ref) -> usize;
+    fn CFStringGetTypeID() -> usize;
+    fn CFStringGetLength(text: Ref) -> isize;
+    fn CFStringGetCharacters(text: Ref, range: Range, units: *mut u16);
+    fn CFStringCreateWithCharacters(allocator: Ref, units: *const u16, count: isize) -> Ref;
+    fn CFNumberGetTypeID() -> usize;
+    fn CFNumberGetValue(number: Ref, kind: isize, value: *mut c_void) -> u8;
+    fn CFArrayGetTypeID() -> usize;
+    fn CFArrayGetCount(array: Ref) -> isize;
+    fn CFArrayGetValueAtIndex(array: Ref, index: isize) -> Ref;
+    fn CFDictionaryGetTypeID() -> usize;
+    fn CFDictionaryGetValue(dictionary: Ref, key: Ref) -> Ref;
+}
+
+/// One reference to an object, given back when this goes.
+pub(super) struct Owned(NonNull<c_void>);
+
+impl Owned {
+    /// Takes over the reference that a `Create` or a `Copy` function gave, or `None` for null.
+    pub(super) const fn new(object: Ref) -> Option<Self> {
+        match NonNull::new(object.cast_mut()) {
+            Some(object) => Some(Self(object)),
+            None => None,
+        }
+    }
+
+    /// The object, to look at while this holds it.
+    pub(super) const fn value(&self) -> Value<'_> {
+        Value(self.0, PhantomData)
+    }
+}
+
+impl Drop for Owned {
+    fn drop(&mut self) {
+        // SAFETY: the reference that this holds, given back once.
+        unsafe { CFRelease(self.0.as_ptr()) };
+    }
+}
+
+/// An object, or one inside it, for as long as something holds the first. It may be of any kind: a
+/// question that is not for its kind has no answer.
+#[derive(Clone, Copy)]
+pub(super) struct Value<'a>(NonNull<c_void>, PhantomData<&'a ()>);
+
+impl<'a> Value<'a> {
+    /// An object that `_holder` keeps, or `None` for null.
+    ///
+    /// # Safety
+    ///
+    /// `object` is an object of Core Foundation's or of a class that stands for one, such as
+    /// `NSString`, or null, and lives at least as long as `_holder`.
+    pub(super) const unsafe fn kept_by<T>(object: Ref, _holder: &'a T) -> Option<Self> {
+        match NonNull::new(object.cast_mut()) {
+            Some(object) => Some(Self(object, PhantomData)),
+            None => None,
+        }
+    }
+
+    pub(super) const fn as_ptr(self) -> Ref {
+        self.0.as_ptr()
+    }
+
+    /// The text, or as much of a long one as anybody here reads.
+    pub(super) fn text(self) -> Option<String> {
+        /// In UTF-16 units.
+        const MOST: isize = 1 << 16;
+        // SAFETY: it takes nothing.
+        if self.kind() != unsafe { CFStringGetTypeID() } {
+            return None;
+        }
+        // SAFETY: a string.
+        let length = unsafe { CFStringGetLength(self.as_ptr()) }.min(MOST);
+        let mut units = vec![0; usize::try_from(length).ok()?];
+        let range = Range { start: 0, length };
+        // SAFETY: a string, a range inside it, and room for as many units.
+        unsafe { CFStringGetCharacters(self.as_ptr(), range, units.as_mut_ptr()) };
+        Some(String::from_utf16_lossy(&units))
+    }
+
+    pub(super) fn integer(self) -> Option<i64> {
+        /// `kCFNumberSInt64Type`.
+        const INTEGER: isize = 4;
+        let mut integer = 0_i64;
+        // SAFETY: room for an integer, which this type is.
+        unsafe { self.read(INTEGER, (&raw mut integer).cast()) }.then_some(integer)
+    }
+
+    pub(super) fn number(self) -> Option<f64> {
+        /// `kCFNumberDoubleType`.
+        const DOUBLE: isize = 13;
+        let mut number = 0.0_f64;
+        // SAFETY: room for a number, which this type is.
+        unsafe { self.read(DOUBLE, (&raw mut number).cast()) }.then_some(number)
+    }
+
+    /// Writes the number, if it is one that this type can hold, and answers whether it did.
+    ///
+    /// # Safety
+    ///
+    /// `room` can be written to and has room for a number of the type that `kind` names.
+    unsafe fn read(self, kind: isize, room: *mut c_void) -> bool {
+        // SAFETY: it takes nothing.
+        let is_number = self.kind() == unsafe { CFNumberGetTypeID() };
+        // SAFETY: a number, and the caller's room.
+        is_number && unsafe { CFNumberGetValue(self.as_ptr(), kind, room) } != 0
+    }
+
+    /// What the array holds, in order.
+    pub(super) fn items(self) -> impl Iterator<Item = Self> {
+        // SAFETY: it takes nothing.
+        let count = if self.kind() == unsafe { CFArrayGetTypeID() } {
+            // SAFETY: an array.
+            unsafe { CFArrayGetCount(self.as_ptr()) }
+        } else {
+            0
+        };
+        (0..count).filter_map(move |nth| {
+            // SAFETY: the array, which holds more than `nth` objects and does not change.
+            self.inside(unsafe { CFArrayGetValueAtIndex(self.as_ptr(), nth) })
+        })
+    }
+
+    /// What the dictionary has under this name.
+    pub(super) fn get(self, name: &str) -> Option<Self> {
+        let name = string(name)?;
+        // SAFETY: it takes nothing.
+        if self.kind() != unsafe { CFDictionaryGetTypeID() } {
+            return None;
+        }
+        // SAFETY: a dictionary, whose keys and values are objects, and a string.
+        self.inside(unsafe { CFDictionaryGetValue(self.as_ptr(), name.value().as_ptr()) })
+    }
+
+    fn kind(self) -> usize {
+        // SAFETY: an object.
+        unsafe { CFGetTypeID(self.as_ptr()) }
+    }
+
+    /// An object that this one holds, or `None` for null.
+    const fn inside(self, object: Ref) -> Option<Self> {
+        match NonNull::new(object.cast_mut()) {
+            Some(object) => Some(Self(object, self.1)),
+            None => None,
+        }
+    }
+}
+
+fn string(text: &str) -> Option<Owned> {
+    let units: Vec<u16> = text.encode_utf16().collect();
+    let count = isize::try_from(units.len()).ok()?;
+    // SAFETY: `count` units, which the string copies.
+    Owned::new(unsafe { CFStringCreateWithCharacters(ptr::null(), units.as_ptr(), count) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Owned, string};
+
+    fn text_of(text: &str) -> Owned {
+        string(text).unwrap()
+    }
+
+    #[test]
+    fn a_text_comes_back_as_it_was() {
+        for text in ["", "TextEdit", "Kalender für März", "日本語 and 👩‍🚀"] {
+            assert_eq!(text_of(text).value().text().as_deref(), Some(text));
+        }
+        let long = "x".repeat(70_000);
+        assert_eq!(text_of(&long).value().text().map(|text| text.len()), Some(65_536));
+    }
+
+    /// The system can answer with something of another kind than its documents say.
+    #[test]
+    fn a_question_that_is_not_for_an_object_s_kind_has_no_answer() {
+        let text = text_of("12");
+        let text = text.value();
+        assert_eq!((text.integer(), text.number()), (None, None));
+        assert!(text.get("X").is_none() && text.items().next().is_none());
+    }
+}

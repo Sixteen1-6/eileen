@@ -1199,6 +1199,39 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     window instead. Judging the microphone alone broke a command's run in a syllable gap where
     the output, a few samples behind, still carried it, so the louder of the two is judged.
 
+- `wp4/clause-pauses` (2026-12-26): the clauses of a reply follow each other like speech (`edges`).
+  The owner heard the sentences "broken up" in the first live run.
+  - **What was wrong.** Phonon reads each clause as a text of its own, with 0.07 to 0.19 s of quiet
+    before the words and 0.43 to 0.85 s after them (39 clauses in Hadley's voice, quiet being
+    samples of at most 32). One reply of six clauses had 644, 647, 720, 771 and 611 ms between
+    them. The same voice, given a reply in one text, leaves 140 to 183 ms at a comma and 246 to
+    345 ms between sentences.
+  - **Now.** `edges::Edges`, between the engine and the clause's channel, keeps 30 ms of quiet
+    before the first sound and as much after the last as the clause's mark asks for: 300 ms to the
+    next clause's sound after a sentence, 160 ms after a comma, 200 ms after anything else. That
+    holds for every engine. Quiet inside a clause stays as the voice made it, up to a second.
+  - **What it costs.** The quiet before a clause also covered for a slow PC: its first piece was
+    70 ms, and the next takes two frames more. So the first run waits until it has 120 ms, up to
+    four frames more of the model's, and playback keeps up as long as the voice takes under 0.37 s
+    for a second of sound (0.44 s before). On the Mac it takes 0.044 s on two threads, so the wait
+    is under 15 ms, and her first word is heard about 0.1 s sooner than before all the same.
+  - **Read.** `RealtimeTTS` 0.8.10 (MIT), `engines/base_engine.py` and `text_to_stream.py`: it trims
+    each sentence's quiet at both ends, in windows, with a fade, and adds silence by the last mark
+    when asked to. Pipecat 1.19.0 (BSD-2-Clause) and `LiveKit` Agents 1.9.7 (Apache-2.0) leave the
+    engine's quiet as it is; `LiveKit`'s `SentenceStreamPacer` joins the sentences that wait, up to
+    300 characters, for a better melody.
+  - **Better.** The trim works on a stream and holds back quiet alone, never a word, and the pause
+    follows from what the voice itself does in one text.
+  - **Tests.** `edges::tests::*`,
+    `voice::tests::the_quiet_around_a_clause_is_cut_and_a_quiet_run_is_not_sent`, and with the real
+    voice `phonon::tests::owner_pc::the_clauses_of_a_reply_follow_each_other_like_speech`, which
+    finds 300, 160, 300 and 300 ms.
+  - **Left.** Where a reply is cut is the core's (`clauses::pause`): the first clause ends after
+    three to six words, often inside a sentence, and the voice lets its tone fall there. The next
+    change takes that up. Joining the clauses that wait into one text, as `LiveKit` does, would
+    carry the melody over sentences too, but one `ClauseReady` a clause is how the core knows what
+    was heard.
+
 ## Surprises
 
 - sherpa-onnx 1.13.8 cannot serve `VoiceActivity`. Its Rust `VoiceActivityDetector` says only

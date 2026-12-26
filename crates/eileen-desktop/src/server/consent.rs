@@ -9,7 +9,8 @@
 //!   at once, and so is what they have just said yes to. Anybody else's idea, a worker's or a
 //!   recipe's, waits for a pause of theirs when it would bring a window forward or change one of the
 //!   app that is in front. So does what they allowed in advance ([`Yes::Before`]). In a call or a
-//!   presentation other people may see the screen, so it waits then wherever its window is.
+//!   presentation other people may see the screen, and they listen by the volume, so neither that
+//!   nor any window changes then.
 //! - **Nothing comes in front of a question for the user's password that they have before them,**
 //!   whoever asks, because they would type it into something else. Nobody but the user changes any
 //!   window while they type it: the question goes away with the app that it is about.
@@ -23,7 +24,7 @@ use std::mem;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use eileen_contracts::desktop::{WindowInfo, WindowRef};
+use eileen_contracts::desktop::{PresentationState, WindowInfo, WindowRef};
 use eileen_contracts::ids::Untrusted;
 use eileen_contracts::jobs::{CallOrigin, Tier, TurnAuthority};
 
@@ -128,6 +129,9 @@ pub(super) struct Asker {
     stage: Arc<Mutex<Stage>>,
 }
 
+/// Whether the user is in a call, and whether they present.
+type Company = (Option<bool>, Option<PresentationState>);
+
 /// Held by whoever waits for a change. No change begins once it is gone.
 pub(super) struct Waits(Arc<Mutex<Stage>>);
 
@@ -162,6 +166,12 @@ impl Asker {
         )
     }
 
+    /// Whether this may have a muted computer sound again. The user may, and so may a recipe, whose
+    /// steps they have agreed to.
+    pub(super) const fn may_unmute(&self) -> bool {
+        self.is_the_user() || matches!(self.caller, CallOrigin::Replay { .. })
+    }
+
     /// Whether the user has just said yes to this. When there is a reason to ask and they have said
     /// no yes at all, the call ends with the question.
     pub(super) fn has_just_agreed(&self, question: Question) -> Result<bool, Failure> {
@@ -175,7 +185,7 @@ impl Asker {
     }
 
     /// That somebody still waits. A change begins now.
-    fn begin(&self) -> Result<(), Failure> {
+    pub(super) fn begin(&self) -> Result<(), Failure> {
         let mut stage = lock(&self.stage);
         if *stage == Stage::Over {
             return Err(Failure::Slow);
@@ -217,7 +227,7 @@ impl Shared {
             Touch::Closes { is_wanted: true, .. } => true,
             Touch::Stays | Touch::Raises | Touch::Closes { .. } => by.is_the_user(),
         };
-        let others = (!is_wanted).then(|| (self.desk.is_in_call(), self.desk.presentation()));
+        let company = (!is_wanted).then(|| self.company());
         let windows = self.still(named)?;
         let window = windows.iter().find(|window| window.hwnd == named.hwnd);
         let window = window.ok_or(Refusal::Closed)?;
@@ -233,14 +243,11 @@ impl Shared {
         if is_raised && is_asked {
             return Err(Failure::PersonCheck);
         }
-        if let Some((call, presentation)) = others {
+        if let Some(company) = company {
             // The user can begin to type at any moment, so this is asked last.
             let idle = self.input.user_idle_ms().ok();
-            let now = ShowConditions {
-                idle: idle.map(|ms| Duration::from_millis(ms.into())),
-                call: call.ok(),
-                presentation: presentation.ok().map(|state| self.or_recording(state, &windows)),
-            };
+            let idle = idle.map(|ms| Duration::from_millis(ms.into()));
+            let now = ShowConditions { idle, ..self.conditions(company, &windows) };
             // A dialog of the app is a window of its own. While nobody knows what is in front, it
             // may be this one.
             let is_its_own = front.is_none_or(|front| reference_to(front).pid == named.pid);
@@ -249,6 +256,27 @@ impl Shared {
         }
         by.begin()?;
         Ok(front.map(reference_to))
+    }
+
+    /// Whether the volume may change now. In a call or a presentation the user, and others with
+    /// them, listen by it, so nobody else changes it then.
+    pub(super) fn may_change_the_volume(&self, by: &Asker) -> Result<(), Failure> {
+        if by.is_the_user() {
+            return Ok(());
+        }
+        let company = self.company();
+        Ok(decide_behind(&self.conditions(company, &self.desk.windows()?))?)
+    }
+
+    /// Whether the user is in a call and whether they present, as far as the system says.
+    fn company(&self) -> Company {
+        (self.desk.is_in_call().ok(), self.desk.presentation().ok())
+    }
+
+    /// The same with an app that records the screen, among these windows.
+    fn conditions(&self, (call, state): Company, windows: &[WindowInfo]) -> ShowConditions {
+        let presentation = state.map(|state| self.or_recording(state, windows));
+        ShowConditions { idle: None, call, presentation }
     }
 
     /// Whether the user has a question of the system for their finger or password before them. While

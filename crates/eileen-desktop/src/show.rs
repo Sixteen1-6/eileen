@@ -8,7 +8,7 @@
 //! counts as unsafe: an unknown idle time, call state or presentation state refuses.
 //!
 //! The same holds for whatever else somebody but the user wants to change on the desktop. Only a
-//! window that the user is not at may change while they type ([`decide_behind`]).
+//! window that the user is not at, and the volume, may change while they type ([`decide_behind`]).
 //!
 //! The spoken line ([`spoken_line`]) is built here from the reason kind and an [`AppName`],
 //! which comes from the apps index or the executable's file name, never from a window title or
@@ -88,12 +88,13 @@ pub fn decide(conditions: &ShowConditions) -> Result<(), ShowRefusal> {
     decide_behind(conditions)
 }
 
-/// Whether a window that the user is not at may change now. In a call or a presentation it does
-/// not, because other people may see the screen, and the window can be the one that they look at.
+/// Whether a window that the user is not at may change now, or the volume. In a call or a
+/// presentation neither does, because other people may see the screen, where the window can be the
+/// one that they look at, and the user listens by the volume.
 ///
 /// # Errors
 ///
-/// The [`ShowRefusal`] that keeps the window as it is.
+/// The [`ShowRefusal`] that keeps it as it is.
 pub const fn decide_behind(conditions: &ShowConditions) -> Result<(), ShowRefusal> {
     match conditions.call {
         None => return Err(ShowRefusal::CallUnknown),
