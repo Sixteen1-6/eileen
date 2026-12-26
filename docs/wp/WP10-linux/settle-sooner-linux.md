@@ -77,10 +77,10 @@ median of the paired differences from main in brackets:
 | Processor time of the speech process in a run, idle | 30.1 s | 28.7 s | 31.1 s |
 
 - Over the same pairs, spinning took 128 ms more off the first row and 76 ms more off the second.
-- **With every processor busy, spinning costs what the packing gained.** Beside 12 busy processes
-  the shipped form was sooner than main in 7 of 16 later phrases, and the packing alone in 28 of
-  32. It also used 6 s more processor time than main in such a run (51.0 against 44.6), loaded
-  2.2 s later, and began the brain's reply 193 ms later (one of 4 sooner). The clock's answer to
+- **With every processor busy, spinning costs more than the packing gained.** Beside 12 busy
+  processes the shipped form was sooner than main in 7 of 16 later phrases, and the packing alone
+  in 28 of 32. It also used 6 s more processor time than main in such a run (51.0 against 44.6),
+  loaded 2.2 s later, and began the brain's reply 193 ms later (one of 4 sooner). The clock's answer to
   "What time is it?" began 600 ms later (one of 4 sooner; 468 ms later without the limit, none of 8
   sooner), against 50 ms sooner with the packing alone (5 of 8).
 - An idle recognizer used at most 0.2 percent of one processor over the 2 s after a settle, and 3.6
