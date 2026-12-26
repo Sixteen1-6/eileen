@@ -21,4 +21,6 @@ pub(crate) use openers::openers;
 pub(crate) use process::{bundle_id, is_regular, program};
 pub(crate) use window::{Stand, Window};
 use window_server::found;
-pub(crate) use window_server::{Described, Frame, everywhere, front_process, on_screen};
+pub(crate) use window_server::{
+    Described, Frame, bring_forward, everywhere, front_process, on_screen,
+};

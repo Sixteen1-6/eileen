@@ -799,21 +799,38 @@ pointer nor presses a key.
 - **What was in front stays there.** macOS puts a window that comes back above every other one, and in
   the app in front it gets the typing too. So the window in front from before is raised again, whatever
   comes of the change, unless the user has turned to a third one meanwhile.
+- **To the front** comes a window alone: it is raised, which brings a minimized one back as well, and
+  then its app is brought forward. The attribute `AXFrontmost` would bring all of the app's windows.
+  `NSRunningApplication` brings one window forward too, but where the process's first thread takes no
+  events, any other one waits a second for its answer. The older function that Eileen uses
+  (`SetFrontProcessWithOptions`) is done within 30 ms on macOS 15, 26 and 27, whoever asks.
+- **Closing** presses the window's own button. A window without that button, or whose app has greyed it
+  out, is not closed. An app that asks about unsaved work can leave the press without an answer until
+  the user has said what to do, so nobody waits for that answer.
+- **Whether it has closed** the window says itself. On macOS 15, 26 and 27 one that has closed answers
+  nothing any more, within about 25 ms and also when its app keeps it for later. One that is minimized
+  or on another desktop still answers, though its app does not name it there.
 - **Left alone** are Eileen's own windows and those in which macOS asks for the user's finger or
   password, whoever asks for the change. A window on another desktop of the user's is not found.
 - **Read** in code: cua
   ([a new frame, corrected where it still differs](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/set_window_frame.rs#L285-L335),
+  [one window raised among those of its app](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs#L671-L710),
   MIT), Rectangle
   ([place and size, and the setting it turns off for them](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/General/AccessibilityElement.swift#L159-L235),
+  [a window brought to the front](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/General/AccessibilityElement.swift#L414-L427),
   MIT) and Peekaboo
   ([minimizing, restoring and maximizing](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/WindowManagementService%2BStateOperations.swift#L109-L326),
+  [when a window counts as closed](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/WindowManagementService%2BStateOperations.swift#L667-L707),
   MIT).
-- **Taken.** From cua, that only what still differs is set again. From Peekaboo, that maximizing fills
-  the free area.
-- **Better here.** Peekaboo does not remember where a window was that it maximized, so nothing brings it
-  back there, and one that it takes out of the Dock ends up above the window in front. Rectangle turns a
-  setting off in the app of a window that it moves, one that assistive programs use, and here nothing in
-  another app changes.
+- **Taken.** From cua, that only what still differs is set again. From Rectangle, that a window comes to
+  the front by itself and then its app does. From Peekaboo, that maximizing fills the free area.
+- **Better here.** cua can only give a window a frame and bring it to the front. Peekaboo says that
+  a window has closed after 4 seconds, of which its app does not name it for the last two, and here
+  the window tells at once. Peekaboo does not remember where a window was that it maximized, so
+  nothing brings it back there, and one that it takes out of the Dock ends up above the window in
+  front. Rectangle turns a setting off in the app of a window that it moves, one that assistive
+  programs use, and here nothing in another app changes.
 - **Tests** do each of these things to windows of an app of their own, on the real screen of GitHub's
-  Mac: ones that grow in steps, that keep their size or that are as large as the screen, an app that
-  shows a new size by and by, and ones that hang, one of them just when its window is back.
+  Mac: ones that grow in steps, that keep their size or that are as large as the screen, that have no
+  button to close them or a greyed out one, that ask before they close or are only hidden then, an app
+  that shows a new size by and by, and ones that hang, one of them just when its window is back.
