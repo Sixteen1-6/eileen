@@ -420,6 +420,26 @@ fn path_and_match_fields_carry_their_extensions() {
     }
 }
 
+/// A caller learns each desktop cap from the schema it is served, not only from a refusal.
+#[test]
+fn desktop_input_caps_reach_the_input_schemas() {
+    let inputs = input_schemas();
+    for tool in ["desktop_type_text", "desktop_insert_text"] {
+        let text = &inputs[tool].schema["properties"]["text"];
+        assert_eq!(text["maxLength"], json!(desktop::TEXT_MAX_CHARS), "{tool}.text");
+    }
+    let launch = &inputs["desktop_launch_app"].schema["properties"]["wait_main_window_ms"];
+    assert_eq!(launch["maximum"], json!(desktop::LAUNCH_WAIT_MAX_MS), "wait_main_window_ms");
+    let wait = &inputs["desktop_wait_for"].schema["properties"];
+    assert_eq!(wait["conditions"]["minItems"], json!(1), "desktop_wait_for.conditions");
+    assert_eq!(
+        wait["conditions"]["maxItems"],
+        json!(desktop::WAIT_FOR_MAX_CONDITIONS),
+        "desktop_wait_for.conditions"
+    );
+    assert_eq!(wait["timeout_ms"]["maximum"], json!(desktop::WAIT_FOR_MAX_MS), "timeout_ms");
+}
+
 #[test]
 fn no_snapshot_file_is_unreferenced() {
     let folder = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/it/snapshots");

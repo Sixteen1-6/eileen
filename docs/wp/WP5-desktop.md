@@ -200,6 +200,17 @@ Every pull request also meets the rules section 6.1 sets for every package.
   answer. A restart takes three apps whose calls never came back, or 32 such calls, and does not
   come within three minutes of the start. Abandoning the worker, saying that its call came back, and
   the heartbeat need the backend and the server.
+- The input schemas carry the desktop caps as bounds, from consts in
+  `eileen_contracts::tools::desktop`: `text` of `desktop_type_text` and `desktop_insert_text` at
+  most 2,000 characters (`TEXT_MAX_CHARS`), `desktop_launch_app`'s `wait_main_window_ms` at most
+  60,000 ms (`LAUNCH_WAIT_MAX_MS`), and `desktop_wait_for` 1 to 4 conditions
+  (`WAIT_FOR_MAX_CONDITIONS`) and at most 30,000 ms (`WAIT_FOR_MAX_MS`), so a caller learns a cap
+  before it calls. `eileen_desktop::wait` keeps caps of its own with the same values, which can
+  take them from those consts in a WP5 pull request. The act toolset serves the same launch
+  schema; BUILD.md section 2.3's 10 s wait for the brain is a clamp its path is to apply. Nothing in
+  the workspace validates a call against its schema, so the handlers must refuse what is past a
+  cap; the text and launch refusals arrive with the tool specs. Test
+  `it::schemas::desktop_input_caps_reach_the_input_schemas`.
 - `eileen_desktop::recheck` says after the last wait whether the element that a call names by its
   index is still the one its caller saw. `Chosen` holds all that the caller can have chosen it by;
   `witnesses` and `is_unchanged` tell from at most 64 elements that nothing of that has changed,
