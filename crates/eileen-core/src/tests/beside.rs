@@ -46,7 +46,7 @@ fn a_follow_up_needs_the_name_while_other_audio_plays() {
 
 #[test]
 fn commands_that_a_video_can_do_no_harm_with_need_no_name() {
-    for command in ["what time is it", "how's it going", "forget that", "off the record"] {
+    for command in ["what time is it", "how's it going", "forget that", "go on"] {
         for mut h in [Harness::new(), talking()] {
             h.step(plays(true));
             let effects = h.say(command);
@@ -57,7 +57,7 @@ fn commands_that_a_video_can_do_no_harm_with_need_no_name() {
         let effects = h.say(&format!("Eileen, {command}"));
         assert!(taken(&h, &effects), "{command}, by name: {effects:?}");
     }
-    for command in ["stop", "go on", "cancel", "cancel the render"] {
+    for command in ["stop", "cancel", "cancel the render"] {
         for mut h in [Harness::new(), talking()] {
             h.step(plays(true));
             let effects = h.say(command);
@@ -67,7 +67,7 @@ fn commands_that_a_video_can_do_no_harm_with_need_no_name() {
     let mut h = Harness::new();
     h.step(plays(true));
     h.say("mute");
-    assert!(matches!(h.mic(), Some(MicState::Muted { .. })), "{:?}", h.mic());
+    assert!(matches!(h.mic(), Some(MicState::Muted)), "{:?}", h.mic());
 }
 
 /// The words of a video that has just ended come with the end of the turn, after the news.
@@ -93,6 +93,24 @@ fn a_turn_counts_when_other_audio_played_for_a_part_of_it() {
     let mut h = talking();
     assert!(!turn(&mut h, &[true], &[false]));
     assert!(turn(&mut h, &[], &[]), "and the next turn is heard in quiet");
+}
+
+/// What the speech process missed comes from the ring, maybe after the video that is in it.
+#[test]
+fn words_from_the_ring_may_be_a_videos_until_a_turn_is_heard_in_quiet() {
+    let late = |h: &mut Harness| {
+        h.turns += 1;
+        let turn = TurnId::from_parts(h.turns, 9);
+        let start = VoiceEvent::SpeechStarted { turn, source: 0, replayed: true, frame: 0 };
+        h.step(Input::Voice(start));
+        brain_turn(&h.step(Input::Voice(end_of_turn(turn, "and streams")))).is_some()
+    };
+    let mut h = talking();
+    h.step(plays(true));
+    h.step(plays(false));
+    assert!(!late(&mut h) && !late(&mut h), "it may be the video's");
+    h.say("so anyway");
+    assert!(late(&mut h), "whatever is replayed now came after the video");
 }
 
 /// She was called for them, so they are for her whatever plays.

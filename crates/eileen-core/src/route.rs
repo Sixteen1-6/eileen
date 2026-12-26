@@ -175,6 +175,7 @@ impl Core {
             // puts all the call audio behind the replay cursor.
             self.replay_may_include_call = false;
         }
+        self.beside.ended(turn);
         self.utterance(cx, turn, text, TurnSource::Voice);
         self.turns.end_of_turn();
     }
@@ -308,10 +309,7 @@ impl Core {
         let authority = TurnAuthority::Addressed;
         let by = cancel_by(&TurnSource::Voice);
         let routed = Routed { turn, text, authority, during_call: false, by, unsure: false };
-        // A yes with no name may be the video's.
-        let beside = self.beside.during(turn);
-        let hers = !beside || said.named();
-        let answers = hers && self.answers_aloud(cx, routed, &said.rest, beside);
+        let answers = self.answers_aloud(cx, routed, &said.rest, said.named());
         if answers {
             self.floor.over();
             self.close_routed(turn);

@@ -135,42 +135,70 @@ fn an_answer_counts_by_when_it_began() {
     assert!(resolved(&h.say("Eileen, yes.")).is_some());
 }
 
-/// A video can say yes too, and it would be the user's money.
+/// A video can say yes too, and it would be the user's money. She says so once, and then only to
+/// somebody who calls her by name.
 #[test]
 fn a_yes_does_not_count_while_other_audio_plays() {
-    let plays = |playing| Input::Activity(ActivityEvent::OtherAudio { playing });
-    let again = format!("{AGAIN} Something is playing, so pause it before you answer aloud.");
+    let again = format!("{AGAIN} I can't take an answer aloud while something else plays.");
     let mut h = asked();
     h.step(plays(true));
     let only = VoiceApproval::HudOnly { reason: HudOnlyReason::OtherAudio };
     assert_eq!(row(&h).unwrap().voice, only);
-    for word in ["Yes.", "No."] {
+    let effects = h.say("Yes.");
+    assert_eq!((resolved(&effects), heard(&mut h, &effects)), (None, again.clone()));
+    h.wait(1_000);
+    for word in ["Yes.", "No.", "go on"] {
         let effects = h.say(word);
         assert_eq!((resolved(&effects), said(&effects)), (None, Vec::new()), "{word}");
         assert_eq!(h.greyed().map(|(_, words)| words), Some(word));
     }
     let effects = h.say("Eileen, yes.");
-    assert_eq!((resolved(&effects), heard(&mut h, &effects)), (None, again.clone()), "by name");
-    let effects = h.say("go on");
-    assert_eq!((resolved(&effects), heard(&mut h, &effects)), (None, again), "she asks again");
-
-    h.step(plays(false));
-    h.wait(1_000);
-    assert!(resolved(&h.say("yes")).is_some(), "it is over, and she listens");
-
-    let mut h = asked();
-    h.step(plays(true));
+    assert_eq!((resolved(&effects), heard(&mut h, &effects)), (None, again), "by name");
     let effects = h.step(click(open(&h), true, true));
     assert_eq!(resolved(&effects), Some((true, &ApprovalSource::HudClick)), "a click counts");
+}
 
-    // The news that it is over comes before the end of what it said.
+/// The user pauses the music and says yes at once, and the news that it is over takes a moment.
+#[test]
+fn a_yes_just_after_other_audio_has_her_ask_again() {
+    // The news comes after the yes, or in the middle of it.
+    for within in [false, true] {
+        let mut h = asking_beside();
+        let effects = if within {
+            let turn = TurnId::from_parts(60, 60);
+            let begins = VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 };
+            h.step(Input::Voice(begins));
+            assert_eq!(said(&h.step(plays(false))), Vec::<String>::new());
+            h.step(Input::Voice(end_of_turn(turn, "Yes.")))
+        } else {
+            assert_eq!(said(&h.say("Yes.")), Vec::<String>::new());
+            h.wait(1_000);
+            h.step(plays(false))
+        };
+        assert_eq!((resolved(&effects), heard(&mut h, &effects).as_str()), (None, AGAIN));
+        h.wait(1_000);
+        assert!(resolved(&h.say("Yes.")).is_some(), "{within}: she listens again");
+    }
+
+    // What was said long before is no answer that the user still waits for.
+    let mut h = asking_beside();
+    h.say("Yes.");
+    h.wait(3_000);
+    assert_eq!(said(&h.step(plays(false))), Vec::<String>::new());
+}
+
+const fn plays(playing: bool) -> Input {
+    Input::Activity(ActivityEvent::OtherAudio { playing })
+}
+
+/// A core that has asked while a video plays, and has said that only a click counts.
+fn asking_beside() -> Harness {
     let mut h = asked();
-    let turn = TurnId::from_parts(60, 60);
     h.step(plays(true));
-    let begins = VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 };
-    h.step(Input::Voice(begins));
-    h.step(plays(false));
-    assert_eq!(resolved(&h.step(Input::Voice(end_of_turn(turn, "Yes.")))), None);
+    let effects = h.say("Eileen, how deep is it?");
+    assert!(heard(&mut h, &effects).ends_with("while something else plays."));
+    h.wait(3_000);
+    h
 }
 
 /// Speech from the ring, after the speech process was away, may have begun at any time.

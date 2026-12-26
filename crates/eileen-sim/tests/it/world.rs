@@ -436,7 +436,7 @@ fn a_video_does_not_say_yes_to_paid_credits() {
     settle(&mut world, 10_000);
     say(&mut world, 2, "Eileen, tell me about lakes");
     settle(&mut world, 10_000);
-    assert!(spoken(&world).join(" ").ends_with("so pause it before you answer aloud."));
+    assert!(spoken(&world).join(" ").ends_with("aloud while something else plays."));
     for (n, yes) in [(3, "Yes, please."), (4, "Eileen, yes, please.")] {
         say(&mut world, n, yes);
         settle(&mut world, 10_000);

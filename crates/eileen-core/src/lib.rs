@@ -539,7 +539,7 @@ impl Core {
                 self.set_mic_in_use_elsewhere(&mut cx, in_use);
             }
             Input::Activity(ActivityEvent::OtherAudio { playing }) => {
-                self.beside.set(playing, self.turns.hearing());
+                self.other_audio(&mut cx, playing);
             }
             Input::ToolResult(..)
             | Input::Learn(_)
@@ -588,7 +588,7 @@ impl Core {
             self.retire_hearing();
         }
         self.turns.speech_started(turn);
-        self.beside.hears(turn);
+        self.beside.hears(turn, replayed);
         if let Some(frame) = frame {
             self.calls.started(turn, frame);
         }
