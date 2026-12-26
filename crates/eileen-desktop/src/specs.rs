@@ -9,7 +9,7 @@ use eileen_contracts::jobs::{ObservedSource, Tier};
 use eileen_contracts::tools::{ObservesRule, ResultBudget, TierRule, ToolSpec};
 use eileen_mcp::catalogue::{self, CatalogueError, Op, Tool};
 
-use crate::tree;
+use crate::{tree, wait};
 
 /// The connector that serves them.
 pub const CONNECTOR: &str = "pc.desktop";
@@ -29,6 +29,13 @@ pub(crate) const LONGEST: Duration = Duration::from_millis(7_500);
 
 /// How long the core waits for that answer.
 const ONE_APP_MS: u32 = 8_000;
+
+/// How much longer than the call asked for a wait can take: its last three reads ([`wait`]).
+const LAST_READS_MS: u32 = 3 * ONE_APP_MS;
+
+/// How much text the answer to a wait may hold: the outline of what was found, under a line of its
+/// own.
+const WAIT_TOKENS: u16 = tree::BUDGET.tokens() + 100;
 
 /// The specs of the tools that are built.
 ///
@@ -76,6 +83,18 @@ pub fn specs(connector: &ConnectorId) -> Result<Vec<ToolSpec>, CatalogueError> {
                 ObservesRule::Fixed(ObservedSource::Selection),
             )
         },
+        Tool {
+            timeout_ms: wait::MAX_TIMEOUT_MS + LAST_READS_MS,
+            budget: WAIT_TOKENS,
+            ..by_target(
+                "desktop_wait_for",
+                "Waits until the first of 1 to 4 conditions holds: a window is open, closed or in \
+                 front, or an element of a window is there or gone. One that holds already ends the \
+                 wait at once, and the answer says so. Use it after an action instead of asking \
+                 again and again. Name what may go wrong too, such as the window of an error. It \
+                 ends after timeout_ms, at most 30,000, and then says what it could not tell.",
+            )
+        },
     ];
     catalogue::specs(connector, tools)
 }
@@ -103,7 +122,13 @@ mod tests {
     fn every_tool_matches_its_contract_and_says_first_what_it_does() {
         let specs = specs(&ConnectorId::new(CONNECTOR).unwrap()).unwrap();
         let names: Vec<_> = specs.iter().map(|spec| spec.name.as_str()).collect();
-        let expected = ["desktop_state", "desktop_windows", "desktop_tree", "desktop_selection"];
+        let expected = [
+            "desktop_state",
+            "desktop_windows",
+            "desktop_tree",
+            "desktop_selection",
+            "desktop_wait_for",
+        ];
         assert_eq!(names, expected, "what is built, and nothing else");
         let mut read = 0;
         for spec in &specs {

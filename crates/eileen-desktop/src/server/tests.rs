@@ -30,20 +30,28 @@ use crate::state::reference_to;
 mod inside;
 mod look;
 mod moments;
+mod waiting;
 
 /// The number before that of the first state, and that of the first read.
 const FIRST: u32 = 40;
 
-/// Time as tokio has it, which stands still in a test until everything waits.
-struct TokioClock(Instant);
+/// Time as tokio has it, which stands still in a test until everything waits, and what the
+/// questions took on top of that.
+struct TokioClock(Instant, Arc<Screen>);
+
+impl TokioClock {
+    fn elapsed(&self) -> Duration {
+        self.0.elapsed() + *lock(&self.1.spent)
+    }
+}
 
 impl Clock for TokioClock {
     fn mono(&self) -> MonoTime {
-        MonoTime(u64::try_from(self.0.elapsed().as_nanos()).unwrap() + 1_000_000_000)
+        MonoTime(u64::try_from(self.elapsed().as_nanos()).unwrap() + 1_000_000_000)
     }
 
     fn wall(&self) -> WallTime {
-        WallTime(1_800_000_000_000_000 + i64::try_from(self.0.elapsed().as_micros()).unwrap())
+        WallTime(1_800_000_000_000_000 + i64::try_from(self.elapsed().as_micros()).unwrap())
     }
 }
 
@@ -58,6 +66,9 @@ struct Screen {
     asked: Mutex<Vec<&'static str>>,
     /// How long the app in front takes for each question.
     takes: Mutex<Duration>,
+    /// A question that lasts a while, and how long all of them took.
+    lasts: Mutex<Option<(&'static str, Duration)>>,
+    spent: Mutex<Duration>,
     /// What happens right after it has found an answer, with how many questions there were by then.
     happens: Mutex<Option<Happens>>,
 }
@@ -72,6 +83,8 @@ impl Screen {
         answer: Result<T, PlatformError>,
     ) -> Result<T, PlatformError> {
         lock(&self.asked).push(question);
+        let lasts = lock(&self.lasts).filter(|(slow, _)| *slow == question);
+        *lock(&self.spent) += lasts.map_or(Duration::ZERO, |(_, lasts)| lasts);
         let count = lock(&self.asked).len();
         let happens = lock(&self.happens).take();
         if let Some(mut happens) = happens {
@@ -265,7 +278,7 @@ impl Desktop {
         let server = Server::new(Setup {
             grounding: Arc::<Screen>::clone(&screen),
             automation: Arc::<Screen>::clone(&screen),
-            clock: Arc::new(TokioClock(Instant::now())),
+            clock: Arc::new(TokioClock(Instant::now(), Arc::clone(&screen))),
             redactor: Arc::clone(&redactor),
             private_apps: private_apps.iter().map(|app| (*app).to_owned()).collect(),
             first: FIRST,
@@ -398,6 +411,12 @@ fn copied(allow_clipboard: bool) -> Value {
     json!({ "allow_clipboard": allow_clipboard })
 }
 
+/// A wait for a window of an app to open.
+fn for_window(process: &str, timeout_ms: u32) -> Value {
+    let opens = json!({ "window_open": { "process": process, "title_contains": null } });
+    json!({ "conditions": [opens], "timeout_ms": timeout_ms })
+}
+
 #[tokio::test(start_paused = true)]
 async fn every_tool_that_is_listed_is_answered_and_no_other() {
     let desktop = Desktop::new();
@@ -410,6 +429,7 @@ async fn every_tool_that_is_listed_is_answered_and_no_other() {
         ("desktop_windows", every_window()),
         ("desktop_tree", json!({ "hwnd": 1 })),
         ("desktop_selection", copied(false)),
+        ("desktop_wait_for", for_window("notepad", 0)),
     ];
     let listed = specs(&ConnectorId::new(CONNECTOR).unwrap()).unwrap();
     let listed: Vec<_> = listed.iter().map(|spec| spec.name.as_str().to_owned()).collect();
@@ -420,6 +440,7 @@ async fn every_tool_that_is_listed_is_answered_and_no_other() {
         let text = "\u{202e}x".repeat(5_000);
         let wrong = json!({
             "detail": text, "include_minimized": text, "hwnd": text, "allow_clipboard": text,
+            "conditions": text,
         });
         for args in [json!(text), wrong] {
             let why = desktop.refuse(tool, args).await;
@@ -441,6 +462,7 @@ async fn what_the_system_says_went_wrong_is_as_clean_and_as_short_as_an_answer()
         ("desktop_windows", every_window()),
         ("desktop_tree", json!({ "hwnd": 1 })),
         ("desktop_selection", copied(false)),
+        ("desktop_wait_for", for_window("notepad", 0)),
     ] {
         let why = desktop.refuse(tool, args).await;
         assert!(why.contains("the windows") && why.contains("xxx"), "{tool}: {why}");

@@ -41,10 +41,12 @@ use crate::selection::{MAX_SELECTION_CHARS, NoSelection};
 use crate::snapshots::{SnapshotError, Snapshots};
 use crate::specs::LONGEST;
 use crate::tree::{self, TreeError};
+use crate::wait::{Cannot, WaitError};
 
 mod desk;
 mod inside;
 mod look;
+mod waiting;
 mod words;
 
 use desk::Desk;
@@ -127,10 +129,22 @@ enum Failure {
     Tree(#[from] TreeError),
     #[error(transparent)]
     Selection(#[from] NoSelection),
+    #[error(transparent)]
+    Wait(#[from] WaitError),
+    #[error(transparent)]
+    Cannot(#[from] Cannot),
     #[error("{0}")]
     Platform(PlatformError),
     #[error("something went wrong inside Eileen's desktop control")]
     Broken,
+}
+
+impl Failure {
+    /// The words for the model, on one line, since some can come from the system or from the call.
+    fn told(&self) -> String {
+        let words = self.to_string();
+        tree::clean(&words.split_whitespace().collect::<Vec<_>>().join(" "), LONGEST_REASON)
+    }
 }
 
 impl From<PlatformError> for Failure {
@@ -230,7 +244,7 @@ impl Server {
             Ok(Reply { text, output, rung, observed }) => {
                 (text, Some(Untrusted::new(output)), Some(rung), observed)
             }
-            Err(failure) => (tree::clean(&failure.to_string(), LONGEST_REASON), None, None, None),
+            Err(failure) => (failure.told(), None, None, None),
         };
         let content = vec![Content::Text(Untrusted::new(text))];
         let result =
@@ -258,6 +272,7 @@ impl Server {
                 let args = read(args)?;
                 self.0.apart(move |shared| shared.selection(args)).await
             }
+            "desktop_wait_for" => self.0.wait_for(caller, read(args)?).await,
             _ => Err(Failure::NoTool(tool)),
         }
     }
