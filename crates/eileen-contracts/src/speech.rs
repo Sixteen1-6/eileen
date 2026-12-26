@@ -599,6 +599,41 @@ pub enum VoiceEvent {
         /// Why.
         why: VoiceLoss,
     },
+    /// Whether what is said without the name can be judged (BUILD.md section 2.8, decision D113):
+    /// sent once the judge was to be loaded, and when that changes. Until it comes, nothing can.
+    Judge(JudgeState),
+    /// The answer to `SpeechCmd::Judge`.
+    Judged {
+        /// The turn that was asked about.
+        turn: TurnId,
+        /// Whether its words were meant for Eileen.
+        verdict: Judgement,
+    },
+}
+
+/// Whether the judge of unnamed speech can be asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum JudgeState {
+    /// It is loaded.
+    Ready,
+    /// Files of its model are missing.
+    FilesMissing,
+    /// Its files are here, and it did not load.
+    NotLoaded,
+}
+
+/// Whether words said without the name were meant for Eileen, by the thresholds that the judge's
+/// model was adopted with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Judgement {
+    /// They were not.
+    No,
+    /// Nobody could tell from the words.
+    Unsure,
+    /// They were.
+    Yes,
 }
 
 /// Why the speech process has no voice, as far as it matters to what the person can do.
@@ -752,6 +787,16 @@ pub enum SpeechCmd {
         /// The check.
         check: SpeechCheckRequest,
     },
+    /// Judge whether a turn's words, said without the name, were meant for Eileen (BUILD.md
+    /// section 2.8, decision D113). `VoiceEvent::Judged` answers; no answer counts as not sure.
+    Judge {
+        /// The turn, which the answer names.
+        turn: TurnId,
+        /// Its last words, at most [`JUDGE_CHARS`] characters.
+        said: Personal<String>,
+        /// What was said in the minute before it, the oldest first, at most [`JUDGE_LINES`].
+        before: Vec<SaidBefore>,
+    },
     /// Load a model.
     LoadModel {
         /// The model's name in `models.toml`.
@@ -777,6 +822,35 @@ pub enum SpeechCmd {
         /// The voice.
         name: String,
     },
+}
+
+/// The most characters of a turn, or of a line before it, that the judge of unnamed speech reads.
+pub const JUDGE_CHARS: usize = 500;
+
+/// The most lines before a turn that the judge of unnamed speech reads.
+pub const JUDGE_LINES: usize = 4;
+
+/// A line said shortly before the words to judge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct SaidBefore {
+    /// Who said it, and to whom.
+    pub by: SaidBy,
+    /// The words.
+    pub text: Personal<String>,
+    /// How long before the words to judge it ended, milliseconds.
+    pub ms_ago: u32,
+}
+
+/// Who said a line, as far as the core knows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum SaidBy {
+    /// Eileen.
+    Eileen,
+    /// Somebody, to Eileen.
+    ToEileen,
+    /// Somebody, and not to Eileen as far as she knows.
+    Someone,
 }
 
 /// How the speech process listens.
@@ -811,6 +885,10 @@ pub(crate) fn register(r: &mut Registry) {
     r.add::<LanguageSupport>();
     r.add::<VoiceEvent>();
     r.add::<VoiceLoss>();
+    r.add::<JudgeState>();
+    r.add::<Judgement>();
+    r.add::<SaidBefore>();
+    r.add::<SaidBy>();
     r.add::<TurnEndReason>();
     r.add::<VoiceCalibration>();
     r.add::<SpeechCheckRequest>();

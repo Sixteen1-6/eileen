@@ -159,6 +159,22 @@ pub struct ConversationConfig {
     pub addressee_min_points: u8,
     /// How far under the reference level a turn may be, dB.
     pub level_margin_db: u8,
+    /// Who hears what is said in quiet without the name.
+    pub unnamed: UnnamedSpeech,
+}
+
+/// Who hears what is said without the name while nothing else plays and no call is on, beyond
+/// commands, replies and follow-ups (decision D113).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum UnnamedSpeech {
+    /// A small model on this computer decides first; what may be for Eileen goes to the brain.
+    #[default]
+    Judge,
+    /// The brain hears all of it, which uses more of the plan.
+    Brain,
+    /// Nobody: the name is needed outside the conversation window.
+    Window,
 }
 
 impl Default for ConversationConfig {
@@ -169,6 +185,7 @@ impl Default for ConversationConfig {
             alone_scoring: true,
             addressee_min_points: 2,
             level_margin_db: 6,
+            unnamed: UnnamedSpeech::Judge,
         }
     }
 }
@@ -762,6 +779,7 @@ pub(super) fn register(r: &mut Registry) {
     r.add::<VoiceEngine>();
     r.add::<HudConfig>();
     r.add::<ConversationConfig>();
+    r.add::<UnnamedSpeech>();
     r.add::<AnnouncementsConfig>();
     r.add::<AnnounceMode>();
     r.add::<ApprovalsConfig>();

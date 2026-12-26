@@ -117,7 +117,9 @@ pub const fn setup_kind(input: &Input) -> Option<SetupKind> {
             | VoiceEvent::CheckResult { .. }
             | VoiceEvent::SpeakerMatch { .. }
             | VoiceEvent::Health { .. }
-            | VoiceEvent::VoiceLost { .. } => None,
+            | VoiceEvent::VoiceLost { .. }
+            | VoiceEvent::Judge(_)
+            | VoiceEvent::Judged { .. } => None,
         },
         Input::Memory(_) => Some(SetupKind::Memory),
         Input::Playback(_)

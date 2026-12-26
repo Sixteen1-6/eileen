@@ -27,8 +27,8 @@ pub use sections::{
     DictationConfig, Distill, FirstRunConfig, FleetConfig, FlightConfig, FocusConfig,
     HotkeysConfig, HudConfig, Humor, IncidentsConfig, KindRouting, LearningConfig, LoggingConfig,
     MachineConfig, McpConfig, McpServerConfig, MemoryConfig, MemoryProfile, PermissionsConfig,
-    PrivacyConfig, RecordingConfig, RecycleThresholds, RoutingConfig, SpeechConfig, Verbosity,
-    VoiceConfig, VoiceEngine,
+    PrivacyConfig, RecordingConfig, RecycleThresholds, RoutingConfig, SpeechConfig, UnnamedSpeech,
+    Verbosity, VoiceConfig, VoiceEngine,
 };
 
 /// The whole configuration.
