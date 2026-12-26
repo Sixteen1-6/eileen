@@ -130,7 +130,7 @@ impl Core {
     /// nothing on from it.
     pub(crate) fn drop_reply(&mut self, cx: &mut Cx<'_>) {
         self.unsure_unanswered(cx);
-        drop(self.interrupt_reply(cx));
+        drop(self.interrupt_reply(cx, false));
     }
 
     /// The newest turn is over. Still unsure, it got no answer: its words stay off the bus and

@@ -22,8 +22,8 @@
 //! - The world's fault points ([`faults`]), switched per run through `eileen_stdx::buggify`,
 //!   each fire recorded with its step, and fired exactly from those records in a replay; one
 //!   restarts the core from its snapshot, with its children gone.
-//! - The profiles `default`, `barge-in-heavy`, `many-jobs`, `flaky-sidecars`, `media-playing`
-//!   and `low-memory` (`heavy-app` and `roomy` follow with the machine's facts).
+//! - The profiles `default`, `barge-in-heavy`, `many-jobs`, `flaky-sidecars`, `media-playing`,
+//!   `low-memory` and `room-talk` (`heavy-app` and `roomy` follow with the machine's facts).
 //! - Outside agents (section 2.19) on a bench of their own: every state of a few scenes, and
 //!   seeded runs over years ([`guest`]). They join the world once the core serves them.
 //! - The `eileen-sim` binary ([`cli`]) and the `sim` fuzz target's entry (`fuzz_entry`).
