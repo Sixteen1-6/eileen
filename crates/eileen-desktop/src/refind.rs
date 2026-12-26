@@ -500,7 +500,7 @@ pub(crate) fn node(tree: &ElementTree, index: u32) -> Option<&ElementNode> {
 
 /// The indexes of a node's ancestors, nearest first. A parent comes before its children, so a
 /// malformed tree's chain ends too.
-pub(crate) fn ancestors(tree: &ElementTree, index: u32) -> impl Iterator<Item = u32> {
+fn ancestors(tree: &ElementTree, index: u32) -> impl Iterator<Item = u32> {
     let parent = |index: &u32| node(tree, *index)?.parent.filter(|parent| parent < index);
     iter::successors(parent(&index), parent)
 }

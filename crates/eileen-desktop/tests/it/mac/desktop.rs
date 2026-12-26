@@ -149,15 +149,6 @@ async fn a_call_changes_a_window_and_leaves_closing_it_to_the_user() {
     window.close().await;
 }
 
-#[tokio::test]
-async fn a_call_shows_what_is_in_a_window() {
-    let window = Window::open().await;
-    let told = call("desktop_tree", json!({ "hwnd": window.hwnd })).await.unwrap();
-    let lines = "0 Window \"To change\"\n 1 Button \"Do it\" click";
-    assert!(told.contains(lines), "{told}");
-    window.close().await;
-}
-
 /// Only GitHub's Mac is changed for it, whose output nobody hears.
 #[tokio::test]
 async fn a_call_sets_the_volume() {

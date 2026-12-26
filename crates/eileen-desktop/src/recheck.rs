@@ -329,21 +329,6 @@ impl<'a> Chosen<'a> {
         self.then.reached(self.at).into_iter().filter_map(called).collect()
     }
 
-    /// What the row says that the element is in, such as the file that a `Delete` stands beside.
-    #[must_use]
-    pub fn row_says(&self) -> Option<&'a str> {
-        let title = self.row.filter(|row| *row != self.at).map(|row| self.then.title(row));
-        let told = title.filter(|title| *title != self.at);
-        let told = told.or_else(|| self.told_by.first().copied());
-        told.and_then(|at| self.then.get(at)).map(|own| own.name).filter(|name| !name.is_empty())
-    }
-
-    /// The element among [`Self::witnesses`] as they are now.
-    #[must_use]
-    pub fn own<'n>(&self, now: &'n [Option<ElementInfo>]) -> Option<&'n ElementInfo> {
-        now.get(self.counted.iter().position(|at| *at == self.at)?)?.as_ref()
-    }
-
     /// The elements to read again to see whether anything has changed that counts. `None` when
     /// these are many, when some have no handle of their own, and when something new could count, so
     /// that the window has to be read.
@@ -441,19 +426,11 @@ impl<'a> Chosen<'a> {
         now.find(self.handle(at)?)
     }
 
-    /// The elements of a read that have the words of the chosen one, and are held as it is. It can
-    /// have others itself by now, if the caller has written into it.
+    /// The elements of a read that have the words of the chosen one, and are held as it is.
     fn alike_in(&self, now: &Look<'_>) -> Vec<usize> {
         let Some(own) = self.then.get(self.at) else { return Vec::new() };
         let called = now.called(own.kind, own.name).iter().copied();
-        let called: BTreeSet<usize> = called.chain(self.same(self.at, now)).collect();
-        called.into_iter().filter(|at| self.is_alike(now, *at)).collect()
-    }
-
-    /// Whether it is a field that the caller has written into since. Some apps call one by what
-    /// stands in it.
-    fn is_written(&self) -> bool {
-        self.handle(self.at).is_some_and(|own| self.typed.contains(own))
+        called.filter(|at| self.is_alike(now, *at)).collect()
     }
 
     fn is_alike(&self, now: &Look<'_>, at: usize) -> bool {
@@ -503,7 +480,6 @@ impl<'a> Chosen<'a> {
     /// Whether an element that counts still has its name, as far as that may not change.
     fn is_called(&self, at: usize, was: &Element<'_>, name: &str) -> bool {
         let most = match self.names.most.get(&at) {
-            _ if at == self.at && self.is_written() => Change::Words,
             _ if at == self.at => Change::None,
             Some(most) => *most,
             None if was.item == Some(at) => self.most(at, ROW),

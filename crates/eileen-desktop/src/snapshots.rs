@@ -10,7 +10,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use eileen_contracts::ids::{JobId, MonoTime};
+use eileen_contracts::ids::JobId;
 use eileen_contracts::jobs::{CallOrigin, ObservedSource};
 use eileen_contracts::tools::desktop::SnapshotId;
 use eileen_platform::{ElementHandle, ElementTree};
@@ -20,9 +20,6 @@ pub const MAX_PER_CALLER: usize = 4;
 
 /// The most reads kept.
 pub const MAX_KEPT: usize = 32;
-
-/// The most fields that are remembered of one read for having been written into.
-const MAX_TYPED: usize = 64;
 
 /// Why a snapshot cannot be used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -49,8 +46,6 @@ pub struct Read {
     pub source: ObservedSource,
     /// Whether it is of a browser's window and has nothing of the page there.
     pub lacks_page: bool,
-    /// When it began.
-    pub at: MonoTime,
     /// What had changed when a call was refused, if this read was made for that
     /// ([`crate::recheck::Refused::moving`]).
     pub moving: Moving,
@@ -75,8 +70,8 @@ impl Moving {
 impl Read {
     /// A read as it was made.
     #[must_use]
-    pub const fn new(tree: Arc<ElementTree>, source: ObservedSource, at: MonoTime) -> Self {
-        Self { tree, source, lacks_page: false, at, moving: Moving::NONE, typed: Vec::new() }
+    pub const fn new(tree: Arc<ElementTree>, source: ObservedSource) -> Self {
+        Self { tree, source, lacks_page: false, moving: Moving::NONE, typed: Vec::new() }
     }
 }
 
@@ -135,28 +130,6 @@ impl Snapshots {
             return Err(SnapshotError::OtherWindow { id, hwnd: kept.hwnd });
         }
         Ok(&kept.read)
-    }
-
-    /// Notes that `caller` has written into a field of its read `id`, so that what stands there from
-    /// now on is no reason to refuse it something. The field has another handle than in that read
-    /// when its app has built it anew, and then both are given.
-    pub fn typed(
-        &mut self,
-        caller: &CallOrigin,
-        id: SnapshotId,
-        field: impl IntoIterator<Item = ElementHandle>,
-    ) {
-        let mut kept = self.kept.iter_mut();
-        let Some(kept) = kept.find(|kept| kept.id == id && kept.caller == *caller) else { return };
-        let typed = &mut kept.read.typed;
-        for handle in field {
-            if !typed.contains(&handle) {
-                if typed.len() >= MAX_TYPED {
-                    typed.remove(0);
-                }
-                typed.push(handle);
-            }
-        }
     }
 
     /// Forgets the reads of a job that ended.

@@ -16,8 +16,9 @@
 //! [`Speech`] puts this half and the speaking half ([`Speaking`]) behind one pipe: audio goes to
 //! the listeners, `Speak`, `Cancel` and `Resume` to the voice, a `Check` is answered `Unavailable`
 //! and an `Embed` is logged and left (the core waits for neither yet), and the rest (`SetMode`,
-//! hotwords, models) are taken with nothing until the parts that serve them land. The voice is
-//! told the room is quiet only while no turn is open and no event waits.
+//! hotwords, models) are taken with nothing until the parts that serve them land. `Judge` goes to
+//! the judge of unnamed speech ([`Judge`]). The voice is told the room is quiet only while no turn is
+//! open and no event waits.
 
 use std::collections::BTreeMap;
 use std::collections::btree_map::Entry;
@@ -27,6 +28,7 @@ use eileen_contracts::speech::{
     SpeechCheck, SpeechCmd, SpeechCommandFrame, SpeechEventFrame, VoiceEvent,
 };
 
+use crate::judge::{Judge, Question};
 use crate::lane::Unfit;
 use crate::listen::{Listener, MintTurn, Recognizer, VoiceActivity};
 use crate::outbox::Outbox;
@@ -148,6 +150,7 @@ where
 pub(crate) struct Speech<E: Engines, D, M> {
     listening: Listening<E, D, M>,
     speaking: Speaking,
+    judge: Judge,
 }
 
 impl<E, D, M> Speech<E, D, M>
@@ -156,15 +159,19 @@ where
     D: TurnDetector,
     M: MintTurn,
 {
-    pub(crate) const fn new(listening: Listening<E, D, M>, speaking: Speaking) -> Self {
-        Self { listening, speaking }
+    pub(crate) const fn new(
+        listening: Listening<E, D, M>,
+        speaking: Speaking,
+        judge: Judge,
+    ) -> Self {
+        Self { listening, speaking, judge }
     }
 
-    /// The listening engines, once the connection is over. Speaking is dropped first, which stops
-    /// what the voice says and closes its thread's queue.
+    /// The listening engines, once the connection is over. The others are dropped first, which
+    /// stops what the voice says and lets their threads end.
     pub(crate) fn into_engines(self) -> E {
-        let Self { listening, speaking } = self;
-        drop(speaking);
+        let Self { listening, speaking, judge } = self;
+        drop((speaking, judge));
         listening.into_engines()
     }
 }
@@ -195,12 +202,14 @@ where
                     tracing::warn!(%why, "a check was not answered");
                 }
             }
+            SpeechCmd::Judge { turn, said, before } => {
+                self.judge.ask(Question { ctx, turn, said, before });
+            }
             // An embedding made up here would match things at random, so none is sent.
             SpeechCmd::Embed { .. } => tracing::debug!("no embedding model is built yet"),
             // Nothing serves these yet (the crate doc says which part does).
             SpeechCmd::SetMode(_)
             | SpeechCmd::SetHotwords { .. }
-            | SpeechCmd::Judge { .. }
             | SpeechCmd::LoadModel { .. }
             | SpeechCmd::UnloadModel { .. }
             | SpeechCmd::Enroll { .. }
@@ -215,10 +224,12 @@ where
 
     fn ready(&self) -> impl Future<Output = ()> {
         let (listening, speaking) = (self.listening.ready(), self.speaking.ready());
+        let judge = self.judge.ready();
         async move {
             tokio::select! {
                 () = listening => {}
                 () = speaking => {}
+                () = judge => {}
             }
         }
     }
@@ -227,6 +238,7 @@ where
     fn pump(&mut self, replies: &mut Replies<'_>) -> Result<(), Unfit> {
         self.listening.pump(replies)?;
         self.speaking.pump(replies);
+        self.judge.pump(replies);
         Ok(())
     }
 

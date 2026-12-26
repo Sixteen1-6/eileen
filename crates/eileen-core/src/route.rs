@@ -457,7 +457,8 @@ impl Core {
         self.window.addressed(now);
         self.credits.goes_on();
         if matches!(authority, TurnAuthority::Addressed) {
-            if self.no_speaker {
+            // With none on the HUD at the time, the question was not asked beside any.
+            if self.no_speaker && news > 0 {
                 self.announcements.asked(self.hud.answered(), news);
             }
             self.hud.asked(turn, now);
@@ -517,6 +518,9 @@ impl Core {
         };
         if !keeps_reply {
             self.drop_reply(cx);
+        }
+        if matches!(fast, Fast::Stop | Fast::Cancel(_)) {
+            self.give_up_rest();
         }
         match fast {
             Fast::Mute => self.set_mute(cx, true, routed.during_call),

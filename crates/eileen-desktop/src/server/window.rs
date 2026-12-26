@@ -24,7 +24,7 @@ use eileen_platform::{Deadline, PlatformError, TreeLimits, WindowPlacement};
 use serde::Serialize;
 use serde_json::json;
 
-use super::consent::{Asker, Deed, Question, Touch};
+use super::consent::{Asker, Question, Touch};
 use super::desk::PATIENT;
 use super::{Failure, NOTHING, Reply, Shared, words};
 use crate::guard::Refusal;
@@ -258,8 +258,7 @@ impl Shared {
             self.desk.ask(named, PATIENT, ask).ok()
         };
         let risk = report(window, app.as_deref(), tabs).risk(false);
-        let question = Question::about(window, Deed::Close, risk.into_iter().collect());
-        let is_wanted = by.has_just_agreed(question)?;
+        let is_wanted = by.has_just_agreed(Question::about(window, risk.into_iter().collect()))?;
         self.ready(named, by, Touch::Closes { title: window.title.get(), is_wanted })?;
         let closed = self.control.close(named.hwnd, CLOSING);
         let closed = closed.map_err(|error| unsure(error, named))?;

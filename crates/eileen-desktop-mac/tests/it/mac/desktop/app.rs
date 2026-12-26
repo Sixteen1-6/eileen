@@ -81,9 +81,8 @@ impl App {
         let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/it/mac/desktop/app.m");
         // The program is not called what the app is, as in many an app of the user's.
         let program = bundle.join("Contents/MacOS/program");
-        let frameworks = ["Cocoa", "AudioToolbox", "WebKit"].map(|name| ["-framework", name]);
-        let line = ["-fobjc-arc"].into_iter().chain(frameworks.into_iter().flatten());
-        let line = line.chain(["-o", program.to_str().unwrap(), source]);
+        let line = ["-fobjc-arc", "-framework", "Cocoa", "-framework", "AudioToolbox", "-o"];
+        let line = line.into_iter().chain([program.to_str().unwrap(), source]);
         ended(ChildSpec::new("cc", "/usr/bin/cc").args(line)).await;
         // It starts as a click in the Dock starts one: macOS lets no other app come to the front by
         // itself.
@@ -108,19 +107,14 @@ impl App {
     /// Has it do something, and waits until it has begun to.
     pub(super) async fn have(&mut self, order: &str) {
         self.order(order);
-        self.is_idle().await;
+        let given = self.orders.lines().count();
+        until(|| self.state().filter(|state| state.done == given)).await;
     }
 
     /// Has it do nothing at all for this many seconds, and waits until that has begun.
     pub(super) async fn hang(&mut self, seconds: u32) {
         self.order(&format!("hang {seconds}"));
         until(|| self.folder.join("hangs").exists().then_some(())).await;
-    }
-
-    /// Waits until it has carried out all that it was told to do.
-    pub(super) async fn is_idle(&self) {
-        let given = self.orders.lines().count();
-        until(|| self.state().filter(|state| state.done == given)).await;
     }
 
     /// Waits until it asks before it closes a window.
@@ -138,12 +132,6 @@ impl App {
         let hand = ChildSpec::new("hand", self.bundle.join("Contents/MacOS/program"));
         let hand = hand.args([folder.to_str().unwrap(), what]).class(ChildClass::Tool);
         Held { folder, hand: spawn(&hand).unwrap() }
-    }
-
-    /// What was pressed in its windows so far.
-    pub(super) fn heard(&self) -> Vec<String> {
-        let heard = std::fs::read_to_string(self.folder.join("heard")).unwrap_or_default();
-        heard.lines().map(str::to_owned).collect()
     }
 
     fn state(&self) -> Option<State> {

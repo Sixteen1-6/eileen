@@ -29,7 +29,6 @@ use eileen_contracts::hud::HudApproval;
 use eileen_contracts::ids::{ApprovalId, JobId, MonoTime, TraceCtx, TurnId, WallTime};
 use eileen_contracts::jobs::{PaidCredits, PlanUsage, Tier, TurnSource};
 
-use crate::clock::spoken_end;
 use crate::route::{Routed, emit_routed};
 use crate::speech::{AfterStop, Owner};
 use crate::{Core, Cx, TimerKind, job_ctx, turn_ctx};
@@ -413,7 +412,8 @@ impl Core {
     fn credits_question(&self, model: &str, now: WallTime) -> Option<String> {
         let limit = self.credits.holds(model)?;
         let waits = Waits { brain: model == self.brain_model(), jobs: self.jobs_that_wait(model) };
-        Some(limit.question(&waits, self.credits.that_answer, now, &self.config.local_time))
+        let end = self.credits.end(model, now, &self.config.local_time);
+        Some(limit.question(&waits, self.credits.that_answer, &end))
     }
 
     /// The same of the open question.
@@ -655,16 +655,15 @@ impl Core {
         self.spans.router(turn, if sends { "brain" } else { "fast_path" }, "paid credits");
         let word = if yes { "yes" } else { "no" };
         let by = ApprovalSource::Voice { action_word: word.to_owned(), speaker_match: None };
-        let open = self.credits.open.as_ref().and_then(|open| self.credits.holds(&open.model));
-        let until = open.and_then(|limit| limit.resets_at);
+        let open = self.credits.open.as_ref();
+        let end = open.map(|open| self.credits.end(&open.model, cx.at, &self.config.local_time));
         self.credits_answered(cx, yes, by);
         if sends {
             self.send_waiting(cx, turn);
         } else {
-            let words = match until.map(|at| spoken_end(at, cx.at, &self.config.local_time)) {
-                _ if yes => GOING_ON.to_owned(),
-                Some(end) => format!("Okay, I'll wait until {end}."),
-                None => "Okay, I'll wait until it resets.".to_owned(),
+            let words = match end {
+                Some(end) if !yes => format!("Okay, I'll wait until {end}."),
+                _ => GOING_ON.to_owned(),
             };
             self.say(cx, Owner::turn(turn), SpeakCause::Reply, &words);
         }
