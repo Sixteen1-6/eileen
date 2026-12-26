@@ -256,7 +256,7 @@ impl<'a> Target<'a> {
             return Err(refused("it is Eileen's own, or one in which macOS asks for the user"));
         }
         let window = Window::find(pid, number, Numbered::find()?, patience)
-            .map_err(|_| PlatformError::DeadlineExceeded { call })?;
+            .map_err(|silence| silence.error(call))?;
         // What its app does not name off the screen is closed, or on another desktop.
         let missing = if is_on_screen { refused("its app lets nobody reach it") } else { GONE };
         let window = window.ok_or(missing)?;
@@ -346,7 +346,7 @@ impl<'a> Target<'a> {
     }
 
     fn answered<T>(&self, answer: Result<T, Silence>) -> Result<T, PlatformError> {
-        answer.map_err(|_| PlatformError::DeadlineExceeded { call: self.call })
+        answer.map_err(|silence| silence.error(self.call))
     }
 }
 
