@@ -2,8 +2,10 @@
 //!
 //! A window is written as its elements, one in a line: how deep it is, its runtime id, its type
 //! and its name. An app that gives an element to something else keeps the id and changes the name.
+//! A type with `*` can be pressed, as a button can, one with `+` can be chosen, and one with `>`
+//! stands at the end of what holds it and not in the middle.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use eileen_contracts::desktop::{ElementInfo, Rect, Selector, WindowRef};
@@ -23,12 +25,15 @@ mod around;
 mod decisions;
 mod heads;
 mod ids;
+mod labels;
 mod properties;
 mod rows;
 mod windows;
 
 /// How long the caller thought.
 const WAITED: Duration = Duration::from_secs(10);
+
+static WORDS: LazyLock<DecidingWords> = LazyLock::new(|| DecidingWords::builtin().unwrap());
 
 fn tree(window: &str) -> ElementTree {
     let mut nodes: Vec<ElementNode> = Vec::new();
@@ -37,7 +42,12 @@ fn tree(window: &str) -> ElementTree {
         let depth = line.len() - line.trim_start().len();
         let mut words = line.trim_start().splitn(3, ' ');
         let id: i32 = words.next().unwrap().parse().unwrap();
-        let (kind, name) = (words.next().unwrap(), words.next().unwrap_or_default());
+        let (written, name) = (words.next().unwrap(), words.next().unwrap_or_default());
+        let kind = written.trim_end_matches(['*', '+', '>']);
+        let has = |mark: char| written.contains(mark);
+        let patterns = [(has('*') || kind == "Button", "Invoke"), (has('+'), "SelectionItem")];
+        let patterns = patterns.iter().filter(|(can, _)| *can).map(|(_, it)| (*it).to_owned());
+        let (x, w) = if has('>') { (70, 20) } else { (10, 80) };
         open.retain(|(above, _)| *above < depth);
         let parent = open.last().map(|(_, index)| *index);
         open.push((depth, u32::try_from(nodes.len()).unwrap()));
@@ -45,8 +55,8 @@ fn tree(window: &str) -> ElementTree {
             control_type: kind.to_owned(),
             name: Untrusted::new(name.to_owned()),
             automation_id: None,
-            rect: Rect { x: 10, y: 10, w: 80, h: 20 },
-            patterns: if kind == "Button" { vec!["Invoke".to_owned()] } else { Vec::new() },
+            rect: Rect { x, y: 10, w, h: 20 },
+            patterns: patterns.collect(),
             is_password: false,
             window: WindowRef { hwnd: 7, pid: 70 },
         };
@@ -74,7 +84,7 @@ fn id(tree: &ElementTree, index: u32) -> i32 {
 }
 
 fn chosen(then: &Read, index: u32) -> Chosen<'_> {
-    Chosen::new(then, index, &DecidingWords::builtin().unwrap(), WAITED).unwrap()
+    Chosen::new(then, index, &WORDS, WAITED).unwrap()
 }
 
 /// What each of `witnesses` is in a later read, as the platform gives it.
@@ -93,19 +103,19 @@ fn is_unchanged(then: &Read, element: i32, now: &str) -> bool {
 /// The id of the element that the one with this id is taken for in a later read, or why it is not
 /// and the id of the one to look at instead.
 fn check(then: &Read, element: i32, now: &str) -> Result<i32, (Stale, Option<i32>)> {
-    let now = tree(now);
+    let later = tree(now);
     let chosen = chosen(then, at(&then.tree, element));
-    let found = match chosen.find(&now) {
-        Ok(index) => Ok(id(&now, index)),
-        Err(Refused { why, around, .. }) => Err((why, around.map(|around| id(&now, around)))),
+    let found = match chosen.find(&later) {
+        Ok(index) => Ok(id(&later, index)),
+        Err(Refused { why, around, .. }) => Err((why, around.map(|around| id(&later, around)))),
     };
     if let Some(few) = chosen.witnesses()
-        && chosen.is_unchanged(&again(&few, &now))
+        && chosen.is_unchanged(&again(&few, &later))
     {
-        assert_eq!(found, Ok(element), "a few reads say what the whole one does");
+        assert_eq!(found, Ok(element), "a few reads say what the whole one does: {now}");
     }
     if found == Ok(element) {
-        assert_eq!(slowly(&chosen, &now), found, "with every name in its place");
+        assert_eq!(slowly(&chosen, &later), found, "with every name in its place: {now}");
     }
     found
 }
@@ -198,7 +208,7 @@ fn an_element_that_reads_as_it_did_is_acted_on() {
         }
     }
     let files = read(FILES);
-    let past = Chosen::new(&files, 12, &DecidingWords::builtin().unwrap(), WAITED).unwrap_err();
+    let past = Chosen::new(&files, 12, &WORDS, WAITED).unwrap_err();
     assert_eq!((past.why, past.around), (Stale::NoElement(12), None));
     let renamed = FILES.replace("Report.docx", "Old report.docx");
     assert_eq!(check(&files, 5, &renamed), Err((Stale::Changed, Some(2))));
