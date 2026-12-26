@@ -1338,6 +1338,29 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `clauses::pause::tests::*` (102 replies), `clauses::tests::only_a_doubtful_end_waits_and_never_long`,
   `clauses::tests::a_reply_split_anywhere_gives_the_same_clauses_and_screen` and
   `clauses::tests::a_screen_marker_counts_only_as_a_line`.
+- `wp1/whole-sentences` (2026-12-26): a reply is spoken sentence by sentence, not in scraps of one
+  (`clauses/pause.rs`). The owner heard the speech "broken up" in the first live run.
+  - **What was wrong.** With no comma in it, a first sentence was cut after three to six words, and
+    a later one at any comma from its sixth word on. The voice reads each clause as a sentence of
+    its own (`ptts` gives it a capital and a full stop), so "I'd start with the login page / because
+    that's where most of the errors come from" was heard as two. The short first clause was for
+    Kokoro, which gave no sound until the clause was done. Phonon gives its first frame in under
+    10 ms whatever the length (decision D101).
+  - **Now.** The first clause ends with its sentence, or at a comma from its third word on as
+    before, and is cut by words only after sixteen. A comma ends a later clause from its twentieth
+    word on. At least four words follow every cut by words, since "at noon." alone would be read as
+    a sentence too.
+  - **What it costs.** A first sentence of more than six words without a comma waits for up to
+    thirteen words more of the brain's text. What Eileen says before a tool call does not wait for
+    the call: since #1399 the harness ends each text with an empty line.
+  - **Read.** Pipecat 1.19.0 (BSD-2-Clause, `services/tts_service.py`) and `LiveKit` Agents 1.9.7
+    (Apache-2.0, `tts/stream_adapter.py`, `tts/stream_pacer.py`) give the voice whole sentences,
+    however long. Taken: the sentence as the unit. Better: a long one still starts before it is
+    written to its end, and the cut never leaves a scrap.
+  - **Tests.** `clauses::pause::tests::a_first_sentence_is_whole_unless_it_is_long`,
+    `clauses::tests::the_first_clause_ends_where_a_person_first_pauses`, and the older rows, whose
+    sentences got more words around them so that the cut still falls in them.
+  - The lengths and known misses in `wp1/clause-cut` above are those of its day.
 - While speech is down announcements wait in their bounded queue, as they do while muted,
   rather than going to the HUD; a reply goes to the HUD because the user is waiting for it.
 - Simulator invariant 8 bounds each restart to 1 to 60 s after the child went down (its kill or
