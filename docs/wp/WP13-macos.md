@@ -1089,3 +1089,24 @@ shares the screen, nobody but the user changes a window or the volume.
   presents or films the screen.
 - **Tests** have GitHub's Mac filmed, a key held down there and one sent by a program, and show an app
   with a whole display in front of another one and behind it.
+
+**Whether the user is in a call** counts in the same way, and macOS does not say it either.
+
+- **Whoever uses the microphone** counts as a call, by the list and the rules that the core goes by too
+  ([above](#which-programs-use-the-microphone)). So a recording does, and a talk with another
+  assistant. Nothing tells those apart, and somebody may be listening in each.
+- **Not Eileen.** She has the microphone open all day, and in another process than the one that asks
+  here. So her programs go by the names of their files, as her windows do. A process that nobody can
+  name is not known to be hers, so it counts.
+- **A service that hangs.** Core Audio's calls know no limit. So the question goes out on a thread of
+  its own (`aside`), and after half a second nobody knows the answer. There is one such thread at most.
+  Whoever asks while it hangs is told so at once.
+- **While nobody knows it**, nobody but the user changes anything.
+- **Read** in code: Hyprnote
+  ([when it takes something for a meeting](https://github.com/fastrepl/hyprnote/blob/2f863454b7f526d8f4a38799668ca194dd82ebe9/apps/desktop/src/meeting/automation/detect.rs#L11-L75),
+  MIT).
+- **Better here.** Hyprnote leaves out a list of apps for dictation and recording, and waits 15
+  seconds before it takes the rest for a meeting. Here everybody counts at once, because the first
+  seconds of a call are no better a time for a window to move. cua and Peekaboo ask nothing of the
+  kind.
+- **Tests** open the microphone of GitHub's Mac and close it again.
