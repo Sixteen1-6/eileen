@@ -140,6 +140,9 @@ impl Core {
         }
         self.floor.speaks(cause == SpeakCause::Reply);
         self.hud.clear();
+        if cause != SpeakCause::Approval {
+            self.credits.says_something_else(cx.now);
+        }
         let Owner { turn, job } = owner;
         self.current = Some(Current { speak, cause, turn, job, show_rest: false, news: None });
         let parent = owner.turn.map_or(SpeakParent::Root, SpeakParent::Turn);
@@ -236,6 +239,11 @@ impl Core {
         // While a question waits for this report, the line is what says that it was taken. Talk
         // that may not be for her takes no line.
         let asked = matches!(&self.after_stop, Some(AfterStop::Brain(live)) if !live.unsure());
+        // No speaker took her question about paid credits, so the user reads it on the HUD.
+        let approval = self.current.as_ref().is_some_and(|now| now.cause == SpeakCause::Approval);
+        if approval && (!interrupted || self.no_speaker) {
+            self.credits.asked_aloud(cx.now, self.config.config.approvals.voice_window_s);
+        }
         if let Some(current) = self.current.take().filter(|current| current.show_rest)
             && let Some(rest) = self.turns.rest()
         {
@@ -249,6 +257,10 @@ impl Core {
                 // device had yet to play goes in front of it.
                 self.hud.lead(owner, rest);
             }
+        }
+        if approval {
+            // "Go on" has her ask it whole, and listen for the answer.
+            self.turns.forget_rest();
         }
         self.last_spoken = Some(LastSpoken {
             at: cx.now,
@@ -384,7 +396,8 @@ impl Core {
         {
             self.announcements.push(summary);
         }
-        let quiet = self.turns.quiet() && self.can_be_heard();
+        // While the user can answer her aloud she says nothing else.
+        let quiet = self.turns.quiet() && self.can_be_heard() && !self.credits.listens(cx.now);
         let called = self.floor.open_call(cx.now).filter(|_| quiet && self.announcements.waiting());
         self.announcements.note_quiet(quiet && called.is_none(), cx.now);
         if let Some(until) = called {
@@ -393,6 +406,7 @@ impl Core {
         match self.announcements.due(cx.now) {
             Due::Never => {}
             Due::At(at) => self.timers.set(cx, TimerKind::Announce, at),
+            Due::Now if self.announcements.take_question() => self.ask_aloud(cx),
             Due::Now => {
                 let of_the_panel = self.announcements.next_is_of_the_panel();
                 let summary = self.announcements.take_summary();

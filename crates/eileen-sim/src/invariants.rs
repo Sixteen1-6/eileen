@@ -95,6 +95,7 @@ mod anew;
 mod audio;
 mod audio_watch;
 mod brain;
+mod credits;
 mod guests;
 mod handoffs;
 mod heard;
@@ -113,6 +114,7 @@ pub use audio::{
 };
 pub(crate) use audio_watch::AudioWatch;
 pub(crate) use brain::BrainWatch;
+pub(crate) use credits::CreditsWatch;
 pub(crate) use guests::{GuestWatch, Limits};
 pub use handoffs::{ENDED_AFTER_MS, HandoffWatch, STOP_BOUND_MS, Truth};
 pub use heard::{HEARD_MARKER, HeardWatch, heard_prefix_matches_playback};
@@ -140,6 +142,7 @@ pub const CHECKED: &[(u8, &str)] = &[
     (12, "restarts_interrupt_jobs_and_repeat_no_id"),
     (13, "spans_follow_the_table"),
     (19, QuestionWatch::NAME),
+    (19, CreditsWatch::NAME),
 ];
 
 /// The invariants `turn::exhaustive` checks after every input, by number and name (section
