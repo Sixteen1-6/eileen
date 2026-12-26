@@ -42,18 +42,20 @@
 //!   stderr lines are logged redacted.
 
 mod control;
+mod files;
 mod init;
 mod lines;
 
 use std::future::Future;
 use std::io;
-use std::path::{Component, Path};
+use std::path::Path;
 use std::process::ExitStatus;
 use std::sync::Arc;
 use std::time::Duration;
 
 use eileen_contracts::harness::{SessionSpec, SessionToken, WorkerRefusal};
 use eileen_contracts::ids::WorkerSessionId;
+use eileen_contracts::jobs::PlanUsage;
 use eileen_stdx::clock::{self, Clock as _};
 use eileen_supervisor::watch::with_deadline;
 use eileen_supervisor::{Child, ChildClass, ChildSpec, spawn};
@@ -73,6 +75,7 @@ use crate::stream::{self, Init, Line};
 use crate::{DriverError, HarnessConfig, locate};
 
 use self::control::{Modes, abandon_interrupts, check_mode, mode_due};
+use self::files::write_files;
 use self::init::{check_init, log_compaction, log_load_errors, log_unsorted_tools};
 use self::lines::Lines;
 
@@ -95,6 +98,7 @@ const STATUS_POLL: Duration = Duration::from_millis(250);
 /// answered a request for a mode.
 pub(crate) enum Output {
     Service(News),
+    Plan(PlanUsage),
     Line(Line),
     Bypass(bool),
     Refused(WorkerRefusal),
@@ -238,6 +242,7 @@ impl ClaudeSession {
                 log_compaction(session.id, compaction);
                 Some(self.give(news, Line::Compacted(compaction)))
             }
+            Line::RateLimit(limit) => Some(Output::Plan(session.service.usage(limit, now))),
             // v0.1 answers no request the CLI makes.
             Line::Control(_) => None,
             // Neither driver needs it, and a signed-out CLI may write it with no init before it.
@@ -261,7 +266,6 @@ impl ClaudeSession {
             | Line::MessageStart
             | Line::Partial
             | Line::PartialEnd
-            | Line::RateLimit(_)
             | Line::HookStarted(_)
             | Line::HookResponse(..)
             | Line::PermissionDenied(_)
@@ -398,7 +402,7 @@ impl Session {
             });
         }
         let (service, requests, modes) =
-            (Service::default(), Requests::default(), Modes::ready(bypass));
+            (Service::of(&cfg.plan), Requests::default(), Modes::ready(bypass));
         Ok(Self { id, process, init: None, service, requests, modes, _secrets: secrets })
     }
 }
@@ -744,38 +748,6 @@ fn register_tokens(
         .filter(|token| !token.is_empty())
         .map(|token| redactor.add_literal(token).map_err(|_| DriverError::SecretNotRegistered))
         .collect()
-}
-
-/// Writes the session's run folder: the settings file, the MCP config, and the working folder
-/// when it is the session's scratch folder there (section 2.5: `run\<session>\cwd`). Any other
-/// working folder is the job's repository, or its folder in the jobs folder, made before the
-/// session, which must already be a folder: a missing or mistyped one is refused before anything
-/// is written, never created empty in the user's tree.
-async fn write_files(files: &SessionFiles) -> Result<(), DriverError> {
-    let failed = |what: &'static str| {
-        move |error: io::Error| DriverError::Files { what, kind: error.kind() }
-    };
-    // A `..` could climb out of the run folder while the path still starts with it.
-    let scratch = files.cwd.starts_with(&files.run_dir)
-        && !files.cwd.components().any(|part| part == Component::ParentDir);
-    if !scratch {
-        let found = tokio::fs::metadata(&files.cwd).await.map_err(failed("working folder"))?;
-        if !found.is_dir() {
-            return Err(failed("working folder")(io::ErrorKind::NotADirectory.into()));
-        }
-    }
-    tokio::fs::create_dir_all(&files.run_dir).await.map_err(failed("run folder"))?;
-    if scratch {
-        tokio::fs::create_dir_all(&files.cwd).await.map_err(failed("working folder"))?;
-    }
-    for (path, value, what) in [
-        (&files.settings_path, &files.settings, "settings file"),
-        (&files.mcp_path, &files.mcp_config, "MCP config"),
-    ] {
-        let text = serde_json::to_vec_pretty(value).map_err(|error| failed(what)(error.into()))?;
-        tokio::fs::write(path, text).await.map_err(failed(what))?;
-    }
-    Ok(())
 }
 
 /// One stream-json user line, without its line ending, in the shape WP3's approval contract

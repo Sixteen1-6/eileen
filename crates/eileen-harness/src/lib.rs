@@ -316,6 +316,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use crate::locate::{ClaudeVersion, LocateEnv};
+use crate::stream::Plan;
 pub use brain::{
     AnyBrain, BrainBackend, BrainBenchResult, BrainSuite, ClaudeBrain, CodexBrain, DeepSeekBrain,
     LocalBrain, brain_benchmark, brain_for,
@@ -376,6 +377,8 @@ pub struct HarnessConfig {
     /// a worker has. The composition root answers the dispatcher from a clone of it, which asks
     /// for the origin of each session's tool calls (section 2.12).
     pub doing: Doing,
+    /// What the sessions hear of the account's plan, kept for all of them together.
+    pub plan: Plan,
     /// How long a session may take from its spawn to being ready for its job, and then a worker to
     /// begin it ([`INIT_DEADLINE`]).
     pub init_deadline: Duration,
@@ -427,6 +430,7 @@ impl Default for HarnessConfig {
             host: session::HostEnv::default(),
             jobs: None,
             doing: Doing::default(),
+            plan: Plan::default(),
             init_deadline: INIT_DEADLINE,
             brain: None,
             models: RoutingConfig::default().models,
