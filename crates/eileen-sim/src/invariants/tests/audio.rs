@@ -5,7 +5,7 @@ use eileen_contracts::core_io::{
     ActivityEvent, AudioCmd, Earcon, Effect, Input, PlaybackEvent, UserInput,
 };
 use eileen_contracts::harness::{BrainCmd, BrainSlot};
-use eileen_contracts::hud::MuteSeen;
+use eileen_contracts::hud::{HudInput, MuteSeen};
 use eileen_contracts::ids::{PressId, SpeakId, TurnId};
 use eileen_contracts::jobs::TurnAuthority;
 use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
@@ -376,6 +376,11 @@ fn press(at_ms: u64, epoch: u64) -> AudioRecord {
     input(at_ms, Input::User(UserInput::MutePress { press: PressId(1), seen }))
 }
 
+/// A click on the HUD's "Muted" at `at_ms`, which showed the mute numbered `epoch`.
+fn click(at_ms: u64, epoch: u64, physical: bool) -> AudioRecord {
+    input(at_ms, Input::User(UserInput::Hud { input: HudInput::Unmute { epoch }, physical }))
+}
+
 /// The core answers a press with an unmute at `at_ms`.
 fn unmutes(at_ms: u64) -> Vec<AudioRecord> {
     let mut answer = unmuted(at_ms);
@@ -412,6 +417,39 @@ fn invariant_9_fails_when_a_stale_press_leaves_capture_on() {
     trace.extend([press(30, 1), callback(40, 0, 0), callback(50, 0, 0)]);
     let error = quiet(&trace).unwrap_err();
     assert!(error.detail.contains("for the user's mute since 30 ms"), "it mutes: {error}");
+}
+
+#[test]
+fn invariant_9_lets_only_a_hand_s_click_end_the_mute_it_names() {
+    let mut trace = muted();
+    trace.push(click(20, 1, true));
+    trace.extend(unmutes(20));
+    trace.push(callback(30, 0, 0));
+    assert_eq!(quiet(&trace), Ok(()), "the first mute is number 1: {trace:?}");
+    for (epoch, physical) in [(1, false), (2, true)] {
+        let mut trace = muted();
+        trace.push(click(20, epoch, physical));
+        trace.push(callback(30, 0, 0));
+        assert_eq!(quiet(&trace), Ok(()), "it changes nothing: {trace:?}");
+        trace.truncate(trace.len() - 1);
+        trace.extend(unmutes(20));
+        let error = quiet(&trace).unwrap_err();
+        assert!(error.detail.contains("turned capture on at 20 ms"), "{physical}: {error}");
+    }
+}
+
+#[test]
+fn invariant_9_fails_when_a_click_on_the_mic_button_leaves_capture_on() {
+    let mute = UserInput::Hud { input: HudInput::Mute, physical: false };
+    let trace = [input(30, Input::User(mute)), callback(40, 0, 0), callback(50, 0, 0)];
+    let error = quiet(&trace).unwrap_err();
+    assert!(error.detail.contains("for the user's mute since 30 ms"), "it mutes: {error}");
+}
+
+#[test]
+fn invariant_9_owes_no_capture_off_for_a_click_that_came_too_late() {
+    let trace = [click(30, 1, true), callback(40, 0, 0), callback(500, 0, 0)];
+    assert_eq!(quiet(&trace), Ok(()), "the microphone listens, as the click asked");
 }
 
 /// Invariant 9 over `trace`, ending at its last record.

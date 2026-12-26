@@ -5,20 +5,23 @@
 //! which a reply and a deep answer can share, and for 30 s the greyed words not taken as meant for
 //! Eileen. While a question waits for an answer that can not be spoken, the line says that she is
 //! thinking. Speech and a new question clear only the line. The full core fills the rest of
-//! `HudState`. The state goes out only when it changed.
+//! `HudState`. The state goes out only when it changed. And what a click on the HUD does
+//! ([`Core::clicked`]).
 
 use std::borrow::Cow;
 
 use eileen_contracts::config::HudConfig;
 use eileen_contracts::core_io::Effect;
 use eileen_contracts::hud::{
-    HeardLine, HudJob, HudLayout, HudPanel, HudState, Indicators, MAX_LINE_BYTES, MuteMark,
+    HeardLine, HudInput, HudJob, HudLayout, HudPanel, HudState, Indicators, MAX_LINE_BYTES,
+    MuteMark,
 };
 use eileen_contracts::ids::{JobId, MonoTime, Personal, TraceCtx, TurnId, Untrusted, WallTime};
-use eileen_contracts::jobs::Job;
+use eileen_contracts::jobs::{Job, TurnSource};
 
 use crate::announce::Announcement;
 use crate::clock::LocalTime;
+use crate::mute::MuteEpoch;
 use crate::speech::Owner;
 use crate::turn::Phase;
 use crate::unserved::Cause;
@@ -658,6 +661,30 @@ impl Core {
         (self.hud.sent, self.hud.sent_both) = (Some(state.clone()), both);
         state.panel = self.hud.panel(both).map(HudPanel::Markdown);
         cx.push(TraceCtx::default(), Effect::Hud(Box::new(state)));
+    }
+
+    /// The user clicked or typed on the HUD. Whether it was their own hand (`physical`) counts for
+    /// all that a program must not do in their name.
+    pub(crate) fn clicked(&mut self, cx: &mut Cx<'_>, input: &HudInput, physical: bool) {
+        match (input, physical) {
+            (HudInput::DismissPanel, _) => {
+                if self.hud.dismiss_panel() {
+                    self.announcements.panel_notice(None);
+                }
+            }
+            (HudInput::Mute, _) => self.set_mute(cx, true, false),
+            (HudInput::Unmute { epoch }, true) => self.unmute_click(cx, MuteEpoch(*epoch)),
+            // The greyed words run as if they had been addressed.
+            (HudInput::RunHeardLine { turn }, true) => {
+                if let Some(words) = self.hud.take_greyed(*turn) {
+                    self.typed(cx, &words, TurnSource::Hud);
+                }
+            }
+            (HudInput::Approve(id), true) => self.answers_by_hand(cx, *id, true, TurnSource::Hud),
+            (HudInput::Deny(id), true) => self.answers_by_hand(cx, *id, false, TurnSource::Hud),
+            // The parts of the core that the others are for do not exist yet.
+            _ => {}
+        }
     }
 }
 

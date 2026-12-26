@@ -8,7 +8,10 @@
 //! core can compare the two, and it does so in the step that reads the press: nothing can come
 //! between. The answer names the press even when it changed nothing (a stale unmute that became a
 //! mute of a muted core), so the shell knows it was read. `ToggleMute`, the plain flip, stays for
-//! the Linux shell until it moves over. Prior art, read for this design: the Language Server
+//! the Linux shell until it moves over. The HUD's mic button says which of the two it is instead:
+//! a click on it while it shows the microphone on mutes, whoever made it, and one on "Muted" ends
+//! the mute whose number that picture had, when it was the person's own hand
+//! ([`Core::unmute_click`]). Prior art, read for this design: the Language Server
 //! Protocol's request ids (`vscode-languageserver-node`, `jsonrpc/src/common/connection.ts`,
 //! 8c3cad4a14, `handleResponse`) tie each answer to its request, and Redux Toolkit's
 //! `createAsyncThunk` (e688790c50) carries a `requestId` and a `condition` checked before the
@@ -69,6 +72,16 @@ impl Core {
         let muted = press_leaves(self.turns.muted(), self.mute_epoch, seen.map(Seen::from));
         self.set_mute(cx, muted, false);
         self.mute_answers = Some(press);
+    }
+
+    /// The person's own click on the HUD's "Muted", which showed the mute numbered `epoch`: it
+    /// ends that mute and no other. One that comes too late changes nothing, where a press would
+    /// mute: this button said that the microphone was off, so nobody clicked it to turn it off.
+    pub(crate) fn unmute_click(&mut self, cx: &mut Cx<'_>, epoch: MuteEpoch) {
+        let shown = Some(Seen { muted: true, epoch });
+        if !press_leaves(self.turns.muted(), self.mute_epoch, shown) {
+            self.set_mute(cx, false, false);
+        }
     }
 }
 
