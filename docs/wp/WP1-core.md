@@ -654,7 +654,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   first half of acceptance 6; the tier rule of section 2.12 follows on it): `eileen_core::shell`.
   The tool hands the line to whatever shell the user has, so the reader knows only a small
   language that zsh, bash 3.2 and bash 5 read alike, whatever their user has set. Everything else
-  is `Unclear` with one of 26 reasons, which asks the user and never refuses. One reading gives the
+  is `Unclear` with its reason, which asks the user and never refuses. One reading gives the
   commands and their words, the folders each may run in (every `cd` followed through `&&`, `||` and
   `;`), and the marks: the paths the runtime has to place, each under a name that its `PathFact`
   answers to.
@@ -687,18 +687,18 @@ Every pull request also meets the rules section 6.1 sets for every package.
   what a shell makes of the lines that are left out.
   What they, the shells' manuals and a review took out of the language: `~` after `=` or `:` (bash
   expands it, zsh does not); `=ls` (zsh puts the program's path there); `'a''b'` (a quote in between
-  under zsh's `rc_quotes`); `<1-9>` (a pattern in zsh); `&>>` (`&` and `>>` in bash 3.2); `1<x`
-  (zsh can refuse the command); a redirection without a command (zsh runs `cat`); `/dev/tcp/` (bash
-  opens a connection); a line break after a backslash in quotes (zsh's `csh_junkie_quotes`), and in
-  double ones a backslash after a character outside ASCII; `a=b` as an argument (bash's `keyword`);
-  `...` (a global alias of Oh My Zsh); `pushd`, `eval`, `hash` and all but seven of the shells' own
-  commands; `printf` with anything but words to print, and `test` with more than one question about
-  a file or a text, since zsh works a number out as a sum (`printf %d 'PATH=1'` sets `PATH`) and
-  `printf %n PATH` sets one in every shell; and a commit message in a here document that holds a
-  parenthesis, a quote, `$` or a backslash, since bash 3.2 ends the `$(` at the first `)` and runs
-  what follows it. `cd src`, which `CDPATH` can lead
-  elsewhere, has a reason of its own and a reading that takes it for `cd ./src`, so that whoever
-  judges the line can tell the agent to write that.
+  under zsh's `rc_quotes`); `<1-9>` (a pattern in zsh); `&>>` (`&` and `>>` in bash 3.2); `1<x` (zsh
+  can refuse the command); a redirection without a command (zsh runs `cat`); `/dev/tcp/` (bash opens
+  a connection); a line break after a backslash in quotes (zsh's `csh_junkie_quotes`), and in double
+  ones a backslash after a character outside ASCII; `...` (a global alias of Oh My Zsh); `pushd`,
+  `eval`, `hash` and all but seven of the shells' own commands; `printf` with anything but words to
+  print, and `test` with more than one question about a file or a text, since zsh works a number out
+  as a sum (`printf %d 'PATH=1'` sets `PATH`) and `printf %n PATH` sets one in every shell; and a
+  commit message in a here document that holds a parenthesis, a quote, `$` or a backslash, since
+  bash 3.2 ends the `$(` at the first `)` and runs what follows it. `cd src`, which `CDPATH` can
+  lead elsewhere, and `make V=1`, which sets a variable under bash's `keyword`, have reasons of
+  their own and a reading that takes them for `cd ./src` and `make 'V=1'`, so that whoever judges
+  the line can tell the agent to write that.
   Not covered: Git Bash on Windows, whose translation of paths is the runtime's to do; a function
   or an alias the user made under a program's name; and who uses it, since nothing calls it yet.
   Tests: `eileen-core::shell::tests::*`,
@@ -713,9 +713,10 @@ Every pull request also meets the rules section 6.1 sets for every package.
   shell can read are tier 2 by hand. The known commands are one table (`shell/known.rs`): what each
   does at most, the options it may have and what each takes, and which of its words are files. An
   option that is not there, or is only the beginning of one, makes the command unknown. Where the
-  agent can write the same so that nothing is in doubt, `Verdict::rewrite` holds the words that
-  tell it: `cd ./x` for `cd x`, `git switch` or `git restore` for `git checkout`, `rg` for `git
-  grep`.
+  agent can write a part of a line so that less is in doubt, `Verdict::rewrite` holds the words
+  that tell it (`REWRITES` in `tiers/words.rs`, a row for each): `cd ./x` for `cd x`, `'a=b'` for
+  `a=b`, `git switch` or `git restore` for `git checkout`, `rg` for `git grep`, `git stash apply`
+  for `git stash pop`.
   Read for it: Codex (openai/codex at `1c48bf80c587`,
   `codex-rs/shell-command/src/command_safety/is_dangerous_command.rs`), which looks for a few
   dangerous commands, behind `sudo` and `bash -c` too; Gemini CLI (google-gemini/gemini-cli at
@@ -738,6 +739,31 @@ Every pull request also meets the rules section 6.1 sets for every package.
   the tools of Eileen's own, `url_vouched`, `observed_source` and the `Notes` rows are still to
   come, and `PowerShell` is all tier 2 by hand until it has a reader. Nothing calls the rule yet.
   Tests: `eileen-core::tiers::tests::*`.
+- What wipes, and what reaches Eileen's own files (`amend/tier-words`, on top of it; section 2.20):
+  `Verdict.wipes` and `Verdict.reaches_eileen`, the two limits that hold while the user allows
+  everything. Neither changes a tier. The exact reader leaves out what wipes by accident, so
+  `tiers/limits.rs` reads each line that is asked about once more, roughly (`limits/rough.rs`), and
+  refuses nothing: where a line can be understood in two ways, the one that does more harm counts. A
+  variable stands for its values and for nothing, what a command prints for nothing, every folder
+  that the line enters may be the one, and a line in quotes is a line too, unless its command only
+  shows, searches or keeps text. One that is too long to be looked through to its end counts as a
+  wipe, so nothing hides behind what comes before it.
+  The branch also has `takes` and `decide`, the one table of what a call takes to run and what
+  becomes of it with and without the mode; a name and a sentence for every reason, with what the
+  worker wrote in quotes that nothing in it can end; and `shell::FOR_AGENTS`, which tells an agent
+  how to write lines that can be read. A test runs each example in it through the rule.
+  Read for it: cc-safety-net (kenryu42/cc-safety-net at `20ea4d5fd174`), destructive_command_guard
+  (Dicklesworthstone/destructive_command_guard at `ab134d2f53ff`) and the rules that Zed holds in
+  every mode (zed-industries/zed at `51241d4560e9`, `crates/agent/src/tool_permissions.rs`). Taken:
+  the look behind `sudo`, `xargs`, `find -exec` and `bash -c`, and to leave the text of a commit
+  message alone. Better here: a variable that may be empty counts as the root it becomes, which is
+  the accident to catch and which none of the three sees; and one that is sure is told apart from one
+  that only an empty variable makes.
+  Not covered, by design: what a script or a program does, where a link leads, a line more than four
+  levels inside others. It is about accidents, and a program that an agent wrote has the user's
+  rights. Of the systems' tools for enrolled fingers only macOS' `bioutil` is known.
+  Tests: `eileen-core::tiers::tests::limits::*`, `eileen-core::tiers::tests::words::*`,
+  `eileen-core::tiers::tests::what_a_call_takes_and_what_follows_is_one_table`.
 - Every question to the brain ends, and the user hears of it (`wp1/question-ends`). The simulator's
   invariant 19, `questions_to_the_brain_end` (`invariants/questions.rs`), follows each turn the core
   routes to the brain. The step that routes it gives a sign that it was taken, and where that sign is
@@ -862,6 +888,51 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `eileen-core::tests::barge_in::go_on_leaves_a_line_with_the_rest_in_it_where_it_is`,
   `eileen-core::tests::barge_in::go_on_says_what_it_could_only_show_before` and
   `eileen-core::tests::barge_in::a_reply_stopped_by_her_name_shows_no_more_once_she_is_muted`.
+- `wp1/name-kept`: requests that began with the name and were dropped as "without her name", from
+  the first live runs. Three causes, each measured or shown by a test, and a rule for each.
+  - **A pause.** A turn ends at a pause, and what follows is a turn of its own with no name. Smart
+    Turn v3.2 scored 56 percent of 164 half sentences 90 or more (room noise at -50 dBFS), so a
+    pause of 0.2 s is often enough. Now speech that starts within 2 s of a request's turn, before
+    she says anything, goes on with it (`addressee::Floor`): it goes to the brain as an unsure turn
+    does, where `send_brain_turn` already joins it to a request with nothing answered yet. Its words
+    stay off the bus, and at most three turns in a row go on with one request, so talk in the room
+    right after it does not reach the brain for long. How long the pause was is judged by the
+    frames the sound was heard in as well as by when the events came (decision D107), so a replay of
+    the ring, which gives minutes of speech at once, joins nothing that was said apart. A start that
+    the speech process repeats inside a turn changes nothing.
+  - **The name said alone**, which nothing planned: it went to the brain as a question, and the
+    question after it was dropped, inside the conversation window too. Now it asks the brain
+    nothing. The earcon says that she listens, she stops talking if she was, an answer that has not
+    begun still comes, and what is said within `conversation.follow_up_s` is for her, until she
+    speaks. An announcement waits that long too. "Okay, Eileen" and "Hi Eileen" still go to the
+    brain, since they say something.
+  - **Other spellings.** Fourteen macOS voices said "Eileen" alone and before two questions, and the
+    recognizer started 0.3 to 1.5 s before the name. In twelve of the voices it wrote a form that the
+    old rule takes in 98 of 108 cases, and in 107 with the new one: one word with the same sounds
+    ("Iolen", "Ilene") is the name (`addressee::sounds`), and two ("I lean") are a near miss, which
+    goes to the brain as unsure. The other two voices, both whispery, came out as "I mean" every
+    time. That is not taken: it starts too many ordinary sentences.
+  - **Prior art read.** Pipecat 1.19.0 (BSD-2-Clause),
+    `turns/user_start/wake_phrase_user_turn_start_strategy.py`: the wake phrase opens a time, 10 s by
+    default, in which every turn counts, or one turn with `single_activation`. `LiveKit` Agents 1.9.7
+    (Apache-2.0), `voice/agent_activity.py`: a user who goes on cancels the reply that has not been
+    heard, and the model sees both messages. Taken: a call opens a time, and one that goes on takes
+    the unheard reply back. Better here: only the name said alone opens the longer time; what goes on
+    with a request joins it in one message, and counts as unsure where it cannot, so the brain may
+    still say that it was for somebody else.
+  - Accepted: talk in the room that starts within 2 s of a request, and goes on as she begins to
+    answer, stops that answer, as `brain/unsure.rs` accepts for a follow-up. Holding her first
+    clause back while somebody still talks would save it, and is the better design once a reply can
+    wait after its brain turn has ended.
+  - Not covered: "I mean" for the name, a name lost because it was spoken quietly (under about -50
+    dBFS, where the gate's 0.3 s before speech starts too late), and a pause of more than about 2 s
+    inside a request.
+  - Tests: `eileen-core::tests::pauses::*`,
+    `eileen-core::tests::ignored::a_near_miss_of_the_name_goes_to_the_brain_marked_unsure`,
+    `eileen-core::addressee::tests::*`,
+    `eileen-sim::it::addressee::a_request_that_a_pause_cut_is_answered_whole` and
+    `eileen-sim::it::addressee::a_question_after_the_name_said_alone_is_answered`. The simulator's
+    user says the name alone and a near miss too, and invariant 19 knows the call by name.
 - What no speaker plays is on the HUD (`wp1/no-speaker`). The audio component reports
   `PlaybackEvent::Stalled` when the speakers' device took no samples for 2 s, as when the only
   headset is gone, and then at the first samples of each utterance until a device works again. A PC

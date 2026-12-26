@@ -84,16 +84,7 @@ fn after_the_time(mut world: World, text: &str, reply: Option<BrainReply>) -> Fo
             if message.contains("[addressee: unsure]"))
     });
     assert!(marked, "the brain is told the gate was unsure");
-    let said = after()
-        .filter_map(|e| {
-            if let Effect::Speech(SpeechCmd::Speak { clauses, .. }) = &e.body {
-                Some(clauses.join(" "))
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
+    let said = said_since(&world, from);
     let events = world
         .published()
         .iter()
@@ -199,4 +190,63 @@ fn a_run_has_follow_ups_that_its_brain_ignores_and_others_that_it_answers() {
         let greyed = world.hud().is_some_and(|hud| hud.heard.is_some());
         assert_eq!(greyed, !answered, "{text}");
     }
+}
+
+/// Turns end in the pauses of a request, since a detector that waits for more would make every
+/// answer late. What comes after the pause is still the request, which is answered once.
+#[test]
+fn a_request_that_a_pause_cut_is_answered_whole() {
+    let mut world = World::new(Profile::default_profile().unwrap(), 1);
+    step(&mut world, Input::User(UserInput::SetMute(false)));
+    settle(&mut world, LOAD_MS);
+    let from = world.effects().len();
+    say(&mut world, 1, "Eileen, tell me about");
+    world.script_brain(BrainReply::text(&["Rivers carry water to the sea."]));
+    say(&mut world, 2, "rivers and lakes");
+    settle(&mut world, 5_000);
+    let asked = asked_since(&world, from);
+    assert_eq!(asked.len(), 2, "the first part, then the whole: {asked:?}");
+    assert!(asked[1].contains("Eileen, tell me about rivers and lakes"), "{asked:?}");
+    assert!(!asked[1].contains("[addressee: unsure]"), "it began with the name: {asked:?}");
+    assert_eq!(said_since(&world, from), "Rivers carry water to the sea.");
+}
+
+/// She is called, and asked after a pause as long as people make to see that she listens.
+#[test]
+fn a_question_after_the_name_said_alone_is_answered() {
+    let mut world = World::new(Profile::default_profile().unwrap(), 1);
+    step(&mut world, Input::User(UserInput::SetMute(false)));
+    settle(&mut world, LOAD_MS);
+    let from = world.effects().len();
+    say(&mut world, 1, "Eileen");
+    settle(&mut world, 3_000);
+    assert_eq!(asked_since(&world, from), [""; 0], "nothing to ask yet");
+    assert_eq!(said_since(&world, from), "", "she only shows that she listens");
+    world.script_brain(BrainReply::text(&["Rivers carry water to the sea."]));
+    say(&mut world, 2, "tell me about rivers");
+    settle(&mut world, 5_000);
+    assert_eq!(asked_since(&world, from).len(), 1);
+    assert_eq!(said_since(&world, from), "Rivers carry water to the sea.");
+}
+
+/// The messages the brain got since effect `from`.
+fn asked_since(world: &World, from: usize) -> Vec<String> {
+    let mut asked = Vec::new();
+    for effect in world.effects().iter().skip(from) {
+        if let Effect::Brain(BrainCmd::Turn { message, .. }) = &effect.body {
+            asked.push(message.clone());
+        }
+    }
+    asked
+}
+
+/// What she said since effect `from`.
+fn said_since(world: &World, from: usize) -> String {
+    let mut said = Vec::new();
+    for effect in world.effects().iter().skip(from) {
+        if let Effect::Speech(SpeechCmd::Speak { clauses, .. }) = &effect.body {
+            said.extend(clauses.iter().map(String::as_str));
+        }
+    }
+    said.join(" ")
 }

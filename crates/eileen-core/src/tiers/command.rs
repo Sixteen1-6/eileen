@@ -60,18 +60,21 @@ pub(super) fn line(call: &Call<'_>, found: &mut Found) -> Vec<Mark> {
         found.unseen(Why::Field, "command");
         return Vec::new();
     };
+    if !call.here.reads_as_judged {
+        found.unseen(Why::OldCli, text);
+    }
     // It goes on while later calls change where its paths lead, and what a build runs.
     if call.input.get("run_in_background") == Some(&Value::Bool(true)) {
         found.unseen(Why::Unclear(Unclear::Background), text);
     }
-    let (line, doubt) = match shell::bash_as_meant(text) {
+    let (line, doubts) = match shell::bash_as_meant(text) {
         Ok(read) => read,
         Err(why) => {
             found.unseen(Why::Unclear(why), text);
             return Vec::new();
         }
     };
-    if let Some(doubt) = doubt {
+    for doubt in doubts {
         found.unseen(Why::Unclear(doubt), text);
     }
     // A `cd` before it leaves a command alone: it says where the command runs, and that is marked.
@@ -121,9 +124,10 @@ fn one(command: &Command, alone: bool, call: &Call<'_>, found: &mut Found) {
         if let Some(sets) = git.sets.or_else(|| first.filter(|first| *first == "config")) {
             return found.because(Why::GitSetting, sets);
         }
-        let has_better = match first {
-            Some("checkout") => Some(Why::Checkout),
-            Some("grep") => Some(Why::GitGrep),
+        let has_better = match (first, git.words.get(1).map(|word| word.text.as_str())) {
+            (Some("checkout"), _) => Some(Why::Checkout),
+            (Some("grep"), _) => Some(Why::GitGrep),
+            (Some("stash"), Some("pop")) => Some(Why::StashPop),
             _ => None,
         };
         if let Some(why) = has_better {
