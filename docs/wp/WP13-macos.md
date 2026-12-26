@@ -1121,7 +1121,8 @@ pointer nor presses a key.
 - **Tests** do each of these things to windows of an app of their own, on the real screen of GitHub's
   Mac: ones that grow in steps, that keep their size or that are as large as the screen, that have no
   button to close them or a greyed out one, that ask before they close or are only hidden then, an app
-  that shows a new size by and by, and ones that hang, one of them just when its window is back.
+  that shows a new size by and by, and ones that hang, one of them just when its window is back. The
+  program's own tests move a window through `eileen-desktop call`, as somebody at a terminal does.
 
 **How loud the Mac is** goes through Core Audio, to the output that the sound goes to at that
 moment.
