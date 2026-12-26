@@ -19,7 +19,7 @@ use super::{
 use crate::CoreConfig;
 use crate::hud::LINE_MAX_BYTES;
 
-const fn microphone(taken: bool) -> Input {
+pub(super) const fn microphone(taken: bool) -> Input {
     Input::Activity(ActivityEvent::MicInUseElsewhere(taken))
 }
 
@@ -471,11 +471,19 @@ fn a_job_notice_between_call_reply_clauses_keeps_the_whole_reply() {
     assert_eq!(summary[0].1.join(" "), "During the call, 1 job completed.");
 }
 
+/// With all that can stand beside them: greyed words, and as much news as waits for a speaker.
 #[test]
 fn a_full_line_and_a_call_notice_leave_the_answer_panel_room_in_one_hud_line() {
     // JSON escapes a control character to six bytes, the worst case for every field.
     let controls = |n: usize| "\u{1}".repeat(n);
     let mut h = Harness::new();
+    h.step(Input::Playback(PlaybackEvent::Stalled));
+    for _ in 0..5 {
+        let (_, session) = start(&mut h, "general", &controls(LINE_MAX_BYTES));
+        h.step(Input::Worker(session, worker_ready()));
+        h.step(Input::Worker(session, finished()));
+    }
+    h.say(&format!("so {}", controls(LINE_MAX_BYTES)));
     let (_, deep) = start(&mut h, "deep_answer", "lunch options");
     let (job, other) = start(&mut h, "general", &controls(2 * LINE_MAX_BYTES));
     h.step(Input::Worker(deep, worker_ready()));
@@ -495,6 +503,8 @@ fn a_full_line_and_a_call_notice_leave_the_answer_panel_room_in_one_hud_line() {
     let state = h.hud.clone().expect("a HUD state");
     assert!(state.speaking.as_deref().is_some_and(|line| line.ends_with(" ...")), "a full line");
     assert!(state.jobs.iter().any(|notice| notice.id == job), "the notice beside it");
+    assert_eq!(state.jobs.len(), 5, "and the news");
+    assert!(state.heard.as_ref().is_some_and(|h| h.text.get().ends_with(" ...")), "greyed words");
     assert!(
         matches!(&state.panel, Some(HudPanel::Markdown(text)) if text.get().ends_with(" ...")),
         "a full panel"
