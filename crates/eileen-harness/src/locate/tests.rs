@@ -695,6 +695,7 @@ fn an_app_bundle_that_is_not_a_native_release_is_passed_over() {
         // A folder that names no version, or no build of one.
         format!("home/.local/share/claude/versions/bundles/latest@2e91923ba1d1.7b359c16/{inside}"),
         format!("home/.local/share/claude/versions/bundles/2.1.358/{inside}"),
+        format!("home/.local/share/claude/versions/bundles/2.1.358@/{inside}"),
         // Another program, and another app.
         "home/.local/share/claude/versions/bundles/2.1.358@2e91923ba1d1.7b359c16/claude.app/\
          Contents/MacOS/helper"

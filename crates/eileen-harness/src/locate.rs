@@ -14,9 +14,10 @@
 //!
 //! The native layout, from the installer's documentation: the binary at
 //! `~/.local/bin/claude.exe` (on Unix `~/.local/bin/claude`, a link), and each downloaded
-//! release under `~/.local/share/claude/versions/<version>`. On macOS a
-//! release can be an app bundle, as 2.1.358 is and 2.1.351 was not: `versions/<version>` is then a
-//! link to `versions/bundles/<version>@<build>/claude.app/Contents/MacOS/claude`.
+//! release under `~/.local/share/claude/versions/<version>`. Seen on a Mac and in the updater,
+//! not documented: a release for macOS can be an app bundle, as 2.1.358 is and 2.1.351 was not,
+//! and `versions/<version>` is then a link to
+//! `versions/bundles/<version>@<build>/claude.app/Contents/MacOS/claude`.
 
 use std::fmt;
 use std::fs::{self, File};
@@ -503,9 +504,10 @@ fn native_release(path: &Path) -> Option<ClaudeVersion> {
     const BUNDLED: [&str; 4] = ["claude.app", "Contents", "MacOS", "claude"];
     const VERSIONS: [&str; 4] = [".local", "share", "claude", "versions"];
     let names = names(path);
-    let (folder, version) = if let Some(build) = under(&names, &BUNDLED) {
-        let (build, bundles) = build.split_last()?;
-        (under(bundles, &["bundles"])?, build.split_once('@')?.0)
+    let (folder, version) = if let Some(bundle) = under(&names, &BUNDLED) {
+        let (release, bundles) = bundle.split_last()?;
+        let (version, _) = release.split_once('@').filter(|(_, build)| !build.is_empty())?;
+        (under(bundles, &["bundles"])?, version)
     } else {
         let (release, versions) = names.split_last()?;
         (versions, *release)
