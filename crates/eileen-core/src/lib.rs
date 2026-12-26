@@ -225,6 +225,7 @@ mod speech;
 pub mod tiers;
 mod tool_answer;
 pub mod turn;
+mod unserved;
 mod user_error;
 pub mod work_folder;
 mod worker;
@@ -251,7 +252,7 @@ pub use crate::addressee::sounds_like;
 pub use crate::clock::{LocalOffset, LocalTime};
 
 use crate::addressee::Window;
-use crate::announce::Queue;
+use crate::announce::{Announcement, Queue};
 use crate::brain::Brain;
 use crate::call_frames::CallFrames;
 use crate::hud::{Hud, ScreenPart};
@@ -415,7 +416,7 @@ const fn job_ctx(job: JobId) -> TraceCtx {
 }
 
 /// The utterance and its owner, kept through the final playback report.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Current {
     speak: SpeakId,
     cause: SpeakCause,
@@ -423,6 +424,8 @@ struct Current {
     job: Option<JobId>,
     /// A mute, a call or a lost device stopped this reply, so its unheard part belongs on the HUD.
     show_rest: bool,
+    /// The announcement it is, which waits again when a lost speaker cut it off.
+    news: Option<Announcement>,
 }
 
 /// What Eileen last said, for the follow-up feature.

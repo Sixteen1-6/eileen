@@ -993,6 +993,53 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `it::world::a_question_ends_soon_while_claude_cannot_be_reached_and_the_brain_stays`. The file
   `no-answer-go-on.toml` keeps a run that is right: "go on" plays the rest of an older reply in place
   of a question whose calls fail.
+- A job whose calls to the model get no answer says why it failed (`wp1/job-no-answer`, BUILD.md
+  section 2.3). It said "the worker reported an error", whatever was wrong:
+  - The core keeps the last failed call of a worker's turn (`WorkerEvent::Service`). When the turn
+    ends in an error after one that the CLI gave up, that call is the cause: "The report failed:
+    your Claude plan's limit is used up until 3:45 pm", "Claude could not be reached", or "Claude
+    was having trouble". One that would be tried again explains nothing, since it may have got
+    through since, and neither does one of a turn that a steer interrupted. A job has no patience
+    of its own: it waits for as long as its CLI tries.
+  - Such a call is a cause outside the job (`unserved.rs`), and so are a CLI that is missing, too old
+    or signed out and an account that the vendor does not serve. Others are about to fail for the
+    same, so an agent of a fan-out that fails for one gets no line while others work on. The
+    fan-out's own line says it once, with how the others ended: "Flaky login tests is done: 2 of 3
+    agents finished. The other failed: Claude could not be reached." Only when the agents failed for
+    several such causes is there a line for each cause before it, "Agent one and agent three failed:
+    Claude could not be reached.", and so at most one more line than there are causes: the queue has
+    room for four. What went wrong with an agent itself is told at once.
+  - The causes are compared, not their sentences: two agents can hear of one limit with different
+    times, or with none, and it is one limit.
+  - A line can wait for hours, for a mute or a speaker. One that names a time is put into words when
+    it is said or shown, and each time it is: "until tomorrow at 3:00 am" at midnight, "until
+    3:00 am" after it, and "was used up" once that has passed.
+  - The one line after a call names the cause too, when one explains every job that failed. It
+    counts a fan-out that failed as one job, and of one that is done the agents that failed too:
+    "During the call, 1 job completed and 2 jobs failed: Claude could not be reached."
+  - A lookup that nobody asked for says on the HUD what kept it from looking, and nothing aloud.
+    That line stays until the next question, so its time too is put into words at each new state.
+  - A missing CLI has its own words, "Eileen can't find Claude Code". It was "the worker stopped
+    before it finished".
+  Some turns of the simulator's workers meet a brain's kinds of outage (fault site
+  `sim.worker.no_answer`, drawn at each `Bind` and `Prompt`). Invariant 4 adds what a CLI waits
+  between its tries to the job's deadline and to its fan-out's, wants the cause of a call that was
+  given up in the job's failure and one that all failed agents share in the fan-out's, and allows a
+  cause in no other.
+  Read first: Orca (stablyai/orca at 6a13c380, `src/main/bots/bot-item-usage-limit-wait.ts`) says
+  one line for an item once all of its workers have stopped on their plan's limit, and none while
+  one goes on. Taken for a fan-out. takt (nrslib/takt at 111e0282, `ParallelRunner.ts`) ends a
+  parallel step as limited when one of its agents is, whatever the others did, because it then
+  moves the step to another provider. Better here while there is one provider: what the others
+  finished counts, and is said in the same line.
+  Not covered: a fan-out that is cancelled whole drops what it held back of its agents' causes, and
+  so does a restart of the core, which interrupts the fan-out. The simulated user asks for a fan-out
+  only in the scenarios, not in the random runs. A job does not wait for the limit's reset to go on
+  by itself, which Orca offers. The HUD shows no tries of a job, since the core fills no job rows
+  yet.
+  Tests: `eileen-core::tests::job_service::*`, `eileen-sim::invariants::tests::jobs::*`,
+  `eileen-sim::parts::outage::tests::a_jobs_work_waits_for_the_call_that_gets_through` and
+  `eileen-sim::it::jobs::unserved::*`.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`
   for slice S1, edits `job.rs` and builds on this pull request rather than beside it.
   1. `wp1/speech-late`: the rule for turns heard late (section 2.8), with the simulation test

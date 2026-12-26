@@ -1172,6 +1172,15 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     `it::brain::a_failed_call_that_is_no_missing_sign_in_is_not_told_as_one`. The `stream_json_line`
     target reads each line as a session does, before and after a call that was refused, with three
     new seeds.
+- `wp3/missing-cli` (feature, the code behind `amend/turn-failures`): a job whose CLI is not there
+  says so. A brain that finds none says "Eileen can't find Claude Code" and offers the page that
+  helps. A worker gave only `Exited`, and its job failed with "the worker stopped before it
+  finished". Now `refused_start` judges a start that failed as `StartError::brain_end` does for a
+  brain, and a failed lookup of the model's name, which comes before the session and uses the same
+  CLI, goes through it too. Both give `Refused { reason: CliNotFound }`, then `Exited`.
+  Tests: `eileen-stub-harness::it::component::a_cli_that_is_not_there_is_refused_then_exits`,
+  `eileen-harness::worker::claude::tests::a_worker_without_a_located_cli_refuses_to_start` and
+  `eileen-harness::session::endpoints::tests::a_start_error_the_user_can_be_told_is_refused_before_its_exit_and_others_only_exit`.
 
 - `amend/session-input` (`type: amendment`): two ways into a session that went past Eileen, found
   while an agent on a Mesh node was reviewed.

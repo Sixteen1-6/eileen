@@ -1,5 +1,6 @@
-//! A question whose calls to the model get no answer, for invariant 19 ([`super::questions`]): how
-//! long it may go on (BUILD.md section 2.3), and which words tell the user of it.
+//! Calls to the model that get no answer (BUILD.md section 2.3). For a question (invariant 19,
+//! [`super::questions`]): how long it may go on, and which words tell the user of it. For a job
+//! (invariant 4, [`super::jobs`]): which cause its failure names.
 
 use eileen_contracts::harness::{FailedCall, ServiceProblem};
 
@@ -136,4 +137,24 @@ pub(super) const fn trying(problem: ServiceProblem) -> &'static str {
         ServiceProblem::Unreachable => "Can't reach Claude, trying again",
         ServiceProblem::Busy => "Claude is having trouble, trying again",
     }
+}
+
+/// How the failure of a job names a call that was given up for `problem`.
+pub(crate) const fn job_cause(problem: ServiceProblem) -> &'static str {
+    match problem {
+        ServiceProblem::LimitReached { model_only: false, .. } => "your Claude plan's limit",
+        ServiceProblem::LimitReached { model_only: true, .. } => {
+            "your Claude plan's limit for its model"
+        }
+        ServiceProblem::Unreachable => "Claude could not be reached",
+        ServiceProblem::Busy => "Claude was having trouble",
+    }
+}
+
+/// The cause of that kind which `error` names, if any.
+pub(super) fn cause_named(error: &str) -> Option<&'static str> {
+    let limit = |model_only| ServiceProblem::LimitReached { model_only, resets_at: None };
+    // The words for the model's limit begin with those for the plan's.
+    let problems = [limit(true), limit(false), ServiceProblem::Unreachable, ServiceProblem::Busy];
+    problems.map(job_cause).into_iter().find(|cause| error.contains(cause))
 }

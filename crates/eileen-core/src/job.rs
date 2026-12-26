@@ -16,13 +16,15 @@
 //!
 //! A fan-out is a parent job with no session and one child per worker, "agent one" to "agent
 //! eight" in accept order. The parent runs once a child runs and ends once every child has
-//! ended: completed when any child completed, with one announcement for the whole fan-out.
+//! ended: completed when any child completed, with one announcement for the whole fan-out. A
+//! child that fails for a cause outside it says nothing until then, since the others may be about
+//! to fail for the same: the parent's announcement names a cause that all of these share.
 
 use std::collections::{BTreeMap, VecDeque};
 
 use eileen_contracts::bus::{BusEvent, CancelSource, SpeakCause};
 use eileen_contracts::core_io::{Caller, Effect, Record, ShimRole, ToolCallRequest, ToolResult};
-use eileen_contracts::harness::WorkerCmd;
+use eileen_contracts::harness::{FailedCall, WorkerCmd};
 use eileen_contracts::ids::{
     CallId, JobId, Personal, TraceCtx, TurnId, Untrusted, WallTime, WorkerSessionId,
 };
@@ -33,10 +35,12 @@ use eileen_contracts::tools::brain::{DispatchedJob, JobsDispatch, JobsDispatchOu
 
 use crate::announce::{self, Announcement, Outcome};
 use crate::clauses::says_something;
+use crate::control::spoken_list;
 use crate::lifecycle::{self, Naming, Registry, Step};
 use crate::router::{Ask, Routed};
 use crate::speech::Owner;
 use crate::tool_answer::{Did, Done, refusal, text_result, what_starts};
+use crate::unserved::{Cause, by_cause};
 use crate::work_folder::WorkFolder;
 use crate::worker_policy::{Worker, session_spec};
 use crate::{Core, Cx, job_ctx, user_error};
@@ -117,6 +121,8 @@ pub(crate) struct Live {
     pub(crate) owed: u8,
     /// What the user added before the session was ready, given with the task at the bind.
     pub(crate) steer: Option<String>,
+    /// The last call to the model of the turn in progress, if it got no answer.
+    pub(crate) failed_call: Option<FailedCall>,
     /// Everything the user has told this worker, at most [`STEER_CHARS`] with the newest
     /// kept, which a job that replaces it (a reroute) is given with the task.
     pub(crate) told: String,
@@ -124,7 +130,7 @@ pub(crate) struct Live {
 
 /// How a fan-out's children have ended so far, kept beside the registry, so a finished child
 /// dropped to make room still counts when the last one ends.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct Tally {
     /// The children accepted, a rerouted agent's successor included.
     accepted: usize,
@@ -134,6 +140,9 @@ struct Tally {
     failed: usize,
     /// The source that cancelled the last child cancelled.
     last_cancel: Option<CancelSource>,
+    /// Those of them that failed for a cause outside them, at most [`FANOUT_MAX`], and are not
+    /// told of yet.
+    unserved: Vec<(Job, Cause)>,
 }
 
 impl Tally {
@@ -146,7 +155,7 @@ impl Tally {
 /// Only announcements can wait for a pause. A reply belongs to the current conversation.
 /// During a call every outcome the user would hear about waits as a count for one summary.
 enum Delivery {
-    Announce(Outcome, String),
+    Announce(Outcome, Announcement),
     Reply(String),
     /// Nothing to say beyond the panel, which already shows it; a call still counts it.
     Count(Outcome),
@@ -160,13 +169,20 @@ pub(crate) enum End {
     Completed {
         summary: Untrusted<String>,
     },
-    /// Every child of a fan-out ended, and `finished` of its `total` workers completed.
+    /// Every child of a fan-out ended, and `finished` of its `total` workers completed, or none
+    /// did and not all of those that failed did so for one cause. The one that some share comes
+    /// with how many they are.
     Gathered {
         finished: usize,
         total: usize,
+        unserved: Option<(usize, Cause)>,
     },
     Failed {
         why: String,
+    },
+    /// It failed for a cause outside it, for which others fail too.
+    Unserved {
+        cause: Cause,
     },
     /// Eileen can no longer follow it: an app task whose app's bridge stopped.
     Lost {
@@ -189,6 +205,37 @@ const fn dispatchable(kind: JobKind) -> bool {
             | JobKind::DeepAnswer
             | JobKind::ContinueSession
     )
+}
+
+/// The line about `job`, or about it and others with their `names`, which failed for `cause`.
+fn unserved(job: JobId, names: String, cause: Cause) -> Announcement {
+    Announcement { cause: Some(cause), ..Announcement::new(job, names) }
+}
+
+/// The event of the fan-out `job`, of which `finished` of `total` agents finished, and its line,
+/// with the cause for which some others failed and how many they are.
+fn gathered(
+    job: &Job,
+    finished: usize,
+    total: usize,
+    unserved: Option<(usize, Cause)>,
+) -> (BusEvent, Delivery) {
+    let (event, outcome, text) = if finished == 0 {
+        let error = "no agent finished".to_owned();
+        let text = announce::failed(&job.name, &error);
+        (BusEvent::JobFailed { job: job.id, error }, Outcome::Failed(None), text)
+    } else {
+        let summary = Untrusted::new(format!("{finished} of {total} agents finished."));
+        let text = announce::gathered(&job.name, finished, total);
+        let event = BusEvent::JobCompleted { job: job.id, summary, artifacts: Vec::new() };
+        (event, Outcome::Completed, text)
+    };
+    let mut line = Announcement::new(job.id, text);
+    if let Some((n, cause)) = unserved {
+        line.text = format!("{} {}", line.text, announce::failed_agents(n, finished, total));
+        line.cause = Some(cause);
+    }
+    (event, Delivery::Announce(outcome, line))
 }
 
 /// At most `max` characters of `text`.
@@ -503,6 +550,7 @@ impl Core {
             initialized: false,
             owed: 0,
             steer: told,
+            failed_call: None,
             told: said,
         };
         self.jobs.live.insert(id, live);
@@ -587,10 +635,8 @@ impl Core {
             return Delivery::Silent;
         }
         if job.spec.kind != JobKind::DeepAnswer {
-            return Delivery::Announce(
-                Outcome::Completed,
-                announce::completed(&job.name, job.route.display_name(), summary),
-            );
+            let text = announce::completed(&job.name, job.route.display_name(), summary);
+            return Delivery::Announce(Outcome::Completed, Announcement::new(job.id, text));
         }
         let found = says_something(summary);
         if job.spec.anticipated || !found {
@@ -633,8 +679,11 @@ impl Core {
     /// and fan-out tally. Returns nothing when it cannot take that step from where it is.
     fn finish(&mut self, cx: &mut Cx<'_>, id: JobId, end: End) -> Option<Job> {
         let step = match &end {
+            End::Gathered { finished: 0, .. }
+            | End::Failed { .. }
+            | End::Unserved { .. }
+            | End::Lost { .. } => Step::Fail,
             End::Completed { .. } | End::Gathered { .. } => Step::Complete,
-            End::Failed { .. } | End::Lost { .. } => Step::Fail,
             End::Cancelled { .. } => Step::Cancel,
         };
         let taken = self.jobs.registry.step(id, step, cx.at).ok().cloned();
@@ -656,6 +705,12 @@ impl Core {
                 End::Failed { .. } | End::Lost { .. } => {
                     tally.failed = tally.failed.saturating_add(1);
                 }
+                End::Unserved { cause } => {
+                    tally.failed = tally.failed.saturating_add(1);
+                    if tally.unserved.len() < usize::from(FANOUT_MAX) {
+                        tally.unserved.push((job.clone(), *cause));
+                    }
+                }
             }
         }
         self.jobs.fanouts.remove(&id);
@@ -664,28 +719,38 @@ impl Core {
                 let delivery = self.completion(cx, &job, summary.get());
                 (BusEvent::JobCompleted { job: id, summary, artifacts: Vec::new() }, delivery)
             }
-            End::Gathered { finished, total } => {
-                let summary = Untrusted::new(format!("{finished} of {total} agents finished."));
-                let spoken = announce::gathered(&job.name, finished, total);
-                (
-                    BusEvent::JobCompleted { job: id, summary, artifacts: Vec::new() },
-                    Delivery::Announce(Outcome::Completed, spoken),
-                )
+            End::Gathered { finished, total, unserved } => {
+                gathered(&job, finished, total, unserved)
             }
             End::Failed { why } => {
                 let delivery = if job.spec.anticipated {
                     self.hud.lookup_hint(&job.name, false);
                     Delivery::Silent
                 } else {
-                    Delivery::Announce(Outcome::Failed, announce::failed(&job.name, &why))
+                    let line = Announcement::new(id, announce::failed(&job.name, &why));
+                    Delivery::Announce(Outcome::Failed(None), line)
+                };
+                (BusEvent::JobFailed { job: id, error: why }, delivery)
+            }
+            End::Unserved { cause } => {
+                let why = cause.why(cx.at, &self.config.local_time);
+                let delivery = if job.spec.anticipated {
+                    self.hud.lookup_failed(&job.name, cause);
+                    Delivery::Silent
+                } else if job.spec.parent.is_some() {
+                    // The tally has it until the fan-out ends (`settle_parent`).
+                    Delivery::Silent
+                } else {
+                    let line = unserved(job.id, job.name.clone(), cause);
+                    Delivery::Announce(Outcome::Failed(Some(cause)), line)
                 };
                 (BusEvent::JobFailed { job: id, error: why }, delivery)
             }
             End::Lost { why } => {
-                let spoken = announce::lost(&job.name, &why);
+                let line = Announcement::new(id, announce::lost(&job.name, &why));
                 (
                     BusEvent::JobFailed { job: id, error: why },
-                    Delivery::Announce(Outcome::Lost, spoken),
+                    Delivery::Announce(Outcome::Lost, line),
                 )
             }
             End::Cancelled { by } => (BusEvent::JobCancelled { job: id, by }, Delivery::Silent),
@@ -698,14 +763,7 @@ impl Core {
         }
         self.spans.close_job(id);
         match delivery {
-            Delivery::Announce(outcome, text) => {
-                if self.turns.mic_in_use_elsewhere() {
-                    self.hud.job_notice(&job, &text);
-                    self.announcements.hold(outcome);
-                } else {
-                    self.announcements.push(Announcement { job: Some(id), text });
-                }
-            }
+            Delivery::Announce(outcome, line) => self.tell(cx, &job, outcome, line),
             Delivery::Count(outcome) => self.announcements.hold(outcome),
             Delivery::Reply(text) => {
                 self.say(cx, Owner::job(id), SpeakCause::Reply, &text);
@@ -715,26 +773,58 @@ impl Core {
         Some(job)
     }
 
+    /// Tells the user how `job` ended, at the next pause or after the call that is on.
+    fn tell(&mut self, cx: &Cx<'_>, job: &Job, outcome: Outcome, line: Announcement) {
+        if self.turns.mic_in_use_elsewhere() {
+            self.hud.job_notice(job, &line.words(cx.at, &self.config.local_time));
+            self.announcements.hold(outcome);
+        } else {
+            self.announcements.push(line);
+        }
+    }
+
     /// A fan-out ends once every child it accepted has, counted from its tally rather than
     /// from the children still kept: completed when any child completed, cancelled when the
     /// user cancelled every child (by the source that cancelled the last), and failed
-    /// otherwise.
+    /// otherwise. What failed several of them from outside is said once, with the whole; when
+    /// that was not the same for each, there is a line for each cause first. Those lines are few, so
+    /// they leave room for other news. After a call a fan-out that failed counts as one job, and of
+    /// one that is done each agent that failed counts too, or nobody would hear of it.
     fn settle_parent(&mut self, cx: &mut Cx<'_>, parent: JobId) {
         let Some(of) = self.jobs.registry.get(parent).filter(|job| !job.status.is_terminal())
         else {
             return;
         };
         let total = usize::from(of.spec.fanout);
-        let Some(tally) = self.jobs.fanouts.get(&parent).copied() else { return };
+        let Some(tally) = self.jobs.fanouts.get(&parent) else { return };
         if tally.ended() < tally.accepted {
             return;
         }
-        let end = if tally.completed > 0 {
-            End::Gathered { finished: tally.completed.min(total), total }
-        } else if tally.cancelled == tally.ended() {
-            End::Cancelled { by: tally.last_cancel.unwrap_or(CancelSource::Voice) }
-        } else {
-            End::Failed { why: "no agent finished".to_owned() }
+        let tally = tally.clone();
+        let by_cause = by_cause(&tally.unserved);
+        let shared = match by_cause.as_slice() {
+            [(cause, agents)] => Some((agents.len(), *cause)),
+            _ => None,
+        };
+        if self.turns.mic_in_use_elsewhere() {
+            for (_, cause) in tally.unserved.iter().filter(|_| tally.completed > 0) {
+                self.announcements.hold(Outcome::Failed(Some(*cause)));
+            }
+        } else if shared.is_none() {
+            for (cause, agents) in &by_cause {
+                let Some(last) = agents.last() else { continue };
+                let names: Vec<_> = agents.iter().map(|agent| agent.name.clone()).collect();
+                self.announcements.push(unserved(last.id, spoken_list(&names), *cause));
+            }
+        }
+        let end = match shared {
+            _ if tally.completed == 0 && tally.cancelled == tally.ended() => {
+                End::Cancelled { by: tally.last_cancel.unwrap_or(CancelSource::Voice) }
+            }
+            Some((n, cause)) if tally.completed == 0 && n == tally.failed => {
+                End::Unserved { cause }
+            }
+            _ => End::Gathered { finished: tally.completed.min(total), total, unserved: shared },
         };
         self.end_job(cx, parent, end);
     }

@@ -82,7 +82,7 @@ fn added(old: &str, new: &str) -> String {
 }
 
 /// Names as said aloud: "a", "a and b", "a, b and c".
-fn spoken_list(names: &[String]) -> String {
+pub(crate) fn spoken_list(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [one] => one.clone(),

@@ -159,8 +159,8 @@ impl StartError {
         BrainEnd { code: self.exit_code(), reason }
     }
 
-    /// The core's inputs for it (section 3.3.8): a failed connection, a missed deadline and a CLI
-    /// that did not enter its own bypass give `Refused` then `Exited`, anything else only
+    /// The core's inputs for it (section 3.3.8): a failed connection, a CLI that did not enter its
+    /// own bypass and what [`refused_start`] names give `Refused` then `Exited`, anything else only
     /// `Exited` with the code [`Self::exit_code`] gives.
     #[must_use]
     pub fn events(self) -> Vec<WorkerEvent> {
@@ -168,14 +168,29 @@ impl StartError {
             Self::Driver(DriverError::EileenNotConnected) => {
                 Some(WorkerRefusal::EileenNotConnected)
             }
-            Self::Driver(DriverError::ReadyDeadline { .. }) => Some(WorkerRefusal::TimedOut),
             Self::Driver(
                 DriverError::PermissionMode | DriverError::ControlRefused { request: SET_MODE },
             ) => Some(WorkerRefusal::PermissionMode),
-            Self::SpecKind | Self::Endpoints(_) | Self::Unfinished | Self::Driver(_) => None,
+            Self::SpecKind | Self::Endpoints(_) | Self::Unfinished | Self::Driver(_) => {
+                refused_start(self.brain_end().reason)
+            }
         };
         let exited = WorkerEvent::Exited { code: self.exit_code() };
         refused.map(|reason| WorkerEvent::Refused { reason }).into_iter().chain([exited]).collect()
+    }
+}
+
+/// What a worker is refused for when `reason` keeps its session, or the lookup of its model, from
+/// starting: the reasons the user can do something about, judged as for a brain.
+pub(crate) const fn refused_start(reason: BrainExit) -> Option<WorkerRefusal> {
+    match reason {
+        BrainExit::CliNotFound => Some(WorkerRefusal::CliNotFound),
+        BrainExit::CliTooOld => Some(WorkerRefusal::CliTooOld),
+        BrainExit::Account(problem) => Some(WorkerRefusal::Account(problem)),
+        BrainExit::TimedOut => Some(WorkerRefusal::TimedOut),
+        BrainExit::Ordered | BrainExit::SignedOut | BrainExit::BadSetting | BrainExit::Other => {
+            None
+        }
     }
 }
 

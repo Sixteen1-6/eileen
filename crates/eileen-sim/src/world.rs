@@ -503,6 +503,11 @@ impl World {
         self.workers.set_work_ms(ms);
     }
 
+    /// Makes the calls to the model of each worker's turn from now on go as `outage` says.
+    pub const fn set_worker_outage(&mut self, outage: Outage) {
+        self.workers.set_outage(outage);
+    }
+
     /// Queues the scripted brain's reply to the next turn it is sent.
     pub fn script_brain(&mut self, reply: BrainReply) {
         self.brain.script(reply);
@@ -660,6 +665,7 @@ impl World {
         self.calls.input(&input);
         self.speeds.input(&input);
         self.questions.input(self.now_ms, &input);
+        self.jobs.input(&input);
         self.note(AudioEvent::Input(input.clone()));
         self.inputs.push(record);
         let envelope = Envelope { seq: self.seq, at, mono, ctx, body: input };
@@ -834,8 +840,9 @@ impl World {
         self.effects.push(effect);
     }
 
-    /// A worker command reaches the session: a `Start` holds memory until the session exits,
-    /// and a `Bind` may crash or slow the session.
+    /// A worker command reaches the session: a `Start` holds memory until the session exits, and a
+    /// `Bind` may crash or slow the session, or the calls to the model of the turn that it or a
+    /// `Prompt` begins may get no answer.
     fn worker_command(&mut self, session: WorkerSessionId, cmd: &WorkerCmd) {
         let fault = match cmd {
             WorkerCmd::Start(_) => {
@@ -844,6 +851,12 @@ impl World {
             }
             WorkerCmd::Bind(_) if fault!(self, "sim.worker.crash") => WorkerFault::Crash,
             WorkerCmd::Bind(_) if fault!(self, "sim.worker.slow") => WorkerFault::Slow,
+            WorkerCmd::Bind(_) | WorkerCmd::Prompt { .. }
+                if fault!(self, "sim.worker.no_answer") =>
+            {
+                let kind = self.parts_rng.below(Outage::KINDS);
+                WorkerFault::NoAnswer(Outage::kind(kind, self.wall()))
+            }
             WorkerCmd::Bind(_)
             | WorkerCmd::Prompt { .. }
             | WorkerCmd::Interrupt

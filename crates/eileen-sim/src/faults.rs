@@ -57,6 +57,10 @@ pub const WORKER_CRASH: &str = "sim.worker.crash";
 /// A worker session takes [`crate::parts::SLOW_WORKER_MS`] longer over its job. Reached at
 /// each `WorkerCmd::Bind`.
 pub const WORKER_SLOW: &str = "sim.worker.slow";
+/// A worker's calls to the model get no answer though its session runs, in one of the ways an
+/// [`Outage`](crate::parts::Outage) can go, which is drawn. Reached at each `WorkerCmd::Bind` that
+/// no other fault of a worker's takes, and at each `WorkerCmd::Prompt`.
+pub const WORKER_NO_ANSWER: &str = "sim.worker.no_answer";
 /// The slow bus subscriber takes nothing off its queue this step. Reached once a step.
 pub const BUS_STALL: &str = "sim.bus.stall";
 /// The core restarts from its snapshot, and its children go with it
@@ -77,6 +81,7 @@ pub const SITES: &[(&str, &str)] = &[
     (SPEECH_SLOW_LOAD, "the speech process loaded slowly"),
     (WORKER_CRASH, "the worker session stopped part way"),
     (WORKER_SLOW, "the worker session ran slowly"),
+    (WORKER_NO_ANSWER, "a worker's calls to the model got no answer"),
     (BUS_STALL, "the bus subscriber took nothing this step"),
     (CORE_RESTART, "the core restarted from its snapshot"),
 ];

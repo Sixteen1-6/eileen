@@ -50,7 +50,7 @@ fn over_the_sky(reply: &str) -> String {
 }
 
 /// The hints beside the panel.
-fn hints(h: &Harness) -> &[String] {
+pub(super) fn hints(h: &Harness) -> &[String] {
     h.hud.as_ref().map_or(&[], |hud| &hud.suggestions)
 }
 

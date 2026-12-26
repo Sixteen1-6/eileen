@@ -187,7 +187,7 @@ impl Core {
         let stopping = self.turns.stopping_text().map(|text| LastSpoken {
             at: now,
             words: addressee::content_words(&text),
-            job: self.current.and_then(|current| current.job),
+            job: self.current.as_ref().and_then(|current| current.job),
         });
         let last_turn = stopping.as_ref().or(self.last_spoken.as_ref()).map(|last| LastTurnRefs {
             age_ms: u32::try_from(now.0.saturating_sub(last.at.0) / 1_000_000).unwrap_or(u32::MAX),
