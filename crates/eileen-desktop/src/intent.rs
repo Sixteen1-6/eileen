@@ -52,11 +52,7 @@ pub const MAX_ALTERNATIVES: usize = 3;
 
 /// How long the core has to say whether speech was meant for Eileen: the 600 ms it takes to decide
 /// (section 2.8), and time for the message to come.
-pub const ANSWER_MS: u32 = 1_000;
-
-/// The longest that an action is shown before it happens, in milliseconds, whatever the settings
-/// say: the core waits for the whole call only so long.
-pub const MAX_WAIT_MS: u16 = 5_000;
+pub const ANSWER_MS: u64 = 1_000;
 
 /// How much of a name is read for the label.
 const READ_CHARS: usize = 200;
@@ -318,7 +314,7 @@ impl IntentWait {
         }
         if !self.held.contains(&turn) {
             self.held.push(turn);
-            self.due = after(now.min(self.until), ANSWER_MS.into());
+            self.due = after(now.min(self.until), ANSWER_MS);
         }
         if self.held.len() > MAX_TURNS {
             self.end = Some(Gate::Unanswered);
@@ -340,28 +336,17 @@ impl IntentWait {
         is_waiting
     }
 
-    /// What the action would do at `now`. That ends nothing, so what the user says still counts.
-    #[must_use]
-    pub fn look(&self, now: MonoTime) -> Gate {
+    /// What the action does at `now`. Any answer but [`Gate::Wait`] is final.
+    pub fn poll(&mut self, now: MonoTime) -> Gate {
         let (until, end) = if self.held.is_empty() {
             (self.until, Gate::Proceed)
         } else {
             (self.due, Gate::Unanswered)
         };
-        match self.end {
-            Some(end) => end,
-            None if now < until => Gate::Wait(until),
-            None => end,
+        if self.end.is_none() && now < until {
+            return Gate::Wait(until);
         }
-    }
-
-    /// What the action does at `now`. Any answer but [`Gate::Wait`] is final.
-    pub fn poll(&mut self, now: MonoTime) -> Gate {
-        let gate = self.look(now);
-        if !matches!(gate, Gate::Wait(_)) {
-            self.end = Some(gate);
-        }
-        gate
+        *self.end.get_or_insert(end)
     }
 }
 

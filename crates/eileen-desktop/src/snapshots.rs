@@ -10,7 +10,7 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use eileen_contracts::ids::{JobId, MonoTime};
+use eileen_contracts::ids::JobId;
 use eileen_contracts::jobs::{CallOrigin, ObservedSource};
 use eileen_contracts::tools::desktop::SnapshotId;
 use eileen_platform::{ElementHandle, ElementTree};
@@ -46,8 +46,6 @@ pub struct Read {
     pub source: ObservedSource,
     /// Whether it is of a browser's window and has nothing of the page there.
     pub lacks_page: bool,
-    /// When it began.
-    pub at: MonoTime,
     /// What had changed when a call was refused, if this read was made for that
     /// ([`crate::recheck::Refused::moving`]).
     pub moving: Moving,
@@ -72,8 +70,8 @@ impl Moving {
 impl Read {
     /// A read as it was made.
     #[must_use]
-    pub const fn new(tree: Arc<ElementTree>, source: ObservedSource, at: MonoTime) -> Self {
-        Self { tree, source, lacks_page: false, at, moving: Moving::NONE, typed: Vec::new() }
+    pub const fn new(tree: Arc<ElementTree>, source: ObservedSource) -> Self {
+        Self { tree, source, lacks_page: false, moving: Moving::NONE, typed: Vec::new() }
     }
 }
 

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use eileen_contracts::ids::{JobId, MonoTime, WorkerSessionId};
+use eileen_contracts::ids::{JobId, WorkerSessionId};
 use eileen_contracts::jobs::{CallOrigin, ObservedSource, Route};
 use eileen_contracts::learn::SkillRef;
 use eileen_contracts::tools::desktop::SnapshotId;
@@ -21,7 +21,7 @@ fn worker(job_at: usize, session: usize) -> CallOrigin {
 }
 
 fn read(source: ObservedSource) -> Read {
-    Read::new(Arc::new(ElementTree { nodes: Vec::new(), truncated: false }), source, MonoTime(0))
+    Read::new(Arc::new(ElementTree { nodes: Vec::new(), truncated: false }), source)
 }
 
 fn replay(job_at: usize) -> CallOrigin {

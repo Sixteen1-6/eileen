@@ -340,6 +340,14 @@ impl Core {
         }
     }
 
+    /// The user said something newer than what a mute or a lost device cut off, so that does not come
+    /// to the HUD any more. News does.
+    pub(crate) const fn give_up_rest(&mut self) {
+        if let Some(current) = self.current.as_mut() {
+            current.show_rest &= current.news.is_some();
+        }
+    }
+
     /// No device takes her sound: the one that did is gone, or there was none. What was not heard
     /// goes to the HUD, as on a mute. Her next words are tried aloud all the same and come back
     /// here for as long as there is no device, so a report that never came cannot keep her silent.

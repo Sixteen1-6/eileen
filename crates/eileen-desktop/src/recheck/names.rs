@@ -8,7 +8,6 @@ use super::Chosen;
 use super::change::{Change, change};
 use super::look::{Element, FIELDS, Look, Place, SWITCHES, TEXT};
 use crate::refind::{ITEMS, PRESSED};
-use crate::tree::is_pressable;
 
 /// How many names on each side of an element are near it, buttons aside.
 pub(super) const NAMES: usize = 16;
@@ -248,15 +247,13 @@ impl Chosen<'_> {
         left.next().filter(|(_, holder)| !self.then.span(*holder).contains(&self.at))
     }
 
-    /// How much a name may change, by how often it has. No word may in what says what a press on
-    /// the element does.
+    /// How much a name may change, by how often it has.
     pub(super) fn most(&self, at: usize, [never, once, twice]: MayChange) -> Change {
-        let most = match self.times(at) {
+        match self.times(at) {
             0 => never,
             1 => once,
             _ => twice,
-        };
-        if self.judged.contains(&at) { most.min(Change::Numbers) } else { most }
+        }
     }
 
     /// How many names on each side of it are near.
@@ -295,8 +292,7 @@ impl Chosen<'_> {
     fn is_beside(&self, look: &Look<'_>, at: usize, name_at: usize, only: bool) -> bool {
         let Some((own, name)) = look.get(at).zip(look.get(name_at)) else { return false };
         // What is in a row or a button is what it says. What is in a field or a list is not.
-        let is_pressed = is_pressable(own.info) && !FIELDS.contains(&own.kind);
-        let is_label = is_pressed || ITEMS.contains(&own.kind) || PRESSED.contains(&own.kind);
+        let is_label = ITEMS.contains(&own.kind) || PRESSED.contains(&own.kind);
         let is_in_it = look.span(at).contains(&name_at);
         let is_shown = match name.place {
             Place::Shown => true,

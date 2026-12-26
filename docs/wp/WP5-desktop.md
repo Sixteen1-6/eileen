@@ -102,7 +102,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
 - `eileen_desktop::tiers` gives one input's tier from the tool's base tier and the safety rules
   of section 2.6, with every rule that fired as a reason for the approval question: Enter, a
   line break or an unreadable control in a mail, chat or social app or page, a send-like control
-  in any app (by click, Invoke, Enter or Space, or by what the input also reaches), Enter
+  in any app (by click, Invoke, Enter or Space, or by the button an unnamed icon sits in), Enter
   in a field of several lines on an unknown page, any input to a terminal, a system tool or a
   Settings security page, an app without the user's grant, keys or text into a password field
   or while one has focus, and text holding a secret or a Luhn-valid card number (every Redactor
@@ -233,22 +233,22 @@ Every pull request also meets the rules section 6.1 sets for every package.
   window shows (`Approve`, `Yes`, `Remove`) to the send-like ones, in the same 13 languages: for
   these all of the window counts, and they raise no tier. In the contract a call names an element
   by the read and its index (`ElementRef`), or, in a replay only, by its selector (`named`).
-  `Automation::refresh` reads a few elements again, and `desktop_click_element` goes by all this.
+  Reading a few elements again needs a port method, which the amendment proposes, and calling all
+  this needs the server.
 - `eileen_desktop::server` answers calls over the platform's traits, and `eileen_desktop::specs`
   lists the tools it has. Five only look: `desktop_state`, `desktop_windows`, `desktop_tree`,
-  `desktop_selection` and `desktop_wait_for`. Three act: `desktop_window`, `desktop_volume` and
-  `desktop_click_element`. An answer is text for the model, within the tool's budget, and the tool's
-  result struct. Each call reads the desktop anew, and what it tells was so at one moment. A private
-  window shows its app and its place alone, and what could not be read is named. A property test
-  compares it with a user who turns to other windows, pages and fields while it reads. A state has a
-  number, and a caller who gives it back learns whether anything has changed. What was read of a
-  window is kept for its caller, and an app that hangs is left alone for a while. A wait goes on
-  listing the windows meanwhile. A window that is moved, snapped, brought forward or closed is read
-  back, and the answer says what came of it. A control is pressed only while it still reads as its
-  caller saw it. Closing a window whose work could be lost, and pressing what sends or deletes,
-  bring back what to ask the user, and are done with their yes. Next come opening an app and filling
-  in a field, and the sidecar's wire. Until then the binary answers one call at a time:
-  `eileen-desktop call`, on a Mac so far.
+  `desktop_selection` and `desktop_wait_for`. Two act: `desktop_window` and `desktop_volume`. An
+  answer is text for the model, within the tool's budget, and the tool's result struct. Each call
+  reads the desktop anew, and what it tells was so at one moment. A private window shows its app and
+  its place alone, and what could not be read is named. A property test compares it with a user who
+  turns to other windows, pages and fields while it reads. A state has a number, and a caller who
+  gives it back learns whether anything has changed. What was read of a window is kept for its
+  caller, and an app that hangs is left alone for a while. A wait goes on listing the windows
+  meanwhile. A window that is moved, snapped, brought forward or closed is read back, and the answer
+  says what came of it. Closing one whose work could be lost brings back what to ask the user, and
+  is done with their yes. Next come opening an app, pressing an element and filling in a field, and
+  the sidecar's wire. Until then the binary answers one call at a time: `eileen-desktop call`, on a
+  Mac so far.
 
 ## Surprises
 
@@ -797,20 +797,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
     passed, and a percentage may move, unless that is all that tells two rows apart. A refusal shows
     the part of the window where the element was, so that the next call needs no read of its own.
     What had changed there may do so again, a number after one refusal and a word after two. Only in
-    the name of a row, in what says what a press does, and beside what sends, deletes or decides, a
-    word never may.
-  - **What a press does.** Many a button has no name: a word beside an icon, a box that a page made
-    into a button, a row. Such an element goes by what stands in it, when a press does something to
-    it and it says at most 8 names and 80 characters. A row that says more shows what it holds, such
-    as who wrote a mail and what about, so a subject with `Send` in it asks nobody for a yes. A
-    press can also do what another element says: the nearest one around it that can be pressed, and
-    what stands in its middle, because `WebKit`
-    [presses that instead](https://github.com/WebKit/WebKit/blob/3bc7b87e74f910e378d0e62caa24a0109f04ace4/Source/WebCore/accessibility/AccessibilityObject.cpp#L1736-L1803).
-    All of these are judged by their names and ids, for the yes that a press may need and for
-    whether it is still the same press. Here something new counts too, when it can be pressed itself
-    or sends, deletes or decides: the caller may have read a page before all of it was there. A few
-    elements that are read again cannot show what is new, so before a press on what has no name, or
-    can pass the press on, the whole window is read again.
+    the name of a row, and beside what sends, deletes or decides, a word never may.
   - **When one could be wrong.** A property test changes lists of rows in the three shapes that apps
     give them, with elements that stay with their item, with their place, or are new each time,
     under a heading that may change too. In 80,000 of them a button was never taken for that of an
@@ -827,8 +814,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
     what only a button or a short list says, such as the month over a calendar or the device over a
     volume, and column heads that are a plain row. A copy whose title only adds ` - Copy`, a picture
     in a title, an item with the same three before it in a tree without levels, and an appointment
-    that moves by just the time that has passed. What a button does that has neither a name nor an
-    id.
+    that moves by just the time that has passed.
   - **Stays open: a refusal that nobody needs.** Words beside what sends or decides that change at
     every look, such as `online` and `typing` over a chat's `Send`, and a title that does. An item
     whose only neighbour changes, and rows that the app gives to other items each time that it sorts
@@ -1201,94 +1187,6 @@ Every pull request also meets the rules section 6.1 sets for every package.
     put on their headphones would set those. `SystemVolume` has to name the output for that, which
     is an amendment. A call that begins, or a mute that the user presses, in the moment between the
     last look and the change goes unnoticed.
-
-- How the server presses something in a window (`wp5/server-press`), after reading how the same two
-  projects do it:
-  - **Read.** cua
-    ([whether a control is greyed out, asked right before the press](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/input/ax_actions.rs#L300-L311),
-    [errors that apps report for a press that they made](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs#L708-L723),
-    [by what it decides whether a person has to agree](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/authorization.rs#L4-L9),
-    [the user's app put back after another one came to the front](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/focus_steal.rs#L83-L124),
-    [but not when they have just clicked](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/focus_guard.rs#L163-L176),
-    MIT) and Peekaboo
-    ([errors after which a press may have been made](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/ActionInputDriver.swift#L480-L487),
-    [a model that is told to ask first](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooCore/Sources/PeekabooAgentRuntime/Agent/Tools/AgentSystemPrompt.swift#L183-L184),
-    MIT). Ideas only; no code was copied.
-  - **Taken.** From cua, that a control says right before the press whether it can be pressed now.
-    From both, that an error can come from a press that was made, so nobody presses again before
-    they have looked.
-  - **Better here.** Peekaboo tells its model to ask the user before it sends or deletes something,
-    so whether it asks is up to the model. cua decides by the tool, in a mode that is set when its
-    service starts, so a click on `Delete` counts like any other in that app. Here the server judges
-    each press by what the control is called or what stands in it, in 13 languages, by what else the
-    press reaches, and by the app that it is in, and the question that comes back names just that
-    control. And a press needs all to stand there still that its caller can have chosen the control
-    by (`wp5/recheck`), where the other two look at the control alone.
-  - **What the caller saw.** An index counts in the read that gave it to this caller. Right before
-    the press the server has the app say once more what the few elements are that the caller can
-    have gone by, and reads the whole window when that does not settle it. When something differs,
-    nothing is pressed, and the answer shows that part of the window as it is now, with a number of
-    its own, so that the next call needs no read.
-  - **What needs a yes.** A control that sends, deletes, buys or allows something, by its name, or
-    by what stands in it when it has none. Anything in a terminal, in the system's settings and
-    tools, and in what the system asks. And the first press in an app that is not in
-    `permissions.desktop_apps`, unless the user has just asked for it themselves. The yes is for
-    that control in that read: its kind, its name, what its row says, and the app and the title of
-    its window. The same control in a newer read is a new question, because the `Delete` of the
-    first row can stand beside another file by then.
-  - **What gets in the user's way.** A press leaves its window where it is, so in the background it
-    waits for nobody's pause. In the app that the user is at it does, and in a call or a
-    presentation nobody but the user presses anything, by the same rules as for windows. While the
-    system asks for the user's finger or password, wherever that question is, nothing is pressed at
-    all: it can be about just that.
-  - **The last look is at most 50 ms old.** An app can take a second to say what the control is, and
-    the user can turn to it meanwhile. So when it took longer, the windows are looked at once more,
-    and when that took long as well, the control is too.
-  - **The user sees it first** (`wp5/intent`), when they can see the window: a frame around the
-    control and its name, for as long as `desktop.visible_intent_ms` says, and 5 s at most. What
-    will be refused anyway is not shown, so a press is judged before that, and once more after it.
-  - **A word stops it.** The core tells the server when somebody begins to speak (`Server::hold`),
-    when that was not meant for Eileen (`release`) and when the user said stop (`stop`). All that is
-    being shown waits, stops or goes on together, because a "no" does not say to what. What comes up
-    while somebody speaks waits as well. When nobody has judged the words within a second, nothing
-    is pressed. A word counts until the press begins, also while the app says once more what the
-    control is after the wait.
-  - **They keep the window that they are at.** An app can bring a window forward for a press all the
-    same. For 300 ms after it the server looks which window is in front, and puts the user's back.
-    The idea is cua's, which watches which app comes to the front. Here it is their very window that
-    comes back and not only its app, and the answer says whether it did, or that nobody knows. What
-    stays in front: in the app that the user is at, a window of that app, and any other when they
-    asked for the press or said yes to it; a question for their finger or password; and what they
-    can have turned to themselves, a window that was open before or a new one of the app that they
-    are at, when their last key or click is no older than the last look before the press. The window
-    of the press itself goes back even then, because a user who goes on typing looks the same as one
-    who has clicked on it.
-  - **Such a press needs the screen from then on.** The control is remembered by its app, type, name
-    and id, and the next press on it by anybody but the user waits for a pause of theirs, like all
-    that comes forward.
-  - **What has begun is seen through,** whether anybody waits for the answer or not, and whether the
-    app gives one. So neither a stop in that moment nor an app that has just hung leaves another
-    window in front.
-  - **How it stands since.** The answer says what the platform saw of the control after the press:
-    that it is on, off or chosen, that it is gone, or that its app is not done with the press, as
-    when it asks the user something first. A recipe takes that as the check of its step (section
-    2.6).
-  - For the backend: `refresh` has 1 s and `invoke` 2 s. A press that is refused is refused before
-    it is made, and any other error can come after it. What it says of a press is a `Verification`
-    of the kind `is_on`, with a flag or nothing for what is half on, `begun`, with the same flag
-    where there is one, `gone` or `answered`. The docs of `Automation::invoke` are to say so, which
-    is an amendment.
-  - For the core: a `Question` now says what the call would do (`Deed`): close a window, or press
-    this control. `Setup` takes the apps of `permissions.desktop_apps`. What is to be shown goes to
-    `Setup::events`, which has to come back at once. After a stop, the next things that the user can
-    have meant (`intent::alternatives`) go to the job with their words, which the core does not ask
-    for yet.
-  - **Stays open.** A recorded step names its control by a selector, which no call can press yet.
-    Which page of the system's settings shows is not read, so each press there counts as one on a
-    page about security. A server that lives for one call has no read to name a control in, and
-    nobody can say yes to it. A window that comes forward later than 300 ms after the press stays
-    there, and so does one that came while another change of Eileen's was under way or had begun
-    since. What a press has brought forward is forgotten with the sidecar.
 
 - A command that asks one tool (`eileen-desktop call desktop_state '{"detail":"full"}'`):
   - **Read.** cua

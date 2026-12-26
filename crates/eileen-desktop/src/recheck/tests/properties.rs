@@ -122,15 +122,11 @@ fn lists() -> impl Strategy<Value = (Vec<usize>, Vec<usize>)> {
     })
 }
 
-/// An element of any tree: its type, its name, what holds it, its runtime id and its own, and
-/// what can be done with it.
-type Any = (usize, usize, Option<u32>, i32, usize, usize);
+/// An element of any tree: its type, its name, what holds it, its runtime id and its own.
+type Any = (usize, usize, Option<u32>, i32, usize);
 
 fn any_tree() -> impl Strategy<Value = Vec<Any>> {
-    let held = (prop::option::of(0..14_u32), 0..9_i32);
-    let node = (0..8_usize, 0..6_usize, held, 0..3_usize, 0..3_usize);
-    let node =
-        node.prop_map(|(kind, name, (held, handle), id, can)| (kind, name, held, handle, id, can));
+    let node = (0..8_usize, 0..6_usize, prop::option::of(0..14_u32), 0..9_i32, 0..3_usize);
     prop::collection::vec(node, 0..14)
 }
 
@@ -138,15 +134,13 @@ fn build(nodes: &[Any]) -> ElementTree {
     let mut tree = tree("1 Window Files");
     let one = tree.nodes.remove(0);
     let kinds = ["Window", "ListItem", "TreeItem", "DataItem", "Group", "Text", "Button", "Edit"];
-    for (kind, name, parent, handle, id, can) in nodes {
+    for (kind, name, parent, handle, id) in nodes {
         let mut node = one.clone();
         node.parent = *parent;
         node.handle.runtime_id = if *handle == 0 { Vec::new() } else { vec![42, *handle] };
         kinds[*kind].clone_into(&mut node.info.control_type);
         let name = ["", "A 1", "B 2", "43%", "0:41", "Delete"][*name];
         node.info.name = Untrusted::new(name.to_owned());
-        let can = [None, Some("Invoke"), Some("SelectionItem")][*can];
-        node.info.patterns = can.into_iter().map(str::to_owned).collect();
         let id = [None, Some("x"), Some("row-1")][*id];
         node.info.automation_id = id.map(|id| Untrusted::new(id.to_owned()));
         tree.nodes.push(node);
@@ -178,7 +172,7 @@ proptest! {
         let (now, now_buttons) = app.show(&later, (heading, clock, done));
         let row = row.index(items.len());
         let (index, _) = buttons[row];
-        let mut then = Read::new(Arc::new(then), ObservedSource::Tree, MonoTime(0));
+        let mut then = Read::new(Arc::new(then), ObservedSource::Tree);
         if has_seen_all_change {
             then.moving.changed = then.tree.nodes.iter().map(|node| node.handle.clone()).collect();
         }
@@ -238,10 +232,11 @@ proptest! {
             let handles = nodes.iter_mut().zip(1..).filter(|_| has_handles);
             handles.for_each(|(node, handle)| node.3 = handle);
         }
-        let mut then = Read::new(Arc::new(build(&nodes)), ObservedSource::Tree, MonoTime(0));
+        let mut then = Read::new(Arc::new(build(&nodes)), ObservedSource::Tree);
         let first = then.tree.nodes.iter().take(3).map(|node| node.handle.clone());
         then.moving.changed = first.collect();
-        let Ok(chosen) = Chosen::new(&then, index, &WORDS, WAITED) else {
+        let words = DecidingWords::builtin().unwrap();
+        let Ok(chosen) = Chosen::new(&then, index, &words, WAITED) else {
             prop_assert!(usize::try_from(index).unwrap() >= nodes.len());
             return Ok(());
         };
