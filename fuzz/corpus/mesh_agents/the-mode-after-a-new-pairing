@@ -1,0 +1,40 @@
+shows
+up 1
+ok 0 {"bypass":[]}
+ok 0 {"routes":[{"route":"claude","version":null}],"agents":[]}
+agent.start {"agent":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","model":null,"task":"fix it"}
+ok 0 {}
+did {"agent":"agent_00000000010000000000000001","event":{"kind":"wants","tool":"Bash","folder":"/home/dana/site","shows":[{"what":"command","text":"echo \"né\"\n\t\\ \u0001 "}],"needs":["yes"],"covers":"this_call","why":[],"waits_s":1800}}
+entry {"agent":"agent_00000000010000000000000001","entry":{"seq":1,"at":0,"event":{"kind":"wants","tool":"Bash","folder":"/home/dana/site","shows":[{"what":"command","text":"echo \"né\"\n\t\\ \u0001 "}],"needs":["yes"],"covers":"this_call","why":[],"waits_s":1800}}}
+agent.mode {"bypass":[{"id":"bypass_00000000010000000000000001","covers":{"kind":"all"},"ends":{"kind":"turned_off"}}]}
+agent.permit {"agent":"agent_00000000010000000000000001","request":3,"shown":"5df8bb5a460b9597fddb1474689d0e322ca2dd12e0427f6a084a4f529fa0146a","answer":"allow_once","by":"bypass","words":null}
+reads 0
+ok 0 {"bypass":[{"id":"bypass_00000000010000000000000001","covers":{"kind":"all"},"ends":{"kind":"turned_off"}}]}
+ok 0 {}
+off 0
+forgets
+agent.mode {"bypass":[{"id":"bypass_00000000010000000000000001","covers":{"kind":"all"},"ends":{"kind":"turned_off"}}]}
+ok 0 {}
+agent.mode {"bypass":[{"id":"bypass_00000000010000000000000002","covers":{"kind":"all"},"ends":{"kind":"turned_off"}}]}
+reads 0
+ok 0 {"bypass":[{"id":"bypass_00000000010000000000000002","covers":{"kind":"all"},"ends":{"kind":"turned_off"}}]}
+agent.permit {"agent":"agent_00000000010000000000000001","request":3,"shown":"5df8bb5a460b9597fddb1474689d0e322ca2dd12e0427f6a084a4f529fa0146a","answer":"allow_once","by":"bypass","words":null}
+ok 0 {}
+forgets
+agent.permit {"agent":"agent_00000000010000000000000001","request":4,"shown":"5df8bb5a460b9597fddb1474689d0e322ca2dd12e0427f6a084a4f529fa0146a","answer":"allow_once","by":"bypass","words":null}
+anew
+up 1
+ok 0 {"bypass":[]}
+ok 0 {"routes":[{"route":"claude","version":null}],"agents":[{"id":"agent_00000000010000000000000001","route":"claude","label":"fixer","folder":"~/work","state":"working","since":null,"question":null,"wants":null,"home":null,"last":4}]}
+agent.mode {"bypass":[{"id":"bypass_00000000010000000000000002","covers":{"kind":"all"},"ends":{"kind":"turned_off"}}]}
+ok 0 {}
+agent.mode {"bypass":[{"id":"bypass_00000000010000000000000003","covers":{"kind":"all"},"ends":{"kind":"turned_off"}}]}
+agent.mode {"bypass":[]}
+ok 0 {"bypass":[{"id":"bypass_00000000010000000000000003","covers":{"kind":"all"},"ends":{"kind":"turned_off"}}]}
+ok 0 {}
+agent.mode {"bypass":[{"id":"bypass_00000000010000000000000004","covers":{"kind":"all"},"ends":{"kind":"turned_off"}}]}
+agent.mode {"bypass":[{"id":"bypass_00000000010000000000000004","covers":{"kind":"one","agent":"agent_00000000010000000000000001"},"ends":{"kind":"turned_off"}}]}
+reads 0
+ok 1 {}
+ok 0 {}
+agent.mode {"bypass":[]}
