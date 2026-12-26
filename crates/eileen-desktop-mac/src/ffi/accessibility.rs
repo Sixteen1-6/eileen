@@ -40,6 +40,8 @@ pub(crate) enum Silence {
 pub(crate) struct Said {
     /// The number of the one that gets what the user types while the app is in front.
     pub(crate) focused: Option<u32>,
+    /// The number of the one that the user works in, while a part of it can have the typing.
+    pub(crate) main: Option<u32>,
     pub(crate) windows: Vec<SaidWindow>,
 }
 
@@ -51,6 +53,8 @@ pub(crate) struct SaidWindow {
     pub(crate) title: String,
     /// What kind of window it is, such as `AXStandardWindow`.
     pub(crate) kind: String,
+    /// What the app calls it for programs, which is the same in every language.
+    pub(crate) identifier: String,
     /// Whether it has a button to close it.
     pub(crate) closes: bool,
     pub(crate) is_minimized: bool,
@@ -73,10 +77,9 @@ pub(crate) fn said(
     let names = ["AXWindows", "AXFocusedWindow", "AXMainWindow"];
     let Some(answer) = ask(app.value(), &names, patience)? else { return Ok(None) };
     let [listed, focused, main] = answers(&answer);
-    let mut said = Said::default();
-    if let Some(window) = focused {
-        said.focused = numbered.of(window, patience)?;
-    }
+    let number =
+        |window: Option<Value<'_>>| window.map_or(Ok(None), |window| numbered.of(window, patience));
+    let mut said = Said { focused: number(focused)?, main: number(main)?, windows: Vec::new() };
     // An app can leave the window that the user is in out of its list.
     for window in listed.into_iter().flat_map(Value::items).chain(focused).chain(main) {
         let Some(number) = numbered.of(window, patience)? else { continue };
@@ -93,9 +96,9 @@ fn described(
     number: u32,
     patience: &Patience<'_>,
 ) -> Result<Option<SaidWindow>, Silence> {
-    let names = ["AXRole", "AXSubrole", "AXTitle", "AXMinimized", "AXCloseButton"];
+    let names = ["AXRole", "AXSubrole", "AXIdentifier", "AXTitle", "AXMinimized", "AXCloseButton"];
     let Some(answer) = ask(window, &names, patience)? else { return Ok(None) };
-    let [role, kind, title, minimized, close] = answers(&answer);
+    let [role, kind, identifier, title, minimized, close] = answers(&answer);
     if role.and_then(Value::text).as_deref() != Some("AXWindow") {
         return Ok(None);
     }
@@ -103,6 +106,7 @@ fn described(
         number,
         title: title.and_then(Value::text).unwrap_or_default(),
         kind: kind.and_then(Value::text).unwrap_or_default(),
+        identifier: identifier.and_then(Value::text).unwrap_or_default(),
         closes: close.is_some_and(is_element),
         is_minimized: minimized.and_then(Value::flag).unwrap_or_default(),
     }))
