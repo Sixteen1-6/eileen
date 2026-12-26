@@ -10,7 +10,8 @@ use eileen_contracts::desktop::{
 };
 use eileen_contracts::tools::ResultBudget;
 use eileen_contracts::tools::brain::Detail;
-use eileen_contracts::tools::desktop::{SelectionOutput, SnapshotId, WaitMatch};
+use eileen_contracts::tools::desktop::{SelectionOutput, SnapshotId, WaitMatch, WindowState};
+use eileen_platform::WindowPlacement;
 
 use super::Failure;
 use super::desk::Look;
@@ -22,6 +23,19 @@ use crate::wait::Doubt;
 
 /// The longest title and element name in a line, in characters.
 const SHORT: usize = 120;
+
+/// A text on one line.
+pub(super) fn joined(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// The start of a text that is longer than this, with an ellipsis for the rest of it.
+pub(super) fn shortened(text: String, longest: usize) -> String {
+    if text.chars().nth(longest).is_none() {
+        return text;
+    }
+    text.chars().take(longest - 1).chain(['\u{2026}']).collect()
+}
 
 /// How much of the marked text an answer about the whole desktop shows.
 const GLIMPSE: usize = 300;
@@ -170,6 +184,41 @@ pub(super) fn nothing_happened(
 /// Under which number the last read of a wait is kept.
 pub(super) fn kept(hwnd: i64, id: SnapshotId) -> String {
     format!("snapshot_id {id} is the last read of hwnd {hwnd}.\n")
+}
+
+/// How a window stands after a change, or already did, with a note on what its app did not allow.
+pub(super) fn placed(hwnd: i64, now: &WindowPlacement, was_so: bool, note: &str) -> String {
+    let already = if was_so { " already" } else { "" };
+    let frame = Place(now.frame);
+    let how = match now.state {
+        WindowState::Normal => format!("at {frame}{already}"),
+        WindowState::Minimized => format!("minimized{already}"),
+        WindowState::Maximized => format!("maximized{already}, at {frame}"),
+    };
+    format!("hwnd {hwnd} is {how}.{note}\n")
+}
+
+/// That a window which should fill the screen does not.
+pub(super) const SMALLER: &str = " Its app keeps it smaller than the screen.";
+
+/// That a window has another frame than this one.
+pub(super) fn missed(asked: Rect) -> String {
+    format!(
+        " Asked for was {}: its app keeps a size or a place of its own, or the user could not take \
+         hold of the window there.",
+        Place(asked)
+    )
+}
+
+/// That a window is in front, or was already.
+pub(super) fn in_front(hwnd: i64, was_so: bool) -> String {
+    let already = if was_so { " already" } else { "" };
+    format!("hwnd {hwnd} is in front{already}.\n")
+}
+
+/// That a window came forward for the user to look at, and what Eileen says with it.
+pub(super) fn shown(hwnd: i64, line: &str) -> String {
+    format!("hwnd {hwnd} is in front, and the user is told: {}\n", quoted(line, SHORT))
 }
 
 /// What a look found, with its number.

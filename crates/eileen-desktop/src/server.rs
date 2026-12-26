@@ -6,7 +6,8 @@
 //! hands it each [`Call`]. What asks the platform something runs on the blocking pool, and nobody
 //! waits for it longer than the tool may take.
 //!
-//! Every tool that [`crate::specs`] lists is answered here.
+//! Every tool that [`crate::specs`] lists is answered here. So is `desktop_window`, which is listed
+//! once it closes windows too.
 //!
 //! - **What is told is true now.** Every call reads the desktop anew, and names what it could not
 //!   read (`desk`).
@@ -15,17 +16,18 @@
 //!   an answer.
 //! - **An answer fits its budget.** A list holds whole lines and counts those that do not fit. A long
 //!   text ends in an ellipsis.
+//! - **Nobody but the user changes what they are at** (`consent`).
 //!
 //! What is in a window is read for one caller and kept for its next calls (`inside`).
 
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use eileen_contracts::core_io::{Content, Rung, ToolResult};
+use eileen_contracts::core_io::{Content, Rung, ToolResult, Verification};
 use eileen_contracts::desktop::{WindowInfo, sanitize};
 use eileen_contracts::ids::{MonoTime, ToolName, Untrusted};
 use eileen_contracts::jobs::{CallOrigin, ObservedSource};
-use eileen_platform::{Automation, Grounding, PlatformError};
+use eileen_platform::{Automation, Grounding, Input, PlatformError, WindowControl};
 use eileen_rt::task;
 use eileen_stdx::clock::Clock;
 use eileen_trace::redact::Redactor;
@@ -37,18 +39,23 @@ use tokio::time::timeout;
 use crate::categories::{AppCategories, CategoriesError, Category, WindowFacts};
 use crate::guard::{Guard, Refusal};
 use crate::hangs::NotAnswering;
+use crate::placement::SnapError;
 use crate::selection::{MAX_SELECTION_CHARS, NoSelection};
+use crate::show::ShowRefusal;
 use crate::snapshots::{SnapshotError, Snapshots};
 use crate::specs::LONGEST;
 use crate::tree::{self, TreeError};
 use crate::wait::{Cannot, WaitError};
 
+mod consent;
 mod desk;
 mod inside;
 mod look;
 mod waiting;
+mod window;
 mod words;
 
+use consent::Asker;
 use desk::Desk;
 
 /// How much of why a call has no answer the model reads, in characters. It can repeat an argument,
@@ -61,6 +68,10 @@ pub struct Setup {
     pub grounding: Arc<dyn Grounding>,
     /// What is in a window.
     pub automation: Arc<dyn Automation>,
+    /// Where a window is and how it stands.
+    pub control: Arc<dyn WindowControl>,
+    /// Asked for one thing alone: since when the user has touched neither keyboard nor mouse.
+    pub input: Arc<dyn Input>,
     /// The time.
     pub clock: Arc<dyn Clock>,
     /// The process's own, which knows the secrets that are registered with it.
@@ -96,6 +107,8 @@ pub struct Answer {
     pub result: ToolResult,
     /// What it counts as having seen (section 2.12).
     pub observed: Option<ObservedSource>,
+    /// What Eileen says with it. It has an app's name, and nothing of a title or a model's text.
+    pub says: Option<String>,
 }
 
 /// Why a call has no answer, in words for the model.
@@ -109,7 +122,9 @@ enum Failure {
     Slow,
     #[error("no window has the hwnd {0} now: list the windows again")]
     NoWindow(i64),
-    #[error("that window is hidden or on another desktop, where nothing in it can be read")]
+    #[error(
+        "that window is hidden or on another desktop, where it can be neither read nor changed"
+    )]
     Hidden,
     #[error("only the window in front has marked text, and hwnd {0} is not in front")]
     NotInFront(i64),
@@ -133,6 +148,27 @@ enum Failure {
     Wait(#[from] WaitError),
     #[error(transparent)]
     Cannot(#[from] Cannot),
+    #[error("closing a window is not built yet")]
+    NoClosing,
+    #[error("{0}, so nothing gets in their way now: try again later")]
+    InTheWay(#[from] ShowRefusal),
+    #[error(
+        "the system is asking the user for their finger or password, so nothing comes in front of \
+         that: try again when they have answered"
+    )]
+    PersonCheck,
+    #[error("the system keeps another window in front, and that one is open behind it")]
+    Behind,
+    #[error("the app did not do that: it may not allow it")]
+    Kept,
+    #[error("nothing says what that window was before, so it stays as it is: move or snap it")]
+    NoWayBack,
+    #[error("{0}, so nobody knows what came of the change: look before you retry")]
+    Unsure(String),
+    #[error("a window needs a width and a height")]
+    NoSize,
+    #[error(transparent)]
+    Snap(#[from] SnapError),
     #[error("{0}")]
     Platform(PlatformError),
     #[error("something went wrong inside Eileen's desktop control")]
@@ -142,8 +178,7 @@ enum Failure {
 impl Failure {
     /// The words for the model, on one line, since some can come from the system or from the call.
     fn told(&self) -> String {
-        let words = self.to_string();
-        tree::clean(&words.split_whitespace().collect::<Vec<_>>().join(" "), LONGEST_REASON)
+        tree::clean(&words::joined(&self.to_string()), LONGEST_REASON)
     }
 }
 
@@ -154,23 +189,32 @@ impl From<PlatformError> for Failure {
     }
 }
 
+/// Why nobody knows what came of a change whose time was up.
+const LATE: &str = "the app did not answer in time";
+
 /// What a handler gives.
 struct Reply {
     text: String,
     output: Value,
     rung: Rung,
     observed: Option<ObservedSource>,
+    /// What was checked after a change, and what that showed.
+    checked: Option<Verification>,
+    /// What Eileen says with it.
+    says: Option<String>,
 }
 
 impl Reply {
-    fn new(
-        text: String,
-        output: &impl Serialize,
-        (observed, rung): (ObservedSource, Rung),
-    ) -> Result<Self, Failure> {
+    fn new(text: String, output: &impl Serialize, (observed, rung): Seen) -> Result<Self, Failure> {
         let mut output = serde_json::to_value(output).map_err(|_| Failure::Broken)?;
         clean(&mut output);
-        Ok(Self { text, output, rung, observed: Some(observed) })
+        Ok(Self { text, output, rung, observed, checked: None, says: None })
+    }
+
+    /// The same after a check of what a change led to.
+    fn checked(self, kind: &str, saw: Value) -> Self {
+        let checked = Verification { kind: kind.to_owned(), observed: Untrusted::new(saw) };
+        Self { checked: Some(checked), ..self }
     }
 }
 
@@ -180,11 +224,7 @@ fn clean(value: &mut Value) {
     match value {
         Value::String(text) => {
             let whole = sanitize(text, usize::MAX).into_inner();
-            *text = if whole.chars().nth(MAX_SELECTION_CHARS).is_some() {
-                whole.chars().take(MAX_SELECTION_CHARS - 1).chain(['\u{2026}']).collect()
-            } else {
-                whole
-            };
+            *text = words::shortened(whole, MAX_SELECTION_CHARS);
         }
         Value::Array(values) => values.iter_mut().for_each(clean),
         Value::Object(fields) => fields.values_mut().for_each(clean),
@@ -206,6 +246,8 @@ impl fmt::Debug for Server {
 struct Shared {
     desk: Desk,
     automation: Arc<dyn Automation>,
+    control: Arc<dyn WindowControl>,
+    input: Arc<dyn Input>,
     clock: Arc<dyn Clock>,
     redactor: Arc<Redactor>,
     categories: AppCategories,
@@ -219,7 +261,8 @@ impl Server {
     ///
     /// [`CategoriesError`] when the compiled-in list of apps is broken, which its tests rule out.
     pub fn new(setup: Setup) -> Result<Self, CategoriesError> {
-        let Setup { grounding, automation, clock, redactor, private_apps, first } = setup;
+        let Setup { grounding, automation, control, input, .. } = setup;
+        let Setup { clock, redactor, private_apps, first, .. } = setup;
         let guard = Guard::new(&private_apps);
         let desk = Desk::new(grounding, Arc::clone(&clock), Arc::clone(&redactor), guard, first);
         Ok(Self(Arc::new(Shared {
@@ -227,29 +270,46 @@ impl Server {
             categories: AppCategories::builtin()?,
             snapshots: Mutex::new(Snapshots::new(first)),
             automation,
+            control,
+            input,
             clock,
             redactor,
         })))
     }
 
     /// Answers a call. When the future is dropped or its time is up, the platform may still be busy
-    /// with what it was asked, and nobody uses the answer.
+    /// with what it was asked, and nobody uses the answer. No change begins after that, but one that
+    /// has begun goes on.
     pub async fn call(&self, call: Call) -> Answer {
         let began = self.0.now();
         let reply = self.answer(call).await;
         let nanos = self.0.now().0.saturating_sub(began.0);
         let duration_ms = u32::try_from(nanos / 1_000_000).unwrap_or(u32::MAX);
-        let is_error = reply.is_err();
-        let (text, output, rung, observed) = match reply {
-            Ok(Reply { text, output, rung, observed }) => {
-                (text, Some(Untrusted::new(output)), Some(rung), observed)
+        let told = |text: String| vec![Content::Text(Untrusted::new(text))];
+        match reply {
+            Ok(Reply { text, output, rung, observed, checked, says }) => {
+                let result = ToolResult {
+                    content: told(text),
+                    is_error: false,
+                    verification: checked,
+                    output: Some(Untrusted::new(output)),
+                    duration_ms,
+                    rung: Some(rung),
+                };
+                Answer { result, observed, says }
             }
-            Err(failure) => (failure.told(), None, None, None),
-        };
-        let content = vec![Content::Text(Untrusted::new(text))];
-        let result =
-            ToolResult { content, is_error, verification: None, output, duration_ms, rung };
-        Answer { result, observed }
+            Err(failure) => {
+                let result = ToolResult {
+                    content: told(failure.told()),
+                    is_error: true,
+                    verification: None,
+                    output: None,
+                    duration_ms,
+                    rung: None,
+                };
+                Answer { result, observed: None, says: None }
+            }
+        }
     }
 
     async fn answer(&self, call: Call) -> Result<Reply, Failure> {
@@ -273,6 +333,10 @@ impl Server {
                 self.0.apart(move |shared| shared.selection(args)).await
             }
             "desktop_wait_for" => self.0.wait_for(caller, read(args)?).await,
+            "desktop_window" => {
+                let args = read(args)?;
+                self.0.act(caller, move |shared, by| shared.window(args, by)).await
+            }
             _ => Err(Failure::NoTool(tool)),
         }
     }
@@ -300,6 +364,24 @@ impl Shared {
         done.unwrap_or(Err(Failure::Broken))
     }
 
+    /// Does `work`, which changes something, in the same way. It begins no change once nobody waits
+    /// for the call any more, and when the time is up after one has begun, that is what is said.
+    async fn act<T: Send + 'static>(
+        self: &Arc<Self>,
+        caller: CallOrigin,
+        work: impl FnOnce(&Self, &Asker) -> Result<T, Failure> + Send + 'static,
+    ) -> Result<T, Failure> {
+        let (by, waits) = Asker::new(caller);
+        let done = self.apart(move |shared| work(shared, &by)).await;
+        match done {
+            Err(Failure::Slow) if waits.end() => Err(Failure::Unsure(LATE.to_owned())),
+            Err(failure @ Failure::Broken) if waits.end() => {
+                Err(Failure::Unsure(failure.to_string()))
+            }
+            done => done,
+        }
+    }
+
     fn category(&self, window: &WindowInfo, app: Option<&str>) -> Option<Category> {
         self.categories.classify(&WindowFacts::of(window, app))
     }
@@ -314,12 +396,13 @@ impl Shared {
             let is_page = shows_text && window.is_foreground && category == Some(Category::Browser);
             is_page || category.is_some_and(Category::sends_messages)
         });
-        (if is_from_others { ObservedSource::Web } else { ObservedSource::Tree }, Rung::Uia)
+        let source = if is_from_others { ObservedSource::Web } else { ObservedSource::Tree };
+        (Some(source), Rung::Uia)
     }
 }
 
-/// What an answer counts as having seen, and the way it took there.
-type Seen = (ObservedSource, Rung);
+/// What an answer counts as having seen, if anything, and the way it took there.
+type Seen = (Option<ObservedSource>, Rung);
 
 /// A lock whose holder panicked still guards whole values: each change here is made at once.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
