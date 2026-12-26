@@ -919,15 +919,6 @@ has to allow Accessibility.
   close it, and unlike a film in a small window it has the level of the others.
 - **Without the permission** there is an answer that tells the user where to give it, and nothing
   makes macOS ask for it. Which window is in front is known all the same.
-- **With the permission for some apps alone.** From macOS 27.3 on the user can
-  [choose the apps](https://developer.apple.com/documentation/macos-release-notes/macos-27_3-release-notes)
-  that a program may control. It then counts as allowed, and each question to any other app fails at
-  once. The windows of such an app stay listed, without titles, and whoever wants to change one hears
-  which setting is in the way. While it is in front nobody knows whether it is in full-screen mode, so
-  nobody but the user changes anything. No Mac of GitHub's has that macOS yet, so this is not tried on
-  a screen. Rectangle
-  ([the apps it may move](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/AccessibilityAuthorization/AppControlAccess.swift#L5-L42),
-  MIT) asks macOS about the app in front before each change, and shows a question of its own.
 - **Not read yet.** The address of a browser's page and what is in a window.
 - **Read** in code: cua
   ([an app's list with the window in use beside it](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs#L1370-L1420),
@@ -1046,8 +1037,7 @@ pointer nor presses a key.
 - **Tests** do each of these things to windows of an app of their own, on the real screen of GitHub's
   Mac: ones that grow in steps, that keep their size or that are as large as the screen, that have no
   button to close them or a greyed out one, that ask before they close or are only hidden then, an app
-  that shows a new size by and by, and ones that hang, one of them just when its window is back. The
-  program's own tests move a window through `eileen-desktop call`, as somebody at a terminal does.
+  that shows a new size by and by, and ones that hang, one of them just when its window is back.
 
 **How loud the Mac is** goes through Core Audio, to the output that the sound goes to at that
 moment.
@@ -1099,24 +1089,3 @@ shares the screen, nobody but the user changes a window or the volume.
   presents or films the screen.
 - **Tests** have GitHub's Mac filmed, a key held down there and one sent by a program, and show an app
   with a whole display in front of another one and behind it.
-
-**Whether the user is in a call** counts in the same way, and macOS does not say it either.
-
-- **Whoever uses the microphone** counts as a call, by the list and the rules that the core goes by too
-  ([above](#which-programs-use-the-microphone)). So a recording does, and a talk with another
-  assistant. Nothing tells those apart, and somebody may be listening in each.
-- **Not Eileen.** She has the microphone open all day, and in another process than the one that asks
-  here. So her programs go by the names of their files, as her windows do. A process that nobody can
-  name is not known to be hers, so it counts.
-- **A service that hangs.** Core Audio's calls know no limit. So the question goes out on a thread of
-  its own (`aside`), and after half a second nobody knows the answer. There is one such thread at most.
-  Whoever asks while it hangs is told so at once.
-- **While nobody knows it**, nobody but the user changes anything.
-- **Read** in code: Hyprnote
-  ([when it takes something for a meeting](https://github.com/fastrepl/hyprnote/blob/2f863454b7f526d8f4a38799668ca194dd82ebe9/apps/desktop/src/meeting/automation/detect.rs#L11-L75),
-  MIT).
-- **Better here.** Hyprnote leaves out a list of apps for dictation and recording, and waits 15
-  seconds before it takes the rest for a meeting. Here everybody counts at once, because the first
-  seconds of a call are no better a time for a window to move. cua and Peekaboo ask nothing of the
-  kind.
-- **Tests** open the microphone of GitHub's Mac and close it again.

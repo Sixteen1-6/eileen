@@ -13,7 +13,7 @@ use crate::browsers::{self, Browser, Mark, PRIVATE_TITLE, SAFARI};
 use crate::ffi::{self, Numbered, Silence};
 use crate::listing::App;
 use crate::patience::{Hung, Patience};
-use crate::presenting::{fills_a_display, is_in_a_call};
+use crate::presenting::fills_a_display;
 use crate::seen::Seen;
 use crate::{listing, names, screens};
 
@@ -37,8 +37,7 @@ pub struct MacGrounding {
 pub(crate) const NOT_ALLOWED: PlatformError = PlatformError::Refused {
     what: "reading what is open",
     reason: "macOS asks for the user's permission first: System Settings, Privacy & Security, \
-             Accessibility, which macOS 27 calls Device Control and Data Access, and 27.3 System & App \
-             Protection Override",
+             Accessibility",
 };
 
 impl MacGrounding {
@@ -104,7 +103,7 @@ impl MacGrounding {
         }
         let patience = Patience::new(system());
         self.answer(front, || ffi::is_full_screen(front, &patience))
-            .map_err(|silence| silence.error("AXFullScreen"))
+            .map_err(|_| PlatformError::DeadlineExceeded { call: "AXFullScreen" })
     }
 
     /// How a Safari marks a private window, in every language. An update can change the words, and the
@@ -123,7 +122,7 @@ impl MacGrounding {
 }
 
 /// The answer to what this crate does not read yet.
-pub(crate) const fn not_yet<T>(what: &'static str) -> Result<T, PlatformError> {
+const fn not_yet<T>(what: &'static str) -> Result<T, PlatformError> {
     Err(PlatformError::Unavailable { what })
 }
 
@@ -211,7 +210,7 @@ impl Grounding for MacGrounding {
     }
 
     fn mic_in_use_elsewhere(&self) -> Result<bool, PlatformError> {
-        is_in_a_call()
+        not_yet("whether another app uses the microphone")
     }
 
     fn app_id(&self, window: WindowRef) -> Result<Option<String>, PlatformError> {

@@ -62,13 +62,6 @@ impl<'a> Patience<'a> {
         Self { all: self.all.saturating_sub(last), ..self }
     }
 
-    /// For a part of it that begins now and takes no longer than this.
-    pub(crate) fn part(&self, most: Duration) -> Self {
-        let from = self.clock.mono();
-        let all = self.left(from).min(most);
-        Self { from, each: all, all, ..*self }
-    }
-
     /// Asks a question that may take as long as it is told. Gives its answer and whether it took all
     /// that time, or nothing when too little is left to ask in.
     pub(crate) fn ask<T>(&self, question: impl FnOnce(Duration) -> T) -> Option<(T, bool)> {
@@ -197,19 +190,6 @@ mod tests {
         assert!(most.is_over() && !change.is_over());
         assert_eq!(beside.ask(slow), Some((Duration::from_millis(300), true)));
         assert!(change.is_over() && beside.ask(slow).is_none());
-    }
-
-    #[test]
-    fn a_part_of_the_time_ends_with_the_whole_at_the_latest() {
-        let clock = ManualClock::new(WallTime(0));
-        let whole = Patience::until(&clock, Duration::from_secs(2)).briefly();
-        let [half, most] = [500, 400].map(Duration::from_millis);
-        clock.advance(Duration::from_secs(1));
-        let part = whole.part(half);
-        assert_eq!(part.ask(|wait| wait), Some((half, false)));
-        clock.advance(Duration::from_millis(600));
-        assert!(part.is_over() && !whole.is_over());
-        assert_eq!(whole.part(half).ask(|wait| wait), Some((most, false)));
     }
 
     #[test]

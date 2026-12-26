@@ -10,7 +10,7 @@
 //! - `microphone_access` and `ask_for_microphone`: the state `AVFoundation` keeps, and the dialog;
 //!   and `audio_processes`: who uses a microphone or plays now, and whether it serves macOS itself;
 //!   `elsewhere`: whether a program that is neither Eileen nor one of those does, by which the core
-//!   tells a call.
+//!   tells a call and `Grounding` is to.
 //! - The private `ffi` module: every Core Audio, Audio Toolbox and Objective-C call.
 //!
 //! # Does not own
@@ -39,8 +39,7 @@
 //! # Boundaries
 //!
 //! - Called by `eileen-audio` under its macOS target table, and by `eileen-cli`, once it is wired,
-//!   for `ask_for_microphone`. By `eileen-desktop-mac`, in the desktop process, for
-//!   `audio_processes` alone.
+//!   for `ask_for_microphone`.
 //! - May depend on `eileen-platform`, `eileen-contracts`, `eileen-stdx` and `eileen-trace`; today
 //!   it needs `thiserror` alone. It links system frameworks, and no crate brings one.
 //! - Must not depend on `eileen-audio`, another `-mac` crate or rmcp, nor know vendor CLI flags

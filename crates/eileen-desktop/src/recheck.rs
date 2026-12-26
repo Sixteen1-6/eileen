@@ -61,7 +61,7 @@ use self::change::{Change, change, is_same_title};
 use self::look::{BRANCH, Element, FIELDS, Look};
 use self::names::{ABOVE, LOOSE, MayChange, Names, ROW, STRICT};
 pub use self::words::DecidingWords;
-use crate::refind::{CELL, DOCUMENT, PRESSED, WINDOW, node};
+use crate::refind::{CELL, DOCUMENT, WINDOW, node};
 use crate::snapshots::{Moving, Read};
 use crate::tree::{Answer, TreeError, answer};
 
@@ -70,9 +70,6 @@ const FEW: usize = 64;
 
 /// How many elements [`look_again`] lists.
 const AGAIN: u16 = 60;
-
-/// The most texts in a button that say what it is called.
-const LABELLED_BY: usize = 8;
 
 /// The items that show what a list is of, and not the app itself.
 const LISTED: [&str; 3] = ["ListItem", CELL, BRANCH];
@@ -296,31 +293,6 @@ impl<'a> Chosen<'a> {
             self.told_by = self.telling();
         }
         self.moving = moving;
-    }
-
-    /// What the element is called: its name, or the texts in a button that has none.
-    #[must_use]
-    pub fn label(&self) -> String {
-        let named = |at: usize| self.then.get(at).map(|own| own.name).filter(|it| !it.is_empty());
-        let is_pressed = self.then.get(self.at).is_some_and(|own| PRESSED.contains(&own.kind));
-        let within = self.then.span(self.at).skip(1).filter(|_| is_pressed);
-        let texts = || within.filter_map(named).take(LABELLED_BY).collect::<Vec<_>>().join(" ");
-        named(self.at).map_or_else(texts, str::to_owned)
-    }
-
-    /// What the row says that the element is in, such as the file that a `Delete` stands beside.
-    #[must_use]
-    pub fn row_says(&self) -> Option<&'a str> {
-        let title = self.row.filter(|row| *row != self.at).map(|row| self.then.title(row));
-        let told = title.filter(|title| *title != self.at);
-        let told = told.or_else(|| self.told_by.first().copied());
-        told.and_then(|at| self.then.get(at)).map(|own| own.name).filter(|name| !name.is_empty())
-    }
-
-    /// The element among [`Self::witnesses`] as they are now.
-    #[must_use]
-    pub fn own<'n>(&self, now: &'n [Option<ElementInfo>]) -> Option<&'n ElementInfo> {
-        now.get(self.counted.iter().position(|at| *at == self.at)?)?.as_ref()
     }
 
     /// The elements to read again to see whether anything has changed that counts. `None` when

@@ -81,23 +81,6 @@ async fn a_film_of_the_screen_counts_for_as_long_as_it_takes() {
     let _gone = std::fs::remove_file(film);
 }
 
-/// Only on GitHub's Mac is the microphone opened for it.
-#[tokio::test]
-async fn whoever_uses_the_microphone_counts_as_in_a_call() {
-    let comes = |wanted| until(move || (SCREEN.mic_in_use_elsewhere() == Ok(wanted)).then_some(()));
-    if var_os("GITHUB_ACTIONS").is_none() {
-        until(|| SCREEN.mic_in_use_elsewhere().ok()).await;
-        return;
-    }
-    let app = App::open("Has An Ear", &["window:100,120,500,400"]).await;
-    comes(false).await;
-    let ear = app.hold("listen");
-    comes(true).await;
-    ear.let_go().await;
-    comes(false).await;
-    app.quit().await;
-}
-
 /// Only GitHub's Mac, at which nobody sits, has a key held down for it.
 #[tokio::test]
 async fn the_user_is_away_from_when_they_last_touched_something() {

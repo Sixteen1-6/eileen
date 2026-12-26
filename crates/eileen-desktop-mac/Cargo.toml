@@ -18,7 +18,6 @@ unsafe = "ffi"
 # (ApplicationServices, AppKit, Core Audio, Core Foundation and Core Graphics) are part of macOS, so
 # no crate brings them.
 [target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
-eileen-audio-mac.workspace = true
 eileen-contracts.workspace = true
 eileen-platform.workspace = true
 eileen-stdx.workspace = true

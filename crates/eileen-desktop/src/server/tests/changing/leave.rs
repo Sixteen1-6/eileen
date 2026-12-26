@@ -182,7 +182,7 @@ async fn nothing_is_shown_over_a_user_who_has_begun_to_type_by_the_last_look() {
 #[tokio::test(start_paused = true)]
 async fn nothing_comes_in_front_of_a_question_for_the_users_password() {
     let why = "the system is asking the user for their finger or password, so nothing comes in \
-               front of that and nothing is pressed: try again when they have answered";
+               front of that: try again when they have answered";
     for process in ["CredentialUIBroker.exe", "SecurityAgent"] {
         for (caller, _) in callers() {
             for action in actions().into_iter().filter(|action| action != "close") {

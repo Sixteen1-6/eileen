@@ -11,7 +11,6 @@ use std::sync::Arc;
 
 use eileen_contracts::core_io::Rung;
 use eileen_contracts::desktop::WindowInfo;
-use eileen_contracts::ids::MonoTime;
 use eileen_contracts::jobs::{CallOrigin, ObservedSource};
 use eileen_contracts::tools::desktop::{DesktopSelection, DesktopTree};
 use eileen_platform::{Deadline, ElementNode, ElementTree, TreeLimits};
@@ -29,25 +28,23 @@ impl Shared {
         let (id, read) = if let Some(id) = call.snapshot_id {
             (id, lock(&self.snapshots).get(caller, call.hwnd, id).cloned()?)
         } else {
-            let (limits, at) = (tree::read_limits(call)?, self.now());
-            let (window, tree) = self.read(call.hwnd, limits, Deadline::UIA)?;
-            let read = self.to_keep(&window, tree, at);
+            let (window, tree) = self.read(call.hwnd, tree::read_limits(call)?)?;
+            let read = self.to_keep(&window, tree);
             (lock(&self.snapshots).keep(caller, call.hwnd, read.clone()), read)
         };
         let tree::Answer { text, output } = tree::answer(id, &read.tree, call)?;
         Reply::new(text, &output, seen_in(&read))
     }
 
-    /// What is in a window now, with the window. Its texts are whole. Its app has `patience` for that.
+    /// What is in a window now, with the window. Its texts are whole.
     pub(super) fn read(
         &self,
         hwnd: i64,
         limits: TreeLimits,
-        patience: Deadline,
     ) -> Result<(WindowInfo, ElementTree), Failure> {
         let named = reference_to(&self.desk.readable(hwnd)?);
         let ask = |patience| self.automation.tree(hwnd, limits, patience);
-        let tree = self.desk.ask(named, patience, ask)?;
+        let tree = self.desk.ask(named, Deadline::UIA, ask)?;
         let window = self.desk.readable(hwnd)?;
         // A handle can name another window by now, and a window always holds itself.
         let is_its = |node: &ElementNode| node.info.window == named;
@@ -57,14 +54,14 @@ impl Shared {
         Ok((window, tree))
     }
 
-    /// What is kept of a read that began `at` a time, with what it counts as having seen.
-    pub(super) fn to_keep(&self, window: &WindowInfo, mut tree: ElementTree, at: MonoTime) -> Read {
+    /// What is kept of a read, with what it counts as having seen.
+    pub(super) fn to_keep(&self, window: &WindowInfo, mut tree: ElementTree) -> Read {
         tree::cut(&mut tree);
         let category = self.category(window, self.desk.app_id(window).as_deref());
         let is_from_others = category.is_some_and(Category::sends_messages)
             || category == Some(Category::Browser) && holds_page(&tree);
         let source = if is_from_others { ObservedSource::Web } else { ObservedSource::Tree };
-        Read::new(Arc::new(tree), source, at)
+        Read::new(Arc::new(tree), source)
     }
 
     /// The marked text. Only the window in front has some that the user sees as marked.
