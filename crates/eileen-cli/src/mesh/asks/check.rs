@@ -128,7 +128,7 @@ impl Asks {
         }
         match self.mode.covers(ask, now, out) {
             Cover::Yes(id) => self.is_on_record(at, id, now, out),
-            Cover::NotYet | Cover::No => false,
+            Cover::NotYet { .. } | Cover::No => false,
         }
     }
 

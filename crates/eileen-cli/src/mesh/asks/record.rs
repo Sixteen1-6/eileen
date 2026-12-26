@@ -66,6 +66,12 @@ pub(super) enum End {
 }
 
 impl End {
+    /// Whether the other computer hears of it from here, and so may still take a yes that was on
+    /// its way. It counts the time of the mode itself.
+    pub(super) const fn is_known_here_first(self) -> bool {
+        matches!(self, Self::TurnedOff | Self::NoRecord | Self::Nobody | Self::Stopped)
+    }
+
     const fn word(self) -> &'static str {
         match self {
             Self::TurnedOff => "turned_off",

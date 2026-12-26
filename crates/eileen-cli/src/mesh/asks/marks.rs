@@ -29,6 +29,8 @@ pub(super) struct Mark {
     /// How many calls it let through.
     pub(super) calls: u32,
     pub(super) shows: Showed,
+    /// The file of the record that says when it began, and what it let through on that day.
+    pub(super) file: String,
 }
 
 /// Whether its computer has shown it by now.
@@ -46,8 +48,10 @@ pub(super) enum Showed {
 pub(super) enum Cover {
     /// It does, by this mark.
     Yes(BypassId),
-    /// It does as soon as its computer shows it.
-    NotYet,
+    /// It does as soon as its computer shows it. Whether the person was told that this takes long.
+    NotYet {
+        is_late: bool,
+    },
     No,
 }
 
@@ -120,7 +124,12 @@ impl Marks {
         for mark in self.0.iter().filter(is_on) {
             match shown(&mark.target.machine, mark.id) {
                 Shows::Yes => return Cover::Yes(mark.id),
-                Shows::NotYet => cover = Cover::NotYet,
+                // One that may come at any moment counts before one that takes long.
+                Shows::NotYet => {
+                    let is_late = mark.shows == Showed::IsLate;
+                    let is_too = !matches!(cover, Cover::NotYet { is_late: false });
+                    cover = Cover::NotYet { is_late: is_late && is_too };
+                }
                 Shows::No | Shows::TooOld => {}
             }
         }
@@ -158,30 +167,41 @@ impl Marks {
             what: format!("everything allowed {}", whom(&targets)),
             left: until.map(|until| until.saturating_sub(now)),
         };
-        self.together().into_iter().map(on).collect()
+        together(self.iter()).into_iter().map(on).collect()
     }
 
     /// The same as a part of a sentence: `on desk, for 42 minutes more`.
     pub(super) fn words(&self, now: Duration) -> String {
-        let words = |(until, targets): (Option<Duration>, Vec<&Target>)| {
-            let more = if until.is_some() { " more" } else { "" };
-            let left = until.map(|until| until.saturating_sub(now));
-            format!("{}, {}{more}", whom(&targets), lasts(left))
-        };
-        self.together().into_iter().map(words).collect::<Vec<_>>().join(", and ")
+        words(self.iter(), now)
     }
 
-    /// Those that end together, in the order in which they began.
-    fn together(&self) -> Vec<(Option<Duration>, Vec<&Target>)> {
-        let mut all: Vec<(Option<Duration>, Vec<&Target>)> = Vec::new();
-        for mark in &self.0 {
-            match all.iter_mut().find(|(until, _)| *until == mark.until) {
-                Some((_, targets)) => targets.push(&mark.target),
-                None => all.push((mark.until, vec![&mark.target])),
-            }
-        }
-        all
+    /// The same of those that have begun, if any has.
+    pub(super) fn words_of_begun(&self, now: Duration) -> Option<String> {
+        let begun = || self.iter().filter(|mark| mark.shows == Showed::Once);
+        begun().next().map(|_| words(begun(), now))
     }
+}
+
+/// These as a part of a sentence, as [`Marks::words`] gives it.
+fn words<'a>(marks: impl Iterator<Item = &'a Mark>, now: Duration) -> String {
+    let words = |(until, targets): (Option<Duration>, Vec<&Target>)| {
+        let more = if until.is_some() { " more" } else { "" };
+        let left = until.map(|until| until.saturating_sub(now));
+        format!("{}, {}{more}", whom(&targets), lasts(left))
+    };
+    together(marks).into_iter().map(words).collect::<Vec<_>>().join(", and ")
+}
+
+/// Those that end together, in the order in which they began.
+fn together<'a>(marks: impl Iterator<Item = &'a Mark>) -> Vec<(Option<Duration>, Vec<&'a Target>)> {
+    let mut all: Vec<(Option<Duration>, Vec<&Target>)> = Vec::new();
+    for mark in marks {
+        match all.iter_mut().find(|(until, _)| *until == mark.until) {
+            Some((_, targets)) => targets.push(&mark.target),
+            None => all.push((mark.until, vec![&mark.target])),
+        }
+    }
+    all
 }
 
 impl Mark {
@@ -233,6 +253,7 @@ mod tests {
             until: until.map(|seconds| seconds * SECOND),
             calls: 0,
             shows: Showed::NotYet,
+            file: "record".to_owned(),
         }
     }
 
@@ -267,13 +288,17 @@ mod tests {
             ([yes, no], Cover::Yes(id(1))),
             ([later, yes], Cover::Yes(id(2))),
             ([no, yes], Cover::Yes(id(2))),
-            ([later, no], Cover::NotYet),
-            ([old, later], Cover::NotYet),
+            ([later, no], Cover::NotYet { is_late: false }),
+            ([old, later], Cover::NotYet { is_late: false }),
             ([no, old], Cover::No),
         ] {
             assert_eq!(cover(1, 3, 59, shown), covered, "{shown:?}");
         }
-        assert_eq!(cover(1, 4, 59, [later, yes]), Cover::NotYet, "another agent there");
+        assert_eq!(
+            cover(1, 4, 59, [later, yes]),
+            Cover::NotYet { is_late: false },
+            "another agent there"
+        );
         assert_eq!(cover(2, 3, 59, [yes, yes]), Cover::No, "another computer");
         assert_eq!(cover(1, 3, 60, [yes, no]), Cover::No, "its time is over");
     }

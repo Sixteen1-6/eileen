@@ -45,7 +45,7 @@ use super::answer::{Answer, Yes};
 pub(in crate::mesh) use super::record::Record;
 use super::record::Row;
 use super::{Asks, Key, NOTHING_WAITS, Out};
-use crate::mesh::mode::{On, is_off, title};
+use crate::mesh::mode::{On, is_off, is_rest_of_off, title};
 use crate::mesh::talk::{Talk, Typed};
 use crate::wiring::person::{Person, Question, Unasked};
 
@@ -161,7 +161,8 @@ fn shows<W: Write>(sides: &mut Sides<W>, talk: &mut Talk<W>) {
 
 /// Somebody typed this.
 fn hears<W: Write>(typed: &Typed, sides: &mut Sides<W>, talk: &mut Talk<W>) {
-    if is_off(&typed.line) {
+    let is_on = |sides: &mut Sides<W>| sides.iter_mut().any(|side| !side.on().is_empty());
+    if is_off(&typed.line) || (is_rest_of_off(&typed.line) && is_on(sides)) {
         // On each of them, and before anything more is let through.
         let mut was_on = false;
         for side in &mut *sides {
@@ -339,6 +340,7 @@ impl<W: Write, S: Source> Side<W> for Asking<S> {
     }
 
     fn shows(&mut self, talk: &mut Talk<W>) {
+        self.asks.hears();
         let now = self.catches_up(talk);
         let mut out = self.hands.at(talk);
         match self.ended.take() {
@@ -366,12 +368,14 @@ impl<W: Write, S: Source> Side<W> for Asking<S> {
             self.shows(talk);
             return true;
         }
+        self.asks.hears();
         let (now, at) = (self.catches_up(talk), self.hands.time_of(typed.at));
         self.asks.typed(&typed.line, at, now, &mut self.hands.at(talk));
         true
     }
 
     fn leaves(&mut self, talk: &mut Talk<W>) {
+        self.asks.hears();
         let now = self.catches_up(talk);
         self.asks.leave(now, &mut self.hands.at(talk));
     }

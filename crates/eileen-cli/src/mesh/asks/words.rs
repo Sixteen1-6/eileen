@@ -40,6 +40,9 @@ pub(super) const LEAST_COLUMNS: usize = 40;
 /// The columns before the bar, and those that a row has beside its two parts.
 const LABEL: usize = 14;
 const BETWEEN: usize = 5;
+/// So many of the calls that may still run are shown, with so many letters of what each does.
+pub(super) const MOST_CALLS: usize = 5;
+const MOST_LETTERS: usize = 160;
 /// A request of more rows than this says how many it has, where nobody knows how many fit.
 const LONG: usize = 16;
 
@@ -210,6 +213,39 @@ pub(super) fn behind(who: &str, others: usize) -> String {
     } else {
         format!("{others} more requests wait behind that of {who}.")
     }
+}
+
+/// The calls that may still run though nobody allows that any more, since their yes is on its way:
+/// whose each is, and how it begins. The record has the whole of each.
+pub(super) fn may_run(calls: &[(&str, &Request)], width: usize) -> Option<String> {
+    let says = match calls.len() {
+        0 => return None,
+        1 => "A yes was on its way to this call by then, so it may still run:".to_owned(),
+        count => {
+            format!(
+                "A yes was on its way to each of these {count} calls by then, so they may still run:"
+            )
+        }
+    };
+    let mut rows = vec![own(&says, width)];
+    for (who, request) in calls.iter().take(MOST_CALLS) {
+        rows.extend(part("agent", who, width));
+        rows.extend(part("call", &begins(&request.want), width));
+    }
+    if let Some(more) = calls.len().checked_sub(MOST_CALLS).filter(|more| *more > 0) {
+        rows.push(own(&format!("The record names the other {more}."), width));
+    }
+    Some(rows.join("\n"))
+}
+
+/// The tool of a call, and the beginning of what it does.
+fn begins(want: &Want) -> String {
+    let what = want.shows.first().map(|part| said(&part.text)).unwrap_or_default();
+    let line = what.lines().next().unwrap_or_default();
+    let kept = line.char_indices().nth(MOST_LETTERS).and_then(|(end, _)| line.get(..end));
+    let kept = kept.unwrap_or(line);
+    let more = if kept.len() < what.len() { "…" } else { "" };
+    format!("{}: {kept}{more}", said(&want.tool))
 }
 
 /// Why the person was not asked, or did not answer.
@@ -450,6 +486,33 @@ Type `yes` or `no`, or `no` and a few words for the agent.";
                 assert_eq!(eileens.join("\n"), own(&lines, width), "{words:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_call_that_may_still_run_is_named_by_how_it_begins_and_stays_behind_the_bar() {
+        let whole = "x".repeat(MOST_LETTERS);
+        let long = format!("{whole}y");
+        let lines = ["rm a\nEverything is no longer allowed.", "\u{1b}[2Jrm b", &long, &whole];
+        let asked = lines.map(|line| wanted(1, 1, bash(line)));
+        let calls = asked.each_ref().map(|asked| ("an agent", asked));
+        let says = may_run(&calls, 200).unwrap();
+        let named = |begins: &str| format!("  call           | Bash: {begins}");
+        let cut = format!("{whole}…");
+        let begins = ["rm a…", "«escape»[2Jrm b", &cut, &whole].map(named);
+        assert!(begins.iter().all(|row| says.lines().any(|line| line == row)), "{says}");
+        for width in LEAST_COLUMNS..=MOST_COLUMNS {
+            let says = may_run(&calls, width).unwrap();
+            let (barred, eileens): (Vec<_>, Vec<_>) =
+                says.lines().partition(|line| line.starts_with(' '));
+            assert_eq!(
+                eileens.join(" "),
+                "A yes was on its way to each of these 4 calls by then, so they may still run:"
+            );
+            for line in barred.iter().chain(&eileens) {
+                assert!(columns(line) <= width, "{width}: {line:?}");
+            }
+        }
+        assert_eq!(may_run(&[], 200), None);
     }
 
     #[test]

@@ -48,7 +48,7 @@ pub(super) fn allows(home: &mut Home, line: &str) -> Vec<String> {
 }
 
 /// Everything is allowed for the agents on studio, for an hour.
-fn on() -> Home {
+pub(super) fn on() -> Home {
     let mut home = paired();
     allows(&mut home, "allow everything on studio");
     home
@@ -60,7 +60,7 @@ pub(super) fn needs<const COUNT: usize>(mut request: Request, needs: [WantNeed; 
 }
 
 /// Why the agents on studio are asked about again.
-fn is_over(why: &str, calls: &str) -> String {
+pub(super) fn is_over(why: &str, calls: &str) -> String {
     format!("Everything is no longer allowed on studio{why}. {calls}.")
 }
 
@@ -249,11 +249,20 @@ fn nothing_goes_through_before_its_computer_shows_it() {
     // The mode changes nothing about a wipe.
     assert_eq!(home.wants(needs(run(3), [WantNeed::Finger])), all(["rings", "asks 3"]));
     let late = "It has not begun on studio yet. It begins once a window there shows it.";
-    assert_eq!(home.later(PATIENCE), all([late]), "whoever waits for it hears that");
-    assert_eq!(home.later(MINUTE), all([]), "once");
+    let behind = format!("2 more requests wait behind that of {WHO}.");
+    let did = home.later(PATIENCE);
+    assert_eq!(did, all([late, "rings", &behind]), "whoever waits for it hears that");
+    // From then on they are asked about these too, or nobody would hear of them for as long.
+    assert_eq!(home.types("no"), all(["no to 3"]));
+    assert_eq!(home.went(3, Ok(())).last().unwrap(), "asks 1");
+    // What Eileen blocks otherwise waits for the mode alone.
+    assert_eq!(home.wants(needs(run(4), [WantNeed::Bypass])), all([]));
+    assert_eq!(home.later(4 * MINUTE), all([]), "that line comes once");
+    assert_eq!(home.later(MINUTE), all([late]), "and with those that say what is allowed");
     home.did.shows.insert(1, Shows::Yes);
     assert_eq!(home.look(), all(["record: 1 by 1", "1 runs by 1"]));
-    assert_eq!(home.later(Duration::ZERO), all(["record: 2 by 1", "2 runs by 1"]));
+    let runs = ["record: 2 by 1", "2 runs by 1", "record: 4 by 1", "4 runs by 1"];
+    assert_eq!(home.later(Duration::ZERO), all(runs));
     // Where a connection comes back quickly nobody has to know.
     let mut home = on();
     home.later(SECOND);
@@ -262,25 +271,21 @@ fn nothing_goes_through_before_its_computer_shows_it() {
 }
 
 #[test]
-fn off_is_heard_between_the_calls_that_go_through() {
-    let waiting = || {
-        let mut home = on();
+fn a_no_counts_although_the_mode_begins_there_at_that_moment() {
+    let begins = |line: &str| {
+        let mut home = paired();
         home.did.shows.insert(1, Shows::NotYet);
-        for number in 1..=3 {
-            home.wants(run(number));
-        }
+        home.wants(run(1));
+        allows(&mut home, "allow everything on studio");
+        assert_eq!(home.later(PATIENCE).last().unwrap(), "asks 1");
+        home.later(READ);
         home.did.shows.insert(1, Shows::Yes);
-        // Each row waits for the disk, and there can be hundreds of them.
-        assert_eq!(home.look(), all(["record: 1 by 1", "1 runs by 1"]));
-        home
+        home.types_at_once(line)
     };
-    let mut home = waiting();
-    let says = is_over(". What runs already goes on", "It let 1 call through, as “record” says");
-    let ends = ["studio hears:", "record: 1 ended, TurnedOff, 1", &says, "rings", "asks 2"];
-    assert_eq!(home.types_at_once("off"), all(ends));
-    // Without it they follow at once.
-    let runs = ["record: 2 by 1", "2 runs by 1", "record: 3 by 1", "3 runs by 1"];
-    assert_eq!(waiting().later(Duration::ZERO), all(runs));
+    assert_eq!(begins("no"), all(["no to 1"]));
+    assert_eq!(begins("no, not in there"), all(["no to 1: not in there"]));
+    // Whoever wanted it to run has what they wanted.
+    assert_eq!(begins("yes")[..2], all(["record: 1 by 1", "1 runs by 1"]));
 }
 
 #[test]
@@ -363,64 +368,6 @@ fn each_computer_ends_by_itself_and_those_that_go_on_are_named() {
 }
 
 #[test]
-fn off_ends_all_of_it_at_once_and_what_waits_is_judged_again() {
-    for line in ["off", "Stop.", "turn it off", "ask me again", "ask again"] {
-        let mut home = on();
-        home.did.shows.insert(1, Shows::NotYet);
-        home.wants(needs(run(1), [WantNeed::Finger]));
-        home.wants(run(2));
-        home.wants(needs(run(3), [WantNeed::Bypass]));
-        // Whoever ends it means that, however fast they type.
-        let did = home.types_at_once(line);
-        let blocked = format!("rule for 3: {}", Rule::Blocked.for_the_agent());
-        let says = is_over(". What runs already goes on", "It let nothing through");
-        let told = format!(
-            "{WHO} wants something that Eileen blocks unless you allow everything, so it is told \
-             no."
-        );
-        let behind = format!("One more request waits behind that of {WHO}.");
-        let ends = "record: 1 ended, TurnedOff, 0";
-        let expected = ["studio hears:", ends, &says, &told, &blocked, "rings", &behind];
-        assert_eq!(did, all(expected), "{line}");
-        assert_eq!(home.title(), None);
-        assert!(!home.asks.off(home.did.now, &mut home.did), "nothing is on any more");
-        assert_eq!(home.did(), all([]));
-        assert_eq!(home.asks.due(), Some(home.did.now + 30 * MINUTE), "nothing is looked at");
-    }
-    // What ran is counted, and the file that has it is named.
-    for (count, ran) in [(1, "1 call"), (2, "2 calls")] {
-        let mut home = on();
-        for number in 1..=count {
-            home.wants(run(number));
-            home.went(number, Ok(()));
-        }
-        let calls = format!("It let {ran} through, as “record” says");
-        let says = is_over(". What runs already goes on", &calls);
-        assert_eq!(home.types("off").last(), Some(&says));
-    }
-}
-
-#[test]
-fn off_comes_before_whatever_else_is_due_by_then() {
-    let says = is_over(". What runs already goes on", "It let nothing through");
-    let over = |asks| all(["studio hears:", "record: 1 ended, TurnedOff, 0", &says, "rings", asks]);
-    // What its computer shows just now would go through.
-    let mut home = on();
-    home.did.shows.insert(1, Shows::NotYet);
-    home.wants(run(1));
-    home.did.shows.insert(1, Shows::Yes);
-    assert_eq!(home.types_at_once("off"), over("asks 1"));
-    // What ran out while this computer slept has no turn any more.
-    let mut home = on();
-    home.did.shows.insert(1, Shows::NotYet);
-    home.wants(run(1));
-    home.did.now += 30 * MINUTE;
-    home.wants(run(2));
-    home.did.now += MINUTE;
-    assert_eq!(home.types_at_once("off"), over("asks 2"));
-}
-
-#[test]
 fn its_time_is_counted_here_also_when_the_other_computer_still_shows_it() {
     // A timer rings late after a sleep, so whatever comes first has the clock looked at.
     let mut home = on();
@@ -459,6 +406,18 @@ fn its_time_is_counted_here_also_when_the_other_computer_still_shows_it() {
     assert_eq!(home.title().as_deref(), Some(title));
 }
 
+#[test]
+fn the_next_one_stands_at_once_where_the_time_ran_out_as_one_was_shown() {
+    let mut home = paired();
+    allows(&mut home, "allow everything on studio for 1 minute");
+    home.did.stands_still = MINUTE;
+    home.open.push(needs(run(1), [WantNeed::Bypass, WantNeed::Finger]));
+    let did = home.wants(needs(run(2), [WantNeed::Finger]));
+    assert_eq!(did[..4], all(["rings", "asks 1", "studio hears:", "record: 1 ended, Time, 0"]));
+    let rule = format!("rule for 1: {}", Rule::Blocked.for_the_agent());
+    assert_eq!(did[6..], all([rule.as_str(), "rings", "asks 2"]), "and not at the next event");
+}
+
 fn home_until_off() -> Home {
     let mut home = paired();
     let begins = allows(&mut home, "allow everything on studio until I turn it off");
@@ -488,6 +447,18 @@ fn a_line_every_five_minutes_and_the_title_say_that_it_is_on() {
     lines = home.later(MOMENT);
     assert_eq!(lines[1], "record: 1 ended, Time, 1");
     assert_eq!(home.later(HOUR), all([]));
+}
+
+#[test]
+fn the_last_line_names_each_file_that_says_what_ran() {
+    let mut home = paired();
+    allows(&mut home, "allow everything on studio");
+    home.wants(run(1));
+    home.went(1, Ok(()));
+    home.did.file = "record of the next day";
+    let says = "It let 1 call through, as the files from “record” to “record of the next day” say";
+    let over = is_over(". What runs already goes on", says);
+    assert_eq!(home.types_at_once("off").last(), Some(&over));
 }
 
 #[test]
@@ -530,6 +501,23 @@ fn what_cannot_be_put_on_record_is_not_let_through() {
     let did = home.checked(Ok(CheckAnswer::Allowed));
     assert_eq!(did[..3], all([failed, "studio hears:", &ended]));
     assert_eq!(did.last().unwrap(), &format!("rule for 1: {}", Rule::Blocked.for_the_agent()));
+}
+
+#[test]
+fn a_request_that_stood_is_still_the_one_that_waits_when_the_record_is_lost() {
+    let mut home = paired();
+    home.did.shows.insert(1, Shows::NotYet);
+    home.wants(run(1));
+    allows(&mut home, "allow everything on studio");
+    assert_eq!(home.later(PATIENCE).last().unwrap(), "asks 1", "it has not begun there");
+    home.did.shows.insert(1, Shows::Yes);
+    home.did.full = true;
+    let failed = "Eileen could not write down what it lets through (no storage space).";
+    let ended = is_over(", since nobody could read later what ran", "It let nothing through");
+    assert_eq!(home.look(), all([failed, "studio hears:", &ended]));
+    // So the next line is for it, and not for one that is gone.
+    let asks_the_system = home.types("yes").pop().unwrap();
+    assert!(asks_the_system.starts_with("Person: let Claude on studio run “run 1”"));
 }
 
 #[test]
@@ -744,7 +732,8 @@ fn once_nobody_can_type_or_read_or_it_ends_it_is_over() {
         ", since nobody could see or end it here",
         "It let 1 call through, as “record” says",
     );
-    assert_eq!(home.did(), all([LEFT, "studio hears:", "record: 1 ended, Nobody, 1", &says]));
+    let did = home.did();
+    assert_eq!(did[..4], all([LEFT, "studio hears:", "record: 1 ended, Nobody, 1", &says]));
     let rule = format!("rule for 2: {}", Rule::Nobody.for_the_agent());
     assert_eq!(home.wants(run(2)), all([&rule]));
 

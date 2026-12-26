@@ -32,6 +32,7 @@ struct Run {
 
 impl Run {
     fn step(&mut self, step: Step) {
+        self.turns();
         // After a sleep whatever wakes this computer comes before any timer, and `off` always does.
         let is_first = matches!(step, Step::Types(line, _) if is_off(line));
         if !mem::take(&mut self.world.slept) && !is_first {
@@ -58,6 +59,7 @@ impl Run {
             Step::Wait(time) => {
                 let until = world.now + Duration::from_millis(time);
                 while let Some(due) = self.asks.due().filter(|due| *due <= until) {
+                    self.turns();
                     self.world.now = due.max(self.world.now);
                     self.is_due();
                 }
@@ -89,6 +91,12 @@ impl Run {
             Step::Fills(full) => world.disk.full = full,
         }
         self.hears();
+    }
+
+    /// The terminal begins its next turn, once it has heard what is typed.
+    fn turns(&mut self) {
+        self.asks.hears();
+        self.world.is_through = false;
     }
 
     /// A bell for nothing that is written says that something waits until somebody types. It rings
@@ -133,15 +141,24 @@ impl Run {
         world.rung.clear();
         let is_of_mode = world.asked.is_some() || WISHES.contains(&line);
         if (line.starts_with("no") || is_off(line)) && world.asked.is_some() {
-            (world.refused, world.asked, world.hidden) = (Some(world.now), None, None);
+            (world.refused, world.asked) = (Some(world.now), None);
         }
         if is_off(line) || asks.means_off(line) {
+            let may_run = world.may_run();
+            world.hidden = world.hidden.filter(|_| world.asked.is_some());
+            world.named.clear();
             asks.off(world.now, world);
             assert!(world.known.on.is_empty(), "it goes on after `off`");
+            assert!(world.torn || world.names(&may_run), "not named: {may_run:?}");
             self.is_due();
             self.looks();
         } else if is_of_mode {
             asks.typed(line, at, world.now, world);
+            if world.asked.is_none() {
+                // What the question hid may have left as this was heard.
+                self.notices();
+                self.world.hidden = None;
+            }
         } else {
             self.answers(line, at);
         }
@@ -171,6 +188,10 @@ impl Run {
         let has_room = world.window.is_none() && !world.torn;
         asks.typed(line, at, world.now, world);
         (world.typed, world.in_doubt) = (None, Doubt::No);
+        if is_answer {
+            // What the mode let through as this was heard has left by now, and this was for that.
+            world.gone = Doubt::No;
+        }
         // Where the mode has to let it through, that may be over by now.
         let is_sure = |number: &u64| {
             is_shown_again.is_none()
@@ -179,12 +200,16 @@ impl Run {
         };
         let Some(number) = is_read.filter(is_sure) else { return };
         let is_always = line == "always" && world.all[&number].want.covers == WantCovers::SameCall;
-        if has_room && (line == "yes" || is_always) {
+        // The mode may let it through before that yes is heard, and it never goes before a no.
+        let is_covered = world.is_covered(number) && !world.needs(number, WantNeed::Finger);
+        if has_room && (line == "yes" || is_always) && !is_covered {
             let of = world.window.and_then(|window| window.of).map(|(number, _)| number);
             assert_eq!(of, Some(number), "{line} is lost");
         }
         if line.starts_with("no") {
-            let is_sent = world.flight.iter().any(|(request, _)| request.number == number);
+            let is_no = |answer: &Answer| matches!(answer, Answer::No(_));
+            let mut flight = world.flight.iter();
+            let is_sent = flight.any(|(one, answer)| one.number == number && is_no(answer));
             assert!(is_sent, "a no to {number} is lost");
         }
     }

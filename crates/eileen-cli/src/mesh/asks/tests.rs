@@ -1,5 +1,6 @@
 //! What the tests of [`Asks`] play: the person's computer with what is open there. `requests` and
-//! `bypass` take one rule at a time, `gone` what follows from a request that left by itself, `system`
+//! `bypass` take one rule at a time, `off` what ends that,
+//! `gone` what follows from a request that left by itself, `system`
 //! what the system says when one comes, and `many` agents that have one name or never stop. `drawn`
 //! runs everything in any order.
 
@@ -7,6 +8,7 @@ mod bypass;
 mod drawn;
 mod gone;
 mod many;
+mod off;
 mod requests;
 mod system;
 
@@ -117,9 +119,11 @@ struct Did {
     ids: u128,
     /// Whether the disk takes no row.
     full: bool,
-    /// What each computer was told last that is allowed there.
-    told: BTreeMap<MachineId, Vec<BypassId>>,
-    /// What it says of each. Without a word here it shows it at once.
+    /// The file that takes the rows of today, if it is not `record`.
+    file: &'static str,
+    /// What each computer was told last that is allowed there, and until when.
+    told: BTreeMap<MachineId, Vec<(BypassId, Option<Duration>)>>,
+    /// What it says of each. Without a word here it shows it at once, until its time is over.
     shows: BTreeMap<u128, Shows>,
 }
 
@@ -217,7 +221,7 @@ impl Out for Did {
     }
 
     fn record_file(&self) -> String {
-        "record".to_owned()
+        if self.file.is_empty() { "record".to_owned() } else { self.file.to_owned() }
     }
 
     fn allows(&mut self, machine: &MachineId, all: Vec<Bypass>) {
@@ -230,14 +234,20 @@ impl Out for Did {
         let computers = &self.there.computers;
         let label = computers.iter().find(|one| one.machine == *machine).map(|one| &one.label);
         self.all.push(format!("{} hears:{words}", label.map_or("nobody", String::as_str)));
-        self.told.insert(machine.clone(), all.iter().map(|one| one.id).collect());
+        let until = |one: &Bypass| match one.ends {
+            BypassEnds::After { seconds } => Some(self.now + Duration::from_secs(seconds.into())),
+            BypassEnds::TurnedOff | BypassEnds::Other => None,
+        };
+        let told = all.iter().map(|one| (one.id, until(one))).collect();
+        self.told.insert(machine.clone(), told);
     }
 
     fn shown(&self, machine: &MachineId, id: BypassId) -> Shows {
-        if !self.told.get(machine).is_some_and(|told| told.contains(&id)) {
-            return Shows::No;
-        }
-        self.shows.get(&number_of(id)).copied().unwrap_or(Shows::Yes)
+        let mut told = self.told.get(machine).into_iter().flatten();
+        let Some((_, until)) = told.find(|(told, _)| *told == id) else { return Shows::No };
+        let is_over = until.is_some_and(|until| until <= self.now);
+        let by_itself = if is_over { Shows::No } else { Shows::Yes };
+        self.shows.get(&number_of(id)).copied().unwrap_or(by_itself)
     }
 }
 
@@ -252,6 +262,7 @@ impl Home {
     }
 
     fn look(&mut self) -> Vec<String> {
+        self.asks.hears();
         self.asks.look(self.open.clone(), self.did.now, &mut self.did);
         self.did()
     }
@@ -297,6 +308,7 @@ impl Home {
             did.extend(self.look());
             return did;
         }
+        self.asks.hears();
         self.asks.typed(line, self.did.now, self.did.now, &mut self.did);
         self.did()
     }
@@ -307,6 +319,7 @@ impl Home {
     }
 
     fn checked(&mut self, ended: Result<CheckAnswer, Unasked>) -> Vec<String> {
+        self.asks.hears();
         self.asks.checked(ended, self.did.now, &mut self.did);
         self.did()
     }
@@ -316,6 +329,7 @@ impl Home {
         let request = self.open.iter().find(|request| request.number == number);
         let key = Key::of(request.unwrap());
         let is_over = went.as_ref().map_or_else(is_over, |()| true);
+        self.asks.hears();
         self.asks.settled(&key, went, self.did.now, &mut self.did);
         let mut did = self.did();
         if is_over {
@@ -329,6 +343,7 @@ impl Home {
         let end = self.did.now + by;
         while let Some(due) = self.asks.due().filter(|due| *due <= end) {
             self.did.now = due.max(self.did.now);
+            self.asks.hears();
             self.asks.tick(self.did.now, &mut self.did);
         }
         self.did.now = end;

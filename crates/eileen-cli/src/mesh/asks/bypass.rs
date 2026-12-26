@@ -8,7 +8,9 @@
 //!   out. Where that fails, all of it is over.
 //! - **Off is off at once**, for all, before whatever else that line could mean and without a check.
 //!   Calls go through one by one, and what is typed is heard in between, since each waits for the
-//!   disk and there can be hundreds of them. What waits is judged again. What runs already goes on.
+//!   disk and there can be hundreds of them. What waits is judged again. What runs already goes on,
+//!   and so may a call whose yes was on its way by then. Those are named, since nothing calls that
+//!   yes back.
 //! - **It is seen for as long as it is on**: in the window's title, in a line when it begins, every
 //!   five minutes and when it ends. Once nobody can read or type here it is over.
 //! - **A timer can ring late**, since none does while the computer sleeps. So the clock is looked at
@@ -26,7 +28,7 @@ use super::allow::{Target, There, Unclear, Wish, lasts, question, sentence, whom
 use super::check::{CheckOf, IS_OPEN};
 use super::marks::{Cover, Mark, Marks, Showed};
 use super::record::{End, Row};
-use super::words::{LEAST_COLUMNS, Reply, came_to_nothing, time as in_words, unasked};
+use super::words::{LEAST_COLUMNS, Reply, came_to_nothing, may_run, time as in_words, unasked};
 use super::{Ask, Asks, Gone, Key, NEAR, Noes, Out, PATIENCE, READ, width};
 use crate::mesh::mode::{On, SAYS_AGAIN};
 use crate::wiring::person::Unasked;
@@ -94,11 +96,6 @@ impl Mode {
         opens.into_iter().chain(self.is_on().then_some(looks)).min()
     }
 
-    /// A typed line could be heard just now.
-    pub(super) const fn hears(&mut self) {
-        self.let_through = false;
-    }
-
     /// Whether the next call has to wait until a typed line could be heard.
     pub(super) const fn waits(&self) -> bool {
         self.let_through
@@ -121,6 +118,16 @@ impl Mode {
 }
 
 impl Asks {
+    /// A typed line could be heard just now. Say so once for each turn of the terminal, before
+    /// whatever it brings: only one call goes through until the next one.
+    pub(super) const fn hears(&mut self) {
+        if self.mode.let_through {
+            self.mode.let_through = false;
+            // Whatever waited for its turn has it now.
+            self.mode.looks = Duration::ZERO;
+        }
+    }
+
     /// What of it is on, for the window's title.
     pub(super) fn on(&self, now: Duration) -> Vec<On> {
         self.mode.marks.on(now)
@@ -309,8 +316,8 @@ impl Asks {
         let began: io::Result<()> = targets.iter().try_for_each(|target| {
             let bypass = out.id();
             out.records(&Row::Began { bypass, target, time })?;
-            let (target, shows) = (target.clone(), Showed::NotYet);
-            let mark = Mark { id: bypass, target, begun: now, until, calls: 0, shows };
+            let (target, shows, file) = (target.clone(), Showed::NotYet, out.record_file());
+            let mark = Mark { id: bypass, target, begun: now, until, calls: 0, shows, file };
             replaced.extend(self.mode.marks.add(mark));
             Ok(())
         });
@@ -363,12 +370,20 @@ impl Asks {
         self.tells_of_late_ones(now, out);
         if self.mode.is_on() && self.mode.says <= now {
             self.mode.says = now + SAYS_AGAIN;
-            let calls = self.mode.marks.iter().map(|mark| mark.calls).sum();
-            let (words, let_through) = (self.mode.marks.words(now), let_through(calls));
-            let says = format!(
-                "Everything is still allowed {words}. {let_through} so far. Type `off` to end it."
-            );
-            self.say(&says, out);
+            if let Some(words) = self.mode.marks.words_of_begun(now) {
+                let calls = self.mode.marks.iter().map(|mark| mark.calls).sum();
+                let let_through = let_through(calls);
+                let says = format!(
+                    "Everything is still allowed {words}. {let_through} so far. Type `off` to end \
+                     it."
+                );
+                self.say(&says, out);
+            }
+            let is_late = |mark: &&Mark| mark.shows == Showed::IsLate;
+            let late = self.mode.marks.iter().filter(is_late).map(|mark| &mark.target);
+            if let Some(says) = not_begun(&late.collect::<Vec<_>>()) {
+                self.say(&says, out);
+            }
         }
         self.mode.looks = now + LOOKS;
     }
@@ -381,13 +396,10 @@ impl Asks {
                 mark.shows = Showed::Once;
             } else if mark.shows == Showed::NotYet && mark.begun + PATIENCE <= now {
                 mark.shows = Showed::IsLate;
-                late.push(mark.target.clone());
+                late.push(&mark.target);
             }
         }
-        if !late.is_empty() {
-            let whom = whom(&late.iter().collect::<Vec<_>>());
-            let says =
-                format!("It has not begun {whom} yet. It begins once a window there shows it.");
+        if let Some(says) = not_begun(&late) {
             self.say(&says, out);
         }
     }
@@ -408,6 +420,7 @@ impl Asks {
         if over.is_empty() {
             return;
         }
+        let may_run = self.may_still_run(over, width(out));
         let marks = self.mode.marks.end(over);
         // Before anything that takes time.
         self.tells(marks.iter().map(|(_, mark)| &mark.target), now, out);
@@ -422,6 +435,19 @@ impl Asks {
             let says = no_longer(why, &these, &out.record_file());
             self.say(&says, out);
         }
+        if let Some(calls) = may_run {
+            self.nobody |= !out.show(&calls);
+        }
+    }
+
+    /// What the person reads of the calls that may still run once these marks are over, if there
+    /// are any.
+    fn may_still_run(&self, over: &[(BypassId, End)], width: usize) -> Option<String> {
+        let is_one = |ask: &&Ask| {
+            over.iter().any(|(id, why)| why.is_known_here_first() && ask.may_run_by(*id))
+        };
+        let calls = self.open.iter().filter(is_one).map(|ask| (ask.who.as_str(), &ask.request));
+        may_run(&calls.collect::<Vec<_>>(), width)
     }
 
     /// Puts it on record that the request at this place goes through by the mark `id`. Where that
@@ -436,6 +462,7 @@ impl Asks {
         let Some(ask) = self.open.get_mut(at) else { return false };
         // Once, also when its yes has to go again.
         if ask.on_record == Some(id) {
+            self.mode.let_through = true;
             return true;
         }
         let row = Row::Allowed { bypass: id, request: &ask.request };
@@ -470,6 +497,12 @@ impl Asks {
             out.allows(machine, self.mode.marks.of(machine, now));
         }
     }
+}
+
+/// Where it has not begun, since nobody who types here would know; `None` for nowhere.
+fn not_begun(targets: &[&Target]) -> Option<String> {
+    let whom = (!targets.is_empty()).then(|| whom(targets))?;
+    Some(format!("It has not begun {whom} yet. It begins once a window there shows it."))
 }
 
 /// Why it is over for `mark`, which its computer does not show, or not any more.
@@ -515,7 +548,13 @@ fn no_longer(why: End, marks: &[&Mark], file: &str) -> String {
         End::Stopped => ", since `eileen mesh serve` ends here",
     };
     let calls = marks.iter().map(|mark| mark.calls).sum();
-    let read = if calls == 0 { String::new() } else { format!(", as “{file}” says") };
+    // Each day has a file of its own.
+    let first = marks.iter().filter(|mark| mark.calls > 0).map(|mark| mark.file.as_str()).min();
+    let read = match first {
+        None => String::new(),
+        Some(first) if first == file => format!(", as “{file}” says"),
+        Some(first) => format!(", as the files from “{first}” to “{file}” say"),
+    };
     format!("Everything is no longer allowed {whom}{why}. {}{read}.", let_through(calls))
 }
 

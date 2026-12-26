@@ -61,10 +61,22 @@ pub fn left(left: Duration) -> String {
 /// Whether the person who typed this `line` ends the mode.
 #[must_use]
 pub fn is_off(line: &str) -> bool {
+    is_one_of(line, &["off", "stop", "turn it off", "ask me again"])
+}
+
+/// Whether this `line` is what remains of `off` where a question came up while it was typed, since
+/// that throws away what was typed until then (`talk::tty`). Take it for `off` while the mode is on:
+/// that costs nothing but a check to turn it on again.
+#[must_use]
+pub fn is_rest_of_off(line: &str) -> bool {
+    is_one_of(line, &["ff", "f"])
+}
+
+fn is_one_of(line: &str, these: &[&str]) -> bool {
     let line = line.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '!'));
     let words: Vec<_> = line.split_whitespace().collect();
     let typed = words.join(" ");
-    ["off", "stop", "turn it off", "ask me again"].iter().any(|off| typed.eq_ignore_ascii_case(off))
+    these.iter().any(|one| typed.eq_ignore_ascii_case(one))
 }
 
 #[cfg(test)]
@@ -131,6 +143,9 @@ mod tests {
             ["", ".", "no", "yes", "ask again", "ask me again studio", "turn off", "offer", "o f f"]
         {
             assert!(!is_off(line), "{line:?}");
+        }
+        for (line, is_rest) in [("ff", true), ("F.", true), ("off", false), ("", false)] {
+            assert_eq!(is_rest_of_off(line), is_rest, "{line:?}");
         }
     }
 

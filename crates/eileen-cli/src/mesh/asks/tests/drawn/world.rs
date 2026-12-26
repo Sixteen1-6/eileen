@@ -10,6 +10,7 @@ use super::super::super::bypass::RESTS;
 use super::super::super::noes::MAX_NOES;
 use super::super::super::share::{MAX_LEFT, MAX_WAITING};
 use super::super::super::visible::columns;
+use super::super::super::words::MOST_CALLS;
 use super::super::bypass::{on_laptop, paired};
 use super::super::*;
 use super::step::{Kind, WISHES};
@@ -114,6 +115,10 @@ pub(super) struct World {
     /// When the person said no to it last.
     pub(super) refused: Option<Duration>,
     ids: u128,
+    /// Whether a call went through by the mode in this turn of the terminal.
+    pub(super) is_through: bool,
+    /// The calls of which the person read that they may still run.
+    pub(super) named: BTreeSet<u64>,
     pub(super) known: Known,
     pub(super) disk: Disk,
     pub(super) slept: bool,
@@ -138,6 +143,9 @@ pub(super) struct Disk {
     /// The requests, each with what let it through.
     recorded: BTreeSet<(u64, BypassId)>,
 }
+
+/// How the row begins that names a call that may still run.
+const CALL: &str = "  call           | Bash: run ";
 
 /// The number in `run 7`, up to `end`.
 fn number_in(text: &str, before: &str, end: char) -> Option<u64> {
@@ -185,7 +193,7 @@ impl World {
         on.filter(move |id| self.is_for(number, *id) && says(*id))
     }
 
-    fn is_covered(&self, number: u64) -> bool {
+    pub(super) fn is_covered(&self, number: u64) -> bool {
         self.covered(number, Shows::Yes).next().is_some()
     }
 
@@ -243,6 +251,24 @@ impl World {
             Rule::NoCheck(_) => self.cannot,
             Rule::Crowd => self.is_crowded(&self.all[&number].machine),
         }
+    }
+
+    /// The calls with a yes on its way that one of the modes that are on lets through.
+    pub(super) fn may_run(&self) -> BTreeSet<u64> {
+        let is_one = |(request, answer): &&(Request, Answer)| {
+            let is_let = |id: &BypassId| self.disk.recorded.contains(&(request.number, *id));
+            match answer {
+                Answer::Mode(id) => self.known.on.contains(id),
+                Answer::Yes(_) => self.known.on.iter().any(is_let),
+                Answer::No(_) | Answer::Rule(_) => false,
+            }
+        };
+        self.flight.iter().filter(is_one).map(|(request, _)| request.number).collect()
+    }
+
+    /// Whether the person read of each of these, or of as many as are shown.
+    pub(super) fn names(&self, these: &BTreeSet<u64>) -> bool {
+        self.named.is_superset(these) || self.named.len() >= MOST_CALLS
     }
 
     /// What was lost and the person has not read of: the agent, and what they said to it.
@@ -310,9 +336,10 @@ impl World {
     }
 
     /// The same without a word, which happens where the mode has to let it through and its computer
-    /// does not show that for now.
+    /// does not show that for now, or where the mode lets it through once it is its turn.
     pub(super) fn may_lose_it(&mut self) {
-        let is_of_mode = |number: &u64| self.needs(*number, WantNeed::Bypass);
+        let is_let = |number| self.known.began.keys().any(|id| self.is_for(number, *id));
+        let is_of_mode = |number: &u64| self.needs(*number, WantNeed::Bypass) || is_let(*number);
         if let Some(number) = self.stands.or(self.hidden).filter(is_of_mode) {
             (self.stands, self.hidden) = (None, None);
             self.gone = self.gone.max(Doubt::Maybe);
@@ -424,6 +451,8 @@ impl Out for World {
         let is_read = self.writes(lines);
         if is_read {
             self.reads(&lines.replace('\n', " "));
+            let calls = lines.lines().filter_map(|line| line.strip_prefix(CALL));
+            self.named.extend(calls.map(|number| number.parse::<u64>().unwrap()));
         }
         is_read
     }
@@ -453,6 +482,7 @@ impl Out for World {
         let was_covered = self.known.on.iter().any(|id| self.is_for(number, *id) && shows(id));
         assert!(was_covered || !self.needs(number, WantNeed::Bypass), "no yes opens {number}");
         assert!(!self.needs(number, WantNeed::Other), "nobody knows what {number} takes");
+        self.hidden = self.hidden.filter(|hidden| *hidden != number);
         self.may_lose_it();
         assert_eq!(self.stands, None, "another one stands");
         (self.read, self.stands) = (Some((number, self.now)), Some(number));
@@ -525,6 +555,8 @@ impl Out for World {
             Answer::Mode(id) => {
                 let is_off = self.typed.is_some_and(|(line, _)| is_off(line));
                 assert!(!is_off, "{number} goes through after `off`");
+                let is_second = mem::replace(&mut self.is_through, true);
+                assert!(!is_second, "`off` could not be heard before {number}");
                 assert!(self.is_let_through(number, *id), "{number} is not let through by {id}");
                 assert!(!self.needs(number, WantNeed::Finger), "{number} takes the finger");
                 assert!(!self.needs(number, WantNeed::Other), "nobody knows what {number} takes");

@@ -20,9 +20,7 @@ WP12 owns `crates/eileen-mesh`, the `eileen mesh` subcommands, Mesh's fuzz targe
 | Stage | State |
 |---|---|
 | S1, link | the link itself, without IO, is built (2026-12-23); its fuzz target `mesh_link` too; the file of keys and paired computers (`eileen_mesh::roster`) too; it runs over a real TCP connection (`eileen_mesh::conn`), tried on one computer only, and over a simulated network that cuts, falls silent and damages bytes (`tests/it/sim.rs`); when to dial again is `eileen_mesh::redial`. What a fault lost is made good on the next connection, by S2's requests |
-| S2, node and Claude | built but for an agent that asks for a permission: the node with its connections and pairing (`eileen_mesh::serve`), its book of agents and their host (`agents`, `host`), the way to another computer (`remote`, `backend`), the MCP tools (`tools`), Claude on a node (`eileen-cli`'s `mesh::{starter, hub, agent}`), the question to the person about what an agent wants and the bypass mode where the orders come from (`mesh::asks`), and the command `eileen mesh`. `eileen-cli`'s `tests/it/mesh/e2e.rs` pairs two computers on one and runs an agent on the other one through the real `eileen-shim`, with a stub in place of the claude CLI. No real Claude has run on another computer yet. The agent's side of a permission is next: until then it has no shell, and what its CLI asks for is denied |
-| S2, node and Claude | built but for the question to the person about what an agent wants: the node with its connections and pairing (`eileen_mesh::serve`), its book of agents and their host (`agents`, `host`), the way to another computer (`remote`, `backend`), the MCP tools (`tools`), Claude on a node and what it may do there (`eileen-cli`'s `mesh::{starter, hub, agent}`), and the command `eileen mesh`. `eileen-cli`'s `tests/it/mesh/e2e.rs` pairs two computers on one and runs an agent on the other one through the real `eileen-shim`, with a stub in place of the claude CLI. No real Claude has run on another computer yet. The question to the person is next: until then an agent's home says that nobody can answer, and what needs a yes does not run |
-| S2, node and Claude | built but for an agent that asks for a permission: the node with its connections and pairing (`eileen_mesh::serve`), its book of agents and their host (`agents`, `host`), the way to another computer (`remote`, `backend`), the MCP tools (`tools`), Claude on a node (`eileen-cli`'s `mesh::{starter, hub, agent}`), the question to the person about what an agent wants (`mesh::asks`) and the command `eileen mesh`. `eileen-cli`'s `tests/it/mesh/e2e.rs` pairs two computers on one and runs an agent on the other one through the real `eileen-shim`, with a stub in place of the claude CLI. No real Claude has run on another computer yet. The agent's side of a permission is next: until then it has no shell, and what its CLI asks for is denied |
+| S2, node and Claude | built but for what shows the bypass mode where the agents run: the node with its connections and pairing (`eileen_mesh::serve`), its book of agents and their host (`agents`, `host`), the way to another computer (`remote`, `backend`), the MCP tools (`tools`), Claude on a node and what it may do there (`eileen-cli`'s `mesh::{starter, hub, agent}`), the question to the person about what an agent wants and the bypass mode where the orders come from (`mesh::asks`), and the command `eileen mesh`. `eileen-cli`'s `tests/it/mesh/e2e.rs` pairs two computers on one and runs an agent on the other one through the real `eileen-shim`, with a stub in place of the claude CLI. No real Claude has run on another computer yet. What shows the mode there is next: until then nothing goes through by it, and the person is asked as before |
 | S3, Codex and the other routes | not started |
 | S4, relay and discovery | not started |
 | S5, phone | not started |
@@ -629,20 +627,29 @@ as well. `allow` reads what is typed, `bypass` turns the mode on and off, `marks
 - **It covers nothing before the other computer shows it**, which that one says once somebody there can read
   it. What an agent there wants waits for that, since a moment later nobody has to be asked. After three
   seconds a line says where the mode has not begun, whatever holds it up: no connection, or a terminal there
-  that takes no line just now. A computer that never shows it is told of with the way out, and the person is
-  asked as before.
+  that takes no line just now. From then on the person is asked again about whatever they can allow, since a
+  request that waits in silence is one that nobody knows of. A computer that never shows it is told of with the
+  way out.
+- **A typed `no` comes before the mode.** Where it begins on the other computer just as the person says no to a
+  request that they were asked about meanwhile, the no counts.
 - **Nothing goes through that is not on record.** The row is on the disk before the yes goes out. Where that
   fails the mode is over everywhere, and a line says why.
 - **Off is off at once**, for all, without a check and also when it was typed too early to answer a request.
-  Calls go through one by one, so it is heard between them, however many wait for the disk. The other computers
-  hear of it before anything is written here. What waits is judged again. What runs goes on.
+  One call goes through in each turn of the terminal, whatever else that turn brings, so `off` is heard between
+  them, however many wait for the disk. The other computers hear of it before anything is written here. What
+  waits is judged again. What runs goes on.
+- **`off` names what may still run.** A yes can be on its way by then, and nobody can call it back. So the line
+  that says how many calls the mode let through is followed by the first five of these, and the record names the
+  rest. The same goes wherever this computer is the first to know that the mode is over.
+- **What is left of `off` ends it too.** The terminal throws away what was typed just before a question comes
+  up. Where that takes the first letter or two, `ff` or `f` arrives. While the mode is on, that is `off`.
 - **One terminal has one title and one `off`.** A computer can give orders to some agents and run those of
   another home, so the mode can be on there in both ways at once. Whatever has something to show in the
   terminal is a `Side` of it (`asks::terminal`). The title tells of what is on with any of them, and `off` goes
   to each.
 - **It is seen for as long as it is on**: in the window's title with the time that is left, and in a line when
-  it begins, every five minutes, and when it ends. The last one says why it ended, how many calls it let
-  through and in which file they stand.
+  it begins, every five minutes, and when it ends. The line every five minutes says apart where the mode has
+  not begun. The last one says why it ended, how many calls it let through, and in which files they stand.
 - **The clock is looked at, not waited for.** No timer rings while a computer sleeps. So the time is read before
   anything is let through, and each second.
 - **The record is a file for each day** in Mesh's folder, kept for 30 days, which only this user can read. Its
@@ -651,6 +658,15 @@ as well. `allow` reads what is typed, `bypass` turns the mode on and off, `marks
 
 The same drawn test plays the mode as well, with computers that show it late, no more or never, with a disk that
 takes no more rows and with a sleep. `serve::tests::nodes` runs it between two whole nodes.
+
+Known and left as it is:
+
+- **A wipe under a link that comes and goes.** The person said yes with the finger, the yes did not get there,
+  and the same wipe is shown again, as often as that happens. What an agent asks for anew has a limit
+  (`MAX_LEFT`), and this has none. It takes the finger each time.
+- **A terminal that can be typed at and not read.** Where only its output goes away, the bell and the title fail
+  without a word to anybody. So the mode ends with the next line that cannot be written, which is up to five
+  minutes later. It ends at once where the input goes too, as it does with a window that is closed.
 
 ## The command, as built
 

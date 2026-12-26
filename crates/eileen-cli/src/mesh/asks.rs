@@ -178,6 +178,8 @@ struct Ask {
     unsure: Option<Said>,
     /// By which time of the bypass mode it is let through, as the record says.
     on_record: Option<BypassId>,
+    /// Whether a yes that this mode gave may have got there, though nobody heard so.
+    may_run: bool,
 }
 
 impl Ask {
@@ -188,6 +190,12 @@ impl Ask {
 
     const fn stands(&self) -> bool {
         matches!(self.stage, Stage::Stands { .. })
+    }
+
+    /// Whether it may still run by a yes that went out under this time of the bypass mode.
+    fn may_run_by(&self, id: BypassId) -> bool {
+        let is_on_its_way = matches!(&self.stage, Stage::Sent(answer, _) if !answer.is_no());
+        self.on_record == Some(id) && (is_on_its_way || self.may_run)
     }
 
     /// Whether the person's answer is on its way.
@@ -240,6 +248,7 @@ impl Asks {
             let (who, takes) = (self.meets(&request, now), takes(&request.want));
             let until = now + Duration::from_secs(request.want.waits_s.into());
             let (told, stage, closed, unsure, on_record) = (None, Stage::New, false, None, None);
+            let may_run = false;
             self.open.push_back(Ask {
                 key,
                 request,
@@ -251,6 +260,7 @@ impl Asks {
                 closed,
                 unsure,
                 on_record,
+                may_run,
             });
         }
         self.goes_on(now, out);
@@ -282,7 +292,10 @@ impl Asks {
     fn typed(&mut self, line: &str, at: Duration, now: Duration, out: &mut impl Out) {
         self.shares.clear();
         self.tells_of_stopped(out);
-        self.minds(now, out);
+        // A no to what stands counts, also where the mode begins to cover that only now.
+        if !self.is_no_to_what_stands(line, at) {
+            self.minds(now, out);
+        }
         if self.is_of_mode(line, now, out) {
             self.goes_on(now, out);
             return;
@@ -327,6 +340,16 @@ impl Asks {
             self.say(&line, out);
         }
         self.goes_on(now, out);
+    }
+
+    /// Whether `line`, begun `at` that time, is a no to the request that stands, which was read by
+    /// then.
+    fn is_no_to_what_stands(&self, line: &str, at: Duration) -> bool {
+        let is_read =
+            |ask: &Ask| matches!(ask.stage, Stage::Stands { since, .. } if at >= since + READ);
+        matches!(Reply::of(line), Reply::No(_))
+            && self.gone.is_none()
+            && self.open.iter().any(is_read)
     }
 
     /// Has the request that stands shown again, unless the system's window has the question now.
@@ -406,6 +429,7 @@ impl Asks {
             Err(error) => {
                 if may_have_got_there(&error) {
                     ask.unsure = ask.unsure.max(said);
+                    ask.may_run |= !answer.is_no();
                 }
                 if is_late || is_over(&error) {
                     let who = &ask.who;
@@ -490,7 +514,6 @@ impl Asks {
 
     /// Shows the next request once none stands, and says how many wait behind one that does.
     fn goes_on(&mut self, now: Duration, out: &mut impl Out) {
-        self.mode.hears();
         self.minds(now, out);
         let waiting = self.open.iter().filter(|ask| ask.stage == Stage::Waits).count();
         let stands = self.open.iter_mut().find_map(|ask| match &mut ask.stage {
@@ -510,8 +533,13 @@ impl Asks {
         } else if !self.open.iter().any(|ask| matches!(ask.stage, Stage::Sent(_, Some(_)))) {
             self.shows_next(waiting, now, out);
         }
-        // That may have shown that nobody is there.
+        let stood = self.open.iter().any(Ask::stands);
+        // That may have shown that nobody is there. Or it took so long that the mode is over by now.
         self.minds(now, out);
+        if stood && !self.nobody && !self.open.iter().any(Ask::stands) {
+            // What was shown has left, so it is the turn of the one behind it.
+            self.goes_on(now, out);
+        }
     }
 
     /// Shows the first of the requests that are `waiting`, where the window has room for its rows.
@@ -556,7 +584,16 @@ impl Asks {
             }
             let (verdict, is_new) = (self.verdict(ask, now, out), ask.stage == Stage::New);
             let stands = ask.stands();
-            if verdict != Verdict::Ask && (stands || self.mode.hides(&ask.key)) {
+            // Without its row nothing is allowed any more. So a request that stood is not gone, and
+            // what comes before this one is judged again too.
+            if let Verdict::Run(id) = verdict
+                && !self.is_on_record(at, id, now, out)
+            {
+                at = 0;
+                continue;
+            }
+            let hides = self.open.get(at).is_some_and(|ask| self.mode.hides(&ask.key));
+            if verdict != Verdict::Ask && (stands || hides) {
                 // It leaves by itself too.
                 self.gone = Some(Gone::Request);
             }
@@ -570,14 +607,7 @@ impl Asks {
                     }
                 }
                 Verdict::Later => self.puts(at, Stage::New),
-                Verdict::Run(id) if self.is_on_record(at, id, now, out) => {
-                    self.answers(at, Answer::Mode(id), None, out);
-                }
-                // Nothing is allowed any more. So what comes before this one is judged again too.
-                Verdict::Run(_) => {
-                    at = 0;
-                    continue;
-                }
+                Verdict::Run(id) => self.answers(at, Answer::Mode(id), None, out),
                 Verdict::No(rule) => self.refuses(at, rule, now, out),
             }
             at += 1;
@@ -592,8 +622,13 @@ impl Asks {
             Cover::Yes(_) if with == Decision::Run && self.mode.waits() => return Verdict::Later,
             Cover::Yes(id) if with == Decision::Run => return Verdict::Run(id),
             Cover::Yes(_) => with,
-            Cover::NotYet if with != without => return Verdict::Later,
-            Cover::NotYet | Cover::No => without,
+            // Once they know that it has not begun there, the person is asked what they can allow.
+            Cover::NotYet { is_late }
+                if with != without && (!is_late || without == Decision::Refuse) =>
+            {
+                return Verdict::Later;
+            }
+            Cover::NotYet { .. } | Cover::No => without,
         };
         let is_stopped = || self.noes.get(&ask.key.agent).is_some_and(Noes::stop);
         if decided == Decision::Refuse {

@@ -1,5 +1,7 @@
 //! Everything is allowed on the other computer: what the terminal shows of it, and what ends it.
 
+use std::sync::OnceLock;
+
 use eileen_contracts::mesh::{BypassCovers, BypassEnds};
 use eileen_mesh::roster::Roster;
 
@@ -47,6 +49,9 @@ async fn one_title_says_what_is_on_and_one_off_ends_it_on_every_side() {
         (false, true, "until you turn it off: everything allowed for desk", "off"),
         (true, true, "until you turn it off: everything allowed for desk and 1 more", "off"),
         (false, false, "", "off"),
+        // A question came up while it was typed.
+        (true, false, "5 minutes left: everything allowed on studio", "ff"),
+        (false, true, "until you turn it off: everything allowed for desk", "f"),
         // This is about the agents that ask here.
         (true, false, "5 minutes left: everything allowed on studio", "ask again"),
     ] {
@@ -101,6 +106,59 @@ async fn the_mode_lets_a_call_through_once_its_computer_shows_it_and_that_is_on_
     let [(_, CheckBy::Finger, _)] = asked.check.asked()[..] else { panic!("one finger for all") };
     let shown = screen.shown();
     assert!(shown.rfind(&titled("")) > shown.rfind(&title), "the old title is not back: {shown:?}");
+}
+
+/// Another side of the terminal, which counts in each of its turns what these agents have on record.
+#[derive(Clone, Default)]
+struct Turns {
+    agents: Arc<OnceLock<Arc<Agents>>>,
+    counts: Arc<Mutex<Vec<usize>>>,
+}
+
+impl Side<Screen> for Turns {
+    fn news(&mut self) -> Later<'_, ()> {
+        Box::pin(pending())
+    }
+
+    fn shows(&mut self, _talk: &mut Talk<Screen>) {
+        if let Some(agents) = self.agents.get() {
+            self.counts.lock().unwrap().push(agents.folder.rows().len());
+        }
+    }
+
+    fn on(&mut self) -> Vec<On> {
+        Vec::new()
+    }
+
+    fn off(&mut self, _talk: &mut Talk<Screen>) -> bool {
+        false
+    }
+}
+
+/// So `off` is heard before each of them, whatever else happens meanwhile.
+#[tokio::test(start_paused = true)]
+async fn one_call_goes_through_in_each_turn_however_many_wait() {
+    let turns = Turns::default();
+    let mut table = Table::in_a_window(vec![Box::new(turns.clone())]);
+    table.allows_everything().await;
+    turns.agents.set(Arc::clone(&table.agents)).ok().unwrap();
+    *table.agents.shows.lock().unwrap() = Shows::Yes;
+    // Each brings an event, and all of these are there at once.
+    for number in 1..=6 {
+        table.wants(run(number));
+    }
+    let before = Instant::now();
+    let all_run = async {
+        while table.agents.told().len() < 6 {
+            yield_now().await;
+        }
+    };
+    timeout(HANG, all_run).await.unwrap();
+    assert_eq!(Instant::now(), before, "none waits for the next look at the clock");
+    let counts = turns.counts.lock().unwrap().clone();
+    // The first row says that it began.
+    assert_eq!(counts.first(), Some(&1));
+    assert!(counts.is_sorted_by(|one, next| *one == *next || one + 1 == *next), "{counts:?}");
 }
 
 #[tokio::test(start_paused = true)]
