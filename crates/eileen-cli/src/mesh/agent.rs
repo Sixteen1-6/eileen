@@ -439,7 +439,7 @@ impl Agent {
                 self.fail(why, now, out);
                 self.end(AgentEnd::SignIn, now, out);
             }
-            WorkerEvent::Refused { reason } => self.trouble = Some(refusal(reason).to_owned()),
+            WorkerEvent::Refused { reason } => self.trouble = Some(refusal(reason, self.route)),
             WorkerEvent::MemoryLimit { limit_mb } => {
                 self.trouble = Some(format!("it reached its memory limit of {limit_mb} MB"));
             }
