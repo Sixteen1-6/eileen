@@ -1,6 +1,7 @@
 //! Paid usage credits that go on in the place of a used-up limit of the plan (the fault
-//! [`crate::faults::BRAIN_PAID`] or, in a job, [`crate::faults::WORKER_PAID`]), told as the harness tells them (BUILD.md section 3.3.8): with the
-//! answer that they pay for, which is the first that anybody hears of it.
+//! [`crate::faults::BRAIN_PAID`] or, in a job, [`crate::faults::WORKER_PAID`]), told as the harness
+//! tells them (BUILD.md section 3.3.8): with the answer that they pay for, which is the first that
+//! anybody hears of it.
 
 use eileen_contracts::core_io::Input;
 use eileen_contracts::harness::{BrainEvent, WorkerEvent};

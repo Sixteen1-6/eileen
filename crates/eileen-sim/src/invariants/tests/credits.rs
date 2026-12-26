@@ -3,11 +3,16 @@
 
 use eileen_contracts::bus::{ApprovalSource, BusEvent, SpeakCause, TurnRoute, VoiceApproval};
 use eileen_contracts::core_io::{ActivityEvent, Effect, Input, TimerId, UserInput};
-use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot};
+use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot, WorkerCmd, WorkerEvent};
 use eileen_contracts::hud::{HudApproval, HudInput};
-use eileen_contracts::ids::{ApprovalId, Envelope, MonoTime, Personal, TraceCtx, TurnId, WallTime};
-use eileen_contracts::jobs::{Cost, PaidCredits, PlanUsage, Tier, TurnAuthority};
+use eileen_contracts::ids::{
+    ApprovalId, Envelope, JobId, MonoTime, Personal, TraceCtx, TurnId, Untrusted, WallTime,
+    WorkerSessionId,
+};
+use eileen_contracts::jobs::{Cost, JobKind, PaidCredits, PlanUsage, Route, Tier, TurnAuthority};
 use eileen_contracts::speech::{SpeechCmd, TurnEndReason, VoiceEvent};
+use eileen_core::work_folder::WorkFolder;
+use eileen_core::worker_policy::{Worker, session_spec};
 
 use super::{hud, in_turn, speak, turn};
 use crate::invariants::{CreditsWatch, Violation};
@@ -324,4 +329,170 @@ fn a_restarted_core_asks_when_a_question_comes() {
     effects.extend(asks(1));
     effects.push(says_why(2));
     assert_eq!(history.step(&other(), effects), Ok(()));
+}
+
+/// The job `n` and its worker, whose model is not the brain's.
+const fn job(n: u64) -> JobId {
+    JobId::from_parts(n, 5)
+}
+
+const fn worker() -> WorkerSessionId {
+    WorkerSessionId::from_parts(1, 6)
+}
+
+fn accepted(n: u64) -> (TraceCtx, Effect) {
+    emit(BusEvent::JobAccepted {
+        job: job(n),
+        name: "the report".to_owned(),
+        ordinal: None,
+        kind: JobKind::General,
+        route: Route::CLAUDE,
+        model: "mid".to_owned(),
+        reason: String::new(),
+    })
+}
+
+const fn to_worker(cmd: WorkerCmd) -> (TraceCtx, Effect) {
+    (NO_TURN, Effect::Worker(worker(), cmd))
+}
+
+const NO_TURN: TraceCtx = TraceCtx { turn: None, job: None, call: None };
+
+fn starts() -> (TraceCtx, Effect) {
+    let session = worker();
+    let spec = session_spec(Worker {
+        session,
+        folder: &WorkFolder::Session(session),
+        kind: JobKind::General,
+        route: Route::CLAUDE,
+        model: "mid",
+        trace: NO_TURN,
+    });
+    to_worker(WorkerCmd::Start(Box::new(spec)))
+}
+
+const GOES_ON: WorkerCmd = WorkerCmd::Prompt { text: String::new() };
+
+fn stops(n: u64) -> Vec<(TraceCtx, Effect)> {
+    let blocked = BusEvent::JobBlocked { job: job(n), reason: String::new() };
+    vec![to_worker(WorkerCmd::Interrupt), emit(blocked)]
+}
+
+fn goes_on(n: u64) -> Vec<(TraceCtx, Effect)> {
+    let line = Untrusted::new(String::new());
+    let event = BusEvent::JobProgressed { job: job(n), line, pct: None };
+    vec![emit(event), to_worker(GOES_ON)]
+}
+
+/// The worker hears that credits pay until `reset_ms`, for all models or for its own.
+const fn paid_in(reset_ms: u64, model_only: bool) -> Input {
+    let resets_at = Some(wall(reset_ms));
+    let on_credits = Some(PaidCredits { model_only, resets_at });
+    let usage = PlanUsage { five_hour_pct: Some(100), seven_day_pct: None, resets_at, on_credits };
+    Input::Worker(worker(), WorkerEvent::RateLimit(usage))
+}
+
+fn begun() -> Input {
+    Input::Worker(
+        worker(),
+        WorkerEvent::Init {
+            session_id: String::new(),
+            model: String::new(),
+            tools: Vec::new(),
+            mcp_servers: Vec::new(),
+            plugins: Vec::new(),
+            capabilities: Vec::new(),
+        },
+    )
+}
+
+/// Her question about the job's model.
+fn asks_for(n: u64) -> Vec<(TraceCtx, Effect)> {
+    let mut effects = asks(1);
+    if let (_, Effect::Emit(BusEvent::ApprovalRequested { job: of, deadline, .. })) =
+        &mut effects[0]
+    {
+        (*of, *deadline) = (Some(job(n)), wall(HOUR_MS));
+    }
+    effects
+}
+
+impl History {
+    /// A job at work.
+    fn at_work() -> Self {
+        let mut history = Self::default();
+        let effects = vec![accepted(1), starts(), to_worker(GOES_ON)];
+        assert_eq!(history.step(&other(), effects), Ok(()));
+        assert_eq!(history.step(&begun(), Vec::new()), Ok(()));
+        history
+    }
+
+    /// A job that was stopped for a limit of its own model, about which the user was asked.
+    fn stopped() -> Self {
+        let mut history = Self::at_work();
+        let mut effects = stops(1);
+        effects.extend(asks_for(1));
+        assert_eq!(history.step(&paid_in(HOUR_MS, true), effects), Ok(()));
+        history
+    }
+}
+
+#[test]
+fn a_job_at_work_is_stopped_by_the_news() {
+    fails(History::at_work().step(&paid_in(HOUR_MS, false), asks(1)), "goes on, and nobody");
+    let mut history = History::at_work();
+    let mut effects = stops(1);
+    effects.extend(asks(1));
+    assert_eq!(history.step(&paid_in(HOUR_MS, false), effects), Ok(()));
+    fails(history.step(&other(), vec![sent(2)]), "was sent before the user's yes");
+}
+
+#[test]
+fn no_job_starts_or_goes_on_before_the_yes() {
+    for effects in [vec![accepted(2), starts()], goes_on(1)] {
+        fails(History::stopped().step(&other(), effects), "was put to work before");
+    }
+    let yes = click(HudInput::Approve(id()), true);
+    let mut effects = resolved(true, ApprovalSource::HudClick);
+    effects.extend(goes_on(1));
+    assert_eq!(History::stopped().step(&yes, effects), Ok(()));
+}
+
+#[test]
+fn no_job_waits_after_the_yes_or_the_reset() {
+    let yes = click(HudInput::Approve(id()), true);
+    let effects = resolved(true, ApprovalSource::HudClick);
+    fails(History::stopped().step(&yes, effects), "waits, and its work costs nothing extra");
+    let mut history = History::stopped();
+    history.now_ms = HOUR_MS;
+    let over = vec![emit(BusEvent::ApprovalExpired { approval: id() }), shows(false)];
+    fails(history.step(&other(), over), "waits, and its work costs nothing extra");
+}
+
+#[test]
+fn a_limit_of_a_jobs_model_holds_that_model_alone() {
+    let mut history = History::at_work();
+    fails(history.step(&paid_in(HOUR_MS, true), stops(1)), "nobody was asked");
+    let mut history = History::stopped();
+    assert_eq!(history.step(&other(), vec![sent(2)]), Ok(()), "the brain has another one");
+    let turn = vec![held(3), says_why(3)];
+    fails(history.step(&other(), turn), "nothing costs extra");
+}
+
+/// The brain's limit is asked about first, and then the job's own again.
+#[test]
+fn a_yes_to_one_limit_is_none_to_another() {
+    let asked_of_the_brains = || {
+        let mut history = History::stopped();
+        let mut effects = vec![emit(BusEvent::ApprovalExpired { approval: id() })];
+        effects.extend(asks(1));
+        assert_eq!(history.step(&paid(HOUR_MS), effects), Ok(()));
+        history
+    };
+    let yes = click(HudInput::Approve(id()), true);
+    let mut effects = resolved(true, ApprovalSource::HudClick);
+    effects.extend(asks_for(1));
+    assert_eq!(asked_of_the_brains().step(&yes, effects.clone()), Ok(()));
+    effects.extend(goes_on(1));
+    fails(asked_of_the_brains().step(&yes, effects), "was put to work before");
 }
