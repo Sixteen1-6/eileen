@@ -1,6 +1,6 @@
 //! `AppKit`'s side of the process: the application, the display, and the events it waits for.
 
-use std::ffi::{c_char, c_void};
+use std::ffi::c_char;
 use std::ptr::null_mut;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,7 +11,6 @@ use eileen_platform::hud::HudWaker;
 
 use super::canvas::Area;
 use super::cf::{Owned, Ref};
-use super::front::{Desktop, has_its_own_full_screen, hides_the_menu_bar};
 use super::news::listen;
 use super::objc::{Held, Object, Pool, class, messages, method};
 
@@ -49,14 +48,12 @@ unsafe extern "C" {
 unsafe extern "C" {
     fn CGSessionCopyCurrentDictionary() -> Ref;
     fn CGEventGetLocation(event: Object) -> Point;
-    fn CGEventGetIntegerValueField(event: Object, field: u32) -> i64;
 }
 
-// pthread.h, time.h and dlfcn.h, in libSystem, which every process links.
+// pthread.h and time.h, in libSystem, which every process links.
 unsafe extern "C" {
     fn pthread_main_np() -> i32;
     fn clock_gettime_nsec_np(clock: u32) -> u64;
-    fn dlsym(library: *mut c_void, name: *const c_char) -> *mut c_void;
 }
 
 /// `NSEventTypeLeftMouseDown`, `NSEventTypeLeftMouseUp` and `NSEventTypeLeftMouseDragged`.
@@ -79,7 +76,6 @@ static WOKEN: AtomicBool = AtomicBool::new(false);
 pub(crate) struct App {
     /// The `NSApplication`, the one of the process.
     shared: Held,
-    desktop: Desktop,
     /// Tells the system that what this does is for the user, so that it does not slow the process
     /// down while its windows are hidden.
     _activity: Option<Held>,
@@ -108,21 +104,11 @@ pub(crate) enum Event {
         at: (f64, f64),
         /// How long ago.
         age: Duration,
-        source: Source,
     },
-    /// A waker was called, or the system told of a change that the HUD is to look at.
+    /// A waker was called, or the system told of a change to the displays.
     Woken,
     /// Something that is the system's own.
     Other,
-}
-
-/// What macOS says of where a press came from (docs/MACOS.md section 4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Source {
-    /// The process that made it, or 0.
-    pub(crate) pid: i64,
-    /// Whether it carries the event of a device, or `None` when this macOS does not say.
-    pub(crate) device: Option<bool>,
 }
 
 /// When a wait is over, by [`uptime`], which goes on when somebody sets the clock back.
@@ -159,45 +145,8 @@ impl App {
         let _set = unsafe { SETS_INTEGER(app, method(c"setActivationPolicy:"), PROHIBITED) };
         // SAFETY: the app, which has no loop of its own that would do this.
         unsafe { DOES(app, method(c"finishLaunching")) };
-        let desktop = Desktop::new().ok_or_else(|| missing.clone())?;
-        listen(&shared, &desktop).ok_or(missing)?;
-        Ok(Self { shared, desktop, _activity: activity() })
-    }
-
-    /// Waits until the system has told this process who has the display, which takes it some moments
-    /// after the start.
-    pub(crate) fn settle(&self) {
-        /// About twice the longest that it took on GitHub's Macs, 259 ms.
-        const SETTLES: Duration = Duration::from_millis(500);
-        let until = Until::after(SETTLES);
-        while self.next(until).is_some() {}
-    }
-
-    /// Follows the first display, after a change to any.
-    pub(crate) fn follow(&self) {
-        self.desktop.show();
-    }
-
-    /// Whether it still looks at this display, the first.
-    pub(crate) fn follows(&self, display: &Display) -> bool {
-        self.desktop.is_on(display.whole)
-    }
-
-    /// Whether an app has the first display in full-screen mode, the system's or one of its own.
-    pub(crate) fn full_screen(&self) -> bool {
-        self.desktop.is_away() || has_its_own_full_screen(self.options())
-    }
-
-    /// Whether the app in front hides the menu bar, as a slide show or a game does.
-    pub(crate) fn hides_the_menu_bar(&self) -> bool {
-        hides_the_menu_bar(self.options())
-    }
-
-    /// What the app in front does with the menu bar and the Dock.
-    fn options(&self) -> isize {
-        let options = method(c"currentSystemPresentationOptions");
-        // SAFETY: the app, whose property is a set of flags.
-        unsafe { GIVES_INTEGER(self.shared.as_ptr(), options) }
+        listen().ok_or(missing)?;
+        Ok(Self { shared, _activity: activity() })
     }
 
     /// Waits for the next event until the time is up, which gives `None`.
@@ -273,34 +222,7 @@ fn pressed(event: Object) -> Option<Event> {
     }
     // SAFETY: a `CGEvent`.
     let Point { x, y } = unsafe { CGEventGetLocation(press) };
-    let (age, source) = (uptime().saturating_sub(then), Source::of(press));
-    Some(Event::Down { window, at: (x, y), age, source })
-}
-
-impl Source {
-    /// Where this press came from, a `CGEvent`.
-    fn of(press: Object) -> Self {
-        /// `kCGEventSourceUnixProcessID`.
-        const PROCESS: u32 = 41;
-        // SAFETY: a `CGEvent` and the number of a field that holds an integer.
-        let pid = unsafe { CGEventGetIntegerValueField(press, PROCESS) };
-        let device = copies_device_event().map(|copies| {
-            // SAFETY: a `CGEvent`. What this gives is the caller's, or null.
-            Owned::new(unsafe { copies(press) }).is_some()
-        });
-        Self { pid, device }
-    }
-}
-
-/// `CGEventCopyIOHIDEvent`, which gives the event of the device that a `CGEvent` was made from.
-/// Apple does not document it, so it is looked for by its name, and a macOS may be without it.
-fn copies_device_event() -> Option<unsafe extern "C" fn(Object) -> Ref> {
-    /// `RTLD_DEFAULT`: in every library that the process has loaded.
-    const ANYWHERE: *mut c_void = std::ptr::without_provenance_mut(usize::MAX - 1);
-    // SAFETY: a handle of the header's and a C string.
-    let found = unsafe { dlsym(ANYWHERE, c"CGEventCopyIOHIDEvent".as_ptr()) };
-    // SAFETY: null, or the function of this name, which has this type wherever it is declared.
-    unsafe { std::mem::transmute(found) }
+    Some(Event::Down { window, at: (x, y), age: uptime().saturating_sub(then) })
 }
 
 /// The time since the system started, without the time that it slept, as events count it.

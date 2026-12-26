@@ -1,10 +1,8 @@
 //! Integration tests of `eileen-contracts` through its public API: one snapshot per module,
-//! the text walk, `modules.toml`, the documented wire forms, what a fact leaves out, the call of
-//! Codex's hook and the fuzz seed corpora. Each module is `cfg(test)`, so clippy holds it to the
-//! test rules (`clippy.toml`'s test allowances and `tests_outside_test_module`).
+//! the text walk, `modules.toml`, the documented wire forms, the call of Codex's hook and the
+//! fuzz seed corpora. Each module is `cfg(test)`, so clippy holds it to the test rules
+//! (`clippy.toml`'s test allowances and `tests_outside_test_module`).
 
-#[cfg(test)]
-mod facts;
 #[cfg(test)]
 mod fuzz_corpus;
 #[cfg(test)]

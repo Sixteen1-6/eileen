@@ -25,19 +25,10 @@ use super::{Core, FOLDER, HANG, Install, start_with};
 /// What the core allows a start.
 const LOAD_MAX: Duration = Duration::from_secs(120);
 
-/// What BUILD.md gives the whole speech process, read as Windows' working set and Linux' resident
-/// set; on macOS a guard against a change, not a budget: a tenth over the Mac's reading of 1.31 to
-/// 1.33 GB, where Nemotron alone reads 0.99 to 1.01 GB against about 0.74 GB on Windows
-/// (docs/wp/WP4-voice.md).
-const RESIDENT_MAX: u64 = if cfg!(target_os = "macos") { 1_460_000_000 } else { 1_250_000_000 };
-
-/// What the core adds on Linux to the environment it starts the process with (`OsLaunch` in
-/// `eileen-runtime`), without which the process is over [`RESIDENT_MAX`].
-const HEAP: &[(&str, &str)] = if cfg!(target_os = "linux") {
-    &[("MALLOC_MMAP_THRESHOLD_", "1048576"), ("MALLOC_TRIM_THRESHOLD_", "67108864")]
-} else {
-    &[]
-};
+/// What BUILD.md gives the whole speech process, read as Windows' working set; elsewhere a guard
+/// against a change, not a budget: a tenth over the Mac's reading of 1.31 to 1.33 GB, where
+/// Nemotron alone reads 0.99 to 1.01 GB against about 0.74 GB on Windows (docs/wp/WP4-voice.md).
+const RESIDENT_MAX: u64 = if cfg!(windows) { 1_250_000_000 } else { 1_460_000_000 };
 
 #[tokio::test]
 async fn the_real_engines_hear_a_command_and_answer_it_with_sound() {
@@ -64,9 +55,8 @@ async fn as_the_core_on_the_models() {
     link(&models, &data.join("models"));
 
     let began = Instant::now();
-    let heap = HEAP.iter().map(|&(name, value)| (name, value.into()));
-    let envs: Vec<_> = [("EILEEN_DATA_DIR", data.into())].into_iter().chain(heap).collect();
-    let (mut server, mut child) = start_with(&folder, Vec::new(), &envs);
+    let (mut server, mut child) =
+        start_with(&folder, Vec::new(), &[("EILEEN_DATA_DIR", data.into())]);
     let pid = child.id().unwrap();
     let pipe = timeout(LOAD_MAX, server.accept()).await.expect("no start within 120 s").unwrap();
     let mut core = Core { pipe, reader: FrameReader::for_core(), unread: Vec::new() };

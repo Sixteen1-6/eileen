@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use eileen_audio_mac::microphone_users;
 use eileen_contracts::desktop::{
     DesktopChange, ElementInfo, Monitor, Point, PresentationState, Selection, WindowInfo, WindowRef,
 };
@@ -13,6 +14,7 @@ use crate::browsers::{self, Browser, Mark, PRIVATE_TITLE, SAFARI};
 use crate::ffi::{self, Numbered, Silence};
 use crate::listing::App;
 use crate::patience::{Hung, Patience};
+use crate::presenting::{fills_a_display, is_in_a_call, unheard};
 use crate::seen::Seen;
 use crate::{listing, names, screens};
 
@@ -36,7 +38,8 @@ pub struct MacGrounding {
 pub(crate) const NOT_ALLOWED: PlatformError = PlatformError::Refused {
     what: "reading what is open",
     reason: "macOS asks for the user's permission first: System Settings, Privacy & Security, \
-             Accessibility",
+             Accessibility, which macOS 27 calls Device Control and Data Access, and 27.3 System & App \
+             Protection Override",
 };
 
 impl MacGrounding {
@@ -90,6 +93,21 @@ impl MacGrounding {
         })
     }
 
+    /// Whether the app in front is in full-screen mode. Beside a notch that does not cover the whole
+    /// display.
+    fn is_full_screen(&self) -> Result<bool, PlatformError> {
+        if !ffi::is_allowed() {
+            return Err(NOT_ALLOWED);
+        }
+        let Some(front) = ffi::front_process()? else { return Ok(false) };
+        if !ffi::program(front).is_some_and(|program| App::new(&program).is_asked()) {
+            return Ok(false);
+        }
+        let patience = Patience::new(system());
+        self.answer(front, || ffi::is_full_screen(front, &patience))
+            .map_err(|silence| silence.error("AXFullScreen"))
+    }
+
     /// How a Safari marks a private window, in every language. An update can change the words, and the
     /// Safari that runs keeps those that it started with.
     fn marks(&self, pid: u32) -> Arc<[Mark]> {
@@ -106,7 +124,7 @@ impl MacGrounding {
 }
 
 /// The answer to what this crate does not read yet.
-const fn not_yet<T>(what: &'static str) -> Result<T, PlatformError> {
+pub(crate) const fn not_yet<T>(what: &'static str) -> Result<T, PlatformError> {
     Err(PlatformError::Unavailable { what })
 }
 
@@ -179,12 +197,23 @@ impl Grounding for MacGrounding {
         not_yet("the marked text")
     }
 
+    /// Somebody films the screen, or an app has a whole display. macOS does not tell slides from another
+    /// app that does.
     fn presentation_state(&self) -> Result<PresentationState, PlatformError> {
-        not_yet("whether the user presents something")
+        if ffi::is_filmed()? {
+            return Ok(PresentationState::Recording);
+        }
+        let has_a_display = fills_a_display(&ffi::on_screen()?, &ffi::places()?, ffi::is_regular);
+        Ok(if has_a_display || self.is_full_screen()? {
+            PresentationState::FullScreen
+        } else {
+            PresentationState::Normal
+        })
     }
 
     fn mic_in_use_elsewhere(&self) -> Result<bool, PlatformError> {
-        not_yet("whether another app uses the microphone")
+        let users = microphone_users().map_err(unheard)?;
+        Ok(is_in_a_call(&users, ffi::program))
     }
 
     fn app_id(&self, window: WindowRef) -> Result<Option<String>, PlatformError> {

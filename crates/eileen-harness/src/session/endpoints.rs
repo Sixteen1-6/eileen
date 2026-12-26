@@ -66,8 +66,7 @@ pub struct SessionGrounds {
     pub job_folders: Vec<String>,
     /// The job's temporary folders.
     pub job_temp: Vec<String>,
-    /// The job repository's git and common directories, which a worktree keeps elsewhere, and the
-    /// folder of hooks that its `core.hooksPath` names, so that nobody writes there unasked.
+    /// The job repository's git and common directories, which a worktree keeps elsewhere.
     pub git_dirs: Vec<String>,
     /// The session's learned-skill snapshot (`run\<session>\plugin`).
     pub snapshot: Option<String>,
@@ -108,12 +107,6 @@ pub trait SessionEndpoints: Send + Sync {
     /// a refusal, a kill or an exit. Its tokens open nothing from then on; closing a session
     /// that holds nothing does nothing.
     fn close(&self, session: WorkerSessionId);
-
-    /// Whether the guard let `session`'s call with the vendor's id `call` run, for a program whose
-    /// own hook asks it (Codex). It says yes to an id once, so a second call with that id needs a
-    /// yes of its own. A driver asks when it hears that a call has started, and ends the session
-    /// on a no: the program has then passed the guard over.
-    fn let_through(&self, session: WorkerSessionId, call: &str) -> bool;
 }
 
 /// Why `open` registered nothing.

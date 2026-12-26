@@ -140,8 +140,6 @@ aplay asked.wav
 - **Nemotron's settle misses its bar on this machine** (WP4). It is 470 ms at the median against
   the 304 ms of `SETTLE_BAR`, in release as in debug, and only the test that needs the corpus holds
   the bar, so nothing failed. It is one x86-64 machine under WSL2, so measure the owner's PC first.
-  `wp10/settle-sooner-linux` made it shorter and gave Linux a bar of its own; it does not reach
-  304 ms in every run yet ([settle-sooner-linux.md](settle-sooner-linux.md)).
 - **Phonon's int8 kernels are chosen at compile time on x86-64** (WP4; Windows too). `xn` 0.2.15
   picks them by `cfg(target_feature = "avx")`, which a default build lacks, so they run as scalar
   code. Built for x86-64-v3, Phonon's first piece took 26 to 29 ms here in place of 126 to 136.
@@ -151,8 +149,9 @@ aplay asked.wav
 - **`core::owner_pc` prints no figures when it passes** (WP4). `runs_within` in
   `crates/eileen-speech/tests/it/core.rs` shows the child's output only in a failure, so the load
   time, memory and first sound above came from running the test's core side by hand.
-- **Echo cancellation and the loopback were joined to no device** (WP4, WP2). The owner's #1469 has
-  joined them since; [echo-merged-linux.md](echo-merged-linux.md) has what it does on Linux.
+- **Echo cancellation and the loopback are joined to no device** (WP4, WP2). `eileen-audio`'s `aec`
+  is unused outside tests, `loopback()` has no caller and `AudioConfig` no field for it. The owner's
+  open #1288 joins them; until it merges a talk needs headphones on every OS.
 - **Lines that #1005, #1108, #888, #930, #982, #1028 and #1287 made false** (their owners). The
   crate doc of `crates/eileen-cli/src/wiring/sound.rs` says nothing listens to the microphone yet;
   that of `crates/eileen-runtime/src/cli/run/speech.rs` says only setup reads the data folder's

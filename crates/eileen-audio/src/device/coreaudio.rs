@@ -179,9 +179,8 @@ mod tests {
     }
 }
 
-/// The hosts on this Mac's own devices, by `cargo xtask test --owner`, which holds `desktop.lock`.
-/// Nothing here makes a sound or asks for the microphone, and the test that opens it wants a person
-/// at the Mac.
+/// The hosts on this Mac's own devices, under `cargo xtask desktop-lock --hold`. Nothing here makes
+/// a sound or asks for the microphone, and the test that opens it wants a person at the Mac.
 #[cfg(test)]
 mod owner_pc {
     use std::sync::atomic::{AtomicU64, Ordering};

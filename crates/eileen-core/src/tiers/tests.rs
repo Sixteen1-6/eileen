@@ -32,8 +32,6 @@ const PLACES: &[(&str, PathClass)] = &[
     ("/home/u/.claude/sign-in", PathClass::Credential),
     ("/home/u/.codex/sign-in", PathClass::Credential),
     ("/home/u/.mozilla", PathClass::BrowserProfile),
-    ("/job/.claude/settings.json", PathClass::ProgramSettings),
-    ("/job/.vscode", PathClass::ProgramSettings),
     ("/job", PathClass::JobFolder),
     ("/tmp/job", PathClass::JobTemp),
     ("/home/u/.eileen/run/7/plugin", PathClass::SkillSnapshot),
@@ -112,12 +110,10 @@ fn leads<'a>(words: impl IntoIterator<Item = &'a Word>) -> String {
     if there.is_empty() { "/".to_owned() } else { there }
 }
 
-/// The fact that the runtime gives about the full path `path`. Of the names that it knows
-/// elsewhere, those are here that begin with a dot.
+/// The fact that the runtime gives about the full path `path`.
 fn placed(arg: &str, path: &str, access: PathAccess) -> PathFact {
     let below = |place: &str| place == "/" || path.strip_prefix(place).is_some_and(at_a_part);
     let git_component = path.split('/').any(|part| part == ".git");
-    let hidden = path.split('/').any(|part| part.starts_with('.'));
     let place = PLACES.iter().find(|(place, _)| below(place)).expect("the last holds every path");
     let class = if path.contains('%') {
         PathClass::Unknown
@@ -134,8 +130,6 @@ fn placed(arg: &str, path: &str, access: PathAccess) -> PathFact {
         runs_code: false,
         opens_web: false,
         git_component,
-        program_settings: class == PathClass::ProgramSettings
-            || class == PathClass::Elsewhere && hidden && !git_component,
     }
 }
 
@@ -267,9 +261,6 @@ fn a_file_tool_is_what_its_path_is() {
         ("hooks/pre-commit", "0*", "2! GitInternals"),
         // The claude CLI keeps working trees of its own there.
         (".claude/worktrees/a/.git/config", "0*", "2! GitInternals"),
-        // From these a program starts by itself later.
-        ("/job/.claude/settings.json", "0", "2! ProgramSettings"),
-        (".vscode/tasks.json", "0", "2! ProgramSettings"),
         ("~/.eileen/run/7/plugin/skills/x.md", "0", "3 Snapshot"),
         ("~/.cargo/registry/src/x.rs", "0*", "2 Toolchain"),
         ("~/.eileen/run/bus.json", "3* EileenData", "3 EileenData"),
@@ -280,34 +271,17 @@ fn a_file_tool_is_what_its_path_is() {
         ("/other/x", "2* Outside(Read)", "2 Outside(Write)"),
         ("data/x", "2* Outside(Read)", "2 Outside(Write)"),
         ("/other/.git/config", "2* Outside(Read)", "2! GitInternals Outside(Write)"),
-        // The user's own settings, from which a program starts by itself later too.
-        ("~/.zshrc", "2* Outside(Read)", "2! ProgramSettings Outside(Write)"),
         ("%NOPE%/x", "2!* Unplaced", "2! Unplaced"),
         // The vendors' own folders and sign-ins (D77).
-        (
-            "~/.claude/settings.json",
-            "2* Outside(Read)",
-            "3! VendorFolder ProgramSettings Outside(Write)",
-        ),
-        (
-            "~/.CODEX/AGENTS.md",
-            "2* Outside(Read)",
-            "3! VendorFolder ProgramSettings Outside(Write)",
-        ),
-        ("~/.grok/x", "2* Outside(Read)", "3! VendorFolder ProgramSettings Outside(Write)"),
+        ("~/.claude/settings.json", "2* Outside(Read)", "3 VendorFolder Outside(Write)"),
+        ("~/.CODEX/AGENTS.md", "2* Outside(Read)", "3 VendorFolder Outside(Write)"),
+        ("~/.grok/x", "2* Outside(Read)", "3 VendorFolder Outside(Write)"),
         ("~/.claude/sign-in", "3* VendorSignIn", "3 VendorSignIn VendorFolder"),
         ("~/.codex/sign-in", "3* VendorSignIn", "3 VendorSignIn VendorFolder"),
-        (
-            "~/.claude.json",
-            "3* VendorSignIn Outside(Read)",
-            "3! VendorSignIn ProgramSettings Outside(Write)",
-        ),
-        (
-            "~/.Claude.json.backup",
-            "3* VendorSignIn Outside(Read)",
-            "3! VendorSignIn ProgramSettings Outside(Write)",
-        ),
-        ("~/.claude.jso\u{306f}", "2* Outside(Read)", "2! ProgramSettings Outside(Write)"),
+        ("~/.claude.json", "3* VendorSignIn Outside(Read)", "3 VendorSignIn Outside(Write)"),
+        ("~/.Claude.json.backup", "3* VendorSignIn Outside(Read)", "3 VendorSignIn Outside(Write)"),
+        ("~/.claude.jso\u{306f}", "2* Outside(Read)", "2 Outside(Write)"),
+        ("/job/.claude/settings.json", "0", "1"),
     ];
     for (path, reads, writes) in cases {
         let input = json!({ "file_path": path });
@@ -542,7 +516,6 @@ const REASONS: &[Why] = &[
     Why::SandboxOff,
     Why::Unplaced,
     Why::GitInternals,
-    Why::ProgramSettings,
     Why::GitSetting,
     Why::NoRepository,
     Why::Checkout,
@@ -576,8 +549,8 @@ fn the_reason_to_refuse_longest_stands_first() {
 
     // Each once, though two of the words lead to the same key.
     let all = "csrutil status; sudo x > ~/.claude.json; cat ~/.ssh/a keys/a ~/.eileen/x";
-    let strictest = "3!* EileenData VendorSignIn Credential SecuritySetting OtherRights";
-    assert_eq!(show(&line(CLEAN, all)), format!("{strictest} ProgramSettings Outside(Write)"));
+    let strictest = "3* EileenData VendorSignIn Credential SecuritySetting OtherRights";
+    assert_eq!(show(&line(CLEAN, all)), format!("{strictest} Outside(Write)"));
 }
 
 #[test]

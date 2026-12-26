@@ -527,13 +527,11 @@ fn the_words_of_a_known_command_that_name_its_files_are_marked() {
         ("sed -n 5p a", "0 read [.], 0 read [a]"),
         ("find a b -name c", "0 read [.], 0 read [a], 0 read [b]"),
         ("mkdir -p a", "0 write [.], 0 write [a]"),
-        // Git keeps to its repository, but for a path that leaves it, and `git diff` may compare
-        // two files that need none.
+        // Git keeps to its repository, but for a path that leaves it, and with one `git diff` may
+        // open the others too.
         ("git log a ../b", "0 read [.], 0 read [../b]"),
-        ("git diff a", "0 read [.]"),
-        ("git diff -- ../b", "0 read [.], 0 read [../b]"),
-        ("git diff a b", "0 read [.], 0 read [a], 0 read [b]"),
-        ("git diff a -- ':!b'", "0 read [.], 0 read [a], 0 read [--], 0 read [:!b]"),
+        ("git diff a b", "0 read [.]"),
+        ("git diff a ../b", "0 read [.], 0 read [a], 0 read [../b]"),
         ("git add a /b ~/c", "0 write [.], 0 either [/b], 0 either ~[/c]"),
         (
             "cd ./s && git -C t log ../b > c",

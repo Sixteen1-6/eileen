@@ -1,6 +1,5 @@
 //! The Win32 calls behind the `ipc` module's pipes: an instance made with a DACL that grants
-//! only the current user, the process id of each end, and the precise system clock; and whose a
-//! file is.
+//! only the current user, the process id of each end, and the precise system clock.
 
 use std::ffi::c_void;
 use std::io;
@@ -9,12 +8,10 @@ use std::os::windows::io::{AsRawHandle as _, BorrowedHandle, FromRawHandle as _,
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Security::{
-    ACCESS_ALLOWED_ACE, ACL, ACL_REVISION, AddAccessAllowedAce, CheckTokenMembership, EqualSid,
-    GetKernelObjectSecurity, GetLengthSid, GetSecurityDescriptorOwner, GetTokenInformation,
-    InitializeAcl, InitializeSecurityDescriptor, IsWellKnownSid, OBJECT_SECURITY_INFORMATION,
-    OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED, SECURITY_ATTRIBUTES,
-    SECURITY_DESCRIPTOR, SetSecurityDescriptorControl, SetSecurityDescriptorDacl, TOKEN_QUERY,
-    TOKEN_USER, TokenUser, WinBuiltinAdministratorsSid,
+    ACCESS_ALLOWED_ACE, ACL, ACL_REVISION, AddAccessAllowedAce, GetLengthSid, GetTokenInformation,
+    InitializeAcl, InitializeSecurityDescriptor, PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED,
+    SECURITY_ATTRIBUTES, SECURITY_DESCRIPTOR, SetSecurityDescriptorControl,
+    SetSecurityDescriptorDacl, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows::Win32::Storage::FileSystem::{FILE_GENERIC_READ, FILE_GENERIC_WRITE};
 use windows::Win32::System::IO::CancelIoEx;
@@ -22,7 +19,6 @@ use windows::Win32::System::Pipes::{GetNamedPipeClientProcessId, GetNamedPipeSer
 use windows::Win32::System::SystemInformation::GetSystemTimePreciseAsFileTime;
 use windows::Win32::System::SystemServices::SECURITY_DESCRIPTOR_REVISION;
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-use windows::core::BOOL;
 
 /// The name [`create_instance`] reports when the pipe itself could not be made, which is
 /// where a taken name shows.
@@ -204,68 +200,6 @@ pub(crate) fn server_pid(pipe: BorrowedHandle<'_>) -> io::Result<u32> {
     Ok(pid)
 }
 
-/// Whether the file or folder behind `object`, open with the right to read its security descriptor,
-/// belongs to the current user. What belongs to the administrators does too while this process runs
-/// with their rights, since Windows makes them the owners of what such a process creates.
-pub(crate) fn belongs_to_the_user(object: BorrowedHandle<'_>) -> Result<bool, Fault> {
-    let user = UserSid::current()?;
-    let mut descriptor = descriptor_of(object, OWNER_SECURITY_INFORMATION)?;
-    let mut owner = PSID::default();
-    let mut defaulted = BOOL::default();
-    // SAFETY: the buffer holds the descriptor the call above wrote, and both outputs are writable.
-    unsafe {
-        GetSecurityDescriptorOwner(
-            PSECURITY_DESCRIPTOR(descriptor.as_mut_ptr().cast()),
-            &raw mut owner,
-            &raw mut defaulted,
-        )
-    }
-    .map_err(fault("GetSecurityDescriptorOwner"))?;
-    if owner.is_invalid() {
-        return Ok(false);
-    }
-    // SAFETY: `owner` is the SID inside the descriptor above, and `user` holds a valid SID.
-    if unsafe { EqualSid(owner, user.as_psid()) }.is_ok() {
-        return Ok(true);
-    }
-    // SAFETY: `owner` is the same SID.
-    if !unsafe { IsWellKnownSid(owner, WinBuiltinAdministratorsSid) }.as_bool() {
-        return Ok(false);
-    }
-    let mut enabled = BOOL::default();
-    // SAFETY: `owner` is the same SID and `enabled` is writable; with no token named the call asks
-    // about this process's own.
-    unsafe { CheckTokenMembership(None, owner, &raw mut enabled) }
-        .map_err(fault("CheckTokenMembership"))?;
-    Ok(enabled.as_bool())
-}
-
-/// The parts `asked` for of the security descriptor of the kernel object behind `object`. The OS
-/// writes them self-relative, so what points into them is good while the words stay where they are.
-/// They are 64-bit words so that the descriptor is aligned, and enough of them for an owner or for
-/// a short DACL.
-fn descriptor_of(
-    object: BorrowedHandle<'_>,
-    asked: OBJECT_SECURITY_INFORMATION,
-) -> Result<Box<[u64; 64]>, Fault> {
-    let mut descriptor = Box::new([0_u64; 64]);
-    let size = u32::try_from(size_of::<[u64; 64]>()).unwrap_or(0);
-    let mut needed: u32 = 0;
-    // SAFETY: the borrow keeps the handle open, the buffer is writable for `size` bytes and
-    // `needed` is a writable u32.
-    unsafe {
-        GetKernelObjectSecurity(
-            HANDLE(object.as_raw_handle()),
-            asked.0,
-            Some(PSECURITY_DESCRIPTOR(descriptor.as_mut_ptr().cast())),
-            size,
-            &raw mut needed,
-        )
-    }
-    .map_err(fault("GetKernelObjectSecurity"))?;
-    Ok(descriptor)
-}
-
 /// Cancels every read and write this process has waiting on `pipe`. Each ends with an error at
 /// its own completion, as if the OS had failed it; one that has already ended is left as it is.
 pub(crate) fn cancel_all(pipe: BorrowedHandle<'_>) -> io::Result<()> {
@@ -311,13 +245,30 @@ pub(crate) fn this_process_created() -> io::Result<u64> {
 #[cfg(test)]
 pub(crate) fn grants_only_user(object: BorrowedHandle<'_>, rights: u32) -> Result<bool, Fault> {
     use windows::Win32::Security::{
-        DACL_SECURITY_INFORMATION, GetAce, GetSecurityDescriptorControl, GetSecurityDescriptorDacl,
+        DACL_SECURITY_INFORMATION, EqualSid, GetAce, GetKernelObjectSecurity,
+        GetSecurityDescriptorControl, GetSecurityDescriptorDacl,
     };
     use windows::Win32::System::SystemServices::ACCESS_ALLOWED_ACE_TYPE;
+    use windows::core::BOOL;
 
     let user = UserSid::current()?;
-    let mut descriptor = descriptor_of(object, DACL_SECURITY_INFORMATION)?;
+    // 64-bit words, so the self-relative descriptor the OS writes is aligned.
+    let mut descriptor = [0_u64; 64];
     let descriptor_ptr = PSECURITY_DESCRIPTOR(descriptor.as_mut_ptr().cast());
+    let size = u32::try_from(size_of_val(&descriptor)).unwrap_or(0);
+    let mut needed: u32 = 0;
+    // SAFETY: the borrow keeps the handle open, the buffer is writable for `size` bytes and
+    // `needed` is a writable u32.
+    unsafe {
+        GetKernelObjectSecurity(
+            HANDLE(object.as_raw_handle()),
+            DACL_SECURITY_INFORMATION.0,
+            Some(descriptor_ptr),
+            size,
+            &raw mut needed,
+        )
+    }
+    .map_err(fault("GetKernelObjectSecurity"))?;
     let mut present = BOOL::default();
     let mut defaulted = BOOL::default();
     let mut acl: *mut ACL = std::ptr::null_mut();

@@ -30,22 +30,6 @@ const CORE_PID: &str = "EILEEN_CORE_PID";
 /// finds what `eileen-speech setup` put there.
 const DATA_DIR: &str = "EILEEN_DATA_DIR";
 
-/// How glibc's `malloc` is to give the speech process's freed memory back ([mallopt(3)]): a block
-/// of 1 MiB or more is mapped on its own and unmapped when freed, and a heap's free end is kept up
-/// to 64 MiB. Naming either also stops glibc from raising the first by itself, which kept some
-/// 280 MB of weights the recognizer had freed (`onnx::open_file` in `eileen-speech`).
-///
-/// [mallopt(3)]: https://man7.org/linux/man-pages/man3/mallopt.3.html
-const HEAP: [(&str, &str); 2] =
-    [("MALLOC_MMAP_THRESHOLD_", "1048576"), ("MALLOC_TRIM_THRESHOLD_", "67108864")];
-
-/// What of [`HEAP`] the process is started with: on Linux, what the environment it inherits does
-/// not set already, since a variable added to a [`ChildSpec`] wins over the inherited one.
-fn heap() -> impl Iterator<Item = (&'static str, &'static str)> {
-    let ours = |name| cfg!(target_os = "linux") && std::env::var_os(name).is_none();
-    HEAP.into_iter().filter(move |&(name, _)| ours(name))
-}
-
 /// Starts speech processes: the supervisor in a running Eileen, stand-ins in a test.
 pub trait Launch: Send + Sync {
     /// Starts one that proves itself with `token`.
@@ -91,8 +75,7 @@ impl Launch for OsLaunch {
             .args(&self.args)
             .args(["--pipe", &self.pipe])
             .envs([(TOKEN, token.expose()), (CORE_PID, &std::process::id().to_string())])
-            .envs([(DATA_DIR, &self.data_dir)])
-            .envs(heap());
+            .envs([(DATA_DIR, &self.data_dir)]);
         spec.piped = false;
         spec.jobs = Some(self.jobs.clone());
         spec.job_key = Some(JobKey::Sidecar(SidecarId::Speech));

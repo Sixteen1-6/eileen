@@ -698,9 +698,8 @@ fn a_microphone_lost_before_a_mute_is_not_told_again_as_missing_after_the_unmute
     assert!(back.contains("again"), "it had worked before: {back}");
 }
 
-/// A normal run's own devices on this Mac, by `cargo xtask test --owner`, which holds
-/// `desktop.lock`. The speakers play exact silence, and the microphone's samples are counted in
-/// memory and kept nowhere.
+/// A normal run's own devices on this Mac, under `cargo xtask desktop-lock --hold`. The speakers
+/// play exact silence, and the microphone's samples are counted in memory and kept nowhere.
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 mod owner_pc {
     use std::sync::Arc;

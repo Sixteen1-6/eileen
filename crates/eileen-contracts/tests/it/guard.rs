@@ -38,8 +38,8 @@ fn the_hook_s_call_has_the_plan_s_shape() {
     }
 }
 
-/// A command in a shell that Eileen cannot read is never judged as one it can read, so nothing but
-/// the two exact names may stand for those.
+/// A command in a shell that Eileen cannot read has to be asked about, so nothing but the two
+/// exact names may read as a shell it can.
 #[test]
 fn a_shell_nobody_here_knows_reads_as_other() {
     for name in ["other", "cmd", "fish", "bash", "Posix", "PowerShell", "powershell ", ""] {

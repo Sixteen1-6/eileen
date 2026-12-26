@@ -1,0 +1,179 @@
+//! What is in a window, for `eileen-platform`'s `Automation`.
+
+use std::cell::OnceCell;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use eileen_contracts::core_io::Verification;
+use eileen_contracts::desktop::{ElementInfo, Selector, WindowRef};
+use eileen_platform::{
+    Automation, Deadline, ElementCandidate, ElementHandle, ElementNode, ElementTree, PlatformError,
+    TreeLimits,
+};
+use eileen_stdx::clock::system;
+
+use crate::control::{GONE, Target};
+use crate::ffi::{Element, Silence};
+use crate::grounding::not_yet;
+use crate::kept::Kept;
+use crate::patience::Patience;
+use crate::pressing::{
+    BUSY, COVERED, Inside, MISSING, Pressed, Shows, State, Way, is_covered, press, unpressed, way,
+    way_up,
+};
+use crate::reading::{Found, read};
+use crate::roles::Holder;
+
+const READING: &str = "reading that window";
+
+/// How long after a press an element may take to show it.
+const SETTLED: Duration = Duration::from_millis(250);
+
+/// What is in this Mac's windows: their buttons, fields, lists and texts, by what each app says of its
+/// own, and what a click on them does.
+///
+/// It takes the permission for Accessibility. An app that hangs has no elements, but an error. A press
+/// needs neither the pointer nor the window in front, and one whose app asks the user something first
+/// is not waited for. What stands behind such a question cannot be pressed until it is answered. Its [`Verification`] is of the kind `is_on` with a flag for what can be on or off,
+/// `gone` for an element that is not there any more, `begun` for one whose app is not done with it, and
+/// else `answered`. What the crate does not do yet has the answer `Unavailable`.
+#[derive(Debug)]
+pub struct MacAutomation {
+    kept: Mutex<Kept<Element>>,
+}
+
+impl MacAutomation {
+    /// The windows of the user that this process runs for.
+    #[must_use]
+    pub fn system() -> Self {
+        Self { kept: Mutex::new(Kept::new()) }
+    }
+
+    fn kept(&self) -> MutexGuard<'_, Kept<Element>> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// An element that was read before, and what it was in.
+    fn known(&self, handle: &ElementHandle) -> Option<(Element, Holder)> {
+        self.kept().get(*handle.runtime_id.first()?)
+    }
+}
+
+/// An element that is pressed, as far as its caller has time for it.
+struct Aimed<'a> {
+    element: &'a Element,
+    shows: Shows,
+    patience: &'a Patience<'a>,
+    /// From the first look after the press on.
+    settles: OnceCell<Patience<'a>>,
+}
+
+impl Pressed for Aimed<'_> {
+    fn go(&self, way: Way) -> Result<i32, Silence> {
+        match way {
+            Way::Click => self.element.click(self.patience),
+            Way::Choose => self.element.choose(self.patience),
+        }
+    }
+
+    fn state(&self) -> Result<Option<State>, Silence> {
+        self.element.state(self.shows, self.patience)
+    }
+
+    fn rest(&self) -> bool {
+        self.settles.get_or_init(|| Patience::until(system(), SETTLED)).rest()
+    }
+}
+
+impl Automation for MacAutomation {
+    fn tree(
+        &self,
+        hwnd: i64,
+        limits: TreeLimits,
+        deadline: Deadline,
+    ) -> Result<ElementTree, PlatformError> {
+        let patience = Patience::until(system(), deadline.budget()).briefly();
+        let target = Target::find(("tree", READING), hwnd, &patience)?;
+        let window = WindowRef { hwnd, pid: target.pid };
+        let ask = |element: &Element, holder, inside| element.said(holder, inside, &patience);
+        let read = target.answered(read(target.window.clone().into(), limits, ask))?;
+        if read.found.is_empty() {
+            return Err(GONE);
+        }
+        let mut kept = self.kept();
+        let node = |Found { element, parent, holder, said }| ElementNode {
+            handle: ElementHandle { hwnd, runtime_id: vec![kept.number(&element, holder)] },
+            parent,
+            info: said.info(holder, window),
+        };
+        let nodes = read.found.into_iter().map(node).collect();
+        drop(kept);
+        Ok(ElementTree { nodes, truncated: read.is_cut })
+    }
+
+    fn refresh(
+        &self,
+        elements: &[ElementHandle],
+        deadline: Deadline,
+    ) -> Result<Vec<Option<ElementInfo>>, PlatformError> {
+        let Some(hwnd) = elements.first().map(|element| element.hwnd) else {
+            return Ok(Vec::new());
+        };
+        let patience = Patience::until(system(), deadline.budget()).briefly();
+        let target = Target::find(("refresh", READING), hwnd, &patience)?;
+        let window = WindowRef { hwnd, pid: target.pid };
+        let mut inside = Inside::new(target.window.clone().into());
+        let now = |handle: &ElementHandle| {
+            let known = self.known(handle).filter(|_| handle.hwnd == hwnd);
+            let Some((element, holder)) = known else { return Ok(None) };
+            let Some(said) = element.said(holder, false, &patience)? else { return Ok(None) };
+            let is_there = inside.has(&element, |element| element.around(&patience))?;
+            Ok(is_there.then(|| said.info(holder, window)))
+        };
+        target.answered(elements.iter().map(now).collect())
+    }
+
+    fn invoke(
+        &self,
+        element: &ElementHandle,
+        deadline: Deadline,
+    ) -> Result<Verification, PlatformError> {
+        let hwnd = element.hwnd;
+        let (element, holder) = self.known(element).ok_or(MISSING)?;
+        let patience = Patience::until(system(), deadline.budget()).briefly();
+        let found = Target::find(("invoke", "pressing what is in that window"), hwnd, &patience);
+        let target = found.map_err(|error| {
+            let is_late = matches!(error, PlatformError::DeadlineExceeded { .. });
+            if is_late { BUSY } else { error }
+        })?;
+        let said = element.said(holder, false, &patience).map_err(unpressed)?.ok_or(MISSING)?;
+        let window = Element::from(target.window.clone());
+        let up = way_up(&element, |it| *it == window, |it| it.around(&patience));
+        let up = up.map_err(unpressed)?.ok_or(MISSING)?;
+        if is_covered(&window, &up, |it| it.sheets(&patience)).map_err(unpressed)? {
+            return Err(COVERED);
+        }
+        let patterns = said.info(holder, WindowRef { hwnd, pid: target.pid }).patterns;
+        let (way, shows) = way(&said, &patterns)?;
+        let settles = OnceCell::new();
+        press(&Aimed { element: &element, shows, patience: &patience, settles }, way)
+    }
+
+    fn set_value(
+        &self,
+        _: &ElementHandle,
+        _: &str,
+        _: Deadline,
+    ) -> Result<Verification, PlatformError> {
+        not_yet("filling in a field")
+    }
+
+    fn find(
+        &self,
+        _: i64,
+        _: &Selector,
+        _: Deadline,
+    ) -> Result<Vec<ElementCandidate>, PlatformError> {
+        not_yet("finding an element by its selector")
+    }
+}

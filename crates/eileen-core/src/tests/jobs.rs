@@ -84,7 +84,6 @@ fn path(class: PathClass) -> PathFact {
         runs_code: false,
         opens_web: false,
         git_component: false,
-        program_settings: false,
     }
 }
 

@@ -46,16 +46,19 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
-use std::future::{Future, pending};
+use std::future::{Future, pending, poll_fn};
 use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::pin::{Pin, pin};
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
 use eileen_contracts::core_io::{Effect, EffectFamily, Input, TimerId};
 use eileen_contracts::ids::{Envelope, MonoTime, Personal, SessionId, TraceCtx};
-use eileen_contracts::ports::{Backpressure, Component, EffectSource, InputSink, ShutdownSignal};
+use eileen_contracts::ports::{
+    Backpressure, Component, ComponentError, EffectSource, InputSink, ShutdownSignal,
+};
 use eileen_contracts::record::CoreSnapshotV1;
 use eileen_core::{Core, CoreConfig, CorePorts};
 use eileen_rt::channel::{self, Receiver, Sender};
@@ -63,16 +66,15 @@ use eileen_stdx::clock::Clock;
 use eileen_stdx::rng::CoreRng;
 use eileen_trace::names;
 use tokio::sync::watch;
+use tokio::task::{JoinError, JoinHandle};
 use tokio::time::Instant;
 use tracing::field::Empty;
 
 mod answer;
-mod ends;
 mod recorder;
 mod start;
 mod timing;
 
-use ends::{Ended, Task, after_end, first_ended, stop_task};
 use recorder::Recorder;
 pub use recorder::{InputLane, InputWindow};
 use timing::{HudPace, Timers};
@@ -82,6 +84,9 @@ pub const DRIVER: &str = "driver";
 
 /// The name of the core's input queue, as `channel.full` reports it.
 const INPUT_QUEUE: &str = "core.inputs";
+
+/// How long an aborted component's task has to go once aborted.
+const ABORT_WAIT: Duration = Duration::from_secs(1);
 
 /// The least time between two `Hud` snapshots: 10 a second (section 3.3.3).
 pub const HUD_EVERY: Duration = Duration::from_millis(100);
@@ -377,6 +382,19 @@ impl EffectSource for Effects {
     }
 }
 
+/// A running component's task.
+struct Task {
+    name: &'static str,
+    handle: JoinHandle<Result<(), ComponentError>>,
+}
+
+/// How a component's task ended.
+struct Ended {
+    index: usize,
+    name: &'static str,
+    result: Result<Result<(), ComponentError>, JoinError>,
+}
+
 /// What woke the loop. An input waits beside it, in `Run::drive`.
 enum Wake {
     Stop,
@@ -444,7 +462,10 @@ impl Run {
             };
             let flow = match wake {
                 Wake::Stop => Flow::Stop,
-                Wake::Ended(ended) => self.ended(ended)?,
+                Wake::Ended(ended) => {
+                    self.ended(ended)?;
+                    Flow::Continue
+                }
                 Wake::Timer => match due {
                     Some((id, at)) => {
                         let mono = self.stamp(at);
@@ -606,9 +627,7 @@ impl Run {
             };
             // When the component that ended is this one, its queue has closed too, and the
             // send ends with the effect unserved on the next turn.
-            if self.ended(ended)? == Flow::Stop {
-                return Ok(Flow::Stop);
-            }
+            self.ended(ended)?;
         }
     }
 
@@ -624,13 +643,32 @@ impl Run {
         }
     }
 
-    /// A component's task ended while the loop runs.
-    fn ended(&mut self, ended: Ended) -> Result<Flow, RunError> {
-        if let Some(outlet) = self.outlets.get_mut(ended.index) {
+    /// A component's task ended before shutdown: an error or a panic ends the run, and a
+    /// component that returned early leaves its families unserved.
+    fn ended(&mut self, ended: Ended) -> Result<(), RunError> {
+        let Ended { index, name, result } = ended;
+        if let Some(outlet) = self.outlets.get_mut(index) {
             *outlet = None;
         }
-        let told = *self.stop.borrow();
-        after_end(ended.name, ended.result, told)
+        match result {
+            Ok(Ok(())) => {
+                tracing::warn!(
+                    name: names::COMPONENT_ENDED,
+                    component = name,
+                    outcome = "returned",
+                    "a component returned before shutdown; its effects are now dropped",
+                );
+                Ok(())
+            }
+            Ok(Err(error)) => {
+                log_error(name, &error);
+                Err(RunError::Component { component: name, message: Personal::new(error.message) })
+            }
+            Err(join) => {
+                log_join(name, &join);
+                Err(RunError::Panicked { component: name })
+            }
+        }
     }
 
     /// Stops every component: the shutdown they wait on, their effect queues and the input
@@ -660,6 +698,64 @@ impl Drop for Run {
             task.handle.abort();
         }
     }
+}
+
+/// Waits for one component's task until `deadline`, then aborts it.
+async fn stop_task(task: &mut Task, deadline: Instant) {
+    let name = task.name;
+    match tokio::time::timeout_at(deadline, &mut task.handle).await {
+        Ok(Ok(Ok(()))) => {}
+        Ok(Ok(Err(error))) => log_error(name, &error),
+        Ok(Err(join)) => log_join(name, &join),
+        Err(_) => {
+            task.handle.abort();
+            tracing::warn!(
+                name: names::COMPONENT_ENDED,
+                component = name,
+                outcome = "aborted",
+                "a component did not stop in time and was aborted",
+            );
+            if tokio::time::timeout(ABORT_WAIT, &mut task.handle).await.is_err() {
+                tracing::warn!(
+                    name: names::COMPONENT_ENDED,
+                    component = name,
+                    outcome = "still_running",
+                    "an aborted component's task has not ended",
+                );
+            }
+        }
+    }
+}
+
+fn log_error(name: &'static str, error: &ComponentError) {
+    tracing::error!(
+        name: names::COMPONENT_ENDED,
+        component = name,
+        outcome = "error",
+        "pii.message" = %error.message,
+    );
+}
+
+fn log_join(name: &'static str, join: &JoinError) {
+    let outcome = if join.is_panic() { "panicked" } else { "cancelled" };
+    tracing::error!(name: names::COMPONENT_ENDED, component = name, outcome);
+}
+
+/// The first component task to end, taken out of `tasks`.
+fn first_ended(tasks: &mut [Option<Task>]) -> impl Future<Output = Ended> + '_ {
+    poll_fn(move |cx| {
+        for (index, slot) in tasks.iter_mut().enumerate() {
+            let ready = match slot {
+                Some(task) => Pin::new(&mut task.handle).poll(cx).map(|result| (task.name, result)),
+                None => Poll::Pending,
+            };
+            if let Poll::Ready((name, result)) = ready {
+                *slot = None;
+                return Poll::Ready(Ended { index, name, result });
+            }
+        }
+        Poll::Pending
+    })
 }
 
 /// Sleeps until `deadline`, or for ever without one.
