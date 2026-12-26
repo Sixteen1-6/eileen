@@ -66,10 +66,11 @@ impl PlanWindows {
     /// so its old percent and reset are left out until an event reports it again.
     pub fn update(&mut self, limit: RateLimit, now: WallTime) -> PlanUsage {
         self.note(limit);
-        self.usage(now)
+        self.usage(limit.window, now)
     }
 
-    fn usage(&self, now: WallTime) -> PlanUsage {
+    /// The plan's usage at `now` after an event about the window `told`.
+    fn usage(&self, told: PlanWindow, now: WallTime) -> PlanUsage {
         let [five_hour, seven_day, _] = self.current(now);
         PlanUsage {
             five_hour_pct: five_hour.and_then(|window| window.pct),
@@ -78,15 +79,28 @@ impl PlanWindows {
                 .into_iter()
                 .filter_map(|window| window?.resets_at)
                 .min(),
-            on_credits: self
-                .last_reset(now, |window| window.on_credits)
-                .or_else(|| {
-                    // Which limit they stand in for is not known then, nor when that one resets.
-                    let credits = self.credits.filter(|credits| credits.has_not_reset(now));
-                    credits.filter(|credits| credits.on_credits).map(|_| (false, None))
-                })
-                .map(|(model_only, resets_at)| PaidCredits { model_only, resets_at }),
+            on_credits: self.on_credits(told, now),
         }
+    }
+
+    /// The limit that credits stand in for at `now`. The contract has room for one, so an event
+    /// about a window that counts one model alone tells of that one, and any other of the plan's:
+    /// each has its own reset, and what uses another model waits for the plan's alone.
+    fn on_credits(&self, told: PlanWindow, now: WallTime) -> Option<PaidCredits> {
+        let one_model_first = told == PlanWindow::OneModel;
+        [one_model_first, !one_model_first]
+            .into_iter()
+            .find_map(|model_only| {
+                self.last_reset(now, |window| {
+                    window.on_credits && (window.window == PlanWindow::OneModel) == model_only
+                })
+            })
+            .or_else(|| {
+                // Which limit they stand in for is not known then, nor when that one resets.
+                let credits = self.credits.filter(|credits| credits.has_not_reset(now));
+                credits.filter(|credits| credits.on_credits).map(|_| (false, None))
+            })
+            .map(|(model_only, resets_at)| PaidCredits { model_only, resets_at })
     }
 
     /// Takes in one event. One without a percentage leaves the one that was known of the window,
@@ -159,7 +173,7 @@ impl Plan {
         if limit.window != PlanWindow::OneModel {
             windows.note(limit);
         }
-        PlanWindows { one_model: own.one_model, ..*windows }.usage(now)
+        PlanWindows { one_model: own.one_model, ..*windows }.usage(limit.window, now)
     }
 }
 
@@ -348,13 +362,35 @@ mod tests {
         };
         assert_eq!(plan.update(paid, at(6_000)), paid_until(true, 7_000), "one model's calls");
         let also_paid = RateLimit { on_credits: true, ..seven };
-        assert_eq!(
-            plan.update(also_paid, at(6_000)),
-            paid_until(false, 9_000),
-            "every model's, until the last of the two resets"
-        );
+        assert_eq!(plan.update(also_paid, at(6_000)), paid_until(false, 9_000), "every model's");
+        assert_eq!(plan.update(paid, at(6_000)), paid_until(true, 7_000), "each on its own");
         assert_eq!(plan.update(paid, at(7_000)), paid_until(false, 9_000), "the one has reset");
         assert_eq!(plan.update(seven, at(7_000)), usage(None, Some(40), 9_000), "none is paid for");
+    }
+
+    /// The whole plan's limit is over long before the one of a model, and other models have only
+    /// the plan's.
+    #[test]
+    fn a_limit_of_one_model_is_told_apart_from_the_plans() {
+        let paid =
+            |window, resets_at| RateLimit { on_credits: true, ..open(window, 100, resets_at) };
+        let (session, week) = (paid(PlanWindow::FiveHour, 20), paid(PlanWindow::SevenDay, 50));
+        let one = paid(PlanWindow::OneModel, 90);
+        let nothing = open(PlanWindow::SevenDay, 40, 50);
+        for (events, now, model_only, resets_at) in [
+            (vec![session, one], 10, true, 90),
+            (vec![one, session], 10, false, 20),
+            (vec![one, session, nothing], 10, false, 20),
+            (vec![one, session, nothing], 20, true, 90),
+            // Both windows of the plan have to reset before nothing costs extra.
+            (vec![session, week], 10, false, 50),
+            (vec![week, one, session], 10, false, 50),
+        ] {
+            let mut plan = PlanWindows::default();
+            let told = events.iter().map(|event| plan.update(*event, at(now)).on_credits).last();
+            let expected = PaidCredits { model_only, resets_at: Some(at(resets_at)) };
+            assert_eq!(told, Some(Some(expected)), "{events:?} at {now}");
+        }
     }
 
     /// A new session's first event need not have it, and use only grows until the reset.
