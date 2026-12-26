@@ -52,8 +52,8 @@ use crate::invariants::{
 use crate::parts::Brain as BrainPart;
 use crate::parts::judge::Judge;
 use crate::parts::{
-    BrainReply, BrainTurn, CALLBACK_MS, Device, Due, Outage, Process, Speech, WorkerFault, Workers,
-    paid,
+    BrainReply, BrainTurn, CALLBACK_MS, Child, Device, Due, HUD_LOAD_MS, Outage, Process, Speech,
+    WorkerFault, Workers, paid,
 };
 use crate::pc::{EileenUse, Load, MEMORY_SAMPLE_MS, Pc};
 use crate::profile::Profile;
@@ -78,6 +78,8 @@ macro_rules! fault {
         $world.faults.hit($world.seq, $site, eileen_stdx::buggify!($site))
     };
 }
+
+mod hud;
 
 /// The settings validator the simulated core uses. `eileen-sim` may not depend on
 /// `eileen-config` (BUILD.md section 3.1), so it carries its own; like the stub, it refuses
@@ -207,6 +209,8 @@ pub struct World {
     children: Vec<ChildRecord>,
     /// The HUD state the core sent last.
     hud: Option<HudState>,
+    /// The HUD's process, which a core without a HUD never starts.
+    hud_process: Child,
     effects: Vec<Envelope<Effect>>,
     published: Vec<Envelope<BusEvent>>,
     /// The inputs, effects and playback callbacks in time order, kept when a test asks for
@@ -252,10 +256,11 @@ impl World {
         Self::with_resolver(profile, seed, SimResolver::default())
     }
 
-    /// A world whose core resolves intents with `resolver`.
+    /// A world whose core resolves intents with `resolver`, and has a HUD where the profile has.
     #[must_use]
     pub fn with_resolver(profile: Profile, seed: u64, resolver: SimResolver) -> Self {
-        Self::build(profile, seed, resolver, CoreConfig::default())
+        let config = CoreConfig { hud: profile.hud, ..CoreConfig::default() };
+        Self::build(profile, seed, resolver, config)
     }
 
     /// A fresh world with the given core settings and the default resolver.
@@ -321,6 +326,7 @@ impl World {
             speech_queue: Vec::new(),
             children: Vec::new(),
             hud: None,
+            hud_process: Child::new(SidecarId::Hud, HUD_LOAD_MS),
             effects: Vec::new(),
             published: Vec::new(),
             audio: None,
@@ -720,7 +726,7 @@ impl World {
 
     /// Before the core sees an input, deliver clause samples to the device, retire drained
     /// utterances and those with no clause, record child exits and pass `Ready` and heartbeats
-    /// to the speech process. Machine events go straight to the core.
+    /// to the process they came from. Machine events go straight to the core.
     fn apply_input(&mut self, input: &Input) {
         match input {
             Input::Playback(PlaybackEvent::Drained { speak }) => {
@@ -759,6 +765,7 @@ impl World {
                     }
                 }
             }
+            Input::Sidecar(SidecarId::Hud, event) => self.hud_event(event),
             Input::Worker(session, WorkerEvent::Exited { .. }) => {
                 self.sessions.remove(session);
             }
@@ -897,7 +904,7 @@ impl World {
     }
 
     /// The supervisor carries out a command for a child: the child's life is noted, and the
-    /// speech process starts (slowly, when the fault fires), restarts or is killed.
+    /// process starts (slowly, when the fault fires), restarts or is killed.
     fn sidecar_command(&mut self, child: SidecarId, cmd: SidecarCmd) {
         let event = match cmd {
             SidecarCmd::Start => ChildEvent::Started,
@@ -905,8 +912,10 @@ impl World {
             SidecarCmd::HangDumpThenKill => ChildEvent::Down,
         };
         self.child(child, event);
-        if child != SidecarId::Speech {
-            return;
+        match child {
+            SidecarId::Speech => {}
+            SidecarId::Hud => return self.hud_command(cmd),
+            SidecarId::Desktop | SidecarId::Apps => return,
         }
         if cmd != SidecarCmd::HangDumpThenKill {
             if self.speech.loads_stuck() {
@@ -1167,11 +1176,12 @@ mod tests {
     fn the_fault_points_written_here_are_exactly_the_known_sites() {
         // `buggify!` needs a literal, so each site is spelled at its `fault!` call; a typo there
         // would fire in a run and leave a regression that cannot replay.
-        let written: std::collections::BTreeSet<&str> = include_str!("world.rs")
-            .split("fault!(self, \"")
-            .skip(1)
-            .filter_map(|after| after.split('"').next())
-            .collect();
+        let written: std::collections::BTreeSet<&str> =
+            [include_str!("world.rs"), include_str!("world/hud.rs")]
+                .iter()
+                .flat_map(|text| text.split("fault!(self, \"").skip(1))
+                .filter_map(|after| after.split('"').next())
+                .collect();
         assert!(!written.is_empty(), "the world has fault points");
         let known: std::collections::BTreeSet<&str> =
             crate::faults::SITES.iter().map(|(site, _)| *site).collect();

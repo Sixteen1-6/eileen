@@ -40,8 +40,9 @@
 //!   subscriber gets an explicit `Lagged` and never silent loss, and no unaddressed speech
 //!   becomes a bus event.
 //! - 8, [`children_restart_with_bounded_backoff`]: a hung child goes down within
-//!   [`HUNG_KILL_MS`] of hanging, a load that never finishes within [`LOAD_KILL_MS`] of its
-//!   start, and a crashed or hung child is restarted only after it went down, between
+//!   [`HUNG_KILL_MS`] of hanging ([`HUD_HUNG_KILL_MS`] for the HUD's process), a load that never
+//!   finishes within [`LOAD_KILL_MS`] of its start ([`HUD_LOAD_KILL_MS`]), and a crashed or hung
+//!   child is restarted only after it went down, between
 //!   [`BACKOFF_MIN_MS`] and [`BACKOFF_MAX_MS`] later, and at most [`RESTARTS_PER_WINDOW`] times
 //!   in any [`RESTART_WINDOW_MS`] of one core's life. That killed children leave no descendants
 //!   waits for the simulated Job Objects. The primary brain, `the_primary_brain_restarts`: once
@@ -304,8 +305,22 @@ pub const RESTARTS_PER_WINDOW: usize = 6;
 /// The longest a hung child may stay up after it hung, ms: five missed one-second heartbeats,
 /// counted from the last one, which came at or before the hang.
 pub const HUNG_KILL_MS: u64 = 5_000;
+/// The same for the HUD's process, which may miss ten: nobody waits for its answer.
+pub const HUD_HUNG_KILL_MS: u64 = 10_000;
 /// The longest a load that never finishes may last from its start or restart, ms.
 pub const LOAD_KILL_MS: u64 = 120_000;
+/// The same for the HUD's process, which has no models to load.
+pub const HUD_LOAD_KILL_MS: u64 = 30_000;
+
+/// How long `child` may stay up once it hung, ms.
+const fn hung_kill_ms(child: SidecarId) -> u64 {
+    if matches!(child, SidecarId::Hud) { HUD_HUNG_KILL_MS } else { HUNG_KILL_MS }
+}
+
+/// How long a load of `child` that never finishes may last, ms.
+const fn load_kill_ms(child: SidecarId) -> u64 {
+    if matches!(child, SidecarId::Hud) { HUD_LOAD_KILL_MS } else { LOAD_KILL_MS }
+}
 
 /// What happened to a supervised child, as the world saw it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -352,10 +367,10 @@ pub fn children_restart_with_bounded_backoff(
                 restarts.clear();
             }
             ChildEvent::Hung if kill_by.is_none() => {
-                *kill_by = Some(record.at_ms.saturating_add(HUNG_KILL_MS));
+                *kill_by = Some(record.at_ms.saturating_add(hung_kill_ms(record.child)));
             }
             ChildEvent::Stuck if kill_by.is_none() => {
-                *kill_by = Some(loaded.saturating_add(LOAD_KILL_MS));
+                *kill_by = Some(loaded.saturating_add(load_kill_ms(record.child)));
             }
             ChildEvent::Hung | ChildEvent::Stuck => {}
             ChildEvent::Down => {

@@ -9,21 +9,22 @@
 //!   fixed-column step log, `--doublecheck`, `SimRegression` replay, the invariants, the
 //!   exhaustive enumeration of turn-taking over `eileen_core::turn::Turns` ([`exhaustive`]), and
 //!   handoffs to screen drivers over `eileen_core::handoff::Handoffs` ([`handoff`]).
-//! - The parts that answer the core ([`parts`]): the speech process with its life (a load,
-//!   `Ready`, a heartbeat a second, and the hangs, crashes, slow loads and loads that never
-//!   finish a test or a fault injects), the playback device in 10 ms callbacks, a scripted
-//!   brain ([`BrainReply`]) with one process per slot, each with its own instance number, at
-//!   the profile's pace, that can stall, fail, say nothing, crash and not start, and whose calls
-//!   to the model can get no answer ([`parts::Outage`]), and scripted worker sessions that can
-//!   crash or run slow; the PC ([`pc`]): available memory, commit headroom and paging read into
-//!   `Input::Memory` every 5 s, `MachineEvent::Load`'s CPU load, power and build slot, and a
-//!   heavy app that grows and closes; and [`SimResolver`], the scripted intent resolver beside
-//!   its own settings validator.
+//! - The parts that answer the core ([`parts`]): the speech process, and the HUD's in a run with
+//!   one, with their lives (a load, `Ready`, a heartbeat a second, and the hangs, crashes, slow
+//!   loads and loads that never finish a test or a fault injects), the playback device in 10 ms
+//!   callbacks, a scripted brain ([`BrainReply`]) with one process per slot, each with its own
+//!   instance number, at the profile's pace, that can stall, fail, say nothing, crash and not
+//!   start, and whose calls to the model can get no answer ([`parts::Outage`]), and scripted
+//!   worker sessions that can crash or run slow; the PC ([`pc`]): available memory, commit
+//!   headroom and paging read into `Input::Memory` every 5 s, `MachineEvent::Load`'s CPU load,
+//!   power and build slot, and a heavy app that grows and closes; and [`SimResolver`], the
+//!   scripted intent resolver beside its own settings validator.
 //! - The world's fault points ([`faults`]), switched per run through `eileen_stdx::buggify`,
 //!   each fire recorded with its step, and fired exactly from those records in a replay; one
 //!   restarts the core from its snapshot, with its children gone.
 //! - The profiles `default`, `barge-in-heavy`, `many-jobs`, `flaky-sidecars`, `media-playing`,
-//!   `low-memory` and `room-talk` (`heavy-app` and `roomy` follow with the machine's facts).
+//!   `low-memory`, `room-talk` and `flaky-hud` (`heavy-app` and `roomy` follow with the machine's
+//!   facts).
 //! - Outside agents (section 2.19) on a bench of their own: every state of a few scenes, and
 //!   seeded runs over years ([`guest`]). They join the world once the core serves them.
 //! - The `eileen-sim` binary ([`cli`]) and the `sim` fuzz target's entry (`fuzz_entry`).
@@ -71,9 +72,9 @@
 //! - Layers: unit tests per module, one test per pull request seed and profile (`it::pr_seeds`),
 //!   every stored regression (`it::regressions`), the fuzz corpus (`it::fuzz_corpus`), the PC,
 //!   fault points and stalling brain through the real core (`it::world`), slice S1's flows, the
-//!   speech process's life among them (`it::slice`), many jobs, invariant 4's deadline and a
-//!   core restart (`it::jobs`), barge-in's timing and heard prefix, and invariants 2, 3 and 9 in
-//!   the world's own check (`it::barge_in`), and
+//!   speech process's life among them (`it::slice`), the HUD's process (`it::hud`), many jobs,
+//!   invariant 4's deadline and a core restart (`it::jobs`), barge-in's timing and heard prefix,
+//!   and invariants 2, 3 and 9 in the world's own check (`it::barge_in`), and
 //!   `it::turn::exhaustive` to depth 6, or to the depth in `EILEEN_EXHAUSTIVE_DEPTH` (12 nightly);
 //!   invariant 17 over handoffs (`it::handoff`, `it::pr_seeds::handoffs`), and invariant 18 over
 //!   outside agents (`it::guest`, `it::pr_seeds::guests`).

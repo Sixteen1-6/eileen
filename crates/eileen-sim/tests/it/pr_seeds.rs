@@ -8,7 +8,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use eileen_contracts::core_io::{Input, PlaybackEvent};
+use eileen_contracts::core_io::{Input, PlaybackEvent, UserInput};
 use eileen_contracts::speech::VoiceEvent;
 use eileen_sim::faults::SITES;
 use eileen_sim::profile::names;
@@ -132,27 +132,52 @@ profiles! {
     media_playing = "media-playing";
     low_memory = "low-memory";
     room_talk = "room-talk";
+    flaky_hud = "flaky-hud";
 }
 
 with_seeds!(tests_apart! handoffs = check_handoffs;);
 with_seeds!(tests_apart! guests = check_guests;);
 
+/// What of `wanted`, fault sites and names of clicks on the HUD that a hand makes, no pull request
+/// seed of `profile` reaches.
+fn missed(profile: &str, mut wanted: BTreeSet<&'static str>) -> BTreeSet<&'static str> {
+    let profile = Profile::load(profile).unwrap();
+    for seed in PR_SEEDS {
+        if wanted.is_empty() {
+            break;
+        }
+        let report = run_seed(&profile, *seed, None).unwrap();
+        for fault in &report.faults {
+            wanted.remove(fault.site.as_str());
+        }
+        for record in &report.inputs {
+            if let Input::User(UserInput::Hud { input, physical: true }) = &record.input {
+                wanted.retain(|name| !format!("{input:?}").starts_with(name));
+            }
+        }
+    }
+    wanted
+}
+
+/// The world's fault sites whose names start with `part`.
+fn sites(part: &str) -> BTreeSet<&'static str> {
+    SITES.iter().map(|(site, _)| *site).filter(|site| site.starts_with(part)).collect()
+}
+
 /// What the invariants say of a brain that fails holds for nothing unless a seed makes one fail in
 /// each way. This profile has every fault on.
 #[test]
 fn the_seeds_reach_every_fault_of_the_brain() {
-    let profile = Profile::load("flaky-sidecars").unwrap();
-    let sites = SITES.iter().map(|(site, _)| *site);
-    let mut left: BTreeSet<_> = sites.filter(|site| site.starts_with("sim.brain.")).collect();
-    for seed in PR_SEEDS {
-        if left.is_empty() {
-            break;
-        }
-        for fault in run_seed(&profile, *seed, None).unwrap().faults {
-            left.remove(fault.site.as_str());
-        }
-    }
-    assert_eq!(left, BTreeSet::new(), "no seed reaches these");
+    assert_eq!(missed("flaky-sidecars", sites("sim.brain.")), BTreeSet::new());
+}
+
+/// The same for the HUD's process, and for the clicks that the core acts on.
+#[test]
+fn the_seeds_reach_every_fault_of_the_hud_and_every_click_on_it() {
+    let mut wanted = sites("sim.hud.");
+    assert_eq!(wanted.len(), 3, "{wanted:?}");
+    wanted.extend(["Mute", "Unmute", "DismissPanel", "RunHeardLine", "Approve", "Deny"]);
+    assert_eq!(missed("flaky-hud", wanted), BTreeSet::new());
 }
 
 /// What the invariants say of words that no speaker plays holds for nothing unless a seed loses the

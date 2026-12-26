@@ -3,14 +3,15 @@
 //! [`CoreRng`]), the `sim` fuzz target (the fuzzer's bytes are the buffer) and later a
 //! minimiser (a shorter buffer is a smaller run).
 //!
-//! The generator draws what the user and the PC do: the speech process's turn events (speech
-//! start, partial, speech end, end of turn) over one turn at a time, some of them named, some
-//! room talk, speech over Eileen with the barge-in windows the speech process judges in it, the
-//! user's mute, unmute and toggle, typed and command-line text, the dictation key, playback
-//! faults (a device change, a stall), what the PC and the room do (other audio starting and
-//! stopping, physical input, another app taking the microphone), and the passing of time to the
-//! core's next timer. What answers the core (the speech process's clauses, playback reports,
-//! the brain, workers, memory readings) comes from the world's parts, not from here.
+//! The generator draws what the user and the PC do: the speech process's turn events (speech start,
+//! partial, speech end, end of turn) over one turn at a time, some of them named, some room talk,
+//! speech over Eileen with the barge-in windows the speech process judges in it, the user's mute,
+//! unmute and toggle, typed and command-line text, the dictation key, clicks on what the HUD shows
+//! ([`Generator::sees`]), playback faults (a device change, a stall), what the PC and the room do
+//! (other audio starting and stopping, physical input, another app taking the microphone), and the
+//! passing of time to the core's next timer. What answers the core (the speech process's clauses,
+//! playback reports, the brain, workers, memory readings) comes from the world's parts, not from
+//! here.
 //!
 //! Speech over Eileen is paced, not drawn: once the user starts speaking over her, a window
 //! comes every [`WINDOW_MS`] until the speech's windows are spent, the user stops or she does
@@ -20,7 +21,7 @@
 
 use arbitrary::Unstructured;
 use eileen_contracts::core_io::{ActivityEvent, Input, KeyEdge, PlaybackEvent, UserInput};
-use eileen_contracts::hud::HudInput;
+use eileen_contracts::hud::{HudInput, HudState, MicState};
 use eileen_contracts::ids::{ApprovalId, Personal, SpeakId, TurnId};
 use eileen_contracts::speech::{TurnEndReason, VoiceEvent};
 use eileen_stdx::rng::CoreRng;
@@ -59,7 +60,7 @@ const ANSWERS: &[&str] = &["yes", "Eileen, yes", "yes, go ahead", "no", "no, tha
 pub enum InputKind {
     /// A speech process turn event.
     Voice,
-    /// A user input (mute, text, the dictation key).
+    /// A user input (mute, text, the dictation key, a click on the HUD).
     User,
     /// Playback accounting.
     Playback,
@@ -91,8 +92,8 @@ struct Over {
 
 /// What the generator keeps between inputs, so turns and utterances stay coherent: an end of
 /// turn names the turn its speech start minted, speech over Eileen sends its windows at the
-/// speech process's pace, and other audio and the microphone's other user stop only after they
-/// started.
+/// speech process's pace, other audio and the microphone's other user stop only after they
+/// started, and a click is one that the HUD offered.
 #[derive(Debug)]
 pub struct Generator {
     turn: Option<TurnId>,
@@ -103,6 +104,9 @@ pub struct Generator {
     mic_elsewhere: bool,
     /// Her question that the HUD shows, which the user can answer.
     question: Option<ApprovalId>,
+    /// What the HUD's process shows now, and what it showed at the click before.
+    shown: Option<HudState>,
+    seen: Option<HudState>,
 }
 
 impl Default for Generator {
@@ -125,12 +129,17 @@ impl Generator {
             other_audio,
             mic_elsewhere: false,
             question: None,
+            shown: None,
+            seen: None,
         }
     }
 
-    /// The HUD shows `question`, or none: what is drawn next can answer it.
-    pub const fn sees(&mut self, question: Option<ApprovalId>) {
+    /// What the user has before them at the next draw. Where a process shows the HUD that is what it
+    /// has `shown`, nothing while it is down, and they click on that. In a run without one it is her
+    /// `question`, which they can answer.
+    pub fn sees(&mut self, question: Option<ApprovalId>, shown: Option<&HudState>) {
         self.question = question;
+        self.shown = shown.cloned();
     }
 
     /// The turn the next voice event belongs to, if one is open.
@@ -282,9 +291,26 @@ impl Generator {
         Ok(Input::Voice(event))
     }
 
-    /// What the user does with the keyboard and the mouse. While her question is on the HUD that
-    /// can be its answer, or a click that a program made up, which is none.
-    fn user(&self, bytes: &mut Unstructured<'_>) -> arbitrary::Result<Input> {
+    /// What the user does with the keyboard and the mouse, now and then a click on what the HUD's
+    /// process shows.
+    fn user(&mut self, bytes: &mut Unstructured<'_>) -> arbitrary::Result<Input> {
+        let Some(shown) = self.shown.take() else { return self.answer(bytes) };
+        if !bytes.ratio(1_u8, 3)? {
+            return user(bytes);
+        }
+        // Now and then the click was aimed at the picture of the one before.
+        let seen = match self.seen.take() {
+            Some(seen) if bytes.ratio(1_u8, 4)? => seen,
+            Some(_) | None => shown,
+        };
+        let input = click(bytes, &seen)?;
+        self.seen = Some(seen);
+        Ok(input)
+    }
+
+    /// The same in a run without that process. While she asks something it can be the answer, or a
+    /// click that a program made up, which is none.
+    fn answer(&self, bytes: &mut Unstructured<'_>) -> arbitrary::Result<Input> {
         let Some(id) = self.question else { return user(bytes) };
         if !bytes.ratio(1, 3)? {
             return user(bytes);
@@ -349,6 +375,28 @@ fn user(bytes: &mut Unstructured<'_>) -> arbitrary::Result<Input> {
         _ => UserInput::DictationKey(if bytes.arbitrary()? { KeyEdge::Down } else { KeyEdge::Up }),
     };
     Ok(Input::User(input))
+}
+
+/// A click on one of the things that the HUD offers in `state`, by the user's hand or by a program.
+fn click(bytes: &mut Unstructured<'_>, state: &HudState) -> arbitrary::Result<Input> {
+    let mut offers = vec![if state.mic == MicState::Muted {
+        HudInput::Unmute { epoch: state.mute.epoch }
+    } else {
+        HudInput::Mute
+    }];
+    if state.panel.is_some() {
+        offers.push(HudInput::DismissPanel);
+    }
+    for asked in &state.approvals {
+        offers.extend([HudInput::Approve(asked.id), HudInput::Deny(asked.id)]);
+    }
+    if let Some(heard) = &state.heard
+        && heard.addressed == Some(false)
+    {
+        offers.push(HudInput::RunHeardLine { turn: heard.turn });
+    }
+    let input = bytes.choose(&offers)?.clone();
+    Ok(Input::User(UserInput::Hud { input, physical: bytes.arbitrary()? }))
 }
 
 /// A playback fault. The device's own reports (played, paused, stopped, drained) come from the

@@ -5,7 +5,8 @@
 //!
 //! - The speech process answers `Speak` with one `ClauseReady` per clause, a synthesis time
 //!   apart, then `SpeakDone`; `Cancel` drops what it has not delivered. While it is not ready the
-//!   audio component answers `Speak` with `SpeakDone` and no clause. It lives as a [`Child`] does.
+//!   audio component answers `Speak` with `SpeakDone` and no clause. It lives as a [`Child`] does,
+//!   and so does the HUD's process, in a run that has one.
 //! - The device plays the clauses whose `ClauseReady` was delivered, in 10 ms callbacks of
 //!   240 samples (24 kHz), reports `Played` at most every 50 ms, and honours `Duck`, `Pause`
 //!   (with a `Paused` report), `Resume` and `Stop` (with a `Stopped` report). It reports
@@ -80,6 +81,8 @@ const SAMPLES_PER_CHAR: u32 = 1_600;
 const SYNTH_MS: u64 = 60;
 /// How long the speech process takes from `Start` or `Restart` to `Ready`, ms.
 pub const LOAD_MS: u64 = 2_000;
+/// How long the HUD's process takes from `Start` or `Restart` to `Ready`, ms.
+pub const HUD_LOAD_MS: u64 = 300;
 /// How long the brain takes to its first text, and between deltas, ms, unless the profile
 /// says otherwise.
 const BRAIN_FIRST_MS: u64 = 800;

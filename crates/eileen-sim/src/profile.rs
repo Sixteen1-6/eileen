@@ -6,9 +6,9 @@
 //! regenerated with `eileen-sim --print-schema`).
 //!
 //! The profiles of section 4.7 built so far: `default`, `barge-in-heavy`, `many-jobs`,
-//! `flaky-sidecars`, `media-playing` and `low-memory`, and `room-talk` for speech without the name.
-//! `heavy-app` and `roomy` follow with the machine's facts (`wp1/machine-fit`), whose fixture
-//! machines they run on.
+//! `flaky-sidecars`, `media-playing`, `low-memory` and `flaky-hud`, and `room-talk` for speech
+//! without the name. `heavy-app` and `roomy` follow with the machine's facts (`wp1/machine-fit`),
+//! whose fixture machines they run on.
 
 use std::fmt;
 
@@ -24,6 +24,7 @@ const PROFILES: &[(&str, &str)] = &[
     ("media-playing", include_str!("../profiles/media-playing.toml")),
     ("low-memory", include_str!("../profiles/low-memory.toml")),
     ("room-talk", include_str!("../profiles/room-talk.toml")),
+    ("flaky-hud", include_str!("../profiles/flaky-hud.toml")),
 ];
 
 /// One simulation profile.
@@ -52,6 +53,9 @@ pub struct Profile {
     /// Other audio (a video, music) is playing when the run starts.
     #[serde(default)]
     pub media_at_start: bool,
+    /// The core has a HUD, whose process it starts and keeps alive.
+    #[serde(default)]
+    pub hud: bool,
     /// The PC the world simulates.
     pub pc: PcProfile,
     /// What Eileen's own processes hold in memory.
@@ -369,7 +373,8 @@ mod tests {
                 "flaky-sidecars",
                 "media-playing",
                 "low-memory",
-                "room-talk"
+                "room-talk",
+                "flaky-hud"
             ],
             "heavy-app and roomy follow with the machine's facts"
         );

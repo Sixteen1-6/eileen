@@ -229,7 +229,8 @@ fn draw(
 ) -> Input {
     let now_ms = world.now_ms();
     let speaking = world.device().speaking();
-    generator.sees(world.hud().and_then(|hud| hud.approvals.first()).map(|asked| asked.id));
+    let asked = world.hud().filter(|_| !profile.hud).and_then(|hud| hud.approvals.first());
+    generator.sees(asked.map(|asked| asked.id), world.hud_shown());
     let drawn = generator.next(bytes, &profile.input_mix, now_ms, world.id_rng(), &speaking);
     match drawn {
         Ok((_, Some(input))) => input,

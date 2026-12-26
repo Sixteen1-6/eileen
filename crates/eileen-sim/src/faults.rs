@@ -56,6 +56,13 @@ pub const SPEECH_HANG: &str = "sim.speech.hang";
 /// The speech process's load takes [`crate::parts::SLOW_LOAD_MS`] longer. Reached at each
 /// `Start` and `Restart`.
 pub const SPEECH_SLOW_LOAD: &str = "sim.speech.slow_load";
+/// The HUD's process crashes. Reached at each heartbeat it sends.
+pub const HUD_CRASH: &str = "sim.hud.crash";
+/// The HUD's process hangs and sends nothing more. Reached at each heartbeat it sends.
+pub const HUD_HANG: &str = "sim.hud.hang";
+/// The HUD's process crashes, and the next one takes [`crate::parts::SLOW_LOAD_MS`] longer to load.
+/// Reached at each heartbeat it sends, since a run starts too few processes to reach it there.
+pub const HUD_SLOW_LOAD: &str = "sim.hud.slow_load";
 /// A worker session stops part way through its job. Reached at each `WorkerCmd::Bind`.
 pub const WORKER_CRASH: &str = "sim.worker.crash";
 /// A worker session takes [`crate::parts::SLOW_WORKER_MS`] longer over its job. Reached at
@@ -88,6 +95,9 @@ pub const SITES: &[(&str, &str)] = &[
     (SPEECH_CRASH, "the speech process crashed"),
     (SPEECH_HANG, "the speech process hung"),
     (SPEECH_SLOW_LOAD, "the speech process loaded slowly"),
+    (HUD_CRASH, "the HUD's process crashed"),
+    (HUD_HANG, "the HUD's process hung"),
+    (HUD_SLOW_LOAD, "the HUD's process crashed, and the next one loaded slowly"),
     (WORKER_CRASH, "the worker session stopped part way"),
     (WORKER_SLOW, "the worker session ran slowly"),
     (WORKER_NO_ANSWER, "a worker's calls to the model got no answer"),

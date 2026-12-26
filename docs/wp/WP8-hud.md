@@ -963,6 +963,12 @@ is still open. The platform-neutral parts that need no window are built ahead of
   - Nothing waits for the HUD. While it is gone Eileen listens, speaks and works, and the end of its
     process touches neither what she hears nor what she says
     (`a_hud_that_ends_takes_nothing_else_with_it`).
+  - **In the simulator.** The profile `flaky-hud` has a HUD whose process crashes, hangs and loads
+    slowly at random, while the user and a program click on what it shows, now and then on the
+    picture before. Its seeds run with every pull request, and a test sees to it that they reach
+    each of these faults and each click that the core acts on
+    (`the_seeds_reach_every_fault_of_the_hud_and_every_click_on_it`). The other profiles stay
+    without a HUD, so that the failures stored for them replay as they were found.
 
 - On the strip, the rows that change most often come last: controls first (the mic, approvals,
   the lease, queued jobs, the open panel, Back and "Save a test"), then the heard words, which

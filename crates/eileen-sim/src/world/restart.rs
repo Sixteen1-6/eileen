@@ -37,18 +37,18 @@ impl World {
         self.restart_core_from(snapshot);
     }
 
-    /// The core restarts from `snapshot`, which a test may have taken earlier. Every child of
-    /// the old core goes with it, as its kill-on-close Job Object has them: the speech process,
-    /// the brain's processes and every worker session, with everything they had not sent, the
-    /// playback device's utterances and the core's timers. The new core's random numbers start
+    /// The core restarts from `snapshot`, which a test may have taken earlier. Every child of the
+    /// old core goes with it, as its kill-on-close Job Object has them: the speech process, the
+    /// HUD's, the brain's processes and every worker session, with everything they had not sent,
+    /// the playback device's utterances and the core's timers. The new core's random numbers start
     /// again from the seed, so only the snapshot keeps its IDs apart from the old core's. The
-    /// runtime starts a fresh primary brain for it and tells it what the PC is doing now, and
-    /// the next input the core takes is its first. Invariant 9's call watch keeps whether the
+    /// runtime starts a fresh primary brain for it and tells it what the PC is doing now, and the
+    /// next input the core takes is its first. Invariant 9's call watch keeps whether the
     /// microphone is taken and forgets the turns the old core heard; its mute watch takes the
-    /// snapshot's mute and the new device's capture, the watches of 2 and 3 forget the old
-    /// core's utterance, invariant 11's forgets the old core's answers and turns, and invariant
-    /// 19's the question it waited for, which goes with its brain. Invariant 20's keeps which turns
-    /// the brain must never get.
+    /// snapshot's mute and the new device's capture, the watches of 2 and 3 forget the old core's
+    /// utterance, invariant 11's forgets the old core's answers and turns, and invariant 19's the
+    /// question it waited for, which goes with its brain. Invariant 20's keeps which turns the brain
+    /// must never get.
     pub fn restart_core_from(&mut self, snapshot: CoreSnapshotV1) {
         let muted = snapshot.muted;
         // The core's own counter (`eileen_core`'s `mute` module), absent from older snapshots.
@@ -64,6 +64,7 @@ impl World {
             self.child(SidecarId::Speech, ChildEvent::Down);
         }
         self.speech.core_gone(&mut self.due);
+        self.hud_gone();
         self.device = Device::new();
         self.speech_queue.clear();
         self.brain.core_gone(self.now_ms, &mut self.due);
