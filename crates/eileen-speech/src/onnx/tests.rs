@@ -52,6 +52,13 @@ fn a_model_that_is_no_graph_is_refused_by_the_open_library() {
     assert!(matches!(refused, LoadError::Model(_)), "{refused}");
 }
 
+#[test]
+fn a_large_model_s_weights_are_packed_once_on_linux_and_never_kept_twice_elsewhere() {
+    let once = [("session.use_device_allocator_for_initializers", "1")];
+    assert_eq!(large_entries(true), once, "and nothing turns the packing off");
+    assert_eq!(large_entries(false), [("session.disable_prepacking", "1")]);
+}
+
 /// A folder of its own under the system's one for temporary files, gone with the value.
 struct Folder(PathBuf);
 

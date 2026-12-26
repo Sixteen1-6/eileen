@@ -44,9 +44,7 @@ pub(crate) fn session(
 }
 
 /// [`session`] for a model too large to be in memory twice: ONNX Runtime reads the file itself,
-/// and keeps its weights as they are. Left to itself it also packs a copy of each weight for its
-/// matrix kernels, which for Nemotron's encoder doubled the process to 1.95 GB on an Apple
-/// silicon Mac, against 0.99 to 1.01 GB without, for runs about a third slower.
+/// and [`large_entries`] says what it does with the weights.
 ///
 /// Its bytes are then not the ones that were hashed but those the path has a moment later. What
 /// that leaves open is written at [`CheckedFile`]. A graph may also keep its weights in files
@@ -63,7 +61,7 @@ pub(crate) fn open_file(
     outputs: &[&str],
 ) -> Result<Session, LoadError> {
     library::open()?;
-    expected(unpacked(threads)?.commit_from_file(model.path())?, inputs, outputs)
+    expected(large(threads)?.commit_from_file(model.path())?, inputs, outputs)
 }
 
 /// The session, when its model takes `inputs` and gives `outputs`.
@@ -86,9 +84,30 @@ fn quiet(threads: usize) -> ort::Result<SessionBuilder> {
         .with_inter_op_spinning(false)?)
 }
 
-/// [`quiet`], with each weight kept once.
-fn unpacked(threads: usize) -> ort::Result<SessionBuilder> {
-    Ok(quiet(threads)?.with_config_entry("session.disable_prepacking", "1")?)
+/// [`quiet`], with [`large_entries`] for this system.
+fn large(threads: usize) -> ort::Result<SessionBuilder> {
+    let mut builder = quiet(threads)?;
+    for (key, value) in large_entries(cfg!(target_os = "linux")) {
+        builder = builder.with_config_entry(key, value)?;
+    }
+    Ok(builder)
+}
+
+/// What a large model's session is told of its weights, in the keys of ONNX Runtime's
+/// [header](https://github.com/microsoft/onnxruntime/blob/v1.28.2/include/onnxruntime/core/session/onnxruntime_session_options_config_keys.h).
+/// ONNX Runtime packs weights for its matrix kernels, once at load or again in every run.
+///
+/// - On Linux, once: the outputs are the same bits and each run is about a sixth shorter. The
+///   weights are allocated one by one, so that those it packed are freed, and glibc gives them
+///   back to the system under the two variables the core starts the speech process with.
+/// - Elsewhere, in every run, so that the packed copy is not kept as well: it took the process to
+///   1.95 GB on an Apple silicon Mac, against 0.99 to 1.01 GB. Windows was not measured.
+const fn large_entries(linux: bool) -> &'static [(&'static str, &'static str)] {
+    if linux {
+        &[("session.use_device_allocator_for_initializers", "1")]
+    } else {
+        &[("session.disable_prepacking", "1")]
+    }
 }
 
 /// The values of the output `name`.
