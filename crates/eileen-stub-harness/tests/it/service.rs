@@ -2,9 +2,13 @@
 //! claude CLI's lines for the brain and the worker driver (BUILD.md sections 2.3 and 3.3.8).
 
 use std::fs;
+use std::sync::Arc;
 
 use eileen_contracts::harness::{BrainEvent, FailedCall, ServiceProblem, WorkerEvent};
 use eileen_contracts::ids::{TurnId, WallTime};
+use eileen_contracts::jobs::{PaidCredits, PlanUsage};
+use eileen_harness::{ClaudeWorker, HarnessConfig, stream};
+use eileen_trace::Redactor;
 use serde_json::{Value, json};
 
 use super::brain::{
@@ -12,7 +16,7 @@ use super::brain::{
     streamed,
 };
 use super::signed_out::{BUSY, given_up};
-use super::worker::{Scratch, cancel, events_until, script, started};
+use super::worker::{HANG, Scratch, cancel, config, events_until, script, start_and_bind, started};
 
 /// The CLI's line that a call got no answer and is tried again.
 fn retry(cause: &str, error_status: Option<u16>, retry_delay_ms: u32) -> Value {
@@ -76,20 +80,71 @@ async fn a_brain_tells_that_its_answer_starts_over() {
     finish_answer(&mut brain, TURN_ONE, &["It is ", "half past three."]).await;
 }
 
+/// In 2100, so a window has yet to reset whenever this runs.
+const RESETS_AT: i64 = 4_102_444_800;
+
+/// The CLI's line about the five-hour window, which is used up, and whether credits pay for more.
+fn used_up(on_credits: bool) -> Value {
+    let overage = if on_credits { "allowed" } else { "rejected" };
+    json!({ "type": "rate_limit_event", "rate_limit_info": {
+        "status": "rejected", "rateLimitType": "five_hour", "resetsAt": RESETS_AT,
+        "overageStatus": overage, "isUsingOverage": on_credits } })
+}
+
+/// The plan's usage once [`used_up`] was read.
+fn usage(on_credits: bool) -> PlanUsage {
+    let resets_at = Some(WallTime(RESETS_AT * 1_000_000));
+    let paid = PaidCredits { model_only: false, resets_at };
+    let on_credits = on_credits.then_some(paid);
+    PlanUsage { five_hour_pct: Some(100), resets_at, on_credits, ..PlanUsage::default() }
+}
+
+/// The first answer that credits paid for is the first sign of it, so it comes before the end.
+#[tokio::test]
+async fn a_brain_tells_of_paid_credits_before_the_end_of_the_answer_they_paid_for() {
+    let dir = Scratch::new();
+    let mut brain = ready(&dir, &played(TURNS, &[used_up(true)], 2)).await;
+    prompt(&mut brain, TURN_ONE, "What time is it?").await;
+    assert_eq!(next(&mut brain).await, Some(BrainEvent::RateLimit(usage(true))));
+    finish_answer(&mut brain, TURN_ONE, &["It is ", "half past three."]).await;
+}
+
+/// Each hears of one window alone, and only when something about it is new.
+#[tokio::test]
+async fn two_workers_share_what_they_hear_of_the_plan() {
+    let hold = fs::read_to_string(script("driver-hold.ndjson")).unwrap();
+    let week = json!({ "type": "rate_limit_event", "rate_limit_info": { "status": "allowed",
+        "rateLimitType": "seven_day", "utilization": 0.4, "resetsAt": RESETS_AT + 60 } });
+    let [message, result] = given_up(BUSY.0, BUSY.1);
+    let account = stream::Plan::default();
+    for (line, heard) in
+        [(used_up(true), usage(true)), (week, PlanUsage { seven_day_pct: Some(40), ..usage(true) })]
+    {
+        let dir = Scratch::new();
+        let path = dir.join("plan.ndjson");
+        let lines = [line, message.clone(), result.clone()];
+        fs::write(&path, played(&hold, &lines, second_turn(&hold))).unwrap();
+        let cfg = config(&dir, path.to_str().unwrap(), HANG);
+        let cfg = HarnessConfig { plan: account.clone(), ..cfg };
+        let mut worker = ClaudeWorker::new(cfg, Arc::new(Redactor::new()));
+        start_and_bind(&mut worker).await;
+        let of_the_plan = |event: &WorkerEvent| matches!(event, WorkerEvent::RateLimit(_));
+        let events = events_until(&mut worker, of_the_plan).await;
+        assert_eq!(events.last(), Some(&WorkerEvent::RateLimit(heard)));
+        cancel(&mut worker).await;
+    }
+}
+
 #[tokio::test]
 async fn a_brain_tells_why_a_call_was_given_up_and_answers_the_next_question() {
-    // In 2100, so the window has yet to reset whenever this runs.
-    let resets_at = 4_102_444_800;
-    let refused = json!({ "type": "rate_limit_event", "rate_limit_info": {
-        "status": "rejected", "rateLimitType": "five_hour", "resetsAt": resets_at,
-        "overageStatus": "rejected", "isUsingOverage": false } });
     let [message, result] =
         given_up("rate_limit", "You've hit your session limit \u{b7} resets 3:45pm");
     let dir = Scratch::new();
-    let lines = played(TURNS, &[refused, message, result], second_turn(TURNS));
+    let lines = played(TURNS, &[used_up(false), message, result], second_turn(TURNS));
     let mut brain = ready(&dir, &lines).await;
     prompt(&mut brain, TURN_ONE, "What time is it?").await;
-    let resets_at = Some(WallTime(resets_at * 1_000_000));
+    assert_eq!(next(&mut brain).await, Some(BrainEvent::RateLimit(usage(false))));
+    let resets_at = usage(false).resets_at;
     let limit = ServiceProblem::LimitReached { model_only: false, resets_at };
     assert_eq!(next(&mut brain).await, Some(told(TURN_ONE, Some(failed(limit, None)))));
     let end = next(&mut brain).await;
