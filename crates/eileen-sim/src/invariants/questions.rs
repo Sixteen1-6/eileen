@@ -52,16 +52,18 @@ use eileen_contracts::core_io::{
 };
 use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot, ServiceProblem};
 use eileen_contracts::hud::{HudInput, HudPanel, HudState, MicState};
-use eileen_contracts::ids::{Envelope, JobId, TraceCtx, TurnId};
+use eileen_contracts::ids::{Envelope, JobId, SpeakId, TraceCtx, TurnId};
 use eileen_contracts::jobs::{CallOrigin, Job, JobKind, JobStatus};
 use eileen_contracts::speech::SpeechCmd;
 
 use super::anew::Messages;
-use super::service::{Calls, Outage, cause, trying};
+use super::says_something;
+use super::service::{Calls, Outage, cause};
 use super::speaker::{AFTER_A_CALL, Speaker};
 use super::speeds::deep_answer_asked_for;
-use super::{Violation, says_something};
-use crate::parts::{Due, UNSURE};
+use crate::parts::UNSURE;
+
+mod check;
 
 /// The longest a question waits to be sent, ms: the core's own limit for the device's report of
 /// where Eileen's speech stopped, which goes to the brain with the question.
@@ -447,19 +449,7 @@ impl QuestionWatch {
                 }
             }
             Effect::Speech(SpeechCmd::Speak { speak, clauses, .. }) => {
-                self.speaker.says(*speak, ctx, clauses);
-                if clauses.iter().any(|clause| says_something(clause)) {
-                    let words = clauses.join(" ");
-                    let mut wrong = None;
-                    for asked in self.questions().filter(|asked| ctx.turn == Some(asked.turn)) {
-                        asked.said.extend([words.as_str(), " "]);
-                        asked.in_words = true;
-                        wrong = wrong.or(asked.messages.says(*speak, clauses));
-                    }
-                    self.step.wrong = self.step.wrong.or(wrong.zip(ctx.turn));
-                    self.answered(ctx.turn, &words);
-                    self.step.replaced |= self.step.goes_on;
-                }
+                self.speaks(ctx, *speak, clauses);
             }
             Effect::Audio(AudioCmd::Earcon(Earcon::Routed)) => {
                 self.step.earcon = true;
@@ -518,6 +508,26 @@ impl QuestionWatch {
             | Effect::Notify(_)
             | Effect::Machine(_) => {}
         }
+    }
+
+    /// `clauses` go to her voice, for `ctx`.
+    fn speaks(&mut self, ctx: TraceCtx, speak: SpeakId, clauses: &[String]) {
+        self.speaker.says(speak, ctx, clauses);
+        if !clauses.iter().any(|clause| says_something(clause)) {
+            return;
+        }
+        let words = clauses.join(" ");
+        let mut wrong = None;
+        for asked in self.questions().filter(|asked| ctx.turn == Some(asked.turn)) {
+            asked.said.extend([words.as_str(), " "]);
+            asked.in_words = true;
+            wrong = wrong.or_else(|| asked.messages.says(speak, clauses));
+        }
+        if self.step.wrong.is_none() {
+            self.step.wrong = wrong.zip(ctx.turn);
+        }
+        self.answered(ctx.turn, &words);
+        self.step.replaced |= self.step.goes_on;
     }
 
     /// Follows an event about `ctx`.
@@ -645,143 +655,6 @@ impl QuestionWatch {
             self.aloud = false;
             self.speaker.answered(turn);
             self.step.words.push_str(words);
-        }
-    }
-
-    /// Invariant 19 after the step at `now_ms`: `waiting` lists the turns whose `brain.turn` span
-    /// is open, and `due` holds what the simulated parts have still to send.
-    pub(crate) fn check(
-        &mut self,
-        now_ms: u64,
-        waiting: &[String],
-        due: &Due,
-    ) -> Result<(), Violation> {
-        let fail = |detail: String| Err(Violation::new(Self::N, Self::NAME, detail));
-        let step = std::mem::take(&mut self.step);
-        let line = self.hud.as_ref().and_then(line_of);
-        // Taken back for no other question or command: the core gave up on it.
-        let given_up = step.taken_back.as_ref().filter(|asked| !step.replaces(asked));
-        if let Some(Asked { turn, calls, .. }) = given_up
-            && !calls.are_over(now_ms)
-        {
-            return fail(format!(
-                "{turn} was taken back from the brain for nothing else at {now_ms} ms: {calls:?}"
-            ));
-        }
-        if let Some(ended) = step.ended.as_ref().or(given_up) {
-            let turn = ended.turn;
-            let there = ended.unsure && line.is_some_and(|line| ended.is_told_by(line));
-            // The first answer was, and the second had nothing to tell.
-            let first_only = ended.messages.any_lost() && !ended.has_an_answer();
-            if !ended.told && !there && !first_only {
-                return fail(format!(
-                    "the brain is done with {turn} and the user was told nothing"
-                ));
-            }
-            if ended.calls.are_late(now_ms) {
-                return fail(format!("{turn} still waited at {now_ms} ms: {:?}", ended.calls));
-            }
-            let gave_up = given_up.is_some() || (step.failed && ended.calls.are_given_up());
-            let problem = ended.calls.problem().filter(|_| gave_up);
-            let spoken = if gave_up { ended.whole_sentences() } else { ended.spoken() };
-            if let Some(said) = self.speaker.cut_off(turn)
-                && let Some(more) = spoken.strip_prefix(&words(said.lines()))
-                && !words(line.unwrap_or_default().lines()).contains(more.trim())
-            {
-                return fail(format!(
-                    "no speaker took the answer to {turn}, and {more:?} did not follow on the line"
-                ));
-            }
-            if let Some(problem) = problem {
-                let known = self.outage.is_some_and(|outage| outage.is_known(problem));
-                if let Some(wrong) = step.misses(ended, problem, known) {
-                    return fail(format!("{turn} {wrong} {:?}", step.words));
-                }
-                if let Some(outage) = self.outage.as_mut()
-                    && step.words.contains(cause(problem))
-                {
-                    outage.tells(problem);
-                }
-            }
-        }
-        if let Some((wrong, turn)) = step.wrong {
-            return fail(format!("the answer to {turn} {wrong}: {:?}", step.words));
-        }
-        let panel = self.hud.as_ref().and_then(|hud| hud.panel.as_ref());
-        let panel = if let Some(HudPanel::Markdown(text)) = panel { text.get() } else { "" };
-        for asked in self.asked.iter().chain(&step.ended).filter(|asked| !asked.is_stopped()) {
-            let shown = [step.words.as_str(), line.unwrap_or_default(), panel];
-            if let Some(left) =
-                shown.into_iter().find_map(|shown| asked.messages.left_in(&asked.text, shown))
-            {
-                let turn = asked.turn;
-                return fail(format!("the answer to {turn} came anew, and {left:?} is still told"));
-            }
-        }
-        if let Some(turn) = step.unspoken {
-            return fail(format!("the HUD's line has an answer to {turn} that she did not say"));
-        }
-        if let Some(turn) = step.taken
-            && (self.speaker.gone() || !step.earcon)
-        {
-            let cued = line == Some(CUE);
-            let older_stays = step.unsure && step.earcon && line.is_some() && !step.shown;
-            if !cued && !older_stays {
-                return fail(format!("{turn} was taken for the brain and nothing said so"));
-            }
-            if let Some(routed) = &mut self.routed {
-                routed.cued = cued;
-            }
-        }
-        if let (Some(routed), Some(_), Some(calls)) = (&mut self.routed, step.taken, step.calls) {
-            routed.calls = calls;
-        }
-        if let Err(detail) = self.speaker.check(now_ms, self.hud.as_ref()) {
-            return fail(detail);
-        }
-        // For talk that may not be for Eileen, the words that nobody heard are worth more.
-        let may_give_way = self.asked.as_ref().is_some_and(|asked| asked.unsure);
-        let gives_way = may_give_way && self.speaker.left_words();
-        if step.cued && !gives_way && line.is_some_and(|line| line != CUE) {
-            return fail(format!("a question is asked with {line:?} in place of the cue"));
-        }
-        let asked = self.asked.as_ref().map(|asked| asked.turn.to_string());
-        if !waiting.iter().eq(asked.iter()) {
-            return fail(format!(
-                "the core waits for {waiting:?}, and the brain was asked {asked:?}"
-            ));
-        }
-        if step.sent
-            && let Some(asked) = &self.asked
-            && !due.any(|input| matches!(input, Input::Brain(event) if asked.ended_by(event)))
-        {
-            let Asked { turn, instance, .. } = asked;
-            return fail(format!("{turn} went to brain process {instance}, which never ends it"));
-        }
-        let mut trying_again = None;
-        if let Some(asked @ Asked { turn, calls, .. }) = &self.asked {
-            if calls.last_too_long(now_ms) {
-                return fail(format!("{turn} still waits for an answer at {now_ms} ms: {calls:?}"));
-            }
-            let tries = calls.go_on() && !asked.is_stopped();
-            trying_again = calls.problem().filter(|_| tries).map(trying);
-            // Her own words are worth more, and may be older for talk that is not for Eileen.
-            let words = asked.in_words || asked.unsure;
-            let has_words = line.is_some_and(|line| words && !is_waiting(line));
-            if trying_again.is_some() && line != trying_again && !has_words {
-                return fail(format!(
-                    "{line:?} does not say that {turn} is tried again: {calls:?}"
-                ));
-            }
-        }
-        if line.is_some_and(|line| line.ends_with(TRYING)) && line != trying_again {
-            return fail(format!("the HUD says {line:?}, and nothing is tried again for that"));
-        }
-        match self.routed {
-            Some(Routed { turn, at_ms, .. }) if now_ms > at_ms.saturating_add(ASKED_WITHIN_MS) => {
-                fail(format!("{turn} was for the brain at {at_ms} ms and not asked by {now_ms} ms"))
-            }
-            Some(_) | None => Ok(()),
         }
     }
 }

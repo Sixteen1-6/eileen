@@ -62,7 +62,7 @@ impl Messages {
     }
 
     /// The model called a tool, so what comes after `text` is another message.
-    pub(super) const fn calls_a_tool(&mut self, text: &String) {
+    pub(super) const fn calls_a_tool(&mut self, text: &str) {
         self.begins = text.len();
     }
 
