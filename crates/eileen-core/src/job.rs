@@ -282,10 +282,12 @@ impl Core {
         Ok(turn)
     }
 
-    /// Only an opted-in follow-up with known room in the current plan window may run.
+    /// Only an opted-in follow-up with known room in the current plan window may run, and none that
+    /// would cost extra.
     fn can_anticipate(&self, at: WallTime) -> bool {
         let policy = self.config.config.anticipation;
         policy.enabled
+            && !self.credits.pay()
             && self.jobs.follow_up_available
             && self.plan_usage.five_hour_pct.is_some_and(|pct| pct < policy.max_plan_pct)
             && self.plan_usage.resets_at.is_none_or(|reset| reset > at)

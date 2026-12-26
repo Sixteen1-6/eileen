@@ -45,6 +45,10 @@ pub const BRAIN_NO_START: &str = "sim.brain.no_start";
 /// [`Outage`](crate::parts::Outage) can go, which is drawn. Reached at each `BrainCmd::Turn` that
 /// no other fault of the brain's takes.
 pub const BRAIN_NO_ANSWER: &str = "sim.brain.no_answer";
+/// Paid usage credits go on in the place of a used-up limit of the plan, and the answer tells of
+/// them, with one of a few resets, which is drawn. Reached at each `BrainCmd::Turn` that no other
+/// fault of the brain's takes.
+pub const BRAIN_PAID: &str = "sim.brain.paid";
 /// The speech process crashes. Reached at each heartbeat it sends.
 pub const SPEECH_CRASH: &str = "sim.speech.crash";
 /// The speech process hangs and sends nothing more. Reached at each heartbeat it sends.
@@ -76,6 +80,7 @@ pub const SITES: &[(&str, &str)] = &[
     (BRAIN_EMPTY, "the brain's turn ended with no words and no error"),
     (BRAIN_NO_START, "the brain's process exited, and the next one as it started"),
     (BRAIN_NO_ANSWER, "calls to the model got no answer"),
+    (BRAIN_PAID, "paid usage credits paid for the answer"),
     (SPEECH_CRASH, "the speech process crashed"),
     (SPEECH_HANG, "the speech process hung"),
     (SPEECH_SLOW_LOAD, "the speech process loaded slowly"),
