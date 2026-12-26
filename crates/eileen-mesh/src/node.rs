@@ -162,7 +162,7 @@ pub struct Peer {
     pub release: String,
     /// The version both speak from here on.
     pub version: u64,
-    can: BTreeMap<String, u64>,
+    pub(crate) can: BTreeMap<String, u64>,
 }
 
 impl Peer {

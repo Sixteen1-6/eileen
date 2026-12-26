@@ -109,6 +109,18 @@ fn a_box_has_room_for_the_lines_the_engine_counts_up_to_its_own_limit() {
 }
 
 #[test]
+fn a_line_wider_than_its_box_by_as_much_as_a_letter_does_not_show_whole() {
+    // At 100 percent body text is 14 pixels high.
+    for (width, shows) in
+        [(200, Shows::Whole), (203, Shows::Whole), (204, Shows::Cut), (u32::MAX, Shows::Cut)]
+    {
+        let engine = Always(Some(Extent { lines: 2, width }));
+        let words = Words::agreed("Send it", 200, BODY, 2, ctx(&engine));
+        assert_eq!((words.shows(), words.lines()), (shows, 2), "{width} pixels on 200");
+    }
+}
+
+#[test]
 fn whatever_the_engine_answers_everything_stays_in_place() {
     let answers = [
         None,

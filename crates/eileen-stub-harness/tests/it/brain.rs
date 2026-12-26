@@ -106,10 +106,16 @@ async fn delta(brain: &mut AnyBrain, turn: TurnId, expected: &str) {
     );
 }
 
+/// The rest of an answer, word by word, and the end of its text.
 async fn finish_answer(brain: &mut AnyBrain, turn: TurnId, deltas: &[&str]) {
     for expected in deltas {
         delta(brain, turn, expected).await;
     }
+    delta(brain, turn, "\n\n").await;
+    done(brain, turn).await;
+}
+
+async fn done(brain: &mut AnyBrain, turn: TurnId) {
     let done = next(brain).await;
     assert!(
         matches!(done, Some(BrainEvent::TurnDone {
@@ -196,15 +202,24 @@ async fn a_turn_takes_no_interrupt_before_its_own_init() {
     exited(&mut brain, BrainExit::Ordered).await;
 }
 
-/// The delta proves the driver has read the init and any preceding tool events. The stub
-/// leaves stdout open with nothing more to say.
-async fn stalled(dir: &Path, events: &[Value]) -> AnyBrain {
-    let mut lines = TURNS.lines();
-    let mut script = lines.by_ref().take(2).collect::<Vec<_>>().join("\n");
+/// A turn that gives these lines after its init. The stub leaves stdout open with nothing more to
+/// say.
+fn turn_with(events: &[Value]) -> String {
+    let mut script = TURNS.lines().take(2).collect::<Vec<_>>().join("\n");
     for event in events {
         write!(script, "\n{}", json!({"kind": "event", "json": event})).unwrap();
     }
-    write!(script, "\n{}", lines.find(|line| line.contains("text_delta")).unwrap()).unwrap();
+    script
+}
+
+/// The first line of the script that has `what` in it.
+fn line_with(what: &str) -> &'static str {
+    TURNS.lines().find(|line| line.contains(what)).unwrap()
+}
+
+/// The delta proves the driver has read the init and any preceding tool events.
+async fn stalled(dir: &Path, events: &[Value]) -> AnyBrain {
+    let script = format!("{}\n{}", turn_with(events), line_with("text_delta"));
     let mut brain = ready(dir, &script).await;
     prompt(&mut brain, TURN_ONE, "What time is it?").await;
     delta(&mut brain, TURN_ONE, "It is ").await;
@@ -267,6 +282,75 @@ async fn only_outstanding_eileen_tools_pause_the_silence_deadline() {
     time::advance(Duration::from_secs(31)).await;
     time::resume();
     exited(&mut brain, BrainExit::TimedOut).await;
+}
+
+/// Text that comes word by word.
+fn streamed(text: &str) -> Value {
+    json!({"type":"stream_event","event":{"type":"content_block_delta","index":0,
+        "delta":{"type":"text_delta","text":text}}})
+}
+
+/// The start or the end of something in a message that streams.
+fn partial(kind: &str) -> Value {
+    json!({"type":"stream_event","event":{"type":kind}})
+}
+
+/// A block the model has finished. The CLI writes it whole, before the end of the block's stream
+/// (the vendor's page on streamed output).
+fn whole(block: &Value) -> Value {
+    json!({"type":"assistant","message":{"role":"assistant","content":[block]}})
+}
+
+/// A turn in which she says something, looks something up and has a table for the answer.
+fn looks_it_up() -> [Vec<Value>; 2] {
+    let (before, after) = ("Let me check that.", "---hud---\n| Four | A meeting |");
+    let text = |text: &str| whole(&json!({"type":"text","text":text}));
+    let call = json!({"type":"tool_use","name":"mcp__eileen__jobs_status","id":"call","input":{}});
+    let result = json!({"type":"user","message":{"content":[
+        {"type":"tool_result","tool_use_id":"call","content":"One meeting."}
+    ]}});
+    let start = [partial("message_start"), partial("content_block_start")];
+    let mut asks = start.to_vec();
+    asks.extend([streamed("Let me "), streamed("check that."), text(before)]);
+    asks.extend([partial("content_block_stop"), partial("content_block_start"), whole(&call)]);
+    asks.extend([partial("content_block_stop"), partial("message_stop")]);
+    let mut answers = vec![result];
+    answers.extend(start);
+    answers.extend([streamed(after), text(after), partial("content_block_stop")]);
+    [asks, answers]
+}
+
+#[tokio::test]
+async fn what_she_says_before_a_tool_call_ends_while_the_tool_runs() {
+    let dir = Scratch::new();
+    let [asks, answers] = looks_it_up();
+    let mut brain = ready(&dir, &turn_with(&asks)).await;
+    prompt(&mut brain, TURN_ONE, "What's next?").await;
+    // The tool never answers here, and the core speaks a sentence once it knows that it is over.
+    for text in ["Let me ", "check that.", "\n\n"] {
+        delta(&mut brain, TURN_ONE, text).await;
+    }
+    timeout(HANG, brain.stop()).await.unwrap();
+
+    // The marker for the screen counts only at the start of a line.
+    let turn = [asks, answers].concat();
+    let script = format!("{}\n{}", turn_with(&turn), line_with(r#""type":"result""#));
+    let mut brain = ready(&dir, &script).await;
+    prompt(&mut brain, TURN_ONE, "What's next?").await;
+    let text = ["Let me ", "check that.", "\n\n", "---hud---\n| Four | A meeting |"];
+    finish_answer(&mut brain, TURN_ONE, &text).await;
+}
+
+/// The CLI can ask again without streaming after a damaged stream, and some gateways never stream.
+#[tokio::test]
+async fn an_answer_that_did_not_stream_is_told_whole() {
+    let dir = Scratch::new();
+    let answer = [whole(&json!({"type":"text","text":"It is half past three."}))];
+    let script = format!("{}\n{}", turn_with(&answer), line_with(r#""type":"result""#));
+    let mut brain = ready(&dir, &script).await;
+    prompt(&mut brain, TURN_ONE, "What time is it?").await;
+    delta(&mut brain, TURN_ONE, "It is half past three.\n\n").await;
+    done(&mut brain, TURN_ONE).await;
 }
 
 #[tokio::test]

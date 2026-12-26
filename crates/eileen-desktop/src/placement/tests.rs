@@ -5,7 +5,9 @@ use eileen_contracts::desktop::{Monitor, Rect};
 use eileen_contracts::tools::desktop::SnapZone;
 use proptest::prelude::*;
 
-use super::{Ordinals, SnapError, align, monitor_of, snap, with_ordinals, zone_rect};
+use super::{
+    Ordinals, SnapError, align, monitor_of, sized, snap, with_ordinals, within_reach, zone_rect,
+};
 
 fn rect(x: i32, y: i32, w: u32, h: u32) -> Rect {
     Rect { x, y, w, h }
@@ -187,6 +189,19 @@ fn a_snap_lands_on_the_named_monitor_or_the_windows_own() {
     assert_eq!(cut, Ok(rect(0, 0, 1920, 1152)), "cut to the work area");
     let shared = snap(frame, &monitors, Some(3), SnapZone::Center, Some(50));
     assert_eq!(shared, Ok(rect(480, 288, 960, 576)), "a share sizes the centre");
+    for (zone, share, expected) in [
+        (SnapZone::Right, Some(1), rect(1720, 0, 200, 1152)),
+        (SnapZone::Bottom, Some(1), rect(0, 1122, 1920, 30)),
+        (SnapZone::Center, Some(1), rect(860, 561, 200, 30)),
+        (SnapZone::TopLeft, Some(11), rect(0, 0, 211, 127)),
+    ] {
+        let sliver = snap(frame, &monitors, Some(3), zone, share);
+        assert_eq!(sliver, Ok(expected), "{zone:?}: enough to take hold of");
+    }
+    let mut low = three();
+    low[2].work_rect = rect(0, 0, 60, 20);
+    let whole = snap(frame, &low, Some(3), SnapZone::Left, None);
+    assert_eq!(whole, Ok(rect(0, 0, 60, 20)), "never more than there is");
     let mut fine = three();
     fine[0].dpi = 144;
     let centred = snap(rect(-2000, 200, 1201, 900), &fine, Some(3), SnapZone::Center, None);
@@ -215,6 +230,90 @@ fn a_snap_lands_on_the_named_monitor_or_the_windows_own() {
     let edge = rect(i32::MAX - 100, i32::MIN, 100, 100);
     let last = zone_rect(edge, SnapZone::BottomRight, 50).unwrap();
     assert_eq!(last, rect(i32::MAX - 50, i32::MIN + 50, 50, 50), "at the edge of the space");
+}
+
+/// Two screens side by side, and a third above the first with a menu bar of 25.
+fn with_a_menu_bar() -> [Monitor; 3] {
+    let bar = Monitor { work_rect: rect(0, -775, 1000, 775), ..monitor("c", 0, -800, 1000, 800) };
+    let numbered = |ordinal, monitor| Monitor { ordinal, ..monitor };
+    [
+        numbered(1, monitor("a", 0, 0, 1000, 800)),
+        numbered(2, monitor("b", 1000, 0, 1000, 800)),
+        numbered(3, bar),
+    ]
+}
+
+#[test]
+fn a_window_goes_where_it_is_asked_to_or_to_the_nearest_place_where_the_user_can_take_hold_of_it() {
+    let monitors = with_a_menu_bar();
+    let work = monitors[0].work_rect;
+    let bottom = work.y + i32::try_from(work.h).unwrap();
+    let far = u32::try_from(i32::MAX).unwrap();
+    for (frame, (x, y), case) in [
+        (rect(0, 0, 640, 480), (0, 0), "a corner"),
+        (rect(500, 100, 1000, 480), (500, 100), "half on each"),
+        (rect(-440, 0, 640, 480), (-440, 0), "two hundred to take hold of"),
+        (rect(-441, 0, 640, 480), (-440, 0), "one too few"),
+        (rect(1800, 0, 640, 480), (1800, 0), "two hundred on the other side"),
+        (rect(1801, 0, 640, 480), (1800, 0), "one too few on the other side"),
+        (rect(960, 0, 40, 30), (960, 0), "a narrow one that is all there"),
+        (rect(-1, -775, 40, 30), (0, -775), "a narrow one that is not all there"),
+        (rect(0, bottom - 30, 640, 480), (0, bottom - 30), "thirty from the taskbar"),
+        (rect(0, bottom - 29, 640, 480), (0, bottom - 30), "one too few"),
+        (rect(0, bottom, 640, 480), (0, bottom - 30), "behind the taskbar"),
+        (rect(0, bottom - 9, 640, 9), (0, bottom - 9), "a low one that is all there"),
+        (rect(0, -800, 640, 480), (0, -775), "below the menu bar that would cover its top"),
+        (rect(0, -776, 640, 480), (0, -775), "a part of it"),
+        (rect(0, -775, 640, 480), (0, -775), "right below it"),
+        (rect(0, -801, 640, 480), (0, -775), "above the highest screen"),
+        (rect(1500, -400, 640, 480), (1500, 0), "down rather than far to the left"),
+        (rect(1100, -400, 640, 480), (800, -400), "to the left rather than far down"),
+        (rect(1650, -900, 640, 480), (800, -775), "the shorter way in a straight line"),
+        (rect(5000, 5000, 640, 480), (1800, bottom - 30), "past everything"),
+        (rect(i32::MAX, i32::MIN, 640, 480), (1800, 0), "as far as a place can be"),
+        (rect(i32::MIN, 0, far, far), (i32::MIN + 201, 0), "as large as a frame can be"),
+    ] {
+        let there = within_reach(frame, &monitors);
+        assert_eq!(there, Rect { x, y, ..frame }, "{case}");
+        assert_eq!(within_reach(there, &monitors), there, "{case}: it stays there");
+    }
+    assert_eq!(within_reach(rect(-9, 0, 9, 9), &[]), rect(-9, 0, 9, 9), "no screen");
+    let low = [Monitor { work_rect: rect(0, 0, 1000, 20), ..monitor("a", 0, 0, 1000, 800) }];
+    let top = within_reach(rect(0, -50, 640, 480), &low);
+    assert_eq!(top, rect(0, 0, 640, 480), "a free area that is too low for what shows");
+    // The bar of one screen is no reason to go down on the one beside it.
+    let beside = [
+        Monitor { work_rect: rect(0, 25, 1000, 775), ..monitor("a", 0, 0, 1000, 800) },
+        monitor("b", 1000, 0, 1000, 800),
+    ];
+    let both = rect(800, 0, 400, 300);
+    assert_eq!(within_reach(both, &beside), both);
+    // As much of it as on a screen with half as many pixels.
+    let mut fine = with_a_menu_bar();
+    fine[0].dpi = 192;
+    let edge = within_reach(rect(-900, 799, 640, 480), &fine);
+    assert_eq!(edge, rect(-240, bottom - 60, 640, 480));
+}
+
+#[test]
+fn a_window_gets_a_size_that_the_user_can_take_hold_of() {
+    let monitors = with_a_menu_bar();
+    for (frame, (w, h), case) in [
+        (rect(9, 9, 640, 480), (640, 480), "an ordinary one"),
+        (rect(9, 9, 200, 30), (200, 30), "the least"),
+        (rect(9, 9, 199, 480), (200, 480), "too narrow"),
+        (rect(9, 9, 640, 29), (640, 30), "too low"),
+        (rect(9, 9, 2000, 1600), (2000, 1600), "as large as all screens together"),
+        (rect(9, 9, 2001, 480), (2000, 480), "wider"),
+        (rect(9, 9, 640, 1601), (640, 1600), "higher"),
+    ] {
+        assert_eq!(sized(frame, &monitors), Rect { w, h, ..frame }, "{case}");
+    }
+    let mut fine = with_a_menu_bar();
+    fine[1].dpi = 144;
+    assert_eq!(sized(rect(1100, 0, 1, 1), &fine), rect(1100, 0, 300, 45), "on a finer screen");
+    assert_eq!(sized(rect(0, 0, 1, 1), &fine), rect(0, 0, 200, 30), "beside it");
+    assert_eq!(sized(rect(0, 0, 1, 1), &[]), rect(0, 0, 1, 1), "no screen");
 }
 
 #[test]

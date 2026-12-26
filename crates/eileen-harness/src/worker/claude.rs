@@ -253,6 +253,7 @@ impl ClaudeSession {
             | Line::ToolResults(_)
             | Line::TextDelta(_)
             | Line::ApiRetry(_)
+            | Line::MessageStart
             | Line::Partial) => {
                 session.failed = None;
                 Some(Output::Line(line))

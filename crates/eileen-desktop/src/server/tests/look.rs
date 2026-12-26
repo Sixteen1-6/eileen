@@ -41,6 +41,30 @@ fn list(with_places: bool) -> String {
     )
 }
 
+/// No system says that the screen is being recorded, but the window of an app for that does.
+#[tokio::test(start_paused = true)]
+async fn the_state_says_that_the_user_records() {
+    let desktop = Desktop::new();
+    let (notes, obs) = (window(1, "notepad.exe", "Notes"), window(3, "OBS64.exe", "OBS 31.0"));
+    for (windows, system, told) in [
+        (vec![notes.clone()], PresentationState::Normal, PresentationState::Normal),
+        (vec![notes.clone(), obs.clone()], PresentationState::Normal, PresentationState::Recording),
+        (
+            vec![notes.clone(), WindowInfo { is_minimized: true, ..obs.clone() }],
+            PresentationState::QuietHours,
+            PresentationState::Recording,
+        ),
+        (vec![notes, obs], PresentationState::Presentation, PresentationState::Presentation),
+    ] {
+        desktop.screen.show(&windows);
+        *lock(&desktop.screen.fake.presentation) = system;
+        let answer = desktop.call("desktop_state", summary()).await;
+        let is_told = text(&answer).contains("The screen is being recorded.");
+        assert_eq!(is_told, told == PresentationState::Recording, "{windows:?}");
+        assert_eq!(output::<StateOutput>(answer).state.unwrap().presentation, told);
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_state_says_what_the_user_is_looking_at() {
     let desktop = Desktop::new();
