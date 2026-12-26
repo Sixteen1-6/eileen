@@ -930,6 +930,39 @@ is still open. The platform-neutral parts that need no window are built ahead of
     (`the_question_to_answer_first_goes_before_the_notices`), and beside it the row about a job, a
     page of an open panel with its answers, the other questions that are short, and the first run's
     row (`what_can_be_answered_beside_that_question_goes_before_the_notices`).
+- The core decides when the HUD's process starts, ends and starts again, by the rules that it has
+  for the speech process and with limits of its own: 30 s until its first answer, and 10 s from one
+  answer to the next (`eileen_core`'s `life`, BUILD.md section 6.4).
+  - **Read.** Chromium's
+    [gpu_process_host.cc](https://github.com/chromium/chromium/blob/140.0.7339.80/content/browser/gpu/gpu_process_host.cc)
+    and
+    [gpu_watchdog_thread.h](https://github.com/chromium/chromium/blob/140.0.7339.80/gpu/ipc/service/gpu_watchdog_thread.h)
+    (BSD-3-Clause), Firefox's
+    [GPUProcessManager.cpp](https://github.com/mozilla-firefox/firefox/blob/FIREFOX_142_0_RELEASE/gfx/ipc/GPUProcessManager.cpp)
+    (MPL-2.0), the client that VS Code has for language servers,
+    [client.ts](https://github.com/microsoft/vscode-languageserver-node/blob/release/client/9.0.1/client/src/common/client.ts)
+    (MIT), i3bar's [child.c](https://github.com/i3/i3/blob/4.24/i3bar/src/child.c)
+    (BSD-3-Clause), and how Erlang's nodes find that another one is gone,
+    [dist_util.erl](https://github.com/erlang/otp/blob/OTP-28.0/lib/kernel/src/dist_util.erl)
+    (Apache-2.0). Ideas only; no code was copied.
+  - **The same.** A process that has stayed up for a while is forgiven its earlier ends, as in both
+    browsers. A time in which the core did not run itself, because the computer slept or something
+    held it up, is not held against a process. Chromium's watch passes over a look that comes more
+    than five seconds late, and an Erlang node counts its own ticks in place of the time. The core
+    looks twice, which is the second way: what counts as late is a guess, and a healthy process whose
+    look is a little less late is killed all the same
+    (`a_core_that_did_not_run_ends_no_process_for_that`). That now holds for the speech process too,
+    which had been killed after each sleep on a clock that goes on meanwhile.
+  - **Better here.** Each of the first four gives up: i3bar when its program ends once, VS Code's
+    client at the fifth end within three minutes, and the browsers go on without that process.
+    Nothing can stand in for the HUD, and without it nobody sees a question. So the core tries again
+    for as long as Eileen runs, after 1 s at first and never more than 60 s apart
+    (`each_process_has_its_own_steps_between_restarts`). i3bar and VS Code's client see only a
+    program that has ended. One that hangs goes on showing what it last said, so here it is ended as
+    well (`a_hud_that_hangs_is_killed_10_s_after_its_last_heartbeat`).
+  - Nothing waits for the HUD. While it is gone Eileen listens, speaks and works, and the end of its
+    process touches neither what she hears nor what she says
+    (`a_hud_that_ends_takes_nothing_else_with_it`).
 
 - On the strip, the rows that change most often come last: controls first (the mic, approvals,
   the lease, queued jobs, the open panel, Back and "Save a test"), then the heard words, which
