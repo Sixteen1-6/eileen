@@ -183,6 +183,46 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         }
       ]
     },
+    "JudgeState": {
+      "description": "Whether the judge of unnamed speech can be asked.",
+      "oneOf": [
+        {
+          "const": "ready",
+          "description": "It is loaded.",
+          "type": "string"
+        },
+        {
+          "const": "files_missing",
+          "description": "Files of its model are missing.",
+          "type": "string"
+        },
+        {
+          "const": "not_loaded",
+          "description": "Its files are here, and it did not load.",
+          "type": "string"
+        }
+      ]
+    },
+    "Judgement": {
+      "description": "Whether words said without the name were meant for Eileen, by the thresholds that the judge's\nmodel was adopted with.",
+      "oneOf": [
+        {
+          "const": "no",
+          "description": "They were not.",
+          "type": "string"
+        },
+        {
+          "const": "unsure",
+          "description": "Nobody could tell from the words.",
+          "type": "string"
+        },
+        {
+          "const": "yes",
+          "description": "They were.",
+          "type": "string"
+        }
+      ]
+    },
     "LanguageSupport": {
       "description": "The languages a component handles, as BCP 47 tags, reported by the component itself: a\nspeech stage from its model's entry in `models.toml`, a brain backend or worker driver for\nits resolved model (the Claude backend and driver report `Any`). Eileen's code holds no list\nof supported languages.",
       "oneOf": [
@@ -256,6 +296,52 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "sample_rate"
       ],
       "type": "object"
+    },
+    "SaidBefore": {
+      "description": "A line said shortly before the words to judge.",
+      "properties": {
+        "by": {
+          "$ref": "#/$defs/SaidBy",
+          "description": "Who said it, and to whom."
+        },
+        "ms_ago": {
+          "description": "How long before the words to judge it ended, milliseconds.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "text": {
+          "description": "The words, at most the last [`JUDGE_CHARS`] characters of them.",
+          "type": "string",
+          "x-eileen-text": "personal"
+        }
+      },
+      "required": [
+        "by",
+        "text",
+        "ms_ago"
+      ],
+      "type": "object"
+    },
+    "SaidBy": {
+      "description": "Who said a line, as far as the core knows.",
+      "oneOf": [
+        {
+          "const": "eileen",
+          "description": "Eileen.",
+          "type": "string"
+        },
+        {
+          "const": "to_eileen",
+          "description": "Somebody, to Eileen.",
+          "type": "string"
+        },
+        {
+          "const": "someone",
+          "description": "Somebody, and not to Eileen as far as she knows.",
+          "type": "string"
+        }
+      ]
     },
     "SpeechCheck": {
       "description": "A check's result.",
@@ -677,6 +763,42 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           },
           "required": [
             "check"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Judge whether a turn's words, said without the name, were meant for Eileen (BUILD.md\nsection 2.8, decision D113). `VoiceEvent::Judged` answers; no answer counts as not sure.",
+          "properties": {
+            "judge": {
+              "properties": {
+                "before": {
+                  "description": "What was said in the minute before it, the oldest first, at most [`JUDGE_LINES`].",
+                  "items": {
+                    "$ref": "#/$defs/SaidBefore"
+                  },
+                  "type": "array"
+                },
+                "said": {
+                  "description": "Its last words, at most [`JUDGE_CHARS`] characters.",
+                  "type": "string",
+                  "x-eileen-text": "personal"
+                },
+                "turn": {
+                  "$ref": "#/$defs/TurnId",
+                  "description": "The turn, which the answer names."
+                }
+              },
+              "required": [
+                "turn",
+                "said",
+                "before"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "judge"
           ],
           "type": "object"
         },
@@ -1389,6 +1511,46 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           },
           "required": [
             "voice_lost"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Whether what is said without the name can be judged (BUILD.md section 2.8, decision D113):\nsent once the judge was to be loaded, and when that changes. Until it comes, nothing can.",
+          "properties": {
+            "judge": {
+              "$ref": "#/$defs/JudgeState"
+            }
+          },
+          "required": [
+            "judge"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The answer to `SpeechCmd::Judge`.",
+          "properties": {
+            "judged": {
+              "properties": {
+                "turn": {
+                  "$ref": "#/$defs/TurnId",
+                  "description": "The turn that was asked about."
+                },
+                "verdict": {
+                  "$ref": "#/$defs/Judgement",
+                  "description": "Whether its words were meant for Eileen."
+                }
+              },
+              "required": [
+                "turn",
+                "verdict"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "judged"
           ],
           "type": "object"
         }
