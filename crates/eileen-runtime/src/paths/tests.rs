@@ -45,8 +45,13 @@ fn same(path: &str) -> Classified {
 }
 
 const fn class(class: PathClass, git_component: bool) -> Classified {
-    Classified { class, git_component }
+    let program_settings = matches!(class, PathClass::ProgramSettings);
+    Classified { class, git_component, program_settings }
 }
+
+/// What a path `Elsewhere` is that has a name from which programs start.
+const SETTINGS_ELSEWHERE: Classified =
+    Classified { class: PathClass::Elsewhere, git_component: false, program_settings: true };
 
 #[test]
 fn every_spelling_that_reaches_dotgit_is_one_and_lookalikes_are_not() {
@@ -227,7 +232,6 @@ fn the_classes_go_in_section_2_12s_order_on_the_final_path() {
 fn a_name_from_which_programs_start_sets_a_path_in_the_job_s_folders_apart() {
     let settings = class(PathClass::ProgramSettings, false);
     let job = class(PathClass::JobFolder, false);
-    let elsewhere = class(PathClass::Elsewhere, false);
     for path in [
         r"C:\work\job\.vscode\tasks.json",
         r"C:\WORK\job\sub\.VSCode",
@@ -248,9 +252,8 @@ fn a_name_from_which_programs_start_sets_a_path_in_the_job_s_folders_apart() {
         (r"D:\repos\main.git\.vscode\x", class(PathClass::GitInternals, false)),
         (&format!(r"{DATA}\run\ws1\plugin\hooks.json"), class(PathClass::SkillSnapshot, false)),
         (&format!(r"{DATA}\worktrees\job2\.vscode\x"), class(PathClass::EileenData, false)),
-        (r"C:\Users\u\.cargo\registry\src\.vscode\x", class(PathClass::Toolchain, false)),
-        (r"C:\Users\u\.claude\settings.json", elsewhere),
-        (r"C:\work\job.\.vscode\x", elsewhere),
+        (r"C:\Users\u\.claude\settings.json", SETTINGS_ELSEWHERE),
+        (r"C:\work\job.\.vscode\x", SETTINGS_ELSEWHERE),
         (r"\\?\C:\work\job\.vscode\..\x", class(PathClass::Unknown, false)),
         (r"C:\work\job\src\vscode.rs", job),
     ] {
@@ -261,8 +264,38 @@ fn a_name_from_which_programs_start_sets_a_path_in_the_job_s_folders_apart() {
         (r"C:\work\job\tasks\x.json", r"\\?\C:\work\job\.vscode\x.json", settings),
         (r"C:\work\job\.vscode\x.json", r"\\?\C:\work\job\tasks\x.json", settings),
         (r"C:\work\job\tasks\x.json", r"\\?\C:\work\job\src\x.json", job),
-        (r"C:\work\job\.vscode\x.json", r"\\?\D:\tasks\x.json", elsewhere),
+        (r"C:\work\job\.vscode\x.json", r"\\?\D:\tasks\x.json", SETTINGS_ELSEWHERE),
         (r"D:\.vscode\job\src\a.rs", r"\\?\C:\work\job\src\a.rs", job),
+    ] {
+        assert_eq!(class_of(written, final_path), expected, "{written} -> {final_path}");
+    }
+}
+
+#[test]
+fn a_name_from_which_programs_start_flags_a_path_elsewhere() {
+    let elsewhere = class(PathClass::Elsewhere, false);
+    for (path, expected) in [
+        (r"C:\Users\u\.gitconfig", SETTINGS_ELSEWHERE),
+        (r"C:\Users\u\AppData\Roaming\Code\User\tasks.json", SETTINGS_ELSEWHERE),
+        (r"C:\Users\u\Documents\PowerShell\Profile.ps1", SETTINGS_ELSEWHERE),
+        (r"D:\other\.vscode\tasks.json", SETTINGS_ELSEWHERE),
+        (r"\\wsl$\Ubuntu\home\u\.bashrc", SETTINGS_ELSEWHERE),
+        (r"\\nas\etc\cron.d\job", SETTINGS_ELSEWHERE),
+        (r"\\etc\files\cron.d\job", elsewhere),
+        (r"D:\other\src\a.rs", elsewhere),
+        (r"C:\Users\u\AppData\Local\Temp\a.txt", elsewhere),
+        // What git keeps for itself has a flag of its own, and these classes a rule of their own.
+        (r"D:\other\.git\config", class(PathClass::Elsewhere, true)),
+        (r"C:\Users\u\.ssh\config", class(PathClass::Credential, false)),
+        (r"C:\Users\u\.cargo\registry\src\.vscode\x", class(PathClass::Toolchain, false)),
+    ] {
+        assert_eq!(same(path), expected, "{path}");
+    }
+    // A link by its own name, as a start file has that the user keeps in a folder of dotfiles.
+    for (written, final_path, expected) in [
+        (r"C:\Users\u\.gitconfig", r"\\?\D:\dotfiles\git", SETTINGS_ELSEWHERE),
+        (r"C:\Users\u\git", r"\\?\C:\Users\u\.gitconfig", SETTINGS_ELSEWHERE),
+        (r"C:\work\job\notes\a", r"\\?\D:\notes\a", elsewhere),
     ] {
         assert_eq!(class_of(written, final_path), expected, "{written} -> {final_path}");
     }

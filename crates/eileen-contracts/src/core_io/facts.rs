@@ -11,6 +11,7 @@ use crate::schema::Registry;
 /// tokenizer's path positions; `access` says whether the command reads or writes it) and of an
 /// Eileen tool field marked `x-eileen-path`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[expect(clippy::struct_excessive_bools, reason = "independent facts about one path")]
 pub struct PathFact {
     /// The argument it came from.
     pub arg: String,
@@ -27,6 +28,11 @@ pub struct PathFact {
     /// A component is a git directory or pointer file by the `protectNTFS` rule of section
     /// 2.12; outside `GitInternals` it keeps its class and raises a write to tier 2, HUD only.
     pub git_component: bool,
+    /// A name in it stands for settings from which a program may start by itself later (section
+    /// 2.12, "Settings that start programs"): a path of the class `ProgramSettings`, or one
+    /// `Elsewhere`, which keeps its class and where a write is HUD only. True when nobody says.
+    #[serde(default = "it_may")]
+    pub program_settings: bool,
 }
 
 /// The repository a git command will use (section 2.12, "Git runs code too"), found by the

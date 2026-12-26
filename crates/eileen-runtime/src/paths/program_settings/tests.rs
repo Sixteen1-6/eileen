@@ -1,14 +1,15 @@
-//! The list, entry by entry, and which part of a path counts. What a class comes of it stands in
-//! `paths::tests`.
+//! Both lists, entry by entry, and which part of a path counts. What class and flag come of it
+//! stands in `paths::tests`.
 
 use eileen_platform::PathForm;
 
-use super::{NAMES, begins, has_one};
+use super::{NAMES, OUTSIDE, begins, has_one, has_one_outside};
 use crate::paths::broad_key;
 
 const FORMS: [PathForm; 2] = [PathForm::Windows, PathForm::Linux];
 
-/// Every entry with a path that it finds, and one that looks like it and is nobody's settings.
+/// Every entry of [`NAMES`] with a path that it finds, and one that looks like it and is nobody's
+/// settings.
 const ROWS: [(&str, &str, &str); 98] = [
     (".claude", ".claude/settings.json", "claude/settings.json"),
     (".mcp.json", "sub/.mcp.json", "a.mcp.json"),
@@ -110,28 +111,64 @@ const ROWS: [(&str, &str, &str); 98] = [
     ("Programs/Startup", "Start Menu/Programs/Startup/x.lnk", "Start Menu/Programs/x.lnk"),
 ];
 
+/// The same for each of [`OUTSIDE`].
+const OUTSIDE_ROWS: [(&str, &str, &str); 13] = [
+    (".*", "home/u/.tmux.conf", "home/u/tmux.conf"),
+    (
+        "Library/Application Support",
+        "Users/u/Library/Application Support/Code/User/tasks.json",
+        "Users/u/Library/Mobile Documents/Application Support/a.md",
+    ),
+    ("Library/Preferences", "Library/Preferences/com.apple.Terminal.plist", "Preferences/a.md"),
+    ("AppData/Roaming", "Users/u/AppData/Roaming/Code/User/tasks.json", "Users/u/Roaming/a.md"),
+    (
+        "AppData/Local/Packages",
+        "AppData/Local/Packages/Microsoft.WindowsTerminal_x/LocalState/settings.json",
+        "AppData/Local/Temp/Packages/a.json",
+    ),
+    (
+        "AppData/Local/Microsoft",
+        "AppData/Local/Microsoft/Windows Terminal/settings.json",
+        "AppData/Local/Temp/Microsoft/a.json",
+    ),
+    ("AppData/Local/nvim", "AppData/Local/nvim/init.lua", "AppData/Local/nvim.old/a.log"),
+    (
+        "AppData/Local/nvim-data",
+        "AppData/Local/nvim-data/lazy/x/plugin/x.lua",
+        "AppData/Local/x/nvim-data/a",
+    ),
+    ("etc", "opt/homebrew/etc/profile.d/x.sh", "usr/share/doc/etcetera/a.md"),
+    ("Library/LaunchDaemons", "Library/LaunchDaemons/x.plist", "Library/Launch/a.md"),
+    ("spool/cron", "var/spool/cron/crontabs/u", "var/spool/cups/a"),
+    ("spool/at", "var/spool/at/a0001", "var/spool/mail/u"),
+    ("var/at", "private/var/at/tabs/u", "srv/var/atlas/a.md"),
+];
+
 fn parts(path: &str) -> Vec<String> {
     path.split('/').map(str::to_owned).collect()
 }
 
-/// The entries that find `path`.
-fn found(path: &str) -> Vec<&'static str> {
+/// The entries of `list` that find `path`.
+fn found(list: &'static [&'static str], path: &str) -> Vec<&'static str> {
     let parts: Vec<_> = parts(path).iter().map(|part| broad_key(part)).collect();
     let stands = |name: &&str| (0..parts.len()).any(|at| begins(&parts[at..], name));
-    NAMES.iter().copied().filter(stands).collect()
+    list.iter().copied().filter(stands).collect()
 }
 
 #[test]
 fn each_entry_finds_its_own_settings_and_no_more() {
-    let entries: Vec<_> = ROWS.iter().map(|(name, ..)| *name).collect();
-    assert_eq!(entries, NAMES, "each entry of the list has its row");
-    for (name, example, near) in ROWS {
-        assert_eq!(found(example), [name], "{example}");
-        assert_eq!(found(near), [""; 0], "{near}");
-        // In any case, with what Windows leaves off the end of a name, and with all below it.
-        for path in [example.to_uppercase(), format!("{example}. "), format!("{example}::$DATA")] {
-            assert_eq!(found(&path), [name], "{path}");
-            assert_eq!(found(&format!("{path}/x")), [name], "{path}/x");
+    for (list, rows) in [(NAMES, &ROWS[..]), (OUTSIDE, &OUTSIDE_ROWS[..])] {
+        let entries: Vec<_> = rows.iter().map(|(name, ..)| *name).collect();
+        assert_eq!(entries, list, "each entry of the list has its row");
+        for &(name, example, near) in rows {
+            assert_eq!(found(list, example), [name], "{example}");
+            assert_eq!(found(list, near), [""; 0], "{near}");
+            // In any case, with what Windows leaves off the end of a name, and with all below it.
+            let upper = example.to_uppercase();
+            for path in [upper, format!("{example}. "), format!("{example}::$DATA")] {
+                assert_eq!(found(list, &path), [name], "{path}");
+                assert_eq!(found(list, &format!("{path}/x")), [name], "{path}/x");
+            }
         }
     }
 }
@@ -169,7 +206,26 @@ fn what_a_project_is_made_of_is_not_on_the_list() {
         "src/hooks/use_state.ts",
         "config/profile.json",
     ] {
-        assert_eq!(found(path), [""; 0], "{path}");
+        assert_eq!(found(NAMES, path), [""; 0], "{path}");
+    }
+}
+
+#[test]
+fn what_the_user_keeps_outside_the_job_is_on_neither_list() {
+    for path in [
+        "home/u/Documents/letter.md",
+        "Users/u/Library/Mobile Documents/com~apple~CloudDocs/letter.md",
+        "Users/u/Library/CloudStorage/Drive-x/letter.md",
+        "Users/u/AppData/Local/Temp/out.txt",
+        "home/u/bin/tool",
+        "mnt/data/table.csv",
+        "srv/other/src/main.rs",
+        "srv/other/package.json",
+        "tmp/out.txt",
+    ] {
+        for list in [NAMES, OUTSIDE] {
+            assert_eq!(found(list, path), [""; 0], "{path}");
+        }
     }
 }
 
@@ -263,5 +319,38 @@ fn a_short_name_of_windows_may_be_any_of_them_on_linux() {
         assert_eq!(has(PathForm::Linux), expected, "{path:?}");
         // On Windows the final path has the long name.
         assert!(!has(PathForm::Windows), "{path:?}");
+    }
+}
+
+#[test]
+fn outside_the_job_s_folders_every_name_of_a_path_counts() {
+    // The path as written, how much of it is a job's folder, and where it leads.
+    for (written, from, last, expected) in [
+        ("srv/notes/a", 0, "srv/notes/a", false),
+        ("srv/.vscode/a", 0, "srv/.vscode/a", true),
+        ("srv/kilo.json", 0, "srv/kilo.json", true),
+        ("srv/etc/a", 0, "srv/etc/a", true),
+        // A start file that the user keeps elsewhere, by the name of the link and by its own.
+        ("home/u/.zshrc", 0, "home/u/dotfiles/zsh", true),
+        ("home/u/zshrc", 0, "home/u/.zshrc", true),
+        // Where the job's folder stands is no matter, and a name that ends below it is.
+        ("u/.local/work/job/link/a", 4, "data/a", false),
+        ("u/.local/work/job/.idea/a", 4, "data/a", true),
+        ("u/work/spool/at/a", 3, "data/a", true),
+        // Another project's working tree is one as well.
+        ("srv/x/.claude/worktrees/y/a", 0, "srv/x/.claude/worktrees/y/a", false),
+        ("srv/x/.claude/worktrees/y/.env", 0, "srv/x/.claude/worktrees/y/.env", true),
+    ] {
+        let (written, last) = (parts(written), parts(last));
+        for form in FORMS {
+            let has = has_one_outside(&written, from, &last, last.len(), form);
+            assert_eq!(has, expected, "{written:?} to {last:?} in {form:?}");
+        }
+    }
+    // Of a short name that is there nobody knows whose it is. On Windows the final path has none.
+    let short = parts("mnt/PROGRA~1/x~1");
+    for (there, on_linux) in [(3, true), (2, true), (1, false)] {
+        assert_eq!(has_one_outside(&short, 0, &short, there, PathForm::Linux), on_linux, "{there}");
+        assert!(!has_one_outside(&short, 0, &short, there, PathForm::Windows), "{there}");
     }
 }

@@ -1434,6 +1434,7 @@ fn write_hook(request: u64) -> HookRequest {
             runs_code: false,
             opens_web: false,
             git_component: false,
+            program_settings: false,
         }],
         git: Vec::new(),
         urls: Vec::new(),
