@@ -13,8 +13,9 @@
     `MALLOC_TRIM_THRESHOLD_` at 64 MiB, so that glibc gives the freed weights back. A value that the
     person's own environment has for either is kept.
   - The encoder's threads spin for up to 1 ms while they wait inside a run, and stop when it ends
-    (`session.force_spinning_stop`, `session.intra_op.spin_duration_us`). It is a commit of its own,
-    so that it can be taken back alone.
+    (`session.force_spinning_stop`, `session.intra_op.spin_duration_us`). To take back this part
+    alone, remove those two entries and the spinning from `Large::on` in `eileen-speech`'s
+    `onnx.rs`, with their test, and raise the settle's bar.
   - Windows and macOS do what they did: their weights are not packed, their threads do not spin,
     and nothing is set.
   - It advances BUILD.md 6.12 acceptance 3, slice S1 with its latencies recorded, by making two of
@@ -24,16 +25,21 @@
 
 - **The memory rule comes first.** Packing alone takes the process over the 1.25 GB BUILD.md gives
   it, so the two variables are part of the change, and the owner's test of the whole process now
-  holds Linux to 1.25 GB as it holds Windows (it was 1.46 GB).
+  holds Linux to 1.25 GB as it holds Windows (it was 1.46 GB). The test of Nemotron alone starts
+  itself again with the variables and holds Linux to 850 MB, a tenth over its 0.77 GB (the bar was
+  1.1 GB). Without the variables it reads 1.05 to 1.06 GB, where main reads 0.77 GB.
 - **The variables are set by the core, not by the speech process**, since glibc reads them before a
   program's first line. `ChildSpec` lets a child inherit the environment and puts its own variables
   over it, so `OsLaunch` leaves out a name that its own environment has. A person's
   `GLIBC_TUNABLES` wins too, as glibc has it.
 - **Spinning is for the encoder alone**, which wakes four threads many times in a run. The small
   models stay as they were: LiveKit's rule against it was for them.
-- **The 1 ms limit is there for a busy computer.** Without it, the later phrases beside 12 busy
-  processes were heard 100 ms later at the median (it was sooner with it in 23 of 32), and
-  otherwise the two did not differ. The header names 500 to 2000 us; no other value was tried.
+- **The 1 ms limit is there for a busy computer.** Beside 12 busy processes, the build with the
+  limit heard later phrases 100 ms sooner at the median than the build without it (sooner in 23 of
+  32) and used about 6 s less processor time a run. Against main the case is less clear: without
+  the limit they were heard 65 ms sooner over 8 pairs (18 of 32), but 74 ms later in the 4 pairs
+  that also ran the limited build, which was 50 ms later there. The header names 500 to 2000 us; no
+  other value was tried.
 - **The settle's bar on Linux is what it reaches here**, not section 2.8's 304 ms.
 
 These are WP10's choice, merged under the owner's word of 2026-12-20 that an amendment may merge
@@ -74,7 +80,9 @@ median of the paired differences from main in brackets:
 - **With every processor busy, spinning costs what the packing gained.** Beside 12 busy processes
   the shipped form was sooner than main in 7 of 16 later phrases, and the packing alone in 28 of
   32. It also used 6 s more processor time than main in such a run (51.0 against 44.6), loaded
-  2.2 s later, and began the brain's reply 193 ms later (one of 4 sooner).
+  2.2 s later, and began the brain's reply 193 ms later (one of 4 sooner). The clock's answer to
+  "What time is it?" began 600 ms later (one of 4 sooner; 468 ms later without the limit, none of 8
+  sooner), against 50 ms sooner with the packing alone (5 of 8).
 - An idle recognizer used at most 0.2 percent of one processor over the 2 s after a settle, and 3.6
   to 5.0 percent when its threads spun on with neither the stop nor the limit (8 runs each). Either
   alone was enough. No test measures this: it has to wait in real time, which tests here may not

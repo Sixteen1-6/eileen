@@ -382,11 +382,29 @@ fn resident() -> u64 {
 /// What the loaded model may hold. On Windows, where the budget is: the 740 MB section 2.8
 /// measured, and a tenth more, since the process has 1.25 GB for all four engines (section 2.16,
 /// row 1). Elsewhere no budget is set, and the bar is a guard against a change: a tenth over the
-/// 0.99 to 1.01 GB an Apple silicon Mac read.
-const MEMORY_BAR: u64 = if cfg!(windows) { 814_000_000 } else { 1_100_000_000 };
+/// 0.77 GB Linux read with [`HEAP`], and over the 0.99 to 1.01 GB of an Apple silicon Mac.
+const MEMORY_BAR: u64 = if cfg!(windows) {
+    814_000_000
+} else if cfg!(target_os = "linux") {
+    850_000_000
+} else {
+    1_100_000_000
+};
+
+/// What the core adds on Linux to the environment of the speech process (`OsLaunch` in
+/// `eileen-runtime`): without it the process keeps 280 MB the encoder's weights no longer need.
+const HEAP: [(&str, &str); 2] =
+    [("MALLOC_MMAP_THRESHOLD_", "1048576"), ("MALLOC_TRIM_THRESHOLD_", "67108864")];
 
 #[test]
 fn the_loaded_model_stays_within_its_memory() {
+    if models().is_none() {
+        return;
+    }
+    let unset = HEAP.iter().any(|(name, _)| std::env::var_os(name).is_none());
+    if cfg!(target_os = "linux") && unset {
+        return memory_test_with_the_heap_s_settings();
+    }
     let before = resident();
     let Some(nemotron) = opened() else { return };
     let loaded = resident();
@@ -394,6 +412,28 @@ fn the_loaded_model_stays_within_its_memory() {
     drop(nemotron);
     println!("resident after load: {} MB", loaded / 1_000_000);
     assert!(loaded < MEMORY_BAR, "{loaded}");
+}
+
+/// Runs the test above in a process of its own that has [`HEAP`], which glibc reads as it starts.
+fn memory_test_with_the_heap_s_settings() {
+    use tokio::io::AsyncReadExt as _;
+
+    let test = "nemotron::tests::owner_pc::the_loaded_model_stays_within_its_memory";
+    let spec = eileen_supervisor::ChildSpec::new("memory", std::env::current_exe().unwrap())
+        .args([test, "--exact", "--nocapture"])
+        .envs(HEAP);
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let run = async {
+        let mut child = eileen_supervisor::spawn(&spec).unwrap();
+        let mut out = String::new();
+        child.take_stdout().unwrap().read_to_string(&mut out).await.unwrap();
+        (child.wait().await.unwrap(), out)
+    };
+    // A guard against a hang, never a measurement.
+    let run = async { tokio::time::timeout(Duration::from_secs(120), run).await };
+    let (ended, out) = runtime.block_on(run).expect("a hang");
+    println!("{out}");
+    assert!(ended.success() && out.contains("resident after load"), "{ended:?}");
 }
 
 #[test]

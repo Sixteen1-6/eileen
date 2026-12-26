@@ -817,8 +817,8 @@ The dictation cleanup of section 2.8 is being built one tier-0 step at a time:
     section 2.8's final words about 0.4 s after speech ends less the 96 ms after which the settle
     starts (360 ms on Linux, where WSL2 does not always reach that); memory after load under 814 MB
     on Windows (section 2.8's 740 MB and a tenth, inside the 1.25 GB of the whole process), read as
-    the working set through PowerShell, and elsewhere under 1.1 GB, a tenth over the Mac's reading
-    and a guard against a change, not a budget.
+    the working set through PowerShell, and elsewhere a tenth over the reading, a guard against a
+    change, not a budget: 1.1 GB on macOS, 850 MB on Linux.
   - **Memory.** ONNX Runtime packs a second copy of the encoder's weights for its matrix kernels;
     that made 1.95 GB. `onnx::open_file` turns that off (`session.disable_prepacking`), for chunks
     about a third slower (57 ms against 41 ms with it packed, on a quiet Mac), but on Linux, where
