@@ -694,7 +694,7 @@ fn long_greyed_words_are_cut_on_the_hud_and_a_click_runs_them_whole() {
 }
 
 #[test]
-fn the_rest_of_a_reply_cut_by_words_not_for_eileen_can_still_be_asked_for() {
+fn the_rest_of_a_reply_cut_by_words_not_for_eileen_is_said_after_all() {
     let mut h = talking();
     let turn = ask_brain(&mut h, "Eileen, tell me about rivers");
     let speak = spoken(&h.step(delta(turn, "Rivers carry water to the sea. ")))[0].0;
@@ -704,10 +704,9 @@ fn the_rest_of_a_reply_cut_by_words_not_for_eileen_can_still_be_asked_for() {
     assert!(effects.contains(&Effect::Audio(AudioCmd::Stop { speak })), "{effects:?}");
     let stopped = PlaybackEvent::Stopped { speak, clause: 0, samples_played: 500 };
     let turn = brain_turn(&h.step(Input::Playback(stopped))).unwrap().0;
-    h.step(delta(turn, "---ignore---"));
-    h.step(done(turn));
-    let effects = h.say("go on");
+    let effects = h.step(delta(turn, "---ignore---"));
     assert_eq!(spoken(&effects)[0].1, ["water to the sea."], "{effects:?}");
+    assert!(spoken(&h.step(done(turn))).is_empty(), "once");
 }
 
 #[test]

@@ -17,7 +17,8 @@
 //!
 //! A pause ends a turn, often in the middle of a request, and what comes after it has no name of
 //! its own. So speech that starts soon after a turn that was for Eileen goes on with it
-//! ([`GoesOn`]), and the name said alone calls her: what is said next is for her.
+//! ([`GoesOn`]), also when she has begun to answer, and the name said alone calls her: what is said
+//! next is for her.
 
 use eileen_contracts::ids::{MonoTime, TurnId};
 
@@ -298,6 +299,25 @@ pub(crate) fn is_backchannel(rest: &str) -> bool {
     !said.is_empty() && said.len() <= 2 && said.iter().all(|w| BACKCHANNELS.contains(&w.as_str()))
 }
 
+/// Whether `said` may be Eileen's own voice, come back through the microphone while she said
+/// `hers`: at least two in three of its words are hers, in her order. A recognizer writes some of
+/// them wrong, and a user's own words share only a few with hers, scattered.
+pub(crate) fn is_echo(said: &str, hers: &str) -> bool {
+    let (said, hers) = (words(said), words(hers));
+    // The most words that both have in the same order, one row of `hers` for each word of `said`.
+    let mut row = vec![0_usize; hers.len()];
+    for word in &said {
+        let (mut left, mut diagonal) = (0, 0);
+        for (cell, her) in row.iter_mut().zip(&hers) {
+            let above = *cell;
+            *cell = if word == her { diagonal + 1 } else { above.max(left) };
+            (left, diagonal) = (*cell, above);
+        }
+    }
+    let shared = row.last().copied().unwrap_or(0);
+    !said.is_empty() && shared.saturating_mul(3) >= said.len().saturating_mul(2)
+}
+
 /// The content words of something Eileen said, for the follow-up feature: lower case, short
 /// and stop words dropped, each once, at most 24.
 pub(crate) fn content_words(text: &str) -> Vec<String> {
@@ -437,6 +457,8 @@ pub(crate) struct Floor {
     ended: u64,
     /// How many turns in a row went on with the last request.
     count: u8,
+    /// Whether Eileen has spoken since it.
+    answered: bool,
 }
 
 /// Something said to Eileen that speech may go on with.
@@ -461,6 +483,7 @@ impl Floor {
 
     /// The brain got a request at `now`, or, when it `goes_on`, more of the last one.
     pub(crate) const fn asked(&mut self, now: MonoTime, goes_on: bool) {
+        self.answered = false;
         self.count = if goes_on { self.count.saturating_add(1) } else { 0 };
         if self.count < GOES_ON_MAX {
             self.last = Some(self.said(GoesOn::Request, now, GOES_ON_S));
@@ -472,8 +495,28 @@ impl Floor {
         Said { what, until: after(now, seconds), frame: self.ended.saturating_add(frames) }
     }
 
-    /// Something else was said to Eileen, she speaks, or she was muted: nothing that starts from
-    /// here on goes on with what came before.
+    /// She begins to speak. An answer may cut in on a request that the user is still in the middle
+    /// of, so what starts soon enough after the request still goes on with it. A call is over, since
+    /// she speaks of something else, and so is a request when she does not answer.
+    pub(crate) fn speaks(&mut self, answers: bool) {
+        self.last = self.last.filter(|said| answers && said.what == GoesOn::Request);
+        self.answered = true;
+    }
+
+    /// Whether Eileen has spoken since the last request, so that speech may be her own voice, back
+    /// through the microphone.
+    pub(crate) const fn answered(&self) -> bool {
+        self.answered
+    }
+
+    /// What went on with a request was not for Eileen, so what follows it goes on with nothing. If
+    /// the user called her since, that stays.
+    pub(crate) fn ignored(&mut self) {
+        self.last = self.last.filter(|said| said.what == GoesOn::Call);
+    }
+
+    /// Something else was said to Eileen, or she was muted: nothing that starts from here on goes
+    /// on with what came before.
     pub(crate) const fn over(&mut self) {
         self.last = None;
     }
