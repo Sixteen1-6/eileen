@@ -107,27 +107,43 @@ fn looking() -> Vec<Tool> {
 
 /// What changes something.
 fn acting() -> Vec<Tool> {
-    vec![changes(
-        "desktop_window",
-        "Moves, sizes, snaps, minimizes, maximizes, restores, focuses or closes a window. Name it \
-         by its hwnd. snap puts it in a part of a screen, by the number of the screen. The answer \
-         says where the window is afterwards, because an app can refuse a size. close needs the \
-         user's yes when work could be lost, and a window that asks something stays open. show is \
-         focus with a word to the user, for when they should look at the window. It is refused \
-         while they type, are in a call or present. So is all that would get in their way, unless \
-         they have just asked for it.",
-        vec![
-            Op { idempotent: true, inverse: FRONT, ..action("focus") },
-            Op { idempotent: true, inverse: STATE, ..action("minimize") },
-            Op { idempotent: true, inverse: PLACE, ..action("maximize") },
-            // One that was maximized before it was minimized comes back in two steps.
-            Op { inverse: STATE, ..action("restore") },
-            Op { idempotent: true, inverse: PLACE, ..action("move") },
-            Op { idempotent: true, inverse: PLACE, ..action("snap") },
-            Op { tier: TierRule::ByArgs, ..action("close") },
-            Op { idempotent: true, inverse: FRONT, ..action("show") },
-        ],
-    )]
+    vec![
+        changes(
+            "desktop_window",
+            "Moves, sizes, snaps, minimizes, maximizes, restores, focuses or closes a window. Name \
+             it by its hwnd. snap puts it in a part of a screen, by the number of the screen. The \
+             answer says where the window is afterwards, because an app can refuse a size. close \
+             needs the user's yes when work could be lost, and a window that asks something stays \
+             open. show is focus with a word to the user, for when they should look at the window. \
+             It is refused while they type, are in a call or present. So is all that would get in \
+             their way, unless they have just asked for it.",
+            vec![
+                Op { idempotent: true, inverse: FRONT, ..action("focus") },
+                Op { idempotent: true, inverse: STATE, ..action("minimize") },
+                Op { idempotent: true, inverse: PLACE, ..action("maximize") },
+                // One that was maximized before it was minimized comes back in two steps.
+                Op { inverse: STATE, ..action("restore") },
+                Op { idempotent: true, inverse: PLACE, ..action("move") },
+                Op { idempotent: true, inverse: PLACE, ..action("snap") },
+                Op { tier: TierRule::ByArgs, ..action("close") },
+                Op { idempotent: true, inverse: FRONT, ..action("show") },
+            ],
+        ),
+        changes(
+            "desktop_volume",
+            "Reads how loud the computer is, sets it, turns it up or down, or mutes it. set takes 0 \
+             to 100 percent, and step the points to go up, or down with a minus sign. A mute ends \
+             only when the user has asked for that, with mute false or a step up. The answer is read \
+             back from the system. While the user is in a call or presents, only what they have just \
+             asked for is done.",
+            vec![
+                Op { idempotent: true, inverse: VOLUME, ..action("set") },
+                Op { inverse: VOLUME, ..action("step") },
+                Op { idempotent: true, inverse: VOLUME, ..action("mute") },
+                Op { read_only: true, idempotent: true, tier: OBSERVE, ..action("get") },
+            ],
+        ),
+    ]
 }
 
 /// The tier of what changes nothing.
@@ -137,6 +153,7 @@ const OBSERVE: TierRule = TierRule::Fixed(Tier::Observe);
 const FRONT: Option<&str> = Some("restore previous foreground");
 const STATE: Option<&str> = Some("restore previous window state");
 const PLACE: Option<&str> = Some("restore previous window rect and state");
+const VOLUME: Option<&str> = Some("restore previous volume");
 
 /// How much text the answer to an action may hold: a line or two.
 const ACTION_TOKENS: u16 = 300;
@@ -183,6 +200,7 @@ mod tests {
             "desktop_selection",
             "desktop_wait_for",
             "desktop_window",
+            "desktop_volume",
         ];
         assert_eq!(names, expected, "what is built, and nothing else");
         let mut read = 0;
@@ -220,6 +238,10 @@ mod tests {
             "snap: Reversible, can be repeated, restore previous window rect and state",
             "close: by its window, not twice, nothing",
             "show: Reversible, can be repeated, restore previous foreground",
+            "set: Reversible, can be repeated, restore previous volume",
+            "step: Reversible, not twice, restore previous volume",
+            "mute: Reversible, can be repeated, restore previous volume",
+            "get: Observe, can be repeated, nothing",
         ];
         assert_eq!(told, expected);
     }

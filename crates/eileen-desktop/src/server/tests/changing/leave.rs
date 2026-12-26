@@ -6,7 +6,7 @@ use eileen_contracts::learn::SkillRef;
 use super::*;
 
 /// Everybody who can call, and whether it is the user who has just asked for something.
-fn callers() -> [(CallOrigin, bool); 7] {
+pub(super) fn callers() -> [(CallOrigin, bool); 7] {
     let job = "job_01K80000000000000000000001".parse().unwrap();
     let session = "ws_01K80000000000000000000001".parse().unwrap();
     let turn = "turn_01K80000000000000000000001".parse().unwrap();
@@ -341,8 +341,8 @@ async fn what_was_so_before_is_said_of_the_window_that_was_named_alone() {
 #[tokio::test(start_paused = true)]
 async fn no_change_begins_once_nobody_waits_and_one_that_has_begun_is_told() {
     let slow = "the desktop took too long to answer: try again";
-    let unsure = "the app did not answer in time, so nobody knows what came of the change: look \
-                  before you retry";
+    let unsure = "no answer came in time, so nobody knows what came of the change: look before \
+                  you retry";
     for action in
         ["minimize".into(), "maximize".into(), "focus".into(), snap("right"), "close".into()]
     {
