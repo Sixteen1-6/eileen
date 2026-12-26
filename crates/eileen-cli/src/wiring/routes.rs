@@ -162,7 +162,7 @@ pub fn read(
             );
         }
     }
-    let sound = Sound { capture, playback: None };
+    let sound = Sound { capture, playback: None, loopback: None };
     Ok(Routes { sound, transcripts, stub, captured: captured.map(Path::to_path_buf) })
 }
 

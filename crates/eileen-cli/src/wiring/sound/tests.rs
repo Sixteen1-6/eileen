@@ -16,7 +16,10 @@ use eileen_trace::names;
 use eileen_trace::test_support::capture;
 
 use super::super::platform;
-use super::{ASKS, Asks, Devices, FIRST_BUFFER, MADE, Sound, asks, devices, is_test, lock, shared};
+use super::{
+    ASKS, Asks, Devices, FIRST_BUFFER, MADE, Sound, asks, devices, heard_line, is_test, lock,
+    shared,
+};
 
 /// This system's own devices, made on its own platform.
 fn here() -> Devices {
@@ -166,6 +169,7 @@ fn machine() -> (Fake, Fake, Devices) {
     let sound = Sound {
         capture: Some(shared(microphone.clone())),
         playback: Some(shared(speakers.clone())),
+        loopback: None,
     };
     (microphone, speakers, Devices { sound, privacy: "Settings > Microphone", asking: None })
 }
@@ -212,8 +216,35 @@ fn a_normal_run_opens_the_default_devices_when_its_streams_start_and_not_before(
 
     let said = log.events_named(names::SOUND_DEVICE);
     assert_eq!(said.len(), 1, "once, at the start");
-    assert!(said[0].fields["message"].to_string().contains("headphones"), "{said:?}");
+    assert_eq!(said[0].fields["message"].as_str().unwrap(), heard_line(false), "{said:?}");
     assert_eq!(log.events_named(names::TEST_ROUTE).len(), 0, "nothing of a test");
+}
+
+/// A system with a loopback gives it to a run with its real microphone, which says that other
+/// sound is taken out too; a test's recording never comes with it.
+#[test]
+fn the_loopback_goes_with_the_real_microphone_alone_and_the_first_line_says_what_it_takes_out() {
+    let with_loopback = || {
+        let (_, _, mut devices) = machine();
+        devices.sound.loopback = Some(shared(Fake::default()));
+        devices
+    };
+    let (sound, log) = capture(|| of(&RunArgs::default(), Sound::default(), true, with_loopback));
+    assert!(sound.loopback.is_some(), "a normal run takes it");
+    let said = log.events_named(names::SOUND_DEVICE);
+    assert_eq!(said.len(), 1, "{said:?}");
+    assert_eq!(said[0].fields["message"].as_str().unwrap(), heard_line(true));
+    assert!(!heard_line(true).contains("headphones"), "nothing left for headphones to do");
+    assert!(heard_line(false).contains("headphones"), "other sound still reaches her");
+
+    let recording = Sound { capture: Some(shared(Fake::default())), ..Sound::default() };
+    let args = RunArgs { audio_source: Some("wav:said.wav".to_owned()), ..RunArgs::default() };
+    let sound = of(&args, recording, true, with_loopback);
+    assert!(sound.loopback.is_none(), "not beside a recording");
+
+    let muted_mic = RunArgs { muted: true, ..RunArgs::default() };
+    let sound = of(&muted_mic, Sound::default(), false, with_loopback);
+    assert!(sound.loopback.is_none(), "nor in a run with no speech process");
 }
 
 #[test]
@@ -222,6 +253,8 @@ fn this_system_s_devices_are_made_and_none_opened() {
     // Asking for a format could reach the device on some systems, and a start would open it.
     let made = (sound.capture.is_some(), sound.playback.is_some());
     assert_eq!(made, MADE, "what this system's own `devices` says it makes");
+    let loopback = cfg!(any(windows, target_os = "linux"));
+    assert_eq!(sound.loopback.is_some(), loopback, "a loopback where the system has one");
     assert!(!made.0 || !privacy.is_empty(), "a microphone comes with where to allow it");
     // Only made: neither read nor asked, which could bring up the system's dialog.
     assert_eq!(asking.is_some(), ASKS, "whether this system asks the person for the microphone");
@@ -482,9 +515,9 @@ fn a_recording_alone_is_answered_aloud_and_a_capture_alone_hears_nothing() {
     for (flag, args) in &tests()[..2] {
         let (recording, file) = (Fake::default(), Fake::default());
         let named = if args.audio_source.is_some() {
-            Sound { capture: Some(shared(recording.clone())), playback: None }
+            Sound { capture: Some(shared(recording.clone())), playback: None, loopback: None }
         } else {
-            Sound { capture: None, playback: Some(shared(file.clone())) }
+            Sound { capture: None, playback: Some(shared(file.clone())), loopback: None }
         };
         let (_, speakers, devices) = machine();
         let given = || {
