@@ -87,7 +87,7 @@ fn is_answer(clauses: &[String], cutter: &Cutter) -> bool {
 
 impl Live {
     /// All the words of the turn, those merged into it too; `None` for a call's.
-    fn take_words(&mut self) -> Option<String> {
+    pub(super) fn take_words(&mut self) -> Option<String> {
         match &mut self.transcript {
             Transcript::Words(words) => Some(std::mem::take(words)),
             Transcript::DuringCall { .. } => None,

@@ -60,11 +60,12 @@ use eileen_contracts::harness::{
 use eileen_contracts::ids::{
     ConnectorId, Personal, SpeakId, ToolName, TurnId, Untrusted, WorkerSessionId,
 };
-use eileen_contracts::jobs::{CallOrigin, Cost, JobKind, Route, TurnAuthority};
+use eileen_contracts::jobs::{CallOrigin, Cost, JobKind, PaidCredits, Route, TurnAuthority};
 use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
 use serde_json::{Value, json};
 
 mod outage;
+pub(crate) mod paid;
 
 pub use self::outage::{Came, Outage, Then};
 use crate::invariants::Handed;
@@ -722,6 +723,8 @@ pub struct BrainTurn {
     pub empty: bool,
     /// The turn's calls to the model fail like this, unless its scripted reply says otherwise.
     pub outage: Option<Outage>,
+    /// Paid usage credits pay for the answer, which tells of them.
+    pub paid: Option<PaidCredits>,
 }
 
 impl Default for BrainTurn {
@@ -736,6 +739,7 @@ impl Default for BrainTurn {
             crash: false,
             empty: false,
             outage: None,
+            paid: None,
         }
     }
 }
@@ -1130,6 +1134,9 @@ fn answer(start_ms: u64, sent: Sent, reply: &BrainReply, pace: BrainTurn, due: &
         (deltas.as_slice(), [].as_slice())
     };
     let first = start.saturating_add(pace.first_ms);
+    if let Some(paid) = pace.paid {
+        due.schedule(first, paid::told(paid));
+    }
     let mut at = write(first, before, due);
     let calls = [("jobs_dispatch", &reply.dispatch, 20), ("jobs_control", &reply.control, 40)];
     for (tool, args, after) in calls {

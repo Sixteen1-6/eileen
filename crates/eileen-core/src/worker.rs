@@ -119,7 +119,8 @@ impl Core {
                 End::Failed { why: format!("it hit its memory limit of {limit_mb} MB") }
             }
             WorkerEvent::RateLimit(usage) => {
-                self.plan_usage = usage;
+                let model = self.jobs.registry.get(id).map(|job| job.model.clone());
+                self.plan_used(cx, usage, &model.unwrap_or_default());
                 return;
             }
             WorkerEvent::Service { failed } => {

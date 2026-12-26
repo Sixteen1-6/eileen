@@ -3,8 +3,8 @@
 //! `steering`, `fan_out`, `router`, `apps` and `refusals`, who a cancel is recorded as in
 //! `cancels`, turns that may not be for Eileen in `ignored`, turns the brain ends with nothing said
 //! in `no_answer`, a model that gives none in `service`, or none to a job in `job_service`, a
-//! speaker that is gone in `no_speaker`, the speech process in `life`, and a mute press that names
-//! what it saw in `mute`.
+//! speaker that is gone in `no_speaker`, answers that cost extra in `credits`, the speech process in
+//! `life`, and a mute press that names what it saw in `mute`.
 
 use eileen_contracts::bus::{BusEvent, TurnRoute};
 use eileen_contracts::connectors::{ConnectorManifest, Platform, RunsIn, SidecarEvent, SidecarId};
@@ -679,6 +679,7 @@ mod brain_life;
 mod by_frame;
 mod calls;
 mod cancels;
+mod credits;
 mod fan_out;
 mod folders;
 mod ignored;

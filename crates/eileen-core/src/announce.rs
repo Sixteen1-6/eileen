@@ -108,6 +108,8 @@ enum Pending {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Queue {
     items: VecDeque<Pending>,
+    /// Her question about paid credits waits to be asked aloud (`credits`), before any news.
+    question: bool,
     call: CallOutcomes,
     quiet_since: Option<MonoTime>,
 }
@@ -169,9 +171,19 @@ impl Queue {
         matches!(self.items.front(), Some(Pending::Panel(_)))
     }
 
-    /// Whether a line or a call summary waits to be spoken.
+    /// Whether her question about paid credits is still to be asked aloud.
+    pub(crate) const fn ask(&mut self, waits: bool) {
+        self.question = waits;
+    }
+
+    /// Takes that question, if it waits.
+    pub(crate) const fn take_question(&mut self) -> bool {
+        std::mem::replace(&mut self.question, false)
+    }
+
+    /// Whether a question, a line or a call summary waits to be spoken.
     fn waiting(&self) -> bool {
-        !self.items.is_empty() || self.call != CallOutcomes::default()
+        self.question || !self.items.is_empty() || self.call != CallOutcomes::default()
     }
 
     /// Constant space even if more jobs end during the call than the queue holds.

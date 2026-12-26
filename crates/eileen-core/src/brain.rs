@@ -40,9 +40,11 @@ use crate::{Core, Cx, TimerKind, turn_ctx};
 mod life;
 mod service;
 mod unsure;
+mod waiting;
 
 use self::service::{Calls, Message, Outage};
 use self::unsure::Addressee;
+pub(crate) use self::waiting::PAID;
 
 /// What Eileen says when a brain turn ends before she said anything, and no reason is known.
 const NO_ANSWER: &str = "Sorry, I could not get an answer to that.";
@@ -64,6 +66,8 @@ pub(crate) struct Brain {
     life: life::Life,
     /// Since when no call to the model has got through, once one failed.
     outage: Option<Outage>,
+    /// The question that waits for the user's yes to paid credits.
+    waiting: Option<Box<Live>>,
 }
 
 /// Why a turn failed.
@@ -260,10 +264,6 @@ impl Core {
         if !unsure {
             self.hud.clear();
         }
-        if !during_call && self.turns.audio_allowed() {
-            cx.push(turn_ctx(turn), Effect::Audio(AudioCmd::Earcon(Earcon::Routed)));
-        }
-        self.turns.think(turn);
         let next = Live {
             turn,
             instance: None,
@@ -292,6 +292,21 @@ impl Core {
             answers_at_start: self.hud.answers(),
             calls,
         };
+        if self.brain_waits() {
+            self.hold(cx, next);
+        } else {
+            self.send(cx, next);
+        }
+    }
+
+    /// The earcon says that `next` was taken, and it goes to the brain once her own words before it
+    /// are over.
+    fn send(&mut self, cx: &mut Cx<'_>, next: Live) {
+        let during_call = matches!(next.transcript, Transcript::DuringCall { .. });
+        if !during_call && self.turns.audio_allowed() {
+            cx.push(turn_ctx(next.turn), Effect::Audio(AudioCmd::Earcon(Earcon::Routed)));
+        }
+        self.turns.think(next.turn);
         if self.turns.waiting_for_stop() {
             self.after_stop = Some(AfterStop::Brain(Box::new(next)));
         } else {
@@ -301,6 +316,10 @@ impl Core {
 
     /// Only now is the prefix final and the turn allowed to receive text or request a job.
     pub(crate) fn start_brain_turn(&mut self, cx: &mut Cx<'_>, mut next: Live) {
+        if self.brain_waits() {
+            self.hold_late(cx, next);
+            return;
+        }
         let heard = self.turns.take_heard();
         let unsure = next.unsure();
         let message = match &mut next.transcript {
@@ -421,7 +440,7 @@ impl Core {
                     self.brain_done(cx, turn, Some(Why::Words(why)));
                 }
             }
-            BrainEvent::RateLimit(usage) => self.plan_usage = usage,
+            BrainEvent::RateLimit(usage) => self.brain_used(cx, usage),
             BrainEvent::Service { instance, turn, failed } => {
                 if self.accepts(instance, turn) {
                     self.brain_service(cx, failed);
@@ -470,7 +489,8 @@ impl Core {
             self.announcements.panel_notice(None);
         }
         self.reply(cx, words, true);
-        self.brain.live = None;
+        let told = self.brain.live.take().is_some_and(|live| live.begun() && !live.silenced);
+        self.credits.answered(turn, told);
         self.turns.thought(turn);
         self.spans.close_brain(turn);
     }

@@ -624,7 +624,7 @@ impl Core {
             }),
             speaking,
             jobs,
-            approvals: Vec::new(),
+            approvals: self.credits_row(cx).into_iter().collect(),
             intent: None,
             input_lock: None,
             lease: None,

@@ -21,6 +21,7 @@ use eileen_contracts::jobs::{Depth, TurnAuthority, TurnSource};
 use eileen_contracts::tools::brain::JobRef;
 
 use crate::addressee::{self, Decision, Facts};
+use crate::brain::PAID;
 use crate::control::cancel_by;
 use crate::speech::{AfterStop, Owner};
 use crate::turn::Verdict;
@@ -127,7 +128,7 @@ pub(crate) const fn is_full_command(resolution: &Resolution) -> bool {
 
 /// Only routed turns reach the bus. Speech heard during a call stays out of the event log, and
 /// so do an unsure turn's words until the brain takes them as meant for Eileen (section 2.12).
-fn emit_routed(cx: &mut Cx<'_>, routed: Routed<'_>, route: TurnRoute, reason: &str) {
+pub(crate) fn emit_routed(cx: &mut Cx<'_>, routed: Routed<'_>, route: TurnRoute, reason: &str) {
     let ctx = turn_ctx(routed.turn);
     cx.emit(ctx, BusEvent::TurnRouted { route, reason: reason.to_owned() });
     if !routed.during_call && !routed.unsure {
@@ -222,12 +223,21 @@ impl Core {
         let ctx = self.resolve_ctx(cx.now);
         let resolution = self.ports.resolver.resolve(&named.rest, &ctx);
         self.spans.open_turn(turn, &source);
-        if voice && self.turns.barge_in() && !named.named && addressee::is_backchannel(&named.rest)
-        {
+        let resumes = addressee::is_backchannel(&named.rest) || self.answers_too_early(&named.rest);
+        if voice && self.turns.barge_in() && !named.named && resumes {
             self.spans.addressee(turn, Decision::Greyed.name(), "backchannel");
             self.resolve_barge_in(cx, Verdict::Resume);
             self.spans.close_turn_if_done(turn);
             return;
+        }
+        if voice && !during_call {
+            let authority = TurnAuthority::Addressed;
+            let by = cancel_by(&source);
+            let routed = Routed { turn, text, authority, during_call, by, unsure: false };
+            if self.answers_aloud(cx, routed, &named.rest) {
+                self.close_routed(turn);
+                return;
+            }
         }
         let decision = if voice {
             let facts = Facts {
@@ -243,6 +253,12 @@ impl Core {
             })
         } else {
             Decision::Typed
+        };
+        // The brain would say whether it is for her, and it is not asked before the user's yes. Her
+        // question in its place could take a word to somebody else for that yes.
+        let decision = match decision {
+            Decision::Unsure if self.brain_waits() => Decision::Greyed,
+            other => other,
         };
         self.spans.addressee(turn, decision.name(), decision.reason());
         if !decision.addressed() {
@@ -268,6 +284,11 @@ impl Core {
         }
         let routed = Routed { turn, text, authority, during_call, by, unsure };
         self.route(cx, routed, &resolution);
+        self.close_routed(turn);
+    }
+
+    /// `turn` was routed, and is over unless it waits for what she is saying to stop.
+    fn close_routed(&mut self, turn: TurnId) {
         if self.after_stop.as_ref().is_none_or(|next| next.turn() != turn) {
             self.spans.close_turn_if_done(turn);
         }
@@ -277,6 +298,7 @@ impl Core {
     /// the turn is the current topic.
     pub(crate) fn engaged(&mut self, now: MonoTime, turn: TurnId, authority: TurnAuthority) {
         self.window.addressed(now);
+        self.credits.goes_on();
         if matches!(authority, TurnAuthority::Addressed) {
             if self.no_speaker {
                 self.announcements.asked(self.hud.answered());
@@ -362,9 +384,14 @@ impl Core {
 
     /// The brain, with the depth the user's words set (an L1 override), if any.
     fn route_to_brain(&mut self, cx: &mut Cx<'_>, routed: Routed<'_>, depth: Option<Depth>) {
-        let reason = if routed.unsure { "addressee_unsure" } else { "brain" };
-        emit_routed(cx, routed, TurnRoute::Brain, reason);
-        self.spans.router(routed.turn, "brain", "not a core command");
+        if self.brain_waits() {
+            emit_routed(cx, routed, TurnRoute::Clarify, PAID);
+            self.spans.router(routed.turn, "clarify", "its answer would cost paid credits");
+        } else {
+            let reason = if routed.unsure { "addressee_unsure" } else { "brain" };
+            emit_routed(cx, routed, TurnRoute::Brain, reason);
+            self.spans.router(routed.turn, "brain", "not a core command");
+        }
         self.stop_speaking(cx, true);
         self.send_brain_turn(cx, routed, depth);
     }
