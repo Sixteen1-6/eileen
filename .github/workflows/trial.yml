@@ -1,0 +1,31 @@
+# Shows how macOS tells of windows. It never merges.
+name: Trial
+on:
+  push:
+    branches: [claude/project-thread-lls9br]
+permissions:
+  contents: read
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - { image: macos-15, part: moves }
+          - { image: macos-15, part: chrome }
+          - { image: macos-15, part: others }
+          - { image: macos-15, part: edge }
+          - { image: macos-26, part: moves }
+          - { image: xcode-27, part: moves }
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Look
+        shell: bash
+        env:
+          PART: ${{ matrix.part }}
+        run: bash trial/run.sh "$PART"
