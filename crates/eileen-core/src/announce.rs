@@ -98,6 +98,8 @@ pub(crate) enum Due {
 enum Pending {
     Job {
         line: Announcement,
+        /// How many had come with it, all told.
+        nth: u64,
         /// The user asked for something while it was on the HUD.
         asked: bool,
     },
@@ -110,6 +112,8 @@ pub(crate) struct Queue {
     items: VecDeque<Pending>,
     /// Her question about paid credits waits to be asked aloud (`credits`), before any news.
     question: bool,
+    /// How many lines about jobs came, those put back included.
+    came: u64,
     call: CallOutcomes,
     quiet_since: Option<MonoTime>,
 }
@@ -117,15 +121,27 @@ pub(crate) struct Queue {
 impl Queue {
     /// Queues an announcement, dropping the oldest when full.
     pub(crate) fn push(&mut self, line: Announcement) {
-        self.enqueue(Pending::Job { line, asked: false });
+        let item = self.news(line);
+        self.enqueue(item);
     }
 
     /// Nobody heard `line` to its end, for want of a speaker: it is the next one again, unless
     /// newer ones fill the queue. The panel itself says what a notice about it does.
     pub(crate) fn put_back(&mut self, line: Announcement) {
         if self.items.len() < CAPACITY && line.text != PANEL_NOTICE {
-            self.items.push_front(Pending::Job { line, asked: false });
+            let item = self.news(line);
+            self.items.push_front(item);
         }
+    }
+
+    const fn news(&mut self, line: Announcement) -> Pending {
+        self.came = self.came.saturating_add(1);
+        Pending::Job { line, nth: self.came, asked: false }
+    }
+
+    /// How many lines about jobs came, all told.
+    pub(crate) const fn came(&self) -> u64 {
+        self.came
     }
 
     /// The lines that wait about jobs, as the HUD shows them while no speaker works.
@@ -136,13 +152,14 @@ impl Queue {
         })
     }
 
-    /// The user asks for something, with these lines on the HUD, and what they asked for before is
-    /// `answered` there or not. Those that were beside that answer from the question on leave.
-    pub(crate) fn asked(&mut self, answered: bool) {
+    /// The user asks for something, with the lines on the HUD that came as one of the first
+    /// `there`, and what they asked for before is `answered` there or not. Those that were beside
+    /// that answer from the question on leave.
+    pub(crate) fn asked(&mut self, answered: bool, there: u64) {
         self.items.retain(|item| !(answered && matches!(item, Pending::Job { asked: true, .. })));
         for item in &mut self.items {
-            if let Pending::Job { asked, .. } = item {
-                *asked = true;
+            if let Pending::Job { asked, nth, .. } = item {
+                *asked |= *nth <= there;
             }
         }
     }
@@ -182,7 +199,7 @@ impl Queue {
     }
 
     /// Whether a question, a line or a call summary waits to be spoken.
-    fn waiting(&self) -> bool {
+    pub(crate) fn waiting(&self) -> bool {
         self.question || !self.items.is_empty() || self.call != CallOutcomes::default()
     }
 
@@ -427,7 +444,7 @@ mod tests {
         queue.put_back(Announcement { text: PANEL_NOTICE.to_owned(), ..line(5) });
         queue.put_back(line(0));
         queue.put_back(line(6));
-        queue.asked(true); // the first question since, so all of them stay beside its answer
+        queue.asked(true, queue.came()); // the first question since, so all of them stay beside its answer
         let kept: Vec<Announcement> = std::iter::from_fn(|| queue.pop()).collect();
         assert_eq!(kept, [0, 1, 2, 3].map(line));
     }

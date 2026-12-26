@@ -8,8 +8,18 @@
 //! (two leading vowels count as one letter, since recognizers swap them) and its normalised
 //! Levenshtein distance from the name is under one third, so "Aileen" is Eileen and "Ellen"
 //! is not. The calibration's name aliases match the same way.
+//!
+//! A recognizer also writes the name's sounds in ways that rule refuses: "Iolen", "Ilene", "I
+//! lean" (docs/wp/WP1-core.md has the measure). So a word that spells the same sounds is the
+//! name too ([`sounds`]). Two words that do ("I lean") are ordinary English as well, so at the
+//! start of an utterance they are a near miss: it goes to the brain marked unsure, which may
+//! ignore it. In a call, where only the name counts, a near miss is nothing.
+//!
+//! A pause ends a turn, often in the middle of a request, and what comes after it has no name of
+//! its own. So speech that starts soon after a turn that was for Eileen goes on with it
+//! ([`GoesOn`]), and the name said alone calls her: what is said next is for her.
 
-use eileen_contracts::ids::MonoTime;
+use eileen_contracts::ids::{MonoTime, TurnId};
 
 /// Words that, said alone during a barge-in, are a backchannel and resume playback.
 const BACKCHANNELS: &[&str] =
@@ -27,8 +37,24 @@ const STOP_WORDS: &[&str] = &[
 const OPENERS: &[&str] =
     &["hey", "hi", "hello", "okay", "ok", "alright", "um", "uh", "no", "please"];
 
+/// Words that only call when they are all that is said with the name ("Hey Eileen"). The other
+/// [`OPENERS`] can be an answer ("Okay, Eileen") or a greeting to give back.
+const CALLS: &[&str] = &["hey", "um", "uh"];
+
 /// Nanoseconds in a second.
 const NS_PER_S: u64 = 1_000_000_000;
+
+/// How long after a request's turn speech may start and still go on with it, in seconds. The turn
+/// ends 0.2 to 1.2 s into a pause, or 2.5 s after a word such as "and", and speech is known to have
+/// started 0.3 s into it, so this takes pauses of about two seconds.
+const GOES_ON_S: u16 = 2;
+
+/// How many turns in a row may go on with one request, so that talk in the room right after it
+/// does not reach the brain for long.
+const GOES_ON_MAX: u8 = 3;
+
+/// Milliseconds in an audio frame.
+const FRAME_MS: u64 = 32;
 
 /// An utterance's words, lower case, with punctuation stripped from each end of each word
 /// (an apostrophe or hyphen inside a word stays).
@@ -42,10 +68,33 @@ pub(crate) fn words(text: &str) -> Vec<String> {
 /// An utterance with the assistant's name taken off.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Stripped {
-    /// Whether it began, after any [`OPENERS`], or ended with the name (rule 1).
-    pub(crate) named: bool,
+    /// Whether it has the name.
+    pub(crate) called: Called,
     /// Its other words, lower case, for the resolver.
     pub(crate) rest: String,
+}
+
+/// Whether an utterance calls Eileen by name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Called {
+    /// It began, after any [`OPENERS`], or ended with the name (rule 1).
+    ByName,
+    /// It began, after any [`OPENERS`], with two words that together spell the name's sounds, and
+    /// said more after them.
+    Near,
+    No,
+}
+
+impl Stripped {
+    /// Whether it began or ended with the name itself.
+    pub(crate) const fn named(&self) -> bool {
+        matches!(self.called, Called::ByName)
+    }
+
+    /// Whether it only calls her: the name, and nothing said to it.
+    pub(crate) fn only_calls(&self) -> bool {
+        self.named() && self.rest.split_whitespace().all(|word| CALLS.contains(&word))
+    }
 }
 
 /// Takes the name, or one of its aliases, off the start or the end of `text`, with any
@@ -71,7 +120,8 @@ pub(crate) fn strip_name(text: &str, names: &[String], leading_only: bool) -> St
                 let after = said.get(end..).unwrap_or_default();
                 // Only openers and the name ("okay, Eileen"): the openers are what was said.
                 let rest = if after.is_empty() { said.get(..start) } else { Some(after) };
-                return Stripped { named: true, rest: rest.unwrap_or_default().join(" ") };
+                let rest = rest.unwrap_or_default().join(" ");
+                return Stripped { called: Called::ByName, rest };
             }
         }
         if leading_only {
@@ -81,12 +131,27 @@ pub(crate) fn strip_name(text: &str, names: &[String], leading_only: bool) -> St
         let tail = said.get(tail_at..).is_some_and(|tail| matches_name(tail, &name_words));
         if tail {
             return Stripped {
-                named: true,
+                called: Called::ByName,
                 rest: said.get(..tail_at).unwrap_or_default().join(" "),
             };
         }
     }
-    Stripped { named: false, rest: said.join(" ") }
+    let near = if leading_only { None } else { near_miss(&said, openers, names) };
+    let called = if near.is_some() { Called::Near } else { Called::No };
+    Stripped { called, rest: near.unwrap_or(&said).join(" ") }
+}
+
+/// What follows a near miss of one of `names` in `said`, whose first `openers` words are openers.
+fn near_miss<'a>(said: &'a [String], openers: usize, names: &[String]) -> Option<&'a [String]> {
+    (0..=openers).find_map(|start| match said.get(start..)? {
+        // "I'll lean on" is not her name.
+        [first, second, rest @ ..] if !rest.is_empty() && !first.contains('\'') => {
+            let heard = sounds(&format!("{first}{second}"));
+            let near = heard.is_some() && names.iter().any(|name| sounds(name) == heard);
+            near.then_some(rest)
+        }
+        _ => None,
+    })
 }
 
 fn matches_name(said: &[String], name: &[String]) -> bool {
@@ -102,7 +167,60 @@ pub fn sounds_like(word: &str, name: &str) -> bool {
     }
     let (Some(a), Some(b)) = (soundex(word), soundex(name)) else { return false };
     let longest = word.chars().count().max(name.chars().count());
-    a == b && levenshtein(word, name).saturating_mul(3) < longest
+    a == b
+        && (levenshtein(word, name).saturating_mul(3) < longest
+            || sounds(name).is_some_and(|name| sounds(word) == Some(name)))
+}
+
+/// The fewest letters of a name whose other spellings are looked for. A shorter one's are mostly
+/// words of their own ("Ann" and "an").
+const SPELLED_FROM: usize = 5;
+
+/// The sounds `word` spells, for telling spellings of one name apart from other names: its
+/// letters, with each doubled consonant written once, no silent "e" at the end, and one spelling
+/// for each of the two vowel sounds that English writes in the most ways, the long "i" that
+/// starts "Eileen" and the long or short "e" and "i" inside a word. An "i" that a silent "e" makes
+/// long stays an "i", so "eyeline" is another word. `None` under [`SPELLED_FROM`] letters, and for
+/// anything that is not one word.
+fn sounds(word: &str) -> Option<String> {
+    const LONG_I: [&str; 11] = ["i", "y", "ei", "ey", "eye", "ai", "ay", "aye", "ie", "ia", "io"];
+    const LONG_E: [&str; 6] = ["e", "ee", "ea", "ei", "ie", "i"];
+    if word.contains(char::is_whitespace) {
+        return None;
+    }
+    let letters: Vec<char> = word
+        .chars()
+        .filter(char::is_ascii_alphabetic)
+        .map(|letter| letter.to_ascii_lowercase())
+        .collect();
+    if letters.len() < SPELLED_FROM {
+        return None;
+    }
+    let mut out = String::new();
+    let mut first = true;
+    let mut end = 0;
+    for run in letters.chunk_by(|a, b| is_vowel(*a) == is_vowel(*b)) {
+        end += run.len();
+        let after = letters.get(end..).unwrap_or_default();
+        let last = after.is_empty();
+        let text: String = run.iter().collect();
+        let long_by_e = text == "i" && matches!(after, [c, 'e'] if !is_vowel(*c));
+        if !run.first().copied().is_some_and(is_vowel) {
+            let mut letters = run.to_vec();
+            letters.dedup();
+            out.extend(letters);
+        } else if first && LONG_I.contains(&text.as_str()) {
+            out.push('I');
+        } else if !first && last && text == "e" {
+            // Silent, as in "Ilene".
+        } else if !first && !long_by_e && LONG_E.contains(&text.as_str()) {
+            out.push('E');
+        } else {
+            out.push_str(&text);
+        }
+        first = false;
+    }
+    Some(out)
 }
 
 /// The Soundex code of a word's letters: its first letter (any vowel counts as `a`) and
@@ -203,6 +321,14 @@ pub(crate) enum Decision {
     /// Rules 3 and 5: inside the conversation window, a follow-up that resolves against
     /// Eileen's last turn. It passes on a score, so the brain has the last word.
     Unsure,
+    /// Rule 1, almost: it began with two words that spell the name's sounds ("I lean"). The
+    /// brain has the last word, as for [`Self::Unsure`].
+    Near,
+    /// The name was said alone just before it, so it is what she was called for.
+    Called,
+    /// It goes on with a request that a pause cut. Its words join that request while nothing of
+    /// the answer has come, and otherwise the brain has the last word, as for [`Self::Unsure`].
+    GoesOn,
     /// Rule 4: a full built-in command, outside the window.
     Command,
     /// Typed in Eileen's own UI or sent from the command line: no gate.
@@ -217,12 +343,20 @@ impl Decision {
         !matches!(self, Self::Greyed)
     }
 
+    /// Whether the brain decides if it was meant for Eileen.
+    pub(crate) const fn unsure(self) -> bool {
+        matches!(self, Self::Unsure | Self::Near | Self::GoesOn)
+    }
+
     /// The decision as the `addressee` span records it.
     pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Named => "name",
             Self::Window => "window",
             Self::Unsure => "unsure",
+            Self::Near => "near",
+            Self::Called => "called",
+            Self::GoesOn => "goes_on",
             Self::Command => "command",
             Self::Typed => "typed",
             Self::Greyed => "greyed",
@@ -235,6 +369,9 @@ impl Decision {
             Self::Named => "it began or ended with the name",
             Self::Window => "a command inside the conversation window",
             Self::Unsure => "a follow-up inside the conversation window",
+            Self::Near => "it began with two words that sound like the name",
+            Self::Called => "the name was said alone just before",
+            Self::GoesOn => "it goes on with the request just before",
             Self::Command => "a full built-in command",
             Self::Typed => "typed or sent, not spoken",
             Self::Greyed => "not addressed",
@@ -245,28 +382,129 @@ impl Decision {
 /// What the gate knows about one spoken utterance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Facts {
-    /// It began, after any [`OPENERS`], or ended with the name.
-    pub(crate) named: bool,
+    /// Whether it has the name.
+    pub(crate) called: Called,
     /// The conversation window is open (or Eileen is speaking).
     pub(crate) in_window: bool,
     /// It is a full match of a built-in command.
     pub(crate) command: bool,
+    /// What it goes on with.
+    pub(crate) after: Option<GoesOn>,
 }
 
 /// Rules 1, 3 and 4, first match wins. `follow_up` is asked only inside the window, for an
 /// unnamed utterance that is not a command.
 pub(crate) fn decide(facts: Facts, follow_up: impl FnOnce() -> bool) -> Decision {
-    if facts.named {
+    if facts.called == Called::ByName {
         Decision::Named
+    } else if facts.after == Some(GoesOn::Call) {
+        Decision::Called
     } else if facts.in_window && facts.command {
         Decision::Window
     } else if facts.in_window && follow_up() {
         Decision::Unsure
     } else if facts.command {
         Decision::Command
+    } else if facts.after == Some(GoesOn::Request) {
+        Decision::GoesOn
+    } else if facts.called == Called::Near {
+        Decision::Near
     } else {
         Decision::Greyed
     }
+}
+
+/// What speech that starts soon after a turn for Eileen goes on with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GoesOn {
+    /// The name said alone ([`Stripped::only_calls`]).
+    Call,
+    /// A request, which the brain has.
+    Request,
+}
+
+/// Whether the user may still be talking to Eileen after a pause: what they said to her last, how
+/// long speech may take to go on with it, and the turn that did.
+///
+/// The time is measured twice, when the events arrive and by the audio frames they were heard in.
+/// The first alone would take words said long after a request that both come from a replay of the
+/// ring at once.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct Floor {
+    last: Option<Said>,
+    turn: Option<(TurnId, Option<GoesOn>)>,
+    /// The last frame of the turn that ended last.
+    ended: u64,
+    /// How many turns in a row went on with the last request.
+    count: u8,
+}
+
+/// Something said to Eileen that speech may go on with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Said {
+    what: GoesOn,
+    until: MonoTime,
+    /// The first frame that is too late.
+    frame: u64,
+}
+
+impl Floor {
+    /// A turn ended with audio frame `frame`.
+    pub(crate) const fn ended(&mut self, frame: u64) {
+        self.ended = frame;
+    }
+
+    /// The user called Eileen at `now`: what they say within `follow_up_s` is for her.
+    pub(crate) const fn called(&mut self, now: MonoTime, follow_up_s: u16) {
+        self.last = Some(self.said(GoesOn::Call, now, follow_up_s));
+    }
+
+    /// The brain got a request at `now`, or, when it `goes_on`, more of the last one.
+    pub(crate) const fn asked(&mut self, now: MonoTime, goes_on: bool) {
+        self.count = if goes_on { self.count.saturating_add(1) } else { 0 };
+        if self.count < GOES_ON_MAX {
+            self.last = Some(self.said(GoesOn::Request, now, GOES_ON_S));
+        }
+    }
+
+    const fn said(&self, what: GoesOn, now: MonoTime, seconds: u16) -> Said {
+        let frames = seconds as u64 * 1_000 / FRAME_MS;
+        Said { what, until: after(now, seconds), frame: self.ended.saturating_add(frames) }
+    }
+
+    /// Something else was said to Eileen, she speaks, or she was muted: nothing that starts from
+    /// here on goes on with what came before.
+    pub(crate) const fn over(&mut self) {
+        self.last = None;
+    }
+
+    /// The user starts to speak as `turn` at `now`, in `frame`. A turn that has started already
+    /// stays what it was, since each pause in it is followed by another start. A sound that turns
+    /// out to have no words uses nothing up.
+    pub(crate) fn started(&mut self, turn: TurnId, now: MonoTime, frame: u64) {
+        if self.turn.is_some_and(|(started, _)| started == turn) {
+            return;
+        }
+        let goes_on = self.last.filter(|said| now < said.until && frame < said.frame);
+        self.turn = Some((turn, goes_on.map(|said| said.what)));
+    }
+
+    /// What `turn` goes on with.
+    pub(crate) fn before(&self, turn: TurnId) -> Option<GoesOn> {
+        self.turn.filter(|(started, _)| *started == turn).and_then(|(_, what)| what)
+    }
+
+    /// Until when a user who called Eileen by name may still say what for, if that is after `now`.
+    pub(crate) fn open_call(&self, now: MonoTime) -> Option<MonoTime> {
+        self.last
+            .filter(|said| said.what == GoesOn::Call && now < said.until)
+            .map(|said| said.until)
+    }
+}
+
+/// `seconds` after `now`.
+const fn after(now: MonoTime, seconds: u16) -> MonoTime {
+    MonoTime(now.0.saturating_add((seconds as u64).saturating_mul(NS_PER_S)))
 }
 
 /// The conversation window: open 8 s (`conversation.follow_up_s`) after Eileen spoke, and
@@ -305,7 +543,7 @@ impl Window {
         let full_ns = u64::from(window_s).saturating_mul(NS_PER_S);
         let engaged = self.last_addressed.is_some_and(|at| now.0.saturating_sub(at.0) <= full_ns);
         let seconds = if engaged { window_s.max(follow_up_s) } else { follow_up_s };
-        let until = MonoTime(now.0.saturating_add(u64::from(seconds).saturating_mul(NS_PER_S)));
+        let until = after(now, seconds);
         let until = self.until.filter(|old| *old > until && now < *old).unwrap_or(until);
         self.until = Some(until);
         until

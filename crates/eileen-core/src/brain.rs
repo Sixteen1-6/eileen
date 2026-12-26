@@ -123,6 +123,8 @@ pub(crate) struct Live {
     panel_at: Option<MonoTime>,
     /// The HUD's count of deep answers when the turn started, which tells of one shown since.
     answers_at_start: u64,
+    /// The news that was on the HUD then, by the count of all that had come.
+    news_at_start: u64,
     /// Its calls to the model, once one got no answer.
     calls: Calls,
 }
@@ -229,7 +231,11 @@ impl Core {
         let Routed { turn, text, authority, during_call, by, mut unsure } = routed;
         let old = self.interrupt_reply(cx);
         let calls = Calls::after(old.as_ref());
-        let unanswered = old.filter(|old| !old.begun()).filter(|old| match old.addressee {
+        // Unsure words come this far only as more of the question that waits for the yes to paid
+        // credits, once there is one.
+        let waits = self.brain.waiting.take_if(|_| unsure).map(|waiting| *waiting);
+        let unanswered = waits.or(old);
+        let unanswered = unanswered.filter(|old| !old.begun()).filter(|old| match old.addressee {
             Addressee::Unsure { .. } => true,
             Addressee::Sure { acted } | Addressee::Taken { acted } => !acted,
             Addressee::NotEileen => false,
@@ -290,6 +296,7 @@ impl Core {
             message: Message::default(),
             panel_at: None,
             answers_at_start: self.hud.answers(),
+            news_at_start: self.news_on_the_hud(),
             calls,
         };
         if self.brain_waits() {

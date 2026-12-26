@@ -6,8 +6,8 @@
 //! # Owns
 //!
 //! - [`Core`]: turn-taking and barge-in (pause, then decide, then resume or stop), the addressee
-//!   gate's minimal form (the name, the conversation window, a full built-in command), fast-path
-//!   dispatch of mute, unmute, stop, cancel, "go on" and "what time is it", one brain turn at a
+//!   gate's minimal form (the name, what goes on after a pause with something said to her, the
+//!   conversation window, a full built-in command), fast-path dispatch of mute, unmute, stop, cancel, "go on" and "what time is it", one brain turn at a
 //!   time spoken clause by clause, jobs (one or a fan-out of up to eight workers, each with a
 //!   cold worker session, routed by policy or the user's override, steered, rerouted, focused
 //!   and cancelled by name or pronoun, and app tasks that track an app's render with its
@@ -41,7 +41,8 @@
 //!   [`LocalTime`], the PC's offsets from UTC and when they change.
 //! - [`shell`], pure, not used yet: a worker's command line read as every shell reads it, with
 //!   its folders and paths (section 2.12), and the `shell_command` fuzz target (`fuzz_entry`).
-//! - [`tiers`], pure, not used yet: what a worker's tool call is, its tier and why (section 2.12).
+//! - [`tiers`], pure, not used yet: what a worker's tool call is, its tier and why (section 2.12),
+//!   what it takes to run, and whether it meets a limit that holds in every mode (section 2.20).
 //!
 //! # Does not own
 //!
@@ -262,7 +263,7 @@ use eileen_stdx::rng::CoreRng;
 pub use crate::addressee::sounds_like;
 pub use crate::clock::{LocalOffset, LocalTime};
 
-use crate::addressee::Window;
+use crate::addressee::{Floor, Window};
 use crate::announce::{Announcement, Queue};
 use crate::brain::Brain;
 use crate::call_frames::CallFrames;
@@ -395,6 +396,8 @@ pub struct Core {
     ports: CorePorts,
     turns: Turns,
     window: Window,
+    /// Whether the user may still be talking to Eileen after a pause.
+    floor: Floor,
     /// The latest partial transcript of the turn being heard.
     partial: Option<(TurnId, String)>,
     /// The speech ring can replay unconfirmed call audio under new turn IDs.
@@ -460,6 +463,7 @@ impl Core {
             ports,
             turns: Turns::new(resumed.muted),
             window: Window::resumed(resumed.conversation_until),
+            floor: Floor::default(),
             partial: None,
             replay_may_include_call: false,
             calls: CallFrames::default(),
@@ -611,6 +615,7 @@ impl Core {
                 let begins = !replayed && self.turns.hearing() != Some(turn);
                 self.credits.hears(turn, begins.then_some(cx.now));
                 self.hear(turn, replayed, Some(frame));
+                self.floor.started(turn, cx.now, frame);
             }
             // The audio link can lose a start. Retain just the ID of speech observed
             // during a call, even if the next event is a fresh start for the same turn.
@@ -630,6 +635,7 @@ impl Core {
                 if self.turns.hearing() == Some(turn) && self.calls.ended(turn, frame) {
                     self.turns.mark_call_overlap();
                 }
+                self.floor.ended(frame);
                 self.end_of_turn(cx, turn, text.get());
             }
             VoiceEvent::MicElsewhereAt { held: true, frame } => self.calls.taken(frame),

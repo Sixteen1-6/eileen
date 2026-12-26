@@ -24,6 +24,12 @@ const MAX_ROUTED: usize = 16;
 /// The muted line when a key in this terminal unmutes: it names the key.
 pub(crate) const MUTED_KEYS: &str = "muted: she hears nothing until you press m here";
 
+/// Why words that the gate held back are shown to a user who asked for them.
+const WITHOUT_HER_NAME: &str = "without her name";
+
+/// The same, of words that went to the brain.
+const TAKEN_AS_NOT_HERS: &str = "taken as not for her";
+
 /// How the core marks words it cut on the HUD (`hud.rs`).
 const HUD_CUT: &str = " ...";
 
@@ -93,6 +99,8 @@ pub(super) struct Told {
     hint: Grown,
     /// Whether a key in this terminal mutes and unmutes, so the muted line names it.
     pub(super) keys: bool,
+    /// Whether the user asked to see the words that were not for her, not only how many.
+    pub(super) words: bool,
 }
 
 impl Told {
@@ -150,7 +158,13 @@ impl Told {
             && self.greyed.replace(heard.turn) != Some(heard.turn)
         {
             let took = self.routed.contains(&heard.turn);
-            lines.push(fit("heard", &nameless(heard.text.get(), took)));
+            let text = heard.text.get();
+            if self.words {
+                let why = if took { TAKEN_AS_NOT_HERS } else { WITHOUT_HER_NAME };
+                lines.extend(wrap("heard", &format!("{why}: {text}")));
+            } else {
+                lines.push(fit("heard", &nameless(text, took)));
+            }
         }
         let panel = state.panel.as_ref().and_then(|panel| {
             if let HudPanel::Markdown(text) = panel { Some(text.get().as_str()) } else { None }

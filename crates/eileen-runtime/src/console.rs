@@ -27,10 +27,12 @@
 //!   the HUD marks it cut, and a panel up to [`MAX_ROWS`] rows.
 //! - **Words that were not for her** are no bus event and never become one (invariant 6 of the
 //!   core). They are in the state for the HUD, which shows them for 30 s. The console says that
-//!   something was heard, how many words, and why she does not answer, never the words: a
+//!   something was heard, how many words, and why she does not answer, not the words: a
 //!   terminal keeps what it is sent and can be a file. Why is that her name was missing, or, for
 //!   words the bus had routed to the brain as unsure, that the brain took them as not meant for
-//!   her. In a call the core sends nothing at all.
+//!   her. A user who asks for the words ([`Console::with_words`], `--show-unnamed`) gets them, as
+//!   untrusted text and in a terminal only: how the recognizer wrote her name is what tells a
+//!   missed name from a missing one. In a call the core sends nothing at all.
 //! - **Untrusted text.** A transcript, an answer, a job's narration and summary, and the names and
 //!   reasons beside them can hold anything, a model's output and screen text included, and a
 //!   terminal obeys what it is sent. So control characters and the characters that reorder or
@@ -154,6 +156,15 @@ impl<W: Write> Console<W> {
     pub fn with_keys(mut self, printed: watch::Sender<Option<Printed>>) -> Self {
         self.told.keys = true;
         self.printed = Some(printed);
+        self
+    }
+
+    /// The view for a user who asked to see the words that were not for Eileen, each once, in
+    /// place of how many there were. `out` must be a terminal: such words go into no file (BUILD.md
+    /// section 2.12).
+    #[must_use]
+    pub const fn with_words(mut self) -> Self {
+        self.told.words = true;
         self
     }
 

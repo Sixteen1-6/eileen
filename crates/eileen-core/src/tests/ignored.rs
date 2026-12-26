@@ -122,6 +122,30 @@ fn only_a_turn_the_gate_passed_on_a_score_is_marked_unsure() {
     }
 }
 
+/// The recognizer writes "Eileen" as two words now and then, and nobody has to say it twice for
+/// that. Outside the window as well, where nothing but the name passes a question.
+#[test]
+fn a_near_miss_of_the_name_goes_to_the_brain_marked_unsure() {
+    let mut h = Harness::with(CoreConfig::default(), vec![]);
+    let effects = h.say("I lean, what's the capital of France?");
+    let (turn, message) = brain_turn(&effects).unwrap();
+    assert!(message.contains("I lean, what's the capital of France?"), "as heard: {message}");
+    assert!(message.contains(MARK), "{message}");
+    assert!(heard(&effects).is_empty(), "the words wait for the brain: {effects:?}");
+    let answered = streamed(&mut h, turn, "Paris. It has been for long.", false, done);
+    assert!(!spoken(&answered).is_empty(), "{answered:?}");
+
+    let mut h = Harness::with(CoreConfig::default(), vec![]);
+    let turn = ask_brain(&mut h, "I lean toward the blue one");
+    let effects = streamed(&mut h, turn, "---ignore---", false, done);
+    assert!(spoken(&effects).is_empty() && ignored(&effects), "{effects:?}");
+    assert_eq!(h.greyed(), Some((turn, "I lean toward the blue one")));
+
+    let mut h = Harness::with(CoreConfig::default(), vec![]);
+    let effects = h.say("I mean, what's the capital of France?");
+    assert_eq!(brain_turn(&effects), None, "ordinary words are no near miss");
+}
+
 /// Whole, split anywhere, and wherever it stands in the reply.
 #[test]
 fn an_ignored_turn_is_never_spoken_shown_or_known_and_its_words_are_greyed() {
