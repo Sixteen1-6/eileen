@@ -513,6 +513,26 @@ async fn a_screenshot_shows_what_is_behind_it() {
     hud.end().await;
 }
 
+/// The colours of the right half of the overlay in the lower right corner, those above its middle
+/// and those below. The Dock can get another size a moment after an app has opened or quit, and the
+/// overlay then moves, so the pictures count only when it was in one place all the time.
+async fn right_half(app: &OtherApp, hud: &Hud) -> [BTreeSet<[u8; 3]>; 2] {
+    let looks = async {
+        loop {
+            let [_, overlay] = in_corner(hud, Corner::BottomRight).await;
+            let Bounds { x, y, width, height } = overlay.bounds;
+            let (x, width, height) = (x + width / 2.0, width / 2.0, height / 2.0);
+            let above = app.screenshot(Bounds { x, y, width, height }).await;
+            let below = app.screenshot(Bounds { x, y: y + height, width, height }).await;
+            let [_, after] = in_corner(hud, Corner::BottomRight).await;
+            if after.bounds == overlay.bounds {
+                return [above, below];
+            }
+        }
+    };
+    timeout(HANG, looks).await.expect("the overlay never stays in one place")
+}
+
 /// The demo runs the program's own loop, layout and windows, and with the word `shared` a screenshot
 /// shows them. Its first words fill one line and begin another, as those do that it says once the
 /// microphone is off, so where the overlay is light says that it is neither upside down nor mirrored.
@@ -524,7 +544,7 @@ async fn the_demo_shows_its_words_and_takes_a_click() {
     assert!(demo.exists(), "cargo builds the demo for a command that names no target");
     let app = OtherApp::open("Demo").await;
     let mut hud = Hud::from(ChildSpec::new("demo", demo).args(["shared"]));
-    let [strip, overlay] = in_corner(&hud, Corner::BottomRight).await;
+    let [strip, _] = in_corner(&hud, Corner::BottomRight).await;
     // The story waits while the microphone is off, so the words stay.
     if click(strip.bounds.x + 24.0, strip.bounds.y + 24.0).await {
         let sent = hud.click().await;
@@ -540,11 +560,8 @@ async fn the_demo_shows_its_words_and_takes_a_click() {
     }
     if may_look().await {
         let light = |[blue, green, red]: &[u8; 3]| *blue.min(green).min(red) > 150;
-        let Bounds { x, y, width, height } = overlay.bounds;
-        let (x, width, height) = (x + width / 2.0, width / 2.0, height / 2.0);
-        let above = app.screenshot(Bounds { x, y, width, height }).await;
+        let [above, below] = right_half(&app, &hud).await;
         assert!(above.iter().any(light), "the first line ends on the left: {above:?}");
-        let below = app.screenshot(Bounds { x, y: y + height, width, height }).await;
         assert!(!below.iter().any(light), "the second line goes on to the right: {below:?}");
     }
     app.quit().await;
