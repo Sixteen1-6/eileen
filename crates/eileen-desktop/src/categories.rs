@@ -2,10 +2,13 @@
 //! terminals, system tools, recorders or browsers, from `app-categories.toml`, the data file
 //! compiled into this crate.
 //!
-//! A window matches an `[[app]]` entry when its process name, its package family (an AUMID's
-//! part before `!`) or its window class is listed, all compared without regard to ASCII case and
-//! process names with or without `.exe`; an entry with `titles` also needs the window's whole
-//! title to be one of them. The first matching entry gives the category.
+//! A window matches an `[[app]]` entry when its process name, its window class or the name that its
+//! system knows the app by is listed. That name is a package family on Windows (an AUMID's part
+//! before `!`). On macOS it is a bundle identifier, and one that is listed covers those that go on
+//! from it after a dot too: a beta of the app, or a web page that a browser installed as an app of
+//! its own, which is that browser's page. All are compared without regard to ASCII case and process
+//! names with or without `.exe`; an entry with `titles` also needs the window's whole title to be
+//! one of them. The first matching entry gives the category.
 //!
 //! A browser window's category is its page's: the site whose hosts, or their subdomains, hold
 //! the host from the address bar; when the host is unknown or on no listed site, the site the
@@ -52,7 +55,9 @@ pub enum Category {
     Social,
     /// A terminal or console.
     Terminal,
-    /// The Run dialog, the registry editor, Task Manager or Windows Security.
+    /// The Run dialog, the registry editor, Task Manager or Windows Security. On macOS, a tool that
+    /// can change the system, run a script or show the user's passwords, or the system's question
+    /// whether an app may do something.
     System,
     /// A screen recorder.
     Recorder,
@@ -90,8 +95,9 @@ pub enum CategoriesError {
 pub struct WindowFacts<'a> {
     /// The process name, such as `OUTLOOK.EXE`.
     pub process: &'a str,
-    /// The app's AUMID, for a packaged app.
-    pub aumid: Option<&'a str>,
+    /// What its system knows the app by, when it does: the AUMID of a packaged app on Windows, a
+    /// bundle identifier on macOS.
+    pub app_id: Option<&'a str>,
     /// The window class.
     pub class: &'a str,
     /// The window title.
@@ -101,12 +107,12 @@ pub struct WindowFacts<'a> {
 }
 
 impl<'a> WindowFacts<'a> {
-    /// The facts of a window from `DesktopState`, with its AUMID when the app is packaged.
+    /// The facts of a window from `DesktopState`, with what its system knows the app by.
     #[must_use]
-    pub fn of(window: &'a WindowInfo, aumid: Option<&'a str>) -> Self {
+    pub fn of(window: &'a WindowInfo, app_id: Option<&'a str>) -> Self {
         Self {
             process: &window.process,
-            aumid,
+            app_id,
             class: &window.class,
             title: window.title.get(),
             url_host: window.url_host.as_ref().map(|host| host.get().as_str()),
@@ -237,11 +243,11 @@ impl AppCategories {
     #[must_use]
     pub fn classify(&self, window: &WindowFacts<'_>) -> Option<Category> {
         let process = process_key(window.process);
-        let package = package_key(window.aumid);
+        let package = package_key(window.app_id);
         let class = window.class.to_ascii_lowercase();
         let app = self.apps.iter().find(|app| {
             let named = app.processes.contains(&process)
-                || package.as_ref().is_some_and(|package| app.packages.contains(package))
+                || package.as_ref().is_some_and(|package| names(&app.packages, package))
                 || app.classes.contains(&class);
             named && (app.titles.is_empty() || app.titles.iter().any(|t| t == window.title))
         })?;
@@ -264,8 +270,8 @@ impl AppCategories {
     #[must_use]
     pub fn is_settings(&self, window: &WindowFacts<'_>) -> bool {
         self.settings.processes.contains(&process_key(window.process))
-            || package_key(window.aumid)
-                .is_some_and(|package| self.settings.packages.contains(&package))
+            || package_key(window.app_id)
+                .is_some_and(|package| names(&self.settings.packages, &package))
     }
 
     /// Whether a Settings page is a security page or below one: any heading of its breadcrumb,
@@ -315,9 +321,18 @@ pub(crate) fn process_key(process: &str) -> String {
     lower
 }
 
-/// The package family of an AUMID (its part before `!`), folded.
-pub(crate) fn package_key(aumid: Option<&str>) -> Option<String> {
-    aumid.and_then(|aumid| aumid.split('!').next()).map(|family| family.trim().to_ascii_lowercase())
+/// What a list of `packages` has of an app, folded: the package family of an AUMID (its part before
+/// `!`), or a whole bundle identifier.
+pub(crate) fn package_key(app_id: Option<&str>) -> Option<String> {
+    app_id.and_then(|id| id.split('!').next()).map(|name| name.trim().to_ascii_lowercase())
+}
+
+/// Whether one of the listed packages is this one, or a bundle identifier that this one goes on from
+/// after a dot. No package family has a dot after the publisher's part at its end.
+fn names(packages: &[String], package: &str) -> bool {
+    packages.iter().any(|listed| {
+        package.strip_prefix(listed).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
+    })
 }
 
 /// A listed process name, folded, or `None` when it is empty or a path.

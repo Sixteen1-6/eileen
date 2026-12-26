@@ -8,7 +8,8 @@
 //!   Unmodified.` Those words follow the display language and only the English ones are known, so
 //!   in another language it says nothing here.
 //! - The classic Notepad of Windows build 18362 (version 1903) and later puts `*` before its title.
-//! - File Explorer's folder windows, Settings, Calculator and the Store hold no documents.
+//! - File Explorer's folder windows, Settings, Calculator and the Store hold no documents, and
+//!   neither do some of macOS' own apps.
 //!
 //! Every other window is [`Report::Silent`], which closes at tier 2 like one with unsaved work.
 //! A sign in another app's title is no report: `*` and a bullet also stand for unread messages,
@@ -43,12 +44,18 @@ const PACKAGED_NOTEPAD: &str = "microsoft.windowsnotepad_8wekyb3d8bbwe";
 const SAVED_TAB: &str = ". Unmodified.";
 const UNSAVED_TAB: &str = ". Modified.";
 
-/// The package families of Windows' own apps that hold no documents: Settings, Calculator, the
-/// Store.
-const WITHOUT_DOCUMENTS: [&str; 3] = [
+/// The apps that come with Windows and with macOS and hold no documents, by package family or
+/// bundle identifier in the same lower case: Settings, Calculator, the Store, and on macOS Activity
+/// Monitor and Dictionary too.
+const WITHOUT_DOCUMENTS: [&str; 8] = [
     "windows.immersivecontrolpanel_cw5n1h2txyewy",
     "microsoft.windowscalculator_8wekyb3d8bbwe",
     "microsoft.windowsstore_8wekyb3d8bbwe",
+    "com.apple.systempreferences",
+    "com.apple.calculator",
+    "com.apple.appstore",
+    "com.apple.activitymonitor",
+    "com.apple.dictionary",
 ];
 
 /// What a window's app says about its documents.
@@ -86,15 +93,15 @@ impl Report {
     }
 }
 
-/// What a window's app reports, from the window, the app's AUMID when it has one, and the window's
-/// elements, which `tree` reads and only an app that reports there needs.
+/// What a window's app reports, from the window, what its system knows the app by when it does, and
+/// the window's elements, which `tree` reads and only an app that reports there needs.
 #[must_use]
 pub fn report(
     window: &WindowInfo,
-    aumid: Option<&str>,
+    app_id: Option<&str>,
     tree: impl FnOnce() -> Option<ElementTree>,
 ) -> Report {
-    let package = package_key(aumid);
+    let package = package_key(app_id);
     if package.as_deref() == Some(PACKAGED_NOTEPAD) {
         return tree().map_or(Report::Silent, |tree| tabs(&tree));
     }
