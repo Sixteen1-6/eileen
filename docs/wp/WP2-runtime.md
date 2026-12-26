@@ -1815,6 +1815,32 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `cli::process::tests::a_process_is_not_slowed_down_while_it_works`; the core, the shim and the
     speech process are asked about in the process tests of their crates. For a refusal the test in
     `qos::tests` gives a handle that may only ask about a process.
+- `amend/served-tool-schemas` (amendment, for section 2.6's tool list target, #257): section 2.6's
+  target is measured as the bytes of the compact JSON of the `tools/list` entries a worker is
+  served, per toolset, since tokens differ by vendor and nothing here counts them. The shim now
+  serves a copy of each contract schema without `$schema`, `title`, the top level's `description`
+  and every `x-eileen-*` key (`bridge::served`). The contract schema, its snapshot and its hash
+  are unchanged; the catalogue's selector, the dispatcher's checks, the privacy walk and the share
+  serializer read the contracts' copy, never the served one. Nested `$defs`, `$ref` and field
+  descriptions stay.
+  - **Read.** rmcp's `handler/server/common.rs` (`validate_and_strip`) and the TypeScript SDK's
+    `validators/dialects.ts`, in modelcontextprotocol's `rust-sdk` and `typescript-sdk` on `main`.
+    Ideas only; no code was copied.
+  - **Taken.** rmcp drops the top-level `title` and `description` of a generated schema as noise
+    to the model; the TypeScript SDK takes a schema without `$schema` as 2020-12, the dialect
+    schemars writes, so leaving it out changes nothing for a client.
+  - **Better here.** rmcp keeps `$schema` and every extension key; here those go too, and a
+    `default`, `const`, `enum` or `examples` value keeps its keys, since it is a value and not a
+    schema.
+  - **Sizes**, in bytes with empty descriptions (the connectors that write them are crates
+    `eileen-mcp` cannot depend on), before and after: brain 25,127 to 17,347; act 24,523 to
+    19,969; worker 8,299 to 4,274; desktop 34,963 to 26,145; apps 26,128 to 21,053; learn 14,465
+    to 11,689; session 5,036 to 1,576; mesh 9,405 to 5,334; dev 6,506 to 2,580. Brain, act,
+    desktop and apps stay over about 15 KB under `FIXME(#257)` until WP5's tool-specs work
+    shortens the contract descriptions.
+  - **Tests.** `bridge::tests::a_tool_is_served_without_what_only_eileen_reads` and
+    `bridge::tests::each_toolset_is_served_within_its_ceiling`, whose ceilings sit just above
+    today's sizes, rounded up to the next 100 bytes.
 
 ## Surprises
 
