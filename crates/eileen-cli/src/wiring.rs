@@ -184,7 +184,8 @@ pub fn ports() -> CorePorts {
 }
 
 /// The components of every run, `models` first, with the audio component over `speech`'s
-/// connections and the two ends of `sound`, and the shell on `platform`.
+/// connections and the two ends of `sound`, the one that tells what other programs do with sound
+/// where `sound` can say, and the shell on `platform`.
 #[must_use]
 pub fn components(
     platform: &Platform,
@@ -192,10 +193,11 @@ pub fn components(
     speech: Speech,
     sound: Sound,
 ) -> Vec<Box<dyn Component>> {
-    let Sound { capture, playback, loopback } = sound;
+    let Sound { capture, playback, loopback, elsewhere } = sound;
     let audio = AudioConfig { speech: speech.transport, capture, loopback, playback };
     let mut components =
         vec![models, eileen_audio::component(&audio), eileen_learn::component(&LearnConfig)];
+    components.extend(elsewhere.map(eileen_audio::elsewhere::component));
     components.extend(speech.sidecars);
     components.extend(platform_components(platform));
     components
