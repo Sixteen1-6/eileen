@@ -79,10 +79,9 @@ impl PlanWindows {
     /// A call got through, so no window refuses this session's calls any more. The CLI does not say
     /// so of a window that counts one model alone, after it went on with another model.
     pub(super) fn got_through(&mut self) {
-        for window in [&mut self.five_hour, &mut self.seven_day, &mut self.one_model] {
-            if let Some(window) = window {
-                window.rejected = false;
-            }
+        let windows = [&mut self.five_hour, &mut self.seven_day, &mut self.one_model];
+        for window in windows.into_iter().flatten() {
+            window.rejected = false;
         }
     }
 
