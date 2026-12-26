@@ -113,7 +113,7 @@ The drivers that carry out effects and turn the world into inputs, and the binar
 
 **Architecture invariant:** each may crash or be killed at any time and holds no state that is not rebuilt on start.
 **Architecture invariant:** server logic is platform-neutral and tested on Linux; operating-system calls and native libraries live in the `-win`, `-mac` and `-linux` crates and in target tables for one OS, or, for `ort`, for Windows, macOS and Linux x64, behind `eileen-platform` traits.
-**Architecture invariant:** the user's hands win. The desktop server stops synthetic input within one event when physical input arrives, and the HUD counts only physical clicks.
+**Architecture invariant:** the user's hands win. The desktop server stops synthetic input within one event when physical input arrives, and no click that a program may have made approves anything or has the microphone listen again.
 **API boundary:** the speech pipe frames, the MCP tool contracts, the HUD lines.
 
 ### `eileen-intent`, `eileen-skills`, `eileen-learn`, `eileen-config`
