@@ -64,7 +64,7 @@ explain any required restart and never replay a refused action automatically.
 |---|---|---|
 | Microphone | When the user enables listening, the core checks [AVCaptureDevice audio access][mic]. Request only if undecided. Explain listening in `NSMicrophoneUsageDescription`. | Keep capture closed. Listening, dictation and voice enrolment are off. Typed requests, jobs and the menu still work. |
 | System Audio Recording | Explain echo cancellation in `NSAudioCaptureUsageDescription`. Starting the [Core Audio tap][tap] in an aggregate device can prompt separately. | Use Eileen's own playback as the echo reference (BUILD.md 2.8). Warn that other audio can leak through. Disable voice approval when quiet cannot be established. Never ask for screen pixels to recover audio. |
-| Accessibility | When asked to inspect or operate controls, the desktop process calls [AXIsProcessTrustedWithOptions][trust]. Set `kAXTrustedCheckOptionPrompt` only after the user opts in. Recheck after Settings returns. | No titles, control tree, window moves, field insertion or synthetic input. Voice and permitted app APIs still work, and Eileen still sees which apps have windows open and where. Apps can start, but Eileen cannot verify their main windows. Never use a screenshot to bypass a refusal. |
+| Accessibility. macOS 27 calls it Device Control and Data Access, and from [27.3][chosen] on it is System & App Protection Override. | When asked to inspect or operate controls, the desktop process calls [AXIsProcessTrustedWithOptions][trust]. Set `kAXTrustedCheckOptionPrompt` only after the user opts in. Recheck after Settings returns. From macOS 27.3 on the user can choose single apps. The process then counts as trusted, and an app that they have not chosen answers `kAXErrorAPIDisabled`. | No titles, control tree, window moves, field insertion or synthetic input. Voice and permitted app APIs still work, and Eileen still sees which apps have windows open and where. Apps can start, but Eileen cannot verify their main windows. All of this holds for each app that the user has not chosen, and a refusal names the setting. Never use a screenshot to bypass a refusal. |
 | Pasteboard | Before a clipboard paste, explain why the desktop helper needs to read and restore the clipboard. Check [`NSPasteboard.general.accessBehavior`][pasteboard], which came with macOS 15.4. | Skip the clipboard transaction. Direct insertion through Accessibility remains available. If the field cannot accept it, leave the text in the HUD for the user. |
 | Screen Recording | When a chart, canvas or requested live view needs pixels that Accessibility cannot supply, name the target. [Check screen access][cg] with `CGPreflightScreenCaptureAccess`, then offer `CGRequestScreenCaptureAccess` before capture. | Stop the stream and clear its preview. Omit screenshots and live thumbnails. Keep reading accessible controls and drawing the rest of the HUD. |
 | Input Monitoring | Explain the dictation key and how moving the mouse stops a job. Before observing global events, [check listen access][cg] with `CGPreflightListenEventAccess` and offer `CGRequestListenEventAccess`. | No global event watch, hold-to-dictate or input sequence that depends on detecting a takeover. Keep menu mute, typed requests and voice. Never infer physical input from a shortcut alone. |
@@ -407,6 +407,8 @@ owner agreed to.
    For each row in section 3, check the explanation, the stopped operation and the
    unaffected features. Repeat after revocation while running, then restore access and
    retry only the refused operation on request. No other feature should need a fresh grant.
+   On macOS 27.3 or later, allow a single app too, and see that Eileen refuses to change
+   another app's window and names the setting.
 4. Launch a fixture with a splash and a delayed main window. With Accessibility,
    verify only the main window for the returned PID. In a separate run without
    Accessibility, assert one launch, the fixture's PID and reason in the unverified
@@ -520,6 +522,7 @@ traits, contracts, guidance and workflows go through their owners by amendment.
 [xnu-parent]: https://github.com/apple-oss-distributions/xnu/blob/xnu-11417.101.15/bsd/sys/proc_info_private.h#L50
 [mic]: https://developer.apple.com/documentation/bundleresources/requesting-authorization-for-media-capture-on-macos
 [trust]: https://developer.apple.com/documentation/applicationservices/1459186-axisprocesstrustedwithoptions
+[chosen]: https://developer.apple.com/documentation/macos-release-notes/macos-27_3-release-notes
 [pasteboard]: https://developer.apple.com/documentation/appkit/nspasteboard/accessbehavior-swift.enum
 [cg]: https://developer.apple.com/documentation/coregraphics/core-graphics-functions
 [ae]: https://developer.apple.com/documentation/coreservices/3025784-aedeterminepermissiontoautomatet
