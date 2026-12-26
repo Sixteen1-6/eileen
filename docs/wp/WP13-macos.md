@@ -445,3 +445,46 @@ waited for the program to say it runs.
 ## Outcome
 
 Open.
+
+### The screen (`eileen-desktop-mac`)
+
+The Mac's half of the ten direct actions
+([D112](../DECISIONS.md#d112-eileens-own-control-of-the-screen-stays-small-and-harder-work-goes-to-a-model-that-drives-it)),
+behind the rules of `eileen-desktop` ([WP5](WP5-desktop.md)). It comes in steps, and no server
+answers from it before titles and private windows are read.
+
+**The windows and the app in front** come first, since they take no permission and wait for no app.
+
+- **Which windows.** The window server lists all that is on the screen, front to back, with its own
+  bars, menus and helpers. A window to the user is an ordinary one, a dialog that its app waits for
+  or one that floats above the others (levels 0, 8 and 3), which shows and is at least 40 points
+  wide and high. Where macOS asks for the user's finger or password the window counts on any level,
+  because nothing may come in front of that question.
+- **The one in front** is the first window of the process in front that is no palette, and with
+  Accessibility the one that has the keys. `NSWorkspace` knows the app in front only as of the last
+  time that the process ran its main loop. So this asks `GetFrontProcess`, which Apple has had
+  deprecated since macOS 10.9. It is looked up at run time, and a macOS without it gives an error.
+- **What an app is called.** Its folder's name, without `.app`, from the path that the kernel has
+  of the process's program. The program itself is called `Electron` in Visual Studio Code, and macOS
+  26 has the window server name a process
+  [only to one that may record the screen](https://developer.apple.com/forums/thread/839069). The
+  bundle identifier comes from Launch Services: reading it from the app's files would make macOS ask
+  the user for their Downloads folder when the app is there.
+- **Not read yet.** The screens, titles, minimized windows, the page of a browser and whether it is
+  a private one, and every answer that takes Accessibility.
+- **Read** in code: cua
+  ([which levels it lists](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/windows.rs#L758-L799),
+  [the small mark on a window that is recorded](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/windows.rs#L657-L713),
+  [the process in front](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/input/skylight.rs#L1160-L1179),
+  MIT), Peekaboo
+  ([which windows it lists](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Utilities/WindowFiltering.swift),
+  MIT) and Rectangle
+  ([its list](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/Utilities/WindowUtil.swift),
+  MIT).
+- **Taken.** cua's levels 0 and 8 with a least size, and its question to the window server for the
+  process in front, here through a public function in place of a private one.
+- **Better here.** cua and Peekaboo leave out windows that float, such as a small player, and those of
+  every other level, whatever they ask of the user. cua goes by the window server's name for an app,
+  which it does not get on macOS 26 before the user lets it record the screen.
+- **Tests** open an app of their own on GitHub's Mac, with a palette, and compare every number and
+  place with what the app says of itself.

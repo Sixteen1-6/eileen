@@ -1,0 +1,31 @@
+[package]
+name = "eileen-desktop-mac"
+description = "Eileen's desktop control on macOS: the windows on the screen and the app in front, then titles, controls, moving windows, the volume and opening apps"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[package.metadata.eileen]
+process = "desktop"
+owns = "WP13"
+unsafe = "ffi"
+
+# Apple silicon only, as the -win and -linux crates are Windows and Linux only: elsewhere the
+# crate is empty and has no dependencies (docs/MACOS.md section 2). The frameworks it links
+# (ApplicationServices, AppKit, Core Foundation and Core Graphics) are part of macOS, so no crate
+# brings them.
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+eileen-contracts.workspace = true
+eileen-platform.workspace = true
+eileen-stdx.workspace = true
+
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dev-dependencies]
+# The desktop tests build an app of their own and open it, through `spawn`.
+eileen-supervisor.workspace = true
+tokio.workspace = true
+
+[lints]
+workspace = true
