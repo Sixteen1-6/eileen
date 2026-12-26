@@ -2,7 +2,7 @@
 //! pause, never inside a name, a date or an amount, since what is cut apart is read apart.
 //!
 //! - `!`, `?`, `;`, `:` and a full stop with a space after it end a clause at once, and so does a
-//!   new line. A comma does from three words on, or six in a later clause, but not inside "Dec.
+//!   new line. A comma does from three words on, or twenty in a later clause, but not inside "Dec.
 //!   21, 2026".
 //! - Only after a word that may be shortened does a full stop wait for what follows. A small
 //!   letter or a digit goes on with the clause ("Dec. 21", "3 p.m. in Room 5"). A capital ends it,
@@ -18,10 +18,19 @@
 //! What waiting costs. After an ordinary word: nothing. After one that may be shortened ("Dec",
 //! "kg", or a short name such as "Anna") or a closing mark: one letter, which comes in the same
 //! delta as the space before it when a model's tokens start with their space. After initials: one
-//! word. A cut by words comes when the sixth word is over, as it did when it was made there
-//! blindly, if a phrase begins within them; otherwise with the seventh, or the ninth at most, or
-//! the tenth when the ninth ends in initials and must wait for the next word (the thirty-third or
-//! thirty-fourth in a later clause).
+//! word. A cut by words comes when the sixteenth word is over, if a phrase begins within the first
+//! thirteen; otherwise with the seventeenth, or the nineteenth at most, or the twentieth when the
+//! nineteenth ends in initials and must wait for the next word (the thirty-third or thirty-fourth
+//! in a later clause). So at least four words follow every such cut.
+//!
+//! Why so many words. The voice reads each clause as a sentence of its own: it starts anew after a
+//! cut and lets its tone fall before one. It makes sound within a frame, whatever the length of the
+//! clause, so all that a longer first clause costs is the brain's time to write it, and the brain
+//! writes far faster than anyone speaks. A clause of three to six words, as it was cut before, was
+//! right for a voice that gave nothing until the whole clause was done. Later clauses are written
+//! while the first is heard, so they end with their sentence. A sentence that the brain breaks off
+//! for a tool call does not wait here: the harness ends each of its texts with an empty line.
+//!
 //! There is no timer here: when the brain pauses right after "at 3 p.m." and a space, that clause
 //! waits for its next word or the end of the turn. Any sentence waits so when the pause comes
 //! before the space after its full stop, since "3." may become "3.5".
@@ -32,11 +41,11 @@
 //! What it gets wrong: "No." that opens a clause is taken for an answer, so "No. 5 won" is cut;
 //! a shortened word that looks whole ("3 in. of rain") is cut before a small letter; and a
 //! sentence that ends in initials or a short name before a name or a number ("Elm St. Anna has",
-//! "vitamin C. Doctors say", "Anna. 3 friends") runs on into the next. Together under about six
+//! "vitamin C. Doctors say", "Anna. 3 friends") runs on into the next. Together under about sixteen
 //! words (thirty after the first clause) that only delays them; past that, the cut by words may
-//! fall after the next sentence's first words ("Elm St. Anna / is here."). Ranking the place after such a stop
-//! first would cut inside names instead ("J. K. / Rowling", "St. / Mary's", "No. / 5"), which is
-//! worse.
+//! fall after the next sentence's first words ("Elm St. Anna / is here."). Ranking the place after
+//! such a stop first would cut inside names instead ("J. K. / Rowling", "St. / Mary's",
+//! "No. / 5"), which is worse.
 //!
 //! Read first, and no code taken: Pipecat's `utils/text/simple_text_aggregator.py` (commit
 //! f5ebf3e39d, BSD-2-Clause) looks one letter ahead after every full stop, and to the end of the
@@ -53,6 +62,9 @@
 const MAX_BUFFER: usize = 4_096;
 /// How many words more than its most a clause may have when no place before was a good one.
 const STRETCH: usize = 2;
+/// How many words are known to follow a cut by words, so that the rest is no scrap of a sentence,
+/// such as "at noon.", which the voice would read as one of its own.
+const REST: usize = 4;
 
 /// How many words a clause has.
 struct Length {
@@ -64,8 +76,8 @@ struct Length {
     most: usize,
 }
 
-const FIRST: Length = Length { comma: 3, least: 3, most: 6 };
-const LATER: Length = Length { comma: 6, least: 20, most: 30 };
+const FIRST: Length = Length { comma: 3, least: 6, most: 16 };
+const LATER: Length = Length { comma: 20, least: 20, most: 30 };
 
 /// Shortened words that never end a sentence.
 const TITLES: &str =
@@ -92,6 +104,8 @@ pub(super) fn next_cut(text: &str, first: bool) -> Option<usize> {
 fn natural_cut(text: &str, first: bool) -> Option<usize> {
     let length = if first { FIRST } else { LATER };
     let mut best: Option<(Place, usize)> = None;
+    // The places too near to the last word to cut at yet, the oldest first.
+    let mut near = [None; REST - 1];
     let mut last: Option<Word<'_>> = None;
     // Whether the text so far may be a clause, and whether this clause has said nothing yet.
     let (mut says, mut fresh) = (!first, true);
@@ -103,9 +117,10 @@ fn natural_cut(text: &str, first: bool) -> Option<usize> {
             return Some(word.end);
         }
         fresh &= !spoken;
-        if let Some(before) = before {
-            best = best.max(Some((place(before.text, word.text), before.end)));
-        }
+        near.rotate_left(1);
+        let [.., newest] = &mut near;
+        let far = std::mem::replace(newest, before.map(|b| (place(b.text, word.text), b.end)));
+        best = best.max(far);
         let wanted = match count.checked_sub(length.most) {
             None => None,
             Some(0) if !says => return Some(word.end),
@@ -361,43 +376,58 @@ mod tests {
         assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
     }
 
+    /// The same, with words around each row that offer no place to cut, so that the cut by words
+    /// falls in the row.
+    fn check_long(rows: &[&str]) {
+        let long = |row: &&str| {
+            let row = row.trim_end_matches(['.', '?']);
+            format!(
+                "Anna Bella Clara Dora Emma Fiona Greta {row} Hanna Irma Julia Karla Lena Mona."
+            )
+        };
+        let rows: Vec<String> = rows.iter().map(long).collect();
+        check(&rows.iter().map(String::as_str).collect::<Vec<_>>());
+    }
+
     #[test]
     fn names_dates_and_amounts_stay_whole() {
-        check(&[
+        check_long(&[
             "Your next meeting / is with St. Mary's Hospital.",
             "Your meeting with Dr. Smith / is on Dec. 21 at 3 p.m. in Room 5.",
-            "See No. 5",
             "The disk now / has about 12 GB free.",
             "That would cost / about $5 million a year.",
             // Titles and initials.
             "Mr. and Mrs. Jones / are at the door.",
             "I emailed Prof. Lee / about the exam.",
             "The trail up Mt. Whitney / is closed.",
-            "That book is by J. K. Rowling / and her editor.",
+            "That book / is by J. K. Rowling and her editor.",
             "The U.S. Senate has voted / on it.",
             "Lakers vs. Celtics / is on at seven.",
             "The weather in San Francisco / is cloudy today.",
             "The play Romeo and Juliet starts / at eight tonight.",
             "Tonight Manchester United plays / Real Madrid Football Club Reserve Team again.",
             // Dates and times.
-            "On Dec. 21, 2026, / we leave for Rome.",
-            "Jan. 4 is free all day.",
-            "The call is at 3 p.m. Tuesday.",
             "We met at 9 a.m. / on Monday and talked for an hour.",
             "My flight lands / at 10:45 in Paris.",
             "It is a quarter past three / in the afternoon.",
             "It is a quarter to five / in the morning there.",
             // Amounts, versions and references.
-            "It costs $5.99 a month.",
-            "The trip takes approx. five hours.",
-            "The last train ride home usually takes / approx. fifty minutes.",
-            "It is 12 km. / Anna runs there every day.",
+            "Last train rides home usually take us / approx. fifty minutes today.",
             "The new build uses / about 3.5 GB of memory.",
             "Please update Node / to version 22.4 before Friday.",
-            "The chart is in Fig. 3 on p. 12.",
-            "It works on iPhone 15 and later.",
+            "The chart / is in Fig. 3 on p. 12.",
+            "It works / on iPhone 15 and later.",
             "Your account number / is 4 8 15 16 23 42.",
             "You can find / it in suite No. 5 on the left.",
+        ]);
+        check(&[
+            "See No. 5",
+            "On Dec. 21, 2026, / we leave for Rome.",
+            "Jan. 4 is free all day.",
+            "The call is at 3 p.m. Tuesday.",
+            "It costs $5.99 a month.",
+            "The trip takes approx. five hours.",
+            "It is 12 km. / Anna runs there every day.",
         ]);
     }
 
@@ -431,9 +461,9 @@ mod tests {
             "It starts at 7 p.m. Friday, / so leave early.",
             "We land at 6 a.m. December 3rd.",
             // Known misses, as the module doc says.
-            "The shop is on Elm St. Anna / has the key and will open it soon.",
-            "Take vitamin C. Doctors say it helps / with colds in the winter months.",
-            "I met Anna. 3 friends came along / with us to the beach that day.",
+            "The shop is on Elm St. Anna has the key and will open it soon.",
+            "Take vitamin C. Doctors say it helps with colds in the winter months.",
+            "I met Anna. 3 friends came along with us to the beach that day.",
             "The shop is on Elm St. / It opens at nine.",
             "Take vitamin C. / It may help.",
             "Is it late? / Yes, it is past ten.",
@@ -470,34 +500,57 @@ mod tests {
             "Der Zug f\u{e4}hrt um 5 Uhr ab. / Sie haben noch Zeit.",
             "\u{92f}\u{939} \u{920}\u{940}\u{915} \u{939}\u{948}. / \u{905}\u{917}\u{932}\u{93e} \u{915}\u{93e}\u{92e}.",
             "\u{5df2}\u{5b8c}\u{6210}. / \u{4e0b}\u{4e00}\u{6b65}.",
-            "The file is ready - / I put it in the shared folder.",
-            "The build passed today - / nothing else is left.",
-            "- - - Rivers carry water / to the sea.",
+            "The file is ready - I put it in the shared folder.",
+            "- - - Rivers carry water to the sea.",
             "Please call your mother at five /\nThen call Anna.",
         ]);
     }
 
     #[test]
     fn a_long_sentence_is_cut_where_a_phrase_begins() {
-        check(&[
+        check_long(&[
             "I put the file / in the shared folder.",
             "I can set a timer / for ten minutes if you like.",
             "She will call you back / at half past two.",
-            "I have moved your dentist appointment / to Friday at noon.",
-            "I have already opened / the main file for you.",
-            "That comes to about five million dollars a year.",
+            "The build passed today - / nothing else is left.",
             "What time works best / for you on Friday?",
-            "Rivers carry water to the sea.",
+            "Rivers carry water / to the sea.",
             "Rivers carry fresh water / to the salty sea.",
             // No phrase begins, so the latest plain place is taken, but never before a number.
             "Rivers carry cold fresh water toward salty / seas 12 times yearly.",
-            "The first step is quick, / the second one takes a while, / and the last one is up to you.",
+            "The first step is quick, / the second one takes a while, and the last one is up to you.",
             "The plan is simple: / first we copy every photo from the old laptop to the new drive while \
-                the laptop is still plugged in near the window and then we check that nothing \
-                / is missing before the old disk is wiped",
+                the laptop is still plugged in near the window / and then we check that nothing \
+                is missing before the old disk is wiped",
             "The plan is simple: / first we copy every photo from the old laptop to the new drive while \
                 the laptop is still plugged in near one big window / until somebody finally finds \
                 another plug socket upstairs",
+        ]);
+    }
+
+    /// A sentence that is not too long is spoken whole, so the voice reads it as one.
+    #[test]
+    fn a_first_sentence_is_whole_unless_it_is_long() {
+        check(&[
+            "I put the file in the shared folder.",
+            "It's about seventy degrees and sunny right now in New York.",
+            "I'd start with the login page because that's where most of the errors come from.",
+            "I have moved your dentist appointment to Friday at noon.",
+            "It looks like the build failed / because the disk ran out of space while it was linking \
+                the final binary.",
+            // What is left over is never a scrap.
+            "The build failed because the disk ran out of space / while linking the final binary at \
+                noon.",
+            // A cut in the first five words saves nothing.
+            "Our newest office down town has / Anna Bella Clara Dora Emma Fiona Greta Hanna Irma \
+                Julia Karla Lena Mona Nora.",
+            // A comma ends a later clause from its twentieth word on.
+            "Paris, I think. / After that, I'd look at the slow query on the dashboard, which takes \
+                nine seconds.",
+            "Sure. / I'd copy the photos from the laptop to the drive while it is still plugged in \
+                near the window, then check that nothing is missing.",
+            "Sure. / I'd copy the photos from the old laptop to the drive while it is still plugged \
+                in near the window, / then check that nothing is missing.",
         ]);
     }
 
@@ -507,7 +560,7 @@ mod tests {
         let numbers: Vec<String> = (1..=60).map(|n| format!("{n}{n}{n}")).collect();
         let clauses = cut(&numbers.join(" "), false);
         let words: Vec<_> = clauses.iter().map(|clause| clause.split(' ').count()).collect();
-        assert_eq!(words, [8, 32, 20]);
+        assert_eq!(words, [15, 29, 16]);
         let clauses = cut(&"x".repeat(3 * super::MAX_BUFFER - 1), true);
         assert_eq!(clauses.iter().map(String::len).collect::<Vec<_>>(), [4_096, 4_096, 4_095]);
         // The space before it is no part of it, whenever it comes.
