@@ -367,6 +367,7 @@ mod tests {
         queue.put_back(Announcement { text: PANEL_NOTICE.to_owned(), ..line(5) });
         queue.put_back(line(0));
         queue.put_back(line(6));
+        queue.asked(true); // the first question since, so all of them stay beside its answer
         let kept: Vec<Announcement> = std::iter::from_fn(|| queue.pop()).collect();
         assert_eq!(kept, [0, 1, 2, 3].map(line));
     }

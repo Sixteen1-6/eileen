@@ -266,6 +266,18 @@ fn news_that_nobody_can_hear_leaves_with_the_question_after_an_answer_beside_it(
     assert!(at_a_pause(&mut h).is_empty(), "it is old news by now");
 }
 
+/// The user may be away while a script asks, so it does not say that they saw the news.
+#[test]
+fn a_question_that_the_user_did_not_ask_leaves_the_news_on_the_hud() {
+    let mut h = Harness::new();
+    let (report, session) = working(&mut h, "the report");
+    lose(&mut h);
+    h.step(Input::Worker(session, finished()));
+    answered_unheard(&mut h, "Eileen, how far is the sea?", "It is two miles away. ");
+    h.step(cli("how far is the sun?"));
+    assert_eq!(rows(&h), [(report, REPORT)]);
+}
+
 /// It is about no single job, so without room on the line it stands after what is there.
 #[test]
 fn what_came_of_a_calls_jobs_is_on_the_hud_while_no_speaker_works() {
