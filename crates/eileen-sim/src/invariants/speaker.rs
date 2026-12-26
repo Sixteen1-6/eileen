@@ -213,7 +213,9 @@ impl Speaker {
                 self.news.insert(0, News { job: of.job, words, asked: 0 });
             }
         } else if !given_up {
-            let rest = rest.trim().to_owned();
+            // What was cut before its first word, such as a comma, is no loss.
+            let rest = rest.trim_start_matches(|c: char| !c.is_alphanumeric()).trim_end();
+            let rest = rest.to_owned();
             self.unheard = Some(Unheard { turn: of.turn, said: text, rest });
         }
     }
