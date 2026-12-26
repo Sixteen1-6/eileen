@@ -165,11 +165,11 @@ impl Core {
         let Addressee::Unsure { held } = &mut live.addressee else { return Vec::new() };
         let held = std::mem::take(held);
         live.addressee = Addressee::Taken { acted: false };
-        let (turn, authority) = (live.turn, live.authority);
+        let (turn, authority, news) = (live.turn, live.authority, live.news_at_start);
         if let Some(said) = live.known.clone() {
             cx.emit(turn_ctx(turn), BusEvent::Heard { text: Personal::new(said) });
         }
-        self.engaged(cx.now, turn, authority);
+        self.engaged_beside(cx.now, turn, authority, news);
         self.hud.clear();
         held
     }
