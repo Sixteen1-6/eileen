@@ -123,12 +123,19 @@ impl QuestionWatch {
     /// A question that the step routed to the brain got a sign that it was taken.
     fn is_taken(&mut self, step: &Step) -> Result<(), String> {
         let line = self.hud.as_ref().and_then(line_of);
+        if let Some(turn) = step.taken.filter(|_| step.silent && step.earcon) {
+            return Err(format!("she beeps at {turn}, which may be talk in the room"));
+        }
         if let Some(turn) = step.taken
             && (self.speaker.gone() || !step.earcon)
         {
             let cued = line == Some(CUE);
-            let older_stays = step.unsure && step.earcon && line.is_some() && !step.shown;
-            if !cued && !older_stays {
+            // How many jobs ended in a call may be all that the line has.
+            let has_line = self.hud.as_ref().is_some_and(|hud| hud.speaking.is_some());
+            let older_stays = step.unsure && step.earcon && has_line;
+            let hers = line.is_some_and(|line| self.speaker.was_saying(line));
+            let older_stays = older_stays && (!step.shown || (step.unsaid && !hers));
+            if !cued && !older_stays && !step.silent {
                 return Err(format!("{turn} was taken for the brain and nothing said so"));
             }
             if let Some(routed) = &mut self.routed {
