@@ -40,22 +40,23 @@ const MESSAGE_OPENS: &str = "\"$(cat <<'EOF'";
 
 /// Reads `text`, the command line of a `Bash` tool call, or says why nobody but a shell can.
 pub fn bash(text: &str) -> Result<Line, Unclear> {
-    let (line, doubt) = bash_as_meant(text)?;
-    doubt.map_or(Ok(line), Err)
+    let (line, doubts) = bash_as_meant(text)?;
+    doubts.first().map_or(Ok(line), |doubt| Err(*doubt))
 }
 
-/// As [`bash`], but takes `cd src` for `cd ./src`, which is what it means to whoever writes it, and
-/// then hands [`Unclear::BareFolder`] out beside the line. That line is no more certain than one
-/// that is not read. It is for looking its paths up all the same, so that whoever judges it can
-/// tell the agent how to write it when nothing else is in the way.
-pub fn bash_as_meant(text: &str) -> Result<(Line, Option<Unclear>), Unclear> {
+/// As [`bash`], but takes `cd src` for `cd ./src` and `make V=1` for `make 'V=1'`, which is what
+/// they mean to whoever writes them, and then hands [`Unclear::BareFolder`] and
+/// [`Unclear::BareAssignment`] out beside the line. That line is no more certain than one that is
+/// not read. It is for looking its paths up all the same, so that whoever judges it sees what else
+/// is in it and can tell the agent how to write it.
+pub fn bash_as_meant(text: &str) -> Result<(Line, Vec<Unclear>), Unclear> {
     if text.len() > MAX_BYTES {
         return Err(Unclear::TooMuch);
     }
     if text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\t')) {
         return Err(Unclear::Control);
     }
-    let mut reader = Reader { rest: text, words: 0 };
+    let mut reader = Reader { rest: text, words: 0, sets: false };
     let mut line = Line { commands: Vec::new() };
     let mut joined = Joined::First;
     loop {
@@ -75,14 +76,17 @@ pub fn bash_as_meant(text: &str) -> Result<(Line, Option<Unclear>), Unclear> {
     if line.commands.is_empty() {
         return Err(Unclear::NoCommand);
     }
-    let doubt = marks::follow(&mut line.commands)?;
-    if line.has_too_many_marks() { Err(Unclear::TooMuch) } else { Ok((line, doubt)) }
+    let sets = reader.sets.then_some(Unclear::BareAssignment);
+    let doubts = sets.into_iter().chain(marks::follow(&mut line.commands)?).collect();
+    if line.has_too_many_marks() { Err(Unclear::TooMuch) } else { Ok((line, doubts)) }
 }
 
-/// What is left of the text, and how many words it had so far.
+/// What is left of the text, how many words it had so far, and whether one of them may set a
+/// variable.
 struct Reader<'a> {
     rest: &'a str,
     words: usize,
+    sets: bool,
 }
 
 impl<'a> Reader<'a> {
@@ -153,9 +157,7 @@ impl<'a> Reader<'a> {
             let (word, bare) = self.word()?;
             if program.is_some() {
                 // With `keyword` set, bash takes it for one of the command's variables.
-                if word.text.get(..bare).is_some_and(sets_a_variable) {
-                    return Err(Unclear::Assignment);
-                }
+                self.sets |= word.text.get(..bare).is_some_and(sets_a_variable);
                 args.push(word);
             } else if bare == word.text.len() && is_harmless(&word.text) {
                 settings.push(word.text);
