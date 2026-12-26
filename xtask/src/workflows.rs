@@ -20,10 +20,13 @@ mod tests {
     mod fuzz;
     #[cfg(unix)]
     mod lanes;
+    mod lint_repo;
     mod long;
     #[cfg(unix)]
     mod macos;
     mod mergify;
+    #[cfg(unix)]
+    mod mutants;
     mod native;
     mod nightly;
     mod pending;

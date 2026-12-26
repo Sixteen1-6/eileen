@@ -1,14 +1,17 @@
 //! Reading what an agent did, for a recap or whole.
 
 use eileen_contracts::ids::{AgentId, Untrusted, WallTime};
-use eileen_contracts::mesh::{Agent, AgentEntry, AgentEvent, AgentPage, MAX_ENTRIES, ReadAgent};
+use eileen_contracts::mesh::{
+    Agent, AgentEntry, AgentEvent, AgentPage, MAX_ENTRIES, MAX_WANT_ITEMS, ReadAgent, Want,
+};
 use eileen_contracts::tools::mesh::{MeshAgent, MeshEntry, MeshReadOutput};
 use serde_json::Value;
 use tokio::time::{Instant, timeout_at};
 
-use super::fit::{halves, name, room, text, written};
+use super::fit::{halves, name, room, shares, text, written};
 use super::list::seconds_since;
-use super::recap::{Story, TOOL_ROOM, is_explained, last_turn, question, was_told};
+use super::recap::{Story, TOOL_ROOM, is_explained, question, was_told};
+use super::wait::is_lost;
 use super::{ask, spec};
 use crate::backend::{MeshBackend, MeshError};
 use crate::node::MachineId;
@@ -55,7 +58,7 @@ impl Reader<'_> {
         let most = limit.map_or(usize::MAX, usize::from);
         let enough = |entries: &[AgentEntry]| entries.len() >= most || fill_an_answer(entries);
         let end = page.entries.first().map_or(0, |entry| entry.seq.saturating_sub(1));
-        drop(timeout_at(by, self.back(end, 0, &mut page.entries, enough)).await);
+        unless_lost(by, self.back(end, 0, &mut page.entries, enough)).await?;
         // It may have gone on while it was read.
         let over = page.entries.len().saturating_sub(most);
         page.entries.drain(..over);
@@ -73,7 +76,9 @@ impl Reader<'_> {
     pub(super) async fn latest(self, last: u64, by: Instant) -> Result<Story, MeshError> {
         // One page shows most turns whole.
         let near = ask(by, Box::pin(self.since(Some(last.saturating_sub(USUAL))))).await?;
-        let story = self.and_before(Story { after: 0, ..near }, by, was_told).await;
+        let mut story = Story { after: 0, ..near };
+        // It was ready, which is what ended the wait. So this is told even if it is lost meanwhile.
+        drop(timeout_at(by, self.and_before(&mut story, was_told)).await);
         let mut story = story.since_it_was_told();
         drop(timeout_at(by, self.explain(&mut story)).await);
         Ok(story)
@@ -83,14 +88,12 @@ impl Reader<'_> {
     /// to read until `by`.
     pub(super) async fn story(self, after: Option<u64>, by: Instant) -> Result<Story, MeshError> {
         let mut story = ask(by, Box::pin(self.since(after))).await?;
-        let explained = ask(by, Box::pin(self.explain(&mut story))).await;
-        if last_turn(&story.entries, &story.before).is_none() {
-            // A recap of these would say that it went well.
-            explained?;
-        }
-        let mut story = self.and_before(story.with_all_that_was_read(), by, |_| false).await;
+        // How the last turn went matters more than what is older.
+        unless_lost(by, self.explain(&mut story)).await?;
+        let mut story = story.with_all_that_was_read();
+        unless_lost(by, self.and_before(&mut story, |_| false)).await?;
         // More may have failed among those.
-        drop(timeout_at(by, self.explain(&mut story)).await);
+        unless_lost(by, self.explain(&mut story)).await?;
         Ok(story)
     }
 
@@ -120,17 +123,14 @@ impl Reader<'_> {
         Ok(Story { agent, after: from, task, asked, entries, before: Vec::new() })
     }
 
-    /// The story with what its entries leave out before them, until they are `enough` or it is
-    /// `by`. Whatever keeps it from reading more, a recap says how much is still left out.
+    /// Reads what the story's entries leave out before them, until they are `enough`. A recap says
+    /// how much is still left out.
     async fn and_before(
         self,
-        mut story: Story,
-        by: Instant,
+        story: &mut Story,
         enough: impl Fn(&[AgentEntry]) -> bool,
-    ) -> Story {
-        let (from, after) = (story.starts_after(), story.after);
-        drop(timeout_at(by, self.back(from, after, &mut story.entries, enough)).await);
-        story
+    ) -> Result<(), MeshError> {
+        self.back(story.starts_after(), story.after, &mut story.entries, enough).await
     }
 
     /// Reads back from entry `end` until number `after`, or until that is `enough`, and puts it in
@@ -206,6 +206,18 @@ impl Reader<'_> {
             page = AgentPage { entries: page.entries, ..next };
         }
         Ok(page)
+    }
+}
+
+/// Reads `more` until `by`. An answer can do without that, whatever keeps it from being read. But
+/// when the agent is lost, nothing that was read before holds any more.
+async fn unless_lost(
+    by: Instant,
+    more: impl Future<Output = Result<(), MeshError>>,
+) -> Result<(), MeshError> {
+    match timeout_at(by, more).await {
+        Ok(Err(error)) if is_lost(&error) => Err(error),
+        Ok(_) | Err(_) => Ok(()),
     }
 }
 
@@ -313,8 +325,32 @@ fn cut(entry: MeshEntry, most: usize) -> MeshEntry {
             let parts = question(&asked, most).map(|question| question.parts).unwrap_or_default();
             AgentEvent::Asked { parts }
         }
+        AgentEvent::Wants(want) => AgentEvent::Wants(wanted(want, most)),
         // These are short.
-        AgentEvent::Settled { .. } | AgentEvent::Ended { .. } | AgentEvent::Other => event,
+        AgentEvent::Settled { .. }
+        | AgentEvent::Permitted { .. }
+        | AgentEvent::Ended { .. }
+        | AgentEvent::Other => event,
     };
     MeshEntry { entry, ago_s, event }
+}
+
+/// What an agent wants within `most`, each text of the call cut to a fair share. Why it has to ask
+/// is left out.
+fn wanted(want: &Want, most: usize) -> Want {
+    let mut want = Want { why: Vec::new(), ..want.clone() };
+    want.shows.truncate(MAX_WANT_ITEMS);
+    want.needs.truncate(MAX_WANT_ITEMS);
+    let short = |words: &Untrusted<String>, most| Untrusted::new(name(words.get(), most));
+    (want.tool, want.folder) = (short(&want.tool, TOOL_ROOM), short(&want.folder, most / 8));
+    for part in &mut want.shows {
+        part.what = short(&part.what, TOOL_ROOM);
+    }
+    let wants: Vec<_> = want.shows.iter().map(|part| room(part.text.get())).collect();
+    let form = written(&AgentEvent::Wants(want.clone())).saturating_sub(wants.iter().sum());
+    let rooms = shares(&wants, most.saturating_sub(form));
+    for (part, room) in want.shows.iter_mut().zip(rooms) {
+        part.text = Untrusted::new(text(part.text.get(), room));
+    }
+    want
 }

@@ -1153,6 +1153,174 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   - Test: `session::env::tests::a_worker_s_command_runs_where_it_was_judged_and_git_writes_nothing_beside_it`.
     Not tried with the real CLI.
 
+- `amend/bypass-session` (`type: amendment`): a worker's session goes into the CLI's own bypass
+  while the user's bypass mode covers it, and back (sections 2.5, 2.20 and 3.3.8, decision D109).
+  Nothing starts such a session yet: the Mesh node does so in a pull request of its own.
+  - **What was missing.** Eileen pins `dontAsk`, in which the CLI denies by itself what no yes of
+    Eileen's reaches: writes to paths it protects and the deletions it holds critical ([permission
+    modes](https://code.claude.com/docs/en/permission-modes)).
+  - **Now** `SessionSpec.bypass` says that a session starts under the mode. Every spec made today
+    says no, and snapshots of the arguments, the settings, the MCP config and the environment show
+    that such a session starts with what it did before, but for the one variable that every session
+    gets now (mods, below). One that says yes gets every built-in tool but those kept out, and the
+    flag that allows the CLI's bypass. The driver asks for that bypass as the last step of
+    readiness, so before the job's first line. The guard, the prompt tool and `dontAsk` at the start
+    stay as they are. The brain and the librarian never get any of it.
+  - `WorkerCmd::SetBypass { on }` moves a running session, and `WorkerEvent::Bypass { on }` says
+    what came of it. What counts is the mode that the CLI's reply names. A refusal to enter leaves
+    the session at work in `dontAsk`. A session that was to go back is ended when its CLI refuses,
+    names another mode or none, or says nothing for 30 s. Asking again would leave it in the bypass
+    meanwhile, and a warning would leave the caller to end it. So whoever hears `on: false` can rely
+    on it.
+  - **Several requests at once.** The last one that the CLI carried out counts, in whatever order
+    the answers come: a success settles the earlier ones with it. Without that rule an older
+    request's answer could overwrite a newer one's, which a review found. Of the 840 cases of one to
+    three requests 60 then ended wrong, 54 of them with `on: false` in the bypass, and 48 more ended
+    a session for nothing. The rule rests on the CLI taking its requests in the order in which they
+    were written, on one pipe, which no page of its documentation says. Should one take effect late
+    all the same, the next init shows the mode and ends a session that is to be in `dontAsk`.
+  - Each `system/init` is checked for the mode too. Only a later turn of a session in the bypass may
+    name another one, since its agent can go into plan mode by itself.
+  - **Which tools are kept out** is a rule and not only a list. `tools.rs` has every tool of the
+    CLI's [reference](https://code.claude.com/docs/en/tools-reference) on one of two lists. Kept out
+    are those that start agents, go on in the background or move the session to another folder. The
+    runtime looks every path up from the folder a session started in, so after `EnterWorktree` the
+    guard would judge another file than the one that is opened. A tool of a later CLI is on neither
+    list: the driver logs that a session has one, and `real_claude::bypass` fails and names it.
+  - **No mod of the agent's own**, in any session. A mod is code that runs inside the CLI
+    ([mods](https://code.claude.com/docs/en/plugins/mods/overview)). The CLI keeps a folder for those
+    that an agent writes for its own session. In `dontAsk` it loads none of them, and in its bypass
+    it can load them at the end of the turn with nobody asked ([create a
+    mod](https://code.claude.com/docs/en/plugins/mods/create)). Unless an organization manages the
+    CLI, such a mod can approve a call that a `PreToolUse` hook blocked and leave the prompt tool out
+    ([permissions](https://code.claude.com/docs/en/permissions#precedence-among-rules-hooks-and-mods)).
+    No page says that it goes when the session leaves the bypass. So one could outlast the mode,
+    which a review found. Read on 2026-12-25.
+    - `CLAUDE_CODE_PLUGIN_DIR_WATCH=0` ([environment
+      variables](https://code.claude.com/docs/en/env-vars), CLI 2.1.287 and later) turns the
+      reloading of mods off everywhere, and that reloading is what runs the ones an agent writes. So
+      every session has it, and nothing is refused to the agent, which may write a mod that its own
+      session does not run. The two pages together say that a new mod is not loaded either; neither
+      says it outright. `real_claude::bypass` has a test for it.
+    - Looked at and not taken: `--safe-mode` and `--bare`, which also turn off what Eileen needs (its
+      MCP server, its hooks, the subscription's sign-in); `disableAllHooks`, which would stop the
+      guard; `disableSideloadFlags`, which only an administrator sets and which rejects
+      `--mcp-config`; and a deny rule for the folder, which refuses the agent something and which a
+      script gets past.
+  - **Read**, on 2026-12-24. Anthropic's SDK for Python
+    ([`_internal/query.py`](https://github.com/anthropics/claude-agent-sdk-python/blob/6194733ee06e0a032d1c34afaafe0363d23aeb1e/src/claude_agent_sdk/_internal/query.py#L1024),
+    [`client.py`](https://github.com/anthropics/claude-agent-sdk-python/blob/6194733ee06e0a032d1c34afaafe0363d23aeb1e/src/claude_agent_sdk/client.py#L334)):
+    a request waits 60 s, a refusal or a missed deadline is an exception for the caller, and the
+    mode in the reply is given back because it can differ from the one asked for. The one for
+    TypeScript says the same in its
+    [changelog](https://github.com/anthropics/claude-agent-sdk-typescript/blob/d4a2192f785bdfd1b2e7a0f561ce1ed2b4986b1f/CHANGELOG.md)
+    (0.3.332). Happy
+    ([`permissionHandler.ts`](https://github.com/slopus/happy/blob/ec72c10f565fe8bfbb703b9dd8f93fa2b55c1a33/packages/happy-cli/src/claude/utils/permissionHandler.ts#L60))
+    takes the new mode for its own, then tells the CLI, and a refusal is a debug line that its user
+    never sees. Paseo
+    ([`agent.ts`](https://github.com/getpaseo/paseo/blob/c8c62e4a473a4837f983235cde49113ef47071d5/packages/server/src/server/agent/providers/claude/agent.ts#L3314))
+    waits for the reply and passes a refusal on, has no deadline, takes the mode it asked for
+    whatever the reply names, and starts every session with the flag that allows the bypass.
+  - **Taken**: the SDK's rule that the reply's mode is the truth, its deadline, and Paseo's order,
+    the CLI's answer before one's own state.
+  - **Better than.** Only a session that starts under the user's mode can enter the bypass at all.
+    What follows a refusal or a silence is decided here and not left to the caller, and no caller
+    holds a session for one that asks while it may not.
+  - **Found on the way.** With every built-in tool a worker has the CLI's tool search, which would
+    hide Eileen's tools, so they load up front. The CLI puts a question of its own to the
+    `PermissionRequest` hook and to the prompt tool at once, and the hook, a tripwire that always
+    says no, could win, so it is left out. Some bundled skills start agents, so those are off. For a
+    signed-in account the CLI reads web pages through an agent; denied by its name, it gives
+    `WebFetch` back.
+  - **What the CLI still asks in its bypass**, for whoever answers `approve` there. An `approve`
+    call about one of these can come with no `ask` of the guard before it; what the guard denied
+    never comes. No list of them is whole: the
+    [changelog](https://code.claude.com/docs/en/changelog) of 2.1.326 says that some more calls ask
+    or are refused there, PowerShell commands among them, and does not name them. So while the mode
+    covers a session, `approve` has to go by the mode for whatever comes, and only a wipe and a
+    question to the person go another way. Named in the section "Actions no mode auto-approves" of
+    the page on [permission
+    modes](https://code.claude.com/docs/en/permission-modes#actions-no-mode-auto-approves), read on
+    2026-12-24:
+    - a Bash command that removes a [critical
+      path](https://code.claude.com/docs/en/permission-modes#critical-paths) with `rm` or `rmdir`:
+      the root and what lies directly in it, the home folder, a drive's root and its top folders,
+      the session's folder and its parents, all that is in one of its added folders, and with a
+      recursive `rm` a mounted drive and what lies directly in it;
+    - such a command whose target the CLI cannot read ahead: a glob, a slash or the name of a top
+      folder right behind a variable, a variable set from `$(pwd)` or its like in the same command,
+      a recursive target that is only a command's output, some that end in `/*` or `/*/` (`rm -rf
+      logs/*/`), and an `rm` in an `sh -c` script that it could not check;
+    - a Bash command that the shell may read otherwise than the CLI did, even with no `rm` in it;
+    - a PowerShell command that the CLI could not check in full against its permission rules;
+    - a tool that its MCP server marks as one that needs the person
+      (`anthropic/requiresUserInteraction`);
+    - `AskUserQuestion`. A yes with the stored input holds no answer to its question, so the guard
+      does better to deny it and to name `ask_user`;
+    - what an organization's managed settings add: `ask` rules, and reads outside the session's
+      folders where those are blocked;
+    - and from the changelog of 2.1.323, the tool with which an agent finishes the sign-in to an MCP
+      server.
+
+    No `allow` of a hook or a rule settles the deletions. In a `-p` run the prompt tool does, with no
+    time limit of the CLI's own. The [hooks
+    page](https://code.claude.com/docs/en/hooks#tools-that-require-user-interaction) adds
+    `ExitPlanMode`: an agent can go into plan mode by itself and needs a yes, with its input, to
+    leave it. The section's other cases cannot come up in Eileen's sessions: connectors are off,
+    messages between sessions are refused, and `SendMessage` and `McpEvents` are kept out. What the
+    CLI does not ask but deny is PowerShell's
+    [`Remove-Item`](https://code.claude.com/docs/en/permission-modes#remove-item-in-powershell) on a
+    system folder or on a target that ends in a wildcard, and since 2.1.326 a write to its own
+    sign-in files with its file tools.
+  - **Not recorded yet**: all of it with the real CLI. Its documentation gives the request, the flag
+    and the tools, and the approval contract test showed on 2.1.304 that the guard's `ask` and
+    `deny` hold in `bypassPermissions`. `real_claude::bypass` has three tests, which the owner runs:
+    the four calls of section 2.20 in the bypass and after the way back, the list of tools, and a mod
+    that the agent writes for its session, which stays unloaded while one that the command line names
+    is loaded. The guard that they put in front of the CLI refuses every other call, so the model
+    does nothing else. The first changes the mode between two turns. That a change holds in the
+    middle of one, from the next call on, is the word of the SDK's
+    [documentation](https://code.claude.com/docs/en/agent-sdk/permissions).
+  - **Left.** No job of CI compares the CLI's tools with the two lists, because only a signed-in CLI
+    names them, so a new one is noticed by the log and by the owner's run. The CLI tells of a mode
+    that it changed by itself with `system/status`, which is not read: the next init shows it. As
+    root the CLI ends at once with this flag, which the caller hears as an exit before `Ready`.
+    Which mode the CLI goes to after plan mode in a `-p` run, and whether a skill can still start an
+    agent when `Agent` is denied, its documentation does not say. If the owner's run shows that the
+    variable does not keep an agent's own mod out, the next thing to take is a policy that the
+    program starting the CLI may set, `allowManagedModsOnly` for its [built-in
+    guard](https://code.claude.com/docs/en/plugins/mods/admin). Anthropic's SDK hands it over as
+    [`managedSettings`](https://code.claude.com/docs/en/agent-sdk/typescript) (CLI 2.1.328). It is
+    second, because the flag for it is not in the CLI's reference and a CLI without it would refuse
+    every start.
+  - Tests: `session::tests::bypass::a_session_outside_the_mode_starts_with_what_it_always_did`,
+    `a_worker_under_the_mode_gets_every_tool_and_may_enter_the_bypass_behind_the_same_guard`,
+    `neither_the_brain_nor_the_librarian_ever_starts_under_the_mode`,
+    `session::tests::off_switches::no_session_looks_for_a_mod_that_its_agent_writes_whatever_the_user_set`,
+    `tools::tests::each_tool_of_the_cli_is_sorted_once`,
+    `every_tool_of_the_reference_is_sorted_and_no_other`,
+    `stream::control::tests::a_request_for_a_mode_names_it_and_is_settled_by_what_the_cli_says`,
+    `only_the_success_of_a_mode_closes_what_was_asked_before_and_only_the_modes`,
+    `worker::claude::control::tests::whatever_the_order_of_the_answers_the_caller_hears_once_where_the_session_is`,
+    `worker::claude::tests::bypass::a_session_under_the_mode_is_ready_only_once_the_cli_says_it_is_in_its_bypass`,
+    `a_running_session_leaves_the_bypass_and_enters_it_again_as_the_cli_says`,
+    `a_session_that_is_not_known_to_be_back_is_ended_and_never_said_to_be`,
+    `a_cli_that_does_not_answer_for_its_mode_in_time_is_ended`,
+    `a_cli_that_says_nothing_to_the_bypass_misses_the_deadline_of_its_start`,
+    `the_last_request_that_the_cli_carried_out_says_where_the_session_is`,
+    `an_answer_that_names_neither_mode_ends_the_session_whatever_was_asked_since`,
+    `an_init_in_another_mode_than_the_session_is_to_be_in_ends_it`,
+    `tools_that_nobody_has_sorted_are_logged_once_by_their_number`, and with the scripted CLI
+    `eileen-stub-harness::it::bypass::a_session_under_the_mode_works_in_the_bypass_and_goes_back_when_the_mode_is_over`,
+    `a_mode_that_is_over_before_the_job_comes_is_over_for_its_first_turn`,
+    `a_session_that_started_outside_the_mode_never_enters_the_bypass`,
+    `a_librarian_starts_outside_the_mode_and_stays_there_whatever_its_spec_says`,
+    `it::component::a_recycle_starts_under_the_bypass_mode_again_unless_that_is_over`.
+    With the real CLI, not run yet:
+    `it::real_claude::bypass::a_session_goes_into_the_bypass_and_back_to_a_mode_that_refuses_what_it_let_through`,
+    `every_tool_the_cli_gives_such_a_session_is_sorted`,
+    `a_mod_that_the_agent_writes_for_its_session_is_never_loaded`.
+
 - `amend/worker-own-variables` (`type: amendment`): the user's own variables change no line of a
   worker. Found by the last review of the rule that lets some lines run without asking.
   - **What was wrong**, tried with git 2.54, zsh 5.9, ripgrep and macOS' own `grep`: `CDPATH` sends
@@ -1389,7 +1557,10 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   does not trust, and a bare command name would be searched for there and on `PATH`.
   `HarnessConfig::default()` has an empty data folder and shim, so a session never starts
   from it. The spec's `cwd` becomes `SessionFiles.cwd`, under the data folder when relative
-  (core sends `run/<session>/cwd`), and is held to the same `.claude` rule.
+  (core sends `run/<session>/cwd`), and is held to the same `.claude` rule. A general job's comes
+  as `jobs/<first session>/<day>-<slug>`: the component makes that folder in the user's jobs folder
+  and puts its full path there first
+  ([WP10-linux/jobs-folder.md](WP10-linux/jobs-folder.md)).
 - The CLI expands `${VAR}` in every MCP server's command, arguments and `env` from its own
   environment, which holds both tokens, so a third-party server with a `$` in its command or
   an argument is refused (`SessionError::ExpandableMcpArg`): blanking the tokens in its `env`

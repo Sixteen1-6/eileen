@@ -85,6 +85,7 @@ impl Said {
 #[cfg(test)]
 mod tests {
     use super::super::failure::InstallFailure::{self, *};
+    use super::super::failure::Source::Npm;
     use super::{MAX_LINE_BYTES, Said};
 
     /// What npm writes about an error, in the words of npm 10.5 and older, and of later ones.
@@ -118,7 +119,7 @@ mod tests {
             (&["code ENOENT", git, "path /mcp/resolve/no-git"], Elsewhere),
             (&["code ENOENT", "syscall open", git], Other),
             (&["code ENOENT", "ENOENT: x", git], Other),
-            (&["code EACCES", "syscall connect", "errno EACCES"], Offline),
+            (&["code EACCES", "syscall connect", "errno EACCES"], Offline(Npm)),
             (&["code EACCES", "syscall mkdir", "path /root/.npm/connect"], NotAllowed),
             (&[git, "code ENOENT"], Other),
             (&["", "code E404"], Other),

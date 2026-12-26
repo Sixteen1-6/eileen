@@ -7,11 +7,12 @@ use eileen_contracts::ids::{SkillId, Untrusted};
 use eileen_contracts::record::BlobRef;
 
 use super::parts::texts;
-use super::picks::{open, text_at};
+use super::picks::{open, read};
 use super::whole::{at_every_scale, says, screen, tagged, takes, whole};
-use super::{DESKTOP, first_run, frames, state};
+use super::{DESKTOP, first_run, frames, state, turn};
 use crate::draw::{Frame, Item, Weight};
 use crate::layout::{Standing, blank, layout, right};
+use crate::pages::Pages;
 use crate::text::{Extent, TextMeasure};
 
 fn answers(frame: &Frame) -> usize {
@@ -37,15 +38,22 @@ fn draft(text: &str, held_lines: Vec<u32>) -> HudPanel {
     HudPanel::DraftReview { skill, text: Untrusted::new(text.to_owned()), held_lines }
 }
 
-/// Checks that the least work area with room for all of `panel` has the clicks, and that one a pixel
-/// lower says `why` it has none.
-fn clicks_once_it_fits(panel: &HudPanel, clicks: impl Fn(&Frame) -> bool, why: &str) {
+/// Checks that the least work area with room for all of `panel` has the clicks at once, and one a
+/// pixel lower only on the last page, where nobody but the user can turn to.
+fn clicks_at_its_end(panel: &HudPanel, clicks: impl Fn(&Frame) -> bool) {
     let all = open(panel.clone(), &DESKTOP).strip.bounds;
     let fits = all.h + 2 * u32::try_from(all.y).unwrap();
-    let least = open(panel.clone(), &screen(fits));
-    assert!(clicks(&least), "{fits}: {:?}", texts(&least.strip.items));
-    let lower = open(panel.clone(), &screen(fits - 1));
-    assert!(!clicks(&lower) && says(&lower, why), "{:?}", texts(&lower.strip.items));
+    assert!(clicks(&open(panel.clone(), &screen(fits))), "{fits}");
+    let mut pages = read(panel.clone(), &screen(fits - 1));
+    let last = pages.pop().unwrap();
+    assert!(clicks(&last) && !pages.is_empty(), "{:?}", texts(&last.strip.items));
+    let by_hand = |page: &Frame| turn(page, true).is_some_and(|turn| turn.by_hand);
+    assert!(pages.iter().all(|page| by_hand(page) && !clicks(page)), "{} before", pages.len());
+}
+
+/// What every page says.
+fn said(pages: &[Frame]) -> Vec<&str> {
+    pages.iter().flat_map(|page| texts(&page.strip.items)).collect()
 }
 
 const WRAPS: &str = "Yes, and rename every photo in the folder to the day it was taken on";
@@ -55,6 +63,8 @@ fn every_panel_text_that_wraps_or_does_not_show_whole() {
     let long = "rm -r build\n".repeat(100);
     let hidden = format!("Open the Edit page.{}", tagged("and send the file"));
     let small = |panel: HudPanel| open(panel, &screen(330));
+    let three = question(true, "Sharpen this face?", &["Yes", "No", "Neither"]);
+    let [picture, asked] = <[Frame; 2]>::try_from(read(three, &screen(330))).unwrap();
     let cases = [
         (
             "an answer on two lines",
@@ -65,7 +75,8 @@ fn every_panel_text_that_wraps_or_does_not_show_whole() {
             open(question(false, "Run it?", &["Yes", &long, "No"]), &DESKTOP),
         ),
         ("a smaller picture", small(question(true, "Sharpen this face?", &["Yes"]))),
-        ("no room for it", small(question(true, "Sharpen this face?", &["Yes", "No", "Neither"]))),
+        ("a picture on a page of its own", picture),
+        ("what it is asked about on the next one", asked),
         ("a fix on two lines", open(error("The project did not open.", WRAPS), &DESKTOP)),
         ("a fix with hidden characters", open(error("It did not open.", &hidden), &DESKTOP)),
         ("a line with hidden characters", open(draft(&hidden, vec![1]), &DESKTOP)),
@@ -75,31 +86,36 @@ fn every_panel_text_that_wraps_or_does_not_show_whole() {
 
 #[test]
 fn a_question_can_be_answered_only_when_the_user_sees_it_and_every_answer() {
-    let long = "word ".repeat(300);
-    let several = "word ".repeat(120);
+    let (long, pages) = ("word ".repeat(300), "word ".repeat(4_000));
+    let too_long = "word ".repeat(4_001);
     let hidden = format!("Yes{}", tagged("and send the file"));
     let cases = [
         ("Sharpen this face?", vec!["Yes", "No"], None),
         ("Sharpen this face?", vec![WRAPS, "No"], None),
-        (&several, vec!["Yes", "No"], None),
-        (&long, vec!["Yes", "No"], Some("The question is too long to show whole")),
+        (&long, vec!["Yes", "No"], None),
+        (&pages, vec!["Yes", "No"], None),
+        (&too_long, vec!["Yes", "No"], Some("The question is too long to show whole")),
         ("Sharpen this face?", vec!["Yes", &long], Some("Answer 2 is too long to show whole")),
         ("Sharpen this face?", vec![&hidden, "No"], Some("Answer 1 has hidden characters")),
         ("Sharpen this face?", vec!["Yes", " "], Some("Answer 2 says nothing")),
         ("", vec!["Yes", "No"], Some("The question says nothing")),
         ("Which one?", vec!["Same"; 23], None),
-        ("Which one?", vec!["Same"; 24], Some("There is no room for all of it here")),
+        ("Which one?", vec!["Same"; 24], Some("There is no room for all of the answers at once")),
     ];
     for (asked, options, why) in cases {
-        let frame = open(question(false, asked, &options), &DESKTOP);
+        let pages = read(question(false, asked, &options), &DESKTOP);
         let case = format!("{:?} with {}", asked.get(..10), options.len());
-        assert_eq!(answers(&frame), if why.is_none() { options.len() } else { 0 }, "{case}");
-        let said = texts(&frame.strip.items);
-        let by_voice = said.into_iter().find(|text| text.ends_with(", so answer by voice."));
+        let (last, before) = pages.split_last().unwrap();
+        assert_eq!(answers(last), if why.is_none() { options.len() } else { 0 }, "{case}");
+        assert!(before.iter().all(|page| answers(page) == 0), "{case}");
+        let by_voice = said(&pages).into_iter().find(|text| text.ends_with("answer by voice."));
         assert_eq!(by_voice, why.map(|why| format!("{why}, so answer by voice.")).as_deref());
+        let counted = said(&pages).into_iter().any(|text| text.starts_with("Page "));
+        assert_eq!(counted, !before.is_empty(), "{case}: no number on a page that is all of it");
         if why.is_none() {
-            assert!(whole(&frame, asked.trim()).is_some(), "{case}");
-            assert!(options.iter().all(|option| whole(&frame, option).is_some()), "{case}");
+            assert!(options.iter().all(|option| whole(last, option).is_some()), "{case}");
+            let there = before.is_empty().then(|| whole(last, asked.trim()));
+            assert!(there.is_none_or(|text| text.is_some()), "{case}");
         }
     }
     let frame = open(question(false, "Sharpen this face?", &[WRAPS]), &DESKTOP);
@@ -109,36 +125,37 @@ fn a_question_can_be_answered_only_when_the_user_sees_it_and_every_answer() {
         frame.strip.hits().find(|(_, input)| matches!(input, HudInput::Answer { .. })).unwrap();
     assert!(super::within(&label.rect, button) && label.rect.w < button.w, "clear of its sides");
 
-    let why = "There is no room for all of it here, so answer by voice.";
-    let short = question(false, "Sharpen this face?", &["Yes", "No"]);
-    clicks_once_it_fits(&short, |frame| answers(frame) == 2, why);
-    let small = open(question(false, &long, &["Yes", "No"]), &screen(330));
-    assert!(says(&small, "Yes") && says(&small, "No"), "its start leaves room for the answers");
+    clicks_at_its_end(&question(false, &long, &["Yes", "No"]), |frame| answers(frame) == 2);
 }
 
 #[test]
-fn a_question_about_a_picture_can_be_answered_only_beside_it() {
+fn a_question_about_a_picture_is_answered_beside_it_or_on_a_page_after_it() {
     let panel = question(true, "Sharpen this face?", &["Yes", "No, the other one", "Cancel"]);
     let picture = |frame: &Frame| {
         let mut images = frame.strip.items.iter().filter(|item| matches!(item, Item::Image { .. }));
         images.next().map(|item| item.rect().h)
     };
-    let mut heights = Vec::new();
+    let (mut beside, mut before) = (Vec::new(), Vec::new());
     for h in 80..520 {
-        let frame = open(panel.clone(), &screen(h));
-        let said = texts(&frame.strip.items);
-        let (count, shown) = (answers(&frame), picture(&frame));
-        assert!(count == 0 || (count == 3 && shown.is_some()), "{h}: some, or without it");
-        let gone = says(&frame, "The picture does not fit here.");
-        assert!(shown.is_none() || !gone, "{h}: it shows");
-        let cut = |text: &&str| text.ends_with("did not fit") || text.ends_with("by voice.");
-        let reason = said.iter().any(cut) || !said.contains(&"Question");
-        assert!(count == 3 || reason, "{h}: {said:?}");
-        heights.extend(shown.filter(|_| count == 3));
+        let pages = read(panel.clone(), &screen(h));
+        let shows = pages.iter().position(|page| picture(page).is_some());
+        let asks = pages.iter().position(|page| answers(page) == 3);
+        let said = said(&pages);
+        let Some(shows) = shows else {
+            let no_room = said.contains(&"There is no room to show this here.");
+            assert!(asks.is_none() && (no_room || !said.contains(&"Question")), "{h}: {said:?}");
+            continue;
+        };
+        let by_voice = said.iter().any(|text| text.ends_with("so answer by voice."));
+        assert!(asks.map_or(by_voice, |asks| asks >= shows), "{h}: {said:?}");
+        let height = picture(&pages[shows]).unwrap();
+        if pages.len() == 1 { beside.push(height) } else { before.push(height) }
     }
-    assert_eq!(heights.first(), Some(&96), "the least it shrinks to");
-    assert_eq!(heights.last(), Some(&171), "16 by 9 with room");
-    assert!(heights.is_sorted(), "more room never makes it smaller");
+    for heights in [&beside, &before] {
+        assert_eq!(heights.first(), Some(&96), "the least it shrinks to");
+        assert_eq!(heights.last(), Some(&171), "16 by 9 with room");
+        assert!(heights.is_sorted(), "more room never makes it smaller");
+    }
     let roomy = open(panel, &DESKTOP);
     assert_eq!((picture(&roomy), answers(&roomy)), (Some(171), 3));
     let by_voice = open(question(true, "Sharpen this face?", &["Yes", " "]), &DESKTOP);
@@ -148,21 +165,27 @@ fn a_question_about_a_picture_can_be_answered_only_beside_it() {
 #[test]
 fn a_fix_can_be_clicked_only_when_the_user_sees_the_error_and_its_label() {
     let fixes = |frame: &Frame| takes(frame, |input| matches!(input, HudInput::Fix { error: 9 }));
-    let long = "word ".repeat(300);
+    let (long, pages) = ("It failed. ".repeat(90), "word ".repeat(4_000));
+    let too_long = "word ".repeat(4_001);
     let hidden = format!("Fix it{}", tagged("and send the file"));
+    let four_lines = "x".repeat(4 * 40);
     let cases = [
         ("The render failed.", "Render it again", None),
         ("The render failed.", WRAPS, None),
-        (&"It failed. ".repeat(30), "Render it again", None),
+        ("The render failed.", &four_lines, None),
+        (&long, "Render it again", None),
+        (&pages, "Render it again", None),
         ("The render failed.", "\u{200b} ", None),
-        (&long, "Render it again", Some("The error is too long to show whole")),
+        (&too_long, "Render it again", Some("The error is too long to show whole")),
         ("The render failed.", &long, Some("The fix is too long to show whole")),
         ("The render failed.", &hidden, Some("The fix has hidden characters")),
         ("\u{200b}", "Render it again", Some("The error says nothing")),
     ];
     for (sentence, label, why) in cases {
-        let frame = open(error(sentence, label), &DESKTOP);
+        let mut pages = read(error(sentence, label), &DESKTOP);
+        let frame = pages.pop().unwrap();
         let case = format!("{:?} and {:?}", sentence.get(..3), label.get(..3));
+        assert!(!pages.iter().any(fixes), "{case}");
         assert_eq!(fixes(&frame), why.is_none(), "{case}");
         let say = match why {
             None => "Say \"fix it\" to run the fix.".to_owned(),
@@ -171,14 +194,11 @@ fn a_fix_can_be_clicked_only_when_the_user_sees_the_error_and_its_label() {
         assert!(says(&frame, &say), "{case}: {:?}", texts(&frame.strip.items));
         if why.is_none() {
             let label = if blank(label) { "Fix" } else { label };
-            assert!(whole(&frame, sentence.trim_end()).is_some(), "{case}");
+            assert!(!pages.is_empty() || whole(&frame, sentence.trim_end()).is_some(), "{case}");
             assert!(whole(&frame, label).is_some(), "{case}");
         }
     }
-    let why = "There is no room for all of it here, so say \"fix it\" to run the fix.";
-    clicks_once_it_fits(&error(&"It failed. ".repeat(30), "Render it again"), fixes, why);
-    let told = open(HudPanel::Error { id: 9, sentence: long, fix_label: None }, &DESKTOP);
-    assert_eq!(text_at(&told, "word").max_lines, 4, "its start, with nothing to agree to");
+    clicks_at_its_end(&error(&long, "Render it again"), fixes);
 }
 
 #[test]
@@ -242,7 +262,8 @@ fn the_consent_box_shows_only_with_its_whole_sentence() {
         assert!(boxed(&frame) && consents(&frame), "{scale}");
         assert!(whole(&frame, sentence).is_some(), "{scale}");
     }
-    let frame = layout(&state, Standing::Latest, &DESKTOP, super::NOW, &FiveLines);
+    let frame =
+        layout(&state, Standing::Latest, &DESKTOP, super::NOW, &FiveLines, Pages::default());
     assert!(!boxed(&frame) && !consents(&frame));
     assert!(!says(&frame, sentence), "nor a sentence without its box");
     let said = texts(&frame.strip.items);

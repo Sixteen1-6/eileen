@@ -1440,6 +1440,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "string"
         },
         {
+          "const": "voice_lost",
+          "description": "The speech process has no voice, so replies are only shown. The sentence comes from the\nreason it gave.",
+          "type": "string"
+        },
+        {
           "const": "unexpected",
           "description": "An unexpected failure with no template: the sentence says what failed and offers\n\"explain that\" (section 2.13).",
           "type": "string"

@@ -1,3 +1,6 @@
+mod pypi;
+
+use std::collections::BTreeSet;
 use std::io;
 use std::path::Path;
 
@@ -6,15 +9,17 @@ use eileen_contracts::core_io::Rung;
 use eileen_contracts::ids::Untrusted;
 use eileen_contracts::jobs::{JobKind, ObservedSource};
 use eileen_contracts::learn::PackageType;
+use eileen_contracts::tools::apps::McpToolName;
 use eileen_contracts::tools::worker::{RegistryPackage, RegistryServer};
 use serde_json::{Value, json};
 
-use super::super::failure::InstallFailure;
+use super::super::failure::{InstallFailure, Source};
 use super::super::lock::{LockRefusal, NpmInstall, SkippedScripts, check_lock, ci_args};
 use super::super::platform::Platform;
-use super::super::{InstallPlan, plan_install};
+use super::super::{InstallPlan, plan_install, tree_args};
 use super::{
-    Approval, Ended, Installed, MAX_READ_BYTES, Read, Run, ServerRung, Step, Task, Write, begin,
+    Approval, Ask, Ended, Installed, MAX_READ_BYTES, Read, Run, ServerRung, Step, Task, Tree,
+    Write, ask, begin,
 };
 
 const FOLDER: &str = "/eileen/mcp/resolve/1.2.0";
@@ -25,6 +30,9 @@ const WELL: Ended = Ended::Exited(Some(0));
 const MAC: &str = "darwin arm64\n";
 /// What npm says of a file that it could not write.
 const LEFT_OUT: &str = "npm warn tar TAR_ENTRY_ERROR ENOSPC: no space left on device, write\n";
+/// What a server answers when Eileen begins to talk to it in the older protocols, and in the newest.
+const BEGUN: &str = r#"{"jsonrpc":"2.0","id":0,"result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"resolve-mcp","version":"1.2.0"}}}"#;
+const FOUND: &str = r#"{"jsonrpc":"2.0","id":"server-discover-probe-1","result":{"supportedVersions":["2026-07-28"],"capabilities":{"tools":{}}}}"#;
 
 fn plan(registry: &str) -> InstallPlan {
     let text = |said: &str| Untrusted::new(said.to_owned());
@@ -105,6 +113,41 @@ fn to_write(step: Step) -> Write {
     write
 }
 
+fn to_ask(step: Step) -> Ask {
+    let Step::Ask(ask) = step else { panic!("{step:?}") };
+    *ask
+}
+
+/// What a server that has these tools answers when it is asked for them, in the older protocols and
+/// in the newest.
+fn older(tools: &[&str]) -> String {
+    listing(1, tools)
+}
+
+fn newest(tools: &[&str]) -> String {
+    listing(0, tools)
+}
+
+fn listing(id: u64, tools: &[&str]) -> String {
+    let tool = |name: &&str| json!({ "name": name, "inputSchema": { "type": "object" } });
+    let tools: Vec<_> = tools.iter().map(tool).collect();
+    json!({ "jsonrpc": "2.0", "id": id, "result": { "tools": tools } }).to_string()
+}
+
+fn names(names: &[&str]) -> BTreeSet<McpToolName> {
+    names.iter().map(|name| McpToolName::new(*name).unwrap()).collect()
+}
+
+/// What comes after a server that writes these lines.
+fn told(step: Step, lines: &[&str]) -> Step {
+    let mut ask = to_ask(step);
+    for line in lines {
+        ask.stdout(line.as_bytes());
+        ask.stdout(b"\n");
+    }
+    ask.ended(WELL)
+}
+
 /// What comes after the question to Node.js that got this answer.
 fn answered(answer: &str) -> Step {
     let mut ask = to_run(begin(plan("npm"), approval()));
@@ -143,7 +186,7 @@ fn an_approved_server_is_installed_step_by_step() {
     ask.stdout(b"arm64\n");
 
     let mut work_out = to_run(ask.ended(WELL));
-    assert_eq!((work_out.program, &work_out.args), ("npm", &plan.args));
+    assert_eq!((work_out.program, &work_out.args), ("npm", &tree_args(&plan)));
     assert_eq!(work_out.time_ns, 120_000_000_000);
     work_out.stderr(b"npm warn deprecated glob@7.2.3: old\n");
 
@@ -178,9 +221,22 @@ fn an_approved_server_is_installed_step_by_step() {
         rung: Rung::AppMcp,
         observes: ObservedSource::Web,
     };
+    let mut ask = to_ask(read.done(Some(&own_file())));
+    assert_eq!((&ask.setting, ask.time_ns), (&setting, 120_000_000_000));
+    let first: Value = serde_json::from_str(&ask.first).unwrap();
+    assert_eq!((&first["method"], ask.first.ends_with('\n')), (&json!("initialize"), true));
+    assert!(ask.stdout(BEGUN.as_bytes()).unwrap().is_empty(), "the line has not ended");
+    assert!(ask.stdout(b"\n").unwrap().contains("tools/list"));
+    assert_eq!(ask.stdout(format!("{}\n", older(&["goto", "a b"])).as_bytes()), None);
+
+    let again = to_ask(ask.ended(WELL));
+    assert_eq!((&again.setting, again.time_ns), (&setting, 10_000_000_000));
+    let first: Value = serde_json::from_str(&again.first).unwrap();
+    assert_eq!(first["method"], "server/discover");
+    let ended = told(Step::Ask(Box::new(again)), &[FOUND, &newest(&["cut", "goto"])]);
     let skipped = vec![SkippedScripts { name: ID.to_owned(), folder: own }];
-    let installed = Step::Done(Box::new(Installed { setting, skipped }));
-    assert_eq!(read.done(Some(&own_file())), installed);
+    let tools = names(&["cut", "goto"]);
+    assert_eq!(ended, Step::Done(Box::new(Installed { setting, tools, skipped })));
 }
 
 #[test]
@@ -193,8 +249,8 @@ fn a_server_for_web_pages_keeps_its_rung() {
     let read = to_read(to_run(ask.ended(WELL)).ended(WELL));
     let install = to_run(to_write(read.done(Some(&lock))).done(Ok(())));
     let read = to_read(to_read(install.ended(WELL)).done(Some(&lock)));
-    let Step::Done(installed) = read.done(Some(&own_file())) else { panic!("it is installed") };
-    assert_eq!((installed.setting.rung, installed.setting.observes), (Rung::Dom, observes));
+    let ask = to_ask(read.done(Some(&own_file())));
+    assert_eq!((ask.setting.rung, ask.setting.observes), (Rung::Dom, observes));
 }
 
 /// Without a platform Eileen cannot tell which packages the server needs.
@@ -231,7 +287,8 @@ fn a_server_gets_what_it_needs_on_the_platform_of_the_users_node_js() {
     for (answer, packages) in [(MAC, 3), ("win32 x64\r\n", 2), ("linux x64 musl\n", 2)] {
         let read = to_read(to_run(answered(answer)).ended(WELL));
         let write = to_write(read.done(Some(&bytes(&listed()))));
-        assert_eq!(write.tree.packages, packages, "{answer}");
+        let Tree::Npm(tree) = write.tree else { panic!("it is npm's") };
+        assert_eq!(tree.packages, packages, "{answer}");
     }
 }
 
@@ -239,8 +296,12 @@ fn a_server_gets_what_it_needs_on_the_platform_of_the_users_node_js() {
 fn an_install_ends_with_an_npm_that_fails() {
     for (how, stderr, failure) in [
         (Ended::NotStarted, "", InstallFailure::NoNpm),
-        (Ended::TimedOut, "npm warn x\n", InstallFailure::TooSlow),
-        (Ended::Exited(Some(1)), "npm error code ENOTFOUND\n", InstallFailure::Offline),
+        (Ended::TimedOut, "npm warn x\n", InstallFailure::TooSlow(Source::Npm)),
+        (
+            Ended::Exited(Some(1)),
+            "npm error code ENOTFOUND\n",
+            InstallFailure::Offline(Source::Npm),
+        ),
         (Ended::Exited(Some(1)), "", InstallFailure::NoNpm),
         (Ended::Exited(None), "", InstallFailure::Other),
     ] {
@@ -307,19 +368,88 @@ fn a_server_starts_as_its_own_file_says_whatever_npm_said() {
         let read = to_read(unpacked().done(Some(&bytes(&listed()))));
         read.done(data.map(bytes).as_deref())
     };
-    let Step::Done(installed) = manifest(Some(&json!({ "bin": { "other": "bin/other.js" } })))
-    else {
-        panic!("it is installed")
-    };
+    let ask = to_ask(manifest(Some(&json!({ "bin": { "other": "bin/other.js" } }))));
     let script = Path::new(FOLDER).join("node_modules").join(ID).join("bin").join("other.js");
-    assert_eq!(installed.setting.args, [script.to_str().unwrap()]);
+    assert_eq!(ask.setting.args, [script.to_str().unwrap()]);
     let refused = Step::Failed(InstallFailure::Refused(LockRefusal::NoEntryPoint));
     assert_eq!(manifest(Some(&json!({ "name": ID }))), refused);
     assert_eq!(manifest(Some(&json!({ "bin": "../zod/index.js" }))), refused);
     assert_eq!(manifest(None), Step::Failed(InstallFailure::Incomplete));
 }
 
+/// An install whose server is about to start, with an install script that did not run or without.
+fn put_in_place(script: bool) -> Step {
+    let mut lock = listed();
+    lock["packages"]["node_modules/resolve-mcp"]["hasInstallScript"] = json!(script);
+    let write = to_write(worked_out().done(Some(&bytes(&lock))));
+    let read = to_read(to_run(write.done(Ok(()))).ended(WELL));
+    to_read(read.done(Some(&bytes(&lock)))).done(Some(&own_file()))
+}
+
+/// A server that names its tools in one of the two ways only has them in a session, which asks in
+/// both too.
 #[test]
-fn a_server_on_pypi_is_not_installed_yet() {
-    assert_eq!(begin(plan("pypi"), approval()), Step::Failed(InstallFailure::Pypi));
+fn what_a_server_names_in_either_way_counts() {
+    let unknown = |id: &str| {
+        format!(r#"{{"jsonrpc":"2.0","id":{id},"error":{{"code":-32601,"message":"No"}}}}"#)
+    };
+    let (not_older, not_newest) = (unknown("0"), unknown("\"server-discover-probe-1\""));
+    let (a, b) = (older(&["a", "b"]), newest(&["b", "c"]));
+    let (in_older, in_newest) = ([BEGUN, &a], [FOUND, &b]);
+    for (first, second, tools) in [
+        (&in_older[..], &in_newest[..], &["a", "b", "c"][..]),
+        (&in_older, &[&not_newest], &["a", "b"]),
+        (&in_older, &[], &["a", "b"]),
+        (&in_older, &[FOUND], &["a", "b"]),
+        (&[&not_older], &in_newest, &["b", "c"]),
+        (&[], &in_newest, &["b", "c"]),
+        (&[BEGUN], &in_newest, &["b", "c"]),
+        (&[BEGUN, &older(&["no name"])], &[], &[]),
+    ] {
+        let Step::Done(installed) = told(told(put_in_place(false), first), second) else {
+            panic!("it is installed: {first:?} {second:?}")
+        };
+        assert_eq!(installed.tools, names(tools), "{first:?} {second:?}");
+    }
+}
+
+/// No session could use it.
+#[test]
+fn a_server_that_names_no_tools_is_not_installed() {
+    let hows = [WELL, Ended::Exited(Some(1)), Ended::Exited(None), Ended::TimedOut];
+    for (script, failure) in
+        [(false, InstallFailure::NoTools), (true, InstallFailure::NeedsScripts)]
+    {
+        for how in hows {
+            let again = to_ask(put_in_place(script)).ended(how);
+            assert_eq!(to_ask(again).ended(how), Step::Failed(failure.clone()), "{how:?}");
+        }
+        for (first, second) in [
+            (&["error: RESOLVE_KEY is not set"][..], &[][..]),
+            (&[BEGUN], &[FOUND]),
+            (&[BEGUN, &older(&[])], &[FOUND, &newest(&[])]),
+        ] {
+            let ended = told(told(put_in_place(script), first), second);
+            assert_eq!(ended, Step::Failed(failure.clone()), "{first:?}");
+        }
+        let again = to_ask(put_in_place(script)).ended(Ended::NotStarted);
+        let gone = to_ask(again).ended(Ended::NotStarted);
+        assert_eq!(gone, Step::Failed(InstallFailure::NoNode), "Node.js was removed");
+        let done = told(told(put_in_place(script), &[BEGUN, &older(&["goto"])]), &[]);
+        let Step::Done(installed) = done else { panic!("it is installed") };
+        assert_eq!(installed.skipped.len(), usize::from(script));
+    }
+}
+
+/// `cache\mcp-tools.json` can be deleted, and a skill that names a tool would be refused from then
+/// on.
+#[test]
+fn a_server_that_is_installed_can_be_asked_again() {
+    let setting = to_ask(put_in_place(true)).setting;
+    let first = ask(setting.clone());
+    assert_eq!(to_ask(put_in_place(true)).first, to_ask(ask(setting.clone())).first);
+    let again = told(first, &[BEGUN, &older(&["goto"])]);
+    let done = Installed { setting: setting.clone(), tools: names(&["goto"]), skipped: Vec::new() };
+    assert_eq!(told(again, &[]), Step::Done(Box::new(done)));
+    assert_eq!(told(told(ask(setting), &[]), &[]), Step::Failed(InstallFailure::NoTools));
 }

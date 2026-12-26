@@ -5,9 +5,9 @@
 //! are announced. A deep answer goes to the HUD with a brief reply only when the conversation
 //! allows it (section 2.3). States, names, slugs, ordinals and the focus job come from
 //! [`crate::lifecycle`]; a kind v0.1 does not run is refused with a `UserError` before anything
-//! else is decided. Every job works in its session's own folder until the harness records an
-//! in-place snapshot and creates worktrees. Steering, rerouting and cancelling by name are in
-//! `control`, the render a Resolve bridge reports in `app_task`.
+//! else is decided. A job works where [`crate::work_folder`] says, a coding job there too until
+//! the harness records an in-place snapshot and creates worktrees. Steering, rerouting and
+//! cancelling by name are in `control`, the render a Resolve bridge reports in `app_task`.
 //!
 //! Only the brain's own shim may dispatch, only for the brain turn in flight, and the job takes
 //! the authority the core sent that turn with, never the authority the request claims (section
@@ -37,6 +37,7 @@ use crate::lifecycle::{self, Naming, Registry, Step};
 use crate::router::{Ask, Routed};
 use crate::speech::Owner;
 use crate::tool_answer::{Did, Done, refusal, text_result, what_starts};
+use crate::work_folder::WorkFolder;
 use crate::worker_policy::{Worker, session_spec};
 use crate::{Core, Cx, job_ctx, user_error};
 
@@ -105,9 +106,9 @@ impl Jobs {
 pub(crate) struct Live {
     pub(crate) kind: JobKind,
     pub(crate) session: WorkerSessionId,
-    /// The session whose folder the job works in: its own, or that of the job it was
-    /// rerouted from, so a reroute keeps the working folder (section 2.5).
-    pub(crate) folder: WorkerSessionId,
+    /// The folder the job works in: one of its own, or that of the job it was rerouted from, so
+    /// a reroute keeps the working folder (section 2.5).
+    pub(crate) folder: WorkFolder,
     pub(crate) bound: bool,
     /// The first turn's init passed the harness checks, so the guard can answer hooks.
     pub(crate) initialized: bool,
@@ -195,13 +196,13 @@ pub(crate) fn cut(text: &str, max: usize) -> String {
     text.chars().take(max).collect()
 }
 
-/// A job a worker is to run: what it asks for, its name, the session whose folder it works in
-/// when not its own (a reroute's), and whether it takes the focus.
+/// A job a worker is to run: what it asks for, its name, the folder it works in when not one of
+/// its own (a reroute's), and whether it takes the focus.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct NewWorker {
     pub(crate) spec: JobSpec,
     pub(crate) naming: Naming,
-    pub(crate) folder: Option<WorkerSessionId>,
+    pub(crate) folder: Option<WorkFolder>,
     pub(crate) focus: bool,
     /// What the user told the job it replaces, given with the task at the bind.
     pub(crate) told: Option<String>,
@@ -477,11 +478,12 @@ impl Core {
         let mut job = new_job(id, naming, spec, routed, Some(session), cx.at);
         job.taint = taint;
         let job = self.admit(cx, job, Some(turn), &routed.reason, focus)?;
-        let folder = folder.unwrap_or(session);
+        let own = || WorkFolder::of(&job, session, &self.config.local_time);
+        let folder = folder.unwrap_or_else(own);
         self.spans.open_session(id, job.route);
         let spec = session_spec(Worker {
             session,
-            folder,
+            folder: &folder,
             kind: job.spec.kind,
             route: job.route,
             model: &job.model,

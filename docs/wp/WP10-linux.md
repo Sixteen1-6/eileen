@@ -2592,11 +2592,11 @@ component's playback, neutral code whose tests run on both, and since #634, #641
 OS's pipes and starts the harness over their registry (its tests run in `logic-linux`, the list
 above), and since the owner's #701 the speech process; the real microphone and speakers in a
 normal run, Windows' since the owner's #889 and Linux's since `wp10/run-speakers-linux` and
-`wp10/run-microphone-linux`, with nothing listening on either OS until the speech process runs its
-models (`cpal` and `sherpa-onnx` are declared under Windows target tables alone; since the owner's
-#724 Windows' microphone, speakers and loopback are built on `cpal`, and since
-`wp10/audio-linux-host` Linux's are on Eileen's own client of the audio server; `ort` runs speech
-engines on Windows since #705, and on Linux x64 since `wp10/speech-engines-linux`); and the eight
+`wp10/run-microphone-linux`, which the speech process listens to on its real engines since the
+owner's #1005, once `eileen-speech setup` has fetched the models (`cpal` is declared under a
+Windows target table alone; since the owner's #724 Windows' microphone, speakers and loopback are
+built on `cpal`, and since `wp10/audio-linux-host` Linux's are on Eileen's own client of the audio
+server; both OSes open the one ONNX Runtime by its path since #888); and the eight
 traits neither serves, in the table's last row. The shell in the run is no longer level:
 `eileen-cli` gives Windows the shell crate's idle component, which drops toasts, and Linux
 `eileen-shell-linux`'s component (#457), whose mutes #629 added, so only Linux's run has a live
@@ -2970,9 +2970,9 @@ the user's later changes, on 2026-12-13. Still open:
   does not register the mute hotkey again once the desktop has taken it, so a shortcuts session the
   portal closes, or a portal that goes soon after each bind until the holder opens no more, leaves
   the hotkey off until the next run, each later try of a hotkey no portal
-  answered for can hold the toasts for a deadline (`wp10/shortcuts-portal-returns`), and the
-  hotkey's and the tray's answers go unlogged; and its
-  tray's icon would keep the microphone-on state shown at start without `follow_hud`, which has
+  answered for can hold the toasts for a deadline (`wp10/shortcuts-portal-returns`), while the log
+  says which of the hotkey and the tray are there ([shell-mute-lines.md](WP10-linux/shell-mute-lines.md));
+  and its tray's icon would keep the microphone-on state shown at start without `follow_hud`, which has
   it claim `Hud` in place of a HUD (`wp10/shell-follows-mute`, point 34), and a Linux HUD, once
   wired, takes that claim back.
 - The AT-SPI2 client (#87): the first reads of a just-launched app get 800 ms where libatspi
@@ -3028,14 +3028,13 @@ the user's later changes, on 2026-12-13. Still open:
   #471's `linux_uevent`, #486's `linux_proc_stat` and `linux_sock_diag`,
   `wp10/recent-xbel-fuzz`'s `recent_xbel`, `wp10/fuzz-mime-desktop-target`'s
   `linux_mime_database` and `linux_desktop_target`, `wp10/fuzz-mimeapps`'s `linux_mimeapps`,
-  and `wp10/audioserver-client`'s `audioserver_packet`) have never been built or run in CI: no
-  workflow runs `cargo fuzz build` yet, and `long.yml` does not exist. The first eight were built
-  and fuzzed once locally, on 2026-12-18 at f8499449 under WSL2, each for 600 s with no crash
+  and `wp10/audioserver-client`'s `audioserver_packet`): `ci.yml` builds them all on each pull
+  request that changes code (#1028). `recent_xbel` has an open failing input and
+  `audioserver_packet` has not been fuzzed (Acceptance 4, Missing). The first eight were also
+  fuzzed once locally, on 2026-12-18 at f8499449 under WSL2, each for 600 s with no crash
   (`wp10/fuzz-local-10m`; Measured, and not yet verified), by the steps LINUX.md section 11 lists
-  but for the cargo-fuzz install; the last five have not been built at all. Until WP0 phase B's
-  fuzz job, the owner or CI builds them from `fuzz/` on Linux after copying the root `Cargo.lock`
-  there. BUILD.md section 4.7's table lists all thirteen: `audioserver_packet` since
-  `wp10/audioserver-crate-row` (#627) and the rest since #205.
+  but for the cargo-fuzz install. BUILD.md section 4.7's table lists all thirteen:
+  `audioserver_packet` since `wp10/audioserver-crate-row` (#627) and the rest since #205.
   All thirteen entries also run under property tests on stable (`wp10/fuzz-entry-proptests`,
   #486, `wp10/recent-xbel-fuzz`, `wp10/fuzz-mime-desktop-target`, `wp10/fuzz-mimeapps` and
   `wp10/audioserver-client`). Those tests do not run the fuzz targets.
@@ -3428,8 +3427,9 @@ below).
     devices, no models, and no session bus for the Linux shell, which the run has since
     `wp10/cli-wire-shell-linux`. Beside them on `main` are pieces of the slice, each
     tested in `logic-linux` (run 50107321285), of which `eileen run` has the tray, the mute
-    hotkey's holder, `LinuxPathProbe` and the shell's component since #457, and the pipes and
-    the caller checks since #641 and #701, and no process has the others yet:
+    hotkey's holder, `LinuxPathProbe` and the shell's component since #457, the pipes and
+    the caller checks since #641 and #701, and the audio threads' registration since
+    `wp10/audio-priority-linux`, and no process has the others yet:
     `register_audio_thread` through RealtimeKit (#90,
     #123, #198, #477); the tray and the mute hotkey's holder (#107, #110, #122, #199, #474, #475);
     the AT-SPI2 client (#87), each against fakes on the private bus; `LinuxPathProbe` (#298,
@@ -3482,35 +3482,32 @@ below).
     `eileen-audioserver-linux`, whose codec and handshake are `wp10/audioserver-client` (its row
     is in BUILD.md section 3.1 since `wp10/audioserver-crate-row`; the audio-server client under
     Decisions to record),
-    the microphone and the speakers of `eileen run` seen at work, which it has on Linux since
-    `wp10/run-microphone-linux` and `wp10/run-speakers-linux` (the sentence before point 28, which
-    joins #515's point 22): `eileen-audio` has the microphone, loopback and speakers there since
-    `wp10/audio-linux-host`, through `eileen-audio-linux`'s streams (`wp10/audio-linux-streams`),
-    on the client's record stream (`wp10/audioserver-record`) and its playback stream
-    (`wp10/audioserver-playback`), and none of it has opened a real microphone yet,
-    and the speech process's recognizer, voice and engines at work, which S1-L's real recognition
-    and voice need and the first live run's stand-in does not; Silero and Smart Turn load on Linux
-    x64 since `wp10/speech-engines-linux` (point 28, both in Findings for other packages),
+    the microphone and the speakers that `eileen run` has on Linux since
+    `wp10/run-microphone-linux` and `wp10/run-speakers-linux` at work with the real engines on
+    Ubuntu 26.04, where a laptop has shown each on its own, the microphone by GNOME's indicator and
+    the speakers with the stand-in's tones
+    ([real-speech-record.md](WP10-linux/real-speech-record.md); the sentence before point 28 in
+    Findings for other packages, which joins #515's point 22): `eileen-audio` has the microphone,
+    loopback and speakers there since `wp10/audio-linux-host`, through `eileen-audio-linux`'s
+    streams (`wp10/audio-linux-streams`), on the client's record stream (`wp10/audioserver-record`)
+    and its playback stream (`wp10/audioserver-playback`),
+    and the speech process's engines at work on Ubuntu 26.04: under WSL2 on Ubuntu 24.04 all four
+    held a conversation from a recording (the same file; point 28 in Findings for other packages),
     wiring the `-linux` crates into their processes (the shell's and the zone
     reader's are `wp10/cli-wire-shell-linux`'s, in the `eileen run` that #634 built, which runs
     its servers and the harness since #641 and #657, on Linux with the platform's path probe and
     Linux's run-wide lists, and `wp10/session-run-start-stop` starts and stops the Linux
     shell's composition in a test),
-    the mutes
-    the tray and the mute hotkey give sent to the core in a running `eileen run` on a desktop,
-    which the shell component does since `wp10/shell-component-mute` and `eileen run` starts on
-    Linux since `wp10/cli-wire-shell-linux`, and which `wp10/run-shell-mutes` shows of the real
-    `eileen` against the private bus's fakes alone,
-    a press of the mute hotkey that unmutes on a GNOME 50 desktop, which
-    `wp10/portal-press-unmutes` shows against the fakes alone, a run of the real CLI against the
-    endpoints' check of a Claude job's Bash commands, which the CLI starts in sessions of their
-    own (point 44): `wp10/jobs-by-parents-walk` places them in their job by their parents,
+    a run of the real CLI against the endpoints' check of a Claude job's Bash commands, which the
+    CLI starts in sessions of their own (point 44): `wp10/jobs-by-parents-walk` places them in
+    their job by their parents,
     `wp10/run-adopts-orphans` has `eileen run` adopt what they orphan, and a cancel ends the one
     that runs since `wp10/supervisor-tree-kill`, all against stand-ins (the hooks themselves come
-    from the CLI's own process, Measured, and not yet verified), a check of the tray and the
-    shortcuts against GNOME 50 (LINUX.md section 6's attended steps), and slice S1 itself, which
+    from the CLI's own process, Measured, and not yet verified), the rest of LINUX.md section 6's
+    attended steps for the tray and the shortcuts against GNOME 50, where the mutes of both and the
+    hotkey's unmute have worked in `eileen run` (the same file), and slice S1 itself, which
     has not passed on any OS (WP2's acceptance 1);
-    LINUX.md section 7 outlines what each of the slice's pieces waits for on Linux.
+    LINUX.md section 7 has the steps of its live run on Ubuntu 26.04, which nobody has taken yet.
   - Advanced by: the drafts #94 and #112 (`Grounding` and `Automation` on AT-SPI2),
     #460 (merged on 2026-12-17 as 55ed3fa: `LinuxPathProbe::handler`, the default application of
     a file's extension, on which `apps_open_path`'s `runs_code` rests, tested over fixture XDG
@@ -3626,19 +3623,26 @@ below).
     `eileen-shell-linux::it::path_classes`, three), `wp10/path-places-linux` (the placement before
     it, the run-wide lists and a session's own folders in Linux's form, so the core passes a
     worker's `Write` into its own job folder and refuses its file calls anywhere else, from the hook
-    the CLI posts to the core's answer over real files, `eileen-shell-linux::it::path_places`, four
+    the CLI posts to the core's answer over real files, `eileen-shell-linux::it::path_places`, five
     tests, and over a fake on every OS, `eileen-runtime::paths::place::tests::linux`, nine; no job
     by the real claude CLI has run on Linux), `wp10/claude-locator-linux` (a run finds the `claude`
     npm linked under a named prefix or nvm off Eileen's `PATH`, one install more that the brain
     answer and the Claude job can start from, in scratch layouts and not with the real CLI,
     `eileen-harness::locate::unix::tests`, eighteen tests, and
-    `eileen-cli::wiring::tests::a_run_finds_an_npm_claude_off_its_path`) and
+    `eileen-cli::wiring::tests::a_run_finds_an_npm_claude_off_its_path`),
     `wp10/worker-path-linux` (a coding job's `PATH` ends with the toolchain folders it lacks, which
     a run started at sign-in can, in scratch home folders and not with the real CLI,
     `eileen-harness::locate::toolchains::tests`, eight tests,
     `eileen-harness::session::tests::worker_path::off_windows_a_coding_session_gets_missing_toolchain_folders_last`
-    and `eileen-cli::wiring::tests::a_run_has_the_toolchain_folders_its_path_lacks`), none of which
-    makes the slice pass.
+    and `eileen-cli::wiring::tests::a_run_has_the_toolchain_folders_its_path_lacks`),
+    `wp10/run-job-linux` (a job asked for by voice in the real `eileen` writes its file and is
+    announced, with the scripted `claude`, `eileen-shell-linux::it::run_job::e2e`, one test) and
+    `wp10/jobs-folder` (a general job of a run in the usual data folder writes in a folder of its
+    own in `~/.eileen/jobs`, `eileen-core::tests::folders`, two tests,
+    `eileen-harness::component::job_folders::tests`,
+    `eileen-shell-linux::it::path_places::a_job_in_the_jobs_folder_is_not_let_into_another_jobs_folder_or_the_rest_of_it`,
+    and one run by hand, with stand-ins only and not with the real CLI;
+    [jobs-folder.md](WP10-linux/jobs-folder.md)), none of which makes the slice pass.
 - Acceptance 4 (the fuzz targets), partial.
   - Passes: WP10's first eight targets are declared in `fuzz/`, pass `lint-repo`'s check 17
     (#350), and replay their corpora on Linux in `logic-linux`, all in run 50107321285. The
@@ -3662,22 +3666,21 @@ below).
     `eileen-supervisor::it::fuzz_corpus::linux_proc_stat_corpus_replays` and
     `eileen-supervisor::it::fuzz_corpus::linux_sock_diag_corpus_replays`). And `recent_xbel`
     (`wp10/recent-xbel-fuzz`, 15 seeds with `wp10/record-nits-w28`'s two, and one regression,
-    `eileen-apps-linux::it::fuzz_corpus::recent_xbel_corpus_replays`), which no `cargo fuzz` run
-    has built yet; it runs under property tests on any bytes and on its seeds mutated
+    `eileen-apps-linux::it::fuzz_corpus::recent_xbel_corpus_replays`), which also runs
+    under property tests on any bytes and on its seeds mutated
     (`eileen-apps-linux::it::fuzz_corpus::recent_xbel_holds_for_any_bytes` and
     `eileen-apps-linux::it::fuzz_corpus::recent_xbel_holds_for_mutated_seeds`). And
     `linux_mime_database` and `linux_desktop_target` (`wp10/fuzz-mime-desktop-target`, 12 seeds
     and 42, `eileen-shell-linux::it::fuzz_corpus::linux_mime_database_corpus_replays` and
-    `eileen-shell-linux::it::fuzz_corpus::linux_desktop_target_corpus_replays`), which no
-    `cargo fuzz` run has built yet either; they run under property tests on any bytes and on
-    their seeds mutated
+    `eileen-shell-linux::it::fuzz_corpus::linux_desktop_target_corpus_replays`), which also
+    run under property tests on any bytes and on their seeds mutated
     (`eileen-shell-linux::it::fuzz_corpus::linux_mime_database_holds_for_any_bytes`,
     `eileen-shell-linux::it::fuzz_corpus::linux_mime_database_holds_for_mutated_seeds`,
     `eileen-shell-linux::it::fuzz_corpus::linux_desktop_target_holds_for_any_bytes` and
     `eileen-shell-linux::it::fuzz_corpus::linux_desktop_target_holds_for_mutated_seeds`). And
     `linux_mimeapps` (`wp10/fuzz-mimeapps`, 12 seeds,
-    `eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_corpus_replays`), not built by a
-    `cargo fuzz` run either, with the same two property tests
+    `eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_corpus_replays`), with the same two
+    property tests
     (`eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_holds_for_any_bytes` and
     `eileen-shell-linux::it::fuzz_corpus::linux_mimeapps_holds_for_mutated_seeds`). And
     `audioserver_packet` (`wp10/audioserver-client`, 21 seeds, 25 since
@@ -3688,7 +3691,7 @@ below).
     38 since `wp10/audioserver-subscribe`, with the event of the server's own change,
     39 since `wp10/capture-own-identity`, with a creation that names no source,
     `eileen-audioserver-linux::it::fuzz_corpus::audioserver_packet_corpus_replays`), whose row in
-    section 4.7 is `wp10/audioserver-crate-row`'s, not yet built or fuzzed.
+    section 4.7 is `wp10/audioserver-crate-row`'s, not yet fuzzed.
     The nine others, `audioserver_packet` counted with them, are exercised on stable by property
     tests in `logic-linux`, which are not the 10 minutes of `cargo fuzz` this item asks for
     (Missing): the seven of the `-linux` crates on any bytes and on their seeds mutated
@@ -3718,16 +3721,20 @@ below).
     written, the first three among them: `linux_mountinfo` (1,209,336 runs),
     `linux_proc_status` (5,605,978) and `desktop_entry` (2,204,186). Measured, and not yet
     verified, has every target's figures and the run's conditions.
-  - Missing: 10 minutes clean for each in `long.yml`, which does not exist on `main` (its
-    workflows are `ci.yml`, `linux-desktop.yml` and `pr-meta.yml`), and no workflow runs
-    `cargo fuzz build`, so the targets have never been built in CI. The item names twelve
-    since #205, all but `audioserver_packet`, and the last five have not been fuzzed anywhere
-    yet. The local run of 2026-12-18 above is not this item's 10 minutes: it ran on a WSL2
-    machine, not in `long.yml` (BUILD.md section 6.1 says a `long.yml` run on the package's
-    branch meets a "clean for 10 minutes" line).
+    In `long.yml`, eleven of the twelve targets the item names since #205, all but `recent_xbel`,
+    ran clean for 10 minutes each on 2026-12-24, in run 51664957791 at 1f5e126b, the head of the
+    owner's #1029, whose own result is a failure, for four other targets and `recent_xbel`
+    ([real-speech-record.md](WP10-linux/real-speech-record.md), Measured).
+  - Missing: `recent_xbel` clean for 10 minutes. That run found an input on which the bookmarks
+    read a byte at a time differ from those read whole, a file that starts with a byte order mark;
+    it is neither fixed nor in `fuzz/regressions/` yet. `audioserver_packet`, which the item does
+    not name, was not in that run and has not been fuzzed. Whether a run on another package's
+    branch meets the item is open: BUILD.md section 6.1 says a `long.yml` run on the package's
+    branch meets a "clean for 10 minutes" line. The local run of 2026-12-18 above does not.
   - Advanced by: #205 (`wp10/tzif-fuzz-row`, merged), the amendment of section 4.7 and of this
     item that adds the nine newer targets, `recent_xbel`, `linux_mime_database`,
-    `linux_desktop_target` and `linux_mimeapps` among them. Nothing open builds or runs them.
+    `linux_desktop_target` and `linux_mimeapps` among them. Nothing open fixes `recent_xbel`'s
+    input.
 
 ## Findings for other packages
 
@@ -4287,8 +4294,10 @@ paths is under #443, above, and the build guard under Still open.
     (`/mnt/wslg/runtime-dir`, with no `/run/user/1000`, so `Os` (`open`) at `connect`; Surprises).
     The literal `XDG_RUNTIME_DIR` #512 writes in the `eileen` server's `env` (`session.rs`,
     `mcp_config`) reaches it everywhere.
-22. **An audio boost that does nothing off Windows** (WP4). `eileen_supervisor::qos`'s
-    `boost_audio_thread` joins the calling thread to MMCSS on Windows, and off Windows returns
+22. **An audio boost that does nothing off Windows** (WP4). Settled for Linux by
+    `wp10/audio-priority-linux`: the threads of `eileen-audio`'s Linux streams are registered by
+    their ids, with `AudioThreads`. `eileen_supervisor::qos`'s `boost_audio_thread` joins the
+    calling thread to MMCSS on Windows, and off Windows returns
     `Ok` with an `AudioBoost` that does nothing, as its doc says, and logs nothing, so an audio
     thread registered through it on Linux would run at its normal priority with no sign of it.
     Linux's registration is `AudioEndpoints::register_audio_thread`, which
@@ -4298,11 +4307,9 @@ paths is under #443, above, and the build guard under Still open.
     every OS, which BUILD.md section 3.1 gives `eileen-audio` through a Linux target table, in its
     `Cargo.toml` since `wp10/audio-linux-host`; or, for a stream whose callbacks run on a thread of
     the audio-server client's own (#779, #782), through `LinuxAudioEndpoints::register_thread`, from
-    the thread that opened it (`wp10/audio-thread-by-id`). Which process lowers its `RLIMIT_RTTIME`
-    first stays WP4's wiring (LINUX.md section 5). Nothing calls either yet, and since
-    `wp10/run-speakers-linux` a Linux run given no `--audio-sink` has a playback thread, and since
-    `wp10/run-microphone-linux` a normal one a capture thread, which run at normal priority until
-    something does.
+    the thread that opened it (`wp10/audio-thread-by-id`). `AudioThreads` is that second way, from a
+    thread of its own rather than the opener's, and the core is the process that lowers its
+    `RLIMIT_RTTIME` (LINUX.md section 5).
 23. **Linux's code-running files in `apps_open_path`** (WP6). Fixed by the amendment
     `wp10/open-linux-code-files`, which merged before any Linux path could class as a document in
     a run: the runtime's `place` read Windows' form until `wp10/path-places-linux`. `eileen-apps`'
@@ -4382,21 +4389,21 @@ Windows target tables only, or else a stream path through the audio-server clien
 (`wp10/audio-linux-host`, merged) took the second, a choice of WP10's that is open to the owner's
 word (Progress), and brought that crate doc and `Cargo.toml` in line.
 
-28. **The speech process's engines on Linux** (WP4). Settled for the two engines built so far:
-    since `wp10/speech-engines-linux` Silero and Smart Turn load on Linux x64, through `ort` with
-    `load-dynamic` on the ONNX Runtime section 4.1 pins there (decision D100, #771), which
+28. **The speech process's engines on Linux** (WP4). Settled: since `wp10/speech-engines-linux`
+    Silero and Smart Turn load on Linux x64, through `ort` with `load-dynamic` on the ONNX Runtime
+    section 4.1 pins there (decision D100, #771), which
     `cargo xtask fetch-native` fetches and `eileen-speech`'s `onnx::library` opens by its full
     path and checks by its commit. What was measured on this machine is under Measured, and not
-    yet verified. No sherpa-onnx is built for Linux and no `native.yml` is written (D98). What is
-    left is WP4's, on every OS: `wp4/s1-speech-native` gives Windows and macOS `load-dynamic` and
-    makes the two target tables of `eileen-speech` one; the recognizer's model, the voice (Phonon
-    through `ptts` since D101, in place of Kokoro) and the speech process that loads the engines,
-    without which it runs #603's stand-in alone. So S1-L's acceptance (acceptance 3) still waits
-    for real recognition and the voice: section 6.4's S1 live answers the fast path through
-    `SpeechCmd::Speak`, its latency including the voice's first clause, on the real microphone and
-    speakers. Then WP10 measures the engines'
-    bars on Ubuntu 26.04. Check 15 reads the new table once WP0 builds it. Linux aarch64 is not
-    pinned: the same release's `onnxruntime-linux-aarch64-1.28.2.tgz` (8,119,456 bytes, SHA256
+    yet verified. No sherpa-onnx is built for Linux and no `native.yml` is written (D98). WP4's
+    part has merged for every OS: one target table and one library opened by its path (#888), the
+    recognizer (#930), the voice (Phonon through `ptts` since D101, #870) and the speech process
+    that loads the engines (#1005), and all four have held a conversation on this machine
+    ([real-speech-record.md](WP10-linux/real-speech-record.md)). What is left is WP10's: S1-L's
+    acceptance (acceptance 3) waits for them on the real microphone and speakers of Ubuntu 26.04,
+    where section 6.4's S1 live answers the fast path through `SpeechCmd::Speak`, its latency
+    including the voice's first clause, and where the engines' bars are to be measured. Check 15
+    reads the new table once WP0 builds it. Linux aarch64 is not pinned: the same release's
+    `onnxruntime-linux-aarch64-1.28.2.tgz` (8,119,456 bytes, SHA256
     `f020b3d31106cc7db03889b4a5c21e7c38ce4a09ad26119c11d1ad6d3fa0ec04` by the release API, not
     downloaded) is a later row.
 
@@ -4733,18 +4740,19 @@ For the owner, WP0, WP2 and WP3, from the owner's merges of 2026-12-20 and 2026-
     (Decisions to record, its choice 7) makes the same ask with lists of its own, after nono's
     Linux groups, for the owner to settle with it. Built by `wp10/path-places-linux` in
     `paths/wide/linux.rs`, with both lists, WP10's choice, open to the owner's word.
-43. **No test reaches the dispatcher through the harness** (WP3, WP2). The stub CLI that the
-    harness's integration tests start in place of `claude` "ignores other arguments"
-    (`crates/eileen-stub-harness/src/lib.rs:8`), `--mcp-config` among them, so it never starts
-    the `eileen-shim` a session's MCP config names. Since the owner's #729,
+43. **No test on Windows or macOS reaches the dispatcher through the harness** (WP3, WP2; closed on
+    Linux since `wp10/run-job-linux`). The stub CLI that the harness's integration tests start in
+    place of `claude` "ignores other arguments" (`crates/eileen-stub-harness/src/lib.rs:8`),
+    `--mcp-config` among them, so it never starts the `eileen-shim` a session's MCP config names.
+    Since the owner's #729,
     `eileen run --stub-harness` runs over that stub (`crates/eileen-cli/src/wiring/routes/stub.rs`),
     and a test holds slice S1's conversation through it on Windows and Linux
     (`eileen-cli::it::run::e2e::eileen_answers_the_time_itself_and_a_question_through_the_brain`),
-    but its script calls no tool and runs no worker's job. So on neither OS does a test follow a
-    session from the harness through its shim to the dispatcher
+    but its script calls no tool and runs no worker's job. So until `wp10/run-job-linux`
+    no test on any OS followed a session from the harness through its shim to the dispatcher
     #641 makes: the shim's own test serves the pipe itself, standing in for both the core and
     the CLI (`eileen-shim::it::core`), and #671's tests check the registry's entry, not a call
-    through it. On Linux that chain rests on a measurement (the CLI starts the shim in the
+    through it. On Linux that chain rested until then on a measurement (the CLI starts the shim in the
     CLI's own session; Measured, and not yet verified), one link below the leader of its job, which
     #801's job by parents holds, as #463's by session did. Asked of WP3: the stub starts each stdio
     server its `--mcp-config` names, as the CLI does, when a script asks for it; of WP2: a test of
@@ -4754,7 +4762,10 @@ For the owner, WP0, WP2 and WP3, from the owner's merges of 2026-12-20 and 2026-
     (`crates/eileen-runtime/src/cli/run/servers.rs:139`), which `wp10/run-hook-admission` tests on
     Linux as the run's servers make it (the paragraph before point 29); its doc still says every
     check off Windows is `Unsupported` (`crates/eileen-runtime/src/loopback/server.rs:143-145`), the
-    line the #441 and #442 item above and that paragraph ask WP2 to update.
+    line the #441 and #442 item above and that paragraph ask WP2 to update. The Linux test
+    of `wp10/run-job-linux` uses the tools itself beside the stub
+    ([run-job-linux.md](WP10-linux/run-job-linux.md)). What is asked of WP3 and WP2 stands for the
+    other OSes.
 
 For WP3 and the owner, from the claude CLI's Bash commands (`wp10/measure-cli-bash-session`):
 
@@ -5713,9 +5724,10 @@ log's grammar and numbering, which `lint-repo`'s check 12 checks since #291.
   in order, so a revert sent then lands after the grant.
 - Consequences: The bound is process-wide and permanent, and every process the core starts after
   it inherits it; a real-time thread that runs past it without a blocking call ends the process
-  with `SIGKILL`. WP4's audio threads are registered once each, by themselves or, by their id, by
-  the thread that opened their stream (`LinuxAudioEndpoints::register_thread`), before their first
-  period, and end with their tickets. `eileen-audio-linux`'s crate doc lists the bound, and that
+  with `SIGKILL`. A run's audio threads are registered once each, by their ids
+  (`LinuxAudioEndpoints::register_thread`), on threads that do only that while the streams play
+  (`wp10/audio-priority-linux`), and end just after their tickets are let go of.
+  `eileen-audio-linux`'s crate doc lists the bound, and that
   real-time comes only through RealtimeKit, under "Do not change without a decision record".
 - Source: LINUX.md sections 4 and 5; rtkit 0.13's and 0.14's `rtkit-daemon.c`; PipeWire 1.0.5's
   `pipewire.conf`; #80, on `main` as d4945f2; #90, on `main` as aac5055; #123, on `main` as
@@ -7471,14 +7483,18 @@ Not yet verified:
 - The L2 pieces on a real desktop. To verify on Ubuntu 26.04, attended: that GNOME's
   `AppIndicator` extension is on by default and honours `ItemIsMenu`, and that Breeze names the
   muted microphone icon as Adwaita does (#110); the shortcuts holder against GNOME 50's portal
-  (#107); the AT-SPI2 client against real apps on a real accessibility bus (#87), a libadwaita
+  (#107), beyond the mute shortcut's dialog and presses, which worked on 2026-12-24
+  ([real-speech-record.md](WP10-linux/real-speech-record.md)); the AT-SPI2 client against real
+  apps on a real accessibility bus (#87), a libadwaita
   password row's refusal and a short Firefox field's text among them (`wp10/atspi-hidden-text`);
   and a thread registered with RealtimeKit, with `chrt -p` (#90), by its id from another thread too
   (`wp10/audio-thread-by-id`), and one made `SCHED_FIFO` before it
   registers, which keeps its policy and priority (`wp10/rtkit-realtime-threads`), and one made
   `SCHED_FIFO` after it registers, which its ticket leaves as it is (`wp10/rtkit-revert-policy`),
   and one registered with a rtkit-daemon started with `--scheduling-policy=FIFO`, which its ticket
-  reverts (`wp10/rtkit-fifo-revert`).
+  reverts (`wp10/rtkit-fifo-revert`). A normal run has two such threads since
+  `wp10/audio-priority-linux`, whose file
+  ([audio-priority-linux.md](WP10-linux/audio-priority-linux.md)) has the command to see them.
 - `pipewire-pulse` on Ubuntu 26.04, for the audio-server proposal (Decisions to record): that it
   answers the handshake, lists, events and setters the proposal uses at
   `$XDG_RUNTIME_DIR/pulse/native`, whether it checks the cookie, which form factor and bus it gives
@@ -7580,9 +7596,9 @@ Not yet verified:
   | `linux_proc_stat` | 9 | 34,679,526 | 57,703 | 166 | 479 | 209/10639b | 459 |
   | `linux_sock_diag` | 5 | 2,514,186 | 4,183 | 221 | 709 | 189/38Kb | 560 |
 
-  Not yet verified: any of it in CI, where no workflow builds a fuzz target and `long.yml`,
-  which acceptance 4 names, does not exist; on Ubuntu 26.04; and the figures in a second run,
-  since a target's executions a second depend on what else the shared cores ran.
+  Not yet verified: any of it on Ubuntu 26.04. In CI all eight ran clean for 10 minutes each in
+  `long.yml` on 2026-12-24 (Acceptance 4), at other speeds, since a target's executions a second
+  depend on what else the shared cores ran.
 - The speech engines on ONNX Runtime 1.28.2 on Linux x64 (`wp10/speech-engines-linux`), once, by an
   agent, on 2026-12-22 from 20:41Z to 21:17Z: WSL2, Ubuntu 24.04.4 with glibc 2.39, kernel
   6.18.33, an AMD Ryzen 5 5600X (12 logical cores) and 15 GiB. No figure here is an acceptance
@@ -7607,9 +7623,10 @@ Not yet verified:
     stops at "no reference yet", since `tests/fixtures/smart-turn.txt`, which WP4's
     `tools/smart_turn_reference.py` writes, is not in the repository.
 
-  Not yet verified: any of it on Ubuntu 26.04 or in CI, where no job fetches the library or a
-  model; Smart Turn's scores; and the speech process itself, which loads neither engine yet. The
-  library, the archive and both models were deleted after.
+  Not yet verified: any of it on Ubuntu 26.04 or in CI, where three jobs fetch the library (#960,
+  #888) and none a model; and Smart Turn's scores. The speech process has loaded both engines on
+  this machine since ([real-speech-record.md](WP10-linux/real-speech-record.md)). The library, the
+  archive and both models were deleted after.
 
 ## Outcome
 

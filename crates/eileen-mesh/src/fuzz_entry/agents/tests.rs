@@ -129,6 +129,8 @@ impl Draw {
             state: if self.one_in(6) { AgentState::Ended } else { AgentState::Working },
             since: None,
             question: None,
+            wants: None,
+            home: None,
             last: self.or_odd(last),
         }
     }

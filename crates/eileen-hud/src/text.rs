@@ -10,6 +10,7 @@
 //! an amendment gives `eileen_platform::HudSurface` this crate's draw list; the surface that takes
 //! the list then answers for its texts too.
 
+use std::cell::Cell;
 use std::fmt;
 
 use crate::draw::Weight;
@@ -33,6 +34,37 @@ pub struct Extent {
     /// The width of its widest line in pixels, rounded up so that the same text on that width
     /// takes no more lines.
     pub width: u32,
+}
+
+/// An engine that adds up what it is asked and what it answers. Texts that have the same number when
+/// they are laid out again have the same lines. With another one, some of them may break elsewhere.
+#[derive(Debug)]
+pub(crate) struct Answers<'a> {
+    engine: &'a dyn TextMeasure,
+    number: Cell<u64>,
+}
+
+impl<'a> Answers<'a> {
+    /// `engine`, with no answer yet.
+    pub(crate) const fn of(engine: &'a dyn TextMeasure) -> Self {
+        Self { engine, number: Cell::new(0xcbf2_9ce4_8422_2325) }
+    }
+
+    /// The number of all its answers so far: the FNV-1a hash of what was asked and answered, word
+    /// by word.
+    pub(crate) const fn number(&self) -> u64 {
+        self.number.get()
+    }
+}
+
+impl TextMeasure for Answers<'_> {
+    fn measure(&self, content: &str, width: u32, size: u32, weight: Weight) -> Option<Extent> {
+        let extent = self.engine.measure(content, width, size, weight);
+        let [lines, widest] = extent.map_or([0; 2], |extent| [extent.lines, extent.width]);
+        let add = |number: u64, word| (number ^ u64::from(word)).wrapping_mul(0x0100_0000_01b3);
+        self.number.set([width, size, lines, widest].into_iter().fold(self.number.get(), add));
+        extent
+    }
 }
 
 /// An engine without a font for the tests and the fuzz target: each character takes three fifths
@@ -74,8 +106,40 @@ impl TextMeasure for FixedWidth {
 
 #[cfg(test)]
 mod tests {
-    use super::{Extent, FixedWidth, TextMeasure};
+    use super::{Answers, Extent, FixedWidth, TextMeasure};
     use crate::draw::Weight;
+
+    /// Gives the first text this answer at any size, and every other text always the same one.
+    #[derive(Debug)]
+    struct First(Option<Extent>);
+
+    impl TextMeasure for First {
+        fn measure(&self, content: &str, _: u32, _: u32, _: Weight) -> Option<Extent> {
+            if content == "first" { self.0 } else { Some(Extent { lines: 1, width: 1 }) }
+        }
+    }
+
+    #[test]
+    fn only_the_same_answers_to_the_same_questions_add_up_to_the_same_number() {
+        let number = |first: Option<Extent>, width: u32, size: u32| {
+            let engine = First(first);
+            let answers = Answers::of(&engine);
+            for text in ["first", "second"] {
+                let extent = answers.measure(text, width, size, Weight::Regular);
+                assert_eq!(extent, engine.measure(text, width, size, Weight::Regular));
+            }
+            answers.number()
+        };
+        let extent = |lines, width| Some(Extent { lines, width });
+        let same = number(extent(1, 30), 60, 10);
+        assert_eq!(number(extent(1, 30), 60, 10), same);
+        for other in [None, extent(2, 30), extent(1, 31)] {
+            assert_ne!(number(other, 60, 10), same, "{other:?}");
+        }
+        for (width, size) in [(61, 10), (60, 11)] {
+            assert_ne!(number(extent(1, 30), width, size), same, "{size} pixels on {width}");
+        }
+    }
 
     #[test]
     fn the_stand_in_wraps_at_spaces_and_inside_long_words() {

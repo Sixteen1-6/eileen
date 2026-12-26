@@ -835,6 +835,7 @@ impl World {
             WorkerCmd::Bind(_)
             | WorkerCmd::Prompt { .. }
             | WorkerCmd::Interrupt
+            | WorkerCmd::SetBypass { .. }
             | WorkerCmd::Cancel
             | WorkerCmd::Recycle
             | WorkerCmd::RemoveWorktree
@@ -964,6 +965,7 @@ const fn turn_of(input: &Input) -> Option<eileen_contracts::ids::TurnId> {
         | VoiceEvent::CheckResult { .. }
         | VoiceEvent::SpeakerMatch { .. }
         | VoiceEvent::Health { .. }
+        | VoiceEvent::VoiceLost { .. }
         | VoiceEvent::MicElsewhereAt { .. } => None,
     }
 }

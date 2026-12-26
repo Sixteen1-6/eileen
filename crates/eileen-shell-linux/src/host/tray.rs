@@ -13,10 +13,12 @@
 //!
 //! The holder tells the mute hotkey which of the core's mutes the tray shows ([`Shown`]): the one
 //! the item has drawn, by its number, while a watcher has the item. A watcher comes and goes
-//! between the calls, so no call's answer says it.
+//! between the calls, so no call's answer says it. [`LinuxShell::with_tray_told`]'s sink hears
+//! the same comings and goings, muted or not, for the log.
 
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::Arc;
 use std::time::Duration;
 
 use eileen_dbus_linux::{Buses, Names, OwnerChanges, name_owner, owner_changes};
@@ -24,7 +26,7 @@ use eileen_platform::{Deadline, PlatformError, TrayState};
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{Instant, Sleep};
 
-use super::{EventSink, LinuxShellEvent, TRAY};
+use super::{EventSink, LinuxShell, LinuxShellEvent, TRAY};
 use crate::tray::{StatusNotifier, WATCHER};
 use crate::{DbusError, TraySettings};
 
@@ -75,6 +77,20 @@ impl Drop for Shown {
     }
 }
 
+/// Hears whether a watcher has the item, on the bridge's thread, so it must not block.
+pub(super) type Told = Arc<dyn Fn(bool) + Send + Sync>;
+
+impl LinuxShell {
+    /// The shell, with `told` for whether a tray shows its item: once the first watcher has
+    /// answered or none is there, then each time that is settled anew, the same answer or not,
+    /// and `false` once the holder has ended.
+    #[must_use]
+    pub(crate) fn with_tray_told(mut self, told: Told) -> Self {
+        self.tray_told = Some(told);
+        self
+    }
+}
+
 /// A holder that has not started: the asks it takes, and what it needs to serve the item.
 pub(super) struct Holder {
     pub(super) asks: mpsc::Receiver<Ask>,
@@ -82,6 +98,7 @@ pub(super) struct Holder {
     pub(super) id: String,
     pub(super) settings: TraySettings,
     pub(super) shown: Shown,
+    pub(super) told: Option<Told>,
     pub(super) sink: Option<EventSink>,
 }
 
@@ -132,7 +149,7 @@ pub(super) async fn show(
 /// and `first`'s answer among it, to the holder's task. Cut short, it drops the connection, and
 /// with it everything it served.
 async fn start(buses: &Buses, holder: Holder, first: Ask) -> Result<(), DbusError> {
-    let Holder { asks, id, settings, shown, sink } = holder;
+    let Holder { asks, id, settings, shown, told, sink } = holder;
     let retry_after = settings.retry_after.clone();
     let conn = buses.unshared_session().await?;
     let (choose, choices) = mpsc::channel(CHOICES);
@@ -150,6 +167,7 @@ async fn start(buses: &Buses, holder: Holder, first: Ask) -> Result<(), DbusErro
         sink,
         mute: first.mute,
         shown,
+        told,
         status,
         registering: None,
         stalls: None,
@@ -159,6 +177,8 @@ async fn start(buses: &Buses, holder: Holder, first: Ask) -> Result<(), DbusErro
     };
     if watched {
         held.register();
+    } else {
+        held.stands(Status::Unregistered);
     }
     let _ignored = first.shown.send(held.status.subscribe());
     drop(tokio::task::spawn_local(held.run()));
@@ -179,6 +199,7 @@ struct Held {
     /// The number of the core's mute that the item shows, if it shows one.
     mute: Option<u64>,
     shown: Shown,
+    told: Option<Told>,
     /// Where the item stands, which each ask's answer follows. Set through [`Self::stands`].
     status: watch::Sender<Status>,
     /// The registration under way, if one is.
@@ -235,6 +256,14 @@ impl Held {
                 }
             }
         }
+        self.tell(false);
+    }
+
+    /// Tells whether a watcher has the item.
+    fn tell(&self, has: bool) {
+        if let Some(told) = &self.told {
+            told(has);
+        }
     }
 
     /// Has the item show `state`, whose `mute` it is, and tells the mute hotkey before any host
@@ -245,10 +274,13 @@ impl Held {
         self.item.show(state, || (self.shown.0)(shown)).await;
     }
 
-    /// Takes where the item stands from now on, and tells the mute hotkey before the calls that
-    /// wait for it.
+    /// Takes where the item stands from now on, and tells the mute hotkey, and the shell once it
+    /// is settled, before the calls that wait for it.
     fn stands(&self, status: Status) {
         (self.shown.0)(self.mute.filter(|_mute| status == Status::Registered));
+        if status != Status::Registering {
+            self.tell(status == Status::Registered);
+        }
         self.status.send_replace(status);
     }
 

@@ -520,7 +520,7 @@ pub struct McpConfig {
     pub servers: BTreeMap<String, McpServerConfig>,
 }
 
-/// One approved server, installed once at its exact version in
+/// One approved server, installed once at its exact version, in a folder of its own below
 /// `%LOCALAPPDATA%\eileen\mcp\<app>\`. The tool names it lists go to `cache\mcp-tools.json`,
 /// not here.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -531,12 +531,12 @@ pub struct McpServerConfig {
     pub package_type: PackageType,
     /// The exact version.
     pub version: String,
-    /// The command.
+    /// The command: a program in that folder or in the app's own, or `node` for a server on npm.
     pub command: String,
     /// Its arguments.
     #[serde(default)]
     pub args: Vec<String>,
-    /// The install's lockfile or file digest.
+    /// The digest of the lockfile, of the list of packages from `PyPI`, or of the app's executable.
     pub digest: String,
     /// The job kinds that get it.
     pub job_kinds: Vec<JobKind>,

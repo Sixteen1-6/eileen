@@ -42,7 +42,7 @@ evidence when it holds. The lines below are reminders; the full text in BUILD.md
 
 1. All 16 invariants hold on the PR seed set and on 30 minutes of random seeds per profile, each
    proved by a hand-written scenario that breaks a fake.
-2. `turn::exhaustive` passes at depth 6 within the PR budget, and at depth 8 nightly.
+2. `turn::exhaustive` passes at depth 6 within the PR budget, and at depth 12 nightly.
 3. A proptest-state-machine reference model of the job lifecycle agrees with the core
    (`tests/it/job_model.rs`).
 4. Barge-in in simulation: onset to pause within 96 ms of virtual time plus one callback, the
@@ -156,10 +156,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   2, 3 and 9 holding over each trace. The two gaps it first asserted with a `FIXME`, a stop
   with no pause first telling a prefix a character short (#151) and Eileen speaking on while
   another app uses the microphone (#152), are both closed below. The nightly hook:
-  `nightly.yml` is not on `main` yet, so WP0 phase B's nightly job runs
-  `EILEEN_EXHAUSTIVE_DEPTH=8 cargo nextest run -p eileen-sim --profile nightly -E 'test(/turn::exhaustive/)'`;
-  the test reads the variable (`eileen_sim::exhaustive::DEPTH_ENV`) and runs depth 6 without
-  it.
+  `nightly.yml` runs every test with `EILEEN_EXHAUSTIVE_DEPTH=12`; the test reads the variable
+  (`eileen_sim::exhaustive::DEPTH_ENV`) and runs depth 6 without it.
 - `wp1/record` (#155, merged): `eileen-record`'s formats, store, reader, writer and trim
   (section 3.3.16). `line::encode` and `line::decode` write any contract value as one line of JSON with each
   string over 1 KiB in the blob store, through `record::stub_blobs` and `resolve_blobs`;
@@ -652,6 +650,59 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `tests::brain_life::an_exit_the_core_ordered_is_no_error_and_still_leaves_no_one_without_a_brain`,
   `tests::brain_life::a_brain_that_never_gets_ready_is_told_again_when_the_reason_changes` and
   `tests::brain_life::a_brain_down_since_the_bus_said_it_is_ready_is_always_told`.
+- The command line of a worker's `Bash` tool, read without running it (`amend/shell-parser`, the
+  first half of acceptance 6; the tier rule of section 2.12 follows on it): `eileen_core::shell`.
+  The tool hands the line to whatever shell the user has, so the reader knows only a small
+  language that zsh, bash 3.2 and bash 5 read alike, whatever their user has set. Everything else
+  is `Unclear` with one of 26 reasons, which asks the user and never refuses. One reading gives the
+  commands and their words, the folders each may run in (every `cd` followed through `&&`, `||` and
+  `;`), and the marks: the paths the runtime has to place, each under a name that its `PathFact`
+  answers to.
+  Read for it: Codex (openai/codex at `1c48bf80c587`, `codex-rs/shell-command/src/bash.rs`), which
+  parses with tree-sitter's bash grammar and allows a few kinds of node; Gemini CLI
+  (google-gemini/gemini-cli at `65067659da4d`,
+  `packages/core/src/sandbox/utils/commandSafety.ts`), which asks bash's grammar and lists bad
+  options; Zed (zed-industries/zed at `51241d4560e9`, `crates/shell_command_parser`), on
+  `brush-parser`; opencode (anomalyco/opencode at `bc69180b7006`, `packages/core/src/shell`), with
+  a scanner for each dialect. Taken: allow what is known and refuse to read the rest, and say that
+  not reading a line is a limit of the reader, not a verdict on it. Better here: the language is
+  what the shells have in common instead of one shell's grammar, and the shells themselves decide
+  what is in it; it depends on no parser; and the folders and the paths come out of the same
+  reading, so nothing has to look at the text a second time.
+  The proof is `eileen-runtime::it::shells`: every accepted line of up to three characters from an
+  alphabet of 36, and random ones from a fixed seed, run in each bash and zsh of the computer in two
+  set-ups, the shell's own and that of a user who set whatever changes how a line is read or where
+  `cd` leads: the options, `CDPATH` and two of zsh's global aliases. Some folders are links. The
+  words, the order, the folders and the files have to be the ones the reader said. On this Mac about
+  7,600 different lines agreed in bash 3.2.57 and about 8,500 in zsh 5.9, in both set-ups; bash 5.3
+  runs them on Linux.
+  Left out are the options that only make a line fail or end early; zsh's `extended_glob`, for
+  which `HEAD^` is a pattern: the CLI turns it off before each line; and an encoding such as
+  `zh_CN.eucCN`, in which a Mac's bash takes the quote after a character for a part of it: section
+  2.12 gives a worker's shell none. Each of zsh 5.9's 197 options and of bash 3.2's 61 was turned
+  round by itself on 7,141 of the lines, and no other one changed a word.
+  A second test asks each shell for the commands of its own. All but `cd`, `echo`, `false`,
+  `printf`, `pwd`, `test` and `true` are unclear with any words, and in no line that is read does
+  one of the last six run what a word of it holds, set a variable or move the shell. A third holds
+  what a shell makes of the lines that are left out.
+  What they, the shells' manuals and a review took out of the language: `~` after `=` or `:` (bash
+  expands it, zsh does not); `=ls` (zsh puts the program's path there); `'a''b'` (a quote in between
+  under zsh's `rc_quotes`); `<1-9>` (a pattern in zsh); `&>>` (`&` and `>>` in bash 3.2); `1<x`
+  (zsh can refuse the command); a redirection without a command (zsh runs `cat`); `/dev/tcp/` (bash
+  opens a connection); a line break after a backslash in quotes (zsh's `csh_junkie_quotes`), and in
+  double ones a backslash after a character outside ASCII; `a=b` as an argument (bash's `keyword`);
+  `...` (a global alias of Oh My Zsh); `pushd`, `eval`, `hash` and all but seven of the shells' own
+  commands; `printf` with anything but words to print, and `test` with more than one question about
+  a file or a text, since zsh works a number out as a sum (`printf %d 'PATH=1'` sets `PATH`) and
+  `printf %n PATH` sets one in every shell; and a commit message in a here document that holds a
+  parenthesis, a quote, `$` or a backslash, since bash 3.2 ends the `$(` at the first `)` and runs
+  what follows it. `cd src`, which `CDPATH` can lead
+  elsewhere, has a reason of its own and a reading that takes it for `cd ./src`, so that whoever
+  judges the line can tell the agent to write that.
+  Not covered: Git Bash on Windows, whose translation of paths is the runtime's to do; a function
+  or an alias the user made under a program's name; and who uses it, since nothing calls it yet.
+  Tests: `eileen-core::shell::tests::*`,
+  `eileen-core::it::fuzz_corpus::shell_command_corpus_replays`, `eileen-runtime::it::shells::*`.
 - Every question to the brain ends, and the user hears of it (`wp1/question-ends`). The simulator's
   invariant 19, `questions_to_the_brain_end` (`invariants/questions.rs`), follows each turn the core
   routes to the brain. The step that routes it gives a sign that it was taken, and where that sign is
@@ -902,7 +953,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
   the call rules until a fresh live turn finishes and confirms the audio through that turn.
 - A worker session's `SessionSpec` leaves the hook and shim endpoints empty for the runtime to
   fill at spawn (it mints the tokens), and names its working folder `run/<session>/cwd`
-  relative to the data directory.
+  relative to the data directory. A general job's is `jobs/<first session>/<day>-<slug>`, which the
+  harness replaces with the full path of a folder in the user's jobs folder
+  ([WP10-linux/jobs-folder.md](WP10-linux/jobs-folder.md)).
 - Effects carry the core's own `seq` counter, kept in the snapshot as `effect_seq`.
 - The local time reaches the core as `CoreConfig.local_time`, an initial offset and the
   changes the runtime read from the time zone's rules at start for the current year and the
@@ -1182,7 +1235,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   bytes, cut at a word, since it names a folder and a branch.
 - The in-place snapshot is kept under `refs/eileen/<job id>` rather than the slug, since a
   slug may come back after seven days and the ref outlives that. The core does not send a
-  checkout yet: every session works in `run/<session>/cwd`, and no row names a snapshot,
+  checkout yet: a coding session works in `run/<session>/cwd`, and no row names a snapshot,
   worktree or branch (`FIXME(#5)` in `job::session_spec`). The harness reads only
   `SessionSpec.cwd` today, records no snapshot and creates no worktree, and the contract
   comments `snapshot_ref` as "a snapshot to restore before it starts". The in-place wiring
@@ -1275,8 +1328,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   (`FIXME(#3)`): sessions run with no session persistence and the harness keeps no
   transcript. The old job's cancel is recorded by the source of the turn that asked for the
   reroute, as every cancel asked for in a turn is (section 3.3.4, Progress). The new session's
-  `cwd` is the old
-  session's `run/<session>/cwd`, as section 2.5 asks ("the same working directory"); section
+  `cwd` is the old session's, `run/<session>/cwd` or a general job's `jobs/<first session>/<name>`,
+  as section 2.5 asks ("the same working directory"); section
   2.12's path classes name a session's own `run\<session>\cwd` its `JobFolder` and "another
   session's folder" `EileenData`, so the runtime's classifier must take the job folder from
   the session's `SessionSpec.cwd`, not from its id, or a rerouted worker's file tools are

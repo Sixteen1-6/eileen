@@ -26,8 +26,10 @@
 //! package, since its top-level window belongs to `ApplicationFrameHost.exe`
 //! ([`AppCategories::is_settings`]).
 
-use eileen_contracts::desktop::WindowInfo;
+use eileen_contracts::desktop::{WindowInfo, sanitize};
 use serde::Deserialize;
+
+use crate::selection::is_visible;
 
 /// The data file, as compiled in.
 const BUILTIN: &str = include_str!("../app-categories.toml");
@@ -301,9 +303,12 @@ impl AppCategories {
     }
 }
 
-/// A process name as the file and the matcher compare it: lower case, without `.exe`.
+/// A process name as the file and the matcher compare it: lower case, without `.exe`, and without
+/// what nobody sees, so that two names that read the same are the same.
 pub(crate) fn process_key(process: &str) -> String {
-    let lower = process.trim().to_ascii_lowercase();
+    let shown = |c: char| if c.is_whitespace() { Some(' ') } else { is_visible(c).then_some(c) };
+    let name = sanitize(process, usize::MAX).get().chars().filter_map(shown).collect::<String>();
+    let lower = name.trim().to_lowercase();
     if let Some(stem) = lower.strip_suffix(".exe") {
         return stem.to_owned();
     }

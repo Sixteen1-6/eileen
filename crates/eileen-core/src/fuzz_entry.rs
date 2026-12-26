@@ -1,14 +1,115 @@
-//! The entry point of the `shell_command` fuzz target (BUILD.md section 4.7): worker shell
-//! commands into the permission gate's tokenizer and path extraction. A stub until WP1 builds the
-//! tokenizer; it then returns `Err` naming the invariant an input broke, and its seed corpus
-//! replays as a test.
+//! The entry point of the `shell_command` fuzz target (BUILD.md section 4.7): a worker's shell
+//! command line into the reader of [`crate::shell`]. It returns `Err` naming the invariant an
+//! input broke, and its seed corpus replays as a test (`tests/it/fuzz_corpus.rs`).
 
-/// A worker's shell command line. The stub accepts every input.
-#[expect(
-    clippy::missing_const_for_fn,
-    clippy::unnecessary_wraps,
-    reason = "a stub until WP1's tokenizer, whose checks can fail"
-)]
-pub fn shell_command(_data: &[u8]) -> Result<(), &'static str> {
+use crate::shell::{
+    Access, Command, Joined, Line, MAX_BYTES, MAX_COMMANDS, MAX_FOLDERS, MAX_MARKS, MAX_WORDS,
+    Mark, Word, bash, bash_as_meant,
+};
+
+/// A worker's shell command line. A line that is read keeps to the limits, names the files of its
+/// redirections among its marks, and is read as the same line again when each of its words is put
+/// in quotes. One that is only read as it is meant does so too, and is no line that is read.
+pub fn shell_command(data: &[u8]) -> Result<(), &'static str> {
+    let Ok(text) = std::str::from_utf8(data) else { return Ok(()) };
+    let read = bash_as_meant(text);
+    let certain = read.clone().and_then(|(line, doubt)| doubt.map_or(Ok(line), Err));
+    if bash(text) != certain || read != bash_as_meant(text) {
+        return Err("a line read twice is not the same line");
+    }
+    let Ok((line, doubt)) = read else { return Ok(()) };
+    limits(&line)?;
+    let marks = line.marks();
+    let numbered = |(number, name): (usize, &str)| name == format!("command#{number}");
+    if !marks.iter().map(|mark| mark.name.as_str()).enumerate().all(numbered) {
+        return Err("the marks are not numbered in order");
+    }
+    for (index, command) in line.commands.iter().enumerate() {
+        for (access, file) in &command.files {
+            let same =
+                |mark: &&Mark| (mark.command, mark.access, &mark.path) == (index, *access, file);
+            let marked = marks.iter().filter(same).count();
+            if marked < command.folders.len() && file.text != "/dev/null" {
+                return Err("the file of a redirection has no mark");
+            }
+        }
+    }
+    let quoted = quoted(&line);
+    if quoted.len() <= MAX_BYTES && bash_as_meant(&quoted) != Ok((line, doubt)) {
+        return Err("a line with its words in quotes is another line");
+    }
     Ok(())
+}
+
+/// Whether `line` keeps to the limits of its module.
+fn limits(line: &Line) -> Result<(), &'static str> {
+    let words =
+        |command: &Command| command.settings.len() + command.words().count() + command.files.len();
+    if line.commands.is_empty() || line.commands.len() > MAX_COMMANDS {
+        return Err("a line with no command or too many");
+    }
+    if line.commands.iter().map(words).sum::<usize>() > MAX_WORDS {
+        return Err("a line with too many words");
+    }
+    let in_bounds = |command: &Command| (1..=MAX_FOLDERS).contains(&command.folders.len());
+    if !line.commands.iter().all(in_bounds) {
+        return Err("a command with no folder or too many");
+    }
+    if line.marks().len() > MAX_MARKS {
+        return Err("a line with too many marks");
+    }
+    Ok(())
+}
+
+/// `line` written with every word in quotes.
+fn quoted(line: &Line) -> String {
+    let mut text = String::new();
+    for command in &line.commands {
+        text += match command.joined {
+            Joined::First => "",
+            Joined::And => "&&",
+            Joined::Or => "||",
+            Joined::Then => ";",
+            Joined::Pipe => "|",
+        };
+        for setting in &command.settings {
+            text = text + setting + " ";
+        }
+        for word in command.words() {
+            text = text + &quote(word) + " ";
+        }
+        for (access, file) in &command.files {
+            let operator = if *access == Access::Read { "<" } else { ">" };
+            text = text + " " + operator + &quote(file) + " ";
+        }
+    }
+    text
+}
+
+/// `word` in single quotes, and the single quotes and backslashes in it in double ones.
+fn quote(word: &Word) -> String {
+    let mut quoted = String::new();
+    let mut rest = word.text.as_str();
+    if word.home {
+        // What follows the `~` begins with a slash, which has to stand outside the quotes.
+        quoted.push('~');
+        if let Some(path) = rest.strip_prefix('/') {
+            quoted.push('/');
+            rest = path;
+        }
+    } else if rest.is_empty() {
+        quoted.push_str("''");
+    }
+    while !rest.is_empty() {
+        let is_special = |c: char| matches!(c, '\'' | '\\');
+        let special = rest.starts_with(is_special);
+        let end = rest.find(|c| is_special(c) != special).unwrap_or(rest.len());
+        let (piece, left) = rest.split_at(end);
+        let mark = if special { '"' } else { '\'' };
+        quoted.push(mark);
+        quoted += &piece.replace('\\', "\\\\");
+        quoted.push(mark);
+        rest = left;
+    }
+    quoted
 }

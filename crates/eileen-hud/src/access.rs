@@ -35,12 +35,14 @@ pub enum Hotkey {
     Approve,
     /// `hotkeys.deny`, unbound by default.
     Deny,
-    /// `hotkeys.hands_off`, unbound by default; it pauses every desktop job.
+    /// `hotkeys.hands_off`, unbound by default; it pauses every desktop job and ends the bypass
+    /// mode.
     HandsOff,
 }
 
 /// How `input` is reached without the mouse, or `None` when no click sends it (a dropped voice
-/// clip, which voice enrollment also takes by voice).
+/// clip, which voice enrollment also takes by voice, and the ways that the pages turn, which the
+/// HUD says by itself).
 #[must_use]
 pub fn reach(input: &HudInput) -> Option<Reach> {
     let reach = match input {
@@ -66,13 +68,22 @@ pub fn reach(input: &HudInput) -> Option<Reach> {
         HudInput::StartAnyway(_) => Reach::Say("start it anyway"),
         HudInput::Fix { .. } => Reach::Say("fix it"),
         HudInput::Back { .. } => Reach::SayOrPress("back", Hotkey::HandsOff),
+        HudInput::EndBypass => Reach::SayOrPress("ask me again", Hotkey::HandsOff),
+        HudInput::ShowBypassed => Reach::Say("what did you let through"),
         HudInput::DismissPanel
         | HudInput::ApproveSkillLine { .. }
         | HudInput::ApproveDraft { .. }
         | HudInput::ConsentOwnVoice { ticked: false } => Reach::Gap,
-        HudInput::DropFile { .. } => return None,
+        HudInput::Pages { .. } | HudInput::DropFile { .. } => return None,
     };
     Some(reach)
+}
+
+/// How the page of a long text is turned without the mouse, on to the next one or back. No input
+/// goes to the core for it, because the HUD turns its own pages.
+#[must_use]
+pub const fn turn(next: bool) -> Reach {
+    Reach::Say(if next { "next page" } else { "previous page" })
 }
 
 /// How a setting is reached: the machine panel's "Back to automatic", or a value on the common

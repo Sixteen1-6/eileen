@@ -295,8 +295,8 @@ impl ClaudeBrain {
                         reason,
                     }));
                 }
-                // A brain's exit says why it is gone (section 3.3.8).
-                Output::Refused(_) => {}
+                // A brain's exit says why it is gone (section 3.3.8), and it never changes its mode.
+                Output::Refused(_) | Output::Bypass(_) => {}
                 Output::Line(line) => match active.on_line(line) {
                     Ok(Some(heard)) => return Some(heard),
                     Ok(None) => {}

@@ -1,7 +1,9 @@
 //! The panels that ask for a pick or an approval: a confirm question, a contact sheet, a
 //! drafted skill held for review and the voice picker. The route proposal has tests of its own.
 
-use eileen_contracts::hud::{ContactItem, Corner, HudInput, HudPanel};
+use std::collections::BTreeSet;
+
+use eileen_contracts::hud::{ContactItem, Corner, HudInput, HudPanel, HudState};
 use eileen_contracts::ids::{SkillId, Untrusted};
 use eileen_contracts::record::BlobRef;
 
@@ -9,8 +11,9 @@ use super::panels::said_in;
 use super::parts::texts;
 use super::routes::{guide, links, makers, squatter};
 use super::whole::screen;
-use super::{DESKTOP, frames, lay, state};
+use super::{DESKTOP, frames, lay, state, turn};
 use crate::draw::{Frame, Item, Rect, Text};
+use crate::layout::words::READ_ON_PAGES;
 use crate::layout::{NORMAL, Screen, right};
 
 fn blob(n: u8) -> BlobRef {
@@ -99,16 +102,25 @@ pub(super) fn text_at<'f>(frame: &'f Frame, start: &str) -> &'f Text {
         | Item::Icon { .. }
         | Item::Thumbnail { .. }
         | Item::Image { .. }
-        | Item::Hit { .. } => None,
+        | Item::Hit { .. }
+        | Item::Turn { .. } => None,
     });
     found.unwrap_or_else(|| panic!("no text starts with {start:?}"))
 }
 
 /// The HUD with `panel` open in its top right corner.
 pub(super) fn open(panel: HudPanel, screen: &Screen) -> Frame {
-    let mut state = state(Corner::TopRight);
-    state.panel = Some(panel);
-    lay(&state, screen)
+    lay(&HudState { panel: Some(panel), ..state(Corner::TopRight) }, screen)
+}
+
+/// Every page of `panel` there.
+pub(super) fn read(panel: HudPanel, screen: &Screen) -> Vec<Frame> {
+    super::read(&HudState { panel: Some(panel), ..state(Corner::TopRight) }, screen)
+}
+
+/// What the picks on every page send, in the order of the pages.
+fn sent(pages: &[Frame]) -> Vec<HudInput> {
+    pages.iter().flat_map(picks).map(|(_, input)| input).collect()
 }
 
 #[test]
@@ -144,16 +156,38 @@ fn a_question_takes_as_many_answers_as_a_click_can_name() {
 
 #[test]
 fn a_short_screen_never_drops_only_some_of_the_answers() {
-    let answers = |frame: &Frame| picks(frame).len();
-    assert_eq!(answers(&open(confirm(false, 3), &DESKTOP)), 3);
-    for h in (120..300).step_by(10) {
-        let frame = open(confirm(false, 3), &screen(h));
-        assert!([0, 3].contains(&answers(&frame)), "all three answers or none at {h}");
+    // A question's answers are all on one page, or all in a list to answer by voice.
+    let HudPanel::Confirm { options, .. } = confirm(false, 8) else { panic!("a question") };
+    let mut seen = BTreeSet::new();
+    for (lines, h) in [1, 12].into_iter().flat_map(|lines| (120..760).map(move |h| (lines, h))) {
+        let question = "Which of these do you mean?\n".repeat(lines);
+        let panel = HudPanel::Confirm { image: None, question, options: options.clone(), id: 41 };
+        let pages = read(panel, &screen(h));
+        let counts: Vec<_> = pages.iter().map(|page| picks(page).len()).collect();
+        let (last, before) = counts.split_last().unwrap();
+        assert!([0, 8].contains(last) && before.iter().all(|count| *count == 0), "{h}: {counts:?}");
+        let texts: Vec<_> = pages.iter().flat_map(|page| texts(&page.strip.items)).collect();
+        let listed =
+            texts.contains(&"There is no room for all of the answers at once, so answer by voice.");
+        let answers = ["Yes", "Seven", "Eight"].iter().all(|answer| texts.contains(answer));
+        assert_eq!(answers, listed || *last == 8, "{h}: {texts:?}");
+        seen.insert((listed, *last, before.is_empty()));
     }
-    for h in (120..400).step_by(10) {
-        let frame = open(contact_sheet(9), &screen(h));
-        assert!([0, 9].contains(&answers(&frame)), "the whole sheet or none at {h}");
+    let nothing = (false, 0, true);
+    let lists = [(true, 0, true), (true, 0, false)];
+    let buttons = [(false, 8, true), (false, 8, false)];
+    assert_eq!(seen, [lists, buttons].concat().into_iter().chain([nothing]).collect());
+
+    // The images of a contact sheet are all there, a row of them never cut.
+    let all: Vec<_> = (0..9).map(|option| HudInput::Answer { id: 42, option }).collect();
+    let mut counts = BTreeSet::new();
+    for h in 260..440 {
+        let pages = read(contact_sheet(9), &screen(h));
+        assert_eq!(sent(&pages), all, "{h}");
+        assert!(pages.iter().all(|page| picks(page).len().is_multiple_of(3)), "{h}");
+        counts.insert(pages.len());
     }
+    assert_eq!(counts, BTreeSet::from([1, 2, 3, 4]));
 }
 
 #[test]
@@ -177,7 +211,8 @@ fn a_contact_sheet_shows_nine_in_rows_of_three() {
             | Item::Text(_)
             | Item::Icon { .. }
             | Item::Thumbnail { .. }
-            | Item::Hit { .. } => None,
+            | Item::Hit { .. }
+            | Item::Turn { .. } => None,
         })
         .collect();
     assert_eq!(images.len(), 9);
@@ -203,29 +238,33 @@ fn a_held_line_approves_only_itself() {
 }
 
 #[test]
-fn a_whole_draft_can_be_approved_only_when_all_of_it_shows() {
+fn a_whole_draft_can_be_approved_only_past_its_last_line() {
     assert!(approves_draft(&open(draft(Vec::new()), &DESKTOP)), "a short draft");
-
-    let long = HudPanel::DraftReview {
+    let steps = |count: usize| HudPanel::DraftReview {
         skill: skill(),
-        text: Untrusted::new("A step.\n".repeat(300)),
+        text: Untrusted::new("A step.\n".repeat(count)),
         held_lines: Vec::new(),
     };
-    let portrait = Screen { work_area: Rect { x: 0, y: 0, w: 1440, h: 9000 }, dpi_pct: 100 };
-    let frame = open(long, &portrait);
-    assert!(!approves_draft(&frame), "past 200 lines");
-    assert!(texts(&frame.strip.items).contains(&"The rest was cut."));
-
-    let thirty = HudPanel::DraftReview {
-        skill: skill(),
-        text: Untrusted::new("A step.\n".repeat(30)),
-        held_lines: Vec::new(),
+    let shown = |pages: &[Frame]| {
+        let texts = pages.iter().flat_map(|page| texts(&page.strip.items));
+        texts.filter(|text| *text == "A step.").count()
     };
-    assert!(approves_draft(&open(thirty.clone(), &portrait)));
-    assert!(!approves_draft(&open(thirty, &screen(420))), "cut by a short work area");
+    for (count, h) in [(30, 420), (300, 1_040), (1_000, 1_040)] {
+        let mut pages = read(steps(count), &screen(h));
+        assert_eq!(shown(&pages), count);
+        let by_hand = |page: &Frame| turn(page, true).is_some_and(|turn| turn.by_hand);
+        let last = pages.pop().unwrap();
+        assert!(approves_draft(&last) && pages.len() > 1, "{count} lines");
+        assert!(pages.iter().all(|page| by_hand(page) && !approves_draft(page)), "{count} lines");
+    }
+
+    let pages = read(steps(1_001), &DESKTOP);
+    assert_eq!(shown(&pages), 1_000);
+    assert!(!pages.iter().any(approves_draft), "nobody can read the last one here");
+    assert!(texts(&pages.last().unwrap().strip.items).contains(&"The rest was cut."));
 }
 
-fn with_line(line: &str, held: Vec<u32>) -> HudPanel {
+pub(super) fn with_line(line: &str, held: Vec<u32>) -> HudPanel {
     HudPanel::DraftReview {
         skill: skill(),
         text: Untrusted::new(format!("---\n{line}\n---")),
@@ -235,18 +274,20 @@ fn with_line(line: &str, held: Vec<u32>) -> HudPanel {
 
 #[test]
 fn a_long_line_shows_whole_or_holds_its_approval_back() {
-    // 37 small characters fit beside a line's number, so 300 of them take 9 of the 24 rows that a
-    // line may.
+    // 37 small characters fit beside a line's number.
     let description = format!("description:{}", "x".repeat(288));
     let frame = open(with_line(&description, Vec::new()), &DESKTOP);
     assert_eq!(text_at(&frame, "description").max_lines, 9);
     assert!(approves_draft(&frame));
-    let letters = |count: usize| open(with_line(&"x".repeat(count), Vec::new()), &DESKTOP);
-    assert!(approves_draft(&letters(24 * 37)));
-    assert!(!approves_draft(&letters(24 * 37 + 1)));
 
-    let too_long = "y".repeat(900);
-    let frame = open(with_line(&too_long, Vec::new()), &DESKTOP);
+    // The most that is read of a line.
+    let last = |held: Vec<u32>, count: usize| {
+        let mut pages = read(with_line(&"y".repeat(count), held), &DESKTOP);
+        assert!(sent(&pages[..pages.len() - 1]).is_empty(), "nothing before all of it was there");
+        pages.pop().unwrap()
+    };
+    assert!(approves_draft(&last(Vec::new(), READ_ON_PAGES)));
+    let frame = last(Vec::new(), READ_ON_PAGES + 1);
     assert!(!approves_draft(&frame));
     let why = text_at(&frame, "Line 2 is too long");
     assert_eq!(
@@ -255,16 +296,13 @@ fn a_long_line_shows_whole_or_holds_its_approval_back() {
     );
     assert_eq!(why.colour, NORMAL.warn);
 
-    let frame = open(with_line(&too_long, vec![2, 3]), &DESKTOP);
-    assert_eq!(
-        picks(&frame).into_iter().map(|(_, input)| input).collect::<Vec<_>>(),
-        [HudInput::ApproveSkillLine { skill: skill(), line: 3 }],
-        "only the line that shows whole"
-    );
-    assert!(
-        texts(&frame.strip.items)
-            .contains(&"Line 2 is too long to show whole, so it cannot be approved here.")
-    );
+    let approve = |line| HudInput::ApproveSkillLine { skill: skill(), line };
+    let frame = last(vec![2, 3], READ_ON_PAGES);
+    assert_eq!(sent(&[frame]), [approve(2), approve(3)]);
+    let frame = last(vec![2, 3], READ_ON_PAGES + 1);
+    let why = "Line 2 is too long to show whole, so it cannot be approved here.";
+    assert!(texts(&frame.strip.items).contains(&why));
+    assert_eq!(sent(&[frame]), [approve(3)], "only the line that shows whole");
 }
 
 #[test]
@@ -304,23 +342,19 @@ fn every_row_to_pick_from_shows_the_number_that_names_it() {
 }
 
 #[test]
-fn a_short_screen_shows_the_first_voices_in_order() {
-    let voices: Vec<String> = (1..=40).map(|n| format!("Voice {n}")).collect();
-    let picker = HudPanel::VoicePicker { id: 6, voices, samples: Vec::new() };
-    let frame = open(picker, &DESKTOP);
-    let inputs: Vec<_> = picks(&frame).into_iter().map(|(_, input)| input).collect();
-    assert!((20..40).contains(&inputs.len()), "{} voices fit", inputs.len());
-    let first = (0..).map(|option| HudInput::Answer { id: 6, option }).take(inputs.len());
-    assert_eq!(inputs, first.collect::<Vec<_>>(), "the first voices, each at its own place");
-    let texts = texts(&frame.strip.items);
-    assert!(texts.iter().any(|text| text.ends_with("more rows did not fit")), "{texts:?}");
-    // At most 256 voices, each with its own place, on a screen tall enough for all of them.
-    let many: Vec<String> = (0..300).map(|n| format!("Voice {n}")).collect();
-    let picker = HudPanel::VoicePicker { id: 6, voices: many, samples: Vec::new() };
-    let inputs: Vec<_> =
-        picks(&open(picker, &screen(12_000))).into_iter().map(|(_, input)| input).collect();
-    let all = (0..=u8::MAX).map(|option| HudInput::Answer { id: 6, option });
-    assert_eq!(inputs, all.collect::<Vec<_>>());
+fn the_voices_go_on_from_page_to_page() {
+    let picker = |count: usize| {
+        let voices = (0..count).map(|n| format!("Voice {n}")).collect();
+        HudPanel::VoicePicker { id: 6, voices, samples: Vec::new() }
+    };
+    let answers = (0..=u8::MAX).map(|option| HudInput::Answer { id: 6, option });
+    let pages = read(picker(40), &DESKTOP);
+    assert_eq!(pages.iter().map(|page| picks(page).len()).collect::<Vec<_>>(), [22, 18]);
+    assert_eq!(sent(&pages), answers.clone().take(40).collect::<Vec<_>>());
+    // Each voice is said whole on its own button, so nobody has to have seen the page before.
+    assert!(!turn(&pages[0], true).unwrap().by_hand);
+    // At most 256 of them, the most that an answer can name.
+    assert_eq!(sent(&read(picker(300), &DESKTOP)), answers.collect::<Vec<_>>());
 }
 
 #[test]
@@ -330,7 +364,7 @@ fn a_voice_without_a_name_to_read_has_no_button() {
     let inputs: Vec<_> = picks(&frame).into_iter().map(|(_, input)| input).collect();
     assert_eq!(inputs, [0, 3].map(|option| HudInput::Answer { id: 3, option }));
     let line = text_at(&frame, "word");
-    assert_eq!((line.max_lines, line.colour), (2, NORMAL.dim), "there, to pick by voice");
+    assert_eq!((line.max_lines, line.colour), (29, NORMAL.dim), "all of it, to pick by voice");
     let number = text_at(&frame, "3");
     assert_eq!(number.rect.y, line.rect.y, "beside its number");
 }

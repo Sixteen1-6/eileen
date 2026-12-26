@@ -1,0 +1,4 @@
+mcp-server-time==2026.12.18
+error: Failed to install: mcp-2.4.1-py3-none-any.whl (mcp==2.4.1)
+  cause: Failed to copy to `/mcp/time/env/lib/python3.13/site-packages/mcp/client/oauth/_steps.py`
+  cause: failed to copy file from /home/ana/.cache/uv/archive-v0/tj02wihx77fs9d3ei5ba36qm/mcp/client/oauth/_steps.py to /mcp/time/env/lib/python3.13/site-packages/mcp/client/oauth/.tmpqvFwH3: No space left on device (os error 28)

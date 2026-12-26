@@ -1,11 +1,12 @@
-//! The strip's rows: the controls the user can click (the mic, the first run's choices, the open
-//! approvals with Allow and Deny, Continue after the user took over, "start it anyway" for each
-//! queued job, the open panel, Back and "Save a test", and a greyed heard line), a count of
-//! approvals that did not fit, the lease's countdown, what was heard, and the live thumbnail of a
-//! window a job works in (a DWM thumbnail, which BUILD.md section 2.9 places in the strip). The
-//! rows that change most often come last, so streaming words never move a button under the pointer.
-//! The strip sends what a click hits with the click's `physical` flag; the core ignores an
-//! approval, a mute change, "start it anyway" or first-run consent that was not physical.
+//! The strip's rows: the controls the user can click (the mic, "Ask me again" on the bypass mode's
+//! bar, the first run's choices, the open approvals with Allow and Deny, the pages of a long one,
+//! Continue after the user took over, "start it anyway" for each queued job, the open panel, Back
+//! and "Save a test", and a greyed heard line), a line that names what waits for the user and has
+//! no room, the lease's countdown, what was heard, and the live thumbnail of a window a job works
+//! in (a DWM thumbnail, which BUILD.md section 2.9 places in the strip). The rows that change most
+//! often come last, so streaming words never move a button under the pointer. The strip sends what
+//! a click hits with the click's `physical` flag; the core ignores an approval, a mute change,
+//! "start it anyway" or first-run consent that was not physical.
 
 use eileen_contracts::bus::{HudOnlyReason, VoiceApproval};
 use eileen_contracts::hud::{
@@ -14,14 +15,19 @@ use eileen_contracts::hud::{
 use eileen_contracts::ids::{CallId, JobId, TurnId, WallTime};
 use eileen_contracts::jobs::{JobStatus, Tier};
 
+use super::bypass::{self, Bypass};
 use super::first_run::{self, FirstRun};
+use super::pager::Pager;
 use super::panel::{self as hud_panel, Panel};
-use super::words::{BODY, START_LINES, Shows, WHOLE_LINES, Words};
+use super::room::{Intro, Part, Waiting};
+use super::words::{BODY, ON_PAGES, START_LINES, Shows, WHOLE_LINES, Words};
 use super::{
-    ASKING_OPACITY, BUTTON, Ctx, GAP, PAD, SMALL, SMALL_LINE, Stack, Standing, TEXT, WIDTH, bold,
-    bold_centred, centred, offset, panel, portion, right, signed, span, text,
+    ASKING_OPACITY, BUTTON, Ctx, GAP, LINE, PAD, SMALL, SMALL_LINE, Stack, Standing, TEXT, WIDTH,
+    bold, bold_centred, centred, offset, panel, portion, right, signed, span, text,
 };
 use crate::draw::{Icon, Item, Layer, Rect, Rgba};
+use crate::pages::{Line, Paged, Turn};
+use crate::text::Answers;
 
 /// The most approvals the strip shows at once; the rest wait behind a count.
 pub(super) const MAX_APPROVALS: usize = 3;
@@ -35,18 +41,20 @@ const METER: u32 = 4;
 pub(super) const CONTROL: u32 = 2 * SMALL_LINE;
 /// Allow and Deny's width.
 pub(super) const CONTROL_WIDTH: u32 = 64;
-/// "Start anyway"'s width.
-const START_WIDTH: u32 = 104;
+/// The width of "Start anyway" and "Ask me again".
+pub(super) const START_WIDTH: u32 = 104;
 /// A small button's corner radius.
 const CONTROL_RADIUS: u32 = 6;
 /// The stripe that shows an approval's tier.
 const STRIPE: u32 = 3;
+/// Allow and Deny under what a question asks, with the gap over them.
+pub(super) const ANSWERS: u32 = GAP + CONTROL;
 /// Continue's width.
 const CONTINUE_WIDTH: u32 = 80;
 /// The most lines the heard words take.
-const HEARD_LINES: u8 = 2;
+const HEARD_LINES: u32 = 2;
 /// The most lines of heard words that a click runs.
-const RUN_LINES: u8 = 4;
+const RUN_LINES: u32 = 4;
 /// The live thumbnail's height: 16 by 9 across the strip's inner width.
 const THUMBNAIL: u32 = (WIDTH - 2 * PAD) * 9 / 16;
 /// The watch row: what the window is, then its thumbnail.
@@ -57,12 +65,14 @@ const WATCH: u32 = SMALL_LINE + GAP + THUMBNAIL;
 pub(super) enum Row<'a> {
     /// The mic button and the mic's state, with a ring while the conversation window is open.
     Mic(&'a HudState),
+    /// The bar of the bypass mode.
+    Bypass(Bypass),
     /// The first run's choices, its getting-ready bar or its reveal.
     FirstRun(FirstRun),
     /// An open approval.
     Approval(Asked<'a>),
-    /// How many approvals did not fit.
-    More(usize),
+    /// What waits and has no room, by name.
+    More(String),
     /// A job holds the foreground, or the user took it back.
     Lease(Lease<'a>),
     /// A queued job, with "start it anyway".
@@ -83,36 +93,84 @@ pub(super) enum Row<'a> {
 pub(super) struct Asked<'a> {
     /// The approval.
     approval: &'a HudApproval,
-    /// What it would do. "Allow" shows only when the user sees all of it.
+    /// What it would do, or the part of that on the page that shows.
     summary: Words,
+    /// Which page that is, when it shows in pages.
+    pager: Option<Pager>,
+    /// The number of all that the engine answered about the summary.
+    answers: u64,
+    /// Why there is no "Allow", or `None` when the user sees all of the summary, or its last page.
+    why_not: Option<&'static str>,
 }
 
 impl<'a> Asked<'a> {
+    /// The approval with all of its summary, however long that is.
     fn new(approval: &'a HudApproval, ctx: Ctx<'_>) -> Self {
         let width = ctx.inner().saturating_sub(indent(ctx));
-        let summary = Words::agreed(&approval.summary, width, BODY.bold(), WHOLE_LINES, ctx);
-        Self { approval, summary }
+        let answers = Answers::of(ctx.text);
+        let asks = Ctx { text: &answers, ..ctx };
+        let summary = Words::agreed(&approval.summary, width, BODY.bold(), ON_PAGES, asks);
+        let why_not = match summary.shows() {
+            Shows::Whole => None,
+            Shows::Cut => Some("Too long to show"),
+            Shows::Hidden => Some("Hidden characters"),
+            Shows::Blank => Some("Says nothing"),
+        };
+        Self { approval, summary, pager: None, answers: answers.number(), why_not }
     }
 
     /// The approval with the start of its summary, which can be all of a short one.
-    fn start(&self) -> Self {
-        Self { approval: self.approval, summary: self.summary.clone().start(START_LINES) }
+    fn start(self) -> Self {
+        let cut = self.summary.lines() > START_LINES;
+        let why_not = self.why_not.or_else(|| cut.then_some("Waits for its turn"));
+        Self { summary: self.summary.start(START_LINES), why_not, ..self }
     }
 
-    /// Whether the user sees all of its summary, so it has "Allow".
-    fn can_be_allowed(&self) -> bool {
-        self.summary.shows() == Shows::Whole
+    /// The approval with the page of its summary where the user reads, each `lines` long.
+    fn page(self, lines: u32, ctx: Ctx<'_>) -> Self {
+        let (text, answers) = (Paged::Question(self.approval.id), Some(self.answers));
+        let starts = (0..self.summary.lines()).step_by(lines.max(1) as usize);
+        let starts: Vec<_> = starts.map(|line| Line { block: 0, line }).collect();
+        let read = ctx.pages.line(text, answers);
+        let shows = starts.iter().rposition(|start| *start <= read).unwrap_or(0);
+        let start = starts.get(shows).copied().unwrap_or_default();
+        let mut summary = self.summary;
+        summary.cut(start.line, starts.get(shows + 1).map(|next| next.line));
+        let pager = Pager::new(text, &starts, shows, LINE.saturating_mul(lines), answers);
+        let why_not = (!pager.is_last()).then_some("Read on to allow");
+        Self { summary, pager: Some(pager), why_not, ..self }
     }
 
-    /// The row's height in device-independent pixels: the summary, then its buttons.
-    fn height(&self) -> u32 {
-        self.summary.height().saturating_add(GAP + CONTROL)
+    /// Whether the user can read its summary to its end, if only from page to page.
+    pub(super) const fn can_be_read(&self) -> bool {
+        self.why_not.is_none()
+    }
+
+    /// Whether all of its summary may show at once, with "Allow" under it.
+    pub(super) const fn can_show_whole(&self) -> bool {
+        self.can_be_read() && self.summary.lines() <= WHOLE_LINES
+    }
+
+    /// Whether its start is all of it.
+    pub(super) const fn is_short(&self) -> bool {
+        self.summary.lines() <= START_LINES
+    }
+
+    /// The row's height in device-independent pixels: the summary or its page, then the buttons.
+    pub(super) fn height(&self) -> u32 {
+        let words = self.pager.as_ref().map_or_else(|| self.summary.height(), Pager::height);
+        words.saturating_add(ANSWERS)
+    }
+
+    /// The height of the row with the start of the summary.
+    pub(super) fn start_height(&self) -> u32 {
+        LINE.saturating_mul(self.summary.lines().min(START_LINES)).saturating_add(ANSWERS)
     }
 }
 
-/// How far an approval's words and buttons are from the left edge of its row, which is where its
+/// How far the words and buttons of a call are from the left edge of its row, which is where its
 /// tier's stripe is.
-fn indent(ctx: Ctx<'_>) -> u32 {
+pub(super) fn indent(ctx: Ctx<'_>) -> u32 {
     ctx.px(STRIPE).max(1).saturating_add(ctx.px(GAP))
 }
 
@@ -160,6 +218,7 @@ impl Row<'_> {
     fn height(&self) -> u32 {
         match self {
             Self::Mic(..) => BUTTON,
+            Self::Bypass(bypass) => bypass.height(),
             Self::Heard(heard) => {
                 let hint = if heard.turn.is_some() { SMALL_LINE } else { 0 };
                 heard.words.height() + hint
@@ -173,38 +232,69 @@ impl Row<'_> {
         }
     }
 
-    /// Whether the row waits for the user's answer, or is a panel that they opened to read.
-    pub(super) const fn asks(&self) -> bool {
+    /// Whether the user must be able to read the row, however faint they set the HUD: it waits for
+    /// their answer, names what does, is a panel that they opened, or says that everything is
+    /// allowed.
+    pub(super) const fn must_be_read(&self) -> bool {
         matches!(
             self,
-            Self::FirstRun(_)
+            Self::Bypass(_)
+                | Self::FirstRun(_)
                 | Self::Approval(_)
+                | Self::More(_)
                 | Self::Panel(_)
                 | Self::Lease(Lease::TookOver { .. })
         )
     }
 }
 
-/// The rows that fit in `room` pixels: the mic always, then the first run's row while it shows, the
-/// open [`approvals`], the lease, one row per queued job, the open panel (cut to the room left),
-/// Back and "Save a test" when the indicators offer them, what was heard (unless the user turned
-/// the transcript off), and the watched window. Controls come first, so they keep the room when it
-/// is short, and words that change as they stream come after them. Back and "Save a test" come
-/// last of the controls, but for the greyed line that a click runs: they come and go without a
-/// question asked, so they neither move an answer nor take its room. An open panel takes the room
-/// it needs before the heard words and the thumbnail, which show only in what it leaves. The caller
-/// leaves out of `room` what the overlay must keep, such as the indicators.
+/// The rows that fit in `room` pixels: the mic always, and the bypass mode's bar while it is on,
+/// then what waits for the user as [`room`](super::room) shares what is left (the first run's row,
+/// the open approvals, a line that names what has no room, the lease and the open panel) with one
+/// row per queued job before the panel, Back and "Save a test" when the indicators offer them, what
+/// was heard (unless the user turned the transcript off), and the watched window. A queued job
+/// waits for memory and not for the user, so it takes no room from the rest and is not named.
+/// Controls come first, so they keep the room when it is short, and words that change as they
+/// stream come after them. Back and "Save a test" come last of the controls, but for the greyed
+/// line that a click runs: they come and go without a question asked, so they neither move an
+/// answer nor take its room. An open panel takes the room it needs before the heard words and the
+/// thumbnail, which show only in what it leaves. The caller leaves out of `room` what the overlay
+/// must keep, such as the indicators.
 pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<'a>> {
-    let mic = vec![Row::Mic(state)];
-    let left = room.saturating_sub(height(&mic, ctx));
-    let mut strip = Filling { rows: mic, left };
-    if let Some(first_run) = state.first_run.as_ref().and_then(|view| FirstRun::new(view, ctx)) {
+    let mut rows = vec![Row::Mic(state)];
+    if let Some(mode) = &state.indicators.bypass {
+        rows.push(Row::Bypass(Bypass::new(mode, ctx.standing)));
+    }
+    let left = room.saturating_sub(height(&rows, ctx));
+    let mut strip = Filling { rows, left };
+    let asked = asked(&state.approvals, ctx);
+    let first_run = state.first_run.as_ref().and_then(|view| FirstRun::new(view, ctx));
+    let panel = state.panel.as_ref().map(|open| hud_panel::build(open, state, ctx));
+    let waiting = Waiting {
+        asked: &asked,
+        more: state.approvals.len() - asked.len(),
+        job: state.lease.is_some(),
+        intro: first_run.as_ref().map(FirstRun::height),
+        panel: panel.as_ref().map(|panel| panel.heights),
+    };
+    let shown = waiting.share(strip.left, ctx);
+    let line = waiting.line(&shown);
+    if let Some(first_run) = first_run.filter(|_| shown.intro == Intro::Row) {
         strip.push(Row::FirstRun(first_run), 0, ctx);
     }
-    let panel = state.panel.as_ref().map_or(0, |open| tall(hud_panel::least(open), ctx));
-    let lease = state.lease.as_ref().map_or(0, |_| tall(CONTROL, ctx));
-    approvals(&mut strip, &state.approvals, lease.saturating_add(panel), ctx);
-    if let Some(lease) = &state.lease {
+    for (asked, part) in asked.into_iter().zip(&shown.questions) {
+        let row = match part {
+            Part::Nothing => continue,
+            Part::Start => asked.start(),
+            Part::Pages(lines) => asked.page(*lines, ctx),
+            Part::Whole => asked,
+        };
+        strip.push(Row::Approval(row), 0, ctx);
+    }
+    if let Some(line) = line {
+        strip.push(Row::More(line), 0, ctx);
+    }
+    if let Some(lease) = state.lease.as_ref().filter(|_| shown.job) {
         let name = |id: &JobId| {
             state.jobs.iter().find(|job| job.id == *id).map_or("A job", |job| job.name.as_str())
         };
@@ -216,14 +306,13 @@ pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<
         };
         strip.push(Row::Lease(lease), 0, ctx);
     }
+    let kept = if shown.panel > 0 { tall(shown.panel, ctx) } else { 0 };
     for job in state.jobs.iter().filter(|job| job.status == JobStatus::Queued) {
-        strip.push(Row::Queued(job), panel, ctx);
+        strip.push(Row::Queued(job), kept, ctx);
     }
-    if let Some(open) = &state.panel {
-        let left = ctx.dips(strip.left.saturating_sub(ctx.px(GAP)));
-        if let Some(panel) = hud_panel::build(open, &state.jobs, state.layout, left, ctx) {
-            strip.push(Row::Panel(panel), 0, ctx);
-        }
+    if let Some(panel) = panel.filter(|_| shown.panel > 0) {
+        let room = ctx.dips(strip.left.saturating_sub(ctx.px(GAP)));
+        strip.push(Row::Panel(panel.fit(room, ctx)), 0, ctx);
     }
     let (back, save) = (state.indicators.go_back, state.indicators.save_test);
     if back.is_some() || save.is_some() {
@@ -238,6 +327,20 @@ pub(super) fn rows<'a>(state: &'a HudState, room: u32, ctx: Ctx<'_>) -> Vec<Row<
     strip.rows
 }
 
+/// The approvals that may show: the first ones, but one that can be allowed before the last of
+/// those that nobody can, because of what they hide.
+fn asked<'a>(open: &'a [HudApproval], ctx: Ctx<'_>) -> Vec<Asked<'a>> {
+    let mut open = open.iter().map(|approval| Asked::new(approval, ctx));
+    let mut asked: Vec<_> = open.by_ref().take(MAX_APPROVALS).collect();
+    if !asked.iter().any(Asked::can_be_read)
+        && let Some(other) = open.find(Asked::can_be_read)
+    {
+        asked.truncate(MAX_APPROVALS - 1);
+        asked.push(other);
+    }
+    asked
+}
+
 /// The strip's rows so far, and the pixels left for more of them.
 struct Filling<'a> {
     rows: Vec<Row<'a>>,
@@ -245,51 +348,19 @@ struct Filling<'a> {
 }
 
 impl<'a> Filling<'a> {
-    /// Adds `row` when that leaves `kept` pixels for the rows after it, and says whether it did.
-    fn push(&mut self, row: Row<'a>, kept: u32, ctx: Ctx<'_>) -> bool {
-        let left = self.left.checked_sub(tall(row.height(), ctx)).filter(|left| *left >= kept);
-        if let Some(left) = left {
+    /// Adds `row` when that leaves `kept` pixels for the rows after it.
+    fn push(&mut self, row: Row<'a>, kept: u32, ctx: Ctx<'_>) {
+        let left = self.left.checked_sub(tall(row.height(), ctx));
+        if let Some(left) = left.filter(|left| *left >= kept) {
             self.left = left;
             self.rows.push(row);
         }
-        left.is_some()
     }
 }
 
 /// The pixels that a row of `dips` device-independent pixels takes, with the gap before it.
-fn tall(dips: u32, ctx: Ctx<'_>) -> u32 {
+pub(super) fn tall(dips: u32, ctx: Ctx<'_>) -> u32 {
     ctx.px(GAP).saturating_add(ctx.px(dips))
-}
-
-/// Adds up to [`MAX_APPROVALS`] open approvals and a count of those that do not show. An approval
-/// shows its whole summary, with "Allow", where that leaves room for the start of each one after
-/// it and the `below` pixels that the lease and the open panel need, or else only its own start.
-/// While none can be allowed yet, those after it are counted instead of keeping that room, or three
-/// long questions would keep each other from being allowed.
-fn approvals<'a>(strip: &mut Filling<'a>, open: &'a [HudApproval], below: u32, ctx: Ctx<'_>) {
-    let asked: Vec<_> =
-        open.iter().take(MAX_APPROVALS).map(|approval| Asked::new(approval, ctx)).collect();
-    let mut starts: u32 = asked.iter().map(|asked| tall(asked.start().height(), ctx)).sum();
-    let (mut hidden, mut shown, mut allowed) = (open.len() - asked.len(), false, false);
-    for asked in asked {
-        let start = asked.start();
-        starts -= tall(start.height(), ctx);
-        // The line that counts those that do not show.
-        let count = |others: bool| if others || hidden > 0 { tall(SMALL_LINE, ctx) } else { 0 };
-        let after = if allowed { starts + count(false) } else { count(starts > 0) };
-        // One question at least comes before the lease and the panel.
-        let least = if shown { below } else { 0 };
-        if asked.can_be_allowed() && strip.push(Row::Approval(asked), after + below, ctx) {
-            (shown, allowed) = (true, true);
-        } else if strip.push(Row::Approval(start), count(starts > 0) + least, ctx) {
-            shown = true;
-        } else {
-            hidden += 1;
-        }
-    }
-    if hidden > 0 {
-        strip.push(Row::More(hidden), 0, ctx);
-    }
 }
 
 /// Whether one of the rows is the settings panel with the HUD's sizes on it.
@@ -321,14 +392,13 @@ pub(super) fn draw(layer: &mut Layer, rows: &[Row<'_>], up: bool, ctx: Ctx<'_>) 
         let Some(rect) = stack.take(ctx.px(row.height())) else { break };
         match row {
             Row::Mic(state) => mic(items, state, rect, ctx),
+            Row::Bypass(bypass) => bypass::draw(items, bypass, rect, ctx),
             Row::FirstRun(first_run) => first_run::draw(items, first_run, rect, ctx),
             Row::Heard(heard) => self::heard(items, heard, faint, rect, ctx),
             Row::Lease(lease) => self::lease(items, lease, rect, ctx),
             Row::Approval(asked) => approval(items, asked, rect, ctx),
-            Row::More(count) => {
-                let noun = if *count == 1 { "approval" } else { "approvals" };
-                let line = format!("{count} more {noun} waiting");
-                items.push(text(rect, line, ctx.px(SMALL), ctx.theme.dim));
+            Row::More(line) => {
+                items.push(text(rect, line.clone(), ctx.px(SMALL), ctx.theme.dim));
             }
             Row::Queued(job) => queued(items, job, rect, ctx),
             Row::Panel(panel) => hud_panel::draw(items, panel, rect, ctx),
@@ -469,39 +539,32 @@ fn watch(items: &mut Vec<Item>, watch: &HudWatch, row: Rect, ctx: Ctx<'_>) {
 }
 
 /// An approval: its tier's stripe, its summary, Allow and Deny, how it can be answered by voice
-/// and when it declines by default. Without all of its summary there is no Allow, and the row says
-/// why. The place beside Deny then stays empty, so a click meant for Allow never denies.
+/// and when it declines by default. A summary in pages has Allow on the last one. Where the user
+/// has not seen all of it there is no Allow, and the row says why. The place beside Deny then stays
+/// empty, so a click meant for Allow never denies.
 fn approval(items: &mut Vec<Item>, asked: &Asked<'_>, row: Rect, ctx: Ctx<'_>) {
     let theme = ctx.theme;
-    let Asked { approval, summary } = asked;
-    let stripe = match approval.tier {
-        Tier::Observe => theme.dim,
-        Tier::Reversible => theme.accent,
-        Tier::Consequential => theme.warn,
-        Tier::Blocked => theme.alert,
-    };
-    let stripe_w = ctx.px(STRIPE).max(1);
-    items.push(Item::Fill {
-        rect: Rect { w: stripe_w, ..row },
-        radius: stripe_w / 2,
-        colour: stripe,
-    });
-
+    let Asked { approval, summary, pager, why_not, .. } = asked;
+    stripe(items, approval.tier, row, ctx);
     let gap = ctx.px(GAP);
     let x = offset(row.x, indent(ctx));
     // The buttons sit on the row's bottom edge and the summary takes what is left above them,
     // so separately rounded parts never pass the row.
     let (w, h) = (ctx.px(CONTROL_WIDTH), ctx.px(CONTROL).min(row.h));
     let y = offset(row.y, row.h - h);
-    let summary_h = span(row.y, y.saturating_sub(signed(gap)));
+    let above_h = span(row.y, y.saturating_sub(signed(gap)));
+    let above = Rect { x, y: row.y, w: span(x, right(&row)), h: above_h };
     let allow = Rect { x, y, w, h };
     let deny = Rect { x: offset(right(&allow), gap), y, w, h };
-    if asked.can_be_allowed() {
+    if why_not.is_none() {
         let colours = (theme.accent, theme.on_accent);
         button(items, allow, "Allow", colours, HudInput::Approve(approval.id), ctx);
     }
     button(items, deny, "Deny", (theme.track, theme.text), HudInput::Deny(approval.id), ctx);
-    items.push(summary.draw(Rect { x, h: summary_h, ..row }, theme.text));
+    let words = pager.as_ref().map_or(above, |pager| pager.draw(items, above, ctx));
+    // The last page can have fewer lines than there is room for.
+    let words = Rect { h: words.h.min(ctx.px(summary.height())), ..words };
+    items.push(summary.draw(words, theme.text));
 
     let hint_x = offset(right(&deny), gap);
     let hint_w = span(hint_x, right(&row));
@@ -509,14 +572,25 @@ fn approval(items: &mut Vec<Item>, asked: &Asked<'_>, row: Rect, ctx: Ctx<'_>) {
     let first = Rect { x: hint_x, y, w: hint_w, h: line };
     let second_y = offset(y, line);
     let second = Rect { x: hint_x, y: second_y, w: hint_w, h: span(second_y, offset(y, h)) };
-    let (hint, colour) = match summary.shows() {
-        Shows::Whole => (voice_hint(approval), theme.dim),
-        Shows::Cut => ("Too long to show".to_owned(), theme.warn),
-        Shows::Hidden => ("Hidden characters".to_owned(), theme.warn),
-        Shows::Blank => ("Says nothing".to_owned(), theme.warn),
+    let (hint, colour) = match why_not {
+        Some(why) => ((*why).to_owned(), theme.warn),
+        None => (voice_hint(approval), theme.dim),
     };
     items.push(text(first, hint, ctx.px(SMALL), colour));
     items.push(text(second, declines(approval.deadline, ctx.now), ctx.px(SMALL), theme.dim));
+}
+
+/// The stripe at the left edge of `row` that shows a call's tier.
+pub(super) fn stripe(items: &mut Vec<Item>, tier: Tier, row: Rect, ctx: Ctx<'_>) {
+    let theme = ctx.theme;
+    let colour = match tier {
+        Tier::Observe => theme.dim,
+        Tier::Reversible => theme.accent,
+        Tier::Consequential => theme.warn,
+        Tier::Blocked => theme.alert,
+    };
+    let w = ctx.px(STRIPE).max(1);
+    items.push(Item::Fill { rect: Rect { w, ..row }, radius: w / 2, colour });
 }
 
 /// How the approval can be answered by voice, or why only by click.
@@ -583,6 +657,13 @@ pub(super) fn button(
     plate(items, rect, fill, ctx);
     items.push(bold_centred(rect, label.to_owned(), ctx.px(SMALL), ink));
     items.push(Item::Hit { rect, input });
+}
+
+/// A small button that turns the page of a long text.
+pub(super) fn turns(items: &mut Vec<Item>, rect: Rect, label: &str, turn: Turn, ctx: Ctx<'_>) {
+    plate(items, rect, ctx.theme.track, ctx);
+    items.push(bold_centred(rect, label.to_owned(), ctx.px(SMALL), ctx.theme.text));
+    items.push(Item::Turn { rect, turn });
 }
 
 /// What a small button is drawn on: its fill, and a border in high contrast.

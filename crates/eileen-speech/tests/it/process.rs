@@ -1,7 +1,11 @@
 //! The binary started wrongly: it says what is missing and ends. And `setup` with nobody to ask.
 
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+#[cfg(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))]
+use eileen_contracts::speech::{EXIT_LIBRARY_MISSING, EXIT_MODELS_MISSING};
 use eileen_supervisor::{ChildSpec, spawn};
 use tokio::io::AsyncReadExt as _;
 use tokio::time::timeout;
@@ -58,6 +62,56 @@ async fn without_the_stub_it_names_every_missing_model_and_the_command_that_fetc
     assert!(said.contains("`eileen-speech setup`"), "{said}");
     assert!(!said.contains("a-secret"), "{said}");
     assert!(!data.exists(), "nothing was made");
+}
+
+/// A folder of a test's own, removed with all in it when the test ends, by a panic too.
+struct Root(PathBuf);
+
+impl Drop for Root {
+    fn drop(&mut self) {
+        drop(fs::remove_dir_all(&self.0));
+    }
+}
+
+/// The core reads these codes to say what the person can do. With every model file in place, here
+/// empty ones, what is missed next is the library beside the program, which is why the program
+/// stands in a folder of its own. A library that a debug build's variable names is another matter:
+/// what the core's reason has the person do would not help, so its absence is an end like others.
+#[cfg(any(windows, target_os = "macos", all(target_os = "linux", target_arch = "x86_64")))]
+#[tokio::test]
+async fn without_a_model_or_without_onnx_runtime_it_ends_with_a_code_of_its_own() {
+    let root = std::env::temp_dir().join(format!("eileen-no-start-{}", std::process::id()));
+    let root = Root(root);
+    drop(fs::remove_dir_all(&root.0));
+    fs::create_dir_all(&root.0).unwrap();
+    let built = Path::new(env!("CARGO_BIN_EXE_eileen-speech"));
+    let program = root.0.join(built.file_name().unwrap());
+    if fs::hard_link(built, &program).is_err() {
+        fs::copy(built, &program).unwrap();
+    }
+    let data = root.0.join("data");
+    let start = |library: &Path| {
+        ended(ChildSpec::new("eileen-speech", &program).args(["--pipe", "any"]).envs([
+            ("EILEEN_SPEECH_TOKEN", "a-secret".into()),
+            ("EILEEN_CORE_PID", std::process::id().to_string().into()),
+            ("EILEEN_DATA_DIR", data.clone().into_os_string()),
+            ("ORT_DYLIB_PATH", library.as_os_str().to_owned()),
+        ]))
+    };
+    let unnamed = Path::new("");
+    let (code, _, said) = start(unnamed).await;
+    assert_eq!(code, Some(i32::from(EXIT_MODELS_MISSING)), "{said}");
+    let (_, files) = said.trim_end().split_once("fetches: ").expect("the missing files");
+    for file in files.split(", ").map(Path::new) {
+        assert!(file.starts_with(&data), "{file:?}");
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "").unwrap();
+    }
+    let (code, _, said) = start(unnamed).await;
+    assert_eq!(code, Some(i32::from(EXIT_LIBRARY_MISSING)), "{said}");
+    assert!(said.contains("onnxruntime"), "it names the file: {said}");
+    let (code, _, said) = start(&root.0.join("gone")).await;
+    assert_eq!(code, Some(1), "{said}");
 }
 
 /// The binary's `setup`, started with nobody to ask and with none of the user's folders.
@@ -132,18 +186,8 @@ async fn a_text_cannot_be_rendered_without_the_voice_and_nothing_is_made() {
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn setup_and_eileen_run_take_the_same_data_folder() {
-    use std::fs;
-    use std::path::{Path, PathBuf};
-
     /// The environment, and the data folder it gives under the root.
     type Case = (&'static [(&'static str, &'static str)], Option<&'static str>);
-
-    struct Root(PathBuf);
-    impl Drop for Root {
-        fn drop(&mut self) {
-            drop(fs::remove_dir_all(&self.0));
-        }
-    }
 
     // `eileen` stands beside this binary once its own crate's tests are built, as CI builds all.
     // Building this crate alone leaves an older `eileen` as it is, so only a run over the whole

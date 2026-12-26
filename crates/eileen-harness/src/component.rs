@@ -6,7 +6,8 @@
 //!   every spawn and closed after every end, and a recycle opens fresh ones under the same `ws_`
 //!   id. The session's `Ready` carries the new process's id; a start that had no process to
 //!   drive gives the inputs [`StartError::events`] names, and a model that was not looked up in
-//!   time those of a missed deadline.
+//!   time those of a missed deadline. A general job's folder is made before its first process
+//!   (`job_folders`), and a job that gets none is a start that failed.
 //! - `Cancel` does not queue behind other commands: it sets the session's flag. A process that
 //!   has reached `Ready` is cancelled through its driver, and the commands still queued behind
 //!   the cancel, a `Recycle` among them, are ignored until its exit; a session still starting,
@@ -40,25 +41,32 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use eileen_contracts::core_io::{Effect, EffectFamily, Input};
-use eileen_contracts::harness::{SessionSpec, WorkerCmd, WorkerEvent, WorkerRefusal};
+use eileen_contracts::core_io::{Effect, EffectFamily, Input, ShimRole};
+use eileen_contracts::harness::{
+    HookEndpoint, SessionSpec, ShimEndpoint, WorkerCmd, WorkerEvent, WorkerRefusal,
+};
 use eileen_contracts::ids::{Envelope, MonoTime, TraceCtx, WallTime, WorkerSessionId};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::ports::{Component, ComponentCtx, ComponentError, InputSink};
+use eileen_supervisor::watch::with_deadline;
 use eileen_trace::{Redactor, names};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::doing::Entry;
-use crate::session::endpoints::{SessionEndpoints, StartError, WorkerEnd, run_worker};
+use crate::session::endpoints::{
+    EndpointError, SessionEndpoints, SessionGrounds, StartError, WorkerEnd, run_worker,
+};
 use crate::session::session_grounds;
 
 mod brains;
+mod job_folders;
 mod model_ids;
 use crate::models::ModelError;
 use crate::{ClaudeWorker, DriverError, HarnessConfig, WorkerDriver, WorkerSession};
 use brains::Brains;
 use eileen_contracts::harness::BrainSlot;
+use job_folders::JobFolders;
 use model_ids::ModelIds;
 
 /// The most worker sessions running at once, and the most refusals waiting to reach the core.
@@ -80,6 +88,8 @@ pub(crate) struct HarnessComponent {
     redactor: Arc<Redactor>,
     /// The full ids of the models its sessions name, shared by every session it starts.
     ids: Arc<ModelIds>,
+    /// The folders its general jobs work in, shared as `ids` is.
+    folders: Arc<JobFolders>,
 }
 
 /// A task that ends with whoever holds it, since tokio lets the task of a dropped [`JoinHandle`]
@@ -127,7 +137,8 @@ impl HarnessComponent {
         redactor: Arc<Redactor>,
     ) -> Self {
         let ids = Arc::new(ModelIds::new(&cfg));
-        Self { cfg, endpoints, redactor, ids }
+        let folders = Arc::new(JobFolders::new(&cfg));
+        Self { cfg, endpoints, redactor, ids, folders }
     }
 
     async fn run(self, ctx: ComponentCtx) -> Result<(), ComponentError> {
@@ -216,6 +227,7 @@ impl HarnessComponent {
             command @ (WorkerCmd::Bind(_)
             | WorkerCmd::Prompt { .. }
             | WorkerCmd::Interrupt
+            | WorkerCmd::SetBypass { .. }
             | WorkerCmd::Recycle
             | WorkerCmd::RemoveWorktree
             | WorkerCmd::RestoreSnapshot { .. }) => match tasks.sessions.get(&ws) {
@@ -272,6 +284,7 @@ impl HarnessComponent {
                     commands: receiver,
                     cancel: cancelled,
                     ids: Arc::clone(&self.ids),
+                    folders: Arc::clone(&self.folders),
                 },
                 out,
             ),
@@ -305,6 +318,32 @@ struct Driving {
     commands: mpsc::Receiver<WorkerCmd>,
     cancel: watch::Receiver<bool>,
     ids: Arc<ModelIds>,
+    folders: Arc<JobFolders>,
+}
+
+/// The session's `spec` as its processes start from it, with the full id of its model and its
+/// job's folder, or the core's inputs for a session that cannot start, which is logged. The model
+/// comes first, so a session that has none makes no folder.
+async fn settle(
+    spec: SessionSpec,
+    ids: &ModelIds,
+    folders: &JobFolders,
+) -> Result<SessionSpec, Vec<WorkerEvent>> {
+    let ws = spec.session;
+    let model = match ids.full_id(&spec.model).await {
+        Ok(model) => model,
+        Err(error) => {
+            unresolved(ws, error);
+            let late = matches!(error, ModelError::Deadline { .. });
+            let refused = WorkerEvent::Refused { reason: WorkerRefusal::TimedOut };
+            let exited = WorkerEvent::Exited { code: None };
+            return Err(late.then_some(refused).into_iter().chain([exited]).collect());
+        }
+    };
+    folders.settle(SessionSpec { model, ..spec }).await.map_err(|error| {
+        fault_with(ws, error);
+        StartError::Driver(error).events()
+    })
 }
 
 /// One session from its start to its last end.
@@ -314,27 +353,23 @@ async fn drive(
     driving: Driving,
     out: Outbox,
 ) {
-    let Driving { cfg, redactor, mut commands, mut cancel, ids } = driving;
+    let Driving { cfg, redactor, mut commands, mut cancel, ids, folders } = driving;
     // Set while a process of the session is past `Ready`; its own loop carries a cancel out.
     let ready = Arc::new(AtomicBool::new(false));
-    // The model first, since only a full id reaches a command line; a cancel ends the wait.
-    let model = tokio::select! {
+    // A cancel ends the wait for the session's model and for its job's folder.
+    let settled = tokio::select! {
         biased;
-        () = cancelled_while_starting(&mut cancel, &ready) => None,
-        model = ids.full_id(&spec.model) => Some(model),
-    };
-    let spec = match model {
-        Some(Ok(model)) => Box::new(SessionSpec { model, ..*spec }),
-        Some(Err(error)) => {
-            unresolved(spec.session, error);
-            if let ModelError::Deadline { .. } = error {
-                out.deliver(WorkerEvent::Refused { reason: WorkerRefusal::TimedOut }).await;
-            }
-            out.deliver(WorkerEvent::Exited { code: None }).await;
-            return;
+        () = cancelled_while_starting(&mut cancel, &ready) => {
+            Err(vec![WorkerEvent::Exited { code: None }])
         }
-        None => {
-            out.deliver(WorkerEvent::Exited { code: None }).await;
+        settled = settle(*spec, &ids, &folders) => settled,
+    };
+    let spec = match settled {
+        Ok(spec) => spec,
+        Err(events) => {
+            for event in events {
+                out.deliver(event).await;
+            }
             return;
         }
     };
@@ -355,12 +390,18 @@ async fn drive(
         end
     };
     // Both futures are dropped when this ends, so a cancelled start's process and endpoints
-    // are gone before its exit is sent.
+    // are gone before its exit is sent, once an `open` that was under way has ended.
+    let (alive, mut gone) = mpsc::channel(1);
+    let endpoints = Arc::new(Lent { endpoints, _alive: alive });
     let ended = tokio::select! {
         biased;
         () = cancelled_while_starting(&mut cancel, &ready) => None,
-        result = run_worker(&*endpoints, &spec, &grounds, new_driver, run) => Some(result),
+        result = run_worker(&endpoints, &spec, &grounds, new_driver, run) => Some(result),
     };
+    drop(endpoints);
+    if ended.is_none() {
+        let _closed = with_deadline("harness.close", STOP_DEADLINE, gone.recv()).await;
+    }
     match ended {
         None => out.deliver(WorkerEvent::Exited { code: None }).await,
         Some(Ok(_code)) => {}
@@ -369,6 +410,28 @@ async fn drive(
                 out.deliver(event).await;
             }
         }
+    }
+}
+
+/// The run's endpoints as one session's task lends them, whose channel ends with the last use of
+/// them: an `open` outlives the start it was for when that is dropped.
+struct Lent {
+    endpoints: Arc<dyn SessionEndpoints>,
+    _alive: mpsc::Sender<()>,
+}
+
+impl SessionEndpoints for Lent {
+    fn open(
+        &self,
+        session: WorkerSessionId,
+        role: ShimRole,
+        grounds: &SessionGrounds,
+    ) -> Result<(HookEndpoint, ShimEndpoint), EndpointError> {
+        self.endpoints.open(session, role, grounds)
+    }
+
+    fn close(&self, session: WorkerSessionId) {
+        self.endpoints.close(session);
     }
 }
 
@@ -402,6 +465,8 @@ async fn drive_process<D: WorkerDriver>(
     out: &Outbox,
 ) -> WorkerEnd {
     let mut cancelled = false;
+    // Whether the user's bypass mode may still cover the session, for a process in its place.
+    let mut covered = true;
     loop {
         tokio::select! {
             // First, so a cancel is carried out before a recycle queued with it.
@@ -418,16 +483,20 @@ async fn drive_process<D: WorkerDriver>(
             command = commands.recv(), if !cancelled => match command {
                 // The component has gone; dropping the driver kills the process.
                 None => return WorkerEnd::Exited { code: None },
-                Some(WorkerCmd::Recycle) => return WorkerEnd::Recycle,
+                Some(WorkerCmd::Recycle) => return WorkerEnd::Recycle { covered },
                 Some(WorkerCmd::Start(_)) => fault(out.ws, "a start for a session that still runs"),
                 Some(
                     command @ (WorkerCmd::Bind(_)
                     | WorkerCmd::Prompt { .. }
                     | WorkerCmd::Interrupt
+                    | WorkerCmd::SetBypass { .. }
                     | WorkerCmd::Cancel
                     | WorkerCmd::RemoveWorktree
                     | WorkerCmd::RestoreSnapshot { .. }),
                 ) => {
+                    if let WorkerCmd::SetBypass { on } = command {
+                        covered = on;
+                    }
                     let binding = if let WorkerCmd::Bind(binding) = &command {
                         // Before its line is written, since a call can follow it at once.
                         work.entry.job(binding.job, work.route);

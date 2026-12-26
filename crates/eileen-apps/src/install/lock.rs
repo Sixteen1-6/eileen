@@ -144,8 +144,8 @@ pub enum LockRefusal {
         "npm did not find every part of that server, so nothing was installed. Trying again later may help."
     )]
     LeftOut,
-    /// The package names no script to start, or several and none by its own name, or a path
-    /// that leaves its folder.
+    /// The package has nothing to start, or several scripts or programs of which none stands out,
+    /// or names one by a path that leaves its folder.
     #[error("That package does not say how to start it, so Eileen cannot run it.")]
     NoEntryPoint,
 }
@@ -434,11 +434,12 @@ fn last_part(name: &str) -> Option<&str> {
 }
 
 /// Whether a `bin` path is relative, stays inside the package's folder and has no character that
-/// Windows allows in no file name.
+/// Windows allows in no file name, and no `$`, with which no session starts a server
+/// ([`super::plan_install`]).
 fn script_ok(script: &str) -> bool {
     script.len() <= MAX_BIN_PATH
         && !script.starts_with(['/', '\\'])
-        && !script.contains(|c: char| c.is_control() || "<>:\"|?*".contains(c))
+        && !script.contains(|c: char| c.is_control() || "<>:\"|?*$".contains(c))
         && parts(script).next().is_some()
         && parts(script).all(|part| part != "..")
 }

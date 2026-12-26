@@ -14,10 +14,11 @@
 //! - The harness [`component()`] (the brain's Primary, Spare and Fallback slots, the workers) and
 //!   `eileen bench brain`, `eileen claude` and `eileen doctor claude` ([`cli`]).
 //! - The typed stream-json parser and its mappings to `WorkerEvent` and `BrainEvent`
-//!   ([`stream`]), the stdio control protocol's lines with the interrupt Eileen writes
-//!   ([`stream::control`]), and the lines' shapes `cargo xtask contract-claude` compares
-//!   ([`contract`]).
-//! - [`SUBAGENT_TOOLS`], the subagent tools every session disallows in v0.1.
+//!   ([`stream`]), the stdio control protocol's lines with the interrupt and the request for a
+//!   permission mode that Eileen writes ([`stream::control`]), and the lines' shapes
+//!   `cargo xtask contract-claude` compares ([`contract`]).
+//! - The CLI's built-in tools ([`tools`]), and which of them no session gets: those that start
+//!   agents, go on in the background or move the session to another folder.
 //! - What each Claude session spawns with ([`session`]): its command line, settings file, MCP
 //!   config and environment, the flag constants the nightly CLI drift job reads
 //!   ([`session::CLAUDE_FLAGS`], [`session::CLAUDE_UNLISTED_FLAGS`]), and its endpoints'
@@ -61,8 +62,9 @@
 //!   that connection or reports an auto-memory folder (D77) ends the session before its first
 //!   message, with a `worker.refused` log. It spawns through `eileen_supervisor` in the Claude
 //!   class with exactly the session's environment, and its hook and shim tokens are registered
-//!   with the process's redactor until its last stderr line is logged; only its scratch
-//!   working folder is created, and a repository named as its working folder must exist; every
+//!   with the process's redactor until its last stderr line is logged; only its scratch working
+//!   folder is created, or a general job's in [`HarnessConfig::jobs_dir`], new for each job
+//!   (`component::job_folders`), and a repository named as its working folder must exist; every
 //!   write to it and every wait for its readiness, its job's first init or its exit has a
 //!   deadline, which a dropped call does not start again; a write that fails or passes its
 //!   deadline ends the session, since part of a line may have reached the CLI; cancel kills its
@@ -106,22 +108,32 @@
 //!   stay within `contract`'s caps (`stream::tests`, `contract::tests`, and the
 //!   `stream_json_line` fuzz target).
 //! - An interrupt is written only when `system/init` offers it, at most
-//!   `stream::control::MAX_OPEN_REQUESTS` are open at once, and a `control_response` settles
-//!   only a request Eileen sent and has not seen answered; one with no `request_id` is
+//!   `stream::control::MAX_OPEN_REQUESTS` of a kind are open at once, and a `control_response`
+//!   settles only a request Eileen sent and has not seen answered; one with no `request_id` is
 //!   malformed, and one to a request that is not open settles nothing
 //!   (`stream::control::SettleError::NotOpen`; `stream::control::tests`, and the
 //!   `control_message` fuzz target).
+//! - Only a worker's session that starts under the user's bypass mode
+//!   ([`session::starts_in_bypass`]; never the brain or the librarian) enters the CLI's own bypass:
+//!   before it is ready for its job, behind the same guard and `approve` tool as any other, and
+//!   until it is told that the mode is over. It is said to be out of the bypass only when the CLI
+//!   named the mode it is in. One whose CLI refuses to go back, names another mode or does not
+//!   answer in time is ended instead, and so is any session whose `system/init` names another mode
+//!   than it is to be in, but for a later turn of one that is to be in the bypass. A recycle never
+//!   brings the mode back (`session::tests::bypass`, `worker::claude::tests::bypass`,
+//!   `worker::claude::control::tests`, `session::endpoints::tests`,
+//!   `eileen-stub-harness::it::bypass`).
 //! - Every session spawns with `--setting-sources ""`, `--strict-mcp-config`, `--permission-mode
 //!   dontAsk`, the `approve` permission-prompt tool, the subagent tools disallowed, vendor memory,
-//!   file checkpointing, workflows and background tasks off, `MAX_MCP_OUTPUT_TOKENS` set, and
-//!   its tokens only in its environment, never in a file or on the command line; the brain also
-//!   turns auto-compaction off, loads its `eileen` tools up front (`alwaysLoad`), and gets no
-//!   built-in tool and no third-party MCP server; the brain and the librarian get only the
-//!   constructed allowlist, a worker the user's environment minus the denylist, and a coding one
-//!   the toolchain folders its `PATH` lacks, last off Windows, where no folder added can shadow a
-//!   system tool; one already on `PATH` keeps its place (sections 2.3, 2.5 and 2.12;
-//!   `session::tests`). Every path a session is given is absolute and none lies under a `.claude`
-//!   folder. A third-party MCP server reaches only the job kinds its config entry names.
+//!   file checkpointing, workflows, background tasks and the watch for a mod that its agent writes
+//!   off, `MAX_MCP_OUTPUT_TOKENS` set, and its tokens only in its environment, never in a file or on
+//!   the command line; the brain also turns auto-compaction off, loads its `eileen` tools up front
+//!   (`alwaysLoad`), and gets no built-in tool and no third-party MCP server; the brain and the
+//!   librarian get only the constructed allowlist, a worker the user's environment minus the
+//!   denylist, and a coding one the toolchain folders its `PATH` lacks, last off Windows, where no
+//!   folder added can shadow a system tool; one already on `PATH` keeps its place (sections 2.3, 2.5
+//!   and 2.12; `session::tests`). Every path a session is given is absolute and none lies under a
+//!   `.claude` folder. A third-party MCP server reaches only the job kinds its config entry names.
 //! - The CLI found is npm's package binary or the native installer's, never the Claude desktop
 //!   app's bundled copy or another `claude` on `PATH`, and never lies under a `.claude` folder;
 //!   a `PATH` folder under one is refused before anything in it is looked at. On Unix a folder
@@ -175,7 +187,8 @@
 //!   (`cli::doctor::tests::the_supervised_runner_reads_a_real_child_to_its_exit`: exit code,
 //!   the 4 KB cap on standard output, standard error drained), the three fuzz targets with their
 //!   corpora replayed in `it::fuzz_corpus`, and `real_claude::` tests on the owner's PC
-//!   (`it::real_claude`: the worker's start against the signed-in CLI). The
+//!   (`it::real_claude`: the worker's start against the signed-in CLI, and a session under the
+//!   user's bypass mode, whose list of tools is to be checked with each new CLI). The
 //!   kill when a probe's deadline passes is dropping the supervised child, which
 //!   `eileen-supervisor`'s own tests cover (dropping a child kills its job), since testing it
 //!   here would need a real-time wait.
@@ -221,6 +234,9 @@
 //! - The CLI's `initialize` reply carries the signed-in account, so the shared driver checks
 //!   only that it succeeded and drops it unread: it is never logged, traced, kept or written to
 //!   a script, and the stub answers `initialize` with an empty response.
+//! - In its bypass the CLI still asks about some calls by itself, a deletion it holds critical
+//!   among them (<https://code.claude.com/docs/en/permission-modes>): an `approve` call that no
+//!   `ask` of the guard's came before.
 //! - Not every denial looks like one: an `approve` call that fails reaches the model as a tool
 //!   error and is missing from `result.permission_denials`, so the parser reads it from the
 //!   tool result's text (`stream::DenialKind::ApproveFailed`). The CLI wraps any tool that
@@ -252,13 +268,15 @@
 //!   (`stream::notices::tests::an_init_names_what_the_cli_did_not_load_without_its_messages`).
 //! - `worker.refused` (warn) when a Claude session is refused or killed for what its CLI reported
 //!   (`eileen` not connected, a memory folder, a version too old, no sign-in, an account on hold,
-//!   say), with Eileen's session id and the driver's reason. `worker.fault` (warn) covers every other
-//!   start failure, failed writes, a turn gone silent, a call to the model that the CLI gave up
-//!   on (with its cause, by a name the vendor lists), a control reply that matched nothing
-//!   or carried an error, requests left unanswered until the next turn, a kill whose exit was
-//!   not seen, a recycle's failed cancel, a start that ended before any spawn (a worker's or a
-//!   brain instance's, under its `ws_` id), and a brain command no slot could carry out. Neither
-//!   carries CLI text or a path
+//!   another permission mode, say), with Eileen's session id and the driver's reason. `worker.fault`
+//!   (warn) covers every other start failure, failed writes, a turn gone silent, a call to the
+//!   model that the CLI gave up on (with its cause, by a name the vendor lists), a control reply
+//!   that matched nothing or carried an error, requests left unanswered until the next turn, a
+//!   request for a permission mode left unanswered past its deadline, a turn begun outside the
+//!   bypass, tools that [`tools`] does not have (by their number), a kill whose exit was not seen,
+//!   a recycle's failed cancel, a start that ended before any spawn (a worker's or a brain
+//!   instance's, under its `ws_` id), and a brain command no slot could carry out. Neither carries
+//!   CLI text or a path
 //!   (`worker::claude::tests::the_initialize_reply_is_dropped_unread_and_never_logged`, and the
 //!   refusal tests in `eileen-stub-harness::it::worker` and `it::brain`). The rest of WP3's
 //!   spans come with the pool and the brain. Tool inputs are redacted in the
@@ -266,8 +284,8 @@
 //!
 //! # Do not change without a decision record
 //!
-//! - The flags every Claude session gets (section 2.5), the approval route, and the subagent
-//!   tools staying disallowed in v0.1.
+//! - The flags every Claude session gets (section 2.5), the approval route, the subagent tools
+//!   staying disallowed in v0.1, and which sessions may enter the CLI's own bypass (section 2.20).
 
 #![forbid(unsafe_code)]
 
@@ -283,6 +301,7 @@ pub mod locate;
 pub mod models;
 pub mod session;
 pub mod stream;
+pub mod tools;
 mod worker;
 
 use std::collections::BTreeMap;
@@ -308,13 +327,6 @@ pub use worker::{
     AcpWorker, AnyWorker, ClaudeWorker, CodexWorker, WorkerDriver, WorkerSession, worker_for,
 };
 
-/// The subagent tools, which no session gets in v0.1 (section 2.5): `--disallowedTools` names
-/// them and `--tools` never lists them. `Task` and `Agent` are one tool, because `system/init`
-/// lists it as `Task` and the model calls it `Agent` (WP3's approval contract test, section
-/// 2.5). `Workflow` runs a script that starts subagents of its own, so it is closed the same
-/// way, and every session also turns workflows off by the environment.
-pub const SUBAGENT_TOOLS: [&str; 3] = ["Task", "Agent", "Workflow"];
-
 /// How long a Claude session may take by default from its spawn to being ready for its job, and
 /// then a worker from its job's line to that job's first init. A worker's cold start under load took
 /// 30 to 111 s (section 0).
@@ -326,6 +338,10 @@ pub const INIT_DEADLINE: Duration = Duration::from_secs(120);
 pub struct HarnessConfig {
     /// Eileen's data folder; each session's files go under `run/<session>/` in it.
     pub data_dir: PathBuf,
+    /// The user's jobs folder (section 2.15), a full path, in which each general job gets a folder
+    /// of its own. `None` for a run that may not use one, whose general jobs work in
+    /// `run/<session>/cwd` as every other session does.
+    pub jobs_dir: Option<PathBuf>,
     /// `approvals.hook_hold_s`: how long an `approve` call is held while the user decides,
     /// seconds. `MCP_TOOL_TIMEOUT` is this plus 30 s.
     pub hook_hold_s: u16,
@@ -392,6 +408,7 @@ impl Default for HarnessConfig {
     fn default() -> Self {
         Self {
             data_dir: PathBuf::new(),
+            jobs_dir: None,
             hook_hold_s: ApprovalsConfig::default().hook_hold_s,
             shim_exe: PathBuf::new(),
             mcp: McpConfig::default(),
@@ -435,8 +452,9 @@ pub enum DriverError {
     /// The session's files could not be built.
     #[error(transparent)]
     Session(#[from] session::SessionError),
-    /// The session's run folder could not be written, or the working folder it names outside
-    /// the run folder (the job's repository) is not an existing folder.
+    /// The session's run folder could not be written, its job's folder in the jobs folder could
+    /// not be made, or the working folder it names outside the run folder (that one, or the job's
+    /// repository) is not an existing folder.
     #[error("the session's {what} could not be prepared: {kind}")]
     Files {
         /// What was being written.
@@ -469,6 +487,20 @@ pub enum DriverError {
         /// The request's subtype.
         request: &'static str,
     },
+    /// The CLI did not answer a control request within its deadline.
+    #[error("the CLI did not answer the {request} control request within its deadline")]
+    ControlDeadline {
+        /// The request's subtype.
+        request: &'static str,
+    },
+    /// The CLI named another permission mode than the session is to be in, or none, so what it
+    /// lets through is not known and the session is killed there (sections 2.5 and 2.20).
+    #[error("the session is not known to be in the permission mode it is to be in")]
+    PermissionMode,
+    /// The session was started without the flag that lets it enter the CLI's own bypass
+    /// ([`session::ALLOW_BYPASS`]), so it stays in `dontAsk` and nothing was written.
+    #[error("the session was not started under the bypass mode, so it cannot enter it")]
+    BypassNotAllowed,
     /// `mcp_status` or a `system/init` does not list `eileen` as connected, so the session is
     /// never bound, or is killed at that init (section 2.5).
     #[error("the session does not list eileen as connected")]
@@ -543,7 +575,9 @@ impl DriverError {
             Self::CliTooOld => BrainExit::CliTooOld,
             Self::SignedOut => BrainExit::SignedOut,
             Self::Account(problem) => BrainExit::Account(problem),
-            Self::ReadyDeadline { .. } | Self::TurnDeadline => BrainExit::TimedOut,
+            Self::ReadyDeadline { .. } | Self::ControlDeadline { .. } | Self::TurnDeadline => {
+                BrainExit::TimedOut
+            }
             Self::RouteUnavailable { .. } => BrainExit::BadSetting,
             Self::NotBrain
             | Self::TurnInProgress
@@ -553,6 +587,8 @@ impl DriverError {
             | Self::Spawn { .. }
             | Self::EndedBeforeReady { .. }
             | Self::ControlRefused { .. }
+            | Self::PermissionMode
+            | Self::BypassNotAllowed
             | Self::EileenNotConnected
             | Self::MissingInit
             | Self::UnexpectedMcpServer

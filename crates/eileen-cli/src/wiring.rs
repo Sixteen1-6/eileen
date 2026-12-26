@@ -6,8 +6,8 @@
 //!   `eileen-intent`; the dictation cleaner, the settings validator and the skill engine are
 //!   their crates' own.
 //! - **Platform.** On Linux, [`platform`] starts `eileen-shell-linux`'s `LinuxPlatform` before
-//!   anything is made, so the shell component and the servers' path probe share the process's
-//!   one D-Bus bridge; on any other OS it holds nothing.
+//!   anything is made, so the shell component, the servers' path probe and the real devices'
+//!   audio threads share the process's one D-Bus bridge; on any other OS it holds nothing.
 //! - **Servers.** The runtime's loopback endpoint and dispatcher, made through
 //!   `eileen_runtime::cli::servers` with the parts of [`server_parts`]: the platform's path
 //!   probe, the harness's record of what each session is doing, the tools the core answers, and
@@ -22,9 +22,9 @@
 //! - **Speech.** [`speech::parts`]: the component that runs `eileen-speech`, and its connections
 //!   for the audio component, or neither where the OS has no pipes for Eileen.
 //! - **Harness.** [`harness::component`]: its configuration from this machine and the core's
-//!   `routing` (the brain's slots and the model names), and the registry as its
-//!   [`endpoints::Endpoints`]. The core's configuration is made before the harness, so the two
-//!   read one `routing`.
+//!   `routing` (the brain's slots and the model names), the user's jobs folder of
+//!   [`jobs::folder`], and the registry as its [`endpoints::Endpoints`]. The core's configuration
+//!   is made before the harness, so the two read one `routing`.
 //! - **Local time.** On Windows, macOS and Linux the offsets from UTC for this year and the next
 //!   come from the zone reader of `eileen-shell-win`, `eileen-shell-mac` or `eileen-shell-linux`
 //!   (`/etc/localtime`); when it cannot read them the core speaks UTC and a `local_time.unread`
@@ -44,6 +44,7 @@ use eileen_runtime::cli::{CliError, Root, RunArgs, Wired, servers};
 
 pub mod endpoints;
 pub mod harness;
+pub mod jobs;
 pub mod routes;
 mod servers;
 pub mod sound;
@@ -76,7 +77,8 @@ pub fn wire(args: &RunArgs, root: &Root<'_>) -> Result<Wired, CliError> {
     routes.make()?;
     let Routes { sound, stub, .. } = routes;
     let speaks = speech.transport.is_some();
-    let sound = sound::of(args, sound, speaks, sound::foreground(), root.clock, sound::devices);
+    let devices = || sound::devices(&platform);
+    let sound = sound::of(args, sound, speaks, sound::foreground(), root.clock, devices);
     let config = core_config();
     let registry = Registry { sessions: made.sessions, probe };
     let models = models(args, root, registry, &config.config.routing, &doing, stub);
@@ -100,12 +102,20 @@ pub fn models(
 ) -> Box<dyn Component> {
     match &args.replay_models {
         Some(dir) => eileen_replay::responder(dir),
-        None => harness::component(root, registry, routing, doing, stub),
+        None => harness::component(
+            root,
+            registry,
+            routing,
+            doing,
+            stub,
+            jobs::folder(args, |name| std::env::var_os(name)),
+        ),
     }
 }
 
 /// What the platform's crate gives the run's other parts: on Linux, `eileen-shell-linux`'s
-/// `LinuxPlatform`, whose one D-Bus bridge the shell component and the path probe share.
+/// `LinuxPlatform`, whose one D-Bus bridge the shell component, the path probe and the real
+/// devices' audio threads share.
 #[cfg(target_os = "linux")]
 pub type Platform = eileen_shell_linux::LinuxPlatform;
 

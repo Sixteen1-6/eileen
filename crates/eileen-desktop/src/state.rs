@@ -1,6 +1,7 @@
-//! The `DesktopState` cache (BUILD.md section 2.6, `DesktopState`; WP5 acceptance 2): one
-//! object that answers what the user is looking at, filled from the platform's reads and kept
-//! current by the changes its event hooks send, so `desktop_state` answers from memory.
+//! The `DesktopState` cache (BUILD.md section 2.6, `DesktopState`): one object that says what the
+//! user is looking at, filled from the platform's reads and kept current by the changes its event
+//! hooks send, for whoever follows the desktop between calls. `desktop_state` itself asks the
+//! platform at every call ([`crate::server`]).
 //!
 //! A field the cache cannot vouch for is listed in `degraded`, never reported as empty. It keeps
 //! its last value for context. That is every field until its first value, a field the backend
@@ -322,7 +323,7 @@ impl StateCache {
         }
     }
 
-    /// The state as `desktop_state` serves it, captured at the caller's wall time.
+    /// The state as one object, captured at the caller's wall time.
     #[must_use]
     pub fn snapshot(&self, captured_at: WallTime) -> DesktopState {
         DesktopState {
