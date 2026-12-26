@@ -14,9 +14,10 @@
 //!
 //! Each clause is one `ptts` stream, and each item it yields is one [`Beat::call`]: one frame
 //! (80 ms), or up to 16 when its decoder finds several queued. The sound is cut into pieces
-//! ([`Gather`]) that grow from one frame to one second, however it came, so the first sound
-//! leaves after the first frame and a clause of up to about 28 s fits the 32 runs a clause may
-//! have. The last 10 ms of sound is always held back, so the clause's last piece is never empty
+//! ([`Gather`]) that grow from one frame to one second, however it came, so the first piece is
+//! there after the first frame and a clause of up to about 28 s fits the 32 runs a clause may
+//! have. The clause begins with quiet, which [`Edges`](crate::edges::Edges) holds back, so what is
+//! heard first leaves with the second or third piece. The last 10 ms of sound is always held back, so the clause's last piece is never empty
 //! and always marked `last`, with no wait for a frame that may not come. [`Stop`] is read before
 //! each item and each piece. However the clause ends, its stream is dropped inside a
 //! [`Beat::call`], since that joins `ptts`'s two workers after the operation they are in.

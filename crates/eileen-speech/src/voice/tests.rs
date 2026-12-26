@@ -210,9 +210,9 @@ fn an_engine_hears_that_no_more_is_wanted_of_a_clause_stopped_or_not_listened_to
     let told = Arc::new(Mutex::new(Vec::new()));
     let telling = Arc::clone(&told);
     let synth = Does(move |stop: &Stop, sink: &mut dyn FnMut(Vec<i16>, bool) -> bool| {
-        let before = sink(vec![1], false);
+        let before = sink(vec![1_000; 4_800], false);
         stop.stop();
-        telling.lock().unwrap().push((before, sink(vec![2], false)));
+        telling.lock().unwrap().push((before, sink(vec![2_000; 4_800], false)));
     });
     let (voice, thread) = Voice::start(synth, Arc::new(ManualClock::new(WallTime(0)))).unwrap();
     assert_eq!(all(ask(&voice, "Yes.", &Stop::default())).len(), 3, "both runs and the end");
@@ -223,6 +223,32 @@ fn an_engine_hears_that_no_more_is_wanted_of_a_clause_stopped_or_not_listened_to
     drop(voice);
     assert!(wait(async { thread.join_by(Instant::now() + HANG).await }));
     assert_eq!(*told.lock().unwrap(), [(true, false), (false, false)]);
+}
+
+#[test]
+fn the_quiet_around_a_clause_is_cut_and_a_quiet_run_is_not_sent() {
+    let more = Arc::new(Mutex::new(Vec::new()));
+    let told = Arc::clone(&more);
+    let synth = Does(move |stop: &Stop, sink: &mut dyn FnMut(Vec<i16>, bool) -> bool| {
+        let mut told = told.lock().unwrap();
+        told.push(sink(vec![0; 2_400], false));
+        told.push(sink([vec![0; 1_200], vec![1_000; 4_800]].concat(), false));
+        stop.stop();
+        told.push(sink(vec![0; 14_400], false));
+        told.push(sink(vec![0; 2_400], true));
+    });
+    let (voice, _thread) = Voice::start(synth, Arc::new(ManualClock::new(WallTime(0)))).unwrap();
+    let pieces = all(ask(&voice, "Yes.", &Stop::default()));
+    let lengths: Vec<_> = pieces
+        .iter()
+        .map(|piece| match piece {
+            Piece::Sound { samples, last } => Some((samples.len(), *last)),
+            Piece::End(_) => None,
+        })
+        .collect();
+    // 30 ms before the sound, and with the next clause's 30 ms the 0.3 s of a full stop after it.
+    assert_eq!(lengths, [Some((720 + 4_800, false)), Some((6_480, true)), None]);
+    assert_eq!(*more.lock().unwrap(), [true, true, false, false], "a quiet run hears of a stop");
 }
 
 #[test]
