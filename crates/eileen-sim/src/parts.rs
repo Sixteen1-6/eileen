@@ -4,12 +4,8 @@
 //! order.
 //!
 //! - The speech process answers `Speak` with one `ClauseReady` per clause, a synthesis time
-//!   apart, then `SpeakDone`; `Cancel` drops what it has not delivered. It answers the core's
-//!   `Start` and `Restart` with `Ready` after a load, and the audio component's pings with a
-//!   `Heartbeat` every second while it is ready; `HangDumpThenKill` ends it with `Exited`. A
-//!   test or a fault can hang it (no more heartbeats or clauses), crash it (`Exited` at once),
-//!   slow its next load or make its loads never finish. While it is not ready the audio
-//!   component answers `Speak` with `SpeakDone` and no clause.
+//!   apart, then `SpeakDone`; `Cancel` drops what it has not delivered. While it is not ready the
+//!   audio component answers `Speak` with `SpeakDone` and no clause. It lives as a [`Child`] does.
 //! - The device plays the clauses whose `ClauseReady` was delivered, in 10 ms callbacks of
 //!   240 samples (24 kHz), reports `Played` at most every 50 ms, and honours `Duck`, `Pause`
 //!   (with a `Paused` report), `Resume` and `Stop` (with a `Stopped` report). It reports
@@ -47,9 +43,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use eileen_contracts::connectors::{
-    ConnectorManifest, Platform, RunsIn, SidecarCmd, SidecarEvent, SidecarId,
-};
+use eileen_contracts::connectors::{SidecarCmd, SidecarEvent, SidecarId};
 use eileen_contracts::core_io::{
     AudioCmd, Caller, Input, PathAccess, PathClass, PathFact, PlaybackEvent, ShimRole,
     ToolCallRequest,
@@ -57,9 +51,7 @@ use eileen_contracts::core_io::{
 use eileen_contracts::harness::{
     BrainCmd, BrainEvent, BrainExit, BrainSlot, FailedCall, HookRequest, WorkerCmd, WorkerEvent,
 };
-use eileen_contracts::ids::{
-    ConnectorId, Personal, SpeakId, ToolName, TurnId, Untrusted, WorkerSessionId,
-};
+use eileen_contracts::ids::{Personal, SpeakId, ToolName, TurnId, Untrusted, WorkerSessionId};
 use eileen_contracts::jobs::{CallOrigin, Cost, JobKind, PaidCredits, Route, TurnAuthority};
 use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
 use serde_json::{Value, json};
@@ -69,6 +61,11 @@ pub(crate) mod paid;
 
 pub use self::outage::{Came, Outage, Then};
 use crate::invariants::Handed;
+
+mod child;
+
+use child::CRASH_CODE;
+pub use child::{Child, HEARTBEAT_MS, Process, SLOW_LOAD_MS};
 
 /// The device's callback period, ms.
 pub const CALLBACK_MS: u64 = 10;
@@ -82,13 +79,6 @@ const SAMPLES_PER_CHAR: u32 = 1_600;
 const SYNTH_MS: u64 = 60;
 /// How long the speech process takes from `Start` or `Restart` to `Ready`, ms.
 pub const LOAD_MS: u64 = 2_000;
-/// How often the audio component pings the speech process, ms.
-pub const HEARTBEAT_MS: u64 = 1_000;
-/// How long the supervisor takes to report the exit of a process the guard killed, ms,
-/// unless a test makes the hang dump slower.
-const EXIT_MS: u64 = 50;
-/// The exit code of a crashed speech process.
-const CRASH_CODE: i32 = 1;
 /// How long the brain takes to its first text, and between deltas, ms, unless the profile
 /// says otherwise.
 const BRAIN_FIRST_MS: u64 = 800;
@@ -130,9 +120,6 @@ const WORKER_INTERRUPT_MS: u64 = 50;
 const WORKER_CRASH_MS: u64 = 600;
 /// The exit code of a crashed worker session.
 const WORKER_CRASH_CODE: i32 = 1;
-/// How much longer a slow load of the speech process takes, ms (the fault
-/// [`crate::faults::SPEECH_SLOW_LOAD`]): well inside the core's 120 s.
-pub const SLOW_LOAD_MS: u64 = 10_000;
 /// How much longer a slow worker session takes over its job, ms (the fault
 /// [`crate::faults::WORKER_SLOW`]).
 pub const SLOW_WORKER_MS: u64 = 5_000;
@@ -202,183 +189,82 @@ impl Due {
     }
 }
 
-/// Where the simulated speech process stands.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum Process {
-    /// Not started.
-    #[default]
-    Off,
-    /// Loading its models after a `Start` or `Restart`.
-    Loading,
-    /// Ready: it synthesizes, and the audio component's pings come back as heartbeats.
-    Up,
-    /// Hung: it answers nothing until it is killed.
-    Hung,
-    /// Ended, by a crash or a kill.
-    Dead,
-}
-
 /// The simulated speech process: synthesis and its life (recognition comes from the
 /// generator).
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Speech {
     /// The next clause number of each utterance, and when its synthesis is free.
     utterances: BTreeMap<SpeakId, (u16, u64)>,
-    process: Process,
-    /// Its loads never finish: no `Ready` comes (a fault a test injects).
-    stuck_loads: bool,
-    /// How long a kill's `Exited` takes instead of [`EXIT_MS`] (a slow hang dump a test
-    /// injects).
-    exit_ms: Option<u64>,
-    /// The next load takes [`SLOW_LOAD_MS`] longer (a fault).
-    slow_load: bool,
+    child: Child,
 }
 
-/// What the speech process sends that stops when it ends or hangs: clauses, `SpeakDone`,
-/// `Ready` and heartbeats.
-const fn from_the_process(input: &Input) -> bool {
-    matches!(
-        input,
-        Input::Voice(VoiceEvent::ClauseReady { .. } | VoiceEvent::SpeakDone { .. })
-            | Input::Sidecar(
-                SidecarId::Speech,
-                SidecarEvent::Ready { .. } | SidecarEvent::Heartbeat
-            )
-    )
-}
-
-/// The speech process's `Ready`. The speech process serves no MCP, so the transport fills its
-/// manifest, with no tools.
-fn ready() -> Option<Input> {
-    let manifest = ConnectorManifest {
-        id: ConnectorId::new("pc.speech").ok()?,
-        version: "0.1.0".to_owned(),
-        runs: RunsIn::Sidecar { binary: "eileen-speech".to_owned() },
-        platforms: vec![Platform::Windows, Platform::Linux],
-        tools: Vec::new(),
-        events: Vec::new(),
-        checks: Vec::new(),
-        senses_room: false,
-        requires_opt_in: false,
-    };
-    Some(Input::Sidecar(SidecarId::Speech, SidecarEvent::Ready { manifest: Box::new(manifest) }))
+impl Default for Speech {
+    fn default() -> Self {
+        Self { utterances: BTreeMap::new(), child: Child::new(SidecarId::Speech, LOAD_MS) }
+    }
 }
 
 impl Speech {
     /// Where the process stands.
     #[must_use]
     pub const fn process(&self) -> Process {
-        self.process
+        self.child.process()
     }
 
     /// Makes every later load never send `Ready` (`true`), or finish again (`false`).
     pub const fn stick_loads(&mut self, stuck: bool) {
-        self.stuck_loads = stuck;
+        self.child.stick_loads(stuck);
     }
 
     /// Whether its loads never finish.
     #[must_use]
     pub const fn loads_stuck(&self) -> bool {
-        self.stuck_loads
+        self.child.loads_stuck()
     }
 
     /// Makes the supervisor report each later kill's `Exited` `ms` after the kill.
     pub const fn slow_exits(&mut self, ms: u64) {
-        self.exit_ms = Some(ms);
+        self.child.slow_exits(ms);
     }
 
     /// Makes the next load take [`SLOW_LOAD_MS`] longer than [`LOAD_MS`].
     pub const fn slow_next_load(&mut self) {
-        self.slow_load = true;
+        self.child.slow_next_load();
     }
 
-    /// Answers the core's command for the process: `Start` and `Restart` load it, and
-    /// `HangDumpThenKill` ends it.
+    /// Answers the core's command for the process, which holds no utterance from then on.
     pub fn sidecar(&mut self, now_ms: u64, cmd: SidecarCmd, due: &mut Due) {
-        match cmd {
-            SidecarCmd::Start | SidecarCmd::Restart => {
-                due.drop_where(from_the_process);
-                self.utterances.clear();
-                self.process = Process::Loading;
-                let load =
-                    if self.slow_load { LOAD_MS.saturating_add(SLOW_LOAD_MS) } else { LOAD_MS };
-                self.slow_load = false;
-                if !self.stuck_loads
-                    && let Some(ready) = ready()
-                {
-                    due.schedule(now_ms.saturating_add(load), ready);
-                }
-            }
-            SidecarCmd::HangDumpThenKill => {
-                if matches!(self.process, Process::Off | Process::Dead) {
-                    return;
-                }
-                self.end(due);
-                let exited = Input::Sidecar(SidecarId::Speech, SidecarEvent::Exited { code: None });
-                due.schedule(now_ms.saturating_add(self.exit_ms.unwrap_or(EXIT_MS)), exited);
-            }
-        }
+        self.child.sidecar(now_ms, cmd, due);
+        self.utterances.clear();
     }
 
-    /// The world delivered `input`: a `Ready` makes a loading process ready, and while it is,
-    /// each heartbeat brings the next a second later.
-    pub fn delivered(&mut self, now_ms: u64, input: &Input, due: &mut Due) {
-        let Input::Sidecar(SidecarId::Speech, event) = input else { return };
-        let beats = match event {
-            SidecarEvent::Ready { .. } if self.process == Process::Loading => {
-                self.process = Process::Up;
-                true
-            }
-            SidecarEvent::Heartbeat => self.process == Process::Up,
-            SidecarEvent::Ready { .. } | SidecarEvent::Event(_) | SidecarEvent::Exited { .. } => {
-                false
-            }
-        };
-        if beats {
-            let beat = Input::Sidecar(SidecarId::Speech, SidecarEvent::Heartbeat);
-            due.schedule(now_ms.saturating_add(HEARTBEAT_MS), beat);
-        }
+    /// The world delivered `event` from the process.
+    pub fn delivered(&mut self, now_ms: u64, event: &SidecarEvent, due: &mut Due) {
+        self.child.delivered(now_ms, event, due);
     }
 
     /// The process hangs: no heartbeat, clause or `Ready` comes until it is killed.
     pub fn hang(&mut self, due: &mut Due) {
-        if matches!(self.process, Process::Loading | Process::Up) {
-            due.drop_where(from_the_process);
-            self.process = Process::Hung;
-        }
+        self.child.hang(due);
     }
 
     /// The process crashes: the supervisor reports `Exited` at once.
     pub fn crash(&mut self, now_ms: u64, due: &mut Due) {
-        if matches!(self.process, Process::Off | Process::Dead) {
-            return;
-        }
-        self.end(due);
-        let exited = SidecarEvent::Exited { code: Some(CRASH_CODE) };
-        due.schedule(now_ms, Input::Sidecar(SidecarId::Speech, exited));
+        self.child.crash(now_ms, due);
+        self.utterances.clear();
     }
 
-    /// The core that started the process is gone, and the process with it: nothing it had
-    /// not sent comes now, and the next core starts it afresh. A test's stuck loads and slow
-    /// exits stay.
+    /// The core that started the process is gone, and the process with it.
     pub fn core_gone(&mut self, due: &mut Due) {
-        due.drop_where(from_the_process);
+        self.child.core_gone(due);
         self.utterances.clear();
-        self.process = Process::Off;
-    }
-
-    /// The process is gone, with everything it had not sent.
-    fn end(&mut self, due: &mut Due) {
-        due.drop_where(from_the_process);
-        self.utterances.clear();
-        self.process = Process::Dead;
     }
 
     /// Answers a speech command. Only a ready process synthesizes; while none is, the audio
     /// component answers `Speak` with `SpeakDone` and no clause, and a hung one answers
     /// nothing.
     pub fn command(&mut self, now_ms: u64, cmd: &SpeechCmd, due: &mut Due) {
-        match self.process {
+        match self.process() {
             Process::Up => {}
             Process::Hung => return,
             Process::Off | Process::Loading | Process::Dead => {
@@ -1473,7 +1359,9 @@ mod tests {
     fn deliver(speech: &mut Speech, due: &mut Due, now_ms: u64) -> Vec<Input> {
         let inputs = drain(due, now_ms);
         for input in &inputs {
-            speech.delivered(now_ms, input, due);
+            if let Input::Sidecar(SidecarId::Speech, event) = input {
+                speech.delivered(now_ms, event, due);
+            }
         }
         inputs
     }
