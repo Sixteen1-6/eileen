@@ -15,7 +15,7 @@
 //! - The loopback endpoint and the hooks, `PathFact`, `GitFact` and `UrlFact` classification,
 //!   the dispatcher and the `session` and `dev` toolsets.
 //! - The commands of section 3.5 it implements ([`cli`]) and the `fuzz_entry` functions for
-//!   `incident_bundle`, `windows_path`, `worker_hook_payload`, `http_request` and `shell_facts`.
+//!   `incident_bundle`, `windows_path`, `worker_hook_payload` and `http_request`.
 //!
 //! # Does not own
 //!
@@ -81,11 +81,6 @@
 //! - A doubtful path, spelling or scope entry never gets a lower class than an exact one, and a
 //!   credential, browser-profile or data path keeps tier 3 (`paths::tests`); a run-wide list
 //!   holds only full paths, so no variable can make every path `Unknown` (`paths::wide::tests`).
-//! - What a shell line's paths and git commands lead to is looked up without a shell and without
-//!   git, and a doubt is never settled: a path that has two readings is `Unknown`
-//!   (`paths::shell::tests`), and a repository that git might not use has no fact
-//!   (`paths::repository::tests`). No fact that a posted hook brings along reaches the core
-//!   (`loopback::server::tests::lines`).
 //! - Every command here but `run`, `incident show` and `doctor machine` says it is not built
 //!   yet (`eileen-cli`'s `every_command_of_section_3_5_says_not_built_yet`), and so does every
 //!   flag of `run` whose part is not built (`cli::run::tests`).
@@ -107,7 +102,7 @@
 //! - Fast command: `cargo xtask test -p eileen-runtime`.
 //! - Layers: unit and table tests (the driver and the bus on paused tokio time, path classes,
 //!   the HTTP parser), an insta snapshot of the console's lines, shuttle tests of the bus and the supervisor glue, the redaction canary, the
-//!   end-to-end smoke with stubs, and `it::fuzz_corpus`, which replays the seeds of all five
+//!   end-to-end smoke with stubs, and `it::fuzz_corpus`, which replays the seeds of all four
 //!   targets.
 //! - A bug here starts as an event out of order, a lagging subscriber that lost events silently,
 //!   or a path in the wrong class.

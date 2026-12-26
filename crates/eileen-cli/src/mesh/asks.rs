@@ -176,11 +176,12 @@ struct Ask {
     closed: bool,
     /// What the person said that may have got there, though nobody heard so.
     unsure: Option<Said>,
-    /// The times of the bypass mode that have a row for it, but for those that are over. Its newest
-    /// yes went by the last one, which can be an earlier one again where its computer shows two of
-    /// them in turn.
-    on_record: Vec<BypassId>,
-    /// Whether a yes by this mode may have got there, though nobody heard so.
+    /// By which time of the bypass mode it is let through, as the record says.
+    on_record: Option<BypassId>,
+    /// By which time of it a yes that is on its way counts there. Another one than that row's
+    /// where the person allowed everything anew since.
+    runs_by: Option<BypassId>,
+    /// Whether a yes that this mode gave may have got there, though nobody heard so.
     may_run: bool,
     /// Whether the last word of the person was a no, which did not get there.
     refused: bool,
@@ -196,10 +197,10 @@ impl Ask {
         matches!(self.stage, Stage::Stands { .. })
     }
 
-    /// Whether it may still run by a yes of the bypass mode that nobody can call back.
-    fn may_run(&self) -> bool {
-        let is_by_mode = |answer: &Answer| answer.is_by_mode(&self.request.want);
-        self.may_run || matches!(&self.stage, Stage::Sent(answer, _) if is_by_mode(answer))
+    /// Whether it may still run by a yes that went out under this time of the bypass mode.
+    fn may_run_by(&self, id: BypassId) -> bool {
+        let is_on_its_way = matches!(&self.stage, Stage::Sent(answer, _) if !answer.is_no());
+        self.runs_by == Some(id) && (is_on_its_way || self.may_run)
     }
 
     /// Whether the person's answer is on its way.
@@ -251,8 +252,8 @@ impl Asks {
             }
             let (who, takes) = (self.meets(&request, now), takes(&request.want));
             let until = now + Duration::from_secs(request.want.waits_s.into());
-            let (told, stage, closed, unsure) = (None, Stage::New, false, None);
-            let (may_run, refused) = (false, false);
+            let (told, stage, closed, unsure, on_record) = (None, Stage::New, false, None, None);
+            let (runs_by, may_run, refused) = (None, false, false);
             self.open.push_back(Ask {
                 key,
                 request,
@@ -263,7 +264,8 @@ impl Asks {
                 stage,
                 closed,
                 unsure,
-                on_record: Vec::new(),
+                on_record,
+                runs_by,
                 may_run,
                 refused,
             });
@@ -426,7 +428,7 @@ impl Asks {
                 // That computer knows best, also where it seemed to show it until now.
                 let cover = self.mode.covers(&ask, now, out);
                 ask.stage = Stage::New;
-                let by = ask.on_record.last().copied();
+                let by = ask.on_record;
                 self.open.insert(at, ask);
                 // Not where the person allowed everything anew while that yes was on its way.
                 if let Cover::Yes(id) = cover
@@ -438,7 +440,7 @@ impl Asks {
             Err(error) => {
                 if may_have_got_there(&error) {
                     ask.unsure = ask.unsure.max(said);
-                    ask.may_run |= answer.is_by_mode(&ask.request.want);
+                    ask.may_run |= !answer.is_no();
                 }
                 if is_late || is_over(&error) {
                     let who = &ask.who;

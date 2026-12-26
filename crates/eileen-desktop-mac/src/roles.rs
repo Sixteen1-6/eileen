@@ -1,0 +1,175 @@
+//! What an element is, in the words of UI Automation, which `eileen-desktop`'s rules go by on every
+//! system.
+//!
+//! macOS gives an element a role, and often a subrole that says more. Each pair stands for the control
+//! type that toolkits and browsers give the same control on Windows, but for one: a cell is `Custom`,
+//! as in many grids there. In a row of a table and of an outline alike, that is known to be a part of
+//! its row and no item of its own.
+
+/// The role of a page in a browser, and of what an app shows with one.
+pub(crate) const PAGE: &str = "AXWebArea";
+
+/// The subroles of the buttons that a window has for itself. A window is closed, minimized and
+/// maximized as `WindowControl` does it, whose caller asks the user first where work could be lost.
+const OF_A_WINDOW: [&str; 4] =
+    ["AXCloseButton", "AXMinimizeButton", "AXZoomButton", "AXFullScreenButton"];
+
+/// What an element is in, where that says what the element itself is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) enum Holder {
+    #[default]
+    Other,
+    Tabs,
+    List,
+    /// A row of an app's own list or table, or a cell in one. A name there that the user can change is
+    /// shown as a text until they do.
+    Row,
+}
+
+impl Holder {
+    /// What an element with this role is to those in it. A page has fields in the cells of its tables
+    /// that look like fields.
+    pub(crate) fn new(role: &str, is_in_page: bool) -> Self {
+        match role {
+            "AXTabGroup" => Self::Tabs,
+            "AXList" => Self::List,
+            "AXCell" | "AXRow" if !is_in_page => Self::Row,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// What macOS says that an element is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Kind<'a> {
+    pub(crate) role: &'a str,
+    pub(crate) subrole: &'a str,
+    pub(crate) holder: Holder,
+}
+
+impl Kind<'_> {
+    /// The control type.
+    pub(crate) fn control_type(self) -> &'static str {
+        match (self.role, self.subrole, self.holder) {
+            ("AXButton", "AXSortButton", _) => "HeaderItem",
+            ("AXRadioButton", "AXTabButton", _) | ("AXRadioButton", _, Holder::Tabs) => "TabItem",
+            ("AXRow", "AXOutlineRow", _) => "TreeItem",
+            ("AXCell" | "AXGroup" | "AXStaticText", _, Holder::List) => "ListItem",
+            ("AXTextField", "", Holder::Row) => "Text",
+            ("AXGroup", "AXApplicationStatus", _) => "StatusBar",
+            ("AXGroup", "AXUserInterfaceTooltip", _) => "ToolTip",
+            _ => by_role(self.role),
+        }
+    }
+
+    /// What to ask it besides what every element is asked.
+    pub(crate) fn asks(self) -> Asks {
+        let control_type = self.control_type();
+        let is_item = matches!(control_type, "DataItem" | "ListItem" | "TreeItem");
+        let is_field = matches!(control_type, "Edit" | "Slider" | "Spinner");
+        let is_changed = self.role == "AXTextField" || self.role == "AXComboBox";
+        Asks {
+            shows: matches!(control_type, "Text" | "ListItem") || self.role == "AXPopUpButton",
+            can: Can {
+                press: !matches!(control_type, "DataItem" | "TreeItem")
+                    && !is_field
+                    && !holds(control_type),
+                select: is_item,
+                set: (is_field || is_changed) && !self.is_password(),
+            },
+        }
+    }
+
+    /// Whether it is a field that hides what the user types into it.
+    pub(crate) fn is_password(self) -> bool {
+        self.subrole == "AXSecureTextField"
+    }
+
+    /// Whether nobody reads it: the buttons that a window has for itself, and the columns of a table,
+    /// which hold what its rows do.
+    pub(crate) fn is_left_out(self) -> bool {
+        OF_A_WINDOW.contains(&self.subrole) || self.role == "AXColumn"
+    }
+}
+
+/// What an element is asked besides what every one is. Each takes a question of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Asks {
+    /// What it shows.
+    pub(crate) shows: bool,
+    /// Which of these others can do with it.
+    pub(crate) can: Can,
+}
+
+/// What others can do with an element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Can {
+    /// What a click on it does.
+    pub(crate) press: bool,
+    pub(crate) select: bool,
+    pub(crate) set: bool,
+}
+
+/// Whether elements of a type are there for what they hold, and do nothing themselves.
+fn holds(control_type: &str) -> bool {
+    matches!(
+        control_type,
+        "Window"
+            | "Document"
+            | "List"
+            | "Table"
+            | "Tree"
+            | "Tab"
+            | "ToolBar"
+            | "Menu"
+            | "Pane"
+            | "ProgressBar"
+            | "ScrollBar"
+            | "Separator"
+            | "StatusBar"
+            | "ToolTip"
+    )
+}
+
+/// Whether an element with this role opens a menu, or is one or a part of one.
+pub(crate) fn opens_a_menu(role: &str) -> bool {
+    matches!(role, "AXPopUpButton" | "AXMenuButton" | "AXMenu" | "AXMenuItem")
+}
+
+/// Whether an element with this role holds nothing but what the user drags or clicks to move it.
+pub(crate) fn is_a_bar(role: &str) -> bool {
+    matches!(role, "AXScrollBar" | "AXSlider")
+}
+
+/// The control type of a role that needs no more to tell.
+fn by_role(role: &str) -> &'static str {
+    match role {
+        "AXWindow" | "AXSheet" => "Window",
+        PAGE => "Document",
+        "AXButton" | "AXMenuButton" | "AXDisclosureTriangle" | "AXColorWell" => "Button",
+        "AXCheckBox" => "CheckBox",
+        "AXRadioButton" => "RadioButton",
+        "AXPopUpButton" | "AXComboBox" => "ComboBox",
+        "AXTextField" | "AXTextArea" => "Edit",
+        "AXStaticText" | "AXHeading" | "AXListMarker" => "Text",
+        "AXLink" => "Hyperlink",
+        "AXImage" => "Image",
+        "AXTabGroup" => "Tab",
+        "AXList" => "List",
+        "AXTable" => "Table",
+        "AXOutline" => "Tree",
+        "AXRow" => "DataItem",
+        "AXSlider" => "Slider",
+        "AXIncrementor" => "Spinner",
+        "AXProgressIndicator" | "AXBusyIndicator" | "AXLevelIndicator" => "ProgressBar",
+        "AXToolbar" => "ToolBar",
+        "AXMenu" => "Menu",
+        "AXMenuItem" => "MenuItem",
+        "AXScrollBar" => "ScrollBar",
+        "AXSplitter" => "Separator",
+        "AXHelpTag" => "ToolTip",
+        "AXScrollArea" | "AXSplitGroup" | "AXPopover" | "AXDrawer" | "AXBrowser" => "Pane",
+        "AXGroup" | "AXRadioGroup" => "Group",
+        _ => "Custom",
+    }
+}

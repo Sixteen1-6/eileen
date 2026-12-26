@@ -1,3 +1,0 @@
-cd ./sub && git logÿÿref: refs/heads/main
-ÿÿ[Core]
-	HooksPath = .husky

@@ -1,6 +1,6 @@
 //! `AppKit`'s side of the process: the application, the display, and the events it waits for.
 
-use std::ffi::{c_char, c_void};
+use std::ffi::c_char;
 use std::ptr::null_mut;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -48,14 +48,12 @@ unsafe extern "C" {
 unsafe extern "C" {
     fn CGSessionCopyCurrentDictionary() -> Ref;
     fn CGEventGetLocation(event: Object) -> Point;
-    fn CGEventGetIntegerValueField(event: Object, field: u32) -> i64;
 }
 
-// pthread.h, time.h and dlfcn.h, in libSystem, which every process links.
+// pthread.h and time.h, in libSystem, which every process links.
 unsafe extern "C" {
     fn pthread_main_np() -> i32;
     fn clock_gettime_nsec_np(clock: u32) -> u64;
-    fn dlsym(library: *mut c_void, name: *const c_char) -> *mut c_void;
 }
 
 /// `NSEventTypeLeftMouseDown`, `NSEventTypeLeftMouseUp` and `NSEventTypeLeftMouseDragged`.
@@ -106,21 +104,11 @@ pub(crate) enum Event {
         at: (f64, f64),
         /// How long ago.
         age: Duration,
-        source: Source,
     },
     /// A waker was called, or the system told of a change to the displays.
     Woken,
     /// Something that is the system's own.
     Other,
-}
-
-/// What macOS says of where a press came from (docs/MACOS.md section 4).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct Source {
-    /// The process that made it, or 0.
-    pub(crate) pid: i64,
-    /// Whether it carries the event of a device, or `None` when this macOS does not say.
-    pub(crate) device: Option<bool>,
 }
 
 /// When a wait is over, by [`uptime`], which goes on when somebody sets the clock back.
@@ -234,34 +222,7 @@ fn pressed(event: Object) -> Option<Event> {
     }
     // SAFETY: a `CGEvent`.
     let Point { x, y } = unsafe { CGEventGetLocation(press) };
-    let (age, source) = (uptime().saturating_sub(then), Source::of(press));
-    Some(Event::Down { window, at: (x, y), age, source })
-}
-
-impl Source {
-    /// Where this press came from, a `CGEvent`.
-    fn of(press: Object) -> Self {
-        /// `kCGEventSourceUnixProcessID`.
-        const PROCESS: u32 = 41;
-        // SAFETY: a `CGEvent` and the number of a field that holds an integer.
-        let pid = unsafe { CGEventGetIntegerValueField(press, PROCESS) };
-        let device = copies_device_event().map(|copies| {
-            // SAFETY: a `CGEvent`. What this gives is the caller's, or null.
-            Owned::new(unsafe { copies(press) }).is_some()
-        });
-        Self { pid, device }
-    }
-}
-
-/// `CGEventCopyIOHIDEvent`, which gives the event of the device that a `CGEvent` was made from.
-/// Apple does not document it, so it is looked for by its name, and a macOS may be without it.
-fn copies_device_event() -> Option<unsafe extern "C" fn(Object) -> Ref> {
-    /// `RTLD_DEFAULT`: in every library that the process has loaded.
-    const ANYWHERE: *mut c_void = std::ptr::without_provenance_mut(usize::MAX - 1);
-    // SAFETY: a handle of the header's and a C string.
-    let found = unsafe { dlsym(ANYWHERE, c"CGEventCopyIOHIDEvent".as_ptr()) };
-    // SAFETY: null, or the function of this name, which has this type wherever it is declared.
-    unsafe { std::mem::transmute(found) }
+    Some(Event::Down { window, at: (x, y), age: uptime().saturating_sub(then) })
 }
 
 /// The time since the system started, without the time that it slept, as events count it.

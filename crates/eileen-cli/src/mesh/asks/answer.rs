@@ -60,15 +60,6 @@ impl Answer {
     pub(super) const fn is_no(&self) -> bool {
         matches!(self, Self::No(_) | Self::Rule(_))
     }
-
-    /// Whether the computer of whatever wants this takes it only while the bypass mode is on there.
-    pub(super) fn is_by_mode(&self, want: &Want) -> bool {
-        match self {
-            Self::Mode(_) => true,
-            Self::Yes(_) => want.needs.contains(&WantNeed::Bypass),
-            Self::No(_) | Self::Rule(_) => false,
-        }
-    }
 }
 
 /// What the person said. Of two answers that may both have got there, the one that allows more

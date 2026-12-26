@@ -327,15 +327,19 @@ impl Asks {
                 shows: Showed::NotSince(now),
                 file: out.record_file(),
             };
-            replaced.extend(self.mode.marks.add(mark));
+            replaced.extend(self.mode.marks.add(mark).into_iter().map(|old| (old, bypass)));
             Ok(())
         });
         match &began {
             Ok(()) => self.tells(targets.iter(), now, out),
             Err(error) => self.loses_record(error, now, out),
         }
-        for mark in &replaced {
+        for (mark, by) in &replaced {
             drop(out.records(&ended(End::Replaced, mark)));
+            // What is on its way by the old one runs there under the new one.
+            for ask in self.open.iter_mut().filter(|ask| ask.runs_by == Some(mark.id)) {
+                ask.runs_by = Some(*by);
+            }
         }
         if began.is_err() {
             return;
@@ -459,21 +463,17 @@ impl Asks {
     }
 
     /// What the person reads of the calls that may still run once these marks are over, if there
-    /// are any. A computer takes a yes by any mark that covers the agent there, and not only by the
-    /// one that is on record for it.
+    /// are any.
     fn may_still_run(&self, over: &[(BypassId, End)], width: usize) -> Option<String> {
-        let is_first =
-            |mark: &&Mark| over.iter().any(|(id, why)| *id == mark.id && why.is_known_here_first());
         let is_one = |ask: &&Ask| {
-            let mut first = self.mode.marks.iter().filter(is_first);
-            ask.may_run() && first.any(|mark| mark.target.is_of(&ask.request))
+            over.iter().any(|(id, why)| why.is_known_here_first() && ask.may_run_by(*id))
         };
         let calls = self.open.iter().filter(is_one).map(|ask| (ask.who.as_str(), &ask.request));
         may_run(&calls.collect::<Vec<_>>(), width)
     }
 
-    /// Puts it on record that the request at this place goes through by the mark `id`, unless a row
-    /// says so. Where that fails, nothing does any more.
+    /// Puts it on record that the request at this place goes through by the mark `id`. Where that
+    /// fails, nothing does any more.
     pub(super) fn is_on_record(
         &mut self,
         at: usize,
@@ -482,19 +482,18 @@ impl Asks {
         out: &mut impl Out,
     ) -> bool {
         let Some(ask) = self.open.get_mut(at) else { return false };
-        // Once, also when its yes has to go again, or by another mark in between.
-        if !ask.on_record.contains(&id) {
-            let row = Row::Allowed { bypass: id, request: &ask.request };
-            if let Err(error) = out.records(&row) {
-                self.loses_record(&error, now, out);
-                return false;
-            }
-            self.mode.marks.counts(id);
+        // Once, also when its yes has to go again.
+        if ask.on_record == Some(id) {
+            self.mode.let_through = true;
+            return true;
         }
-        // Those that are over never come back.
-        let is_on = |by: &BypassId| self.mode.marks.iter().any(|mark| mark.id == *by);
-        ask.on_record.retain(|by| *by != id && is_on(by));
-        ask.on_record.push(id);
+        let row = Row::Allowed { bypass: id, request: &ask.request };
+        if let Err(error) = out.records(&row) {
+            self.loses_record(&error, now, out);
+            return false;
+        }
+        (ask.on_record, ask.runs_by) = (Some(id), Some(id));
+        self.mode.marks.counts(id);
         self.mode.let_through = true;
         true
     }

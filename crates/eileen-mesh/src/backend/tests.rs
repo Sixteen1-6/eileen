@@ -280,30 +280,6 @@ fn pages(pages: Vec<AgentPage>) -> Carried<Pages> {
     Carried(Pages(std::sync::Mutex::new(pages)))
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_permission_ends_a_wait_only_when_it_is_news() {
-    // Each look finds another one open, or none.
-    let looks = [(3, 4), (4, 9), (0, 9), (5, 9)];
-    let page = |(wants, last): (u64, u64)| {
-        let wants = Some(wants).filter(|wants| *wants > 0);
-        let agent = Agent { wants, last, ..agent(AgentState::Waiting) };
-        AgentPage { agent, first_kept: 1, entries: Vec::new() }
-    };
-    let backend = pages(looks.map(page).to_vec());
-    let (machine, within) = (here(), Duration::from_secs(60));
-    let told = needs_or_wants(&backend, &machine, id(1), 4, within).await.unwrap();
-    assert_eq!(told.wants, Some(5), "all by entry 4 was told before");
-
-    // To everybody else it is nothing that ends a wait, and what does still ends this one.
-    let backend = pages(vec![page((5, 9)); 6]);
-    let waited = backend.wait(&machine, id(1), within).await.unwrap();
-    assert_eq!((waited.wants, backend.0.0.lock().unwrap().len()), (Some(5), 0));
-    let idle = AgentPage { agent: agent(AgentState::Idle), ..page((0, 9)) };
-    let backend = pages(vec![idle]);
-    let rests = needs_or_wants(&backend, &machine, id(1), 9, within).await.unwrap();
-    assert_eq!(rests.state, AgentState::Idle);
-}
-
 /// A page of an agent that asks question `open`, with what its entries say.
 fn page(open: Option<u64>, entries: Vec<(u64, AgentEvent)>) -> AgentPage {
     let state = if open.is_some() { AgentState::Waiting } else { AgentState::Working };

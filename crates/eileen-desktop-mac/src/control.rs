@@ -34,7 +34,9 @@ const LEAVING: Duration = Duration::from_millis(700);
 /// What a change keeps of its time to put the window in front back there.
 const RAISING: Duration = Duration::from_millis(300);
 
-const GONE: PlatformError = PlatformError::NotFound { what: "the window" };
+pub(crate) const GONE: PlatformError = PlatformError::NotFound { what: "the window" };
+
+const CHANGING: &str = "changing that window";
 
 /// This Mac's windows, changed through their own apps, with neither the pointer nor the keyboard.
 ///
@@ -73,7 +75,7 @@ impl MacWindowControl {
     ) -> Result<WindowPlacement, PlatformError> {
         let whole = Patience::until(system(), deadline.budget());
         let screens = (self.screens)()?;
-        let target = Target::find(call, hwnd, &whole)?;
+        let target = Target::find((call, CHANGING), hwnd, &whole)?;
         let stand = target.stand()?;
         let now = self.placed(&target, stand, &screens);
         if wanted == Some(now.state) {
@@ -116,7 +118,7 @@ impl MacWindowControl {
         if now.is_some_and(|now| now.hwnd != front.hwnd && now.hwnd != changed) {
             return Ok(false);
         }
-        Target::find("raise", front.hwnd, patience)?.raise()
+        Target::find(("raise", CHANGING), front.hwnd, patience)?.raise()
     }
 
     /// Has a window fill an area, and remembers where it was.
@@ -152,13 +154,13 @@ impl WindowControl for MacWindowControl {
     fn placement(&self, hwnd: i64, deadline: Deadline) -> Result<WindowPlacement, PlatformError> {
         let patience = Patience::until(system(), deadline.budget());
         let screens = (self.screens)()?;
-        let target = Target::find("placement", hwnd, &patience)?;
+        let target = Target::find(("placement", CHANGING), hwnd, &patience)?;
         Ok(self.placed(&target, target.stand()?, &screens))
     }
 
     fn focus(&self, hwnd: i64, deadline: Deadline) -> Result<bool, PlatformError> {
         let patience = Patience::until(system(), deadline.budget());
-        let target = Target::find("focus", hwnd, &patience)?;
+        let target = Target::find(("focus", CHANGING), hwnd, &patience)?;
         // That brings a minimized one back too.
         target.raise()?;
         ffi::bring_forward(target.pid)?;
@@ -172,7 +174,7 @@ impl WindowControl for MacWindowControl {
     fn minimize(&self, hwnd: i64, deadline: Deadline) -> Result<WindowPlacement, PlatformError> {
         let patience = Patience::until(system(), deadline.budget());
         let screens = (self.screens)()?;
-        let target = Target::find("minimize", hwnd, &patience)?;
+        let target = Target::find(("minimize", CHANGING), hwnd, &patience)?;
         let now = target.stand()?;
         if now.is_full_screen {
             let reason = "it is in full-screen mode: restore it first";
@@ -215,7 +217,7 @@ impl WindowControl for MacWindowControl {
 
     fn close(&self, hwnd: i64, deadline: Deadline) -> Result<bool, PlatformError> {
         let patience = Patience::until(system(), deadline.budget());
-        let target = Target::find("close", hwnd, &patience)?;
+        let target = Target::find(("close", CHANGING), hwnd, &patience)?;
         let button = target.answered(target.window.close_button(&patience))?;
         let button = button.ok_or(PlatformError::Refused {
             what: "closing it",
@@ -229,25 +231,27 @@ impl WindowControl for MacWindowControl {
 }
 
 /// A window that something is done to, for as long as its caller waits.
-struct Target<'a> {
+pub(crate) struct Target<'a> {
     /// What is done to it.
     call: &'static str,
     number: u32,
-    pid: u32,
-    window: Window,
+    pub(crate) pid: u32,
+    pub(crate) window: Window,
     patience: &'a Patience<'a>,
 }
 
 impl<'a> Target<'a> {
-    fn find(
-        call: &'static str,
+    /// The window with this number. `call` is what is done to it, and `what` the same in words for a
+    /// refusal.
+    pub(crate) fn find(
+        (call, what): (&'static str, &'static str),
         hwnd: i64,
         patience: &'a Patience<'a>,
     ) -> Result<Self, PlatformError> {
         if !ffi::is_allowed() {
             return Err(NOT_ALLOWED);
         }
-        let refused = |reason| PlatformError::Refused { what: "changing that window", reason };
+        let refused = |reason| PlatformError::Refused { what, reason };
         let is_it = |window: &Described| i64::from(window.number) == hwnd;
         let Described { number, pid, is_on_screen, .. } =
             ffi::everywhere()?.into_iter().find(is_it).ok_or(GONE)?;
@@ -256,7 +260,7 @@ impl<'a> Target<'a> {
             return Err(refused("it is Eileen's own, or one in which macOS asks for the user"));
         }
         let window = Window::find(pid, number, Numbered::find()?, patience)
-            .map_err(|_| PlatformError::DeadlineExceeded { call })?;
+            .map_err(|silence| silence.error(call))?;
         // What its app does not name off the screen is closed, or on another desktop.
         let missing = if is_on_screen { refused("its app lets nobody reach it") } else { GONE };
         let window = window.ok_or(missing)?;
@@ -345,8 +349,8 @@ impl<'a> Target<'a> {
         Ok(ffi::on_screen()?.into_iter().find(|window| window.number == self.number))
     }
 
-    fn answered<T>(&self, answer: Result<T, Silence>) -> Result<T, PlatformError> {
-        answer.map_err(|_| PlatformError::DeadlineExceeded { call: self.call })
+    pub(crate) fn answered<T>(&self, answer: Result<T, Silence>) -> Result<T, PlatformError> {
+        answer.map_err(|silence| silence.error(self.call))
     }
 }
 

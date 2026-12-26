@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::hooks::{
     BodyError, HookEvent, HookRoute, acknowledged, parse_body, pre_tool_use_reply, route,
-    tripwire_reply, working_folder,
+    tripwire_reply,
 };
 use super::http::{
     HttpError, MAX_BODY, MAX_HEAD, MAX_HEADERS, Method, Status, parse_head, response,
@@ -185,18 +185,6 @@ fn the_recorded_pre_tool_use_body_becomes_the_core_s_request() {
             urls: Vec::new(),
         })
     );
-}
-
-#[test]
-fn the_folder_of_a_call_is_read_only_as_text() {
-    let recorded = recorded("pre_tool_use_ask")["body"].clone();
-    let folder = recorded["cwd"].as_str().unwrap();
-    assert_eq!(working_folder(recorded.to_string().as_bytes()).as_deref(), Some(folder));
-    assert_eq!(working_folder(br#"{"cwd": "C:\\job"}"#).as_deref(), Some(r"C:\job"));
-    for body in [r"{}", r#"{"cwd": 7}"#, r#"{"cwd": null}"#, r#"{"cwd": ["x"]}"#, r#"["cwd"]"#, "x"]
-    {
-        assert_eq!(working_folder(body.as_bytes()), None, "{body}");
-    }
 }
 
 #[test]

@@ -7,10 +7,6 @@ use eileen_contracts::jobs::{Job, JobKind, JobStatus};
 
 use crate::{Core, announce, lifecycle};
 
-/// What the brain is told of a job that waits for the user's yes to paid credits.
-pub(crate) const WAITS: &str = "The plan's limit is used up, so it waits: going on would cost paid \
-                                usage credits. I ask the user about that myself after your answer.";
-
 /// A request of the brain's that was done.
 pub(crate) struct Done {
     pub(crate) result: ToolResult,
@@ -65,11 +61,6 @@ pub(crate) fn what_starts(job: &Job) -> String {
     format!("{count} {} workers on {}", job.route.display_name(), job.name)
 }
 
-/// What Eileen says of a job that waits for the user's yes to paid credits, before she asks.
-pub(crate) fn ready_to_start(job: &Job) -> String {
-    format!("{} is ready to start.", announce::capitalised(&job.name))
-}
-
 /// What Eileen says of a job the brain started without a word about it, by what became of the job
 /// since. A deep answer that found something took the reply's place, so one that is completed here
 /// found nothing. How any other job ended is announced after this.
@@ -101,8 +92,7 @@ impl Core {
                     let Some(job) = self.jobs.registry.get(*id) else { continue };
                     let gone = job.status == JobStatus::Cancelled;
                     let list = if gone { &mut cancelled } else { &mut told };
-                    let waits = self.job_waits(*id);
-                    list.push(if waits { ready_to_start(job) } else { started_since(job) });
+                    list.push(started_since(job));
                 }
             }
         }

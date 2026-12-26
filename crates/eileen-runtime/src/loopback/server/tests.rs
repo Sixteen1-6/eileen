@@ -32,11 +32,8 @@ use tokio::time::timeout;
 use super::{CallerUnknown, Callers, Limits, Loopback, bind};
 use crate::driver::Shutdown;
 use crate::paths::place::Grounds;
-use crate::paths::repository::{GitFiles, OsFiles};
 use crate::paths::{PathForm, PathScope};
 use crate::sessions::{RandomFailed, Sessions, TOKEN_BYTES, TokenSource};
-
-mod lines;
 
 /// Every test session works in `C:\job`.
 fn grounds() -> Grounds {
@@ -211,15 +208,6 @@ fn rig_with(limits: Limits, full: bool) -> Rig {
 }
 
 fn rig_probing(limits: Limits, full: bool, probe: Arc<dyn PathProbe>) -> Rig {
-    rig_reading(limits, full, probe, Arc::new(OsFiles))
-}
-
-fn rig_reading(
-    limits: Limits,
-    full: bool,
-    probe: Arc<dyn PathProbe>,
-    files: Arc<dyn GitFiles>,
-) -> Rig {
     let listener = bind().unwrap();
     let port = listener.local_addr().unwrap().port();
     let sessions = Sessions::new(port, "pipe".to_owned(), Arc::new(Counter::default()));
@@ -229,7 +217,6 @@ fn rig_reading(
     let shutdown = Shutdown::new();
     let checker: Arc<dyn Callers> = Arc::<FakeCallers>::clone(&callers);
     let server = Loopback::new(listener, sessions.clone(), checker, probe, limits);
-    let server = Loopback { files, ..server };
     let ctx = ComponentCtx {
         inputs: Box::new(Inputs((!full).then_some(input_tx))),
         effects: Box::new(Queue(effect_rx)),
@@ -283,12 +270,6 @@ impl Rig {
         self.send(&request).await
     }
 
-    /// Posts `body` as a call that session 1 is about to make, leaving the answer to read.
-    async fn call(&self, token: &str, body: &str) -> TcpStream {
-        let header = ws(1).to_string();
-        self.post(&hook_request(self.port, ws(1), "pre-tool-use", token, &header, body)).await
-    }
-
     async fn next_input(&mut self) -> Input {
         timeout(PATIENCE, self.inputs.recv()).await.unwrap().unwrap().body
     }
@@ -339,7 +320,9 @@ async fn a_worker_s_pre_tool_use_waits_for_the_core_s_decision() {
     let mut rig = rig();
     let token = rig.open(ws(1), ShimRole::Worker(ws(1)));
     let body = recorded_body("pre_tool_use_ask");
-    let conn = rig.call(&token, &body).await;
+    let conn = rig
+        .post(&hook_request(rig.port, ws(1), "pre-tool-use", &token, &ws(1).to_string(), &body))
+        .await;
     let Input::Hook(session, HookRequest::PreToolUse { request, tool_name, .. }) =
         rig.next_input().await
     else {
@@ -362,7 +345,8 @@ async fn a_worker_s_pre_tool_use_with_no_decision_in_time_is_denied() {
     let limits = Limits { decide_within: Duration::ZERO, ..Limits::default() };
     let mut rig = rig_with(limits, false);
     let token = rig.open(ws(1), ShimRole::Worker(ws(1)));
-    let (code, reply) = rig.hook(ws(1), "pre-tool-use", &token, &fetch_body()).await;
+    let (code, reply) =
+        rig.hook(ws(1), "pre-tool-use", &token, &recorded_body("pre_tool_use_ask")).await;
     assert_eq!((code, decision(&reply)), (200, Some("deny")));
     assert!(matches!(rig.next_input().await, Input::Hook(_, HookRequest::PreToolUse { .. })));
 }
@@ -550,7 +534,16 @@ async fn a_bad_body_after_good_checks_is_refused() {
 async fn the_server_ends_at_shutdown_and_closes_a_waiting_hook() {
     let mut rig = rig();
     let token = rig.open(ws(1), ShimRole::Worker(ws(1)));
-    let mut conn = rig.call(&token, &recorded_body("pre_tool_use_ask")).await;
+    let mut conn = TcpStream::connect(("127.0.0.1", rig.port)).await.unwrap();
+    let request = hook_request(
+        rig.port,
+        ws(1),
+        "pre-tool-use",
+        &token,
+        &ws(1).to_string(),
+        &recorded_body("pre_tool_use_ask"),
+    );
+    conn.write_all(&request).await.unwrap();
     assert!(matches!(rig.next_input().await, Input::Hook(_, HookRequest::PreToolUse { .. })));
     rig.shutdown.trigger();
     assert!(timeout(PATIENCE, rig.task).await.unwrap().unwrap().is_ok(), "the server ended");
@@ -620,9 +613,10 @@ async fn two_waiting_hooks_each_get_their_own_decision() {
     let mut rig = rig();
     let token = rig.open(ws(1), ShimRole::Worker(ws(1)));
     let body = recorded_body("pre_tool_use_ask");
-    let first = rig.call(&token, &body).await;
+    let request = hook_request(rig.port, ws(1), "pre-tool-use", &token, &ws(1).to_string(), &body);
+    let first = rig.post(&request).await;
     let (_, first_number) = next_pre_tool_use(&mut rig).await;
-    let second = rig.call(&token, &body).await;
+    let second = rig.post(&request).await;
     let (_, second_number) = next_pre_tool_use(&mut rig).await;
     assert_ne!(first_number, second_number);
     for (number, decision) in [
@@ -643,7 +637,9 @@ async fn a_decision_naming_another_session_does_not_answer_the_hook() {
     let mut rig = rig();
     let token = rig.open(ws(1), ShimRole::Worker(ws(1)));
     let body = recorded_body("pre_tool_use_ask");
-    let conn = rig.call(&token, &body).await;
+    let conn = rig
+        .post(&hook_request(rig.port, ws(1), "pre-tool-use", &token, &ws(1).to_string(), &body))
+        .await;
     let (_, number) = next_pre_tool_use(&mut rig).await;
     let ask = |reason: &str| HookReply::PreToolUse {
         request: number,
@@ -658,21 +654,12 @@ async fn a_decision_naming_another_session_does_not_answer_the_hook() {
     );
 }
 
-/// The recorded `PreToolUse` body, as a call of `tool` with `input`.
-fn body_of(tool: &str, input: Value) -> String {
-    let mut body: Value = serde_json::from_str(&recorded_body("pre_tool_use_ask")).unwrap();
-    body["tool_name"] = json!(tool);
-    body["tool_input"] = input;
-    body.to_string()
-}
-
+/// The recorded `PreToolUse` body, as a `Read` of `file_path`.
 fn read_body(file_path: &str) -> String {
-    body_of("Read", json!({ "file_path": file_path }))
-}
-
-/// A call with no path to place.
-fn fetch_body() -> String {
-    body_of("WebFetch", json!({ "url": "https://example.com" }))
+    let mut body: Value = serde_json::from_str(&recorded_body("pre_tool_use_ask")).unwrap();
+    body["tool_name"] = json!("Read");
+    body["tool_input"] = json!({ "file_path": file_path });
+    body.to_string()
 }
 
 /// A probe in which every path exists as written and no folder is a git directory.
@@ -694,7 +681,15 @@ async fn a_worker_s_read_reaches_the_core_with_its_path_placed() {
     let probe = plain_probe(&[r"C:", r"C:\job", r"C:\job\src", r"C:\job\src\main.rs"]);
     let mut rig = rig_probing(Limits::default(), false, probe);
     let token = rig.open(ws(1), ShimRole::Worker(ws(1)));
-    let _conn = rig.call(&token, &read_body(r"src\main.rs")).await;
+    let request = hook_request(
+        rig.port,
+        ws(1),
+        "pre-tool-use",
+        &token,
+        &ws(1).to_string(),
+        &read_body(r"src\main.rs"),
+    );
+    let _conn = rig.post(&request).await;
     let Input::Hook(_, HookRequest::PreToolUse { tool_name, paths, .. }) = rig.next_input().await
     else {
         panic!("a PreToolUse for the core");
@@ -736,7 +731,11 @@ async fn a_linux_worker_s_write_reaches_the_core_as_its_job_s_and_a_read_elsewhe
         ("Read", "/etc/passwd", PathClass::Elsewhere, PathAccess::Read),
     ];
     for (tool, path, class, access) in rows {
-        let _conn = rig.call(&token, &body_of(tool, json!({ "file_path": path }))).await;
+        let mut body: Value = serde_json::from_str(&read_body(path)).unwrap();
+        body["tool_name"] = json!(tool);
+        let (header, body) = (ws(1).to_string(), body.to_string());
+        let request = hook_request(rig.port, ws(1), "pre-tool-use", &token, &header, &body);
+        let _conn = rig.post(&request).await;
         let Input::Hook(_, HookRequest::PreToolUse { paths, .. }) = rig.next_input().await else {
             panic!("a PreToolUse for the core");
         };
@@ -763,9 +762,9 @@ async fn a_call_whose_paths_are_not_placed_in_time_is_denied_before_the_core() {
 }
 
 #[tokio::test]
-async fn a_call_that_gets_no_turn_in_time_is_denied_unprobed() {
+async fn a_call_past_the_placing_limit_is_denied_unprobed() {
     let (_release, stuck) = Stuck::new();
-    let limits = Limits { placing: 0, decide_within: Duration::ZERO, ..Limits::default() };
+    let limits = Limits { placing: 0, ..Limits::default() };
     let mut rig = rig_probing(limits, false, Arc::<Stuck>::clone(&stuck));
     let token = rig.open(ws(1), ShimRole::Worker(ws(1)));
     let (code, reply) = rig.hook(ws(1), "pre-tool-use", &token, &read_body("a.txt")).await;
@@ -779,12 +778,21 @@ async fn a_tool_with_no_path_argument_reaches_the_core_unprobed() {
     let (_release, stuck) = Stuck::new();
     let mut rig = rig_probing(Limits::default(), false, Arc::<Stuck>::clone(&stuck));
     let token = rig.open(ws(1), ShimRole::Librarian);
-    let conn = rig.call(&token, &fetch_body()).await;
+    let conn = rig
+        .post(&hook_request(
+            rig.port,
+            ws(1),
+            "pre-tool-use",
+            &token,
+            &ws(1).to_string(),
+            &recorded_body("pre_tool_use_ask"),
+        ))
+        .await;
     let Input::Hook(_, HookRequest::PreToolUse { tool_name, paths, .. }) = rig.next_input().await
     else {
         panic!("a PreToolUse for the core");
     };
-    assert_eq!((tool_name.as_str(), paths.len()), ("WebFetch", 0));
+    assert_eq!((tool_name.as_str(), paths.len()), ("Bash", 0));
     assert!(!stuck.asked.load(Ordering::Relaxed), "nothing was probed");
     drop(conn);
 }

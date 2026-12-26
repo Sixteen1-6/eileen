@@ -184,18 +184,13 @@ fn a_line_is_as_strict_as_its_strictest_path() {
             ("git diff HEAD:README keys/id_rsa", "3* Credential"),
             ("git diff HEAD:README -- ./keys/id_rsa", "3* Credential"),
             ("git blame -s keys/id_rsa", "3* Credential"),
-            // Git compares two files, `keys/x` with `x`, when one leads out of the folder, and in a
-            // folder that the line has made a bare repository of, for which it uses none.
+            // As soon as one leads out of the folder, git compares two files: `keys/x` with `x`.
             ("git diff /tmp/job/x keys", "3* Credential"),
             ("git diff -- keys ../job/x", "3* Credential"),
-            ("git diff x keys", "3* Credential"),
-            (
-                "mkdir -p refs objects && echo 'ref: refs/heads/x' > HEAD && git diff x keys",
-                "3* Credential",
-            ),
-            // Alone, a path that it leaves out is no file.
-            ("git diff ':!keys/id_rsa'", "0"),
-            ("git diff main feature -- sub ':!sub/a'", "0"),
+            ("git diff ~/.cargo/x ':!keys'", "3* Credential"),
+            // It opens nothing for a path that it leaves out.
+            ("git diff main -- ':!keys/id_rsa'", "0"),
+            ("git diff x keys", "0"),
             // For `git blame` that is a name like any other.
             ("git blame ':!keys/id_rsa'", "3* Credential"),
             ("git blame main -- ':!keys/id_rsa'", "3* Credential"),
@@ -226,18 +221,6 @@ fn a_line_is_as_strict_as_its_strictest_path() {
             ("jq . ~/.eileen/run/7/plugin/x.md", "2!* MayWrite UnknownCommand"),
             ("jq . ~/.claude/settings.json", "2!* MayWrite Outside(Either) UnknownCommand"),
             ("echo x > ~/.claude/settings.json", "3 VendorFolder Outside(Write)"),
-            ("cat %NOPE%/x", "2!* Unplaced"),
-        ],
-    );
-    let verdict = line(CLEAN, "cat keys/id_rsa");
-    assert_eq!(about(&verdict), ["/home/u/.ssh/id_rsa"], "the final path, not the link's");
-}
-
-#[test]
-fn what_git_or_a_program_starts_from_is_read_freely_and_changed_by_hand() {
-    lines(
-        CLEAN,
-        &[
             ("cat .git/config", "0*"),
             ("cat hooks/pre-commit", "0*"),
             ("cd ./.git && ls", "0*"),
@@ -245,15 +228,11 @@ fn what_git_or_a_program_starts_from_is_read_freely_and_changed_by_hand() {
             ("echo x > hooks/pre-commit", "2! GitInternals"),
             ("cd ./.git && echo x > config", "2!* GitInternals"),
             ("cp a .git/config", "2!* GitInternals UnknownCommand"),
-            ("cat .vscode/tasks.json", "0"),
-            ("cd ./.vscode && ls", "0"),
-            ("git add .vscode/tasks.json", "1"),
-            ("echo x > .vscode/tasks.json", "2! ProgramSettings"),
-            ("cd ./.vscode && echo x > tasks.json", "2! ProgramSettings"),
-            ("mkdir -p .vscode/x", "2! ProgramSettings"),
-            ("cp a .vscode/tasks.json", "2!* ProgramSettings UnknownCommand"),
+            ("cat %NOPE%/x", "2!* Unplaced"),
         ],
     );
+    let verdict = line(CLEAN, "cat keys/id_rsa");
+    assert_eq!(about(&verdict), ["/home/u/.ssh/id_rsa"], "the final path, not the link's");
 }
 
 #[test]
@@ -303,9 +282,9 @@ fn git_is_judged_by_the_repository_it_finds() {
     assert_eq!(show(&line(TAINTED, nested)), "2 OtherRepository");
     assert_eq!(about(&line(TAINTED, nested)), ["/job/nested/.git"]);
 
-    let within = |folder: &str, text: &str, repositories: &[GitFact]| {
+    let with = |text: &str, repositories: &[GitFact]| {
         let line = shell::bash(text).expect("plain");
-        let mark = |mark: &shell::Mark| placed(&mark.name, folder, PathAccess::Read);
+        let mark = |mark: &shell::Mark| placed(&mark.name, "/job", PathAccess::Read);
         let paths: Vec<_> = line.marks().iter().map(mark).collect();
         judge(CLEAN, "Bash", &json!({ "command": text }), &paths, repositories)
     };
@@ -317,11 +296,6 @@ fn git_is_judged_by_the_repository_it_finds() {
         has_hooks: false,
         names_programs: false,
     };
-    let with = |text: &str, repositories: &[GitFact]| within("/job", text, repositories);
-    // A folder with settings may be the job's own, and so is the repository in it.
-    let its_own = Personal::new("/job/.vscode/.git".to_owned());
-    let its_own = GitFact { git_dir: its_own, job_repo: false, ..its(0, 0) };
-    assert_eq!(show(&within("/job/.vscode", "git log -1", &[its_own])), "0");
     // One around the job's folder that is not its own holds files that are not the job's.
     let around =
         GitFact { git_dir: Personal::new("/.git".to_owned()), job_repo: false, ..its(0, 0) };
@@ -546,10 +520,6 @@ fn where_a_path_leads_after_other_files_came_in_is_asked_by_hand() {
             ("git merge x && cd ./sub && ls", "2!* Unplaced"),
             ("git stash apply && git -C sub status", "2!* Unplaced"),
             ("git stash && cat a", "2!* Unplaced"),
-            // `git diff` may compare two files, and one word but `HEAD` may be a path.
-            ("cd ./sub && git switch x && git diff a b", "2!* Unplaced"),
-            ("cd ./sub && git switch x && git diff main", "2!* Unplaced"),
-            ("cd ./sub && git switch x && git diff HEAD", "1"),
             ("cat a | git switch x", "2!* Unplaced"),
             ("git switch x | cat a", "2!* Unplaced"),
             ("git pull && cat a", "2!* Unplaced Network"),
@@ -569,13 +539,11 @@ fn where_a_path_leads_after_other_files_came_in_is_asked_by_hand() {
             ("git merge x; git diff -S HEAD", "2!* Unplaced"),
             ("git merge x; git diff --stat -p", "2!* Unplaced"),
             ("git merge x; git diff --name-only -U5", "2!* Unplaced"),
-            // With a commit and a path it has two words, which it compares as files where it uses
-            // no repository. The files that came in can see to that in a folder below.
-            ("git merge x; git diff -w HEAD -- src", "2!* Unplaced"),
-            ("git merge x; git diff main...x -- src", "2!* Unplaced"),
             // It compares with a commit, or tells names and numbers.
             ("git diff && git merge x", "1"),
             ("git merge x; git diff HEAD", "1"),
+            ("git merge x; git diff -w HEAD -- src", "1"),
+            ("git merge x; git diff main...x -- src", "1"),
             ("git merge x; git diff --cached", "1"),
             ("git merge x; git diff --name-only --diff-filter=U", "1"),
             ("git merge x; git diff --stat=80 main", "1"),

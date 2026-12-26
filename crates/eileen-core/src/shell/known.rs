@@ -654,18 +654,17 @@ fn has_folder(word: &Word) -> bool {
     leads_out(word) || word.text.contains('/')
 }
 
-/// The files that `git diff` may open for `words`: one with a `/`, since `main:a/b` can be a path
-/// as well. Two of them it may compare as `diff` does, so each is a path as it stands. It does when
-/// one leads out of the folder (with `/tmp/a keys` it opens `keys/a`), and when it uses no
-/// repository, as after `mkdir objects refs && echo 'ref: x' > HEAD`. None when a word says by a
-/// `:` how git is to read it, `:(top)a/b`, unless it leaves a path out.
+/// The files that `git diff` may open for `words`: each with a `/`, since `main:a/b` can be a path
+/// as well. As soon as one leads out of the folder, git may compare two files that need no
+/// repository (`git diff /tmp/a keys` opens `keys/a`), and then each word is one as it stands.
+/// None when a word says by a `:` how git is to read it, `:(top)a/b`, unless it leaves a path out.
 fn compared(words: &[Word]) -> Option<Vec<(Access, Word)>> {
     let leaves_out =
         |word: &Word| [":!", ":^", ":(exclude)"].iter().any(|out| word.text.starts_with(out));
     if words.iter().any(|word| word.text.starts_with(':') && !leaves_out(word)) {
         return None;
     }
-    let are_files = words.len() > 1;
+    let are_files = words.iter().any(leads_out);
     let opened = words.iter().filter(|word| are_files || has_folder(word) && !leaves_out(word));
     Some(opened.map(|word| (Access::Read, word.clone())).collect())
 }
