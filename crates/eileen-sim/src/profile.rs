@@ -6,9 +6,8 @@
 //! regenerated with `eileen-sim --print-schema`).
 //!
 //! The profiles of section 4.7 built so far: `default`, `barge-in-heavy`, `many-jobs`,
-//! `flaky-sidecars`, `media-playing` and `low-memory`, and `room-talk` for speech without the name.
-//! `heavy-app` and `roomy` follow with the machine's facts (`wp1/machine-fit`), whose fixture
-//! machines they run on.
+//! `flaky-sidecars`, `media-playing` and `low-memory`. `heavy-app` and `roomy` follow with the
+//! machine's facts (`wp1/machine-fit`), whose fixture machines they run on.
 
 use std::fmt;
 
@@ -23,7 +22,6 @@ const PROFILES: &[(&str, &str)] = &[
     ("flaky-sidecars", include_str!("../profiles/flaky-sidecars.toml")),
     ("media-playing", include_str!("../profiles/media-playing.toml")),
     ("low-memory", include_str!("../profiles/low-memory.toml")),
-    ("room-talk", include_str!("../profiles/room-talk.toml")),
 ];
 
 /// One simulation profile.
@@ -368,8 +366,7 @@ mod tests {
                 "many-jobs",
                 "flaky-sidecars",
                 "media-playing",
-                "low-memory",
-                "room-talk"
+                "low-memory"
             ],
             "heavy-app and roomy follow with the machine's facts"
         );

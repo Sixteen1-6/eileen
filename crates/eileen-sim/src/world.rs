@@ -50,7 +50,6 @@ use crate::invariants::{
     Violation,
 };
 use crate::parts::Brain as BrainPart;
-use crate::parts::judge::Judge;
 use crate::parts::{
     BrainReply, BrainTurn, CALLBACK_MS, Device, Due, Outage, Process, Speech, WorkerFault, Workers,
     paid,
@@ -167,8 +166,6 @@ pub struct World {
     timers: BTreeMap<u64, MonoTime>,
     due: Due,
     speech: Speech,
-    /// The judge of speech without the name, in the speech process.
-    judge: Judge,
     device: Device,
     brain: BrainPart,
     workers: Workers,
@@ -222,8 +219,6 @@ pub struct World {
     questions: invariants::QuestionWatch,
     /// Its part about paid credits, which wait for the user's yes.
     credits: invariants::CreditsWatch,
-    /// Invariant 20 over the running core's inputs and effects.
-    unnamed: invariants::UnnamedWatch,
     bus: Bus,
     inputs: Vec<InputRecord>,
     log: String,
@@ -300,7 +295,6 @@ impl World {
             timers: BTreeMap::new(),
             due,
             speech: Speech::default(),
-            judge: Judge::default(),
             device: Device::new(),
             brain,
             workers: Workers::default(),
@@ -329,7 +323,6 @@ impl World {
             speeds: invariants::SpeedsWatch::default(),
             questions: invariants::QuestionWatch::default(),
             credits: invariants::CreditsWatch::default(),
-            unnamed: invariants::UnnamedWatch::default(),
             bus,
             inputs: Vec::new(),
             log: String::new(),
@@ -488,11 +481,6 @@ impl World {
     pub fn crash_speech(&mut self) {
         self.speech.crash(self.now_ms, &mut self.due);
         self.speech_gone();
-    }
-
-    /// Gives the speech process a judge of speech without the name, from its next start on.
-    pub const fn set_judge(&mut self, judge: Judge) {
-        self.judge = judge;
     }
 
     /// Makes every later load of the speech process never send `Ready` (`true`), or finish
@@ -682,7 +670,6 @@ impl World {
         self.speeds.input(&input);
         self.questions.input(self.now_ms, &input);
         self.credits.input(self.now_ms, at, &input);
-        self.unnamed.input(&input);
         self.jobs.input(&input);
         self.note(AudioEvent::Input(input.clone()));
         self.inputs.push(record);
@@ -749,7 +736,6 @@ impl World {
             }
             Input::Sidecar(SidecarId::Speech, event) => {
                 self.speech.delivered(self.now_ms, event, &mut self.due);
-                self.judge.delivered(self.now_ms, event, &mut self.due);
                 if matches!(event, SidecarEvent::Heartbeat) && self.speech.process() == Process::Up
                 {
                     if fault!(self, "sim.speech.crash") {
@@ -801,7 +787,6 @@ impl World {
         self.note(AudioEvent::Effect(effect.body.clone()));
         self.questions.effect(now, &effect, self.brain.instance(BrainSlot::Primary));
         self.credits.effect(now, &effect);
-        self.unnamed.effect(now, &effect);
         match &effect.body {
             Effect::Emit(event) => {
                 self.bus.publish(effect.seq);
@@ -824,9 +809,6 @@ impl World {
                     self.speech_queue.retain(|queued| queued != speak);
                 }
                 self.speech.command(now, cmd, &mut self.due);
-                if self.speech.process() == Process::Up {
-                    self.judge.command(now, cmd, &mut self.due);
-                }
             }
             Effect::Audio(cmd) => self.device.command(now, cmd, &mut self.due),
             Effect::Brain(cmd) => {
@@ -969,7 +951,6 @@ impl World {
         let graph = invariants::job_states_follow_the_graph(&mut self.rows, step);
         let questions = self.questions.check(self.now_ms, &self.collector.waiting(), &self.due);
         let credits = self.credits.check(self.now_ms);
-        let unnamed = self.unnamed.check(self.now_ms);
         let queue_max = usize::try_from(self.profile.speech_queue_max).unwrap_or(usize::MAX);
         self.sound
             .broke(&[2, 3])
@@ -996,7 +977,6 @@ impl World {
             .and_then(|()| self.collector.check().map_or(Ok(()), Err))
             .and(questions)
             .and(credits)
-            .and(unnamed)
             .err()
     }
 }

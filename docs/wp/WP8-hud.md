@@ -236,12 +236,11 @@ is still open. The platform-neutral parts that need no window are built ahead of
   ends, so that the core starts another. A frame that the surface has no way to draw does not count,
   since another process could not draw it either, but a bar that it cannot draw does. The process
   also ends once the core has closed one of the pipes, since the buttons of a HUD that the core does
-  not hear do nothing, and it does so when its windows hang too (Decisions). A click that only stops
-  something, as one that mutes does, counts by where its button was when the click was made, however
-  late the HUD hears of it. The loop is tested on a surface that a test plays, also with what the
-  core, the user and the windows do in a random order. On a Mac the binary runs it in the windows of
-  `eileen-hud-mac` ([WP13-macos.md](WP13-macos.md), "The HUD's program on a Mac"); elsewhere it says
-  that it is not built yet.
+  not hear do nothing. A click that only stops something, as one that mutes does, counts by where
+  its button was when the click was made, however late the HUD hears of it. The loop is tested on a
+  surface that a test plays, also with what the core, the user and the windows do in a random order.
+  On a Mac the binary runs it in the windows of `eileen-hud-mac` ([WP13-macos.md](WP13-macos.md),
+  "The HUD's program on a Mac"); elsewhere it says that it is not built yet.
 
 ## Surprises
 
@@ -861,22 +860,6 @@ is still open. The platform-neutral parts that need no window are built ahead of
     state answers it too, because another process could show no more
     (`a_hud_that_hides_or_cannot_draw_a_state_answers_it`), and an answer that finds the pipe full
     is sent later and not lost (`a_core_that_was_busy_gets_the_last_answer_later`).
-- A HUD whose windows hang ends itself three seconds after the core has closed its pipe. The core
-  ends such a process while it is there. When it crashes nobody else does, and its last picture
-  would stay on the screen until the user looks for the process.
-  - **Read.** How the processes of Chromium end when the browser is gone,
-    [child_thread_impl.cc](https://github.com/chromium/chromium/blob/140.0.7339.80/content/child/child_thread_impl.cc)
-    (BSD-3-Clause). No code was copied.
-  - **The same.** The thread that reads the pipe ends the process, because the one that hangs would
-    not hear of it. Chromium's comment also says why the browser cannot be the one: it may be what
-    failed.
-  - **Better here.** Chromium ends at once, whatever its process does. Here the windows can go in
-    good order, and only those that hang are aborted, so that macOS writes a report that says where
-    (`a_hud_whose_windows_hang_ends_once_the_core_is_gone`). The thread that has to see the pipe's
-    end is there before the windows, which can hang as they are made
-    (`a_hud_that_hangs_as_it_makes_its_windows_ends_once_the_core_is_gone`), and always comes to
-    that end: what a core says to windows that hang finds room until it would have ended the
-    process.
 
 - On the strip, the rows that change most often come last: controls first (the mic, approvals,
   the lease, queued jobs, the open panel, Back and "Save a test"), then the heard words, which

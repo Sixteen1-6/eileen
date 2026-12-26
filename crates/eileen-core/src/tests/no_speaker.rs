@@ -166,37 +166,6 @@ fn talk_in_the_room_right_after_the_loss_leaves_the_rest_on_the_hud() {
 const REPORT: &str = "The report is done. Claude says: Done.";
 const LETTER: &str = "The letter is done. Claude says: Done.";
 
-/// Nor is it after a stop that comes in the moment before the core knows where she stopped.
-#[test]
-fn a_reply_that_the_user_stops_right_after_the_loss_is_not_shown() {
-    let (mut h, ..) = answering(500);
-    let effects = h.step(Input::Playback(PlaybackEvent::Stalled));
-    let (timer, at) = timer_set(&effects).expect("the device has to say where it stopped");
-    h.step(typed("stop"));
-    h.now_ms = at.0 / 1_000_000;
-    h.step(Input::Timer(timer));
-    assert_eq!(h.hud_line(), None);
-    assert_eq!(h.core.turns().rest(), Some("water to the sea."), "for \"go on\"");
-}
-
-/// The user types something in the moment before the core knows where she stopped, and somebody talks
-/// before that is answered. The answer is on the HUD, and the older words do not take its place.
-#[test]
-fn a_command_right_after_the_loss_takes_the_place_of_the_rest() {
-    let mut h = Harness::with(CoreConfig::default(), vec!["and we could take the bikes"]);
-    let turn = ask_brain(&mut h, "Eileen, how far is the sea?");
-    let speak = spoken(&h.step(delta(turn, "It is two miles away. "))).remove(0).0;
-    h.step(done(turn));
-    h.step(clause_ready(speak));
-    h.step(played(speak, 500));
-    let effects = h.step(Input::Playback(PlaybackEvent::Stalled));
-    let (timer, _) = timer_set(&effects).expect("the wait has an end");
-    h.step(cli("what time is it"));
-    h.say("and we could take the bikes");
-    h.step(Input::Timer(timer));
-    assert_eq!(h.hud_line(), Some("It's 3:05 pm."));
-}
-
 /// The news that has a row of its own on the HUD, with the job it is about.
 fn rows(h: &Harness) -> Vec<(JobId, &str)> {
     let jobs = &h.hud.as_ref().expect("a HUD state").jobs;
@@ -325,23 +294,6 @@ fn a_question_that_proves_to_be_for_her_leaves_what_came_after_it_on_the_hud() {
         h.step(typed("what time is it"));
         assert_eq!(rows(&h), [], "gone: {gone}");
     }
-}
-
-/// A speaker worked when the user asked, so the news was not on the HUD beside that question, and only
-/// came back there when the speaker went again.
-#[test]
-fn a_question_asked_while_a_speaker_worked_leaves_the_news_on_the_hud() {
-    let mut h = Harness::with(CoreConfig::default(), vec!["and the lakes too"]);
-    let (report, session) = working(&mut h, "the report");
-    lose(&mut h);
-    h.step(Input::Worker(session, finished()));
-    answered_unheard(&mut h, "Eileen, how far is the sea?", "It is two miles away. ");
-    h.step(BACK);
-    let turn = brain_turn(&h.say("and the lakes too")).expect("asked").0;
-    lose(&mut h);
-    h.step(delta(turn, "They are close by, and they are all quite small. "));
-    h.step(done(turn));
-    assert_eq!(rows(&h), [(report, REPORT)]);
 }
 
 /// An answer can be for the screen alone, and the user can close it once it is read.

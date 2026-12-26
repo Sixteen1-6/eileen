@@ -20,6 +20,10 @@ pub enum CliError {
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     #[error("the log could not start: {0}")]
     Trace(#[from] eileen_trace::TraceError),
+    /// The HUD has no windows here.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[error("the HUD cannot be shown: {0}")]
+    NoWindows(#[from] eileen_platform::PlatformError),
     /// The HUD process ended before the core did.
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     #[error("{0}")]
@@ -47,11 +51,8 @@ pub fn run(_cli: HudCli) -> Result<(), CliError> {
         ..TraceConfig::new(None)
     };
     let _trace = eileen_trace::init(ProcessKind::Hud, &config)?;
-    let make = eileen_hud_mac::MacHudSurface::new;
-    let clock = eileen_stdx::clock::system();
-    // The report that macOS writes of it says where the windows hang.
-    let hung = || std::process::abort();
-    Ok(crate::process::run(make, io::stdin(), io::stdout(), clock, hung)?)
+    let surface = eileen_hud_mac::MacHudSurface::new()?;
+    Ok(crate::process::run(surface, io::stdin(), io::stdout(), eileen_stdx::clock::system())?)
 }
 
 /// Runs `eileen-hud`.

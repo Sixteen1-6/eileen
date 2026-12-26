@@ -1012,7 +1012,7 @@ has to allow Accessibility.
   a screen. Rectangle
   ([the apps it may move](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/AccessibilityAuthorization/AppControlAccess.swift#L5-L42),
   MIT) asks macOS about the app in front before each change, and shows a question of its own.
-- **Not read yet.** The address of a browser's page and what is in a window.
+- **Not read yet.** The address of a browser's page.
 - **Read** in code: cua
   ([an app's list with the window in use beside it](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs#L1370-L1420),
   [how the wait tells an app that hangs from one with no answer](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/responsiveness.rs#L4-L11),
@@ -1204,3 +1204,148 @@ shares the screen, nobody but the user changes a window or the volume.
   seconds of a call are no better a time for a window to move. cua and Peekaboo ask nothing of the
   kind.
 - **Tests** open the microphone of GitHub's Mac and close it again.
+
+**What is in a window**, such as its buttons, fields, lists and texts, each app says of its own, for
+one element at a time.
+
+- **In the words of UI Automation.** The rules of `eileen-desktop` go by the control types of
+  Windows. So a role, its subrole and what the element is in become the type that toolkits and
+  browsers give the same control there. A radio button in a tab view is a `TabItem`, for example,
+  and a text in a list a `ListItem`. A cell alone is no item, because it would count as one beside
+  its own row.
+- **A name** is what the element says of itself, or else the text beside it that is there for it,
+  its hint, or what shows when the pointer rests on it. `AppKit` has a button's name in the title,
+  and SwiftUI has every name in the description. One with both keeps both, because a button that
+  says `OK` can be the one that sends.
+- **What the user has put in a field** is not asked for. It can be a letter, or a password that its
+  app forgot to hide. A page has the words of a larger field, and of a text that can be edited in
+  place, as texts of its own, and those are read as the rest of the page is. Those of a password are
+  not among them.
+- **The top comes first.** An app answers on its main thread, which took 0.35 to 0.5 ms for an
+  element in sight on GitHub's Macs. So the levels come in turn, and every ten elements side by side
+  count as one level. A read that stops at its limit still has the buttons below a long list.
+- **Rows in sight.** `AppKit` makes the views of a row for whoever asks what is in it. That took 2
+  to 10 ms for each element, and only to name the rows of a table with 20,000 of them took 31 to 83
+  ms. So of an app's own table or outline the rows in sight are read, as on Windows. The list says
+  how many it has in all without making any, and with more than those in sight it counts as an
+  `ItemContainer`, UI Automation's name for a list that makes an item once somebody looks for it. By
+  that `desktop_tree` tells its caller that rows can be missing. A page has all of its rows at hand.
+- **A closed menu** is not looked into. `AppKit` would fill it for that, which runs code of the app.
+- **The same element has the same number** in every read, so that a later call can name it. macOS
+  gives it none, and says only whether two are the same. So Eileen keeps the last 20,000 that she
+  has read.
+- **Read** in code: cua
+  ([one question for all that an element says](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/batch.rs#L4-L12),
+  [which menus it looks into](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/menu_reads.rs#L6-L20),
+  [the room that it keeps for what stands beside a long list](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/cua-driver-core/src/accessibility/walk.rs#L174-L191),
+  MIT), Peekaboo
+  ([its walk](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/AXTreeCollector.swift#L93-L131),
+  [an app without an answer for one of many attributes](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/AXDescriptorReader.swift#L39-L53),
+  MIT) and AccessKit
+  ([what it calls a control on a Mac](https://github.com/AccessKit/accesskit/blob/e3d1bcfb7e71853f182666d8bd9d8c4cdc0bad63/adapters/macos/src/node.rs#L36-L231) and
+  [on Windows](https://github.com/AccessKit/accesskit/blob/e3d1bcfb7e71853f182666d8bd9d8c4cdc0bad63/adapters/windows/src/node.rs#L58-L265),
+  MIT or Apache-2.0).
+- **Taken.** From cua, the one question for an element and the rule for menus. From Peekaboo, that
+  an element is read once, however many others name it, and that an attribute without an answer
+  costs no more than itself. From AccessKit, what one control is called on both systems.
+- **Better here.** cua and Peekaboo go down one branch at a time. cua keeps room for eight elements
+  in each of up to 16 that stand side by side, and Peekaboo goes no deeper than 12 levels. So what
+  is below a list can be missing for the list's sake, and both read rows that nobody sees. Here a
+  list takes no more room than the rest of its window leaves it.
+- **Tests** read a window of an app of their own on GitHub's Mac, with a control of each kind and a
+  list of 1,000 rows, and check what has to be there and what must not.
+
+**What can be done with an element** stands beside it in the same read, in the words of UI
+Automation again: `Invoke`, `Toggle`, `SelectionItem`, `ExpandCollapse`, `Value` or `RangeValue`.
+
+- **By what the app says of it.** An element can be pressed when it names the action for that. A row
+  can be chosen, and a field filled in, when macOS says that this can be set. macOS answers a press
+  on an element without that action, or on one that is greyed out, as if it were done. So neither is
+  said to take one.
+- **A row** is chosen in an app, and pressed in a page. `WebKit` says of every row that it can be
+  chosen, and does nothing then.
+- **Behind a sheet** no element says that it is greyed out, and the app does what a press there asks
+  for, though a click there does nothing. So all that stands behind a sheet counts as greyed out
+  until that is gone.
+- **A page** comes into its window only once somebody has asked what is there. The first question
+  starts `WebKit`'s side of it
+  ([in the app](https://github.com/WebKit/WebKit/blob/3bc7b87e74f910e378d0e62caa24a0109f04ace4/Source/WebKit/UIProcess/mac/WebViewImpl.mm#L4518-L4537)),
+  and the page's place holds nothing until the page's own process has sent what it shows
+  ([the place](https://github.com/WebKit/WebKit/blob/3bc7b87e74f910e378d0e62caa24a0109f04ace4/Source/WebKit/UIProcess/mac/WebViewImpl.mm#L4539-L4575),
+  [the process](https://github.com/WebKit/WebKit/blob/3bc7b87e74f910e378d0e62caa24a0109f04ace4/Source/WebKit/WebProcess/WebPage/mac/WebPageMac.mm#L141-L167)).
+  On GitHub's Macs that took 0.4 to 0.6 s for a page that had loaded, and 2.2 s in a Safari that had
+  just started. So a read that finds such a place empty waits for it, up to 2.5 s, and then reads
+  the window once more.
+- **Which empty part is a page's place** tells a question that only `WebKit`'s own view names
+  ([`AXConvertRelativeFrame`](https://github.com/WebKit/WebKit/blob/3bc7b87e74f910e378d0e62caa24a0109f04ace4/Source/WebKit/UIProcess/API/mac/WKWebViewMac.mm#L990-L995)).
+  Many an app has a large part with nothing to show, and nobody waits for those.
+- **A page that does not come.** `WebKit` stops a page's process when nobody has been able to see the
+  page for four minutes
+  ([the time](https://github.com/WebKit/WebKit/blob/3bc7b87e74f910e378d0e62caa24a0109f04ace4/Source/WebKit/UIProcess/WebProcessPool.cpp#L3398-L3405)),
+  and its place is empty until somebody sees it again. So the time counts from the first question
+  on, whoever asked it, and for a minute nobody waits again. A read without the page says that the
+  window holds more. A page that is there with nothing in it has half a second, and then counts as
+  blank.
+- **Half of the time** that the caller has is the most that anybody waits, because the window is
+  read once more after that. When its app falls silent then, the first read stays.
+- **Not there yet.** Chrome, and the apps that are built on it, make the elements of a page only for a
+  program that asks them to by an attribute
+  ([how cua does](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/enablement.rs#L4-L12)).
+- **Read** in code: WebKit (above), cua
+  ([what it says to a press behind a sheet](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs#L73-L90),
+  [the pages that it waits for](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/enablement.rs#L4-L12),
+  MIT) and Peekaboo
+  ([what can be pressed by its role alone](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/ElementClassifier.swift#L45-L53),
+  [the page that it presses to see more](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/WebFocusFallback.swift#L18-L43),
+  MIT).
+- **Taken.** From cua, that nothing behind a sheet is pressed. From Peekaboo, that a question about
+  actions is worth its time only where the answer is open: a list, a field or a scroll bar is not
+  asked.
+- **Better here.** cua tells of the sheet when somebody presses, and Peekaboo takes every button for
+  one that can be pressed. Here the read says both, so nobody chooses what would do nothing. Neither
+  of the two waits for a page of `WebKit`'s, which is what Safari shows, and Peekaboo presses a page
+  to get at what is in it. Here a read changes nothing.
+- **Tests** read the same window with one button that is greyed out, and a page that nobody has
+  asked for before.
+
+**Pressing what is in a window** has its app do what a click does, through Accessibility. The
+pointer stays where the user has it, and the window where it stands among the others.
+
+- **Asked once more.** Right before the press the element says whether it is greyed out and what can
+  be done with it, and what it is in has to lead up to its window. An app can keep an element that
+  it has taken out of a window, and that one goes on saying what it said before.
+- **Behind a question of the app.** An app does what a press behind a sheet asks for, though a click
+  there does nothing. Behind an alert it answers that it did, and does nothing. So neither is
+  pressed, and the answer says that the question comes first. What stands on the sheet or the alert
+  can be pressed.
+- **A row** of an app's own list answers no press. It is chosen, as by a click.
+- **The app's word is not enough.** What can be on, off or chosen is read back, and so is whether
+  the element is still there. An error is none when the element has gone or reads differently since:
+  the button that closes its own sheet can end with -25205, which means that there is no such thing.
+- **An app that asks the user first** keeps the press until they have answered, and answers
+  everything else meanwhile. It takes one question after the other. So once it has answered a later
+  one, it has begun with the press, and nobody waits for the rest.
+- **Times.** On GitHub's Macs a button of `AppKit` takes 100 ms, for as long as it lights up, and
+  one of SwiftUI 0.4 to 120 ms.
+- **What it does not do.** A button that changes the marked text, such as `Bold` in TextEdit, shows
+  as on while its window is not the one in use, and the text stays as it was. The rows of Finder's
+  sidebar show as chosen, and the window goes on showing the old folder. For both the window has to
+  come forward, or a model that drives the screen has to take over.
+- **Read** in code: cua
+  ([a press on what names no such action](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs#L689-L699),
+  [whether a control is greyed out, asked right before the press](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/input/ax_actions.rs#L300-L311),
+  [the sheet in front](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/exact_target.rs#L546-L557),
+  [errors after a press that was made](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs#L708-L723),
+  [the window that a format button needs](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/click.rs#L2747-L2784),
+  MIT) and Peekaboo
+  ([a press, and the focus for a field that takes none](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/ActionInputDriver.swift#L169-L187),
+  [errors after which a press may have been made](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/ActionInputDriver.swift#L480-L487),
+  MIT).
+- **Taken.** From cua, the questions right before the press and the way up to a sheet, and from
+  both, that an error can come after a press that was made.
+- **Better here.** cua looks for a sheet and not for an alert, so there a press behind one counts as
+  made. Here an app that asks the user first is known by its next answer, and not by the end of a
+  wait or by what opens. cua gets a format button to work by a private call that makes its window
+  the one with the keys. That is left out: Eileen takes no keyboard from anybody (decision D112).
+- **Tests** press the controls of an app of their own while another app is in front, and compare
+  with what that app has heard.

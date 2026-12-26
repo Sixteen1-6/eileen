@@ -242,19 +242,29 @@ impl AppCategories {
     /// The category of a window, or `None` for an app the file does not list.
     #[must_use]
     pub fn classify(&self, window: &WindowFacts<'_>) -> Option<Category> {
-        let process = process_key(window.process);
-        let package = package_key(window.app_id);
-        let class = window.class.to_ascii_lowercase();
-        let app = self.apps.iter().find(|app| {
-            let named = app.processes.contains(&process)
-                || package.as_ref().is_some_and(|package| names(&app.packages, package))
-                || app.classes.contains(&class);
-            named && (app.titles.is_empty() || app.titles.iter().any(|t| t == window.title))
-        })?;
+        let app = self.app(window)?;
         if app.category != Category::Browser {
             return Some(app.category);
         }
         Some(self.site_category(window).unwrap_or(Category::Browser))
+    }
+
+    /// Whether the window is a browser's, whatever page it shows.
+    #[must_use]
+    pub fn is_browser(&self, window: &WindowFacts<'_>) -> bool {
+        self.app(window).is_some_and(|app| app.category == Category::Browser)
+    }
+
+    fn app(&self, window: &WindowFacts<'_>) -> Option<&AppEntry> {
+        let process = process_key(window.process);
+        let package = package_key(window.app_id);
+        let class = window.class.to_ascii_lowercase();
+        self.apps.iter().find(|app| {
+            let named = app.processes.contains(&process)
+                || package.as_ref().is_some_and(|package| names(&app.packages, package))
+                || app.classes.contains(&class);
+            named && (app.titles.is_empty() || app.titles.iter().any(|t| t == window.title))
+        })
     }
 
     /// Whether a process of the recorder category runs under this name.

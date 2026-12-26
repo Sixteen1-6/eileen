@@ -22,6 +22,8 @@
 //! - When not everything fits, the top levels come first, and every ten elements side by side
 //!   count as one level. So a list of thousands of rows leaves room for the rest of the window,
 //!   and what is left out is counted where it is. The next `page` goes on in the same order.
+//! - A list can have rows out of sight for which its app makes no elements. UI Automation has a
+//!   pattern for such a list, `ItemContainer`, and the answer names those that say they are one.
 //! - A name is text from the screen, so it cannot be trusted: it stands in quotes, with quotes and
 //!   line breaks escaped, and cannot pass for another line.
 //!
@@ -136,13 +138,18 @@ pub fn read_limits(call: &DesktopTree) -> Result<TreeLimits, TreeError> {
     Ok(TreeLimits { max_depth: READ_DEPTH, max_nodes })
 }
 
-/// The answer to `call` from the read it is about.
+/// The answer to `call` from the read it is about, with a `note` on that at the end.
 ///
 /// # Errors
 ///
 /// [`TreeError::UnknownElement`] and [`TreeError::PastLastPage`] for a part that is not there.
-pub fn answer(id: SnapshotId, tree: &ElementTree, call: &DesktopTree) -> Result<Answer, TreeError> {
-    let outline = Outline::new(id, tree, call)?;
+pub fn answer(
+    id: SnapshotId,
+    tree: &ElementTree,
+    call: &DesktopTree,
+    note: &str,
+) -> Result<Answer, TreeError> {
+    let outline = Outline { note, ..Outline::new(id, tree, call)? };
     let page = outline.page(call.page.map_or(1, usize::from))?;
     let text = page.to_string();
     let element = |(at, parent): (&usize, &Option<usize>)| {
@@ -233,10 +240,14 @@ struct Outline<'a> {
     elements: Vec<Placed<'a>>,
     /// Whether the window holds more than was read.
     is_cut: bool,
+    /// What else there is to say about the read.
+    note: &'a str,
     top: Option<usize>,
     query: Option<Query>,
     /// How many elements the call is about, with a line or not.
     within: usize,
+    /// The lists among them that can have rows out of sight.
+    lists: Vec<u32>,
     lines: BTreeMap<usize, Line>,
     /// The elements the call asks for.
     asked: Vec<usize>,
@@ -285,9 +296,11 @@ impl<'a> Outline<'a> {
             id,
             elements,
             is_cut: tree.truncated,
+            note: "",
             top,
             query: call.query.as_deref().and_then(Query::new),
             within: 0,
+            lists: Vec::new(),
             lines: BTreeMap::new(),
             asked: Vec::new(),
             order: Vec::new(),
@@ -312,12 +325,14 @@ impl<'a> Outline<'a> {
         let window = self.elements.first().map_or(0, |window| area(window.info));
         // For each element so far: whether the call is about it, and the line at or above it.
         let mut read: Vec<(bool, Option<usize>)> = Vec::with_capacity(self.elements.len());
-        for (at, Placed { info, parent, is_empty, .. }) in self.elements.iter().enumerate() {
+        for (at, Placed { index, info, parent, is_empty }) in self.elements.iter().enumerate() {
             let parent = parent.and_then(|parent| read.get(parent)).copied();
             let is_top = self.top.map_or_else(|| parent.is_none(), |top| top == at);
             let (is_within, under) = parent.unwrap_or((false, None));
             let is_within = is_within || is_top;
             self.within += usize::from(is_within);
+            let hides_rows = is_within && can_hide_rows(info);
+            self.lists.extend(hides_rows.then_some(*index));
             let name = if is_within { name(info) } else { String::new() };
             let over = under.and_then(|under| self.lines.get(&under));
             let says_more = !name.is_empty() && over.is_none_or(|over| over.name != name);
@@ -327,6 +342,7 @@ impl<'a> Outline<'a> {
                     || says_more
                     || is_drawn
                     || info.is_password
+                    || hides_rows
                     || !tools(info).is_empty()
                     || self.query.as_ref().is_some_and(|query| query.finds(info)));
             if holds_line {
@@ -498,7 +514,21 @@ impl<'a> Page<'a> {
             }
             f.write_char('\n')?;
         }
-        Ok(())
+        self.name_lists(f)?;
+        f.write_str(self.outline.note)
+    }
+
+    /// Names the lists that can have rows nobody has read, the first few of them.
+    fn name_lists(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let lists = &self.outline.lists;
+        if lists.is_empty() {
+            return Ok(());
+        }
+        f.write_str("Rows out of sight were not read. These can have some:")?;
+        for list in lists.iter().take(PLACE) {
+            write!(f, " {list}")?;
+        }
+        f.write_str(if lists.len() > PLACE { " ...\n" } else { "\n" })
     }
 }
 
@@ -571,6 +601,16 @@ pub(crate) fn clean(text: &str, longest: usize) -> String {
 
 fn area(info: &ElementInfo) -> u64 {
     u64::from(info.rect.w) * u64::from(info.rect.h)
+}
+
+/// Whether an element is a list that can have rows out of sight, which nobody can read.
+pub(crate) fn can_hide_rows(info: &ElementInfo) -> bool {
+    info.patterns.iter().any(|pattern| pattern == "ItemContainer")
+}
+
+/// Whether an element can be pressed, as its line in an outline says.
+pub(crate) fn is_pressable(info: &ElementInfo) -> bool {
+    tools(info).contains(&"click")
 }
 
 /// The tools an element answers to, by the patterns it supports.

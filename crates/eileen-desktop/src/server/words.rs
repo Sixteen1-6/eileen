@@ -5,8 +5,9 @@
 
 use std::fmt::{self, Display, Write as _};
 
+use eileen_contracts::core_io::Verification;
 use eileen_contracts::desktop::{
-    ElementInfo, Monitor, PresentationState, Rect, Selection, WindowInfo,
+    ElementInfo, Monitor, PresentationState, Rect, Selection, WindowInfo, WindowRef,
 };
 use eileen_contracts::tools::ResultBudget;
 use eileen_contracts::tools::brain::Detail;
@@ -16,7 +17,9 @@ use eileen_contracts::tools::desktop::{
 use eileen_platform::WindowPlacement;
 
 use super::Failure;
+use super::consent::Question;
 use super::desk::Look;
+use super::press::{After, Came};
 use crate::selection::MAX_SELECTION_CHARS;
 use crate::specs::BUDGET;
 use crate::state::Field;
@@ -147,7 +150,12 @@ pub(super) fn windows(windows: &[WindowInfo], minimized: usize, are_screens_know
 }
 
 /// Which of the conditions of a wait holds, and what it found. What the first look shows can be old.
-pub(super) fn happened(condition: u8, found: &WaitMatch, at_first: bool) -> String {
+pub(super) fn happened(
+    condition: u8,
+    found: &WaitMatch,
+    at_first: bool,
+    can_be_hidden: bool,
+) -> String {
     let what = match found {
         WaitMatch::Window(window) => Line { window, with_place: true }.to_string(),
         WaitMatch::WindowClosed { hwnd } if at_first => format!("no window has the hwnd {hwnd}"),
@@ -161,7 +169,9 @@ pub(super) fn happened(condition: u8, found: &WaitMatch, at_first: bool) -> Stri
         }
     };
     let holds = if at_first { "held at the first look already" } else { "holds" };
-    format!("conditions[{condition}] {holds}: {what}\n")
+    let is_gone = matches!(found, WaitMatch::ElementGone { .. });
+    let but = if is_gone && can_be_hidden { ", unless it is in a row out of sight" } else { "" };
+    format!("conditions[{condition}] {holds}: {what}{but}\n")
 }
 
 /// That the time of a wait is up, with what nobody could tell by then: `failed` names the looks
@@ -188,6 +198,11 @@ pub(super) fn nothing_happened(
     );
     lines.join("\n") + "\n"
 }
+
+/// Why an outline of a browser's window has no page.
+pub(super) const NO_PAGE: &str = "Nothing on this browser's page was read: it is blank, or the \
+                                  browser has not said yet what is there. Read the window again in \
+                                  a few seconds.\n";
 
 /// Under which number the last read of a wait is kept.
 pub(super) fn kept(hwnd: i64, id: SnapshotId) -> String {
@@ -237,6 +252,65 @@ pub(super) fn closed(hwnd: i64, is_closed: bool) -> String {
         "is still open: its app may be asking the user something, so look at the windows"
     };
     format!("hwnd {hwnd} {what}.\n")
+}
+
+/// Why the user has to say yes first.
+pub(super) fn reasons(question: &Question) -> String {
+    let mut reasons: Vec<_> = question.reasons.iter().map(|reason| reason.why()).collect();
+    reasons.dedup();
+    reasons.join(", and ")
+}
+
+/// What was pressed, and what came of it as far as anybody knows.
+pub(super) fn pressed(
+    (kind, name): (&str, &str),
+    hwnd: i64,
+    checked: &Verification,
+    after: Option<After>,
+) -> String {
+    let now = stands(kind, checked);
+    let pressed = format!("Pressed {} {} in hwnd {hwnd}.{now}", word(kind), quoted(name, SHORT));
+    let Some(After { came, is_closed, is_asked }) = after else {
+        return pressed + " What is in front now is not known.\n";
+    };
+    let window = |now: Option<WindowRef>| {
+        now.map_or_else(|| "no window".to_owned(), |now| format!("hwnd {}", now.hwnd))
+    };
+    let came = match came {
+        Came::Nothing => String::new(),
+        Came::Other(now) => format!(" In front now: {}.", window(now)),
+        Came::InTheWay { now, is_back } => {
+            let back = match is_back {
+                Some(true) => "The user's window is back there",
+                Some(false) => "The user's window did not come back",
+                None => "Whether the user's window is back is not known",
+            };
+            format!(" That put {} in front. {back}.", window(now))
+        }
+    };
+    let closed = if is_closed { " That window is closed now." } else { "" };
+    let asked = " The system asks the user for their finger or password now.";
+    let asked = if is_asked { asked } else { "" };
+    format!("{pressed}{closed}{came}{asked}\n")
+}
+
+/// How a control stands once it was pressed, as far as the platform says ([`super::press`]).
+fn stands(control: &str, checked: &Verification) -> String {
+    let is_switch = matches!(control, "Button" | "CheckBox");
+    let is_on = checked.observed.get().as_bool();
+    let now = is_on.map_or("", |is_on| match (is_on, is_switch) {
+        (true, true) => " It is on now.",
+        (false, true) => " It is off now.",
+        (true, false) => " It is chosen now.",
+        (false, false) => " It is not chosen now.",
+    });
+    match checked.kind.as_str() {
+        "is_on" if is_on.is_none() => " It is partly on now.".to_owned(),
+        "is_on" => now.to_owned(),
+        "begun" => format!(" Its app is not done with that yet.{now}"),
+        "gone" => " It is gone now.".to_owned(),
+        _ => String::new(),
+    }
 }
 
 /// How loud the computer is, after a change or as it was before.

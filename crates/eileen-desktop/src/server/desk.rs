@@ -189,11 +189,21 @@ impl Desk {
         patience: Deadline,
         ask: impl FnOnce(Deadline) -> Result<T, PlatformError>,
     ) -> Result<T, Failure> {
+        Ok(self.put(window, patience, ask)??)
+    }
+
+    /// The same for what may change something: its own error tells whether it can have done so.
+    pub(super) fn put<T>(
+        &self,
+        window: WindowRef,
+        patience: Deadline,
+        ask: impl FnOnce(Deadline) -> Result<T, PlatformError>,
+    ) -> Result<Result<T, PlatformError>, Failure> {
         // Which of an app's threads answers for a window is only known to the backend.
         let app = App { process: window.pid, thread: window.pid };
         if patience == QUICK {
             lock(&self.hangs).check(app, false, self.now())?;
-            return Ok(ask(patience)?);
+            return Ok(ask(patience));
         }
         lock(&self.hangs).admit(app, false, self.now())?;
         let answer = ask(patience);
@@ -201,7 +211,7 @@ impl Desk {
         let is_late = matches!(answer, Err(PlatformError::DeadlineExceeded { .. }));
         let ended = if is_late { Ended::GaveUp } else { Ended::Answered };
         lock(&self.hangs).ended(app, ended, self.now());
-        Ok(answer?)
+        Ok(answer)
     }
 
     /// The number of a look: that of the look before it when the two say the same, and otherwise

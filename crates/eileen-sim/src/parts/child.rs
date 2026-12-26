@@ -182,12 +182,7 @@ fn sends(which: SidecarId, input: &Input) -> bool {
     }
     let voice = matches!(
         input,
-        Input::Voice(
-            VoiceEvent::ClauseReady { .. }
-                | VoiceEvent::SpeakDone { .. }
-                | VoiceEvent::Judge(_)
-                | VoiceEvent::Judged { .. }
-        )
+        Input::Voice(VoiceEvent::ClauseReady { .. } | VoiceEvent::SpeakDone { .. })
     );
     voice && which == SidecarId::Speech
 }

@@ -14,12 +14,12 @@ use eileen_sim::{BrainReply, Profile, World};
 
 const FOLLOW_UP: &str = "and what about the streams";
 
-pub(super) fn step(world: &mut World, input: Input) {
+fn step(world: &mut World, input: Input) {
     let outcome = world.step(input);
     assert_eq!(outcome.violation, None, "{}", outcome.line);
 }
 
-pub(super) fn settle(world: &mut World, ms: u64) {
+fn settle(world: &mut World, ms: u64) {
     for outcome in world.settle(ms) {
         assert_eq!(outcome.violation, None, "{}", outcome.line);
     }
@@ -27,18 +27,13 @@ pub(super) fn settle(world: &mut World, ms: u64) {
 }
 
 /// The user speaks `text` as turn `n`: speech starts, 400 ms later the turn ends.
-pub(super) fn say(world: &mut World, n: u64, text: &str) -> TurnId {
+fn say(world: &mut World, n: u64, text: &str) -> TurnId {
     let turn = TurnId::from_parts(world.now_ms(), u128::from(n));
     step(
         world,
         Input::Voice(VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 }),
     );
     settle(world, 400);
-    end_of_turn(world, turn, text);
-    turn
-}
-
-pub(super) fn end_of_turn(world: &mut World, turn: TurnId, text: &str) {
     let end = VoiceEvent::EndOfTurn {
         turn,
         text: Personal::new(text.to_owned()),
@@ -51,6 +46,7 @@ pub(super) fn end_of_turn(world: &mut World, turn: TurnId, text: &str) {
         frame: 0,
     };
     step(world, Input::Voice(end));
+    turn
 }
 
 /// What came of the follow-up: its turn, what Eileen said and the turn's bus events.
@@ -256,7 +252,7 @@ fn an_answer_that_room_talk_cut_is_finished() {
 }
 
 /// Runs until she has begun to speak since effect `from`.
-pub(super) fn until_she_speaks(world: &mut World, from: usize) {
+fn until_she_speaks(world: &mut World, from: usize) {
     for _ in 0..100 {
         if !said_since(world, from).is_empty() {
             return;
@@ -316,7 +312,7 @@ fn a_follow_up_needs_the_name_while_a_video_plays() {
 }
 
 /// The messages the brain got since effect `from`.
-pub(super) fn asked_since(world: &World, from: usize) -> Vec<String> {
+fn asked_since(world: &World, from: usize) -> Vec<String> {
     let mut asked = Vec::new();
     for effect in world.effects().iter().skip(from) {
         if let Effect::Brain(BrainCmd::Turn { message, .. }) = &effect.body {
@@ -327,7 +323,7 @@ pub(super) fn asked_since(world: &World, from: usize) -> Vec<String> {
 }
 
 /// What she said since effect `from`.
-pub(super) fn said_since(world: &World, from: usize) -> String {
+fn said_since(world: &World, from: usize) -> String {
     let mut said = Vec::new();
     for effect in world.effects().iter().skip(from) {
         if let Effect::Speech(SpeechCmd::Speak { clauses, .. }) = &effect.body {

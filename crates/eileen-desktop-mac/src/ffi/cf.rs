@@ -47,8 +47,11 @@ unsafe extern "C" {
 #[derive(Debug, PartialEq)]
 pub(super) struct Owned(NonNull<c_void>);
 
-// SAFETY: any thread may hold an object of Core Foundation's and give it back. None of them changes here,
-// and a window that is kept is asked by one thread at a time.
+// SAFETY: any thread may hold an object of Core Foundation's and give it back, and none of them changes
+// here but for an element of Accessibility's, which has the time that its next question may take. Two
+// calls can ask the same one at once. The headers do not say whether they may. An engineer of Apple's
+// accessibility wrote that it is no trouble:
+// https://lists.apple.com/archives/accessibility-dev/2012/Dec/msg00025.html
 unsafe impl Send for Owned {}
 
 impl Owned {
@@ -112,14 +115,17 @@ impl<'a> Value<'a> {
 
     /// The text, or as much of a long one as anybody here reads.
     pub(super) fn text(self) -> Option<String> {
-        /// In UTF-16 units.
-        const MOST: isize = 1 << 16;
+        self.start(1 << 16)
+    }
+
+    /// The text up to `most` UTF-16 units of it.
+    pub(super) fn start(self, most: isize) -> Option<String> {
         // SAFETY: it takes nothing.
         if self.kind() != unsafe { CFStringGetTypeID() } {
             return None;
         }
         // SAFETY: a string.
-        let length = unsafe { CFStringGetLength(self.as_ptr()) }.min(MOST);
+        let length = unsafe { CFStringGetLength(self.as_ptr()) }.min(most);
         let mut units = vec![0; usize::try_from(length).ok()?];
         let range = Range { start: 0, length };
         // SAFETY: a string, a range inside it, and room for as many units.
@@ -162,19 +168,23 @@ impl<'a> Value<'a> {
         is_number && unsafe { CFNumberGetValue(self.as_ptr(), kind, room) } != 0
     }
 
-    /// What the array holds, in order.
+    /// What the array holds, in order. What is no array holds nothing.
     pub(super) fn items(self) -> impl Iterator<Item = Self> {
+        self.list().into_iter().flatten()
+    }
+
+    /// What the array holds, in order, or `None` for what is no array.
+    pub(super) fn list(self) -> Option<impl Iterator<Item = Self>> {
         // SAFETY: it takes nothing.
-        let count = if self.kind() == unsafe { CFArrayGetTypeID() } {
-            // SAFETY: an array.
-            unsafe { CFArrayGetCount(self.as_ptr()) }
-        } else {
-            0
-        };
-        (0..count).filter_map(move |nth| {
+        if self.kind() != unsafe { CFArrayGetTypeID() } {
+            return None;
+        }
+        // SAFETY: an array.
+        let count = unsafe { CFArrayGetCount(self.as_ptr()) };
+        Some((0..count).filter_map(move |nth| {
             // SAFETY: the array, which holds more than `nth` objects and does not change.
             self.inside(unsafe { CFArrayGetValueAtIndex(self.as_ptr(), nth) })
-        })
+        }))
     }
 
     /// What the dictionary has under this name.
@@ -245,8 +255,10 @@ mod tests {
         for text in ["", "TextEdit", "Kalender für März", "日本語 and 👩‍🚀"] {
             assert_eq!(text_of(text).value().text().as_deref(), Some(text));
         }
-        let long = "x".repeat(70_000);
-        assert_eq!(text_of(&long).value().text().map(|text| text.len()), Some(65_536));
+        let long = text_of(&"x".repeat(70_000));
+        assert_eq!(long.value().text().map(|text| text.len()), Some(65_536));
+        assert_eq!(long.value().start(3).as_deref(), Some("xxx"));
+        assert_eq!(text_of("ok").value().start(3).as_deref(), Some("ok"));
     }
 
     /// The system can answer with something of another kind than its documents say.

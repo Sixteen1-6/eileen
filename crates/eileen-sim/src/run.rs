@@ -12,7 +12,6 @@ use eileen_stdx::rng::CoreRng;
 use crate::faults::{FaultError, Faults};
 use crate::inputs::Generator;
 use crate::invariants::Violation;
-use crate::parts::judge::Judge;
 use crate::profile::{Profile, ProfileError};
 use crate::world::World;
 
@@ -175,12 +174,6 @@ pub fn run_seed(profile: &Profile, seed: u64, steps: Option<u32>) -> Result<RunR
 pub fn run_bytes(profile: &Profile, seed: u64, data: &[u8], steps: u32) -> RunReport {
     let mut world = World::new(profile.clone(), seed);
     world.set_faults(Faults::live(seed, profile.faults));
-    // The judge draws from a fifth stream of the seed, after the parts'.
-    let mut judge = CoreRng::from_seed(seed);
-    for _ in 0..4 {
-        judge.jump();
-    }
-    world.set_judge(Judge::drawn(judge));
     let mut bytes = Unstructured::new(data);
     let mut generator = Generator::new(profile.barge_in_pct, profile.media_at_start);
     let max_step_ms = u64::from(profile.max_step_ms);

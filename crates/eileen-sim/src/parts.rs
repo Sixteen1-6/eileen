@@ -56,7 +56,6 @@ use eileen_contracts::jobs::{CallOrigin, Cost, JobKind, PaidCredits, Route, Turn
 use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
 use serde_json::{Value, json};
 
-pub mod judge;
 mod outage;
 pub(crate) mod paid;
 

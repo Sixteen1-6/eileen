@@ -348,7 +348,7 @@ async fn a_platform_that_hangs_is_not_asked_again_by_a_wait() {
 async fn a_wait_outlasts_its_time_by_no_more_than_its_tool_allows() {
     let (desktop, video) = exporting();
     let one_read = 4_999;
-    *lock(&desktop.screen.lasts) = Some(("tree", Duration::from_millis(one_read.into())));
+    lock(&desktop.screen.lasts).insert("tree", Duration::from_millis(one_read.into()));
     desktop.screen.always(move |screen, _| {
         let reads = lock(&screen.asked).iter().filter(|question| **question == "tree").count();
         if reads == 2 {
@@ -384,6 +384,42 @@ async fn a_long_text_is_searched_to_its_end() {
     assert!(output::<WaitForOutput>(answer).truncated, "a later search sees less");
 }
 
+/// Nobody can tell whether a file was deleted or only scrolled away.
+#[tokio::test(start_paused = true)]
+async fn what_may_be_out_of_sight_is_not_known_to_be_gone() {
+    let gone = wait(&json!([gone(1, "clip 1")]), 9_000);
+    for (patterns, unless) in
+        [(vec![], ""), (vec!["ItemContainer".to_owned()], ", unless it is in a row out of sight")]
+    {
+        let (desktop, video) = exporting();
+        let files = ElementInfo { patterns, ..element(&video, "List", "Files") };
+        let both = [files.clone(), element(&video, "ListItem", "clip 1")];
+        desktop.screen.fill(&video, &both);
+        let window = video.clone();
+        desktop.screen.after(6, move |screen| screen.fill(&window, &[files]));
+        let said = desktop.say("desktop_wait_for", gone.clone()).await;
+        let expected = format!("conditions[0] holds: the element was there and is gone{unless}\n");
+        assert!(said.starts_with(&expected), "{said}");
+        desktop.screen.fill(&video, &both);
+        let found = wait(&json!([there(1, "clip 1")]), 900);
+        let said = desktop.say("desktop_wait_for", found).await;
+        assert!(said.contains("clip 1") && !said.contains("unless"), "{said}");
+    }
+}
+
+/// What a page shows is there all the time, though its browser does not say so yet.
+#[tokio::test(start_paused = true)]
+async fn nothing_is_known_to_be_gone_from_a_page_that_nobody_has_read() {
+    let desktop = Desktop::new();
+    let app = window(1, "chrome.exe", "Upload");
+    desktop.screen.show(std::slice::from_ref(&app));
+    desktop.screen.fill(&app, &[element(&app, "Button", "Back")]);
+    let said = desktop.say("desktop_wait_for", wait(&json!([gone(1, "uploading")]), 900)).await;
+    let expected = "900 ms passed, and no look showed any of it.\nconditions[0] may hold all the \
+                    same: the window holds more than was read.\n";
+    assert!(said.starts_with(expected), "{said}");
+}
+
 #[tokio::test(start_paused = true)]
 async fn the_rest_of_a_large_element_can_be_had_as_the_answer_says() {
     let (desktop, video) = exporting();
@@ -409,7 +445,7 @@ async fn what_is_slow_to_answer_is_asked_less_often() {
     let element = wait(&json!([there(1, "finished")]), 4_000);
     for (question, args) in [("windows", for_window("player", 4_000)), ("tree", element)] {
         let (desktop, _) = exporting();
-        *lock(&desktop.screen.lasts) = Some((question, Duration::from_millis(300)));
+        lock(&desktop.screen.lasts).insert(question, Duration::from_millis(300));
         desktop.say("desktop_wait_for", args).await;
         let asked = desktop.screen.asked();
         assert_eq!(asked.iter().filter(|it| **it == question).count(), 5, "{question}");

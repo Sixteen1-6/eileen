@@ -2,7 +2,7 @@
 
 use std::io::{self, BufRead as _, BufReader, Read, Write as _};
 use std::rc::Rc;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError, sync_channel};
+use std::sync::mpsc::{Receiver, SyncSender, TryRecvError, sync_channel};
 use std::time::Duration;
 
 use eileen_contracts::hud::HudInput;
@@ -15,9 +15,7 @@ use eileen_trace::test_support::capture;
 
 use super::{click_on, long, numbered, reasons, says, surface};
 use crate::draw::Frame;
-use crate::process::{
-    RunError, STATES, read_lines, read_states, run, run_and_leave_within, write_lines,
-};
+use crate::process::{STATES, read_lines, read_states, run, write_lines};
 use crate::protocol::{LineError, MAX_LINE_BYTES, decode_input, decode_state, encode_state};
 use crate::session::tests::{at, muted, state};
 
@@ -106,92 +104,8 @@ fn the_hud_runs_on_two_pipes_until_the_core_closes_its_own() {
     });
     // Each click arrives as it is made, even when what writes them keeps some back.
     let to_core = io::BufWriter::new(to_core);
-    let (ended, ends) = sync_channel(1);
-    let hung = move || ended.try_send(()).unwrap();
-    let clock = ManualClock::new(at(0));
-    run_and_leave_within(HANG, || Ok(surface), from_core, to_core, &clock, hung).unwrap();
+    run(surface, from_core, to_core, &ManualClock::new(at(0))).unwrap();
     core.unwrap().join().unwrap();
-    // It is dropped and was never called.
-    assert_eq!(ends.recv_timeout(HANG), Err(RecvTimeoutError::Disconnected));
-}
-
-/// When Eileen crashes, nobody is left to end a HUD that hangs with its last picture on the screen.
-#[test]
-fn a_hud_whose_windows_hang_ends_once_the_core_is_gone() {
-    let (from_core, mut core_says) = io::pipe().unwrap();
-    let (tell, draws) = sync_channel(1);
-    let (go_on, until) = sync_channel::<()>(0);
-    let mut surface = surface();
-    surface.on_draw = Box::new(move || {
-        tell.try_send(()).unwrap();
-        assert_eq!(until.recv_timeout(HANG), Err(RecvTimeoutError::Disconnected));
-    });
-    let (ended, ends) = sync_channel(1);
-    let core = spawn_named("test-core", move || {
-        core_says.write_all(&numbered(1, &state())).unwrap();
-        draws.recv_timeout(HANG).unwrap();
-        // More than the core says to it until it would end the HUD, which can take 30 seconds.
-        for seq in 2..60 {
-            core_says.write_all(&numbered(seq, &state())).unwrap();
-        }
-        assert_eq!(ends.try_recv(), Err(TryRecvError::Empty), "the core would end it");
-        drop(core_says);
-        ends.recv_timeout(HANG).unwrap();
-        drop(go_on);
-    });
-    let (now, hung) = (Duration::ZERO, move || ended.try_send(()).unwrap());
-    let clock = ManualClock::new(at(0));
-    run_and_leave_within(now, || Ok(surface), from_core, io::sink(), &clock, hung).unwrap();
-    core.unwrap().join().unwrap();
-}
-
-/// The system may not answer while they are made, and then nothing else in the process goes on.
-#[test]
-fn a_hud_that_hangs_as_it_makes_its_windows_ends_once_the_core_is_gone() {
-    let from_core = io::Cursor::new(numbered(1, &state()));
-    let (ended, ends) = sync_channel(1);
-    let (now, hung) = (Duration::ZERO, move || ended.try_send(()).unwrap());
-    let nothing = PlatformError::Unavailable { what: "the screen" };
-    let make = || {
-        ends.recv_timeout(HANG).unwrap();
-        Err::<FakeHudSurface, _>(nothing.clone())
-    };
-    let clock = ManualClock::new(at(0));
-    let error = run_and_leave_within(now, make, from_core, io::sink(), &clock, hung).unwrap_err();
-    assert!(matches!(&error, RunError::Surface(why) if *why == nothing), "{error}");
-}
-
-/// Hands over `bytes`, and at the next read tells of that and waits for what is to come first.
-struct ThenWaits {
-    bytes: io::Cursor<Vec<u8>>,
-    read: SyncSender<()>,
-    until: Receiver<()>,
-}
-
-impl Read for ThenWaits {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let count = self.bytes.read(buf)?;
-        if count == 0 {
-            self.read.try_send(()).unwrap();
-            self.until.recv_timeout(HANG).unwrap();
-        }
-        Ok(count)
-    }
-}
-
-/// Nobody could be woken for it when it came.
-#[test]
-fn what_the_core_said_while_the_windows_were_made_shows_as_soon_as_they_are_there() {
-    let ((read, is_read), (drawn, until)) = (sync_channel(1), sync_channel(1));
-    let bytes = io::Cursor::new(encode_state(&state()).unwrap());
-    let from_core = ThenWaits { bytes, read, until };
-    let make = || {
-        is_read.recv_timeout(HANG).unwrap();
-        let mut surface = surface();
-        surface.on_draw = Box::new(move || drawn.try_send(()).unwrap());
-        Ok(surface)
-    };
-    run(make, from_core, io::sink(), &ManualClock::new(at(0)), || ()).unwrap();
 }
 
 /// The lines that reach the HUD from a core that writes `bytes`, and how often it is woken.
@@ -285,7 +199,7 @@ fn the_hud_ends_once_the_core_reads_no_more_clicks() {
     // The HUD tells the core that its pages turn, though nobody clicks. A pipe on Windows holds less
     // than this state, so nothing could write it there before the HUD reads.
     let from_core = io::Cursor::new(encode_state(&long()).unwrap()).chain(silence);
-    run(|| Ok(surface()), from_core, Broken, &ManualClock::new(at(0)), || ()).unwrap();
+    run(surface(), from_core, Broken, &ManualClock::new(at(0))).unwrap();
     drop(core);
 }
 

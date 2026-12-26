@@ -47,8 +47,7 @@ impl World {
     /// microphone is taken and forgets the turns the old core heard; its mute watch takes the
     /// snapshot's mute and the new device's capture, the watches of 2 and 3 forget the old
     /// core's utterance, invariant 11's forgets the old core's answers and turns, and invariant
-    /// 19's the question it waited for, which goes with its brain. Invariant 20's keeps which turns
-    /// the brain must never get.
+    /// 19's the question it waited for, which goes with its brain.
     pub fn restart_core_from(&mut self, snapshot: CoreSnapshotV1) {
         let muted = snapshot.muted;
         // The core's own counter (`eileen_core`'s `mute` module), absent from older snapshots.
@@ -78,7 +77,6 @@ impl World {
         self.speeds.core_restarted(muted);
         self.questions.core_restarted();
         self.credits.core_restarted(self.wall());
-        self.unnamed.core_restarted(muted);
         if self.facts.other_audio {
             let playing = Input::Activity(ActivityEvent::OtherAudio { playing: true });
             self.due.schedule(self.now_ms, playing);
