@@ -234,11 +234,6 @@ impl Speaker {
         unheard.map(|unheard| unheard.said.as_str())
     }
 
-    /// Whether `words` are from what was being said when the speaker went or she was stopped.
-    pub(super) fn was_saying(&self, words: &str) -> bool {
-        self.saying.as_ref().is_some_and(|saying| saying.text.contains(words))
-    }
-
     /// Whether the speaker left words that the line has to have.
     pub(super) fn left_words(&self) -> bool {
         self.unheard.as_ref().is_some_and(|unheard| !unheard.rest.is_empty())

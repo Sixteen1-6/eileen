@@ -4,8 +4,8 @@
 //! binary. WP4 builds it in parts; so far the process (`run`) on its real engines or the stub's
 //! (`engines`, `stub`) and its pipe (`connect`, `pipe`), listening and speaking (`stages`, `listen`,
 //! `outbox`, `silero`, `speaking`), the end of a turn (`turn`, `smart_turn`, `mel`), the models
-//! (`models`, `setup`), slow engines' threads (`lane`, `asr`, `voice`, `decoder`, `synth`,
-//! `judge`), the recognizer (`nemo_mel`, `transducer`, `nemotron`), `phonon`, `render`, and plans.
+//! (`models`, `setup`), slow engines' threads (`lane`, `asr`, `voice`, `decoder`, `synth`), the
+//! recognizer (`nemo_mel`, `transducer`, `nemotron`), the voice `phonon`, `render`, and plans.
 //!
 //! # Owns
 //!
@@ -43,7 +43,7 @@
 //! - A model is put in place, and given to an engine, only with the size and SHA-256 listed.
 //! - Engines take their pins from `models.toml` alone, the rows setup fetches (`models::tests`).
 //! - `silero` clears its memory every 5 s, in quiet only; a window it fails on reads as the last.
-//! - Nothing waits for `judge` or `smart_turn`: without 90 percent only silence ends a turn.
+//! - Nothing waits for `smart_turn`'s vote; without one of 90 percent only silence ends a turn.
 //! - Only `setup` uses the network: after the user's yes, over HTTPS, from the hosts listed.
 //! - Engines load one at a time where they run; a failed start names each missing file or slow one.
 //!
@@ -94,7 +94,6 @@ mod edges;
 mod engines;
 #[doc(hidden)]
 pub mod fuzz_entry;
-mod judge;
 mod lane;
 mod listen;
 mod mel;

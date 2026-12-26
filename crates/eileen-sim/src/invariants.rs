@@ -1,6 +1,6 @@
 //! The invariants of BUILD.md section 4.7, each a named function over the events and effects
 //! the run has produced so far. Their numbers are the section's, which regressions and
-//! acceptance lines cite. The world checks 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13, 19 and 20 after
+//! acceptance lines cite. The world checks 2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13 and 19 after
 //! every step ([`CHECKED`]); 2, 3 and 9's watches follow each input, effect and playback callback
 //! as it comes, so no trace is kept, and a replay runs the callbacks between its inputs as the run
 //! did. `turn::exhaustive` checks 2, 3, 9 and 10 after every input it enumerates
@@ -82,9 +82,6 @@
 //!   wrote no answer to, its words greyed. It is taken back only for something that takes its place
 //!   (`questions`). While no speaker works, what nobody heard of her words is on the HUD's line,
 //!   and the news of jobs beside it (`speaker`).
-//! - 20, `unnamed_speech_waits_for_the_judge`: words said without the name are sent to the judge, and
-//!   pass on its word, only when they were heard live and in quiet; they wait for it within
-//!   600 ms of the last request; and what it said no to never reaches the brain (`unnamed`).
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt;
@@ -110,7 +107,6 @@ mod rows;
 mod service;
 mod speaker;
 mod speeds;
-mod unnamed;
 
 pub(crate) use audio::CallWatch;
 pub use audio::{
@@ -131,7 +127,6 @@ pub(crate) use rows::{
     RowWatch, job_states_follow_the_graph, restarts_interrupt_jobs_and_repeat_no_id,
 };
 pub(crate) use speeds::SpeedsWatch;
-pub(crate) use unnamed::UnnamedWatch;
 
 /// The invariants the world checks after every step, by number and name.
 pub const CHECKED: &[(u8, &str)] = &[
@@ -150,7 +145,6 @@ pub const CHECKED: &[(u8, &str)] = &[
     (13, "spans_follow_the_table"),
     (19, QuestionWatch::NAME),
     (19, CreditsWatch::NAME),
-    (20, UnnamedWatch::NAME),
 ];
 
 /// The invariants `turn::exhaustive` checks after every input, by number and name (section

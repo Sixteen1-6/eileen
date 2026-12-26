@@ -123,7 +123,7 @@ impl MacGrounding {
 }
 
 /// The answer to what this crate does not read yet.
-const fn not_yet<T>(what: &'static str) -> Result<T, PlatformError> {
+pub(crate) const fn not_yet<T>(what: &'static str) -> Result<T, PlatformError> {
     Err(PlatformError::Unavailable { what })
 }
 

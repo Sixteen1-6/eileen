@@ -19,12 +19,19 @@
 //   last      one that closes, and whose app then does nothing until it has an answer
 //   hides     one that its app hides instead of closing it
 //   stuck     one that comes back from being minimized, and whose app then does nothing for 3 seconds
+//   controls  one with a control of each kind that a test reads, and a list of 1,000 rows
+//   presses   the same with buttons after which its app has something to ask or to do
+//   tiles     one with 1,000 tiles, of which a few are in sight
+//   fields    one to fill in, with the cursor in "Mine", where four letters are marked
+//   page      one that shows a web page, which has loaded before the window shows
+//   writes    one with a page to fill in, which says what is in its fields and where the cursor is
 //
 // The first is in front. While the folder holds a file called "open" it keeps a file "state" there:
 // its process, whether it is the app in front, how many orders it has carried out and the numbers of
 // its windows that show. An order is a line of the file "orders" there, such as "minimize 0" for its
-// first window. The app ends when "open" is gone, and after a minute in any case, so that a test which
-// is killed leaves nothing on the screen.
+// first window. What somebody presses or fills in is a line of the file "heard". The app ends when
+// "open" is gone, and after a minute in any case, so that a test which is killed leaves nothing on the
+// screen.
 //
 // With "hold" for its only window it opens nothing. It holds the Shift key down until "open" is gone, as
 // a hand on the keyboard does. With "send" it presses that key for as long, as a program does that types
@@ -32,6 +39,7 @@
 
 #import <AudioToolbox/AudioToolbox.h>
 #import <Cocoa/Cocoa.h>
+#import <WebKit/WebKit.h>
 
 static NSString *folder;
 static NSDate *end;
@@ -139,6 +147,275 @@ static NSWindow *opened(NSString *description);
 }
 @end
 
+static void hear(NSString *what) {
+    NSString *before = [NSString stringWithContentsOfFile:file(@"heard") encoding:NSUTF8StringEncoding error:nil];
+    NSString *all = [NSString stringWithFormat:@"%@%@\n", before ?: @"", what];
+    [all writeToFile:file(@"heard") atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
+// Hears what is pressed. "Ask" opens a sheet, whose "Done" closes it, and "Alert" a window without which
+// nothing else of the app can be used until its "Fine" closes it. "Again" there opens another one. After
+// "Wait" the app answers what it is asked and is done only when it ends. After "Sleep" it does nothing
+// for 3 seconds.
+@interface Ears : NSObject
+@end
+
+@implementation Ears
+- (void)press:(NSButton *)button {
+    BOOL isPopUp = [button isKindOfClass:NSPopUpButton.class];
+    NSString *title = isPopUp ? ((NSPopUpButton *)button).titleOfSelectedItem : button.title;
+    hear(title);
+    if ([title isEqualToString:@"Ask"]) {
+        NSWindow *sheet = opened(@"asks:0,0,300,160");
+        [sheet.contentView addSubview:[NSButton buttonWithTitle:@"Done" target:self action:_cmd]];
+        [button.window beginSheet:sheet completionHandler:^(NSModalResponse answer) { (void)answer; }];
+    } else if ([title isEqualToString:@"Done"]) {
+        [button.window.sheetParent endSheet:button.window];
+    } else if ([title isEqualToString:@"Alert"] || [title isEqualToString:@"Again"]) {
+        BOOL isFirst = [title isEqualToString:@"Alert"];
+        NSWindow *alert = opened(isFirst ? @"alert:520,80,300,160" : @"again:560,300,300,160");
+        NSMutableArray<NSView *> *buttons = [NSMutableArray array];
+        for (NSString *name in @[ @"Again", @"Fine" ]) {
+            [buttons addObject:[NSButton buttonWithTitle:name target:self action:_cmd]];
+        }
+        alert.contentView = [NSStackView stackViewWithViews:buttons];
+        [NSApp runModalForWindow:alert];
+        [alert orderOut:nil];
+    } else if ([title isEqualToString:@"Fine"]) {
+        [NSApp stopModal];
+    } else if ([title isEqualToString:@"Wait"]) {
+        while (isWanted()) takeAnEvent();
+    } else if ([title isEqualToString:@"Sleep"]) {
+        [NSThread sleepForTimeInterval:3];
+    }
+}
+@end
+
+// The rows of the list.
+@interface Rows : NSObject <NSTableViewDataSource, NSTableViewDelegate>
+@end
+
+@implementation Rows
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)table {
+    (void)table;
+    return 1000;
+}
+- (NSView *)tableView:(NSTableView *)table
+    viewForTableColumn:(NSTableColumn *)column
+                   row:(NSInteger)row {
+    (void)table, (void)column;
+    return [NSTextField labelWithString:[NSString stringWithFormat:@"Row %ld", (long)row]];
+}
+- (void)tableViewSelectionDidChange:(NSNotification *)note {
+    NSMutableArray<NSString *> *rows = [NSMutableArray array];
+    [((NSTableView *)note.object).selectedRowIndexes enumerateIndexesUsingBlock:^(NSUInteger row, BOOL *stop) {
+        (void)stop;
+        [rows addObject:[NSString stringWithFormat:@"%lu", (unsigned long)row]];
+    }];
+    hear([@"Row " stringByAppendingString:[rows componentsJoinedByString:@" and "]]);
+}
+@end
+
+@interface Tile : NSCollectionViewItem
+@end
+
+@implementation Tile
+- (void)loadView {
+    self.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, 80, 40)];
+    // The item itself does not keep it.
+    NSTextField *label = [NSTextField labelWithString:@""];
+    label.frame = NSMakeRect(4, 10, 72, 20);
+    [self.view addSubview:label];
+    self.textField = label;
+}
+@end
+
+@interface Tiles : NSObject <NSCollectionViewDataSource>
+@end
+
+@implementation Tiles
+- (NSInteger)collectionView:(NSCollectionView *)tiles numberOfItemsInSection:(NSInteger)section {
+    (void)tiles, (void)section;
+    return 1000;
+}
+- (NSCollectionViewItem *)collectionView:(NSCollectionView *)tiles
+     itemForRepresentedObjectAtIndexPath:(NSIndexPath *)path {
+    NSCollectionViewItem *tile = [tiles makeItemWithIdentifier:@"tile" forIndexPath:path];
+    tile.textField.stringValue = [NSString stringWithFormat:@"Tile %ld", (long)path.item];
+    return tile;
+}
+@end
+
+static NSView *tiles(void) {
+    NSCollectionView *all = [[NSCollectionView alloc] initWithFrame:NSMakeRect(0, 0, 400, 300)];
+    NSCollectionViewFlowLayout *layout = [[NSCollectionViewFlowLayout alloc] init];
+    layout.itemSize = NSMakeSize(80, 40);
+    all.collectionViewLayout = layout;
+    [all registerClass:Tile.class forItemWithIdentifier:@"tile"];
+    static Tiles *holds;
+    if (!holds) holds = [[Tiles alloc] init];
+    all.dataSource = holds;
+    NSScrollView *scroll = [[NSScrollView alloc] init];
+    scroll.documentView = all;
+    scroll.hasVerticalScroller = YES;
+    return scroll;
+}
+
+static NSTableView *list;
+static NSButton *save;
+
+static NSView *controls(BOOL areMore) {
+    static Ears *ears;
+    if (!ears) ears = [[Ears alloc] init];
+    SEL press = @selector(press:);
+    save = [NSButton buttonWithTitle:@"Save" target:ears action:press];
+    save.identifier = @"save-button";
+    NSButton *grey = [NSButton buttonWithTitle:@"Delete" target:ears action:press];
+    grey.enabled = NO;
+    NSButton *box = [NSButton checkboxWithTitle:@"Remember me" target:ears action:press];
+    NSTextField *town = [NSTextField textFieldWithString:@"Boston"];
+    town.placeholderString = @"Town";
+    town.toolTip = @"Where it goes";
+    NSTextField *secret = [NSSecureTextField textFieldWithString:@"hunter2"];
+    secret.placeholderString = @"Password";
+    NSTextField *beside = [NSTextField labelWithString:@"Street"];
+    NSTextField *street = [NSTextField textFieldWithString:@"Elm Street"];
+    street.accessibilityTitleUIElement = beside;
+    // It names a field too, and what is in that is no name.
+    secret.accessibilityTitleUIElement = street;
+    NSTextView *terms = [[NSTextView alloc] init];
+    terms.string = @"All rights reserved";
+    terms.editable = NO;
+    terms.accessibilityLabel = @"Terms";
+    [terms.widthAnchor constraintEqualToConstant:300].active = YES;
+    [terms.heightAnchor constraintEqualToConstant:20].active = YES;
+    NSPopUpButton *color = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [color addItemsWithTitles:@[ @"Red", @"Green" ]];
+    color.target = ears;
+    color.action = press;
+    NSSlider *slider = [NSSlider sliderWithValue:30 minValue:0 maxValue:100 target:nil action:nil];
+    slider.accessibilityLabel = @"Loudness";
+    static Rows *rows;
+    if (!rows) rows = [[Rows alloc] init];
+    list = [[NSTableView alloc] init];
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"name"];
+    column.title = @"Name";
+    [list addTableColumn:column];
+    list.dataSource = rows;
+    list.delegate = rows;
+    list.allowsMultipleSelection = YES;
+    NSScrollView *scroll = [[NSScrollView alloc] init];
+    scroll.documentView = list;
+    scroll.hasVerticalScroller = YES;
+    [scroll.widthAnchor constraintEqualToConstant:300].active = YES;
+    [scroll.heightAnchor constraintEqualToConstant:110].active = YES;
+    NSStackView *all = [NSStackView stackViewWithViews:@[
+        save, grey, box, [NSTextField labelWithString:@"Total: 5"], town,
+        [NSStackView stackViewWithViews:@[ beside, street ]], secret, terms, color, slider, scroll
+    ]];
+    all.orientation = NSUserInterfaceLayoutOrientationVertical;
+    for (NSString *title in areMore ? @[ @"Ask", @"Alert", @"Wait", @"Sleep" ] : @[]) {
+        [all addArrangedSubview:[NSButton buttonWithTitle:title target:ears action:press]];
+    }
+    return all;
+}
+
+static NSString *begun = @"what the user has begun";
+static NSTextField *mine;
+static NSTextView *note;
+
+// Hears what is in a field once nobody writes there any more, and where the slider stands.
+@interface Reads : NSObject <NSTextFieldDelegate>
+@end
+
+@implementation Reads
+- (void)controlTextDidEndEditing:(NSNotification *)end {
+    NSTextField *field = end.object;
+    hear([NSString stringWithFormat:@"%@ holds %@", field.accessibilityLabel, field.stringValue]);
+}
+- (BOOL)control:(NSControl *)control
+    didFailToFormatString:(NSString *)text
+         errorDescription:(NSString *)error {
+    (void)control, (void)text, (void)error;
+    return NO;
+}
+- (void)slide:(NSSlider *)slider {
+    hear([NSString stringWithFormat:@"%@ is at %g", slider.accessibilityLabel, slider.doubleValue]);
+}
+@end
+
+static NSTextView *paper(NSString *text) {
+    NSTextView *paper = [[NSTextView alloc] init];
+    paper.string = text;
+    [paper.heightAnchor constraintEqualToConstant:60].active = YES;
+    return paper;
+}
+
+static NSView *fields(void) {
+    static Reads *reads;
+    if (!reads) reads = [[Reads alloc] init];
+    mine = [NSTextField textFieldWithString:begun];
+    NSTextField *number = [NSTextField textFieldWithString:@"7"];
+    NSNumberFormatter *format = [[NSNumberFormatter alloc] init];
+    format.locale = [NSLocale localeWithLocaleIdentifier:@"en_US"];
+    format.numberStyle = NSNumberFormatterDecimalStyle;
+    number.formatter = format;
+    note = paper(@"");
+    NSSlider *slider = [NSSlider sliderWithValue:30
+                                        minValue:0
+                                        maxValue:100
+                                          target:reads
+                                          action:@selector(slide:)];
+    NSArray<NSView *> *all = @[
+        mine, [NSTextField textFieldWithString:@"Boston"], number,
+        [NSSecureTextField textFieldWithString:@"hunter2"], paper(@"Dear Kim"), note, slider
+    ];
+    NSArray<NSString *> *names = @[ @"Mine", @"Town", @"Number", @"Secret", @"Letter", @"Note", @"Loudness" ];
+    for (NSUInteger nth = 0; nth < all.count; nth++) {
+        all[nth].accessibilityLabel = names[nth];
+        [all[nth].widthAnchor constraintEqualToConstant:300].active = YES;
+        if ([all[nth] isKindOfClass:NSTextField.class]) ((NSTextField *)all[nth]).delegate = reads;
+    }
+    NSStackView *stack = [NSStackView stackViewWithViews:all];
+    stack.orientation = NSUserInterfaceLayoutOrientationVertical;
+    return stack;
+}
+
+// The user is in the middle of a word there.
+static void beginIn(NSWindow *window) {
+    if (mine.window != window) return;
+    [window makeFirstResponder:mine];
+    mine.currentEditor.selectedRange = NSMakeRange(5, 4);
+}
+
+static WKWebView *loaded(NSString *html) {
+    WKWebView *page = [[WKWebView alloc] init];
+    [page loadHTMLString:html baseURL:nil];
+    while (page.loading && isWanted()) takeAnEvent();
+    return page;
+}
+
+static NSView *page(void) {
+    return loaded(@"<title>Order</title><h1>Order something</h1>"
+                   "<button onclick=\"this.textContent = 'Ordered'\">Order</button>"
+                   "<ul><li>Paper</li></ul>"
+                   "<table><caption>Stock</caption><tr><td>Pens</td><td>5</td></tr>"
+                   "<tr onclick='this.remove()'><td>Ink</td><td>2</td></tr></table>"
+                   "<label>How many <input type=number value=3></label>");
+}
+
+static NSView *writes(void) {
+    NSString *first = [NSString stringWithFormat:@"<input id=mine aria-label=Mine value='%@'>", begun];
+    return loaded([first stringByAppendingString:
+        @"<input id=town aria-label=Town value=Boston><p id=says></p><script>"
+         "const [mine, town, says] = ['mine', 'town', 'says'].map((id) => document.getElementById(id));"
+         "let heard = 'nothing'; town.addEventListener('change', () => { heard = town.value; });"
+         "mine.focus(); mine.setSelectionRange(5, 9);"
+         "setInterval(() => { says.textContent = [mine.value, town.value, 'heard ' + heard,"
+         " 'cursor in ' + document.activeElement.id, mine.selectionStart, mine.selectionEnd]"
+         ".join(', '); }, 50);</script>"]);
+}
+
 static NSWindow *opened(NSString *description) {
     NSArray<NSString *> *parts = [description componentsSeparatedByString:@":"];
     NSArray<NSString *> *place = [parts[1] componentsSeparatedByString:@","];
@@ -174,6 +451,15 @@ static NSWindow *opened(NSString *description) {
     if (!late) late = [[Late alloc] init];
     if (!notch) notch = [[Notch alloc] init];
     if ([@[ @"sheet", @"question", @"last", @"hides", @"stuck" ] containsObject:kind]) window.delegate = asker;
+    if ([kind isEqualToString:@"controls"]) window.contentView = controls(NO);
+    if ([kind isEqualToString:@"presses"]) window.contentView = controls(YES);
+    if ([kind isEqualToString:@"tiles"]) window.contentView = tiles();
+    if ([kind isEqualToString:@"fields"]) window.contentView = fields();
+    if ([kind isEqualToString:@"page"]) window.contentView = page();
+    if ([kind isEqualToString:@"writes"]) {
+        window.contentView = writes();
+        [window makeFirstResponder:window.contentView];
+    }
     if ([kind isEqualToString:@"inside"]) window.delegate = inside;
     if ([kind isEqualToString:@"notch"]) window.delegate = notch;
     window.title = kind;
@@ -225,6 +511,26 @@ static void carryOut(NSString *order, NSArray<NSWindow *> *windows) {
         [window toggleFullScreen:nil];
         while (!isThere && isWanted()) takeAnEvent();
         [NSNotificationCenter.defaultCenter removeObserver:heard];
+    } else if ([verb isEqualToString:@"scroll"]) {
+        // The list, until this row shows.
+        [list scrollRowToVisible:number];
+    } else if ([verb isEqualToString:@"rename"]) {
+        // The button "Save" sends something from now on.
+        save.title = @"Send";
+    } else if ([verb isEqualToString:@"take"]) {
+        // The button "Save" out of its window. The app keeps it, as for the next time.
+        [save removeFromSuperview];
+    } else if ([verb isEqualToString:@"cursor"]) {
+        // Says where the user would write on in it, and how much is marked there.
+        NSTextView *writes = (NSTextView *)window.firstResponder;
+        BOOL isField = [writes isKindOfClass:NSTextView.class] && writes.isFieldEditor;
+        NSView *there = isField ? (NSView *)writes.delegate : (NSView *)writes;
+        NSRange marked = isField ? writes.selectedRange : NSMakeRange(0, 0);
+        hear([NSString stringWithFormat:@"cursor in %@ at %lu, %lu", there.accessibilityLabel,
+                                        (unsigned long)marked.location, (unsigned long)marked.length]);
+    } else if ([verb isEqualToString:@"write"]) {
+        // The user writes on in "Note".
+        [note insertText:@" and stamps" replacementRange:NSMakeRange(note.string.length, 0)];
     } else if ([verb isEqualToString:@"animate"]) {
         // What a screen reader or a tool like it turns on: a new size then shows by and by.
         [NSApp accessibilitySetValue:@YES forAttribute:@"AXEnhancedUserInterface"];
@@ -300,6 +606,7 @@ int main(int count, const char **arguments) {
         for (int nth = count - 1; nth > 1; nth--) {
             [windows insertObject:opened(@(arguments[nth])) atIndex:0];
             [windows[0] makeKeyAndOrderFront:nil];
+            beginIn(windows[0]);
         }
         NSUInteger done = 0;
         while (isWanted()) {

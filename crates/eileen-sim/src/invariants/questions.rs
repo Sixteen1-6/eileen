@@ -5,14 +5,12 @@
 //! - The step that routes it gives a sign that it was taken: the earcon, or the cue on the HUD's
 //!   line ([`CUE`]) while Eileen is muted, in a call or without her speech process. Without a
 //!   speaker the earcon is none, and an older line may stay for a question that may not be for
-//!   Eileen. Words that the judge of unnamed speech was not sure of, or said nothing about in time,
-//!   get no sign: she does not beep at a room that talks.
+//!   Eileen.
 //! - It is asked, in the step that routes it or, while the device still has to report where
 //!   Eileen's own speech stopped, within [`ASKED_WITHIN_MS`]. A newer question or a command may
 //!   take its place first. No words take the cue's place as it is asked: they would be older, such
-//!   as the rest of the reply that was stopped, and pass for the answer. When the question may not
-//!   be for Eileen, what no speaker took of her words does, and the answer to a command that she
-//!   had yet to say.
+//!   as the rest of the reply that was stopped, and pass for the answer. Only what no speaker took
+//!   of her words does, when the question may not be for Eileen.
 //! - The core waits for the question it sent last and for no other: that one has the only
 //!   `brain.turn` span open, and none is open once it ended or was taken back.
 //! - Its end is on its way from the moment it is sent: a `TurnDone` for it, or the `Exited` of the
@@ -57,7 +55,7 @@ use eileen_contracts::harness::{BrainCmd, BrainEvent, BrainSlot, ServiceProblem}
 use eileen_contracts::hud::{HudInput, HudPanel, HudState, MicState};
 use eileen_contracts::ids::{Envelope, JobId, SpeakId, TraceCtx, TurnId};
 use eileen_contracts::jobs::{CallOrigin, Job, JobKind, JobStatus};
-use eileen_contracts::speech::{Judgement, SpeechCmd, VoiceEvent};
+use eileen_contracts::speech::SpeechCmd;
 
 use super::anew::Messages;
 use super::says_something;
@@ -267,13 +265,9 @@ struct Step {
     /// The input is a timer. A reply stopped on one was stopped by the user's words, which leave its
     /// question with the brain; a mute or a call that stops one sends it on to the HUD.
     timer: bool,
-    /// The judge of unnamed speech said yes in this step.
-    yes: bool,
     /// The question that was routed, whether it may not be for Eileen, and whether the earcon came.
     taken: Option<TurnId>,
     unsure: bool,
-    /// The judge was not sure of it either, or was late, so it gets no sign.
-    silent: bool,
     earcon: bool,
     /// A question was sent, and in an earlier step the cue had said that it was taken.
     sent: bool,
@@ -290,8 +284,6 @@ struct Step {
     /// The HUD shows an answer that it did not show before, not even as a part of its line, or "go
     /// on" brought back what the jobs of a call came to.
     shown: bool,
-    /// She had yet to say the answer to a command.
-    unsaid: bool,
     /// What is wrong with how she goes on with the answer to a question.
     wrong: Option<(&'static str, TurnId)>,
     /// The question whose answer came on the HUD's line while she could have said it.
@@ -337,16 +329,12 @@ pub(crate) struct QuestionWatch {
     /// Routed to the brain and not sent yet.
     routed: Option<Routed>,
     asked: Option<Asked>,
-    /// The turn that the judge of unnamed speech was asked about last.
-    judged: Option<TurnId>,
     /// She may say the answer to the newest question, and has said none of it.
     aloud: bool,
     /// No call to the model got through since one failed.
     outage: Option<Outage>,
     /// Eileen's speech was stopped, and where is still to be reported.
     stopping: bool,
-    /// A command came since, so its answer waits for that.
-    commanded: bool,
     speaker: Speaker,
     /// What the HUD shows.
     hud: Option<HudState>,
@@ -417,8 +405,7 @@ impl QuestionWatch {
 
     /// Follows an input at `now_ms`, before the core steps on it.
     pub(crate) fn input(&mut self, now_ms: u64, input: &Input) {
-        let yes = matches!(input, Input::Voice(VoiceEvent::Judged { verdict: Judgement::Yes, .. }));
-        self.step = Step { timer: matches!(input, Input::Timer(_)), yes, ..Step::default() };
+        self.step = Step { timer: matches!(input, Input::Timer(_)), ..Step::default() };
         if let Input::Playback(event) = input {
             self.speaker.reports(now_ms, event, self.stopping);
         } else if let Input::Activity(ActivityEvent::MicInUseElsewhere(on)) = input {
@@ -487,13 +474,13 @@ impl QuestionWatch {
             Effect::Speech(SpeechCmd::Speak { speak, clauses, .. }) => {
                 self.speaks(ctx, *speak, clauses);
             }
-            Effect::Speech(SpeechCmd::Judge { turn, .. }) => self.judged = Some(*turn),
             Effect::Audio(AudioCmd::Earcon(Earcon::Routed)) => {
                 self.step.earcon = true;
                 // The one for her name said alone tells nothing of the question she works on, whose
                 // answer may be on the HUD's line since a mute.
                 if self.routed.is_some() {
-                    self.aloud = self.listens();
+                    self.aloud =
+                        self.hud.as_ref().is_some_and(|hud| hud.mic == MicState::Listening);
                 }
             }
             Effect::Brain(BrainCmd::Turn { slot: BrainSlot::Primary, turn, message, .. }) => {
@@ -579,12 +566,10 @@ impl QuestionWatch {
             if reason != "no_answer" {
                 let calls = self.routed.map(|older| older.calls).unwrap_or_default();
                 self.routed = ctx.turn.map(|turn| Routed { turn, at_ms, cued: false, calls });
+                self.aloud = false;
                 self.step.taken = ctx.turn;
                 self.step.unsure = reason == "addressee_unsure";
-                self.step.silent = self.step.unsure && !self.step.yes && ctx.turn == self.judged;
-                self.aloud = self.step.silent && self.listens();
                 self.step.replaced = true;
-                self.step.unsaid = std::mem::take(&mut self.commanded);
                 self.speaker.asked();
                 if !self.step.unsure {
                     self.speaker.gives_way();
@@ -606,7 +591,6 @@ impl QuestionWatch {
             }
         } else if let BusEvent::TurnRouted { route: TurnRoute::FastPath, reason } = event {
             self.speaker.asked();
-            self.commanded = self.stopping;
             match reason.as_str() {
                 // These leave a question alone; the last two were refused.
                 "unmute" | "unmute_by_hand" | "cancel_by_user_only" => {}
@@ -624,7 +608,7 @@ impl QuestionWatch {
         } else if let BusEvent::Speaking { speak, cause, .. } = event {
             self.speaker.begins(*speak, ctx, *cause == SpeakCause::Announcement);
         } else if let BusEvent::SpeakingStopped { speak, heard_chars, .. } = event {
-            (self.stopping, self.commanded) = (false, false);
+            self.stopping = false;
             self.speaker.stopped(*speak, *heard_chars);
         } else if let BusEvent::JobCompleted { job, summary, .. } = event {
             self.step.over = Some(*job);
@@ -635,10 +619,6 @@ impl QuestionWatch {
             self.step.over = Some(*job);
             self.step.unserved = cause_named(error).map(|_| *job);
         }
-    }
-
-    fn listens(&self) -> bool {
-        self.hud.as_ref().is_some_and(|hud| hud.mic == MicState::Listening)
     }
 
     /// Follows a row of `job`. The one of its end comes right after the event of it.

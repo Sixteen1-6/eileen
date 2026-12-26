@@ -79,50 +79,11 @@ fn an_earcon_is_a_sign_only_while_a_speaker_plays_it() {
     assert_eq!(waits.step(&other(), effects), Ok(()), "the device still has to report");
     let asked = vec![stopped(), sent(1), shows(Some("It rains. A lot."), None)];
     assert_eq!(waits.step(&other(), asked), Ok(()));
-    // The line may say no more than how many jobs ended in a call.
-    let mut after_a_call = History::default();
-    let ended = shows(Some("During the call, 2 jobs completed."), None);
-    assert_eq!(after_a_call.step(&LOST, vec![ended]), Ok(()));
-    let mut effects = asks(1);
-    effects[0] = routed(1, TurnRoute::Brain, "addressee_unsure");
-    assert_eq!(after_a_call.step(&other(), effects), Ok(()));
     // Without an earcon there is no such question: Eileen is muted, in a call or not listening.
     let mut deaf = History::default();
     assert_eq!(deaf.step(&LOST, vec![shows(older, None)]), Ok(()));
     let route = routed(1, TurnRoute::Brain, "addressee_unsure");
     broken(deaf.step(&other(), vec![route, sent(1)]), "nothing said so");
-}
-
-/// A command came in the moment before the device reported, so its answer was still to be said when
-/// somebody talked. The HUD has that answer, and none of what she was saying before.
-#[test]
-fn the_answer_to_a_command_that_she_had_yet_to_say_may_come_with_other_talk() {
-    let answer = "It's 3:05 pm.";
-    for (stops_first, commanded, line, fine) in [
-        (true, true, answer, true),
-        (true, true, "They carry water.", false),
-        (true, false, answer, false),
-        (false, true, answer, false),
-    ] {
-        let mut history = History::default();
-        let talk = vec![says_text(9, "Rivers are long. They carry water.")];
-        assert_eq!(history.step(&other(), talk), Ok(()));
-        let lost = if stops_first { vec![stops()] } else { vec![] };
-        assert_eq!(history.step(&LOST, lost), Ok(()));
-        if commanded {
-            let command = routed(2, TurnRoute::FastPath, "what_time");
-            assert_eq!(history.step(&other(), vec![command]), Ok(()));
-        }
-        let mut effects = takes(1);
-        effects[0] = routed(1, TurnRoute::Brain, "addressee_unsure");
-        effects.push(shows(Some(line), None));
-        let found = history.step(&other(), effects);
-        if fine {
-            assert_eq!(found, Ok(()));
-        } else {
-            broken(found, "nothing said so");
-        }
-    }
 }
 
 /// What comes, and what the core does about each.

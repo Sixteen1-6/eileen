@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use eileen_contracts::ids::{Personal, SpeakId, TraceCtx, TurnId};
 use eileen_contracts::speech::{
-    AudioFlags, Frame, FrameBody, FrameReader, JudgeState, PcmHeader, SpeechCheck,
-    SpeechCheckRequest, SpeechCmd, SpeechCommandFrame, TurnEndReason, VoiceEvent,
+    AudioFlags, Frame, FrameBody, FrameReader, PcmHeader, SpeechCheck, SpeechCheckRequest,
+    SpeechCmd, SpeechCommandFrame, TurnEndReason, VoiceEvent,
 };
 use eileen_stdx::clock::{Clock, SystemClock};
 use tokio::time::{Instant, timeout};
@@ -48,10 +48,10 @@ struct Run<S> {
 
 fn run(file: &str) -> Run<impl Stages> {
     let clock: Arc<dyn Clock> = Arc::new(SystemClock::new());
-    let Loaded { ears, detector, voice, judge, threads } =
+    let Loaded { ears, detector, voice, threads } =
         engines::stub(Script::new(file).unwrap(), &clock).unwrap();
     let speaking = Speaking::new(voice, Instant::now());
-    let stages = Speech::new(Listening::new(ears, detector, Counter::default()), speaking, judge);
+    let stages = Speech::new(Listening::new(ears, detector, Counter::default()), speaking);
     Run {
         stages,
         _threads: threads,
@@ -173,56 +173,6 @@ async fn a_short_pause_in_a_sentence_does_not_use_up_the_next_line() {
     assert_eq!(run.heard(1).await, ["Eileen, what time is it?"], "one sentence, one line");
     run.turn(800);
     assert_eq!(run.heard(1).await, ["stop"]);
-}
-
-/// The judge of unnamed speech is the real thread behind the pipe's stages, and only a line's mark
-/// decides. After no word of these lines does a turn wait for more, as it would after "the": the
-/// quiet here can be over before the next word is recognized.
-#[tokio::test]
-async fn a_line_s_mark_is_what_the_judge_says_and_is_not_heard() {
-    let mut run = run("@no want coffee?\n@yes  how far is mars\n@maybe so\nEileen, stop");
-    let sent = run.until(|sent| !sent.is_empty()).await;
-    assert_eq!(events(&sent).collect::<Vec<_>>(), [VoiceEvent::Judge(JudgeState::Ready)]);
-    for (n, (heard, said, verdict)) in (0..).zip([
-        ("want coffee?", "want coffee?", Judgement::No),
-        ("how far is mars", "and then how far is mars", Judgement::Yes),
-        ("@maybe so", "@maybe so", Judgement::Unsure),
-        ("Eileen, stop", "Eileen, stop", Judgement::Unsure),
-    ]) {
-        run.turn(800);
-        assert_eq!(run.heard(1).await, [heard]);
-        let turn = TurnId::from_parts(9, n);
-        let said = Personal::new(said.to_owned());
-        run.command(SpeechCmd::Judge { turn, said, before: Vec::new() });
-        let sent = run.until(|sent| !sent.is_empty()).await;
-        assert_eq!(events(&sent).collect::<Vec<_>>(), [VoiceEvent::Judged { turn, verdict }]);
-    }
-}
-
-/// The core sends the last [`JUDGE_CHARS`] characters of what was said.
-#[test]
-fn a_mark_holds_for_a_line_longer_than_what_the_judge_hears() {
-    let said = "så är det ".repeat(100);
-    let said = said.trim_end();
-    let mut marked = Script::new(&format!("@no {said}")).unwrap().marked().unwrap();
-    let heard = said.chars().skip(said.chars().count() - JUDGE_CHARS).collect::<String>();
-    assert_eq!(marked.verdict(&heard, &[]), Ok(Judgement::No));
-    assert_eq!(marked.verdict("så är det", &[]), Ok(Judgement::Unsure), "other words");
-}
-
-#[tokio::test]
-async fn a_file_without_a_mark_has_no_judge() {
-    let mut run = run("stop");
-    run.command(SpeechCmd::Judge {
-        turn: TurnId::from_parts(9, 9),
-        said: Personal::new("stop".to_owned()),
-        before: Vec::new(),
-    });
-    run.turn(800);
-    let events = run.events(1).await;
-    let of_the_judge =
-        |event: &VoiceEvent| matches!(event, VoiceEvent::Judge(_) | VoiceEvent::Judged { .. });
-    assert!(!events.iter().any(of_the_judge), "{events:?}");
 }
 
 #[tokio::test]

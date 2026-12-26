@@ -1,6 +1,7 @@
 //! Table tests of the tier decisions (WP5 acceptance 10): the categories, keys, send-like words
 //! and the Redactor on the path a tool call takes.
 
+use std::slice;
 use std::sync::Arc;
 
 use eileen_contracts::config::{DictationConfig, HotkeysConfig};
@@ -123,15 +124,15 @@ fn a_click_on_an_unnamed_icon_reads_the_button_it_sits_in() {
     let icon = element("Image", "");
     let send = element("Button", "Send");
     let bold = element("Button", "Bold");
-    let in_send = Target { container: Some(&send), ..allowed(chat, Some(&icon)) };
+    let in_send = Target { reached: slice::from_ref(&send), ..allowed(chat, Some(&icon)) };
     let assessment = assess(&in_send, &Input::Click);
     assert_eq!(assessment.reasons, [Reason::SendLikeControl], "the container reads Send");
-    let anywhere = Target { container: Some(&send), ..allowed(None, Some(&icon)) };
+    let anywhere = Target { reached: slice::from_ref(&send), ..allowed(None, Some(&icon)) };
     assert_eq!(assess(&anywhere, &Input::Click).reasons, [Reason::SendLikeControl], "any app");
     let lone = assess(&allowed(chat, Some(&icon)), &Input::Click);
     assert_eq!(lone.reasons, [Reason::UnreadableControl(Category::Chat)], "nobody can read it");
     assert_eq!(lone.tier, Tier::Consequential, "it may be the send button");
-    let in_bold = Target { container: Some(&bold), ..allowed(chat, Some(&icon)) };
+    let in_bold = Target { reached: slice::from_ref(&bold), ..allowed(chat, Some(&icon)) };
     assert_eq!(assess(&in_bold, &Input::Click).tier, Tier::Reversible, "a named container");
     assert_eq!(assess(&allowed(None, Some(&icon)), &Input::Click).tier, Tier::Reversible, "no app");
     let compose = element("Edit", "");
@@ -140,6 +141,30 @@ fn a_click_on_an_unnamed_icon_reads_the_button_it_sits_in() {
         let assessment = assess(&allowed(chat, Some(field)), &Input::Click);
         assert_eq!(assessment.tier, Tier::Reversible, "a click into a field presses nothing");
     }
+}
+
+/// A mail in a list shows who wrote it and what about. That is no name of a button, but an id that
+/// its app gave it is.
+#[test]
+fn what_a_row_shows_is_not_what_a_press_on_it_does() {
+    let mail = Some(Category::Mail);
+    let [row, by_id] = [None, Some("btn-delete")].map(|id| ElementInfo {
+        automation_id: id.map(|id| Untrusted::new(id.to_owned())),
+        ..element("DataItem", "Ana Confirm your order")
+    });
+    let shown = |row| Target { is_content: true, ..allowed(mail, Some(row)) };
+    assert_eq!(assess(&shown(&row), &Input::Invoke).reasons, [], "it can be read");
+    let named = assess(&allowed(mail, Some(&row)), &Input::Invoke);
+    assert_eq!(named.reasons, [Reason::SendLikeControl], "a name says what it does");
+    let [archive, delete] = ["Archive", "Delete"].map(|name| element("Button", name));
+    for (reached, reasons) in
+        [([&archive, &archive], vec![]), ([&archive, &delete], vec![Reason::SendLikeControl])]
+    {
+        let reached = reached.map(Clone::clone);
+        let target = Target { reached: &reached, ..shown(&row) };
+        assert_eq!(assess(&target, &Input::Invoke).reasons, reasons, "{reached:?}");
+    }
+    assert_eq!(assess(&shown(&by_id), &Input::Invoke).reasons, [Reason::SendLikeControl], "an id");
 }
 
 #[test]

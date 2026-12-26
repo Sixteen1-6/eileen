@@ -64,14 +64,11 @@ mod shown {
             ..TraceConfig::new(None)
         };
         let _trace = eileen_trace::init(ProcessKind::Hud, &config)?;
-        let make = || {
-            let mut surface = MacHudSurface::new()?;
-            surface.go_by_marks();
-            if !words.is_empty() {
-                surface.share();
-            }
-            Ok(surface)
-        };
+        let mut surface = MacHudSurface::new()?;
+        surface.go_by_marks();
+        if !words.is_empty() {
+            surface.share();
+        }
         let (from_story, to_hud) = io::pipe()?;
         let (from_hud, to_story) = io::pipe()?;
         let (click, clicks) = sync_channel(CLICKS);
@@ -81,8 +78,7 @@ mod shown {
         }
         spawn_named("demo-clicks", move || reads(from_hud, &click))?;
         spawn_named("demo-story", move || plays(to_hud, &clicks))?;
-        let hung = || std::process::abort();
-        Ok(process::run(make, from_story, to_story, clock::system(), hung)?)
+        Ok(process::run(surface, from_story, to_story, clock::system())?)
     }
 
     /// The demo's input, when it is a pipe from the program that started it.

@@ -10,6 +10,8 @@
 //! gone counts, and a new one does not. These are what it can have been chosen by ([`Chosen`]):
 //!
 //! - its own type, name and automation id, to the letter, and those of all that hold it;
+//! - what stands in it when it has no name and says by that what a press on it does. Here what is
+//!   new counts too, when it can be pressed itself or sends, deletes or decides;
 //! - the parts of the window's title;
 //! - the names nearest to it in its own part of the window. That is its row where others read
 //!   alike, such as the `Open` of each file, and otherwise the nearest part that says something. A
@@ -27,9 +29,9 @@
 //! moves, so these may, though not in what tells a row from the next one, or beside what decides.
 //! All else stops a caller, but not for ever. What has changed at a refusal ([`Refused::moving`])
 //! may do so again, because the caller has seen it and chose the same: mostly a number after one
-//! refusal, and a word after two. Beside what decides, and in what a row is called, no word ever
-//! may. What the caller has typed itself ([`Read::typed`]) does not count, and the hint at that
-//! field may go.
+//! refusal, and a word after two. Beside what decides, in what a row is called and in what says
+//! what a press does, no word ever may. What the caller has typed itself ([`Read::typed`]) does not
+//! count, and the hint at that field may go.
 //!
 //! [`Chosen::find`] judges a second read of the window. The element itself may have new names
 //! beside it. Where the app built it anew, or gave it to another item, the only other one takes
@@ -43,6 +45,7 @@
 //! `Delete`, nor that the very same elements now stand in another order.
 
 mod change;
+mod label;
 mod look;
 mod names;
 mod words;
@@ -53,6 +56,7 @@ use std::mem;
 use std::time::Duration;
 
 use eileen_contracts::desktop::{ElementInfo, Selector};
+use eileen_contracts::ids::Untrusted;
 use eileen_contracts::jobs::CallOrigin;
 use eileen_contracts::tools::desktop::{DesktopTree, ElementRef, SnapshotId};
 use eileen_platform::{ElementHandle, ElementTree};
@@ -63,7 +67,7 @@ use self::names::{ABOVE, LOOSE, MayChange, Names, ROW, STRICT};
 pub use self::words::DecidingWords;
 use crate::refind::{CELL, DOCUMENT, WINDOW, node};
 use crate::snapshots::{Moving, Read};
-use crate::tree::{Answer, TreeError, answer};
+use crate::tree::{Answer, TreeError, answer, is_pressable};
 
 /// The most elements that are read again one by one.
 const FEW: usize = 64;
@@ -193,6 +197,9 @@ pub struct Chosen<'a> {
     names: Names,
     /// The items next to the one that it is, or is in.
     list: Option<List>,
+    /// Those that say what a press on it does.
+    judged: Vec<usize>,
+    words: &'a DecidingWords,
     /// All the elements that count.
     counted: BTreeSet<usize>,
 }
@@ -215,13 +222,14 @@ impl<'a> Chosen<'a> {
     pub fn new(
         then: &'a Read,
         index: u32,
-        words: &DecidingWords,
+        words: &'a DecidingWords,
         waited: Duration,
     ) -> Result<Self, Refused> {
         let look = Look::new(&then.tree);
         let at = look.elements.iter().position(|element| element.index == index);
         let at = at.ok_or_else(|| Refused::whole(Stale::NoElement(index)))?;
-        let decides = words.decide(&look, at);
+        let judged = look.judged(at);
+        let decides = words.decide(&look, at, &judged);
         let is_field = look.get(at).is_some_and(|own| FIELDS.contains(&own.kind));
         let mut chosen = Self {
             then: look,
@@ -241,6 +249,8 @@ impl<'a> Chosen<'a> {
             names: Names::default(),
             list: None,
             counted: BTreeSet::from([0, at]),
+            judged,
+            words,
         };
         if at > 0 {
             chosen.look_around();
@@ -295,11 +305,51 @@ impl<'a> Chosen<'a> {
         self.moving = moving;
     }
 
+    /// What the element is called: its name, or what stands in it when it has none.
+    #[must_use]
+    pub fn label(&self) -> String {
+        self.then.say(&self.then.label(self.at).by).collect::<Vec<_>>().join(" ")
+    }
+
+    /// Whether that is what the element shows, as the sender and the subject are of a mail in a
+    /// list, and not what a press on it does.
+    #[must_use]
+    pub fn is_content(&self) -> bool {
+        self.then.label(self.at).is_content
+    }
+
+    /// What else a press on the element can reach, with what each is called: the nearest one
+    /// around it that can be pressed too, and what stands in its middle.
+    #[must_use]
+    pub fn reached(&self) -> Vec<ElementInfo> {
+        let called = |(at, by): (usize, Vec<usize>)| {
+            let name = Untrusted::new(self.then.say(&by).collect::<Vec<_>>().join(" "));
+            self.then.get(at).map(|own| ElementInfo { name, ..own.info.clone() })
+        };
+        self.then.reached(self.at).into_iter().filter_map(called).collect()
+    }
+
+    /// What the row says that the element is in, such as the file that a `Delete` stands beside.
+    #[must_use]
+    pub fn row_says(&self) -> Option<&'a str> {
+        let title = self.row.filter(|row| *row != self.at).map(|row| self.then.title(row));
+        let told = title.filter(|title| *title != self.at);
+        let told = told.or_else(|| self.told_by.first().copied());
+        told.and_then(|at| self.then.get(at)).map(|own| own.name).filter(|name| !name.is_empty())
+    }
+
+    /// The element among [`Self::witnesses`] as they are now.
+    #[must_use]
+    pub fn own<'n>(&self, now: &'n [Option<ElementInfo>]) -> Option<&'n ElementInfo> {
+        now.get(self.counted.iter().position(|at| *at == self.at)?)?.as_ref()
+    }
+
     /// The elements to read again to see whether anything has changed that counts. `None` when
-    /// these are many, or some have no handle of their own, so that the window has to be read.
+    /// these are many, when some have no handle of their own, and when something new could count, so
+    /// that the window has to be read.
     #[must_use]
     pub fn witnesses(&self) -> Option<Vec<ElementHandle>> {
-        if self.counted.len() > FEW {
+        if self.counted.len() > FEW || !self.then.is_told_by_its_name(self.at) {
             return None;
         }
         self.counted.iter().map(|at| self.handle(*at).cloned()).collect()
@@ -336,7 +386,8 @@ impl<'a> Chosen<'a> {
         let same = self.same(self.at, now);
         let found = same
             .filter(|_| self.counted.iter().all(|at| self.is_unchanged_in(now, *at)))
-            .or_else(|| self.one_of(now, same));
+            .or_else(|| self.one_of(now, same))
+            .filter(|found| self.does_the_same(now, *found));
         found.and_then(|at| now.get(at)).map(|found| found.index).ok_or_else(|| Refused {
             why: match (same, now.alike.is_empty()) {
                 (Some(_), _) => Stale::Changed,
@@ -346,6 +397,24 @@ impl<'a> Chosen<'a> {
             around: self.around(now),
             moving: self.moving_by(now),
         })
+    }
+
+    /// Whether a press on the one at `at` of a second read does the same. What said what it does
+    /// still says so, but for the numbers in it, and nothing has come to it that can be pressed
+    /// itself, or that sends, deletes or decides.
+    fn does_the_same(&self, now: &Look<'_>, at: usize) -> bool {
+        let judged = now.judged(at);
+        let was = || self.judged.iter().filter_map(|at| self.then.get(*at));
+        let is = || judged.iter().filter_map(|at| now.get(*at));
+        let says = |was: &Element<'_>, is: &Element<'_>| {
+            change(was.name, is.name, self.waited) <= Change::Numbers
+        };
+        let is_said = |was: &Element<'_>| is().any(|is| says(was, is));
+        let is_known = |is: &Element<'_>| {
+            let counts = is_pressable(is.info) || self.words.element_reads(is.info);
+            !counts || was().any(|was| was.id == is.id && says(was, is))
+        };
+        self.then.is_told_by_its_name(self.at) || (was().all(is_said) && is().all(is_known))
     }
 
     /// The one among the elements of a second read that read alike which has all that this one was
@@ -372,11 +441,19 @@ impl<'a> Chosen<'a> {
         now.find(self.handle(at)?)
     }
 
-    /// The elements of a read that have the words of the chosen one, and are held as it is.
+    /// The elements of a read that have the words of the chosen one, and are held as it is. It can
+    /// have others itself by now, if the caller has written into it.
     fn alike_in(&self, now: &Look<'_>) -> Vec<usize> {
         let Some(own) = self.then.get(self.at) else { return Vec::new() };
         let called = now.called(own.kind, own.name).iter().copied();
-        called.filter(|at| self.is_alike(now, *at)).collect()
+        let called: BTreeSet<usize> = called.chain(self.same(self.at, now)).collect();
+        called.into_iter().filter(|at| self.is_alike(now, *at)).collect()
+    }
+
+    /// Whether it is a field that the caller has written into since. Some apps call one by what
+    /// stands in it.
+    fn is_written(&self) -> bool {
+        self.handle(self.at).is_some_and(|own| self.typed.contains(own))
     }
 
     fn is_alike(&self, now: &Look<'_>, at: usize) -> bool {
@@ -426,6 +503,7 @@ impl<'a> Chosen<'a> {
     /// Whether an element that counts still has its name, as far as that may not change.
     fn is_called(&self, at: usize, was: &Element<'_>, name: &str) -> bool {
         let most = match self.names.most.get(&at) {
+            _ if at == self.at && self.is_written() => Change::Words,
             _ if at == self.at => Change::None,
             Some(most) => *most,
             None if was.item == Some(at) => self.most(at, ROW),
