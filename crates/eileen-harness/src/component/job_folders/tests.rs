@@ -13,7 +13,7 @@ use eileen_contracts::ids::WorkerSessionId;
 use eileen_contracts::jobs::JobKind;
 use tokio::runtime::Builder;
 
-use super::{JobFolders, MAKE_DEADLINE, REMEMBERED, folder_of};
+use super::{JobFolders, MAKE_DEADLINE, REMEMBERED, folder_of, make};
 use crate::locate::tests::Scratch;
 use crate::session::tests::coding_worker;
 use crate::session::{session_files, session_grounds};
@@ -212,6 +212,17 @@ async fn a_folder_that_cannot_be_made_is_an_error_that_names_no_path() {
     assert!(!shown.contains(".eileen") && !shown.contains(NAME), "{shown}");
     let relative = HarnessConfig { jobs_dir: Some("jobs".into()), ..HarnessConfig::default() };
     assert!(JobFolders::new(&relative).settle(spec(1, 1, NAME)).await.is_err(), "no full path");
+}
+
+/// Only a taken name moves on to the next number: any other failure is the one the job reports.
+#[test]
+fn a_folder_that_fails_for_another_reason_than_its_name_is_that_error_with_no_number_tried() {
+    let home = Scratch::new();
+    let root = jobs(home.path());
+    // The folder's parent is not there and is not made, so the disk says "not found".
+    let error = make(&root, &format!("gone/{NAME}")).unwrap_err();
+    assert_eq!(error.kind(), std::io::ErrorKind::NotFound, "not a name that is taken");
+    assert!(names(home.path()).is_empty(), "and nothing is made but the jobs folder");
 }
 
 #[tokio::test(start_paused = true)]
