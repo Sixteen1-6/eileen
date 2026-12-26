@@ -250,19 +250,17 @@ impl HarnessComponent {
             fault(ws, "a start for a session that still runs");
             return;
         }
-        let refused = if spec.session != ws {
-            fault(ws, "the spec names another session");
-            true
+        let refusal = if spec.session != ws {
+            Some("the spec names another session")
         } else if spec.route != Route::CLAUDE {
-            fault_with(ws, DriverError::RouteUnavailable { route: spec.route });
-            true
+            Some("the route is not available")
         } else if tasks.sessions.len() >= MAX_SESSIONS {
-            fault(ws, "too many sessions run already");
-            true
+            Some("too many sessions run already")
         } else {
-            false
+            None
         };
-        if refused {
+        if let Some(refusal) = refusal {
+            fault(ws, refusal);
             if tasks.refusals.len() >= MAX_SESSIONS {
                 fault(ws, "too many refusals wait for the core, so this exit was dropped");
                 return;

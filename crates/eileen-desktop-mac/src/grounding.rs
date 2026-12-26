@@ -37,7 +37,8 @@ pub struct MacGrounding {
 pub(crate) const NOT_ALLOWED: PlatformError = PlatformError::Refused {
     what: "reading what is open",
     reason: "macOS asks for the user's permission first: System Settings, Privacy & Security, \
-             Accessibility",
+             Accessibility, which macOS 27 calls Device Control and Data Access, and 27.3 System & App \
+             Protection Override",
 };
 
 impl MacGrounding {
@@ -103,7 +104,7 @@ impl MacGrounding {
         }
         let patience = Patience::new(system());
         self.answer(front, || ffi::is_full_screen(front, &patience))
-            .map_err(|_| PlatformError::DeadlineExceeded { call: "AXFullScreen" })
+            .map_err(|silence| silence.error("AXFullScreen"))
     }
 
     /// How a Safari marks a private window, in every language. An update can change the words, and the
@@ -122,7 +123,7 @@ impl MacGrounding {
 }
 
 /// The answer to what this crate does not read yet.
-const fn not_yet<T>(what: &'static str) -> Result<T, PlatformError> {
+pub(crate) const fn not_yet<T>(what: &'static str) -> Result<T, PlatformError> {
     Err(PlatformError::Unavailable { what })
 }
 

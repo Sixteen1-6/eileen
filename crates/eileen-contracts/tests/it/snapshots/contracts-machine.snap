@@ -1308,11 +1308,6 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "const": "speaker",
           "description": "The speaker check.",
           "type": "string"
-        },
-        {
-          "const": "judge",
-          "description": "The judge of unnamed speech.",
-          "type": "string"
         }
       ]
     },

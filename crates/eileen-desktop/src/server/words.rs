@@ -5,8 +5,9 @@
 
 use std::fmt::{self, Display, Write as _};
 
+use eileen_contracts::core_io::Verification;
 use eileen_contracts::desktop::{
-    ElementInfo, Monitor, PresentationState, Rect, Selection, WindowInfo,
+    ElementInfo, Monitor, PresentationState, Rect, Selection, WindowInfo, WindowRef,
 };
 use eileen_contracts::tools::ResultBudget;
 use eileen_contracts::tools::brain::Detail;
@@ -16,7 +17,9 @@ use eileen_contracts::tools::desktop::{
 use eileen_platform::WindowPlacement;
 
 use super::Failure;
+use super::consent::Question;
 use super::desk::Look;
+use super::press::{After, Came};
 use crate::selection::MAX_SELECTION_CHARS;
 use crate::specs::BUDGET;
 use crate::state::Field;
@@ -237,6 +240,57 @@ pub(super) fn closed(hwnd: i64, is_closed: bool) -> String {
         "is still open: its app may be asking the user something, so look at the windows"
     };
     format!("hwnd {hwnd} {what}.\n")
+}
+
+/// Why the user has to say yes first.
+pub(super) fn reasons(question: &Question) -> String {
+    let mut reasons: Vec<_> = question.reasons.iter().map(|reason| reason.why()).collect();
+    reasons.dedup();
+    reasons.join(", and ")
+}
+
+/// What was pressed, and what came of it as far as anybody knows.
+pub(super) fn pressed(
+    (kind, name): (&str, &str),
+    hwnd: i64,
+    checked: &Verification,
+    after: Option<After>,
+) -> String {
+    let now = stands(kind, checked);
+    let pressed = format!("Pressed {} {} in hwnd {hwnd}.{now}", word(kind), quoted(name, SHORT));
+    let Some(After { came, is_closed, is_asked }) = after else {
+        return pressed + " What is in front now is not known.\n";
+    };
+    let window = |now: Option<WindowRef>| {
+        now.map_or_else(|| "no window".to_owned(), |now| format!("hwnd {}", now.hwnd))
+    };
+    let came = match came {
+        Came::Nothing => String::new(),
+        Came::Other(now) => format!(" In front now: {}.", window(now)),
+        Came::InTheWay { now, is_back } => {
+            let back = if is_back { "is back there" } else { "did not come back" };
+            format!(" That put {} in front. The user's window {back}.", window(now))
+        }
+    };
+    let closed = if is_closed { " That window is closed now." } else { "" };
+    let asked = " The system asks the user for their finger or password now.";
+    let asked = if is_asked { asked } else { "" };
+    format!("{pressed}{closed}{came}{asked}\n")
+}
+
+/// How a control stands once it was pressed, as far as the platform says ([`super::press`]).
+fn stands(control: &str, checked: &Verification) -> &'static str {
+    let is_switch = matches!(control, "Button" | "CheckBox");
+    match (checked.kind.as_str(), checked.observed.get().as_bool()) {
+        ("is_on", Some(true)) if is_switch => " It is on now.",
+        ("is_on", Some(false)) if is_switch => " It is off now.",
+        ("is_on", Some(true)) => " It is chosen now.",
+        ("is_on", Some(false)) => " It is not chosen now.",
+        ("is_on", None) => " It is partly on now.",
+        ("gone", _) => " It is gone now.",
+        ("begun", _) => " Its app is not done with that yet.",
+        _ => "",
+    }
 }
 
 /// How loud the computer is, after a change or as it was before.

@@ -410,8 +410,6 @@ mod tests {
                 | VoiceEvent::SpeakerMatch { .. }
                 | VoiceEvent::Health { .. }
                 | VoiceEvent::VoiceLost { .. }
-                | VoiceEvent::Judge(_)
-                | VoiceEvent::Judged { .. }
                 | VoiceEvent::MicElsewhereAt { .. }) => {
                     panic!("the generator does not draw {other:?}")
                 }

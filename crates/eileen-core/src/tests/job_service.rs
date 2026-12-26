@@ -8,7 +8,7 @@ use eileen_contracts::harness::{
     AccountProblem, FailedCall, ServiceProblem, WorkerEvent, WorkerRefusal,
 };
 use eileen_contracts::ids::{JobId, Untrusted, WallTime, WorkerSessionId};
-use eileen_contracts::jobs::{Cost, Route};
+use eileen_contracts::jobs::Cost;
 use serde_json::json;
 
 use super::calls::microphone;
@@ -301,58 +301,6 @@ fn what_failed_some_agents_is_said_once_with_how_the_others_ended() {
             lines.extend(told_from(&mut h, &ended));
         }
         assert_eq!(lines, told);
-    }
-}
-
-/// The router sends every job of v0.1 to Claude, so the test puts one agent on its route itself.
-#[test]
-fn the_trouble_of_one_vendor_is_told_apart_from_another_s() {
-    let limit = "your Codex plan's limit is used up until 3:45 pm";
-    for (problem, claude, codex) in [
-        (OFFLINE, NOT_REACHED, "Codex could not be reached"),
-        (ServiceProblem::Busy, "Claude was having trouble", "Codex was having trouble"),
-        (LIMIT, LIMIT_TOLD, limit),
-    ] {
-        let mut h = Harness::new();
-        let (jobs, sessions) = at_work(&mut h, 3);
-        h.core.jobs.registry.get_mut(jobs[3]).unwrap().route = Route::CODEX;
-        let mut failed = Vec::new();
-        for session in sessions {
-            failed.extend(failures(&send(&mut h, session, gives_up(problem))));
-        }
-        let why = |index: usize, why: &str| (jobs[index], why.to_owned());
-        assert_eq!(failed[..3], [why(1, claude), why(2, claude), why(3, codex)]);
-        let told = told_from_now_on(&mut h).join(" ");
-        assert!(told.contains(claude) && told.contains(codex), "{told}");
-    }
-}
-
-/// The router sends every job of v0.1 to Claude, so the test puts the job on its route itself.
-#[test]
-fn a_worker_that_cannot_go_on_is_named_by_the_route_of_its_job() {
-    let account = |problem| WorkerEvent::Refused { reason: WorkerRefusal::Account(problem) };
-    let signed_out = WorkerEvent::AuthFailed { message: Untrusted::new("401".to_owned()) };
-    let not_there = WorkerEvent::Refused { reason: WorkerRefusal::CliNotFound };
-    let old = WorkerEvent::Refused { reason: WorkerRefusal::CliTooOld };
-    let off = account(AccountProblem::SubscriptionOff);
-    let cases = [
-        (not_there, "Eileen found no {} to start"),
-        (old, "{}'s program needs an update before Eileen can use it safely"),
-        (account(AccountProblem::Unpaid), "your {} account has a bill to pay or no credit left"),
-        (account(AccountProblem::OnHold), "your {} account is on hold"),
-        (account(AccountProblem::Unverified), "your {} account has to be verified first"),
-        (off, "your organization does not let {} use its plan"),
-        (signed_out, "{} is not signed in"),
-    ];
-    for (route, name) in [(Route::CODEX, "Codex"), (Route::new("qwen").unwrap(), "qwen")] {
-        for (event, why) in &cases {
-            let mut h = Harness::new();
-            let (job, session) = start(&mut h, "general", "the hello file");
-            h.core.jobs.registry.get_mut(job).unwrap().route = route;
-            let ended = h.step(Input::Worker(session, event.clone()));
-            let error = why.replace("{}", name);
-            assert_eq!(events(&ended), [&BusEvent::JobFailed { job, error }]);
-        }
     }
 }
 

@@ -10,7 +10,7 @@
 use eileen_contracts::bus::{BusEvent, TurnRoute};
 use eileen_contracts::core_io::{ActivityEvent, AudioCmd, Effect, Input, UserInput};
 use eileen_contracts::harness::BrainCmd;
-use eileen_contracts::hud::HudInput;
+use eileen_contracts::hud::MuteSeen;
 use eileen_contracts::ids::{Envelope, SpeakId, TurnId};
 use eileen_contracts::speech::{SpeechCmd, VoiceCalibration, VoiceEvent};
 use eileen_core::CoreConfig;
@@ -423,7 +423,7 @@ impl CallWatch {
 struct Mute {
     /// The mute the core announced (`MuteChanged`).
     announced: bool,
-    /// The mute the user last asked for (`SetMute`, `ToggleMute`, `MutePress`, the HUD's button).
+    /// The mute the user last asked for (`SetMute`, `ToggleMute`, `MutePress`).
     asked: bool,
     /// How many times the announced mute has changed: the core's own number for it, counted
     /// here from the announcements, never read from the core's HUD state.
@@ -441,8 +441,8 @@ pub struct MuteWatch {
     /// Since when capture is owed off for the mute the user asked for: from the ask, or from a
     /// core restart while that mute holds, until capture follows.
     capture_owed: Option<u64>,
-    /// The last input was a `MutePress` or a click on the HUD's "Muted" that may not end the mute
-    /// the core holds: until the next one, nothing may turn capture on.
+    /// A `MutePress` that did not see the mute the core holds was the last input: until the next
+    /// one, nothing may turn capture on.
     stale_press: bool,
 }
 
@@ -472,8 +472,8 @@ impl MuteWatch {
     }
 
     /// A copy without the mute's number, for hashing states of a search that makes no
-    /// `MutePress` and no click: only those read the number, so two states that differ in it
-    /// alone go on alike.
+    /// `MutePress`: only a press reads the number, so two states that differ in it alone go on
+    /// alike.
     #[must_use]
     pub(crate) fn unnumbered(&self) -> Self {
         Self { mute: Mute { epoch: 0, ..self.mute }, ..self.clone() }
@@ -508,11 +508,6 @@ impl MuteWatch {
         self.capture_owed = self.mute.asked.then(|| self.capture_owed.unwrap_or(now_ms));
     }
 
-    /// Whether the core holds the mute numbered `epoch`, and no other has that number.
-    const fn holds(&self, epoch: u64) -> bool {
-        self.mute.announced && self.mute.epoch == epoch && epoch != u64::MAX
-    }
-
     /// The user asked to mute (`true`) or to unmute.
     fn ask(&mut self, at_ms: u64, muted: bool) {
         self.mute.asked = muted;
@@ -537,21 +532,11 @@ impl MuteWatch {
             }
             AudioEvent::Input(Input::User(UserInput::MutePress { seen, .. })) => {
                 // It unmutes only the very mute it saw, by its number; every other press mutes.
-                let unmutes = seen.is_some_and(|seen| seen.muted && self.holds(seen.epoch));
+                let this_mute = MuteSeen { muted: true, epoch: self.mute.epoch };
+                let unmutes =
+                    self.mute.announced && self.mute.epoch != u64::MAX && *seen == Some(this_mute);
                 self.stale_press = !unmutes;
                 self.ask(at_ms, !unmutes);
-            }
-            AudioEvent::Input(Input::User(UserInput::Hud { input: HudInput::Mute, .. })) => {
-                self.ask(at_ms, true);
-            }
-            AudioEvent::Input(Input::User(UserInput::Hud {
-                input: HudInput::Unmute { epoch },
-                physical,
-            })) => {
-                // A hand's click ends the very mute it names. After any other, what was asked
-                // holds.
-                self.stale_press = !(*physical && self.holds(*epoch));
-                self.ask(at_ms, self.stale_press && self.mute.asked);
             }
             AudioEvent::Effect(Effect::Emit(BusEvent::MuteChanged { muted })) => {
                 if self.mute.announced != *muted {
@@ -563,7 +548,9 @@ impl MuteWatch {
                 return Err(Violation::new(
                     Self::N,
                     Self::NAME,
-                    format!("a press that did not see this mute turned capture on at {at_ms} ms"),
+                    format!(
+                        "a mute press that did not see this mute turned capture on at {at_ms} ms"
+                    ),
                 ));
             }
             AudioEvent::Effect(Effect::Audio(AudioCmd::SetCapture(on))) => {

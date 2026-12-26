@@ -1,10 +1,9 @@
-//! Mute presses that name what they saw, and clicks on the HUD's mic button, against the real core:
-//! invariant 9's watch counts the mute's changes from the core's announcements alone, and a press
-//! that did not see the mute the core holds never turns capture on, and a core resumed from a
-//! snapshot goes on from its number.
+//! Mute presses that name what they saw, against the real core: invariant 9's watch counts the
+//! mute's changes from the core's announcements alone, and a press that did not see the mute the
+//! core holds never turns capture on, and a core resumed from a snapshot goes on from its number.
 
 use eileen_contracts::core_io::{Input, UserInput};
-use eileen_contracts::hud::{HudInput, MicState, MuteSeen};
+use eileen_contracts::hud::{MicState, MuteSeen};
 use eileen_contracts::ids::PressId;
 
 use super::World;
@@ -60,24 +59,4 @@ fn the_watch_takes_the_mute_number_from_the_snapshot_a_core_resumes() {
     mute(&mut world, true);
     press(&mut world, 3, then);
     assert!(!muted(&world), "the resumed core goes on from that number, and unmutes it");
-}
-
-#[test]
-fn a_click_on_the_mic_button_mutes_or_ends_the_mute_it_names_and_the_watch_agrees() {
-    let mut world = World::new(Profile::default_profile().unwrap(), 1);
-    let click = |world: &mut World, input: HudInput, physical: bool| {
-        step(world, Input::User(UserInput::Hud { input, physical }));
-    };
-    click(&mut world, HudInput::Mute, false);
-    assert!(muted(&world), "whoever made it");
-    let shown = HudInput::Unmute { epoch: epoch(&world) };
-    click(&mut world, shown.clone(), false);
-    assert!(muted(&world), "a program's click ends no mute");
-    click(&mut world, shown.clone(), true);
-    assert!(!muted(&world), "the person's own does");
-    click(&mut world, shown.clone(), true);
-    assert!(!muted(&world), "and one more, on the same picture, changes nothing");
-    mute(&mut world, true);
-    click(&mut world, shown, true);
-    assert!(muted(&world), "nor does one on a mute before this one");
 }

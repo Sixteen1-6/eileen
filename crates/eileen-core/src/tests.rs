@@ -675,7 +675,6 @@ fn safety_commands_not_built_yet_are_answered_and_never_reach_the_brain() {
 
 mod apps;
 mod barge_in;
-mod beside;
 mod brain_life;
 mod by_frame;
 mod calls;

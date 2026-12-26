@@ -1,10 +1,9 @@
 //! A mute press that names what it saw, through `Core::step`: the core unmutes only the mute
 //! whose number the press names, every other press mutes, and the HUD state names each press
-//! taken, whether or not it changed the mute. And the clicks on the HUD's mic button, of which one
-//! mutes whoever made it, and the other ends the mute it names for the person's own hand alone.
+//! taken, whether or not it changed the mute.
 
 use eileen_contracts::core_io::{AudioCmd, Effect, Input, UserInput};
-use eileen_contracts::hud::{HudInput, MicState, MuteMark, MuteSeen};
+use eileen_contracts::hud::{MicState, MuteMark, MuteSeen};
 use eileen_contracts::ids::PressId;
 
 use super::Harness;
@@ -13,11 +12,6 @@ use super::Harness;
 fn press(h: &mut Harness, press: u64, epoch: Option<u64>) -> Vec<Effect> {
     let seen = epoch.map(|epoch| MuteSeen { muted: true, epoch });
     h.step(Input::User(UserInput::MutePress { press: PressId(press), seen }))
-}
-
-/// A click on the HUD's mic button.
-fn click(h: &mut Harness, input: HudInput, physical: bool) -> Vec<Effect> {
-    h.step(Input::User(UserInput::Hud { input, physical }))
 }
 
 /// The mute as the HUD state last said it.
@@ -75,48 +69,4 @@ fn a_press_that_changes_nothing_is_still_answered_by_a_snapshot() {
     assert_eq!(h.hud_sent, sent + 1, "the mute did not move, but the answer did");
     press(&mut h, 9, None);
     assert_eq!(h.hud_sent, sent + 1, "the same press again is no news");
-}
-
-#[test]
-fn a_click_on_the_mic_button_mutes_whoever_made_it() {
-    for physical in [true, false] {
-        let mut h = Harness::new();
-        let before = mark(&h).epoch;
-        let effects = click(&mut h, HudInput::Mute, physical);
-        assert!(effects.contains(&Effect::Audio(AudioCmd::SetCapture(false))), "{effects:?}");
-        assert_eq!(h.mic(), Some(&MicState::Muted), "by a hand: {physical}");
-        assert_eq!(mark(&h).epoch, before + 1, "its number is one that a click can name");
-        // A second click on the same picture, sent before the HUD showed the mute.
-        let again = click(&mut h, HudInput::Mute, physical);
-        assert!(h.core.turns().muted() && !capture_on(&again), "it never flips: {again:?}");
-        assert_eq!(mark(&h).epoch, before + 1, "and nothing changed");
-    }
-}
-
-#[test]
-fn a_click_on_muted_ends_that_mute_only_when_a_hand_made_it() {
-    let mut h = Harness::new();
-    click(&mut h, HudInput::Mute, true);
-    let epoch = mark(&h).epoch;
-    let by_a_program = click(&mut h, HudInput::Unmute { epoch }, false);
-    assert!(h.core.turns().muted() && !capture_on(&by_a_program), "{by_a_program:?}");
-    let by_a_hand = click(&mut h, HudInput::Unmute { epoch }, true);
-    assert!(capture_on(&by_a_hand), "{by_a_hand:?}");
-    assert_eq!(h.mic(), Some(&MicState::Listening));
-    assert_eq!(mark(&h).epoch, epoch + 1);
-}
-
-#[test]
-fn a_click_on_a_mute_that_is_over_changes_nothing() {
-    let mut h = Harness::new();
-    click(&mut h, HudInput::Mute, true);
-    let shown = HudInput::Unmute { epoch: mark(&h).epoch };
-    // Unmuted elsewhere before the click was read: the microphone listens, as the click asked.
-    h.step(Input::User(UserInput::SetMute(false)));
-    let late = click(&mut h, shown.clone(), true);
-    assert!(!h.core.turns().muted(), "a click on a \"Muted\" never mutes: {late:?}");
-    // Muted again since, by voice say: the click never saw that mute.
-    h.step(Input::User(UserInput::SetMute(true)));
-    let later = click(&mut h, shown, true);
-    assert!(h.core.turns().muted() && !capture_on(&later), "{later:?}");
 }

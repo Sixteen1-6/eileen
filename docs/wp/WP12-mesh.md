@@ -21,7 +21,7 @@ WP12 owns `crates/eileen-mesh`, the `eileen mesh` subcommands, Mesh's fuzz targe
 |---|---|
 | S1, link | the link itself, without IO, is built (2026-12-23); its fuzz target `mesh_link` too; the file of keys and paired computers (`eileen_mesh::roster`) too; it runs over a real TCP connection (`eileen_mesh::conn`), tried on one computer only, and over a simulated network that cuts, falls silent and damages bytes (`tests/it/sim.rs`); when to dial again is `eileen_mesh::redial`. What a fault lost is made good on the next connection, by S2's requests |
 | S2, node and Claude | built: the node with its connections and pairing (`eileen_mesh::serve`), its book of agents and their host (`agents`, `host`), the way to another computer (`remote`, `backend`), the MCP tools (`tools`), Claude on a node and what it may do there (`eileen-cli`'s `mesh::{starter, hub, agent}`), the question to the person about what an agent wants (`mesh::asks`), the bypass mode where the orders come from (`mesh::asks`) and where the agents work (`mesh::mode`), and the command `eileen mesh`. `eileen-cli`'s `tests/it/mesh/e2e.rs` pairs two computers on one and runs an agent on the other one through the real `eileen-shim`, with a stub in place of the claude CLI. No real Claude has run on another computer yet |
-| S3, Codex and the other routes | begun: the messages of the Codex app server are read and written (`eileen_harness::codex::wire`, 2026-12-26); no driver sends them yet |
+| S3, Codex and the other routes | not started |
 | S4, relay and discovery | not started |
 | S5, phone | not started |
 | OpenHarness backend | its protocol client is built (#308, #340, #364, #419), and so is the trait it is to serve (`eileen_mesh::backend`); the two are not joined |

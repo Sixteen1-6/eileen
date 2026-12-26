@@ -34,6 +34,22 @@ pub(crate) enum Silence {
     Late,
     /// No time was left to ask it.
     Unasked,
+    /// The user lets this process ask other apps, and not this one.
+    Forbidden,
+}
+
+impl Silence {
+    /// The error for whoever wanted to know.
+    pub(crate) const fn error(self, call: &'static str) -> PlatformError {
+        match self {
+            Self::Late | Self::Unasked => PlatformError::DeadlineExceeded { call },
+            Self::Forbidden => PlatformError::Refused {
+                what: "asking its app",
+                reason: "the user has chosen which apps may be controlled, and it is none of them: \
+                         System Settings, Privacy & Security, System & App Protection Override",
+            },
+        }
+    }
 }
 
 /// What an app says of its windows.
@@ -139,10 +155,19 @@ pub(super) fn put(
     patience: &Patience<'_>,
     question: impl FnOnce(Ref) -> i32,
 ) -> Result<bool, Silence> {
-    /// `kAXErrorCannotComplete`: there was no answer in time, or at once that there is nobody to ask.
-    const NO_ANSWER: i32 = -25_204;
+    ended(element, patience, question).map(|error| error == 0)
+}
+
+/// The same with the error that it ended with, 0 for none.
+pub(super) fn ended(
+    element: Value<'_>,
+    patience: &Patience<'_>,
+    question: impl FnOnce(Ref) -> i32,
+) -> Result<i32, Silence> {
+    /// `kAXErrorInvalidUIElement`: there is no such element.
+    const NO_ELEMENT: i32 = -25_202;
     if !is_element(element) {
-        return Ok(false);
+        return Ok(NO_ELEMENT);
     }
     let question = |wait: Duration| {
         let element = element.as_ptr();
@@ -151,7 +176,21 @@ pub(super) fn put(
         question(element)
     };
     let (error, is_late) = patience.ask(question).ok_or(Silence::Unasked)?;
-    if error == NO_ANSWER && is_late { Err(Silence::Late) } else { Ok(error == 0) }
+    answered(error, is_late)
+}
+
+/// What came of a question, by the error that it ended with and whether it took all of its time.
+const fn answered(error: i32, is_late: bool) -> Result<i32, Silence> {
+    /// `kAXErrorCannotComplete`: there was no answer in time, or at once that there is nobody to ask.
+    const NO_ANSWER: i32 = -25_204;
+    /// `kAXErrorAPIDisabled`: the user has not allowed it. From macOS 27.3 on they can choose the apps
+    /// that this process may ask, and with one of them it counts as allowed.
+    const FORBIDDEN: i32 = -25_211;
+    match error {
+        FORBIDDEN => Err(Silence::Forbidden),
+        NO_ANSWER if is_late => Err(Silence::Late),
+        _ => Ok(error),
+    }
 }
 
 /// What an element says under these names, or nothing when it has no answer to give.
@@ -208,5 +247,35 @@ impl Numbered {
         let ask = |window| unsafe { self.0(window, &raw mut number) };
         let is_answered = put(window, patience, ask)?;
         Ok((is_answered && number != 0).then_some(number))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use eileen_platform::PlatformError;
+
+    use super::{Silence, answered};
+
+    /// Such an app would else count as one that has closed its window.
+    #[test]
+    fn an_app_that_nobody_may_ask_is_not_one_that_is_gone() {
+        assert_eq!(answered(-25_211, false), Err(Silence::Forbidden));
+        assert_eq!(answered(-25_204, true), Err(Silence::Late));
+        for gone in [-25_204, -25_202] {
+            assert_eq!(answered(gone, false), Ok(gone));
+        }
+        assert_eq!(answered(0, true), Ok(0));
+    }
+
+    #[test]
+    fn the_user_is_told_where_they_can_allow_an_app() {
+        let error = Silence::Forbidden.error("focus");
+        assert!(matches!(error, PlatformError::Refused { .. }), "{error:?}");
+        assert!(error.to_string().ends_with("System & App Protection Override"), "{error}");
+        let late = PlatformError::DeadlineExceeded { call: "focus" };
+        assert_eq!(
+            [Silence::Late, Silence::Unasked].map(|it| it.error("focus")),
+            [late.clone(), late]
+        );
     }
 }

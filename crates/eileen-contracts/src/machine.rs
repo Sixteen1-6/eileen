@@ -317,8 +317,6 @@ pub enum ModelRole {
     Embed,
     /// The speaker check.
     Speaker,
-    /// The judge of unnamed speech.
-    Judge,
 }
 
 /// One short benchmark, with the conditions it ran under.

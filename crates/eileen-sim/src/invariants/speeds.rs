@@ -182,8 +182,6 @@ impl SpeedsWatch {
             | VoiceEvent::SpeakerMatch { .. }
             | VoiceEvent::Health { .. }
             | VoiceEvent::VoiceLost { .. }
-            | VoiceEvent::Judge(_)
-            | VoiceEvent::Judged { .. }
             | VoiceEvent::MicElsewhereAt { .. } => {}
         }
     }

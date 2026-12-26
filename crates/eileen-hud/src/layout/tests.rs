@@ -217,7 +217,6 @@ fn all_on() -> Indicators {
         machine: None,
         go_back: None,
         save_test: None,
-        name_needed: None,
         bypass: None,
         turned: None,
     }

@@ -10,12 +10,12 @@ use eileen_contracts::bus::{BusEvent, QueueReason};
 use eileen_contracts::core_io::{Effect, Record};
 use eileen_contracts::harness::{ServiceProblem, WorkerCmd};
 use eileen_contracts::ids::{JobId, Untrusted, WallTime};
-use eileen_contracts::jobs::{Job, Route};
+use eileen_contracts::jobs::Job;
 
 use super::when;
 use crate::job::{End, Live, Stage};
 use crate::lifecycle::Step;
-use crate::unserved::{Cause, Trouble};
+use crate::unserved::Cause;
 use crate::worker::ADDED;
 use crate::{Core, Cx, TimerKind, job_ctx};
 
@@ -133,9 +133,7 @@ impl Core {
                 model_only: limit.is_some_and(|limit| limit.model.is_some()),
                 resets_at: limit.and_then(|limit| limit.resets_at),
             };
-            // Paid credits are those of the user's Claude plan.
-            let cause = Cause { route: Route::CLAUDE, trouble: Trouble::Service(problem) };
-            self.end_job(cx, id, End::Unserved { cause });
+            self.end_job(cx, id, End::Unserved { cause: Cause::Service(problem) });
             return;
         }
         let Some(live) = self.jobs.live.get_mut(&id) else { return };

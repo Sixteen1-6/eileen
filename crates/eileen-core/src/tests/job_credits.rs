@@ -3,7 +3,7 @@
 //! or the reset each goes on.
 
 use eileen_contracts::bus::{BusEvent, QueueReason};
-use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent, UserInput};
+use eileen_contracts::core_io::{Effect, Input, PlaybackEvent, UserInput};
 use eileen_contracts::harness::{
     BrainEvent, FailedCall, JobBinding, ServiceProblem, WorkerCmd, WorkerEvent,
 };
@@ -312,27 +312,6 @@ fn a_limit_of_a_jobs_model_stops_that_job_alone() {
 }
 
 /// The settings and the user can call it by its short name, or as the vendor does in full.
-/// The user's own questions do not wait, so hers is about the job alone.
-#[test]
-fn a_yes_that_does_not_count_gets_the_question_about_the_job_again() {
-    let mut h = Harness::new();
-    let (_, session) = report(&mut h);
-    h.step(paid_in(session, true));
-    assert!(at_the_pause(&mut h).contains("Shall I go on with usage credits?"));
-    h.wait(1_000);
-    let plays = |playing| Input::Activity(ActivityEvent::OtherAudio { playing });
-    h.step(plays(true));
-    let question = open(&h);
-    let effects = h.say("Eileen, yes.");
-    let words = h.hear(&effects).join(" ");
-    assert!(words.starts_with("Shall I go on with usage credits?"), "{words}");
-    assert_eq!(open(&h), question, "it stays the one question");
-    assert!(idle(&effects), "the job still waits");
-    h.step(plays(false));
-    h.wait(1_000);
-    assert_eq!(commands(&h.say("yes")), [prompt(session, GO_ON)]);
-}
-
 #[test]
 fn a_limit_of_a_model_counts_it_by_each_of_its_names() {
     for (model, waits) in

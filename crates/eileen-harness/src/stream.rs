@@ -861,7 +861,7 @@ fn names(list: Option<&Value>) -> Vec<String> {
 }
 
 /// The longest start of `text` that is at most `max` bytes and ends on a character boundary.
-pub(crate) fn cut(text: &str, max: usize) -> &str {
+fn cut(text: &str, max: usize) -> &str {
     let mut end = max.min(text.len());
     while !text.is_char_boundary(end) {
         end -= 1;

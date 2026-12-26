@@ -17,10 +17,8 @@ use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, Buf
 use tokio::process::{ChildStderr, ChildStdin, ChildStdout};
 use tokio::time::timeout;
 
-use clicks::{click, click_as_a_mouse};
 use other_app::OtherApp;
 
-mod clicks;
 mod other_app;
 
 /// A guard against a hang, never a measurement.
@@ -465,9 +463,8 @@ async fn one_that_starts_meanwhile_waits_for_the_app() {
 async fn built(folder: &Folder, source: &str) -> ChildSpec {
     let (file, program) = (folder.path("program.c"), folder.path("program"));
     std::fs::write(&file, source).unwrap();
-    let frameworks = ["CoreFoundation", "ApplicationServices", "IOKit"];
-    let frameworks = frameworks.into_iter().flat_map(|name| ["-framework", name]);
-    let line = frameworks.chain(["-o", &program, &file]);
+    let frameworks = ["-framework", "CoreFoundation", "-framework", "ApplicationServices"];
+    let line = [&frameworks[..], &["-o", &program, &file]].concat();
     ended(ChildSpec::new("cc", "/usr/bin/cc").args(line)).await;
     ChildSpec::new("program", program).class(ChildClass::Tool)
 }
@@ -555,6 +552,23 @@ async fn it_follows_the_display() {
     timeout(HANG, back).await.expect("the display does not get its size back");
     let [_] = in_corner(&hud, Corner::BottomRight).await;
     hud.end().await;
+}
+
+/// Clicks once at this place with the main button, as a program does, and answers whether macOS
+/// lets it.
+async fn click(x: f64, y: f64) -> bool {
+    let click = "
+        ObjC.import('Cocoa');
+        ObjC.bindFunction('CGPreflightPostEventAccess', ['bool', []]);
+        function run([x, y]) {
+            if (!$.CGPreflightPostEventAccess()) return false;
+            for (const kind of [$.kCGEventLeftMouseDown, $.kCGEventLeftMouseUp]) {
+                const event = $.CGEventCreateMouseEvent($(), kind, { x: +x, y: +y }, 0);
+                $.CGEventPost($.kCGHIDEventTap, event);
+            }
+            return true;
+        }";
+    script(click, &[&x.to_string(), &y.to_string()]).await == "true"
 }
 
 /// A click by a program reaches the core as what it is, and as one on what it hit: the microphone's
@@ -701,8 +715,8 @@ async fn right_half(app: &OtherApp, hud: &Hud) -> [BTreeSet<[u8; 3]>; 2] {
 /// The demo runs the program's own loop, layout and windows, and with the word `shared` a screenshot
 /// shows them. Its first words fill one line and begin another, as those do that it says once the
 /// microphone is off, so where the overlay is light says that it is neither upside down nor mirrored.
-/// It goes by where a click came from, which the log has. It ends with the pipe to it, as when a test
-/// that started it is killed.
+/// The log has where a click came from. It ends with the pipe to it, as when a test that started it
+/// is killed.
 #[tokio::test]
 async fn the_demo_shows_its_words_and_takes_a_click() {
     let demo = Path::new(env!("CARGO_BIN_EXE_eileen-hud")).with_file_name("examples").join("demo");
@@ -711,8 +725,7 @@ async fn the_demo_shows_its_words_and_takes_a_click() {
     let mut hud = Hud::from(ChildSpec::new("demo", demo).args(["shared"]));
     let [strip, _] = in_corner(&hud, Corner::BottomRight).await;
     // The story waits while the microphone is off, so the words stay.
-    let mouse = click_as_a_mouse(strip.bounds.x + 24.0, strip.bounds.y + 24.0).await;
-    if let Some(mouse) = mouse {
+    if click(strip.bounds.x + 24.0, strip.bounds.y + 24.0).await {
         let sent = hud.click().await;
         assert_eq!((sent.input, sent.physical), (HudInput::Mute, false));
         let mut log = String::new();
@@ -720,8 +733,7 @@ async fn the_demo_shows_its_words_and_takes_a_click() {
             let more = timeout(HANG, hud.log.read_line(&mut log)).await.expect("a hang").unwrap();
             assert_ne!(more, 0, "{log}");
         }
-        assert!(log.contains(&format!(" sender={mouse} ")), "{log}");
-        assert!(!log.contains("device=\"absent\"") && !log.contains("pid=0 "), "{log}");
+        assert!(log.contains("device=false") && !log.contains("pid=0 "), "{log}");
     } else {
         assert!(!on_github(), "GitHub's Mac lets a program click");
     }

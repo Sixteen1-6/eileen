@@ -200,7 +200,6 @@ where
             // Nothing serves these yet (the crate doc says which part does).
             SpeechCmd::SetMode(_)
             | SpeechCmd::SetHotwords { .. }
-            | SpeechCmd::Judge { .. }
             | SpeechCmd::LoadModel { .. }
             | SpeechCmd::UnloadModel { .. }
             | SpeechCmd::Enroll { .. }

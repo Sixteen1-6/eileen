@@ -138,6 +138,29 @@ impl Reason {
             | Self::MaybeUnsavedWork => Tier::Consequential,
         }
     }
+
+    /// The same in words, for whoever may tell the user why they are asked.
+    #[must_use]
+    pub const fn why(self) -> &'static str {
+        match self {
+            Self::BlockedChord(_) => "these keys are kept for the user",
+            Self::PermanentDelete => "these keys delete for good",
+            Self::UnreadableHotkey => "these keys may be a hotkey of Eileen's",
+            Self::PasswordField => "that is a password field",
+            Self::Secret(_) => "that text holds a secret or a card number",
+            Self::SensitiveApp(Category::Terminal) => "that is a terminal",
+            Self::SensitiveApp(_) => "that is a tool of the system",
+            Self::SecuritySettings => "that is a page of the system's settings",
+            Self::SendsMessage(_) => "that can send a message",
+            Self::UnreadableControl(_) => {
+                "nothing says what that does, in an app that sends messages"
+            }
+            Self::SendLikeControl => "that may send, delete, buy or allow something",
+            Self::EnterOnUnknownPage => "that can send what is written on the page",
+            Self::AppNotAllowed => "the user has not allowed anybody to control that app yet",
+            Self::UnsavedWork | Self::MaybeUnsavedWork => "work that is not saved could be lost",
+        }
+    }
 }
 
 /// An input's tier and the rules that set it.

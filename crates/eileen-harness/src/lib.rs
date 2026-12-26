@@ -33,9 +33,7 @@
 //!   by exit code, the running sessions' versions and the toolchains a worker sees.
 //! - Coding jobs' git ([`git`]): a fan-out child's worktree, and the snapshot ref under
 //!   `refs/eileen/` a job editing in place records and restores.
-//! - The messages of `codex app-server` ([`codex::wire`]), for a driver that is still to come.
-//! - The `stream_json_line`, `control_message`, `codex_line`, `cli_locate` and `git_answer` targets
-//!   in `fuzz_entry`.
+//! - The `stream_json_line`, `control_message` and `cli_locate` targets in `fuzz_entry`.
 //!
 //! # Does not own
 //!
@@ -47,8 +45,6 @@
 //!
 //! - Every vendor process and `git` call starts through `eileen_supervisor`, in a Job Object
 //!   (`disallowed-methods` bans `Command::new`; check 14).
-//! - No `git` call starts a program that a repository's settings name (a hook, a filter, a
-//!   monitor), and none fetches (`git::tests::quiet`).
 //! - Only Claude has drivers. Other routes are `RouteUnavailable` (`tests`).
 //!   The brain gives one `Ready` after `initialize` and `mcp_status`, before any user line.
 //!   Each turn needs an init listing only `eileen`, and takes an interrupt only from then on. One
@@ -195,7 +191,7 @@
 //!   against a scripted probe runner, its supervised runner against
 //!   this test binary run again as a chatty child
 //!   (`cli::doctor::tests::the_supervised_runner_reads_a_real_child_to_its_exit`: exit code,
-//!   the 4 KB cap on standard output, standard error drained), the four fuzz targets with their
+//!   the 4 KB cap on standard output, standard error drained), the three fuzz targets with their
 //!   corpora replayed in `it::fuzz_corpus`, and `real_claude::` tests on the owner's PC
 //!   (`it::real_claude`: the worker's start against the signed-in CLI, and a session under the
 //!   user's bypass mode, whose list of tools is to be checked with each new CLI). The
@@ -301,7 +297,6 @@
 
 mod brain;
 pub mod cli;
-pub mod codex;
 pub mod component;
 pub mod contract;
 mod doing;

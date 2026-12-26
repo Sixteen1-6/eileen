@@ -18,19 +18,17 @@ use crate::ids::{ApprovalId, ProposalId, WallTime};
 use crate::schema::Registry;
 
 mod auto_or;
-mod conversation;
 mod sections;
 
 pub use auto_or::AutoOr;
-pub use conversation::{ConversationConfig, UnnamedSpeech};
 pub use sections::{
     AnnounceMode, AnnouncementsConfig, AnticipationConfig, ApprovalsConfig, AssistantConfig,
-    BackendChoice, BenchMode, ClaudePluginConfig, ConfigGrant, DesktopConfig, DictationConfig,
-    Distill, FirstRunConfig, FleetConfig, FlightConfig, FocusConfig, HotkeysConfig, HudConfig,
-    Humor, IncidentsConfig, KindRouting, LearningConfig, LoggingConfig, MachineConfig, McpConfig,
-    McpServerConfig, MemoryConfig, MemoryProfile, PermissionsConfig, PrivacyConfig,
-    RecordingConfig, RecycleThresholds, RoutingConfig, SpeechConfig, Verbosity, VoiceConfig,
-    VoiceEngine,
+    BackendChoice, BenchMode, ClaudePluginConfig, ConfigGrant, ConversationConfig, DesktopConfig,
+    DictationConfig, Distill, FirstRunConfig, FleetConfig, FlightConfig, FocusConfig,
+    HotkeysConfig, HudConfig, Humor, IncidentsConfig, KindRouting, LearningConfig, LoggingConfig,
+    MachineConfig, McpConfig, McpServerConfig, MemoryConfig, MemoryProfile, PermissionsConfig,
+    PrivacyConfig, RecordingConfig, RecycleThresholds, RoutingConfig, SpeechConfig, Verbosity,
+    VoiceConfig, VoiceEngine,
 };
 
 /// The whole configuration.

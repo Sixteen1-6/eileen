@@ -422,32 +422,6 @@ fn questions_wait_for_a_yes_once_paid_credits_go_on() {
     assert_eq!(asked(&world), 2, "sent with the yes");
 }
 
-/// The yes of a video is not the user's, who hears that it has to be quiet for an answer aloud.
-#[test]
-fn a_video_does_not_say_yes_to_paid_credits() {
-    let mut world = world_with("default", Faults::every(&[BRAIN_PAID]).unwrap());
-    settle(&mut world, LOAD_MS);
-    let asked = |world: &World| {
-        let sent = |cmd: &Effect| matches!(cmd, Effect::Brain(BrainCmd::Turn { .. }));
-        world.effects().iter().filter(|effect| sent(&effect.body)).count()
-    };
-    step(&mut world, Input::Activity(ActivityEvent::OtherAudio { playing: true }));
-    say(&mut world, 1, "Eileen, tell me about rivers");
-    settle(&mut world, 10_000);
-    say(&mut world, 2, "Eileen, tell me about lakes");
-    settle(&mut world, 10_000);
-    assert!(spoken(&world).join(" ").ends_with("aloud while something else plays."));
-    for (n, yes) in [(3, "Yes, please."), (4, "Eileen, yes, please.")] {
-        say(&mut world, n, yes);
-        settle(&mut world, 10_000);
-        assert_eq!(asked(&world), 1, "{yes}: it still waits");
-    }
-    step(&mut world, Input::Activity(ActivityEvent::OtherAudio { playing: false }));
-    say(&mut world, 5, "Yes, please.");
-    settle(&mut world, 10_000);
-    assert_eq!(asked(&world), 2, "sent with the yes");
-}
-
 /// Each question starts the process again, and is told why it did not start this time.
 #[test]
 fn a_question_that_waits_for_a_brain_that_cannot_start_is_told_why() {

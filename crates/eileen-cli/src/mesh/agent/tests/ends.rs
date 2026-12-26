@@ -1,7 +1,5 @@
 //! How an agent ends, by itself or because somebody ends it, and what its home hears of it.
 
-use eileen_contracts::harness::AccountProblem;
-
 use super::*;
 
 #[test]
@@ -63,28 +61,6 @@ fn a_missing_sign_in_ends_the_agent_and_says_what_to_do() {
         bench.did(WorkerEvent::Exited { code: None });
         assert_eq!((bench.acts(), bench.agent.over()), (vec![], Some(AgentEnd::SignIn)));
     }
-}
-
-#[test]
-fn what_is_wrong_with_an_account_is_said_of_the_agents_own_vendor() {
-    let codex = || {
-        let mut bench = Bench::new();
-        bench.agent.route = Route::CODEX;
-        bench.acts();
-        bench
-    };
-    let mut bench = codex();
-    let reason = WorkerRefusal::Account(AccountProblem::OnHold);
-    bench.did(WorkerEvent::Refused { reason });
-    bench.did(WorkerEvent::Exited { code: None });
-    let why = "Codex could not go on: your Codex account is on hold.";
-    assert_eq!(failure(&bench.acts()), why);
-
-    let mut bench = codex();
-    bench.did(WorkerEvent::AuthFailed { message: words("401") });
-    let mut acts = bench.acts();
-    assert_eq!(acts.pop(), Some(Act::Command(WorkerCmd::Cancel)));
-    assert!(failure(&acts).starts_with("Codex is not signed in on the agent's computer"));
 }
 
 #[test]

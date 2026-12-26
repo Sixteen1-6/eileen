@@ -1,1 +1,0 @@
-{"method":"hook/completed","params":{"threadId":"thr_1","turnId":"turn_1","run":{"id":"pre-tool-use:0:/x:call_9","eventName":"preToolUse","status":"blocked","entries":[{"kind":"feedback","text":"not here"}]}}}

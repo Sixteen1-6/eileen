@@ -4,12 +4,11 @@
 //!
 //! `cargo xtask build -p eileen-hud --example demo` builds it and `target/debug/examples/demo`
 //! starts it. With the word `shared` after that, screenshots and screen shares show it too. The
-//! terminal gets the lines that the HUD would send to the core, and what macOS says of where each
-//! click came from. Only here does a click by the user's own hand say `physical`. One on the
-//! microphone has the story wait until the next one. It ends with a question: "Once more" starts it
-//! again, and "Enough", the panel's Close and a minute and a half without an answer end the demo, as
-//! Control-C in the terminal does at any time. For a program that starts it with a pipe to its
-//! input, it ends when that closes.
+//! terminal gets the lines that the HUD would send to the core. A click on the microphone has the
+//! story wait until the next one. It ends with a question: "Once more" starts it again, and "Enough",
+//! the panel's Close and a minute and a half without an answer end the demo, as Control-C in the
+//! terminal does at any time. For a program that starts it with a pipe to its input, it ends when
+//! that closes.
 
 use std::process::ExitCode;
 
@@ -64,8 +63,7 @@ mod shown {
             ..TraceConfig::new(None)
         };
         let _trace = eileen_trace::init(ProcessKind::Hud, &config)?;
-        let mut surface = MacHudSurface::new()?;
-        surface.go_by_marks();
+        let surface = MacHudSurface::new()?;
         if !words.is_empty() {
             surface.share();
         }

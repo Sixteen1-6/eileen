@@ -19,12 +19,15 @@
 //   last      one that closes, and whose app then does nothing until it has an answer
 //   hides     one that its app hides instead of closing it
 //   stuck     one that comes back from being minimized, and whose app then does nothing for 3 seconds
+//   controls  one with a control of each kind that a test reads, and a list of 1,000 rows
+//   page      one that shows a web page, which has loaded before the window shows
+//   presses   the same with buttons after which its app has something to ask or to do
 //
 // The first is in front. While the folder holds a file called "open" it keeps a file "state" there:
 // its process, whether it is the app in front, how many orders it has carried out and the numbers of
 // its windows that show. An order is a line of the file "orders" there, such as "minimize 0" for its
-// first window. The app ends when "open" is gone, and after a minute in any case, so that a test which
-// is killed leaves nothing on the screen.
+// first window. What somebody presses is a line of the file "heard". The app ends when "open" is gone,
+// and after a minute in any case, so that a test which is killed leaves nothing on the screen.
 //
 // With "hold" for its only window it opens nothing. It holds the Shift key down until "open" is gone, as
 // a hand on the keyboard does. With "send" it presses that key for as long, as a program does that types
@@ -32,6 +35,7 @@
 
 #import <AudioToolbox/AudioToolbox.h>
 #import <Cocoa/Cocoa.h>
+#import <WebKit/WebKit.h>
 
 static NSString *folder;
 static NSDate *end;
@@ -139,6 +143,138 @@ static NSWindow *opened(NSString *description);
 }
 @end
 
+static void hear(NSString *what) {
+    NSString *before = [NSString stringWithContentsOfFile:file(@"heard") encoding:NSUTF8StringEncoding error:nil];
+    NSString *all = [NSString stringWithFormat:@"%@%@\n", before ?: @"", what];
+    [all writeToFile:file(@"heard") atomically:YES encoding:NSUTF8StringEncoding error:nil];
+}
+
+// Hears what is pressed. "Ask" opens a sheet, whose "Done" closes it, and "Alert" a window without which
+// nothing else of the app can be used until its "Fine" closes it. "Again" there opens another one. After
+// "Wait" the app answers what it is asked and is done only when it ends. After "Sleep" it does nothing
+// for 3 seconds.
+@interface Ears : NSObject
+@end
+
+@implementation Ears
+- (void)press:(NSButton *)button {
+    BOOL isPopUp = [button isKindOfClass:NSPopUpButton.class];
+    NSString *title = isPopUp ? ((NSPopUpButton *)button).titleOfSelectedItem : button.title;
+    hear(title);
+    if ([title isEqualToString:@"Ask"]) {
+        NSWindow *sheet = opened(@"asks:0,0,300,160");
+        [sheet.contentView addSubview:[NSButton buttonWithTitle:@"Done" target:self action:_cmd]];
+        [button.window beginSheet:sheet completionHandler:^(NSModalResponse answer) { (void)answer; }];
+    } else if ([title isEqualToString:@"Done"]) {
+        [button.window.sheetParent endSheet:button.window];
+    } else if ([title isEqualToString:@"Alert"] || [title isEqualToString:@"Again"]) {
+        BOOL isFirst = [title isEqualToString:@"Alert"];
+        NSWindow *alert = opened(isFirst ? @"alert:520,80,300,160" : @"again:560,300,300,160");
+        NSMutableArray<NSView *> *buttons = [NSMutableArray array];
+        for (NSString *name in @[ @"Again", @"Fine" ]) {
+            [buttons addObject:[NSButton buttonWithTitle:name target:self action:_cmd]];
+        }
+        alert.contentView = [NSStackView stackViewWithViews:buttons];
+        [NSApp runModalForWindow:alert];
+        [alert orderOut:nil];
+    } else if ([title isEqualToString:@"Fine"]) {
+        [NSApp stopModal];
+    } else if ([title isEqualToString:@"Wait"]) {
+        while (isWanted()) takeAnEvent();
+    } else if ([title isEqualToString:@"Sleep"]) {
+        [NSThread sleepForTimeInterval:3];
+    }
+}
+@end
+
+// The rows of the list.
+@interface Rows : NSObject <NSTableViewDataSource, NSTableViewDelegate>
+@end
+
+@implementation Rows
+- (NSInteger)numberOfRowsInTableView:(NSTableView *)table {
+    (void)table;
+    return 1000;
+}
+- (NSView *)tableView:(NSTableView *)table
+    viewForTableColumn:(NSTableColumn *)column
+                   row:(NSInteger)row {
+    (void)table, (void)column;
+    return [NSTextField labelWithString:[NSString stringWithFormat:@"Row %ld", (long)row]];
+}
+- (void)tableViewSelectionDidChange:(NSNotification *)note {
+    hear([NSString stringWithFormat:@"Row %ld", (long)((NSTableView *)note.object).selectedRow]);
+}
+@end
+
+static NSTableView *list;
+static NSButton *save;
+
+static NSView *controls(BOOL areMore) {
+    static Ears *ears;
+    if (!ears) ears = [[Ears alloc] init];
+    SEL press = @selector(press:);
+    save = [NSButton buttonWithTitle:@"Save" target:ears action:press];
+    save.identifier = @"save-button";
+    NSButton *grey = [NSButton buttonWithTitle:@"Delete" target:ears action:press];
+    grey.enabled = NO;
+    NSButton *box = [NSButton checkboxWithTitle:@"Remember me" target:ears action:press];
+    NSTextField *town = [NSTextField textFieldWithString:@"Boston"];
+    town.placeholderString = @"Town";
+    town.toolTip = @"Where it goes";
+    NSTextField *secret = [NSSecureTextField textFieldWithString:@"hunter2"];
+    secret.placeholderString = @"Password";
+    NSTextField *beside = [NSTextField labelWithString:@"Street"];
+    NSTextField *street = [NSTextField textFieldWithString:@"Elm Street"];
+    street.accessibilityTitleUIElement = beside;
+    NSTextView *terms = [[NSTextView alloc] init];
+    terms.string = @"All rights reserved";
+    terms.editable = NO;
+    terms.accessibilityLabel = @"Terms";
+    [terms.widthAnchor constraintEqualToConstant:300].active = YES;
+    [terms.heightAnchor constraintEqualToConstant:20].active = YES;
+    NSPopUpButton *color = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
+    [color addItemsWithTitles:@[ @"Red", @"Green" ]];
+    color.target = ears;
+    color.action = press;
+    NSSlider *slider = [NSSlider sliderWithValue:30 minValue:0 maxValue:100 target:nil action:nil];
+    slider.accessibilityLabel = @"Loudness";
+    static Rows *rows;
+    if (!rows) rows = [[Rows alloc] init];
+    list = [[NSTableView alloc] init];
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier:@"name"];
+    column.title = @"Name";
+    [list addTableColumn:column];
+    list.dataSource = rows;
+    list.delegate = rows;
+    NSScrollView *scroll = [[NSScrollView alloc] init];
+    scroll.documentView = list;
+    scroll.hasVerticalScroller = YES;
+    [scroll.widthAnchor constraintEqualToConstant:300].active = YES;
+    [scroll.heightAnchor constraintEqualToConstant:110].active = YES;
+    NSStackView *all = [NSStackView stackViewWithViews:@[
+        save, grey, box, [NSTextField labelWithString:@"Total: 5"], town,
+        [NSStackView stackViewWithViews:@[ beside, street ]], secret, terms, color, slider, scroll
+    ]];
+    all.orientation = NSUserInterfaceLayoutOrientationVertical;
+    for (NSString *title in areMore ? @[ @"Ask", @"Alert", @"Wait", @"Sleep" ] : @[]) {
+        [all addArrangedSubview:[NSButton buttonWithTitle:title target:ears action:press]];
+    }
+    return all;
+}
+
+static NSView *page(void) {
+    WKWebView *page = [[WKWebView alloc] init];
+    [page loadHTMLString:@"<title>Order</title><h1>Order something</h1>"
+                          "<button>Order</button><ul><li>Paper</li></ul>"
+                          "<table><caption>Stock</caption><tr><td>Pens</td><td>5</td></tr>"
+                          "<tr onclick='this.remove()'><td>Ink</td><td>2</td></tr></table>"
+                          "<label>How many <input type=number value=3></label>"
+                 baseURL:nil];
+    while (page.loading && isWanted()) takeAnEvent();
+    return page;
+}
+
 static NSWindow *opened(NSString *description) {
     NSArray<NSString *> *parts = [description componentsSeparatedByString:@":"];
     NSArray<NSString *> *place = [parts[1] componentsSeparatedByString:@","];
@@ -174,6 +310,9 @@ static NSWindow *opened(NSString *description) {
     if (!late) late = [[Late alloc] init];
     if (!notch) notch = [[Notch alloc] init];
     if ([@[ @"sheet", @"question", @"last", @"hides", @"stuck" ] containsObject:kind]) window.delegate = asker;
+    if ([kind isEqualToString:@"controls"]) window.contentView = controls(NO);
+    if ([kind isEqualToString:@"presses"]) window.contentView = controls(YES);
+    if ([kind isEqualToString:@"page"]) window.contentView = page();
     if ([kind isEqualToString:@"inside"]) window.delegate = inside;
     if ([kind isEqualToString:@"notch"]) window.delegate = notch;
     window.title = kind;
@@ -225,6 +364,12 @@ static void carryOut(NSString *order, NSArray<NSWindow *> *windows) {
         [window toggleFullScreen:nil];
         while (!isThere && isWanted()) takeAnEvent();
         [NSNotificationCenter.defaultCenter removeObserver:heard];
+    } else if ([verb isEqualToString:@"scroll"]) {
+        // The list, until this row shows.
+        [list scrollRowToVisible:number];
+    } else if ([verb isEqualToString:@"take"]) {
+        // The button "Save" out of its window. The app keeps it, as for the next time.
+        [save removeFromSuperview];
     } else if ([verb isEqualToString:@"animate"]) {
         // What a screen reader or a tool like it turns on: a new size then shows by and by.
         [NSApp accessibilitySetValue:@YES forAttribute:@"AXEnhancedUserInterface"];

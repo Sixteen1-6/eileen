@@ -12,7 +12,7 @@ use eileen_hud::protocol::{decode_state, encode_state};
 use eileen_hud::text::{Extent, TextMeasure};
 use serde_json::json;
 
-use self::story::{ANYONES, ONCE_MORE, STEPS, Story, WAITS, YOURS};
+use self::story::{NOT_YET, ONCE_MORE, STEPS, Story, WAITS};
 
 #[path = "../../examples/demo/story.rs"]
 mod story;
@@ -103,24 +103,19 @@ fn it_starts_again_as_the_user_has_set_it_or_ends() {
     assert_eq!((story.state.layout.corner, story.state.mic), (Corner::TopLeft, MicState::Muted));
 }
 
-/// Eileen takes some clicks only from the user's own hand.
+/// Eileen takes some clicks only from the user's own hand, which nothing on a Mac can tell yet.
 #[test]
-fn it_says_whether_such_a_click_would_do_for_real() {
+fn it_says_which_clicks_would_not_do_for_real() {
     let mut story = Story::new(NOW);
     loop {
         for click in controls(&story) {
             let says = |physical| {
                 let mut then = story.clone();
                 then.takes(&click, physical, NOW);
-                let words = then.state.speaking.unwrap_or_default();
-                [words == ANYONES, words.ends_with(YOURS)]
+                then.state.speaking.as_deref() == Some(NOT_YET)
             };
             let by_hand = matches!(click, HudInput::Approve(_) | HudInput::StartAnyway(_));
-            assert_eq!(
-                [says(false), says(true)],
-                [[by_hand, false], [false, by_hand]],
-                "{click:?}"
-            );
+            assert_eq!((says(false), says(true)), (by_hand, false), "{click:?}");
         }
         if !story.goes_on(NOW) {
             break;
@@ -202,10 +197,10 @@ fn it_waits_while_the_microphone_is_off() {
     }
     assert!(story.takes(&HudInput::Unmute { epoch }, true, NOW));
     assert_eq!((story.lasts(NOW), story.state.mic), (first, MicState::Listening));
-    assert!(story.state.speaking.is_some_and(|words| words.ends_with(YOURS)));
+    assert_ne!(story.state.speaking.as_deref(), Some(WAITS));
     let mut by_a_program = muted;
     assert!(by_a_program.takes(&HudInput::Unmute { epoch }, false, NOW));
-    assert_eq!(by_a_program.state.speaking.as_deref(), Some(ANYONES));
+    assert_eq!(by_a_program.state.speaking.as_deref(), Some(NOT_YET));
 
     // Close then takes the panel away and leaves the story where it is.
     let mut story = at(|story| story.state.panel.is_some());

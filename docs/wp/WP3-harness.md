@@ -536,9 +536,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   `eileen_supervisor` with a deadline (30 s, or 300 s for a call over the whole index or
   working tree), from the environment the caller gives less its `GIT_` variables, with hooks
   pointed at an empty folder under the data directory, the file system monitor and submodule
-  recursion off, and Eileen's name on its commits (`amend/git-quiet` below turned off the rest
-  that a repository's settings can start). A snapshot is the one ref the core names
-  (`refs/eileen/<job>`), created once: a
+  recursion off, and Eileen's name on its commits; the user's own clean and smudge filters
+  still run. A snapshot is the one ref the core names (`refs/eileen/<job>`), created once: a
   commit whose first parent is `HEAD`, whose second, when there were uncommitted changes, is
   `git stash create`'s commit, and whose tree holds a manifest of the branch and the untracked
   files' names; the ref is written last, so it is whole or absent, and its parents keep both
@@ -1545,50 +1544,6 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   [glibc-locales]: https://github.com/bminor/glibc/blob/a6eb8285d9bfb7ec0875b85ca356e833ff964d4f/localedata/SUPPORTED
   [gbk]: https://github.com/apple-oss-distributions/Libc/blob/71bbe350ab79eef58113991d817ccc6165061a64/locale/FreeBSD/gbk.c
 
-- `amend/git-quiet` (`type: amendment`): `eileen_harness::git` starts no program that a repository's
-  settings name, and deletes no work that they hide. Found while the folders of Mesh agents were
-  designed ([WP12-mesh.md](WP12-mesh.md)), which will use this module on the user's own projects.
-  - **What was wrong**, tried with git 2.54. `core.hooksPath` turns off hook files only: a hook that
-    the settings name (`hook.<name>.command`, new in that version) ran whenever a call wrote a branch
-    or the index. So did clean and smudge filters, also a submodule's, in which `git stash create`
-    starts `git status`. A repository from an archive brings such settings with it, and an agent can
-    write them. From a clone without its contents (`--filter=blob:none`) a new worktree fetched,
-    through the program that the settings name for it. And `git worktree remove` deleted new files
-    that `status.showUntrackedFiles=no` or a `core.excludesFile` of the repository's hid, and changes
-    to files marked assume-unchanged or skip-worktree.
-  - **Now** the module `git::quiet` alone starts git. It asks `git config`, which starts nothing, for
-    the names of hooks and filters in the folder where git is to run, and turns each off by its name.
-    A new worktree is made without its files and asked again, since an `includeIf` can hold only
-    there; then its files come. Submodules are asked as git enters them, with `--git-dir=.git`, which
-    also shows the settings of one that somebody else owns. All settings go in through
-    `GIT_CONFIG_COUNT`, since `-c` cannot name a hook called `a=b`. Nothing is fetched. A removal sees
-    new files whatever the settings say, also one whose name differs in capitals alone, and refuses a
-    file that git was told not to look at and anything in the folder of a submodule. What a restore
-    writes has every blank that was there, whatever `apply.whitespace` says.
-  - **The price.** `snapshot` and `restore` refuse a checkout with a file under a filter, a large file
-    under Git LFS among them, since the reset would write its pointer; a worktree has such files as
-    git stores them. Where an agent wrote such a file again, through its own git with the filter on,
-    the worktree is not removed: without the filter the file looks changed. Nothing calls the module
-    yet, and the kept states of section 2.5 will record such checkouts. Git older than 2.31 is
-    refused, and so is a repository with more than 256 submodules checked out or with one whose files
-    are elsewhere. A repository that another user owns has an error of its own now.
-  - **Read before it was built:** git's own code at v2.54.0 (`hook.c`, `convert.c`, `submodule.c`,
-    `builtin/worktree.c`), and the same files at v2.98.0, which start nothing more in these calls;
-    Codex (`openai/codex` at `f8cc658d4616`, `codex-rs/worktree/src`), xum (`coder/xum` at
-    `4e4957398f23`, `src/node/utils/gitNoHooksEnv.ts`) and Zed (`zed-industries/zed` at
-    `51241d4560e9`, `crates/git/src/repository.rs`). From Codex comes the worktree in two steps, with
-    the filters asked in between. Better here: hooks in the settings do not run (Codex and Zed turn
-    off hook files only), a filter with an empty name does not either, a repository with an
-    `includeIf` is served (xum refuses it), and submodules are asked, which neither Codex nor xum does.
-  - Not covered: a program that writes new settings between the question and the call. It runs as the
-    user already.
-  - **Before something calls `remove_worktree`**, three older gaps of it are to be closed. It keeps the
-    branch and not the commits that an agent made on no branch, nor what a rebase that is under way
-    has set aside. On Windows git may delete through a junction that is an ignored file, such as a
-    `node_modules` that stands for the user's own. And a removal that its deadline ends leaves half a
-    folder, which the next one takes for changed.
-  - Tests: `git::tests::quiet` and `git::tests::quiet::removal`. The new target `git_answer` fuzzes how
-    the two answers of git are read that hold names of the repository's.
 - `eileen_harness::locate` accepts the native installer's macOS app bundles. Claude Code 2.1.358
   updated itself on a Mac between two live runs (2026-12-25), and the second run found no CLI:
   `versions/2.1.358` had become a link to
@@ -1655,30 +1610,6 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   [claude-updates]: https://platform.claude.com/docs/en/build-with-claude/thinking/progress-updates
   [pipecat-tts]: https://github.com/pipecat-ai/pipecat/blob/7d96b511273d93a84ba1a1c762a89ea3a70477e1/src/pipecat/services/tts_service.py
   [vibe-claude]: https://github.com/BloopAI/vibe-kanban/blob/09576b3e6589abe3ee11d090fc1abd506bc39272/crates/executors/src/executors/claude.rs
-
-- `wp3/codex-wire` (`type: feature`): the messages of the Codex app server, without the driver that
-  will send and read them (BUILD.md section 3.3.8, decision D110).
-  - `codex::wire` reads a line that Codex writes and makes the ones that Eileen sends. Of some 300
-    messages it knows the few that the driver will use, each with only the fields it uses
-    (`requests`, `events`, `questions`). `config/read` answers with the keys in the person's
-    settings and `account/read` with their e-mail address. Neither is kept, not even in an error.
-  - A message that a newer Codex adds is unknown and costs nothing. One that is known and cannot be
-    read stands there without its content, since taking it for unknown could let a call through that
-    nobody was asked about. A question that Eileen would only half understand cannot be answered
-    with a yes at all: a command that asks for a host or for rights besides its own, a patch that
-    wants a whole folder, a server's form that has something to fill in or is about no call it names
-    (`Question::takes_a_yes`).
-  - Read first on 2026-12-24, all at the commits in WP12-mesh.md's table: Codex's own
-    `app-server-protocol` and its two SDKs (`sdk`), Happy, Paseo, vibe-kanban and the ACP adapter for
-    Codex. Taken: an unknown request gets the error -32601 (Codex's TypeScript SDK). Better here:
-    vibe-kanban links Codex's own crates and so follows one release of them, and the Python SDK
-    says yes to everything unless told otherwise.
-  - Not covered: nothing here compares the names with the schema that Codex prints of itself. For the
-    design that was done by hand, with codex-cli 0.180.0-alpha.5.1. A command of `cargo xtask` for it
-    is still to come, with the driver, and no run with a real Codex is recorded yet. What a session
-    may do without asking is in the settings that the driver will give it, so nothing here sets it.
-  - Tests: `codex::wire::tests` with those of `requests`, `events` and `questions`, and the fuzz
-    target `codex_line`, whose corpus has one line of each kind.
 
 ## Surprises
 

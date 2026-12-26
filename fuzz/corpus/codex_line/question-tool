@@ -1,1 +1,0 @@
-{"id":1,"method":"mcpServer/elicitation/request","params":{"threadId":"thr_1","serverName":"docs","mode":"form","requestedSchema":{"type":"object","properties":{}},"_meta":{"codex_approval_kind":"mcp_tool_call","tool_name":"search","tool_params":{"query":"serde"}}}}

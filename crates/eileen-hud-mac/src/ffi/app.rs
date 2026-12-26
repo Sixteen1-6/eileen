@@ -1,6 +1,6 @@
 //! `AppKit`'s side of the process: the application, the display, and the events it waits for.
 
-use std::ffi::c_char;
+use std::ffi::{c_char, c_void};
 use std::ptr::null_mut;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,7 +14,6 @@ use super::cf::{Owned, Ref};
 use super::front::{Desktop, has_its_own_full_screen, hides_the_menu_bar};
 use super::news::listen;
 use super::objc::{Held, Object, Pool, class, messages, method};
-use super::source::Source;
 
 /// `CGPoint`, which `NSPoint` is too.
 #[repr(C)]
@@ -50,12 +49,14 @@ unsafe extern "C" {
 unsafe extern "C" {
     fn CGSessionCopyCurrentDictionary() -> Ref;
     fn CGEventGetLocation(event: Object) -> Point;
+    fn CGEventGetIntegerValueField(event: Object, field: u32) -> i64;
 }
 
-// pthread.h and time.h, in libSystem, which every process links.
+// pthread.h, time.h and dlfcn.h, in libSystem, which every process links.
 unsafe extern "C" {
     fn pthread_main_np() -> i32;
     fn clock_gettime_nsec_np(clock: u32) -> u64;
+    fn dlsym(library: *mut c_void, name: *const c_char) -> *mut c_void;
 }
 
 /// `NSEventTypeLeftMouseDown`, `NSEventTypeLeftMouseUp` and `NSEventTypeLeftMouseDragged`.
@@ -97,7 +98,7 @@ pub(crate) struct Display {
 }
 
 /// What a wait ended with.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Event {
     /// The main button went down on the window of this number.
     Down {
@@ -107,13 +108,21 @@ pub(crate) enum Event {
         at: (f64, f64),
         /// How long ago.
         age: Duration,
-        /// Where it came from, if the caller asked for that.
-        source: Option<Source>,
+        source: Source,
     },
     /// A waker was called, or the system told of a change that the HUD is to look at.
     Woken,
     /// Something that is the system's own.
     Other,
+}
+
+/// What macOS says of where a press came from (docs/MACOS.md section 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Source {
+    /// The process that made it, or 0.
+    pub(crate) pid: i64,
+    /// Whether it carries the event of a device, or `None` when this macOS does not say.
+    pub(crate) device: Option<bool>,
 }
 
 /// When a wait is over, by [`uptime`], which goes on when somebody sets the clock back.
@@ -161,7 +170,7 @@ impl App {
         /// About twice the longest that it took on GitHub's Macs, 259 ms.
         const SETTLES: Duration = Duration::from_millis(500);
         let until = Until::after(SETTLES);
-        while self.next(until, false).is_some() {}
+        while self.next(until).is_some() {}
     }
 
     /// Follows the first display, after a change to any.
@@ -191,9 +200,8 @@ impl App {
         unsafe { GIVES_INTEGER(self.shared.as_ptr(), options) }
     }
 
-    /// Waits for the next event until the time is up, which gives `None`. Where a press came from
-    /// takes a dozen questions to the kernel, so it says that only to a caller that goes by it.
-    pub(crate) fn next(&self, until: Until, with_source: bool) -> Option<Event> {
+    /// Waits for the next event until the time is up, which gives `None`.
+    pub(crate) fn next(&self, until: Until) -> Option<Event> {
         /// A day. A wait that goes on for longer asks again.
         const LONGEST: Duration = Duration::from_hours(24);
         let left = until.0.saturating_sub(uptime()).min(LONGEST).as_secs_f64();
@@ -224,7 +232,7 @@ impl App {
         if let [down, ..] = MAIN_BUTTON
             && kind == down
         {
-            return Some(pressed(event, with_source).unwrap_or(Event::Other));
+            return Some(pressed(event).unwrap_or(Event::Other));
         }
         // The windows have nothing to do for the button, and a press that reached one could make it
         // the window that has the keyboard.
@@ -252,7 +260,7 @@ impl Until {
 }
 
 /// Where and when the main button went down, or `None` for an event that no press made.
-fn pressed(event: Object, with_source: bool) -> Option<Event> {
+fn pressed(event: Object) -> Option<Event> {
     // SAFETY: an `NSEvent` of the mouse, as in the calls below.
     let window = unsafe { GIVES_INTEGER(event, method(c"windowNumber")) };
     // SAFETY: as above.
@@ -265,10 +273,34 @@ fn pressed(event: Object, with_source: bool) -> Option<Event> {
     }
     // SAFETY: a `CGEvent`.
     let Point { x, y } = unsafe { CGEventGetLocation(press) };
-    let source = with_source.then(|| Source::of(press));
-    // Last, or a button would seem to have shown for longer before the press than it had.
-    let age = uptime().saturating_sub(then);
+    let (age, source) = (uptime().saturating_sub(then), Source::of(press));
     Some(Event::Down { window, at: (x, y), age, source })
+}
+
+impl Source {
+    /// Where this press came from, a `CGEvent`.
+    fn of(press: Object) -> Self {
+        /// `kCGEventSourceUnixProcessID`.
+        const PROCESS: u32 = 41;
+        // SAFETY: a `CGEvent` and the number of a field that holds an integer.
+        let pid = unsafe { CGEventGetIntegerValueField(press, PROCESS) };
+        let device = copies_device_event().map(|copies| {
+            // SAFETY: a `CGEvent`. What this gives is the caller's, or null.
+            Owned::new(unsafe { copies(press) }).is_some()
+        });
+        Self { pid, device }
+    }
+}
+
+/// `CGEventCopyIOHIDEvent`, which gives the event of the device that a `CGEvent` was made from.
+/// Apple does not document it, so it is looked for by its name, and a macOS may be without it.
+fn copies_device_event() -> Option<unsafe extern "C" fn(Object) -> Ref> {
+    /// `RTLD_DEFAULT`: in every library that the process has loaded.
+    const ANYWHERE: *mut c_void = std::ptr::without_provenance_mut(usize::MAX - 1);
+    // SAFETY: a handle of the header's and a C string.
+    let found = unsafe { dlsym(ANYWHERE, c"CGEventCopyIOHIDEvent".as_ptr()) };
+    // SAFETY: null, or the function of this name, which has this type wherever it is declared.
+    unsafe { std::mem::transmute(found) }
 }
 
 /// The time since the system started, without the time that it slept, as events count it.

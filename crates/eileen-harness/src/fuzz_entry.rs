@@ -1,6 +1,5 @@
 //! The harness fuzz targets cover lines from `claude -p` (`stream_json_line` and
-//! `control_message`), lines from `codex app-server` (`codex_line`), the inputs to CLI discovery
-//! (`cli_locate`) and what git says of a repository (`git_answer`). The seed corpora under
+//! `control_message`) and the inputs to CLI discovery (`cli_locate`). The seed corpora under
 //! `fuzz/corpus/<target>/` replay through these functions as ordinary tests
 //! (`it::fuzz_corpus`). Each returns `Ok` for every input that keeps the invariants it guards and
 //! `Err` naming the broken one; it never panics, because the harness runs in the core.
@@ -16,10 +15,7 @@ use eileen_trace::Redactor;
 use serde_json::Value;
 
 use crate::cli::doctor::MAX_STDOUT;
-use crate::codex::wire::questions::{Decision, Question};
-use crate::codex::wire::{self, Head, Id, events::Event, requests};
 use crate::contract::{self, Shapes};
-use crate::git;
 use crate::locate::{self, ClaudeVersion, MAX_SMALL_FILE};
 use crate::models;
 use crate::stream::control::{self, INTERRUPT_CAPABILITY, MAX_REQUEST_ID_BYTES, Message, Requests};
@@ -45,179 +41,6 @@ const READY_ID: &str = "eileen_ready_1";
 /// rule on what ends it. A cut text that the redactor would mark again kept one of these.
 const TOKEN_MARKS: [&str; 3] =
     ["[redacted:github_token]", "[redacted:api_key]", "[redacted:slack_token]"];
-
-/// One line from `codex app-server`. It is an answer, an event, a question or malformed as the
-/// names in it say, and a cut of it names the same or nothing. A refused request never has an
-/// answer. The reply to a question goes to that question, answers only one that was read, and says
-/// yes only to one that takes it.
-pub fn codex_line(data: &[u8]) -> Result<(), &'static str> {
-    let line = wire::parse(data);
-    let line_len = u32::try_from(data.len()).unwrap_or(u32::MAX);
-    if matches!(line, wire::Line::Malformed { line_len: len, .. } if len != line_len) {
-        return Err("a malformed line names the wrong length");
-    }
-    if let Ok(value) = serde_json::from_slice::<Value>(data) {
-        // Written again it has no name twice, which would make it malformed.
-        let again = value.to_string();
-        named_as(&value, &wire::parse(again.as_bytes()))?;
-        if !matches!(line, wire::Line::Malformed { .. }) {
-            named_as(&value, &line)?;
-        }
-        let result = value.get("result").is_some_and(|result| !result.is_null());
-        let error = value.get("error").is_some_and(|error| !error.is_null());
-        if codex_answers(again.as_bytes()).any(|answered| answered) && (error || !result) {
-            return Err("a request took a refusal, or nothing, for its answer");
-        }
-        let (is_one_call, given) = (names_one_call(&value), codex_yes(&line)?);
-        if given == Some(true) && !is_one_call {
-            return Err("a yes to more than one call");
-        }
-        if codex_yes(&wire::parse(again.as_bytes()))?.is_some_and(|given| given != is_one_call) {
-            return Err("a question about one call takes no yes, or another one does");
-        }
-    }
-    let (whole, _) = Head::read(data);
-    for cut in (0..9).map(|ninth| data.len() * ninth / 9).chain(data.len().checked_sub(1)) {
-        let (head, _) = Head::read(data.get(..cut).unwrap_or_default());
-        if (head.id.is_some() && head.id != whole.id)
-            || (head.method.is_some() && head.method != whole.method)
-            || (head.result && !whole.result)
-            || (head.error && !whole.error)
-        {
-            return Err("a cut line names something else than the whole one");
-        }
-    }
-    codex_yes(&line).map(|_| ())
-}
-
-/// Whether a question that was read took a yes; nothing for any other line. Its reply goes to it
-/// alone, and is an answer only when it was read.
-fn codex_yes(line: &wire::Line) -> Result<Option<bool>, &'static str> {
-    let wire::Line::Question(id, question) = line else { return Ok(None) };
-    let read = matches!(
-        question,
-        Question::Command(Some(_)) | Question::Patch(Some(_)) | Question::Server(Some(_))
-    );
-    let reply = question.reply(id, Decision::Accept);
-    let Some(reply) = reply.strip_suffix('\n').filter(|reply| !reply.contains('\n')) else {
-        return Err("a reply is not one line");
-    };
-    if wire::parse(reply.as_bytes()) != wire::Line::Answer(id.clone()) {
-        return Err("a reply does not go to its question");
-    }
-    if wire::answer::<requests::InterruptTurn>(reply.as_bytes()).is_ok() != read {
-        return Err("a question that was not read got an answer, or one that was got none");
-    }
-    let reply: Value = serde_json::from_str(reply).unwrap_or_default();
-    let result = reply.get("result").and_then(Value::as_object);
-    let yes = result.is_some_and(|said| said.values().any(|word| word == "accept"));
-    if yes != question.takes_a_yes() {
-        return Err("a question does not take the yes that it says it takes");
-    }
-    Ok(read.then_some(yes))
-}
-
-/// Whether the question in `value`, which could be read, is about one call and nothing beside it.
-fn names_one_call(value: &Value) -> bool {
-    let (Some(method), Some(params)) = (value.get("method"), value.get("params")) else {
-        return false;
-    };
-    let is_there = |name| params.get(name).is_some_and(|value| !value.is_null());
-    match method.as_str() {
-        Some("item/commandExecution/requestApproval") => {
-            params.get("kind").is_none_or(|kind| kind == "command")
-                && !is_there("networkApprovalContext")
-                && !is_there("additionalPermissions")
-        }
-        Some("item/fileChange/requestApproval") => !is_there("grantRoot"),
-        Some("mcpServer/elicitation/request") => {
-            let about = params.get("_meta").and_then(Value::as_object);
-            let is_call = about.is_some_and(|about| {
-                about.get("codex_approval_kind").is_some_and(|kind| kind == "mcp_tool_call")
-                    && about.get("tool_name").is_some_and(Value::is_string)
-            });
-            let fields = params.get("requestedSchema").and_then(|schema| schema.get("properties"));
-            let is_empty =
-                |fields: &Value| fields.as_object().is_some_and(serde_json::Map::is_empty);
-            params.get("mode").is_some_and(|mode| mode == "form")
-                && is_call
-                && fields.is_none_or(is_empty)
-        }
-        _ => false,
-    }
-}
-
-/// Whether each request of the driver's takes the line for its answer.
-fn codex_answers(line: &[u8]) -> impl Iterator<Item = bool> {
-    [
-        wire::answer::<requests::Initialize>(line).is_ok(),
-        wire::answer::<requests::ReadAccount>(line).is_ok(),
-        wire::answer::<requests::ListHooks>(line).is_ok(),
-        wire::answer::<requests::ReadConfig>(line).is_ok(),
-        wire::answer::<requests::StartThread>(line).is_ok(),
-        wire::answer::<requests::ListFeatures>(line).is_ok(),
-        wire::answer::<requests::ListServers>(line).is_ok(),
-        wire::answer::<requests::StartTurn>(line).is_ok(),
-        wire::answer::<requests::InterruptTurn>(line).is_ok(),
-    ]
-    .into_iter()
-}
-
-/// Whether `line` is what the names in `value` say, read a second way.
-fn named_as(value: &Value, line: &wire::Line) -> Result<(), &'static str> {
-    let has = |name| value.get(name).is_some();
-    let (id, method) = (value.get("id"), value.get("method"));
-    let same_id = |named: &Id| match named {
-        Id::Number(number) => id.and_then(Value::as_i64) == Some(*number),
-        Id::Text(text) => id.and_then(Value::as_str) == Some(text),
-    };
-    let holds = match line {
-        wire::Line::Answer(named) => {
-            same_id(named) && method.is_none() && has("result") != has("error")
-        }
-        wire::Line::Question(named, _) => {
-            same_id(named) && has("method") && !has("result") && !has("error")
-        }
-        wire::Line::Event(_) => id.is_none() && has("method") && !has("result") && !has("error"),
-        wire::Line::Malformed { .. } => {
-            let is_id = |id: &Value| {
-                id.is_i64() || id.as_str().is_some_and(|id| id.len() <= wire::MAX_ID_BYTES)
-            };
-            let no_id = id.is_some_and(|id| !is_id(id));
-            let no_method = method.is_some_and(|method| !method.is_string());
-            let outcomes = u8::from(has("result")) + u8::from(has("error"));
-            let expected = u8::from(method.is_none());
-            let name = method.and_then(Value::as_str).unwrap_or_default();
-            let other_way = if id.is_some() { Event::knows(name) } else { Question::knows(name) };
-            no_id
-                || no_method
-                || other_way
-                || outcomes != expected
-                || (method.is_none() && id.is_none())
-        }
-    };
-    if !holds {
-        return Err("a line is not what the names in it say");
-    }
-    let (wire::Line::Event(Event::Unknown(name))
-    | wire::Line::Question(_, Question::Unknown(name))) = line
-    else {
-        return Ok(());
-    };
-    let method = method.and_then(Value::as_str).unwrap_or_default();
-    let cut = name.len() <= MAX_KIND_BYTES && name.len() + 3 >= MAX_KIND_BYTES;
-    if name == method || (cut && method.starts_with(name.as_str())) {
-        Ok(())
-    } else {
-        Err("a message that is not known has another name, or too long a one")
-    }
-}
-
-/// What git gives for the names in the settings of a repository and for the files in its index.
-/// Nothing is lost and nothing is made up of either, whatever the names are.
-pub fn git_answer(data: &[u8]) -> Result<(), &'static str> {
-    git::fuzz::answer(data)
-}
 
 /// Try the same bytes as `--version` output, an npm shim and `package.json`. Use the
 /// doctor's stdout limit and the locator's file reader without opening a path from the input.

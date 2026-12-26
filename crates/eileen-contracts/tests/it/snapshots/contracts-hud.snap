@@ -1665,17 +1665,6 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           ],
           "description": "The machine chip, which replaces the low-memory flag (section 2.16)."
         },
-        "name_needed": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/JudgeGap"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "description": "Why what is said without the name is not judged now, so that the name is needed, while\n`conversation.unnamed` asks for the judge (section 2.8)."
-        },
         "off_the_record": {
           "description": "Off the record.",
           "type": "boolean"
@@ -1730,31 +1719,6 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "desktop_jobs_paused"
       ],
       "type": "object"
-    },
-    "JudgeGap": {
-      "description": "Why the judge of unnamed speech is not asked.",
-      "oneOf": [
-        {
-          "const": "files_missing",
-          "description": "Files of its model are missing.",
-          "type": "string"
-        },
-        {
-          "const": "not_loaded",
-          "description": "Its model did not load.",
-          "type": "string"
-        },
-        {
-          "const": "no_room",
-          "description": "The computer has no memory to spare for its model.",
-          "type": "string"
-        },
-        {
-          "const": "late",
-          "description": "It answered too late too often, and gets a minute's rest.",
-          "type": "string"
-        }
-      ]
     },
     "MachineChip": {
       "description": "The machine chip (section 2.16): the plan's class, what the live re-check let go and why,\nand battery saver, with the chip's words from Eileen's own templates (\"tight memory\", \"spare\npaused: Resolve, 6 GB\", \"battery saver: idle work waits\").",

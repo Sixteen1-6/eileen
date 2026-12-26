@@ -967,51 +967,6 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `eileen-core::tests::ignored::the_rest_of_a_reply_cut_by_words_not_for_eileen_is_said_after_all`,
     `eileen-sim::it::addressee::a_request_goes_on_over_the_answer_to_its_first_part` and
     `eileen-sim::it::addressee::an_answer_that_room_talk_cut_is_finished`.
-- Her name while a video or music plays (`wp1/beside-video`, BUILD.md section 2.8, rules 3 and 4).
-  The core did nothing with `ActivityEvent::OtherAudio`, so the words of a video were a follow-up like
-  the user's own. On a Mac `eileen-audio` sends it since #1545; elsewhere nothing does yet.
-  - While it plays, the conversation window is suspended, over her own answer too: a video that says
-    "and streams" neither asks the brain nor stops her. What needs no name then is stop, mute, cancel,
-    undo and, once a resolver knows them, the words for what plays (`beside::needs_no_name`). "What
-    time is it" needs it, and so does "go on": the plan does not name it, and "continue" is a word of
-    many a video.
-  - The name works as ever, and so does what comes right after it: what is said after the name alone,
-    and the rest of a request that a pause cut, which the plan ends for a call and not for a video.
-  - A turn counts as heard beside other audio when any of it was, since the news that a video has
-    ended can come before the end of a turn that it began. So does what the speech ring replays until
-    a turn has been heard in quiet, as after a call.
-  - No voice says yes to paid credits meanwhile (section 2.5). A video's "yes" within twenty seconds
-    of her question went on with the user's money. Her question now ends with "I can't take an answer
-    aloud while something else plays", and the HUD's row says "Audio playing: click only", which it
-    could show already. The key and a click count as before. A bare yes or no gets that once, when
-    she had asked in quiet, and is greyed after it, so a video does not have her ask again and again.
-    One with her name gets it each time. The news that other audio is over comes a second or so after
-    the user has paused it, so a yes that was dropped less than three seconds before has her ask again.
-    An answer to a question about a job alone that does not count gets the question again too, where
-    she said nothing before.
-  - Invariant 19 has the rule about the yes. Random runs of the simulator reach that too seldom to
-    find it broken (none of 460), so a scripted run does. No invariant has the rule about the name yet.
-  - Prior art. Alexa's follow-up mode is off while the speaker plays music or an audiobook, or is in a
-    call ([TechRadar](https://www.techradar.com/how-to/what-is-amazon-follow-up-mode-and-how-it-makes-conversing-with-alexa-easier)).
-    Of the ways to go on without a wake word that Home Assistant's users share, one that listens once
-    more after each reply has no rule for a television at all, and
-    [Wyoming Voice Match](https://community.home-assistant.io/t/i-built-a-speaker-verification-proxy-that-filters-out-tv-noise-from-voice-commands/986233)
-    (MIT) lets only enrolled voices through. Taken: the first. Better here: the commands that somebody
-    wants most while a video plays need no name, a request may still have a pause in it, and what counts
-    is what any program plays, not only the assistant's own player. A check of the voice comes only
-    once it clears its bar (section 2.8).
-  - Not covered: the first moments of a video, until `eileen-audio` counts it as playing (1.5 s on a
-    Mac), and talk from a television or a phone, which no program on the computer plays. What a video
-    says right after her name alone is taken as said to her, and what it says right after a request
-    joins that, as talk in the room does. Any request takes the place of the one that waits for the
-    yes, "pause it" too.
-  - Tests: `eileen-core::tests::beside::*`, `eileen-core::beside::tests::*`,
-    `eileen-core::tests::credits::answers::a_yes_does_not_count_while_other_audio_plays`,
-    `eileen-core::tests::credits::answers::a_yes_just_after_other_audio_has_her_ask_again`,
-    `eileen-core::tests::job_credits::a_yes_that_does_not_count_gets_the_question_about_the_job_again`,
-    `eileen-sim::invariants::tests::credits::a_yes_aloud_beside_other_audio_is_none`,
-    `eileen-sim::it::addressee::a_follow_up_needs_the_name_while_a_video_plays` and
-    `eileen-sim::it::world::a_video_does_not_say_yes_to_paid_credits`.
 - What no speaker plays is on the HUD (`wp1/no-speaker`). The audio component reports
   `PlaybackEvent::Stalled` when the speakers' device took no samples for 2 s, as when the only
   headset is gone, and then at the first samples of each utterance until a device works again. A PC
@@ -1242,10 +1197,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
   since nobody waits for its answer any more hours later. A restart forgets the yes, so she asks again
   at the first question. The snapshot has room for one limit and not for the model that it counts, so
   the core keeps the one there that the brain waits for, and not the last that any session heard of.
+  Not covered: media is not paused for her question, and other sound does not turn the voice off,
+  since nothing in the core does that for any approval yet (section 2.5).
   A question that is open when the core restarts keeps its row in the approvals table without an end.
   Not covered: a job still starts and goes on while credits pay (`wp1/jobs-ask-credits`, next). Media
-  is not paused for her question, since nothing in the core does that for any approval yet (section
-  2.5). Other audio turns the voice off since `wp1/beside-video`.
+  is not paused for her question, and other sound does not turn the voice off, since nothing in the
+  core does that for any approval yet (section 2.5).
   Tests: `eileen-core::tests::credits::*`, `eileen-sim::invariants::tests::credits::*` and
   `eileen-sim::it::world::questions_wait_for_a_yes_once_paid_credits_go_on`.
 - No job goes on to paid usage credits without the user's yes either (`wp1/jobs-ask-credits`, BUILD.md

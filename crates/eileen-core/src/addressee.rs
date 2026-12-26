@@ -1,8 +1,8 @@
 //! The addressee gate in its minimal form (BUILD.md section 2.8, rules 1, 3 and 4): the name,
-//! the conversation window, and a full built-in command. The score of rule 5 and the speech level
-//! come with the full core: until then a follow-up that resolves is the score, worth the two points
-//! it needs (rule 5), so it passes as unsure. During a call the name must come first, even for a
-//! built-in command, and while other audio plays only a few commands pass without it (`beside`).
+//! the conversation window, and a full built-in command. The score of rule 5, the speech
+//! level and suspension while other audio plays come with the full core: until then a follow-up
+//! that resolves is the score, worth the two points it needs (rule 5), so it passes as unsure.
+//! During a call the name must come first, even for a built-in command.
 //!
 //! The name matches phonetically: a word matches when its Soundex code equals the name's
 //! (two leading vowels count as one letter, since recognizers swap them) and its normalised

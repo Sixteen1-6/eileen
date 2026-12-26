@@ -634,9 +634,8 @@ impl Bench {
     }
 
     /// The state's key: a hash of everything that can change what follows, with every time as
-    /// an age. The id counter, and the mute's number, which only a `MutePress` and a click on the
-    /// HUD read and the search makes neither, are left out: two states that differ in them alone
-    /// go on alike.
+    /// an age. The id counter, and the mute's number, which only a `MutePress` reads and the
+    /// search makes none, are left out: two states that differ in them alone go on alike.
     #[must_use]
     pub fn key(&self) -> u64 {
         let mut hasher = Fnv(TraceHash::default());

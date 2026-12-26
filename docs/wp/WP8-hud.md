@@ -433,12 +433,6 @@ is still open. The platform-neutral parts that need no window are built ahead of
     anything else about the mic (`eileen-core`'s `mic_state`); in every other state, also while
     speech loads or restarts, a click mutes. Nothing is captured while muted, so the accessibility
     table now says that the mute key alone, and no phrase, ends it.
-  - **In the core.** A click that mutes counts whoever made it, as one on the tray's icon does. One
-    on "Muted" counts only from the user's own hand, and ends only the mute that it names
-    (`a_click_on_muted_ends_that_mute_only_when_a_hand_made_it`). When that mute is over it changes
-    nothing, where a press of the mute key would mute: the button said that the microphone was off,
-    so nobody clicked it to turn it off (`a_click_on_a_mute_that_is_over_changes_nothing`). The
-    simulator's invariant 9 holds the core to all three.
 - A click counts only on what the user had time to see. One that allows, answers, starts, changes
   or closes something needs a control that has been on screen in the same place, with the same
   meaning, for half a second, or for the system's double-click time when that is longer, and no

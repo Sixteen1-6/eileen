@@ -1,1 +1,0 @@
-{"method":"item/started","params":{"threadId":"thr_1","turnId":"turn_1","item":{"type":"fileChange","id":"call_2","status":"inProgress","changes":[{"path":"a","kind":{"type":"add"},"diff":"+x"}]}}}

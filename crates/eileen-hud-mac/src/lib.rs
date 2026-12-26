@@ -24,11 +24,11 @@
 //!   (`text::tests::a_text_fits_in_the_room_the_engine_says_it_takes`), and one that does not fit
 //!   its box ends in an ellipsis
 //!   (`text::tests::a_text_with_more_lines_than_its_box_shows_the_first_ones_and_says_so`).
-//! - A layer is refused whole when any part but a live thumbnail cannot be drawn: a click agrees to
+//! - A layer with a part that cannot be drawn is refused whole, since a click may agree only to
 //!   what shows (`paint::tests::a_layer_with_something_that_cannot_be_drawn_is_refused_whole`).
+//!   Only a live thumbnail may be missing.
 //! - What a click hits is the pixel of the display that it was made at, wherever the strip is by
 //!   now (`place::tests::every_pixel_of_a_window_comes_back`).
-//! - A click counts as a program's, whatever its marks are, but in the demo, which asks for them.
 //! - Apple silicon only (decision D90): elsewhere the crate is empty and has no dependencies.
 //! - Unsafe code only in the private `ffi` module, one operation per block (check 10).
 //!

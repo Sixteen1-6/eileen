@@ -24,10 +24,9 @@ fn panel(h: &Harness) -> Option<String> {
     }
 }
 
-/// The user closes the panel. Nothing says that it was their own hand, as on a Mac or on Linux, and
-/// nothing has to: it agrees to nothing.
+/// The user closes the panel.
 pub(super) fn close() -> Input {
-    Input::User(UserInput::Hud { input: HudInput::DismissPanel, physical: false })
+    Input::User(UserInput::Hud { input: HudInput::DismissPanel, physical: true })
 }
 
 /// The worker `session` is done, and this is what it found.

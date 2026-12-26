@@ -2,7 +2,7 @@
 //! object, what the arrays and dictionaries of a system's answer hold, and a text with the
 //! attributes it is laid out with.
 
-use std::ffi::{CStr, c_char, c_void};
+use std::ffi::c_void;
 use std::marker::PhantomData;
 use std::ptr::{self, NonNull};
 
@@ -22,8 +22,6 @@ unsafe extern "C" {
     fn CFGetTypeID(object: Ref) -> usize;
     fn CFEqual(one: Ref, other: Ref) -> u8;
     fn CFStringCreateWithCharacters(allocator: Ref, characters: *const u16, count: isize) -> Ref;
-    fn CFStringGetTypeID() -> usize;
-    fn CFStringGetCString(string: Ref, text: *mut c_char, room: isize, encoding: u32) -> u8;
     fn CFNumberGetTypeID() -> usize;
     fn CFNumberGetValue(number: Ref, kind: isize, value: *mut f64) -> u8;
     fn CFArrayGetTypeID() -> usize;
@@ -113,23 +111,6 @@ impl Value<'_> {
             // SAFETY: two objects of any kind.
             unsafe { CFEqual(self.0.as_ptr(), text.as_ptr()) != 0 }
         })
-    }
-
-    /// A short text: one of more than 127 bytes has no answer either.
-    pub(super) fn text(self) -> Option<String> {
-        /// `kCFStringEncodingUTF8`.
-        const UTF8: u32 = 0x0800_0100;
-        // SAFETY: it takes nothing.
-        if self.kind() != unsafe { CFStringGetTypeID() } {
-            return None;
-        }
-        let mut text = [0_u8; 128];
-        let room = isize::try_from(text.len()).ok()?;
-        let start = text.as_mut_ptr().cast();
-        // SAFETY: a string, and room for so many bytes with a zero at the end.
-        let fits = unsafe { CFStringGetCString(self.0.as_ptr(), start, room, UTF8) } != 0;
-        let text = CStr::from_bytes_until_nul(&text).ok().filter(|_| fits)?;
-        Some(text.to_string_lossy().into_owned())
     }
 
     pub(super) fn number(self) -> Option<f64> {
