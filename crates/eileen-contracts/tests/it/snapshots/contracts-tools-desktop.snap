@@ -927,7 +927,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "properties": {
         "partial": {
           "default": false,
-          "description": "Whether the selection may hold more than this text: what comes after it, or something that\nis no text, such as a picture or a table. To put a new text in its place would delete that.",
+          "description": "Whether the selection may hold more than this text: what comes after it, a secret that is\ncovered, or something that is no text, such as a picture or a table. To put a new text in its\nplace would delete that.",
           "type": "boolean"
         },
         "selection": {
@@ -4300,7 +4300,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         "properties": {
           "partial": {
             "default": false,
-            "description": "Whether the selection may hold more than this text: what comes after it, or something that\nis no text, such as a picture or a table. To put a new text in its place would delete that.",
+            "description": "Whether the selection may hold more than this text: what comes after it, a secret that is\ncovered, or something that is no text, such as a picture or a table. To put a new text in its\nplace would delete that.",
             "type": "boolean"
           },
           "selection": {

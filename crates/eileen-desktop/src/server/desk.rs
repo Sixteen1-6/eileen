@@ -8,25 +8,32 @@
 //!   same window with the same title is in front, and the same element has the focus, before it is
 //!   read and after.
 //! - **A private window keeps its text.** Its title and its page are dropped as they come in. Nobody
-//!   asks what has the focus or what is marked while it is known to be in front, and what a question
-//!   brings while the user turns to one does not count. Nor does anybody ask what is marked in a
-//!   password field.
+//!   asks what has the focus or what is marked while it is known to be in front, nor in any other
+//!   window that is left alone ([`Guard::protects`]), and what a question brings while the user
+//!   turns to one does not count. Nor does anybody ask what is marked in a password field.
+//! - **An app that hangs is left alone for a while** ([`crate::hangs`]), so that a caller who asks
+//!   again and again does not wait each time.
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use eileen_contracts::desktop::{DesktopState, ElementInfo, Monitor, Selection, WindowInfo};
-use eileen_contracts::ids::{Personal, Untrusted, WallTime};
+use eileen_contracts::desktop::{
+    DesktopState, ElementInfo, Monitor, Selection, WindowInfo, WindowRef,
+};
+use eileen_contracts::ids::{MonoTime, Personal, Untrusted, WallTime};
 use eileen_platform::{Deadline, Grounding, PlatformError};
+use eileen_stdx::clock::Clock;
+use eileen_trace::redact::Redactor;
 
 use super::{Failure, lock};
-use crate::guard::Guard;
+use crate::guard::{Guard, Refusal};
+use crate::hangs::{App, Ended, Hangs};
 use crate::placement::{Ordinals, monitor_of, with_ordinals};
 use crate::selection::marked;
 use crate::state::{Field, reference_to};
 
 /// How long the app in front has for each question of a look. It is short, because the user is
-/// waiting.
+/// waiting. An app that needs longer may only be busy, so it does not count as one that hangs.
 const QUICK: Deadline = Deadline::after(Duration::from_millis(500));
 
 /// How long it has when the call is about the marked text alone. Three questions in a row still
@@ -39,7 +46,10 @@ pub(super) const ROUNDS: usize = 3;
 /// The desktop, for every call.
 pub(super) struct Desk {
     grounding: Arc<dyn Grounding>,
+    clock: Arc<dyn Clock>,
+    redactor: Arc<Redactor>,
     guard: Guard,
+    hangs: Mutex<Hangs>,
     /// The numbers of the screens, which outlast a look.
     ordinals: Mutex<Ordinals>,
     /// The last look, with its number.
@@ -65,17 +75,19 @@ pub(super) struct Listing {
 /// Why a part of the desktop is not known.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Gap {
-    /// Nobody asked for it: it is private, or no window is in front.
+    /// Nobody asked for it: the window in front is left alone, or there is none.
     Unasked,
     /// It changed each time that it was read.
     Unsettled,
-    /// The platform could not say.
-    Platform(PlatformError),
+    /// It is not in the window in front, but in a panel over it, for example.
+    Elsewhere,
+    /// The question had no answer.
+    Failed(Failure),
 }
 
-impl From<PlatformError> for Gap {
-    fn from(error: PlatformError) -> Self {
-        Self::Platform(error)
+impl<T: Into<Failure>> From<T> for Gap {
+    fn from(failure: T) -> Self {
+        Self::Failed(failure.into())
     }
 }
 
@@ -100,7 +112,7 @@ impl Gaps {
     fn fill<T: Default>(&mut self, field: Field, read: Result<T, Gap>) -> T {
         read.unwrap_or_else(|gap| {
             self.fields.push(field.name().to_owned());
-            if let Gap::Platform(refusal @ PlatformError::Refused { .. }) = gap {
+            if let Gap::Failed(Failure::Platform(refusal @ PlatformError::Refused { .. })) = gap {
                 self.refusal.get_or_insert(refusal);
             }
             T::default()
@@ -110,9 +122,20 @@ impl Gaps {
 
 impl Desk {
     /// Looks are counted from `first`.
-    pub(super) fn new(grounding: Arc<dyn Grounding>, guard: Guard, first: u32) -> Self {
+    pub(super) fn new(
+        grounding: Arc<dyn Grounding>,
+        clock: Arc<dyn Clock>,
+        redactor: Arc<Redactor>,
+        guard: Guard,
+        first: u32,
+    ) -> Self {
+        let hangs = Mutex::new(Hangs::new(clock.mono()));
         let last = Mutex::new((first.into(), None));
-        Self { grounding, guard, ordinals: Mutex::default(), last }
+        Self { grounding, clock, redactor, guard, hangs, ordinals: Mutex::default(), last }
+    }
+
+    fn now(&self) -> MonoTime {
+        self.clock.mono()
     }
 
     /// The app of a window as its system names it, when it does.
@@ -129,13 +152,41 @@ impl Desk {
     pub(super) fn readable(&self, hwnd: i64) -> Result<WindowInfo, Failure> {
         let window = self.windows()?.into_iter().find(|window| window.hwnd == hwnd);
         let window = window.ok_or(Failure::NoWindow(hwnd))?;
-        if let Some(refusal) = self.guard.protects(&window) {
+        if let Some(refusal) = self.protects(&window) {
             Err(refusal.into())
         } else if window.is_cloaked {
             Err(Failure::Hidden)
         } else {
             Ok(window)
         }
+    }
+
+    /// Why nobody looks into a window, if so.
+    pub(super) fn protects(&self, window: &WindowInfo) -> Option<Refusal> {
+        self.guard.protects(window)
+    }
+
+    /// Asks the app of a window something, unless it did not answer a moment ago. It has
+    /// `patience` for that.
+    pub(super) fn ask<T>(
+        &self,
+        window: WindowRef,
+        patience: Deadline,
+        ask: impl FnOnce(Deadline) -> Result<T, PlatformError>,
+    ) -> Result<T, Failure> {
+        // Which of an app's threads answers for a window is only known to the backend.
+        let app = App { process: window.pid, thread: window.pid };
+        if patience == QUICK {
+            lock(&self.hangs).check(app, false, self.now())?;
+            return Ok(ask(patience)?);
+        }
+        lock(&self.hangs).admit(app, false, self.now())?;
+        let answer = ask(patience);
+        // The backend does not say yet which worker still waits.
+        let is_late = matches!(answer, Err(PlatformError::DeadlineExceeded { .. }));
+        let ended = if is_late { Ended::GaveUp } else { Ended::Answered };
+        lock(&self.hangs).ended(app, ended, self.now());
+        Ok(answer?)
     }
 
     /// The number of a look: that of the look before it when the two say the same, and otherwise
@@ -162,7 +213,7 @@ impl Desk {
         let monitors = gaps.fill(Field::Monitors, monitors);
         let focused_element = gaps.fill(Field::FocusedElement, focus);
         let found = gaps.fill(Field::Selection, found);
-        let marked = found.and_then(|found| marked(found.text.get()));
+        let marked = found.and_then(|found| marked(found.text.get(), &self.redactor));
         let is_partial = marked.as_ref().is_some_and(|marked| marked.partial);
         let state = DesktopState {
             captured_at: at,
@@ -189,10 +240,11 @@ impl Desk {
         &self,
         patience: Deadline,
     ) -> Result<(Vec<WindowInfo>, Inside), PlatformError> {
+        let mut gap = Gap::Unsettled;
         for _ in 0..ROUNDS {
             let before = self.windows()?;
             let inside = self.inside(&before, patience);
-            if let Err(Gap::Unasked | Gap::Platform(_)) = inside.focus {
+            if let Err(Gap::Unasked | Gap::Failed(_)) = inside.focus {
                 return Ok((before, inside));
             }
             let windows = self.windows()?;
@@ -202,37 +254,46 @@ impl Desk {
             {
                 return Ok((windows, inside));
             }
+            gap = inside.focus.err().unwrap_or(Gap::Unsettled);
         }
-        let inside = Inside { focus: Err(Gap::Unsettled), marked: Err(Gap::Unsettled) };
-        Ok((self.windows()?, inside))
+        Ok((self.windows()?, Inside { focus: Err(gap.clone()), marked: Err(gap) }))
     }
 
     fn inside(&self, windows: &[WindowInfo], patience: Deadline) -> Inside {
         let focus = self.focus(windows, patience);
-        let marked = match &focus {
-            Ok(None) => Ok(None),
-            Ok(Some(element)) if element.is_password => Err(Gap::Unasked),
-            Ok(Some(_)) => self.grounding.selection(false, patience).map_err(Gap::from),
-            Err(gap) => Err(gap.clone()),
+        let marked = match (&focus, self.open_front(windows)) {
+            (Ok(Some(element)), _) if element.is_password => Err(Gap::Unasked),
+            (Ok(Some(_)), Some(front)) => {
+                let ask = |patience| self.grounding.selection(false, patience);
+                self.ask(reference_to(front), patience, ask).map_err(Gap::from)
+            }
+            (Ok(_), _) => Ok(None),
+            (Err(gap), _) => Err(gap.clone()),
         };
         Inside { focus, marked }
     }
 
     /// What has the focus in the window in front. What has it elsewhere got it since, or is in a
-    /// window that nobody listed.
+    /// panel or a window that nobody listed.
     fn focus(
         &self,
         windows: &[WindowInfo],
         patience: Deadline,
     ) -> Result<Option<ElementInfo>, Gap> {
-        let front = front(windows).filter(|front| !front.is_private).ok_or(Gap::Unasked)?;
-        let focus = self.grounding.focused_element(patience)?;
-        let is_inside = |element: &ElementInfo| element.window == reference_to(front);
-        if focus.as_ref().is_none_or(is_inside) { Ok(focus) } else { Err(Gap::Unsettled) }
+        let front = reference_to(self.open_front(windows).ok_or(Gap::Unasked)?);
+        let ask = |patience| self.grounding.focused_element(patience);
+        let focus = self.ask(front, patience, ask)?;
+        let is_inside = |element: &ElementInfo| element.window == front;
+        if focus.as_ref().is_none_or(is_inside) { Ok(focus) } else { Err(Gap::Elsewhere) }
+    }
+
+    /// The window in front, when it is one that may be looked into.
+    fn open_front<'a>(&self, windows: &'a [WindowInfo]) -> Option<&'a WindowInfo> {
+        front(windows).filter(|front| self.protects(front).is_none())
     }
 
     /// The windows front to back, and of a private one only its app and its place.
-    fn windows(&self) -> Result<Vec<WindowInfo>, PlatformError> {
+    pub(super) fn windows(&self) -> Result<Vec<WindowInfo>, PlatformError> {
         let mut windows = self.grounding.windows(true)?;
         windows.sort_by_key(|window| window.z_order);
         for window in &mut windows {

@@ -72,7 +72,9 @@ const SHORT: usize = 120;
 /// The longest name when everything fits, and of the element a call asks about.
 const WHOLE: usize = 4_000;
 
-/// How much text of one read is kept, in characters. What comes after that keeps short names.
+/// How much text of one read is kept, in characters. No name takes more than half of the room that
+/// is left, so that one endless text leaves some to those after it. When little is left, they keep
+/// [`SHORT`] ones.
 const MOST_TEXT: usize = 1_000_000;
 
 /// The longest automation id, and the longest name of a type, an app or a screen.
@@ -449,7 +451,7 @@ impl<'a> Page<'a> {
         }
         if self.outline.is_cut {
             let read = elements.len();
-            write!(f, "The window holds more than the {read} elements read.")?;
+            write!(f, "Only {read} elements were read, and the window holds more.")?;
             // With fewer, something else than their number ended the read.
             let fewest = TreeLimits::default().max_nodes;
             if u32::try_from(read).is_ok_and(|read| (fewest..MAX_READ).contains(&read)) {
@@ -488,14 +490,17 @@ fn name(info: &ElementInfo) -> String {
 }
 
 /// Cuts the names and the ids of a read that is to be kept, because an app can give them any length.
-/// An ellipsis stands for the rest.
+/// An ellipsis stands for the rest. What is cut off cannot be found any more, so the read then counts
+/// as one that a limit cut short.
 pub(crate) fn cut(tree: &mut ElementTree) {
     let mut room = MOST_TEXT;
+    let mut is_cut = false;
     let mut cut = |text: &mut Untrusted<String>| {
-        let longest = room.clamp(SHORT, WHOLE);
+        let longest = SHORT.max(room / 2);
         if text.get().chars().nth(longest).is_some() {
             let kept = text.get().chars().take(longest).chain(['\u{2026}']);
             *text = Untrusted::new(kept.collect());
+            is_cut = true;
         }
         room = room.saturating_sub(text.get().chars().count());
     };
@@ -503,6 +508,7 @@ pub(crate) fn cut(tree: &mut ElementTree) {
         cut(&mut node.info.name);
         node.info.automation_id.iter_mut().for_each(&mut cut);
     }
+    tree.truncated |= is_cut;
 }
 
 /// The first `longest` characters of a text from the screen, without what cannot be read: control
@@ -562,7 +568,13 @@ impl Query {
 
 /// Text from the screen in quotes on one line, cut after `longest` characters.
 pub(crate) fn quoted(text: &str, longest: usize) -> String {
-    Quoted { text: &clean(text, usize::MAX), longest }.to_string()
+    quoted_whole(&clean(text, usize::MAX), longest)
+}
+
+/// The same for a text that went through [`sanitize`], with the spaces at its ends and all else that
+/// it has.
+pub(crate) fn quoted_whole(text: &str, longest: usize) -> String {
+    Quoted { text, longest }.to_string()
 }
 
 /// A name that an app or a system gives, in quotes unless it is one plain word.
@@ -575,7 +587,7 @@ pub(crate) fn word(text: &str) -> String {
     }
 }
 
-/// A [`clean`] text in quotes on one line, cut after `longest` characters. A character takes at
+/// A clean text in quotes on one line, cut after `longest` characters. A character takes at
 /// most one token of the budget, whatever it is.
 struct Quoted<'a> {
     text: &'a str,
