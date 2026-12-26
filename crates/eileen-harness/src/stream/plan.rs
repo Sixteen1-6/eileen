@@ -2,6 +2,8 @@
 //! when it resets, and whether calls are refused for it or paid with usage credits (BUILD.md
 //! sections 2.3 and 3.3.8).
 
+use std::sync::{Arc, Mutex, PoisonError};
+
 use eileen_contracts::harness::ServiceProblem;
 use eileen_contracts::ids::WallTime;
 use eileen_contracts::jobs::{PaidCredits, PlanUsage};
@@ -37,9 +39,9 @@ pub struct RateLimit {
 }
 
 /// The plan's windows as the rate-limit events last reported them. Each event reports one
-/// window, and the contract's [`PlanUsage`] holds both with the nearer reset, so the driver keeps
-/// one of these for the account and sends what [`PlanWindows::update`] gives. A session keeps one
-/// of its own, which says why its calls are refused.
+/// window, and the contract's [`PlanUsage`] holds both with the nearer reset, so every session's
+/// events go into one of these ([`Plan`]). A session keeps one of its own too, which says why its
+/// calls are refused.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PlanWindows {
     five_hour: Option<RateLimit>,
@@ -53,6 +55,10 @@ impl PlanWindows {
     /// so its old percent and reset are left out until an event reports it again.
     pub fn update(&mut self, limit: RateLimit, now: WallTime) -> PlanUsage {
         self.note(limit);
+        self.usage(now)
+    }
+
+    fn usage(&self, now: WallTime) -> PlanUsage {
         let [five_hour, seven_day, _] = self.current(now);
         PlanUsage {
             five_hour_pct: five_hour.and_then(|window| window.pct),
@@ -117,6 +123,34 @@ impl PlanWindows {
     }
 }
 
+/// The windows of the account's plan, which its sessions share: each hears of one window at a time,
+/// and only when something about that one is new to it. A clone is the same record.
+#[derive(Debug, Clone, Default)]
+pub struct Plan(Arc<Mutex<PlanWindows>>);
+
+impl Plan {
+    /// Takes in what a session heard of a window, and gives the plan's usage at `now` as it is for
+    /// that session, whose `own` windows have the one that counts its model alone: another session
+    /// can have another model.
+    pub(super) fn update(&self, limit: RateLimit, own: &PlanWindows, now: WallTime) -> PlanUsage {
+        // No writer can panic part way through a change.
+        let mut windows = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if limit.window != PlanWindow::OneModel {
+            windows.note(limit);
+        }
+        PlanWindows { one_model: own.one_model, ..*windows }.usage(now)
+    }
+}
+
+/// Two are the same when they are one record.
+impl PartialEq for Plan {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for Plan {}
+
 /// A `rate_limit_event`: `rate_limit_info` with `status`, `rateLimitType`, `utilization` (a
 /// fraction), `resetsAt` (Unix seconds), `overageStatus` and `isUsingOverage`, as the Agent SDK has
 /// them (`SDKRateLimitInfo`, 0.3.358). Any other window is [`Line::Unknown`].
@@ -165,7 +199,7 @@ mod tests {
     use eileen_trace::Redactor;
     use serde_json::{Value, json};
 
-    use super::{MAX_KIND_BYTES, PlanWindow, PlanWindows, RateLimit};
+    use super::{MAX_KIND_BYTES, Plan, PlanWindow, PlanWindows, RateLimit};
     use crate::stream::{BrainAt, Line, brain_events, parse, worker_events};
 
     const fn at(seconds: i64) -> WallTime {
@@ -288,6 +322,31 @@ mod tests {
         );
         assert_eq!(plan.update(paid, at(7_000)), paid_until(false, 9_000), "the one has reset");
         assert_eq!(plan.update(seven, at(7_000)), usage(None, Some(40), 9_000), "none is paid for");
+    }
+
+    #[test]
+    fn sessions_share_the_plans_windows_and_not_the_one_of_their_model() {
+        let account = Plan::default();
+        let (mut brain, worker) = (PlanWindows::default(), PlanWindows::default());
+        let paid =
+            |window, resets_at| RateLimit { on_credits: true, ..open(window, 100, resets_at) };
+        let hears = |account: &Plan, own: &PlanWindows, limit| {
+            let usage = account.update(limit, own, at(1_000));
+            (usage.five_hour_pct, usage.seven_day_pct, usage.on_credits)
+        };
+        let until = |model_only, resets_at| {
+            Some(PaidCredits { model_only, resets_at: Some(at(resets_at)) })
+        };
+        let opus = paid(PlanWindow::OneModel, 7_000);
+        brain.note(opus);
+        assert_eq!(hears(&account, &brain, opus), (None, None, until(true, 7_000)));
+        let week = open(PlanWindow::SevenDay, 40, 9_000);
+        assert_eq!(hears(&account.clone(), &worker, week), (None, Some(40), None), "another model");
+        let session = paid(PlanWindow::FiveHour, 5_000);
+        let both = (Some(100), Some(40), until(false, 5_000));
+        assert_eq!(hears(&account, &worker, session), both);
+        assert_eq!(hears(&account, &worker, week), both, "nothing new about the other window");
+        assert_eq!(hears(&Plan::default(), &worker, week), (None, Some(40), None), "an account's");
     }
 
     #[test]

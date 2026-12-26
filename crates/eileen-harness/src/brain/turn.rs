@@ -59,6 +59,7 @@ impl Turn {
             Line::Control(_)
             | Line::Compacted(_)
             | Line::CallFailed(_)
+            | Line::RateLimit(_)
             | Line::Unknown { .. }
             | Line::Malformed { .. } => return,
             Line::Init(_) => self.awaiting_init = false,
@@ -97,11 +98,7 @@ impl Turn {
             }
             Line::TextDelta(_) | Line::MessageStart | Line::Partial => self.last_retry = 0,
             // The end of a message that was cut off can come after the retry line for it.
-            Line::PartialEnd
-            | Line::RateLimit(_)
-            | Line::HookStarted(_)
-            | Line::HookResponse(..)
-            | Line::Result(_) => {}
+            Line::PartialEnd | Line::HookStarted(_) | Line::HookResponse(..) | Line::Result(_) => {}
         }
         self.until = self.calls.values().copied().max().unwrap_or(now) + SILENCE;
     }
