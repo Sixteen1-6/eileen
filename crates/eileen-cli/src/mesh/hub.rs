@@ -170,16 +170,24 @@ impl Hub {
             // First, since components end when they are told to.
             biased;
             () = shutdown.wait() => Ok(()),
-            (component, end) = running.first() => {
-                log(component, &end);
-                Err(HubError::Ended(component))
-            }
+            (component, end) = running.first() => ended_first(component, &end, &shutdown),
         };
         drop(lines);
         shutdown.trigger();
         running.stop().await;
         ended
     }
+}
+
+/// What a run says when `component` is the first of its components to end. On another thread it can
+/// be told to and end in the moment after the run has looked at `shutdown`, so it looks again here.
+fn ended_first(component: &'static str, end: &End, shutdown: &Shutdown) -> Result<(), HubError> {
+    if shutdown.is_triggered() {
+        log_told(component, end);
+        return Ok(());
+    }
+    log(component, end);
+    Err(HubError::Ended(component))
 }
 
 impl fmt::Debug for Hub {
@@ -394,9 +402,7 @@ impl Running {
         let ended = timeout(STOP_WITHIN, async {
             while !self.0.is_empty() {
                 let (component, end) = self.first().await;
-                if !matches!(end, Ok(Ok(()))) {
-                    log(component, &end);
-                }
+                log_told(component, &end);
             }
         });
         if ended.await.is_ok() {
@@ -413,6 +419,13 @@ impl Running {
         });
         // One that blocks its thread cannot be ended from here. The program ends soon.
         _ = gone.await;
+    }
+}
+
+/// Logs how a component that was told to end did, unless it did so without a fault.
+fn log_told(component: &'static str, end: &End) {
+    if !matches!(end, Ok(Ok(()))) {
+        log(component, end);
     }
 }
 

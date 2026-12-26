@@ -1,7 +1,11 @@
+use std::pin::pin;
+use std::task::{Context, Wake, Waker};
+
 use eileen_contracts::core_io::{Content, TimerId, ToolResult};
 use eileen_contracts::harness::{HookRequest, WorkerEvent};
 use eileen_contracts::ids::{JobId, ToolName, Untrusted};
 use eileen_contracts::jobs::CallOrigin;
+use eileen_stdx::thread::spawn_named;
 use eileen_trace::test_support::capture;
 use serde_json::Value;
 use tokio::sync::oneshot;
@@ -399,6 +403,61 @@ fn a_component_that_ends_by_itself_ends_the_run_with_its_name_and_the_log_says_h
     assert_eq!(logged(broken(|| Err(an_error("broken")))), says("error"));
     assert_eq!(logged(broken(|| Ok(()))), says("returned"));
     assert_eq!(logged(broken(|| panic!("it broke"))), says("panicked"));
+}
+
+/// When it is first woken, it ends a component, and then holds up whoever wakes it until the run is
+/// over.
+struct HoldsUp(Mutex<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>);
+
+impl Wake for HoldsUp {
+    fn wake(self: Arc<Self>) {
+        let first = self.0.lock().unwrap().take();
+        if let Some((ends, over)) = first {
+            _ = ends.send(());
+            _ = over.blocking_recv();
+        }
+    }
+}
+
+/// A shutdown wakes those who wait for it one after the other, and here it gets no further than the
+/// first of them. So a component ends that heard of it, while the run did not hear of it yet.
+#[test]
+fn a_component_that_is_told_to_end_before_the_run_hears_of_it_did_not_end_by_itself() {
+    let once = |end: Result<(), ComponentError>| {
+        logged(async {
+            let shutdown = Shutdown::new();
+            let (ends, told) = oneshot::channel();
+            let harness = part("harness", &SENT, |ctx| async move {
+                tokio::select! {
+                    _ = told => {}
+                    () = ctx.shutdown.wait() => {}
+                }
+                end
+            });
+            let (over, ended) = oneshot::channel();
+            let waker = Waker::from(Arc::new(HoldsUp(Mutex::new(Some((ends, ended))))));
+            let mut others: Vec<_> = (0..64).map(|_| shutdown.wait()).collect();
+            for other in &mut others {
+                assert!(other.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
+            }
+            let hub = Hub::new(vec![harness], None).unwrap();
+            let mut run =
+                pin!(hub.run_and_stop(folder().to_path_buf(), run_id(), shutdown.clone()));
+            assert!(poll_fn(|cx| Poll::Ready(run.as_mut().poll(cx))).await.is_pending());
+            let triggers = shutdown.clone();
+            let triggers = spawn_named("test.triggers", move || triggers.trigger()).unwrap();
+            let says = run.await;
+            _ = over.send(());
+            triggers.join().unwrap();
+            says
+        })
+    };
+    // Who is woken first is up to chance: in one of eight times it is the run.
+    for _ in 0..16 {
+        assert_eq!(once(Ok(())), (Ok(()), vec![]));
+        let fault = vec![("harness".to_owned(), "error".to_owned())];
+        assert_eq!(once(Err(an_error("harness"))), (Ok(()), fault));
+    }
 }
 
 /// The hub's own task ends without a result only when this file has a fault. Here a component does
