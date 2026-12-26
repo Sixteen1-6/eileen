@@ -1,11 +1,9 @@
 //! An app of the tests' own, `app.m`, with windows where a test wants them.
 
 use std::env::temp_dir;
-use std::panic::Location;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use eileen_platform::Grounding as _;
 use eileen_supervisor::{Child, ChildClass, ChildSpec, spawn};
 use tokio::io::AsyncReadExt as _;
 use tokio::time::timeout;
@@ -24,12 +22,6 @@ pub(super) struct App {
     pub(super) pid: u32,
     /// The numbers of its windows, in the order that it was given them.
     pub(super) windows: Vec<i64>,
-}
-
-/// Something that goes on until it is let go.
-pub(super) struct Held {
-    folder: PathBuf,
-    hand: Child,
 }
 
 /// What the app says of itself.
@@ -82,8 +74,7 @@ impl App {
         let source = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/it/mac/desktop/app.m");
         // The program is not called what the app is, as in many an app of the user's.
         let program = bundle.join("Contents/MacOS/program");
-        let line = ["-fobjc-arc", "-framework", "Cocoa", "-framework", "AudioToolbox", "-o"];
-        let line = line.into_iter().chain([program.to_str().unwrap(), source]);
+        let line = ["-fobjc-arc", "-framework", "Cocoa", "-o", program.to_str().unwrap(), source];
         ended(ChildSpec::new("cc", "/usr/bin/cc").args(line)).await;
         // It starts as a click in the Dock starts one: macOS lets no other app come to the front by
         // itself.
@@ -112,24 +103,6 @@ impl App {
         until(|| self.state().filter(|state| state.done == given)).await;
     }
 
-    /// Has it do nothing at all for this many seconds, and waits until that has begun.
-    pub(super) async fn hang(&mut self, seconds: u32) {
-        self.order(&format!("hang {seconds}"));
-        until(|| self.folder.join("hangs").exists().then_some(())).await;
-    }
-
-    /// Has a hand hold a key down ("hold"), or an ear at the microphone ("listen"). It is a child of the
-    /// test, which may do that where the test may ask other apps for their windows. The app itself may do
-    /// neither.
-    pub(super) fn hold(&self, what: &str) -> Held {
-        let folder = self.folder.join(what);
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("open"), "").unwrap();
-        let hand = ChildSpec::new("hand", self.bundle.join("Contents/MacOS/program"));
-        let hand = hand.args([folder.to_str().unwrap(), what]).class(ChildClass::Tool);
-        Held { folder, hand: spawn(&hand).unwrap() }
-    }
-
     fn state(&self) -> Option<State> {
         let says = std::fs::read_to_string(self.folder.join("state")).ok()?;
         let mut words = says.split(' ');
@@ -144,14 +117,6 @@ impl App {
     pub(super) async fn quit(mut self) {
         std::fs::remove_file(self.folder.join("open")).unwrap();
         let status = timeout(HANG, self.opened.wait()).await.expect("a hang").unwrap();
-        assert!(status.success(), "{status:?}");
-    }
-}
-
-impl Held {
-    pub(super) async fn let_go(mut self) {
-        std::fs::remove_file(self.folder.join("open")).unwrap();
-        let status = timeout(HANG, self.hand.wait()).await.expect("a hang").unwrap();
         assert!(status.success(), "{status:?}");
     }
 }
@@ -177,7 +142,7 @@ fn information(id: Option<&str>, more: &str) -> String {
 }
 
 /// Runs a program that ends by itself, and well.
-pub(super) async fn ended(spec: ChildSpec) {
+async fn ended(spec: ChildSpec) {
     let spec = ChildSpec { raw_stderr: true, ..spec.class(ChildClass::Tool) };
     let mut child = spawn(&spec).unwrap();
     let (mut said, mut stderr) = (String::new(), child.take_stderr().unwrap());
@@ -187,11 +152,9 @@ pub(super) async fn ended(spec: ChildSpec) {
 }
 
 /// Looks until there is something, twenty times a second, so that the wait leaves the processor to the
-/// app. When nothing comes, the test fails with the line that waited for it.
-#[track_caller]
-pub(super) fn until<T>(look: impl Fn() -> Option<T>) -> impl Future<Output = T> {
-    let waits = Location::caller();
-    let found = async move {
+/// app.
+pub(super) async fn until<T>(look: impl Fn() -> Option<T>) -> T {
+    let found = async {
         loop {
             if let Some(found) = look() {
                 return found;
@@ -199,19 +162,5 @@ pub(super) fn until<T>(look: impl Fn() -> Option<T>) -> impl Future<Output = T> 
             ended(ChildSpec::new("sleep", "/bin/sleep").args(["0.05"])).await;
         }
     };
-    async move {
-        if let Ok(found) = timeout(HANG, found).await {
-            return found;
-        }
-        eprintln!("now in front: {:?}", super::SCREEN.foreground());
-        for window in super::SCREEN.windows(true).unwrap() {
-            eprintln!("now listed: {window:?}");
-        }
-        for folder in std::fs::read_dir(temp_dir()).unwrap().flatten() {
-            if let Ok(says) = std::fs::read_to_string(folder.path().join("state")) {
-                eprintln!("state of {:?}: {says}", folder.file_name());
-            }
-        }
-        panic!("it never came: {waits}")
-    }
+    timeout(HANG, found).await.expect("it never came")
 }

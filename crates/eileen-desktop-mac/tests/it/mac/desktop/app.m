@@ -1,118 +1,15 @@
-// The app that the desktop tests open, and whose windows they look at and change.
+// The app that the desktop tests open, and whose windows they look at.
 //
 // Its arguments are its folder and then its windows, each as "<kind>:<x>,<y>,<width>,<height>" in
-// points from the upper left corner of the first screen. The kind is its title too:
-//
-//   window    an ordinary one
-//   palette   one that floats above the windows of its app
-//   high      one far above those of every app, where macOS puts its own questions
-//   whole     one that covers the whole screen, the menu bar too, whatever its place says
-//   notch     one that leaves some of the screen free in full-screen mode, as beside a notch
-//   steps     one whose size changes by 90 by 70 points at a time
-//   fixed     one that keeps its size
-//   inside    one that its app keeps on the first screen as a whole
-//   bare      one that has no buttons
-//   grey      one whose button to close it is greyed out
-//   sheet     one that asks before it closes, in a sheet
-//   question  one that asks before it closes, and does nothing else until it has an answer
-//   last      one that closes, and whose app then does nothing until it has an answer
-//   hides     one that its app hides instead of closing it
-//   stuck     one that comes back from being minimized, and whose app then does nothing for 3 seconds
-//
-// The first is in front. While the folder holds a file called "open" it keeps a file "state" there:
-// its process, whether it is the app in front, how many orders it has carried out and the numbers of
-// its windows that show. An order is a line of the file "orders" there, such as "minimize 0" for its
-// first window. The app ends when "open" is gone, and after a minute in any case, so that a test which
-// is killed leaves nothing on the screen.
-//
-// With "hold" for its only window it opens nothing. It holds the Shift key down until "open" is gone, as
-// a hand on the keyboard does. With "listen" it has the microphone open for as long, as a call does.
+// points from the upper left corner of the first screen. The kind is the title too: "window",
+// "palette", or "high" for one far above those of every app, where macOS puts its own questions. The
+// first is in front. While the folder holds a file called "open" it keeps a file "state" there: its
+// process, whether it is the app in front, how many orders it has carried out and the numbers of its
+// windows that show. An order is a line of the file "orders" there, such as "minimize 0" for its first
+// window. The app ends when "open" is gone, and after a minute in any case, so that a test which is
+// killed leaves nothing on the screen.
 
-#import <AudioToolbox/AudioToolbox.h>
 #import <Cocoa/Cocoa.h>
-
-static NSString *folder;
-static NSDate *end;
-
-static NSString *file(NSString *name) {
-    return [folder stringByAppendingPathComponent:name];
-}
-
-static BOOL isWanted(void) {
-    return [NSFileManager.defaultManager fileExistsAtPath:file(@"open")] && end.timeIntervalSinceNow > 0;
-}
-
-static void takeAnEvent(void) {
-    NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
-                                        untilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]
-                                           inMode:NSDefaultRunLoopMode
-                                          dequeue:YES];
-    if (event) [NSApp sendEvent:event];
-}
-
-static NSWindow *opened(NSString *description);
-
-// Goes where it is told to, over the menu bar too.
-@interface Whole : NSWindow
-@end
-
-@implementation Whole
-- (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen {
-    (void)screen;
-    return frame;
-}
-@end
-
-// Has less of the screen than there is.
-@interface Notch : NSObject <NSWindowDelegate>
-@end
-
-@implementation Notch
-- (NSSize)window:(NSWindow *)window willUseFullScreenContentSize:(NSSize)size {
-    (void)window;
-    return NSMakeSize(size.width, size.height - 80);
-}
-@end
-
-// Brings a window that is partly off the first screen back onto it.
-@interface Inside : NSObject <NSWindowDelegate>
-@end
-
-@implementation Inside
-- (void)windowDidMove:(NSNotification *)note {
-    NSWindow *window = note.object;
-    NSRect screen = NSScreen.screens[0].frame, frame = window.frame;
-    frame.origin.x = MAX(MIN(NSMinX(frame), NSMaxX(screen) - NSWidth(frame)), NSMinX(screen));
-    frame.origin.y = MAX(MIN(NSMinY(frame), NSMaxY(screen) - NSHeight(frame)), NSMinY(screen));
-    if (!NSEqualPoints(frame.origin, window.frame.origin)) [window setFrameOrigin:frame.origin];
-}
-@end
-
-// Asks when a window is to close, and never has an answer. Stands still when one is back.
-@interface Asker : NSObject <NSWindowDelegate>
-@end
-
-@implementation Asker
-- (BOOL)windowShouldClose:(NSWindow *)window {
-    if ([window.title isEqualToString:@"hides"]) {
-        [window orderOut:nil];
-        return NO;
-    }
-    if ([window.title isEqualToString:@"last"]) [window close];
-    NSWindow *asks = opened(@"asks:300,300,300,160");
-    if ([window.title isEqualToString:@"sheet"]) {
-        [window beginSheet:asks completionHandler:^(NSModalResponse answer) { (void)answer; }];
-    } else {
-        [asks makeKeyAndOrderFront:nil];
-        while (isWanted()) takeAnEvent();
-    }
-    return NO;
-}
-
-- (void)windowDidDeminiaturize:(NSNotification *)note {
-    if ([((NSWindow *)note.object).title isEqualToString:@"stuck"]) [NSThread sleepForTimeInterval:3];
-}
-@end
 
 static NSWindow *opened(NSString *description) {
     NSArray<NSString *> *parts = [description componentsSeparatedByString:@":"];
@@ -123,33 +20,17 @@ static NSWindow *opened(NSString *description) {
     NSRect frame = NSMakeRect(x, NSMaxY(NSScreen.screens[0].frame) - y - h, w, h);
     NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
         | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
-    NSString *kind = parts[0];
-    BOOL isPalette = [kind isEqualToString:@"palette"];
-    BOOL isWhole = [kind isEqualToString:@"whole"];
-    if (isWhole) frame = NSScreen.screens[0].frame;
+    BOOL isPalette = [parts[0] isEqualToString:@"palette"];
+    Class kind = isPalette ? NSPanel.class : NSWindow.class;
     if (isPalette) style |= NSWindowStyleMaskUtilityWindow;
-    if ([kind isEqualToString:@"fixed"]) style &= ~NSWindowStyleMaskResizable;
-    if ([kind isEqualToString:@"bare"]) style = NSWindowStyleMaskTitled;
-    if ([kind isEqualToString:@"grey"]) style &= ~NSWindowStyleMaskClosable;
-    Class class = isPalette ? NSPanel.class : isWhole ? Whole.class : NSWindow.class;
-    NSWindow *window = [[class alloc] initWithContentRect:frame
-                                                styleMask:style
-                                                  backing:NSBackingStoreBuffered
-                                                    defer:NO];
+    NSWindow *window = [[kind alloc] initWithContentRect:frame
+                                               styleMask:style
+                                                 backing:NSBackingStoreBuffered
+                                                   defer:NO];
     window.releasedWhenClosed = NO;
     if (isPalette) ((NSPanel *)window).floatingPanel = YES;
-    if ([kind isEqualToString:@"high"]) window.level = NSScreenSaverWindowLevel;
-    if ([kind isEqualToString:@"steps"]) window.resizeIncrements = NSMakeSize(90, 70);
-    static Asker *asker;
-    static Inside *inside;
-    static Notch *notch;
-    if (!asker) asker = [[Asker alloc] init];
-    if (!inside) inside = [[Inside alloc] init];
-    if (!notch) notch = [[Notch alloc] init];
-    if ([@[ @"sheet", @"question", @"last", @"hides", @"stuck" ] containsObject:kind]) window.delegate = asker;
-    if ([kind isEqualToString:@"inside"]) window.delegate = inside;
-    if ([kind isEqualToString:@"notch"]) window.delegate = notch;
-    window.title = kind;
+    if ([parts[0] isEqualToString:@"high"]) window.level = NSScreenSaverWindowLevel;
+    window.title = parts[0];
     [window setFrame:frame display:YES];
     return window;
 }
@@ -165,94 +46,24 @@ static void carryOut(NSString *order, NSArray<NSWindow *> *windows) {
         [window deminiaturize:nil];
     } else if ([verb isEqualToString:@"hide"]) {
         [NSApp hide:nil];
-    } else if ([verb isEqualToString:@"close"]) {
-        // The app keeps the window, as for the next time that somebody opens it.
-        [window close];
-    } else if ([verb isEqualToString:@"undock"]) {
-        // The app has no place in the Dock any more.
-        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
     } else if ([verb isEqualToString:@"type"]) {
         // It gets what the user types, and stays behind the others.
         [window makeKeyWindow];
-    } else if ([verb isEqualToString:@"front"]) {
-        // The user turns to it.
-        [window makeKeyAndOrderFront:nil];
     } else if ([verb isEqualToString:@"ask"]) {
-        // A sheet, as an app asks whether to save something. It gets what the user types.
-        NSWindow *sheet = opened(@"asks:0,0,300,160");
+        // A sheet, as an app asks whether to save something.
+        NSWindow *sheet = opened(@"sheet:0,0,300,160");
         [window beginSheet:sheet completionHandler:^(NSModalResponse answer) { (void)answer; }];
-        while (!sheet.isKeyWindow && isWanted()) takeAnEvent();
-    } else if ([verb isEqualToString:@"fill"]) {
-        // Full-screen mode. While the window is on its way there it goes nowhere else.
-        __block BOOL isThere = NO;
-        id heard = [NSNotificationCenter.defaultCenter
-            addObserverForName:NSWindowDidEnterFullScreenNotification
-                        object:window
-                         queue:nil
-                    usingBlock:^(NSNotification *note) { (void)note; isThere = YES; }];
-        [window toggleFullScreen:nil];
-        while (!isThere && isWanted()) takeAnEvent();
-        [NSNotificationCenter.defaultCenter removeObserver:heard];
-    } else if ([verb isEqualToString:@"animate"]) {
-        // What a screen reader or a tool like it turns on: a new size then shows by and by.
-        [NSApp accessibilitySetValue:@YES forAttribute:@"AXEnhancedUserInterface"];
     } else if ([verb isEqualToString:@"hang"]) {
-        // For this many seconds, from the moment that there is a file "hangs".
-        [NSFileManager.defaultManager createFileAtPath:file(@"hangs") contents:nil attributes:nil];
         [NSThread sleepForTimeInterval:number];
     }
 }
 
-// Presses a key or lets go of it, as if the keyboard had said so.
-static void press(CGKeyCode key, BOOL isDown) {
-    CGEventRef event = CGEventCreateKeyboardEvent(NULL, key, isDown);
-    CGEventPost(kCGHIDEventTap, event);
-    CFRelease(event);
-}
-
-static void heard(void *nothing, AudioQueueRef queue, AudioQueueBufferRef sound,
-                  const AudioTimeStamp *since, UInt32 count, const AudioStreamPacketDescription *packets) {
-    (void)nothing, (void)since, (void)count, (void)packets;
-    AudioQueueEnqueueBuffer(queue, sound, 0, NULL);
-}
-
-static BOOL listens(void) {
-    AudioStreamBasicDescription format = {
-        .mSampleRate = 16000,
-        .mFormatID = kAudioFormatLinearPCM,
-        .mFormatFlags = kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
-        .mBytesPerPacket = 2,
-        .mFramesPerPacket = 1,
-        .mBytesPerFrame = 2,
-        .mChannelsPerFrame = 1,
-        .mBitsPerChannel = 16,
-    };
-    AudioQueueRef queue = NULL;
-    if (AudioQueueNewInput(&format, heard, NULL, NULL, NULL, 0, &queue)) return NO;
-    for (int nth = 0; nth < 3; nth++) {
-        AudioQueueBufferRef sound;
-        if (AudioQueueAllocateBuffer(queue, 3200, &sound)) return NO;
-        AudioQueueEnqueueBuffer(queue, sound, 0, NULL);
-    }
-    return AudioQueueStart(queue, NULL) == 0;
-}
-
 int main(int count, const char **arguments) {
     @autoreleasepool {
-        folder = @(arguments[1]);
-        end = [NSDate dateWithTimeIntervalSinceNow:60];
-        if (count == 3 && [@(arguments[2]) isEqualToString:@"listen"]) {
-            if (!listens()) return 1;
-            while (isWanted()) [NSThread sleepForTimeInterval:0.02];
-            return 0;
-        }
-        if (count == 3 && [@(arguments[2]) isEqualToString:@"hold"]) {
-            const CGKeyCode shift = 56;
-            press(shift, YES);
-            while (isWanted()) [NSThread sleepForTimeInterval:0.02];
-            press(shift, NO);
-            return 0;
-        }
+        NSString *folder = @(arguments[1]);
+        NSString *open = [folder stringByAppendingPathComponent:@"open"];
+        NSString *state = [folder stringByAppendingPathComponent:@"state"];
+        NSString *orders = [folder stringByAppendingPathComponent:@"orders"];
         int process = NSProcessInfo.processInfo.processIdentifier;
         NSApplication *app = NSApplication.sharedApplication;
         [app setActivationPolicy:NSApplicationActivationPolicyRegular];
@@ -264,10 +75,15 @@ int main(int count, const char **arguments) {
             [windows[0] makeKeyAndOrderFront:nil];
         }
         NSUInteger done = 0;
-        while (isWanted()) {
+        NSDate *end = [NSDate dateWithTimeIntervalSinceNow:60];
+        while ([NSFileManager.defaultManager fileExistsAtPath:open] && end.timeIntervalSinceNow > 0) {
             @autoreleasepool {
-                takeAnEvent();
-                NSString *asked = [NSString stringWithContentsOfFile:file(@"orders")
+                NSEvent *event = [app nextEventMatchingMask:NSEventMaskAny
+                                                  untilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]
+                                                     inMode:NSDefaultRunLoopMode
+                                                    dequeue:YES];
+                if (event) [app sendEvent:event];
+                NSString *asked = [NSString stringWithContentsOfFile:orders
                                                             encoding:NSUTF8StringEncoding
                                                                error:nil];
                 NSArray<NSString *> *lines = [asked componentsSeparatedByString:@"\n"];
@@ -279,7 +95,7 @@ int main(int count, const char **arguments) {
                     if (window.occlusionState & NSWindowOcclusionStateVisible)
                         [says appendFormat:@" %ld", window.windowNumber];
                 }
-                [says writeToFile:file(@"state") atomically:YES encoding:NSUTF8StringEncoding error:nil];
+                [says writeToFile:state atomically:YES encoding:NSUTF8StringEncoding error:nil];
             }
         }
     }

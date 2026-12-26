@@ -1,19 +1,14 @@
 //! What Eileen sees and does on a Mac's screen (BUILD.md sections 2.6 and 3.4, docs/MACOS.md section
-//! 4), behind `eileen-platform`'s traits: `Grounding`, `WindowControl`, `SystemVolume` and the idle time
-//! of `Input` so far, then `Automation` and `Apps`, for the ten tools of decision D112.
+//! 4), behind `eileen-platform`'s traits: `Grounding` so far, then `Automation`, `WindowControl`,
+//! `SystemVolume`, `Apps` and the idle time of `Input`, for the ten tools of decision D112.
 //!
 //! # Owns
 //!
 //! - `MacGrounding`: the open windows with their titles, front to back, which of them is in front, the
 //!   bundle identifier of a window's app, and the screens (`screens`) with what the menu bar and the
-//!   Dock leave free. `beside_the_screens` does a program's work so that these can be read. Whether
-//!   somebody films the screen or an app has a whole display (`presenting`).
-//!   `MacWindowControl`: where a window goes and how it stands (`standing`), bringing one to the front
-//!   and closing one. `MacSystemVolume`: how loud the Mac is. `MacInput`: how long the user has been
-//!   away.
-//! - Which of the window server's windows are windows to the user (`listing`), which of a browser's may
-//!   be private (`browsers`), what a process is called (`names`) and how long an app is waited for
-//!   (`patience`).
+//!   Dock leave free. `beside_the_screens` does a program's work so that these can be read.
+//! - Which of the window server's windows are windows to the user (`listing`), which apps are browsers
+//!   (`browsers`), what a process is called (`names`) and how long an app is waited for (`patience`).
 //! - The private `ffi` module, every call into macOS that the crate makes.
 //!
 //! # Does not own
@@ -31,9 +26,8 @@
 //! - Nothing here moves the pointer or presses a key.
 //! - No call makes macOS ask the user for something, a look at an app's files included.
 //! - A window in which macOS asks for the user's finger or password is always listed
-//!   (`listing::tests::a_question_for_the_person_is_listed_on_any_level`), and never changed.
-//! - No app that hangs keeps an answer waiting for longer than about 1.5 s, or a change for longer than
-//!   its caller waits (`patience`). A change answers with what came of it.
+//!   (`listing::tests::a_question_for_the_person_is_listed_on_any_level`).
+//! - No app that hangs keeps an answer waiting for longer than about 1.5 s (`patience`).
 //! - What cannot be read is an error, never an empty answer. A title that an app did not give in time
 //!   is empty, and a window that may be a private one says so.
 //!
@@ -66,8 +60,7 @@
 //!   that thread takes events. It ends a process that has no way to a screen.
 //! - Nobody may ask an app's own element for its role: Chromium takes that for a screen reader, and
 //!   builds every page's tree from then on.
-//! - macOS does not say that a window of a browser is a private one. So each counts as one until its
-//!   title shows that it is none, and a browser that `browsers` has no sign for keeps all of its titles.
+//! - Which window of a browser is a private one is not read yet, so each of them counts as one.
 //!
 //! # Logs and tracing
 //!
@@ -80,25 +73,16 @@
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 
 mod browsers;
-mod control;
 #[expect(
     unsafe_code,
     reason = "the calls into Core Foundation, Core Graphics, AppKit and libSystem"
 )]
 mod ffi;
 mod grounding;
-mod input;
 mod listing;
 mod names;
 mod patience;
-mod presenting;
 mod screens;
-mod seen;
-mod standing;
-mod volume;
 
-pub use control::MacWindowControl;
 pub use ffi::beside_the_screens;
 pub use grounding::MacGrounding;
-pub use input::MacInput;
-pub use volume::MacSystemVolume;
