@@ -319,7 +319,8 @@ fn what_a_lookup_nobody_asked_for_found_leaves_the_question_to_be_answered() {
     assert_eq!(said(&h.step(delta(turn, "I like them too. "))), ["I like them too."]);
 }
 
-/// An answered deep question allows one lookup nobody asked for, and that lookup uses it up.
+/// An answered deep question allows one lookup nobody asked for, and that lookup uses it up. It
+/// sits here for `looked_up_unasked`, which leaves a turn with that one lookup made.
 #[test]
 fn a_second_lookup_nobody_asked_for_is_refused() {
     let (mut h, turn, _) = looked_up_unasked("and streams");
