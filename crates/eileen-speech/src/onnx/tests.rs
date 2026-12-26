@@ -52,6 +52,26 @@ fn a_model_that_is_no_graph_is_refused_by_the_open_library() {
     assert!(matches!(refused, LoadError::Model(_)), "{refused}");
 }
 
+#[test]
+fn a_large_model_s_weights_are_packed_once_on_linux_and_never_kept_twice_elsewhere() {
+    let linux = Large::on(true).entries;
+    assert!(linux.contains(&("session.use_device_allocator_for_initializers", "1")), "{linux:?}");
+    assert!(linux.iter().all(|(key, _)| *key != "session.disable_prepacking"), "{linux:?}");
+    let elsewhere = Large { entries: &[("session.disable_prepacking", "1")], spins: false };
+    assert_eq!(Large::on(false), elsewhere);
+}
+
+#[test]
+fn a_large_model_s_threads_spin_only_for_a_time_and_where_they_stop_with_the_run() {
+    let bounds =
+        [("session.force_spinning_stop", "1"), ("session.intra_op.spin_duration_us", "1000")];
+    for (linux, spins) in [(true, true), (false, false)] {
+        let large = Large::on(linux);
+        let bounded = bounds.map(|bound| large.entries.contains(&bound));
+        assert_eq!((large.spins, bounded), (spins, [spins; 2]), "{linux}");
+    }
+}
+
 /// A folder of its own under the system's one for temporary files, gone with the value.
 struct Folder(PathBuf);
 
