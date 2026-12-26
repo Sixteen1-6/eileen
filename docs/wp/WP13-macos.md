@@ -460,9 +460,18 @@ pixels a point (`every_sample_can_be_drawn`).
 `eileen-audio-mac` reads which processes capture or play at this moment, by process id and bundle
 identifier, and `eileen doctor audio` prints it on a Mac beside the microphone's permission. The
 core knows what to do when another program uses the microphone (section 2.8: stay silent, and answer
-only to the name), but nothing on a Mac tells it so yet. That follows once the list has been read on
-a real Mac in a call, with a paused video, with dictation and with "Hey Siri" on: a listener of
-macOS' own must not count as a call, and which of them show up is not written anywhere.
+only to the name), but nothing on a Mac tells it so yet. `microphone_users` is there for that, and
+the desktop process goes by it already ([The screen](#the-screen-eileen-desktop-mac)).
+
+It is the list of all who capture, without the bundle `com.apple.CoreSpeech`. That is `corespeechd`,
+macOS' own listener for "Hey Siri" and dictation, which can capture all day. Which of macOS' own
+programs do so is not written anywhere. Two meeting recorders leave this one out: Hyprnote by the
+place of its program
+([detect.rs](https://github.com/fastrepl/hyprnote/blob/2f863454b7f526d8f4a38799668ca194dd82ebe9/apps/desktop/src/meeting/automation/detect.rs#L11-L56),
+MIT), and screenpipe by this name (ideas only, since its licence is a commercial one). Everybody
+else counts, `com.apple.avconferenced` too, through which FaceTime's sound goes. The list is still
+to be read on the owner's Mac in a call, with a paused video, with dictation, with "Hey Siri" on and
+with Voice Control, which may listen in a process of its own.
 
 Core Audio keeps an object for each process that uses audio since macOS 14.2
 (`kAudioHardwarePropertyProcessObjectList`), with whether it runs input and output. Read for it:
@@ -673,22 +682,41 @@ has to allow Accessibility.
   other. The window server is asked what exists before the apps are, and what shows after them,
   because an app does not answer while it puts a window away. One that closed in between counts as
   hidden until the next look: a window that is there and not listed would count as closed for good
-  to whoever waits for that. Those of an app that hangs are not listed while it does, which is left
-  to mend.
+  to whoever waits for that.
+- **On another desktop** of the user's a window is hidden too, and there its app names it no more, nor
+  for half a second while it leaves full-screen mode. So Eileen keeps what stands for each window of
+  her last list, and asks the window itself when its app does not name it. It answers on every desktop.
+  Within 25 ms of closing it answers nothing more, also when its app keeps it for the next time. One
+  that was on another desktop before Eileen looked for the first time is not listed until the user has
+  been there.
 - **An app that hangs** answers nothing, since the answer comes from its main thread. All questions
   together have 1.5 s, for the app in front first, and each has 700 ms: an app also says nothing for
-  about half a second while one of its windows minimizes or comes back, on macOS 15 and 26 alike. An
-  app that let its time run out has windows without titles, and is left alone for three seconds. One
-  that has only just started says at once that it has no answer, and is asked again the next time.
-- **Browsers.** Nothing says yet which of their windows is a private one. So each of them counts as
-  private, and keeps its title. macOS knows which apps the user can choose as their browser: those
-  that open web addresses and the files of web pages too. Each of them counts, and so does an app that
-  does not say which one it is. The ones on a list count without that, since macOS leaves out what runs
-  from a folder for temporary files. iTerm2 opens both and is a terminal, so it does not count.
+  about half a second while one of its windows minimizes or comes back, on macOS 15, 26 and 27 alike,
+  and now and then for longer. An app that let its time run out is left alone for three seconds. Its
+  windows stay listed as they stood, and without titles, because those may be others by then. One that
+  has only just started says at once that it has no answer, and is asked again the next time.
+- **Browsers.** macOS knows which apps the user can choose as their browser: those that open web
+  addresses and the files of web pages too. Each of them counts, and so does an app that does not say
+  which one it is. The ones on a list count without that, since macOS leaves out what runs from a folder
+  for temporary files. iTerm2 opens both and is a terminal, so it does not count.
+- **Private windows of a browser.** Neither the window server nor Accessibility says which they are.
+  So every window of a browser counts as one, and keeps its title, until that title shows that it is
+  none. Chrome, Edge and Brave put their own name after the page's title. In a private window a word for
+  that comes next, in brackets, in each of the 55 languages that Chrome 159 has and in the 68 of Brave.
+  In any other the title ends there, or a dash or a colon and the user's profile come next, whose name
+  can end in brackets too. Russian has brackets around it as well, so there a title is kept once there
+  are several profiles. Safari has the page's title alone, and in a private window words around it. They
+  come from Safari's own table, for all of its languages at once, and when that cannot be read all of
+  its windows count as private. So do those of every other browser, those of a guest, and those that
+  show no page. Vivaldi and Opera, for example, give a private window the title that any other has. A
+  beta of Chrome has more words in its name, which some languages bend or put around it, so it is such
+  a browser too.
+- **What a browser asks about a page**, such as whether to translate it, is in a window with a title
+  and can get the typing. It is a part of the window with the page: it has no kind and no button to
+  close it, and unlike a film in a small window it has the level of the others.
 - **Without the permission** there is an answer that tells the user where to give it, and nothing
   makes macOS ask for it. Which window is in front is known all the same.
-- **Not read yet.** A window on another desktop of the user's, the page of a browser and what is in a
-  window.
+- **Not read yet.** The address of a browser's page and what is in a window.
 - **Read** in code: cua
   ([an app's list with the window in use beside it](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs#L1370-L1420),
   [how the wait tells an app that hangs from one with no answer](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/responsiveness.rs#L4-L11),
@@ -696,11 +724,19 @@ has to allow Accessibility.
   [the window that LibreOffice names and never shows](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/exact_target.rs#L1600-L1611),
   MIT) and Rectangle
   ([a window's number](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/General/AccessibilityElement.swift#L277-L294),
-  MIT).
+  MIT). For private windows also screenpipe
+  ([its words for them](https://github.com/screenpipe/screenpipe/blob/a9950dad63153f8bfbfcd7509b72ebd3753a43ec/crates/screenpipe-a11y/src/incognito/titles.rs#L57-L172),
+  a commercial licence, so for the ideas alone) and ActivityWatch
+  ([what it asks Chrome, Safari and Firefox](https://github.com/ActivityWatch/aw-watcher-window/blob/80d572820a9ae805bbd53ebf722afd5c2b03af90/aw_watcher_window/macos.swift#L968-L1030),
+  MPL-2.0).
 - **Taken.** cua's test for an app that hangs and its signs of a popup.
 - **Better here.** cua gives each question two seconds, and one list of windows puts many of them.
-  Here five questions to a window are one, and no answer waits for longer than 1.5 s. cua and
-  Peekaboo tell a private browser window from no other, so its title goes to the model.
+  Here six questions to a window are one, and no answer waits for longer than 1.5 s. cua and
+  Peekaboo tell a private browser window from no other, so its title goes to the model. screenpipe
+  looks for its words anywhere in a title. So a private window whose words it lacks counts as none,
+  such as Safari's in Japanese, and a page about private browsing counts as one. It and ActivityWatch
+  also ask Chrome by script, which the user has to allow for each browser, and for Safari that brings
+  nothing: ActivityWatch keeps the titles of its private windows.
 - **Tests** have the app of their own minimize a window, hide, take the typing in another window and
   hang, and compare what the crate says with what the app did.
 
@@ -733,6 +769,139 @@ menu bar and the Dock leave free.
 - **Better here.** cua tells a model the size of the main display and nothing of the others, since the
   thread that answers it may not ask `AppKit`.
 - **Stays open.** Rectangle finds that macOS can go on giving the old free area after the Dock has
-  changed, and reads the Dock's own place then. That belongs to the step that moves windows.
+  changed, and reads the Dock's own place then. No run here showed that in a program that runs `AppKit`'s
+  loop, so Eileen takes the free area as it is told.
 - **Tests** compare what `eileen-desktop call desktop_state` prints with what another program reads of
   the first display, because a test never runs on a process's first thread.
+
+**What is done to a window** goes through Accessibility to the window's own app, and neither moves the
+pointer nor presses a key.
+
+- **The answer is what came of it.** An app can refuse a change, or give a window another size than it
+  was asked for. So the window is read after each change, and the caller gets where it is and how it
+  stands.
+- **A new frame** is the place first and then the size. An app can show both by and by, and lets a window
+  grow only as far as the screen goes from where it is. So each waits until the window stands where it
+  was to go, for the app and for the window server, or has stood still elsewhere for 150 ms. If it is not
+  in its place in the end, she sets that once more: an app that keeps its windows on the screen lets a
+  large one near the edge only once it is small.
+- **Maximized.** macOS has no such state, so the window fills what the menu bar and the Dock leave free
+  of its display, never full-screen mode. Eileen remembers where it was and what frame it took, since a
+  terminal grows by whole lines. Once it has gone elsewhere it is an ordinary window again, also when it
+  comes back to the same place. One whose app keeps the size stays where it is: it would only have gone
+  to the corner.
+- **Full-screen mode** counts as maximized. What is to be done to such a window waits until it has left
+  that mode, which the window server knows better than the app: on macOS 26 an app says so before the
+  window is back. One as large as the screen looks the same in that mode and after it, so it has to stay
+  so for 700 ms. Minimizing one is refused.
+- **Minimizing and coming back** take about half a second, in which the app answers nothing. Before it
+  begins it can still answer that the window stands as it did, so one such answer ends no wait. A window
+  that comes back gets its new place first, before anybody sees it.
+- **What was in front stays there.** macOS puts a window that comes back above every other one, and in
+  the app in front it gets the typing too. So the window in front from before is raised again, whatever
+  comes of the change, unless the user has turned to a third one meanwhile.
+- **To the front** comes a window alone: it is raised, which brings a minimized one back as well, and
+  then its app is brought forward. The attribute `AXFrontmost` would bring all of the app's windows.
+  `NSRunningApplication` brings one window forward too, but where the process's first thread takes no
+  events, any other one waits a second for its answer. The older function that Eileen uses
+  (`SetFrontProcessWithOptions`) is done within 30 ms on macOS 15, 26 and 27, whoever asks.
+- **Closing** presses the window's own button. A window without that button, or whose app has greyed it
+  out, is not closed. An app that asks about unsaved work can leave the press without an answer until
+  the user has said what to do, so nobody waits for that answer.
+- **Whether it has closed** the window says itself. On macOS 15, 26 and 27 one that has closed answers
+  nothing any more, within about 25 ms and also when its app keeps it for later. One that is minimized
+  or on another desktop still answers, though its app does not name it there.
+- **Left alone** are Eileen's own windows and those in which macOS asks for the user's finger or
+  password, whoever asks for the change. A window on another desktop of the user's is not found.
+- **Read** in code: cua
+  ([a new frame, corrected where it still differs](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/set_window_frame.rs#L285-L335),
+  [one window raised among those of its app](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs#L671-L710),
+  MIT), Rectangle
+  ([place and size, and the setting it turns off for them](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/General/AccessibilityElement.swift#L159-L235),
+  [a window brought to the front](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/General/AccessibilityElement.swift#L414-L427),
+  MIT) and Peekaboo
+  ([minimizing, restoring and maximizing](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/WindowManagementService%2BStateOperations.swift#L109-L326),
+  [when a window counts as closed](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/WindowManagementService%2BStateOperations.swift#L667-L707),
+  MIT).
+- **Taken.** From cua, that only what still differs is set again. From Rectangle, that a window comes to
+  the front by itself and then its app does. From Peekaboo, that maximizing fills the free area.
+- **Better here.** cua can only give a window a frame and bring it to the front. Peekaboo says that
+  a window has closed after 4 seconds, of which its app does not name it for the last two, and here
+  the window tells at once. Peekaboo does not remember where a window was that it maximized, so
+  nothing brings it back there, and one that it takes out of the Dock ends up above the window in
+  front. Rectangle turns a setting off in the app of a window that it moves, one that assistive
+  programs use, and here nothing in another app changes.
+- **Tests** do each of these things to windows of an app of their own, on the real screen of GitHub's
+  Mac: ones that grow in steps, that keep their size or that are as large as the screen, that have no
+  button to close them or a greyed out one, that ask before they close or are only hidden then, an app
+  that shows a new size by and by, and ones that hang, one of them just when its window is back. The
+  program's own tests move a window through `eileen-desktop call`, as somebody at a terminal does.
+
+**How loud the Mac is** goes through Core Audio, to the output that the sound goes to at that
+moment.
+
+- **One level.** Core Audio has one for all channels of an output together
+  (`kAudioHardwareServiceDeviceProperty_VirtualMainVolume`), beside the one that each channel can
+  have. Eileen reads and sets that one, in whole percents.
+- **Never louder on the way.** A change mutes before it sets a level, and has the level before it
+  lets the sound come back.
+- **What came of it** is read again, for up to 300 ms, because an output need not have it at once.
+  `eileen-desktop` then tells the user what the output says, and not what was asked for.
+- **An output without a level**, such as the speakers of many a screen, has an answer that says so,
+  and one that cannot be muted says that. Without any output there is an answer for that too.
+- **Read** in code: Hammerspoon
+  ([the level and the mute of a device](https://github.com/Hammerspoon/hammerspoon/blob/f3928953b584a91ed74d0402ddd6dfb2f9b97629/extensions/audiodevice/libaudiodevice.m#L585-L1060),
+  MIT). cua and Peekaboo set no volume.
+- **Taken.** The one level, and that a device is asked first whether it has one at all.
+- **Better here.** Hammerspoon says that a change was made as soon as the call for it is back, and
+  the order of a level and a mute is its caller's to know.
+- **Tests** compare the level with the one that macOS shows, and set levels and mutes on GitHub's Mac,
+  whose output nobody hears.
+- **Tests** set levels and mutes on GitHub's Mac, whose output nobody hears, and read them back.
+
+**Whether somebody may be watching** decides who may change what: while the user presents, films or
+shares the screen, nobody but the user changes a window or the volume.
+
+- **macOS does not say that the user presents.** So two signs count, and either is enough.
+- **A film of the screen** or of a window, as a recording takes one, or a call that shares it. The
+  window server knows of it, and the function that tells (`CGSIsScreenWatcherPresent`) is one that
+  Apple does not document. So it is looked up, and a macOS without it gives an error and no guess. On
+  macOS 15, 26 and 27 it told of a film by the system's own tool and of a stream through
+  ScreenCaptureKit, and not of a single picture. Somebody who watches from another computer has not
+  been tried.
+- **An app that has a whole display**, the menu bar too, as slides have it. It need not be the one
+  in front: slides stay on the projector while the user looks something up. In full-screen mode a
+  window beside a notch covers less than its display, so the app in front is asked whether it is in
+  that mode. While it hangs that stays open, and nobody but the user changes anything then either.
+- **Careful on purpose.** An editor that somebody uses in full-screen mode all day looks no
+  different from slides. Eileen still does there what the user asks her for.
+- **How long the user has been away** is what macOS counts for the hardware. What a program sends to
+  an app or to the user's session does not count, and what it sends in the hardware's place does.
+  Whoever holds a mouse button or a key such as Command makes no event and is at the Mac all the
+  same.
+- **Read** in code: cua
+  ([what the user does with the hardware](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/focus_guard.rs#L118-L175),
+  MIT). MacPaw's
+  [study of a captured screen](https://macpaw.tech/research/is-mac-screen-captured) names the function.
+- **Taken.** From cua, that the hardware's state counts, with the buttons that are held.
+- **Better here.** cua counts no key that is held, and neither it nor Peekaboo asks whether the user
+  presents or films the screen.
+- **Tests** have GitHub's Mac filmed, a key held down there and one sent by a program, and show an app
+  with a whole display in front of another one and behind it.
+
+**Whether the user is in a call** counts in the same way, and macOS does not say it either.
+
+- **Whoever uses the microphone** counts as a call (`microphone_users`,
+  [above](#which-programs-use-the-microphone)), so a recording does too, and a talk with another
+  assistant. Nothing tells those apart, and somebody may be listening in each.
+- **Not Eileen.** She has the microphone open all day. Her programs go by the names of their files, as
+  her windows do. A process that nobody can name is not known to be hers, so it counts.
+- **A list that cannot be read** is an error, and nobody but the user changes anything then.
+- **Read** in code: Hyprnote
+  ([when it takes something for a meeting](https://github.com/fastrepl/hyprnote/blob/2f863454b7f526d8f4a38799668ca194dd82ebe9/apps/desktop/src/meeting/automation/detect.rs#L11-L75),
+  MIT).
+- **Better here.** Hyprnote leaves out a list of apps for dictation and recording, and waits 15
+  seconds before it takes the rest for a meeting. Here everybody counts at once, because the first
+  seconds of a call are no better a time for a window to move. cua and Peekaboo ask nothing of the
+  kind.
+- **Tests** open the microphone of GitHub's Mac and close it again.

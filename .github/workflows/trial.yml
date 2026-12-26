@@ -1,0 +1,38 @@
+# Tries the Mac crate and the program on the hosted Macs, and reads real apps there. It never merges.
+name: Trial
+on:
+  push:
+    branches: [claude/project-thread-lls9br]
+permissions:
+  contents: read
+jobs:
+  look:
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - { image: macos-15, part: ours program mistakes }
+          - { image: macos-26, part: ours program mistakes }
+          - { image: xcode-27, part: ours program mistakes }
+          - { image: macos-15, part: appkit swift launch apps }
+          - { image: macos-26, part: appkit swift launch apps }
+          - { image: xcode-27, part: appkit swift launch apps }
+          - { image: macos-15, part: pages electron }
+          - { image: macos-26, part: pages electron }
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install --no-self-update && rustup show active-toolchain
+      - uses: taiki-e/install-action@8cca0918f8471c33515202b73f56ab27f2bed283 # v2.87.29
+        with:
+          tool: cargo-nextest@0.9.148
+      - name: Look
+        shell: bash
+        env:
+          PART: ${{ matrix.part }}
+          CARGO_TERM_PROGRESS_WHEN: never
+        run: bash trial/run.sh "$PART"

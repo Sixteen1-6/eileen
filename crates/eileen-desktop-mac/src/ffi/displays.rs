@@ -38,6 +38,13 @@ unsafe extern "C" {
     fn CGDisplayCreateUUIDFromDisplayID(display: u32) -> Ref;
 }
 
+// CoreGraphics/CGDirectDisplay.h.
+#[link(name = "CoreGraphics", kind = "framework")]
+unsafe extern "C" {
+    fn CGGetActiveDisplayList(room: u32, displays: *mut u32, count: *mut u32) -> i32;
+    fn CGDisplayBounds(display: u32) -> Frame;
+}
+
 // CoreFoundation/CFUUID.h.
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
@@ -52,6 +59,24 @@ pub(crate) fn displays() -> Result<Vec<Display>, PlatformError> {
         return Err(PlatformError::Unavailable { what: "the list of screens" });
     }
     Ok(displays)
+}
+
+/// Where the displays are, in points from the upper left corner of the one with the menu bar, for any
+/// thread.
+pub(crate) fn places() -> Result<Vec<Frame>, PlatformError> {
+    // No Mac takes as many.
+    let mut displays = [0; 32];
+    let room = u32::try_from(displays.len()).unwrap_or_default();
+    let mut count = 0;
+    // SAFETY: room for as many numbers as it says, and for how many there are.
+    let error = unsafe { CGGetActiveDisplayList(room, displays.as_mut_ptr(), &raw mut count) };
+    if error != 0 {
+        return Err(PlatformError::Os { call: "CGGetActiveDisplayList", code: error.into() });
+    }
+    let count = usize::try_from(count).unwrap_or(displays.len());
+    // SAFETY: a display's number, which may have been unplugged since.
+    let place = |display| unsafe { CGDisplayBounds(display) };
+    Ok(displays.into_iter().take(count).map(place).collect())
 }
 
 fn on_first_thread() -> Vec<Display> {
