@@ -98,9 +98,11 @@ jobs:
           a_week_ago="$(git rev-list -1 --first-parent --before='7 days ago' HEAD)"
           since="$(git rev-parse --verify "${ASKED_FOR:-${LAST:-$a_week_ago}}^{commit}")"
           git diff "$since" HEAD -- '*.rs' > new.diff
-          # In random order, so that the first one of each line can be any, and so that those there
+          # Without those to code for Windows or macOS in a file that is compiled here too. In
+          # random order, so that the first one of each line can be any, and so that those there
           # is no time for can be anywhere.
-          cargo mutants --list --colors never --config mutants.toml --in-diff new.diff \
+          cargo mutants --list --json --config mutants.toml --in-diff new.diff \
+            | cargo --locked xtask weekly-plan \
             | sort --random-sort | awk -F: '!seen[$1 ":" $2]++' > changes
           mkdir plan
           jq --null-input --arg since "$since" --argjson changes "$(wc -l < changes)" \
