@@ -1,8 +1,8 @@
 //! The calls into macOS, each made a safe function: Core Foundation's objects (`cf`), the
 //! Objective-C runtime (`objc`), the window server (`window_server`), processes (`process`), the apps
 //! that open web pages (`openers`), what an app says of itself (`accessibility`), a window that it
-//! changes (`window`), the displays (`displays`) and the thread that they are asked on
-//! (`first_thread`).
+//! changes (`window`), the words that one shows (`words`), the displays (`displays`) and the thread
+//! that they are asked on (`first_thread`).
 
 mod accessibility;
 mod cf;
@@ -13,6 +13,7 @@ mod openers;
 mod process;
 mod window;
 mod window_server;
+mod words;
 
 pub(crate) use accessibility::{Numbered, Said, SaidWindow, Silence, is_allowed, said};
 pub(crate) use displays::{Display, displays};
@@ -24,3 +25,4 @@ use window_server::found;
 pub(crate) use window_server::{
     Described, Frame, bring_forward, everywhere, front_process, on_screen,
 };
+pub(crate) use words::words;

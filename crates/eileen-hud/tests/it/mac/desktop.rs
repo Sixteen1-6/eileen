@@ -1,15 +1,16 @@
-//! The program on a Mac's own screen, as other programs see it: where its windows are, which of
-//! them take a click and what that sends, and that a screenshot leaves them out. Each test shows
-//! the HUD for a moment on the display with the menu bar.
+//! The program on a Mac's own screen, as other programs see it: where its windows are, when they
+//! make way for an app, which of them take a click and what that sends, and that a screenshot leaves
+//! them out. Each test shows the HUD for a moment on the display with the menu bar.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use eileen_contracts::hud::{
-    Corner, HudInput, HudInputLine, HudLayout, HudState, HudStateLine, Indicators, MicState,
-    MuteMark, PROTOCOL_VERSION,
+    Corner, HudBypass, HudBypassCover, HudInput, HudInputLine, HudLayout, HudPanel, HudState,
+    HudStateLine, Indicators, MicState, MuteMark, PROTOCOL_VERSION,
 };
+use eileen_contracts::record::BlobRef;
 use eileen_supervisor::{Child, ChildClass, ChildSpec, spawn};
 use serde::Deserialize;
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, Lines};
@@ -97,11 +98,14 @@ impl Hud {
         serde_json::from_str(&script(list, &[&pid]).await).unwrap()
     }
 
-    /// The same, once there are this many.
+    /// Those that a user can see, once there are this many. The point that tells the HUD of an app in
+    /// full-screen mode is not one of them.
     async fn windows<const N: usize>(&self) -> [Window; N] {
         let shown = async {
             loop {
-                if let Ok(windows) = self.listed().await.try_into() {
+                let mut windows = self.listed().await;
+                windows.retain(|window| window.alpha > 0.1);
+                if let Ok(windows) = windows.try_into() {
                     return windows;
                 }
             }
@@ -109,16 +113,33 @@ impl Hud {
         timeout(HANG, shown).await.expect("other windows than these")
     }
 
+    /// Where its one window is, once that is so high.
+    async fn high(&self, height: f64) -> Bounds {
+        let there = async {
+            loop {
+                let [Window { bounds, .. }] = self.windows().await;
+                if (bounds.height - height).abs() < 1.0 {
+                    return bounds;
+                }
+            }
+        };
+        timeout(HANG, there).await.unwrap_or_else(|_| panic!("no window is {height} points high"))
+    }
+
     /// Closes its pipe, as a core that ends does. By then it has sent no click that the test did
-    /// not take, and has warned of nothing.
-    async fn end(mut self) {
+    /// not take, and has given so many warnings.
+    async fn end_after(mut self, warnings: usize) {
         drop(self.states);
         let mut log = String::new();
         timeout(HANG, self.log.read_to_string(&mut log)).await.expect("a hang").unwrap();
-        assert!(!log.contains(" WARN "), "{log}");
+        assert_eq!(log.matches(" WARN ").count(), warnings, "{log}");
         let more = timeout(HANG, self.clicks.next_line()).await.expect("a hang").unwrap();
         let status = timeout(HANG, self.child.wait()).await.expect("a hang").unwrap();
         assert!(status.success() && more.is_none(), "{status:?}, {more:?}");
+    }
+
+    async fn end(self) {
+        self.end_after(0).await;
     }
 }
 
@@ -205,7 +226,7 @@ async fn work_area() -> Bounds {
 /// Eileen listening, with nothing else to show.
 fn listening(corner: Corner) -> HudState {
     HudState {
-        v: 2,
+        v: 3,
         layout: HudLayout {
             corner,
             scale_pct: 100,
@@ -234,6 +255,14 @@ fn listening(corner: Corner) -> HudState {
 /// Eileen listening and saying something, which the overlay shows.
 fn speaking(corner: Corner) -> HudState {
     HudState { speaking: Some("Hello".to_owned()), ..listening(corner) }
+}
+
+/// Eileen listening while it may do everything on this computer for another hour.
+fn allowed(corner: Corner) -> HudState {
+    let what = "everything on this computer".to_owned();
+    let covers = vec![HudBypassCover { what, seconds_left: Some(3_600) }];
+    let bypass = Some(HudBypass { covers, let_through: 2 });
+    HudState { indicators: Indicators { bypass, ..Indicators::default() }, ..listening(corner) }
 }
 
 /// The HUD's windows once the strip is in this corner of what the menu bar and the Dock leave. The
@@ -277,6 +306,156 @@ async fn the_windows_are_where_the_state_has_them() {
     hud.say(listening(Corner::TopLeft)).await;
     let [_] = hud.windows().await;
     hud.end().await;
+}
+
+/// The HUD goes while an app shows slides or plays a film in full-screen mode, the system's or one
+/// of its own, and comes back. It stays over an app that is only in such a mode, where many people
+/// work all day.
+#[tokio::test]
+async fn it_hides_while_an_app_has_the_screen_for_itself() {
+    let mut hud = Hud::start();
+    hud.say(listening(Corner::TopLeft)).await;
+    let [_] = hud.windows().await;
+    let app = OtherApp::open("Slides").await;
+    app.set("slides", true);
+    let [] = hud.windows().await;
+    app.set("slides", false);
+    let [_] = hud.windows().await;
+    for (mode, says) in [("full", "front full"), ("own", "front own")] {
+        app.set(mode, true);
+        app.until(says).await;
+        app.set("film", true);
+        let [] = hud.windows().await;
+        app.set("film", false);
+        let [_] = hud.windows().await;
+        app.set(mode, false);
+        app.until("front").await;
+    }
+    app.quit().await;
+    let [_] = hud.windows().await;
+    hud.end().await;
+}
+
+/// The bar of the bypass mode stays by itself over slides and over a film, also when the app has
+/// put its window above all others or captured the display, and its button works there.
+#[tokio::test]
+async fn the_bar_of_the_bypass_mode_stays_over_slides_and_a_film() {
+    let app = OtherApp::open("Allowed").await;
+    let mut hud = Hud::start();
+    hud.say(allowed(Corner::TopLeft)).await;
+    let shows = [
+        (&["slides"][..], "front slides"),
+        (&["slides", "captured"], "front slides captured"),
+        (&["full", "film"], "front full film"),
+    ];
+    for (has, says) in shows {
+        // The microphone is below the bar.
+        hud.high(132.0).await;
+        for what in has {
+            app.set(what, true);
+        }
+        app.until(says).await;
+        let Bounds { x, y, .. } = hud.high(78.0).await;
+        // The middle of the button that ends the mode.
+        let (x, y) = (x + 254.0, y + 50.0);
+        assert_eq!(taker(x, y).await, "eileen-hud", "{says}");
+        if click(x, y).await {
+            let sent = hud.click().await;
+            assert_eq!((sent.input, sent.physical), (HudInput::EndBypass, false), "{says}");
+        } else {
+            assert!(!on_github(), "GitHub's Mac lets a program click");
+        }
+        for what in has {
+            app.set(what, false);
+        }
+        app.until("front").await;
+    }
+    hud.high(132.0).await;
+    app.quit().await;
+    hud.end().await;
+}
+
+/// The bar is there also while something else cannot be drawn, as a picture cannot be yet, and the
+/// rest comes back with the next state.
+#[tokio::test]
+async fn the_bar_of_the_bypass_mode_shows_while_the_rest_cannot_be_drawn() {
+    let mut hud = Hud::start();
+    let state = allowed(Corner::TopLeft);
+    let panel = HudPanel::Confirm {
+        image: Some(BlobRef::from_digest([7; 32])),
+        question: "Use this picture?".to_owned(),
+        options: vec!["Yes".to_owned()],
+        id: 1,
+    };
+    hud.say(HudState { panel: Some(panel), ..state.clone() }).await;
+    hud.high(78.0).await;
+    hud.say(state).await;
+    hud.high(132.0).await;
+    hud.end_after(1).await;
+}
+
+/// A HUD that has not shown up as it started, not even for a moment. A script that begins before it
+/// looks for its windows again and again, and once it has found all three of them fifty times, it says
+/// how many a user could see at a time.
+async fn started_unseen() -> Hud {
+    let looks = "
+        ObjC.import('Cocoa');
+        function run() {
+            const out = $.NSFileHandle.fileHandleWithStandardOutput;
+            const end = Date.now() + 15000;
+            let [most, found, looks] = [0, 0, 0];
+            while (found < 50 && Date.now() < end) {
+                const list = $.CGWindowListCopyWindowInfo($.kCGWindowListOptionAll, 0);
+                const all = ObjC.deepUnwrap(ObjC.castRefToObject(list));
+                const huds = all.filter(window => window.kCGWindowOwnerName == 'eileen-hud');
+                if (huds.length > 2) found += 1;
+                const shown = huds.filter(window =>
+                    window.kCGWindowIsOnscreen && window.kCGWindowAlpha > 0.1).length;
+                most = Math.max(most, shown);
+                looks += 1;
+                if (looks == 1) out.writeData($('It looks.\\n').dataUsingEncoding(4));
+            }
+            return found < 50 ? 'It found too few.' : most;
+        }";
+    let spec = ChildSpec::new("osascript", "/usr/bin/osascript").class(ChildClass::Tool);
+    let mut script = spawn(&spec.args(["-l", "JavaScript", "-e", looks])).unwrap();
+    let mut says = BufReader::new(script.take_stdout().unwrap()).lines();
+    let begins = timeout(HANG, says.next_line()).await.expect("a hang").unwrap();
+    assert_eq!(begins.as_deref(), Some("It looks."));
+    let mut hud = Hud::start();
+    hud.say(listening(Corner::TopLeft)).await;
+    let most = timeout(HANG, says.next_line()).await.expect("a hang").unwrap();
+    assert_eq!(most.as_deref(), Some("0"));
+    hud
+}
+
+/// A HUD that starts while an app shows slides or a film shows up once the app is done. Over an app
+/// that is only in full-screen mode one shows as it starts.
+#[tokio::test]
+async fn one_that_starts_meanwhile_waits_for_the_app() {
+    let app = OtherApp::open("Meanwhile").await;
+    app.set("slides", true);
+    app.until("front slides").await;
+    let hud = started_unseen().await;
+    app.set("slides", false);
+    let [_] = hud.windows().await;
+    hud.end().await;
+
+    app.set("full", true);
+    app.set("film", true);
+    app.until("front full film").await;
+    let hud = started_unseen().await;
+    app.set("film", false);
+    let [_] = hud.windows().await;
+    hud.end().await;
+
+    let mut hud = Hud::start();
+    hud.say(listening(Corner::TopLeft)).await;
+    let [_] = hud.windows().await;
+    hud.end().await;
+    app.set("full", false);
+    app.until("front").await;
+    app.quit().await;
 }
 
 /// A small program from this source in C, for what no script can do. A Mac on which these tests are
