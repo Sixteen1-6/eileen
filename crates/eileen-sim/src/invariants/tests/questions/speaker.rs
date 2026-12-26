@@ -2,7 +2,7 @@
 //! has to be on the HUD.
 
 use eileen_contracts::bus::{BusEvent, SpeakCause, TurnRoute};
-use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent};
+use eileen_contracts::core_io::{ActivityEvent, Effect, Input, PlaybackEvent, Record};
 use eileen_contracts::hud::{HudJob, MicState};
 use eileen_contracts::ids::{Personal, TraceCtx, Untrusted};
 use eileen_contracts::jobs::{JobKind, JobStatus};
@@ -495,6 +495,27 @@ fn news_is_on_the_hud_while_no_speaker_works() {
         (vec![(LOST, vec![]), (other(), ends_job(1, "lakes", JobKind::DeepAnswer, true))], true),
         (vec![(LOST, vec![]), (other(), ends_job(1, "lakes", JobKind::DeepAnswer, false))], false),
     ] {
+        judge(History::default(), &steps, (!there).then_some(NO_NEWS));
+    }
+}
+
+/// Others of the fan-out may still fail for the same, so its own end tells of all of them.
+#[test]
+fn an_agent_that_failed_for_a_cause_outside_it_is_no_news_of_its_own() {
+    for (error, parent, there) in [
+        ("Claude could not be reached", Some(job(9)), true),
+        ("Claude could not be reached", None, false),
+        ("the worker reported an error", Some(job(9)), false),
+    ] {
+        let mut ends = ends_job(1, "agent one", JobKind::General, false);
+        for (_, effect) in &mut ends {
+            if let Effect::Emit(BusEvent::JobFailed { error: why, .. }) = effect {
+                error.clone_into(why);
+            } else if let Effect::Persist(Record::JobUpsert(row)) = effect {
+                row.spec.parent = parent;
+            }
+        }
+        let steps = vec![(LOST, vec![]), (other(), ends)];
         judge(History::default(), &steps, (!there).then_some(NO_NEWS));
     }
 }

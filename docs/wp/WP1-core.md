@@ -1082,15 +1082,16 @@ Every pull request also meets the rules section 6.1 sets for every package.
     or signed out and an account that the vendor does not serve. Others are about to fail for the
     same, so an agent of a fan-out that fails for one gets no line while others work on. The
     fan-out's own line says it once, with how the others ended: "Flaky login tests is done: 2 of 3
-    agents finished. The other failed: Claude could not be reached." Only when the agents failed for
-    several such causes is there a line for each cause before it, "Agent one and agent three failed:
-    Claude could not be reached.", and so at most one more line than there are causes: the queue has
-    room for four. What went wrong with an agent itself is told at once.
+    agents finished. The other failed: Claude could not be reached." When the agents failed for
+    several such causes, the same line says first who failed for which: "Agent one and agent three
+    failed: Claude could not be reached." It is one piece of news, since the queue has room for four.
+    What went wrong with an agent itself is told at once.
   - The causes are compared, not their sentences: two agents can hear of one limit with different
     times, or with none, and it is one limit.
-  - A line can wait for hours, for a mute or a speaker. One that names a time is put into words when
-    it is said or shown, and each time it is: "until tomorrow at 3:00 am" at midnight, "until
-    3:00 am" after it, and "was used up" once that has passed.
+  - A line can wait for hours, for a mute or a speaker, and stay on the HUD through a long call. One
+    that names a time is put into words when it is said or shown, and each time it is: "until
+    tomorrow at 3:00 am" at midnight, "until 3:00 am" after it, and "was used up" once that has
+    passed. What is left on the HUD of a line that a mute cut short stays in the words she began.
   - The one line after a call names the cause too, when one explains every job that failed. It
     counts a fan-out that failed as one job, and of one that is done the agents that failed too:
     "During the call, 1 job completed and 2 jobs failed: Claude could not be reached."
