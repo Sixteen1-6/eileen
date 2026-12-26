@@ -21,9 +21,15 @@ use std::io;
 use std::os::fd::AsFd;
 
 #[cfg(unix)]
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
+#[cfg(target_os = "macos")]
+use rustix::fs::{fstat, stat};
+#[cfg(unix)]
 use rustix::io::retry_on_intr;
 #[cfg(unix)]
 use rustix::process::getpgrp;
+#[cfg(target_os = "macos")]
+use rustix::termios::ttyname;
 #[cfg(unix)]
 use rustix::termios::{QueueSelector, Winsize, tcdrain, tcflush, tcgetpgrp, tcgetwinsize};
 
@@ -34,10 +40,10 @@ pub(in crate::mesh) trait Tty: fmt::Debug + Send {
     /// How many rows it shows at once, if it says so.
     fn rows(&self) -> Option<usize>;
     /// Waits until all that was written is on the screen, and throws away what was typed until then
-    /// and nobody has read, also a line that Enter has not ended.
+    /// and nobody has read, also a line that Enter has not ended. It fails once the terminal is gone.
     fn settles(&self) -> io::Result<()>;
     /// Waits until all that was written is on the screen. A program in the background does not wait,
-    /// since the system would stop it.
+    /// since the system would stop it. It fails once the terminal is gone.
     fn drains(&self) -> io::Result<()>;
     /// Whether it is still there. One whose window was closed is not, and a program in its background
     /// can go on without it.
@@ -77,6 +83,7 @@ where
 
     fn settles(&self) -> io::Result<()> {
         retry_on_intr(|| tcdrain(&self.shown))?;
+        still_there(&self.shown)?;
         retry_on_intr(|| tcflush(&self.typed, QueueSelector::IFlush))?;
         Ok(())
     }
@@ -125,13 +132,50 @@ fn drains(shown: &impl AsFd) -> io::Result<()> {
     if !tcgetpgrp(shown).is_ok_and(|front| front != getpgrp()) {
         retry_on_intr(|| tcdrain(shown))?;
     }
-    Ok(())
+    still_there(shown)
+}
+
+/// Fails once the terminal at the end `shown` is gone. What it was given has left it by then, but
+/// nobody has read that.
+#[cfg(unix)]
+fn still_there(shown: &impl AsFd) -> io::Result<()> {
+    if is_there(shown) { Ok(()) } else { Err(io::ErrorKind::BrokenPipe.into()) }
 }
 
 /// [`Tty::is_there`] at the end `shown`.
+///
+/// Linux refuses each question to a terminal whose window was closed. A Mac may still answer one: its
+/// driver (xnu 11417.140.69, `bsd/kern/tty_dev.c`) looks a terminal up by its number each time, and
+/// only notes on it that it was closed.
 #[cfg(unix)]
 fn is_there(shown: &impl AsFd) -> bool {
-    tcgetwinsize(shown).is_ok()
+    tcgetwinsize(shown).is_ok() && !has_hung_up(shown) && !is_the_next_one(shown)
+}
+
+/// Whether the system notes on the terminal that its window was closed.
+#[cfg(unix)]
+fn has_hung_up(shown: &impl AsFd) -> bool {
+    // A Mac looks at a terminal only where something is asked of it, so what can be read is asked.
+    let mut ends = [PollFd::new(shown, PollFlags::IN)];
+    let now = Timespec { tv_sec: 0, tv_nsec: 0 };
+    let told = poll(&mut ends, Some(&now)).is_ok();
+    told && ends.iter().any(|end| end.revents().contains(PollFlags::HUP))
+}
+
+/// Whether the answers come from the terminal of a newer window. A Mac gives the number of a closed
+/// one out again, and the file with its name is then another. What cannot be looked up counts as the
+/// same.
+#[cfg(target_os = "macos")]
+fn is_the_next_one(shown: &impl AsFd) -> bool {
+    let named = ttyname(shown, Vec::new()).and_then(stat);
+    let (Ok(own), Ok(named)) = (fstat(shown), named) else { return false };
+    (own.st_dev, own.st_ino) != (named.st_dev, named.st_ino)
+}
+
+/// Whether the answers come from the terminal of a newer window, which only a Mac mixes up.
+#[cfg(all(unix, not(target_os = "macos")))]
+const fn is_the_next_one(_: &impl AsFd) -> bool {
+    false
 }
 
 /// Whether this program may read its terminal. macOS and Linux stop one in the background that
@@ -229,7 +273,9 @@ mod tests {
         let used = Mutex::default();
         let end = |name| Noted { name, end: &program, used: &used };
         Ends { typed: end("typed"), shown: end("shown") }.settles().unwrap();
-        assert_eq!(*used.lock().unwrap(), ["shown", "typed"]);
+        let mut used = used.into_inner().unwrap();
+        assert_eq!(used.pop(), Some("typed"));
+        assert!(!used.is_empty() && used.iter().all(|end| *end == "shown"), "{used:?}");
     }
 
     #[test]
@@ -251,8 +297,22 @@ mod tests {
         }
         drop(person);
         for tty in &ttys {
-            assert!(!tty.is_there() && tty.drains().is_err() && tty.settles().is_err(), "{tty:?}");
+            let says = (tty.is_there(), tty.drains().is_ok(), tty.settles().is_ok());
+            assert_eq!(says, (false, false, false), "{tty:?}: {:?}", tcdrain(&program));
         }
+    }
+
+    /// A Mac gives the next window the number of the closed one, by which it finds a terminal.
+    #[test]
+    fn a_terminal_whose_window_was_closed_is_not_the_one_of_the_next_window() {
+        let (person, program) = terminal();
+        let closed = ends(&program);
+        drop(person);
+        let (_next, program) = terminal();
+        let next = ends(&program);
+        assert!(next.is_there() && next.drains().is_ok() && next.settles().is_ok(), "{next:?}");
+        let says = (closed.is_there(), closed.drains().is_ok(), closed.settles().is_ok());
+        assert_eq!(says, (false, false, false), "{closed:?} beside {next:?}");
     }
 
     #[test]
