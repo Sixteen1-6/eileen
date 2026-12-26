@@ -7,7 +7,8 @@ use eileen_contracts::config::SettingChange;
 use eileen_contracts::connectors::SidecarId;
 use eileen_contracts::core_io::Effect;
 use eileen_contracts::hud::{
-    Corner, HeardLine, HudLayout, HudPanel, HudState, Indicators, MicState, MuteMark, MuteSeen,
+    Corner, HeardLine, HudLayout, HudPanel, HudState, Indicators, JudgeGap, MicState, MuteMark,
+    MuteSeen,
 };
 use eileen_contracts::ids::{
     Envelope, IncidentId, Personal, PressId, SpeakId, TraceCtx, TurnId, Untrusted,
@@ -21,7 +22,8 @@ use crate::bus;
 use crate::console::text::{MAX_ROWS, reorders};
 use crate::console::{Console, MAX_COLUMNS, MUTED_KEYS, Printed, Screen};
 
-/// The state the core sends for the HUD, with nothing on it but the microphone.
+/// The state the core sends for the HUD, with nothing on it but the microphone, before anything
+/// was said of a judge.
 pub(crate) fn state(mic: MicState) -> HudState {
     HudState {
         v: 1,
@@ -46,7 +48,7 @@ pub(crate) fn state(mic: MicState) -> HudState {
         hint: None,
         suggestions: Vec::new(),
         first_run: None,
-        indicators: Indicators::default(),
+        indicators: Indicators { name_needed: Some(JudgeGap::Unknown), ..Indicators::default() },
         mute: MuteMark::default(),
     }
 }
@@ -217,6 +219,76 @@ fn words_that_did_not_name_her_are_counted_and_never_printed() {
     let mut screen = Screen::default();
     screen.see(&shown(greyed(1, "want coffee?", Some(false))));
     assert!(!format!("{screen:?}").contains("coffee"), "nor by a log of the screen");
+}
+
+#[test]
+fn the_microphone_s_line_says_whether_the_name_is_needed_and_why() {
+    let needed = |mic, name_needed| {
+        let mut state = state(mic);
+        state.indicators.name_needed = name_needed;
+        shown(state)
+    };
+    let gap = |gap| needed(MicState::Listening, Some(gap));
+    let lines = told([
+        gap(JudgeGap::Unknown),
+        // Still so with a voice in the microphone, and nothing new for the user here.
+        needed(MicState::Hearing { level_pct: 40 }, Some(JudgeGap::Unknown)),
+        needed(MicState::Listening, None),
+        needed(MicState::Hearing { level_pct: 40 }, None),
+        gap(JudgeGap::Late),
+        needed(MicState::Listening, None),
+        needed(MicState::Muted, None),
+        needed(MicState::Muted, Some(JudgeGap::NotLoaded)),
+        gap(JudgeGap::NotLoaded),
+        gap(JudgeGap::NoRoom),
+        gap(JudgeGap::FilesMissing),
+        gap(JudgeGap::Credits),
+        gap(JudgeGap::TurnedOff),
+    ]);
+    let talk = "mic    listening: just talk to her. In a call or over a video, say her name";
+    let name = "mic    listening: say her name, then what you want.";
+    assert_eq!(
+        lines,
+        [
+            "mic    listening: say her name, then what you want",
+            talk,
+            name,
+            "     | The small model that can do without it is too slow just now.",
+            talk,
+            "mic    muted: she hears nothing until you unmute her",
+            name,
+            "     | The small model that can do without it did not load.",
+            name,
+            "     | The small model that can do without it found no free memory.",
+            name,
+            "     | The small model that can do without it is not installed.",
+            name,
+            "     | Without it nothing is answered while she waits for a yes to paid credits.",
+            "mic    listening: say her name, then what you want",
+        ]
+    );
+}
+
+/// The judge said no, or it was not quiet: the state does not say which.
+#[test]
+fn words_left_alone_where_the_name_is_not_needed_are_not_said_to_lack_it() {
+    let greyed = |text: &str| {
+        let mut state = state(MicState::Listening);
+        state.indicators.name_needed = None;
+        let (text, turn) = (Personal::new(text.to_owned()), TurnId::from_parts(1, 1));
+        state.heard = Some(HeardLine { text, is_final: true, addressed: Some(false), turn });
+        shown(state)
+    };
+    // The most that the HUD's copy holds: the row still ends with what to do.
+    let long = format!("{} ...", "a ".repeat(512).trim_end());
+    for (text, words) in [("want coffee?", "2 words"), (long.as_str(), "512+ words")] {
+        let line =
+            format!("heard  {words} without her name, left alone: say her name if it was for her");
+        assert_eq!(told([greyed(text)])[1..], [line]);
+    }
+    let shows = Console::new(Vec::new()).with_words();
+    let lines = told_by(shows, [(TraceCtx::default(), greyed("want coffee?"))]);
+    assert_eq!(lines[1..], ["heard  left alone: want coffee?"]);
 }
 
 #[test]

@@ -344,10 +344,10 @@ async fn words_without_her_name_go_to_the_brain_only_when_the_judge_lets_them() 
     }
     let stubs = [SPEECH, said.to_str().unwrap(), HARNESS, script.to_str().unwrap()];
     let mut run = folder.starts(&stubs);
-    let nameless = "heard  3 words without her name, so she does not answer: say her name first";
+    let left = "heard  3 words without her name, left alone: say her name if it was for her";
     run.talks(
         &folder,
-        &[&|line| line == nameless, &|line| line == "heard  and the one after lunch", &|line| {
+        &[&|line| line == left, &|line| line == "heard  and the one after lunch", &|line| {
             line == format!("says   {BRAIN_SAYS}")
         }],
     )

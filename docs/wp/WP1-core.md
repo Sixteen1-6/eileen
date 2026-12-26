@@ -1019,7 +1019,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `brain` sends such a turn to the brain at once, and `window` keeps things as they were.
   - A turn that ends while words are held joins them, three at most, and an answer for an older ID is
     dropped. No answer within 600 ms is a not sure. Three late ones of the last ten give the judge a
-    minute's rest, and the HUD says why the name is needed (`Indicators::name_needed`).
+    minute's rest, and the state for the screen says why the name is needed
+    (`Indicators::name_needed`): `None` only while in quiet it is not (`wp2/name-line`).
   - The judge reads at most four lines of the minute before. They are kept only while it can be asked,
     so a computer without it keeps none, and a mute and a call drop them.
   - Turns that make a command only together ("cancel the", "job") go to the brain too: what may be the
