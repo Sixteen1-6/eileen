@@ -42,6 +42,8 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use eileen_contracts::speech::{AUDIO_FRAME_SAMPLES, AudioFlags, Frame, FrameBody, VoiceEvent};
+
+use crate::echo::Echo;
 #[cfg(loom)]
 use loom::sync::Arc;
 #[cfg(loom)]
@@ -91,16 +93,41 @@ impl CaptureFlags {
 
 /// A frame as the capture side numbered it.
 #[derive(Debug, Clone, Copy)]
-struct RingFrame {
+pub(crate) struct RingFrame {
     seq: u64,
     /// The capture stream it came from, whose clock `captured_at` is on.
-    stream: u64,
-    captured_at: Duration,
-    flags: CaptureFlags,
+    pub(crate) stream: u64,
+    pub(crate) captured_at: Duration,
+    pub(crate) flags: CaptureFlags,
     /// The first frame pulled after capture stopped, so frames are missing before it. The reader
     /// sets it; the writer always leaves it false.
     break_before: bool,
-    samples: [i16; AUDIO_FRAME_SAMPLES],
+    pub(crate) samples: [i16; AUDIO_FRAME_SAMPLES],
+}
+
+#[cfg(test)]
+impl RingFrame {
+    /// A frame as the capture side would number it, for the tests of the stages after it.
+    pub(crate) const fn numbered(
+        seq: u64,
+        stream: u64,
+        captured_at: Duration,
+        samples: &[i16; AUDIO_FRAME_SAMPLES],
+    ) -> Self {
+        Self {
+            seq,
+            stream,
+            captured_at,
+            flags: CaptureFlags { playback: false, other_audio: false },
+            break_before: false,
+            samples: *samples,
+        }
+    }
+
+    /// Its number.
+    pub(crate) const fn seq(&self) -> u64 {
+        self.seq
+    }
 }
 
 /// The newest frame pulled from the handoff, which a frame's age is measured against.
@@ -193,6 +220,9 @@ pub(crate) struct SpeechRing {
     break_next: bool,
     /// Frames the store dropped on overrun since the count was last taken.
     evicted: u64,
+    /// The echo canceller each frame passes through on its way from the handoff to the store,
+    /// when the component cancels echo (`echo`).
+    pub(crate) echo: Option<Echo>,
 }
 
 impl SpeechRing {
@@ -213,6 +243,7 @@ impl SpeechRing {
             written: 0,
             break_next: false,
             evicted: 0,
+            echo: None,
         }
     }
 
@@ -236,6 +267,9 @@ impl SpeechRing {
     /// may run on another source's clock; and marks the next frame pulled with the break flag.
     pub(crate) fn capture_stopped(&mut self) {
         self.handoff = None;
+        if let Some(echo) = self.echo.as_mut() {
+            echo.restart();
+        }
         self.store.clear();
         self.newest = None;
         self.break_next = true;
@@ -245,22 +279,28 @@ impl SpeechRing {
     /// when it is full. The component calls it while no connection is up, so the handoff never
     /// fills; [`SpeechRing::next_frame`] calls it too.
     pub(crate) fn pull(&mut self) {
-        let Some(handoff) = self.handoff.as_mut() else {
-            return;
-        };
-        while let Ok(mut frame) = handoff.pop() {
-            frame.break_before = std::mem::take(&mut self.break_next);
-            if self.store.len() >= self.store_frames {
-                self.store.pop_front();
-                self.evicted = self.evicted.saturating_add(1);
+        while let Some(frame) = self.handoff.as_mut().and_then(|handoff| handoff.pop().ok()) {
+            let Some(echo) = self.echo.as_mut() else {
+                self.store(frame);
+                continue;
+            };
+            echo.push(&frame);
+            while let Some(done) = self.echo.as_mut().and_then(Echo::pop) {
+                self.store(done);
             }
-            self.newest = Some(Newest {
-                seq: frame.seq,
-                stream: frame.stream,
-                captured_at: frame.captured_at,
-            });
-            self.store.push_back(frame);
         }
+    }
+
+    /// Puts one frame pulled into the store, dropping the store's oldest frame when it is full.
+    fn store(&mut self, mut frame: RingFrame) {
+        frame.break_before = std::mem::take(&mut self.break_next);
+        if self.store.len() >= self.store_frames {
+            self.store.pop_front();
+            self.evicted = self.evicted.saturating_add(1);
+        }
+        self.newest =
+            Some(Newest { seq: frame.seq, stream: frame.stream, captured_at: frame.captured_at });
+        self.store.push_back(frame);
     }
 
     /// The `seq` the next frame captured will take: every frame numbered before it has been
