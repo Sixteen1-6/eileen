@@ -30,7 +30,7 @@ use eileen_contracts::jobs::{PlanUsage, Tier, TurnSource};
 use crate::clock::spoken_end;
 use crate::route::{Routed, emit_routed};
 use crate::speech::{AfterStop, Owner};
-use crate::{Core, Cx, TimerKind, turn_ctx};
+use crate::{Core, Cx, TimerKind, job_ctx, turn_ctx};
 
 mod jobs;
 mod words;
@@ -92,6 +92,12 @@ struct Question {
     /// From when on an answer aloud counts, and until when it has to begin. None until she has
     /// asked aloud.
     voice: Option<(MonoTime, MonoTime)>,
+}
+
+impl Question {
+    fn ctx(&self) -> TraceCtx {
+        self.job.map_or_else(TraceCtx::default, job_ctx)
+    }
 }
 
 /// What stands between the user's questions and paid credits.
@@ -363,7 +369,7 @@ impl Core {
         let job = self.asking_job(&model);
         let open = Question { id, model, job, asked: cx.at, deadline, summary, voice: None };
         cx.emit(
-            TraceCtx::default(),
+            open.ctx(),
             BusEvent::ApprovalRequested {
                 approval: id,
                 job,
@@ -417,7 +423,7 @@ impl Core {
             }
             _ => BusEvent::ApprovalExpired { approval: open.id },
         };
-        cx.emit(TraceCtx::default(), event);
+        cx.emit(open.ctx(), event);
         persist(cx, &open, allowed, by, Some(cx.at));
         if let Some(AfterStop::Say { cause: SpeakCause::Approval, turn, .. }) = self.after_stop {
             self.after_stop = None;
@@ -614,5 +620,5 @@ fn persist(
         asked: question.asked,
         resolved,
     };
-    cx.push(TraceCtx::default(), Effect::Persist(Record::ApprovalRow(row)));
+    cx.push(question.ctx(), Effect::Persist(Record::ApprovalRow(row)));
 }
