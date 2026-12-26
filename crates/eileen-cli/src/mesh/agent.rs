@@ -403,6 +403,7 @@ impl Agent {
             }
             WorkerEvent::SkillInvoked { .. }
             | WorkerEvent::Bypass { .. }
+            | WorkerEvent::Service { .. }
             | WorkerEvent::RateLimit(_)
             | WorkerEvent::Malformed { .. }
             // Taken above.

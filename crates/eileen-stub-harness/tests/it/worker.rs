@@ -302,6 +302,7 @@ pub(super) fn summary(event: &WorkerEvent) -> String {
         | WorkerEvent::Refused { .. }
         | WorkerEvent::Bypass { .. }
         | WorkerEvent::MemoryLimit { .. }
+        | WorkerEvent::Service { .. }
         | WorkerEvent::RateLimit(_)
         | WorkerEvent::AuthFailed { .. }
         | WorkerEvent::Malformed { .. }) => format!("{other:?}"),
