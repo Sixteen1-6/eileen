@@ -11,7 +11,7 @@ use eileen_stdx::clock::{Clock as _, system};
 
 use crate::browsers::{self, Browser, Mark, PRIVATE_TITLE, SAFARI};
 use crate::ffi::{self, Numbered, Silence};
-use crate::listing::App;
+use crate::listing::{App, Memory};
 use crate::patience::{Hung, Patience};
 use crate::{listing, screens};
 
@@ -19,11 +19,12 @@ use crate::{listing, screens};
 ///
 /// The window server says which windows are where, and each app what its windows are called. That takes
 /// the permission for Accessibility, without which the windows are not listed. An app that does not
-/// answer in time has windows without titles, and is not asked again for a while. What the crate does
-/// not read yet has the answer `Unavailable`.
+/// answer in time has the windows that it had the last time, or windows without titles, and is not asked
+/// again for a while. What the crate does not read yet has the answer `Unavailable`.
 #[derive(Debug, Default)]
 pub struct MacGrounding {
     hung: Hung,
+    memory: Memory,
     /// How the Safari that this process is marks a private window.
     marks: Mutex<Option<(u32, Arc<[Mark]>)>>,
 }
@@ -39,7 +40,7 @@ impl MacGrounding {
     /// The screen of the user that this process runs for.
     #[must_use]
     pub const fn system() -> Self {
-        Self { hung: Hung::new(), marks: Mutex::new(None) }
+        Self { hung: Hung::new(), memory: Memory::new(), marks: Mutex::new(None) }
     }
 
     /// What these processes are and say of their windows, as far as there is time to ask.
@@ -109,7 +110,8 @@ impl Grounding for MacGrounding {
         let owners = listing::owners(&everywhere).filter(is_asked).map(|(pid, _)| pid);
         // The user waits for the one in front first.
         let behind = owners.filter(|pid| Some(*pid) != front);
-        let apps = self.apps(front.into_iter().chain(behind))?;
+        let mut apps = self.apps(front.into_iter().chain(behind))?;
+        self.memory.complete(&mut apps, &everywhere);
         let mut windows = listing::windows(&everywhere, &ffi::on_screen()?, front, &apps);
         windows.retain(|window| include_minimized || !window.is_minimized);
         Ok(windows)

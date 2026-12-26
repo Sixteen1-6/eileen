@@ -17,9 +17,23 @@ static SCREEN: MacGrounding = MacGrounding::system();
 
 /// The windows of an app as they are now.
 fn of(app: &App) -> Vec<WindowInfo> {
-    let mut windows = SCREEN.windows(true).unwrap();
+    seen_by(&SCREEN, app)
+}
+
+fn seen_by(screen: &MacGrounding, app: &App) -> Vec<WindowInfo> {
+    let mut windows = screen.windows(true).unwrap();
     windows.retain(|window| window.pid == app.pid);
     windows
+}
+
+/// Waits until an app says nothing, and gives a look at the screen that has never heard of it.
+async fn silent(app: &App) -> MacGrounding {
+    let stranger = || Some(MacGrounding::system());
+    let hears_nothing = |screen: &MacGrounding| {
+        let listed = seen_by(screen, app);
+        !listed.is_empty() && titles(&listed).iter().all(|title| title.is_empty())
+    };
+    until(|| stranger().filter(hears_nothing)).await
 }
 
 /// The windows of an app, once there are this many.
@@ -145,20 +159,31 @@ async fn the_window_in_front_is_the_one_that_gets_the_typing() {
 async fn an_app_that_hangs_keeps_nobody_waiting() {
     let mut hangs = App::open("Hangs", &["window:100,120,500,400"]).await;
     let other = App::open("Answers", &["window:160,180,500,400"]).await;
-    windows_of(&other, 1).await;
     hangs.order("hang 4");
-    let took = |look: &dyn Fn() -> bool| {
-        let from = system().mono();
-        let is_so = look();
-        (is_so, Duration::from_nanos(system().mono().0 - from.0))
-    };
-    let is_silent = || titles(&of(&hangs)) == [""];
-    until(|| is_silent().then_some(())).await;
-    let (is_so, time) = took(&|| is_silent() && titles(&of(&other)) == ["window"]);
-    assert!(is_so && time < Duration::from_millis(300), "{is_so} {time:?}");
-    until(|| (titles(&of(&hangs)) == ["window"]).then_some(())).await;
+    let stranger = silent(&hangs).await;
+    let from = system().mono();
+    let is_so = titles(&seen_by(&stranger, &hangs)) == [""]
+        && titles(&seen_by(&stranger, &other)) == ["window"];
+    let took = Duration::from_nanos(system().mono().0 - from.0);
+    assert!(is_so && took < Duration::from_millis(300), "{is_so} {took:?}");
+    until(|| (titles(&seen_by(&stranger, &hangs)) == ["window"]).then_some(())).await;
     hangs.quit().await;
     other.quit().await;
+}
+
+/// To whoever waits for a window to close, one that is not listed has.
+#[tokio::test]
+async fn an_app_that_hangs_keeps_the_windows_that_it_had() {
+    let windows = ["window:100,120,500,400", "window:160,180,500,400"];
+    let mut app = App::open("Hangs Later", &windows).await;
+    app.have("minimize 0").await;
+    let away = |listed: &Vec<WindowInfo>| listed.iter().any(|window| window.is_minimized);
+    let before = until(|| Some(of(&app)).filter(away)).await;
+    assert_eq!(titles(&before), ["window", "window"]);
+    app.order("hang 4");
+    silent(&app).await;
+    assert_eq!(of(&app), before);
+    app.quit().await;
 }
 
 /// While nothing asks for the user's finger or password, no window says that something does: such a

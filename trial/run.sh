@@ -17,9 +17,9 @@ told() { cap 20 "$E" call desktop_windows '{"include_minimized":true}' 2>&1 | py
 
 ours() {
   title "the tests of the Mac crate"
-  cargo nextest run -p eileen-desktop-mac --locked --no-fail-fast 2>&1 | grep -v -E "^ *(Compiling|Downloaded|Downloading)" | tail -230
+  cargo nextest run -p eileen-desktop-mac --locked --no-fail-fast -E "not test(/how_long/)" 2>&1 | grep -v -E "^ *(Compiling|Downloaded|Downloading)" | tail -230
   title "how long each change takes"
-  cargo nextest run -p eileen-desktop-mac --locked --no-capture trial_times 2>&1 | grep -v -E "^ *(Compiling|Downloaded|Downloading)" | tail -80
+  cargo nextest run -p eileen-desktop-mac --locked --no-capture how_long 2>&1 | grep -v -E "^ *(Compiling|Downloaded|Downloading)" | tail -80
 }
 
 begin() {
@@ -47,7 +47,7 @@ PLIST
 
 mistakes() {
   export RUSTFLAGS="--cap-lints warn"
-  title "planted mistakes"; python3 -I trial/mistakes.py
+  title "planted mistakes"; python3 -I trial/mistakes.py "$1"
 }
 
 both() { # what the system says of a process's windows, and what eileen-desktop makes of it
@@ -139,9 +139,32 @@ more() {
   chromium "Opera" com.operasoftware.Opera --private en
 }
 
+brave() { # what a window with Tor is called, which is no ordinary private one to Chromium
+  export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 HOMEBREW_NO_ANALYTICS=1
+  title "installing Brave"; (cap 240 brew install --cask brave-browser 2>&1 | tail -3)
+  make_ours
+  title "its words with Tor"; cap 60 python3 -I trial/tor.py "/Applications/Brave Browser.app/Contents/Frameworks"
+  chromium "Brave Browser" com.brave.Browser --incognito he ja
+  title "Brave with Tor"
+  local dir="$T/tor" pid= program="/Applications/Brave Browser.app/Contents/MacOS/Brave Browser"
+  defaults write com.brave.Browser AppleLanguages -array en
+  "$program" --user-data-dir="$dir" --no-first-run --no-default-browser-check --use-mock-keychain "https://example.com/?ordinary" > /dev/null 2>&1 &
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 1; pid=$(probe pid com.brave.Browser); [ -n "$pid" ] && [ "$(probe state "$pid" | grep -c 'Title=')" -gt 0 ] && break; done
+  sleep 1; both "$pid"
+  title "a window with Tor, from its first moment"
+  "$T/probe" watch "$pid" 9000 > "$T/watched" & local w=$!; sleep 0.5
+  "$program" --user-data-dir="$dir" --use-mock-keychain --tor "https://example.com/?tor" > /dev/null 2>&1 &
+  wait $w; grep -o "Title='[^']*'" "$T/watched" | LC_ALL=C sort | LC_ALL=C uniq -c; both "$pid"
+  title "a second window with Tor, and a private one"
+  "$program" --user-data-dir="$dir" --use-mock-keychain --tor "https://www.iana.org/help/example-domains" > /dev/null 2>&1 & sleep 4
+  "$program" --user-data-dir="$dir" --use-mock-keychain --incognito "https://example.com/?private" > /dev/null 2>&1 & sleep 3; both "$pid"
+  kill "$pid"; defaults delete com.brave.Browser AppleLanguages
+}
+
 for one in $part; do case $one in
+  brave) brave ;;
   ours) ours ;;
-  mistakes) mistakes ;;
+  mistakes*) mistakes "${one#mistakes}" ;;
   chrome) make_ours; chromium "Google Chrome" com.google.Chrome --incognito en he ja ;;
   edge) make_ours; cap 100 python3 -I trial/words.py "Microsoft Edge" "/Applications/Microsoft Edge.app/Contents/Frameworks" "Microsoft Edge"; chromium "Microsoft Edge" com.microsoft.edgemac --inprivate en he ja ;;
   safari) safari ;;

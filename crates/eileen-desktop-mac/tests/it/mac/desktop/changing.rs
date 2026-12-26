@@ -269,33 +269,38 @@ fn a_window_that_is_none_is_not_found() {
     }
 }
 
-/// Of the trial alone.
-#[tokio::test]
-async fn trial_times() {
-    let windows = ["window:100,120,500,400", "steps:160,180,500,400", "fixed:220,240,300,200"];
-    let mut app = App::open("Times", &windows).await;
-    let took = |what: &str, change: &dyn Fn() -> String| {
-        let from = system().mono();
-        let came = change();
-        eprintln!("  {what}: {:?} {came}", Duration::from_nanos(system().mono().0 - from.0));
-    };
-    let shown = |place: Result<WindowPlacement, PlatformError>| match place {
-        Ok(WindowPlacement { state, frame, .. }) => format!("{state:?} {frame:?}"),
-        Err(error) => format!("{error:?}"),
-    };
-    for round in ["", " animated"] {
-        for (window, kind) in app.windows.clone().into_iter().zip(["window", "steps", "fixed"]) {
-            let kind = format!("{kind}{round}");
-            let there = Rect { x: 300, y: 200, w: 480, h: 360 };
-            took(&format!("{kind} place"), &|| shown(CONTROL.place(window, there, HANG)));
-            took(&format!("{kind} place again"), &|| shown(CONTROL.place(window, there, HANG)));
-            took(&format!("{kind} maximize"), &|| shown(CONTROL.maximize(window, HANG)));
-            took(&format!("{kind} restore"), &|| shown(CONTROL.restore(window, HANG)));
-            took(&format!("{kind} minimize"), &|| shown(CONTROL.minimize(window, HANG)));
-            took(&format!("{kind} restore"), &|| shown(CONTROL.restore(window, HANG)));
-            took(&format!("{kind} focus"), &|| format!("{:?}", CONTROL.focus(window, HANG)));
+pub(super) mod trial {
+    use super::*;
+
+    /// Of the trial alone.
+    #[tokio::test]
+    async fn how_long() {
+        let windows = ["window:100,120,500,400", "steps:160,180,500,400", "fixed:220,240,300,200"];
+        let mut app = App::open("How Long", &windows).await;
+        let took = |what: &str, change: &dyn Fn() -> String| {
+            let from = system().mono();
+            let came = change();
+            eprintln!("  {what}: {:?} {came}", Duration::from_nanos(system().mono().0 - from.0));
+        };
+        let shown = |place: Result<WindowPlacement, PlatformError>| match place {
+            Ok(WindowPlacement { state, frame, .. }) => format!("{state:?} {frame:?}"),
+            Err(error) => format!("{error:?}"),
+        };
+        for round in ["", " animated"] {
+            for (window, kind) in app.windows.clone().into_iter().zip(["window", "steps", "fixed"])
+            {
+                let kind = format!("{kind}{round}");
+                let there = Rect { x: 300, y: 200, w: 480, h: 360 };
+                took(&format!("{kind} place"), &|| shown(CONTROL.place(window, there, HANG)));
+                took(&format!("{kind} place again"), &|| shown(CONTROL.place(window, there, HANG)));
+                took(&format!("{kind} maximize"), &|| shown(CONTROL.maximize(window, HANG)));
+                took(&format!("{kind} restore"), &|| shown(CONTROL.restore(window, HANG)));
+                took(&format!("{kind} minimize"), &|| shown(CONTROL.minimize(window, HANG)));
+                took(&format!("{kind} restore"), &|| shown(CONTROL.restore(window, HANG)));
+                took(&format!("{kind} focus"), &|| format!("{:?}", CONTROL.focus(window, HANG)));
+            }
+            app.have("animate 0").await;
         }
-        app.have("animate 0").await;
+        app.quit().await;
     }
-    app.quit().await;
 }

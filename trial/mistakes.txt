@@ -1,27 +1,5 @@
 control.rs
 ==
-        if !has_place(took, to) {
-            place()?;
-        }
-==
---
-control.rs
-==
-        if !has_size(took, to) {
-            size()?;
-        }
-==
---
-control.rs
-==
-        if self.stand()?.is_minimized == is_minimized {
-            let is_there = || Ok(self.shown()?.is_some() != is_minimized);
-            until(&Patience::until(system(), SETTLED), is_there)?;
-        }
-==
---
-control.rs
-==
             Ok(stand.is_some_and(|stand| !stand.is_full_screen) && shown.is_some() && shown != full)
 ==
             let _shown = (shown, full);
@@ -99,3 +77,70 @@ patience.rs
         Self { clock, from: clock.mono(), each: None, all }
 ==
         Self { clock, from: clock.mono(), each: Some(EACH), all }
+--
+control.rs
+==
+        if !has_place(took, to) {
+            place()?;
+            took = self.settled(to)?;
+        }
+==
+
+--
+control.rs
+==
+        if is_resized && !has_size(took, to) {
+            size()?;
+            took = self.settled(to)?;
+        }
+==
+        let _ = is_resized;
+--
+control.rs
+==
+        let mut took = self.settled(to)?;
+==
+        let mut took = rect(self.stand()?.frame);
+--
+control.rs
+==
+            if is_near(now, to) && shown.is_none_or(|shown| is_near(shown, to)) {
+==
+            if is_near(now, to) {
+--
+control.rs
+==
+                last = Some((now, shown));
+                still = Patience::until(system(), STILL);
+==
+                last = Some((now, shown));
+                still = still;
+--
+control.rs
+==
+        if until(&Patience::until(system(), SETTLED), is_so)? {
+==
+        if is_so()? {
+--
+control.rs
+==
+            until(&Patience::until(system(), SETTLED), is_there)?;
+==
+            let _ = is_there;
+--
+ffi/window.rs
+==
+        Ok(if is_greyed_out { None } else { button.keep().map(Button) })
+==
+        Ok(if is_greyed_out && false { None } else { button.keep().map(Button) })
+--
+control.rs
+==
+        if !app.is_asked() {
+==
+        if false && !app.is_asked() {
+--
+grounding.rs
+==
+        self.memory.complete(&mut apps, &everywhere);
+==

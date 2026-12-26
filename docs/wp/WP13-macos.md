@@ -390,71 +390,6 @@ the tests check the terminal itself, not only the ids. Left: std's `CommandExt::
 (`process_setsid`, unstable) would let the spawn use `posix_spawn` with `POSIX_SPAWN_SETSID`
 again instead of fork and exec; take it once it is stable.
 
-### The HUD's texts (`claude/project-thread-4aet1j`)
-
-`eileen-hud-mac` starts with the engine that the layout asks how much room a text takes
-(`eileen_platform::hud::TextMeasure`), on Core Text with the system's own font. It shapes each
-paragraph once and takes its lines from Core Text's typesetter. The lines it counted are the very
-lines it hands out to be drawn, each with its place in the text's box; a text that does not fit ends
-in an ellipsis, a caption shows its last lines, and a page of a long text the lines from its first
-one on, each as it is in the whole
-(`the_pages_of_a_text_show_each_of_its_lines_once_and_as_it_is_in_the_whole`).
-
-- **Read.** Zed's gpui 0.2.2
-  ([line_layout.rs](https://docs.rs/crate/gpui/0.2.2/source/src/text_system/line_layout.rs),
-  [line_wrapper.rs](https://docs.rs/crate/gpui/0.2.2/source/src/text_system/line_wrapper.rs),
-  Apache-2.0) and the Core Graphics backend of piet 0.7.0
-  ([text.rs](https://github.com/linebender/piet/blob/v0.7.0/piet-coregraphics/src/text.rs),
-  [ct_helpers.rs](https://github.com/linebender/piet/blob/v0.7.0/piet-coregraphics/src/ct_helpers.rs),
-  Apache-2.0 or MIT). Ideas only; no code was copied.
-- **The same.** From gpui, a text stays laid out for as long as each frame, or the one before it,
-  asks for it. From piet, one layout answers both the measuring and the drawing.
-- **Better here.**
-  - gpui finds where a line ends by adding up the widths of single letters, which is wrong for
-    letters that join or move closer, and it may break a Thai word anywhere. The typesetter knows
-    each script's rules and measures the shaped line.
-  - piet takes a text's direction from its first letter that has one. A name in Hebrew at the start
-    of an approval would then move the rest of the question to its other side, so here a text reads
-    from left to right as a whole, and the words in it as their script does.
-  - The width a text says it takes is tried again. The space between two letters depends on both, so
-    a line can need a little more room before it is cut from the next one than after, and a button
-    as wide as its text would then wrap it (`a_text_fits_in_the_room_the_engine_says_it_takes`,
-    over 14 texts, Hebrew, Arabic, Japanese, Thai and emoji among them).
-  - A text that Core Text calls too much work to lay out has no answer. It shows as an ellipsis, and
-    the layout offers no click that agrees to it.
-
-### The HUD's pictures (`claude/project-thread-4aet1j`)
-
-`eileen-hud-mac` draws each layer of a frame into a picture of its window: the shapes with Core
-Graphics, the texts in the lines that they were measured in, and for icons the system's own symbols
-in the item's colour. The windows that show the pictures come next. Until then `eileen-hud`'s tests
-draw with it whatever the strip can click on, each thing the microphone does, every indicator, an
-outline with its label, all of it at once, also in the colours for more contrast, and each page of a
-long question and of a long reply, at one and at two pixels a point (`every_sample_can_be_drawn`).
-
-- **Read.** The Core Graphics backend of piet 0.7.0
-  ([lib.rs](https://github.com/linebender/piet/blob/v0.7.0/piet-coregraphics/src/lib.rs), Apache-2.0
-  or MIT) and what Alacritty draws its letters with, crossfont 0.9.0
-  ([darwin/mod.rs](https://github.com/alacritty/crossfont/blob/v0.9.0/src/darwin/mod.rs),
-  Apache-2.0). Ideas only; no code was copied.
-- **The same.** A letter is drawn by the main processor into a picture in memory, as in crossfont,
-  and what a clip or a text changed about the context is set back after it, as in piet.
-- **Better here.**
-  - A layer with something in it that cannot be drawn is refused whole, because a click may agree
-    only to what shows; a live thumbnail alone may be missing, since no click agrees to anything by
-    it. A picture that the system has no memory for is refused as a fault, not as something that
-    cannot be drawn, because the next try may get it. piet leaves out an image with nothing in it
-    without a word, and its `finish` says that all went well whatever happened.
-  - piet draws a line along the middle of a rectangle's edge, so half of it lies outside. Here all
-    of it lies inside, and a button never shows where a click on it would miss
-    (`a_stroke_stays_inside_its_rectangle_and_leaves_the_middle`).
-  - crossfont lets macOS thicken the letters, as it does by default, over a background that it
-    paints first. The HUD's windows let what is behind them through, for which that is not made, so
-    here it is off, and a letter is as strong as the part of the pixel that it covers.
-  - Core Graphics ends the process when it is asked for round corners larger than the rectangle.
-    Here they are the largest that fit
-    (`corners_are_round_and_never_more_than_the_rectangle_has_room_for`).
-
 ## Surprises
 
 On macOS 27.2.1 arm64, `cargo xtask pre-push` stopped before formatting with
@@ -563,13 +498,14 @@ has to allow Accessibility.
   other. The window server is asked what exists before the apps are, and what shows after them,
   because an app does not answer while it puts a window away. One that closed in between counts as
   hidden until the next look: a window that is there and not listed would count as closed for good
-  to whoever waits for that. Those of an app that hangs are not listed while it does, which is left
-  to mend.
+  to whoever waits for that.
 - **An app that hangs** answers nothing, since the answer comes from its main thread. All questions
   together have 1.5 s, for the app in front first, and each has 700 ms: an app also says nothing for
-  about half a second while one of its windows minimizes or comes back, on macOS 15 and 26 alike. An
-  app that let its time run out has windows without titles, and is left alone for three seconds. One
-  that has only just started says at once that it has no answer, and is asked again the next time.
+  about half a second while one of its windows minimizes or comes back, on macOS 15 and 26 alike, and
+  now and then for longer. An app that let its time run out is left alone for three seconds. What it
+  last said of its windows counts until it answers again, since an app that hangs changes nothing. One
+  that Eileen has not heard yet has windows without titles. One that has only just started says at
+  once that it has no answer, and is asked again the next time.
 - **Private windows of a browser.** Neither the window server nor Accessibility says which they are.
   So every window of a browser counts as one, and keeps its title, until that title shows that it is
   none. Chrome and Edge put their own name after the page's title. In a private window a word for that
@@ -640,3 +576,51 @@ menu bar and the Dock leave free.
   changed, and reads the Dock's own place then. That belongs to the step that moves windows.
 - **Tests** compare what `eileen-desktop call desktop_state` prints with what another program reads of
   the first display, because a test never runs on a process's first thread.
+
+**What is done to a window** goes through Accessibility to the window's own app, and neither moves the
+pointer nor presses a key.
+
+- **The answer is what came of it.** An app can refuse a change, or give a window another size than it
+  was asked for. So the window is read after each change, and the caller gets where it is and how it
+  stands.
+- **A new frame** is the place first and then the size. An app can show a new size by and by, and goes
+  back to the old place for that. So Eileen waits until the window stands where it was to go, for the
+  app and for the window server, or has stood still elsewhere for 150 ms. Then she corrects what still
+  differs once, the place last, when nothing moves any more.
+- **Maximized.** macOS has no such state, so the window fills what the menu bar and the Dock leave free
+  of its display, never full-screen mode. Eileen remembers where it was and what frame it took, since a
+  terminal grows by whole lines. Once the user has moved it, it is an ordinary window again. One whose
+  app keeps the size stays where it is: it would only have gone to the corner.
+- **Full-screen mode** counts as maximized. What is to be done to such a window waits until it has left
+  that mode, which the window server knows better than the app: on macOS 26 an app says so before the
+  window is back. Minimizing one is refused.
+- **Minimizing and coming back** take about half a second, in which the app answers nothing. Before it
+  begins it can still answer that the window stands as it did, so one such answer ends no wait. A
+  window that comes back gets its new place first. macOS puts it above every other window, and in the
+  app in front it gets the typing too, so the window in front from before is raised again.
+- **To the front** comes a window alone: it is raised, and then its app is brought forward. The
+  attribute `AXFrontmost` would bring all of the app's windows.
+- **Closing** presses the window's own button. A window without that button, or whose app has greyed it
+  out, is not closed. An app that asks about unsaved work can leave the press without an answer until
+  the user has said what to do, so nobody waits for that answer. The window has closed when its app does
+  not name it and the window server does not show it.
+- **Left alone** are Eileen's own windows and those in which macOS asks for the user's finger or
+  password, whoever asks for the change. A window on another desktop of the user's is not found.
+- **Read** in code: cua
+  ([a new frame, corrected where it still differs](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/tools/set_window_frame.rs#L285-L335),
+  [one window raised among those of its app](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/ax/bindings.rs#L671-L710),
+  MIT), Rectangle
+  ([place and size, and the setting it turns off for them](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/General/AccessibilityElement.swift#L159-L235),
+  [a window brought to the front](https://github.com/rxhanson/Rectangle/blob/79a922da41a8ecb19c5844591e19cdd90a9fb67c/Rectangle/General/AccessibilityElement.swift#L414-L427),
+  MIT) and Peekaboo
+  ([maximizing and closing](https://github.com/openclaw/peekaboo/blob/3b43df70d0994bc879c6cf02a5d825e8b76abbad/Core/PeekabooAutomationKit/Sources/PeekabooAutomationKit/Services/UI/WindowManagementService%2BStateOperations.swift#L294-L474),
+  MIT).
+- **Taken.** From cua, that only what still differs is set again. From Rectangle, that a window comes to
+  the front by itself and then its app does. From Peekaboo, that maximizing fills the free area.
+- **Better here.** cua can only give a window a frame and bring it to the front. Peekaboo does not
+  remember where a window was that it maximized, so nothing brings it back there, and one that it takes
+  out of the Dock ends up above the window in front. Rectangle turns a setting off in the app of a
+  window that it moves, one that assistive programs use, and here nothing in another app changes.
+- **Tests** do each of these things to windows of an app of their own, on the real screen of GitHub's
+  Mac: ones that grow in steps, that keep their size, that have no button to close them or a greyed out
+  one, that ask before they close, an app that shows a new size by and by, and one that hangs.

@@ -5,6 +5,7 @@
 //! windows' own apps do, as far as they answer.
 
 use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
 
 use eileen_contracts::desktop::{Rect, WindowInfo, sanitize};
 
@@ -38,8 +39,10 @@ pub(crate) struct App {
     pub(crate) is_eileens: bool,
     /// How its windows show that they are not private, if it is a browser.
     pub(crate) browser: Option<Browser>,
-    /// What it says of its windows, if it answered.
+    /// What it says of its windows, if anybody knows.
     pub(crate) says: Option<Said>,
+    /// Whether it does not answer, so that this is what it said the last time.
+    pub(crate) is_silent: bool,
 }
 
 impl App {
@@ -60,11 +63,13 @@ impl App {
     }
 
     /// Whether one of its windows on the screen is a window to the user, by what the app says. An app
-    /// that says nothing, or that has no window by its own account, does not tell.
+    /// that says nothing, or that has no window by its own account, does not tell, and neither does a
+    /// silent one of a window that it has not named yet.
     fn has(&self, window: &Described) -> bool {
         let known = self.says.as_ref().filter(|says| !says.windows.is_empty());
         known.is_none_or(|says| {
-            of(says, window.number).is_some_and(|said| !self.is_part(window, said, says))
+            let said = of(says, window.number);
+            said.map_or(self.is_silent, |said| !self.is_part(window, said, says))
         })
     }
 
@@ -75,6 +80,33 @@ impl App {
         let is_quiet = said.title.is_empty() && says.focused != Some(window.number);
         let is_question = self.browser.is_some() && window.level == ORDINARY;
         said.kind == "AXUnknown" && !said.closes && (is_quiet || is_question)
+    }
+}
+
+/// What each app last said of its windows, which counts for as long as it says nothing more: an app that
+/// hangs changes nothing. Otherwise a window of it that is minimized would not be listed, and to whoever
+/// waits for that it would have closed.
+#[derive(Debug, Default)]
+pub(crate) struct Memory(Mutex<BTreeMap<u32, Said>>);
+
+impl Memory {
+    pub(crate) const fn new() -> Self {
+        Self(Mutex::new(BTreeMap::new()))
+    }
+
+    /// Has each app that says nothing say what it said the last time, and keeps what the others say
+    /// for as long as they have a window.
+    pub(crate) fn complete(&self, apps: &mut BTreeMap<u32, App>, everywhere: &[Described]) {
+        let mut last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        last.retain(|pid, _| everywhere.iter().any(|window| window.pid == *pid));
+        for (pid, app) in apps {
+            if let Some(says) = &app.says {
+                last.insert(*pid, says.clone());
+            } else {
+                app.is_silent = true;
+                app.says = last.get(pid).cloned();
+            }
+        }
     }
 }
 

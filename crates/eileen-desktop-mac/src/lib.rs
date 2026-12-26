@@ -32,8 +32,8 @@
 //!   (`listing::tests::a_question_for_the_person_is_listed_on_any_level`), and never changed.
 //! - No app that hangs keeps an answer waiting for longer than about 1.5 s, or a change for longer than
 //!   its caller waits (`patience`). A change answers with what came of it.
-//! - What cannot be read is an error, never an empty answer. A title that an app did not give in time
-//!   is empty, and a window that may be a private one says so.
+//! - What cannot be read is an error, never an empty answer. What an app last said counts while it
+//!   hangs, a title that it never gave is empty, and a window that may be a private one says so.
 //!
 //! # Boundaries
 //!

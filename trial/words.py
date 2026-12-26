@@ -44,12 +44,14 @@ for one in folders:
     print(f"--- {one.replace(folder, '')}: {len(words)} languages, {len(english[2]) if english else 'no'} English texts")
     if not english:
         continue
+    shown = [text(english, key) for key in english[2] if english[2][key][1] - english[2][key][0] < 80]
+    print("    English texts with a place and the brand:", [ascii(t) for t in shown if "$1" in t and ("InPrivate" in t or "Microsoft" in t)][:60])
     for key in sorted(english[2]):
         start, after = english[2][key]
         if after - start > 200:
             continue
         found = text(english, key)
-        if wanted.search(found):
+        if wanted.search(re.sub("[\u200b-\u200f\u2060\u00ad\ufeff]", "", found).replace("\u00a0", " ")):
             print(f"--- {key}: {found!r}")
             others = {}
             for language, of in words.items():

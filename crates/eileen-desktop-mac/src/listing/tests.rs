@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use eileen_contracts::desktop::{Rect, WindowInfo};
 
-use super::{App, DIALOG, FLOATING, ORDINARY, owners, rect, windows};
+use super::{App, DIALOG, FLOATING, Memory, ORDINARY, owners, rect, windows};
 use crate::browsers::Browser;
 use crate::ffi::{Described, Frame, Said, SaidWindow};
 
@@ -235,6 +235,34 @@ fn a_window_that_goes_meanwhile_is_still_listed() {
     assert_eq!(titles(&listed), [(3, "Notes"), (1, "Budget"), (2, "Plan")]);
     let states: Vec<_> = listed.iter().map(|w| (w.is_minimized, w.is_cloaked)).collect();
     assert_eq!(states, [(false, false), (true, false), (false, true)]);
+}
+
+/// It names none, and to whoever waits for a window to close, one that is not listed has.
+#[test]
+fn an_app_that_hangs_keeps_the_windows_that_it_had() {
+    let part = SaidWindow { kind: "AXUnknown".to_owned(), closes: false, ..said(3, "") };
+    let minimized = SaidWindow { is_minimized: true, ..said(1, "Budget") };
+    let answers = app("Pages", Some(4), &[minimized, said(2, "Plan"), part, said(4, "Notes")]);
+    let hangs = App { says: None, ..answers.clone() };
+    let memory = Memory::new();
+    let listed = |app: &App, everywhere: &[Described]| {
+        let mut apps = BTreeMap::from([(10, app.clone())]);
+        memory.complete(&mut apps, everywhere);
+        let on_screen: Vec<_> = everywhere.iter().filter(|one| one.is_on_screen).cloned().collect();
+        windows(everywhere, &on_screen, Some(10), &apps)
+    };
+    let mut all = vec![away(1, 10), away(2, 10), window(3, 10, ORDINARY), window(4, 10, ORDINARY)];
+    // Nobody knows its windows yet, not even which of them is a part of another one.
+    assert_eq!(numbers(&listed(&hangs, &all)).0, [3, 4]);
+    let before = listed(&answers, &all);
+    assert_eq!(titles(&before), [(4, "Notes"), (1, "Budget"), (2, "Plan")]);
+    assert_eq!(listed(&hangs, &all), before);
+    // Two have come since. Nobody knows whether the second one is anything to the user.
+    all.extend([window(5, 10, ORDINARY), away(6, 10)]);
+    assert_eq!(numbers(&listed(&hangs, &all)).0, [4, 5, 1, 2]);
+    // What an app said is gone with its last window.
+    assert_eq!(numbers(&listed(&hangs, &[window(1, 20, ORDINARY)])).0, [1]);
+    assert_eq!(numbers(&listed(&hangs, &all)).0, [3, 4, 5]);
 }
 
 #[test]

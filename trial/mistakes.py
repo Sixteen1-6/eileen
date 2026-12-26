@@ -1,12 +1,14 @@
 # Plants one mistake at a time in the Mac crate, and prints which tests on real windows notice. It never merges.
-import pathlib, re, subprocess, time
+import pathlib, re, subprocess, sys, time
 source = pathlib.Path("crates/eileen-desktop-mac/src")
 blocks = pathlib.Path("trial/mistakes.txt").read_text().strip("\n").split("\n--\n")
+half = int(sys.argv[1])
+blocks = blocks[half::2]
 def run():
     start = time.time()
-    told = subprocess.run(["cargo", "nextest", "run", "-p", "eileen-desktop-mac", "--locked", "--no-fail-fast", "changing::"], capture_output=True, text=True)
+    told = subprocess.run(["cargo", "nextest", "run", "-p", "eileen-desktop-mac", "--locked", "--no-fail-fast", "-E", "test(/changing::(a|t|n)/) - test(/how_long/) + test(/::an_app_/)"], capture_output=True, text=True)
     text = told.stdout + told.stderr
-    failed = sorted(set(re.findall(r"(?:FAIL|TIMEOUT|SIGABRT).*?changing::(\S+)", text)))
+    failed = sorted(set(re.findall(r"(?:FAIL|TIMEOUT|SIGABRT).*?::(?:changing|desktop)::(\S+)", text)))
     if "Summary" not in text:
         failed = ["does not build: " + " / ".join(re.findall(r"^error.*$", text, re.M))[:300]]
     return failed, time.time() - start
