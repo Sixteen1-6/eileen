@@ -34,6 +34,7 @@ pub struct Outage {
 /// What of an answer has come when a call fails.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Came {
+    /// Nothing yet.
     Nothing,
     /// Its first text and its tool calls, whole: the model goes on from there.
     FirstText,

@@ -197,7 +197,7 @@ fn the_hud_says_that_it_is_tried_again_until_a_call_gets_through() {
     for (muted, before) in [(false, None), (true, Some("Thinking..."))] {
         let mut h = Harness::new();
         h.step(Input::User(UserInput::SetMute(muted)));
-        let turn = super::brain_turn(&h.step(typed("how far is the sea?"))).unwrap().0;
+        let turn = brain_turn(&h.step(typed("how far is the sea?"))).unwrap().0;
         assert_eq!(h.hud_line(), before);
         for (problem, line) in [
             (ServiceProblem::Unreachable, TRYING),

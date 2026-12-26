@@ -75,7 +75,7 @@ fn replies(n: u64, is_error: bool) -> (TraceCtx, Effect) {
     };
     let caller = Caller::Shim { connection: 1, role: ShimRole::Brain };
     let call = CallId::from_parts(n, 1);
-    (super::in_turn(turn(n)), Effect::ToolReply { caller, call, result })
+    (in_turn(turn(n)), Effect::ToolReply { caller, call, result })
 }
 
 /// Counted from the first call that failed, however many follow it.
