@@ -18,7 +18,7 @@ use super::desk::Look;
 use crate::selection::MAX_SELECTION_CHARS;
 use crate::specs::BUDGET;
 use crate::state::Field;
-use crate::tree::{LONGEST_WORD, quoted, quoted_whole, word};
+use crate::tree::{LONGEST_WORD, clean, quoted, quoted_whole, word};
 use crate::wait::Doubt;
 
 /// The longest title and element name in a line, in characters.
@@ -35,6 +35,12 @@ pub(super) fn shortened(text: String, longest: usize) -> String {
         return text;
     }
     text.chars().take(longest - 1).chain(['\u{2026}']).collect()
+}
+
+/// A name that an app gives: on one line, without what cannot be read, and no longer than any text
+/// of an answer.
+pub(super) fn one_line(text: &str) -> String {
+    shortened(joined(&clean(text, usize::MAX)), MAX_SELECTION_CHARS)
 }
 
 /// How much of the marked text an answer about the whole desktop shows.
@@ -219,6 +225,16 @@ pub(super) fn in_front(hwnd: i64, was_so: bool) -> String {
 /// That a window came forward for the user to look at, and what Eileen says with it.
 pub(super) fn shown(hwnd: i64, line: &str) -> String {
     format!("hwnd {hwnd} is in front, and the user is told: {}\n", quoted(line, SHORT))
+}
+
+/// What came of asking a window to close.
+pub(super) fn closed(hwnd: i64, is_closed: bool) -> String {
+    let what = if is_closed {
+        "is closed"
+    } else {
+        "is still open: its app may be asking the user something, so look at the windows"
+    };
+    format!("hwnd {hwnd} {what}.\n")
 }
 
 /// What a look found, with its number.

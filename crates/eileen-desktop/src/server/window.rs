@@ -17,26 +17,31 @@ use std::time::Duration;
 use eileen_contracts::core_io::Rung;
 use eileen_contracts::desktop::{Rect, WindowInfo, WindowRef};
 use eileen_contracts::tools::desktop::{
-    DesktopWindow, ShowReason, SnapZone, WindowAction, WindowFocusOutput, WindowMaximizeOutput,
-    WindowMinimizeOutput, WindowMoveOutput, WindowRestoreOutput, WindowShowOutput,
-    WindowSnapOutput, WindowState,
+    DesktopWindow, ShowReason, SnapZone, WindowAction, WindowCloseOutput, WindowFocusOutput,
+    WindowMaximizeOutput, WindowMinimizeOutput, WindowMoveOutput, WindowRestoreOutput,
+    WindowShowOutput, WindowSnapOutput, WindowState,
 };
-use eileen_platform::{Deadline, PlatformError, WindowPlacement};
+use eileen_platform::{Deadline, PlatformError, TreeLimits, WindowPlacement};
 use serde::Serialize;
 use serde_json::json;
 
-use super::consent::{Asker, Touch};
+use super::consent::{Asker, Question, Touch};
+use super::desk::PATIENT;
 use super::{Failure, LATE, Reply, Seen, Shared, words};
 use crate::guard::Refusal;
 use crate::placement::{align, monitor_of, sized, snap, within_reach};
 use crate::show::{AppName, ShownWindow, spoken_line};
 use crate::state::reference_to;
+use crate::unsaved::report;
 
 /// How long an app has to say where its window is.
 const QUICK: Deadline = Deadline::after(Duration::from_secs(1));
 
 /// How long it has for a change. A place can take two.
 const CHANGE: Deadline = Deadline::after(Duration::from_secs(2));
+
+/// How long a window has to close. One that asks about unsaved work is still open then.
+const CLOSING: Deadline = Deadline::after(Duration::from_secs(3));
 
 /// How far a frame may be from what was asked and still count as the same: a screen with a scale
 /// rounds it.
@@ -65,7 +70,7 @@ impl Shared {
             WindowAction::Snap { monitor, zone, fraction_pct } => {
                 self.snap(named, (monitor, zone, fraction_pct), by)
             }
-            WindowAction::Close => Err(Failure::NoClosing),
+            WindowAction::Close => self.close(&window, by),
             WindowAction::Show { reason } => self.show(&window, reason, by),
         }
     }
@@ -78,7 +83,7 @@ impl Shared {
     fn change(
         &self,
         (named, by): (WindowRef, &Asker),
-        touch: Touch,
+        touch: Touch<'_>,
         is_so: impl FnOnce(&WindowPlacement) -> bool,
         change: impl FnOnce() -> Result<WindowPlacement, PlatformError>,
     ) -> Result<Changed, Failure> {
@@ -229,7 +234,7 @@ impl Shared {
         &self,
         named: WindowRef,
         by: &Asker,
-        touch: Touch,
+        touch: Touch<'_>,
     ) -> Result<Option<WindowRef>, Failure> {
         let previous = self.ready(named, by, touch)?;
         let is_there = self.control.focus(named.hwnd, CHANGE);
@@ -246,6 +251,24 @@ impl Shared {
         let output = WindowShowOutput { window: named, previous_foreground: shown.back() };
         let reply = Reply::new(words::shown(named.hwnd, &line), &output, NOTHING)?;
         Ok(Reply { says: Some(line), ..reply }.checked(IN_FRONT, json!(named)))
+    }
+
+    fn close(&self, window: &WindowInfo, by: &Asker) -> Result<Reply, Failure> {
+        let named = reference_to(window);
+        let app = self.desk.app_id(window);
+        let tabs = || {
+            let limits = TreeLimits::default();
+            let ask = |patience| self.automation.tree(named.hwnd, limits, patience);
+            self.desk.ask(named, PATIENT, ask).ok()
+        };
+        let risk = report(window, app.as_deref(), tabs).risk(false);
+        let is_wanted = by.has_just_agreed(Question::about(window, risk.into_iter().collect()))?;
+        self.ready(named, by, Touch::Closes { title: window.title.get(), is_wanted })?;
+        let closed = self.control.close(named.hwnd, CLOSING);
+        let closed = closed.map_err(|error| unsure(error, named))?;
+        let output = WindowCloseOutput { window: named, closed };
+        let reply = Reply::new(words::closed(named.hwnd, closed), &output, NOTHING)?;
+        Ok(if closed { reply.checked("window_closed", json!(named)) } else { reply })
     }
 }
 
