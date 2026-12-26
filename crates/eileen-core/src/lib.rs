@@ -22,7 +22,8 @@
 //!   the mute whose number it names, every other press mutes, and the HUD state names the last
 //!   press taken (`HudState::mute`, `docs/wp/WP2-runtime.md`, `wp2/press-answer`).
 //! - Her question about paid usage credits (`credits`, section 2.3): the limits of the plan that
-//!   credits pay past, what the user said to each, and the question for the brain that waits.
+//!   credits pay past, what the user said to each, and the question for the brain that waits. A job
+//!   that waits keeps so in `job`.
 //! - [`handoff`], pure and cloneable: handoffs to screen drivers (section 2.18), not used yet.
 //! - [`lifecycle`], pure and cloneable: the job registry `Core::step` keeps, with the job states
 //!   and their one legal graph, names, slugs and fan-out ordinals given at accept, the approval
@@ -72,9 +73,10 @@
 //!   Text without a letter or a digit counts as nothing, since the voice is silent on it. When its
 //!   calls to the model get no answer the HUD says so, and it ends with the reason within ten
 //!   seconds of the first.
-//! - Once paid credits go on in the place of a limit that is used up, no question goes to the brain
-//!   until the user says yes to her question: by voice, click or key, never with typed words or a
-//!   tool. The yes holds until that limit resets, and so does a no (invariant 19).
+//! - Once paid credits go on in the place of a limit that is used up, no question goes to the brain,
+//!   and no job begins or goes on, until the user says yes to her question: by voice, click or key,
+//!   never with typed words or a tool. The yes holds until that limit resets, and so does a no. At
+//!   the reset the jobs go on by themselves (invariant 19).
 //! - Barge-in ducks at the first window, pauses at the third consecutive one and resolves within
 //!   600 ms of the pause (invariant 2); the brain is told exactly the heard prefix (invariant 3).
 //! - Mute and calls silence speech and earcons (invariant 9). During a call only speech that
@@ -538,6 +540,7 @@ impl Core {
             | Input::Machine(_) => {}
         }
         self.answer_held_hooks(&mut cx);
+        self.settle_jobs(&mut cx);
         self.ask_about_credits(&mut cx);
         self.announce(&mut cx);
         self.refresh_hud(&mut cx);
@@ -734,6 +737,7 @@ impl Core {
             Some(TimerKind::Panel) => self.show_screen(cx, ScreenPart::Lines),
             Some(TimerKind::Patience) => self.brain_patience_over(cx),
             Some(TimerKind::Question) => self.question_timer(cx),
+            Some(TimerKind::Reset) => self.reset_timer(),
             Some(TimerKind::Announce | TimerKind::WorkerHooks | TimerKind::Answer) | None => {}
         }
     }
