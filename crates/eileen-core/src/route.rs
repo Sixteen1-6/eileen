@@ -279,7 +279,7 @@ impl Core {
             self.called(cx, routed);
         } else {
             if !unsure {
-                self.asks(cx.now, turn, authority);
+                self.engaged(cx.now, turn, authority);
             }
             let asked = self.route(cx, routed, &resolution);
             // Words that may be the room's are no request for more of them to go on with.
@@ -316,21 +316,33 @@ impl Core {
         self.floor.called(cx.now, self.config.config.conversation.follow_up_s);
     }
 
-    /// The user asks Eileen something with `turn`, beside the news that is on the HUD.
-    pub(crate) fn asks(&mut self, now: MonoTime, turn: TurnId, authority: TurnAuthority) {
-        if self.no_speaker && matches!(authority, TurnAuthority::Addressed) {
-            self.announcements.asked(self.hud.answered());
-        }
-        self.engaged(now, turn, authority);
+    /// The user addresses Eileen with `turn`: the conversation window stays open for longer, and
+    /// the turn is the current topic.
+    pub(crate) fn engaged(&mut self, now: MonoTime, turn: TurnId, authority: TurnAuthority) {
+        self.engaged_beside(now, turn, authority, self.news_on_the_hud());
     }
 
-    /// The user addressed Eileen with `turn`: the conversation window stays open for longer, and
-    /// the turn is the current topic.
-    pub(crate) const fn engaged(&mut self, now: MonoTime, turn: TurnId, authority: TurnAuthority) {
+    /// The same for a turn that the user began when this much news was on the HUD
+    /// ([`Self::news_on_the_hud`]).
+    pub(crate) fn engaged_beside(
+        &mut self,
+        now: MonoTime,
+        turn: TurnId,
+        authority: TurnAuthority,
+        news: u64,
+    ) {
         self.window.addressed(now);
         if matches!(authority, TurnAuthority::Addressed) {
+            if self.no_speaker {
+                self.announcements.asked(self.hud.answered(), news);
+            }
             self.hud.asked(turn, now);
         }
+    }
+
+    /// How much news had come, all told, if the HUD has what still waits of it.
+    pub(crate) const fn news_on_the_hud(&self) -> u64 {
+        if self.no_speaker { self.announcements.came() } else { 0 }
     }
 
     /// The fast path for the commands the minimal core answers, a sentence for the safety

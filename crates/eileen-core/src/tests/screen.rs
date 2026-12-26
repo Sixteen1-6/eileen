@@ -463,7 +463,7 @@ fn the_same_words_from_another_answer_lose_the_name_above_them() {
         } else {
             let turn = brain_turn(&h.step(typed("show me that again"))).unwrap().0;
             h.step(delta(turn, "---hud---\nDeep result about the sky."));
-            h.step(done(turn));
+            assert_eq!(said(&h.step(done(turn))), ["The answer is still on the HUD."]);
         }
         assert_eq!(panel(&h).as_deref(), Some("Deep result about the sky."), "{by_a_job}");
     }

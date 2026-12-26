@@ -130,7 +130,7 @@ struct Asked {
     in_words: bool,
     /// The user closed the panel, which had all that there was of the answer.
     closed: bool,
-    /// What the panel showed when it was asked, and its own answer may say again.
+    /// What the panel shows since the question was asked, and its own answer may say again.
     panel_before: Option<String>,
     /// Whether she did something for it.
     acted: bool,
@@ -217,15 +217,16 @@ impl Asked {
         !self.is_ignored() && (!self.spoken().is_empty() || says_something(screen))
     }
 
-    /// Whether `panel` is as it was when the question was asked: an older answer's.
+    /// Whether `panel` is still as it was when the question was asked: an older answer's.
     fn is_older(&self, panel: &str) -> bool {
         self.panel_before.as_deref() == Some(panel)
     }
 
-    /// Whether an older answer on `panel` has all that the brain wrote for the screen.
+    /// Whether an older answer on `panel` has all of this one, which is for the screen alone.
     fn is_shown_by_older(&self, panel: &str) -> bool {
         let screen = self.text.split_once(SCREEN).map_or("", |(_, screen)| screen).trim();
-        self.is_older(panel) && says_something(screen) && panel.contains(screen)
+        let all = self.spoken().is_empty() && says_something(screen) && panel.contains(screen);
+        all && self.is_older(panel)
     }
 
     /// Whether `line` has all the words that the brain wrote for her to say.
@@ -498,7 +499,7 @@ impl QuestionWatch {
                     said: String::new(),
                     in_words: false,
                     closed: false,
-                    panel_before: self.hud.as_ref().and_then(panel_of).map(str::to_owned),
+                    panel_before: None,
                     acted: false,
                     calls: calls.unwrap_or_default(),
                 });

@@ -529,6 +529,21 @@ fn news_stays_on_the_hud_until_the_question_after_next() {
         }
         judge(History::default(), &steps, (asked == 1 && !stays).then_some(NO_NEWS));
     }
+    // It came after a question that proved to be for her only then.
+    let mut unsure = takes(1);
+    unsure[0] = routed(1, TurnRoute::Brain, "addressee_unsure");
+    unsure.push(sent(1));
+    let news = [completes(1, "the report"), vec![shows(Some("The report is done."), None)]];
+    for (last, stays) in [(beside(), true), (cue(), false)] {
+        let steps = vec![
+            (other(), unsure.clone()),
+            (LOST, vec![]),
+            (other(), news.concat()),
+            (other(), vec![hears(1)]),
+            (other(), [asks(2), vec![last]].concat()),
+        ];
+        judge(History::default(), &steps, (!stays).then_some(NO_NEWS));
+    }
 }
 
 /// She counts them during a call and says so when it is over, whatever kind they were.

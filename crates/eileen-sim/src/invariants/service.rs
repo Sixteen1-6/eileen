@@ -59,7 +59,8 @@ pub(super) struct Calls {
 #[derive(Debug, Clone, Copy)]
 struct Failed {
     problem: ServiceProblem,
-    at_ms: u64,
+    /// When the first of the question failed since one got through.
+    first_ms: u64,
     /// When the next try comes; none once the CLI gave up.
     next_ms: Option<u64>,
 }
@@ -81,7 +82,8 @@ impl Calls {
         let until = patience.max(now_ms.saturating_add(LEAST_MS));
         self.until_ms.get_or_insert(until);
         let next_ms = failed.retry_in_ms.map(|wait| now_ms.saturating_add(u64::from(wait)));
-        self.failed = Some(Failed { problem: failed.problem, at_ms: now_ms, next_ms });
+        let first_ms = self.failed.map_or(now_ms, |failed| failed.first_ms);
+        self.failed = Some(Failed { problem: failed.problem, first_ms, next_ms });
     }
 
     /// Why the last one failed.
@@ -108,7 +110,8 @@ impl Calls {
 
     /// Whether they are past its time at `now_ms`, which cannot end it before one of them has failed.
     pub(super) fn are_late(&self, now_ms: u64) -> bool {
-        let until = self.failed.zip(self.until_ms).map(|(failed, until)| until.max(failed.at_ms));
+        let until = self.failed.zip(self.until_ms);
+        let until = until.map(|(failed, until)| until.max(failed.first_ms));
         until.is_some_and(|until| now_ms > until)
     }
 

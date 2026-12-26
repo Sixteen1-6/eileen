@@ -223,7 +223,7 @@ impl Hud {
         }
     }
 
-    /// Shows the screen part of `turn`'s reply on the panel, and tells whether the panel changed.
+    /// Shows the screen part of `turn`'s reply on the panel, and tells whether its text changed.
     /// Unless that is the whole of it, a panel that begins with it and has more stays: a table
     /// shown twice would shrink to its first line and grow again, or stay so. A deep answer that
     /// Eileen has not told of stays under the reply: the user asked for it too and may not have
@@ -304,12 +304,12 @@ impl Hud {
         matches!(self.answer_by, Some(PanelOf::Job { named: true, .. }))
     }
 
-    /// Puts `text` on the panel, and tells whether that changes it. The same text without the
-    /// name that stood above it (`named`) is a change too.
+    /// Puts `text` on the panel, and tells whether that is another one. The HUD gets the same text
+    /// again without the name that stood above it (`named`).
     fn set_answer(&mut self, text: &str, named: bool) -> bool {
         let panel = Some(Untrusted::new(escaped_within(text, ANSWER_MAX_BYTES)));
-        let changed = named || self.answer != panel;
-        if changed {
+        let changed = self.answer != panel;
+        if changed || named {
             self.answer = panel;
             self.sent = None;
         }

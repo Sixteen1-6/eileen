@@ -119,6 +119,8 @@ pub(crate) struct Live {
     panel_at: Option<MonoTime>,
     /// The HUD's count of deep answers when the turn started, which tells of one shown since.
     answers_at_start: u64,
+    /// The news that was on the HUD then, by the count of all that had come.
+    news_at_start: u64,
     /// Its calls to the model, once one got no answer.
     calls: Calls,
 }
@@ -241,7 +243,7 @@ impl Core {
                 known = if unsure { sure } else { format!("{sure} {text}") };
                 if unsure {
                     unsure = false;
-                    self.asks(cx.now, turn, old.authority.max(authority));
+                    self.engaged(cx.now, turn, old.authority.max(authority));
                 }
             }
             (
@@ -290,6 +292,7 @@ impl Core {
             message: Message::default(),
             panel_at: None,
             answers_at_start: self.hud.answers(),
+            news_at_start: self.news_on_the_hud(),
             calls,
         };
         if self.turns.waiting_for_stop() {

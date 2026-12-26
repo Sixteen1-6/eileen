@@ -1066,7 +1066,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   `parts::outage::tests::*`, `parts::tests::an_answer_waits_for_a_call_that_gets_through` and
   `it::world::a_question_ends_soon_while_claude_cannot_be_reached_and_the_brain_stays`, and for the
   older mistakes `tests::screen::the_same_words_from_another_answer_lose_the_name_above_them` and
-  `tests::no_speaker::news_that_came_after_a_question_is_there_beside_the_next`. The file
+  `tests::no_speaker::a_question_that_proves_to_be_for_her_leaves_what_came_after_it_on_the_hud`.
+  The file
   `no-answer-go-on.toml` keeps a run that is right: "go on" plays the rest of an older reply in place
   of a question whose calls fail.
 - Next, in this order. WP3's follow-up to #161, which binds a worker on `WorkerEvent::Ready`

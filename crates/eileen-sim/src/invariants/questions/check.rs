@@ -31,6 +31,14 @@ impl QuestionWatch {
         waiting: &[String],
         due: &Due,
     ) -> Result<(), String> {
+        let panel = self.hud.as_ref().and_then(panel_of);
+        if let Some(asked) = &mut self.asked {
+            if step.sent {
+                asked.panel_before = panel.map(str::to_owned);
+            } else if asked.panel_before.as_deref() != panel {
+                asked.panel_before = None;
+            }
+        }
         self.ends(now_ms, step)?;
         if let Some((wrong, turn)) = step.wrong {
             return Err(format!("the answer to {turn} {wrong}: {:?}", step.words));

@@ -96,6 +96,9 @@ fn a_question_whose_calls_fail_waits_ten_seconds_and_no_longer() {
     let mut late = waits();
     late.now_ms = 11_001;
     broken(late.step(&other(), vec![]), "still waits for an answer at 11001 ms");
+    let mut later = waits();
+    later.now_ms = 11_500;
+    broken(later.step(&tries(1, 512), core_gives_up(1)), "still waited at 11500 ms");
     // It is not worth the wait for a try that comes only after its time.
     let too_late = tries(1, 1_000);
     assert_eq!(waits().step(&too_late, core_gives_up(1)), Ok(()));
@@ -482,21 +485,31 @@ fn what_an_older_answer_left_on_the_panel_is_its_own() {
     let one = turn(1);
     let begun = |older| {
         let mut history = History::default();
-        assert_eq!(history.step(&other(), vec![shows(None, Some(older))]), Ok(()));
+        assert_eq!(history.step(&other(), vec![shows(None, Some("| Rhine |"))]), Ok(()));
         assert_eq!(history.step(&other(), takes(1)), Ok(()));
-        assert_eq!(
-            history.step(&other(), vec![sent_with(1, "[heard] show me the rivers")]),
-            Ok(())
-        );
+        // The panel can still change in the step that asks: a reply that ends makes room there.
+        let asked = vec![sent_with(1, "[heard] show me the rivers"), shows(None, Some(older))];
+        assert_eq!(history.step(&other(), asked), Ok(()));
         history
     };
-    let panel = |text| vec![shows(None, Some(text))];
-    // It is no part of the message that failed.
-    let mut anew = begun("| Nile |");
-    assert_eq!(anew.step(&writes(one, "\n---hud---\n| Nile |\n| Ama"), vec![]), Ok(()));
-    let tried = vec![shows(Some(TRYING), Some("| Nile |"))];
-    assert_eq!(anew.step(&starts_over(1), tried), Ok(()));
-    assert_eq!(anew.step(&writes(one, "At noon."), panel("| Nile |")), Ok(()));
+    let panel = |text| vec![shows(None, text)];
+    // It is no part of the message that failed, but what comes once the user closed it is.
+    for closes in [false, true] {
+        let mut anew = begun("| Nile |");
+        if closes {
+            assert_eq!(anew.step(&other(), panel(None)), Ok(()));
+        }
+        let first = writes(one, "\n---hud---\n| Nile |\n| Ama");
+        assert_eq!(anew.step(&first, panel(Some("| Nile |"))), Ok(()));
+        let tried = vec![shows(Some(TRYING), Some("| Nile |"))];
+        assert_eq!(anew.step(&starts_over(1), tried), Ok(()));
+        let found = anew.step(&writes(one, "At noon."), panel(Some("| Nile |")));
+        if closes {
+            broken(found, "came anew, and \"| Nile |\" is still told");
+        } else {
+            assert_eq!(found, Ok(()));
+        }
+    }
     // The whole answer may be there before it comes, but not another one, or a part of it.
     for (older, answer, there) in [
         ("| Nile |", "\n---hud---\n| Nile |", true),
@@ -504,6 +517,7 @@ fn what_an_older_answer_left_on_the_panel_is_its_own() {
         ("| Nile |", "\n---hud---\n| Nile |\n| Amazon |", false),
         ("| Nile |", "At noon.", false),
         ("| Nile |", "\n---hud---\n...", false),
+        ("| Nile |", "At noon.\n---hud---\n| Nile |", false),
     ] {
         let mut history = begun(older);
         assert_eq!(history.step(&writes(one, answer), vec![]), Ok(()), "{answer}");

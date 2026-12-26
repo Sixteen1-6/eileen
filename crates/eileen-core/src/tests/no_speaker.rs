@@ -266,26 +266,34 @@ fn news_that_nobody_can_hear_leaves_with_the_question_after_an_answer_beside_it(
     assert!(at_a_pause(&mut h).is_empty(), "it is old news by now");
 }
 
-/// The question may have been for somebody else until its answer came. It was asked before the news
-/// was on the HUD all the same.
+/// The question may have been for somebody else until its answer came. What counts is
+/// the news that was on the HUD when the user asked it.
 #[test]
-fn news_that_came_after_a_question_is_there_beside_the_next() {
-    let mut h = Harness::with(CoreConfig::default(), vec!["and the lakes too"]);
-    let (report, session) = working(&mut h, "the report");
-    lose(&mut h);
-    let effects = h.say("and the lakes too");
-    let (turn, message) = brain_turn(&effects).expect("asked");
-    assert!(message.contains("[addressee: unsure]"), "{message}");
-    h.step(Input::Worker(session, finished()));
-    h.step(delta(turn, "They are deep. "));
-    h.step(done(turn));
-    lose(&mut h);
-    assert_eq!((h.hud_line(), rows(&h)), (Some("They are deep."), vec![(report, REPORT)]));
-    h.step(typed("what time is it"));
-    lose(&mut h);
-    assert_eq!((h.hud_line(), rows(&h)), (Some("It's 3:05 pm."), vec![(report, REPORT)]));
-    h.step(typed("what time is it"));
-    assert_eq!(rows(&h), []);
+fn a_question_that_proves_to_be_for_her_leaves_what_came_after_it_on_the_hud() {
+    for gone in [true, false] {
+        let mut h = Harness::with(CoreConfig::default(), vec!["and the lakes too"]);
+        let (report, session) = working(&mut h, "the report");
+        let (letter, other) = working(&mut h, "the letter");
+        if gone {
+            lose(&mut h);
+        }
+        h.step(Input::Worker(session, finished()));
+        let (turn, message) = brain_turn(&h.say("and the lakes too")).expect("asked");
+        assert!(message.contains("[addressee: unsure]"), "{message}");
+        lose(&mut h);
+        h.step(Input::Worker(other, finished()));
+        h.step(delta(turn, "They are deep. "));
+        h.step(done(turn));
+        lose(&mut h);
+        let both = vec![(report, REPORT), (letter, LETTER)];
+        assert_eq!((h.hud_line(), rows(&h)), (Some("They are deep."), both.clone()));
+        h.step(typed("what time is it"));
+        lose(&mut h);
+        let left = if gone { both[1..].to_vec() } else { both };
+        assert_eq!((h.hud_line(), rows(&h)), (Some("It's 3:05 pm."), left), "gone: {gone}");
+        h.step(typed("what time is it"));
+        assert_eq!(rows(&h), [], "gone: {gone}");
+    }
 }
 
 /// An answer can be for the screen alone, and the user can close it once it is read.
