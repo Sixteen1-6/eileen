@@ -10,7 +10,7 @@ use eileen_contracts::harness::{
 };
 use eileen_contracts::ids::{JobId, MonoTime, TraceCtx, WorkerSessionId};
 
-use crate::job::{End, TASK_CHARS, cut};
+use crate::job::{End, Live, Stage, TASK_CHARS, cut};
 use crate::lifecycle::Step;
 use crate::unserved::Cause;
 use crate::worker_policy::{passes, permission_answer, refusal, tool_answer};
@@ -33,8 +33,8 @@ fn answer_hook(cx: &mut Cx<'_>, ctx: TraceCtx, session: WorkerSessionId, request
     cx.push(ctx, Effect::Hook(session, tool_answer(request, pass)));
 }
 
-/// What comes between the task and the words the user added, at the bind.
-const ADDED: &str = "\n\nThe user added: ";
+/// What comes between what a worker is told to do and the words the user added.
+pub(crate) const ADDED: &str = "\n\nThe user added: ";
 
 /// `task` with the words the user added after it, within `TASK_CHARS`: the task is cut to make
 /// room, never the words, which `STEER_CHARS` bounds.
@@ -69,6 +69,15 @@ fn turn_failed(last: Option<FailedCall>) -> End {
     }
 }
 
+/// Whether the turn that ended is not the job's last one: a steer interrupted it, whose own turn is
+/// still to come, or it was interrupted since the job waits. One that ended by itself is the last,
+/// and so is one whose call was given up.
+fn goes_on_after(live: &Live, is_error: bool) -> bool {
+    let given_up = live.failed_call.is_some_and(|call| call.retry_in_ms.is_none());
+    let stopped = live.held && (live.owed == 0 || (is_error && !given_up));
+    live.stage >= Stage::Bound && (live.owed > 1 || stopped)
+}
+
 impl Core {
     /// From a worker session. Only a live job's session counts.
     pub(crate) fn worker_event(
@@ -80,31 +89,50 @@ impl Core {
         let Some((id, live)) = self.jobs.by_session(session) else { return };
         let end = match event {
             WorkerEvent::Ready { .. } => {
-                self.bind(cx, id);
+                if let Some(live) = self.jobs.live.get_mut(&id)
+                    && live.stage < Stage::Bound
+                {
+                    live.stage = Stage::Ready;
+                    if !live.held {
+                        self.bind(cx, id);
+                    }
+                }
                 return;
             }
             WorkerEvent::Init { .. } => {
-                let Some(live) = self.jobs.live.get_mut(&id).filter(|live| live.bound) else {
+                let Some(live) =
+                    self.jobs.live.get_mut(&id).filter(|live| live.stage >= Stage::Bound)
+                else {
                     return;
                 };
-                // The driver offers interrupts only from the first init on, so a steer told
-                // to the session before it sent its words alone and interrupts now.
-                if !live.initialized && live.owed > 1 {
+                // The driver offers interrupts only from the first init on, the one that the core
+                // hears of. So a steer told to the session before it sent its words alone and
+                // interrupts now, and a job that waits is stopped now.
+                if live.held || (live.stage == Stage::Bound && live.owed > 1) {
                     cx.push(job_ctx(id), Effect::Worker(session, WorkerCmd::Interrupt));
                 }
-                live.initialized = true;
+                live.stage = Stage::Checked;
                 return;
             }
             WorkerEvent::Refused { reason } => refused(reason),
-            // The turn a steer interrupted ended; the steer's own turn is still to come.
-            WorkerEvent::TurnDone { .. } if live.bound && live.owed > 1 => {
+            WorkerEvent::TurnDone { is_error, .. } if goes_on_after(&live, is_error) => {
                 if let Some(live) = self.jobs.live.get_mut(&id) {
                     live.owed = live.owed.saturating_sub(1);
                     live.failed_call = None;
+                    // The turn of a steer begins now.
+                    if live.held && live.owed > 0 {
+                        cx.push(job_ctx(id), Effect::Worker(session, WorkerCmd::Interrupt));
+                    }
                 }
                 return;
             }
-            WorkerEvent::TurnDone { is_error: false, summary, .. } if live.bound => {
+            WorkerEvent::TurnDone { is_error: false, summary, .. }
+                if live.stage >= Stage::Bound =>
+            {
+                // It was done before the interrupt came, so there is nothing left to pay for.
+                if live.held {
+                    self.steps(cx, id, Step::Resume);
+                }
                 End::Completed { summary }
             }
             WorkerEvent::TurnDone { is_error: false, .. } => {
@@ -129,9 +157,16 @@ impl Core {
                 }
                 return;
             }
+            // The model answered, and is asked again once the tool has. The CLI passes over an
+            // interrupt that comes before the turn it is for has begun.
+            WorkerEvent::ToolUse { .. } => {
+                if live.held {
+                    cx.push(job_ctx(id), Effect::Worker(session, WorkerCmd::Interrupt));
+                }
+                return;
+            }
             WorkerEvent::Narration { .. }
             | WorkerEvent::Text { .. }
-            | WorkerEvent::ToolUse { .. }
             | WorkerEvent::ToolResult { .. }
             | WorkerEvent::SkillInvoked { .. }
             | WorkerEvent::Bypass { .. }
@@ -142,10 +177,8 @@ impl Core {
 
     /// The session is ready: it gets its job, with anything the user added meanwhile, and a
     /// fan-out's parent runs once its first child does.
-    fn bind(&mut self, cx: &mut Cx<'_>, id: JobId) {
-        let Some(live) = self.jobs.live.get(&id).filter(|live| !live.bound).cloned() else {
-            return;
-        };
+    pub(crate) fn bind(&mut self, cx: &mut Cx<'_>, id: JobId) {
+        let Some(live) = self.jobs.live.get(&id).cloned() else { return };
         let Ok(job) = self.jobs.registry.step(id, Step::Start, cx.at) else { return };
         let task = match &live.steer {
             Some(words) => with_words(&job.spec.task, words),
@@ -167,7 +200,7 @@ impl Core {
         cx.emit(ctx, BusEvent::JobStarted { job: id, warm: false });
         cx.push(ctx, Effect::Persist(row));
         if let Some(live) = self.jobs.live.get_mut(&id) {
-            live.bound = true;
+            live.stage = Stage::Bound;
             live.owed = 1;
             live.steer = None;
         }
@@ -192,7 +225,7 @@ impl Core {
                     .as_ref()
                     .is_some_and(|(_, live)| passes(live.kind, &tool_name, &paths, free));
                 if let Some((job, live)) = live
-                    && !live.initialized
+                    && live.stage < Stage::Checked
                 {
                     if self.held_hooks.len() >= MAX_HELD_HOOKS {
                         answer_hook(cx, ctx, session, request, false);
@@ -232,7 +265,7 @@ impl Core {
         self.held_hooks.retain(|hook| {
             let live = self.jobs.live.get(&hook.job);
             let current = live.filter(|live| live.session == hook.session && cx.now < hook.until);
-            if current.is_some_and(|live| !live.initialized) {
+            if current.is_some_and(|live| live.stage < Stage::Checked) {
                 return true;
             }
             let pass = current.is_some() && hook.local_file;

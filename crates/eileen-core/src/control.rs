@@ -24,11 +24,11 @@ use eileen_contracts::ids::{JobId, MonoTime, TurnId, WorkerSessionId};
 use eileen_contracts::jobs::{JobKind, JobSpec, TurnSource};
 use eileen_contracts::tools::brain::{JobAction, JobRef, JobsControl};
 
-use crate::job::{FULL, NewWorker, STEER_CHARS, TASK_CHARS, cut};
+use crate::job::{FULL, NewWorker, STEER_CHARS, Stage, TASK_CHARS, cut};
 use crate::lifecycle::{KEPT, Pick};
 use crate::router::{Ask, Routed};
 use crate::speech::Owner;
-use crate::tool_answer::{Done, refusal, text_result};
+use crate::tool_answer::{Did, Done, WAITS, refusal, text_result};
 use crate::{Core, Cx, job_ctx};
 
 /// What Eileen says when the words name no unfinished job.
@@ -175,13 +175,14 @@ impl Core {
         let mut behind: Vec<JobId> = Vec::new();
         for worker in workers {
             let Some(live) = self.jobs.live.get_mut(&worker) else { continue };
-            if live.bound && live.owed >= STEERS_OWED {
+            let told_now = live.stage >= Stage::Bound && !live.held;
+            if told_now && live.owed >= STEERS_OWED {
                 behind.push(worker);
                 continue;
             }
-            if live.bound {
+            if told_now {
                 live.owed = live.owed.saturating_add(1);
-                sent.push((worker, live.session, live.initialized));
+                sent.push((worker, live.session, live.stage == Stage::Checked));
             } else {
                 live.steer = Some(added(live.steer.as_deref().unwrap_or_default(), &text));
             }
@@ -193,14 +194,22 @@ impl Core {
             return Err(text_result(sentence, true, None));
         }
         self.brain_acts(cx);
-        for (worker, session, initialized) in sent {
-            if initialized {
+        for (worker, session, checked) in sent {
+            if checked {
                 cx.push(job_ctx(worker), Effect::Worker(session, WorkerCmd::Interrupt));
             }
             let prompt = WorkerCmd::Prompt { text: text.clone() };
             cx.push(job_ctx(worker), Effect::Worker(session, prompt));
         }
         self.focus(cx, id);
+        if self.job_waits(id) {
+            let model = self.jobs.registry.get(id).map(|job| job.model.clone()).unwrap_or_default();
+            self.ask_again(&model);
+            return Ok(Done {
+                result: text_result(format!("Told {name}. {WAITS}"), false, None),
+                did: Some(Did::Changed(format!("Told {name}, which waits."))),
+            });
+        }
         let behind: Vec<String> = behind
             .iter()
             .filter_map(|worker| self.jobs.registry.get(*worker))
@@ -255,7 +264,9 @@ impl Core {
         let reason = format!("rerouted from {}: {}", old.slug, routed.reason);
         let routed = Routed { reason, ..routed };
         self.jobs.live.remove(&id);
-        cx.push(job_ctx(id), Effect::Worker(live.session, WorkerCmd::Cancel));
+        if live.stage > Stage::Unstarted {
+            cx.push(job_ctx(id), Effect::Worker(live.session, WorkerCmd::Cancel));
+        }
         let told = (!live.told.is_empty()).then_some(live.told);
         let worker = NewWorker {
             spec,

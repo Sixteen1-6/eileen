@@ -1,0 +1,131 @@
+//! The words of her question about paid credits, and of an answer to it.
+
+use eileen_contracts::ids::WallTime;
+
+use super::Limit;
+use crate::addressee::words;
+use crate::announce::capitalised;
+use crate::clock::{LocalTime, spoken_end};
+use crate::control::spoken_list;
+
+/// The most jobs that she names in it.
+const NAMED_MAX: usize = 2;
+
+/// Words that say yes to going on, words that say no, and words that change neither. "Okay" is not
+/// among them: it is as often said to have heard something.
+const YES: &[&[&str]] = &[
+    &["yes"],
+    &["yeah"],
+    &["yep"],
+    &["yup"],
+    &["sure"],
+    &["of", "course"],
+    &["go", "on"],
+    &["go", "ahead"],
+    &["keep", "going"],
+    &["continue"],
+    &["do", "it"],
+    &["please", "do"],
+];
+const NO: &[&[&str]] =
+    &[&["no"], &["nope"], &["nah"], &["don't"], &["do", "not"], &["not", "now"], &["not", "yet"]];
+const NEITHER: &[&[&str]] = &[
+    &["please"],
+    &["thanks"],
+    &["thank", "you"],
+    &["with", "them"],
+    &["with", "it"],
+    &["with", "credits"],
+    &["with", "the", "credits"],
+    &["with", "usage", "credits"],
+    &["with", "the", "usage", "credits"],
+    &["for", "now"],
+];
+
+/// What `said` answers to her question, when it is nothing but an answer. Whatever comes after a no
+/// is what she is not to do ("no, don't go on"), and a yes that a no follows is neither.
+pub(crate) fn yes_or_no(said: &str) -> Option<bool> {
+    let said = words(&said.replace('\u{2019}', "'"));
+    let mut rest = said.as_slice();
+    let mut answer = None;
+    while !rest.is_empty() {
+        let begins = |phrases: &[&[&str]]| {
+            let fits = phrases.iter().filter(|phrase| {
+                rest.get(..phrase.len()).is_some_and(|start| start.iter().eq(phrase.iter()))
+            });
+            fits.map(|phrase| phrase.len()).max()
+        };
+        let (length, means) = match (begins(NO), begins(YES), begins(NEITHER)) {
+            (Some(length), ..) => (length, Some(false)),
+            (None, Some(length), _) => (length, Some(true)),
+            (None, None, Some(length)) => (length, None),
+            (None, None, None) => return None,
+        };
+        answer = match (answer, means) {
+            (Some(true), Some(false)) => return None,
+            (None, means) => means,
+            (answer, _) => answer,
+        };
+        rest = rest.get(length..).unwrap_or_default();
+    }
+    answer
+}
+
+/// Whose work waits for the answer to her question.
+pub(super) struct Waits {
+    /// The brain's, and with it every question of the user's.
+    pub(super) brain: bool,
+    /// The names of the jobs that go on with a yes.
+    pub(super) jobs: Vec<String>,
+}
+
+impl Waits {
+    /// The jobs as the subject of a sentence, and whether they are several.
+    fn jobs(&self) -> Option<(String, bool)> {
+        match self.jobs.as_slice() {
+            [] => None,
+            [one] => Some((one.clone(), false)),
+            some if some.len() <= NAMED_MAX => Some((spoken_list(some), true)),
+            many => Some((format!("{} of your jobs", many.len()), true)),
+        }
+    }
+}
+
+impl Limit {
+    /// Her question about it, as said at `now`. `that_answer` is the one that told her of it, and
+    /// the last thing that the user got from her.
+    pub(super) fn question(
+        &self,
+        waits: &Waits,
+        that_answer: bool,
+        now: WallTime,
+        local: &LocalTime,
+    ) -> String {
+        let end = self.resets_at.map(|at| spoken_end(at, now, local));
+        let until = end.as_ref().map(|end| format!(" until {end}")).unwrap_or_default();
+        let jobs = waits.jobs();
+        if !waits.brain
+            && let Some((jobs, several)) = &jobs
+        {
+            let (uses, wait) = if *several { ("use", "they wait") } else { ("uses", "it waits") };
+            return format!(
+                "Your Claude plan's limit for the model that {jobs} {uses} is used up{until}, so \
+                 {wait}. Shall I go on with usage credits?"
+            );
+        }
+        let of = if self.model.is_some() { " for the model I use" } else { "" };
+        let cost = match (that_answer, end) {
+            (true, _) => "that answer cost usage credits",
+            (false, Some(_)) => "answers cost usage credits until then",
+            (false, None) => "answers cost usage credits until it resets",
+        };
+        let ask = match jobs {
+            None => "Shall I go on with them?".to_owned(),
+            Some((jobs, several)) => {
+                let wait = if several { "wait" } else { "waits" };
+                format!("{} {wait}. Shall I go on with credits?", capitalised(&jobs))
+            }
+        };
+        format!("Your Claude plan's limit{of} is used up{until}, and {cost}. {ask}")
+    }
+}

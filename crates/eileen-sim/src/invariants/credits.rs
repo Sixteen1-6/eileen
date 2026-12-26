@@ -10,19 +10,29 @@
 //! - A yes is the user's: a press of the key, a click that no program made up, or a yes aloud that
 //!   began after she had asked and within [`ANSWER_MS`]. It holds until the limit resets.
 //! - Nothing is held back without a limit.
+//! - Jobs wait for the same yes: none starts or goes on whose model the limit counts, a turn at work
+//!   is interrupted in the step that brings the news, and no job waits longer than it has to. A
+//!   limit that counts one model alone holds only what uses that model, and each question is about
+//!   the calls of one model: the brain's, or the one of the job that asks.
 //!
 //! A core that restarts knows the limit that it heard of last and not the user's yes, so it asks
 //! once more, when a question comes.
 
-use eileen_contracts::bus::{ApprovalSource, BusEvent, SpeakCause, TurnRoute};
+use std::collections::BTreeMap;
+
+use eileen_contracts::bus::{ApprovalSource, BusEvent, QueueReason, SpeakCause, TurnRoute};
+use eileen_contracts::config::RoutingConfig;
 use eileen_contracts::core_io::{ActivityEvent, Effect, Input, UserInput};
-use eileen_contracts::harness::{BrainCmd, BrainEvent};
+use eileen_contracts::harness::{BrainCmd, BrainEvent, WorkerCmd, WorkerEvent};
 use eileen_contracts::hud::{HudInput, HudState};
-use eileen_contracts::ids::{ApprovalId, Envelope, SpeakId, TurnId, WallTime};
+use eileen_contracts::ids::{
+    ApprovalId, Envelope, JobId, SpeakId, TurnId, WallTime, WorkerSessionId,
+};
 use eileen_contracts::jobs::PaidCredits;
 use eileen_contracts::speech::{SpeechCmd, VoiceEvent};
 
 use super::Violation;
+use super::jobs::terminal;
 
 /// The end of her question can still be in the room for so long, ms.
 const ECHO_MS: u64 = 300;
@@ -40,13 +50,31 @@ const ASKS: &str = "Shall I go on with";
 /// The words of a yes that a run has.
 const YES: &[&str] = &["eileen", "yes", "yeah", "go", "on", "ahead", "please"];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Limit {
-    model_only: bool,
+    /// The model whose calls alone it counts.
+    model: Option<String>,
     resets_at: Option<WallTime>,
     until: WallTime,
     allowed: bool,
     asked: bool,
+}
+
+impl Limit {
+    fn holds(&self, model: &str) -> bool {
+        !self.allowed && self.model.as_deref().is_none_or(|only| only == model)
+    }
+}
+
+/// A job's worker session, from its start on.
+#[derive(Debug, Default)]
+struct Session {
+    model: String,
+    /// Its first turn has begun, so it takes an interrupt.
+    begun: bool,
+    /// The turns that are still to end, and whether the first of them was interrupted.
+    turns: u8,
+    stopped: bool,
 }
 
 /// What the step under way did.
@@ -66,8 +94,11 @@ pub(crate) struct CreditsWatch {
     /// Questions that the core still waits for: one on its way, and one that was sent.
     routed: Option<TurnId>,
     sent: Option<TurnId>,
-    /// The question that she has open.
-    open: Option<ApprovalId>,
+    /// The question that she has open, the model that it is about, and when it is over.
+    open: Option<(ApprovalId, String, WallTime)>,
+    /// The model of each job that has not ended, and whether it waits.
+    jobs: BTreeMap<JobId, (String, bool)>,
+    sessions: BTreeMap<WorkerSessionId, Session>,
     /// She asks aloud, and when she had asked.
     asking: Option<SpeakId>,
     asked_ms: Option<u64>,
@@ -77,6 +108,8 @@ pub(crate) struct CreditsWatch {
     began: Option<(TurnId, Option<u64>)>,
     in_call: bool,
     input: Option<Input>,
+    /// When the step is.
+    at: Option<WallTime>,
     /// What the HUD shows.
     hud: Option<HudState>,
     step: Step,
@@ -90,7 +123,7 @@ impl CreditsWatch {
     /// The core restarted, from a snapshot that has the plan as it was last heard of.
     pub(crate) fn core_restarted(&mut self, at: WallTime) {
         let (in_call, last) = (self.in_call, self.last);
-        let limits = last.map(|paid| Limit { asked: true, ..limit(paid, at) });
+        let limits = last.map(|paid| Limit { asked: true, ..limit(paid, &brain(), at) });
         *self = Self { limits: limits.into_iter().collect(), last, in_call, ..Self::default() };
     }
 
@@ -98,11 +131,14 @@ impl CreditsWatch {
     pub(crate) fn input(&mut self, now_ms: u64, at: WallTime, input: &Input) {
         self.step = Step::default();
         self.limits.retain(|limit| limit.until > at);
+        self.at = Some(at);
         if let Input::Brain(BrainEvent::RateLimit(usage)) = input {
             self.last = usage.on_credits;
             if let Some(paid) = usage.on_credits {
-                self.goes_on(paid, at);
+                self.goes_on(limit(paid, &brain(), at), at);
             }
+        } else if let Input::Worker(id, event) = input {
+            self.worker(*id, event, at);
         } else if let Input::Brain(BrainEvent::TurnDone { turn, .. }) = input {
             self.sent.take_if(|sent| sent == turn);
         } else if let Input::Brain(BrainEvent::Exited { .. }) = input {
@@ -117,13 +153,30 @@ impl CreditsWatch {
         self.input = Some(input.clone());
     }
 
-    /// `paid` go on: news, or a limit that is known.
-    fn goes_on(&mut self, paid: PaidCredits, at: WallTime) {
-        let new = limit(paid, at);
+    /// What the session `id` tells: of a limit, or of its turns.
+    fn worker(&mut self, id: WorkerSessionId, event: &WorkerEvent, at: WallTime) {
+        let Some(session) = self.sessions.get_mut(&id) else { return };
+        if let WorkerEvent::RateLimit(usage) = event {
+            self.last = usage.on_credits;
+            if let Some(paid) = usage.on_credits {
+                let new = limit(paid, &session.model, at);
+                self.goes_on(new, at);
+            }
+        } else if let WorkerEvent::Init { .. } = event {
+            session.begun = true;
+        } else if let WorkerEvent::TurnDone { .. } = event {
+            (session.turns, session.stopped) = (session.turns.saturating_sub(1), false);
+        } else if let WorkerEvent::Exited { .. } = event {
+            self.sessions.remove(&id);
+        }
+    }
+
+    /// Paid credits go on for `new`: news, or a limit that is known.
+    fn goes_on(&mut self, new: Limit, at: WallTime) {
         if new.until <= at {
             return;
         }
-        let same = self.limits.iter().position(|old| old.model_only == new.model_only);
+        let same = self.limits.iter().position(|old| old.model == new.model);
         let Some(old) = same.and_then(|at| self.limits.get_mut(at)) else {
             self.limits.push(new);
             return;
@@ -136,8 +189,30 @@ impl CreditsWatch {
         }
     }
 
-    fn holds(&self) -> bool {
-        self.limits.iter().any(|limit| !limit.allowed)
+    fn holds(&self, model: &str) -> bool {
+        self.limits.iter().any(|limit| limit.holds(model))
+    }
+
+    /// Whether the user is still to be asked about calls to `model`.
+    fn is_news(&self, model: &str) -> bool {
+        self.limits.iter().any(|limit| limit.holds(model) && !limit.asked)
+    }
+
+    fn asked(&mut self, model: &str, asked: bool) {
+        self.limits.iter_mut().filter(|limit| limit.holds(model)).for_each(|limit| {
+            limit.asked = asked;
+        });
+    }
+
+    /// The open question is over, without a yes when `declined`, or since another one comes first.
+    /// Nothing goes on for a yes to one model while the user wants to pay for none.
+    fn over(&mut self, declined: bool) {
+        self.owes = None;
+        let Some((_, model, _)) = self.open.take() else { return };
+        self.asked(&model, declined);
+        if declined && self.limits.iter().any(|limit| limit.model.is_none() && !limit.allowed) {
+            self.limits.iter_mut().for_each(|limit| limit.asked = true);
+        }
     }
 
     fn is_wrong(&mut self, why: String) {
@@ -149,17 +224,65 @@ impl CreditsWatch {
         if let Effect::Emit(event) = &effect.body {
             self.event(now_ms, effect.ctx.turn, event);
         } else if let Effect::Brain(BrainCmd::Turn { turn, .. }) = &effect.body {
-            if self.holds() {
+            if self.holds(&brain()) {
                 let limits = &self.limits;
                 self.is_wrong(format!("{turn} was sent before the user's yes to {limits:?}"));
             }
             (self.routed, self.sent) = (None, Some(*turn));
         } else if let Effect::Brain(BrainCmd::Interrupt { .. }) = &effect.body {
             self.sent = None;
+        } else if let Effect::Worker(id, cmd) = &effect.body {
+            self.worker_cmd(*id, cmd);
         } else if let Effect::Speech(SpeechCmd::Speak { clauses, .. }) = &effect.body {
             self.owes.take_if(|_| clauses.join(" ").contains(ASKS));
         } else if let Effect::Hud(state) = &effect.body {
             self.hud = Some((**state).clone());
+        }
+    }
+
+    /// What the core has the session `id` do: work that the model answers only while nothing holds it.
+    fn worker_cmd(&mut self, id: WorkerSessionId, cmd: &WorkerCmd) {
+        if let WorkerCmd::Start(spec) = cmd {
+            let session = Session { model: named(&spec.model), ..Session::default() };
+            self.sessions.insert(id, session);
+        }
+        let Some(session) = self.sessions.get_mut(&id) else { return };
+        let works = matches!(cmd, WorkerCmd::Bind(_) | WorkerCmd::Prompt { .. });
+        if works {
+            session.turns = session.turns.saturating_add(1);
+        }
+        session.stopped |= matches!(cmd, WorkerCmd::Interrupt);
+        let model = session.model.clone();
+        if (works || matches!(cmd, WorkerCmd::Start(_))) && self.holds(&model) {
+            let limits = &self.limits;
+            self.is_wrong(format!("{id} was put to work before the user's yes to {limits:?}"));
+        }
+        if matches!(cmd, WorkerCmd::Cancel) {
+            self.sessions.remove(&id);
+        }
+    }
+
+    /// Follows which jobs wait. One that comes while its model is held brings the question back.
+    fn job_event(&mut self, event: &BusEvent) {
+        if let BusEvent::JobAccepted { job, model, .. } = event {
+            self.jobs.insert(*job, (named(model), false));
+        } else if let BusEvent::JobQueued { job, reason: QueueReason::Plan } = event {
+            let Some((model, waits)) = self.jobs.get_mut(job) else { return };
+            *waits = true;
+            let model = model.clone();
+            if self.open.as_ref().is_none_or(|(_, about, _)| *about != model) {
+                self.asked(&model, false);
+            }
+        } else if let BusEvent::JobBlocked { job, .. } = event
+            && let Some((_, waits)) = self.jobs.get_mut(job)
+        {
+            *waits = true;
+        } else if let BusEvent::JobProgressed { job, .. } = event
+            && let Some((_, waits)) = self.jobs.get_mut(job)
+        {
+            *waits = false;
+        } else if let Some((job, _)) = terminal(event) {
+            self.jobs.remove(&job);
         }
     }
 
@@ -169,30 +292,41 @@ impl CreditsWatch {
             self.step.held |= held;
             self.owes = turn.filter(|_| held && *route == TurnRoute::Clarify).map(|t| (t, now_ms));
             self.routed = turn.filter(|_| *route == TurnRoute::Brain && reason != "no_answer");
-            if held && !self.holds() {
+            if held && !self.holds(&brain()) {
                 self.is_wrong(format!("{turn:?} was held back, and nothing costs extra"));
             }
-        } else if let BusEvent::ApprovalRequested { approval, .. } = event {
-            if !self.step.held && self.limits.iter().all(|limit| limit.asked) {
+        } else if let BusEvent::ApprovalRequested { approval, job, deadline, .. } = event {
+            let of_job = job.and_then(|job| self.jobs.get(&job)).map(|(model, _)| model.clone());
+            let model = of_job.unwrap_or_else(brain);
+            if !self.step.held && !self.is_news(&model) {
                 self.is_wrong(format!("she asked again about {:?}", self.limits));
             }
-            self.open = Some(*approval);
-            self.limits.iter_mut().for_each(|limit| limit.asked = true);
+            self.asked(&model, true);
+            self.open = Some((*approval, model, *deadline));
         } else if let BusEvent::ApprovalResolved { approval, allowed, by } = event {
             if !self.is_the_users(*approval, *allowed, by) {
                 let input = &self.input;
                 self.is_wrong(format!("{by:?} answered {approval} with {allowed}: {input:?}"));
             }
-            (self.open, self.owes) = (None, None);
-            self.limits.iter_mut().for_each(|limit| limit.allowed |= allowed);
+            if let Some((_, model, _)) = self.open.take_if(|_| *allowed) {
+                self.owes = None;
+                self.limits.iter_mut().filter(|limit| limit.holds(&model)).for_each(|limit| {
+                    limit.allowed = true;
+                });
+            }
+            self.over(true);
         } else if let BusEvent::ApprovalExpired { .. } = event {
-            (self.open, self.owes) = (None, None);
+            let late =
+                self.open.as_ref().zip(self.at).is_some_and(|((_, _, until), at)| *until <= at);
+            self.over(late);
         } else if let BusEvent::Speaking { speak, cause: SpeakCause::Approval, .. } = event {
             (self.asking, self.asked_ms) = (Some(*speak), None);
         } else if let BusEvent::SpeakingStopped { speak, .. } = event
             && self.asking == Some(*speak)
         {
             (self.asking, self.asked_ms) = (None, Some(now_ms));
+        } else {
+            self.job_event(event);
         }
     }
 
@@ -229,7 +363,7 @@ impl CreditsWatch {
             }
             _ => None,
         };
-        self.open == Some(id) && answered == Some((id, allowed))
+        self.open.as_ref().is_some_and(|(open, ..)| *open == id) && answered == Some((id, allowed))
     }
 
     /// After the step at `now_ms`.
@@ -245,18 +379,20 @@ impl CreditsWatch {
         if let Some(wrong) = step.wrong {
             return Err(wrong);
         }
-        let holds = self.holds();
-        if self.open.is_some() && !holds {
+        let open = self.open.as_ref();
+        if open.is_some_and(|(_, model, _)| !self.holds(model)) {
             return Err("her question is open, and nothing costs extra any more".to_owned());
         }
         let shown = self.hud.as_ref().and_then(|hud| hud.approvals.first());
-        if shown.map(|row| row.id) != self.open {
-            return Err(format!("the HUD shows {shown:?}, and {:?} is open", self.open));
+        if shown.map(|row| row.id) != open.map(|(id, ..)| *id) {
+            return Err(format!("the HUD shows {shown:?}, and {open:?} is open"));
         }
-        let news = self.limits.iter().any(|limit| !limit.asked && !limit.allowed);
-        if news && self.routed.is_none() && self.sent.is_none() {
+        let mut waiting = self.jobs.values().filter(|(_, waits)| *waits).map(|(model, _)| model);
+        let news = self.is_news(&brain()) || waiting.any(|model| self.is_news(model));
+        if news && open.is_none() && self.routed.is_none() && self.sent.is_none() {
             return Err(format!("nobody was asked about {:?}", self.limits));
         }
+        self.jobs_stand()?;
         if let Some((turn, at_ms)) = self.owes
             && now_ms > at_ms.saturating_add(ASKS_WITHIN_MS)
         {
@@ -264,11 +400,38 @@ impl CreditsWatch {
         }
         Ok(())
     }
+
+    /// No turn of a job that is held goes on, and none waits that is not.
+    fn jobs_stand(&self) -> Result<(), String> {
+        for (id, session) in &self.sessions {
+            let at_work = session.begun && session.turns > 0 && !session.stopped;
+            if at_work && self.holds(&session.model) {
+                return Err(format!("{id} goes on, and nobody said yes to {:?}", self.limits));
+            }
+        }
+        for (id, (model, waits)) in &self.jobs {
+            if *waits && !self.holds(model) {
+                return Err(format!("{id} waits, and its work costs nothing extra"));
+            }
+        }
+        Ok(())
+    }
 }
 
-/// The limit in whose place `paid` go on, told at `at`.
-fn limit(paid: PaidCredits, at: WallTime) -> Limit {
+/// The limit in whose place `paid` go on, told at `at` by a session with `model`.
+fn limit(paid: PaidCredits, model: &str, at: WallTime) -> Limit {
     let PaidCredits { model_only, resets_at } = paid;
     let until = resets_at.unwrap_or_else(|| WallTime(at.0.saturating_add(UNKNOWN_US)));
-    Limit { model_only, resets_at, until, allowed: false, asked: false }
+    let model = model_only.then(|| model.to_owned());
+    Limit { model, resets_at, until, allowed: false, asked: false }
+}
+
+/// The vendor's own name of a model, which a run leaves as the settings have it.
+fn named(model: &str) -> String {
+    RoutingConfig::default().models.get(model).cloned().unwrap_or_else(|| model.to_owned())
+}
+
+/// The model that answers the user's questions.
+fn brain() -> String {
+    named(&RoutingConfig::default().brain.model)
 }

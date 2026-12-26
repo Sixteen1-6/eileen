@@ -683,6 +683,7 @@ mod credits;
 mod fan_out;
 mod folders;
 mod ignored;
+mod job_credits;
 mod job_service;
 mod jobs;
 mod life;

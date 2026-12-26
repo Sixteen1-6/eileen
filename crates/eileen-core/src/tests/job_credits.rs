@@ -1,0 +1,397 @@
+//! Jobs whose calls to the model would cost extra, through `Core::step` (BUILD.md section 2.3, "When
+//! answers begin to cost extra"): one that runs is interrupted, none starts, and with the user's yes
+//! or the reset each goes on.
+
+use eileen_contracts::bus::{BusEvent, QueueReason};
+use eileen_contracts::core_io::{Effect, Input, UserInput};
+use eileen_contracts::harness::{
+    BrainEvent, FailedCall, JobBinding, ServiceProblem, WorkerCmd, WorkerEvent,
+};
+use eileen_contracts::ids::{JobId, Untrusted, WallTime, WorkerSessionId};
+use eileen_contracts::jobs::{Cost, JobStatus};
+use serde_json::json;
+
+use super::credits::{
+    MINUTE_US, RESET, answered, at_the_pause, on_credits, open, paid, row as asks,
+};
+use super::fan_out::launch;
+use super::jobs::{BRAIN, addressed, dispatch_from, finished, init, tool_reply, worker_ready};
+use super::no_answer::looked_up_unasked;
+use super::screen::at_a_pause;
+use super::steering::{
+    accepted_all, announcements, commands, control, job_args, replies, row, start, starts,
+};
+use super::{Harness, ask_brain, brain_turn, delta, done, events};
+use crate::TimerKind;
+
+const GO_ON: &str = "You were stopped because the user's plan had reached its limit, not for \
+                     anything you did. Go on with the task from where you stopped.";
+
+/// The end of a turn that was interrupted.
+fn interrupted() -> WorkerEvent {
+    let summary = Untrusted::new(String::new());
+    WorkerEvent::TurnDone { cost: Cost::default(), is_error: true, summary }
+}
+
+/// A session hears that credits pay for its calls, from a limit of all models or of its own alone.
+fn paid_in(session: WorkerSessionId, model_only: bool) -> Input {
+    Input::Worker(session, WorkerEvent::RateLimit(on_credits(model_only, RESET)))
+}
+
+/// A job called "the report" at work, and its session.
+fn report(h: &mut Harness) -> (JobId, WorkerSessionId) {
+    let (job, session) = start(h, "general", "the report");
+    h.step(Input::Worker(session, worker_ready()));
+    h.step(Input::Worker(session, init()));
+    (job, session)
+}
+
+/// The same, stopped since credits pay in the place of a limit of all models.
+fn stopped(h: &mut Harness) -> (JobId, WorkerSessionId) {
+    let (job, session) = report(h);
+    let effects = h.step(paid_in(session, false));
+    assert_eq!(commands(&effects), [(session, WorkerCmd::Interrupt)], "in the step that hears it");
+    assert_eq!(row(h, job).status, JobStatus::Blocked);
+    assert!(h.step(Input::Worker(session, interrupted())).is_empty(), "no end of the job");
+    (job, session)
+}
+
+fn yes(h: &mut Harness) -> Vec<Effect> {
+    let id = open(h);
+    h.step(Input::User(UserInput::Approve(id)))
+}
+
+fn no(h: &mut Harness) -> Vec<Effect> {
+    let id = open(h);
+    h.step(Input::User(UserInput::Deny(id)))
+}
+
+fn prompt(session: WorkerSessionId, text: &str) -> (WorkerSessionId, WorkerCmd) {
+    (session, WorkerCmd::Prompt { text: text.to_owned() })
+}
+
+/// The jobs that a step said wait, and for what.
+fn queued(effects: &[Effect]) -> Vec<(JobId, QueueReason)> {
+    let of = |event: &&BusEvent| {
+        if let BusEvent::JobQueued { job, reason } = event { Some((*job, *reason)) } else { None }
+    };
+    events(effects).iter().filter_map(of).collect()
+}
+
+#[test]
+fn a_running_job_stops_at_once_and_goes_on_with_the_yes() {
+    let mut h = Harness::new();
+    let (job, session) = stopped(&mut h);
+    let words = "Your Claude plan's limit is used up until 3:45 pm, and answers cost usage credits \
+                 until then. The report waits. Shall I go on with credits?";
+    assert_eq!(at_the_pause(&mut h), words);
+    let effects = yes(&mut h);
+    assert_eq!(commands(&effects), [prompt(session, GO_ON)]);
+    assert_eq!(row(&h, job).status, JobStatus::Running);
+    h.step(Input::Worker(session, init()));
+    h.step(Input::Worker(session, finished()));
+    assert_eq!(row(&h, job).status, JobStatus::Completed, "with the turn that went on");
+    assert_eq!(announcements(&mut h).len(), 1);
+}
+
+#[test]
+fn the_yes_can_come_before_the_interrupted_turn_has_ended() {
+    let mut h = Harness::new();
+    let (job, session) = report(&mut h);
+    h.step(paid_in(session, false));
+    at_the_pause(&mut h);
+    assert_eq!(commands(&yes(&mut h)), [prompt(session, GO_ON)]);
+    h.step(Input::Worker(session, interrupted()));
+    assert_eq!(row(&h, job).status, JobStatus::Running, "the turn that goes on is still to come");
+    h.step(Input::Worker(session, finished()));
+    assert_eq!(row(&h, job).status, JobStatus::Completed);
+}
+
+#[test]
+fn a_job_that_was_done_before_the_interrupt_came_is_done() {
+    let mut h = Harness::new();
+    let (job, session) = report(&mut h);
+    h.step(paid_in(session, false));
+    h.step(Input::Worker(session, finished()));
+    assert_eq!(row(&h, job).status, JobStatus::Completed, "nothing is left to pay for");
+    let words = at_a_pause(&mut h).join(" ");
+    assert!(words.contains("until then. Shall I go on with them?"), "nor to wait: {words}");
+}
+
+#[test]
+fn a_job_whose_call_was_given_up_meanwhile_fails() {
+    let mut h = Harness::new();
+    let (job, session) = report(&mut h);
+    h.step(paid_in(session, false));
+    let problem = ServiceProblem::Unreachable;
+    let failed = Some(FailedCall { problem, retry_in_ms: None, starts_over: false });
+    h.step(Input::Worker(session, WorkerEvent::Service { failed }));
+    h.step(Input::Worker(session, interrupted()));
+    assert_eq!(row(&h, job).status, JobStatus::Failed);
+}
+
+/// The words of a steer are the next turn's, which the CLI holds until the first has ended.
+#[test]
+fn no_turn_of_a_job_that_waits_goes_on() {
+    let mut h = Harness::new();
+    let (job, session) = report(&mut h);
+    let turn = ask_brain(&mut h, "Eileen, tell the report to add a chart");
+    let args =
+        json!({ "job": { "name": "the report" }, "action": { "steer": { "text": "A chart." } } });
+    assert_eq!(commands(&h.step(control(turn, args))).len(), 2);
+    let stop = [(session, WorkerCmd::Interrupt)];
+    assert_eq!(commands(&h.step(paid(RESET))), stop);
+    assert_eq!(commands(&h.step(Input::Worker(session, interrupted()))), stop, "the steer's");
+    let tool = WorkerEvent::ToolUse {
+        tool_use_id: "t".to_owned(),
+        name: "Read".to_owned(),
+        input: Untrusted::new(json!({})),
+    };
+    assert_eq!(commands(&h.step(Input::Worker(session, tool))), stop, "it went on all the same");
+    assert!(commands(&h.step(Input::Worker(session, interrupted()))).is_empty());
+    assert_eq!(row(&h, job).status, JobStatus::Blocked);
+}
+
+#[test]
+fn a_no_leaves_it_waiting_until_the_limit_resets() {
+    let mut h = Harness::new();
+    let (job, session) = stopped(&mut h);
+    at_the_pause(&mut h);
+    assert!(commands(&no(&mut h)).is_empty());
+    assert_eq!((asks(&h), row(&h, job).status), (None, JobStatus::Blocked));
+    let (_, now) = h.now();
+    let left_us = RESET.unwrap().0 - now.0;
+    h.wait(u64::try_from(left_us / 1_000).unwrap() - 1);
+    assert!(commands(&h.step(Input::User(UserInput::SetMute(false)))).is_empty(), "not yet");
+    h.wait(1);
+    let effects = h.step(Input::User(UserInput::SetMute(false)));
+    assert_eq!(commands(&effects), [prompt(session, GO_ON)], "by itself");
+    assert_eq!(row(&h, job).status, JobStatus::Running);
+}
+
+/// Nothing else has to happen for that.
+#[test]
+fn a_timer_is_set_for_the_reset_that_a_job_waits_for() {
+    let mut h = Harness::new();
+    let (_, session) = report(&mut h);
+    let (mono, now) = h.now();
+    h.step(paid_in(session, false));
+    let (timer, at) = h.core.timers.live[&TimerKind::Reset];
+    let left_us = u64::try_from(RESET.unwrap().0 - now.0).unwrap();
+    assert_eq!(at.0, mono.0 + left_us * 1_000);
+    h.step(Input::Worker(session, interrupted()));
+    // The wall clock was set back by a minute, so the timer comes too early.
+    h.wait(left_us / 1_000 - 60_000);
+    let effects = h.step(Input::Timer(timer));
+    assert!(commands(&effects).is_empty());
+    let (again, _) = h.core.timers.live[&TimerKind::Reset];
+    assert_ne!(again, timer, "for the minute that is left");
+    h.wait(60_000);
+    assert_eq!(commands(&h.step(Input::Timer(again))), [prompt(session, GO_ON)]);
+}
+
+#[test]
+fn a_session_that_is_not_ready_gets_its_job_with_the_yes() {
+    for ready_first in [true, false] {
+        let mut h = Harness::new();
+        let (job, session) = start(&mut h, "general", "the report");
+        let effects = h.step(paid(RESET));
+        assert_eq!(queued(&effects), [(job, QueueReason::Plan)]);
+        assert!(commands(&effects).is_empty(), "nothing is under way");
+        if ready_first {
+            assert!(commands(&h.step(Input::Worker(session, worker_ready()))).is_empty());
+        }
+        at_the_pause(&mut h);
+        let mut effects = yes(&mut h);
+        if !ready_first {
+            assert!(commands(&effects).is_empty(), "still to come");
+            effects = h.step(Input::Worker(session, worker_ready()));
+        }
+        let bound = commands(&effects);
+        assert!(
+            matches!(bound.as_slice(), [(to, WorkerCmd::Bind(JobBinding { job: of, .. }))] if *to == session && *of == job),
+            "{bound:?}"
+        );
+        assert_eq!(row(&h, job).status, JobStatus::Running);
+    }
+}
+
+#[test]
+fn a_job_that_comes_in_the_answer_that_cost_extra_gets_no_session() {
+    let mut h = Harness::new();
+    let turn = ask_brain(&mut h, "Eileen, write the report");
+    h.step(paid(RESET));
+    let effects = h.step(dispatch_from(BRAIN, addressed(turn), job_args("general", "the report")));
+    let (job, _, _) = accepted_all(&effects).remove(0);
+    assert_eq!((queued(&effects), starts(&effects).len()), (vec![(job, QueueReason::Plan)], 0));
+    let (is_error, text) = tool_reply(&effects).unwrap();
+    assert!(!is_error && text.contains("it waits: going on would cost paid usage credits"));
+    let effects = h.step(done(turn));
+    assert_eq!(replies(&effects), ["The report is ready to start."], "if the brain says nothing");
+    h.hear(&effects);
+    let words = "Your Claude plan's limit is used up until 3:45 pm, and that answer cost usage \
+                 credits. The report waits. Shall I go on with credits?";
+    assert_eq!(at_the_pause(&mut h), words);
+    let effects = yes(&mut h);
+    let (session, spec) = starts(&effects).remove(0);
+    assert_eq!(spec.model, row(&h, job).model);
+    h.step(Input::Worker(session, worker_ready()));
+    assert_eq!(row(&h, job).status, JobStatus::Running);
+}
+
+/// It has no session to end.
+#[test]
+fn a_job_that_waits_can_be_cancelled() {
+    let mut h = Harness::new();
+    let turn = ask_brain(&mut h, "Eileen, create a file called hello dot txt");
+    h.step(paid(RESET));
+    let effects =
+        h.step(dispatch_from(BRAIN, addressed(turn), job_args("general", "the hello file")));
+    let (job, _, _) = accepted_all(&effects).remove(0);
+    let effects = h.step(done(turn));
+    h.hear(&effects);
+    at_the_pause(&mut h);
+    let effects = h.say("Eileen, cancel the hello file");
+    assert_eq!((row(&h, job).status, commands(&effects).len()), (JobStatus::Cancelled, 0));
+    assert!(!asks(&h).unwrap().summary.contains("hello"), "{:?}", asks(&h));
+}
+
+/// The brain has another model, so the user can still ask.
+#[test]
+fn a_limit_of_a_jobs_model_stops_that_job_alone() {
+    let mut h = Harness::new();
+    let (report, session) = report(&mut h);
+    let effects = h.step(paid_in(session, true));
+    assert_eq!(commands(&effects), [(session, WorkerCmd::Interrupt)]);
+    h.step(Input::Worker(session, interrupted()));
+    let words = "Your Claude plan's limit for the model that the report uses is used up until 3:45 \
+                 pm, so it waits. Shall I go on with usage credits?";
+    assert_eq!(at_the_pause(&mut h), words);
+    let turn = ask_brain(&mut h, "Eileen, tell the report to add a chart");
+    let args = json!({ "job": { "name": "the report" }, "action": { "steer": { "text": "Add a chart." } } });
+    let effects = h.step(control(turn, args));
+    let (is_error, text) = tool_reply(&effects).unwrap();
+    assert!(
+        !is_error && text.starts_with("Told the report. The plan's limit is used up"),
+        "{text}"
+    );
+    assert!(commands(&effects).is_empty(), "the words wait too");
+    let effects = h.step(done(turn));
+    assert_eq!(replies(&effects), ["Told the report, which waits."]);
+    let effects = yes(&mut h);
+    let text = format!("{GO_ON}\n\nThe user added: Add a chart.");
+    assert_eq!(commands(&effects), [prompt(session, &text)]);
+    assert_eq!(row(&h, report).status, JobStatus::Running);
+}
+
+#[test]
+fn asked_for_after_a_no_the_job_brings_the_question_back() {
+    let mut h = Harness::new();
+    let (_, session) = report(&mut h);
+    h.step(paid_in(session, true));
+    h.step(Input::Worker(session, interrupted()));
+    at_the_pause(&mut h);
+    no(&mut h);
+    at_a_pause(&mut h);
+    assert_eq!(asks(&h), None, "not by itself");
+    let turn = ask_brain(&mut h, "Eileen, go on with the report");
+    let args =
+        json!({ "job": { "name": "the report" }, "action": { "steer": { "text": "Go on." } } });
+    h.step(control(turn, args));
+    let mut effects = h.step(delta(turn, "I asked it to."));
+    effects.extend(h.step(done(turn)));
+    h.hear(&effects);
+    assert!(at_the_pause(&mut h).ends_with("so it waits. Shall I go on with usage credits?"));
+}
+
+#[test]
+fn the_question_goes_with_the_job_that_it_was_for() {
+    let mut h = Harness::new();
+    let (_, session) = report(&mut h);
+    h.step(paid_in(session, true));
+    at_the_pause(&mut h);
+    let id = open(&h);
+    let effects = h.step(Input::Worker(session, finished()));
+    let over = |event: &&BusEvent| matches!(event, BusEvent::ApprovalExpired { approval } if *approval == id);
+    assert!(events(&effects).iter().any(over), "{effects:?}");
+    assert_eq!(asks(&h), None);
+}
+
+/// Each limit is asked about once, the user's own questions first.
+#[test]
+fn a_yes_to_one_limit_is_none_to_another() {
+    let mut h = Harness::new();
+    let (job, session) = report(&mut h);
+    h.step(paid_in(session, true));
+    h.step(Input::Worker(session, interrupted()));
+    at_the_pause(&mut h);
+    let later = WallTime(RESET.unwrap().0 + 300 * MINUTE_US);
+    let turn = ask_brain(&mut h, "Eileen, how far is the sea?");
+    h.step(Input::Brain(BrainEvent::RateLimit(on_credits(false, Some(later)))));
+    let mut effects = h.step(delta(turn, "Two miles."));
+    effects.extend(h.step(done(turn)));
+    h.hear(&effects);
+    let words = at_the_pause(&mut h);
+    assert!(words.starts_with("Your Claude plan's limit is used up until 8:45 pm"), "{words}");
+    assert!(!words.contains("report"), "it waits for two: {words}");
+    assert!(commands(&yes(&mut h)).is_empty(), "the other one holds it still");
+    assert!(brain_turn(&h.say("Eileen, how cold is it?")).is_some());
+    let turn = h.core.brain.live_turn().unwrap().0;
+    let effects = h.step(done(turn));
+    h.hear(&effects);
+    let words = at_the_pause(&mut h);
+    assert!(words.contains("for the model that the report uses"), "{words}");
+    assert_eq!(commands(&yes(&mut h)), [prompt(session, GO_ON)]);
+    assert_eq!(row(&h, job).status, JobStatus::Running);
+}
+
+#[test]
+fn a_fan_out_waits_under_its_own_name_and_all_of_it_goes_on() {
+    let mut h = Harness::new();
+    let (jobs, sessions) = launch(&mut h, 3);
+    for session in &sessions {
+        h.step(Input::Worker(*session, worker_ready()));
+        h.step(Input::Worker(*session, init()));
+    }
+    let effects = h.step(paid_in(sessions[0], false));
+    let all = |cmd: &WorkerCmd| sessions.iter().map(|to| (*to, cmd.clone())).collect::<Vec<_>>();
+    assert_eq!(commands(&effects), all(&WorkerCmd::Interrupt));
+    assert_eq!(row(&h, jobs[0]).status, JobStatus::Running, "the whole is as it was");
+    for session in &sessions {
+        h.step(Input::Worker(*session, interrupted()));
+    }
+    let words = at_the_pause(&mut h);
+    assert!(words.contains("until then. Flaky login tests waits. Shall I go on"), "{words}");
+    assert_eq!(commands(&yes(&mut h)), all(&WorkerCmd::Prompt { text: GO_ON.to_owned() }));
+}
+
+#[test]
+fn many_jobs_are_counted_and_two_are_named() {
+    let mut h = Harness::new();
+    let (_, session) = report(&mut h);
+    start(&mut h, "general", "the letter");
+    answered(&mut h, RESET);
+    let words = at_the_pause(&mut h);
+    assert!(words.contains("credits. The report and the letter wait. Shall I go on"), "{words}");
+    h.step(Input::Worker(session, interrupted()));
+
+    let mut h = Harness::new();
+    for title in ["the report", "the letter", "the budget"] {
+        start(&mut h, "general", title);
+    }
+    answered(&mut h, RESET);
+    let words = at_the_pause(&mut h);
+    assert!(words.contains("credits. 3 of your jobs wait. Shall I go on"), "{words}");
+}
+
+#[test]
+fn a_lookup_that_nobody_asked_for_ends() {
+    let (mut h, turn, lookup) = looked_up_unasked("Eileen, I like streams");
+    let effects = h.step(paid(RESET));
+    assert_eq!(commands(&effects), [(lookup, WorkerCmd::Cancel)]);
+    let mut effects = h.step(delta(turn, "I like them too."));
+    effects.extend(h.step(done(turn)));
+    h.hear(&effects);
+    let words = at_the_pause(&mut h);
+    assert!(words.ends_with("that answer cost usage credits. Shall I go on with them?"), "{words}");
+}

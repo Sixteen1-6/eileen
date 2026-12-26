@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use eileen_contracts::bus::BusEvent;
+use eileen_contracts::bus::{BusEvent, QueueReason};
 use eileen_contracts::core_io::{Effect, Input, Record};
 use eileen_contracts::harness::{FailedCall, WorkerEvent};
 use eileen_contracts::ids::{Envelope, JobId, WorkerSessionId};
@@ -36,6 +36,9 @@ struct OpenJob {
     /// When it must have ended by: its deadline plus the kill bound, and what its worker's CLI
     /// waited between calls to the model that got no answer.
     end_by_ms: u64,
+    /// It waits for the user's yes to paid credits, and no deadline of its own runs: that it waits
+    /// for no longer is `super::credits`'s to check.
+    waits: bool,
     /// Whether its latest row says a worker runs it now.
     needs_worker: bool,
     /// The session its latest row names.
@@ -149,7 +152,9 @@ impl JobWatch {
     /// an end or a recovery on the first step after a long quiet spell is still late.
     fn elapsed(&self, now_ms: u64) -> Result<(), Violation> {
         for (id, job) in &self.open {
-            if now_ms > job.end_by_ms {
+            let waits = job.waits
+                || self.open.values().any(|agent| agent.parent == Some(*id) && agent.waits);
+            if now_ms > job.end_by_ms && !waits {
                 return Err(fail(format!("job {id} did not end by {} ms", job.end_by_ms)));
             }
             if let Some(since) = job.missing_since_ms
@@ -161,6 +166,26 @@ impl JobWatch {
             }
         }
         Ok(())
+    }
+
+    /// A job waits until it costs nothing extra to go on, or the user says yes, and then has all of its
+    /// time anew.
+    fn waits(&mut self, now_ms: u64, event: &BusEvent) {
+        if let BusEvent::JobBlocked { job, .. }
+        | BusEvent::JobQueued { job, reason: QueueReason::Plan } = event
+            && let Some(job) = self.open.get_mut(job)
+        {
+            job.waits = true;
+        } else if let BusEvent::JobProgressed { job, .. } = event
+            && let Some(job) = self.open.get_mut(job).filter(|job| job.waits)
+        {
+            job.waits = false;
+            job.end_by_ms = now_ms.saturating_add(JOB_DEADLINE_MS + KILL_BOUND_MS);
+            let (parent, end_by_ms) = (job.parent, job.end_by_ms);
+            if let Some(parent) = parent.and_then(|parent| self.open.get_mut(&parent)) {
+                parent.end_by_ms = parent.end_by_ms.max(end_by_ms);
+            }
+        }
     }
 
     /// Takes a saved row: a terminal one closes its job and must match the step's terminal
@@ -233,6 +258,7 @@ pub(crate) fn jobs_end_on_time(
         {
             return Err(fail(format!("job {id} had two terminal events")));
         }
+        watch.waits(now_ms, event);
         if let BusEvent::JobFailed { job: id, error } = event
             && let Some(job) = watch.open.get(id)
         {

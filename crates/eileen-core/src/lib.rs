@@ -539,6 +539,7 @@ impl Core {
             | Input::Machine(_) => {}
         }
         self.answer_held_hooks(&mut cx);
+        self.settle_jobs(&mut cx);
         self.ask_about_credits(&mut cx);
         self.announce(&mut cx);
         self.refresh_hud(&mut cx);
@@ -733,6 +734,7 @@ impl Core {
             Some(TimerKind::Panel) => self.show_screen(cx, ScreenPart::Lines),
             Some(TimerKind::Patience) => self.brain_patience_over(cx),
             Some(TimerKind::Question) => self.question_timer(cx),
+            Some(TimerKind::Reset) => self.reset_timer(),
             Some(TimerKind::Announce | TimerKind::WorkerHooks | TimerKind::Answer) | None => {}
         }
     }

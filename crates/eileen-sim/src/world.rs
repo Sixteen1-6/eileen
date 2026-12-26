@@ -848,7 +848,7 @@ impl World {
 
     /// A worker command reaches the session: a `Start` holds memory until the session exits, and a
     /// `Bind` may crash or slow the session, or the calls to the model of the turn that it or a
-    /// `Prompt` begins may get no answer.
+    /// `Prompt` begins may get no answer or cost extra.
     fn worker_command(&mut self, session: WorkerSessionId, cmd: &WorkerCmd) {
         let fault = match cmd {
             WorkerCmd::Start(_) => {
@@ -862,6 +862,9 @@ impl World {
             {
                 let kind = self.parts_rng.below(Outage::KINDS);
                 WorkerFault::NoAnswer(Outage::kind(kind, self.wall()))
+            }
+            WorkerCmd::Bind(_) | WorkerCmd::Prompt { .. } if fault!(self, "sim.worker.paid") => {
+                WorkerFault::Paid(paid::kind(self.parts_rng.below(paid::KINDS), self.wall()))
             }
             WorkerCmd::Bind(_)
             | WorkerCmd::Prompt { .. }

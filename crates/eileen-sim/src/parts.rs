@@ -174,6 +174,16 @@ impl Due {
         self.items.values().any(pick)
     }
 
+    /// When the first scheduled item is due that `pick` picks.
+    pub fn first_at(&self, pick: impl Fn(&Input) -> bool) -> Option<u64> {
+        self.items.iter().find(|(_, input)| pick(input)).map(|((at, _), _)| *at)
+    }
+
+    /// Drops every item scheduled until `at_ms` that `drop` picks.
+    pub fn drop_until(&mut self, at_ms: u64, drop: impl Fn(&Input) -> bool) {
+        self.items.retain(|(at, _), input| *at > at_ms || !drop(input));
+    }
+
     /// Drops every scheduled item `drop` picks.
     pub fn drop_where(&mut self, drop: impl Fn(&Input) -> bool) {
         self.items.retain(|_, input| !drop(input));
@@ -1211,7 +1221,8 @@ fn of_instance(input: &Input, number: u32, turn: Option<TurnId>) -> bool {
 }
 
 /// How a worker session's job goes wrong (the faults [`crate::faults::WORKER_CRASH`],
-/// [`crate::faults::WORKER_SLOW`] and [`crate::faults::WORKER_NO_ANSWER`]).
+/// [`crate::faults::WORKER_SLOW`], [`crate::faults::WORKER_NO_ANSWER`] and
+/// [`crate::faults::WORKER_PAID`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum WorkerFault {
     /// It does not.
@@ -1224,6 +1235,8 @@ pub enum WorkerFault {
     /// Calls to the model get no answer, from the job's first one on or from the one after its
     /// write.
     NoAnswer(Outage),
+    /// Paid usage credits pay for the turn's first answer, which tells of them.
+    Paid(PaidCredits),
 }
 
 /// The scripted worker sessions.
@@ -1260,7 +1273,7 @@ impl Workers {
         match fault {
             WorkerFault::NoAnswer(outage) => Some(outage),
             WorkerFault::None => self.outage,
-            WorkerFault::Crash | WorkerFault::Slow => None,
+            WorkerFault::Crash | WorkerFault::Slow | WorkerFault::Paid(_) => None,
         }
     }
 
@@ -1286,6 +1299,9 @@ impl Workers {
         let mut from = now_ms.saturating_add(late);
         let first_call = from.saturating_add(WORKER_INIT_MS.min(self.work()));
         due.schedule(first_call, Input::Worker(session, init));
+        if let WorkerFault::Paid(paid) = fault {
+            due.schedule(first_call, paid::told_in(session, paid));
+        }
         let outage = self.outage_of(fault);
         if let Some(outage) = outage.filter(|outage| !outage.came.has_first_text(true)) {
             let Some(lost) = lost_to(outage, first_call, session, due) else { return };
@@ -1335,9 +1351,12 @@ impl Workers {
             }
             WorkerCmd::Prompt { .. } => {
                 let mut from = now_ms;
+                // After the turn that an `Interrupt` ends for it.
+                let first_call = from.saturating_add(WORKER_INIT_MS);
+                if let WorkerFault::Paid(paid) = fault {
+                    due.schedule(first_call, paid::told_in(session, paid));
+                }
                 if let Some(outage) = self.outage_of(fault) {
-                    // After the turn that an `Interrupt` ends for it.
-                    let first_call = from.saturating_add(WORKER_INIT_MS);
                     let Some(lost) = lost_to(outage, first_call, session, due) else { return };
                     from = from.saturating_add(lost);
                 }
@@ -1349,18 +1368,17 @@ impl Workers {
                 due.schedule(from.saturating_add(self.work()), Input::Worker(session, done));
             }
             WorkerCmd::Interrupt => {
-                let of_turn = |input: &Input| {
-                    let told = matches!(
+                let ends = |input: &Input| matches!(input, Input::Worker(s, WorkerEvent::TurnDone { .. }) if *s == session);
+                let tells = |input: &Input| {
+                    let of_calls = matches!(
                         input,
-                        Input::Worker(
-                            _,
-                            WorkerEvent::Service { .. } | WorkerEvent::TurnDone { .. }
-                        )
+                        Input::Worker(_, WorkerEvent::Service { .. } | WorkerEvent::RateLimit(_))
                     );
-                    told && of_session(input, session)
+                    of_calls && of_session(input, session)
                 };
-                if due.any(of_turn) {
-                    due.drop_where(of_turn);
+                // The turn in progress alone: the words of a steer before it wait for their own.
+                if let Some(end) = due.first_at(ends) {
+                    due.drop_until(end, |input| ends(input) || tells(input));
                     let stopped = WorkerEvent::TurnDone {
                         cost: Cost::default(),
                         is_error: true,
