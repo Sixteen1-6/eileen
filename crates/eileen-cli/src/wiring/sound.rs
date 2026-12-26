@@ -86,6 +86,9 @@ use eileen_trace::names;
 
 use super::Platform;
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+pub(crate) mod check;
+
 /// What a device's stream gets for its first buffer before a person is told it never worked: the
 /// device thread's own allowance (`FIRST_BUFFER` in `eileen-audio`'s `device/keeper.rs`, which
 /// that crate keeps to itself), since a Bluetooth headset changes profile when its microphone

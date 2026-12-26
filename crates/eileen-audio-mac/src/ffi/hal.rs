@@ -3,9 +3,9 @@
 
 use std::collections::BTreeMap;
 use std::ffi::c_void;
-use std::ptr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Once, PoisonError};
+use std::{ptr, slice};
 
 use super::unit::Buffer;
 use super::{check, code, size_of_c};
@@ -14,7 +14,7 @@ use crate::{CoreAudioError, Layout};
 /// `AudioObjectPropertyAddress`.
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
-struct Address {
+pub(super) struct Address {
     selector: u32,
     scope: u32,
     element: u32,
@@ -56,11 +56,11 @@ unsafe extern "C" {
 }
 
 /// `kAudioObjectSystemObject`.
-const SYSTEM: u32 = 1;
+pub(super) const SYSTEM: u32 = 1;
 
 const GLOBAL: u32 = code(*b"glob");
 
-const fn global(selector: [u8; 4]) -> Address {
+pub(super) const fn global(selector: [u8; 4]) -> Address {
     Address { selector: code(selector), scope: GLOBAL, element: 0 }
 }
 
@@ -103,8 +103,9 @@ const fn input(selector: [u8; 4]) -> Address {
     Address { selector: code(selector), scope: Way::In.scope(), element: 0 }
 }
 
-/// A C value a property is read into, of which every bit pattern is a value.
-trait Plain: Default {}
+/// A C value a property is read into: whatever Core Audio writes there is one, and so is what is
+/// there before.
+pub(super) trait Plain: Default {}
 impl Plain for u32 {}
 impl Plain for f64 {}
 impl Plain for Streams {}
@@ -122,17 +123,31 @@ struct Streams {
     buffers: [Buffer; MAX_STREAMS],
 }
 
-fn read<T: Plain>(object: u32, address: Address, step: &'static str) -> Result<T, CoreAudioError> {
+pub(super) fn read<T: Plain>(
+    object: u32,
+    address: Address,
+    step: &'static str,
+) -> Result<T, CoreAudioError> {
     let mut value = T::default();
-    let mut size = size_of_c::<T>();
-    let (into, room) = ((&raw mut value).cast(), &raw mut size);
-    // SAFETY: `into` is `size` bytes of a `Plain` value, so whatever is written there is one, the
-    // pointers live through the call, and no property read here takes a qualifier.
-    let status = unsafe {
-        AudioObjectGetPropertyData(object, &raw const address, 0, ptr::null(), room, into)
-    };
-    check(status, step)?;
+    let _written = read_list(object, address, slice::from_mut(&mut value), step)?;
     Ok(value)
+}
+
+/// Reads a property that is a list into the front of `into`, and says how many of it were written.
+pub(super) fn read_list<T: Plain>(
+    object: u32,
+    address: Address,
+    into: &mut [T],
+    step: &'static str,
+) -> Result<usize, CoreAudioError> {
+    let mut size = u32::try_from(size_of_val(into)).unwrap_or(0);
+    let (to, room) = (into.as_mut_ptr().cast(), &raw mut size);
+    // SAFETY: `to` is `size` bytes of `Plain` values, so whatever is written there is one, the
+    // pointers live through the call, and no property read here takes a qualifier.
+    let status =
+        unsafe { AudioObjectGetPropertyData(object, &raw const address, 0, ptr::null(), room, to) };
+    check(status, step)?;
+    Ok(usize::try_from(size).unwrap_or(0) / size_of::<T>())
 }
 
 /// The default device's id; `None` when there is no such device.
