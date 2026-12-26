@@ -5,7 +5,7 @@ what Eileen is, how far it is, what comes next and how to take part. [CONTEXT.md
 running record of recent merges and decisions. Where this page disagrees with the code or with a file
 it links to, they win.
 
-**Checked 2026-12-25** against `main` at 96e9ada.
+**Checked 2026-12-26** against `main` at d972b5f.
 
 ## Where Eileen stands
 
@@ -14,8 +14,10 @@ every decision, and the models run through each vendor's own signed-in CLI, on t
 have. Windows 11 and macOS are the v0.1 platforms, and Linux follows.
 
 **It does not hold a live conversation yet.** Most parts of the first one are merged, and CI runs a
-whole conversation from a recording, with stand-ins for the speech models and Claude (#729). Nobody
-has talked to it with real speech models, a real Claude and real devices together.
+whole conversation from a recording, with stand-ins for the speech models and Claude (#729). Two
+live runs on a Mac on 2026-12-25, with the real devices and speech models, heard speech and spoke,
+but held no whole conversation. The fixes for what they found are on `main` (#1391, #1425, #1441,
+#1447) and have not been tried live yet.
 
 That first conversation is **slice S1**: the real microphone and speakers, a mute key, one command
 that needs no model, one interruption, one answer from the brain and one Claude job.
@@ -24,9 +26,9 @@ that needs no model, one interruption, one answer from the brain and one Claude 
 |---|---|
 | The real microphone and speakers on Windows (#889), Linux (#853, #935) and Apple silicon Macs (#1108) | The Mac's menu-bar item and mute hotkey |
 | The Windows tray icon and mute hotkey (#743) | Talking on open speakers: echo cancellation is not joined to the devices |
-| Recognizing speech with Nemotron and speaking with Phonon 31M on their real models, tried on recordings only (#930, #1005) | Asking for an okay. Approvals are not built, so a risky step is refused |
+| Recognizing speech with Nemotron and speaking with Phonon 31M on their real models, tried on recordings and in two live runs on a Mac (#930, #1005) | Asking for an okay in Eileen's own jobs. Approvals for them are not built, so a risky step is refused |
 | The Claude brain and worker jobs. A job may only use file tools inside its own folder | The overlay and learning |
-| Pairing two copies of Eileen and an encrypted link between them, tried on one computer (#920, #1037) | Desktop control and app control |
+| Pairing two copies of Eileen and an encrypted link between them, over which an agent can ask for a permission, tried on one computer (#920, #1037, #1409, #1443) | Desktop control and app control |
 
 ## How it fits together
 
@@ -50,7 +52,7 @@ flowchart TD
 
 ## What comes next
 
-Slice S1 comes before every feature. What is left, in order:
+Slice S1 comes before every feature but those that the table names. What is left, in order:
 
 1. Hold a first talk on a computer with headphones.
 2. Join echo cancellation to the devices, then interrupting by voice. That completes S1, and its
@@ -61,16 +63,18 @@ Slice S1 comes before every feature. What is left, in order:
 
 | Work package | State |
 |---|---|
-| WP0 Foundation and checks | Fuzz, long simulator and nightly runs on GitHub are merged (#982, #1061, #1142); the weekly run is left |
+| WP0 Foundation and checks | Fuzz, long simulator, nightly and weekly runs on GitHub are merged (#982, #1061, #1142, #1321); the generated docs, soak runs and coverage are left |
 | WP1 Core and simulation | In progress; admitting jobs by free memory is not merged |
 | WP2 Runtime and slice S1 | In progress; joining the real parts, then the live run |
 | WP3 Claude harness and brain | In progress; mostly runs with real Claude on the owner's PC are left |
 | WP4 Voice | In progress; echo cancellation on the devices, dictation and the choice of voices are left |
-| WP5 Desktop, WP6 Apps, WP8 Overlay | Parts that need no live run are being added; the rest waits for S1 |
+| WP5 Desktop | Ten direct actions on real windows are being built ahead of S1, on a Mac first (D112, #1337); the mouse, the keyboard and pictures of the screen wait for S1 |
+| WP6 Apps | Parts that need no live run are merged; the rest waits for S1 |
 | WP7 Intent, settings and learning | Waits for S1 |
+| WP8 Overlay | What it draws and when a click counts is merged; its windows on a Mac are being added ahead of S1 (#1405, #1449) |
 | WP9 Test fleet and demo | Only evaluation has started: the plan (D87, D88) and the judging of skills (#913) |
 | WP10 Linux | In progress; S1 live on Ubuntu 26.04 is left |
-| WP12 Mesh | In progress; pairing (#1037) and starting Claude for another computer (#1033) are merged; asking for a permission and the `eileen mesh` command (#1131, draft) are left |
+| WP12 Mesh | In progress; pairing (#1037), starting Claude for another computer (#1033), the `eileen mesh` command (#1131) and asking for a permission (#1409, #1443) are merged; allowing everything for a while (#1455, open), Codex and work in a repository are left |
 | WP13 macOS | In progress; the menu-bar item and the mute hotkey, then S1 live on a Mac |
 | WP14 Investigations | Not started |
 | WP15 Handoffs to screen drivers | The part that needs only the simulator is merged (#1006, #1020, #1031); the rest waits for S1 |
@@ -80,13 +84,12 @@ Slice S1 comes before every feature. What is left, in order:
 
 ## Before you pick work
 
-Several builders work here at once, so look at the open pull requests first. As of 2026-12-25:
+Several builders work here at once, so look at the open pull requests first. As of 2026-12-26:
 
-- Voice, the runtime, the Claude harness, Mesh, the Mac's sound and skill evaluation have one group.
-  Telling Eileen's own echo from an interruption (WP4) has a contributor of its own.
+- Voice, the runtime, the Claude harness, Mesh, overnight testing, handoffs, outside agents, and the
+  desktop, app and overlay parts have one group for now. Skill evaluation has another. Telling
+  Eileen's own echo from an interruption (WP4) has a contributor of its own.
 - Linux (WP10) has its own maintainer.
-- Overnight testing, handoffs, outside agents, and the desktop, app and overlay parts have another
-  group.
 - WP14 and the dictation step that removes stutters have nobody.
 
 ## Decisions that shape every change
