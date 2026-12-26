@@ -649,7 +649,7 @@ impl Core {
             hint: None,
             suggestions: hint.into_iter().collect(),
             first_run: None,
-            indicators: Indicators::default(),
+            indicators: Indicators { name_needed: self.name_needed(), ..Indicators::default() },
         };
         // While a reply comes in, the panel only grows at its end. At any other change the HUD
         // drops a click on Close that is under way, and the console prints all of the panel again.
@@ -678,7 +678,7 @@ impl Core {
             // The greyed words run as if they had been addressed.
             (HudInput::RunHeardLine { turn }, true) => {
                 if let Some(words) = self.hud.take_greyed(*turn) {
-                    self.typed(cx, &words, TurnSource::Hud);
+                    self.typed(cx, &words, &TurnSource::Hud);
                 }
             }
             (HudInput::Approve(id), true) => self.answers_by_hand(cx, *id, true, TurnSource::Hud),

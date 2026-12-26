@@ -62,7 +62,9 @@ impl Core {
     /// Other audio started or ended.
     pub(crate) fn other_audio(&mut self, cx: &mut Cx<'_>, playing: bool) {
         self.beside.set(playing, self.turns.hearing());
-        if !playing {
+        if playing {
+            self.held_beside(cx);
+        } else {
             self.answers_can_count(cx);
         }
     }

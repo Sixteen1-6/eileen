@@ -41,7 +41,7 @@ fn fire(h: &mut Harness, id: TimerId, at_ms: u64) -> Vec<Effect> {
     h.step(Input::Timer(id))
 }
 
-const fn exited() -> Input {
+pub(super) const fn exited() -> Input {
     speech(SidecarEvent::Exited { code: Some(1) })
 }
 

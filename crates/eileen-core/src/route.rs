@@ -142,7 +142,7 @@ fn is_command(resolution: &Resolution, beside: bool) -> bool {
 pub(crate) fn emit_routed(cx: &mut Cx<'_>, routed: Routed<'_>, route: TurnRoute, reason: &str) {
     let ctx = turn_ctx(routed.turn);
     cx.emit(ctx, BusEvent::TurnRouted { route, reason: reason.to_owned() });
-    if !routed.during_call && !routed.unsure {
+    if !routed.during_call && !routed.decision.unsure() {
         cx.emit(ctx, BusEvent::Heard { text: Personal::new(routed.text.to_owned()) });
     }
 }
@@ -158,8 +158,25 @@ pub(crate) struct Routed<'t> {
     /// Who a cancel asked for in the turn is recorded as, from the turn's source; `None` when
     /// the source cannot cancel.
     pub(crate) by: Option<CancelSource>,
-    /// The gate passed it on a score: the brain decides whether it was for Eileen.
-    pub(crate) unsure: bool,
+    /// Why the gate let it through. The brain may still decide whether it was for Eileen.
+    pub(crate) decision: Decision,
+}
+
+impl<'t> Routed<'t> {
+    const fn new(
+        turn: TurnId,
+        text: &'t str,
+        source: &TurnSource,
+        decision: Decision,
+        during_call: bool,
+    ) -> Self {
+        let authority = if matches!(source, TurnSource::Cli) {
+            TurnAuthority::Ambient
+        } else {
+            TurnAuthority::Addressed
+        };
+        Self { turn, text, authority, during_call, by: cancel_by(source), decision }
+    }
 }
 
 impl Core {
@@ -176,12 +193,12 @@ impl Core {
             self.replay_may_include_call = false;
         }
         self.beside.ended(turn);
-        self.utterance(cx, turn, text, TurnSource::Voice);
+        self.utterance(cx, turn, text, &TurnSource::Voice);
         self.turns.end_of_turn();
     }
 
     /// Text typed in Eileen's own UI, or sent from the command line, as a turn of its own.
-    pub(crate) fn typed(&mut self, cx: &mut Cx<'_>, text: &str, source: TurnSource) {
+    pub(crate) fn typed(&mut self, cx: &mut Cx<'_>, text: &str, source: &TurnSource) {
         let turn = TurnId::from_parts(cx.mint(), cx.random());
         self.utterance(cx, turn, text, source);
     }
@@ -226,16 +243,25 @@ impl Core {
     }
 
     /// One utterance through the gate; an addressed one goes on to the router.
-    fn utterance(&mut self, cx: &mut Cx<'_>, turn: TurnId, text: &str, source: TurnSource) {
+    fn utterance(&mut self, cx: &mut Cx<'_>, turn: TurnId, text: &str, source: &TurnSource) {
         let voice = matches!(source, TurnSource::Voice);
         let during_call = voice && self.turns.heard_during_call(turn);
-        let named = addressee::strip_name(text, &self.names(), during_call);
+        let mut named = addressee::strip_name(text, &self.names(), during_call);
         if during_call && !named.named() {
             return;
         }
+        let held = (voice && !during_call && named.only_calls())
+            .then(|| self.held_for_the_name(cx, turn))
+            .flatten();
+        // The name said alone is for the words that wait for the judge.
+        let joined = held.map(|held| {
+            named.rest = addressee::words(&held).join(" ");
+            format!("{held} {text}")
+        });
+        let text = joined.as_deref().unwrap_or(text);
         let ctx = self.resolve_ctx(cx.now);
         let resolution = self.ports.resolver.resolve(&named.rest, &ctx);
-        self.spans.open_turn(turn, &source);
+        self.spans.open_turn(turn, source);
         if voice && !during_call && self.answers_her(cx, turn, text, &named) {
             return;
         }
@@ -253,38 +279,23 @@ impl Core {
         } else {
             Decision::Typed
         };
-        self.spans.addressee(turn, decision.name(), decision.reason());
         if !decision.addressed() {
-            if self.turns.barge_in() {
-                self.resolve_barge_in(cx, Verdict::Resume);
-            } else {
-                self.finish_answer(cx, turn);
+            if !voice || !self.may_be_for_her(cx, turn, text, &named) {
+                self.spans.addressee(turn, decision.name(), decision.reason());
+                self.not_addressed(cx, turn, text.to_owned());
             }
-            // On the HUD only, never on the bus (section 2.8, rule 6). What is said during a call
-            // without the name never comes this far.
-            self.grey_words(cx, turn, Some(text.to_owned()));
-            self.spans.close_turn_if_done(turn);
             return;
         }
-        self.floor.over();
-        let unsure = decision.unsure();
-        let authority = if matches!(source, TurnSource::Cli) {
-            TurnAuthority::Ambient
-        } else {
-            TurnAuthority::Addressed
-        };
-        let by = cancel_by(&source);
-        cx.emit(turn_ctx(turn), BusEvent::TurnStarted { source, authority });
-        // The rest of an answer is only for after words that the brain may ignore.
-        let of = self.cut.take().map(|cut| cut.of).or_else(|| self.answering());
-        self.cut = of.filter(|_| unsure).map(|of| Cut { by: turn, of });
-        let routed = Routed { turn, text, authority, during_call, by, unsure };
+        self.let_held_go(cx);
+        let routed = Routed::new(turn, text, source, decision, during_call);
+        self.pass(cx, source, routed);
         let live = voice && !during_call;
         if live && named.only_calls() {
             self.called(cx, routed);
         } else {
+            let unsure = decision.unsure();
             if !unsure {
-                self.engaged(cx.now, turn, authority);
+                self.engaged(cx.now, turn, routed.authority);
             }
             let asked = self.route(cx, routed, &resolution);
             // Words that may be the room's are no request for more of them to go on with.
@@ -294,6 +305,52 @@ impl Core {
             }
         }
         self.close_routed(turn);
+    }
+
+    /// `routed` passes the gate, on its way to the router.
+    fn pass(&mut self, cx: &mut Cx<'_>, source: &TurnSource, routed: Routed<'_>) {
+        let Routed { turn, authority, decision, .. } = routed;
+        self.spans.addressee(turn, decision.name(), decision.reason());
+        self.floor.over();
+        cx.emit(turn_ctx(turn), BusEvent::TurnStarted { source: source.clone(), authority });
+        // The rest of an answer is only for after words that the brain may ignore.
+        let of = self.cut.take().map(|cut| cut.of).or_else(|| self.answering());
+        self.cut = of.filter(|_| decision.unsure()).map(|of| Cut { by: turn, of });
+        if !routed.during_call {
+            self.keep_taken(cx.now, source, routed);
+        }
+    }
+
+    /// Spoken words without the name go to the brain all the same, which has the last word on whether
+    /// they were for Eileen (`judge`). Turns that make a command only together go there too: what may
+    /// be the room's runs none.
+    pub(crate) fn take_unnamed(
+        &mut self,
+        cx: &mut Cx<'_>,
+        turn: TurnId,
+        text: &str,
+        decision: Decision,
+    ) {
+        let said = addressee::words(text).join(" ");
+        let resolution = self.ports.resolver.resolve(&said, &self.resolve_ctx(cx.now));
+        let depth = if let Resolution::Brain { depth, .. } = resolution { depth } else { None };
+        let routed = Routed::new(turn, text, &TurnSource::Voice, decision, false);
+        self.pass(cx, &TurnSource::Voice, routed);
+        self.route_to_brain(cx, routed, depth);
+        self.close_routed(turn);
+    }
+
+    /// `turn` was not for Eileen as far as she knows: its `words` show greyed, and what she was
+    /// saying goes on. On the HUD only, never on the bus (section 2.8, rule 6). What is said during a
+    /// call without the name never comes this far.
+    pub(crate) fn not_addressed(&mut self, cx: &mut Cx<'_>, turn: TurnId, words: String) {
+        if !self.turns.barge_in() {
+            self.finish_answer(cx, turn);
+        } else if self.turns.hearing().is_none_or(|hearing| hearing == turn) {
+            self.resolve_barge_in(cx, Verdict::Resume);
+        }
+        self.grey_words(cx, turn, Some(words));
+        self.spans.close_turn_if_done(turn);
     }
 
     /// Whether the spoken `turn` only answers what she says: an "uh-huh" in the middle of it, or
@@ -306,12 +363,11 @@ impl Core {
             self.spans.close_turn_if_done(turn);
             return true;
         }
-        let authority = TurnAuthority::Addressed;
-        let by = cancel_by(&TurnSource::Voice);
-        let routed = Routed { turn, text, authority, during_call: false, by, unsure: false };
+        let routed = Routed::new(turn, text, &TurnSource::Voice, Decision::Window, false);
         let answers = self.answers_aloud(cx, routed, &said.rest, said.named());
         if answers {
             self.floor.over();
+            self.let_held_go(cx);
             self.close_routed(turn);
         }
         answers
@@ -505,7 +561,7 @@ impl Core {
             emit_routed(cx, routed, TurnRoute::Clarify, PAID);
             self.spans.router(routed.turn, "clarify", "its answer would cost paid credits");
         } else {
-            let reason = if routed.unsure { "addressee_unsure" } else { "brain" };
+            let reason = if routed.decision.unsure() { "addressee_unsure" } else { "brain" };
             emit_routed(cx, routed, TurnRoute::Brain, reason);
             self.spans.router(routed.turn, "brain", "not a core command");
         }
