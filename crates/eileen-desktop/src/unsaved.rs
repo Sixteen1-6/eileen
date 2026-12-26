@@ -1,4 +1,4 @@
-//! What a window's app says about unsaved work, and from that the tier of closing it:
+//! What a window's app says about unsaved work, and from that why closing it needs the user's yes:
 //! `desktop_window` `Close` is tier 1 when the app reports nothing unsaved, else 2 (BUILD.md
 //! section 3.3.9; WP5 acceptance 1).
 //!
@@ -28,10 +28,10 @@
 //! the way the user's own does.
 
 use eileen_contracts::desktop::WindowInfo;
-use eileen_contracts::jobs::Tier;
 use eileen_platform::ElementTree;
 
 use crate::categories::{package_key, process_key};
+use crate::tiers::Reason;
 
 /// The first Windows build whose classic Notepad marks unsaved work in its title (version 1903).
 const FIRST_MARKING_BUILD: u32 = 18_362;
@@ -65,14 +65,15 @@ pub enum Report {
 }
 
 impl Report {
-    /// The tier of closing the window. `marked` says that it carries the mark of text that Eileen
-    /// set and that its app has not taken note of.
+    /// Why closing the window needs the user's yes, or `None` when it does not. `marked` says that
+    /// it carries the mark of text that Eileen set and that its app has not taken note of.
     #[must_use]
-    pub const fn close_tier(self, marked: bool) -> Tier {
+    pub const fn risk(self, marked: bool) -> Option<Reason> {
         match self {
-            Self::NoDocuments => Tier::Reversible,
-            Self::Saved if !marked => Tier::Reversible,
-            Self::Saved | Self::Unsaved | Self::Silent => Tier::Consequential,
+            Self::NoDocuments => None,
+            Self::Saved if !marked => None,
+            Self::Unsaved => Some(Reason::UnsavedWork),
+            Self::Saved | Self::Silent => Some(Reason::MaybeUnsavedWork),
         }
     }
 

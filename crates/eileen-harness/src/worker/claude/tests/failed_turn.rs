@@ -63,6 +63,7 @@ fn a_failed_turn_is_judged_by_the_cause_of_the_message_before_its_result() {
             // The model went on, or a new turn began: that cause is not this result's.
             (vec![missing(), Line::Assistant(Vec::new())], same(), false, "a message after it"),
             (vec![on_hold(), Line::Assistant(Vec::new())], same(), false, "whatever it was"),
+            (vec![missing(), Line::MessageStart], same(), false, "a message that begins after it"),
             (vec![missing(), Line::Partial], same(), false, "part of a message after it"),
             (
                 vec![missing(), Line::TextDelta(Untrusted::new("Hello".to_owned()))],
