@@ -118,6 +118,7 @@ impl Core {
         if !self.turns.speak(speak, cause, &voice, clauses, &mut out) {
             return None;
         }
+        self.floor.over();
         self.hud.clear();
         let Owner { turn, job } = owner;
         self.current = Some(Current { speak, cause, turn, job, show_rest: false });
@@ -293,6 +294,7 @@ impl Core {
     /// Muting stops capture and Eileen. A call command is confirmed only on the HUD.
     pub(crate) fn set_mute(&mut self, cx: &mut Cx<'_>, muted: bool, during_call: bool) {
         if muted {
+            self.floor.over();
             self.retire_hearing();
             self.silence_to_hud();
         }
@@ -333,7 +335,8 @@ impl Core {
 
     /// After every step: speaks the next announcement once the conversation has been quiet for
     /// a second, or sets the timer that brings the step that will. Announcements wait while
-    /// nobody can hear Eileen: muted, with speech down or without a speaker.
+    /// nobody can hear Eileen: muted, with speech down or without a speaker. They wait too while a
+    /// user who called her by name may be about to say what for.
     pub(crate) fn announce(&mut self, cx: &mut Cx<'_>) {
         // The panel remains visible. Its notice must not play on unmute or speech recovery.
         if !self.can_be_heard() {
@@ -347,7 +350,11 @@ impl Core {
             self.announcements.push(Announcement { job: None, text });
         }
         let quiet = self.turns.quiet() && self.can_be_heard();
-        self.announcements.note_quiet(quiet, cx.now);
+        let called = self.floor.open_call(cx.now).filter(|_| quiet && self.announcements.waiting());
+        self.announcements.note_quiet(quiet && called.is_none(), cx.now);
+        if let Some(until) = called {
+            self.timers.set(cx, TimerKind::Announce, until);
+        }
         match self.announcements.due(cx.now) {
             Due::Never => {}
             Due::At(at) => self.timers.set(cx, TimerKind::Announce, at),
