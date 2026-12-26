@@ -1,25 +1,64 @@
-//! The `eileen-desktop` command line: with no subcommand it serves the `desktop` toolset over
-//! MCP on stdio; `doctor` is what `eileen doctor desktop` runs. A stub until WP5 builds it: every
-//! form says it is not built yet.
+//! The `eileen-desktop` command line. `call` asks one tool once and prints what a model would read of
+//! it. With no subcommand the program serves the `desktop` toolset over MCP on stdio, and `doctor` is
+//! what `eileen doctor desktop` runs. Those two say that WP5 has not built them yet.
 
+use std::fmt;
 use std::io::{self, Write as _};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use eileen_contracts::core_io::Content;
+use eileen_contracts::ids::{ConnectorId, ToolName, Untrusted};
+use eileen_contracts::jobs::CallOrigin;
+use eileen_rt::runtime::{self, DEFAULT_MAX_BLOCKING_THREADS};
+use serde_json::Value;
+
+use crate::backend;
+use crate::server::{Call, Server, Setup};
+use crate::specs::{CONNECTOR, specs};
 
 /// Why a command of this crate failed.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CliError {
-    /// The command exists, and WP5 has not built it yet.
+    /// The command exists, and WP5 has not built it yet, or not for this system.
     #[error("`{command}` is not built yet (WP5 builds it)")]
     NotBuilt {
         /// The command as the user typed it, without its arguments.
         command: &'static str,
     },
+    /// There is no such tool.
+    #[error("there is no tool `{name}`. The tools are {tools}")]
+    NoTool {
+        /// The name that was asked for.
+        name: String,
+        /// The names that there are.
+        tools: String,
+    },
+    /// The tool's arguments are no JSON.
+    #[error("the arguments are not JSON: {reason}")]
+    Arguments {
+        /// What is wrong with them.
+        reason: String,
+    },
+    /// The tool answered that it could not do it. These are the words that a model would read.
+    #[error("{0}")]
+    Tool(String),
+    /// Something that every call needs failed.
+    #[error("eileen-desktop cannot start: {reason}")]
+    Start {
+        /// What went wrong.
+        reason: String,
+    },
+    /// The answer could not be printed.
+    #[error("the answer could not be printed: {reason}")]
+    Print {
+        /// What went wrong.
+        reason: String,
+    },
 }
 
-/// `eileen-desktop [doctor]`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Parser)]
+/// `eileen-desktop [doctor | call ...]`.
+#[derive(Debug, Clone, PartialEq, Eq, Parser)]
 #[command(name = "eileen-desktop", version, about = "Eileen's desktop control sidecar")]
 pub struct DesktopCli {
     /// What to do instead of serving the desktop tools.
@@ -28,15 +67,81 @@ pub struct DesktopCli {
 }
 
 /// The subcommands of `eileen-desktop`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Subcommand)]
+#[derive(Debug, Clone, PartialEq, Eq, Subcommand)]
 pub enum DesktopCommand {
-    /// Check desktop control on this PC.
+    /// Check desktop control on this computer.
     Doctor,
+    /// Call one tool once and print what a model would read of its answer.
+    ///
+    /// The call counts as a program's and not as the user's own. What needs the user's yes says so
+    /// and does nothing.
+    Call {
+        /// The tool, for example `desktop_state`.
+        tool: String,
+        /// Its arguments as a JSON object, for example `{"detail":"full"}`.
+        #[arg(default_value = "{}")]
+        args: String,
+    },
 }
 
 /// Runs `eileen-desktop`.
-pub const fn run(_cli: DesktopCli) -> Result<(), CliError> {
-    Err(CliError::NotBuilt { command: "eileen-desktop" })
+///
+/// # Errors
+///
+/// [`CliError`], which says why the command came to nothing.
+pub fn run(cli: DesktopCli) -> Result<(), CliError> {
+    let not_built = |command| Err(CliError::NotBuilt { command });
+    let answer = match cli.command {
+        None => not_built("eileen-desktop"),
+        Some(DesktopCommand::Doctor) => not_built("eileen-desktop doctor"),
+        Some(DesktopCommand::Call { tool, args }) => call(&tool, &args),
+    }?;
+    writeln!(io::stdout().lock(), "{answer}")
+        .map_err(|error| CliError::Print { reason: error.to_string() })
+}
+
+/// What a model would read of a tool's answer on this computer.
+fn call(tool: &str, args: &str) -> Result<String, CliError> {
+    let tool = named(tool)?;
+    let args = serde_json::from_str(args)
+        .map_err(|error| CliError::Arguments { reason: error.to_string() })?;
+    let mut first = [0; 4];
+    getrandom::fill(&mut first).map_err(cannot_start)?;
+    let setup = backend::setup(u32::from_ne_bytes(first))
+        .ok_or(CliError::NotBuilt { command: "eileen-desktop call" })?;
+    backend::run(|| ask(setup, tool, args)).map_err(cannot_start)?
+}
+
+/// The tool of this name.
+fn named(name: &str) -> Result<ToolName, CliError> {
+    let connector = ConnectorId::new(CONNECTOR).map_err(cannot_start)?;
+    let tools: Vec<_> =
+        specs(&connector).map_err(cannot_start)?.into_iter().map(|spec| spec.name).collect();
+    let list = || tools.iter().map(ToolName::as_str).collect::<Vec<_>>().join(", ");
+    let tool = tools.iter().find(|tool| tool.as_str() == name);
+    tool.cloned().ok_or_else(|| CliError::NoTool { name: name.to_owned(), tools: list() })
+}
+
+/// Asks a server that works with `setup` once.
+fn ask(setup: Setup, tool: ToolName, args: Value) -> Result<String, CliError> {
+    let server = Server::new(setup).map_err(cannot_start)?;
+    let runtime =
+        runtime::build("desktop", Some(1), DEFAULT_MAX_BLOCKING_THREADS).map_err(cannot_start)?;
+    let args = Untrusted::new(args);
+    let answer =
+        runtime.block_on(server.call(Call { caller: CallOrigin::Session, tool, args, yes: None }));
+    // An app that hangs can still keep a thread waiting, and nobody waits for that one.
+    runtime.shutdown_background();
+    let texts = answer.result.content.iter().filter_map(|content| match content {
+        Content::Text(text) => Some(text.get().as_str()),
+        Content::Image { .. } => None,
+    });
+    let text = texts.collect::<Vec<_>>().join("\n");
+    if answer.result.is_error { Err(CliError::Tool(text)) } else { Ok(text) }
+}
+
+fn cannot_start(error: impl fmt::Display) -> CliError {
+    CliError::Start { reason: error.to_string() }
 }
 
 /// The `eileen-desktop` binary: parses its command line, runs it, and reports a failure on
@@ -60,8 +165,93 @@ fn usage_exit(error: &clap::Error) -> ExitCode {
 }
 
 /// Reports a failed command on standard error and returns exit code 1.
-fn failure(error: &impl std::fmt::Display) -> ExitCode {
+fn failure(error: &impl fmt::Display) -> ExitCode {
     match writeln!(io::stderr().lock(), "Error: {error}") {
         Ok(()) | Err(_) => ExitCode::FAILURE,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use clap::Parser as _;
+    use eileen_contracts::desktop::{Rect, WindowInfo};
+    use eileen_contracts::ids::Untrusted;
+    use eileen_platform::FakeGrounding;
+    use serde_json::{Value, json};
+
+    use super::{CliError, DesktopCli, DesktopCommand, ask, named, run};
+    use crate::backend::with;
+
+    fn parsed(line: &str) -> DesktopCli {
+        DesktopCli::try_parse_from(line.split(' ')).unwrap()
+    }
+
+    /// What comes of a call on a desktop where one window is open and in front.
+    fn called(tool: &str, args: Value) -> Result<String, CliError> {
+        let window = WindowInfo {
+            hwnd: 12,
+            pid: 340,
+            process: "Notes".to_owned(),
+            exe_version: None,
+            title: Untrusted::new("Shopping".to_owned()),
+            class: String::new(),
+            monitor_ordinal: None,
+            frame_rect: Rect { x: 0, y: 25, w: 800, h: 600 },
+            z_order: 0,
+            is_minimized: false,
+            is_cloaked: false,
+            is_foreground: true,
+            is_eileen: false,
+            is_private: false,
+            url_host: None,
+        };
+        let desktop = FakeGrounding::default();
+        desktop.windows.lock().unwrap().push(window);
+        ask(with(Arc::new(desktop), 7), named(tool)?, args)
+    }
+
+    #[test]
+    fn a_call_prints_what_a_model_would_read() {
+        let told = called("desktop_windows", json!({})).unwrap();
+        assert!(told.contains("hwnd 12") && told.contains("\"Shopping\""), "{told}");
+        // The part of a backend that is not built yet says so.
+        let tree = called("desktop_tree", json!({ "hwnd": 12 })).unwrap_err();
+        assert_eq!(tree, CliError::Tool("what is in a window is not available here".to_owned()));
+    }
+
+    #[test]
+    fn a_wrong_call_says_what_is_wrong() {
+        let wrong = |line| run(parsed(line)).unwrap_err().to_string();
+        let no_tool = wrong("eileen-desktop call desktop_click");
+        assert!(
+            no_tool.starts_with("there is no tool `desktop_click`. The tools are"),
+            "{no_tool}"
+        );
+        assert!(no_tool.contains("desktop_state, desktop_windows"), "{no_tool}");
+        let no_json = wrong("eileen-desktop call desktop_state detail=full");
+        assert!(no_json.starts_with("the arguments are not JSON: "), "{no_json}");
+        let args = called("desktop_state", json!({ "detail": "all" })).unwrap_err().to_string();
+        assert!(args.starts_with("the arguments do not fit the tool: "), "{args}");
+    }
+
+    #[test]
+    fn a_call_needs_no_arguments() {
+        for (line, args) in [("call desktop_volume", "{}"), ("call desktop_volume []", "[]")] {
+            let (tool, args) = ("desktop_volume".to_owned(), args.to_owned());
+            let call = DesktopCommand::Call { tool, args };
+            assert_eq!(parsed(&format!("eileen-desktop {line}")).command, Some(call), "{line}");
+        }
+    }
+
+    #[test]
+    fn what_is_not_built_says_so() {
+        for command in ["eileen-desktop", "eileen-desktop doctor"] {
+            assert_eq!(run(parsed(command)), Err(CliError::NotBuilt { command }));
+        }
+        let call = run(parsed("eileen-desktop call desktop_state"));
+        let is_mac = cfg!(all(target_os = "macos", target_arch = "aarch64"));
+        assert_eq!(call == Err(CliError::NotBuilt { command: "eileen-desktop call" }), !is_mac);
     }
 }

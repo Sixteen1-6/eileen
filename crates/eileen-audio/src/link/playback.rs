@@ -41,9 +41,11 @@ use eileen_contracts::core_io::{AudioCmd, PlaybackEvent};
 use eileen_contracts::ids::SpeakId;
 use eileen_contracts::speech::PcmHeader;
 use eileen_stdx::num;
+use eileen_trace::names;
 use tokio::time::Instant;
 
 use crate::SharedSink;
+use crate::echo::{self, Line};
 use crate::playback::{self, PlayError, Player};
 use crate::stream::{AudioStream, RenderInfo, StreamHealth};
 
@@ -71,11 +73,13 @@ impl Speakers {
     /// Starts the render stream of `sink`, if one was given, with the renderer in its callback. A
     /// sink at a rate playback has no conversion to, or one whose stream does not start, is logged
     /// at warn and leaves the speakers failed.
-    pub(super) fn start(sink: Option<&SharedSink>) -> Self {
-        let Some(sink) = sink else { return Self::Absent };
-        match Playback::start(sink) {
-            Some(playback) => Self::Running(Box::new(playback)),
-            None => Self::Failed { stalled: None },
+    /// With `echo`, the render callback also taps what it hands the device, Eileen's own PCM,
+    /// as echo cancellation's reference, whose reader's end comes back beside the speakers.
+    pub(super) fn start(sink: Option<&SharedSink>, echo: bool) -> (Self, Option<Line>) {
+        let Some(sink) = sink else { return (Self::Absent, None) };
+        match Playback::start(sink, echo) {
+            Some((playback, own)) => (Self::Running(Box::new(playback)), own),
+            None => (Self::Failed { stalled: None }, None),
         }
     }
 
@@ -209,7 +213,7 @@ pub(super) struct Playback {
 impl Playback {
     /// Starts the render stream of `sink`, with the renderer in its callback; `None`, logged, when
     /// the sink is at a rate playback has no conversion to or its stream does not start.
-    fn start(sink: &SharedSink) -> Option<Self> {
+    fn start(sink: &SharedSink, echo: bool) -> Option<(Self, Option<Line>)> {
         let mut sink = sink.lock().unwrap_or_else(PoisonError::into_inner);
         let format = sink.format();
         let (player, mut renderer) =
@@ -220,22 +224,45 @@ impl Playback {
                     return None;
                 }
             };
-        let started =
-            sink.start(Box::new(move |out: &mut [f32], info: RenderInfo| renderer.fill(out, info)));
+        let (mut tap, own) = match echo.then(|| echo::reference(format)) {
+            Some(Ok((tap, own))) => (Some(tap), Some(own)),
+            Some(Err(error)) => {
+                tracing::warn!(
+                    name: names::SOUND_DEVICE,
+                    device = "speakers",
+                    state = "no_echo_cancellation",
+                    %error,
+                    ?format,
+                    "Eileen cannot take her own voice out of what she hears: echo cancellation did \
+                     not start. Wear headphones, or she may hear and answer herself."
+                );
+                (None, None)
+            }
+            None => (None, None),
+        };
+        let started = sink.start(Box::new(move |out: &mut [f32], info: RenderInfo| {
+            renderer.fill(out, info);
+            if let Some(tap) = tap.as_mut() {
+                tap.push(out, info.plays_at);
+            }
+        }));
         drop(sink);
         match started {
-            Ok(stream) => Some(Self {
-                player,
-                stream,
-                active_at: None,
-                received: None,
-                announced: None,
-                held: None,
-                owed: None,
-                lost: false,
-                stalled: None,
-                devices: 0,
-            }),
+            Ok(stream) => Some((
+                Self {
+                    player,
+                    stream,
+                    active_at: None,
+                    received: None,
+                    announced: None,
+                    held: None,
+                    owed: None,
+                    lost: false,
+                    stalled: None,
+                    devices: 0,
+                },
+                own,
+            )),
             Err(error) => {
                 tracing::warn!(%error, ?format, "playback did not start");
                 None
