@@ -8,8 +8,8 @@
 //! - Her question is on the HUD from then on until it is answered or over, and never without a
 //!   limit that holds.
 //! - A yes is the user's: a press of the key, a click that no program made up, or a yes aloud that
-//!   began after she had asked, within [`ANSWER_MS`] and before she said anything else. It holds
-//!   until the limit resets.
+//!   began after she had asked, within [`ANSWER_MS`] and before she said anything else, with no
+//!   video or music playing while it was heard. It holds until the limit resets.
 //! - The yes or the reset sends a question that was held back, unless nobody answered hers in time.
 //! - Nothing is held back without a limit.
 //! - Jobs wait for the same yes: none starts or goes on whose model the limit counts, a turn at work
@@ -110,6 +110,15 @@ enum Waiting {
     Free(u64),
 }
 
+/// What the PC does beside the user now.
+#[derive(Debug, Clone, Copy, Default)]
+struct On {
+    /// Another app uses the microphone.
+    call: bool,
+    /// Other audio plays.
+    audio: bool,
+}
+
 /// What the check keeps between steps.
 #[derive(Debug, Default)]
 pub(crate) struct CreditsWatch {
@@ -133,9 +142,11 @@ pub(crate) struct CreditsWatch {
     waiting: Waiting,
     /// The turn being heard, and when it began unless that is unknown.
     began: Option<(TurnId, Option<u64>)>,
-    in_call: bool,
+    on: On,
     /// Whether a call went on when it began.
     began_in_call: bool,
+    /// The last turn that was heard while other audio played.
+    beside: Option<TurnId>,
     /// No speaker works.
     no_speaker: bool,
     input: Option<Input>,
@@ -158,7 +169,7 @@ impl CreditsWatch {
             Limit { asked: true, ..limit(PaidCredits { model_only, resets_at }, &brain, at) }
         });
         let limits = kept.into_iter().filter(|limit| limit.until > at).collect();
-        *self = Self { limits, in_call: self.in_call, ..Self::default() };
+        *self = Self { limits, on: self.on, ..Self::default() };
     }
 
     /// Follows an input at `now_ms`, which is `at`, before the core steps on it.
@@ -192,13 +203,15 @@ impl CreditsWatch {
             self.sent.take_if(|sent| sent == turn);
         } else if let Input::Brain(BrainEvent::Exited { .. }) = input {
             self.sent = None;
-        } else if let Input::Activity(ActivityEvent::MicInUseElsewhere(on)) = input {
-            self.in_call = *on;
+        } else if let Input::Activity(ActivityEvent::MicInUseElsewhere(taken)) = input {
+            self.on.call = *taken;
+        } else if let Input::Activity(ActivityEvent::OtherAudio { playing }) = input {
+            self.on.audio = *playing;
         } else if let Input::Voice(VoiceEvent::SpeechStarted { turn, replayed, .. }) = input
             && self.began.is_none_or(|(open, _)| open != *turn)
         {
             self.began = Some((*turn, (!replayed).then_some(now_ms)));
-            self.began_in_call = self.in_call;
+            self.began_in_call = self.on.call;
         } else if let Input::Playback(event) = input {
             self.no_speaker = match event {
                 PlaybackEvent::Stalled => true,
@@ -207,6 +220,9 @@ impl CreditsWatch {
                 | PlaybackEvent::Stopped { .. }
                 | PlaybackEvent::Drained { .. } => self.no_speaker,
             };
+        }
+        if self.on.audio {
+            self.beside = self.began.map(|(turn, _)| turn);
         }
         self.input = Some(input.clone());
     }
@@ -418,7 +434,7 @@ impl CreditsWatch {
             (self.asking, self.listens) = (None, if asked { from..until } else { 0..0 });
         } else if let BusEvent::Heard { text } = event {
             let answers = are(text.get(), YES) || are(text.get(), NO);
-            let calls = self.in_call || self.began_in_call;
+            let calls = self.on.call || self.began_in_call;
             self.kept = turn.filter(|_| !answers && !calls);
         } else {
             self.job_event(event);
@@ -434,7 +450,8 @@ impl CreditsWatch {
             ) => {
                 let began = self.began.filter(|(heard, _)| heard == turn).and_then(|(_, at)| at);
                 let in_time = began.is_some_and(|at| self.listens.contains(&at));
-                (!self.in_call && in_time).then_some((id, are(text.get(), YES)))
+                let quiet = !self.on.call && self.beside != Some(*turn);
+                (quiet && in_time).then_some((id, are(text.get(), YES)))
             }
             (ApprovalSource::Hotkey, Some(Input::User(UserInput::Approve(id)))) => {
                 Some((*id, true))

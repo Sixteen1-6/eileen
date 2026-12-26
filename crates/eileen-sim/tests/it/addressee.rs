@@ -4,7 +4,7 @@
 //! checks.
 
 use eileen_contracts::bus::{BusEvent, TurnRoute};
-use eileen_contracts::core_io::{Effect, Input, UserInput};
+use eileen_contracts::core_io::{ActivityEvent, Effect, Input, UserInput};
 use eileen_contracts::harness::BrainCmd;
 use eileen_contracts::ids::{Personal, TurnId};
 use eileen_contracts::speech::{SpeechCmd, TurnEndReason, VoiceEvent};
@@ -278,6 +278,37 @@ fn a_question_after_the_name_said_alone_is_answered() {
     settle(&mut world, 5_000);
     assert_eq!(asked_since(&world, from).len(), 1);
     assert_eq!(said_since(&world, from), "Rivers carry water to the sea.");
+}
+
+/// The words that were for her a moment ago are the video's now, and the brain never sees them. A
+/// core that starts again while it plays is told so by the runtime.
+#[test]
+fn a_follow_up_needs_the_name_while_a_video_plays() {
+    let resolver = SimResolver::with_follow_ups(&[FOLLOW_UP]);
+    let mut world = World::with_resolver(Profile::default_profile().unwrap(), 1, resolver);
+    step(&mut world, Input::User(UserInput::SetMute(false)));
+    let video = |playing| Input::Activity(ActivityEvent::OtherAudio { playing });
+    let mut n = 0;
+    let mut asks = |world: &mut World, text: &str| {
+        n += 1;
+        say(world, n, "Eileen, what time is it?");
+        settle(world, 5_000);
+        let from = world.effects().len();
+        n += 1;
+        world.script_brain(BrainReply::text(&["Streams feed the rivers."]));
+        say(world, n, text);
+        settle(world, 5_000);
+        !asked_since(world, from).is_empty()
+    };
+    settle(&mut world, LOAD_MS);
+    step(&mut world, video(true));
+    assert!(!asks(&mut world, FOLLOW_UP), "the video's words");
+    assert!(asks(&mut world, &format!("Eileen, {FOLLOW_UP}")), "by name");
+    world.restart_core();
+    settle(&mut world, LOAD_MS);
+    assert!(!asks(&mut world, FOLLOW_UP), "it plays on");
+    step(&mut world, video(false));
+    assert!(asks(&mut world, FOLLOW_UP), "it is over");
 }
 
 /// The messages the brain got since effect `from`.
