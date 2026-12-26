@@ -1,40 +1,12 @@
-//! How much room a text takes, asked of the engine that draws it.
-//!
-//! The layout has no fonts. It asks [`TextMeasure`] how many lines each text that may wrap needs,
-//! at the width, size and weight it is then drawn with. So a box is as high as its text in every
-//! font, language and scale, and the layout knows of a text that does not fit before anyone can
-//! click on it. Whatever draws the [`crate::draw`] list answers, because only that engine knows
-//! where it ends a line: an estimate from the length of a text is wrong for some font or script.
-//!
-//! The HUD process implements the trait beside its renderer. It is a trait of its own only until
-//! an amendment gives `eileen_platform::HudSurface` this crate's draw list; the surface that takes
-//! the list then answers for its texts too.
+//! How much room a text takes, asked of the engine that draws it
+//! ([`eileen_platform::hud::TextMeasure`]), and the engine without a font that stands in for one in
+//! the tests and the fuzz target.
 
 use std::cell::Cell;
-use std::fmt;
+
+pub use eileen_platform::hud::{Extent, TextMeasure};
 
 use crate::draw::Weight;
-
-/// The engine that draws the HUD's texts, as the layout asks it.
-pub trait TextMeasure: fmt::Debug {
-    /// The room `content` takes in a font of `size` pixels when it wraps at `width` pixels, laid
-    /// out as [`crate::draw::Text`] says, or `None` when the engine cannot lay it out. A `width`
-    /// of `u32::MAX` asks for a text that wraps only at its own line breaks.
-    ///
-    /// The layout asks for every text again with each frame, up to ten times a second, so an
-    /// engine does well to keep what it laid out until the text changes.
-    fn measure(&self, content: &str, width: u32, size: u32, weight: Weight) -> Option<Extent>;
-}
-
-/// The room a text takes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Extent {
-    /// Its lines, at least one.
-    pub lines: u32,
-    /// The width of its widest line in pixels, rounded up so that the same text on that width
-    /// takes no more lines.
-    pub width: u32,
-}
 
 /// An engine that adds up what it is asked and what it answers. Texts that have the same number when
 /// they are laid out again have the same lines. With another one, some of them may break elsewhere.

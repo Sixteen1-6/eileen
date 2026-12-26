@@ -164,7 +164,7 @@ fn fan_out<const N: usize>(watch: &mut JobWatch) -> (Job, [Job; N]) {
     let live: Vec<_> = agents.iter().filter_map(|agent| agent.session).collect();
     let rows = std::iter::once(&parent).chain(&agents);
     let begun = rows.flat_map(|row| [accepted(row), saved(row, JobStatus::Running)]);
-    step(watch, 0, &live, begun.collect::<Vec<_>>()).unwrap();
+    step(watch, 0, &live, begun).unwrap();
     (parent, agents)
 }
 
@@ -179,7 +179,7 @@ fn a_fan_out_gets_the_time_of_the_agent_whose_cli_waits_longest() {
     let ended = agents.iter().flat_map(|row| {
         [Effect::Emit(completed(1, row.id).body), saved(row, JobStatus::Completed)]
     });
-    step(&mut watch, 1, &[], ended.collect::<Vec<_>>()).unwrap();
+    step(&mut watch, 1, &[], ended).unwrap();
     let end_by = JOB_DEADLINE_MS + KILL_BOUND_MS + 32_000;
     step(&mut watch, end_by, &[], []).unwrap();
     let error = step(&mut watch, end_by + 1, &[], []).unwrap_err();

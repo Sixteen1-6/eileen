@@ -1,12 +1,14 @@
 //! `desktop_window` `Show` (BUILD.md section 2.6, "Showing the user something"): whether a
 //! window comes forward now, the line Eileen says when it does, and where "back" returns.
 //!
-//! [`show`] gives one [`ShowOutcome`]. A window comes forward only when the user has been
-//! physically idle for [`MIN_IDLE`] and no call or presentation is active; then Eileen says a
-//! line and journals the window that was in front as the inverse. Otherwise nothing moves,
-//! nothing is said, and the result stays on the HUD with the live thumbnail, with the refusal
-//! saying why. A condition the backend cannot read counts as unsafe: an unknown idle time, call
-//! state or presentation state refuses.
+//! A window comes forward only when the user has been physically idle for [`MIN_IDLE`] and no call
+//! or presentation is active ([`decide`]); then Eileen says a line and journals the window that was
+//! in front as the inverse. Otherwise nothing moves, nothing is said, and the result stays on the
+//! HUD with the live thumbnail, with the refusal saying why. A condition the backend cannot read
+//! counts as unsafe: an unknown idle time, call state or presentation state refuses.
+//!
+//! The same holds for whatever else somebody but the user wants to change on the desktop. Only a
+//! window that the user is not at may change while they type ([`decide_behind`]).
 //!
 //! The spoken line ([`spoken_line`]) is built here from the reason kind and an [`AppName`],
 //! which comes from the apps index or the executable's file name, never from a window title or
@@ -48,20 +50,26 @@ pub struct ShowConditions {
 }
 
 /// Why a window stays where it is and the result stays on the HUD.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 pub enum ShowRefusal {
     /// The user typed, clicked or moved the pointer less than [`MIN_IDLE`] ago.
+    #[error("the user is at the keyboard or the mouse")]
     UserActive,
     /// The user's idle time could not be read.
+    #[error("nothing says whether the user is at the keyboard or the mouse")]
     IdleUnknown,
     /// The user is in a call.
+    #[error("the user is in a call")]
     Call,
     /// Whether the user is in a call could not be read.
+    #[error("nothing says whether the user is in a call")]
     CallUnknown,
     /// The shell reports the user busy, or the user is presenting, recording or running a
     /// full-screen app.
+    #[error("the user is presenting or recording, or an app fills the whole screen")]
     Presenting(PresentationState),
     /// The presentation state could not be read.
+    #[error("nothing says whether the user is presenting")]
     PresentationUnknown,
 }
 
@@ -77,6 +85,16 @@ pub fn decide(conditions: &ShowConditions) -> Result<(), ShowRefusal> {
         Some(idle) if idle < MIN_IDLE => return Err(ShowRefusal::UserActive),
         Some(_) => {}
     }
+    decide_behind(conditions)
+}
+
+/// Whether a window that the user is not at may change now. In a call or a presentation it does
+/// not, because other people may see the screen, and the window can be the one that they look at.
+///
+/// # Errors
+///
+/// The [`ShowRefusal`] that keeps the window as it is.
+pub const fn decide_behind(conditions: &ShowConditions) -> Result<(), ShowRefusal> {
     match conditions.call {
         None => return Err(ShowRefusal::CallUnknown),
         Some(true) => return Err(ShowRefusal::Call),
@@ -211,45 +229,6 @@ pub fn spoken_line(reason: ShowReason, app: &AppName) -> String {
     }
 }
 
-/// A `Show` call: why, which window, its app, and the window in front now.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ShowRequest {
-    /// Why the window comes forward.
-    pub reason: ShowReason,
-    /// The window to bring forward.
-    pub window: WindowRef,
-    /// Its app's name.
-    pub app: AppName,
-    /// The window in front now.
-    pub foreground: Option<WindowRef>,
-}
-
-/// What a `Show` call does.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ShowOutcome {
-    /// Bring the window forward, say the line, and journal the shown window as the inverse.
-    Forward {
-        /// The line Eileen says.
-        line: String,
-        /// The journal entry "back" reads.
-        shown: ShownWindow,
-    },
-    /// Move nothing and say nothing: the result stays on the HUD with the live thumbnail.
-    StayOnHud(ShowRefusal),
-}
-
-/// The outcome of `request` under `conditions`.
-#[must_use]
-pub fn show(conditions: &ShowConditions, request: &ShowRequest) -> ShowOutcome {
-    match decide(conditions) {
-        Ok(()) => ShowOutcome::Forward {
-            line: spoken_line(request.reason, &request.app),
-            shown: ShownWindow { shown: request.window, previous: request.foreground },
-        },
-        Err(refusal) => ShowOutcome::StayOnHud(refusal),
-    }
-}
-
 /// A window `Show` brought forward, journaled with the window that was in front before as its
 /// inverse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -281,40 +260,27 @@ mod tests {
         presentation: Some(PresentationState::Normal),
     };
 
-    fn request(reason: ShowReason, app: &str) -> ShowRequest {
-        ShowRequest {
-            reason,
-            window: WindowRef { hwnd: 20, pid: 2 },
-            app: AppName::from_index(app),
-            foreground: Some(WindowRef { hwnd: 10, pid: 1 }),
-        }
-    }
-
     fn line(reason: ShowReason, app: &str) -> String {
         spoken_line(reason, &AppName::from_index(app))
     }
 
     #[test]
-    fn show_while_the_user_types_is_refused_and_the_result_stays_on_the_hud() {
-        let render = request(ShowReason::Result, "DaVinci Resolve");
+    fn nothing_comes_forward_while_the_user_types_but_what_is_behind_may_change() {
         for ms in [0, 120, 1_999] {
             let typing = ShowConditions { idle: Some(Duration::from_millis(ms)), ..IDLE };
-            let outcome = show(&typing, &render);
-            assert_eq!(outcome, ShowOutcome::StayOnHud(ShowRefusal::UserActive), "{ms} ms");
+            assert_eq!(decide(&typing), Err(ShowRefusal::UserActive), "{ms} ms");
+            assert_eq!(decide_behind(&typing), Ok(()), "{ms} ms");
         }
-        let forward = ShowOutcome::Forward {
-            line: "Here's the result in DaVinci Resolve.".to_owned(),
-            shown: ShownWindow { shown: render.window, previous: render.foreground },
-        };
-        assert_eq!(show(&IDLE, &render), forward, "two seconds idle is enough");
+        assert_eq!(decide(&IDLE), Ok(()), "two seconds idle is enough");
         let away = ShowConditions { idle: Some(Duration::from_secs(600)), ..IDLE };
-        assert_eq!(show(&away, &render), forward, "away from the keyboard");
+        assert_eq!(decide(&away), Ok(()), "away from the keyboard");
     }
 
     #[test]
     fn a_call_or_a_presentation_keeps_the_window_where_it_is() {
         let call = ShowConditions { call: Some(true), ..IDLE };
         assert_eq!(decide(&call), Err(ShowRefusal::Call), "in a call");
+        assert_eq!(decide_behind(&call), Err(ShowRefusal::Call), "behind the others too");
         for state in [
             PresentationState::Busy,
             PresentationState::FullScreen,
@@ -323,6 +289,7 @@ mod tests {
         ] {
             let presenting = ShowConditions { presentation: Some(state), ..IDLE };
             assert_eq!(decide(&presenting), Err(ShowRefusal::Presenting(state)), "{state:?}");
+            assert_eq!(decide_behind(&presenting), decide(&presenting), "{state:?}");
         }
         let quiet = ShowConditions { presentation: Some(PresentationState::QuietHours), ..IDLE };
         assert_eq!(decide(&quiet), Ok(()), "quiet hours limit speech, not the screen");
@@ -339,6 +306,8 @@ mod tests {
         for (conditions, refusal) in cases {
             assert_eq!(decide(&conditions), Err(refusal), "{conditions:?}");
         }
+        let nobody_knows = decide_behind(&ShowConditions::default());
+        assert_eq!(nobody_knows, Err(ShowRefusal::CallUnknown));
         let both = ShowConditions { idle: Some(Duration::ZERO), call: Some(true), ..IDLE };
         assert_eq!(decide(&both), Err(ShowRefusal::UserActive), "the first refusal");
     }

@@ -1,8 +1,8 @@
 //! Eileen's HUD renderer on Windows (BUILD.md sections 2.9 and 3.4): `eileen-platform`'s
 //! `HudSurface` as the overlay and the strip, with Raw Input on the strip so only physical clicks
 //! count, `WDA_EXCLUDEFROMCAPTURE`, per-monitor DPI, the DWM live thumbnail and `WM_DROPFILES`
-//! for voice clips. A stub until WP8 builds it, after its renderer probe: every call answers
-//! `PlatformError::Unavailable`.
+//! for voice clips. A stub until WP8 builds it, after its renderer probe: there is no surface, and
+//! asking for one answers `PlatformError::Unavailable`.
 //!
 //! # Owns
 //!
@@ -22,8 +22,7 @@
 //! - Unsafe code only in a private `ffi` module, one operation per block (check 10).
 //! - The Raw Input module forwards only a "came from a device" flag, never a key code or a
 //!   pointer position (check 25).
-//! - The stub draws nothing and has no input (unit test
-//!   `tests::the_stub_surface_draws_nothing_and_has_no_input`, run on Windows).
+//! - The stub makes no surface (unit test `tests::there_is_no_surface_yet`, run on Windows).
 //!
 //! # Boundaries
 //!
@@ -56,42 +55,70 @@
 
 #![cfg(windows)]
 
-use eileen_contracts::desktop::Rect;
-use eileen_contracts::hud::HudInput;
-use eileen_platform::{DrawList, HudSurface, PlatformError};
+use std::rc::Rc;
+use std::time::Duration;
 
-/// What every stub call answers.
-const NOT_BUILT: PlatformError = PlatformError::Unavailable { what: "the HUD overlay" };
+use eileen_platform::PlatformError;
+use eileen_platform::hud::{Frame, HudEvent, HudSurface, HudWaker, Screen, TextMeasure};
 
-/// The overlay and the strip. A stub.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct WinHudSurface;
+/// The overlay and the strip. A stub, so there is none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WinHudSurface {}
+
+impl WinHudSurface {
+    /// The two windows on the primary monitor, showing nothing yet.
+    ///
+    /// # Errors
+    ///
+    /// [`PlatformError::Unavailable`] until WP8 builds them.
+    pub const fn new() -> Result<Self, PlatformError> {
+        Err(PlatformError::Unavailable { what: "the HUD overlay" })
+    }
+}
 
 impl HudSurface for WinHudSurface {
-    fn draw(&mut self, _list: &DrawList) -> Result<(), PlatformError> {
-        Err(NOT_BUILT)
+    fn text(&self) -> Rc<dyn TextMeasure> {
+        match *self {}
     }
 
-    fn set_watch(&mut self, _hwnd: Option<i64>, _rect: Rect) -> Result<(), PlatformError> {
-        Err(NOT_BUILT)
+    fn screen(&self) -> Screen {
+        match *self {}
     }
 
-    fn next_input(&mut self) -> Option<(HudInput, bool)> {
-        None
+    fn full_screen(&self) -> bool {
+        match *self {}
+    }
+
+    fn double_click(&self) -> Duration {
+        match *self {}
+    }
+
+    fn draw(&mut self, _frame: &Frame) -> Result<(), PlatformError> {
+        match *self {}
+    }
+
+    fn hide(&mut self) -> Result<(), PlatformError> {
+        match *self {}
+    }
+
+    fn wait(&mut self, _timeout: Option<Duration>) -> Result<HudEvent, PlatformError> {
+        match *self {}
+    }
+
+    fn waker(&self) -> HudWaker {
+        match *self {}
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use eileen_platform::{DrawList, HudSurface, PlatformError};
+    use eileen_platform::PlatformError;
 
     use super::WinHudSurface;
 
     #[test]
-    fn the_stub_surface_draws_nothing_and_has_no_input() {
-        let mut surface = WinHudSurface;
+    fn there_is_no_surface_yet() {
         let unavailable = PlatformError::Unavailable { what: "the HUD overlay" };
-        assert_eq!(surface.draw(&DrawList::default()), Err(unavailable), "nothing drawn");
-        assert!(surface.next_input().is_none(), "no input");
+        assert_eq!(WinHudSurface::new(), Err(unavailable));
     }
 }

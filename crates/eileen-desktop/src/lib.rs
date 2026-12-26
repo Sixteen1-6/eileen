@@ -35,10 +35,11 @@
 //!   9; WP5 acceptance 1 on the desktop).
 //! - Eileen's own hotkeys are blocked combos; typed text is redacted before any log (WP5
 //!   acceptance 10 tests both). A blocked combo refuses every chord with its key and at least
-//!   its modifiers, so holding another modifier never lowers a chord's tier (`keys`'s tests and
-//!   the `key_chord` fuzz target check it).
+//!   its modifiers, so another modifier never lowers a tier (`keys`'s tests, `key_chord`).
 //! - Every text leaves the server through `eileen_contracts::desktop::sanitize`, and of a private
 //!   window only its app and its place do (`server`'s tests).
+//! - Nobody but the user has a window come forward while they type, or any changed in a call or a
+//!   presentation (the same).
 //!
 //! # Boundaries
 //!
@@ -65,7 +66,6 @@
 //! - A browser page's category comes from its address bar's host, and from its title only when
 //!   the host is on no listed site: any page can put a site's name in its title, which only
 //!   makes its input stricter, and an edit left in the bar must not hide the site.
-//! - Desktop tests touch only windows the test created (owned fixtures such as `testpad`).
 //! - A hotkey the chord grammar cannot read is not refused by chord
 //!   ([`keys::KeyPolicy::unreadable`] lists it). That is safe only while the settings check
 //!   reads hotkeys with the same grammar.
