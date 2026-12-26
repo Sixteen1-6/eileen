@@ -7,10 +7,10 @@ use tokio::time::timeout;
 
 use super::{Bounds, Folder, HANG, colours, ended};
 
-/// An app of the test's own, with a green window as large as the first display. It ends when its
-/// folder holds no file called `open`, and after a minute in any case, so that a test which is
-/// killed leaves nothing on the screen. It is started as a click in the Dock starts one, because
-/// macOS lets no other come to the front by itself.
+/// An app of the test's own, with a green window as large as the first display. It does with the
+/// screen what the files in its folder say. It ends when there is none called `open`, and after a
+/// minute in any case, so that a test which is killed leaves nothing on the screen. It is started as
+/// a click in the Dock starts one, because macOS lets no other come to the front by itself.
 pub(super) struct OtherApp {
     folder: Folder,
     opened: Child,
@@ -19,7 +19,12 @@ pub(super) struct OtherApp {
 impl OtherApp {
     const SOURCE: &str = "
         ObjC.import('Cocoa');
+        ObjC.bindFunction('CGShieldingWindowLevel', ['int', []]);
+        ObjC.bindFunction('CGDisplayCapture', ['int', ['unsigned int']]);
+        ObjC.bindFunction('CGDisplayRelease', ['int', ['unsigned int']]);
+        ObjC.bindFunction('CGMainDisplayID', ['unsigned int', []]);
         const files = $.NSFileManager.defaultManager;
+        const has = name => files.fileExistsAtPath(FOLDER + name);
 
         function run() {
             const end = Date.now() + 60000;
@@ -30,15 +35,43 @@ impl OtherApp {
                 .initWithContentRectStyleMaskBackingDefer(frame, 15, 2, false);
             window.setReleasedWhenClosed(false);
             window.setBackgroundColor($.NSColor.greenColor);
+            window.setCollectionBehavior(1 << 7);
             window.makeKeyAndOrderFront(null);
-            while (files.fileExistsAtPath(FOLDER + 'open') && Date.now() < end) {
+            const isFull = () => (window.styleMask & 1 << 14) != 0;
+            let [film, options, moves, captured] = [null, 0, false, false];
+            while (has('open') && Date.now() < end) {
                 const soon = $.NSDate.dateWithTimeIntervalSinceNow(0.05);
                 const event = app.nextEventMatchingMaskUntilDateInModeDequeue(
                     0xffffffff, soon, $.NSDefaultRunLoopMode, true);
                 if (!event.isNil()) app.sendEvent(event);
-                const shows = app.active && (window.occlusionState & 1 << 1);
-                $(shows ? 'front' : '').writeToFileAtomicallyEncodingError(
-                    FOLDER + 'state', true, 4, null);
+                const asks = has('slides') ? 10 : has('own') ? 5 : 0;
+                if (asks != options) {
+                    options = asks;
+                    app.setPresentationOptions(options);
+                    window.setLevel(options == 10 ? $.CGShieldingWindowLevel() : 0);
+                }
+                if (has('captured') != captured) {
+                    const display = $.CGMainDisplayID();
+                    if (captured) $.CGDisplayRelease(display);
+                    captured = !captured && $.CGDisplayCapture(display) == 0;
+                }
+                if (has('full') != isFull() && !moves) {
+                    window.toggleFullScreen(null);
+                    moves = true;
+                }
+                if (has('full') == isFull()) moves = false;
+                if (has('film') != (film != null)) {
+                    const process = $.NSProcessInfo.processInfo;
+                    if (film) process.endActivity(film);
+                    film = has('film')
+                        ? process.beginActivityWithOptionsReason(2 ** 40 + 0xffffff, 'a film')
+                        : null;
+                }
+                const shows = app.active && (window.occlusionState & 1 << 1) != 0;
+                const state = [[shows, 'front'], [isFull(), 'full'], [film != null, 'film'],
+                    [options == 10, 'slides'], [captured, 'captured'], [options == 5, 'own']];
+                const words = state.filter(([is, _]) => is).map(([_, word]) => word).join(' ');
+                $(words).writeToFileAtomicallyEncodingError(FOLDER + 'state', true, 4, null);
             }
         }";
 
@@ -57,8 +90,17 @@ impl OtherApp {
         app
     }
 
-    /// Waits until it says this: `front` while its window shows in front. A shell looks twenty times
-    /// a second, so that the wait leaves the processor to the app.
+    /// Has it begin or end one of `full`, the system's full-screen mode, `own`, one of its own, as
+    /// many editors have it, `film`, `slides`, for which its window goes above all others, as some
+    /// games do it, and `captured`, which takes the display from every other app, as those games did
+    /// to give it another size.
+    pub(super) fn set(&self, what: &str, on: bool) {
+        let file = self.folder.path(what);
+        if on { std::fs::write(file, "") } else { std::fs::remove_file(file) }.unwrap();
+    }
+
+    /// Waits until it says this: `front` while its window shows in front, and which of the five are
+    /// on. A shell looks twenty times a second, so that the wait leaves the processor to the app.
     pub(super) async fn until(&self, says: &str) {
         const LOOKS: &str = "
             for _ in $(seq 300); do
@@ -85,7 +127,7 @@ impl OtherApp {
 
     /// Closes it, and waits until it has ended.
     pub(super) async fn quit(mut self) {
-        std::fs::remove_file(self.folder.path("open")).unwrap();
+        self.set("open", false);
         let status = timeout(HANG, self.opened.wait()).await.expect("a hang").unwrap();
         assert!(status.success(), "{status:?}");
     }

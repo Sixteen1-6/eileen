@@ -34,6 +34,8 @@ use crate::PlatformError;
 /// - The strip is above the overlay, so nothing the overlay draws can cover a control.
 /// - Both windows stay out of screenshots, recordings and shared screens as far as the system
 ///   lets them.
+/// - What a frame holds while an app has the monitor for itself ([`HudSurface::full_screen`]) shows
+///   above that app's windows, as far as the system lets it.
 /// - Nothing shows before the first [`HudSurface::draw`].
 pub trait HudSurface {
     /// The engine that draws the texts, which the layout asks how much room each of them takes.

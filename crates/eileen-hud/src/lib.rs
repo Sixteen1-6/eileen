@@ -64,8 +64,8 @@
 //!
 //! # Traps
 //!
-//! - The HUD hides in presentation and full-screen states, all but the bypass mode's bar; a test of
-//!   it must set that state.
+//! - The HUD hides while an app has the display for itself, all but the bypass mode's bar; a test
+//!   of that must set that state.
 //! - The `desktop` tests take the Mac's screen for some seconds: an app of their own covers it, and
 //!   a script moves the pointer onto the HUD and clicks.
 //!

@@ -19,6 +19,11 @@ messages! {
     MAKES_A_WINDOW: fn(Area, usize, usize, u8) -> Object;
 }
 
+// CoreGraphics/CGDirectDisplay.h, linked by `canvas`.
+unsafe extern "C" {
+    fn CGShieldingWindowLevel() -> i32;
+}
+
 // QuartzCore/CALayer.h.
 #[link(name = "QuartzCore", kind = "framework")]
 unsafe extern "C" {
@@ -40,6 +45,9 @@ pub(crate) struct Panel {
     window: Held,
     layer: Held,
     number: isize,
+    part: Part,
+    /// Whether it stands above whatever any app shows.
+    risen: bool,
     /// Where it was put, unless it is hidden.
     put: Option<Area>,
 }
@@ -48,7 +56,9 @@ impl Panel {
     /// A window that shows nothing yet, or `None` when there can be none. Only on the first thread
     /// of a process that is an app (`App::start`).
     pub(crate) fn new(part: Part) -> Option<Self> {
-        let window = without_frame()?;
+        /// `NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel`.
+        const STYLE: usize = 1 << 7;
+        let window = without_frame(c"NSPanel", STYLE)?;
         let panel = window.as_ptr();
         for (set, value) in part.looks() {
             // SAFETY: an `NSPanel`, each of whose setters here takes a `BOOL`.
@@ -65,7 +75,7 @@ impl Panel {
         let layer = hosted(panel)?;
         // SAFETY: an `NSPanel` that was not deferred, so it has a number.
         let number = unsafe { GIVES_INTEGER(panel, method(c"windowNumber")) };
-        Some(Self { window, layer, number, put: None })
+        Some(Self { window, layer, number, part, risen: false, put: None })
     }
 
     /// The number that an event names the window by.
@@ -89,6 +99,23 @@ impl Panel {
         unsafe { DOES(window, method(c"orderFrontRegardless")) };
         // The system may give it another place than `area`, which is no move of something else's.
         self.put = Some(self.area());
+    }
+
+    /// Has the window stand above whatever any app shows, or in its place above the windows of apps
+    /// again. An app that has the display for itself may put its own window above every level that is
+    /// for something else.
+    pub(crate) fn rise(&mut self, above_all: bool) {
+        if above_all == self.risen {
+            return;
+        }
+        // SAFETY: a function that takes nothing and only gives a number.
+        let shield = unsafe { CGShieldingWindowLevel() };
+        let own = self.part.level();
+        let above = isize::try_from(shield.saturating_add(1)).unwrap_or(own);
+        let level = if above_all { above } else { own };
+        // SAFETY: an `NSPanel`, whose setter takes a number of the header's.
+        unsafe { TAKES_INTEGER(self.window.as_ptr(), method(c"setLevel:"), level) };
+        self.risen = above_all;
     }
 
     /// Whether something else has moved it since it was shown. Nobody can drag it, but a program that
@@ -144,11 +171,19 @@ impl Part {
         both.into_iter().chain(through)
     }
 
-    /// The setters that take a number, with what they are set to.
-    const fn places(self) -> [(&'static CStr, isize); 4] {
+    /// Where the window stands among those of other apps.
+    const fn level(self) -> isize {
         /// `NSStatusWindowLevel`: above every app's windows, the Dock and the menu bar, and under
         /// open menus.
         const LEVEL: isize = 25;
+        match self {
+            Self::Overlay => LEVEL,
+            Self::Strip => LEVEL + 1,
+        }
+    }
+
+    /// The setters that take a number, with what they are set to.
+    const fn places(self) -> [(&'static CStr, isize); 4] {
         /// `NSWindowCollectionBehaviorCanJoinAllSpaces`, `...Stationary`, `...IgnoresCycle` and
         /// `...FullScreenAuxiliary`.
         const EVERYWHERE: isize = 1 | 1 << 4 | 1 << 6 | 1 << 8;
@@ -156,12 +191,8 @@ impl Part {
         const AT_ONCE: isize = 2;
         /// `NSWindowSharingNone`.
         const NOT_SHARED: isize = 0;
-        let level = match self {
-            Self::Overlay => LEVEL,
-            Self::Strip => LEVEL + 1,
-        };
         [
-            (c"setLevel:", level),
+            (c"setLevel:", self.level()),
             (c"setCollectionBehavior:", EVERYWHERE),
             (c"setAnimationBehavior:", AT_ONCE),
             (c"setSharingType:", NOT_SHARED),
@@ -169,23 +200,21 @@ impl Part {
     }
 }
 
-/// A new panel with neither frame nor title, which does not show yet, or `None` when there can be
-/// none.
-fn without_frame() -> Option<Held> {
-    /// `NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel`.
-    const STYLE: usize = 1 << 7;
+/// A new window of this class and of a style that has neither frame nor title, which does not show
+/// yet, or `None` when there can be none.
+pub(super) fn without_frame(kind: &CStr, style: usize) -> Option<Held> {
     /// `NSBackingStoreBuffered`.
     const BUFFERED: usize = 2;
     const NOTHING: Area = Area { x: 0.0, y: 0.0, w: 1.0, h: 1.0 };
     // SAFETY: every class has `alloc`; what it gives goes to an `init` at once, which takes over
     // its reference.
-    let new = unsafe { GIVES(class(c"NSPanel")?, method(c"alloc")) };
+    let new = unsafe { GIVES(class(kind)?, method(c"alloc")) };
     let init = method(c"initWithContentRect:styleMask:backing:defer:");
-    // SAFETY: a new panel, with a store of the header's, made at once.
-    let panel = Held::new(unsafe { MAKES_A_WINDOW(new, init, NOTHING, STYLE, BUFFERED, 0) })?;
-    // SAFETY: an `NSPanel`, whose one reference is the one that this holds.
-    unsafe { TAKES_BOOL(panel.as_ptr(), method(c"setReleasedWhenClosed:"), 0) };
-    Some(panel)
+    // SAFETY: a new window, with a store of the header's, made at once.
+    let window = Held::new(unsafe { MAKES_A_WINDOW(new, init, NOTHING, style, BUFFERED, 0) })?;
+    // SAFETY: an `NSWindow`, whose one reference is the one that this holds.
+    unsafe { TAKES_BOOL(window.as_ptr(), method(c"setReleasedWhenClosed:"), 0) };
+    Some(window)
 }
 
 /// Gives the window's view a layer whose contents are the HUD's to set, and the view never draws.

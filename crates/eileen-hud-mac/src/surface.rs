@@ -1,5 +1,5 @@
-//! The two windows on the first display: what each of them shows, when it is drawn anew, and what a
-//! click on the strip hits.
+//! The two windows on the first display: what each of them shows, when it is drawn anew, when an app
+//! has the display for itself, and what a click on the strip hits.
 
 use std::fmt;
 use std::rc::Rc;
@@ -13,13 +13,17 @@ use eileen_trace::names;
 
 use crate::ffi::{
     App, Display, Event, Panel, Part, Picture, Pool, Source, Until, at_once, display, double_click,
-    waker,
+    waker, wide_app_keeps_awake,
 };
 use crate::paint::paint;
 use crate::text::CoreText;
 
 /// How far apart the two clicks of a double click may be when the system does not say.
 const DOUBLE_CLICK: Duration = Duration::from_millis(500);
+
+/// How often the HUD looks for a film while an app in full-screen mode has the display. The system
+/// tells nobody when one starts or ends.
+const LOOKS: Duration = Duration::from_secs(2);
 
 /// The overlay and the strip on macOS.
 pub struct MacHudSurface {
@@ -28,6 +32,12 @@ pub struct MacHudSurface {
     display: Display,
     overlay: Window,
     strip: Window,
+    /// Whether the app in full-screen mode shows a film, and when to look again. `None` while no such
+    /// app has the display.
+    film: Option<(bool, Until)>,
+    /// Whether the HUD was told that an app has the display for itself. It is until the first wait,
+    /// since the system takes a moment to say that none has.
+    covered: bool,
 }
 
 /// One of the two windows and the layer it shows, if any.
@@ -38,7 +48,10 @@ struct Window {
 
 impl fmt::Debug for MacHudSurface {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("MacHudSurface").field("display", &self.display).finish_non_exhaustive()
+        f.debug_struct("MacHudSurface")
+            .field("display", &self.display)
+            .field("covered", &self.covered)
+            .finish_non_exhaustive()
     }
 }
 
@@ -53,6 +66,7 @@ impl MacHudSurface {
     pub fn new() -> Result<Self, PlatformError> {
         let _pool = Pool::new();
         let app = App::start()?;
+        app.settle();
         let display = display().ok_or(PlatformError::Unavailable { what: "a display" })?;
         Ok(Self {
             app,
@@ -60,6 +74,8 @@ impl MacHudSurface {
             display,
             overlay: Window::new(Part::Overlay)?,
             strip: Window::new(Part::Strip)?,
+            film: None,
+            covered: true,
         })
     }
 
@@ -71,8 +87,8 @@ impl MacHudSurface {
         self.strip.panel.share();
     }
 
-    /// What changed about the windows or the display since the HUD was last told: one thing at a time,
-    /// and the next when it asks again.
+    /// What changed about the windows, the display or who has it since the HUD was last told: one thing
+    /// at a time, and the next when it asks again.
     fn change(&mut self) -> Option<HudEvent> {
         if self.overlay.panel.has_moved() || self.strip.panel.has_moved() {
             (self.overlay.shows, self.strip.shows) = (None, None);
@@ -80,16 +96,36 @@ impl MacHudSurface {
         }
         // With no display at all, as while a laptop's lid is closed, the last one is as good.
         let display = display().unwrap_or(self.display);
-        if display == self.display {
-            return None;
+        if display != self.display {
+            if (display.scale - self.display.scale).abs() > f64::EPSILON {
+                self.text.rescale(display.scale);
+            }
+            self.display = display;
+            self.app.follow();
+            // What the windows show is where the last display had it.
+            (self.overlay.shows, self.strip.shows) = (None, None);
+            return Some(HudEvent::Screen(self.screen()));
         }
-        if (display.scale - self.display.scale).abs() > f64::EPSILON {
-            self.text.rescale(display.scale);
+        let covered = self.is_covered();
+        (covered != self.covered).then(|| {
+            self.covered = covered;
+            HudEvent::FullScreen(covered)
+        })
+    }
+
+    /// Whether an app has the display for itself: the one in front hides the menu bar, or one in
+    /// full-screen mode keeps the display awake, as for a film. Full-screen mode alone is where many
+    /// people work all day.
+    fn is_covered(&mut self) -> bool {
+        if !self.app.follows(&self.display) {
+            self.app.follow();
         }
-        self.display = display;
-        // What the windows show is where the last display had it.
-        (self.overlay.shows, self.strip.shows) = (None, None);
-        Some(HudEvent::Screen(self.screen()))
+        if !self.app.full_screen() {
+            self.film = None;
+        } else if self.film.is_none_or(|(_, look)| look.is_over()) {
+            self.film = Some((wide_app_keeps_awake(self.display.whole), Until::after(LOOKS)));
+        }
+        self.app.hides_the_menu_bar() || matches!(self.film, Some((true, _)))
     }
 
     /// One turn of a wait: what ends it, or `None` when it goes on.
@@ -99,7 +135,8 @@ impl MacHudSurface {
         if let Some(event) = self.change() {
             return Some(event);
         }
-        match self.app.next(until) {
+        let look = self.film.map_or(until, |(_, look)| until.min(look));
+        match self.app.next(look) {
             None => until.is_over().then_some(HudEvent::Nothing),
             Some(Event::Woken) => Some(HudEvent::Nothing),
             Some(Event::Down { window, at, age, source: Source { pid, device } })
@@ -125,9 +162,8 @@ impl HudSurface for MacHudSurface {
         self.display.screen()
     }
 
-    /// Nothing here looks for such an app yet.
     fn full_screen(&self) -> bool {
-        false
+        self.covered
     }
 
     fn double_click(&self) -> Duration {
@@ -137,7 +173,7 @@ impl HudSurface for MacHudSurface {
 
     fn draw(&mut self, frame: &Frame) -> Result<(), PlatformError> {
         let _pool = Pool::new();
-        let Self { text, display, overlay, strip, .. } = self;
+        let Self { text, display, overlay, strip, covered, .. } = self;
         let overlay_changes = overlay.change(&frame.overlay, display, text)?;
         let strip_changes = strip.change(&frame.strip, display, text)?;
         text.drawn();
@@ -145,6 +181,9 @@ impl HudSurface for MacHudSurface {
             overlay.show(&frame.overlay, overlay_changes, display);
             strip.show(&frame.strip, strip_changes, display);
         });
+        // What still shows over an app that has the display is the bar of the bypass mode, and the
+        // app's window must not cover it.
+        strip.panel.rise(*covered);
         Ok(())
     }
 
