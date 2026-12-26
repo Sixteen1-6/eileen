@@ -34,7 +34,11 @@ impl Shared {
 
     /// What the system says of a presentation, or that the user records. No system says that itself,
     /// so an app for it counts while it has a window. One in the tray may wait there all day.
-    fn or_recording(&self, state: PresentationState, windows: &[WindowInfo]) -> PresentationState {
+    pub(super) fn or_recording(
+        &self,
+        state: PresentationState,
+        windows: &[WindowInfo],
+    ) -> PresentationState {
         let records = |window: &WindowInfo| self.categories.is_recorder(&window.process);
         let is_recording = !presents(state) && windows.iter().any(records);
         if is_recording { PresentationState::Recording } else { state }

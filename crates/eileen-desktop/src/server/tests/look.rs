@@ -70,7 +70,7 @@ async fn the_state_says_what_the_user_is_looking_at() {
     let desktop = Desktop::new();
     at_work(&desktop);
     *lock(&desktop.screen.fake.presentation) = PresentationState::Presentation;
-    desktop.screen.fake.mic_elsewhere.store(true, std::sync::atomic::Ordering::SeqCst);
+    desktop.screen.fake.mic_elsewhere.store(true, Ordering::SeqCst);
     for (args, with_places) in [(full(), true), (summary(), false)] {
         let answer = desktop.call("desktop_state", args).await;
         let expected = format!(
@@ -122,7 +122,7 @@ async fn a_state_has_a_number_that_goes_up_when_something_is_different() {
         &|screen| screen.focus(page.clone(), "Dear Bob"),
         &|screen| screen.focus(page.clone(), "Dear Bob\u{fffc}"),
         &|screen| screen.focus(element(&letter, "Document", "Page 2"), "Dear Bob\u{fffc}"),
-        &|screen| screen.fake.mic_elsewhere.store(true, std::sync::atomic::Ordering::SeqCst),
+        &|screen| screen.fake.mic_elsewhere.store(true, Ordering::SeqCst),
         &|screen| lock(&screen.fake.monitors)[0].friendly_name = "Dell".to_owned(),
         &|screen| lock(&screen.fake.windows)[2].title = Untrusted::new("Another song".to_owned()),
         &|screen| screen.fail("presentation", PlatformError::Os { call: "SHQuery", code: 5 }),
@@ -182,7 +182,7 @@ async fn what_cannot_be_read_is_named_and_never_taken_for_nothing() {
         let desktop = Desktop::new();
         at_work(&desktop);
         *lock(&desktop.screen.fake.presentation) = PresentationState::Presentation;
-        desktop.screen.fake.mic_elsewhere.store(true, std::sync::atomic::Ordering::SeqCst);
+        desktop.screen.fake.mic_elsewhere.store(true, Ordering::SeqCst);
         let all = desktop.say("desktop_state", summary()).await;
         desktop.screen.asked();
         desktop.screen.fail(question, why);
