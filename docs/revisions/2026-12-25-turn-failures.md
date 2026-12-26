@@ -15,7 +15,10 @@ nothing.
   CLI goes on, and says "Let me start again." when it asks for the whole answer anew.
 - Section 3.3.3 gains a `Service` event for the brain and for a worker, with `FailedCall` and
   `ServiceProblem`, and `PlanUsage.on_credits`, which says that an answer costs paid usage credits.
-  What Eileen does then is not decided here. Section 3.3.4 gains the error kind `NoAnswer`.
+  Section 3.3.4 gains the error kind `NoAnswer`.
+- Section 2.3 says what happens once credits pay: Eileen gives the answer that told her so, then stops
+  and asks, and goes on only after the user's yes (the owner's choice, OWNER-DIRECTION.md 2026-12-25).
+  It is built last, in a pull request of its own.
 - Section 3.3.8 says what gives each problem, when a retry starts the answer over, and that one no
   longer extends the 30 seconds of silence of a turn that was interrupted.
 - A worker whose CLI is missing gets a refusal of its own, `CliNotFound` (sections 3.3.3 and 3.3.8),

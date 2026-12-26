@@ -96,9 +96,10 @@ impl Asked {
                 *instance == self.instance && *turn == self.turn
             }
             BrainEvent::Exited { instance, .. } => *instance == self.instance,
-            BrainEvent::Ready { .. } | BrainEvent::TextDelta { .. } | BrainEvent::RateLimit(_) => {
-                false
-            }
+            BrainEvent::Ready { .. }
+            | BrainEvent::TextDelta { .. }
+            | BrainEvent::RateLimit(_)
+            | BrainEvent::Service { .. } => false,
         }
     }
 
