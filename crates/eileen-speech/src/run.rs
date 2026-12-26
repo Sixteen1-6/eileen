@@ -147,10 +147,10 @@ where
     V: VoiceActivity,
     D: TurnDetector,
 {
-    let Loaded { ears, detector, voice, threads } = loaded;
+    let Loaded { ears, detector, voice, judge, threads } = loaded;
     runtime.block_on(async {
         let speaking = Speaking::new(voice, Instant::now());
-        let mut stages = Speech::new(Listening::new(ears, detector, turns), speaking);
+        let mut stages = Speech::new(Listening::new(ears, detector, turns), speaking, judge);
         let served = async {
             let (from_core, to_core) = tokio::io::split(connect(&OsPipe(pipe), core).await?);
             tracing::info!("connected to the core");
