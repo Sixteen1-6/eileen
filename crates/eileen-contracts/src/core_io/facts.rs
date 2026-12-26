@@ -43,7 +43,8 @@ pub struct GitFact {
     pub folder: u16,
     /// The git directory.
     pub git_dir: Personal<String>,
-    /// Whether it is the job's own repository.
+    /// Whether it is the job's own: the repository that the job started with, or one whose git
+    /// directory lies below that one's, as a submodule's does.
     pub job_repo: bool,
     /// Whether it has hooks.
     pub has_hooks: bool,

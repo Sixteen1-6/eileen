@@ -1,0 +1,5 @@
+git -C tree statusÿgitdir: ../main/worktrees/w
+ÿref: refs/heads/main
+ÿ../..
+ÿ[core]
+	bare = false
