@@ -31,8 +31,9 @@
 //!   cloneable: the key and the level of each, what becomes of its calls, and how a stop closes
 //!   the tools to it and tells it to stop. `Core::step` does not use it yet.
 //! - The `UserError`s the core builds, with their sentences (`user_error`), put on the bus: the
-//!   primary brain stopped by itself, speech has no voice, and `JobKindUnavailable`, the refusal of
-//!   an `ml_project` dispatch before routing and admission, its sentence also the call's result.
+//!   primary brain process stopped by itself, speech has no voice, a question ended since the model
+//!   gave it no answer or not all of one, and `JobKindUnavailable`, the refusal of an `ml_project`
+//!   dispatch before routing and admission, its sentence also the call's result.
 //! - [`CorePorts`] and [`CoreConfig`]: what the runtime hands the core at start, with
 //!   [`LocalTime`], the PC's offsets from UTC and when they change.
 //! - [`shell`], pure, not used yet: a worker's command line read as every shell reads it, with
@@ -66,7 +67,9 @@
 //!   was cut off by a command with nothing said show the same way.
 //! - Every question to the brain ends, and by then something was said or shown for it: the answer,
 //!   what the brain did, why there is none, or the words of an unsure turn greyed (invariant 19).
-//!   Text without a letter or a digit counts as nothing, since the voice is silent on it.
+//!   Text without a letter or a digit counts as nothing, since the voice is silent on it. When its
+//!   calls to the model get no answer the HUD says so, and it ends with the reason within ten
+//!   seconds of the first.
 //! - Barge-in ducks at the first window, pauses at the third consecutive one and resolves within
 //!   600 ms of the pause (invariant 2); the brain is told exactly the heard prefix (invariant 3).
 //! - Mute and calls silence speech and earcons (invariant 9). During a call only speech that
@@ -316,6 +319,8 @@ enum TimerKind {
     Greyed,
     /// The reply's screen lines held back by the panel's limit of ten changes a second.
     Panel,
+    /// A question's calls to the model have failed for long enough.
+    Patience,
 }
 
 /// The core's timers.
@@ -763,6 +768,7 @@ impl Core {
             Some(TimerKind::Brain) => self.brain_timer(cx),
             Some(TimerKind::Greyed) => self.hud.ungrey(),
             Some(TimerKind::Panel) => self.show_screen(cx, ScreenPart::Lines),
+            Some(TimerKind::Patience) => self.brain_patience_over(cx),
             Some(TimerKind::Announce | TimerKind::WorkerHooks) | None => {}
         }
     }

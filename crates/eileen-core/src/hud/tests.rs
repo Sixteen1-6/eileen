@@ -137,3 +137,45 @@ fn text_is_added_only_to_a_line_of_the_same_owner() {
         "a reply's text never follows another message"
     );
 }
+
+#[test]
+fn the_last_texts_of_a_line_can_be_taken_back() {
+    let line = |texts: &[&str]| {
+        let mut hud = Hud::default();
+        for text in texts {
+            hud.append(reply(), text);
+        }
+        hud
+    };
+    let bytes = |texts: &[&str]| texts.iter().map(|text| text.len() + 1).sum::<usize>();
+    let (one, two, three) = ("Rivers carry water.", "Sie flie\u{df}en.", "They feed lakes.");
+    for (taken, left, had_all) in [
+        (&[][..], Some("Rivers carry water. Sie flie\u{df}en. They feed lakes."), true),
+        (&[three], Some("Rivers carry water. Sie flie\u{df}en."), true),
+        (&[two, three], Some(one), true),
+        (&[one, two, three], None, true),
+        (&[one, one, two, three], None, false),
+    ] {
+        let mut hud = line(&[one, two, three]);
+        assert_eq!(hud.take_back_last(reply(), bytes(taken)), had_all, "{taken:?}");
+        assert_eq!(hud.line(), left, "{taken:?}");
+    }
+
+    // What a full line had no room for goes first, and then it takes more again.
+    let long = "Rivers carry water. ".repeat(LINE_MAX_BYTES / 40);
+    let long = long.trim();
+    let mut hud = line(&[one, long, long, long]);
+    let full = hud.line().unwrap_or_default().to_owned();
+    assert!(full.ends_with(CUT));
+    assert!(hud.take_back_last(reply(), bytes(&[long])));
+    assert_eq!(hud.line(), Some(full.as_str()), "the last had no room at all");
+    assert!(hud.take_back_last(reply(), bytes(&[long])));
+    assert_eq!(hud.line(), Some(format!("{one} {long}").as_str()));
+    hud.append(reply(), two);
+    assert_eq!(hud.line(), Some(format!("{one} {long} {two}").as_str()));
+
+    let mut hud = line(&[one]);
+    let other = Owner::turn(TurnId::from_parts(1, 2));
+    assert!(!hud.take_back_last(other, 5), "it is another's");
+    assert_eq!(hud.line(), Some(one));
+}
