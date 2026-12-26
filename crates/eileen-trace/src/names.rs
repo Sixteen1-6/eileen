@@ -251,7 +251,8 @@ names! {
     /// speech process, so it opens neither (`no_speech`). Once at start.
     SOUND_UNSERVED = "sound.unserved", Event, "core", parents: [Any], outlives: false, fields: ["reason"];
     /// A run's real microphone and speakers, in words for the person at it: one line at start
-    /// without fields, then one each time the `device` stops working or works again.
+    /// without fields, then one each time the `device` stops working or works again, or another
+    /// program takes the microphone or lets go of it.
     SOUND_DEVICE = "sound.device", Event, "core", parents: [Any], outlives: false, fields: ["device", "state"];
     /// A part of the harness's configuration could not be found at start: the shim or the
     /// `claude` executable, without which a session's start refuses, or the jobs folder, without

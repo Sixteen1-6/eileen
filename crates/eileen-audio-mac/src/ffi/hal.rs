@@ -98,9 +98,13 @@ impl Way {
     }
 }
 
-/// A property of a device's way in.
+/// A property of one way of a device, or of a process.
+pub(super) const fn one_way(way: Way, selector: [u8; 4]) -> Address {
+    Address { selector: code(selector), scope: way.scope(), element: 0 }
+}
+
 const fn input(selector: [u8; 4]) -> Address {
-    Address { selector: code(selector), scope: Way::In.scope(), element: 0 }
+    one_way(Way::In, selector)
 }
 
 /// A C value a property is read into: whatever Core Audio writes there is one, and so is what is

@@ -284,6 +284,12 @@ fn eileen_run_wires_every_component() {
     }
     assert_eq!(names, expected, "the components of a normal run");
 
+    // Where the system can say what other programs do with sound, one more tells the core.
+    let sound = Sound { elsewhere: Some(Arc::new(|| None)), ..Sound::default() };
+    let with = wiring::components(&platform, eileen_harness::unwired(), Speech::default(), sound);
+    assert_eq!(with.len(), names.len() + 1);
+    assert!(with.iter().any(|component| component.name() == "elsewhere"), "it is not started");
+
     // The harness itself reads the machine (its CLI, its folders), so only the responder is
     // made here; `wiring::endpoints` and `harness::config` are tested on their own.
     with_root(|root| {
