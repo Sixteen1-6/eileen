@@ -173,6 +173,29 @@ async fn a_question_for_the_person_is_listed_behind_another_app_too() {
     asks.quit().await;
 }
 
+/// The first one is on nobody's list of browsers, and came after the first look at what is open. The
+/// second one does not say which app it is.
+#[tokio::test]
+async fn an_app_that_may_open_web_pages_keeps_its_titles_to_itself() {
+    let app = App::open("Reads Files", &["window:100,120,500,400"]).await;
+    let seen = |app| {
+        let one = |listed: WindowInfo| (listed.title.get().clone(), listed.is_private);
+        of(app).into_iter().map(one).collect::<Vec<_>>()
+    };
+    assert_eq!(seen(&app), [("window".to_owned(), false)]);
+    let browser = App::open_browser("Opens Pages", &["window:160,180,500,400"]).await;
+    let unnamed = App::open_unnamed("Says Nothing", &["window:220,240,500,400"]).await;
+    let kept_to_itself = [(String::new(), true)];
+    assert_eq!(seen(&browser), kept_to_itself);
+    assert_eq!(seen(&unnamed), kept_to_itself);
+    let window = WindowRef { hwnd: unnamed.windows[0], pid: unnamed.pid };
+    assert_eq!(SCREEN.app_id(window).unwrap(), None);
+    assert_eq!(seen(&app), [("window".to_owned(), false)]);
+    unnamed.quit().await;
+    browser.quit().await;
+    app.quit().await;
+}
+
 /// While nothing asks for the user's finger or password, no window says that something does: such a
 /// one keeps Eileen from every other window.
 #[test]
