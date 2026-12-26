@@ -50,6 +50,8 @@ On `main` at ce7903419, debug build. The steps' own commands, taken out of LINUX
   me again."
 - In these four runs the first sound over -45 dBFS came 85 to 137 ms later after the question's true
   end than the log's number says.
+- Run once more each way with `main` at d972b5fef merged in: the same words heard and answered, and
+  0 at the end. With the script `first_sound_ms` was 695, 1373 and 668, in the order of the steps.
 - Not tried: Ubuntu 26.04 and its Python 3.14 (3.12 ran here), `aplay`, real speakers, GNOME's
   dialog, the real `claude` and a release build.
 
