@@ -423,6 +423,7 @@ impl Speech {
             | SpeechCmd::SetHotwords { .. }
             | SpeechCmd::Embed { .. }
             | SpeechCmd::Check { .. }
+            | SpeechCmd::Judge { .. }
             | SpeechCmd::LoadModel { .. }
             | SpeechCmd::UnloadModel { .. }
             | SpeechCmd::Enroll { .. }
