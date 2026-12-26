@@ -1,13 +1,14 @@
-//! Calls to the model that get no answer though the brain runs (the fault
-//! [`crate::faults::BRAIN_NO_ANSWER`]), told as the harness tells them (BUILD.md section 3.3.8): a
-//! `Service` for each that fails, with how long the vendor's CLI waits before it tries again, or
-//! with no wait when it gives up, and one with nothing failed once a call gets through.
+//! Calls to the model that get no answer though the brain or the worker runs (the faults
+//! [`crate::faults::BRAIN_NO_ANSWER`] and [`crate::faults::WORKER_NO_ANSWER`]), told as the harness
+//! tells them (BUILD.md section 3.3.8): a `Service` for each that fails, with how long the vendor's
+//! CLI waits before it tries again, or with no wait when it gives up, and one with nothing failed
+//! once a call gets through.
 
 use eileen_contracts::core_io::Input;
-use eileen_contracts::harness::{BrainEvent, FailedCall, ServiceProblem};
+use eileen_contracts::harness::{FailedCall, ServiceProblem};
 use eileen_contracts::ids::WallTime;
 
-use super::{Due, Sent};
+use super::Due;
 
 /// The CLI's first wait before it tries a call again, ms; each one after is twice as long, up to
 /// the longest.
@@ -75,7 +76,7 @@ impl Came {
 pub enum Then {
     /// So many tries fail, and the next one gets through.
     Passes(u32),
-    /// So many tries fail, and nothing is heard of the next one until the harness ends the turn.
+    /// So many tries fail, and nothing is heard of the next one until the turn ends in an error.
     Hangs(u32),
     /// Every try fails, until the CLI gives up.
     Lasts,
@@ -113,14 +114,17 @@ impl Outage {
         Self { problem, then, came }
     }
 
-    /// Schedules what is told of the calls of `sent`, the first of which fails at `at`. `Ok` has
-    /// when one gets through, and `Err` when the turn ends without that.
-    pub(super) fn schedule(self, mut at: u64, sent: Sent, due: &mut Due) -> Result<u64, u64> {
+    /// Schedules what is told of a turn's calls, the first of which fails at `at`, each as the
+    /// input that `told` makes of it. `Ok` has when one gets through, and `Err` when the turn ends
+    /// without that.
+    pub(super) fn schedule(
+        self,
+        mut at: u64,
+        told: impl Fn(Option<FailedCall>) -> Input,
+        due: &mut Due,
+    ) -> Result<u64, u64> {
         let Self { problem, then, .. } = self;
-        let mut tell = |at, failed| {
-            let told = BrainEvent::Service { instance: sent.number, turn: sent.turn, failed };
-            due.schedule(at, Input::Brain(told));
-        };
+        let mut tell = |at, failed| due.schedule(at, told(failed));
         let tries = match then {
             Then::Passes(tries) | Then::Hangs(tries) => tries,
             Then::Lasts => TRIES,
@@ -152,12 +156,14 @@ impl Outage {
 #[cfg(test)]
 mod tests {
     use eileen_contracts::core_io::Input;
-    use eileen_contracts::harness::{BrainEvent, ServiceProblem};
-    use eileen_contracts::ids::{TurnId, WallTime};
-    use eileen_contracts::jobs::TurnAuthority;
+    use eileen_contracts::harness::{
+        BrainEvent, JobBinding, ServiceProblem, WorkerCmd, WorkerEvent,
+    };
+    use eileen_contracts::ids::{JobId, TraceCtx, TurnId, WallTime, WorkerSessionId};
+    use eileen_contracts::jobs::{JobKind, TurnAuthority};
 
     use super::{Came, Outage, Then};
-    use crate::parts::{Due, Sent};
+    use crate::parts::{Due, Sent, WorkerFault, Workers};
 
     /// A call: when it failed and how long the CLI waits, or when it got through.
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -173,7 +179,7 @@ mod tests {
         let sent = Sent { number: 1, turn, authority: TurnAuthority::Addressed };
         let outage = Outage { problem: ServiceProblem::Busy, then, came: Came::Nothing };
         let mut due = Due::default();
-        let end = outage.schedule(1_000, sent, &mut due);
+        let end = outage.schedule(1_000, sent.calls(), &mut due);
         let mut calls = Vec::new();
         while let Some(at) = due.next_at() {
             if let Some(Input::Brain(BrainEvent::Service { failed, .. })) = due.pop(at) {
@@ -200,6 +206,64 @@ mod tests {
         let short = [500, 1_000, 2_000, 4_000, 8_000, 16_000].map(Some);
         assert_eq!(waits, [&short[..], &long[..], &[None]].concat());
         assert_eq!((calls.last(), end), (Some(&Failed(160_500, None)), Err(160_500)));
+    }
+
+    /// What the session of a job that meets such an outage tells, until `interrupted_at` if given.
+    fn job(then: Then, came: Came, interrupted_at: Option<u64>) -> Vec<(u64, &'static str)> {
+        let outage = Outage { problem: ServiceProblem::Busy, then, came };
+        let session = WorkerSessionId::from_parts(1, 1);
+        let bind = WorkerCmd::Bind(JobBinding {
+            job: JobId::from_parts(1, 1),
+            kind: JobKind::General,
+            task: "write the report".to_owned(),
+            skill: None,
+            inline_skill: None,
+            facts: Vec::new(),
+            trace: TraceCtx::default(),
+        });
+        let (mut workers, mut due) = (Workers::default(), Due::default());
+        workers.command(0, session, &bind, WorkerFault::NoAnswer(outage), &mut due);
+        let mut told = Vec::new();
+        while let Some(at) = due.next_at() {
+            if let Some(now) = interrupted_at.filter(|now| at > *now)
+                && !told.contains(&(now, "interrupt"))
+            {
+                workers.command(now, session, &WorkerCmd::Interrupt, WorkerFault::None, &mut due);
+                told.push((now, "interrupt"));
+                continue;
+            }
+            let name = match due.pop(at) {
+                Some(Input::Hook(..)) => "write",
+                Some(Input::Worker(_, WorkerEvent::Init { .. })) => "init",
+                Some(Input::Worker(_, WorkerEvent::Service { failed: Some(_) })) => "no answer",
+                Some(Input::Worker(_, WorkerEvent::Service { failed: None })) => "through",
+                Some(Input::Worker(_, WorkerEvent::TurnDone { is_error: true, .. })) => "failed",
+                Some(Input::Worker(_, WorkerEvent::TurnDone { .. })) => "done",
+                other => panic!("{other:?}"),
+            };
+            told.push((at, name));
+        }
+        told
+    }
+
+    #[test]
+    fn a_jobs_work_waits_for_the_call_that_gets_through() {
+        let first_call = [(100, "init"), (100, "no answer"), (600, "no answer")];
+        let rest = [(1_600, "through"), (1_800, "write"), (2_700, "done")];
+        assert_eq!(job(Then::Passes(2), Came::Nothing, None), [first_call, rest].concat());
+        let after_its_write = [(100, "init"), (300, "write"), (300, "no answer")];
+        let rest = [(800, "no answer"), (1_800, "through"), (2_700, "done")];
+        assert_eq!(job(Then::Passes(2), Came::FirstText, None), [after_its_write, rest].concat());
+        let given_up = [(100, "init"), (100, "no answer"), (100, "failed")];
+        assert_eq!(job(Then::GivenUp, Came::Nothing, None), given_up);
+        let given_up = [&after_its_write[..], &[(300, "failed")]].concat();
+        assert_eq!(job(Then::GivenUp, Came::FirstText, None), given_up);
+        let stopped = [&first_call[..], &[(700, "interrupt"), (750, "failed")]].concat();
+        assert_eq!(
+            job(Then::Lasts, Came::Nothing, Some(700)),
+            stopped,
+            "nothing more of that turn"
+        );
     }
 
     /// What the invariants say of a question whose calls fail holds for no more than what is drawn.

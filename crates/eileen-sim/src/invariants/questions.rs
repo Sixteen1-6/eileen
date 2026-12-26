@@ -59,7 +59,7 @@ use eileen_contracts::speech::SpeechCmd;
 
 use super::anew::Messages;
 use super::says_something;
-use super::service::{Calls, Outage, cause};
+use super::service::{Calls, Outage, cause, cause_named};
 use super::speaker::{AFTER_A_CALL, Speaker};
 use super::speeds::deep_answer_asked_for;
 use crate::parts::UNSURE;
@@ -288,10 +288,11 @@ struct Step {
     wrong: Option<(&'static str, TurnId)>,
     /// The question whose answer came on the HUD's line while she could have said it.
     unspoken: Option<TurnId>,
-    /// The job whose end the bus just heard of, the one that came to something, and the question of
-    /// the deep answer that ended.
+    /// The job whose end the bus just heard of, the one that came to something, the one that failed
+    /// for a cause outside it, and the question of the deep answer that ended.
     over: Option<JobId>,
     found: Option<JobId>,
+    unserved: Option<JobId>,
     deep_answer: Option<(JobId, TurnId)>,
 }
 
@@ -508,10 +509,10 @@ impl QuestionWatch {
                 self.step.taken_back = self.asked.take();
                 let taken_back = self.step.taken_back.as_ref();
                 self.step.calls = taken_back.map(|asked| asked.calls.replaced());
-                // Text that is new on the HUD says why the core gave up on it, or is the rest of an
-                // older reply that "go on" plays.
+                // Text that is new on the HUD says why the core gave up on it, or is about what
+                // took its place: the rest of an older reply, say, that "go on" plays.
                 let waited = taken_back.is_some_and(|asked| asked.calls.problem().is_some());
-                self.step.answering |= waited && !self.step.goes_on;
+                self.step.answering |= waited && !self.step.goes_on && !self.step.replaced;
             }
             Effect::ToolReply { result, .. } if self.step.asks && !result.is_error => {
                 if let Some(asked) = &mut self.asked {
@@ -607,8 +608,9 @@ impl QuestionWatch {
             if says_something(summary.get()) {
                 self.step.found = Some(*job);
             }
-        } else if let BusEvent::JobFailed { job, .. } = event {
+        } else if let BusEvent::JobFailed { job, error } = event {
             self.step.over = Some(*job);
+            self.step.unserved = cause_named(error).map(|_| *job);
         }
     }
 
@@ -622,11 +624,13 @@ impl QuestionWatch {
         if self.step.over.take_if(|over| *over == job.id).is_none() {
             return;
         }
-        // A fan-out tells of its agents that completed in one, and looks things up in silence.
+        // A fan-out tells of its agents that completed in one, and of those that failed for a cause
+        // outside them. What nobody asked to look up fails in silence.
+        let own = job.spec.parent.is_none();
         let news = if completed {
-            job.spec.kind != JobKind::DeepAnswer && job.spec.parent.is_none()
+            job.spec.kind != JobKind::DeepAnswer && own
         } else {
-            !job.spec.anticipated
+            !job.spec.anticipated && (own || self.step.unserved != Some(job.id))
         };
         if news || (deep_answer && self.step.found == Some(job.id)) {
             self.speaker.job_ended(job.id, &job.name, deep_answer);

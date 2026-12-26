@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -465,6 +465,26 @@ fn a_start_that_fails_with_a_reason_is_refused_then_exits_and_its_endpoints_clos
             assert_eq!(harness.stop().await, both);
         });
         assert_eq!(faults(&logs), logged, "{script}: a refusal and a late cancel are no fault");
+    }
+}
+
+/// Gone since Eileen started, as an update leaves the release it replaced, or never found. The same
+/// CLI looks a model's name up before the session starts.
+#[tokio::test]
+async fn a_cli_that_is_not_there_is_refused_then_exits() {
+    let full_id = core_spec().model;
+    for (gone, model) in [(true, &*full_id), (true, "fast"), (false, &*full_id), (false, "fast")] {
+        let dir = Scratch::new();
+        let claude_exe = if gone { dir.join("no-such-claude") } else { PathBuf::new() };
+        let cfg = HarnessConfig { claude_exe, ..config(&dir, "worker-hello.ndjson", HANG) };
+        let mut harness = Harness::of(&dir, cfg, Endpoints::default());
+        let mut start = core_spec();
+        start.model = model.to_owned();
+        harness.send(WorkerCmd::Start(start)).await;
+        let refused = WorkerEvent::Refused { reason: WorkerRefusal::CliNotFound };
+        assert_eq!(harness.next().await, refused, "gone: {gone}, {model}");
+        assert_eq!(harness.next().await, WorkerEvent::Exited { code: None });
+        harness.stop().await;
     }
 }
 

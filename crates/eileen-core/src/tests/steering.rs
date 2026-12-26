@@ -93,7 +93,9 @@ pub(super) fn replies(effects: &[Effect]) -> Vec<String> {
 
 /// Everything waiting to be announced, in order.
 pub(super) fn announcements(h: &mut Harness) -> Vec<String> {
-    std::iter::from_fn(|| h.core.announcements.pop()).map(|a| a.text).collect()
+    let (_, now) = h.now();
+    let lines: Vec<_> = std::iter::from_fn(|| h.core.announcements.pop()).collect();
+    lines.iter().map(|line| line.words(now, &h.core.config.local_time)).collect()
 }
 
 pub(super) fn job_args(kind: &str, title: &str) -> Value {
