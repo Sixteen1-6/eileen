@@ -141,15 +141,6 @@ fn the_rest_of_a_request_stops_an_answer_to_its_first_part() {
 }
 
 #[test]
-fn nothing_goes_on_with_a_request_she_is_answering() {
-    let mut h = Harness::new();
-    let first = ask_brain(&mut h, REQUEST);
-    assert!(!spoken(&h.step(delta(first, "Try the ramen place. "))).is_empty(), "she answers");
-    h.wait(500);
-    assert_eq!(brain_turn(&h.say("want coffee?")), None, "room talk");
-}
-
-#[test]
 fn the_name_alone_calls_her_and_what_comes_next_is_for_her() {
     for call in ["Eileen", "Eileen?", "Hey, Eileen.", "Um, Aileen"] {
         let mut h = Harness::new();

@@ -411,7 +411,8 @@ impl Core {
     }
 
     /// The turn ended: the last clause is spoken and the reply closed, unless the turn was not for
-    /// Eileen. With nothing said or shown, she says what the turn came to ([`Self::unanswered`]).
+    /// Eileen. With nothing said or shown, she says what the turn came to ([`Self::unanswered`]), or
+    /// the rest of the answer that it cut.
     fn brain_done(&mut self, cx: &mut Cx<'_>, turn: TurnId, failed: Option<&'static str>) {
         let rest = self.brain.live.as_mut().and_then(|live| live.cutter.finish());
         if let Some(clauses) = self.for_eileen(cx, rest.into_iter().collect(), true) {
@@ -434,6 +435,7 @@ impl Core {
         self.brain.live = None;
         self.turns.thought(turn);
         self.spans.close_brain(turn);
+        self.finish_answer(cx, turn);
     }
 
     /// What Eileen says for the turn in flight as it ends, when nothing of it was said or came on

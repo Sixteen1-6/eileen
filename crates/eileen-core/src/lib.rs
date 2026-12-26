@@ -258,7 +258,7 @@ use crate::life::SpeechLife;
 use crate::mute::MuteEpoch;
 use crate::route::Handled;
 use crate::spans::Spans;
-use crate::speech::AfterStop;
+use crate::speech::{AfterStop, Cut};
 use crate::turn::Turns;
 
 /// The ports the core calls inside [`Core::step`] (section 3.3.15).
@@ -425,6 +425,8 @@ struct Current {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LastSpoken {
     at: MonoTime,
+    /// What was heard of it.
+    heard: String,
     words: Vec<String>,
     job: Option<JobId>,
 }
@@ -444,6 +446,8 @@ pub struct Core {
     /// The capture frames calls held the microphone in, and the open turn's start frame.
     calls: CallFrames,
     current: Option<Current>,
+    /// The answer that a turn cut, while that turn may still turn out not to be for Eileen.
+    cut: Option<Cut>,
     after_stop: Option<AfterStop>,
     last_spoken: Option<LastSpoken>,
     brain: Brain,
@@ -506,6 +510,7 @@ impl Core {
             calls: CallFrames::default(),
             current: None,
             after_stop: None,
+            cut: None,
             last_spoken: None,
             brain: Brain::default(),
             jobs: Jobs::resumed(resumed.jobs.clone()),

@@ -685,6 +685,7 @@ mod router;
 mod screen;
 mod scripted;
 mod steering;
+mod talk_over;
 
 #[test]
 fn every_change_of_the_mute_is_numbered_and_kept_in_the_snapshot() {
