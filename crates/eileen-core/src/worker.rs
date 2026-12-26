@@ -104,6 +104,8 @@ impl Core {
             | WorkerEvent::ToolResult { .. }
             | WorkerEvent::SkillInvoked { .. }
             | WorkerEvent::Bypass { .. }
+            // The harness sends none yet (BUILD.md section 2.3, "When the model gives no answer").
+            | WorkerEvent::Service { .. }
             | WorkerEvent::Malformed { .. } => return,
         };
         self.end_job(cx, id, end);

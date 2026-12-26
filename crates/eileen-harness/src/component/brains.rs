@@ -461,9 +461,10 @@ async fn drive(brain: &mut AnyBrain, driving: Driving<'_>) -> Result<BrainEnd, D
                         announced = Some((route, model.clone()));
                         (BrainEvent::Ready { which: now, instance, route, model }, None)
                     }
-                    Some(Heard::Event(event @ BrainEvent::TextDelta { turn, .. })) => {
-                        (event, answering.ctx(turn))
-                    }
+                    Some(Heard::Event(
+                        event @ (BrainEvent::TextDelta { turn, .. }
+                        | BrainEvent::Service { turn, .. }),
+                    )) => (event, answering.ctx(turn)),
                     Some(Heard::Event(event @ BrainEvent::TurnDone { turn, .. })) => {
                         let ctx = answering.ctx(turn);
                         answering.ended(turn);

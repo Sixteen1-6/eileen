@@ -197,16 +197,8 @@ fn each_record_lands_in_its_table_and_an_upsert_replaces_its_row() {
         }),
         Record::SettingsVersion(settings(1)),
         Record::SettingsVersion(settings(2)),
-        Record::PlanUsage(PlanUsage {
-            five_hour_pct: Some(10),
-            seven_day_pct: None,
-            resets_at: None,
-        }),
-        Record::PlanUsage(PlanUsage {
-            five_hour_pct: Some(20),
-            seven_day_pct: None,
-            resets_at: None,
-        }),
+        Record::PlanUsage(PlanUsage { five_hour_pct: Some(10), ..PlanUsage::default() }),
+        Record::PlanUsage(PlanUsage { five_hour_pct: Some(20), ..PlanUsage::default() }),
     ];
     for record in &records {
         db.apply(record).unwrap();
