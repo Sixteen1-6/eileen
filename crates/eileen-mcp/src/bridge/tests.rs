@@ -8,7 +8,8 @@ use eileen_contracts::core_io::{Content, Rung};
 use eileen_contracts::ids::{ConnectorId, MonoTime, ToolName, Untrusted};
 use eileen_contracts::jobs::{Tier, Toolset};
 use eileen_contracts::tools::{
-    CallLine, ObservesRule, OpSpec, ResultBudget, ResultLine, ShimLine, TierRule, ToolSpec, Welcome,
+    CallLine, ObservesRule, OpSpec, ResultBudget, ResultLine, ShimLine, TierRule, ToolSpec,
+    Welcome, input_schemas, toolset_members,
 };
 use serde_json::{Value, json};
 
@@ -184,6 +185,95 @@ fn a_tool_is_shown_with_its_schema_and_whether_it_only_reads() {
     };
     let tools = json!([shown("jobs_status", true), shown("jobs_dispatch", false)]);
     assert_eq!(rig.client_got(), [json!({"jsonrpc": "2.0", "id": 1, "result": {"tools": tools}})]);
+}
+
+/// The entries a `tools/list` gives for `tools`, as the client reads them.
+fn served(tools: Vec<ToolSpec>) -> Vec<Value> {
+    let mut rig = Rig::new();
+    rig.bridge.welcomed(at(0), Welcome { tools }, &mut rig.out);
+    rig.list(at(0), 1);
+    let [reply] = <[Value; 1]>::try_from(rig.client_got()).unwrap();
+    reply["result"]["tools"].as_array().unwrap().clone()
+}
+
+#[test]
+fn a_tool_is_served_without_what_only_eileen_reads() {
+    let mut spec = tool("apps_open_path", false);
+    spec.input_schema = json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "AppsOpenPath",
+        "description": "`apps_open_path`: what the contract's reader is told. Tier 1.",
+        "type": "object",
+        "properties": {
+            "path": {"description": "The file.", "type": "string", "x-eileen-path": true},
+            "title": {"$ref": "#/$defs/Words", "x-eileen-match": true},
+        },
+        "required": ["path"],
+        "$defs": {
+            "Words": {"description": "Some words.", "type": "string", "x-eileen-text": "personal",
+                "default": {"x-eileen-kept": "a value, not a schema"}},
+        },
+    });
+    let [entry] = <[Value; 1]>::try_from(served(vec![spec])).unwrap();
+    assert_eq!(
+        entry["inputSchema"],
+        json!({
+            "type": "object",
+            "properties": {
+                "path": {"description": "The file.", "type": "string"},
+                "title": {"$ref": "#/$defs/Words"},
+            },
+            "required": ["path"],
+            "$defs": {
+                "Words": {"description": "Some words.", "type": "string",
+                    "default": {"x-eileen-kept": "a value, not a schema"}},
+            },
+        }),
+    );
+    assert_eq!(entry["description"], "apps_open_path, for a test", "the tool's own words stay");
+}
+
+/// The most bytes of compact JSON a toolset's `tools/list` entries may take (section 2.6), set a
+/// little above what they take now so that growth is a decision. The connectors write the tools'
+/// descriptions, up to 600 characters each, in crates this one cannot depend on, so the entries
+/// here have none and a served list is that much longer.
+const SERVED_CEILINGS: [(Toolset, usize); 9] = [
+    // FIXME(#257): the target is about 15 KB; its desktop descriptions are shortened once WP5's
+    // tool-specs work lands.
+    (Toolset::Brain, 17_400),
+    // FIXME(#257): the target is about 15 KB; its desktop descriptions are shortened once WP5's
+    // tool-specs work lands.
+    (Toolset::Act, 16_500),
+    (Toolset::Worker, 3_000),
+    // FIXME(#257): the target is about 15 KB; the desktop descriptions are shortened once WP5's
+    // tool-specs work lands.
+    (Toolset::Desktop, 20_300),
+    // FIXME(#257): the target is about 15 KB; the apps descriptions are shortened with the
+    // desktop ones, once WP5's tool-specs work lands.
+    (Toolset::Apps, 17_600),
+    (Toolset::Learn, 11_700),
+    (Toolset::Session, 1_600),
+    (Toolset::Mesh, 5_400),
+    (Toolset::Dev, 2_600),
+];
+
+#[test]
+fn each_toolset_is_served_within_its_ceiling() {
+    let inputs = input_schemas();
+    let mut over = Vec::new();
+    for (toolset, ceiling) in SERVED_CEILINGS {
+        let specs = toolset_members(toolset).iter().map(|name| {
+            let mut spec = tool(name, false);
+            spec.description = String::new();
+            spec.input_schema = inputs[name].schema.clone();
+            spec
+        });
+        let bytes = serde_json::to_string(&served(specs.collect())).unwrap().len();
+        if bytes > ceiling {
+            over.push(format!("{toolset:?}: {bytes} bytes, ceiling {ceiling}"));
+        }
+    }
+    assert!(over.is_empty(), "{over:#?}");
 }
 
 #[test]

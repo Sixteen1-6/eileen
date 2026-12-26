@@ -40,6 +40,13 @@
 //!   until the caller is checked, and no error quotes a line
 //!   (`dispatch::tests::an_unchecked_caller_gets_a_small_bound_and_an_admitted_one_the_full`,
 //!   `dispatch::tests::no_error_quotes_the_line`).
+//! - A tool is served with its contract schema less `$schema`, `title`, the top level's
+//!   `description` and every `x-eileen-*` key, which only Eileen reads, and each toolset's
+//!   `tools/list` entries, measured with empty tool descriptions, stay under a ceiling in bytes
+//!   (section 2.6;
+//!   `bridge::tests::a_tool_is_served_without_what_only_eileen_reads`,
+//!   `bridge::tests::each_toolset_is_served_within_its_ceiling`). The contract schema and its
+//!   hash are not changed.
 //! - [`catalogue::specs`] gives no spec of a tool that does not match its contract, and a result
 //!   over its budget becomes an error that names the tool (`catalogue::tests`).
 //!
