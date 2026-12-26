@@ -25,9 +25,9 @@ use super::{
 
 mod answers;
 
-const MINUTE_US: i64 = 60_000_000;
+pub(super) const MINUTE_US: i64 = 60_000_000;
 /// 3:45 pm.
-const RESET: Option<WallTime> = Some(WallTime(AFTERNOON_US + 40 * MINUTE_US));
+pub(super) const RESET: Option<WallTime> = Some(WallTime(AFTERNOON_US + 40 * MINUTE_US));
 /// 8:45 pm.
 const NEXT_RESET: Option<WallTime> = Some(WallTime(AFTERNOON_US + 340 * MINUTE_US));
 
@@ -38,13 +38,13 @@ const ANSWERS: &str = "Your Claude plan's limit is used up until 3:45 pm, and an
 const AGAIN: &str =
     "Shall I go on with usage credits? Say yes or no once I have asked, or click it.";
 
-const fn on_credits(model_only: bool, resets_at: Option<WallTime>) -> PlanUsage {
+pub(super) const fn on_credits(model_only: bool, resets_at: Option<WallTime>) -> PlanUsage {
     let on_credits = Some(PaidCredits { model_only, resets_at });
     PlanUsage { five_hour_pct: Some(100), seven_day_pct: None, resets_at, on_credits }
 }
 
 /// The brain hears that credits pay for its answer.
-const fn paid(resets_at: Option<WallTime>) -> Input {
+pub(super) const fn paid(resets_at: Option<WallTime>) -> Input {
     Input::Brain(BrainEvent::RateLimit(on_credits(false, resets_at)))
 }
 
@@ -54,12 +54,12 @@ fn heard(h: &mut Harness, effects: &[Effect]) -> String {
 }
 
 /// The same of what she says at the next pause.
-fn at_the_pause(h: &mut Harness) -> String {
+pub(super) fn at_the_pause(h: &mut Harness) -> String {
     at_a_pause(h).join(" ")
 }
 
 /// An answer that the user heard to its end, and that told of the limit.
-fn answered(h: &mut Harness, resets_at: Option<WallTime>) {
+pub(super) fn answered(h: &mut Harness, resets_at: Option<WallTime>) {
     let turn = ask_brain(h, "Eileen, how far is the sea?");
     h.step(paid(resets_at));
     let mut effects = h.step(delta(turn, "Two miles."));
@@ -77,13 +77,13 @@ fn asked() -> Harness {
 }
 
 /// The question on the HUD.
-fn row(h: &Harness) -> Option<&HudApproval> {
+pub(super) fn row(h: &Harness) -> Option<&HudApproval> {
     let rows = &h.hud.as_ref()?.approvals;
     assert!(rows.len() <= 1, "{rows:?}");
     rows.first()
 }
 
-fn open(h: &Harness) -> ApprovalId {
+pub(super) fn open(h: &Harness) -> ApprovalId {
     row(h).expect("she has asked").id
 }
 
@@ -312,8 +312,11 @@ fn a_deep_answer_is_not_said_while_she_listens() {
     let (_, session) = start(&mut h, "deep_answer", "the sky");
     h.step(Input::Worker(session, worker_ready()));
     h.step(paid(RESET));
-    assert_eq!(at_the_pause(&mut h), ANSWERS);
+    let words = "Your Claude plan's limit is used up until 3:45 pm, and answers cost usage credits \
+                 until then. The sky waits. Shall I go on with credits?";
+    assert_eq!(at_the_pause(&mut h), words);
     h.wait(1_000);
+    // What had come before she stopped it.
     let effects = h.step(deep_answer(session));
     assert_eq!(said(&effects), Vec::<String>::new());
     assert!(h.hud.as_ref().is_some_and(|hud| hud.panel.is_some()), "it is there to read");
@@ -434,7 +437,10 @@ fn a_job_can_tell_of_the_limit_too() {
     let (_, session) = start(&mut h, "general", "Write a note");
     h.step(Input::Worker(session, worker_ready()));
     h.step(Input::Worker(session, WorkerEvent::RateLimit(on_credits(false, RESET))));
-    assert_eq!(at_the_pause(&mut h), ANSWERS, "no answer of hers cost anything yet");
+    h.step(Input::Worker(session, finished()));
+    at_a_pause(&mut h);
+    let words = &row(&h).expect("she asks").summary;
+    assert_eq!(words, ANSWERS, "no answer of hers cost anything yet");
 }
 
 #[test]

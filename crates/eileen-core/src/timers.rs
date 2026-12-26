@@ -34,6 +34,8 @@ pub(crate) enum TimerKind {
     Question,
     /// The seconds left to answer that by voice.
     Answer,
+    /// A limit resets for which a job waits.
+    Reset,
 }
 
 /// The core's timers.
