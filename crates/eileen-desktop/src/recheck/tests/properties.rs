@@ -122,11 +122,15 @@ fn lists() -> impl Strategy<Value = (Vec<usize>, Vec<usize>)> {
     })
 }
 
-/// An element of any tree: its type, its name, what holds it, its runtime id and its own.
-type Any = (usize, usize, Option<u32>, i32, usize);
+/// An element of any tree: its type, its name, what holds it, its runtime id and its own, and
+/// what can be done with it.
+type Any = (usize, usize, Option<u32>, i32, usize, usize);
 
 fn any_tree() -> impl Strategy<Value = Vec<Any>> {
-    let node = (0..8_usize, 0..6_usize, prop::option::of(0..14_u32), 0..9_i32, 0..3_usize);
+    let held = (prop::option::of(0..14_u32), 0..9_i32);
+    let node = (0..8_usize, 0..6_usize, held, 0..3_usize, 0..3_usize);
+    let node =
+        node.prop_map(|(kind, name, (held, handle), id, can)| (kind, name, held, handle, id, can));
     prop::collection::vec(node, 0..14)
 }
 
@@ -134,13 +138,15 @@ fn build(nodes: &[Any]) -> ElementTree {
     let mut tree = tree("1 Window Files");
     let one = tree.nodes.remove(0);
     let kinds = ["Window", "ListItem", "TreeItem", "DataItem", "Group", "Text", "Button", "Edit"];
-    for (kind, name, parent, handle, id) in nodes {
+    for (kind, name, parent, handle, id, can) in nodes {
         let mut node = one.clone();
         node.parent = *parent;
         node.handle.runtime_id = if *handle == 0 { Vec::new() } else { vec![42, *handle] };
         kinds[*kind].clone_into(&mut node.info.control_type);
         let name = ["", "A 1", "B 2", "43%", "0:41", "Delete"][*name];
         node.info.name = Untrusted::new(name.to_owned());
+        let can = [None, Some("Invoke"), Some("SelectionItem")][*can];
+        node.info.patterns = can.into_iter().map(str::to_owned).collect();
         let id = [None, Some("x"), Some("row-1")][*id];
         node.info.automation_id = id.map(|id| Untrusted::new(id.to_owned()));
         tree.nodes.push(node);
@@ -235,8 +241,7 @@ proptest! {
         let mut then = Read::new(Arc::new(build(&nodes)), ObservedSource::Tree);
         let first = then.tree.nodes.iter().take(3).map(|node| node.handle.clone());
         then.moving.changed = first.collect();
-        let words = DecidingWords::builtin().unwrap();
-        let Ok(chosen) = Chosen::new(&then, index, &words, WAITED) else {
+        let Ok(chosen) = Chosen::new(&then, index, &WORDS, WAITED) else {
             prop_assert!(usize::try_from(index).unwrap() >= nodes.len());
             return Ok(());
         };
