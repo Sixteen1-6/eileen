@@ -96,6 +96,9 @@ fn a_question_whose_calls_fail_waits_ten_seconds_and_no_longer() {
     let mut late = waits();
     late.now_ms = 11_001;
     broken(late.step(&other(), vec![]), "still waits for an answer at 11001 ms");
+    let mut later = waits();
+    later.now_ms = 11_500;
+    broken(later.step(&tries(1, 512), core_gives_up(1)), "still waited at 11500 ms");
     // It is not worth the wait for a try that comes only after its time.
     let too_late = tries(1, 1_000);
     assert_eq!(waits().step(&too_late, core_gives_up(1)), Ok(()));
@@ -183,14 +186,19 @@ fn a_question_that_takes_the_place_of_one_has_no_more_time_than_that() {
     history.now_ms = 10_000;
     assert_eq!(history.step(&other(), core_gives_up(3)), Ok(()));
 
-    // Nothing is known of the newer one's calls before the first that fails.
-    let mut history = History::asked();
-    assert_eq!(history.step(&tries(1, 9_999), vec![trying()]), Ok(()));
-    history.now_ms = 9_999;
-    assert_eq!(history.step(&other(), newer(2)), Ok(()));
-    history.now_ms = 20_000;
-    assert_eq!(history.step(&other(), vec![]), Ok(()), "it may be answered");
-    broken(history.step(&tries(2, 1), vec![]), "still waits for an answer at 20000 ms");
+    // Nothing is known of the newer one's calls before the first that fails, which can come after
+    // the time that it had: then it ends with that one.
+    let overdue = || {
+        let mut history = History::asked();
+        assert_eq!(history.step(&tries(1, 9_999), vec![trying()]), Ok(()));
+        history.now_ms = 9_999;
+        assert_eq!(history.step(&other(), newer(2)), Ok(()));
+        history.now_ms = 20_000;
+        assert_eq!(history.step(&other(), vec![]), Ok(()), "it may be answered");
+        history
+    };
+    assert_eq!(overdue().step(&tries(2, 1), core_gives_up(2)), Ok(()));
+    broken(overdue().step(&tries(2, 1), vec![]), "still waits for an answer at 20000 ms");
 }
 
 /// Without it the user hears and sees nothing for ten seconds.
@@ -469,6 +477,57 @@ fn nothing_is_left_of_an_answer_that_came_anew() {
     assert_eq!(goes_on.step(&tries(1, 512), vec![trying()]), Ok(()));
     let more = vec![shows(None, None), says_text(1, "Some say so.")];
     assert_eq!(goes_on.step(&writes(one, "so. "), more), Ok(()));
+}
+
+/// An older answer stays on the panel until another takes its place, and may say the same.
+#[test]
+fn what_an_older_answer_left_on_the_panel_is_its_own() {
+    let one = turn(1);
+    let begun = |older| {
+        let mut history = History::default();
+        assert_eq!(history.step(&other(), vec![shows(None, Some("| Rhine |"))]), Ok(()));
+        assert_eq!(history.step(&other(), takes(1)), Ok(()));
+        // The panel can still change in the step that asks: a reply that ends makes room there.
+        let asked = vec![sent_with(1, "[heard] show me the rivers"), shows(None, Some(older))];
+        assert_eq!(history.step(&other(), asked), Ok(()));
+        history
+    };
+    let panel = |text| vec![shows(None, text)];
+    // It is no part of the message that failed, but what comes once the user closed it is.
+    for closes in [false, true] {
+        let mut anew = begun("| Nile |");
+        if closes {
+            assert_eq!(anew.step(&other(), panel(None)), Ok(()));
+        }
+        let first = writes(one, "\n---hud---\n| Nile |\n| Ama");
+        assert_eq!(anew.step(&first, panel(Some("| Nile |"))), Ok(()));
+        let tried = vec![shows(Some(TRYING), Some("| Nile |"))];
+        assert_eq!(anew.step(&starts_over(1), tried), Ok(()));
+        let found = anew.step(&writes(one, "At noon."), panel(Some("| Nile |")));
+        if closes {
+            broken(found, "came anew, and \"| Nile |\" is still told");
+        } else {
+            assert_eq!(found, Ok(()));
+        }
+    }
+    // The whole answer may be there before it comes, but not another one, or a part of it.
+    for (older, answer, there) in [
+        ("| Nile |", "\n---hud---\n| Nile |", true),
+        ("| Nile |\n| Amazon |", "\n---hud---\n| Nile |", true),
+        ("| Nile |", "\n---hud---\n| Nile |\n| Amazon |", false),
+        ("| Nile |", "At noon.", false),
+        ("| Nile |", "\n---hud---\n...", false),
+        ("| Nile |", "At noon.\n---hud---\n| Nile |", false),
+    ] {
+        let mut history = begun(older);
+        assert_eq!(history.step(&writes(one, answer), vec![]), Ok(()), "{answer}");
+        let found = history.step(&done(one), vec![]);
+        if there {
+            assert_eq!(found, Ok(()), "{answer}");
+        } else {
+            broken(found, "the user was told nothing");
+        }
+    }
 }
 
 /// The user would take the new words for more of the old ones, or look for some that never came.

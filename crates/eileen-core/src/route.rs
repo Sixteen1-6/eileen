@@ -347,17 +347,34 @@ impl Core {
         self.floor.called(cx.now, self.config.config.conversation.follow_up_s);
     }
 
-    /// The user addressed Eileen with `turn`: the conversation window stays open for longer, and
+    /// The user addresses Eileen with `turn`: the conversation window stays open for longer, and
     /// the turn is the current topic.
     pub(crate) fn engaged(&mut self, now: MonoTime, turn: TurnId, authority: TurnAuthority) {
+        self.engaged_beside(now, turn, authority, self.news_on_the_hud());
+    }
+
+    /// The same for a turn that the user began when this much news was on the HUD
+    /// ([`Self::news_on_the_hud`]).
+    pub(crate) fn engaged_beside(
+        &mut self,
+        now: MonoTime,
+        turn: TurnId,
+        authority: TurnAuthority,
+        news: u64,
+    ) {
         self.window.addressed(now);
         self.credits.goes_on();
         if matches!(authority, TurnAuthority::Addressed) {
             if self.no_speaker {
-                self.announcements.asked(self.hud.answered());
+                self.announcements.asked(self.hud.answered(), news);
             }
             self.hud.asked(turn, now);
         }
+    }
+
+    /// How much news had come, all told, if the HUD has what still waits of it.
+    pub(crate) const fn news_on_the_hud(&self) -> u64 {
+        if self.no_speaker { self.announcements.came() } else { 0 }
     }
 
     /// The fast path for the commands the minimal core answers, a sentence for the safety

@@ -130,6 +130,8 @@ struct Asked {
     in_words: bool,
     /// The user closed the panel, which had all that there was of the answer.
     closed: bool,
+    /// What the panel shows since the question was asked, and its own answer may say again.
+    panel_before: Option<String>,
     /// Whether she did something for it.
     acted: bool,
     /// Its calls to the model, while none gets an answer.
@@ -213,6 +215,18 @@ impl Asked {
     fn has_an_answer(&self) -> bool {
         let screen = self.text.split_once(SCREEN).map_or("", |(_, screen)| screen);
         !self.is_ignored() && (!self.spoken().is_empty() || says_something(screen))
+    }
+
+    /// Whether `panel` is still as it was when the question was asked: an older answer's.
+    fn is_older(&self, panel: &str) -> bool {
+        self.panel_before.as_deref() == Some(panel)
+    }
+
+    /// Whether an older answer on `panel` has all of this one, which is for the screen alone.
+    fn is_shown_by_older(&self, panel: &str) -> bool {
+        let screen = self.text.split_once(SCREEN).map_or("", |(_, screen)| screen).trim();
+        let all = self.spoken().is_empty() && says_something(screen) && panel.contains(screen);
+        all && self.is_older(panel)
     }
 
     /// Whether `line` has all the words that the brain wrote for her to say.
@@ -353,10 +367,14 @@ fn line_answers(new: &HudState, old: Option<&HudState>) -> bool {
     })
 }
 
+/// What the panel shows, if it is open.
+fn panel_of(hud: &HudState) -> Option<&str> {
+    if let Some(HudPanel::Markdown(text)) = &hud.panel { Some(text.get()) } else { None }
+}
+
 /// Whether the panel of `new` has an answer that `old` did not show.
 fn panel_answers(new: &HudState, old: Option<&HudState>) -> bool {
-    matches!(&new.panel, Some(HudPanel::Markdown(text)) if says_something(text.get()))
-        && old.is_none_or(|old| old.panel != new.panel)
+    panel_of(new).is_some_and(says_something) && old.is_none_or(|old| old.panel != new.panel)
 }
 
 /// Whether the line of `new` was on the HUD in `old`, by itself or as a part of the line there.
@@ -457,7 +475,12 @@ impl QuestionWatch {
             }
             Effect::Audio(AudioCmd::Earcon(Earcon::Routed)) => {
                 self.step.earcon = true;
-                self.aloud = self.hud.as_ref().is_some_and(|hud| hud.mic == MicState::Listening);
+                // The one for her name said alone tells nothing of the question she works on, whose
+                // answer may be on the HUD's line since a mute.
+                if self.routed.is_some() {
+                    self.aloud =
+                        self.hud.as_ref().is_some_and(|hud| hud.mic == MicState::Listening);
+                }
             }
             Effect::Brain(BrainCmd::Turn { slot: BrainSlot::Primary, turn, message, .. }) => {
                 let taken = self.routed.take_if(|routed| routed.turn == *turn);
@@ -476,6 +499,7 @@ impl QuestionWatch {
                     said: String::new(),
                     in_words: false,
                     closed: false,
+                    panel_before: None,
                     acted: false,
                     calls: calls.unwrap_or_default(),
                 });
@@ -562,7 +586,6 @@ impl QuestionWatch {
             let asked = self.asked.as_mut().filter(|asked| ctx.turn == Some(asked.turn));
             if let Some(asked) = asked.filter(|asked| asked.unsure) {
                 asked.taken = true;
-                self.speaker.asked();
                 self.speaker.gives_way();
             }
         } else if let BusEvent::TurnRouted { route: TurnRoute::FastPath, reason } = event {
