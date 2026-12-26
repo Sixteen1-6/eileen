@@ -341,6 +341,33 @@ fn an_answer_aloud_begins_after_she_asked_and_soon() {
     fails(history.answers(1_000, "Yes.", true), "answered");
 }
 
+/// The words may be the video's then, though it can be over before the turn is.
+#[test]
+fn a_yes_aloud_beside_other_audio_is_none() {
+    let plays = |playing| Input::Activity(ActivityEvent::OtherAudio { playing });
+    let step = |history: &mut History, input: Input| {
+        assert_eq!(history.step(&input, Vec::new()), Ok(()));
+    };
+    let by = || ApprovalSource::Voice { action_word: "yes".to_owned(), speaker_match: None };
+    let mut history = History::asked_aloud();
+    step(&mut history, plays(true));
+    fails(history.answers(1_000, "Yes.", true), "answered");
+
+    let mut history = History::asked_aloud();
+    history.now_ms += 1_000;
+    let turn = turn(9);
+    let begins = VoiceEvent::SpeechStarted { turn, source: 0, replayed: false, frame: 0 };
+    for input in [Input::Voice(begins), plays(true), plays(false)] {
+        step(&mut history, input);
+    }
+    fails(history.step(&said("Yes."), resolved(true, by())), "answered");
+
+    let mut history = History::asked_aloud();
+    step(&mut history, plays(true));
+    step(&mut history, plays(false));
+    assert_eq!(history.answers(1_000, "Yes.", true), Ok(()), "it was over before");
+}
+
 /// The user did not hear what they would say yes to.
 #[test]
 fn a_yes_to_a_question_that_was_cut_off_is_none() {
