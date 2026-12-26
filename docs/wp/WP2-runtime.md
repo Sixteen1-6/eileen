@@ -2289,6 +2289,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `TIOCSTI` (read from the terminal driver's rules, not tried). BUILD.md section 2.9 says an unmute counts only from a device, so this waits on
     an amendment; the pull request names the text, and a supervisor change (a new session for
     each child on macOS) that closes the injection.
+- `wp2/clean-stop`: a run that was told to stop could log that a component "returned before
+  shutdown", or end with an error when one failed while it stopped. A shutdown wakes those who wait
+  for it one after the other, and `Run::drive` looks at the stop before it looks at ended
+  components, so one on another thread could end between the two looks. Now the end of a component
+  asks once more whether the run was told to stop (`driver::ends::after_end`), as Mesh's hub does
+  since pull request 1434, where the race was found. Tests: `driver::ends::tests::*`.
 - `wp2/show-unnamed`: `eileen run --console --show-unnamed` prints the words that were not for
   Eileen, in place of how many there were ("heard  without her name: ..."). The console leaves them
   out otherwise, since most of them are the room's. The first live runs dropped requests that had
