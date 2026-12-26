@@ -719,14 +719,14 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       ]
     },
     "HudInputLine": {
-      "description": "One HUD-to-core line.",
+      "description": "One HUD-to-core line with an input.",
       "properties": {
         "input": {
           "$ref": "#/$defs/HudInput",
           "description": "What was clicked or typed, or which ways the pages turn."
         },
         "physical": {
-          "description": "Whether the click passed the check of BUILD.md section 2.9 for the user's own hand;\nalways false on Linux.",
+          "description": "Whether the click passed the check of BUILD.md section 2.9 for the user's own hand. Always\nfalse on Linux and, for now, on macOS.",
           "type": "boolean"
         },
         "v": {
@@ -923,6 +923,19 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "object"
         }
       ]
+    },
+    "HudLine": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/HudTookLine",
+          "description": "The HUD shows a state."
+        },
+        {
+          "$ref": "#/$defs/HudInputLine",
+          "description": "The user clicked or typed, or the pages turn another way."
+        }
+      ],
+      "description": "Any HUD-to-core line."
     },
     "HudPanel": {
       "description": "The HUD's open panel.",
@@ -1443,6 +1456,13 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           ],
           "description": "What was heard."
         },
+        "hint": {
+          "description": "One short line of Eileen's beside all else: what came of a lookup that nobody asked for, or\nwhy a click did nothing.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "indicators": {
           "$ref": "#/$defs/Indicators",
           "description": "The small indicators, what the strip's Back and \"Save a test\" act on, and the bypass mode."
@@ -1518,7 +1538,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           ]
         },
         "suggestions": {
-          "description": "Suggestions, at most 3.",
+          "description": "What the user could say here, at most 3 of them.",
           "items": {
             "type": "string"
           },
@@ -1557,6 +1577,15 @@ source: crates/eileen-contracts/tests/it/schemas.rs
     "HudStateLine": {
       "description": "One core-to-HUD line.",
       "properties": {
+        "seq": {
+          "description": "The number of the effect that carried the state (`Envelope::seq`), with which the HUD\nanswers once it shows the state. A line without one gets no answer.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
         "state": {
           "$ref": "#/$defs/HudState",
           "description": "The full state."
@@ -1572,6 +1601,29 @@ source: crates/eileen-contracts/tests/it/schemas.rs
       "required": [
         "v",
         "state"
+      ],
+      "type": "object"
+    },
+    "HudTookLine": {
+      "description": "The HUD's answer to a state line with a number.",
+      "properties": {
+        "took": {
+          "description": "The [`HudStateLine::seq`] of the state that the HUD shows now, as far as it can show it:\nthe last one, of several that came at once. Everything else that the HUD has to say about\nthat state came before.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "v": {
+          "description": "The protocol version, [`PROTOCOL_VERSION`].",
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "v",
+        "took"
       ],
       "type": "object"
     },

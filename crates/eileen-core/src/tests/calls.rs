@@ -511,6 +511,6 @@ fn a_full_line_and_a_call_notice_leave_the_answer_panel_room_in_one_hud_line() {
         matches!(&state.panel, Some(HudPanel::Markdown(text)) if text.get().ends_with(" ...")),
         "a full panel"
     );
-    let wire = serde_json::to_string(&HudStateLine { v: 1, state }).unwrap();
+    let wire = serde_json::to_string(&HudStateLine { v: 1, seq: Some(u64::MAX), state }).unwrap();
     assert!(wire.len() < MAX_LINE_BYTES, "{} bytes on the wire", wire.len());
 }
