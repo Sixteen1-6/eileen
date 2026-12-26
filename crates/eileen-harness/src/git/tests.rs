@@ -1,3 +1,5 @@
+mod quiet;
+
 use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -150,6 +152,28 @@ async fn a_clean_checkout_is_one_ref_to_its_head_with_eileens_name_on_it() {
     );
     assert_eq!(repo.user(&["status", "--porcelain"]).await, "", "the checkout is untouched");
     assert_eq!(repo.git.snapshot(&repo.path(), NAME).await, Err(GitError::SnapshotExists));
+}
+
+/// A setting can have git take blanks out of what a restore writes, or refuse it for them.
+#[tokio::test]
+async fn a_restore_puts_back_every_blank() {
+    let blanks = "two  \n \tthree\n\n\n";
+    for (key, value) in [
+        ("apply.whitespace", "fix"),
+        ("apply.whitespace", "error"),
+        ("apply.ignoreWhitespace", "change"),
+    ] {
+        let repo = Repo::new().await;
+        repo.user(&["config", key, value]).await;
+        repo.write("tracked.txt", blanks);
+        repo.user(&["add", "-A"]).await;
+        let staged = repo.user(&["rev-parse", ":tracked.txt"]).await;
+        repo.git.snapshot(&repo.path(), NAME).await.unwrap();
+        repo.write("tracked.txt", "the job's edit\n");
+        repo.git.restore(&repo.path(), NAME).await.unwrap();
+        assert_eq!(repo.read("tracked.txt").as_deref(), Some(blanks), "{key} {value}");
+        assert_eq!(repo.user(&["rev-parse", ":tracked.txt"]).await, staged, "{key} {value}");
+    }
 }
 
 #[tokio::test]
@@ -527,12 +551,32 @@ async fn output_past_its_cap_is_cut_and_said_to_be() {
 
 #[tokio::test]
 async fn ls_files_entries_say_which_files_are_assume_unchanged_or_skipped() {
-    let plain = read_entries(Some(&b"H a.txt\0S dir/b c.txt\0H S.txt\0"[..])).await.unwrap();
+    let entries = |of: &[(&str, &str, &str)]| -> Vec<u8> {
+        let oid = "5626abf0f72e58d7a153368ba57db4c673c0e171";
+        let line =
+            |(tag, mode, path): &(&str, &str, &str)| format!("{tag} {mode} {oid} 0\t{path}\0");
+        of.iter().map(line).collect::<String>().into_bytes()
+    };
+    let printed = entries(&[
+        ("H", "100644", "a.txt"),
+        ("S", "100644", "dir/b c.txt"),
+        ("H", "100755", "S 160000\tx.txt"),
+        ("H", "160000", "lib/one"),
+        ("S", "160000", "lib/two"),
+    ]);
+    let plain = read_entries(Some(&printed[..])).await.unwrap();
     assert!(!plain.marked, "letters inside a path do not count");
-    assert_eq!(plain.skipped, [b"dir/b c.txt".to_vec()]);
+    assert_eq!(plain.skipped, [b"dir/b c.txt".to_vec(), b"lib/two".to_vec()]);
+    assert_eq!(plain.links, [b"lib/one".to_vec()]);
     assert!(plain.bytes.is_empty() && !plain.cut);
-    let marked = read_entries(Some(&b"H a.txt\0h b.txt\0"[..])).await.unwrap();
+    let printed = entries(&[("H", "100644", "a.txt"), ("h", "160000", "lib")]);
+    let marked = read_entries(Some(&printed[..])).await.unwrap();
     assert!(marked.marked && marked.skipped.is_empty());
+    assert_eq!(marked.links, [b"lib".to_vec()]);
+    for broken in [&b"H a.txt\0"[..], b"H 100644 5626abf 0\ta.txt"] {
+        let refused = read_entries(Some(broken)).await.unwrap_err();
+        assert_eq!(refused.kind(), std::io::ErrorKind::InvalidData, "{broken:?}");
+    }
 }
 
 #[test]

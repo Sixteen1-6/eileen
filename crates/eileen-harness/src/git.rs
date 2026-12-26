@@ -6,11 +6,12 @@
 //!   environment the caller gives less its `GIT_` variables (those choosing configuration files
 //!   aside), in a Job Object killed when the deadline passes. A call
 //!   killed that way can leave `index.lock` behind, and git then refuses to write the index
-//!   until it is removed. Hooks, the file system monitor and recursion into submodules are off
-//!   for Eileen's calls (`core.hooksPath` names an empty folder in Eileen's data directory).
-//!   The clean and smudge filters the user configured, Git LFS's for one, still run, as they
-//!   do for the user's own git. The commits Eileen makes carry Eileen's own name, never the
-//!   user's.
+//!   until it is removed. The commits Eileen makes carry Eileen's own name, never the user's.
+//! - No call starts a program that a repository's settings name, and none fetches: hooks, clean
+//!   and smudge filters (Git LFS's too) and the file system monitor are off, and so is recursion
+//!   into submodules. The `quiet` module, the only one that starts git, says how. For that git
+//!   has to be 2.31 or newer. A repository that another user of the computer owns is refused, as
+//!   git does nothing in it.
 //! - A snapshot is one ref under [`SNAPSHOT_PREFIX`] (the core names it `refs/eileen/<job>`),
 //!   created once and written last, so it is whole or absent. It points at a commit whose
 //!   first parent is the commit checked out, whose second parent, when there were uncommitted
@@ -20,12 +21,14 @@
 //!   none. The parents keep both commits from garbage collection while the ref stays.
 //! - [`Git::snapshot`] and [`Git::restore`] refuse a checkout they cannot record or put back
 //!   whole: a folder that is not the top of its working tree (so also one whose
-//!   `core.worktree` points elsewhere), a merge, rebase, cherry-pick or revert under way, a
-//!   file marked assume-unchanged or one marked skip-worktree that is present, whose edits
-//!   `git stash create` skips, or a folder or untracked file where the index has a tracked
-//!   file, which it records as no change. `git stash create` itself refuses an index with
-//!   conflicts or intent-to-add entries. A submodule's own checkout is neither recorded nor
-//!   touched.
+//!   `core.worktree` points elsewhere, and one with such a submodule), a merge, rebase,
+//!   cherry-pick or revert under way, a file marked assume-unchanged or one marked
+//!   skip-worktree that is present, whose edits `git stash create` skips, a folder or
+//!   untracked file where the index has a tracked file, which it records as no change, or a
+//!   tracked file under a filter that the settings name: with the filter off, a large file
+//!   under Git LFS would come back as its pointer. `git stash create` itself refuses an index
+//!   with conflicts or intent-to-add entries. A submodule's own checkout is neither recorded
+//!   nor touched.
 //! - [`Git::snapshot`] also refuses a file staged for deletion that is still in the working
 //!   tree, since applying the stash would delete it.
 //! - [`Git::restore`] refuses when another branch is checked out than the one the snapshot
@@ -36,28 +39,39 @@
 //!   track is taken out of the index first, so the reset leaves it, and the result names it
 //!   among the untracked files that appeared since. The contents of untracked files the job
 //!   deleted are gone, as they were never recorded.
-//! - A worktree is added on a new branch from its base and removed with `git worktree remove`,
-//!   which refuses one that holds changes or untracked files and deletes its ignored files,
-//!   such as build output; its branch stays.
+//! - A worktree is added on a new branch from its base, first without files: which programs its
+//!   settings name and where its files would go is asked in it, and only then are they written. A
+//!   file under a filter comes as git stores it. When that fails, the worktree is taken back.
+//! - It is removed with `git worktree remove`, which refuses one that holds changes or untracked
+//!   files, also those that a setting hides, and deletes its ignored files, such as build output.
+//!   One with an assume-unchanged file, a present skip-worktree file or anything in the folder of a
+//!   submodule is refused first, since git would delete such work unseen. The branch stays, also
+//!   after a failure.
 //! - Names that reach a command line are checked first: refs and branches are runs of ASCII
 //!   letters, digits, `.`, `_` and `-` between slashes, never starting with `-` or `.`, and
 //!   paths are absolute, so none is read as an option. Output is read up to
 //!   [`MAX_OUTPUT_BYTES`]; standard error is drained and dropped, since it names the user's
 //!   files.
 
+pub(crate) mod fuzz;
+mod quiet;
 mod snapshot;
 #[cfg(test)]
 mod tests;
 
-use std::ffi::{OsStr, OsString};
+use std::ffi::OsStr;
 use std::io;
+use std::io::ErrorKind::{NotADirectory, NotFound};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use eileen_contracts::harness::WorktreeSpec;
+use eileen_supervisor::Child;
 use eileen_supervisor::watch::with_deadline;
-use eileen_supervisor::{Child, ChildClass, ChildSpec, SupervisorError, spawn};
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader};
+
+use quiet::{AS_GIT_REMOVES, Quiet};
+use snapshot::place;
 
 /// Where every snapshot's ref lives.
 pub const SNAPSHOT_PREFIX: &str = "refs/eileen/";
@@ -188,7 +202,16 @@ pub enum GitError {
         /// The step.
         step: &'static str,
     },
-    /// The folder is not the top of its working tree.
+    /// Git does nothing in the repository, since another user of the computer owns it. The user can
+    /// allow that with git's own setting `safe.directory`.
+    #[error("another user of this computer owns the repository")]
+    ForeignOwner,
+    /// Git is older than 2.31 and takes no settings from its environment, so what the
+    /// repository's settings start could not be turned off.
+    #[error("git is older than 2.31")]
+    TooOld,
+    /// The folder is not the top of its working tree, or the files of a new worktree or of a
+    /// submodule belong elsewhere by its settings.
     #[error("the folder is not the top of a git working tree")]
     NotTopLevel,
     /// A merge, rebase, cherry-pick or revert is under way.
@@ -204,6 +227,18 @@ pub enum GitError {
     /// for deletion is still in the working tree.
     #[error("an untracked file or folder sits where a tracked file is or was")]
     PathTaken,
+    /// There is something in the folder of a submodule. Git removes no worktree in which one is
+    /// checked out, and says nothing of files where none is.
+    #[error("the folder of a submodule is not empty")]
+    InSubmodule,
+    /// A filter that the settings name changes a tracked file when git reads or writes it. With
+    /// the filter off, putting the checkout back would write the file as git stores it.
+    #[error("a filter of the settings changes a tracked file")]
+    Filtered,
+    /// More than 256 submodules are checked out, so not each could be asked what its settings
+    /// name.
+    #[error("the repository has too many submodules")]
+    TooManySubmodules,
     /// The repository has no commit checked out yet.
     #[error("the repository has no commit to snapshot")]
     NoCommit,
@@ -236,7 +271,7 @@ struct Answer {
 enum Read {
     /// Its first bytes, up to the count given.
     Keep(usize),
-    /// As `ls-files -v -z` entries, keeping only what [`Kept`] says of them.
+    /// As `ls-files -v -s -z` entries, keeping only what [`Kept`] says of them.
     Entries,
 }
 
@@ -246,12 +281,14 @@ struct Kept {
     /// The bytes kept, for [`Read::Keep`].
     bytes: Vec<u8>,
     /// Whether more came than was kept: past the count, or past [`MAX_OUTPUT_BYTES`] of the
-    /// skip-worktree paths, which are then dropped.
+    /// entries' paths.
     cut: bool,
     /// For [`Read::Entries`], whether an entry's tag is a lowercase letter: assume-unchanged.
     marked: bool,
     /// For [`Read::Entries`], the paths of the entries tagged `S`: skip-worktree.
     skipped: Vec<Vec<u8>>,
+    /// For [`Read::Entries`], the paths of the other entries that are submodules.
+    links: Vec<Vec<u8>>,
 }
 
 impl Git {
@@ -283,41 +320,71 @@ impl Git {
     /// # Errors
     ///
     /// A [`GitError`] when a path or name is refused, its folder cannot be made, or git fails,
-    /// which it does when the branch already exists or the folder is not empty.
+    /// which it does when the branch already exists or the folder is not empty. A worktree whose
+    /// files could not be written is taken back; its branch stays.
     pub async fn add_worktree(&self, spec: &WorktreeSpec) -> Result<(), GitError> {
         let (repo, path) = worktree_paths(spec)?;
         if !valid_ref_path(&spec.branch) || !valid_base(&spec.base) {
             return Err(GitError::BadName);
         }
-        self.hooks_ready().await?;
+        let git = self.quiet(repo).await?;
         if let Some(parent) = path.parent() {
             tokio::fs::create_dir_all(parent)
                 .await
                 .map_err(|error| GitError::Folder { kind: error.kind() })?;
         }
-        let args: [&OsStr; 6] = [
+        let args: [&OsStr; 7] = [
             "worktree".as_ref(),
             "add".as_ref(),
+            "--no-checkout".as_ref(),
             "-b".as_ref(),
             spec.branch.as_ref(),
             path.as_os_str(),
             spec.base.as_ref(),
         ];
-        let answer = self.run(repo, "worktree add", &args, None, TREE_DEADLINE).await?;
-        succeeded("worktree add", &answer)
+        let answer = git.run(repo, "worktree add", &args, None, TREE_DEADLINE).await?;
+        succeeded("worktree add", &answer)?;
+        let filled = self.fill_worktree(path).await;
+        if filled.is_err() {
+            // Forced, since the missing files count as changes. Nobody else wrote here yet.
+            let args: [&OsStr; 4] =
+                ["worktree".as_ref(), "remove".as_ref(), "--force".as_ref(), path.as_os_str()];
+            let _taken_back = git.run(repo, "worktree remove", &args, None, TREE_DEADLINE).await;
+        }
+        filled
+    }
+
+    /// Writes the files of the new worktree at `path`, with off what the settings name there.
+    async fn fill_worktree(&self, path: &Path) -> Result<(), GitError> {
+        let git = self.quiet(path).await?;
+        // A `core.worktree` that the repository's settings name can count here too
+        // (`extensions.worktreeConfig`), and the files would be written over those of the user.
+        git.check_place(path, &[]).await?;
+        let args = ["reset", "--hard", "--quiet"];
+        let answer = git.run(path, "reset", &args, None, TREE_DEADLINE).await?;
+        succeeded("reset", &answer)
     }
 
     /// Removes the worktree `spec` names, keeping its branch.
     ///
     /// # Errors
     ///
-    /// A [`GitError`] when a path is refused or git fails, which it does when the worktree
-    /// holds changes or untracked files.
+    /// A [`GitError`] when a path is refused, a file there is marked assume-unchanged or is
+    /// present and marked skip-worktree, a submodule's folder holds anything, or git fails, which
+    /// it does when the worktree holds changes or untracked files.
     pub async fn remove_worktree(&self, spec: &WorktreeSpec) -> Result<(), GitError> {
         let (repo, path) = worktree_paths(spec)?;
-        self.hooks_ready().await?;
+        let mut git = self.quiet(repo).await?;
+        // Git forgets one whose folder is gone.
+        if tokio::fs::try_exists(path).await.unwrap_or(true) {
+            git.enter_worktree(path).await?;
+            let submodules = git.check_marks(path, AS_GIT_REMOVES).await?;
+            nothing_in(path, &submodules).await?;
+        } else {
+            git.takes_names_as_they_are();
+        }
         let args: [&OsStr; 3] = ["worktree".as_ref(), "remove".as_ref(), path.as_os_str()];
-        let answer = self.run(repo, "worktree remove", &args, None, TREE_DEADLINE).await?;
+        let answer = git.run(repo, "worktree remove", &args, None, TREE_DEADLINE).await?;
         succeeded("worktree remove", &answer)
     }
 
@@ -331,7 +398,9 @@ impl Git {
             Ok(Some(_)) | Err(_) => Err(GitError::HooksFolder),
         }
     }
+}
 
+impl Quiet<'_> {
     /// The object id `rev` names, or `None` when it names none.
     async fn rev(&self, repo: &Path, rev: &str) -> Result<Option<String>, GitError> {
         let step = "rev-parse";
@@ -346,6 +415,17 @@ impl Git {
         }
     }
 
+    /// Refuses a `folder` that is not the top of its working tree, asked with `first` before git's
+    /// command.
+    async fn check_place(&self, folder: &Path, first: &[&str]) -> Result<(), GitError> {
+        let step = "rev-parse";
+        let args = [first, &["rev-parse", "--show-toplevel"]].concat();
+        let answer = self.run(folder, step, &args, None, GIT_DEADLINE).await?;
+        succeeded(step, &answer)?;
+        let top = std::str::from_utf8(&answer.stdout.bytes).ok().and_then(|top| top.lines().next());
+        check_top(top.ok_or(GitError::Unexpected { step })?, folder).await
+    }
+
     /// Runs a call that writes one object, with `input` on its standard input, and gives the
     /// object's id.
     async fn write_object(
@@ -358,64 +438,6 @@ impl Git {
         let answer = self.run(repo, step, args, Some(input), GIT_DEADLINE).await?;
         succeeded(step, &answer)?;
         object_id(&answer.stdout.bytes).ok_or(GitError::Unexpected { step })
-    }
-
-    /// Runs one git call in `repo` to its exit or its deadline, keeping up to
-    /// [`MAX_OUTPUT_BYTES`] of its output.
-    async fn run<S: AsRef<OsStr>>(
-        &self,
-        repo: &Path,
-        step: &'static str,
-        args: &[S],
-        input: Option<&[u8]>,
-        deadline: Duration,
-    ) -> Result<Answer, GitError> {
-        let child = self.start(repo, args)?;
-        finish(child, step, input, deadline, Read::Keep(MAX_OUTPUT_BYTES)).await
-    }
-
-    /// Runs one git call in `repo` that reads nothing and prints `ls-files -v -z` entries, to
-    /// its exit or its deadline.
-    async fn entries<S: AsRef<OsStr>>(
-        &self,
-        repo: &Path,
-        step: &'static str,
-        args: &[S],
-        deadline: Duration,
-    ) -> Result<Answer, GitError> {
-        let child = self.start(repo, args)?;
-        finish(child, step, None, deadline, Read::Entries).await
-    }
-
-    /// Starts one git call in `repo`, with hooks, the file system monitor and submodule
-    /// recursion off and Eileen's name on any commit.
-    fn start<S: AsRef<OsStr>>(&self, repo: &Path, args: &[S]) -> Result<Child, GitError> {
-        let mut hooks = OsString::from("core.hooksPath=");
-        hooks.push(&self.hooks_off);
-        let mut command: Vec<OsString> = vec!["-C".into(), repo.into(), "-c".into(), hooks];
-        for setting in ["core.fsmonitor=false", "submodule.recurse=false"] {
-            command.extend(["-c".into(), setting.into()]);
-        }
-        command.extend(args.iter().map(|arg| arg.as_ref().to_owned()));
-        let (name, email) = SNAPSHOT_AUTHOR;
-        let spec = ChildSpec {
-            env_clear: true,
-            raw_stderr: true,
-            ..ChildSpec::new("git", &self.exe)
-                .args(command)
-                .envs(self.env.iter().cloned())
-                .envs([
-                    ("GIT_TERMINAL_PROMPT", "0"),
-                    ("GIT_AUTHOR_NAME", name),
-                    ("GIT_AUTHOR_EMAIL", email),
-                    ("GIT_COMMITTER_NAME", name),
-                    ("GIT_COMMITTER_EMAIL", email),
-                ])
-                .class(ChildClass::Tool)
-        };
-        spawn(&spec).map_err(|SupervisorError::Spawn { source, .. }| GitError::Spawn {
-            kind: source.kind(),
-        })
     }
 }
 
@@ -488,44 +510,36 @@ async fn read_kept(pipe: Option<impl AsyncRead + Unpin>, keep: usize) -> io::Res
     }
 }
 
-/// Reads `ls-files -v -z` entries (a tag, a space, a path, a NUL) from `pipe` to its end,
-/// keeping whether a tag was a lowercase letter and the paths tagged `S`.
+/// Reads `ls-files -v -s -z` entries (a tag, the mode, the object and the stage, each followed by a
+/// space but the last by a tab, then a path and a NUL) from `pipe` to its end, keeping whether a
+/// tag was a lowercase letter, the paths tagged `S` and those of submodules.
 async fn read_entries(pipe: Option<impl AsyncRead + Unpin>) -> io::Result<Kept> {
     let mut kept = Kept::default();
-    let Some(mut pipe) = pipe else {
+    let Some(pipe) = pipe else {
         return Ok(kept);
     };
-    let mut chunk = vec![0_u8; 8192];
-    // Where the next byte falls in its entry, whether that entry is tagged `S`, its path so
-    // far and the bytes of skip-worktree paths held in all.
-    let (mut at, mut skipped, mut path, mut held) = (0_usize, false, Vec::new(), 0_usize);
+    let mut pipe = BufReader::new(pipe);
+    // One entry, and the bytes of paths kept in all.
+    let (mut entry, mut held) = (Vec::new(), 0_usize);
     loop {
-        let read = pipe.read(&mut chunk).await?;
-        let Some(bytes) = chunk.get(..read).filter(|bytes| !bytes.is_empty()) else {
+        entry.clear();
+        let longest = u64::try_from(MAX_OUTPUT_BYTES).unwrap_or(u64::MAX);
+        if (&mut pipe).take(longest).read_until(0, &mut entry).await? == 0 {
             return Ok(kept);
+        }
+        let mut parts = entry.splitn(2, |byte| *byte == b'\t');
+        let (about, path) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
+        let path = path.strip_suffix(b"\0").ok_or(io::ErrorKind::InvalidData)?;
+        kept.marked |= about.first().is_some_and(u8::is_ascii_lowercase);
+        let list = match (about.first(), about.get(2..8)) {
+            (Some(b'S'), _) => &mut kept.skipped,
+            (_, Some(b"160000")) => &mut kept.links,
+            _ => continue,
         };
-        for &byte in bytes {
-            if byte == 0 {
-                if skipped && !kept.cut {
-                    kept.skipped.push(std::mem::take(&mut path));
-                }
-                (at, skipped) = (0, false);
-                continue;
-            }
-            if at == 0 {
-                kept.marked |= byte.is_ascii_lowercase();
-                skipped = byte == b'S';
-            } else if at > 1 && skipped && !kept.cut {
-                held = held.saturating_add(1);
-                if held > MAX_OUTPUT_BYTES {
-                    kept.cut = true;
-                    kept.skipped = Vec::new();
-                    path = Vec::new();
-                } else {
-                    path.push(byte);
-                }
-            }
-            at = at.saturating_add(1);
+        held = held.saturating_add(path.len());
+        kept.cut |= held > MAX_OUTPUT_BYTES;
+        if !kept.cut {
+            list.push(path.to_vec());
         }
     }
 }
@@ -541,6 +555,32 @@ fn worktree_paths(spec: &WorktreeSpec) -> Result<(&Path, &Path), GitError> {
 
 fn check_repo(path: &Path) -> Result<(), GitError> {
     if path.is_absolute() { Ok(()) } else { Err(GitError::NotAbsolute) }
+}
+
+/// Refuses a worktree with anything in the folder of one of its `submodules`.
+async fn nothing_in(worktree: &Path, submodules: &[Vec<u8>]) -> Result<(), GitError> {
+    for link in submodules {
+        let folder = place(worktree, link).ok_or(GitError::Unexpected { step: "ls-files" })?;
+        let first = match tokio::fs::read_dir(folder).await {
+            Ok(mut names) => names.next_entry().await,
+            // Git itself sees what is there in the place of a folder.
+            Err(error) if matches!(error.kind(), NotFound | NotADirectory) => Ok(None),
+            Err(error) => Err(error),
+        };
+        if !matches!(first, Ok(None)) {
+            return Err(GitError::InSubmodule);
+        }
+    }
+    Ok(())
+}
+
+/// Refuses a folder that is not `top`, which git names as the top of its working tree.
+async fn check_top(top: &str, folder: &Path) -> Result<(), GitError> {
+    let top = tokio::fs::canonicalize(top).await.ok();
+    if top.is_none() || top != tokio::fs::canonicalize(folder).await.ok() {
+        return Err(GitError::NotTopLevel);
+    }
+    Ok(())
 }
 
 /// A lowercase SHA-1 or SHA-256 object id, alone on its line.
