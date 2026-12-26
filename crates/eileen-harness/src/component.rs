@@ -5,8 +5,8 @@
 //! - Each `Start` runs the session through [`run_worker`], so its endpoints are opened before
 //!   every spawn and closed after every end, and a recycle opens fresh ones under the same `ws_`
 //!   id. The session's `Ready` carries the new process's id; a start that had no process to
-//!   drive gives the inputs [`StartError::events`] names, and a model that was not looked up in
-//!   time those of a missed deadline. A general job's folder is made before its first process
+//!   drive gives the inputs [`StartError::events`] names, and a failed lookup of its model those
+//!   of a start that failed in the same way. A general job's folder is made before its first process
 //!   (`job_folders`), and a job that gets none is a start that failed.
 //! - `Cancel` does not queue behind other commands: it sets the session's flag. A process that
 //!   has reached `Ready` is cancelled through its driver, and the commands still queued behind
@@ -42,9 +42,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use eileen_contracts::core_io::{Effect, EffectFamily, Input, ShimRole};
-use eileen_contracts::harness::{
-    HookEndpoint, SessionSpec, ShimEndpoint, WorkerCmd, WorkerEvent, WorkerRefusal,
-};
+use eileen_contracts::harness::{HookEndpoint, SessionSpec, ShimEndpoint, WorkerCmd, WorkerEvent};
 use eileen_contracts::ids::{Envelope, MonoTime, TraceCtx, WallTime, WorkerSessionId};
 use eileen_contracts::jobs::Route;
 use eileen_contracts::ports::{Component, ComponentCtx, ComponentError, InputSink};
@@ -55,7 +53,8 @@ use tokio::task::JoinHandle;
 
 use crate::doing::Entry;
 use crate::session::endpoints::{
-    EndpointError, SessionEndpoints, SessionGrounds, StartError, WorkerEnd, run_worker,
+    EndpointError, SessionEndpoints, SessionGrounds, StartError, WorkerEnd, refused_start,
+    run_worker,
 };
 use crate::session::session_grounds;
 
@@ -334,10 +333,10 @@ async fn settle(
         Ok(model) => model,
         Err(error) => {
             unresolved(ws, error);
-            let late = matches!(error, ModelError::Deadline { .. });
-            let refused = WorkerEvent::Refused { reason: WorkerRefusal::TimedOut };
+            let refused = refused_start(error.brain_exit());
+            let refused = refused.map(|reason| WorkerEvent::Refused { reason });
             let exited = WorkerEvent::Exited { code: None };
-            return Err(late.then_some(refused).into_iter().chain([exited]).collect());
+            return Err(refused.into_iter().chain([exited]).collect());
         }
     };
     folders.settle(SessionSpec { model, ..spec }).await.map_err(|error| {

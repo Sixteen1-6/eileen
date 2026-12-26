@@ -219,6 +219,8 @@ fn a_worker_without_a_located_cli_refuses_to_start() {
     assert_eq!(at_once(worker.start(spec)).err(), Some(DriverError::NoExecutable), "no CLI");
     let start = WorkerCmd::Start(Box::new(coding_spec()));
     assert_eq!(at_once(worker.send(start)), Ok(()), "the command reports through events");
+    let refused = WorkerEvent::Refused { reason: WorkerRefusal::CliNotFound };
+    assert_eq!(at_once(worker.next_event()), Some(refused));
     assert_eq!(at_once(worker.next_event()), Some(WorkerEvent::Exited { code: None }));
     assert_eq!(at_once(worker.next_event()), None);
 }

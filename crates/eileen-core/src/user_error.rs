@@ -61,13 +61,15 @@ pub(crate) fn brain_stopped(reason: BrainExit) -> Option<UserError> {
 /// The CLI is looked for once, as Eileen starts, and an update can put it in another folder, so
 /// one that is missing or too old needs a new start of hers. So does a setting, which the harness
 /// reads as it starts. A new sign-in does not, since a failed one ends the process, and one
-/// started after the new sign-in finds it. Nor does an account that the vendor serves again.
+/// started after the new sign-in finds it. Nor does an account that the vendor serves again. A CLI
+/// whose files are laid out in a way she does not know counts as missing, and then it is she who
+/// is too old.
 pub(crate) const fn brain_stopped_sentence(reason: BrainExit) -> Option<&'static str> {
     Some(match reason {
         BrainExit::Ordered => return None,
         BrainExit::CliNotFound => {
-            "I can't find Claude Code, so I can't answer: make sure it is installed, then start \
-             me again."
+            "I can't find a Claude Code that I know how to start, so I can't answer: install it, \
+             or update me if you have it, then start me again."
         }
         BrainExit::CliTooOld => {
             "Claude Code is too old for me to use safely, so I can't answer: update it, then \

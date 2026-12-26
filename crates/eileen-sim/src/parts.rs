@@ -41,8 +41,9 @@
 //!   `PreToolUse` for a write in its job folder (none for a deep answer, which only reads) and
 //!   then `TurnDone` (three sentences for a deep answer; later when slow, or `Exited` when it
 //!   crashes), `Prompt` with a `TurnDone` after the same work, `Interrupt` with an errored
-//!   `TurnDone` in place of the turn in progress, if one is, and `Cancel` with `Exited`. A
-//!   test can make every turn's work take longer ([`Workers::set_work_ms`]), so jobs overlap.
+//!   `TurnDone` in place of the turn in progress, if one is, and `Cancel` with `Exited`. The calls
+//!   to the model of any of a job's turns can fail as a brain's can ([`Outage`]). A test can make
+//!   every turn's work take longer ([`Workers::set_work_ms`]), so jobs overlap.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -54,7 +55,7 @@ use eileen_contracts::core_io::{
     ToolCallRequest,
 };
 use eileen_contracts::harness::{
-    BrainCmd, BrainEvent, BrainExit, BrainSlot, HookRequest, WorkerCmd, WorkerEvent,
+    BrainCmd, BrainEvent, BrainExit, BrainSlot, FailedCall, HookRequest, WorkerCmd, WorkerEvent,
 };
 use eileen_contracts::ids::{
     ConnectorId, Personal, SpeakId, ToolName, TurnId, Untrusted, WorkerSessionId,
@@ -1080,6 +1081,14 @@ struct Sent {
     authority: TurnAuthority,
 }
 
+impl Sent {
+    /// What the instance tells of one call to the model.
+    fn calls(self) -> impl Fn(Option<FailedCall>) -> Input {
+        let Self { number: instance, turn, .. } = self;
+        move |failed| Input::Brain(BrainEvent::Service { instance, turn, failed })
+    }
+}
+
 /// Schedules a reply's deltas, its calls and its end from `start_ms` at `pace`, after its
 /// stall and around its outage; returns when it ends, which is after its calls.
 fn answer(start_ms: u64, sent: Sent, reply: &BrainReply, pace: BrainTurn, due: &mut Due) -> u64 {
@@ -1110,7 +1119,7 @@ fn answer(start_ms: u64, sent: Sent, reply: &BrainReply, pace: BrainTurn, due: &
             "" => start,
             lost => write(start.saturating_add(pace.first_ms), &[lost], due),
         };
-        match outage.schedule(fails_at, sent, due) {
+        match outage.schedule(fails_at, sent.calls(), due) {
             Ok(through) => start = through,
             Err(end) => return gives_up(end, due),
         }
@@ -1137,7 +1146,7 @@ fn answer(start_ms: u64, sent: Sent, reply: &BrainReply, pace: BrainTurn, due: &
         if !lost.is_empty() {
             at = write(at, &[lost], due);
         }
-        match outage.schedule(at, sent, due) {
+        match outage.schedule(at, sent.calls(), due) {
             Ok(through) => at = write(through.saturating_add(pace.first_ms), after, due),
             Err(end) => return gives_up(end, due),
         }
@@ -1194,8 +1203,8 @@ fn of_instance(input: &Input, number: u32, turn: Option<TurnId>) -> bool {
     text || ready || call
 }
 
-/// How a worker session's job goes wrong (the faults [`crate::faults::WORKER_CRASH`] and
-/// [`crate::faults::WORKER_SLOW`]).
+/// How a worker session's job goes wrong (the faults [`crate::faults::WORKER_CRASH`],
+/// [`crate::faults::WORKER_SLOW`] and [`crate::faults::WORKER_NO_ANSWER`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum WorkerFault {
     /// It does not.
@@ -1205,6 +1214,9 @@ pub enum WorkerFault {
     Crash,
     /// Everything after the `Bind` comes [`SLOW_WORKER_MS`] later.
     Slow,
+    /// Calls to the model get no answer, from the job's first one on or from the one after its
+    /// write.
+    NoAnswer(Outage),
 }
 
 /// The scripted worker sessions.
@@ -1213,12 +1225,19 @@ pub struct Workers {
     hooks: u64,
     /// How long a turn's work takes, ms, when a test set it; otherwise `WORKER_DONE_MS`.
     work_ms: Option<u64>,
+    /// How the calls to the model of each turn go that no fault takes, when a test set it.
+    outage: Option<Outage>,
 }
 
 impl Workers {
     /// Makes every turn's work from now on take `ms` before its `TurnDone`.
     pub const fn set_work_ms(&mut self, ms: u64) {
         self.work_ms = Some(ms);
+    }
+
+    /// Makes each turn of a job from now on meet `outage`.
+    pub const fn set_outage(&mut self, outage: Outage) {
+        self.outage = Some(outage);
     }
 
     /// How long a turn's work takes, ms.
@@ -1229,7 +1248,68 @@ impl Workers {
         }
     }
 
-    /// Answers a worker command; `fault` says how a `Bind` goes wrong, if it does.
+    /// How the calls to the model go of a turn that `fault` takes, when they get no answer.
+    const fn outage_of(&self, fault: WorkerFault) -> Option<Outage> {
+        match fault {
+            WorkerFault::NoAnswer(outage) => Some(outage),
+            WorkerFault::None => self.outage,
+            WorkerFault::Crash | WorkerFault::Slow => None,
+        }
+    }
+
+    /// The turn that a session bound to a job of `kind` begins with.
+    fn first_turn(
+        &mut self,
+        now_ms: u64,
+        session: WorkerSessionId,
+        kind: JobKind,
+        fault: WorkerFault,
+        due: &mut Due,
+    ) {
+        let deep = kind == JobKind::DeepAnswer;
+        let init = WorkerEvent::Init {
+            session_id: format!("sim-{session}"),
+            model: "sim-model".to_owned(),
+            tools: vec!["Write".to_owned()],
+            mcp_servers: vec!["eileen:connected".to_owned()],
+            plugins: Vec::new(),
+            capabilities: Vec::new(),
+        };
+        let late = if fault == WorkerFault::Slow { SLOW_WORKER_MS } else { 0 };
+        let mut from = now_ms.saturating_add(late);
+        let first_call = from.saturating_add(WORKER_INIT_MS.min(self.work()));
+        due.schedule(first_call, Input::Worker(session, init));
+        let outage = self.outage_of(fault);
+        if let Some(outage) = outage.filter(|outage| !outage.came.has_first_text(true)) {
+            let Some(lost) = lost_to(outage, first_call, session, due) else { return };
+            from = from.saturating_add(lost);
+        }
+        let write = from.saturating_add(WORKER_HOOK_MS);
+        if !deep {
+            self.hooks = self.hooks.saturating_add(1);
+            due.schedule(write, Input::Hook(session, write_hook(self.hooks)));
+        }
+        if let Some(outage) = outage.filter(|outage| outage.came.has_first_text(true)) {
+            let Some(lost) = lost_to(outage, write, session, due) else { return };
+            from = from.saturating_add(lost);
+        }
+        if fault == WorkerFault::Crash {
+            let exited = WorkerEvent::Exited { code: Some(WORKER_CRASH_CODE) };
+            let at = from.saturating_add(WORKER_CRASH_MS);
+            due.schedule(at, Input::Worker(session, exited));
+            return;
+        }
+        let done = WorkerEvent::TurnDone {
+            cost: Cost::default(),
+            is_error: false,
+            summary: Untrusted::new(if deep { DEEP_ANSWER } else { WRITTEN }.to_owned()),
+        };
+        let at = from.saturating_add(self.work());
+        due.schedule(at, Input::Worker(session, done));
+    }
+
+    /// Answers a worker command; `fault` says how a `Bind` goes wrong, or the calls of a `Prompt`'s
+    /// turn, if they do.
     pub fn command(
         &mut self,
         now_ms: u64,
@@ -1244,50 +1324,36 @@ impl Workers {
                 due.schedule(now_ms.saturating_add(WORKER_START_MS), Input::Worker(session, ready));
             }
             WorkerCmd::Bind(binding) => {
-                let deep = binding.kind == JobKind::DeepAnswer;
-                let init = WorkerEvent::Init {
-                    session_id: format!("sim-{session}"),
-                    model: "sim-model".to_owned(),
-                    tools: vec!["Write".to_owned()],
-                    mcp_servers: vec!["eileen:connected".to_owned()],
-                    plugins: Vec::new(),
-                    capabilities: Vec::new(),
-                };
-                let late = if fault == WorkerFault::Slow { SLOW_WORKER_MS } else { 0 };
-                let at = |ms: u64| now_ms.saturating_add(ms).saturating_add(late);
-                due.schedule(at(WORKER_INIT_MS.min(self.work())), Input::Worker(session, init));
-                if !deep {
-                    self.hooks = self.hooks.saturating_add(1);
-                    let hook = write_hook(self.hooks);
-                    due.schedule(at(WORKER_HOOK_MS), Input::Hook(session, hook));
-                }
-                if fault == WorkerFault::Crash {
-                    let exited = WorkerEvent::Exited { code: Some(WORKER_CRASH_CODE) };
-                    due.schedule(at(WORKER_CRASH_MS), Input::Worker(session, exited));
-                    return;
-                }
-                let done = WorkerEvent::TurnDone {
-                    cost: Cost::default(),
-                    is_error: false,
-                    summary: Untrusted::new(if deep { DEEP_ANSWER } else { WRITTEN }.to_owned()),
-                };
-                due.schedule(at(self.work()), Input::Worker(session, done));
+                self.first_turn(now_ms, session, binding.kind, fault, due);
             }
             WorkerCmd::Prompt { .. } => {
+                let mut from = now_ms;
+                if let Some(outage) = self.outage_of(fault) {
+                    // After the turn that an `Interrupt` ends for it.
+                    let first_call = from.saturating_add(WORKER_INIT_MS);
+                    let Some(lost) = lost_to(outage, first_call, session, due) else { return };
+                    from = from.saturating_add(lost);
+                }
                 let done = WorkerEvent::TurnDone {
                     cost: Cost::default(),
                     is_error: false,
                     summary: Untrusted::new("Done as you asked.".to_owned()),
                 };
-                due.schedule(now_ms.saturating_add(self.work()), Input::Worker(session, done));
+                due.schedule(from.saturating_add(self.work()), Input::Worker(session, done));
             }
             WorkerCmd::Interrupt => {
-                let turn_done = |input: &Input| {
-                    of_session(input, session)
-                        && matches!(input, Input::Worker(_, WorkerEvent::TurnDone { .. }))
+                let of_turn = |input: &Input| {
+                    let told = matches!(
+                        input,
+                        Input::Worker(
+                            _,
+                            WorkerEvent::Service { .. } | WorkerEvent::TurnDone { .. }
+                        )
+                    );
+                    told && of_session(input, session)
                 };
-                if due.any(turn_done) {
-                    due.drop_where(turn_done);
+                if due.any(of_turn) {
+                    due.drop_where(of_turn);
                     let stopped = WorkerEvent::TurnDone {
                         cost: Cost::default(),
                         is_error: true,
@@ -1306,6 +1372,24 @@ impl Workers {
             | WorkerCmd::Recycle
             | WorkerCmd::RemoveWorktree
             | WorkerCmd::RestoreSnapshot { .. } => {}
+        }
+    }
+}
+
+/// Schedules the calls of a job's turn that meet `outage` from `at` on: how much later the rest of
+/// its work comes, or none when the turn ends there in an error.
+fn lost_to(outage: Outage, at: u64, session: WorkerSessionId, due: &mut Due) -> Option<u64> {
+    let told = |failed| Input::Worker(session, WorkerEvent::Service { failed });
+    match outage.schedule(at, told, due) {
+        Ok(through) => Some(through.saturating_sub(at)),
+        Err(end) => {
+            let failed = WorkerEvent::TurnDone {
+                cost: Cost::default(),
+                is_error: true,
+                summary: Untrusted::new("API Error: no answer".to_owned()),
+            };
+            due.schedule(end, Input::Worker(session, failed));
+            None
         }
     }
 }
