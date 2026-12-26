@@ -100,16 +100,18 @@ fn a_native_link_outside_a_mac_crates_ffi_module_or_list_fails() {
     );
 }
 
-/// Some frameworks are for one crate: the user's yes is the overlay's to ask for, and other apps'
-/// windows are desktop control's to touch.
+/// Some frameworks are for one crate or two: the user's yes is the overlay's to ask for, other apps'
+/// windows are desktop control's to touch, and the HUD draws its own.
 #[test]
 fn a_framework_that_only_another_mac_crate_may_link_fails() {
     let link = |name: &str| format!("#[link(name = \"{name}\", kind = \"framework\")]\n");
     let check = link("LocalAuthentication");
     let windows =
         ["ApplicationServices", "AppKit", "CoreFoundation", "CoreGraphics"].map(link).concat();
+    let hud = ["AppKit", "CoreFoundation", "CoreGraphics", "CoreText", "IOKit", "QuartzCore"];
+    let hud = hud.map(link).concat();
     let mut tree = MemTree::clean();
-    for (dir, holds) in [("shell", &check), ("desktop", &windows)] {
+    for (dir, holds) in [("shell", &check), ("desktop", &windows), ("hud", &hud)] {
         tree.set(&format!("crates/eileen-{dir}-mac/src/ffi.rs"), holds);
     }
     assert_eq!(found(&tree, Check::Unsafe), Vec::<String>::new());
@@ -122,6 +124,8 @@ fn a_framework_that_only_another_mac_crate_may_link_fails() {
     };
     tree.set("crates/demo-mac/src/ffi.rs", &format!("{check}{windows}"));
     tree.set("crates/eileen-desktop-mac/src/ffi/check.rs", &check);
+    tree.set("crates/eileen-desktop-mac/src/ffi/text.rs", &link("CoreText"));
+    tree.set("crates/eileen-hud-mac/src/ffi/ask.rs", &link("ApplicationServices"));
     tree.set("crates/eileen-shell-mac/src/ffi/windows.rs", &link("AppKit"));
     assert_eq!(
         found(&tree, Check::Unsafe),
@@ -132,6 +136,8 @@ fn a_framework_that_only_another_mac_crate_may_link_fails() {
             problem("crates/demo-mac/src/ffi.rs", 4, "CoreFoundation"),
             problem("crates/demo-mac/src/ffi.rs", 5, "CoreGraphics"),
             problem("crates/eileen-desktop-mac/src/ffi/check.rs", 1, "LocalAuthentication"),
+            problem("crates/eileen-desktop-mac/src/ffi/text.rs", 1, "CoreText"),
+            problem("crates/eileen-hud-mac/src/ffi/ask.rs", 1, "ApplicationServices"),
             problem("crates/eileen-shell-mac/src/ffi/windows.rs", 1, "AppKit"),
         ]
     );

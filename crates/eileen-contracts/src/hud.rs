@@ -5,10 +5,11 @@
 //! Wire: core to HUD `{"v":1,"state":{...}}` per line ([`HudStateLine`]); HUD to core
 //! `{"v":1,"input":{...},"physical":true}` per line ([`HudInputLine`]); at most
 //! [`MAX_LINE_BYTES`] per line. `physical` is false unless the click passed the check of
-//! BUILD.md section 2.9, and always false on Linux; the core ignores non-physical approvals, mute
-//! changes, heard lines (`RunHeardLine`), draft and line approvals, accepted route proposals
-//! (`AcceptRoute`), "start it anyway" and first-run consent. Emptying the consent box and ending the
-//! bypass mode only take something back, so they always count.
+//! BUILD.md section 2.9, and always false on Linux and, for now, on macOS; the core ignores
+//! non-physical approvals, unmutes, heard lines (`RunHeardLine`), draft and line approvals,
+//! accepted route proposals (`AcceptRoute`), "start it anyway" and first-run consent. A click that
+//! mutes always counts. Emptying the consent box and ending the bypass mode only take something
+//! back, so they always count too.
 
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
