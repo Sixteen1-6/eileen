@@ -12,8 +12,7 @@
 //!   when the dispatcher cannot give one; [`handshake`]: the answers that need no dispatcher;
 //!   [`dispatch`]: the dispatcher pipe's bounded lines; and [`catalogue`]: the specs of a
 //!   connector's tools, checked against their contracts, and the backstop on their results.
-//! - The `fuzz_entry` functions for `mcp_handshake`, `mcp_client_message`, `mcp_tool_arguments`
-//!   and `dispatch_line`.
+//! - The `fuzz_entry` functions of its four fuzz targets.
 //!
 //! # Does not own
 //!
@@ -35,6 +34,8 @@
 //!   `bridge::tests::a_lost_pipe_answers_what_was_sent_and_never_sends_it_again`,
 //!   `bridge::tests::a_sent_call_has_its_tool_s_time_and_the_grace_then_is_given_up`,
 //!   `it::fuzz_corpus`).
+//! - No list names `guard`, and a model's call of it never looks like the hook's: the vendor's id
+//!   goes along (`bridge::tests::an_overlong_tool_use_id_is_cut_and_never_dropped`).
 //! - A pipe line longer than its bound is refused before its end arrives, the bound is small
 //!   until the caller is checked, and no error quotes a line
 //!   (`dispatch::tests::an_unchecked_caller_gets_a_small_bound_and_an_admitted_one_the_full`,
@@ -49,9 +50,8 @@
 //! - Called by `eileen-runtime`, `eileen-shim`, `eileen-desktop`, `eileen-apps` and `eileen-e2e`.
 //! - May depend on `eileen-rt`, `eileen-contracts`, `eileen-stdx` and `eileen-trace`, and on
 //!   rmcp, which only this crate, and the binaries through it, may know (section 3.1).
-//! - Must not depend on `eileen-core`, on `eileen-runtime`, `eileen-shim` or a sidecar's crate
-//!   (they depend on it), nor know vendor CLI flags (section 3.1); nor on a `-win` or `-linux`
-//!   crate (check 15).
+//! - Must not depend on `eileen-core`, `eileen-runtime`, `eileen-shim`, a sidecar's crate or a
+//!   `-win` or `-linux` crate (check 15), nor know vendor CLI flags (section 3.1).
 //! - Wire types: MCP's JSON-RPC; Eileen's own pipe lines are contract types (`tools::ShimLine`).
 //!
 //! # Testing

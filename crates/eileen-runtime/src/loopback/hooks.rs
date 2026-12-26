@@ -259,8 +259,7 @@ pub fn pre_tool_use_reply(session: WorkerSessionId, decision: &HookDecision) -> 
         output.insert("permissionDecisionReason".to_owned(), reason.as_str().into());
     }
     if let Some(words) = words {
-        // Part of them could say something else, so they go whole or not at all.
-        if (1..=MAX_HOOK_WORDS).contains(&words.chars().count()) {
+        if may_be_told(words) {
             output.insert("additionalContext".to_owned(), words.as_str().into());
         } else {
             tracing::warn!(ws_id = %session, bytes = words.len(), "a hook's answer had no words, or too many");
@@ -271,6 +270,12 @@ pub fn pre_tool_use_reply(session: WorkerSessionId, decision: &HookDecision) -> 
     }
     output.insert("hookEventName".to_owned(), "PreToolUse".into());
     json!({ "hookSpecificOutput": output }).to_string().into_bytes()
+}
+
+/// Whether the words of a decision go to the model: whole or not at all, since a part of them could
+/// say something else.
+pub(crate) fn may_be_told(words: &str) -> bool {
+    (1..=MAX_HOOK_WORDS).contains(&words.chars().count())
 }
 
 /// The tripwire's reply to a `PermissionRequest`, from any session: `deny`, with `message`.
