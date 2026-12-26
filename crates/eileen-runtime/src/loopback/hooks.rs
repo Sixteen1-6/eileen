@@ -11,7 +11,8 @@
 //!   and `PreToolUse` its `tool_use_id`; a refused body blocks the call, since every gating hook
 //!   is registered with `onFailure: "block"`. Every text the model or a tool wrote stays
 //!   `Untrusted`. `PostToolUse` and `InstructionsLoaded` have no `HookRequest`; they are taken
-//!   and acknowledged.
+//!   and acknowledged. The folder that a shell line starts in is no part of the `HookRequest`:
+//!   [`working_folder`] reads it for the runtime, which looks the line's paths up from there.
 //! - **Replies.** A `PreToolUse` reply is `{}` for no decision, or `ask` or `deny` with a
 //!   reason; there is no way to write `allow`. Beside it can stand Eileen's own words for the
 //!   model (`additionalContext`), which reads them with the result of the call. The
@@ -198,6 +199,13 @@ pub fn parse_body(
         HookEvent::PostToolUse | HookEvent::InstructionsLoaded => return Ok(None),
     };
     Ok(Some(parsed))
+}
+
+/// The folder in which the tool of a hook's `body` runs, when the body names one.
+#[must_use]
+pub fn working_folder(body: &[u8]) -> Option<String> {
+    let body: Value = serde_json::from_slice(body).ok()?;
+    body.get("cwd")?.as_str().map(str::to_owned)
 }
 
 fn text(body: &Map<String, Value>, field: &'static str) -> Result<String, BodyError> {

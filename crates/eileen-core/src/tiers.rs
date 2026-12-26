@@ -25,11 +25,6 @@
 //! - *Whether a repository that is not the job's lies in the job's folders.* It does when a path of
 //!   the call shows it; otherwise it may be one around them, with files that are not the job's, so
 //!   the user is asked even before the job has read anything from outside.
-//! - *Whether a file in conflict lies behind a link.* `git diff` opens such a file by its name. Where
-//!   a disk takes capitals and small letters for one name, a merge can leave the link `keys` where
-//!   git knows `KEYS/id` (seen with git 2.54 on a Mac), and then it prints the file outside. In the
-//!   line that merges it is asked, but in a later call it passes. FIXME(#1205): a repository in
-//!   that state has to get no fact, and then it is asked there too.
 //! - *Whether git downloads what it puts in place.* With git-lfs in the user's own git settings,
 //!   `git switch`, `merge` and `stash` ask the server that the repository's `.lfsconfig` names, a
 //!   file the job may write, for names the job may choose. So they count as the web once the job

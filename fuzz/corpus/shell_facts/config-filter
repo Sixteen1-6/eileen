@@ -1,0 +1,7 @@
+git diffÿÿref: refs/heads/main
+ÿÿ[core]
+	bare = false
+[filter "nbstripout"]
+	clean = \"/usr/bin/python3\" -m nbstripout
+[diff "ipynb"]
+	textconv = x -t

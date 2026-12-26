@@ -1,0 +1,4 @@
+git statusÿÿref: refs/heads/main
+ÿÿ[hook "x"]
+	event = pre-commit
+	command = y
