@@ -139,6 +139,17 @@ impl Folder {
         fs::read_dir(self.file("data").join("run")).is_ok_and(|mut found| found.any(session))
     }
 
+    /// Whether a line of the run's log has `field` yet. The log is written by a thread of its own,
+    /// so a line can land after the session that a test waits for, and a kill throws away what
+    /// it had not written.
+    fn has_logged(&self, field: &str) -> bool {
+        let key = format!("\"{field}\":");
+        let says = |file: fs::DirEntry| {
+            fs::read_to_string(file.path()).is_ok_and(|text| text.contains(&key))
+        };
+        fs::read_dir(self.file("data").join("logs")).is_ok_and(|files| files.flatten().any(says))
+    }
+
     /// The run's log, one JSON object a line. A run that was killed can leave its last one cut.
     fn log(&self) -> Vec<Value> {
         let files = fs::read_dir(self.file("data").join("logs")).unwrap();
@@ -383,15 +394,17 @@ async fn a_capture_alone_hears_nobody() {
     let capture = [SINK.to_owned(), format!("capture:{}", folder.file("says.wav").display())];
     let stub = [HARNESS.to_owned(), script.display().to_string()];
     let mut run = folder.run(capture.into_iter().chain(stub));
-    let mut started = std::pin::pin!(async {
-        while !folder.has_a_session() {
+    // It waits for the line it checks as well as the session: on Windows the run is killed, which
+    // throws away a line its log's thread had not written yet.
+    let mut started = std::pin::pin!(timeout(HANG, async {
+        while !(folder.has_a_session() && folder.has_logged("silent")) {
             tokio::task::yield_now().await;
         }
-    });
+    }));
     // The console's lines, such as that she starts, are no failure; only the end of the run is.
     loop {
         tokio::select! {
-            () = &mut started => break,
+            waited = &mut started => break waited.expect("no session, or no word of the silence"),
             line = run.line() => if let Err(why) = line {
                 panic!("the run did not start: {why}");
             },
