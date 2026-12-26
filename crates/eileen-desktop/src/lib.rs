@@ -38,8 +38,8 @@
 //!   its modifiers, so another modifier never lowers a tier (`keys`'s tests, `key_chord`).
 //! - Every text leaves the server through `eileen_contracts::desktop::sanitize`, and of a private
 //!   window only its app and its place do (`server`'s tests).
-//! - Nobody but the user has a window come forward while they type, or any changed in a call or a
-//!   presentation (the same).
+//! - A window whose work could be lost closes only with the user's yes. Nobody but them has one come
+//!   forward while they type, or any changed in a call or a presentation (the same).
 //!
 //! # Boundaries
 //!
