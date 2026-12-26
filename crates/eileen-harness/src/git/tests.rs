@@ -113,6 +113,8 @@ impl Repo {
                     ("GIT_AUTHOR_EMAIL", "user@example.invalid"),
                     ("GIT_COMMITTER_NAME", "Some User"),
                     ("GIT_COMMITTER_EMAIL", "user@example.invalid"),
+                    // Where `git diff` puts what a driver reads. Windows has no `/tmp`.
+                    ("TMPDIR", home.to_str().unwrap()),
                 ])
                 .class(ChildClass::Tool)
         };

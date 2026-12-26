@@ -381,6 +381,9 @@ async fn a_submodule_with_the_name_of_the_attributes_is_not_entered() {
     repo.write("deep/.gitattributes/lib.txt", "library\n");
     repo.git.snapshot(&repo.path(), NAME).await.unwrap();
     assert_eq!(repo.ran(), nothing());
+    // The snapshot looked into the submodule with the filter off, and git remembers a file that it
+    // found unchanged. Written again, it is read once more.
+    repo.write("deep/.gitattributes/lib.txt", "library\n");
     repo.user(&["diff-files", "--name-only", "--", ":(glob)**/.gitattributes"]).await;
     assert!(repo.ran().contains("clean-inner"), "the control");
 }
