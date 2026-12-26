@@ -327,6 +327,7 @@ mod tests {
     #[test]
     fn sessions_share_the_plans_windows_and_not_the_one_of_their_model() {
         let account = Plan::default();
+        let workers = account.clone();
         let (mut brain, worker) = (PlanWindows::default(), PlanWindows::default());
         let paid =
             |window, resets_at| RateLimit { on_credits: true, ..open(window, 100, resets_at) };
@@ -341,10 +342,10 @@ mod tests {
         brain.note(opus);
         assert_eq!(hears(&account, &brain, opus), (None, None, until(true, 7_000)));
         let week = open(PlanWindow::SevenDay, 40, 9_000);
-        assert_eq!(hears(&account.clone(), &worker, week), (None, Some(40), None), "another model");
+        assert_eq!(hears(&workers, &worker, week), (None, Some(40), None), "another model");
         let session = paid(PlanWindow::FiveHour, 5_000);
         let both = (Some(100), Some(40), until(false, 5_000));
-        assert_eq!(hears(&account, &worker, session), both);
+        assert_eq!(hears(&workers, &worker, session), both);
         assert_eq!(hears(&account, &worker, week), both, "nothing new about the other window");
         assert_eq!(hears(&Plan::default(), &worker, week), (None, Some(40), None), "an account's");
     }
