@@ -90,8 +90,13 @@ fn an_agent_whose_tool_ran_unasked_is_ended_and_its_home_hears_why() {
 #[test]
 fn an_agent_works_on_after_each_result_that_it_may_have() {
     type Before = fn(&mut Bench);
-    let befores: [(&str, Before); 6] = [
+    let befores: [(&str, Before); 7] = [
         ("it needs no yes", |bench| bench.hook(1, "Write")),
+        ("the hook's answer had words beside it", |bench| {
+            bench.mode(Covered::UntilOff);
+            bench.hook(1, "Write");
+            assert!(bench.out.beside.is_some(), "it hears of the mode");
+        }),
         ("a person said yes", |bench| {
             wants(bench);
             permits(bench, Some(WantCovers::ThisCall));
@@ -145,6 +150,10 @@ fn each_use_is_let_run_once_and_only_so_many_are_remembered() {
     assert_eq!(uses.done("b", true), unasked(None), "that yes was for one");
     uses.may_run("d".to_owned());
     assert_eq!((uses.done("d", false), uses.done("d", true)), (None, unasked(None)));
+    for _ in 0..2 {
+        uses.may_run("e".to_owned());
+    }
+    assert_eq!((uses.done("e", true), uses.done("e", true)), (None, unasked(None)));
 
     let mut uses = Uses::default();
     for number in 0..=MAX_USES as u64 {

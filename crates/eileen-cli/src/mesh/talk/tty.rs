@@ -36,6 +36,12 @@ pub(in crate::mesh) trait Tty: fmt::Debug + Send {
     /// Waits until all that was written is on the screen, and throws away what was typed until then
     /// and nobody has read, also a line that Enter has not ended.
     fn settles(&self) -> io::Result<()>;
+    /// Waits until all that was written is on the screen. A program in the background does not wait,
+    /// since the system would stop it.
+    fn drains(&self) -> io::Result<()>;
+    /// Whether it is still there. One whose window was closed is not, and a program in its background
+    /// can go on without it.
+    fn is_there(&self) -> bool;
 }
 
 /// The two ends of a terminal that a program has.
@@ -74,6 +80,58 @@ where
         retry_on_intr(|| tcflush(&self.typed, QueueSelector::IFlush))?;
         Ok(())
     }
+
+    fn drains(&self) -> io::Result<()> {
+        drains(&self.shown)
+    }
+
+    fn is_there(&self) -> bool {
+        is_there(&self.shown)
+    }
+}
+
+/// A terminal that shows something and where nobody types. Nothing has to fit it, since nobody
+/// answers there.
+#[cfg(unix)]
+#[derive(Debug)]
+pub(super) struct Screen<Shown>(pub(super) Shown);
+
+#[cfg(unix)]
+impl<Shown: AsFd + fmt::Debug + Send> Tty for Screen<Shown> {
+    fn columns(&self) -> Option<usize> {
+        None
+    }
+
+    fn rows(&self) -> Option<usize> {
+        None
+    }
+
+    fn settles(&self) -> io::Result<()> {
+        self.drains()
+    }
+
+    fn drains(&self) -> io::Result<()> {
+        drains(&self.0)
+    }
+
+    fn is_there(&self) -> bool {
+        is_there(&self.0)
+    }
+}
+
+/// [`Tty::drains`] at the end `shown`.
+#[cfg(unix)]
+fn drains(shown: &impl AsFd) -> io::Result<()> {
+    if !tcgetpgrp(shown).is_ok_and(|front| front != getpgrp()) {
+        retry_on_intr(|| tcdrain(shown))?;
+    }
+    Ok(())
+}
+
+/// [`Tty::is_there`] at the end `shown`.
+#[cfg(unix)]
+fn is_there(shown: &impl AsFd) -> bool {
+    tcgetwinsize(shown).is_ok()
 }
 
 /// Whether this program may read its terminal. macOS and Linux stop one in the background that
@@ -178,8 +236,23 @@ mod tests {
     fn what_is_no_terminal_does_not_settle() {
         let nothing = File::open("/dev/null").unwrap();
         let tty = ends(&nothing);
-        assert!(tty.settles().is_err());
+        assert!(tty.settles().is_err() && tty.drains().is_err() && !tty.is_there());
         assert_eq!((tty.columns(), tty.rows()), (None, None));
+    }
+
+    /// A shell can leave a program behind when its window closes.
+    #[test]
+    fn a_terminal_whose_window_was_closed_is_not_there() {
+        let (person, program) = terminal();
+        let ttys: [Box<dyn Tty>; 2] =
+            [Box::new(ends(&program)), Box::new(Screen(program.try_clone().unwrap()))];
+        for tty in &ttys {
+            assert!(tty.is_there() && tty.drains().is_ok(), "{tty:?}");
+        }
+        drop(person);
+        for tty in &ttys {
+            assert!(!tty.is_there() && tty.drains().is_err() && tty.settles().is_err(), "{tty:?}");
+        }
     }
 
     #[test]

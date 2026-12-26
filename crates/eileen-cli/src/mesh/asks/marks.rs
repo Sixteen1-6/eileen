@@ -52,7 +52,8 @@ pub(super) enum Showed {
 pub(super) enum Cover {
     /// It does, by this mark.
     Yes(BypassId),
-    /// It does as soon as its computer shows it. Whether the person was told that this takes long.
+    /// It does as soon as its computer shows it, or the person has still to hear why it never will.
+    /// Whether they were told that this takes long.
     NotYet {
         is_late: bool,
     },
@@ -132,13 +133,14 @@ impl Marks {
         for mark in self.0.iter().filter(is_on) {
             match shown(&mark.target.machine, mark.id) {
                 Shows::Yes => return Cover::Yes(mark.id),
-                // One that may come at any moment counts before one that takes long.
-                Shows::NotYet => {
+                // One that may come at any moment counts before one that takes long. One that ended
+                // there goes from here with the next look at all of them, which says why. Nobody is
+                // asked again before that, though it may end between two looks of one turn.
+                Shows::NotYet | Shows::No | Shows::TooOld => {
                     let is_late = mark.shows == Showed::IsLate;
                     let is_too = !matches!(cover, Cover::NotYet { is_late: false });
                     cover = Cover::NotYet { is_late: is_late && is_too };
                 }
-                Shows::No | Shows::TooOld => {}
             }
         }
         cover
@@ -305,7 +307,8 @@ mod tests {
             ([no, yes], Cover::Yes(id(2))),
             ([later, no], Cover::NotYet { is_late: false }),
             ([old, later], Cover::NotYet { is_late: false }),
-            ([no, old], Cover::No),
+            ([no, no], Cover::NotYet { is_late: false }),
+            ([old, old], Cover::NotYet { is_late: false }),
         ] {
             assert_eq!(cover(1, 3, 59, shown), covered, "{shown:?}");
         }
@@ -315,7 +318,7 @@ mod tests {
             "another agent there"
         );
         assert_eq!(cover(2, 3, 59, [yes, yes]), Cover::No, "another computer");
-        assert_eq!(cover(1, 3, 60, [yes, no]), Cover::No, "its time is over");
+        assert_eq!(cover(1, 4, 60, [yes, yes]), Cover::No, "its time is over");
     }
 
     #[test]
