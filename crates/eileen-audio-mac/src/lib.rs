@@ -7,13 +7,15 @@
 //!
 //! - `Microphone` and `Speakers`: the default device, a `Stream` on it through an AUHAL unit, and a
 //!   `Change` when that stream is to be opened again.
-//! - `microphone_access` and `ask_for_microphone`: the state `AVFoundation` keeps, and the dialog.
+//! - `microphone_access` and `ask_for_microphone`: the state `AVFoundation` keeps, and the dialog;
+//!   and `audio_processes`: who captures or plays now, by process id and bundle identifier.
 //! - The private `ffi` module: every Core Audio, Audio Toolbox and Objective-C call.
 //!
 //! # Does not own
 //!
 //! - When a stream opens, closes and opens again, the conversion to 16 kHz, or what a refusal
-//!   means to the user (`eileen-audio`'s `device`); when to ask for the microphone (`eileen-cli`).
+//!   means to the user (`eileen-audio`'s `device`); when to ask for the microphone (`eileen-cli`);
+//!   which of the processes are Eileen's own, and what another one that captures or plays means.
 //!
 //! # Invariants
 //!
@@ -79,9 +81,11 @@ use std::fmt;
 mod access;
 #[expect(unsafe_code, reason = "the Core Audio, Audio Toolbox and Objective-C calls")]
 mod ffi;
+mod processes;
 mod stream;
 
 pub use access::{MicrophoneAccess, ask_for_microphone, microphone_access};
+pub use processes::{AudioProcess, audio_processes};
 pub use stream::{Change, Microphone, Speakers, Stream};
 
 /// A device's or a stream's rate and channels. Samples are interleaved `f32`.

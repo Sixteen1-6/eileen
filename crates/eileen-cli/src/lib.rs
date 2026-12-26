@@ -345,6 +345,10 @@ pub fn run(cli: Cli) -> Result<(), CommandError> {
         Command::Doctor { check: Some(DoctorCommand::Claude) } => {
             eileen_harness::cli::doctor_claude().map_err(CommandError::from)
         }
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        Command::Doctor { check: Some(DoctorCommand::Runtime(DoctorCheck::Audio)) } => {
+            wiring::sound::check::show().map_err(CommandError::from)
+        }
         Command::Doctor { check: Some(DoctorCommand::Runtime(check)) } => {
             eileen_runtime::cli::doctor(Some(check)).map_err(CommandError::from)
         }
