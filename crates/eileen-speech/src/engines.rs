@@ -19,10 +19,12 @@
 //! A wait for a thread's engine ends there, and the start gives up with the engine's name. A load
 //! on the main thread cannot be waited for, so a small thread, `eileen-load`, watches the same
 //! limit and names the engine in the log; the start gives up naming it once it is back, or the
-//! core ends the process at its own 120 s. A voice that is late is one that did not load.
+//! core ends the process at its own 120 s. A voice that is late is one that did not load. The judge
+//! of unnamed speech loads after them all, and nothing waits for it ([`crate::judge`]).
 //!
-//! **The end.** [`ended`] stops the recognizer's run and waits for it, Smart Turn's thread and the
-//! voice's together, for [`END_WITHIN`] in all, so their sessions are gone before `main` returns.
+//! **The end.** [`ended`] stops the recognizer's run and waits for it and for the threads of Smart
+//! Turn, the voice and the judge together, for [`END_WITHIN`] in all, so their sessions are gone
+//! before `main` returns.
 //! A start that gives up does the same for the threads it had started: its error,
 //! [`NotLoaded`], carries them, a recognizer that failed or was late included, and
 //! [`NotLoaded::given_up`] waits for them before the error goes out. A thread still in its model
@@ -51,6 +53,7 @@ use eileen_stdx::clock::Clock;
 use tokio::time::{Instant, timeout_at};
 
 use crate::asr::{Asr, Stream};
+use crate::judge::Judge;
 use crate::lane::EngineThread;
 use crate::lane::{LoadFailed, Unfit};
 use crate::listen::VoiceActivity;
@@ -158,6 +161,7 @@ pub(crate) struct Loaded<F, D> {
     pub(crate) detector: D,
     /// Or why there is none: replies are then only shown.
     pub(crate) voice: Result<Voice, VoiceLoss>,
+    pub(crate) judge: Judge,
     /// The threads that hold a model, also a voice's that did not load, for the end to wait for.
     pub(crate) threads: Vec<EngineThread>,
 }
@@ -208,6 +212,7 @@ pub(crate) fn stub(
     script: Script,
     clock: &Arc<dyn Clock>,
 ) -> Result<Loaded<impl FnMut() -> Loud + use<>, OnlySilence>, NotLoaded> {
+    let marked = script.marked();
     let load = move || Ok((Lines::new(script), None));
     let asr = Asr::spawn(load, Stop::default(), Arc::clone(clock)).map_err(StartError::Thread)?;
     let asr = asr.wait(LOAD_WITHIN).map_err(|(why, asr)| {
@@ -230,8 +235,20 @@ pub(crate) fn stub(
             ));
         }
     };
+    let mut threads = vec![thread];
+    let judge = match marked.map(|marked| Judge::spawn(|| Ok(marked), Arc::clone(clock))) {
+        None => Judge::none(),
+        Some(Ok((judge, thread))) => {
+            threads.push(thread);
+            judge
+        }
+        Some(Err(why)) => {
+            let asr = Some(Box::new(asr));
+            return Err(NotLoaded::with(StartError::Thread(why), asr, threads));
+        }
+    };
     let ears = Ears { vad: || Loud, asr };
-    Ok(Loaded { ears, detector: OnlySilence, voice: Ok(voice), threads: vec![thread] })
+    Ok(Loaded { ears, detector: OnlySilence, voice: Ok(voice), judge, threads })
 }
 
 /// The engines as the log names them.
