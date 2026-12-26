@@ -483,6 +483,8 @@ fn a_full_line_and_a_call_notice_leave_the_answer_panel_room_in_one_hud_line() {
         h.step(Input::Worker(session, worker_ready()));
         h.step(Input::Worker(session, finished()));
     }
+    // Long enough after the last request to be talk in the room.
+    h.wait(2_000);
     h.say(&format!("so {}", controls(LINE_MAX_BYTES)));
     let (_, deep) = start(&mut h, "deep_answer", "lunch options");
     let (job, other) = start(&mut h, "general", &controls(2 * LINE_MAX_BYTES));

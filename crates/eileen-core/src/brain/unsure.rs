@@ -21,6 +21,9 @@
 //! window and the topic stay moved. What a mute had cut from that answer can still be asked for
 //! with "go on".
 //!
+//! An unsure turn may have cut her answer to another turn. When the brain ignores it, or ends it with
+//! nothing said, she says the rest of that answer ([`Core::finish_answer`]).
+//!
 //! What ends or replaces an unsure turn before that, and what becomes of its words, which stay
 //! off the bus:
 //! - It ends or fails, or the brain's process exits, with nothing said: greyed, so that a click
@@ -185,6 +188,7 @@ impl Core {
         self.grey_words(cx, turn, words);
         if matches!(was, Addressee::Unsure { .. }) {
             self.unsure_routed(cx, turn, TurnRoute::Ignored, "not_for_eileen");
+            self.floor.ignored();
         }
         if on_hud {
             self.hud.take_back(Owner::turn(turn));
@@ -196,6 +200,7 @@ impl Core {
         if speak.is_some() && self.turns.speaking() == speak {
             self.stop_speaking(cx, false);
         }
+        self.finish_answer(cx, turn);
     }
 
     /// Shows all the words of `turn` greyed, those merged into it too.

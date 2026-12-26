@@ -13,7 +13,7 @@ use crate::brain::Live;
 use crate::clauses::Cutter;
 use crate::spans::SpeakParent;
 use crate::turn::{Out, Verdict};
-use crate::{Core, Current, Cx, LastSpoken, TimerKind};
+use crate::{Core, Current, Cx, TimerKind};
 
 /// Nanoseconds in a millisecond.
 const NS_PER_MS: u64 = 1_000_000;
@@ -38,6 +38,26 @@ impl AfterStop {
             Self::Say { turn, .. } | Self::GoOn { turn, .. } => *turn,
         }
     }
+}
+
+/// An answer that Eileen did not finish, since the turn `by` started to talk over it. She says the
+/// rest when that turn was not for her, unless she was told anything else, was muted or could not
+/// speak in between ([`Core::finish_answer`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Cut {
+    pub(crate) by: TurnId,
+    /// The turn she was answering.
+    pub(crate) of: TurnId,
+}
+
+/// What Eileen last said, for the follow-up feature.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LastSpoken {
+    pub(crate) at: MonoTime,
+    /// What was heard of it.
+    pub(crate) heard: String,
+    pub(crate) words: Vec<String>,
+    pub(crate) job: Option<JobId>,
 }
 
 /// What an utterance belongs to: a turn it answers, or a job it announces.
@@ -118,7 +138,7 @@ impl Core {
         if !self.turns.speak(speak, cause, &voice, clauses, &mut out) {
             return None;
         }
-        self.floor.over();
+        self.floor.speaks(cause == SpeakCause::Reply);
         self.hud.clear();
         let Owner { turn, job } = owner;
         self.current = Some(Current { speak, cause, turn, job, show_rest: false });
@@ -150,6 +170,14 @@ impl Core {
         self.current
             .filter(|current| current.speak == speak)
             .map_or_else(Owner::default, |current| Owner { turn: current.turn, job: current.job })
+    }
+
+    /// The turn that Eileen is answering aloud.
+    pub(crate) fn answering(&self) -> Option<TurnId> {
+        self.current
+            .filter(|current| current.cause == SpeakCause::Reply)
+            .filter(|current| self.turns.speaking() == Some(current.speak))
+            .and_then(|current| current.turn)
     }
 
     /// The correlation of the utterance holding the floor.
@@ -220,8 +248,12 @@ impl Core {
                 self.hud.lead(owner, rest);
             }
         }
-        self.last_spoken =
-            Some(LastSpoken { at: cx.now, words: content_words(&text), job: owner.job });
+        self.last_spoken = Some(LastSpoken {
+            at: cx.now,
+            heard: text.chars().take(heard_chars as usize).collect(),
+            words: content_words(&text),
+            job: owner.job,
+        });
         let conversation = self.config.config.conversation;
         let until = self.window.spoke(cx.now, conversation.follow_up_s, conversation.window_s);
         let until_ms =
@@ -274,6 +306,7 @@ impl Core {
     /// known, what the user had not heard goes to the HUD, and when it was the reply in flight, the
     /// rest of the reply follows it there. A stop already owed keeps its rest for "go on".
     fn silence_to_hud(&mut self) {
+        self.cut = None;
         if let Some(speak) = self.turns.speaking() {
             if let Some(current) = self.current.as_mut() {
                 current.show_rest = true;
