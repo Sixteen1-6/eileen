@@ -192,11 +192,12 @@ fn a_pipe_that_breaks_ends_the_states_and_is_logged() {
 /// would reach the core again.
 #[test]
 fn the_hud_ends_once_the_core_reads_no_more_clicks() {
-    let (from_core, mut core_says) = io::pipe().unwrap();
-    // The HUD tells the core that its pages turn, though nobody clicks.
-    core_says.write_all(&encode_state(&long()).unwrap()).unwrap();
+    let (silence, core) = io::pipe().unwrap();
+    // The HUD tells the core that its pages turn, though nobody clicks. A pipe on Windows holds less
+    // than this state, so nothing could write it there before the HUD reads.
+    let from_core = io::Cursor::new(encode_state(&long()).unwrap()).chain(silence);
     run(surface(), from_core, Broken, &ManualClock::new(at(0))).unwrap();
-    drop(core_says);
+    drop(core);
 }
 
 #[test]
