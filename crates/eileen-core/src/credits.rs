@@ -10,7 +10,8 @@
 //!
 //! Only the user says yes: with a click on the HUD, with the key, or aloud. Aloud it counts for
 //! [`ECHO_NS`] after her question has ended and as long as `approvals.voice_window_s` from there,
-//! by when the words began, and only when they are nothing but a yes or a no ([`yes_or_no`]). Typed
+//! by when the words began, only when they are nothing but a yes or a no ([`yes_or_no`]), and only
+//! while her question is the last thing that she said: a yes can be to something else then. Typed
 //! words and `eileen say` never count, since a program can send them. Her question leaves the HUD
 //! `approvals.deadline_min` after the user's last one that waits for the answer, and nothing goes on
 //! for it then. The next one for the brain brings it back.
@@ -36,7 +37,7 @@ mod jobs;
 mod words;
 
 use self::words::Waits;
-pub(crate) use self::words::yes_or_no;
+pub(crate) use self::words::{only_reacts, yes_or_no};
 
 /// Two resets that are further apart than this are of two limits: the events of one limit can name
 /// it by the second, or by the hour.
@@ -225,6 +226,14 @@ impl Credits {
         let closes = opens.0.saturating_add(u64::from(seconds).saturating_mul(NS_PER_S));
         if let Some(open) = &mut self.open {
             open.voice = Some((opens, MonoTime(closes)));
+        }
+    }
+
+    /// A yes from here on can be to what she says now, so she listens no longer for one to her
+    /// question.
+    pub(crate) fn says_something_else(&mut self, now: MonoTime) {
+        if let Some((_, closes)) = self.open.as_mut().and_then(|open| open.voice.as_mut()) {
+            *closes = now.min(*closes);
         }
     }
 

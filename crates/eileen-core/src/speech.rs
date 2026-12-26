@@ -120,6 +120,9 @@ impl Core {
         }
         self.floor.over();
         self.hud.clear();
+        if cause != SpeakCause::Approval {
+            self.credits.says_something_else(cx.now);
+        }
         let Owner { turn, job } = owner;
         self.current = Some(Current { speak, cause, turn, job, show_rest: false, news: None });
         let parent = owner.turn.map_or(SpeakParent::Root, SpeakParent::Turn);

@@ -83,12 +83,12 @@ impl Core {
 
     /// After every step: a job waits when its next call would cost extra, and else goes on.
     pub(crate) fn settle_jobs(&mut self, cx: &mut Cx<'_>) {
-        let jobs = self.jobs.live.iter().filter_map(|(id, live)| {
-            let model = &self.jobs.registry.get(*id)?.model;
-            let waits = self.model_waits(model);
+        let turned = |(id, live): (&JobId, &Live)| {
+            let waits = self.model_waits(&self.jobs.registry.get(*id)?.model);
             (waits != live.held).then_some((*id, waits))
-        });
-        for (id, waits) in jobs.collect::<Vec<_>>() {
+        };
+        let turned: Vec<_> = self.jobs.live.iter().filter_map(turned).collect();
+        for (id, waits) in turned {
             if waits {
                 self.hold_job(cx, id);
             } else {
@@ -153,9 +153,9 @@ impl Core {
         live.held = false;
         let rests = std::mem::take(&mut live.rests);
         let ctx = job_ctx(id);
-        let line = if live.stage < Stage::Bound { STARTS } else { GOES_ON };
-        let line = Untrusted::new(line.to_owned());
-        cx.emit(ctx, BusEvent::JobProgressed { job: id, line, pct: None });
+        let does = if live.stage < Stage::Bound { STARTS } else { GOES_ON };
+        let progress = Untrusted::new(does.to_owned());
+        cx.emit(ctx, BusEvent::JobProgressed { job: id, line: progress, pct: None });
         match live.stage {
             Stage::Unstarted => self.start_session(cx, id),
             // It gets its job once it is ready.

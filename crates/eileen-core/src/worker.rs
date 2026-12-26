@@ -79,6 +79,16 @@ fn goes_on_after(live: &Live, is_error: bool) -> bool {
 }
 
 impl Core {
+    /// The session of the job can take it, and does unless the job waits.
+    fn session_ready(&mut self, cx: &mut Cx<'_>, id: JobId) {
+        let live = self.jobs.live.get_mut(&id).filter(|live| live.stage < Stage::Bound);
+        let Some(live) = live else { return };
+        live.stage = Stage::Ready;
+        if !live.held {
+            self.bind(cx, id);
+        }
+    }
+
     /// From a worker session. Only a live job's session counts.
     pub(crate) fn worker_event(
         &mut self,
@@ -88,17 +98,7 @@ impl Core {
     ) {
         let Some((id, live)) = self.jobs.by_session(session) else { return };
         let end = match event {
-            WorkerEvent::Ready { .. } => {
-                if let Some(live) = self.jobs.live.get_mut(&id)
-                    && live.stage < Stage::Bound
-                {
-                    live.stage = Stage::Ready;
-                    if !live.held {
-                        self.bind(cx, id);
-                    }
-                }
-                return;
-            }
+            WorkerEvent::Ready { .. } => return self.session_ready(cx, id),
             WorkerEvent::Init { .. } => {
                 let Some(live) =
                     self.jobs.live.get_mut(&id).filter(|live| live.stage >= Stage::Bound)

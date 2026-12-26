@@ -8,7 +8,8 @@
 //! - Her question is on the HUD from then on until it is answered or over, and never without a
 //!   limit that holds.
 //! - A yes is the user's: a press of the key, a click that no program made up, or a yes aloud that
-//!   began after she had asked and within [`ANSWER_MS`]. It holds until the limit resets.
+//!   began after she had asked, within [`ANSWER_MS`] and before she said anything else. It holds
+//!   until the limit resets.
 //! - The yes or the reset sends a question that was held back, unless nobody answered hers in time.
 //! - Nothing is held back without a limit.
 //! - Jobs wait for the same yes: none starts or goes on whose model the limit counts, a turn at work
@@ -20,6 +21,7 @@
 //! asks once more, when a question comes.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 
 use eileen_contracts::bus::{ApprovalSource, BusEvent, QueueReason, SpeakCause, TurnRoute};
 use eileen_contracts::config::RoutingConfig;
@@ -118,9 +120,9 @@ pub(crate) struct CreditsWatch {
     /// The model of each job that has not ended, and whether it waits.
     jobs: BTreeMap<JobId, (String, bool)>,
     sessions: BTreeMap<WorkerSessionId, Session>,
-    /// She asks aloud, and when she had asked.
+    /// She asks aloud, and when an answer aloud to that has to begin, ms.
     asking: Option<SpeakId>,
-    asked_ms: Option<u64>,
+    listens: Range<u64>,
     /// She is still to say why the turn is held back that came then.
     owes: Option<(TurnId, u64)>,
     /// The turn that was heard last, if it is a question that she keeps: no yes or no, and no part
@@ -373,7 +375,7 @@ impl CreditsWatch {
                 self.is_wrong(format!("she asked again about {:?}", self.limits));
             }
             self.asked(&model, true);
-            (self.open, self.asked_ms) = (Some((*approval, model, *deadline)), None);
+            (self.open, self.listens) = (Some((*approval, model, *deadline)), 0..0);
         } else if let BusEvent::ApprovalResolved { approval, allowed, by } = event {
             if !self.is_the_users(*approval, *allowed, by) {
                 let input = &self.input;
@@ -395,13 +397,17 @@ impl CreditsWatch {
                 self.open.as_ref().zip(self.at).is_some_and(|((_, _, until), at)| *until <= at);
             self.over(late);
         } else if let BusEvent::Speaking { speak, cause: SpeakCause::Approval, .. } = event {
-            (self.asking, self.asked_ms) = (Some(*speak), None);
+            (self.asking, self.listens) = (Some(*speak), 0..0);
+        } else if let BusEvent::Speaking { .. } = event {
+            self.listens.end = self.listens.end.min(now_ms);
         } else if let BusEvent::SpeakingStopped { speak, interrupted, .. } = event
             && self.asking == Some(*speak)
         {
             // What no speaker plays is on the HUD, to read.
             let asked = !interrupted || self.no_speaker;
-            (self.asking, self.asked_ms) = (None, asked.then_some(now_ms));
+            let from = now_ms.saturating_add(ECHO_MS);
+            let until = from.saturating_add(ANSWER_MS);
+            (self.asking, self.listens) = (None, if asked { from..until } else { 0..0 });
         } else if let BusEvent::Heard { text } = event {
             let answers = are(text.get(), YES) || are(text.get(), NO);
             let calls = self.in_call || self.began_in_call;
@@ -419,8 +425,7 @@ impl CreditsWatch {
                 Some(Input::Voice(VoiceEvent::EndOfTurn { turn, text, .. })),
             ) => {
                 let began = self.began.filter(|(heard, _)| heard == turn).and_then(|(_, at)| at);
-                let after = began.zip(self.asked_ms).and_then(|(at, asked)| at.checked_sub(asked));
-                let in_time = after.is_some_and(|ms| (ECHO_MS..ECHO_MS + ANSWER_MS).contains(&ms));
+                let in_time = began.is_some_and(|at| self.listens.contains(&at));
                 (!self.in_call && in_time).then_some((id, are(text.get(), YES)))
             }
             (ApprovalSource::Hotkey, Some(Input::User(UserInput::Approve(id)))) => {

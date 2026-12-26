@@ -438,7 +438,11 @@ impl Core {
             }
             Fast::GoOn if keeps_reply => {
                 self.resolve_barge_in(cx, Verdict::Resume);
-                self.ask_again_aloud(cx, routed.turn, routed.during_call);
+                // She does not talk over the answer that she listens for because of a program.
+                let of_a_program = routed.authority == TurnAuthority::Ambient;
+                if !(of_a_program && self.credits.listens(cx.now)) {
+                    self.ask_again_aloud(cx, routed.turn, routed.during_call);
+                }
             }
             Fast::GoOn => self.go_on(cx, routed.turn, routed.during_call),
             Fast::WhatTime => {

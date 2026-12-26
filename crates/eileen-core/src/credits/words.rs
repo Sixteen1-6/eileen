@@ -11,8 +11,8 @@ use crate::control::spoken_list;
 /// The most jobs that she names in it.
 const NAMED_MAX: usize = 2;
 
-/// Words that say yes to going on, words that say no, and words that change neither. "Okay" is not
-/// among them: it is as often said to have heard something.
+/// Words that say yes to going on, words that say no, and words that say neither. "Okay" is among
+/// the last: it is as often said to have heard something.
 const YES: &[&[&str]] = &[
     &["yes"],
     &["yeah"],
@@ -30,6 +30,17 @@ const YES: &[&[&str]] = &[
 const NO: &[&[&str]] =
     &[&["no"], &["nope"], &["nah"], &["don't"], &["do", "not"], &["not", "now"], &["not", "yet"]];
 const NEITHER: &[&[&str]] = &[
+    &["okay"],
+    &["ok"],
+    &["alright"],
+    &["all", "right"],
+    &["right"],
+    &["fine"],
+    &["that's", "fine"],
+    &["good"],
+    &["great"],
+    &["got", "it"],
+    &["i", "see"],
     &["please"],
     &["thanks"],
     &["thank", "you"],
@@ -45,9 +56,21 @@ const NEITHER: &[&[&str]] = &[
 /// What `said` answers to her question, when it is nothing but an answer. Whatever comes after a no
 /// is what she is not to do ("no, don't go on"), and a yes that a no follows is neither.
 pub(crate) fn yes_or_no(said: &str) -> Option<bool> {
+    let mut answers = reactions(said)?.into_iter().flatten();
+    let first = answers.next()?;
+    (!first || answers.all(|yes| yes)).then_some(first)
+}
+
+/// Whether `said` is nothing but such words, so that there is nothing in it to ask the brain.
+pub(crate) fn only_reacts(said: &str) -> bool {
+    reactions(said).is_some_and(|said| !said.is_empty())
+}
+
+/// What each phrase of `said` answers, when there is nothing else in it.
+fn reactions(said: &str) -> Option<Vec<Option<bool>>> {
     let said = words(&said.replace('\u{2019}', "'"));
     let mut rest = said.as_slice();
-    let mut answer = None;
+    let mut answers = Vec::new();
     while !rest.is_empty() {
         let begins = |phrases: &[&[&str]]| {
             let fits = phrases.iter().filter(|phrase| {
@@ -61,14 +84,10 @@ pub(crate) fn yes_or_no(said: &str) -> Option<bool> {
             (None, None, Some(length)) => (length, None),
             (None, None, None) => return None,
         };
-        answer = match (answer, means) {
-            (Some(true), Some(false)) => return None,
-            (None, means) => means,
-            (answer, _) => answer,
-        };
+        answers.push(means);
         rest = rest.get(length..).unwrap_or_default();
     }
-    answer
+    Some(answers)
 }
 
 /// Whose work waits for the answer to her question.

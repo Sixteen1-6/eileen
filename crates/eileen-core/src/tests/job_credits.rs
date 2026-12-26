@@ -70,6 +70,11 @@ fn prompt(session: WorkerSessionId, text: &str) -> (WorkerSessionId, WorkerCmd) 
     (session, WorkerCmd::Prompt { text: text.to_owned() })
 }
 
+/// Whether a step has no session do anything.
+fn idle(effects: &[Effect]) -> bool {
+    commands(effects).is_empty()
+}
+
 /// The jobs that a step said wait, and for what.
 fn queued(effects: &[Effect]) -> Vec<(JobId, QueueReason)> {
     let of = |event: &&BusEvent| {
@@ -148,7 +153,7 @@ fn no_turn_of_a_job_that_waits_goes_on() {
         input: Untrusted::new(json!({})),
     };
     assert_eq!(commands(&h.step(Input::Worker(session, tool))), stop, "it went on all the same");
-    assert!(commands(&h.step(Input::Worker(session, interrupted()))).is_empty());
+    assert!(idle(&h.step(Input::Worker(session, interrupted()))));
     assert_eq!(row(&h, job).status, JobStatus::Blocked);
 }
 
@@ -157,12 +162,12 @@ fn a_no_leaves_it_waiting_until_the_limit_resets() {
     let mut h = Harness::new();
     let (job, session) = stopped(&mut h);
     at_the_pause(&mut h);
-    assert!(commands(&no(&mut h)).is_empty());
+    assert!(idle(&no(&mut h)));
     assert_eq!((asks(&h), row(&h, job).status), (None, JobStatus::Blocked));
     let (_, now) = h.now();
     let left_us = RESET.unwrap().0 - now.0;
     h.wait(u64::try_from(left_us / 1_000).unwrap() - 1);
-    assert!(commands(&h.step(Input::User(UserInput::SetMute(false)))).is_empty(), "not yet");
+    assert!(idle(&h.step(Input::User(UserInput::SetMute(false)))), "not yet");
     h.wait(1);
     let effects = h.step(Input::User(UserInput::SetMute(false)));
     assert_eq!(commands(&effects), [prompt(session, GO_ON)], "by itself");
@@ -182,7 +187,7 @@ fn a_job_does_not_go_on_by_itself_when_nobody_knows_the_reset() {
     no(&mut h);
     h.wait(5 * 60 * 60_000);
     let effects = h.step(Input::User(UserInput::SetMute(false)));
-    assert!(commands(&effects).is_empty());
+    assert!(idle(&effects));
     assert_eq!(row(&h, job).status, JobStatus::Blocked);
     let words = "Your Claude plan's limit is used up, and answers cost usage credits until it \
                  resets. The report waits. Shall I go on with credits?";
@@ -204,7 +209,7 @@ fn a_timer_is_set_for_the_reset_that_a_job_waits_for() {
     // The wall clock was set back by a minute, so the timer comes too early.
     h.wait(left_us / 1_000 - 60_000);
     let effects = h.step(Input::Timer(timer));
-    assert!(commands(&effects).is_empty());
+    assert!(idle(&effects));
     let (again, _) = h.core.timers.live[&TimerKind::Reset];
     assert_ne!(again, timer, "for the minute that is left");
     h.wait(60_000);
@@ -218,14 +223,14 @@ fn a_session_that_is_not_ready_gets_its_job_with_the_yes() {
         let (job, session) = start(&mut h, "general", "the report");
         let effects = h.step(paid(RESET));
         assert_eq!(queued(&effects), [(job, QueueReason::Plan)]);
-        assert!(commands(&effects).is_empty(), "nothing is under way");
+        assert!(idle(&effects), "nothing is under way");
         if ready_first {
-            assert!(commands(&h.step(Input::Worker(session, worker_ready()))).is_empty());
+            assert!(idle(&h.step(Input::Worker(session, worker_ready()))));
         }
         at_the_pause(&mut h);
         let mut effects = yes(&mut h);
         if !ready_first {
-            assert!(commands(&effects).is_empty(), "still to come");
+            assert!(idle(&effects), "still to come");
             effects = h.step(Input::Worker(session, worker_ready()));
         }
         let bound = commands(&effects);
@@ -296,7 +301,7 @@ fn a_limit_of_a_jobs_model_stops_that_job_alone() {
         !is_error && text.starts_with("Told the report, which waits. The plan's limit is used up"),
         "{text}"
     );
-    assert!(commands(&effects).is_empty(), "the words wait too");
+    assert!(idle(&effects), "the words wait too");
     let effects = h.step(done(turn));
     assert_eq!(replies(&effects), ["Told the report, which waits."]);
     let effects = yes(&mut h);
@@ -392,7 +397,7 @@ fn a_yes_to_one_limit_is_none_to_another() {
     let words = at_the_pause(&mut h);
     assert!(words.starts_with("Your Claude plan's limit is used up until 8:45 pm"), "{words}");
     assert!(!words.contains("report"), "it waits for two: {words}");
-    assert!(commands(&yes(&mut h)).is_empty(), "the other one holds it still");
+    assert!(idle(&yes(&mut h)), "the other one holds it still");
     assert!(brain_turn(&h.say("Eileen, how cold is it?")).is_some());
     let turn = h.core.brain.live_turn().unwrap().0;
     let effects = h.step(done(turn));
@@ -401,6 +406,77 @@ fn a_yes_to_one_limit_is_none_to_another() {
     assert!(words.contains("for the model that the report uses"), "{words}");
     assert_eq!(commands(&yes(&mut h)), [prompt(session, GO_ON)]);
     assert_eq!(row(&h, job).status, JobStatus::Running);
+}
+
+/// While the plan's own limit holds everything, a yes to a job's model alone would change nothing.
+#[test]
+fn after_a_no_to_the_plan_she_asks_about_a_jobs_model_once_the_plan_is_back() {
+    let mut h = Harness::new();
+    let (job, session) = report(&mut h);
+    answered(&mut h, RESET);
+    let later = WallTime(RESET.unwrap().0 + 300 * MINUTE_US);
+    let usage = on_credits(true, Some(later));
+    h.step(Input::Worker(session, WorkerEvent::RateLimit(usage)));
+    h.step(Input::Worker(session, interrupted()));
+    at_the_pause(&mut h);
+    no(&mut h);
+    at_a_pause(&mut h);
+    assert_eq!(asks(&h), None);
+    let (_, now) = h.now();
+    h.wait(u64::try_from((RESET.unwrap().0 - now.0) / 1_000).unwrap());
+    let words = at_the_pause(&mut h);
+    assert!(
+        words.contains("for the model that the report uses is used up until 8:45 pm"),
+        "{words}"
+    );
+    assert_eq!(row(&h, job).status, JobStatus::Blocked);
+    assert_eq!(commands(&yes(&mut h)), [prompt(session, GO_ON)]);
+}
+
+/// The user asked for it a moment ago, so she says that it waits too, and there is as much time for
+/// the answer as there was at first.
+#[test]
+fn a_job_that_comes_while_she_asks_joins_the_question() {
+    let mut h = Harness::new();
+    let (_, session) = report(&mut h);
+    h.step(paid_in(session, true));
+    h.step(Input::Worker(session, interrupted()));
+    at_the_pause(&mut h);
+    let (id, deadline) = (open(&h), asks(&h).unwrap().deadline);
+    h.wait(5 * 60_000);
+    let turn = ask_brain(&mut h, "Eileen, write the letter");
+    let effects = h.step(dispatch_from(BRAIN, addressed(turn), job_args("general", "the letter")));
+    let (letter, _, _) = accepted_all(&effects).remove(0);
+    assert_eq!(queued(&effects), [(letter, QueueReason::Plan)]);
+    let mut effects = h.step(delta(turn, "I will."));
+    effects.extend(h.step(done(turn)));
+    h.hear(&effects);
+    let words = at_the_pause(&mut h);
+    assert!(words.contains("that the report and the letter use is used up"), "{words}");
+    assert_eq!(open(&h), id, "it is the same question");
+    assert_eq!(asks(&h).unwrap().deadline.0, deadline.0 + 5 * MINUTE_US + 1_000_000);
+    assert!(at_the_pause(&mut h).is_empty(), "once");
+}
+
+/// A yes is to the last thing that she said.
+#[test]
+fn a_yes_to_something_else_that_she_asks_puts_no_job_to_work() {
+    let mut h = Harness::new();
+    let (job, session) = report(&mut h);
+    h.step(paid_in(session, true));
+    h.step(Input::Worker(session, interrupted()));
+    at_the_pause(&mut h);
+    h.wait(1_000);
+    let turn = ask_brain(&mut h, "Eileen, how far is the sea?");
+    let mut effects = h.step(delta(turn, "Do you mean by car?"));
+    effects.extend(h.step(done(turn)));
+    h.hear(&effects);
+    h.wait(1_000);
+    let effects = h.say("Yes.");
+    assert!(brain_turn(&effects).is_some(), "{effects:?}");
+    assert!(idle(&effects));
+    assert_eq!(row(&h, job).status, JobStatus::Blocked);
+    assert!(asks(&h).is_some(), "it waits for its own answer");
 }
 
 #[test]
