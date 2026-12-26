@@ -58,9 +58,10 @@
 //! # Testing
 //!
 //! - Fast command: `cargo xtask test -p eileen-hud`.
-//! - Layers: protocol unit tests and the `hud_line` corpus replay (`it::fuzz_corpus`) on every
-//!   OS, draw-list snapshots on Linux, the accessibility test, the `hud_line` fuzz target, and
-//!   desktop tests of the overlay on the owner's PC.
+//! - Layers: protocol unit tests and the `hud_line` corpus replay (`it::fuzz_corpus`) on every OS,
+//!   draw-list snapshots on Linux, on a Mac frames of every kind drawn by its renderer
+//!   (`layout::tests::mac`), the accessibility test, the `hud_line` fuzz target, and desktop tests
+//!   of the overlay on the owner's PC.
 //! - A bug here starts as a draw-list snapshot diff nobody meant.
 //!
 //! # Traps
