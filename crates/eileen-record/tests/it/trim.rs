@@ -8,7 +8,7 @@ use eileen_contracts::config::SettingsEvent;
 use eileen_contracts::core_io::{ActivityEvent, Input, UserInput};
 use eileen_contracts::jobs::MemoryPressure;
 use eileen_contracts::record::RecordLine;
-use eileen_contracts::speech::VoiceEvent;
+use eileen_contracts::speech::{JudgeState, VoiceEvent};
 use eileen_record::trim::{Selection, SetupKind, is_setup, setup_kind, trim};
 use serde_json::json;
 
@@ -133,6 +133,7 @@ fn setup_inputs_set_standing_state_and_requests_are_not_setup() {
             SetupKind::Settings,
         ),
         (Input::Voice(VoiceEvent::Calibration(None)), SetupKind::Calibration),
+        (Input::Voice(VoiceEvent::Judge(JudgeState::Ready)), SetupKind::Judge),
     ];
     for (input, kind) in &setup {
         assert!(is_setup(input), "{input:?} is setup");

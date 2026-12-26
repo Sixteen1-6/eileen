@@ -835,7 +835,7 @@ pub const JUDGE_LINES: usize = 4;
 pub struct SaidBefore {
     /// Who said it, and to whom.
     pub by: SaidBy,
-    /// The words.
+    /// The words, at most the last [`JUDGE_CHARS`] characters of them.
     pub text: Personal<String>,
     /// How long before the words to judge it ended, milliseconds.
     pub ms_ago: u32,

@@ -1474,7 +1474,7 @@ Architecture decision log for Eileen. One entry per decision, in the order they 
   - Declined: a wake word engine or a key to hold. Both are the name in another form.
 - Consequences:
   - More of what is said in the room reaches the brain's vendor than before: every line that may have been for Eileen. What the judge says no to never does.
-  - Until the speaker check is adopted, another person or a television in the room can start a turn. It can do what an unsure turn can do today, and steps that need a yes ask for one. Under the bypass mode, where nothing asks, only a clear yes of the judge starts a turn.
+  - Until the speaker check is adopted, another person or a television in the room can start a turn. It can do what an unsure turn can do today, and steps that need a yes ask for one. Under the bypass mode, where nothing asks, words that only the judge could let through need its clear yes; what passes the local score there passes as before.
   - A question without the name waits for the judge, under 300 ms at p95, before it reaches the brain. Commands, replies and turns with the name do not wait.
   - The speech process takes up to 1 GB more memory once a judge is adopted, so the machine profile's plan leaves it out where memory is short.
   - Decision D42's two numbers stay the bar for the gate as a whole.

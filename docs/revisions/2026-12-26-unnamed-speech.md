@@ -18,6 +18,7 @@ Decision D113 has the reasons and what was declined.
 - **Section 3.3.3**: `VoiceEvent::Judge` and `Judged`, `SpeechCmd::Judge`, and their types.
   **Section 3.3.6**: `Indicators.name_needed`. **Section 3.3.11**: `conversation.unnamed`.
 - **Sections 2.16, 4.2, 4.3 and 4.4**: the model's row, its share of the time and its memory.
+- **Section 3.3.16**: how the two events are replayed. **ROADMAP.md**: the gate's part of the voice loop.
 - **Section 4.7**: invariant 20. **Sections 6.3 and 6.6**: acceptance 18 of WP1 and 16 of WP4.
   **Section 7**: the limit that goes by words, not by voice.
 

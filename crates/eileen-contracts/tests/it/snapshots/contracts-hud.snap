@@ -1745,6 +1745,11 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "string"
         },
         {
+          "const": "no_room",
+          "description": "The computer has no memory to spare for its model.",
+          "type": "string"
+        },
+        {
           "const": "late",
           "description": "It answered too late too often, and gets a minute's rest.",
           "type": "string"

@@ -33,7 +33,8 @@ pub enum UnnamedSpeech {
     Judge,
     /// The brain hears all of it, which uses more of the plan.
     Brain,
-    /// Nobody: the name is needed outside the conversation window.
+    /// Nobody: without the name only commands, replies, follow-ups and what the local score takes for
+    /// a request count.
     Window,
 }
 

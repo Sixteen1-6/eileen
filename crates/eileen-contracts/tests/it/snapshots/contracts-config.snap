@@ -1991,7 +1991,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
         },
         {
           "const": "window",
-          "description": "Nobody: the name is needed outside the conversation window.",
+          "description": "Nobody: without the name only commands, replies, follow-ups and what the local score takes for\na request count.",
           "type": "string"
         }
       ]

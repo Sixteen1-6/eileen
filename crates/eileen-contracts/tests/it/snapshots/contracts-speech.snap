@@ -311,7 +311,7 @@ source: crates/eileen-contracts/tests/it/schemas.rs
           "type": "integer"
         },
         "text": {
-          "description": "The words.",
+          "description": "The words, at most the last [`JUDGE_CHARS`] characters of them.",
           "type": "string",
           "x-eileen-text": "personal"
         }

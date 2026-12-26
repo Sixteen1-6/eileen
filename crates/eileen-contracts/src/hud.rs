@@ -525,6 +525,8 @@ pub enum JudgeGap {
     FilesMissing,
     /// Its model did not load.
     NotLoaded,
+    /// The computer has no memory to spare for its model.
+    NoRoom,
     /// It answered too late too often, and gets a minute's rest.
     Late,
 }
