@@ -496,6 +496,14 @@ impl Tty for Wide {
     fn settles(&self) -> io::Result<()> {
         Ok(())
     }
+
+    fn drains(&self) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn is_there(&self) -> bool {
+        true
+    }
 }
 
 #[tokio::test(start_paused = true)]

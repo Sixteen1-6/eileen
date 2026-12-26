@@ -1158,9 +1158,8 @@ permission route, which section 6.5's amendment of that date records (see Goal).
     read too, but not their time: they give an hour in the computer's own zone and no day.
   - **Not recorded yet**: none of these lines in Eileen's own session. The stand-in plays them in the
     shapes of those pages.
-  - **Left.** The plan's usage does not reach the core yet: the driver has to keep one `PlanWindows`
-    for the account (section 2.3, "Plan usage"). What becomes of the words before a `starts_over` is
-    the core's to say. hello-halo takes them back at the retry line, which words that were spoken do
+  - **Left.** The plan's usage does not reach the core yet (`wp3/plan-usage` does that). What becomes
+    of the words before a `starts_over` is the core's to say. hello-halo takes them back at the retry line, which words that were spoken do
     not allow.
   - Tests: `eileen-harness::stream::service::tests::*`, `stream::plan::tests::*`,
     `worker::claude::tests::failed_turn::why_a_call_failed_comes_just_before_the_line_that_says_it`,
@@ -1182,6 +1181,31 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   Tests: `eileen-stub-harness::it::component::a_cli_that_is_not_there_is_refused_then_exits`,
   `eileen-harness::worker::claude::tests::a_worker_without_a_located_cli_refuses_to_start` and
   `eileen-harness::session::endpoints::tests::a_start_error_the_user_can_be_told_is_refused_before_its_exit_and_others_only_exit`.
+- `wp3/plan-usage` (feature, BUILD.md section 2.3, "Plan usage" and "When answers begin to cost
+  extra"): the core hears how much of the plan is used, and that credits pay for an answer.
+  - **What was wrong.** The driver read each `rate_limit_event` and gave the core nothing. So the core
+    could not know that a limit was used up before a call was refused, nor that the vendor went on
+    and billed for it, and `anticipation` never had the percentage that it asks for.
+  - **Now.** The driver gives a `RateLimit` for each event, as it comes, so before the end of the
+    answer that credits paid for. `stream::Plan` has the account's windows for all sessions, since
+    each hears of one window at a time and only when something about it is new to that session. The
+    window that counts one model alone stays with the session: another one can have another model.
+    An event without a percentage leaves the one that was known until the reset. One that is about
+    the credits and no window of the plan (`overage`), or about a window that the driver doesn't
+    know, says that they pay too, with no time, since only the limit's own reset would be one.
+    `PaidCredits` has room for one limit. So an event about the window of one model tells of that one
+    when credits pay for it, and any other event of the plan's own first: each has its own reset.
+  - Such an event is no sign of life: it does not restart the brain's 30 seconds of silence.
+  - Read first: claude-agent-acp (agentclientprotocol/claude-agent-acp at 05afa93d,
+    `quota-status.ts`) keeps the windows for each session, so a new one knows nothing of a limit that
+    the others ran into. Better here: one record for the account.
+  - **Left.** The plan's two windows are told as one limit, until the later reset. A restart begins
+    with an empty record until the next event. A limit that ends before its reset, as when the user
+    moves to a bigger plan, counts as paid for until an event about the same window comes (BUILD.md
+    section 3.3.8).
+  - Tests: `eileen-harness::stream::plan::tests::sessions_share_the_plans_windows_and_not_the_one_of_their_model`,
+    `eileen-stub-harness::it::service::a_brain_tells_of_paid_credits_before_the_end_of_the_answer_they_paid_for`
+    and `it::service::two_workers_share_what_they_hear_of_the_plan`.
 
 - `amend/session-input` (`type: amendment`): two ways into a session that went past Eileen, found
   while an agent on a Mesh node was reviewed.
@@ -1675,12 +1699,13 @@ permission route, which section 6.5's amendment of that date records (see Goal).
   serialized. An input whose text is over 2 KB becomes the first 2 KB of that text as a JSON
   string.
 - A `rate_limit_event` reports one window, and `PlanUsage.resets_at` is the nearer window's
-  reset, so the mappings give no `RateLimit` event; the driver (`wp3/worker-brain`) keeps one
-  `PlanWindows` for the account, passes each `RateLimit` line and the current time to
-  `PlanWindows::update`, and sends the merged `PlanUsage`. A window past its reset is left out
+  reset, so the mappings give no `RateLimit` event; the driver (`wp3/plan-usage`) keeps one
+  `PlanWindows` for the account in `stream::Plan`, puts each `RateLimit` line into it with the
+  current time, and sends the merged `PlanUsage`. A window past its reset is left out
   until an event reports it again. The per-model windows (`seven_day_opus`,
   `seven_day_sonnet`) say only whether calls are refused or paid for with credits, since `PlanUsage`
-  has no percentage for them. Any other window is `Unknown`.
+  has no percentage for them, and so does an event about the credits themselves. Any other window is
+  `Unknown` unless credits pay for the call.
 - Worker text and narration come from the whole assistant message, because narration needs
   whole lines; the brain speaks from partial deltas, and the whole message then ends its text and
   adds what did not come that way (`wp3/text-ends`), so nothing is spoken twice or lost.

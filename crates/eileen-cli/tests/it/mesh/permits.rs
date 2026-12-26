@@ -1,6 +1,6 @@
-//! An agent here asks the person at another computer before it does something. Both computers are
-//! nodes in this process, paired and joined over loopback. The test is the agent's claude CLI on
-//! the one, as in the tests beside this module, and the person at the other.
+//! An agent here asks the person at another computer before it does something, or has their bypass
+//! mode. Both computers are nodes in this process, paired and joined over loopback. The test is the
+//! agent's claude CLI on the one, as in the tests beside this module, and the person at both.
 
 use std::io;
 use std::sync::Arc;
@@ -8,12 +8,16 @@ use std::sync::Arc;
 use eileen_cli::mesh::MeshError;
 use eileen_cli::mesh::folder::Held;
 use eileen_cli::mesh::pairing::{Nobody, listen};
+use eileen_contracts::ids::BypassId;
 use eileen_contracts::jobs::Route;
-use eileen_contracts::mesh::{PermitAnswer, PermitBy, StartAgent};
+use eileen_contracts::mesh::{
+    Bypass, BypassCovers, BypassEnds, PermitAnswer, PermitBy, StartAgent, WantNeed,
+};
 use eileen_contracts::ports::ShutdownSignal as _;
 use eileen_mesh::backend::{Carried, Carry as _, MeshBackend as _, MeshEvent, Reach};
 use eileen_mesh::host::Host;
-use eileen_mesh::serve::{self, Listener, Parts, Permits, Request, Service, Tcp};
+use eileen_mesh::node::MachineId;
+use eileen_mesh::serve::{self, Listener, Modes, Parts, Permits, Request, Service, Shows, Tcp};
 use eileen_rt::task;
 use eileen_runtime::driver::Shutdown;
 use eileen_runtime::sessions::{OsRandom, TOKEN_BYTES, TokenSource as _};
@@ -31,6 +35,8 @@ struct Home {
     node: serve::Node,
     permits: Permits,
     events: Receiver<MeshEvent>,
+    /// What shows the bypass mode at the agent's computer.
+    modes: Modes,
     shutdown: Shutdown,
     runs: [JoinHandle<()>; 2],
 }
@@ -42,30 +48,65 @@ impl Home {
         let at = pair(&desk, &laptop, "laptop").await;
         let (home, service) = made(&desk, None);
         // Before it runs, so that the other one hears that somebody answers here.
-        let permits = home.permits(false).unwrap();
-        let (_, agents) = made(&laptop, Some(&node.host));
+        let permits = home.permits(true).unwrap();
+        let (there, agents) = made(&laptop, Some(&node.host));
+        let modes = there.modes().unwrap();
         let shutdown = Shutdown::new();
         let listener = Some(listen(at, MeshError::TheirPortTaken).unwrap());
         let runs = [run(service, listener, &shutdown), run(agents, None, &shutdown)];
-        let mut home = Self { events: home.events(), node: home, permits, shutdown, runs };
-        let up = async {
-            while !matches!(home.node.paired()[0].1, Reach::Up { .. }) {
-                home.changed().await;
-            }
-        };
-        timeout(HANG, up).await.expect("a hang");
+        let mut home = Self { events: home.events(), node: home, permits, modes, shutdown, runs };
+        home.once(|home| matches!(home.node.paired()[0].1, Reach::Up { .. }).then_some(())).await;
         home
     }
 
-    /// Waits until something else may be open than at the last look.
-    async fn changed(&mut self) {
-        // That some events were missed is an event too.
-        let _missed = self.events.recv().await;
+    /// The agent's computer.
+    fn there(&self) -> MachineId {
+        self.node.paired()[0].0.machine().cloned().unwrap()
+    }
+
+    /// What `there` gives, once it gives something.
+    async fn once<T>(&mut self, there: impl Fn(&Self) -> Option<T>) -> T {
+        let wait = async {
+            loop {
+                if let Some(there) = there(self) {
+                    return there;
+                }
+                tokio::select! {
+                    // That some events were missed is an event too.
+                    _ = self.events.recv() => {}
+                    () = self.permits.turned() => {}
+                }
+            }
+        };
+        timeout(HANG, wait).await.expect("a hang")
+    }
+
+    /// The person turns on the bypass mode for all their agents there, for the `number`th time. Then
+    /// that computer shows it.
+    async fn allows_all(&mut self, number: u128) -> BypassId {
+        let id = BypassId::from_parts(1, number);
+        let ends = BypassEnds::After { seconds: 3_600 };
+        self.permits.mode(&self.there(), vec![Bypass { id, covers: BypassCovers::All, ends }]);
+        let there = async {
+            while !self.modes.now().iter().any(|shown| shown.id == id) {
+                self.modes.changed().await;
+            }
+        };
+        timeout(HANG, there).await.expect("a hang");
+        // Whoever sits there can read it.
+        self.modes.stands(id);
+        self.once(|home| home.shows(id, Shows::Yes)).await;
+        id
+    }
+
+    /// Whether that computer says this of the bypass mode `id`.
+    fn shows(&self, id: BypassId, says: Shows) -> Option<()> {
+        (self.permits.shown(&self.there(), id) == says).then_some(())
     }
 
     /// Starts the agent there.
     async fn starts(&self, task: &str) {
-        let there = self.node.paired()[0].0.machine().cloned().unwrap();
+        let there = self.there();
         let start = StartAgent {
             agent: agent(),
             route: Route::CLAUDE,
@@ -83,15 +124,7 @@ impl Home {
         assert_eq!(node.decides("Bash", input, used).await, "ask", "{input}");
         let asks = json!({"tool_name": "Bash", "input": input, "tool_use_id": used});
         shim.asks("tools/call", called("approve", &asks, used)).await;
-        let asked = async {
-            loop {
-                if let Some(request) = self.permits.open().pop() {
-                    return request;
-                }
-                self.changed().await;
-            }
-        };
-        timeout(HANG, asked).await.expect("a hang")
+        self.once(|home| home.permits.open().pop()).await
     }
 
     async fn close(self) {
@@ -171,6 +204,58 @@ async fn a_call_waits_for_the_person_at_the_computer_that_started_the_agent() {
     let settled = did.iter().filter(|event| event["kind"] == "permitted");
     assert!(settled.map(|event| &event["how"]).eq(["allowed", "denied"]), "{did:?}");
     assert_eq!(home.permits.open(), []);
+    drop(shim);
+    home.close().await;
+    node.close().await;
+}
+
+#[tokio::test]
+async fn under_the_bypass_mode_what_no_yes_allows_runs_until_somebody_there_ends_it() {
+    let name =
+        "permits::under_the_bypass_mode_what_no_yes_allows_runs_until_somebody_there_ends_it";
+    let Some(place) = place(name).await else { return };
+    let node = Node::new(place, HOLD);
+    let mut home = Home::of(&node).await;
+    let first = home.allows_all(1).await;
+    // Its session starts in the CLI's own bypass, or not at all.
+    home.starts("Look at the logs.").await;
+    node.until("said", 1).await;
+    let mut shim = node.shim();
+
+    let sudo = json!({"command": "sudo ls"});
+    let request = home.reads(&node, &mut shim, &sudo, "toolu_01Sudo").await;
+    assert_eq!(request.want.needs, [WantNeed::Bypass], "a yes of the person does not do");
+    let (yes, by) = (PermitAnswer::AllowOnce, PermitBy::Bypass);
+    home.permits.settle(&request, yes, by, None).await.unwrap();
+    assert_eq!(shim.permission().await, json!({"behavior": "allow", "updatedInput": sudo}));
+
+    // The model hears of each change with its next call, whatever that is.
+    let question = json!({"question": "Which log?"});
+    let hears = async |used| {
+        let hears = node.hooks("mcp__eileen__ask_user", &question, used).await;
+        assert_eq!(hears.0, "none");
+        hears.1
+    };
+    assert_eq!(hears("toolu_02Asks").await, "", "it knows since its task");
+    home.modes.end(first);
+    home.once(|home| home.shows(first, Shows::No)).await;
+    let words = hears("toolu_03Asks").await;
+    assert!(words.contains("the bypass mode is over."), "{words}");
+
+    let request = home.reads(&node, &mut shim, &sudo, "toolu_04Sudo").await;
+    assert!(home.permits.settle(&request, yes, by, None).await.is_err(), "nobody sees it there");
+    home.permits.settle(&request, PermitAnswer::Deny, PermitBy::Rule, None).await.unwrap();
+    let denied = shim.permission().await;
+    assert_eq!(denied["behavior"], "deny");
+    let why = denied["message"].as_str().unwrap();
+    assert!(why.starts_with("An agent may not do this."), "{why}");
+
+    home.allows_all(2).await;
+    let words = hears("toolu_05Asks").await;
+    assert!(
+        words.contains("has turned on the bypass mode for you, for 1 hour from now."),
+        "{words}"
+    );
     drop(shim);
     home.close().await;
     node.close().await;

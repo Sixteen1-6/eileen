@@ -60,6 +60,8 @@ pub struct Talk<W: Write> {
     tty: Option<Box<dyn Tty>>,
     /// The title of its window, where that has one.
     title: Option<Title>,
+    /// Whether what it shows goes to a terminal.
+    seen: bool,
 }
 
 /// Whether there is a person at this process's terminal. An agent that runs a command has none, so
@@ -87,14 +89,29 @@ impl Talk<Stdout> {
         // would wait for it before the program ends.
         let reads = move || read_lines(io::stdin().lock(), &lines);
         drop(spawn_named("mesh.typed", reads).map_err(cannot(USE))?);
-        let talk = Self::new(typed, io::stdout());
-        // FIXME(BUILD.md 2.20, S2): a Windows console shows what sets a title as text, until a call
-        // of the system that nothing here makes yet.
-        let has_window = io::stdout().is_terminal() && !cfg!(windows);
-        let talk = if has_window { talk.titled(|name| env::var_os(name)) } else { talk };
+        let talk = Self::new(typed, io::stdout()).on_screen();
         #[cfg(unix)]
         let talk = talk.at(Box::new(tty::Ends { typed: io::stdin(), shown: io::stdout() }));
         Ok(talk)
+    }
+
+    /// Whoever reads what this process writes, where nobody can type.
+    #[must_use]
+    pub fn output() -> Self {
+        Self::nobody(io::stdout()).on_screen()
+    }
+
+    /// The same, and it knows of the terminal that the output goes to, if it is one.
+    fn on_screen(self) -> Self {
+        if !io::stdout().is_terminal() {
+            return self;
+        }
+        let talk = self.seen();
+        #[cfg(unix)]
+        let talk = talk.at(Box::new(tty::Screen(io::stdout())));
+        // FIXME(BUILD.md 2.20, S2): a Windows console shows what sets a title as text, until a call
+        // of the system that nothing here makes yet.
+        if cfg!(windows) { talk } else { talk.titled(|name| env::var_os(name)) }
     }
 }
 
@@ -102,13 +119,20 @@ impl<W: Write> Talk<W> {
     /// Whoever types the lines of `typed` and reads `shown`.
     #[must_use]
     pub const fn new(typed: Receiver<Typed>, shown: W) -> Self {
-        Self { typed, shown, tty: None, title: None }
+        Self { typed, shown, tty: None, title: None, seen: false }
     }
 
     /// The same person, at this terminal.
     #[cfg(any(unix, test))]
     pub(super) fn at(mut self, tty: Box<dyn Tty>) -> Self {
         self.tty = Some(tty);
+        self
+    }
+
+    /// The same, and what it shows goes to a terminal.
+    #[must_use]
+    pub(super) const fn seen(mut self) -> Self {
+        self.seen = true;
         self
     }
 
@@ -123,6 +147,13 @@ impl<W: Write> Talk<W> {
     pub fn nobody(shown: W) -> Self {
         let (_, typed) = channel::bounded("mesh.typed", MAX_TYPED);
         Self::new(typed, shown)
+    }
+
+    /// Whether somebody can see what it shows, as far as this program can tell: a terminal shows
+    /// it. A file or another program does not.
+    #[must_use]
+    pub const fn is_seen(&self) -> bool {
+        self.seen
     }
 
     /// Whether somebody can type, now or later.
@@ -172,6 +203,21 @@ impl<W: Write> Talk<W> {
     /// When they cannot be written.
     pub fn say(&mut self, lines: &str) -> Result<(), MeshError> {
         writeln!(self.shown, "{lines}").and_then(|()| self.shown.flush()).map_err(cannot(USE))
+    }
+
+    /// Waits until all of it is on the screen, where the terminal can say so.
+    ///
+    /// # Errors
+    ///
+    /// When there is no terminal any more.
+    pub(super) fn drains(&self) -> Result<(), MeshError> {
+        self.tty.as_ref().map_or(Ok(()), |tty| tty.drains()).map_err(cannot(USE))
+    }
+
+    /// Whether what it shows still goes to somebody, as far as the terminal can say. A shell can
+    /// leave a program behind when its window closes, and nothing tells that one of it.
+    pub(super) fn is_there(&self) -> bool {
+        self.tty.as_ref().is_none_or(|tty| tty.is_there())
     }
 
     /// Shows a question whose answer comes with [`Self::typed`], and says since when it can be read.
@@ -370,7 +416,15 @@ mod tests {
             ticks();
             let shown = String::from_utf8(self.shown.lock().unwrap().clone()).unwrap();
             self.settled.lock().unwrap().push((shown, Instant::now()));
+            self.drains()
+        }
+
+        fn drains(&self) -> io::Result<()> {
             if self.gone { Err(io::ErrorKind::NotConnected.into()) } else { Ok(()) }
+        }
+
+        fn is_there(&self) -> bool {
+            !self.gone
         }
     }
 
@@ -393,9 +447,10 @@ mod tests {
 
         let gone = Kept { gone: true, ..Kept::default() };
         let mut talk = Talk::nobody(gone.clone()).at(Box::new(gone));
-        assert!(talk.pose("Is it you?").is_err());
+        assert!(talk.pose("Is it you?").is_err() && talk.drains().is_err() && !talk.is_there());
         assert!(talk.ask("Name:").await.is_err());
         let nobody = Talk::nobody(Vec::new());
+        assert!(nobody.drains().is_ok() && nobody.is_there(), "it cannot say");
         assert_eq!((nobody.columns(), nobody.rows()), (None, None));
     }
 
@@ -421,6 +476,14 @@ mod tests {
             *self.begun.lock().unwrap() = Some(ticks());
             ticks();
             Ok(())
+        }
+
+        fn drains(&self) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn is_there(&self) -> bool {
+            true
         }
     }
 

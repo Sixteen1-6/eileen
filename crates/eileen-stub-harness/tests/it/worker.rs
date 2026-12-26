@@ -241,7 +241,7 @@ pub(super) async fn bind(worker: &mut ClaudeWorker) {
 }
 
 /// [`start`], then [`bind`].
-async fn start_and_bind(worker: &mut ClaudeWorker) -> u32 {
+pub(super) async fn start_and_bind(worker: &mut ClaudeWorker) -> u32 {
     let pid = start(worker).await;
     bind(worker).await;
     pid
