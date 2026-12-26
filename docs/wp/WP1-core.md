@@ -1139,8 +1139,9 @@ Every pull request also meets the rules section 6.1 sets for every package.
     came with. A no or the deadline lets it go. Whatever needs no model works as before, and no lookup
     is begun ahead of time.
   - Yes and no count with a click, with the key, or aloud: for 20 s after she has asked and 300 ms
-    more have gone, by when the words began, and only when they are nothing but a yes or a no.
-    "Okay" is neither. An answer that comes while she still asks gets "Shall I go on with usage
+    more have gone, by when the words began, only when they are nothing but a yes or a no, and only
+    while her question is the last thing that she said, since a yes can be to something else then.
+    "Okay" alone is neither, and takes no waiting question's place. An answer that comes while she still asks gets "Shall I go on with usage
     credits? Say yes or no once I have asked, or click it." Typed words, `eileen say`, a turn heard
     late and speech in a call never count. "Go on" after that time, or after she was stopped in the
     middle of her question, has her ask again and listen.
@@ -1162,6 +1163,7 @@ Every pull request also meets the rules section 6.1 sets for every package.
   since nobody waits for its answer any more hours later. A restart forgets the yes, so she asks again
   at the first question. The snapshot has room for one limit and not for the model that it counts, so
   the core keeps the one there that the brain waits for, and not the last that any session heard of.
+  A question that is open when the core restarts keeps its row in the approvals table without an end.
   Not covered: a job still starts and goes on while credits pay (`wp1/jobs-ask-credits`, next). Media
   is not paused for her question, and other sound does not turn the voice off, since nothing in the
   core does that for any approval yet (section 2.5).

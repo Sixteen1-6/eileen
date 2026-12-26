@@ -352,6 +352,18 @@ fn a_yes_to_a_question_that_was_cut_off_is_none() {
 }
 
 #[test]
+fn a_yes_after_she_said_something_else_is_none_to_her_question() {
+    let time = || {
+        let (speak, cause) = (speak(2), SpeakCause::Reply);
+        vec![emit(BusEvent::Speaking { speak, cause, text: "It's noon.".to_owned() })]
+    };
+    let mut history = History::asked_aloud();
+    history.now_ms += 1_000;
+    assert_eq!(history.step(&other(), time()), Ok(()));
+    fails(history.answers(1_000, "Yes.", true), "answered");
+}
+
+#[test]
 fn a_question_that_waits_is_sent_with_the_yes_or_the_reset() {
     let yes = click(HudInput::Approve(id()), true);
     let allows = || resolved(true, ApprovalSource::HudClick);

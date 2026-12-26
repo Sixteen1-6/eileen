@@ -10,7 +10,8 @@
 //!
 //! Only the user says yes: with a click on the HUD, with the key, or aloud. Aloud it counts for
 //! [`ECHO_NS`] after her question has ended and as long as `approvals.voice_window_s` from there,
-//! by when the words began, and only when they are nothing but a yes or a no ([`yes_or_no`]). Typed
+//! by when the words began, only when they are nothing but a yes or a no ([`yes_or_no`]), and only
+//! while her question is the last thing that she said: a yes can be to something else then. Typed
 //! words and `eileen say` never count, since a program can send them. Her question leaves the HUD
 //! `approvals.deadline_min` after the user's last one that waits for the answer, and nothing goes on
 //! for it then. The next one for the brain brings it back.
@@ -47,8 +48,8 @@ const AGAIN: &str =
 /// What she says to a yes when no question waits for it.
 const GOING_ON: &str = "Okay, I'll go on.";
 
-/// Words that say yes to going on, words that say no, and words that change neither. "Okay" is not
-/// among them: it is as often said to have heard something.
+/// Words that say yes to going on, words that say no, and words that say neither. "Okay" is among
+/// the last: it is as often said to have heard something.
 const YES: &[&[&str]] = &[
     &["yes"],
     &["yeah"],
@@ -66,6 +67,17 @@ const YES: &[&[&str]] = &[
 const NO: &[&[&str]] =
     &[&["no"], &["nope"], &["nah"], &["don't"], &["do", "not"], &["not", "now"], &["not", "yet"]];
 const NEITHER: &[&[&str]] = &[
+    &["okay"],
+    &["ok"],
+    &["alright"],
+    &["all", "right"],
+    &["right"],
+    &["fine"],
+    &["that's", "fine"],
+    &["good"],
+    &["great"],
+    &["got", "it"],
+    &["i", "see"],
     &["please"],
     &["thanks"],
     &["thank", "you"],
@@ -81,9 +93,21 @@ const NEITHER: &[&[&str]] = &[
 /// What `said` answers to her question, when it is nothing but an answer. Whatever comes after a no
 /// is what she is not to do ("no, don't go on"), and a yes that a no follows is neither.
 pub(crate) fn yes_or_no(said: &str) -> Option<bool> {
+    let mut answers = reactions(said)?.into_iter().flatten();
+    let first = answers.next()?;
+    (!first || answers.all(|yes| yes)).then_some(first)
+}
+
+/// Whether `said` is nothing but such words, so that there is nothing in it to ask the brain.
+pub(crate) fn only_reacts(said: &str) -> bool {
+    reactions(said).is_some_and(|said| !said.is_empty())
+}
+
+/// What each phrase of `said` answers, when there is nothing else in it.
+fn reactions(said: &str) -> Option<Vec<Option<bool>>> {
     let said = words(&said.replace('\u{2019}', "'"));
     let mut rest = said.as_slice();
-    let mut answer = None;
+    let mut answers = Vec::new();
     while !rest.is_empty() {
         let begins = |phrases: &[&[&str]]| {
             let fits = phrases.iter().filter(|phrase| {
@@ -97,14 +121,10 @@ pub(crate) fn yes_or_no(said: &str) -> Option<bool> {
             (None, None, Some(length)) => (length, None),
             (None, None, None) => return None,
         };
-        answer = match (answer, means) {
-            (Some(true), Some(false)) => return None,
-            (None, means) => means,
-            (answer, _) => answer,
-        };
+        answers.push(means);
         rest = rest.get(length..).unwrap_or_default();
     }
-    answer
+    Some(answers)
 }
 
 /// A limit of the plan that is used up, with paid credits in its place.
@@ -248,6 +268,14 @@ impl Credits {
         let closes = opens.0.saturating_add(u64::from(seconds).saturating_mul(NS_PER_S));
         if let Some(open) = &mut self.open {
             open.voice = Some((opens, MonoTime(closes)));
+        }
+    }
+
+    /// A yes from here on can be to what she says now, so she listens no longer for one to her
+    /// question.
+    pub(crate) fn says_something_else(&mut self, now: MonoTime) {
+        if let Some((_, closes)) = self.open.as_mut().and_then(|open| open.voice.as_mut()) {
+            *closes = now.min(*closes);
         }
     }
 

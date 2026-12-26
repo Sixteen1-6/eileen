@@ -11,7 +11,7 @@ use eileen_contracts::jobs::TurnAuthority;
 use super::service::Calls;
 use super::{Brain, Live, Transcript};
 use crate::addressee::strip_name;
-use crate::credits::yes_or_no;
+use crate::credits::only_reacts;
 use crate::{Core, Cx, turn_ctx};
 
 /// Why a question that is for the brain does not go there.
@@ -66,7 +66,7 @@ impl Core {
             Transcript::DuringCall { .. } => (true, false),
             Transcript::Words(words) => {
                 let said = strip_name(words, &self.names(), false).rest;
-                (false, yes_or_no(&said).is_some())
+                (false, only_reacts(&said))
             }
         };
         let of_a_program = next.authority == TurnAuthority::Ambient;

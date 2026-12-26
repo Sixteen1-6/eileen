@@ -8,7 +8,7 @@ use eileen_contracts::core_io::{
 };
 use eileen_contracts::harness::{BrainEvent, WorkerEvent};
 use eileen_contracts::hud::{HudApproval, HudInput};
-use eileen_contracts::ids::{ApprovalId, SpeakId, TurnId, WallTime};
+use eileen_contracts::ids::{ApprovalId, Personal, SpeakId, TurnId, WallTime};
 use eileen_contracts::jobs::{PaidCredits, PlanUsage};
 use eileen_contracts::speech::VoiceEvent;
 
@@ -342,6 +342,46 @@ fn a_typed_yes_gets_the_question_again_and_takes_no_questions_place() {
     h.wait(1_000);
     let (_, message) = brain_turn(&h.say("yes")).expect("sent");
     assert!(message.contains("how deep is it?"), "{message}");
+}
+
+/// It says that they heard her, and neither yes nor no. Nor is it anything to ask the brain.
+#[test]
+fn an_okay_takes_no_questions_place() {
+    for words in ["okay", "Okay, thanks.", "that's fine", "all right"] {
+        let mut h = asked();
+        let effects = h.say("Eileen, how deep is it?");
+        h.hear(&effects);
+        let effects = h.say(&format!("Eileen, {words}"));
+        assert_eq!(heard(&mut h, &effects), AGAIN, "{words}");
+        h.wait(1_000);
+        let (_, message) = brain_turn(&h.say("yes")).expect("sent");
+        assert!(message.contains("how deep is it?"), "{words}: {message}");
+    }
+}
+
+/// A yes to something else that she said can sound the same.
+#[test]
+fn an_answer_aloud_counts_while_her_question_is_the_last_thing_she_said() {
+    let mut h = asked();
+    h.wait(1_000);
+    let effects = h.say("Eileen, what time is it?");
+    h.hear(&effects);
+    assert_eq!(row(&h).unwrap().seconds_left_voice, None, "she does not listen for it any more");
+    h.wait(1_000);
+    let effects = h.say("Eileen, yes.");
+    assert_eq!((resolved(&effects), heard(&mut h, &effects).as_str()), (None, AGAIN));
+    h.wait(1_000);
+    assert!(resolved(&h.say("yes")).is_some());
+}
+
+#[test]
+fn a_program_does_not_have_her_ask_again_while_she_listens() {
+    let mut h = asked();
+    h.wait(1_000);
+    let text = Personal::new("go on".to_owned());
+    let effects = h.step(Input::User(UserInput::Cli { text }));
+    assert_eq!(said(&effects), Vec::<String>::new());
+    assert!(resolved(&h.say("yes")).is_some());
 }
 
 #[test]
@@ -750,6 +790,8 @@ fn an_answer_is_nothing_but_a_yes_or_a_no() {
         ("yes, no", None),
         ("yes and what about tomorrow", None),
         ("no idea", None),
+        ("okay, go on", Some(true)),
+        ("all right, not now", Some(false)),
         ("okay", None),
         ("thanks", None),
         ("", None),
