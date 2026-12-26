@@ -8,10 +8,10 @@
 //!   person, beside the whole call, and never the voice.
 //! - **Tier 3**: refused unless the user has allowed everything (section 2.12).
 //!
-//! [`claude_tool_tier`] says what a call is and no more: whoever reads the [`Verdict`] lets it run,
-//! asks or refuses. What the function is not told, it does not guess: a path or a repository
-//! without a fact, a field that no rule here knows and a line that only a shell can read are
-//! tier 2 by hand.
+//! [`claude_tool_tier`] says what a call is and no more. What becomes of it is a table of its own,
+//! [`takes`] and [`decide`], for whoever lets it run, asks or refuses. What the function is not
+//! told, it does not guess: a path or a repository without a fact, a field that no rule here knows
+//! and a line that only a shell can read are tier 2 by hand.
 //!
 //! **What the facts cannot show yet**, and what is taken for true meanwhile:
 //!
@@ -46,8 +46,11 @@
 //! Prior art: `docs/wp/WP1-core.md`, "The rule that says what a tool call is".
 
 mod command;
+mod limits;
+mod table;
 #[cfg(test)]
 mod tests;
+mod words;
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -57,6 +60,8 @@ use eileen_contracts::ids::{Personal, Untrusted};
 use eileen_contracts::jobs::{JobKind, Taint, Tier};
 use serde_json::Value;
 
+pub use self::limits::{Here, Wipe, Wiped};
+pub use self::table::{Decision, Takes, Yes, decide, takes};
 use crate::shell::{Access, Unclear, leaves};
 use crate::worker_policy::kind_tools;
 
@@ -97,6 +102,8 @@ pub struct Call<'a> {
     pub free: &'a [&'a str],
     /// What the job has read so far.
     pub taint: &'a Taint,
+    /// Where it runs, and what no agent may touch there.
+    pub here: &'a Here<'a>,
 }
 
 /// Shows no input, since it may hold personal data.
@@ -124,6 +131,11 @@ pub struct Verdict {
     /// own data and the vendors' sign-in files, credential stores and browser profiles, the rest of
     /// tier 3, what needs a yes by hand, and what any yes will do for.
     pub reasons: Vec<Reason>,
+    /// What it would wipe, as far as its text shows. The one that is sure stands for the others.
+    pub wipes: Option<Wipe>,
+    /// Whether it reaches the switch or the record of the bypass mode, which are Eileen's data
+    /// folder and program files. [`Why::EileenData`] has the words for it.
+    pub reaches_eileen: bool,
 }
 
 /// One reason for a verdict.
@@ -163,6 +175,8 @@ pub enum Why {
 
     /// A line that only a shell can read, or that goes on in the background.
     Unclear(Unclear),
+    /// A line that the claude CLI may not run as it was read here, because it is too old.
+    OldCli,
     /// Whatever `PowerShell` runs.
     PowerShell,
     /// A field of the input that no rule here knows, or one of the wrong type.
@@ -182,6 +196,9 @@ pub enum Why {
     Checkout,
     /// `git grep` in the files of the folder, which it opens behind a link as well.
     GitGrep,
+    /// `git stash pop`, which takes a stash away: one of the user's when nothing was stashed before
+    /// it.
+    StashPop,
     /// A command that is not known names a path where writing is refused.
     MayWrite,
     /// A command that runs what its words or its input say.
@@ -231,6 +248,7 @@ impl Why {
             | Self::Subagent
             | Self::NotItsTool => (Tier::Blocked, false),
             Self::Unclear(_)
+            | Self::OldCli
             | Self::PowerShell
             | Self::Field
             | Self::SandboxOff
@@ -240,6 +258,7 @@ impl Why {
             | Self::NoRepository
             | Self::Checkout
             | Self::GitGrep
+            | Self::StashPop
             | Self::MayWrite
             | Self::RunsOthers
             | Self::UnknownAmongOthers => (Tier::Consequential, true),
@@ -255,36 +274,6 @@ impl Why {
             | Self::EileenTool
             | Self::OtherServer => (Tier::Consequential, false),
         }
-    }
-
-    /// How an agent writes the same so that nothing is in doubt, where that can be said.
-    const fn rewrite(self) -> Option<&'static str> {
-        if matches!(self, Self::Unclear(Unclear::BareFolder)) {
-            Some("Write `cd ./x` for `cd x`: a bare name can lead to another folder.")
-        } else if matches!(self, Self::Checkout) {
-            Some(
-                "Write `git switch` for a branch or a commit (with `--detach`), and `git restore` \
-                 for files: `git checkout` does not say which of them it means.",
-            )
-        } else if matches!(self, Self::GitGrep) {
-            Some(
-                "Write `rg` for `git grep`, which opens files behind links too. What git has \
-                 stored you can search: `git grep --cached x`, or `git grep x main -- src`.",
-            )
-        } else {
-            None
-        }
-    }
-}
-
-impl Verdict {
-    /// What the agent is told to write instead, when that settles every reason there is. Whoever
-    /// would ask the user refuses the call with these words instead.
-    #[must_use]
-    pub fn rewrite(&self) -> Option<&'static str> {
-        let mut rewrites = self.reasons.iter().map(|reason| reason.why.rewrite());
-        let first = rewrites.next()??;
-        rewrites.all(|rewrite| rewrite.is_some()).then_some(first)
     }
 }
 
@@ -316,19 +305,26 @@ pub fn claude_tool_tier(call: &Call<'_>) -> Verdict {
             _ => found.because(Why::NotItsTool, call.tool),
         }
     }
-    for fact in call.paths {
-        let mark = marks.iter().find(|mark| mark.name == fact.arg);
-        let access = match (mark, fact.access) {
-            (Some(mark), _) => mark.access,
-            (None, _) if matches!(call.tool, "Edit" | "Write") => Access::Write,
-            (None, PathAccess::Write) => Access::Write,
-            (None, PathAccess::Read | PathAccess::Open) => Access::Read,
-        };
-        found.path(fact, access);
+    let access = |fact: &PathFact| match marks.iter().find(|mark| mark.name == fact.arg) {
+        Some(mark) => mark.access,
+        None if matches!(call.tool, "Edit" | "Write") => Access::Write,
+        None => match fact.access {
+            PathAccess::Write => Access::Write,
+            PathAccess::Read | PathAccess::Open => Access::Read,
+        },
+    };
+    let uses: Vec<_> = call.paths.iter().map(|fact| (fact, access(fact))).collect();
+    for (fact, access) in &uses {
+        found.path(fact, *access);
         // An edit answers with the lines around what it changed.
         found.private_read |= call.tool == "Edit" && is_private(fact.class);
     }
-    found.verdict()
+    let mut verdict = found.verdict();
+    // What changes nothing, or something that is easy to undo, does neither.
+    if verdict.tier >= Tier::Consequential {
+        (verdict.wipes, verdict.reaches_eileen) = limits::look(call, &uses, verdict.by_hand);
+    }
+    verdict
 }
 
 /// Whether what stands in paths of `class` is not the job's to pass on. What git keeps for itself
@@ -381,7 +377,8 @@ impl Found {
             (tier.max(other), by_hand || hand)
         });
         let reasons = self.reasons.into_iter().collect();
-        Verdict { tier, by_hand, private_read: self.private_read, reasons }
+        let private_read = self.private_read;
+        Verdict { tier, by_hand, private_read, reasons, wipes: None, reaches_eileen: false }
     }
 
     /// Asks about every field of a built-in tool's input that is not known, or has another type.

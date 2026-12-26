@@ -316,10 +316,6 @@ fn only_five_variables_may_be_set_and_only_to_a_plain_word() {
         "'a=b' c",
         "./a=b",
         "ci=1 a",
-        "a CI=1",
-        "a _b9=",
-        "a b+=c",
-        "a b='c d'",
     ] {
         assert_eq!(bash(line), Err(Unclear::Assignment), "{line:?}");
     }
@@ -410,6 +406,27 @@ fn a_command_runs_where_every_cd_before_it_may_have_led() {
 }
 
 #[test]
+fn a_word_that_may_set_a_variable_is_read_only_as_it_is_meant() {
+    for (bare, meant) in [
+        ("CI=1", "CI=1"),
+        ("_b9=", "_b9="),
+        ("b+=c", "b+=c"),
+        ("b='c d'", "b=c d"),
+        ("b=\"c d\"/e", "b=c d/e"),
+    ] {
+        let line = format!("a {bare} x");
+        assert_eq!(bash(&line), Err(Unclear::BareAssignment), "{line:?}");
+        // In quotes it is a word like any other.
+        let quoted = bash(&format!("a '{meant}' x")).unwrap();
+        assert_eq!(bash_as_meant(&line), Ok((quoted, vec![Unclear::BareAssignment])), "{line:?}");
+    }
+    let both = bash_as_meant("cd src && make V=1").unwrap().1;
+    assert_eq!(both, [Unclear::BareAssignment, Unclear::BareFolder]);
+    // Before a command it is not what anybody writes in quotes.
+    assert_eq!(bash_as_meant("V=1 make"), Err(Unclear::Assignment));
+}
+
+#[test]
 fn a_bare_name_after_cd_is_read_only_as_it_is_meant() {
     for (bare, meant) in [
         ("src", "[./src]"),
@@ -424,8 +441,8 @@ fn a_bare_name_after_cd_is_read_only_as_it_is_meant() {
     ] {
         let line = format!("cd /y && cd {bare} && a");
         assert_eq!(bash(&line), Err(Unclear::BareFolder), "{line:?}");
-        let (read, doubt) = bash_as_meant(&line).unwrap();
-        assert_eq!(doubt, Some(Unclear::BareFolder), "{line:?}");
+        let (read, doubts) = bash_as_meant(&line).unwrap();
+        assert_eq!(doubts, [Unclear::BareFolder], "{line:?}");
         let folder: String = read.commands[2].folders[0].iter().map(word).collect();
         assert_eq!(folder, format!("[/y]{meant}"), "{line:?}");
     }
@@ -434,7 +451,7 @@ fn a_bare_name_after_cd_is_read_only_as_it_is_meant() {
         ".//x",
     ] {
         let line = format!("cd {certain}");
-        assert_eq!(bash_as_meant(&line), bash(&line).map(|read| (read, None)), "{line:?}");
+        assert_eq!(bash_as_meant(&line), bash(&line).map(|read| (read, Vec::new())), "{line:?}");
         assert!(bash(&line).is_ok(), "{line:?}");
     }
 }
