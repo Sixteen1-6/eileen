@@ -1,12 +1,13 @@
 // The app that the desktop tests open, and whose windows they look at.
 //
 // Its arguments are its folder and then its windows, each as "<kind>:<x>,<y>,<width>,<height>" in
-// points from the upper left corner of the first screen, where the kind is "window" or "palette" and
-// the title too. The first is in front. While the folder holds a file called "open" it keeps a file
-// "state" there: its process, whether it is the app in front, how many orders it has carried out and
-// the numbers of its windows that show. An order is a line of the file "orders" there, such as
-// "minimize 0" for its first window. The app ends when "open" is gone, and after a minute in any case,
-// so that a test which is killed leaves nothing on the screen.
+// points from the upper left corner of the first screen. The kind is the title too: "window",
+// "palette", or "high" for one far above those of every app, where macOS puts its own questions. The
+// first is in front. While the folder holds a file called "open" it keeps a file "state" there: its
+// process, whether it is the app in front, how many orders it has carried out and the numbers of its
+// windows that show. An order is a line of the file "orders" there, such as "minimize 0" for its first
+// window. The app ends when "open" is gone, and after a minute in any case, so that a test which is
+// killed leaves nothing on the screen.
 
 #import <Cocoa/Cocoa.h>
 
@@ -28,6 +29,7 @@ static NSWindow *opened(NSString *description) {
                                                    defer:NO];
     window.releasedWhenClosed = NO;
     if (isPalette) ((NSPanel *)window).floatingPanel = YES;
+    if ([parts[0] isEqualToString:@"high"]) window.level = NSScreenSaverWindowLevel;
     window.title = parts[0];
     [window setFrame:frame display:YES];
     return window;
