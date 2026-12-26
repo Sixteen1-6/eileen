@@ -476,7 +476,7 @@ impl Core {
         self.jobs.live.insert(id, live);
         if self.model_waits(&job.model) {
             self.hold_job(cx, id);
-            self.ask_again(id);
+            self.ask_again(cx, id);
         } else {
             self.start_session(cx, id);
         }

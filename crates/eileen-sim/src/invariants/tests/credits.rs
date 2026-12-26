@@ -516,13 +516,19 @@ fn begun() -> Input {
     )
 }
 
-/// Her question about the job's model.
+/// Her question about the job's model, for an hour.
 fn asks_for(n: u64) -> Vec<(TraceCtx, Effect)> {
+    asks_until(n, HOUR_MS)
+}
+
+fn asks_until(n: u64, until_ms: u64) -> Vec<(TraceCtx, Effect)> {
     let mut effects = asks(1);
-    if let (_, Effect::Emit(BusEvent::ApprovalRequested { job: of, deadline, .. })) =
-        &mut effects[0]
-    {
-        (*of, *deadline) = (Some(job(n)), wall(HOUR_MS));
+    for (_, effect) in &mut effects {
+        if let Effect::Emit(BusEvent::ApprovalRequested { job: of, deadline, .. }) = effect {
+            (*of, *deadline) = (Some(job(n)), wall(until_ms));
+        } else if let Effect::Hud(state) = effect {
+            state.approvals[0].deadline = wall(until_ms);
+        }
     }
     effects
 }
@@ -627,6 +633,45 @@ fn no_job_goes_on_at_a_guess() {
     fails(stopped().step(&other(), goes_on(1)), "was put to work before");
     fails(stopped().step(&other(), Vec::new()), "nobody was asked");
     assert_eq!(stopped().step(&other(), asks_for(1)), Ok(()));
+}
+
+/// Her question ends with the guess, and the next one is no second one about the same.
+#[test]
+fn a_question_that_is_open_at_the_end_of_a_guess_is_asked_anew() {
+    let mut history = History::at_work();
+    let on_credits = Some(PaidCredits { model_only: true, resets_at: None });
+    let usage = PlanUsage { on_credits, ..PlanUsage::default() };
+    let mut effects = stops(1);
+    effects.extend(asks_until(1, 5 * HOUR_MS));
+    let told = Input::Worker(worker(), WorkerEvent::RateLimit(usage));
+    assert_eq!(history.step(&told, effects), Ok(()));
+    history.now_ms = 5 * HOUR_MS;
+    let mut effects = vec![emit(BusEvent::ApprovalExpired { approval: id() })];
+    effects.extend(asks_until(1, 6 * HOUR_MS));
+    assert_eq!(history.step(&other(), effects), Ok(()));
+}
+
+/// A yes to the job's model would change nothing while the plan's own limit holds it.
+#[test]
+fn after_a_no_to_the_plan_a_jobs_model_is_asked_about_at_the_reset() {
+    let declines = |then: Vec<(TraceCtx, Effect)>| {
+        let mut history = History::at_work();
+        let mut effects = stops(1);
+        effects.extend(asks(1));
+        assert_eq!(history.step(&paid_in(HOUR_MS, false), effects), Ok(()));
+        assert_eq!(history.step(&paid_in(3 * HOUR_MS, true), Vec::new()), Ok(()));
+        let mut effects = resolved(false, ApprovalSource::HudClick);
+        effects.extend(then);
+        let result = history.step(&click(HudInput::Deny(id()), true), effects);
+        history.now_ms = HOUR_MS;
+        (history, result)
+    };
+    let (mut history, result) = declines(Vec::new());
+    assert_eq!(result, Ok(()));
+    fails(history.step(&other(), Vec::new()), "nobody was asked");
+    let (mut history, _) = declines(Vec::new());
+    assert_eq!(history.step(&other(), asks_until(1, 2 * HOUR_MS)), Ok(()));
+    fails(declines(asks_for(1)).1, "she asked");
 }
 
 #[test]

@@ -217,7 +217,7 @@ impl Core {
             return Ok(Done::changed(said));
         }
         for worker in waiting {
-            self.ask_again(worker);
+            self.ask_again(cx, worker);
         }
         let result = text_result(format!("{said} {WAITS}"), false, None);
         Ok(Done { result, did: Some(Did::Changed(said)) })

@@ -472,9 +472,9 @@ fn a_yes_to_something_else_that_she_asks_puts_no_job_to_work() {
     effects.extend(h.step(done(turn)));
     h.hear(&effects);
     h.wait(1_000);
-    let effects = h.say("Yes.");
-    assert!(brain_turn(&effects).is_some(), "{effects:?}");
-    assert!(idle(&effects));
+    assert!(idle(&h.say("Yes.")));
+    let effects = h.say("Eileen, yes.");
+    assert!(brain_turn(&effects).is_some() && idle(&effects), "{effects:?}");
     assert_eq!(row(&h, job).status, JobStatus::Blocked);
     assert!(asks(&h).is_some(), "it waits for its own answer");
 }

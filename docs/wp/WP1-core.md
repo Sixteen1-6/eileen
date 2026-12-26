@@ -1180,9 +1180,8 @@ Every pull request also meets the rules section 6.1 sets for every package.
   - A job at work gets an interrupt and keeps its session, its row `Blocked` and the bus the reason.
     A yes has it go on, told why it was stopped and what the user added meanwhile. If its turn ended
     by itself before the interrupt came, it is over, unless the user added something, which is then
-    its next turn. One that has not
-    begun gets no session, or no task when its session is there already, and a steer is kept for it
-    ("Told the report, which waits.").
+    its next turn. One that has not begun gets no session, or no task when its session is there
+    already, and a steer is kept for it ("Told the report, which waits.").
   - Jobs go on by themselves at the reset, however late it is: the user still wants the work then,
     and nobody has to be there for it. A timer of the wall clock's time wakes the core. When nobody
     told when the limit resets, its end after five hours is a guess, at which no job goes on: she asks
@@ -1194,8 +1193,12 @@ Every pull request also meets the rules section 6.1 sets for every package.
     `Running`. Words for the whole of it reach the agents at work, and she says which ones wait.
   - A limit of one model counts it by family, so the settings' name for it, the vendor's short one and
     a version in full are the same model.
-  - A new job after a no brings the question back, and so does a reroute to a model that waits. A
-    lookup begun ahead of time does not wait but ends, as nobody asked for it. A job that waits can
+  - A new job after a no brings the question back, and so does a reroute to a model that waits. One
+    that comes while she asks about its model joins that question: she asks it again at the next
+    pause, with the new job in it, and there is as much time for the answer as at first.
+  - After a no to a limit of every model a yes to one of them would change nothing. So she asks about
+    a limit of a job's own model once the other one has reset.
+  - A lookup begun ahead of time does not wait but ends, as nobody asked for it. A job that waits can
     be cancelled, and no worker that never began is told so.
   - The simulator has workers whose turns begin to cost extra (`sim.worker.paid`). Invariant 19
     follows each job, session and model: no session starts and no turn begins while its model is held,

@@ -171,16 +171,9 @@ impl Credits {
         }
     }
 
-    /// The user does not want to pay for calls to `model`. When that is a limit of every model,
-    /// nothing goes on for a yes to another one, so she asks about none of them.
-    fn declined(&mut self, model: &str) {
-        let all = self.holds_all();
-        self.limits.iter_mut().for_each(|limit| limit.asked |= all || limit.counts(model));
-    }
-
-    /// Whether every call waits, whatever its model.
-    fn holds_all(&self) -> bool {
-        self.limits.iter().any(|limit| !limit.allowed && limit.model.is_none())
+    /// Whether every call waits, whatever its model, and the user does not want to pay.
+    fn declined_all(&self) -> bool {
+        self.limits.iter().any(|limit| limit.model.is_none() && !limit.allowed && limit.asked)
     }
 
     /// Whether a yes to calls to `asked` is all that calls to `model` wait for.
@@ -333,7 +326,7 @@ impl Core {
         });
         if let Some(model) = unanswered.map(|open| open.model.clone()) {
             self.close_question(cx, Some(false), Some(ApprovalSource::Deadline));
-            self.credits.declined(&model);
+            self.credits.asked(&model, true);
             self.forget_waiting();
         }
         self.outlast_guess(cx.at);
@@ -365,11 +358,15 @@ impl Core {
     }
 
     /// The model that she is to ask about next: the brain's while the user's questions wait, or that
-    /// of a job.
+    /// of a job. After a no to a limit of every model a yes to one of them would change nothing, so
+    /// she asks about that one once the other is over.
     fn to_ask(&self) -> Option<String> {
         let brain = self.brain_model();
         if self.credits.is_news(brain) {
             return Some(brain.to_owned());
+        }
+        if self.credits.declined_all() {
+            return None;
         }
         self.held_models().find(|model| self.credits.is_news(model)).map(str::to_owned)
     }
@@ -664,7 +661,7 @@ impl Core {
         if yes {
             self.credits.allow(&model);
         } else {
-            self.credits.declined(&model);
+            self.credits.asked(&model, true);
             self.forget_waiting();
         }
     }

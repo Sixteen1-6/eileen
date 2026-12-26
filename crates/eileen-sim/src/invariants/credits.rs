@@ -95,6 +95,8 @@ struct Step {
     clarified: Option<TurnId>,
     /// Something had to wait for the yes before the step.
     holds: bool,
+    /// The time for the answer to her question ran out before a limit that it is about.
+    late: bool,
     wrong: Option<String>,
 }
 
@@ -115,8 +117,8 @@ pub(crate) struct CreditsWatch {
     /// Questions that the core still waits for: one on its way, and one that was sent.
     routed: Option<TurnId>,
     sent: Option<TurnId>,
-    /// The question that she has open, the model that it is about, and when it is over.
-    open: Option<(ApprovalId, String, WallTime)>,
+    /// The question that she has open, and the model that it is about.
+    open: Option<(ApprovalId, String)>,
     /// The model of each job that has not ended, and whether it waits.
     jobs: BTreeMap<JobId, (String, bool)>,
     sessions: BTreeMap<WorkerSessionId, Session>,
@@ -137,8 +139,6 @@ pub(crate) struct CreditsWatch {
     /// No speaker works.
     no_speaker: bool,
     input: Option<Input>,
-    /// When the step is.
-    at: Option<WallTime>,
     /// What the HUD shows.
     hud: Option<HudState>,
     step: Step,
@@ -165,9 +165,11 @@ impl CreditsWatch {
     pub(crate) fn input(&mut self, now_ms: u64, at: WallTime, input: &Input) {
         self.step = Step::default();
         let deadline = self.row().map(|row| row.deadline).filter(|deadline| *deadline <= at);
-        if self.limits.iter().any(|limit| {
-            limit.holds(&brain()) && deadline.is_some_and(|deadline| deadline < limit.until)
-        }) {
+        if let Some(((_, model), deadline)) = self.open.as_ref().zip(deadline) {
+            let mut holds = self.limits.iter().filter(|limit| limit.holds(model));
+            self.step.late = holds.any(|limit| deadline < limit.until);
+        }
+        if self.step.late {
             self.waiting = Waiting::No;
         }
         for limit in self.limits.iter_mut().filter(|limit| limit.until <= at) {
@@ -178,7 +180,6 @@ impl CreditsWatch {
             }
         }
         self.limits.retain(|limit| limit.until > at);
-        self.at = Some(at);
         self.step.holds = self.holds(&brain());
         self.goes(now_ms);
         if let Input::Brain(BrainEvent::RateLimit(usage)) = input {
@@ -273,14 +274,22 @@ impl CreditsWatch {
     }
 
     /// The open question is over, without a yes when `declined`, or since another one comes first.
-    /// Nothing goes on for a yes to one model while the user wants to pay for none.
     fn over(&mut self, declined: bool) {
         self.owes = None;
-        let Some((_, model, _)) = self.open.take() else { return };
-        self.asked(&model, declined);
-        if declined && self.limits.iter().any(|limit| limit.model.is_none() && !limit.allowed) {
-            self.limits.iter_mut().for_each(|limit| limit.asked = true);
+        if let Some((_, model)) = self.open.take() {
+            self.asked(&model, declined);
         }
+    }
+
+    /// Whether the user wants to pay for nothing. A yes to the model of a job would change nothing
+    /// then, so she does not ask about one.
+    fn declined_all(&self) -> bool {
+        self.limits.iter().any(|limit| limit.model.is_none() && !limit.allowed && limit.asked)
+    }
+
+    /// Whether a yes to calls to `asked` is all that calls to `model` wait for.
+    fn goes_on_with(&self, model: &str, asked: &str) -> bool {
+        self.limits.iter().filter(|limit| limit.holds(model)).all(|limit| limit.counts(asked))
     }
 
     fn is_wrong(&mut self, why: String) {
@@ -338,7 +347,7 @@ impl CreditsWatch {
             let Some((model, waits)) = self.jobs.get_mut(job) else { return };
             *waits = true;
             let model = model.clone();
-            if self.open.as_ref().is_none_or(|(_, about, _)| *about != model) {
+            if self.open.as_ref().is_none_or(|(_, about)| !self.goes_on_with(&model, about)) {
                 self.asked(&model, false);
             }
         } else if let BusEvent::JobBlocked { job, .. } = event
@@ -368,20 +377,21 @@ impl CreditsWatch {
             if held && !self.holds(&brain()) {
                 self.is_wrong(format!("{turn:?} was held back, and nothing costs extra"));
             }
-        } else if let BusEvent::ApprovalRequested { approval, job, deadline, .. } = event {
+        } else if let BusEvent::ApprovalRequested { approval, job, .. } = event {
             let of_job = job.and_then(|job| self.jobs.get(&job)).map(|(model, _)| model.clone());
             let model = of_job.unwrap_or_else(brain);
-            if !self.step.held && !self.is_news(&model) {
+            let idle = job.is_some() && self.declined_all();
+            if !self.step.held && (idle || !self.is_news(&model)) {
                 self.is_wrong(format!("she asked again about {:?}", self.limits));
             }
             self.asked(&model, true);
-            (self.open, self.listens) = (Some((*approval, model, *deadline)), 0..0);
+            (self.open, self.listens) = (Some((*approval, model)), 0..0);
         } else if let BusEvent::ApprovalResolved { approval, allowed, by } = event {
             if !self.is_the_users(*approval, *allowed, by) {
                 let input = &self.input;
                 self.is_wrong(format!("{by:?} answered {approval} with {allowed}: {input:?}"));
             }
-            if let Some((_, model, _)) = self.open.take_if(|_| *allowed) {
+            if let Some((_, model)) = self.open.take_if(|_| *allowed) {
                 self.owes = None;
                 self.limits.iter_mut().filter(|limit| limit.holds(&model)).for_each(|limit| {
                     limit.allowed = true;
@@ -393,9 +403,7 @@ impl CreditsWatch {
             }
             self.goes(now_ms);
         } else if let BusEvent::ApprovalExpired { .. } = event {
-            let late =
-                self.open.as_ref().zip(self.at).is_some_and(|((_, _, until), at)| *until <= at);
-            self.over(late);
+            self.over(self.step.late);
         } else if let BusEvent::Speaking { speak, cause: SpeakCause::Approval, .. } = event {
             (self.asking, self.listens) = (Some(*speak), 0..0);
         } else if let BusEvent::Speaking { .. } = event {
@@ -466,7 +474,7 @@ impl CreditsWatch {
             return Err(wrong);
         }
         let open = self.open.as_ref();
-        if open.is_some_and(|(_, model, _)| !self.holds(model)) {
+        if open.is_some_and(|(_, model)| !self.holds(model)) {
             return Err("her question is open, and nothing costs extra any more".to_owned());
         }
         let shown = self.row();
@@ -474,7 +482,8 @@ impl CreditsWatch {
             return Err(format!("the HUD shows {shown:?}, and {open:?} is open"));
         }
         let mut waiting = self.jobs.values().filter(|(_, waits)| *waits).map(|(model, _)| model);
-        let news = self.is_news(&brain()) || waiting.any(|model| self.is_news(model));
+        let of_jobs = !self.declined_all() && waiting.any(|model| self.is_news(model));
+        let news = self.is_news(&brain()) || of_jobs;
         if news && open.is_none() && self.routed.is_none() && self.sent.is_none() {
             return Err(format!("nobody was asked about {:?}", self.limits));
         }

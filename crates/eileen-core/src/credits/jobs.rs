@@ -33,11 +33,16 @@ impl Core {
         self.credits.holds(self.model_id(model)).is_some()
     }
 
-    /// The user asked for work that the job `id` waits with, so she asks again after a no.
-    pub(crate) fn ask_again(&mut self, id: JobId) {
+    /// The user asked for work that the job `id` waits with, so she asks after it, also after a no.
+    /// When a yes to her open question would do, she asks that one again, which names the job now.
+    pub(crate) fn ask_again(&mut self, cx: &mut Cx<'_>, id: JobId) {
         let Some(job) = self.jobs.registry.get(id) else { return };
         let model = self.model_id(&job.model).to_owned();
-        if self.credits.open.as_ref().is_none_or(|open| open.model != model) {
+        let open = self.credits.open.as_ref();
+        if open.is_some_and(|open| self.credits.goes_on_with(&model, &open.model)) {
+            self.renew_question(cx);
+            self.announcements.ask(true);
+        } else {
             self.credits.asked(&model, false);
         }
     }
