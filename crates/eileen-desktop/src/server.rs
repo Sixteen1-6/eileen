@@ -27,7 +27,7 @@ use eileen_contracts::core_io::{Content, Rung, ToolResult, Verification};
 use eileen_contracts::desktop::{WindowInfo, sanitize};
 use eileen_contracts::ids::{MonoTime, ToolName, Untrusted};
 use eileen_contracts::jobs::{CallOrigin, ObservedSource};
-use eileen_platform::{Automation, Grounding, Input, PlatformError, WindowControl};
+use eileen_platform::{Automation, Grounding, Input, PlatformError, SystemVolume, WindowControl};
 use eileen_rt::task;
 use eileen_stdx::clock::Clock;
 use eileen_trace::redact::Redactor;
@@ -51,6 +51,7 @@ mod consent;
 mod desk;
 mod inside;
 mod look;
+mod volume;
 mod waiting;
 mod window;
 mod words;
@@ -71,6 +72,8 @@ pub struct Setup {
     pub automation: Arc<dyn Automation>,
     /// Where a window is and how it stands.
     pub control: Arc<dyn WindowControl>,
+    /// How loud the computer is.
+    pub volume: Arc<dyn SystemVolume>,
     /// Asked for one thing alone: since when the user has touched neither keyboard nor mouse.
     pub input: Arc<dyn Input>,
     /// The time.
@@ -180,6 +183,15 @@ enum Failure {
     NoSize,
     #[error(transparent)]
     Snap(#[from] SnapError),
+    #[error("the volume goes from 0 to 100, not to {0}")]
+    TooLoud(u8),
+    #[error("the computer is muted, and only the user has it sound again: ask them")]
+    Muted,
+    #[error(
+        "the sound output stayed as it was: it may have a fixed level, or move only in larger \
+         steps"
+    )]
+    SameVolume,
     #[error("{0}")]
     Platform(PlatformError),
     #[error("something went wrong inside Eileen's desktop control")]
@@ -201,7 +213,20 @@ impl From<PlatformError> for Failure {
 }
 
 /// Why nobody knows what came of a change whose time was up.
-const LATE: &str = "the app did not answer in time";
+const LATE: &str = "no answer came in time";
+
+/// Why a change has no answer. The platform refuses one before it makes it, but whatever else goes
+/// wrong can do so after it.
+fn unsure(error: PlatformError) -> Failure {
+    match error {
+        PlatformError::NotFound { .. }
+        | PlatformError::Refused { .. }
+        | PlatformError::Unavailable { .. }
+        | PlatformError::Invalid { .. } => error.into(),
+        PlatformError::DeadlineExceeded { .. } => Failure::Unsure(LATE.to_owned()),
+        PlatformError::Os { .. } | PlatformError::Io { .. } => Failure::Unsure(error.to_string()),
+    }
+}
 
 /// What a handler gives.
 struct Reply {
@@ -258,6 +283,9 @@ struct Shared {
     desk: Desk,
     automation: Arc<dyn Automation>,
     control: Arc<dyn WindowControl>,
+    volume: Arc<dyn SystemVolume>,
+    /// Held while the volume is changed.
+    volume_turn: tokio::sync::Mutex<()>,
     input: Arc<dyn Input>,
     clock: Arc<dyn Clock>,
     redactor: Arc<Redactor>,
@@ -272,7 +300,7 @@ impl Server {
     ///
     /// [`CategoriesError`] when the compiled-in list of apps is broken, which its tests rule out.
     pub fn new(setup: Setup) -> Result<Self, CategoriesError> {
-        let Setup { grounding, automation, control, input, .. } = setup;
+        let Setup { grounding, automation, control, volume, input, .. } = setup;
         let Setup { clock, redactor, private_apps, first, .. } = setup;
         let guard = Guard::new(&private_apps);
         let desk = Desk::new(grounding, Arc::clone(&clock), Arc::clone(&redactor), guard, first);
@@ -282,6 +310,8 @@ impl Server {
             snapshots: Mutex::new(Snapshots::new(first)),
             automation,
             control,
+            volume,
+            volume_turn: tokio::sync::Mutex::default(),
             input,
             clock,
             redactor,
@@ -354,6 +384,10 @@ impl Server {
                 let args = read(args)?;
                 self.0.act(caller, yes, move |shared, by| shared.window(args, by)).await
             }
+            "desktop_volume" => {
+                let args = read(args)?;
+                self.0.act(caller, yes, move |shared, by| shared.volume(args, by)).await
+            }
             _ => Err(Failure::NoTool(tool)),
         }
     }
@@ -421,6 +455,9 @@ impl Shared {
 
 /// What an answer counts as having seen, if anything, and the way it took there.
 type Seen = (Option<ObservedSource>, Rung);
+
+/// That of one that holds nothing but Eileen's own values.
+const NOTHING: Seen = (None, Rung::AppApi);
 
 /// A lock whose holder panicked still guards whole values: each change here is made at once.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

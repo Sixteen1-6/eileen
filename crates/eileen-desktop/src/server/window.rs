@@ -14,7 +14,6 @@
 
 use std::time::Duration;
 
-use eileen_contracts::core_io::Rung;
 use eileen_contracts::desktop::{Rect, WindowInfo, WindowRef};
 use eileen_contracts::tools::desktop::{
     DesktopWindow, ShowReason, SnapZone, WindowAction, WindowCloseOutput, WindowFocusOutput,
@@ -27,7 +26,7 @@ use serde_json::json;
 
 use super::consent::{Asker, Question, Touch};
 use super::desk::PATIENT;
-use super::{Failure, LATE, Reply, Seen, Shared, words};
+use super::{Failure, NOTHING, Reply, Shared, words};
 use crate::guard::Refusal;
 use crate::placement::{align, monitor_of, sized, snap, within_reach};
 use crate::show::{AppName, ShownWindow, spoken_line};
@@ -46,9 +45,6 @@ const CLOSING: Deadline = Deadline::after(Duration::from_secs(3));
 /// How far a frame may be from what was asked and still count as the same: a screen with a scale
 /// rounds it.
 const ROUNDING: u32 = 2;
-
-/// What an answer counts as having seen that holds nothing but Eileen's own values.
-const NOTHING: Seen = (None, Rung::AppApi);
 
 /// A window before a change and after it.
 struct Changed {
@@ -322,15 +318,8 @@ fn unknown(error: PlatformError, named: WindowRef) -> Failure {
     if is_gone { Failure::NoWindow(named.hwnd) } else { error.into() }
 }
 
-/// Why a change has none. The platform refuses a change before it makes it, but whatever else goes
-/// wrong can do so after it.
+/// Why a change of it has none.
 fn unsure(error: PlatformError, named: WindowRef) -> Failure {
-    match error {
-        PlatformError::NotFound { .. }
-        | PlatformError::Refused { .. }
-        | PlatformError::Unavailable { .. }
-        | PlatformError::Invalid { .. } => unknown(error, named),
-        PlatformError::DeadlineExceeded { .. } => Failure::Unsure(LATE.to_owned()),
-        PlatformError::Os { .. } | PlatformError::Io { .. } => Failure::Unsure(error.to_string()),
-    }
+    let is_gone = matches!(error, PlatformError::NotFound { .. });
+    if is_gone { Failure::NoWindow(named.hwnd) } else { super::unsure(error) }
 }
