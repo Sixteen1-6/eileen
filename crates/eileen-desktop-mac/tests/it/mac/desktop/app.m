@@ -7,6 +7,7 @@
 //   palette   one that floats above the windows of its app
 //   high      one far above those of every app, where macOS puts its own questions
 //   whole     one that covers the whole screen, the menu bar too, whatever its place says
+//   notch     one that leaves some of the screen free in full-screen mode, as beside a notch
 //   steps     one whose size changes by 90 by 70 points at a time
 //   fixed     one that keeps its size
 //   inside    one that its app keeps on the first screen as a whole
@@ -24,6 +25,10 @@
 // its windows that show. An order is a line of the file "orders" there, such as "minimize 0" for its
 // first window. The app ends when "open" is gone, and after a minute in any case, so that a test which
 // is killed leaves nothing on the screen.
+//
+// With "hold" for its only window it opens nothing. It holds the Shift key down until "open" is gone, as
+// a hand on the keyboard does. With "send" it presses that key for as long, as a program does that types
+// for the user.
 
 #import <Cocoa/Cocoa.h>
 
@@ -56,6 +61,17 @@ static NSWindow *opened(NSString *description);
 - (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen {
     (void)screen;
     return frame;
+}
+@end
+
+// Has less of the screen than there is.
+@interface Notch : NSObject <NSWindowDelegate>
+@end
+
+@implementation Notch
+- (NSSize)window:(NSWindow *)window willUseFullScreenContentSize:(NSSize)size {
+    (void)window;
+    return NSMakeSize(size.width, size.height - 80);
 }
 @end
 
@@ -151,11 +167,14 @@ static NSWindow *opened(NSString *description) {
     static Asker *asker;
     static Inside *inside;
     static Late *late;
+    static Notch *notch;
     if (!asker) asker = [[Asker alloc] init];
     if (!inside) inside = [[Inside alloc] init];
     if (!late) late = [[Late alloc] init];
+    if (!notch) notch = [[Notch alloc] init];
     if ([@[ @"sheet", @"question", @"last", @"hides", @"stuck" ] containsObject:kind]) window.delegate = asker;
     if ([kind isEqualToString:@"inside"]) window.delegate = inside;
+    if ([kind isEqualToString:@"notch"]) window.delegate = notch;
     window.title = kind;
     [window setFrame:frame display:YES];
     if ([kind isEqualToString:@"late"]) window.delegate = late;
@@ -186,9 +205,10 @@ static void carryOut(NSString *order, NSArray<NSWindow *> *windows) {
         // The user turns to it.
         [window makeKeyAndOrderFront:nil];
     } else if ([verb isEqualToString:@"ask"]) {
-        // A sheet, as an app asks whether to save something.
+        // A sheet, as an app asks whether to save something. It gets what the user types.
         NSWindow *sheet = opened(@"asks:0,0,300,160");
         [window beginSheet:sheet completionHandler:^(NSModalResponse answer) { (void)answer; }];
+        while (!sheet.isKeyWindow && isWanted()) takeAnEvent();
     } else if ([verb isEqualToString:@"answer"]) {
         // What a sheet of its asks before it closes, and then it does.
         [window endSheet:window.attachedSheet];
@@ -214,10 +234,30 @@ static void carryOut(NSString *order, NSArray<NSWindow *> *windows) {
     }
 }
 
+// Presses the Shift key or lets go of it: as if the keyboard had said so, or in the session alone.
+static void press(CGEventTapLocation at, BOOL isDown) {
+    CGEventRef event = CGEventCreateKeyboardEvent(NULL, 56, isDown);
+    CGEventPost(at, event);
+    CFRelease(event);
+}
+
 int main(int count, const char **arguments) {
     @autoreleasepool {
         folder = @(arguments[1]);
         end = [NSDate dateWithTimeIntervalSinceNow:60];
+        if (count == 3 && [@(arguments[2]) isEqualToString:@"hold"]) {
+            press(kCGHIDEventTap, YES);
+            while (isWanted()) [NSThread sleepForTimeInterval:0.02];
+            press(kCGHIDEventTap, NO);
+            return 0;
+        }
+        if (count == 3 && [@(arguments[2]) isEqualToString:@"send"]) {
+            for (; isWanted(); [NSThread sleepForTimeInterval:0.02]) {
+                press(kCGSessionEventTap, YES);
+                press(kCGSessionEventTap, NO);
+            }
+            return 0;
+        }
         int process = NSProcessInfo.processInfo.processIdentifier;
         NSApplication *app = NSApplication.sharedApplication;
         [app setActivationPolicy:NSApplicationActivationPolicyRegular];

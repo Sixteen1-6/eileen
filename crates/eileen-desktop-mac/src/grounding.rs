@@ -13,6 +13,7 @@ use crate::browsers::{self, Browser, Mark, PRIVATE_TITLE, SAFARI};
 use crate::ffi::{self, Numbered, Silence};
 use crate::listing::App;
 use crate::patience::{Hung, Patience};
+use crate::presenting::fills_a_display;
 use crate::seen::Seen;
 use crate::{listing, names, screens};
 
@@ -88,6 +89,21 @@ impl MacGrounding {
                 self.hung.note(pid, clock.mono());
             }
         })
+    }
+
+    /// Whether the app in front is in full-screen mode. Beside a notch that does not cover the whole
+    /// display.
+    fn is_full_screen(&self) -> Result<bool, PlatformError> {
+        if !ffi::is_allowed() {
+            return Err(NOT_ALLOWED);
+        }
+        let Some(front) = ffi::front_process()? else { return Ok(false) };
+        if !ffi::program(front).is_some_and(|program| App::new(&program).is_asked()) {
+            return Ok(false);
+        }
+        let patience = Patience::new(system());
+        self.answer(front, || ffi::is_full_screen(front, &patience))
+            .map_err(|_| PlatformError::DeadlineExceeded { call: "AXFullScreen" })
     }
 
     /// How a Safari marks a private window, in every language. An update can change the words, and the
@@ -179,8 +195,18 @@ impl Grounding for MacGrounding {
         not_yet("the marked text")
     }
 
+    /// Somebody films the screen, or an app has a whole display. macOS does not tell slides from another
+    /// app that does.
     fn presentation_state(&self) -> Result<PresentationState, PlatformError> {
-        not_yet("whether the user presents something")
+        if ffi::is_filmed()? {
+            return Ok(PresentationState::Recording);
+        }
+        let has_a_display = fills_a_display(&ffi::on_screen()?, &ffi::places()?, ffi::is_regular);
+        Ok(if has_a_display || self.is_full_screen()? {
+            PresentationState::FullScreen
+        } else {
+            PresentationState::Normal
+        })
     }
 
     fn mic_in_use_elsewhere(&self) -> Result<bool, PlatformError> {

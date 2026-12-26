@@ -1059,3 +1059,33 @@ moment.
   the order of a level and a mute is its caller's to know.
 - **Tests** compare the level with the one that macOS shows, and set levels and mutes on GitHub's Mac,
   whose output nobody hears.
+
+**Whether somebody may be watching** decides who may change what: while the user presents, films or
+shares the screen, nobody but the user changes a window or the volume.
+
+- **macOS does not say that the user presents.** So two signs count, and either is enough.
+- **A film of the screen** or of a window, as a recording takes one, or a call that shares it. The
+  window server knows of it, and the function that tells (`CGSIsScreenWatcherPresent`) is one that
+  Apple does not document. So it is looked up, and a macOS without it gives an error and no guess. On
+  macOS 15, 26 and 27 it told of a film by the system's own tool and of a stream through
+  ScreenCaptureKit, and not of a single picture. Somebody who watches from another computer has not
+  been tried.
+- **An app that has a whole display**, the menu bar too, as slides have it. It need not be the one
+  in front: slides stay on the projector while the user looks something up. In full-screen mode a
+  window beside a notch covers less than its display, so the app in front is asked whether it is in
+  that mode. While it hangs that stays open, and nobody but the user changes anything then either.
+- **Careful on purpose.** An editor that somebody uses in full-screen mode all day looks no
+  different from slides. Eileen still does there what the user asks her for.
+- **How long the user has been away** is what macOS counts for the hardware. What a program sends to
+  an app or to the user's session does not count, and what it sends in the hardware's place does.
+  Whoever holds a mouse button or a key such as Command makes no event and is at the Mac all the
+  same.
+- **Read** in code: cua
+  ([what the user does with the hardware](https://github.com/trycua/cua/blob/1b2699726e66157669c5c8110bce64317b85a916/libs/cua-driver/rust/crates/platform-macos/src/focus_guard.rs#L118-L175),
+  MIT). MacPaw's
+  [study of a captured screen](https://macpaw.tech/research/is-mac-screen-captured) names the function.
+- **Taken.** From cua, that the hardware's state counts, with the buttons that are held.
+- **Better here.** cua counts no key that is held, and neither it nor Peekaboo asks whether the user
+  presents or films the screen.
+- **Tests** have GitHub's Mac filmed, a key held down there and one sent by a program, and show an app
+  with a whole display in front of another one and behind it.
