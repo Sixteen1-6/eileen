@@ -54,6 +54,7 @@ use std::time::Duration;
 
 use eileen_contracts::harness::{SessionSpec, SessionToken, WorkerRefusal};
 use eileen_contracts::ids::WorkerSessionId;
+use eileen_contracts::jobs::PlanUsage;
 use eileen_stdx::clock::{self, Clock as _};
 use eileen_supervisor::watch::with_deadline;
 use eileen_supervisor::{Child, ChildClass, ChildSpec, spawn};
@@ -95,6 +96,7 @@ const STATUS_POLL: Duration = Duration::from_millis(250);
 /// answered a request for a mode.
 pub(crate) enum Output {
     Service(News),
+    Plan(PlanUsage),
     Line(Line),
     Bypass(bool),
     Refused(WorkerRefusal),
@@ -238,6 +240,7 @@ impl ClaudeSession {
                 log_compaction(session.id, compaction);
                 Some(self.give(news, Line::Compacted(compaction)))
             }
+            Line::RateLimit(limit) => Some(Output::Plan(session.service.usage(limit, now))),
             // v0.1 answers no request the CLI makes.
             Line::Control(_) => None,
             // Neither driver needs it, and a signed-out CLI may write it with no init before it.
@@ -261,7 +264,6 @@ impl ClaudeSession {
             | Line::MessageStart
             | Line::Partial
             | Line::PartialEnd
-            | Line::RateLimit(_)
             | Line::HookStarted(_)
             | Line::HookResponse(..)
             | Line::PermissionDenied(_)
@@ -397,7 +399,7 @@ impl Session {
             });
         }
         let (service, requests, modes) =
-            (Service::default(), Requests::default(), Modes::ready(bypass));
+            (Service::of(&cfg.plan), Requests::default(), Modes::ready(bypass));
         Ok(Self { id, process, init: None, service, requests, modes, _secrets: secrets })
     }
 }
