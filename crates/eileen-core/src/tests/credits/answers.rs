@@ -1,0 +1,221 @@
+//! What counts as an answer to her question about paid usage credits, whose it is and until when.
+
+use eileen_contracts::bus::ApprovalSource;
+use eileen_contracts::core_io::{Input, PlaybackEvent, UserInput};
+use eileen_contracts::ids::{ApprovalId, Personal, TurnId};
+use eileen_contracts::speech::VoiceEvent;
+
+use super::super::service::said;
+use super::super::{Harness, brain_turn, cli, end_of_turn, typed};
+use super::{AGAIN, ANSWERS, asked, asking, click, heard, open, resolved, row, say_for};
+use crate::credits::yes_or_no;
+
+#[test]
+fn a_click_and_the_key_count_and_what_a_program_sends_does_not() {
+    for (source, by) in [(None, ApprovalSource::Hotkey), (Some(()), ApprovalSource::HudClick)] {
+        let mut h = asked();
+        let effects = h.say("Eileen, how deep is it?");
+        h.hear(&effects);
+        let id = open(&h);
+        for wrong in [
+            click(id, true, false),
+            click(ApprovalId::from_parts(1, 1), true, true),
+            Input::User(UserInput::Approve(ApprovalId::from_parts(1, 1))),
+            typed("yes"),
+            cli("Eileen, yes"),
+        ] {
+            let effects = h.step(wrong);
+            assert_eq!((resolved(&effects), brain_turn(&effects)), (None, None), "{effects:?}");
+            h.hear(&effects);
+        }
+        let answer = source.map_or(Input::User(UserInput::Approve(id)), |()| click(id, true, true));
+        let effects = h.step(answer);
+        assert_eq!(resolved(&effects), Some((true, &by)));
+        let (_, message) = brain_turn(&effects).expect("sent");
+        assert!(message.contains("[heard] Eileen, how deep is it?"), "{message}");
+        assert_eq!(row(&h), None);
+    }
+}
+
+#[test]
+fn a_no_by_hand_drops_what_waits() {
+    for by_key in [false, true] {
+        let mut h = asked();
+        let effects = h.say("Eileen, how deep is it?");
+        h.hear(&effects);
+        let id = open(&h);
+        let no = if by_key { Input::User(UserInput::Deny(id)) } else { click(id, false, true) };
+        let effects = h.step(no);
+        assert_eq!(resolved(&effects).map(|(allowed, _)| allowed), Some(false));
+        assert_eq!((said(&effects), row(&h)), (Vec::new(), None), "the click is the answer");
+        assert_eq!(h.core.brain.waiting_authority(), None);
+    }
+}
+
+#[test]
+fn a_typed_yes_gets_the_question_again_and_takes_no_questions_place() {
+    let mut h = asked();
+    let effects = h.say("Eileen, how deep is it?");
+    h.hear(&effects);
+    let effects = h.step(typed("yes"));
+    assert_eq!(heard(&mut h, &effects), AGAIN);
+    h.wait(1_000);
+    let (_, message) = brain_turn(&h.say("yes")).expect("sent");
+    assert!(message.contains("how deep is it?"), "{message}");
+}
+
+/// It says that they heard her, and neither yes nor no. Nor is it anything to ask the brain.
+#[test]
+fn an_okay_takes_no_questions_place() {
+    for words in ["okay", "Okay, thanks.", "that's fine", "all right"] {
+        let mut h = asked();
+        let effects = h.say("Eileen, how deep is it?");
+        h.hear(&effects);
+        let effects = h.say(&format!("Eileen, {words}"));
+        assert_eq!(heard(&mut h, &effects), AGAIN, "{words}");
+        h.wait(1_000);
+        let (_, message) = brain_turn(&h.say("yes")).expect("sent");
+        assert!(message.contains("how deep is it?"), "{words}: {message}");
+    }
+}
+
+/// A yes to something else that she said can sound the same.
+#[test]
+fn an_answer_aloud_counts_while_her_question_is_the_last_thing_she_said() {
+    let mut h = asked();
+    h.wait(1_000);
+    let effects = h.say("Eileen, what time is it?");
+    h.hear(&effects);
+    assert_eq!(row(&h).unwrap().seconds_left_voice, None, "she does not listen for it any more");
+    h.wait(1_000);
+    let effects = h.say("Eileen, yes.");
+    assert_eq!((resolved(&effects), heard(&mut h, &effects).as_str()), (None, AGAIN));
+    h.wait(1_000);
+    assert!(resolved(&h.say("yes")).is_some());
+}
+
+#[test]
+fn a_program_does_not_have_her_ask_again_while_she_listens() {
+    let mut h = asked();
+    h.wait(1_000);
+    let text = Personal::new("go on".to_owned());
+    let effects = h.step(Input::User(UserInput::Cli { text }));
+    assert_eq!(said(&effects), Vec::<String>::new());
+    assert!(resolved(&h.say("yes")).is_some());
+}
+
+#[test]
+fn an_answer_counts_by_when_it_began() {
+    // Too early: the end of her question may still be in the room.
+    let mut h = Harness::new();
+    let speak = asking(&mut h);
+    h.step(Input::Playback(PlaybackEvent::Drained { speak }));
+    h.wait(200);
+    let effects = say_for(&mut h, 900, "Yes.");
+    assert_eq!(resolved(&effects), None);
+    assert_eq!(heard(&mut h, &effects), AGAIN);
+    h.wait(300);
+    assert!(resolved(&say_for(&mut h, 900, "Yes.")).is_some(), "now it counts");
+
+    // In time, though it ends after that.
+    let mut h = asked();
+    h.wait(18_000);
+    assert!(resolved(&say_for(&mut h, 3_000, "Yes.")).is_some());
+
+    // Too late: she no longer listens for it, unless her name makes it one for her.
+    let mut h = asked();
+    h.wait(20_000);
+    let effects = say_for(&mut h, 500, "Yes.");
+    assert_eq!((resolved(&effects), said(&effects)), (None, Vec::new()));
+    assert_eq!(h.greyed().map(|(_, words)| words), Some("Yes."));
+    let effects = h.say("Eileen, yes.");
+    assert_eq!(resolved(&effects), None);
+    assert_eq!(heard(&mut h, &effects), AGAIN);
+    h.wait(1_000);
+    assert!(resolved(&h.say("Eileen, yes.")).is_some());
+}
+
+/// Speech from the ring, after the speech process was away, may have begun at any time.
+#[test]
+fn speech_heard_late_is_no_answer() {
+    let mut h = asked();
+    let turn = TurnId::from_parts(50, 50);
+    let begins = VoiceEvent::SpeechStarted { turn, source: 0, replayed: true, frame: 0 };
+    h.step(Input::Voice(begins));
+    let effects = h.step(Input::Voice(end_of_turn(turn, "Yes.")));
+    assert_eq!(resolved(&effects), None, "{effects:?}");
+    let effects = h.step(Input::Voice(end_of_turn(TurnId::from_parts(51, 51), "Yes.")));
+    assert_eq!(resolved(&effects), None, "nor one whose start was lost: {effects:?}");
+}
+
+#[test]
+fn a_yes_in_the_middle_of_her_question_lets_her_finish_it() {
+    // Heard as an interruption, for which she pauses, or not.
+    for interrupts in [false, true] {
+        let mut h = Harness::new();
+        let speak = asking(&mut h);
+        h.step(Input::Playback(PlaybackEvent::Played { speak, clause: 0, samples_played: 50 }));
+        if interrupts {
+            for window in [1, 2] {
+                h.step(Input::Voice(VoiceEvent::BargeInWindow { speak, window, prob_pct: 90 }));
+            }
+        }
+        assert_eq!(h.core.turns().barge_in(), interrupts);
+        let effects = say_for(&mut h, 200, "Yes.");
+        assert_eq!((resolved(&effects), said(&effects)), (None, Vec::new()));
+        assert_eq!(h.core.turns().speaking(), Some(speak), "she goes on");
+        assert!(!h.core.turns().barge_in());
+        h.step(Input::Playback(PlaybackEvent::Drained { speak }));
+        h.wait(1_000);
+        assert!(resolved(&h.say("Yes.")).is_some());
+    }
+}
+
+/// Her own "Shall I go on" makes "go on" an answer, and one that does not count brings the question
+/// back rather than nothing at all, or her words without her ears.
+#[test]
+fn go_on_has_her_ask_again_and_listen() {
+    let mut h = Harness::new();
+    let speak = asking(&mut h);
+    h.step(Input::Playback(PlaybackEvent::Played { speak, clause: 0, samples_played: 50 }));
+    h.say("Eileen, stop");
+    h.step(Input::Playback(PlaybackEvent::Stopped { speak, clause: 0, samples_played: 50 }));
+    let effects = h.say("Eileen, go on");
+    assert_eq!((resolved(&effects), heard(&mut h, &effects).as_str()), (None, ANSWERS));
+    h.wait(1_000);
+    assert!(resolved(&h.say("yes")).is_some(), "she listens again");
+
+    let mut h = asked();
+    h.wait(21_000);
+    let effects = h.say("Eileen, go on");
+    assert_eq!((resolved(&effects), heard(&mut h, &effects).as_str()), (None, AGAIN), "too late");
+    h.wait(1_000);
+    assert!(resolved(&h.say("go on")).is_some());
+}
+
+#[test]
+fn an_answer_is_nothing_but_a_yes_or_a_no() {
+    for (said, answer) in [
+        ("Yes.", Some(true)),
+        ("yes, go ahead please", Some(true)),
+        ("Go on, thank you.", Some(true)),
+        ("please do", Some(true)),
+        ("of course", Some(true)),
+        ("yeah for now", Some(true)),
+        ("continue with the usage credits", Some(true)),
+        ("No.", Some(false)),
+        ("no, don't go on", Some(false)),
+        ("don\u{2019}t do it", Some(false)),
+        ("not now, thanks", Some(false)),
+        ("yes, no", None),
+        ("yes and what about tomorrow", None),
+        ("no idea", None),
+        ("okay, go on", Some(true)),
+        ("all right, not now", Some(false)),
+        ("okay", None),
+        ("thanks", None),
+        ("", None),
+    ] {
+        assert_eq!(yes_or_no(said), answer, "{said}");
+    }
+}
