@@ -9,6 +9,7 @@ use eileen_contracts::mesh::{
     Agent, AgentEntry, AgentEvent, AgentNews, AgentPage, AgentState, MAX_ENTRIES, ReadAgent,
 };
 
+use super::wants::{Wanted, Wants, Who};
 use crate::agents::within;
 use crate::backend::Happened;
 
@@ -30,14 +31,23 @@ struct Followed {
     turn: u64,
     /// Whether its end was told.
     ended: bool,
+    /// Who it is, once the computer said so.
+    who: Option<Who>,
 }
 
 impl Followed {
-    fn tell(&mut self, agent: AgentId, entry: AgentEntry) -> Happened {
+    /// The computer says this of the agent.
+    fn is(&mut self, agent: &Agent) {
+        self.last = self.last.max(agent.last);
+        self.who.get_or_insert_with(|| Who::of(agent));
+    }
+
+    fn tell(&mut self, agent: AgentId, entry: AgentEntry, wants: &mut Wants) -> Happened {
         self.have = entry.seq;
         self.last = self.last.max(entry.seq);
         self.ended |= matches!(entry.event, AgentEvent::Ended { .. });
         let entry = AgentEntry { event: within(entry.event), ..entry };
+        wants.told(agent, &entry);
         Happened::News(AgentNews { agent, entry })
     }
 
@@ -55,6 +65,7 @@ impl Followed {
 #[derive(Debug, Default)]
 pub(super) struct Follow {
     agents: BTreeMap<AgentId, Followed>,
+    wants: Wants,
     /// The latest that are followed no more. No other agent ever gets their ids.
     left: VecDeque<AgentId>,
     listed: bool,
@@ -67,9 +78,10 @@ impl Follow {
         self.listed
     }
 
-    /// Takes the list of its agents. Those of the first list are followed from now on, and what
-    /// they did before is history to read. One that a later list brings started meanwhile, so it is
-    /// followed from its first entry. One that is not in it is gone.
+    /// Takes the list of its agents. Those of the first list are followed from now on, or from the
+    /// oldest want that is open, and what they did before is history to read. One that a later list
+    /// brings started meanwhile, so it is followed from its first entry. One that is not in it is
+    /// gone.
     pub(super) fn list(&mut self, agents: &[Agent]) -> Vec<Happened> {
         let first = !std::mem::replace(&mut self.listed, true);
         let newest = agents.iter().rev().take(MAX_FOLLOWED);
@@ -82,10 +94,12 @@ impl Follow {
             }
             let followed = self.agents.entry(id).or_default();
             if first {
-                followed.have = agent.last;
+                let wants = agent.wants.map_or(agent.last, |oldest| oldest.saturating_sub(1));
+                followed.have = wants.min(agent.last);
                 followed.ended = agent.state == AgentState::Ended;
             }
-            followed.last = followed.last.max(agent.last);
+            followed.is(agent);
+            self.wants.seen(agent);
         }
         told
     }
@@ -104,6 +118,7 @@ impl Follow {
                 self.left.pop_front();
             }
             self.left.push_back(agent);
+            self.wants.leave(agent);
             if !followed.ended {
                 told.push(Happened::Gone { agent });
             }
@@ -117,15 +132,27 @@ impl Follow {
     }
 
     /// Takes an entry that came by itself. One that is further on than the next is told once those
-    /// before it were read.
+    /// before it were read. So is one of an agent that wants something and of which nothing else is
+    /// known: who it is comes with the page.
     pub(super) fn news(&mut self, AgentNews { agent, entry }: AgentNews) -> Option<Happened> {
         if !self.listed || self.has_left(agent) || !self.has_place(agent) {
             return None;
         }
         let followed = self.agents.entry(agent).or_default();
         followed.last = followed.last.max(entry.seq);
-        let next = followed.have.checked_add(1) == Some(entry.seq);
-        next.then(|| followed.tell(agent, entry))
+        let known = followed.who.is_some() || !matches!(entry.event, AgentEvent::Wants(_));
+        let next = known && followed.have.checked_add(1) == Some(entry.seq);
+        next.then(|| followed.tell(agent, entry, &mut self.wants))
+    }
+
+    /// What the agents want.
+    pub(super) fn wants(&self) -> Vec<Wanted> {
+        self.wants.open(|agent| self.agents.get(&agent)?.who.clone())
+    }
+
+    /// Whoever asked for it settled this want.
+    pub(super) fn settled(&mut self, agent: AgentId, request: u64) {
+        self.wants.settled(agent, request);
     }
 
     /// The next page to read, if one is missing. Call [`Follow::reads`] once it is on its way.
@@ -152,15 +179,17 @@ impl Follow {
         let mut told = Vec::new();
         // Another agent's entries must not be told as this one's.
         if let Some(page) = page.filter(|page| page.agent.id == agent) {
-            followed.last = followed.last.max(page.agent.last);
+            followed.is(&page.agent);
             // Any more than were asked for come with the next page.
             for entry in page.entries.into_iter().take(usize::from(MAX_ENTRIES)) {
                 if entry.seq > followed.have {
                     // Those the page skips are not on that computer, or not any more.
                     told.extend(followed.lose(agent, entry.seq.saturating_sub(1)));
-                    told.push(followed.tell(agent, entry));
+                    told.push(followed.tell(agent, entry, &mut self.wants));
                 }
             }
+            // Last, since it is as the agent was when all of these were made.
+            self.wants.seen(&page.agent);
         }
         if followed.have <= after {
             // It gave nothing of what it says there is. Asking on would never end.
