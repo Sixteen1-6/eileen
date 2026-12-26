@@ -3,7 +3,7 @@
 //! sentences and fixes as the core meets them.
 
 use eileen_contracts::bus::{FixAction, UserError, UserErrorKind};
-use eileen_contracts::harness::{AccountProblem, BrainExit};
+use eileen_contracts::harness::{AccountProblem, BrainExit, ServiceProblem};
 use eileen_contracts::speech::VoiceLoss;
 
 /// A `jobs_dispatch` of `ml_project`, the one kind v0.1 does not run (section 2.5): the
@@ -131,4 +131,69 @@ pub(crate) fn voice_lost(why: VoiceLoss) -> UserError {
         }
     };
     UserError { kind: UserErrorKind::VoiceLost, sentence: sentence.to_owned(), fix: None }
+}
+
+/// Where the vendor shows how much of the plan is used and when it resets.
+const USAGE_PAGE: &str = "https://claude.ai/settings/usage";
+
+/// What came of an answer that broke off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Got {
+    /// Nothing that the user heard or saw.
+    Nothing,
+    /// Part of it.
+    Part,
+    /// Something was done for the question, such as a job that it started, and she has just said
+    /// what.
+    Done,
+}
+
+/// The model gave no answer, or no more of one than `got`, for `problem`, though the brain runs
+/// (`brain`'s `service`). A limit is used up until `resets`, if that is known. The sentence has the
+/// cause and what to do about it, since that question is not asked again by itself. After something
+/// was done it does not ask for that: asked again, it would be done twice. Only for a limit is
+/// there a page that helps, the one that says when it resets.
+pub(crate) fn no_answer(problem: ServiceProblem, resets: Option<&str>, got: Got) -> UserError {
+    let until = resets.map(|at| format!(" until {at}")).unwrap_or_default();
+    let then = if resets.is_some() { "then" } else { "when it resets" };
+    let (cause, todo, page) = match problem {
+        ServiceProblem::LimitReached { model_only: false, .. } => (
+            format!("Your Claude plan's limit is used up{until}"),
+            format!("ask me again {then}"),
+            Some(USAGE_PAGE),
+        ),
+        ServiceProblem::LimitReached { model_only: true, .. } => (
+            format!("Your Claude plan's limit for the model I use is used up{until}"),
+            format!("ask me again {then}, or start me with another model"),
+            Some(USAGE_PAGE),
+        ),
+        ServiceProblem::Unreachable => (
+            "I can't reach Claude".to_owned(),
+            "check your internet connection, then ask me again".to_owned(),
+            None,
+        ),
+        ServiceProblem::Busy => (
+            "Claude is having trouble right now".to_owned(),
+            "ask me again in a few minutes".to_owned(),
+            None,
+        ),
+    };
+    UserError {
+        kind: UserErrorKind::NoAnswer,
+        sentence: match got {
+            Got::Nothing => format!("{cause}, so I can't answer: {todo}."),
+            Got::Part => format!("{cause}, so that is all I have: {todo}."),
+            Got::Done => format!("{cause}, so that is all I have."),
+        },
+        fix: page.map(|uri| FixAction::OpenUri { uri: uri.to_owned() }),
+    }
+}
+
+/// What the HUD says while the CLI tries a failed call again.
+pub(crate) const fn trying_again(problem: ServiceProblem) -> &'static str {
+    match problem {
+        ServiceProblem::LimitReached { .. } => "Your Claude plan's limit is used up, trying again",
+        ServiceProblem::Unreachable => "Can't reach Claude, trying again",
+        ServiceProblem::Busy => "Claude is having trouble, trying again",
+    }
 }

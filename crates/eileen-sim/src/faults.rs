@@ -41,6 +41,10 @@ pub const BRAIN_EMPTY: &str = "sim.brain.empty";
 /// of its `Ready`, as when the sign-in runs out: each time for the next reason a start can fail
 /// for. Reached at each `BrainCmd::Turn`, since a run starts too few processes to reach it there.
 pub const BRAIN_NO_START: &str = "sim.brain.no_start";
+/// Calls to the model get no answer though the brain runs, in one of the ways an
+/// [`Outage`](crate::parts::Outage) can go, which is drawn. Reached at each `BrainCmd::Turn` that
+/// no other fault of the brain's takes.
+pub const BRAIN_NO_ANSWER: &str = "sim.brain.no_answer";
 /// The speech process crashes. Reached at each heartbeat it sends.
 pub const SPEECH_CRASH: &str = "sim.speech.crash";
 /// The speech process hangs and sends nothing more. Reached at each heartbeat it sends.
@@ -67,6 +71,7 @@ pub const SITES: &[(&str, &str)] = &[
     (BRAIN_CRASH, "the brain's process exited part way through an answer"),
     (BRAIN_EMPTY, "the brain's turn ended with no words and no error"),
     (BRAIN_NO_START, "the brain's process exited, and the next one as it started"),
+    (BRAIN_NO_ANSWER, "calls to the model got no answer"),
     (SPEECH_CRASH, "the speech process crashed"),
     (SPEECH_HANG, "the speech process hung"),
     (SPEECH_SLOW_LOAD, "the speech process loaded slowly"),

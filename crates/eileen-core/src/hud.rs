@@ -105,8 +105,8 @@ pub(crate) struct Hud {
     line: Option<String>,
     /// What the line belongs to: text is added only to a line of the same owner.
     owner: Owner,
-    /// The line was cut at its limit and takes no more.
-    full: bool,
+    /// How many bytes of its text the line had no room for. It takes no more once there are any.
+    cut_off: usize,
     /// The current topic determines whether an answer stays on the screen alone.
     request: Option<Request>,
     /// The panel is independent of the fallback line for speech.
@@ -208,9 +208,10 @@ impl Hud {
         self.hint = None;
         self.under = None;
         let name = crate::job::cut(name, 80);
+        let named = self.names_the_answer();
         self.answer_by = Some(PanelOf::Job { name, told: false, named: false });
         self.answers = self.answers.wrapping_add(1);
-        self.set_answer(text);
+        self.set_answer(text, named);
     }
 
     /// Eileen has said what the deep answer on the panel tells, or that it is there.
@@ -222,7 +223,7 @@ impl Hud {
         }
     }
 
-    /// Shows the screen part of `turn`'s reply on the panel, and tells whether the panel changed.
+    /// Shows the screen part of `turn`'s reply on the panel, and tells whether its text changed.
     /// Unless that is the whole of it, a panel that begins with it and has more stays: a table
     /// shown twice would shrink to its first line and grow again, or stay so. A deep answer that
     /// Eileen has not told of stays under the reply: the user asked for it too and may not have
@@ -239,6 +240,7 @@ impl Hud {
             return false;
         }
         let same = panel == text;
+        let named = self.names_the_answer();
         let mut whole = part == ScreenPart::Whole;
         self.under = match self.answer_by.take() {
             Some(PanelOf::Job { name, told, .. }) => {
@@ -253,7 +255,7 @@ impl Hud {
             None => None,
         };
         self.answer_by = Some(PanelOf::Reply { turn, whole });
-        self.set_answer(text)
+        self.set_answer(text, named)
     }
 
     /// How many deep answers the panel has shown: a reply that started before the latest leaves
@@ -287,10 +289,27 @@ impl Hud {
         self.closed == Some(turn)
     }
 
-    fn set_answer(&mut self, text: &str) -> bool {
+    /// Takes `turn`'s reply off the panel, as if it had not come. The user has not closed it, so
+    /// more of it may.
+    pub(crate) fn take_back_reply(&mut self, turn: TurnId) {
+        if self.shows_reply_of(turn) {
+            let closed = self.closed;
+            self.dismiss_panel();
+            self.closed = closed;
+        }
+    }
+
+    /// Whether the answer on the panel has its job's name above it.
+    const fn names_the_answer(&self) -> bool {
+        matches!(self.answer_by, Some(PanelOf::Job { named: true, .. }))
+    }
+
+    /// Puts `text` on the panel, and tells whether that is another one. The HUD gets the same text
+    /// again without the name that stood above it (`named`).
+    fn set_answer(&mut self, text: &str, named: bool) -> bool {
         let panel = Some(Untrusted::new(escaped_within(text, ANSWER_MAX_BYTES)));
         let changed = self.answer != panel;
-        if changed {
+        if changed || named {
             self.answer = panel;
             self.sent = None;
         }
@@ -327,7 +346,7 @@ impl Hud {
         }
         self.line = None;
         self.owner = owner;
-        self.full = false;
+        self.cut_off = 0;
         self.push(text);
     }
 
@@ -351,16 +370,17 @@ impl Hud {
         if self.line.is_some() && self.owner != owner {
             return;
         }
-        let rest = self.line.take();
+        let (rest, cut_off) = (self.line.take(), self.cut_off);
         self.show(owner, text);
         if let Some(rest) = rest {
             self.push(&rest);
+            self.cut_off = self.cut_off.saturating_add(cut_off);
         }
     }
 
     /// Shows `text` before the line when the line is `owner`'s, and as a new line otherwise.
     pub(crate) fn first(&mut self, owner: Owner, text: &str) {
-        if self.line.is_some() && self.owner == owner {
+        if self.has_line_of(owner) {
             self.lead(owner, text);
         } else {
             self.show(owner, text);
@@ -371,7 +391,7 @@ impl Hud {
     /// that the user closed.
     pub(crate) fn answered(&self) -> bool {
         self.request.is_some_and(|Request { turn, .. }| {
-            (self.line.is_some() && self.owner == Owner::turn(turn))
+            self.has_line_of(Owner::turn(turn))
                 || self.shows_reply_of(turn)
                 || self.closed_reply_of(turn)
         })
@@ -380,13 +400,19 @@ impl Hud {
     /// The words of the line, without the mark of a cut.
     fn words(&self) -> Option<&str> {
         let line = self.line.as_deref()?;
-        line.strip_suffix(CUT).filter(|_| self.full).or(Some(line))
+        line.strip_suffix(CUT).filter(|_| self.cut_off > 0).or(Some(line))
+    }
+
+    /// Whether the line is `owner`'s.
+    pub(crate) fn has_line_of(&self, owner: Owner) -> bool {
+        self.line.is_some() && self.owner == owner
     }
 
     /// Whether the line has `text` in it, or begins with as much of it as a line holds.
     pub(crate) fn line_has(&self, text: &str) -> bool {
         let text = text.trim();
-        self.words().is_some_and(|line| line.contains(text) || self.full && text.starts_with(line))
+        self.words()
+            .is_some_and(|line| line.contains(text) || self.cut_off > 0 && text.starts_with(line))
     }
 
     /// The words of the line, when all of `text` is among them.
@@ -396,7 +422,8 @@ impl Hud {
 
     /// Adds `text` after a space, cutting the line at its limit on a character boundary.
     fn push(&mut self, text: &str) {
-        if self.full {
+        if self.cut_off > 0 {
+            self.cut_off = self.cut_off.saturating_add(1 + text.len());
             return;
         }
         let line = self.line.get_or_insert_with(String::new);
@@ -405,16 +432,37 @@ impl Hud {
         }
         line.push_str(text);
         if line.len() > LINE_MAX_BYTES {
-            let mut end = LINE_MAX_BYTES.saturating_sub(CUT.len());
-            while !line.is_char_boundary(end) {
-                end = end.saturating_sub(1);
-            }
-            line.truncate(end);
-            let kept = line.trim_end().len();
-            line.truncate(kept);
+            let all = line.len();
+            cut_at(line, LINE_MAX_BYTES.saturating_sub(CUT.len()));
+            self.cut_off = all.saturating_sub(line.len());
             line.push_str(CUT);
-            self.full = true;
         }
+    }
+
+    /// Takes the last `bytes` that were put on the line off it when it is `owner`'s, counting one
+    /// for the space before each text, and tells whether it had them all.
+    pub(crate) fn take_back_last(&mut self, owner: Owner, bytes: usize) -> bool {
+        if bytes == 0 {
+            return true;
+        }
+        let Some(mut line) = self.words().filter(|_| self.owner == owner).map(str::to_owned) else {
+            return false;
+        };
+        let shown = bytes.saturating_sub(self.cut_off);
+        self.cut_off = self.cut_off.saturating_sub(bytes);
+        // The first text there has no space before it.
+        let had_all = shown <= line.len() + 1;
+        let end = line.len().saturating_sub(shown);
+        cut_at(&mut line, end);
+        if line.is_empty() {
+            self.clear();
+            return had_all;
+        }
+        if self.cut_off > 0 {
+            line.push_str(CUT);
+        }
+        self.line = Some(line);
+        had_all
     }
 
     /// Takes back the line when it is `owner`'s.
@@ -427,7 +475,7 @@ impl Hud {
     /// Clears the line for a new reply.
     pub(crate) fn clear(&mut self) {
         self.line = None;
-        self.full = false;
+        self.cut_off = 0;
     }
 
     /// The line, for tests.
@@ -435,6 +483,15 @@ impl Hud {
     pub(crate) fn line(&self) -> Option<&str> {
         self.line.as_deref()
     }
+}
+
+/// Cuts `line` to `end` bytes at most, on a character boundary and with no space at its end.
+fn cut_at(line: &mut String, mut end: usize) {
+    while !line.is_char_boundary(end) {
+        end = end.saturating_sub(1);
+    }
+    line.truncate(end);
+    line.truncate(line.trim_end().len());
 }
 
 /// The longest prefix of `text` that takes at most `max` bytes once JSON escapes it, ending
@@ -501,8 +558,9 @@ impl Core {
         // says that a question was taken when neither an earcon nor her voice can.
         let quiet = !self.can_be_heard() || self.brain_during_call();
         let mut line = self.hud.line.clone().or_else(|| {
-            (quiet && self.turns.thinking().is_some() && self.brain.may_answer())
-                .then(|| "Thinking...".to_owned())
+            let thinking = quiet && self.turns.thinking().is_some() && self.brain.may_answer();
+            let trying_again = self.brain.trying_again();
+            trying_again.or_else(|| thinking.then_some("Thinking...")).map(str::to_owned)
         });
         let mut rows = Vec::new();
         if let Some(notice) = &self.hud.notice {

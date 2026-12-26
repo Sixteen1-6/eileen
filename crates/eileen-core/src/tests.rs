@@ -2,8 +2,8 @@
 //! one brain turn and mute. Barge-in is in `barge_in`, one job in `jobs`, many jobs in
 //! `steering`, `fan_out`, `router`, `apps` and `refusals`, who a cancel is recorded as in
 //! `cancels`, turns that may not be for Eileen in `ignored`, turns the brain ends with nothing said
-//! in `no_answer`, a speaker that is gone in `no_speaker`, the speech process in `life`, and a mute
-//! press that names what it saw in `mute`.
+//! in `no_answer`, a model that gives none in `service`, a speaker that is gone in `no_speaker`,
+//! the speech process in `life`, and a mute press that names what it saw in `mute`.
 
 use eileen_contracts::bus::{BusEvent, TurnRoute};
 use eileen_contracts::connectors::{ConnectorManifest, Platform, RunsIn, SidecarEvent, SidecarId};
@@ -33,6 +33,8 @@ struct Harness {
     rng: CoreRng,
     seq: u64,
     now_ms: u64,
+    /// How long the computer slept, which the wall clock alone has counted.
+    asleep_ms: u64,
     turns: u64,
     hud: Option<HudState>,
     /// How many HUD states the core has sent.
@@ -68,17 +70,23 @@ impl Harness {
             rng: CoreRng::from_seed(3),
             seq: 0,
             now_ms: 1_000,
+            asleep_ms: 0,
             turns: 0,
             hud: None,
             hud_sent: 0,
         }
     }
 
+    /// The time by both clocks.
+    fn now(&self) -> (MonoTime, WallTime) {
+        let wall_ms = i64::try_from(self.now_ms + self.asleep_ms).unwrap();
+        (MonoTime(self.now_ms * 1_000_000), WallTime(AFTERNOON_US + wall_ms * 1_000))
+    }
+
     /// One step; the HUD state it sends, if any, goes to `hud`.
     fn step(&mut self, body: Input) -> Vec<Effect> {
         self.seq += 1;
-        let mono = MonoTime(self.now_ms * 1_000_000);
-        let at = WallTime(AFTERNOON_US + i64::try_from(self.now_ms).unwrap() * 1_000);
+        let (mono, at) = self.now();
         let input = Envelope { seq: self.seq, at, mono, ctx: TraceCtx::default(), body };
         let mut effects = Vec::new();
         self.core.step(mono, &mut self.rng, input, &mut effects);
@@ -132,8 +140,7 @@ impl Harness {
     /// event, the owner's Claude session): taken as `Core::step` takes typed text, without the
     /// HUD's refresh.
     fn turn_from(&mut self, source: TurnSource, text: &str) -> Vec<Effect> {
-        let now = MonoTime(self.now_ms * 1_000_000);
-        let at = WallTime(AFTERNOON_US + i64::try_from(self.now_ms).unwrap() * 1_000);
+        let (now, at) = self.now();
         let mut effects = Vec::new();
         let core = &mut self.core;
         let (seq, minted_ms) = (core.seq, core.minted_ms);
@@ -684,6 +691,8 @@ mod refusals;
 mod router;
 mod screen;
 mod scripted;
+mod service;
+mod starts_over;
 mod steering;
 
 #[test]

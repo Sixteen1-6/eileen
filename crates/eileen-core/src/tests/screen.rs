@@ -440,6 +440,35 @@ fn a_deep_answer_comes_back_when_the_reply_above_it_is_closed() {
     assert_eq!(panel(&h), None);
 }
 
+/// Its name above it says whose words they are, so the same words from another answer are news.
+#[test]
+fn the_same_words_from_another_answer_lose_the_name_above_them() {
+    for by_a_job in [false, true] {
+        let mut h = Harness::new();
+        let (_, deep) = start(&mut h, "deep_answer", "the sky");
+        h.step(Input::Worker(deep, worker_ready()));
+        let time = h.say("Eileen, what time is it?");
+        h.step(deep_answer(deep));
+        h.hear(&time);
+        let turn = brain_turn(&h.step(typed("show me the rivers"))).unwrap().0;
+        h.step(delta(turn, "---hud---\n| Nile |\n"));
+        h.step(done(turn));
+        h.step(close());
+        assert_eq!(panel(&h).as_deref(), Some(THE_SKY));
+        assert_eq!(at_a_pause(&mut h), ["The answer is on the HUD."]);
+        if by_a_job {
+            let (_, deep) = start(&mut h, "deep_answer", "the weather");
+            h.step(Input::Worker(deep, worker_ready()));
+            h.step(deep_answer(deep));
+        } else {
+            let turn = brain_turn(&h.step(typed("show me that again"))).unwrap().0;
+            h.step(delta(turn, "---hud---\nDeep result about the sky."));
+            assert_eq!(said(&h.step(done(turn))), ["The answer is still on the HUD."]);
+        }
+        assert_eq!(panel(&h).as_deref(), Some("Deep result about the sky."), "{by_a_job}");
+    }
+}
+
 /// She tells of it while it stands under a reply, so once it is back on the panel the next reply
 /// takes its place, as it does with any older answer.
 #[test]
