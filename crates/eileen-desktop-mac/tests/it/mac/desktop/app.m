@@ -28,8 +28,9 @@
 //
 // With "hold" for its only window it opens nothing. It holds the Shift key down until "open" is gone, as
 // a hand on the keyboard does. With "send" it presses that key for as long, as a program does that types
-// for the user.
+// for the user, and with "listen" it has the microphone open, as a call does.
 
+#import <AudioToolbox/AudioToolbox.h>
 #import <Cocoa/Cocoa.h>
 
 static NSString *folder;
@@ -241,10 +242,42 @@ static void press(CGEventTapLocation at, BOOL isDown) {
     CFRelease(event);
 }
 
+static void heard(void *nothing, AudioQueueRef queue, AudioQueueBufferRef sound,
+                  const AudioTimeStamp *since, UInt32 count, const AudioStreamPacketDescription *packets) {
+    (void)nothing, (void)since, (void)count, (void)packets;
+    AudioQueueEnqueueBuffer(queue, sound, 0, NULL);
+}
+
+static BOOL listens(void) {
+    AudioStreamBasicDescription format = {
+        .mSampleRate = 16000,
+        .mFormatID = kAudioFormatLinearPCM,
+        .mFormatFlags = kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
+        .mBytesPerPacket = 2,
+        .mFramesPerPacket = 1,
+        .mBytesPerFrame = 2,
+        .mChannelsPerFrame = 1,
+        .mBitsPerChannel = 16,
+    };
+    AudioQueueRef queue = NULL;
+    if (AudioQueueNewInput(&format, heard, NULL, NULL, NULL, 0, &queue)) return NO;
+    for (int nth = 0; nth < 3; nth++) {
+        AudioQueueBufferRef sound;
+        if (AudioQueueAllocateBuffer(queue, 3200, &sound)) return NO;
+        AudioQueueEnqueueBuffer(queue, sound, 0, NULL);
+    }
+    return AudioQueueStart(queue, NULL) == 0;
+}
+
 int main(int count, const char **arguments) {
     @autoreleasepool {
         folder = @(arguments[1]);
         end = [NSDate dateWithTimeIntervalSinceNow:60];
+        if (count == 3 && [@(arguments[2]) isEqualToString:@"listen"]) {
+            if (!listens()) return 1;
+            while (isWanted()) [NSThread sleepForTimeInterval:0.02];
+            return 0;
+        }
         if (count == 3 && [@(arguments[2]) isEqualToString:@"hold"]) {
             press(kCGHIDEventTap, YES);
             while (isWanted()) [NSThread sleepForTimeInterval:0.02];
