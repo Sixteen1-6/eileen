@@ -1,5 +1,6 @@
 //! What an agent on one computer wants, answered on the one that started it.
 
+use eileen_contracts::ids::AgentId;
 use eileen_contracts::jobs::Route;
 use eileen_contracts::mesh::{
     AgentEvent, AgentState, PermitAgent, PermitAnswer, PermitBy, PermitEnd, WantNeed,
@@ -8,7 +9,7 @@ use eileen_contracts::mesh::{
 use super::world::roster;
 use super::*;
 use crate::agents::NOT_OPEN;
-use crate::host::tests::{body, events, id as agent, said};
+use crate::host::tests::{body, events, id as agent, one, said, tell};
 use crate::permit::tests::{permit, want};
 
 /// The home of [`paired`], which answers what its agents want.
@@ -28,6 +29,25 @@ async fn answers(wires: &Wires) -> (Computer, Computer, Permits) {
     home.is_up().await;
     node.is_up().await;
     (home, node, permits)
+}
+
+/// The agents that this one started elsewhere and that run there, as far as it knows.
+fn running(permits: &Permits) -> Vec<AgentId> {
+    permits.agents().into_iter().map(|one| one.agent).collect()
+}
+
+/// Two computers that start agents on a third one: a desk, a laptop, and that one.
+async fn two_homes(wires: &Wires) -> [(Computer, Option<Permits>); 3] {
+    let ((desk, mut node), mut laptop) = (paired(), roster(3));
+    laptop.pair(key(2), "worker", None).unwrap();
+    node.pair(key(3), "laptop", Some("laptop:1")).unwrap();
+    let (desk, desk_permits) = home(desk, wires, false);
+    let laptop = Computer::start(parts(laptop, wires, 3), Some(wires.listen("laptop:1").1));
+    let laptop_permits = laptop.node.permits(false).unwrap();
+    let node = Computer::start(parts(node, wires, 2), None);
+    desk.is_up().await;
+    laptop.is_up().await;
+    [(desk, Some(desk_permits)), (laptop, Some(laptop_permits)), (node, None)]
 }
 
 /// The first request that is open, once there is one: a look after each event misses none.
@@ -118,15 +138,8 @@ async fn an_agent_waits_for_nobody_where_nobody_answers() {
 #[tokio::test(start_paused = true)]
 async fn a_computer_answers_only_the_agents_that_it_started() {
     let wires = Wires::default();
-    let ((desk, mut node), mut laptop) = (paired(), roster(3));
-    laptop.pair(key(2), "worker", None).unwrap();
-    node.pair(key(3), "laptop", Some("laptop:1")).unwrap();
-    let (desk, desk_permits) = home(desk, &wires, false);
-    let laptop = Computer::start(parts(laptop, &wires, 3), Some(wires.listen("laptop:1").1));
-    let laptop_permits = laptop.node.permits(false).unwrap();
-    let node = Computer::start(parts(node, &wires, 2), None);
-    desk.is_up().await;
-    laptop.is_up().await;
+    let [(desk, desk_permits), (_laptop, laptop_permits), (node, _)] = two_homes(&wires).await;
+    let (desk_permits, laptop_permits) = (desk_permits.unwrap(), laptop_permits.unwrap());
 
     let request = wants(&desk, &desk_permits).await;
     settle().await;
@@ -137,6 +150,83 @@ async fn a_computer_answers_only_the_agents_that_it_started() {
     assert_eq!(refusal.code, crate::agents::NOT_YOURS);
     assert_eq!(heard(&node), (0, Vec::new()));
     desk_permits.settle(&request, PermitAnswer::Deny, PermitBy::Person, None).await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_computer_knows_by_name_which_agents_it_started() {
+    let wires = Wires::default();
+    let [(desk, desk_permits), (laptop, laptop_permits), _node] = two_homes(&wires).await;
+    let (desk_permits, laptop_permits) = (desk_permits.unwrap(), laptop_permits.unwrap());
+    assert_eq!(desk_permits.agents(), []);
+    desk.node.carry(&id(2), name::START, start(1, "work")).await.unwrap();
+    let first = Started {
+        machine: id(2),
+        computer: "worker".to_owned(),
+        agent: agent(1),
+        label: Untrusted::new("fixer".to_owned()),
+        route: Route::CLAUDE,
+    };
+    assert_eq!(desk_permits.agents(), std::slice::from_ref(&first), "from the answer on");
+    laptop.node.carry(&id(2), name::START, start(2, "work")).await.unwrap();
+    settle().await;
+    assert_eq!(running(&desk_permits), [agent(1)], "it hears of the other one, which is not its");
+    assert_eq!(running(&laptop_permits), [agent(2)]);
+
+    // Eileen starts again here.
+    let roster = desk.disk.last();
+    drop(desk_permits);
+    desk.crash(&wires);
+    let (desk, permits) = home(roster, &wires, false);
+    assert_eq!(permits.agents(), []);
+    desk.is_up().await;
+    settle().await;
+    assert_eq!(permits.agents(), [first]);
+    desk.node.carry(&id(2), name::STOP, one(1)).await.unwrap();
+    settle().await;
+    assert_eq!((running(&permits), running(&laptop_permits)), (vec![], vec![agent(2)]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_of_a_computer_that_is_away_runs_until_that_one_says_otherwise() {
+    let wires = Wires::default();
+    let (home, node, permits) = answers(&wires).await;
+    for number in [1, 2] {
+        home.node.carry(&id(2), name::START, start(number, "work")).await.unwrap();
+    }
+    wires.dark(HOME, true);
+    wires.all(HOME, Line::Cut);
+    node.host.ask(name::STOP, one(1)).unwrap();
+    sleep(1000 * SECOND).await;
+    assert_eq!(running(&permits), [agent(1), agent(2)], "nobody here can know");
+    wires.dark(HOME, false);
+    home.is_up().await;
+    settle().await;
+    assert_eq!(running(&permits), [agent(2)]);
+
+    // Eileen starts again there, where no agent outlives it.
+    let roster = node.disk.last();
+    node.crash(&wires);
+    settle().await;
+    assert_eq!(running(&permits), [agent(2)]);
+    let node = Computer::start(parts(roster, &wires, 2), None);
+    home.is_up().await;
+    node.is_up().await;
+    settle().await;
+    assert_eq!(running(&permits), []);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_agent_is_known_also_when_nobody_waited_for_its_start() {
+    let wires = Wires::default();
+    let (home, _node, permits) = answers(&wires).await;
+    wires.all(HOME, Line::Held);
+    let machine = id(2);
+    let started = home.node.carry(&machine, name::START, start(1, "work"));
+    assert!(timeout(5 * SECOND, started).await.is_err());
+    assert_eq!(running(&permits), []);
+    wires.all(HOME, Line::Open);
+    settle().await;
+    assert_eq!(running(&permits), [agent(1)]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -213,6 +303,21 @@ async fn an_answer_to_a_computer_that_is_away_can_be_given_again() {
     permits.settle(&request, PermitAnswer::Deny, PermitBy::Person, None).await.unwrap();
     let denied = AgentEvent::Permitted { request: request.number, how: PermitEnd::Denied };
     assert!(events(&node.host, 1).contains(&denied));
+}
+
+/// It goes on, and nobody is left who could say yes or no.
+#[tokio::test(start_paused = true)]
+async fn an_agent_whose_home_was_forgotten_waits_for_nobody() {
+    let wires = Wires::default();
+    let (home, node, _permits) = answers(&wires).await;
+    home.node.carry(&id(2), name::START, start(1, "work")).await.unwrap();
+    settle().await;
+    node.node.forget(key(1)).await.unwrap();
+    node.host.ask(name::TELL, tell(1, 1, "want")).unwrap();
+    settle().await;
+    let (_, said) = heard(&node);
+    let [AgentEvent::Said { text }] = said.as_slice() else { panic!("{said:?}") };
+    assert!(text.get().contains("nobody can"), "{text:?}");
 }
 
 /// Whoever shows what is open looks again after each event of the node.

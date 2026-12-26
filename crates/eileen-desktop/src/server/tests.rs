@@ -1,6 +1,7 @@
 //! The tools as a caller sees them, over the platform's stand-ins and a clock that a test moves.
 
 use std::collections::BTreeMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Barrier, Mutex};
 use std::time::Duration;
 
@@ -12,9 +13,12 @@ use eileen_contracts::desktop::{
 use eileen_contracts::ids::{ConnectorId, MonoTime, Untrusted, WallTime};
 use eileen_contracts::jobs::{CallOrigin, ObservedSource};
 use eileen_contracts::tools::ResultBudget;
+use eileen_contracts::tools::desktop::WindowState;
 use eileen_platform::{
     Automation, Deadline, ElementCandidate, ElementHandle, ElementNode, ElementTree,
-    FakeAutomation, FakeGrounding, Grounding, PlatformError, Subscription, TreeLimits,
+    FakeAutomation, FakeGrounding, FakeWindow, FakeWindowControl, ForegroundGuard,
+    ForegroundOutcome, Grounding, Input, InputEvent, PlatformError, RestoreToken, SendOutcome,
+    Subscription, TreeLimits, WindowControl, WindowPlacement,
 };
 use eileen_stdx::clock::Clock;
 use eileen_trace::redact::Redactor;
@@ -27,6 +31,7 @@ use super::{Answer, Call, Server, Setup, lock};
 use crate::specs::{CONNECTOR, LONGEST, specs};
 use crate::state::reference_to;
 
+mod changing;
 mod inside;
 mod look;
 mod moments;
@@ -61,6 +66,12 @@ struct Screen {
     fake: FakeGrounding,
     /// What is in the windows.
     inside: FakeAutomation,
+    /// Where they are and how they stand.
+    control: FakeWindowControl,
+    /// What every change of a window ends in, when its app has a mind of its own.
+    ends_in: Mutex<Option<WindowPlacement>>,
+    /// Since when the user has touched neither keyboard nor mouse.
+    idle_ms: AtomicU32,
     /// What it answers to a question instead.
     fails: Mutex<BTreeMap<&'static str, PlatformError>>,
     asked: Mutex<Vec<&'static str>>,
@@ -100,6 +111,20 @@ impl Screen {
         if is_late { Err(PlatformError::DeadlineExceeded { call: "the app" }) } else { Ok(answer) }
     }
 
+    /// What came of a change of a window.
+    fn placed(
+        &self,
+        question: &'static str,
+        hwnd: i64,
+        placed: Result<WindowPlacement, PlatformError>,
+    ) -> Result<WindowPlacement, PlatformError> {
+        let ends_in = *lock(&self.ends_in);
+        if let (Some(end), Some(window)) = (ends_in, lock(&self.control.windows).get_mut(&hwnd)) {
+            window.placement = end;
+        }
+        self.answer(question, ends_in.map_or(placed, Ok))
+    }
+
     /// The questions asked since the last time.
     fn asked(&self) -> Vec<&'static str> {
         std::mem::take(&mut *lock(&self.asked))
@@ -136,6 +161,8 @@ impl Screen {
         for (window, at) in windows.iter_mut().zip(0_u32..) {
             window.z_order = at;
             window.is_foreground = at == 0;
+            let placed = FakeWindow::new(window.frame_rect);
+            lock(&self.control.windows).entry(window.hwnd).or_insert(placed);
         }
         *lock(&self.fake.windows) = windows;
     }
@@ -169,7 +196,14 @@ impl Grounding for Screen {
     }
 
     fn windows(&self, include_minimized: bool) -> Result<Vec<WindowInfo>, PlatformError> {
-        self.answer("windows", self.fake.windows(include_minimized))
+        let mut windows = self.fake.windows(include_minimized)?;
+        let placed = lock(&self.control.windows);
+        for window in &mut windows {
+            let is_down = |now: &FakeWindow| now.placement.state == WindowState::Minimized;
+            window.is_minimized |= placed.get(&window.hwnd).is_some_and(is_down);
+        }
+        drop(placed);
+        self.answer("windows", Ok(windows))
     }
 
     fn foreground(&self) -> Result<Option<WindowRef>, PlatformError> {
@@ -259,6 +293,69 @@ impl Automation for Screen {
     }
 }
 
+impl WindowControl for Screen {
+    fn placement(&self, hwnd: i64, deadline: Deadline) -> Result<WindowPlacement, PlatformError> {
+        assert!(deadline.budget() * 7 < LONGEST, "the caller still waits");
+        self.answer("placement", self.control.placement(hwnd, deadline))
+    }
+
+    fn focus(&self, hwnd: i64, deadline: Deadline) -> Result<bool, PlatformError> {
+        assert!(deadline.budget() < LONGEST, "the caller still waits");
+        self.answer("bring forward", self.control.focus(hwnd, deadline))
+    }
+
+    fn minimize(&self, hwnd: i64, deadline: Deadline) -> Result<WindowPlacement, PlatformError> {
+        self.placed("minimize", hwnd, self.control.minimize(hwnd, deadline))
+    }
+
+    fn maximize(&self, hwnd: i64, deadline: Deadline) -> Result<WindowPlacement, PlatformError> {
+        self.placed("maximize", hwnd, self.control.maximize(hwnd, deadline))
+    }
+
+    fn restore(&self, hwnd: i64, deadline: Deadline) -> Result<WindowPlacement, PlatformError> {
+        self.placed("restore", hwnd, self.control.restore(hwnd, deadline))
+    }
+
+    fn place(
+        &self,
+        hwnd: i64,
+        frame: Rect,
+        deadline: Deadline,
+    ) -> Result<WindowPlacement, PlatformError> {
+        assert!(deadline.budget() * 3 < LONGEST, "the caller still waits");
+        self.placed("place", hwnd, self.control.place(hwnd, frame, deadline))
+    }
+
+    fn close(&self, hwnd: i64, deadline: Deadline) -> Result<bool, PlatformError> {
+        assert!(deadline.budget() * 2 < LONGEST, "the caller still waits");
+        self.answer("close", self.control.close(hwnd, deadline))
+    }
+}
+
+/// The keyboard and the mouse, which stay the user's own.
+impl Input for Screen {
+    fn user_idle_ms(&self) -> Result<u32, PlatformError> {
+        self.answer("idle", Ok(self.idle_ms.load(Ordering::SeqCst)))
+    }
+
+    fn take_foreground(&self, _: i64) -> Result<ForegroundOutcome, PlatformError> {
+        panic!("no input follows")
+    }
+
+    fn send(
+        &self,
+        _: i64,
+        _: &[InputEvent],
+        _: ForegroundGuard,
+    ) -> Result<SendOutcome, PlatformError> {
+        panic!("nobody types or clicks")
+    }
+
+    fn restore(&self, _: RestoreToken, _: bool) -> Result<(), PlatformError> {
+        panic!("nobody took the pointer")
+    }
+}
+
 /// A server with the desktop that it looks at.
 struct Desktop {
     screen: Arc<Screen>,
@@ -272,12 +369,15 @@ impl Desktop {
         Self::with(&["Signal.exe"])
     }
 
-    /// One for a user who keeps these apps private.
+    /// One for a user who keeps these apps private and has not touched anything for a minute.
     fn with(private_apps: &[&str]) -> Self {
         let (screen, redactor) = (Arc::<Screen>::default(), Arc::new(Redactor::new()));
+        screen.idle_ms.store(60_000, Ordering::SeqCst);
         let server = Server::new(Setup {
             grounding: Arc::<Screen>::clone(&screen),
             automation: Arc::<Screen>::clone(&screen),
+            control: Arc::<Screen>::clone(&screen),
+            input: Arc::<Screen>::clone(&screen),
             clock: Arc::new(TokioClock(Instant::now(), Arc::clone(&screen))),
             redactor: Arc::clone(&redactor),
             private_apps: private_apps.iter().map(|app| (*app).to_owned()).collect(),
@@ -301,7 +401,9 @@ impl Desktop {
             assert!(count <= usize::from(spec.budget.tokens()), "{tool}: {count} tokens");
         }
         assert_eq!(answer.result.is_error, answer.result.output.is_none());
-        assert_eq!(answer.result.is_error, answer.observed.is_none());
+        // What only acts says nothing but Eileen's own values.
+        let looks = tool != "desktop_window";
+        assert_eq!(answer.observed.is_some(), looks && !answer.result.is_error);
         answer
     }
 
@@ -430,9 +532,12 @@ async fn every_tool_that_is_listed_is_answered_and_no_other() {
         ("desktop_tree", json!({ "hwnd": 1 })),
         ("desktop_selection", copied(false)),
         ("desktop_wait_for", for_window("notepad", 0)),
+        ("desktop_window", json!({ "hwnd": 1, "action": "minimize" })),
     ];
     let listed = specs(&ConnectorId::new(CONNECTOR).unwrap()).unwrap();
-    let listed: Vec<_> = listed.iter().map(|spec| spec.name.as_str().to_owned()).collect();
+    let mut listed: Vec<_> = listed.iter().map(|spec| spec.name.as_str().to_owned()).collect();
+    // This one is listed once it closes windows too.
+    listed.push("desktop_window".to_owned());
     assert_eq!(listed, calls.iter().map(|(tool, _)| *tool).collect::<Vec<_>>());
     for (tool, args) in calls {
         desktop.say(tool, args).await;
@@ -440,7 +545,7 @@ async fn every_tool_that_is_listed_is_answered_and_no_other() {
         let text = "\u{202e}x".repeat(5_000);
         let wrong = json!({
             "detail": text, "include_minimized": text, "hwnd": text, "allow_clipboard": text,
-            "conditions": text,
+            "conditions": text, "action": text,
         });
         for args in [json!(text), wrong] {
             let why = desktop.refuse(tool, args).await;
@@ -463,6 +568,7 @@ async fn what_the_system_says_went_wrong_is_as_clean_and_as_short_as_an_answer()
         ("desktop_tree", json!({ "hwnd": 1 })),
         ("desktop_selection", copied(false)),
         ("desktop_wait_for", for_window("notepad", 0)),
+        ("desktop_window", json!({ "hwnd": 1, "action": "minimize" })),
     ] {
         let why = desktop.refuse(tool, args).await;
         assert!(why.contains("the windows") && why.contains("xxx"), "{tool}: {why}");
