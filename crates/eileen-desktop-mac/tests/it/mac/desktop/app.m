@@ -173,6 +173,12 @@ static void carryOut(NSString *order, NSArray<NSWindow *> *windows) {
         [window deminiaturize:nil];
     } else if ([verb isEqualToString:@"hide"]) {
         [NSApp hide:nil];
+    } else if ([verb isEqualToString:@"close"]) {
+        // The app keeps the window, as for the next time that somebody opens it.
+        [window close];
+    } else if ([verb isEqualToString:@"undock"]) {
+        // The app has no place in the Dock any more.
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
     } else if ([verb isEqualToString:@"type"]) {
         // It gets what the user types, and stays behind the others.
         [window makeKeyWindow];

@@ -89,6 +89,7 @@ mod listing;
 mod names;
 mod patience;
 mod screens;
+mod seen;
 mod standing;
 
 pub use control::MacWindowControl;
